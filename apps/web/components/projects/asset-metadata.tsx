@@ -168,6 +168,36 @@ function CustomFieldInput({
   return null
 }
 
+// ─── Media spec formatters ────────────────────────────────────────────────────
+
+function formatDuration(sec?: number | null): string | null {
+  if (!sec || sec <= 0) return null
+  const h = Math.floor(sec / 3600)
+  const m = Math.floor((sec % 3600) / 60)
+  const s = Math.floor(sec % 60)
+  if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+  return `${m}:${String(s).padStart(2, '0')}`
+}
+
+function formatBytes(bytes?: number | null): string | null {
+  if (!bytes || bytes <= 0) return null
+  const units = ['B', 'KB', 'MB', 'GB', 'TB']
+  let i = 0
+  let val = bytes
+  while (val >= 1024 && i < units.length - 1) {
+    val /= 1024
+    i++
+  }
+  return `${val.toFixed(i >= 2 ? 2 : 0)} ${units[i]}`
+}
+
+function formatBitrate(bytes?: number | null, sec?: number | null): string | null {
+  if (!bytes || !sec || sec <= 0) return null
+  const bps = (bytes * 8) / sec
+  if (bps >= 1_000_000) return `${(bps / 1_000_000).toFixed(2)} Mbps`
+  return `${Math.round(bps / 1_000)} kbps`
+}
+
 // ─── Main component ───────────────────────────────────────────────────────────
 
 interface AssetMetadataEditorProps {
@@ -247,8 +277,53 @@ export function AssetMetadataEditor({ asset, projectId, onUpdated }: AssetMetada
     }
   }
 
+  const mediaFile = (asset as any).latest_version?.files?.[0] ?? (asset as any).versions?.[0]?.files?.[0]
+  const duration = formatDuration(mediaFile?.duration_seconds)
+  const resolution = mediaFile?.width && mediaFile?.height ? `${mediaFile.width} × ${mediaFile.height}` : null
+  const framerate = mediaFile?.fps ? `${Number(mediaFile.fps.toFixed(2))} fps` : null
+  const bitrate = formatBitrate(mediaFile?.file_size_bytes, mediaFile?.duration_seconds)
+  const fileSize = formatBytes(mediaFile?.file_size_bytes)
+  const hasSpecs = Boolean(duration || resolution || framerate || bitrate || fileSize)
+
   return (
     <div className="space-y-4">
+      {hasSpecs && (
+        <div className="space-y-2 border-b border-border pb-4">
+          <p className="text-xs font-medium text-text-tertiary uppercase tracking-wide">Media Info</p>
+          <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
+            {duration && (
+              <>
+                <span className="text-text-tertiary">Duration</span>
+                <span className="text-text-primary text-right font-mono">{duration}</span>
+              </>
+            )}
+            {resolution && (
+              <>
+                <span className="text-text-tertiary">Resolution</span>
+                <span className="text-text-primary text-right font-mono">{resolution}</span>
+              </>
+            )}
+            {framerate && (
+              <>
+                <span className="text-text-tertiary">Framerate</span>
+                <span className="text-text-primary text-right font-mono">{framerate}</span>
+              </>
+            )}
+            {bitrate && (
+              <>
+                <span className="text-text-tertiary">Bitrate</span>
+                <span className="text-text-primary text-right font-mono">{bitrate}</span>
+              </>
+            )}
+            {fileSize && (
+              <>
+                <span className="text-text-tertiary">File Size</span>
+                <span className="text-text-primary text-right font-mono">{fileSize}</span>
+              </>
+            )}
+          </div>
+        </div>
+      )}
       {/* Rating */}
       <div className="flex flex-col gap-1.5">
         <label className="text-xs font-medium text-text-tertiary uppercase tracking-wide">Rating</label>

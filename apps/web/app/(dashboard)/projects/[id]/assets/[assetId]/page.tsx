@@ -56,6 +56,7 @@ const acceptByType: Record<string, string> = {
 }
 
 function ReviewScreenInner({ projectId }: { projectId: string }) {
+  const uploadFiles = useUploadStore((s) => s.files)
   const router = useRouter()
   const pathname = usePathname()
   const searchParams = useSearchParams()
@@ -68,6 +69,23 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
   const setExtraCrumbs = useBreadcrumbStore((s) => s.setExtraCrumbs)
   const setLabel = useBreadcrumbStore((s) => s.setLabel)
   usePageTitle(asset?.name ?? null)
+  const [selectedWorker, setSelectedWorker] = useState<'transcoding' | 'transcoding_b'>('transcoding_b')
+  const [workerBusy, setWorkerBusy] = useState(false)
+  const [activeWorker, setActiveWorker] = useState<'transcoding' | 'transcoding_b' | null>(null)
+  useEffect(() => {
+    if (!asset?.id || !currentVersion?.id) return
+    api
+      .get<{ queue: 'transcoding' | 'transcoding_b' }>(
+        `/assets/${asset.id}/versions/${currentVersion.id}/worker`
+      )
+      .then((res) => {
+        if (res?.queue) {
+          setSelectedWorker(res.queue)
+          setActiveWorker(res.queue)
+        }
+      })
+      .catch(() => {})
+  }, [asset?.id, currentVersion?.id])
   const [annotationData, setAnnotationData] = useState<Record<string, unknown> | null>(null)
   const [activeTab, setActiveTab] = useState<'comments' | 'fields'>('comments')
   // Open on a desktop-width viewport, closed on a phone. A 360px sidebar on a
@@ -445,6 +463,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
         return (
           <VideoPlayer
             assetId={asset.id}
+            poster={(currentVersion as any)?.thumbnail_url ?? (asset as any).thumbnail_url}
             comments={comments}
             className="flex-1 min-h-0"
             overlay={
@@ -551,6 +570,59 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
     />
   ) : null
 
+function formatDuration(sec?: number | null): string | null {
+  if (!sec || sec <= 0) return null
+  const h = Math.floor(sec / 3600)
+  const m = Math.floor((sec % 3600) / 60)
+  const s = Math.floor(sec % 60)
+  if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+  return `${m}:${String(s).padStart(2, '0')}`
+}
+
+function formatBytes(bytes?: number | null): string | null {
+  if (!bytes || bytes <= 0) return null
+  const units = ['B', 'KB', 'MB', 'GB', 'TB']
+  let i = 0
+  let val = bytes
+  while (val >= 1024 && i < units.length - 1) {
+    val /= 1024
+    i++
+  }
+  return `${val.toFixed(i >= 2 ? 2 : 0)} ${units[i]}`
+}
+
+function formatBitrate(bytes?: number | null, sec?: number | null): string | null {
+  if (!bytes || !sec || sec <= 0) return null
+  const bps = (bytes * 8) / sec
+  if (bps >= 1_000_000) return `${(bps / 1_000_000).toFixed(2)} Mbps`
+  return `${Math.round(bps / 1_000)} kbps`
+}
+
+
+  const handleKillProcessing = async () => {
+    if (!currentVersion || workerBusy) return
+    setWorkerBusy(true)
+    try {
+      await api.post(`/assets/${asset.id}/versions/${currentVersion.id}/kill`)
+      window.location.reload()
+    } finally {
+      setWorkerBusy(false)
+    }
+  }
+
+  const handleRequeueProcessing = async () => {
+    if (!currentVersion || workerBusy) return
+    setWorkerBusy(true)
+    try {
+      await api.post(`/assets/${asset.id}/versions/${currentVersion.id}/requeue`, {
+        queue: selectedWorker,
+      })
+      window.location.reload()
+    } finally {
+      setWorkerBusy(false)
+    }
+  }
+
   const fieldsBody = (
     <div className="flex-1 overflow-y-auto p-4 space-y-4">
       <div className="space-y-3">
@@ -562,26 +634,152 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
           <span className="text-xs text-text-tertiary">Type</span>
           <span className="text-xs text-text-primary capitalize">{asset.asset_type.replace('_', ' ')}</span>
         </div>
+        {asset.created_at && (
+          <div className="flex items-center justify-between">
+            <span className="text-xs text-text-tertiary">Uploaded</span>
+            <span className="text-xs text-text-primary">
+              {new Date(asset.created_at).toLocaleString()}
+            </span>
+          </div>
+        )}
         {currentVersion && (
           <div className="flex items-center justify-between">
             <span className="text-xs text-text-tertiary">Version</span>
             <span className="text-xs text-text-primary">v{currentVersion.version_number}</span>
           </div>
         )}
+        {currentVersion && (() => {
+          const uploadRow = uploadFiles.find(
+            (f) => f.assetId === asset?.id || f.versionId === currentVersion.id
+          )
+          const st = currentVersion.processing_status
+          let label: string = st
+          let pct: number | undefined
+
+          if (st === 'uploading') {
+            if (uploadRow?.finalizing) {
+              label = 'Finalizing'
+            } else {
+              label = 'Uploading'
+              pct = uploadRow?.progress
+            }
+          } else if (st === 'processing') {
+            if (uploadRow?.finalizeProgress !== undefined) {
+              label = 'Finalizing'
+              pct = uploadRow.finalizeProgress
+            } else {
+              label = 'Processing'
+              if (uploadRow && uploadRow.processingProgress > 0) {
+                pct = uploadRow.processingProgress
+              }
+            }
+          }
+
+          return (
+            <div className="flex items-center justify-between">
+              <span className="text-xs text-text-tertiary">Status</span>
+              <span className={cn(
+                'text-xs capitalize',
+                st === 'ready' && 'text-status-success',
+                st === 'processing' && 'text-status-warning',
+                st === 'failed' && 'text-status-error',
+                st === 'uploading' && 'text-text-tertiary',
+              )}>
+                {label}
+                {st !== 'ready' && st !== 'failed' && typeof pct === 'number'
+                  ? ` ${Math.round(pct)}%`
+                  : ''}
+              </span>
+            </div>
+          )
+        })()}
         {currentVersion && (
-          <div className="flex items-center justify-between">
-            <span className="text-xs text-text-tertiary">Processing</span>
-            <span className={cn(
-              'text-xs capitalize',
-              currentVersion.processing_status === 'ready' && 'text-status-success',
-              currentVersion.processing_status === 'processing' && 'text-status-warning',
-              currentVersion.processing_status === 'failed' && 'text-status-error',
-              currentVersion.processing_status === 'uploading' && 'text-text-tertiary',
-            )}>
-              {currentVersion.processing_status}
-            </span>
+          <div className="pt-2 border-t border-border space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-col">
+                <span className="text-xs text-text-tertiary">Worker</span>
+                {activeWorker && (
+                  <span className="text-[10px] text-text-secondary">
+                    {currentVersion.processing_status === 'processing' ? 'Running on ' : 'Last: '}
+                    {activeWorker === 'transcoding_b' ? 'Mac Studio' : 'Synology NAS'}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5">
+                <select
+                  value={selectedWorker}
+                  onChange={(e) => setSelectedWorker(e.target.value as 'transcoding' | 'transcoding_b')}
+                  disabled={workerBusy}
+                  className="h-7 rounded border border-border bg-bg-secondary px-2 text-xs text-text-primary focus:outline-none"
+                >
+                  <option value="transcoding_b">Mac Studio</option>
+                  <option value="transcoding">Synology NAS</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={handleRequeueProcessing}
+                  disabled={workerBusy}
+                  className="h-7 rounded bg-bg-tertiary px-2.5 text-xs font-medium text-text-primary hover:bg-bg-hover disabled:opacity-50"
+                >
+                  {currentVersion.processing_status === 'processing' ? 'Switch' : 'Re-run'}
+                </button>
+              </div>
+            </div>
+            {currentVersion.processing_status === 'processing' && (
+              <button
+                type="button"
+                onClick={handleKillProcessing}
+                disabled={workerBusy}
+                className="w-full h-7 rounded bg-red-500/15 border border-red-500/30 text-xs font-medium text-red-400 hover:bg-red-500/25 disabled:opacity-50"
+              >
+                Force Stop (Kill)
+              </button>
+            )}
           </div>
         )}
+        {(() => {
+          const mf = currentVersion?.files?.[0]
+          if (!mf) return null
+          const duration = formatDuration(mf.duration_seconds)
+          const resolution = mf.width && mf.height ? `${mf.width} × ${mf.height}` : null
+          const framerate = mf.fps ? `${Number(mf.fps.toFixed(2))} fps` : null
+          const bitrate = formatBitrate(mf.file_size_bytes, mf.duration_seconds)
+          const fileSize = formatBytes(mf.file_size_bytes)
+          return (
+            <>
+              {duration && (
+                <div className="flex items-center justify-between">
+                  <span className="text-xs text-text-tertiary">Duration</span>
+                  <span className="text-xs text-text-primary font-mono">{duration}</span>
+                </div>
+              )}
+              {resolution && (
+                <div className="flex items-center justify-between">
+                  <span className="text-xs text-text-tertiary">Resolution</span>
+                  <span className="text-xs text-text-primary font-mono">{resolution}</span>
+                </div>
+              )}
+              {framerate && (
+                <div className="flex items-center justify-between">
+                  <span className="text-xs text-text-tertiary">Framerate</span>
+                  <span className="text-xs text-text-primary font-mono">{framerate}</span>
+                </div>
+              )}
+              {bitrate && (
+                <div className="flex items-center justify-between">
+                  <span className="text-xs text-text-tertiary">Bitrate</span>
+                  <span className="text-xs text-text-primary font-mono">{bitrate}</span>
+                </div>
+              )}
+              {fileSize && (
+                <div className="flex items-center justify-between">
+                  <span className="text-xs text-text-tertiary">File Size</span>
+                  <span className="text-xs text-text-primary font-mono">{fileSize}</span>
+                </div>
+              )}
+            </>
+          )
+        })()}
       </div>
     </div>
   )

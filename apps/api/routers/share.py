@@ -1790,6 +1790,11 @@ def get_share_stream_url(
         "version_id": str(media_file.version_id) if media_file.version_id else None,
         "thumbnail_url": thumb_url,
         "duration_seconds": media_file.duration_seconds,
+     "width": media_file.width,
+     "height": media_file.height,
+     "fps": media_file.fps,
+     "file_size_bytes": media_file.file_size_bytes,
+        "created_at": asset.created_at.isoformat() if asset.created_at else None,
     }
 
 

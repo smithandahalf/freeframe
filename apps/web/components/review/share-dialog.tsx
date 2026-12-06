@@ -231,7 +231,6 @@ export function ShareDialog({
                         onChange={(e) => setSearch(e.target.value)}
                         placeholder={`Search ${shareLinks.length} Share Links`}
                         className="flex h-8 w-full rounded-md border border-border bg-bg-secondary pl-8 pr-3 text-sm text-text-primary placeholder:text-text-tertiary focus:outline-none focus:border-accent"
-                        autoFocus
                       />
                     </div>
                   </div>
@@ -359,7 +358,7 @@ export function ShareDialog({
       </div>
 
       {/* ShareCreateDialog for new link */}
-      {projectId && (
+      {projectId && createDialogOpen && (
         <ShareCreateDialog
           open={createDialogOpen}
           onOpenChange={setCreateDialogOpen}

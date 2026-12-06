@@ -470,7 +470,7 @@ function UploadRow({ upload }: { upload: UploadFile }) {
   const [confirmingDiscard, setConfirmingDiscard] = React.useState(false)
   const [discardError, setDiscardError] = React.useState<string | null>(null)
 
-  const progressValue = isProcessing ? upload.processingProgress : upload.progress
+  const progressValue = isProcessing ? (upload.finalizeProgress ?? upload.processingProgress) : upload.progress
 
   // The browser will not reopen a local file on its own, so resuming needs the
   // user to hand it back. Re-selection is inherent to every browser-based
@@ -552,7 +552,7 @@ function UploadRow({ upload }: { upload: UploadFile }) {
           )}
           {upload.status === 'processing' && (
             <span className="text-[11px] text-amber-400">
-              {upload.processingProgress > 0 ? `Processing ${upload.processingProgress}%` : 'Processing…'}
+              {upload.finalizeProgress !== undefined ? `Finalizing ${upload.finalizeProgress}%` : upload.processingProgress > 0 ? `Processing ${upload.processingProgress}%` : 'Processing…'}
             </span>
           )}
           {upload.status === 'complete' && (

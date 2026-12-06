@@ -39,7 +39,11 @@ interface AssetCardProps {
   selected?: boolean
   onSelect?: (e: React.MouseEvent) => void
   onDragStart?: (e: React.DragEvent) => void
+  onDragOver?: (e: React.DragEvent) => void
+  onDragLeave?: (e: React.DragEvent) => void
+  onDrop?: (e: React.DragEvent) => void
   onShare?: () => void
+  onManageStack?: () => void
   /** `rendition` is a DownloadOption id; left out, the server picks. */
   onDownload?: (rendition?: string) => void
   /** With this, Download opens a submenu of what the asset can be downloaded as. */
@@ -73,7 +77,11 @@ export function AssetCard({
   selected = false,
   onSelect,
   onDragStart,
+  onDragOver,
+  onDragLeave,
+  onDrop,
   onShare,
+  onManageStack,
   onDownload,
   loadDownloadOptions,
   onRename,
@@ -96,6 +104,7 @@ export function AssetCard({
     <AssetMenuItems
       asset={asset}
       onShare={onShare}
+      onManageStack={(versionCount ?? 1) > 1 ? onManageStack : undefined}
       onDownload={onDownload}
       loadDownloadOptions={loadDownloadOptions}
       onRename={onRename}
@@ -109,6 +118,9 @@ export function AssetCard({
     <div
       draggable
       onDragStart={onDragStart}
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
       className={cn(
         'group flex flex-col rounded-lg overflow-hidden transition-all duration-150 cursor-pointer',
         'border-2',

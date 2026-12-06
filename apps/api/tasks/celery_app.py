@@ -42,6 +42,7 @@ celery_app.conf.update(
     task_queues=(
         Queue("default"),
         Queue("transcoding"),
+        Queue("transcoding_b"),
         Queue("email_high"),   # Magic codes, invites - immediate
         Queue("email_low"),    # Mentions, comments - can be delayed
         Queue("maintenance"),  # Housekeeping - long, I/O heavy, latency-insensitive
@@ -152,3 +153,29 @@ def send_task_safe(task, *args, **kwargs):
     on the shared, bounded dispatch pool.
     """
     _dispatch_executor.submit(_dispatch_task, task, args, kwargs)
+
+
+def dispatch_transcode(asset_id: str, version_id: str, queue: str = "transcoding_b") -> str:
+    """Dispatch process_asset to a specific worker queue and store its task_id in Redis."""
+    import uuid
+    import redis
+    from .transcode_tasks import process_asset
+
+    task_id = str(uuid.uuid4())
+    r = redis.from_url(settings.redis_url, decode_responses=True)
+    r.set(f"transcode_task:{version_id}", task_id, ex=86400)
+    r.set(f"transcode_queue:{version_id}", queue, ex=86400)
+
+    def _send():
+        try:
+            process_asset.apply_async(
+                args=(asset_id, version_id),
+                task_id=task_id,
+                queue=queue,
+                ignore_result=True,
+            )
+        except Exception:
+            _task_logger.warning("Failed to dispatch transcode %s to %s", version_id, queue)
+
+    _dispatch_executor.submit(_send)
+    return task_id

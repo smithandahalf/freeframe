@@ -1385,6 +1385,7 @@ export interface UploadFile {
   assetName: string
   progress: number
   processingProgress: number
+  finalizeProgress?: number
   status: UploadStatus
   error?: string
   assetId?: string
@@ -1766,7 +1767,7 @@ export interface UploadStore {
   fetchHistory: () => Promise<void>
   fetchMoreHistory: () => Promise<void>
   // SSE-driven processing updates, applied to the row of the version they name
-  updateProcessingProgress: (assetId: string, percent: number, versionId?: string) => void
+  updateProcessingProgress: (assetId: string, percent: number, versionId?: string, finalizePercent?: number) => void
   markProcessingComplete: (assetId: string, versionId?: string) => void
   markProcessingFailed: (assetId: string, error: string, versionId?: string) => void
   // Fallback poll: re-check processing items from backend (catches missed SSE events)
@@ -3707,11 +3708,11 @@ const storeCreator: StateCreator<UploadStore, [['zustand/persist', unknown]]> = 
     }
   },
 
-  updateProcessingProgress: (assetId, percent, versionId) => {
+  updateProcessingProgress: (assetId, percent, versionId, finalizePercent) => {
     set((s) => ({
       files: s.files.map((f) =>
         isProcessingRowOf(f, assetId, versionId)
-          ? { ...f, processingProgress: percent }
+          ? { ...f, processingProgress: percent, ...(finalizePercent !== undefined ? { finalizeProgress: finalizePercent } : {}) }
           : f,
       ),
     }))

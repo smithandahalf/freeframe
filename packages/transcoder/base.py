@@ -74,6 +74,7 @@ class TranscodeJob:
     # Implementations must treat it as best-effort: a raising callback must not
     # fail the transcode.
     progress_cb: Optional[Callable[[int], None]] = None
+    finalize_progress_cb: Optional[Callable[[int], None]] = None
     # True when the caller has no retry left, i.e. this is the last time the
     # source will be read. It refers to the *task's* attempts, not to the
     # backend fallbacks inside one transcode.

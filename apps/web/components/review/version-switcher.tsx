@@ -1,9 +1,10 @@
 'use client'
 
 import * as React from 'react'
+import { useSWRConfig } from 'swr'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import * as Tooltip from '@radix-ui/react-tooltip'
-import { AlertCircle, Loader2, CheckCircle2, ChevronDown, MoreHorizontal, RotateCcw, Trash2 } from 'lucide-react'
+import { AlertCircle, Loader2, CheckCircle2, ChevronDown, MoreHorizontal, RotateCcw, Trash2, Unlink2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { api, ApiError } from '@/lib/api'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
@@ -198,6 +199,29 @@ export function VersionSwitcher({
 
   // Live and deleted versions in one list, by number. A deleted one is only
   // there to be restored, so it is listed for those who may restore it.
+  const { mutate } = useSWRConfig()
+
+  async function unstack(target: AssetVersion) {
+    try {
+      await api.post(`/assets/${target.asset_id}/versions/${target.id}/unstack`)
+      await mutate(() => true)
+      const remaining = sorted
+        .filter((v) => v.id !== target.id)
+        .sort((a, b) => a.version_number - b.version_number)
+        .map((v, idx) => ({ ...v, version_number: idx + 1 }))
+      const updatedCurrent = remaining.find((v) => v.id === currentVersion?.id) ?? remaining[0] ?? null
+      if (updatedCurrent) {
+        useReviewStore.getState().setCurrentVersion(updatedCurrent)
+      }
+      onVersionsChanged?.(remaining[0] ?? null)
+      if (target.id === currentVersion?.id && remaining.length > 0) {
+        onShownVersionDeleted?.(target, remaining[0])
+      }
+    } catch (err) {
+      setRestoreError(err instanceof ApiError ? err.detail : "Could not unstack this version.")
+    }
+  }
+
   const shownDeleted = canDelete ? deleted.filter((d) => !sorted.some((v) => v.id === d.id)) : []
   const rows: Row[] = [
     ...sorted.map((version): Row => ({ kind: 'live', version })),
@@ -304,6 +328,15 @@ export function VersionSwitcher({
                     </DropdownMenu.Item>
                     {canDelete && (
                       <VersionActions version={version.version_number} unavailable={blocker}>
+                        {sorted.length > 1 && (
+                          <DropdownMenu.Item
+                            className={menuItemClass}
+                            onSelect={() => schedule(() => { void unstack(version) })}
+                          >
+                            <Unlink2 className="h-3.5 w-3.5" />
+                            Unstack version
+                          </DropdownMenu.Item>
+                        )}
                         <DropdownMenu.Item
                           className={menuDangerItemClass}
                           onSelect={() => schedule(() => {

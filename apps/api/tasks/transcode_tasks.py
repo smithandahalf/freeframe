@@ -236,6 +236,22 @@ def _process_video(
         if delivered is False:
             progress_ok["enabled"] = False
 
+    finalize_ok = {"enabled": True, "high_water": -1}
+
+    def _on_finalize_progress(percent: int) -> None:
+        if not finalize_ok["enabled"] or percent <= finalize_ok["high_water"]:
+            return
+        finalize_ok["high_water"] = percent
+        delivered = _publish_event(str(asset.project_id), "transcode_progress", {
+            "asset_id": str(asset.id),
+            "version_id": str(version.id),
+            "percent": 100,
+            "stage": "finalizing",
+            "finalize_percent": percent,
+        })
+        if delivered is False:
+            finalize_ok["enabled"] = False
+
     job = TranscodeJob(
         media_id=str(asset.id),
         version_id=str(version.id),
@@ -243,6 +259,7 @@ def _process_video(
         output_s3_prefix=output_prefix,
         qualities=parse_qualities(settings.transcoder_qualities),
         progress_cb=_on_progress,
+        finalize_progress_cb=_on_finalize_progress,
         final_attempt=final_attempt,
         # Read per job, not once per worker process: an admin who moves the
         # slider expects the next upload to follow, not the next deploy. None

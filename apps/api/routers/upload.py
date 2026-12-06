@@ -981,9 +981,8 @@ def complete_upload(
 
 def _trigger_processing(asset_id: uuid.UUID, version_id: uuid.UUID):
     """Dispatch Celery task to process the uploaded asset."""
-    from ..tasks.transcode_tasks import process_asset
-    from ..tasks.celery_app import send_task_safe
-    send_task_safe(process_asset, str(asset_id), str(version_id))
+    from ..tasks.celery_app import dispatch_transcode
+    dispatch_transcode(str(asset_id), str(version_id), queue="transcoding_b")
 
 
 def _may_remove_asset(db: Session, asset_id: uuid.UUID, user: User) -> bool:

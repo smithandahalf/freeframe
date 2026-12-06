@@ -10,6 +10,7 @@ import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Callable
 from typing import Optional
 import boto3
 from botocore.config import Config
@@ -1896,7 +1897,7 @@ class FFmpegTranscoder(BaseTranscoder):
             )
         return None
 
-    def _upload_directory(self, source_dir: Path, s3_prefix: str) -> list[str]:
+    def _upload_directory(self, source_dir: Path, s3_prefix: str, progress_cb: Optional[Callable[[int], None]] = None) -> list[str]:
         """Upload every file under `source_dir` to `s3_prefix`, several at a time.
 
         This is where a transcode spends time that has nothing to do with
@@ -1920,6 +1921,12 @@ class FFmpegTranscoder(BaseTranscoder):
         if not files:
             return []
 
+        import threading
+        _lock = threading.Lock()
+        _done = [0]
+        _last_pct = [-1]
+        _total = len(files)
+
         def _upload(path: Path) -> str:
             s3_key = f"{s3_prefix}/{path.relative_to(source_dir)}"
             content_type, cache_control = self._get_content_type(path.name)
@@ -1927,6 +1934,16 @@ class FFmpegTranscoder(BaseTranscoder):
                 str(path), self.bucket, s3_key,
                 ExtraArgs=self._extra_args(content_type, cache_control),
             )
+            if progress_cb is not None:
+                with _lock:
+                    _done[0] += 1
+                    pct = int((_done[0] * 100) / _total)
+                    if pct > _last_pct[0]:
+                        _last_pct[0] = pct
+                        try:
+                            progress_cb(pct)
+                        except Exception:
+                            pass
             return s3_key
 
         started = time.monotonic()
@@ -2722,7 +2739,7 @@ class FFmpegTranscoder(BaseTranscoder):
             )
 
             # 5. Upload HLS files to S3
-            uploaded_keys = self._upload_directory(hls_dir, job.output_s3_prefix)
+            uploaded_keys = self._upload_directory(hls_dir, job.output_s3_prefix, progress_cb=job.finalize_progress_cb)
 
             # 6. Generate and upload thumbnail (using streaming URL)
             thumb_path = work_dir / "thumb_0001.jpg"

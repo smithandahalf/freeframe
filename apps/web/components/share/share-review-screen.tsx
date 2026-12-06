@@ -353,6 +353,73 @@ function ShareReviewInner({
     />
   ) : null
 
+  const fieldsPanelNode = (
+    <div className="p-4 space-y-3 overflow-y-auto flex-1">
+      <div className="flex items-center justify-between">
+        <span className="text-xs text-text-tertiary">Name</span>
+        <span className="text-xs text-text-primary truncate max-w-[200px]">{asset.name}</span>
+      </div>
+      <div className="flex items-center justify-between">
+        <span className="text-xs text-text-tertiary">Type</span>
+        <span className="text-xs text-text-primary capitalize">{asset.asset_type}</span>
+      </div>
+      {asset.created_at && (
+        <div className="flex items-center justify-between">
+          <span className="text-xs text-text-tertiary">Uploaded</span>
+          <span className="text-xs text-text-primary">
+            {new Date(asset.created_at).toLocaleString()}
+          </span>
+        </div>
+      )}
+      {currentVersion && (
+        <div className="flex items-center justify-between">
+          <span className="text-xs text-text-tertiary">Version</span>
+          <span className="text-xs text-text-primary">v{currentVersion.version_number}</span>
+        </div>
+      )}
+      {(() => {
+        const mf = currentVersion?.files?.[0] as any
+        if (!mf) return null
+        const dur = mf.duration_seconds != null
+          ? `${Math.floor(mf.duration_seconds / 60)}:${String(Math.floor(mf.duration_seconds % 60)).padStart(2, "0")}`
+          : null
+        const res = mf.width && mf.height ? `${mf.width} × ${mf.height}` : null
+        const fps = mf.fps ? `${Number(mf.fps.toFixed(2))} fps` : null
+        const bitrate = mf.file_size_bytes && mf.duration_seconds
+          ? `${((mf.file_size_bytes * 8) / mf.duration_seconds / 1_000_000).toFixed(1)} Mbps`
+          : null
+        return (
+          <>
+            {dur && (
+              <div className="flex items-center justify-between">
+                <span className="text-xs text-text-tertiary">Duration</span>
+                <span className="text-xs text-text-primary font-mono">{dur}</span>
+              </div>
+            )}
+            {res && (
+              <div className="flex items-center justify-between">
+                <span className="text-xs text-text-tertiary">Resolution</span>
+                <span className="text-xs text-text-primary font-mono">{res}</span>
+              </div>
+            )}
+            {fps && (
+              <div className="flex items-center justify-between">
+                <span className="text-xs text-text-tertiary">Frame Rate</span>
+                <span className="text-xs text-text-primary font-mono">{fps}</span>
+              </div>
+            )}
+            {bitrate && (
+              <div className="flex items-center justify-between">
+                <span className="text-xs text-text-tertiary">Bitrate</span>
+                <span className="text-xs text-text-primary font-mono">{bitrate}</span>
+              </div>
+            )}
+          </>
+        )
+      })()}
+    </div>
+  )
+
   // Always names the asset: a folder or project link has no other way to say
   // which one the verdict is about.
   const verdictControls = (variant: 'toolbar' | 'row') =>
@@ -436,6 +503,8 @@ function ShareReviewInner({
               comments={comments}
               className="flex-1"
               initialStreamUrl={(asset as any).stream_url}
+              hideThumbnailButton
+              poster={(asset as any).thumbnail_url}
               overlay={
                 <>
                   {AnnotationOverlay && <AnnotationOverlay key={focusedCommentId ?? 'none'} />}
@@ -470,11 +539,13 @@ function ShareReviewInner({
         {sidebarOpen && !useSheet && (
           <div className="w-full md:w-[360px] absolute inset-y-0 right-0 z-20 md:static md:inset-auto max-md:landscape:static max-md:landscape:inset-auto max-md:landscape:w-[45%] max-md:landscape:max-w-[360px] flex flex-col border-l-0 md:border-l max-md:landscape:border-l border-border bg-bg-secondary shrink-0">
             {panelTabs}
-            {activeTab === 'comments' && (
+            {activeTab === 'comments' ? (
               <>
                 {commentPanelNode}
                 {commentInputNode}
               </>
+            ) : (
+              fieldsPanelNode
             )}
           </div>
         )}
@@ -497,7 +568,7 @@ function ShareReviewInner({
           composer={activeTab === 'comments' ? commentInputNode : undefined}
         >
           {panelTabs}
-          {activeTab === 'comments' ? commentPanelNode : null}
+          {activeTab === 'comments' ? commentPanelNode : fieldsPanelNode}
         </MobileCommentSheet>
       )}
 

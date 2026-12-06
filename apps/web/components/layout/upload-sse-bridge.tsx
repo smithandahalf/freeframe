@@ -79,7 +79,7 @@ function SSEListener({ projectId }: { projectId: string }) {
 
   useSSE(projectId, {
     onTranscodeProgress: (data) => {
-      updateProcessingProgress(data.asset_id, data.percent, data.version_id)
+      updateProcessingProgress(data.asset_id, data.percent, data.version_id, data.finalize_percent)
     },
     onTranscodeComplete: (data) => {
       markProcessingComplete(data.asset_id, data.version_id)

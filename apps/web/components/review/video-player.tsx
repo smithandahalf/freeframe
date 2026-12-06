@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Maximize,
+  Camera,
   Minimize,
   Pause,
   Play,
@@ -38,6 +39,8 @@ interface VideoPlayerProps {
   className?: string;
   /** Pre-fetched stream URL (for share mode — skips authenticated API call) */
   initialStreamUrl?: string | null;
+  hideThumbnailButton?: boolean;
+  poster?: string | null;
 }
 
 // ─── Video frame constraint ──────────────────────────────────────────────────
@@ -131,6 +134,8 @@ export function VideoPlayer({
   overlay,
   className,
   initialStreamUrl,
+  hideThumbnailButton = false,
+  poster,
 }: VideoPlayerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [streamUrl, setStreamUrl] = useState<string | null>(null);
@@ -442,6 +447,38 @@ export function VideoPlayer({
     setPlaybackRate(next);
   }, [reverseRate, cycleReverseRate, playbackRate, setPlaybackRate]);
 
+  const [savingThumb, setSavingThumb] = useState(false);
+
+  const handleSetThumbnail = async () => {
+    const video = videoRef.current;
+    if (!video || !assetId || !versionId || savingThumb) return;
+
+    setSavingThumb(true);
+    try {
+      const canvas = document.createElement("canvas");
+      canvas.width = video.videoWidth || 1280;
+      canvas.height = video.videoHeight || 720;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const blob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob(resolve, "image/jpeg", 0.9)
+      );
+      if (!blob) return;
+
+      const formData = new FormData();
+      formData.append("file", blob, "thumbnail.jpg");
+
+      await api.upload(
+        `/assets/${assetId}/versions/${versionId}/thumbnail`,
+        formData
+      );
+    } finally {
+      setSavingThumb(false);
+    }
+  };
+
   return (
     <div
       ref={containerRef}
@@ -499,6 +536,7 @@ export function VideoPlayer({
         onClick={handleContainerClick}
       >
         <video
+            poster={poster || undefined}
           ref={videoRef}
           className={cn(
             "absolute inset-0 w-full h-full object-contain",
@@ -775,6 +813,17 @@ export function VideoPlayer({
               <Maximize className="h-4 w-4" />
             )}
           </button>
+            {!hideThumbnailButton && (
+              <button
+                type="button"
+                onClick={handleSetThumbnail}
+                disabled={savingThumb}
+                title="Set current frame as thumbnail"
+                className="p-1.5 rounded hover:bg-white/10 text-white/80 hover:text-white disabled:opacity-50"
+              >
+                <Camera className="h-4 w-4" />
+              </button>
+            )}
         </div>
       </div>
     </div>

@@ -1,3 +1,7 @@
+from pydantic import BaseModel
+from uuid import UUID
+from fastapi import File, UploadFile
+import time
 from fastapi import APIRouter, Depends, HTTPException, status, Query
 from sqlalchemy.orm import Session
 from sqlalchemy import func, literal, select
@@ -17,7 +21,7 @@ from ..schemas.asset import AssetResponse, AssetVersionResponse, AssetVersionCha
 from ..schemas.notification import AssignmentUpdate
 from ..schemas.verdict import VerdictSummary
 from ..services.permissions import require_project_role, require_project_visible, require_asset_access, can_access_asset_audited
-from ..services.s3_service import generate_presigned_get_url, build_download_filename
+from ..services.s3_service import generate_presigned_get_url, build_download_filename, put_object
 from ..services.verdicts import verdict_summaries
 from ..services.downloads import (
     describe_choices, download_choices, download_filename, may_download_original,
@@ -757,3 +761,223 @@ def get_assignment(
         "assignee_id": str(asset.assignee_id) if asset.assignee_id else None,
         "due_date": asset.due_date.isoformat() if asset.due_date else None,
     }
+
+
+@router.post("/assets/{asset_id}/versions/{version_id}/thumbnail")
+async def update_version_thumbnail(
+    asset_id: UUID,
+    version_id: UUID,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    asset = db.query(Asset).filter(Asset.id == asset_id).first()
+    if not asset:
+        raise HTTPException(status_code=404, detail="Asset not found")
+
+    media_file = (
+        db.query(MediaFile)
+        .join(AssetVersion, MediaFile.version_id == AssetVersion.id)
+        .filter(AssetVersion.id == version_id, AssetVersion.asset_id == asset_id)
+        .first()
+    )
+    if not media_file:
+        raise HTTPException(status_code=404, detail="Media file not found")
+
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=400, detail="Empty thumbnail file")
+
+    s3_key = f"processed/{asset.project_id}/{asset_id}/{version_id}/thumb_{int(time.time())}.jpg"
+    put_object(s3_key, content, content_type=file.content_type or "image/jpeg")
+
+    media_file.s3_key_thumbnail = s3_key
+    db.commit()
+
+    return {
+        "s3_key_thumbnail": s3_key,
+        "thumbnail_url": generate_presigned_get_url(s3_key),
+    }
+
+
+class RequeueRequest(BaseModel):
+    queue: str = "transcoding_b"
+
+
+@router.post("/assets/{asset_id}/versions/{version_id}/kill")
+def kill_version_processing(
+    asset_id: UUID,
+    version_id: UUID,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    import redis
+    from ..config import settings
+    from ..tasks.celery_app import celery_app
+    from ..models.asset import ProcessingStatus
+
+    version = (
+        db.query(AssetVersion)
+        .filter(AssetVersion.id == version_id, AssetVersion.asset_id == asset_id)
+        .first()
+    )
+    if not version:
+        raise HTTPException(status_code=404, detail="Version not found")
+
+    r = redis.from_url(settings.redis_url, decode_responses=True)
+    task_id = r.get(f"transcode_task:{version_id}")
+    if task_id:
+        celery_app.control.revoke(task_id, terminate=True, signal="SIGKILL")
+        r.delete(f"transcode_task:{version_id}")
+
+    version.processing_status = ProcessingStatus.failed
+    db.commit()
+    return {"status": "killed", "task_id": task_id}
+
+
+@router.post("/assets/{asset_id}/versions/{version_id}/requeue")
+def requeue_version_processing(
+    asset_id: UUID,
+    version_id: UUID,
+    body: RequeueRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    import redis
+    from ..config import settings
+    from ..tasks.celery_app import celery_app, dispatch_transcode
+    from ..models.asset import ProcessingStatus
+
+    if body.queue not in ("transcoding", "transcoding_b"):
+        raise HTTPException(status_code=400, detail="Invalid worker queue")
+
+    version = (
+        db.query(AssetVersion)
+        .filter(AssetVersion.id == version_id, AssetVersion.asset_id == asset_id)
+        .first()
+    )
+    if not version:
+        raise HTTPException(status_code=404, detail="Version not found")
+
+    r = redis.from_url(settings.redis_url, decode_responses=True)
+    old_task_id = r.get(f"transcode_task:{version_id}")
+    if old_task_id:
+        celery_app.control.revoke(old_task_id, terminate=True, signal="SIGKILL")
+
+    version.processing_status = ProcessingStatus.processing
+    db.commit()
+
+    new_task_id = dispatch_transcode(str(asset_id), str(version_id), queue=body.queue)
+    return {"status": "queued", "queue": body.queue, "task_id": new_task_id}
+
+
+@router.get("/assets/{asset_id}/versions/{version_id}/worker")
+def get_version_worker(
+    asset_id: UUID,
+    version_id: UUID,
+    current_user: User = Depends(get_current_user),
+):
+    import redis
+    from ..config import settings
+
+    r = redis.from_url(settings.redis_url, decode_responses=True)
+    queue = r.get(f"transcode_queue:{version_id}") or "transcoding_b"
+    return {"queue": queue}
+
+
+class StackAssetsRequest(BaseModel):
+    source_asset_ids: list[UUID]
+
+
+@router.post("/assets/{asset_id}/stack")
+def stack_assets(
+    asset_id: UUID,
+    body: StackAssetsRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    target = db.query(Asset).filter(Asset.id == asset_id, Asset.deleted_at.is_(None)).first()
+    if not target:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Asset not found")
+    require_asset_access(db, target, current_user)
+    for src_id in body.source_asset_ids:
+        if src_id == asset_id:
+            continue
+        src = db.query(Asset).filter(Asset.id == src_id, Asset.deleted_at.is_(None)).first()
+        if not src:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Source asset not found")
+        require_asset_access(db, src, current_user)
+        if src.project_id != target.project_id:
+            raise HTTPException(status_code=400, detail="Assets must be in the same project")
+        versions = (
+            db.query(AssetVersion)
+            .filter(AssetVersion.asset_id == src.id, AssetVersion.deleted_at.is_(None))
+            .order_by(AssetVersion.version_number.asc())
+            .all()
+        )
+        for v in versions:
+            v.asset_id = target.id
+            live_count = (
+                db.query(AssetVersion)
+                .filter(AssetVersion.asset_id == target.id, AssetVersion.deleted_at.is_(None))
+                .count()
+            )
+            v.version_number = live_count + 1
+            db.flush()
+        src.deleted_at = datetime.now(timezone.utc)
+    db.commit()
+    return {"status": "ok"}
+
+
+@router.post("/assets/{asset_id}/versions/{version_id}/unstack")
+def unstack_version(
+    asset_id: UUID,
+    version_id: UUID,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    target = db.query(Asset).filter(Asset.id == asset_id, Asset.deleted_at.is_(None)).first()
+    if not target:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Asset not found")
+    require_asset_access(db, target, current_user)
+    version = db.query(AssetVersion).filter(
+        AssetVersion.id == version_id,
+        AssetVersion.asset_id == asset_id,
+        AssetVersion.deleted_at.is_(None),
+    ).first()
+    if not version:
+        raise HTTPException(status_code=404, detail="Version not found")
+
+    other_count = db.query(AssetVersion).filter(
+        AssetVersion.asset_id == asset_id,
+        AssetVersion.id != version_id,
+        AssetVersion.deleted_at.is_(None),
+    ).count()
+    if other_count == 0:
+        raise HTTPException(status_code=400, detail="Cannot unstack the only version of an asset")
+
+    new_asset = Asset(
+        project_id=target.project_id,
+        folder_id=target.folder_id,
+        name=target.name,
+        asset_type=target.asset_type,
+        created_by=current_user.id,
+    )
+    db.add(new_asset)
+    db.flush()
+
+    version.asset_id = new_asset.id
+    version.version_number = 1
+    db.flush()
+
+    remaining = (
+        db.query(AssetVersion)
+        .filter(AssetVersion.asset_id == asset_id, AssetVersion.deleted_at.is_(None))
+        .order_by(AssetVersion.version_number.asc())
+        .all()
+    )
+    for idx, rem in enumerate(remaining, start=1):
+        rem.version_number = idx
+
+    db.commit()
+    return {"status": "ok", "new_asset_id": str(new_asset.id)}

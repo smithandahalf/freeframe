@@ -1,6 +1,9 @@
 'use client'
 
+import { api } from '@/lib/api'
+
 import * as React from 'react'
+import { useSWRConfig } from 'swr'
 import { X, Download, MoreHorizontal, Layers, Share2, Trash2, FolderInput, FolderIcon, Check, Film, Music, Image as ImageIcon, Images } from 'lucide-react'
 import { cn, formatBytes } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
@@ -152,6 +155,43 @@ export function AssetGrid({
   selectionShortcuts = false,
   onDeselectAll,
 }: AssetGridProps) {
+  const { mutate } = useSWRConfig()
+  const [stackModalAsset, setStackModalAsset] = React.useState<Asset | null>(null)
+  const [stackVersions, setStackVersions] = React.useState<any[]>([])
+  const [stackLoading, setStackLoading] = React.useState(false)
+  const [unstackingId, setUnstackingId] = React.useState<string | null>(null)
+  const [dragOverTargetId, setDragOverTargetId] = React.useState<string | null>(null)
+
+  const openStackModal = React.useCallback(async (asset: Asset) => {
+    setStackModalAsset(asset)
+    setStackLoading(true)
+    try {
+      const res = await api.get<any[]>(`/assets/${asset.id}/versions`)
+      setStackVersions(res ?? [])
+    } catch {
+      setStackVersions([])
+    } finally {
+      setStackLoading(false)
+    }
+  }, [])
+
+  const handleUnstack = React.useCallback(async (versionId: string) => {
+    if (!stackModalAsset) return
+    setUnstackingId(versionId)
+    try {
+      await api.post(`/assets/${stackModalAsset.id}/versions/${versionId}/unstack`, {})
+      const remaining = stackVersions.filter((v) => v.id !== versionId)
+      setStackVersions(remaining)
+      await mutate(() => true)
+      if (remaining.length <= 1) {
+        setStackModalAsset(null)
+      }
+    } catch (err) {
+      console.error("Unstack failed:", err)
+    } finally {
+      setUnstackingId(null)
+    }
+  }, [stackModalAsset, stackVersions, mutate])
   const [selectedAssetIds, setSelectedAssetIds] = React.useState<Set<string>>(new Set())
   const [selectedFolderIds, setSelectedFolderIds] = React.useState<Set<string>>(new Set())
   const [moveDialogOpen, setMoveDialogOpen] = React.useState(false)
@@ -529,6 +569,7 @@ export function AssetGrid({
                 aspectRatio={aspectRatio}
                 thumbnailScale={thumbnailScale}
                 onShare={onAssetShare ? () => onAssetShare(asset) : undefined}
+                onManageStack={() => openStackModal(asset)}
                 onDownload={onAssetDownload ? (rendition) => onAssetDownload(asset, rendition) : undefined}
                 loadDownloadOptions={loadAssetDownloadOptions ? () => loadAssetDownloadOptions(asset) : undefined}
                 onRename={onAssetRename ? () => onAssetRename(asset) : undefined}
@@ -543,6 +584,33 @@ export function AssetGrid({
                     JSON.stringify({ assetIds: ids, folderIds: [] }),
                   )
                   e.dataTransfer.effectAllowed = 'move'
+                }}
+                className={dragOverTargetId === asset.id ? '!border-accent ring-2 ring-accent/40 bg-accent/10' : undefined}
+                onDragOver={(e: React.DragEvent) => {
+                  if (shareMode) return
+                  if (e.dataTransfer.types.includes('application/json')) {
+                    e.preventDefault()
+                    e.dataTransfer.dropEffect = 'move'
+                    setDragOverTargetId(asset.id)
+                  }
+                }}
+                onDragLeave={() => setDragOverTargetId((cur) => (cur === asset.id ? null : cur))}
+                onDrop={async (e: React.DragEvent) => {
+                  setDragOverTargetId(null)
+                  if (shareMode) return
+                  e.preventDefault()
+                  e.stopPropagation()
+                  const raw = e.dataTransfer.getData('application/json')
+                  if (!raw) return
+                  try {
+                    const data = JSON.parse(raw)
+                    const sourceIds: string[] = (data.assetIds ?? []).filter((id: string) => id !== asset.id)
+                    if (sourceIds.length === 0 || (data.folderIds ?? []).length > 0) return
+                    await api.post(`/assets/${asset.id}/stack`, { source_asset_ids: sourceIds })
+                    await mutate(() => true)
+                  } catch (err) {
+                    console.error('Stack drop failed:', err)
+                  }
                 }}
               />
             </div>
@@ -584,6 +652,7 @@ export function AssetGrid({
                   'group flex items-center gap-4 px-3 py-2.5 transition-colors hover:bg-bg-hover cursor-pointer',
                   i !== folders!.length - 1 || filtered.length > 0 ? 'border-b border-border' : '',
                   isFolderSelected && 'bg-accent/5',
+                  dragOverTargetId === folder.id && 'ring-2 ring-inset ring-accent bg-accent/10',
                 )}
                 onClick={(e) => {
                   if (handleModifierClick('folder', folder.id, e)) return
@@ -592,6 +661,38 @@ export function AssetGrid({
                 }}
                 onMouseDown={suppressShiftTextSelection}
                 onDoubleClick={() => onFolderOpen?.(folder)}
+                draggable={!shareMode}
+                onDragStart={(e: React.DragEvent) => {
+                  const ids = selectedFolderIds.has(folder.id)
+                    ? Array.from(selectedFolderIds)
+                    : [folder.id]
+                  e.dataTransfer.setData(
+                    "application/json",
+                    JSON.stringify({ assetIds: [], folderIds: ids }),
+                  )
+                  e.dataTransfer.effectAllowed = "move"
+                }}
+                onDragOver={(e: React.DragEvent) => {
+                  if (shareMode || !onDropToFolder) return
+                  if (e.dataTransfer.types.includes("application/json")) {
+                    e.preventDefault()
+                    e.dataTransfer.dropEffect = "move"
+                    setDragOverTargetId(folder.id)
+                  }
+                }}
+                onDragLeave={() => setDragOverTargetId((cur) => (cur === folder.id ? null : cur))}
+                onDrop={(e: React.DragEvent) => {
+                  setDragOverTargetId(null)
+                  if (shareMode || !onDropToFolder) return
+                  const raw = e.dataTransfer.getData("application/json")
+                  if (!raw) return
+                  e.preventDefault()
+                  e.stopPropagation()
+                  try {
+                    const data = JSON.parse(raw)
+                    onDropToFolder(folder.id, data.assetIds ?? [], data.folderIds ?? [])
+                  } catch {}
+                }}
               >
                 {/* Folder icon with checkbox overlay — aligned with asset thumbnail */}
                 <div className="relative h-10 w-10 shrink-0 rounded-md bg-bg-tertiary flex items-center justify-center overflow-hidden">
@@ -668,6 +769,7 @@ export function AssetGrid({
               <AssetMenuItems
                 asset={asset}
                 onShare={onAssetShare ? () => onAssetShare(asset) : undefined}
+                onManageStack={(versionCount ?? 1) > 1 ? () => openStackModal(asset) : undefined}
                 onDownload={onAssetDownload ? (rendition) => onAssetDownload(asset, rendition) : undefined}
                 loadDownloadOptions={loadAssetDownloadOptions ? () => loadAssetDownloadOptions(asset) : undefined}
                 onRename={onAssetRename ? () => onAssetRename(asset) : undefined}
@@ -680,10 +782,48 @@ export function AssetGrid({
                 onClick={(e) => handleAssetClick(asset, e)}
                 onMouseDown={suppressShiftTextSelection}
                 onDoubleClick={() => onAssetOpen?.(asset)}
+                draggable={!shareMode}
+                onDragStart={(e: React.DragEvent) => {
+                  const ids = selectedAssetIds.has(asset.id)
+                    ? Array.from(selectedIds)
+                    : [asset.id]
+                  e.dataTransfer.setData(
+                    "application/json",
+                    JSON.stringify({ assetIds: ids, folderIds: [] }),
+                  )
+                  e.dataTransfer.effectAllowed = "move"
+                }}
+                onDragOver={(e: React.DragEvent) => {
+                  if (shareMode) return
+                  if (e.dataTransfer.types.includes("application/json")) {
+                    e.preventDefault()
+                    e.dataTransfer.dropEffect = "move"
+                    setDragOverTargetId(asset.id)
+                  }
+                }}
+                onDragLeave={() => setDragOverTargetId((cur) => (cur === asset.id ? null : cur))}
+                onDrop={async (e: React.DragEvent) => {
+                  setDragOverTargetId(null)
+                  if (shareMode) return
+                  e.preventDefault()
+                  e.stopPropagation()
+                  const raw = e.dataTransfer.getData("application/json")
+                  if (!raw) return
+                  try {
+                    const data = JSON.parse(raw)
+                    const sourceIds: string[] = (data.assetIds ?? []).filter((id: string) => id !== asset.id)
+                    if (sourceIds.length === 0 || (data.folderIds ?? []).length > 0) return
+                    await api.post(`/assets/${asset.id}/stack`, { source_asset_ids: sourceIds })
+                    await mutate(() => true)
+                  } catch (err) {
+                    console.error("Stack drop failed:", err)
+                  }
+                }}
                 className={cn(
                   'group flex items-center gap-4 px-3 py-2 transition-colors hover:bg-bg-hover cursor-pointer',
                   i !== filtered.length - 1 && 'border-b border-border',
                   selectedAssetId === asset.id ? 'bg-accent/10' : selectedAssetIds.has(asset.id) && 'bg-accent/5',
+                  dragOverTargetId === asset.id && 'ring-2 ring-inset ring-accent bg-accent/10',
                 )}
               >
                 {/* Square thumbnail with checkbox overlay */}
@@ -808,6 +948,63 @@ export function AssetGrid({
           clearSelection()
         }}
       />
+
+      {stackModalAsset && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+          onClick={() => setStackModalAsset(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-xl border border-border bg-bg-secondary p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between mb-4">
+              <div className="flex items-center gap-2 min-w-0">
+                <Layers className="h-4 w-4 text-accent shrink-0" />
+                <h3 className="text-sm font-semibold text-text-primary truncate">
+                  Manage Stack — {stackModalAsset.name}
+                </h3>
+              </div>
+              <button
+                onClick={() => setStackModalAsset(null)}
+                className="rounded p-1 text-text-tertiary hover:bg-bg-hover hover:text-text-primary"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            {stackLoading ? (
+              <p className="py-6 text-center text-xs text-text-tertiary">Loading versions...</p>
+            ) : stackVersions.length === 0 ? (
+              <p className="py-6 text-center text-xs text-text-tertiary">No versions found.</p>
+            ) : (
+              <div className="space-y-2 max-h-72 overflow-y-auto">
+                {stackVersions.map((v) => (
+                  <div
+                    key={v.id}
+                    className="flex items-center justify-between rounded-lg border border-border bg-bg-tertiary px-3 py-2"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium text-text-primary">
+                        Version {v.version_number}
+                      </p>
+                      <p className="text-[11px] text-text-tertiary truncate">
+                        {v.processing_status ?? "ready"}
+                      </p>
+                    </div>
+                    <button
+                      disabled={stackVersions.length <= 1 || unstackingId === v.id}
+                      onClick={() => handleUnstack(v.id)}
+                      className="rounded-md border border-border bg-bg-secondary px-2.5 py-1 text-xs font-medium text-text-primary hover:bg-bg-hover disabled:opacity-40"
+                    >
+                      {unstackingId === v.id ? "Unstacking..." : "Unstack"}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   )
 }

@@ -11,6 +11,8 @@ export interface TranscodeProgressEvent {
   /** Absent from a worker that predates it. */
   version_id?: string
   percent: number
+  stage?: string
+  finalize_percent?: number
 }
 
 export interface TranscodeCompleteEvent {

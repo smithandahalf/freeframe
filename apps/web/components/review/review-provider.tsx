@@ -133,7 +133,7 @@ export function ReviewProvider({
           keywords: [],
           project_id: "",
           created_by: "",
-          created_at: "",
+          created_at: streamData?.created_at || "",
           updated_at: "",
           deleted_at: null,
           stream_url: streamData?.url,
@@ -147,7 +147,13 @@ export function ReviewProvider({
                 created_by: "",
                 created_at: "",
                 deleted_at: null,
-                files: [],
+                files: [{
+               duration_seconds: streamData.duration_seconds ?? null,
+               width: streamData.width ?? null,
+               height: streamData.height ?? null,
+               fps: streamData.fps ?? null,
+               file_size_bytes: streamData.file_size_bytes ?? null,
+             } as any],
               }
             : null,
         } as AssetResponse;
@@ -205,7 +211,7 @@ export function ReviewProvider({
             created_by: "",
             created_at: v.created_at,
             deleted_at: null,
-            files: [],
+            files: v.id === data.latest_version?.id ? (data.latest_version?.files ?? []) : [],
           })) as AssetVersion[];
           setVersions(mapped);
           if (mapped.length > 0) setCurrentVersion(mapped[0]);
@@ -265,6 +271,21 @@ export function ReviewProvider({
       // ignore
     }
   }, [assetId, shareToken]);
+
+  useEffect(() => {
+    const isProcessing =
+      asset?.latest_version?.processing_status === "processing" ||
+      asset?.latest_version?.processing_status === "uploading" ||
+      versions.some(
+        (v) => v.processing_status === "processing" || v.processing_status === "uploading",
+      );
+    if (!isProcessing) return;
+
+    const timer = setInterval(() => {
+      fetchAsset();
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [asset?.latest_version?.processing_status, versions, fetchAsset]);
 
   useEffect(() => {
     setIsLoading(true);
