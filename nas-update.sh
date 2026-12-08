@@ -20,6 +20,12 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 
+# Files git writes must be readable by everyone: the images COPY them with
+# their modes, and the Celery containers run as an unprivileged user. DSM's
+# default umask leaves new files owner-only, which crash-loops those workers
+# with "Permission denied" on the first update that touches a file.
+umask 022
+
 BRANCH="${1:-main}"
 REMOTE="origin"
 
@@ -30,6 +36,12 @@ fail() { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
 DOCKER=(docker)
 if ! docker info >/dev/null 2>&1; then
   DOCKER=(sudo docker)
+  # Ask for the password once, now, and keep sudo's ticket fresh while a long
+  # build runs, so no prompt turns up (and times out) halfway through.
+  sudo -v
+  while true; do sleep 60; sudo -n true 2>/dev/null || exit; done &
+  SUDO_KEEPALIVE=$!
+  trap 'kill "$SUDO_KEEPALIVE" 2>/dev/null' EXIT
 fi
 
 # --- compose: Synology may ship the v2 plugin or the docker-compose binary ---
@@ -81,6 +93,13 @@ fi
 say "Checking out $BRANCH"
 git checkout -q -B "$BRANCH" "$REMOTE/$BRANCH"
 git log --oneline -1
+
+# Fix up anything written earlier under the old umask, before it is copied
+# into an image. Only adds read (and directory search) permission.
+say "Making the source readable to the containers"
+if ! chmod -R a+rX apps packages 2>/dev/null; then
+  sudo chmod -R a+rX apps packages
+fi
 
 say "Rebuilding and restarting"
 "${COMPOSE[@]}" up -d --build
