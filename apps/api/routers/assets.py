@@ -1,8 +1,5 @@
+from fastapi import APIRouter, Depends, HTTPException, status, Query, File, UploadFile
 from pydantic import BaseModel
-from uuid import UUID
-from fastapi import File, UploadFile
-import time
-from fastapi import APIRouter, Depends, HTTPException, status, Query
 from sqlalchemy.orm import Session
 from sqlalchemy import func, literal, select
 import os
@@ -17,6 +14,7 @@ from ..models.project import Project, ProjectMember, ProjectRole
 from ..models.share import AssetShare
 from ..models.activity import Mention, Notification, NotificationType
 from ..models.comment import Comment, COMMENT_TREE_MAX_DEPTH
+from ..models.approval import Approval
 from ..schemas.asset import AssetResponse, AssetVersionResponse, AssetVersionChangeResponse, DeletedVersionResponse, AssetUpdate, StreamUrlResponse, MediaFileResponse, DownloadOption
 from ..schemas.notification import AssignmentUpdate
 from ..schemas.verdict import VerdictSummary
@@ -767,33 +765,83 @@ def get_assignment(
     }
 
 
+# ---------------------------------------------------------------------------
+# Fork additions: custom thumbnails, transcode kill/requeue, version stacking.
+#
+# Every route here changes or reveals project content, so each one resolves the
+# asset as live and checks the caller's project role first: editor for anything
+# that writes, the normal asset gate for the read-only worker lookup.
+# ---------------------------------------------------------------------------
+
+# A poster frame is a single JPEG/PNG/WebP. The ceiling stops a direct API
+# caller from storing an arbitrarily large object as every grid card's image.
+THUMBNAIL_MAX_BYTES = 5 * 1024 * 1024
+THUMBNAIL_CONTENT_TYPES = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
+TRANSCODE_QUEUES = ("transcoding", "transcoding_b")
+
+
+def _live_asset(db: Session, asset_id: uuid.UUID) -> Asset:
+    asset = db.query(Asset).filter(Asset.id == asset_id, Asset.deleted_at.is_(None)).first()
+    if not asset:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Asset not found")
+    return asset
+
+
+def _live_version(db: Session, asset_id: uuid.UUID, version_id: uuid.UUID) -> AssetVersion:
+    version = (
+        db.query(AssetVersion)
+        .filter(
+            AssetVersion.id == version_id,
+            AssetVersion.asset_id == asset_id,
+            AssetVersion.deleted_at.is_(None),
+        )
+        .first()
+    )
+    if not version:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Version not found")
+    return version
+
+
+def _editable_asset(db: Session, asset_id: uuid.UUID, user: User) -> Asset:
+    """The live asset, if the caller is at least an editor on its project."""
+    asset = _live_asset(db, asset_id)
+    require_project_role(db, asset.project_id, user, ProjectRole.editor)
+    return asset
+
+
 @router.post("/assets/{asset_id}/versions/{version_id}/thumbnail")
 async def update_version_thumbnail(
-    asset_id: UUID,
-    version_id: UUID,
+    asset_id: uuid.UUID,
+    version_id: uuid.UUID,
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    asset = db.query(Asset).filter(Asset.id == asset_id).first()
-    if not asset:
-        raise HTTPException(status_code=404, detail="Asset not found")
+    """Replace a version's grid/poster thumbnail with an uploaded image."""
+    asset = _editable_asset(db, asset_id, current_user)
+    _live_version(db, asset_id, version_id)
 
-    media_file = (
-        db.query(MediaFile)
-        .join(AssetVersion, MediaFile.version_id == AssetVersion.id)
-        .filter(AssetVersion.id == version_id, AssetVersion.asset_id == asset_id)
-        .first()
-    )
+    ext = THUMBNAIL_CONTENT_TYPES.get((file.content_type or "").split(";")[0].strip().lower())
+    if not ext:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Thumbnail must be one of: {', '.join(THUMBNAIL_CONTENT_TYPES)}",
+        )
+
+    media_file = db.query(MediaFile).filter(MediaFile.version_id == version_id).first()
     if not media_file:
         raise HTTPException(status_code=404, detail="Media file not found")
 
-    content = await file.read()
+    # Read one byte past the ceiling so an oversized body is refused without
+    # holding all of it in memory.
+    content = await file.read(THUMBNAIL_MAX_BYTES + 1)
     if not content:
         raise HTTPException(status_code=400, detail="Empty thumbnail file")
+    if len(content) > THUMBNAIL_MAX_BYTES:
+        raise HTTPException(status_code=413, detail="Thumbnail must be under 5 MB")
 
-    s3_key = f"processed/{asset.project_id}/{asset_id}/{version_id}/thumb_{int(time.time())}.jpg"
-    put_object(s3_key, content, content_type=file.content_type or "image/jpeg")
+    s3_key = f"processed/{asset.project_id}/{asset_id}/{version_id}/thumb_custom_{uuid.uuid4().hex}.{ext}"
+    put_object(s3_key, content, content_type=f"image/{'jpeg' if ext == 'jpg' else ext}")
 
     media_file.s3_key_thumbnail = s3_key
     db.commit()
@@ -808,27 +856,29 @@ class RequeueRequest(BaseModel):
     queue: str = "transcoding_b"
 
 
+def _transcode_redis():
+    from ..services.redis_service import get_redis
+    return get_redis()
+
+
 @router.post("/assets/{asset_id}/versions/{version_id}/kill")
 def kill_version_processing(
-    asset_id: UUID,
-    version_id: UUID,
+    asset_id: uuid.UUID,
+    version_id: uuid.UUID,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    import redis
-    from ..config import settings
+    """Stop a running transcode and mark the version failed."""
     from ..tasks.celery_app import celery_app
-    from ..models.asset import ProcessingStatus
 
-    version = (
-        db.query(AssetVersion)
-        .filter(AssetVersion.id == version_id, AssetVersion.asset_id == asset_id)
-        .first()
-    )
-    if not version:
-        raise HTTPException(status_code=404, detail="Version not found")
+    _editable_asset(db, asset_id, current_user)
+    version = _live_version(db, asset_id, version_id)
+    # Only a transcode in flight can be killed. Marking a ready version failed
+    # would hide a perfectly good cut; an uploading one has nothing to stop yet.
+    if version.processing_status != ProcessingStatus.processing:
+        raise HTTPException(status_code=409, detail="This version is not processing")
 
-    r = redis.from_url(settings.redis_url, decode_responses=True)
+    r = _transcode_redis()
     task_id = r.get(f"transcode_task:{version_id}")
     if task_id:
         celery_app.control.revoke(task_id, terminate=True, signal="SIGKILL")
@@ -841,29 +891,25 @@ def kill_version_processing(
 
 @router.post("/assets/{asset_id}/versions/{version_id}/requeue")
 def requeue_version_processing(
-    asset_id: UUID,
-    version_id: UUID,
+    asset_id: uuid.UUID,
+    version_id: uuid.UUID,
     body: RequeueRequest,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    import redis
-    from ..config import settings
+    """Restart a version's transcode, optionally on the other worker queue."""
     from ..tasks.celery_app import celery_app, dispatch_transcode
-    from ..models.asset import ProcessingStatus
 
-    if body.queue not in ("transcoding", "transcoding_b"):
+    if body.queue not in TRANSCODE_QUEUES:
         raise HTTPException(status_code=400, detail="Invalid worker queue")
 
-    version = (
-        db.query(AssetVersion)
-        .filter(AssetVersion.id == version_id, AssetVersion.asset_id == asset_id)
-        .first()
-    )
-    if not version:
-        raise HTTPException(status_code=404, detail="Version not found")
+    _editable_asset(db, asset_id, current_user)
+    version = _live_version(db, asset_id, version_id)
+    # Until the upload completes there is no original to transcode.
+    if version.processing_status == ProcessingStatus.uploading:
+        raise HTTPException(status_code=409, detail="This version is still uploading")
 
-    r = redis.from_url(settings.redis_url, decode_responses=True)
+    r = _transcode_redis()
     old_task_id = r.get(f"transcode_task:{version_id}")
     if old_task_id:
         celery_app.control.revoke(old_task_id, terminate=True, signal="SIGKILL")
@@ -877,42 +923,70 @@ def requeue_version_processing(
 
 @router.get("/assets/{asset_id}/versions/{version_id}/worker")
 def get_version_worker(
-    asset_id: UUID,
-    version_id: UUID,
+    asset_id: uuid.UUID,
+    version_id: uuid.UUID,
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    import redis
-    from ..config import settings
+    """Which transcode queue a version was last sent to."""
+    asset = _live_asset(db, asset_id)
+    require_asset_access(db, asset, current_user)
+    _live_version(db, asset_id, version_id)
 
-    r = redis.from_url(settings.redis_url, decode_responses=True)
-    queue = r.get(f"transcode_queue:{version_id}") or "transcoding_b"
+    queue = _transcode_redis().get(f"transcode_queue:{version_id}") or "transcoding_b"
     return {"queue": queue}
 
 
 class StackAssetsRequest(BaseModel):
-    source_asset_ids: list[UUID]
+    source_asset_ids: list[uuid.UUID]
+
+
+def _move_version(db: Session, version: AssetVersion, to_asset_id: uuid.UUID, number: int) -> None:
+    """Re-home a version and everything filed under its asset id.
+
+    Comments and verdicts carry the asset id as well as the version id, and the
+    asset's comment and approval views filter on the asset id, so a version
+    moved without them would arrive with an empty thread.
+    """
+    version.asset_id = to_asset_id
+    version.version_number = number
+    db.query(Comment).filter(Comment.version_id == version.id).update(
+        {Comment.asset_id: to_asset_id}, synchronize_session=False,
+    )
+    db.query(Approval).filter(Approval.version_id == version.id).update(
+        {Approval.asset_id: to_asset_id}, synchronize_session=False,
+    )
+    db.flush()
 
 
 @router.post("/assets/{asset_id}/stack")
 def stack_assets(
-    asset_id: UUID,
+    asset_id: uuid.UUID,
     body: StackAssetsRequest,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    target = db.query(Asset).filter(Asset.id == asset_id, Asset.deleted_at.is_(None)).first()
-    if not target:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Asset not found")
-    require_asset_access(db, target, current_user)
-    for src_id in body.source_asset_ids:
+    """Move every live version of the source assets onto this asset, in order.
+
+    Moved versions take the next numbers from the target's counter
+    (`next_version_number`), the same as an upload, so numbers never collide
+    with the target's soft-deleted versions and never get reused.
+    """
+    target = _editable_asset(db, asset_id, current_user)
+    sources = []
+    for src_id in dict.fromkeys(body.source_asset_ids):
         if src_id == asset_id:
             continue
-        src = db.query(Asset).filter(Asset.id == src_id, Asset.deleted_at.is_(None)).first()
-        if not src:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Source asset not found")
-        require_asset_access(db, src, current_user)
+        src = _live_asset(db, src_id)
         if src.project_id != target.project_id:
             raise HTTPException(status_code=400, detail="Assets must be in the same project")
+        if src.asset_type != target.asset_type:
+            raise HTTPException(status_code=400, detail="Only assets of the same type can be stacked")
+        sources.append(src)
+    if not sources:
+        raise HTTPException(status_code=400, detail="Choose at least one other asset to stack")
+
+    for src in sources:
         versions = (
             db.query(AssetVersion)
             .filter(AssetVersion.asset_id == src.id, AssetVersion.deleted_at.is_(None))
@@ -920,14 +994,7 @@ def stack_assets(
             .all()
         )
         for v in versions:
-            v.asset_id = target.id
-            live_count = (
-                db.query(AssetVersion)
-                .filter(AssetVersion.asset_id == target.id, AssetVersion.deleted_at.is_(None))
-                .count()
-            )
-            v.version_number = live_count + 1
-            db.flush()
+            _move_version(db, v, target.id, next_version_number(db, target.id))
         src.deleted_at = datetime.now(timezone.utc)
     db.commit()
     return {"status": "ok"}
@@ -935,22 +1002,19 @@ def stack_assets(
 
 @router.post("/assets/{asset_id}/versions/{version_id}/unstack")
 def unstack_version(
-    asset_id: UUID,
-    version_id: UUID,
+    asset_id: uuid.UUID,
+    version_id: uuid.UUID,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    target = db.query(Asset).filter(Asset.id == asset_id, Asset.deleted_at.is_(None)).first()
-    if not target:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Asset not found")
-    require_asset_access(db, target, current_user)
-    version = db.query(AssetVersion).filter(
-        AssetVersion.id == version_id,
-        AssetVersion.asset_id == asset_id,
-        AssetVersion.deleted_at.is_(None),
-    ).first()
-    if not version:
-        raise HTTPException(status_code=404, detail="Version not found")
+    """Split one version off into a new asset of its own, as its v1.
+
+    The versions left behind keep their numbers. Renumbering them would make a
+    "v3" in an exported marker list or a share URL name a different cut, and
+    could collide with a soft-deleted version under the unique constraint.
+    """
+    target = _editable_asset(db, asset_id, current_user)
+    version = _live_version(db, asset_id, version_id)
 
     other_count = db.query(AssetVersion).filter(
         AssetVersion.asset_id == asset_id,
@@ -966,22 +1030,12 @@ def unstack_version(
         name=target.name,
         asset_type=target.asset_type,
         created_by=current_user.id,
+        last_version_number=1,
     )
     db.add(new_asset)
     db.flush()
 
-    version.asset_id = new_asset.id
-    version.version_number = 1
-    db.flush()
-
-    remaining = (
-        db.query(AssetVersion)
-        .filter(AssetVersion.asset_id == asset_id, AssetVersion.deleted_at.is_(None))
-        .order_by(AssetVersion.version_number.asc())
-        .all()
-    )
-    for idx, rem in enumerate(remaining, start=1):
-        rem.version_number = idx
+    _move_version(db, version, new_asset.id, 1)
 
     db.commit()
     return {"status": "ok", "new_asset_id": str(new_asset.id)}
