@@ -14,7 +14,6 @@
 #
 # In .env.prod set:
 #   S3_STORAGE=minio
-#   S3_ENDPOINT=http://minio:9000
 #   S3_ACCESS_KEY / S3_SECRET_KEY = strong values
 #   S3_BUCKET = lowercase letters, digits and hyphens only (no underscores)
 #   S3_PUBLIC_ENDPOINT = the address the BROWSER uses to reach storage, because
@@ -22,7 +21,6 @@
 #       * https://<STORAGE_DOMAIN> with STORAGE_ROUTED=true (Traefik routes
 #         STORAGE_DOMAIN to Silo over HTTPS; needs docker-compose.https.yml, a
 #         DNS record for STORAGE_DOMAIN, and ports 80 and 443 open), or
-#       * http://<this host>:9000 with STORAGE_PORT_BIND=0.0.0.0:9000 for an
 #         HTTP-only install (open port 9000 to the browsers that use FreeFrame).
 #   FRONTEND_URL must be the exact origin people browse to; the app sets the
 #   bucket's CORS rules from it and from CORS_ALLOW_ORIGINS, and Silo enforces
@@ -34,7 +32,6 @@
 #                                 HTTP-mode install never asks Let's Encrypt for
 #                                 a certificate.
 #   STORAGE_DOMAIN=storage.invalid  e.g. storage.review.example.com
-#   STORAGE_PORT_BIND=127.0.0.1:9000  where the S3 port is published on the
 #                                 host. The console (9001) is never published.
 #
 # An existing miniodata volume from the old minio/minio image opens as is.
@@ -50,7 +47,6 @@ services:
     volumes:
       - miniodata:/data
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -70,7 +66,6 @@ services:
         condition: service_healthy
     entrypoint: >
       /bin/sh -c "
-      mc alias set local http://minio:9000 $${S3_ACCESS_KEY} $${S3_SECRET_KEY} &&
       mc mb --ignore-existing local/$${S3_BUCKET}
       "
 
