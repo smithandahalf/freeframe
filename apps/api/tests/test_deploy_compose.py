@@ -249,9 +249,10 @@ def test_storage_file_matches_commented_block():
         "MINIO_ROOT_USER": "${S3_ACCESS_KEY}",
         "MINIO_ROOT_PASSWORD": "${S3_SECRET_KEY}",
     }
-    # Only the S3 port, and only where STORAGE_PORT_BIND says. The console
-    # (9001) is never published.
-    assert minio["ports"] == ["${STORAGE_PORT_BIND:-127.0.0.1:9000}:9000"]
+    # Fork (Synology NAS): Silo publishes no port at all. Traefik owns host
+    # port 9000 and reaches Silo over the compose network through its `s3`
+    # entrypoint. The console (9001) is never published either.
+    assert "ports" not in minio
     assert minio["healthcheck"]["test"] == [
         "CMD",
         "curl",
@@ -265,8 +266,10 @@ def test_storage_file_matches_commented_block():
         labels["traefik.http.routers.minio.rule"]
         == "Host(`${STORAGE_DOMAIN:-storage.invalid}`)"
     )
-    assert labels["traefik.http.routers.minio.entrypoints"] == "websecure"
-    assert labels["traefik.http.routers.minio.tls.certresolver"] == "letsencrypt"
+    # Fork: storage is routed through the `s3` entrypoint without a
+    # certificate resolver (TLS ends at the Cloudflare tunnel).
+    assert labels["traefik.http.routers.minio.entrypoints"] == "s3"
+    assert "traefik.http.routers.minio.tls.certresolver" not in labels
     assert labels["traefik.http.services.minio.loadbalancer.server.port"] == "9000"
 
     init = services["minio-init"]
