@@ -105,6 +105,22 @@ class Settings(BaseSettings):
     stuck_processing_timeout_hours: int = 6
     stale_upload_timeout_hours: int = 24
 
+    # Speech-to-text (fork). Transcription runs on a separate Whisper worker
+    # (workers/transcriber, on the Mac Studio) that consumes `transcription_queue`.
+    # Off by default: with no such worker running, queued jobs would only time out.
+    transcription_enabled: bool = False
+    transcription_queue: str = "transcription"
+    # Model the worker should load; the worker maps it to its backend's name.
+    whisper_model: str = "large-v3-turbo"
+    # Language hint (ISO 639-1, e.g. "en"); empty = let Whisper detect it.
+    whisper_language: str = ""
+    # New versions that finish transcoding are transcribed automatically when
+    # this is on; older ones only when someone presses Transcribe.
+    transcription_auto: bool = True
+    # A job not answered in this long is marked failed so it can be retried
+    # (the worker was off, or crashed mid-job). Minutes.
+    transcription_timeout_minutes: int = 360
+
     # Retention GC: rows soft-deleted (deleted_at) longer than this are hard-deleted and their
     # S3 objects reclaimed. Days. 0 (or negative) DISABLES the sweep (matches the reaper convention).
     soft_delete_retention_days: int = 30

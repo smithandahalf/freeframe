@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Transcripts and captions (fork).** Video and audio versions can be transcribed with Whisper on a separate worker (`workers/transcriber`, made for a Mac with Apple Silicon so it runs on the GPU). The review page gains a **Transcript** tab: click a line to jump there, search, follow along as it plays, show captions over the picture, and export SRT or WebVTT. New versions are transcribed automatically once `TRANSCRIPTION_ENABLED=true`; older ones have a Transcribe button (editors). The worker only receives a short-lived download link, never database or storage credentials.
+
 ### Changed
 - **A reply sent with `parent_id` to `POST /assets/{asset_id}/comments` takes its parent's version.** `version_id` still has to name a live version of the asset, but the reply is filed under the version of the comment it answers, as `POST /assets/{asset_id}/comments/{comment_id}/replies` and share-link replies already were. This came with v1.23.0 (#615) and was not noted there. (#672, #677 by @Lennart-Pingpong)
 
