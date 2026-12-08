@@ -1,0 +1,116 @@
+"""FreeFrame Whisper worker.
+
+A standalone Celery worker with one task, `freeframe.transcribe_audio`. The
+FreeFrame API sends it a presigned link to a version's audio; it extracts the
+audio with FFmpeg, runs Whisper, and returns the segments. FreeFrame attached a
+callback to the job, so the result travels back to the NAS on its own.
+
+It never sees FreeFrame's database or storage credentials: only the Redis URL
+(to receive jobs) and short-lived download links.
+
+Backend: MLX (Apple GPU) on Apple Silicon, faster-whisper (CPU) elsewhere.
+
+Run:  celery -A worker worker -Q transcription -c 1 --loglevel=info
+Env:  FREEFRAME_REDIS_URL   redis://[:password@]nas-address:6379/0  (required)
+      WHISPER_BACKEND       mlx | faster-whisper   (default: mlx on Apple Silicon)
+"""
+import logging
+import os
+import platform
+import shutil
+import subprocess
+import tempfile
+import time
+
+from celery import Celery
+
+log = logging.getLogger("freeframe.transcriber")
+
+REDIS_URL = os.environ.get("FREEFRAME_REDIS_URL", "").strip()
+if not REDIS_URL:
+    raise SystemExit("FREEFRAME_REDIS_URL is not set (see ~/.freeframe-transcriber.env)")
+
+APPLE_SILICON = platform.system() == "Darwin" and platform.machine() == "arm64"
+BACKEND = os.environ.get("WHISPER_BACKEND") or ("mlx" if APPLE_SILICON else "faster-whisper")
+
+# FreeFrame names a model generically; each backend publishes it under its own name.
+MLX_REPOS = {
+    "tiny": "mlx-community/whisper-tiny-mlx",
+    "base": "mlx-community/whisper-base-mlx",
+    "small": "mlx-community/whisper-small-mlx",
+    "medium": "mlx-community/whisper-medium-mlx",
+    "large-v3": "mlx-community/whisper-large-v3-mlx",
+    "large-v3-turbo": "mlx-community/whisper-large-v3-turbo",
+}
+DEFAULT_MODEL = "large-v3-turbo"
+# A long feature at large-v3 on CPU can take hours; anything past this is stuck.
+JOB_TIME_LIMIT = int(os.environ.get("TRANSCRIBE_TIME_LIMIT_SECONDS", str(5 * 3600)))
+
+app = Celery("freeframe_transcriber", broker=REDIS_URL)
+app.conf.update(
+    task_serializer="json",
+    accept_content=["json"],
+    result_serializer="json",
+    task_ignore_result=True,
+    # One job at a time holds the GPU; don't reserve the next one meanwhile.
+    worker_prefetch_multiplier=1,
+    task_acks_late=True,
+    task_reject_on_worker_lost=True,
+    # A job may run for hours: keep Redis from handing it to a second worker.
+    broker_transport_options={"visibility_timeout": JOB_TIME_LIMIT + 3600},
+    broker_connection_retry_on_startup=True,
+)
+
+
+def _extract_audio(url: str, out_path: str) -> None:
+    """16 kHz mono WAV, which is what Whisper works on."""
+    ffmpeg = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
+    proc = subprocess.run(
+        [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+         "-i", url, "-vn", "-ac", "1", "-ar", "16000", "-f", "wav", out_path],
+        capture_output=True, text=True, timeout=JOB_TIME_LIMIT,
+    )
+    if proc.returncode != 0:
+        # Never echo the URL back: it is a working download link.
+        msg = (proc.stderr or "").replace(url, "<link>").strip().splitlines()
+        raise RuntimeError("FFmpeg could not read the audio: " + (msg[-1] if msg else f"exit {proc.returncode}"))
+
+
+_faster_models: dict = {}
+
+
+def _transcribe(path: str, model: str, language: str | None) -> dict:
+    if BACKEND == "mlx":
+        import mlx_whisper
+
+        repo = MLX_REPOS.get(model, model if "/" in model else MLX_REPOS[DEFAULT_MODEL])
+        out = mlx_whisper.transcribe(path, path_or_hf_repo=repo, language=language, verbose=None)
+        segments = [{"start": s["start"], "end": s["end"], "text": s["text"]} for s in out.get("segments", [])]
+        return {"language": out.get("language"), "model": repo, "segments": segments}
+
+    from faster_whisper import WhisperModel
+
+    name = model or DEFAULT_MODEL
+    if name not in _faster_models:
+        _faster_models[name] = WhisperModel(name, device="auto", compute_type="int8")
+    segs, info = _faster_models[name].transcribe(path, language=language, vad_filter=True)
+    segments = [{"start": s.start, "end": s.end, "text": s.text} for s in segs]
+    return {"language": info.language, "model": f"faster-whisper/{name}", "segments": segments}
+
+
+@app.task(name="freeframe.transcribe_audio", time_limit=JOB_TIME_LIMIT + 600, soft_time_limit=JOB_TIME_LIMIT)
+def transcribe_audio(audio_url: str, model: str = DEFAULT_MODEL, language: str | None = None) -> dict:
+    """Always returns a dict, never raises: FreeFrame's callback only runs on a
+    return, so a failure has to come back as {"error": ...} to be seen."""
+    started = time.monotonic()
+    try:
+        with tempfile.TemporaryDirectory(prefix="ff-whisper-") as tmp:
+            wav = os.path.join(tmp, "audio.wav")
+            _extract_audio(audio_url, wav)
+            result = _transcribe(wav, model or DEFAULT_MODEL, language or None)
+        log.info("Transcribed %d segments in %.0fs with %s",
+                 len(result["segments"]), time.monotonic() - started, result["model"])
+        return result
+    except Exception as exc:  # noqa: BLE001 - reported to FreeFrame instead
+        log.exception("Transcription failed")
+        return {"error": f"{type(exc).__name__}: {exc}"[:2000]}

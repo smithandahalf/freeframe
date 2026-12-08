@@ -20,6 +20,7 @@ celery_app = Celery(
         "apps.api.tasks.cleanup_tasks",
         "apps.api.tasks.storage_tasks",
         "apps.api.tasks.webhook_tasks",
+        "apps.api.tasks.transcription_tasks",
     ],
 )
 
@@ -43,6 +44,7 @@ celery_app.conf.update(
         Queue("default"),
         Queue("transcoding"),
         Queue("transcoding_b"),
+        Queue("transcription"),  # Whisper worker (workers/transcriber), outside this stack
         Queue("email_high"),   # Magic codes, invites - immediate
         Queue("email_low"),    # Mentions, comments - can be delayed
         Queue("maintenance"),  # Housekeeping - long, I/O heavy, latency-insensitive
@@ -68,6 +70,10 @@ celery_app.conf.update(
         # is a full FFmpeg re-encode, so it belongs with the other transcoding
         # work rather than behind an hour-long bucket sweep.
         "apply_watermark": {"queue": "transcoding"},
+        # Transcription (fork): the sweep is housekeeping; the Whisper worker's
+        # callback is a quick write, kept off the hourly sweeps' queue.
+        "dispatch_pending_transcriptions": {"queue": "maintenance"},
+        "save_transcript": {"queue": "transcoding"},
         # Its own queue, consumed by the `webhook_worker` service alone, so a slow
         # or dead endpoint never holds a transcode, an email, or a housekeeping
         # slot and the queue can be scaled apart.
@@ -103,6 +109,10 @@ celery_app.conf.beat_schedule = {
     "cleanup-soft-deleted": {
         "task": "cleanup_soft_deleted",
         "schedule": crontab(minute=0, hour=3),  # daily at 03:00 UTC
+    },
+    "dispatch-pending-transcriptions": {
+        "task": "dispatch_pending_transcriptions",
+        "schedule": crontab(minute="*/2"),  # no-op unless TRANSCRIPTION_ENABLED
     },
     "sweep-orphan-s3": {
         "task": "sweep_orphan_s3",

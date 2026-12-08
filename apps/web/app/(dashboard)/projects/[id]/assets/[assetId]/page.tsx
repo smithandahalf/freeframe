@@ -15,6 +15,7 @@ import { AnnotationOverlay } from '@/components/review/annotation-overlay'
 import { CommentPanel } from '@/components/review/comment-panel'
 import { CommentInput } from '@/components/review/comment-input'
 import { VersionSwitcher } from '@/components/review/version-switcher'
+import { TranscriptPanel, CaptionsOverlay } from '@/components/review/transcript-panel'
 import { VERDICT_ROW_CLASS, VerdictControls } from '@/components/review/verdict-controls'
 import { ShareDialog } from '@/components/review/share-dialog'
 import { CompareOverlay } from '@/components/review/compare/compare-overlay'
@@ -87,7 +88,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
       .catch(() => {})
   }, [asset?.id, currentVersion?.id])
   const [annotationData, setAnnotationData] = useState<Record<string, unknown> | null>(null)
-  const [activeTab, setActiveTab] = useState<'comments' | 'fields'>('comments')
+  const [activeTab, setActiveTab] = useState<'comments' | 'fields' | 'transcript'>('comments')
   // Open on a desktop-width viewport, closed on a phone. A 360px sidebar on a
   // 390px screen left roughly 30px for the video (#331). The share screen has
   // always done this; the project page never did.
@@ -469,6 +470,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
             overlay={
               <>
                 <AnnotationOverlay key={focusedCommentId ?? 'none'} />
+                {currentVersion && <CaptionsOverlay assetId={asset.id} versionId={currentVersion.id} />}
                 {isDrawingMode && (
                   <AnnotationCanvas
                     onSave={(data) => setAnnotationData(data)}
@@ -514,6 +516,8 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
 
   // The comment panel's pieces are defined once and rendered by either the
   // desktop sidebar or the mobile sheet, so the two surfaces cannot drift.
+  const hasTimeline = asset?.asset_type === 'video' || asset?.asset_type === 'audio'
+
   const panelTabs = (
     <>
       {/* Tabs (Frame.io pill style) */}
@@ -541,6 +545,19 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
           >
             Fields
           </button>
+          {hasTimeline && (
+            <button
+              onClick={() => setActiveTab('transcript')}
+              className={cn(
+                'flex-1 py-1.5 text-[13px] font-medium rounded-md transition-all',
+                activeTab === 'transcript'
+                  ? 'bg-bg-hover text-text-primary shadow-sm'
+                  : 'text-text-tertiary hover:text-text-secondary',
+              )}
+            >
+              Transcript
+            </button>
+          )}
         </div>
       </div>
     </>
@@ -783,6 +800,16 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
       </div>
     </div>
   )
+
+  const transcriptBody = currentVersion && hasTimeline ? (
+    <TranscriptPanel
+      key={currentVersion.id}
+      assetId={asset.id}
+      versionId={currentVersion.id}
+      canRequest={canDeleteVersion}
+    />
+  ) : null
+  const sidePanelBody = activeTab === 'transcript' && transcriptBody ? transcriptBody : fieldsBody
 
 
   return (
@@ -1027,7 +1054,7 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
                   {commentInputNode}
                 </>
               ) : (
-                fieldsBody
+                sidePanelBody
               )}
             </div>
           </div>
@@ -1053,7 +1080,7 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
           composer={activeTab === 'comments' ? commentInputNode : undefined}
         >
           {panelTabs}
-          {activeTab === 'comments' ? commentPanelNode : fieldsBody}
+          {activeTab === 'comments' ? commentPanelNode : sidePanelBody}
         </MobileCommentSheet>
       )}
       </>
