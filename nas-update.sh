@@ -36,6 +36,12 @@ fail() { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
 DOCKER=(docker)
 if ! docker info >/dev/null 2>&1; then
   DOCKER=(sudo docker)
+  # Ask for the password once, now, and keep sudo's ticket fresh while a long
+  # build runs, so no prompt turns up (and times out) halfway through.
+  sudo -v
+  while true; do sleep 60; sudo -n true 2>/dev/null || exit; done &
+  SUDO_KEEPALIVE=$!
+  trap 'kill "$SUDO_KEEPALIVE" 2>/dev/null' EXIT
 fi
 
 # --- compose: Synology may ship the v2 plugin or the docker-compose binary ---
