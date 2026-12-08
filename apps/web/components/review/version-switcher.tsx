@@ -205,10 +205,11 @@ export function VersionSwitcher({
     try {
       await api.post(`/assets/${target.asset_id}/versions/${target.id}/unstack`)
       await mutate(() => true)
+      // The versions left behind keep their numbers (the API no longer
+      // renumbers them), so a "v3" in a share link or marker export stays v3.
       const remaining = sorted
         .filter((v) => v.id !== target.id)
         .sort((a, b) => a.version_number - b.version_number)
-        .map((v, idx) => ({ ...v, version_number: idx + 1 }))
       const updatedCurrent = remaining.find((v) => v.id === currentVersion?.id) ?? remaining[0] ?? null
       if (updatedCurrent) {
         useReviewStore.getState().setCurrentVersion(updatedCurrent)
