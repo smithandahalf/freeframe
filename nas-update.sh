@@ -20,6 +20,12 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 
+# Files git writes must be readable by everyone: the images COPY them with
+# their modes, and the Celery containers run as an unprivileged user. DSM's
+# default umask leaves new files owner-only, which crash-loops those workers
+# with "Permission denied" on the first update that touches a file.
+umask 022
+
 BRANCH="${1:-main}"
 REMOTE="origin"
 
@@ -81,6 +87,13 @@ fi
 say "Checking out $BRANCH"
 git checkout -q -B "$BRANCH" "$REMOTE/$BRANCH"
 git log --oneline -1
+
+# Fix up anything written earlier under the old umask, before it is copied
+# into an image. Only adds read (and directory search) permission.
+say "Making the source readable to the containers"
+if ! chmod -R a+rX apps packages 2>/dev/null; then
+  sudo chmod -R a+rX apps packages
+fi
 
 say "Rebuilding and restarting"
 "${COMPOSE[@]}" up -d --build
