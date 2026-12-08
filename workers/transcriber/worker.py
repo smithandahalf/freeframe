@@ -62,12 +62,33 @@ app.conf.update(
 )
 
 
+def _ca_bundle() -> str | None:
+    """A CA certificate file for FFmpeg's TLS.
+
+    Homebrew's FFmpeg links its own OpenSSL, which does not read the macOS
+    keychain and, on some installs, finds no CA store at all, so every https
+    link fails with "certificate verify failed". Hand it a bundle explicitly.
+    """
+    candidates = [os.environ.get("SSL_CERT_FILE")]
+    try:
+        import certifi
+        candidates.append(certifi.where())
+    except ImportError:
+        pass
+    candidates += ["/opt/homebrew/etc/ca-certificates/cert.pem", "/etc/ssl/cert.pem"]
+    return next((c for c in candidates if c and os.path.isfile(c)), None)
+
+
 def _extract_audio(url: str, out_path: str) -> None:
     """16 kHz mono WAV, which is what Whisper works on."""
     ffmpeg = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
+    tls = []
+    ca = _ca_bundle()
+    if ca and url.startswith("https://"):
+        tls = ["-ca_file", ca]
     proc = subprocess.run(
         [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
-         "-i", url, "-vn", "-ac", "1", "-ar", "16000", "-f", "wav", out_path],
+         *tls, "-i", url, "-vn", "-ac", "1", "-ar", "16000", "-f", "wav", out_path],
         capture_output=True, text=True, timeout=JOB_TIME_LIMIT,
     )
     if proc.returncode != 0:
