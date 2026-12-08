@@ -173,6 +173,9 @@ describe('VersionSwitcher ⋯ menu (#419)', () => {
     await u.keyboard('{ArrowDown}')
     await waitFor(() => expect(document.activeElement).toHaveAttribute('aria-label', 'Actions for v1'))
     await u.keyboard('{ArrowRight}')
+    await waitFor(() => expect(document.activeElement).toHaveTextContent('Unstack version'))
+    // Unstack comes first in ⋯ when there is another version to keep.
+    await u.keyboard('{ArrowDown}')
     await waitFor(() => expect(document.activeElement).toHaveTextContent('Delete version'))
     // Left closes the ⋯ alone, Escape the whole menu, back to the trigger.
     await u.keyboard('{ArrowLeft}')
@@ -188,6 +191,9 @@ describe('VersionSwitcher ⋯ menu (#419)', () => {
     await waitFor(() => expect(document.activeElement).toHaveTextContent('v1'))
     await u.keyboard('{ArrowDown}')
     await u.keyboard('{ArrowRight}')
+    await waitFor(() => expect(document.activeElement).toHaveTextContent('Unstack version'))
+    // Unstack comes first in ⋯ when there is another version to keep.
+    await u.keyboard('{ArrowDown}')
     await waitFor(() => expect(document.activeElement).toHaveTextContent('Delete version'))
     await u.keyboard('{Enter}')
     expect(await screen.findByRole('dialog')).toHaveTextContent('Delete v1?')
@@ -238,7 +244,7 @@ describe('VersionSwitcher ⋯ menu (#419)', () => {
     for (const key of ['{Enter}', ' ']) {
       screen.getByRole('menuitem', { name: 'Actions for v1' }).focus()
       await u.keyboard(key)
-      await waitFor(() => expect(document.activeElement).toHaveTextContent('Delete version'))
+      await waitFor(() => expect(document.activeElement).toHaveTextContent('Unstack version'))
       await u.keyboard('{ArrowLeft}')
       await waitFor(() => expect(screen.getAllByRole('menu')).toHaveLength(1))
     }

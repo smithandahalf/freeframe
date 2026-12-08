@@ -24,7 +24,11 @@ vi.mock('@/stores/view-store', () => ({
   }),
 }))
 // FolderCard asks for thumbnails; nothing here needs them.
-vi.mock('swr', () => ({ default: () => ({ data: undefined }) }))
+vi.mock('swr', () => ({
+  default: () => ({ data: undefined }),
+  // The grid revalidates every SWR key after a stack or unstack.
+  useSWRConfig: () => ({ mutate: vi.fn() }),
+}))
 
 function makeAsset(n: number): Asset {
   return {

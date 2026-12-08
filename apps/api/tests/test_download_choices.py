@@ -27,6 +27,10 @@ def _media_file(**overrides):
         s3_key_thumbnail=None,
         original_filename="Hero Spot.mov",
         file_size_bytes=5_000_000_000,
+        # The share stream response reports the picture size and rate too.
+        width=None,
+        height=None,
+        fps=None,
     )
     fields.update(overrides)
     return SimpleNamespace(**fields)
@@ -276,6 +280,7 @@ def _share_asset():
     asset.name = "Hero Spot"
     asset.asset_type = AssetType.video
     asset.project_id = uuid.uuid4()
+    asset.created_at = None
     return asset
 
 

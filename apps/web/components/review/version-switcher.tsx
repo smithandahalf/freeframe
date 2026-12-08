@@ -126,6 +126,8 @@ export function VersionSwitcher({
 
   // Asked again after each delete or restore, by bumping the revision.
   const [deletedRevision, setDeletedRevision] = React.useState(0)
+  // Before any early return: hooks must run in the same order on every render.
+  const { mutate } = useSWRConfig()
   const refreshDeleted = () => setDeletedRevision((n) => n + 1)
   React.useEffect(() => {
     if (!canDelete || !assetId) return
@@ -197,9 +199,6 @@ export function VersionSwitcher({
       ? versionStatusConfig[latestStatus]
       : null
 
-  // Live and deleted versions in one list, by number. A deleted one is only
-  // there to be restored, so it is listed for those who may restore it.
-  const { mutate } = useSWRConfig()
 
   async function unstack(target: AssetVersion) {
     try {
@@ -222,6 +221,8 @@ export function VersionSwitcher({
     }
   }
 
+  // Live and deleted versions in one list, by number. A deleted one is only
+  // there to be restored, so it is listed for those who may restore it.
   const shownDeleted = canDelete ? deleted.filter((d) => !sorted.some((v) => v.id === d.id)) : []
   const rows: Row[] = [
     ...sorted.map((version): Row => ({ kind: 'live', version })),
