@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# ============================================================
+# nas-update.sh - deploy a branch of this fork on the Synology NAS
+# ============================================================
+# Usage, from the repo folder on the NAS:
+#   ./nas-update.sh                 # update to the newest main
+#   ./nas-update.sh feat/something  # test a branch Claude pushed
+#
+# What it does:
+#   1. fetches from origin (smithandahalf/freeframe)
+#   2. checks out the branch at exactly what is on GitHub
+#   3. rebuilds and restarts every service with ONE consistent command
+#      (same compose files and the same env file for all containers)
+#
+# It never commits, pushes, or touches docker-compose.yml,
+# docker-compose.override.yml or .env.prod (those are local to the NAS).
+# It stops instead of overwriting anything you changed by hand.
+# ============================================================
+set -euo pipefail
+
+cd "$(dirname "$0")"
+
+BRANCH="${1:-main}"
+REMOTE="origin"
+
+say()  { printf '\n==> %s\n' "$*"; }
+fail() { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
+
+# --- docker: use sudo only when the current user can't reach the daemon ---
+DOCKER=(docker)
+if ! docker info >/dev/null 2>&1; then
+  DOCKER=(sudo docker)
+fi
+
+# --- compose: Synology may ship the v2 plugin or the docker-compose binary ---
+if "${DOCKER[@]}" compose version >/dev/null 2>&1; then
+  COMPOSE=("${DOCKER[@]}" compose)
+elif command -v docker-compose >/dev/null 2>&1; then
+  if [ "${DOCKER[0]}" = "sudo" ]; then COMPOSE=(sudo docker-compose); else COMPOSE=(docker-compose); fi
+else
+  fail "neither 'docker compose' nor 'docker-compose' is available"
+fi
+
+# --- the same files for every service, every time ---
+[ -f .env.prod ] || fail ".env.prod not found in $(pwd)"
+COMPOSE+=(--env-file .env.prod)
+for f in docker-compose.yml docker-compose.storage.yml docker-compose.override.yml; do
+  if [ -f "$f" ]; then
+    COMPOSE+=(-f "$f")
+  elif [ "$f" = docker-compose.yml ]; then
+    fail "docker-compose.yml not found in $(pwd)"
+  fi
+done
+
+# --- refuse to run over hand edits to tracked files ---
+if ! git diff --quiet || ! git diff --cached --quiet; then
+  git status --short --untracked-files=no
+  fail "tracked files above are changed or missing on the NAS.
+       Code changes belong on GitHub now, not here. To put the folder back
+       to exactly what is committed, run:   git restore --staged --worktree .
+       (that leaves docker-compose.yml, the override and .env.prod alone)"
+fi
+
+say "Fetching $REMOTE"
+git fetch --prune "$REMOTE"
+
+git rev-parse --verify --quiet "refs/remotes/$REMOTE/$BRANCH" >/dev/null \
+  || fail "no branch '$BRANCH' on $REMOTE. Branches there:
+$(git branch -r --list "$REMOTE/*" | sed 's/^/       /')"
+
+# --- don't throw away commits that only exist on the NAS ---
+if git rev-parse --verify --quiet "refs/heads/$BRANCH" >/dev/null; then
+  LOCAL_ONLY="$(git rev-list "$REMOTE/$BRANCH..$BRANCH")"
+  if [ -n "$LOCAL_ONLY" ]; then
+    git log --oneline "$REMOTE/$BRANCH..$BRANCH"
+    fail "the commits above are on the NAS's '$BRANCH' but not on GitHub.
+       Push them or move them to another branch before updating."
+  fi
+fi
+
+say "Checking out $BRANCH"
+git checkout -q -B "$BRANCH" "$REMOTE/$BRANCH"
+git log --oneline -1
+
+say "Rebuilding and restarting"
+"${COMPOSE[@]}" up -d --build
+
+say "Status"
+"${COMPOSE[@]}" ps
+
+say "Done: running $BRANCH at $(git rev-parse --short HEAD)"
+echo "    Logs if something looks wrong:  ${COMPOSE[*]} logs --tail=100 api"
