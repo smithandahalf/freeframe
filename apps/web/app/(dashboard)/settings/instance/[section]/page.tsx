@@ -363,6 +363,7 @@ export default function InstancePage() {
       {tab === "settings" && <InstanceSettingsTab />}
       {tab === "branding" && <BrandingTab />}
       {tab === "storage" && <StorageTab />}
+      {tab === "users" && <VersionUpdatesCard />}
 
       {/* User management */}
       {tab === "users" && (
@@ -588,6 +589,134 @@ export default function InstancePage() {
         error={deleteError}
         onConfirm={handleDelete}
       />
+    </div>
+  );
+}
+
+
+function VersionUpdatesCard() {
+  const [data, setData] = React.useState<{
+    status?: string;
+    aheadBy?: number;
+    behindBy?: number;
+    compareUrl?: string;
+    commits?: { sha: string; message: string }[];
+    error?: string;
+  } | null>(null);
+  const [loading, setLoading] = React.useState(false);
+  const [showCmds, setShowCmds] = React.useState(false);
+  const [copiedKey, setCopiedKey] = React.useState<string | null>(null);
+
+  const checkUpdates = React.useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await fetch("/api/version-check", { cache: "no-store" });
+      const json = await res.json();
+      setData(json);
+    } catch {
+      setData({ error: "Network error checking GitHub" });
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  React.useEffect(() => {
+    checkUpdates();
+  }, [checkUpdates]);
+
+  const copyCmd = (key: string, text: string) => {
+    navigator.clipboard.writeText(text);
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey(null), 2000);
+  };
+
+  const dryRunCmd = "cd /volume1/docker/freeframe && git fetch upstream && git merge --no-commit --no-ff upstream/main";
+  const abortCmd = "cd /volume1/docker/freeframe && git merge --abort";
+  const applyCmd = "cd /volume1/docker/freeframe && git commit --no-edit && git push origin main && sudo DOCKER_BUILDKIT=0 COMPOSE_DOCKER_CLI_BUILD=0 docker compose build web api && sudo docker compose up -d --force-recreate web api";
+
+  return (
+    <div className="mt-8 rounded-lg border border-border-default bg-bg-secondary p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="text-sm font-medium text-text-primary">Upstream Version &amp; Updates</h3>
+          <p className="text-xs text-text-tertiary mt-0.5">
+            Comparing <code className="text-text-secondary">smithandahalf:main</code> against <code className="text-text-secondary">Techiebutler:main</code>
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          {data && !data.error && (
+            <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${
+              (data.aheadBy ?? 0) === 0
+                ? "bg-status-success/10 text-status-success"
+                : "bg-amber-500/10 text-amber-400"
+            }`}>
+              {(data.aheadBy ?? 0) === 0 ? "Up to date" : `${data.aheadBy} commit${data.aheadBy === 1 ? "" : "s"} behind`}
+            </span>
+          )}
+          {data?.error && (
+            <span className="text-xs text-status-error">{data.error}</span>
+          )}
+          <button
+            type="button"
+            onClick={checkUpdates}
+            disabled={loading}
+            className="h-7 rounded border border-border-default bg-bg-tertiary px-2.5 text-xs font-medium text-text-primary hover:bg-bg-hover disabled:opacity-50"
+          >
+            {loading ? "Checking..." : "Check now"}
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowCmds((v) => !v)}
+            className="h-7 rounded bg-accent/15 px-2.5 text-xs font-medium text-accent hover:bg-accent/25"
+          >
+            {showCmds ? "Hide commands" : "Update commands"}
+          </button>
+        </div>
+      </div>
+
+      {data?.commits && data.commits.length > 0 && (
+        <div className="mt-3 space-y-1 border-t border-border-default pt-3">
+          <p className="text-[11px] font-medium text-text-tertiary uppercase tracking-wide">Latest upstream commits</p>
+          {data.commits.map((c) => (
+            <div key={c.sha} className="flex items-center gap-2 text-xs text-text-secondary">
+              <code className="text-[11px] text-accent">{c.sha}</code>
+              <span className="truncate">{c.message}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {showCmds && (
+        <div className="mt-4 space-y-3 border-t border-border-default pt-3 text-xs">
+          <div>
+            <div className="flex items-center justify-between mb-1">
+              <span className="font-medium text-text-secondary">1. Dry-run merge check (safe, does not commit)</span>
+              <button type="button" onClick={() => copyCmd("dry", dryRunCmd)} className="text-accent hover:underline">
+                {copiedKey === "dry" ? "Copied!" : "Copy"}
+              </button>
+            </div>
+            <pre className="overflow-x-auto rounded bg-bg-primary p-2 text-[11px] text-text-primary">{dryRunCmd}</pre>
+          </div>
+          <div>
+            <div className="flex items-center justify-between mb-1">
+              <span className="font-medium text-text-secondary">2a. If conflicts appear, abort cleanly</span>
+              <button type="button" onClick={() => copyCmd("abort", abortCmd)} className="text-accent hover:underline">
+                {copiedKey === "abort" ? "Copied!" : "Copy"}
+              </button>
+            </div>
+            <pre className="overflow-x-auto rounded bg-bg-primary p-2 text-[11px] text-text-primary">{abortCmd}</pre>
+          </div>
+          <div>
+            <div className="flex items-center justify-between mb-1">
+              <span className="font-medium text-text-secondary">2b. If merge went well, commit, push &amp; rebuild</span>
+              <button type="button" onClick={() => copyCmd("apply", applyCmd)} className="text-accent hover:underline">
+                {copiedKey === "apply" ? "Copied!" : "Copy"}
+              </button>
+            </div>
+            <pre className="overflow-x-auto rounded bg-bg-primary p-2 text-[11px] text-text-primary">{applyCmd}</pre>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
