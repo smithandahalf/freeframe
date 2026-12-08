@@ -188,6 +188,7 @@ def test_stack_numbers_from_target_counter(client, mock_db, auth_headers):
     src = _asset(asset_id=src_id)
     src.project_id = target.project_id
     moved = [_version(number=1, version_id=uuid.uuid4()), _version(number=2, version_id=uuid.uuid4())]
+    mock_db.order_by.return_value = mock_db
     mock_db.all.return_value = moved
     numbers = iter([7, 8])
 
