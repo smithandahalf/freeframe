@@ -112,8 +112,11 @@ class Settings(BaseSettings):
     transcription_queue: str = "transcription"
     # Model the worker should load; the worker maps it to its backend's name.
     whisper_model: str = "large-v3-turbo"
-    # Language hint (ISO 639-1, e.g. "en"); empty = let Whisper detect it.
-    whisper_language: str = ""
+    # Language for automatic transcriptions (ISO 639-1, e.g. "en"). "auto" or
+    # empty lets Whisper detect it, which misfires on music, noise and quiet
+    # passages, so English is the default. The Transcript tab can pick another
+    # language for any one transcription.
+    whisper_language: str = "en"
     # New versions that finish transcoding are transcribed automatically when
     # this is on; older ones only when someone presses Transcribe.
     transcription_auto: bool = True

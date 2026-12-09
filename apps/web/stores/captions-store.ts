@@ -5,6 +5,9 @@ import { persist } from 'zustand/middleware'
 interface CaptionsState {
   showCaptions: boolean
   setShowCaptions: (on: boolean) => void
+  /** Language picked for the next Transcribe; null until someone picks one. */
+  transcriptLanguage: string | null
+  setTranscriptLanguage: (code: string) => void
 }
 
 export const useCaptionsStore = create<CaptionsState>()(
@@ -12,6 +15,8 @@ export const useCaptionsStore = create<CaptionsState>()(
     (set) => ({
       showCaptions: false,
       setShowCaptions: (on) => set({ showCaptions: on }),
+      transcriptLanguage: null,
+      setTranscriptLanguage: (code) => set({ transcriptLanguage: code }),
     }),
     { name: 'freeframe-captions' },
   ),

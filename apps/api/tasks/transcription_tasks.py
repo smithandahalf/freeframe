@@ -21,6 +21,7 @@ TRANSCRIPTION_TIMEOUT_MINUTES, so a worker that was off or crashed leaves a
 "Transcribe" button behind rather than a spinner forever.
 """
 import logging
+import re
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -47,6 +48,25 @@ MAX_SEGMENTS = 20000
 MAX_ERROR_CHARS = 2000
 
 
+_DEFAULT = object()
+
+
+def resolve_language(language) -> str | None:
+    """The code to send the worker: None means let Whisper detect it.
+
+    `language` is what a person picked ("auto", "en", ...), or _DEFAULT for an
+    automatic job, which uses WHISPER_LANGUAGE.
+    """
+    if language is _DEFAULT:
+        language = settings.whisper_language
+    code = (language or "").strip().lower()
+    if code in ("", "auto"):
+        return None
+    if not re.fullmatch(r"[a-z]{2,3}", code):
+        raise ValueError(f"Not a language code: {language!r}")
+    return code
+
+
 class NotTranscribable(Exception):
     """The version has nothing a transcription could be made from."""
 
@@ -66,12 +86,13 @@ def _link_seconds() -> int:
     return max(600, min(settings.transcription_timeout_minutes * 60, MAX_LINK_SECONDS))
 
 
-def dispatch_transcription(db, version: AssetVersion, requested_by=None) -> Transcript:
+def dispatch_transcription(db, version: AssetVersion, requested_by=None, language=_DEFAULT) -> Transcript:
     """Queue (or re-queue) a transcription of one version. Commits.
 
     Raises NotTranscribable for an image, a version that is not ready, or one
-    with no media file.
+    with no media file, and ValueError for a malformed language code.
     """
+    language_code = resolve_language(language)
     from ..services.s3_service import generate_presigned_get_url
 
     asset = db.query(Asset).filter(Asset.id == version.asset_id).first()
@@ -111,7 +132,7 @@ def dispatch_transcription(db, version: AssetVersion, requested_by=None) -> Tran
             kwargs={
                 "audio_url": audio_url,
                 "model": settings.whisper_model,
-                "language": settings.whisper_language or None,
+                "language": language_code,
             },
             queue=settings.transcription_queue,
             link=callback,

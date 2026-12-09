@@ -10,6 +10,8 @@ export interface TranscriptSegment {
 
 export interface Transcript {
   enabled: boolean
+  /** The server's language for automatic transcriptions, or 'auto'. */
+  default_language?: string
   status: 'none' | 'queued' | 'ready' | 'failed'
   segments: TranscriptSegment[]
   language: string | null
@@ -17,6 +19,24 @@ export interface Transcript {
   error: string | null
   updated_at: string | null
 }
+
+/** Whisper language codes offered in the picker. English first: most work is in English. */
+export const TRANSCRIPT_LANGUAGES: { code: string; label: string }[] = [
+  { code: 'en', label: 'English' },
+  { code: 'auto', label: 'Detect automatically' },
+  { code: 'es', label: 'Spanish' },
+  { code: 'fr', label: 'French' },
+  { code: 'de', label: 'German' },
+  { code: 'it', label: 'Italian' },
+  { code: 'pt', label: 'Portuguese' },
+  { code: 'nl', label: 'Dutch' },
+  { code: 'ja', label: 'Japanese' },
+  { code: 'ko', label: 'Korean' },
+  { code: 'zh', label: 'Chinese' },
+  { code: 'hi', label: 'Hindi' },
+  { code: 'ar', label: 'Arabic' },
+  { code: 'ru', label: 'Russian' },
+]
 
 export function transcriptKey(assetId: string, versionId: string): string {
   return `/assets/${assetId}/versions/${versionId}/transcript`

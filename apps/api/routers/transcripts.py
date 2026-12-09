@@ -5,7 +5,8 @@ transcription is an editor's, like the other actions that start work.
 """
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
+from pydantic import BaseModel, Field
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
@@ -42,7 +43,8 @@ def _asset_and_version(db: Session, asset_id: uuid.UUID, version_id: uuid.UUID):
 
 
 def _body(transcript: Transcript | None) -> dict:
-    base = {"enabled": settings.transcription_enabled}
+    base = {"enabled": settings.transcription_enabled,
+            "default_language": (settings.whisper_language or "auto").lower()}
     if transcript is None:
         return {**base, "status": "none", "segments": [], "language": None, "model": None,
                 "error": None, "updated_at": None}
@@ -70,10 +72,16 @@ def get_transcript(
     return _body(transcript)
 
 
+class TranscriptRequest(BaseModel):
+    # "auto" lets Whisper detect it; omitted uses WHISPER_LANGUAGE.
+    language: str | None = Field(default=None, max_length=8)
+
+
 @router.post("/assets/{asset_id}/versions/{version_id}/transcript", status_code=status.HTTP_202_ACCEPTED)
 def request_transcript(
     asset_id: uuid.UUID,
     version_id: uuid.UUID,
+    body: TranscriptRequest | None = Body(default=None),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -87,9 +95,12 @@ def request_transcript(
             status_code=status.HTTP_409_CONFLICT,
             detail="Transcription is not set up on this server (TRANSCRIPTION_ENABLED)",
         )
+    kwargs = {}
+    if body is not None and body.language is not None:
+        kwargs["language"] = body.language
     try:
-        transcript = dispatch_transcription(db, version, requested_by=current_user.id)
-    except NotTranscribable as exc:
+        transcript = dispatch_transcription(db, version, requested_by=current_user.id, **kwargs)
+    except (NotTranscribable, ValueError) as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     return _body(transcript)
 

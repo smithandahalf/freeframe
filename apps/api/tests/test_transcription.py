@@ -224,3 +224,52 @@ def test_captions_export(client, mock_db, auth_headers):
     assert resp.status_code == 200
     assert resp.text.startswith("WEBVTT")
     assert "Hero Spot v2.vtt" in resp.headers["content-disposition"]
+
+
+# ---------------------------------------------------------------- language
+
+@pytest.mark.parametrize("picked,default,sent", [
+    (tt._DEFAULT, "en", "en"),      # automatic job: the server default
+    (tt._DEFAULT, "", None),        # default left empty: detect
+    ("auto", "en", None),           # a person asked for detection
+    ("ES", "en", "es"),             # a person picked Spanish
+])
+def test_language_resolution(picked, default, sent):
+    with patch.object(tt.settings, "whisper_language", default):
+        assert tt.resolve_language(picked) == sent
+
+
+def test_language_must_be_a_code():
+    with pytest.raises(ValueError):
+        tt.resolve_language("english; rm -rf")
+
+
+def test_picked_language_reaches_the_worker():
+    asset = SimpleNamespace(asset_type=AssetType.video)
+    media = SimpleNamespace(s3_key_download="d.mp4", s3_key_raw="r.mov")
+    with patch("apps.api.services.s3_service.generate_presigned_get_url", return_value="https://s3/x"), \
+         patch.object(tt.celery_app, "send_task") as send:
+        tt.dispatch_transcription(_db_for(asset, media), _version(), language="fr")
+    assert send.call_args.kwargs["kwargs"]["language"] == "fr"
+
+
+def test_request_passes_the_picked_language(client, mock_db, auth_headers):
+    with patch.object(tr, "_asset_and_version", return_value=(_asset(), SimpleNamespace(id=V))), \
+         patch.object(tr, "require_project_role"), \
+         patch.object(tr.settings, "transcription_enabled", True), \
+         patch.object(tt, "dispatch_transcription",
+                      return_value=Transcript(status=TranscriptStatus.queued)) as dispatch:
+        resp = client.post(f"/assets/{A}/versions/{V}/transcript", headers=auth_headers,
+                           json={"language": "auto"})
+    assert resp.status_code == 202
+    assert dispatch.call_args.kwargs["language"] == "auto"
+
+
+def test_request_refuses_a_bad_language(client, mock_db, auth_headers):
+    with patch.object(tr, "_asset_and_version", return_value=(_asset(), SimpleNamespace(id=V))), \
+         patch.object(tr, "require_project_role"), \
+         patch.object(tr.settings, "transcription_enabled", True), \
+         patch.object(tt, "dispatch_transcription", side_effect=ValueError("Not a language code")):
+        resp = client.post(f"/assets/{A}/versions/{V}/transcript", headers=auth_headers,
+                           json={"language": "xx-1"})
+    assert resp.status_code == 400
