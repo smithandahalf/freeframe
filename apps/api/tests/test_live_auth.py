@@ -264,3 +264,22 @@ def test_the_loopback_encoder_reads_the_program_and_publishes_the_copy(env):
     assert not live.check_access(db, {**rtsp, "action": "publish", "path": PROGRAM})
     assert not live.check_access(db, {**rtsp, "action": "read", "path": MY_CAM})
     assert not live.check_access(db, {"protocol": "rtsp", "ip": "172.18.0.4", "action": "read", "path": PROGRAM})
+
+
+# ─── MediaMTX control API (it listens on the host now, so it asks the hook) ──
+
+def test_the_control_api_takes_only_the_apps_derived_credentials(env):
+    db, _, _ = env
+    user, password = live._mtx_auth()
+    assert live.check_access(db, {"action": "api", "user": user, "password": password})
+    assert not live.check_access(db, {"action": "api", "user": user, "password": "guess"})
+    assert not live.check_access(db, {"action": "api", "user": "admin", "password": password})
+    assert not live.check_access(db, {"action": "api"})
+    # A room token is no key to the control API.
+    assert not live.check_access(db, {"action": "api", "token": token()})
+
+
+def test_the_control_api_password_follows_the_app_secret():
+    first = live._mtx_api_password()
+    with patch.object(settings, "jwt_secret", "a-different-secret"):
+        assert live._mtx_api_password() != first
