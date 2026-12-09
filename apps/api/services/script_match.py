@@ -143,6 +143,10 @@ def label_segments(segments: list[dict], blocks: list[dict]) -> list[dict]:
     prev = -1
     for seg in segments:
         seg = dict(seg)
+        if seg.get("speaker_manual"):
+            # A person set (or cleared) this one; a re-match leaves it alone.
+            out.append(seg)
+            continue
         seg.pop("speaker", None)
         seg.pop("speaker_confidence", None)
         words = _words(seg.get("text", ""))

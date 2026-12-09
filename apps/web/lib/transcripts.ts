@@ -10,6 +10,8 @@ export interface TranscriptSegment {
   speaker?: string
   /** 0..1; 1 when set by hand. */
   speaker_confidence?: number
+  /** The words were corrected by hand. */
+  edited?: boolean
 }
 
 export interface Transcript {
@@ -26,6 +28,8 @@ export interface Transcript {
   /** The script document speakers were matched against. */
   script_asset_id?: string | null
   speakers?: string[]
+  /** Some line was corrected by hand; transcribing again would lose that. */
+  edited?: boolean
   updated_at: string | null
 }
 
