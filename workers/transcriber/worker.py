@@ -100,25 +100,93 @@ def _extract_audio(url: str, out_path: str) -> None:
 _faster_models: dict = {}
 
 
+# Settings that keep Whisper honest:
+#  * word timestamps, so a line starts when its first word is spoken rather
+#    than where Whisper's 30-second window happened to put it (lines drifted
+#    away from their moment after music or long pauses);
+#  * no conditioning on the previous text, and a silence threshold for
+#    hallucinations: together they stop the "same line over and over" loops
+#    that music and silence otherwise set off;
+#  * the usual compression-ratio / no-speech guards.
+QUALITY = dict(
+    word_timestamps=True,
+    condition_on_previous_text=False,
+    hallucination_silence_threshold=2.0,
+    compression_ratio_threshold=2.4,
+    no_speech_threshold=0.6,
+)
+
+
+def _timed(start, end, words) -> tuple[float, float]:
+    """A line's span from its words when Whisper gave them."""
+    if words:
+        starts = [w["start"] if isinstance(w, dict) else w.start for w in words]
+        ends = [w["end"] if isinstance(w, dict) else w.end for w in words]
+        return min(starts), max(ends)
+    return start, end
+
+
 def _transcribe(path: str, model: str, language: str | None, prompt: str | None = None) -> dict:
     if BACKEND == "mlx":
         import mlx_whisper
 
         repo = MLX_REPOS.get(model, model if "/" in model else MLX_REPOS[DEFAULT_MODEL])
-        out = mlx_whisper.transcribe(
-            path, path_or_hf_repo=repo, language=language, initial_prompt=prompt, verbose=None,
-        )
-        segments = [{"start": s["start"], "end": s["end"], "text": s["text"]} for s in out.get("segments", [])]
-        return {"language": out.get("language"), "model": repo, "segments": segments}
+        kwargs = dict(path_or_hf_repo=repo, language=language, initial_prompt=prompt, verbose=None)
+        try:
+            out = mlx_whisper.transcribe(path, **kwargs, **QUALITY)
+        except TypeError:
+            # An older mlx-whisper without some of these options.
+            log.warning("mlx-whisper lacks some quality options; update it (install.sh)")
+            out = mlx_whisper.transcribe(path, **kwargs)
+        segments = []
+        for s in out.get("segments", []):
+            start, end = _timed(s["start"], s["end"], s.get("words"))
+            segments.append({"start": start, "end": end, "text": s["text"]})
+        return {"language": out.get("language"), "model": repo, "segments": dedupe(segments)}
 
     from faster_whisper import WhisperModel
 
     name = model or DEFAULT_MODEL
     if name not in _faster_models:
         _faster_models[name] = WhisperModel(name, device="auto", compute_type="int8")
-    segs, info = _faster_models[name].transcribe(path, language=language, initial_prompt=prompt, vad_filter=True)
-    segments = [{"start": s.start, "end": s.end, "text": s.text} for s in segs]
-    return {"language": info.language, "model": f"faster-whisper/{name}", "segments": segments}
+    segs, info = _faster_models[name].transcribe(
+        path, language=language, initial_prompt=prompt, vad_filter=True, **QUALITY,
+    )
+    segments = []
+    for s in segs:
+        start, end = _timed(s.start, s.end, s.words)
+        segments.append({"start": start, "end": end, "text": s.text})
+    return {"language": info.language, "model": f"faster-whisper/{name}", "segments": dedupe(segments)}
+
+
+def _norm(text: str) -> str:
+    return " ".join("".join(c for c in text.lower() if c.isalnum() or c.isspace()).split())
+
+
+def dedupe(segments: list[dict]) -> list[dict]:
+    """Drop Whisper's repeat loops: a line identical to the one before it, a
+    line already said twice in the last 30 seconds, and lines that are one
+    word over and over ("you you you you")."""
+    out: list[dict] = []
+    for s in segments:
+        n = _norm(s["text"])
+        if not n:
+            continue
+        words = n.split()
+        if len(words) >= 4 and len(set(words)) == 1:
+            continue
+        if out and _norm(out[-1]["text"]) == n:
+            continue
+        repeats = 0
+        for o in reversed(out):
+            if s["start"] - o["start"] > 30:
+                break
+            if _norm(o["text"]) == n:
+                repeats += 1
+        if repeats >= 2:
+            continue
+        out.append(s)
+    return out
 
 
 # Long audio is transcribed in windows of about this many seconds, and each
@@ -146,9 +214,8 @@ def _transcribe_progressively(wav: str, model: str, language: str | None, report
 
     A window starts where the previous one's last kept line ended, not at a
     fixed mark, so a cut never lands in the middle of a sentence Whisper
-    already finished; each window is primed with the previous text so names
-    and spelling stay consistent. The language found in the first window is
-    kept for the rest.
+    already finished. The language found in the first window is kept for the
+    rest.
     """
     total = _wav_seconds(wav)
     if total <= CHUNK_SECONDS * 1.5:
@@ -163,8 +230,9 @@ def _transcribe_progressively(wav: str, model: str, language: str | None, report
     while start < total - 0.5:
         length = min(CHUNK_SECONDS + 2.0, total - start)
         _cut(wav, tmp, start, length)
-        prompt = " ".join(s["text"].strip() for s in segments[-6:])[-400:] or None
-        part = _transcribe(tmp, model, language, prompt)
+        # No priming with the previous window's text: it encouraged repeat
+        # loops. The language found in the first window is kept instead.
+        part = _transcribe(tmp, model, language)
         language = language or part.get("language")
         used_model = part["model"]
         last_window = start + length >= total - 0.5
@@ -186,7 +254,7 @@ def _transcribe_progressively(wav: str, model: str, language: str | None, report
         os.unlink(tmp)
     except OSError:
         pass
-    return {"language": language, "model": used_model, "segments": segments}
+    return {"language": language, "model": used_model, "segments": dedupe(segments)}
 
 
 @app.task(name="freeframe.transcribe_audio", time_limit=JOB_TIME_LIMIT + 600, soft_time_limit=JOB_TIME_LIMIT)
