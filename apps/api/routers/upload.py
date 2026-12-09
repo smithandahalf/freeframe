@@ -138,7 +138,7 @@ def initiate_upload(
     version.chunk_size_bytes = part_size
 
     # Create MediaFile record
-    file_type_map = {AssetType.image: FileType.image, AssetType.audio: FileType.audio, AssetType.video: FileType.video, AssetType.image_carousel: FileType.image}
+    file_type_map = {AssetType.image: FileType.image, AssetType.audio: FileType.audio, AssetType.video: FileType.video, AssetType.image_carousel: FileType.image, AssetType.document: FileType.document}
     media_file = MediaFile(
         version_id=version.id,
         file_type=file_type_map.get(asset.asset_type, FileType.video),
@@ -979,10 +979,26 @@ def complete_upload(
     return response
 
 
+def _processing_queue(asset_id: uuid.UUID) -> str:
+    """The worker queue for this asset's first processing.
+
+    Media goes to `transcoding_b`, the Mac Studio worker. Documents go to the
+    NAS worker (`transcoding`): rendering them needs Poppler and this fork's
+    `process_asset`, and the Mac worker may run another image.
+    """
+    from ..database import SessionLocal
+    db = SessionLocal()
+    try:
+        asset_type = db.query(Asset.asset_type).filter(Asset.id == asset_id).scalar()
+    finally:
+        db.close()
+    return "transcoding" if asset_type == AssetType.document else "transcoding_b"
+
+
 def _trigger_processing(asset_id: uuid.UUID, version_id: uuid.UUID):
     """Dispatch Celery task to process the uploaded asset."""
     from ..tasks.celery_app import dispatch_transcode
-    dispatch_transcode(str(asset_id), str(version_id), queue="transcoding_b")
+    dispatch_transcode(str(asset_id), str(version_id), queue=_processing_queue(asset_id))
 
 
 def _may_remove_asset(db: Session, asset_id: uuid.UUID, user: User) -> bool:

@@ -69,7 +69,7 @@ export function UploadMenu({
         ref={filesInput}
         type="file"
         multiple
-        accept="video/*,audio/*,image/*"
+        accept="video/*,audio/*,image/*,application/pdf,.pdf"
         className="hidden"
         tabIndex={-1}
         aria-hidden="true"

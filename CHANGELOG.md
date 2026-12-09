@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **PDF and document review (fork).** Upload a PDF (script, storyboard, deck) and review it page by page: pages render as sharp images you can zoom and draw on, comments are pinned to the page they were left on (click one to turn there), and arrow or Page Up/Down keys turn pages. Works in share links too. Page text is extracted for search and script matching. Rendering runs on the NAS worker (Poppler); long PDFs render their first `DOCUMENT_MAX_PAGES` (500).
 - **Transcripts and captions (fork).** Video and audio versions can be transcribed with Whisper on a separate worker (`workers/transcriber`, made for a Mac with Apple Silicon so it runs on the GPU). The review page gains a **Transcript** tab: click a line to jump there, search, follow along as it plays, show captions over the picture, and export SRT or WebVTT. New versions are transcribed automatically once `TRANSCRIPTION_ENABLED=true`; older ones have a Transcribe button (editors). The worker only receives a short-lived download link, never database or storage credentials.
 
 ### Changed

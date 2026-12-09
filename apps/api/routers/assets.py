@@ -19,6 +19,7 @@ from ..schemas.asset import AssetResponse, AssetVersionResponse, AssetVersionCha
 from ..schemas.notification import AssignmentUpdate
 from ..schemas.verdict import VerdictSummary
 from ..services.permissions import require_project_role, require_project_visible, require_asset_access, can_access_asset_audited
+from ..services.documents import page_urls
 from ..services.s3_service import generate_presigned_get_url, build_download_filename, put_object
 from ..services.verdicts import verdict_summaries
 from ..services.downloads import (
@@ -619,10 +620,14 @@ def get_stream_url(
         # presigned URLs — the S3 bucket can stay fully private. (#51)
         token = create_hls_token(media_file.s3_key_processed)
         url = f"/stream/hls/master.m3u8?token={token}"
+    elif asset.asset_type == AssetType.document:
+        # The PDF itself; the viewer pages through `pages`.
+        url = generate_presigned_get_url(media_file.s3_key_raw)
     else:
         url = generate_presigned_get_url(media_file.s3_key_processed or media_file.s3_key_raw)
 
-    return StreamUrlResponse(url=url, asset_type=asset.asset_type)
+    pages = page_urls(media_file) if (asset.asset_type == AssetType.document and not download) else None
+    return StreamUrlResponse(url=url, asset_type=asset.asset_type, pages=pages)
 
 
 @router.get("/assets/{asset_id}/downloads", response_model=list[DownloadOption])
@@ -698,7 +703,7 @@ def initiate_new_version(
     # of the client that happens to be pushing it.
     version.chunk_size_bytes = part_size
 
-    file_type_map = {AssetType.image: FileType.image, AssetType.audio: FileType.audio, AssetType.video: FileType.video, AssetType.image_carousel: FileType.image}
+    file_type_map = {AssetType.image: FileType.image, AssetType.audio: FileType.audio, AssetType.video: FileType.video, AssetType.image_carousel: FileType.image, AssetType.document: FileType.document}
     media_file = MediaFile(
         version_id=version.id,
         file_type=file_type_map.get(asset.asset_type, FileType.video),

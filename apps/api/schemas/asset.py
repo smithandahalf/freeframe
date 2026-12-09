@@ -100,6 +100,8 @@ class StreamUrlResponse(BaseModel):
     url: str
     asset_type: AssetType
     expires_in: int = 3600
+    # Documents: one presigned image link per rendered page, in order.
+    pages: Optional[list[str]] = None
 
 class DownloadOption(BaseModel):
     """One file a version can be downloaded as: the original, or a transcode."""

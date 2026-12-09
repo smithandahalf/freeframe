@@ -54,6 +54,7 @@ const acceptByType: Record<string, string> = {
   audio: 'audio/*',
   image: 'image/*',
   image_carousel: 'image/*',
+  document: 'application/pdf,.pdf',
 }
 
 function ReviewScreenInner({ projectId }: { projectId: string }) {
@@ -491,6 +492,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
         )
       case 'image':
       case 'image_carousel':
+      case 'document':
         return (
           <div className="relative flex-1 flex items-center justify-center p-4 overflow-hidden">
             <ImageViewer

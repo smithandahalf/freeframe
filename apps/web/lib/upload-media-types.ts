@@ -28,6 +28,8 @@ export const ALLOWED_MIME_TYPES: readonly string[] = [
   'video/x-msvideo', 'video/avi',
   'video/x-matroska', 'video/matroska',
   'video/webm', 'video/mpeg', 'video/x-ms-wmv',
+  // Documents (fork): PDFs, reviewed page by page
+  'application/pdf', 'application/x-pdf',
 ]
 
 const ALLOWED = new Set(ALLOWED_MIME_TYPES)
@@ -68,6 +70,7 @@ export const TYPE_BY_EXTENSION: Readonly<Record<string, string>> = {
   '.mpg': 'video/mpeg',
   '.mpeg': 'video/mpeg',
   '.wmv': 'video/x-ms-wmv',
+  '.pdf': 'application/pdf',
 }
 
 /** `name`'s extension, lower-cased and with its dot ('.mov'); '' when it has

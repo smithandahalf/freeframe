@@ -281,9 +281,12 @@ export function CommentInput({
   }, [visDropdownOpen, emojiOpen]);
 
   const canAnnotate = assetType !== "audio" && !disableAnnotations;
-  const hasTimecode = assetType === "video" || assetType === "audio";
+  const isDocument = assetType === "document";
+  // A document's "timecode" is the page a comment is left on (see ImageViewer).
+  const hasTimecode = assetType === "video" || assetType === "audio" || isDocument;
 
   function displayTime(seconds: number): string {
+    if (isDocument) return `Page ${Math.max(1, Math.round(seconds))}`;
     switch (timeFormat) {
       case "frames":
         return formatFrames(seconds);
@@ -404,7 +407,8 @@ export function CommentInput({
       // frame-anchored and must never save timecode-less on timed media.
       const timecodeStart = resolveSubmitTimecode({
         hasTimecode,
-        timecodeAttached,
+        // A comment on a document always belongs to its page.
+        timecodeAttached: timecodeAttached || isDocument,
         hasAnnotation: !!finalAnnotation,
         playheadTime,
       });
@@ -465,7 +469,7 @@ export function CommentInput({
         <div className="relative">
           <div className="flex items-start gap-0 rounded-lg border border-border bg-bg-tertiary focus-within:border-accent/50 focus-within:ring-1 focus-within:ring-accent/20">
             {/* Inline timecode badge — show when timecode attached (normal mode) or in drawing mode */}
-            {hasTimecode && (timecodeAttached || drawingActive) && (
+            {hasTimecode && (timecodeAttached || drawingActive || isDocument) && (
               <span className="shrink-0 ml-2.5 mt-[9px] rounded bg-amber-500/20 px-1.5 py-0.5 font-mono text-[11px] text-amber-400 leading-none select-none">
                 {displayTime(playheadTime)}
               </span>
@@ -574,8 +578,8 @@ export function CommentInput({
           /* ─── Default toolbar (Frame.io style) ─── */
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-1">
-              {/* Timecode attach toggle — for video/audio */}
-              {hasTimecode && (
+              {/* Timecode attach toggle — for video/audio (a document comment always keeps its page) */}
+              {hasTimecode && !isDocument && (
                 <button
                   className={cn(
                     "h-7 w-7 flex items-center justify-center rounded-md transition-colors",

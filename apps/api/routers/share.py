@@ -49,6 +49,7 @@ from ..services.redis_service import create_share_session, delete_share_sessions
 from ..services.search import escape_like
 from ..services.owned_keys import is_project_logo_key, sign_if_owned
 from ..services.avatar_keys import sign_avatar
+from ..services.documents import page_urls
 from ..services.s3_service import generate_presigned_get_url, build_download_filename
 from ..schemas.asset import DownloadOption
 from ..services.downloads import (
@@ -1770,6 +1771,8 @@ def get_share_stream_url(
         # Route through /stream/hls so S3 can stay private (#51)
         hls_token = create_hls_token(media_file.s3_key_processed)
         url = f"/stream/hls/master.m3u8?token={hls_token}"
+    elif asset.asset_type == AssetType.document:
+        url = generate_presigned_get_url(media_file.s3_key_raw)
     else:
         url = generate_presigned_get_url(media_file.s3_key_processed or media_file.s3_key_raw)
 
@@ -1796,6 +1799,7 @@ def get_share_stream_url(
         "version_id": str(media_file.version_id) if media_file.version_id else None,
         "thumbnail_url": thumb_url,
         "duration_seconds": media_file.duration_seconds,
+        "pages": page_urls(media_file) if (asset.asset_type == AssetType.document and not download) else None,
      "width": media_file.width,
      "height": media_file.height,
      "fps": media_file.fps,

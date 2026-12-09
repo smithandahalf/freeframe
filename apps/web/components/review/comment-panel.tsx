@@ -432,6 +432,9 @@ function CommentItem({
   onShowAnnotation,
 }: CommentItemProps) {
   const storeSeekTo = useReviewStore((s) => s.seekTo);
+  // On a document a comment's timecode is its page number.
+  const onDocument = useReviewStore((s) => s.currentAsset?.asset_type === "document");
+  const stamp = (t: number) => (onDocument ? `Page ${Math.max(1, Math.round(t))}` : formatTime(t));
   const seekTo = onSeekToTimecode ?? storeSeekTo;
   const setActiveAnnotation = useReviewStore((s) => s.setActiveAnnotation);
   const showAnnotation = onShowAnnotation ?? setActiveAnnotation;
@@ -569,10 +572,10 @@ function CommentItem({
                   title="Jump to timecode"
                 >
                   <Clock className="h-2.5 w-2.5" />
-                  {formatTime(comment.timecode_start)}
+                  {stamp(comment.timecode_start)}
                   {comment.timecode_end !== null &&
                     comment.timecode_end !== undefined && (
-                      <> — {formatTime(comment.timecode_end)}</>
+                      <> — {stamp(comment.timecode_end)}</>
                     )}
                 </button>
               )}

@@ -1,7 +1,7 @@
 'use client'
 
 import * as React from 'react'
-import { Film, Music, Image as ImageIcon, Images, MoreHorizontal, Check } from 'lucide-react'
+import { Film, Music, Image as ImageIcon, Images, FileText, MoreHorizontal, Check } from 'lucide-react'
 import { cn, formatRelativeTime, formatBytes } from '@/lib/utils'
 import type { Asset, AssetType, DownloadOption, User, VerdictSummary } from '@/types'
 import { ContextMenuArea, DotsMenu } from '@/components/shared/item-menu'
@@ -17,6 +17,7 @@ const assetTypeIcons: Record<AssetType, React.ElementType> = {
   audio: Music,
   image: ImageIcon,
   image_carousel: Images,
+  document: FileText,
 }
 
 const aspectMap = {
