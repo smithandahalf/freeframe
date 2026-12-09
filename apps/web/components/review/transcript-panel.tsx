@@ -2,7 +2,7 @@
 
 import * as React from 'react'
 import useSWR from 'swr'
-import { Captions, Check, Download, FileText, Loader2, Pencil, RefreshCw, Search, Sparkles, Trash2, Users, X } from 'lucide-react'
+import { Captions, Check, Download, FileText, ListChecks, Loader2, Pencil, RefreshCw, Search, Sparkles, Trash2, Users, X } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import { cn, formatTimecode } from '@/lib/utils'
 import { useReviewStore } from '@/stores/review-store'
@@ -43,6 +43,9 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
   // Editing (editors only): a selection of line indexes, and one line being retyped.
   const [selected, setSelected] = React.useState<Set<number>>(() => new Set())
   const [anchor, setAnchor] = React.useState<number | null>(null)
+  // Select mode: a tap on a line selects it instead of seeking (for touch, and
+  // for anyone who doesn't reach for ⌘/Shift-click).
+  const [selectMode, setSelectMode] = React.useState(false)
   const [editing, setEditing] = React.useState<number | null>(null)
   const [draft, setDraft] = React.useState('')
   const [scriptId, setScriptId] = React.useState('')
@@ -300,6 +303,20 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
           {!partial && <button type="button" onClick={() => exportAs('vtt')} className="inline-flex items-center gap-1 h-7 px-2 rounded text-xs border border-border text-text-secondary hover:bg-bg-hover">
             <Download className="h-3.5 w-3.5" /> VTT
           </button>}
+          {canRequest && !partial && (
+            <button
+              type="button"
+              onClick={() => { setSelectMode(!selectMode); if (selectMode) setSelected(new Set()) }}
+              aria-pressed={selectMode}
+              title="Select lines to delete or change their speaker"
+              className={cn(
+                'inline-flex items-center gap-1 h-7 px-2 rounded text-xs font-medium border',
+                selectMode ? 'bg-accent/15 border-accent/40 text-text-primary' : 'border-border text-text-secondary hover:bg-bg-hover',
+              )}
+            >
+              <ListChecks className="h-3.5 w-3.5" /> Select
+            </button>
+          )}
           <span className="flex-1" />
           {languagePicker}
           {requestButton}
@@ -347,25 +364,28 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
           </p>
         )}
       </div>
-      {canRequest && !partial && selected.size > 0 && (
+      {canRequest && !partial && (selected.size > 0 || selectMode) && (
         <div className="mx-2 mb-1 flex items-center gap-1.5 rounded-md border border-accent/40 bg-accent/10 px-2 py-1.5 text-xs shrink-0">
-          <span className="font-medium text-text-primary">{selected.size} selected</span>
+          <span className="font-medium text-text-primary">
+            {selected.size > 0 ? `${selected.size} selected` : 'Click lines to select'}
+          </span>
           <span className="flex-1" />
           <select
             value=""
             onChange={(e) => e.target.value && speakerForSelected(e.target.value)}
             aria-label="Set speaker for the selected lines"
-            className="h-6 rounded bg-bg-tertiary border border-border px-1 text-xs text-text-primary"
+            disabled={selected.size === 0}
+            className="h-6 disabled:opacity-40 rounded bg-bg-tertiary border border-border px-1 text-xs text-text-primary"
           >
             <option value="">Set speaker…</option>
             {speakers.map((n) => <option key={n} value={n}>{n}</option>)}
             <option value="__other">Other…</option>
             <option value="__none">Clear speaker</option>
           </select>
-          <button type="button" onClick={deleteSelected} className="inline-flex items-center gap-1 h-6 px-2 rounded text-red-400 hover:bg-red-400/10">
+          <button type="button" onClick={deleteSelected} disabled={selected.size === 0} className="inline-flex items-center gap-1 h-6 px-2 rounded text-red-400 hover:bg-red-400/10 disabled:opacity-40 disabled:hover:bg-transparent">
             <Trash2 className="h-3.5 w-3.5" /> Delete
           </button>
-          <button type="button" onClick={() => setSelected(new Set())} aria-label="Clear selection" className="h-6 w-6 inline-flex items-center justify-center rounded text-text-tertiary hover:bg-bg-hover">
+          <button type="button" onClick={() => { setSelected(new Set()); setSelectMode(false) }} aria-label="Clear selection" className="h-6 w-6 inline-flex items-center justify-center rounded text-text-tertiary hover:bg-bg-hover">
             <X className="h-3.5 w-3.5" />
           </button>
         </div>
@@ -377,8 +397,11 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
             data-seg={s.i}
             className={cn(
               'group/line relative rounded-md transition-colors',
-              selected.has(s.i) ? 'bg-accent/10 ring-1 ring-accent/40' : '',
               s.i === active ? 'bg-accent/15 text-text-primary' : 'text-text-secondary hover:bg-bg-hover',
+              // Selected: a tint and a slim bar at the left edge, Finder-style,
+              // in place of a column of checkboxes.
+              selected.has(s.i) &&
+                'bg-accent/20 text-text-primary before:absolute before:left-0 before:top-1 before:bottom-1 before:w-[3px] before:rounded-full before:bg-accent',
             )}
           >
             {(s.speaker || (canRequest && speakers.length > 0)) && (
@@ -430,23 +453,41 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
             ) : (
               <div className="flex items-start">
                 {canRequest && !partial && (
-                  <input
-                    type="checkbox"
-                    checked={selected.has(s.i)}
-                    onChange={() => {}}
+                  // A round select mark at the line's edge: out of the way until
+                  // the pointer is over the line, always shown once something is
+                  // selected. Clicking it selects; Shift-click takes the range.
+                  <button
+                    type="button"
+                    aria-label={selected.has(s.i) ? 'Deselect line' : 'Select line'}
+                    aria-pressed={selected.has(s.i)}
+                    onMouseDown={(e) => { if (e.shiftKey) e.preventDefault() }}
                     onClick={(e) => toggleSelect(s.i, e.shiftKey)}
-                    aria-label="Select line"
                     className={cn(
-                      'mt-2 ml-1.5 h-3.5 w-3.5 shrink-0 accent-[var(--accent,#5b8def)] cursor-pointer',
-                      selected.size > 0 ? 'opacity-100' : 'opacity-0 group-hover/line:opacity-100 focus:opacity-100',
+                      'mt-[7px] ml-1 h-4 w-4 shrink-0 inline-flex items-center justify-center rounded-full border transition-opacity',
+                      selected.has(s.i)
+                        ? 'border-accent bg-accent text-white opacity-100'
+                        : 'border-text-tertiary/60 hover:border-accent',
+                      !selected.has(s.i) && (selected.size > 0 || selectMode ? 'opacity-100' : 'opacity-0 group-hover/line:opacity-100 focus-visible:opacity-100'),
                     )}
-                  />
+                  >
+                    {selected.has(s.i) && <Check className="h-2.5 w-2.5" strokeWidth={3} />}
+                  </button>
                 )}
                 <button
                   type="button"
-                  onClick={() => seekTo(s.start)}
-                  onDoubleClick={() => { if (canRequest && !partial) { setEditing(s.i); setDraft(s.text) } }}
-                  className="flex-1 min-w-0 text-left flex gap-3 px-2 py-1.5 text-[13px] leading-snug"
+                  onClick={(e) => {
+                    if (canRequest && !partial && (selectMode || e.metaKey || e.ctrlKey || e.shiftKey)) {
+                      toggleSelect(s.i, e.shiftKey)
+                      return
+                    }
+                    seekTo(s.start)
+                    // Hand the keyboard back to the player: a focused line kept
+                    // a focus ring after Space started playback.
+                    e.currentTarget.blur()
+                  }}
+                  className="flex-1 min-w-0 text-left flex gap-3 px-2 py-1.5 text-[13px] leading-snug rounded-md outline-none focus-visible:ring-1 focus-visible:ring-accent/50"
+                  // Shift-click selects a range of lines, not a run of text.
+                  onMouseDown={(e) => { if (e.shiftKey) e.preventDefault() }}
                 >
                   <span className="shrink-0 w-[68px] font-mono text-[11px] text-text-tertiary pt-0.5">{formatTimecode(s.start)}</span>
                   <span>
@@ -459,7 +500,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
                     type="button"
                     onClick={() => { setEditing(s.i); setDraft(s.text) }}
                     aria-label="Edit line"
-                    title="Edit (or double-click the text)"
+                    title="Edit line"
                     className="mt-1 mr-1 h-6 w-6 shrink-0 inline-flex items-center justify-center rounded text-text-tertiary opacity-0 group-hover/line:opacity-100 focus:opacity-100 hover:bg-bg-hover"
                   >
                     <Pencil className="h-3 w-3" />
