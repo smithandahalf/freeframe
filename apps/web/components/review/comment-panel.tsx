@@ -1287,6 +1287,13 @@ export function CommentPanel({
                   <>
                     <button
                       className="flex w-full items-center gap-2.5 px-3 py-2 text-[13px] text-text-secondary hover:bg-bg-tertiary transition-colors"
+                      onClick={() => handleExport("avid")}
+                      title="In Media Composer: Tools > Markers, right-click > Import Markers"
+                    >
+                      Avid Media Composer (markers)
+                    </button>
+                    <button
+                      className="flex w-full items-center gap-2.5 px-3 py-2 text-[13px] text-text-secondary hover:bg-bg-tertiary transition-colors"
                       onClick={() => handleExport("edl")}
                     >
                       DaVinci Resolve (EDL)

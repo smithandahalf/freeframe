@@ -114,6 +114,7 @@ class Marker:
     text: str    # "{author}: {body}", same-frame comments joined with " — "
     note: str    # folded replies, one "— {author}: {body}" per line
     resolved: bool
+    authors: tuple[str, ...] = ()  # the top-level comments' authors, in order
 
 
 def _descendants(parent_id: str, children_by_parent: dict) -> list[CommentRow]:
@@ -145,9 +146,11 @@ def build_markers(rows: list[CommentRow], spec: FpsSpec, include_resolved: bool 
 
     markers: list[Marker] = []
     for frames in sorted(by_frame):
-        texts, notes, durations, resolved_flags = [], [], [], []
+        texts, notes, durations, resolved_flags, authors = [], [], [], [], []
         for top, replies in by_frame[frames]:
             texts.append(f"{top.author_name}: {top.body}")
+            if top.author_name not in authors:
+                authors.append(top.author_name)
             notes.extend(f"— {r.author_name}: {r.body}" for r in replies)
             if top.timecode_end is not None and top.timecode_end > top.timecode_start:
                 durations.append(max(1, seconds_to_frames(top.timecode_end, spec) - frames))
@@ -160,6 +163,7 @@ def build_markers(rows: list[CommentRow], spec: FpsSpec, include_resolved: bool 
             text=" — ".join(texts),
             note="\n".join(notes),
             resolved=all(resolved_flags),
+            authors=tuple(authors),
         ))
     return markers
 
@@ -295,3 +299,54 @@ def to_premiere_xml(markers: list[Marker], spec: FpsSpec, asset_name: str, total
         ET.SubElement(marker, "in").text = str(m.frames)
         ET.SubElement(marker, "out").text = str(-1 if m.duration_frames <= 1 else m.frames + m.duration_frames)
     return '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE xmeml>\n' + ET.tostring(root, encoding="unicode") + "\n"
+
+
+# ── Avid Media Composer marker text ───────────────────────────────────────────
+#
+# What Media Composer's Markers window reads with Import Markers (and writes
+# with Export Markers as Text): one marker per line, six tab-separated fields:
+#
+#   name <TAB> timecode <TAB> track <TAB> colour <TAB> comment <TAB> duration
+#
+# name is the marker's user, timecode the sequence timecode, track the
+# sequence track it sits on (V1 exists in every video sequence), colour one of
+# the eight that every version knows, duration in frames. Media Composer
+# refuses markers that overlap on a track, so a long marker is cut short of
+# the next one.
+
+AVID_OPEN_COLOR = "Red"
+AVID_RESOLVED_COLOR = "Green"
+_AVID_TRACK_RE = re.compile(r"^[VA][1-9]\d?$")
+
+
+def avid_track_is_valid(track: str) -> bool:
+    return bool(_AVID_TRACK_RE.fullmatch(track))
+
+
+def _avid_field(text: str) -> str:
+    """One line, no tabs: a tab or newline would start a new field or marker."""
+    return " ".join(text.replace("\t", " ").split())
+
+
+def to_avid_markers(
+    markers: list[Marker], spec: FpsSpec, start_tc_frames: int, track: str = "V1"
+) -> str:
+    lines = []
+    ordered = sorted(markers, key=lambda m: m.frames)
+    for i, m in enumerate(ordered):
+        duration = max(1, m.duration_frames)
+        if i + 1 < len(ordered):
+            duration = max(1, min(duration, ordered[i + 1].frames - m.frames))
+        comment = m.text
+        if m.note:
+            comment += " | " + " | ".join(line.lstrip("— ") for line in m.note.splitlines() if line.strip())
+        name = ", ".join(m.authors) or "FreeFrame"
+        lines.append("\t".join([
+            _avid_field(name),
+            frames_to_tc(start_tc_frames + m.frames, spec),
+            track,
+            AVID_RESOLVED_COLOR if m.resolved else AVID_OPEN_COLOR,
+            _avid_field(comment),
+            str(duration),
+        ]))
+    return "\n".join(lines) + "\n"

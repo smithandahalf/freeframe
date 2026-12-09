@@ -2,7 +2,7 @@ import { getAccessToken } from './auth'
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
 
-export type ExportFormat = 'edl' | 'fcpxml' | 'premiere_xml' | 'csv'
+export type ExportFormat = 'avid' | 'edl' | 'fcpxml' | 'premiere_xml' | 'csv'
 
 export class FpsRequiredError extends Error {
   constructor() {
@@ -12,6 +12,7 @@ export class FpsRequiredError extends Error {
 }
 
 const EXT: Record<ExportFormat, string> = {
+  avid: 'txt',
   edl: 'edl',
   fcpxml: 'fcpxml',
   premiere_xml: 'xml',
