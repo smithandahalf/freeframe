@@ -43,6 +43,9 @@ interface VideoPlayerProps {
   poster?: string | null;
 }
 
+// Frame rate the , and . keys step by; the timecode display assumes the same.
+const STEP_FPS = 24;
+
 // ─── Video frame constraint ──────────────────────────────────────────────────
 
 /**
@@ -357,6 +360,12 @@ export function VideoPlayer({
     }
   }, [currentTime, setPlayheadTime]);
 
+  const handleFullscreen = useCallback(() => {
+    if (containerRef.current) {
+      toggleFullscreen(containerRef.current);
+    }
+  }, [toggleFullscreen]);
+
   // Keyboard shortcuts
   //
   // The arrow keys read the time through a ref, not from the effect's scope:
@@ -411,12 +420,27 @@ export function VideoPlayer({
         case "KeyL":
           if (shuttleKey) shuttleForward();
           break;
+        // Frame step, as in an NLE: , and . move one frame back or forward
+        // and stop playback so the frame stays put to comment on.
+        case "Comma":
+        case "Period":
+          if (e.metaKey || e.ctrlKey || e.altKey) break;
+          e.preventDefault();
+          pause();
+          seek(currentTimeRef.current + (e.code === "Comma" ? -1 : 1) / STEP_FPS);
+          break;
+        case "KeyM":
+          if (shuttleKey) toggleMute();
+          break;
+        case "KeyF":
+          if (shuttleKey) handleFullscreen();
+          break;
       }
     };
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [togglePlay, shuttleForward, shuttleReverse, setActiveAnnotation, seek, isDrawingMode]);
+  }, [togglePlay, shuttleForward, shuttleReverse, setActiveAnnotation, seek, isDrawingMode, pause, toggleMute, handleFullscreen]);
 
   const handleContainerClick = useCallback(() => {
     if (swallowStageClickRef.current) {
@@ -427,12 +451,6 @@ export function VideoPlayer({
       togglePlay();
     }
   }, [togglePlay, isDrawingMode]);
-
-  const handleFullscreen = useCallback(() => {
-    if (containerRef.current) {
-      toggleFullscreen(containerRef.current);
-    }
-  }, [toggleFullscreen]);
 
   // In reverse the button shows, and so steps, the reverse speed.
   const handleSpeedCycle = useCallback(() => {

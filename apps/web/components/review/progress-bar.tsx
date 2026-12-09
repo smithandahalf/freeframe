@@ -403,7 +403,7 @@ export function ProgressBar({
       <div
         ref={trackRef}
         data-testid="progress-bar-track"
-        className="relative w-full h-1 group-hover/progress:h-1.5 transition-all duration-150 cursor-pointer touch-none bg-border rounded-full"
+        className="relative w-full h-1.5 group-hover/progress:h-2.5 transition-all duration-150 cursor-pointer touch-none bg-border rounded-full"
         onPointerMove={handlePointerMove}
         onPointerLeave={handlePointerLeave}
         onPointerDown={handlePointerDown}

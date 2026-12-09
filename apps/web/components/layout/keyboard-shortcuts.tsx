@@ -36,6 +36,11 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: ['J'], label: 'Play in reverse; press again to go faster' },
       { keys: ['K'], label: 'Stop / play' },
       { keys: ['L'], label: 'Play forward; press again to go faster' },
+      { keys: [','], label: 'Back one frame' },
+      { keys: ['.'], label: 'Forward one frame' },
+      { keys: ['←', '→'], label: 'Back / forward 5 seconds' },
+      { keys: ['M'], label: 'Mute / unmute' },
+      { keys: ['F'], label: 'Fullscreen' },
     ],
   },
   {

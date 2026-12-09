@@ -135,7 +135,9 @@ export function NotificationDrawer({ open, onClose, railCollapsed }: Notificatio
           expanded offset is gated at `md` so a phone keeps the drawer on screen. */}
       <div
         className={cn(
-          'fixed top-0 right-0 bottom-0 left-[52px] z-40',
+          'fixed top-0 right-0 bottom-0 left-0 md:left-[52px] z-40',
+          // Clear of the phone tab bar, which stays on top to close it again.
+          'max-md:bottom-[calc(3.5rem+env(safe-area-inset-bottom))]',
           !railCollapsed && 'md:left-[220px]',
         )}
         onClick={onClose}

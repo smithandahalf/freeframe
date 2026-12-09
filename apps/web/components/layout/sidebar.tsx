@@ -41,11 +41,13 @@ const navItems: NavItem[] = [
 ]
 
 interface SidebarProps {
+  /** Leave out the phone tab bar (the asset viewer has its own bottom sheet). */
+  hideMobileBar?: boolean
   collapsed: boolean
   onToggle: () => void
 }
 
-export function Sidebar({ collapsed, onToggle }: SidebarProps) {
+export function Sidebar({ collapsed, onToggle, hideMobileBar = false }: SidebarProps) {
   const pathname = usePathname()
   const { user, logout, isSuperAdmin } = useAuthStore()
   const togglePanel = useUploadStore((s) => s.togglePanel)
@@ -99,7 +101,9 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
     <>
       <aside
         className={cn(
-          'fixed left-0 top-0 z-30 flex h-screen flex-col border-r border-border',
+          // Phones get the tab bar below instead: a 52px rail is a sixth of
+          // a 375px screen.
+          'fixed left-0 top-0 z-30 hidden md:flex h-screen flex-col border-r border-border',
           'bg-bg-secondary transition-[width] duration-200 overflow-hidden',
           collapsed ? 'w-[52px]' : 'w-[220px]',
         )}
@@ -331,6 +335,71 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
           </button>
         </div>
       </aside>
+
+      {/* Phone tab bar: the rail's destinations, thumb-height, above the
+          home indicator. */}
+      {!hideMobileBar && (
+        <nav
+          aria-label="Main"
+          className="md:hidden fixed inset-x-0 bottom-0 z-50 flex border-t border-border bg-bg-secondary/95 backdrop-blur pb-[env(safe-area-inset-bottom)]"
+        >
+          <Link
+            href="/projects"
+            onClick={() => { setNotifOpen(false); closeUploadsPanel() }}
+            className={cn(
+              'flex flex-1 flex-col items-center justify-center gap-0.5 h-14 text-[11px]',
+              pathname.startsWith('/projects') && !notifOpen && !panelOpen ? 'text-text-primary font-medium' : 'text-text-tertiary',
+            )}
+          >
+            <Layers className="h-5 w-5" />
+            Projects
+          </Link>
+          <button
+            type="button"
+            onClick={() => { closeUploadsPanel(); setNotifOpen((v) => !v) }}
+            className={cn(
+              'flex flex-1 flex-col items-center justify-center gap-0.5 h-14 text-[11px]',
+              notifOpen ? 'text-text-primary font-medium' : 'text-text-tertiary',
+            )}
+          >
+            <span className="relative">
+              <Bell className="h-5 w-5" />
+              {unreadCount > 0 && (
+                <span className="absolute -top-1 -right-2 flex h-4 min-w-4 items-center justify-center rounded-full bg-status-error px-1 text-[10px] font-bold text-white">
+                  {unreadCount}
+                </span>
+              )}
+            </span>
+            Activity
+          </button>
+          <button
+            type="button"
+            onClick={() => { setNotifOpen(false); togglePanel() }}
+            className={cn(
+              'flex flex-1 flex-col items-center justify-center gap-0.5 h-14 text-[11px]',
+              panelOpen ? 'text-text-primary font-medium' : 'text-text-tertiary',
+            )}
+          >
+            <span className="relative">
+              <Upload className="h-5 w-5" />
+              {activeUploads > 0 && (
+                <span className="absolute -top-1 -right-2 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] font-bold text-accent-foreground">
+                  {activeUploads}
+                </span>
+              )}
+            </span>
+            Uploads
+          </button>
+          <Link
+            href="/settings/profile"
+            onClick={() => { setNotifOpen(false); closeUploadsPanel() }}
+            className="flex flex-1 flex-col items-center justify-center gap-0.5 h-14 text-[11px] text-text-tertiary"
+          >
+            <Avatar src={user?.avatar_url} name={user?.name} color={user?.avatar_color} size="sm" />
+            Account
+          </Link>
+        </nav>
+      )}
 
       {/* Notification Drawer */}
       <NotificationDrawer
