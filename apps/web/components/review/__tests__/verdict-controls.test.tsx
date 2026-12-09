@@ -518,14 +518,17 @@ describe('VerdictControls', () => {
       expect(screen.queryByText('No verdicts yet')).not.toBeInTheDocument()
     })
 
-    it('writes the labels out, which the top bar leaves to the icons', () => {
+    it('writes the labels out, which the top bar keeps for wide windows', () => {
       const { unmount } = renderControls({ variant: 'row' })
       expect(button('Changes needed')).toHaveTextContent('Changes needed')
       unmount()
 
       renderControls({ variant: 'toolbar' })
-      // Still named for assistive tech and as a tooltip, with no words in the bar.
-      expect(button('Changes needed').textContent).toBe('')
+      // Still named for assistive tech and as a tooltip. The words are there
+      // only from 1360px up, where the top bar has room for them.
+      const words = button('Changes needed').querySelector('span')
+      expect(words).toHaveClass('hidden', 'min-[1360px]:inline')
+      expect(button('Changes needed')).toHaveClass('w-8', 'min-[1360px]:w-auto')
       expect(button('Changes needed')).toHaveAttribute('title', 'Changes needed')
     })
 

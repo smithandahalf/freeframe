@@ -367,8 +367,10 @@ export function VerdictControlsView({
                       // the 380px matches the label's below. The labeled row with an
                       // indicator needs about 350px, so this leaves room for a
                       // two-digit count and for the font rendering a little wider.
+                      // A wide window has room for the words in the top bar too:
+                      // three bare icons read as "check, pencil, x" to a client.
                       variant === 'toolbar'
-                        ? 'w-8'
+                        ? 'w-8 min-[1360px]:w-auto min-[1360px]:px-2.5'
                         : 'px-2 [@container(max-width:380px)]:w-8 [@container(max-width:380px)]:px-0',
                       'outline-none transition-colors focus-visible:ring-2 focus-visible:ring-accent',
                       'disabled:cursor-not-allowed disabled:opacity-50',
@@ -380,6 +382,7 @@ export function VerdictControlsView({
                     <Icon aria-hidden className="h-3.5 w-3.5" />
                     {/* Hidden, not removed: the name is `aria-label` either way. */}
                     {variant === 'row' && <span className="[@container(max-width:380px)]:hidden">{label}</span>}
+                    {variant === 'toolbar' && <span className="hidden min-[1360px]:inline">{label}</span>}
                   </button>
                 )
               })}

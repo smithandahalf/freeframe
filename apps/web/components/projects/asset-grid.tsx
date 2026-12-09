@@ -441,7 +441,9 @@ export function AssetGrid({
 
       {/* ─── Navigator Bar (Frame.io style) ─────────────────────────────── */}
       {!shareMode && (
-        <div className="flex items-center gap-1 border-b border-border pb-2.5">
+        // On a phone the actions can still outrun the screen: the bar scrolls
+        // sideways rather than clipping the last button.
+        <div className="flex items-center gap-1 border-b border-border pb-2.5 max-sm:overflow-x-auto max-sm:[scrollbar-width:none]">
           {/* Left group: Appearance + Fields + Sort */}
           <AppearancePopover />
 
@@ -453,7 +455,7 @@ export function AssetGrid({
 
           {/* Right group: action buttons passed from parent */}
           {actions && (
-            <div className="flex items-center gap-2">
+            <div className="flex shrink-0 items-center gap-2">
               {actions}
             </div>
           )}
