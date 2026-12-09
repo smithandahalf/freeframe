@@ -528,14 +528,18 @@ export function LiveRoomView({
         ref={stageRef}
         className={cn(
           "flex min-h-0 flex-1 flex-col gap-3 p-3 lg:flex-row",
-          immersive && "fixed inset-0 z-[60] block bg-black p-0",
+          immersive ? "fixed inset-0 z-[60] block bg-black p-0" : "max-lg:gap-2 max-lg:p-2",
         )}
       >
         {/* Program */}
         <div
           className={cn(
             "relative flex min-h-[200px] flex-1 items-center justify-center overflow-hidden rounded-lg border border-border bg-black",
-            immersive && "absolute inset-0 rounded-none border-0",
+            immersive
+              ? "absolute inset-0 rounded-none border-0"
+              : // Phone upright: the picture keeps its 16:9 at the top and the
+                // people get the rest of the screen below it.
+                "max-lg:portrait:flex-none max-lg:portrait:aspect-video max-lg:portrait:min-h-0",
           )}
         >
           {!room ? (
@@ -661,6 +665,17 @@ export function LiveRoomView({
         <div
           className={cn(
             "flex shrink-0 gap-3 overflow-x-auto lg:w-72 lg:flex-col lg:overflow-y-auto lg:overflow-x-visible",
+            !immersive && [
+              // Phone upright: a two-column grid under the picture that
+              // scrolls up and down, however many people join.
+              "max-lg:portrait:grid max-lg:portrait:grid-cols-2 max-lg:portrait:content-start max-lg:portrait:gap-2",
+              "max-lg:portrait:min-h-0 max-lg:portrait:flex-1 max-lg:portrait:overflow-y-auto max-lg:portrait:overflow-x-hidden",
+              "max-lg:portrait:[&>div]:w-full",
+              // Phone sideways: one row under the picture that swipes left
+              // and right, tile by tile.
+              "max-lg:landscape:snap-x max-lg:landscape:snap-mandatory max-lg:landscape:overscroll-x-contain max-lg:landscape:gap-2",
+              "max-lg:landscape:[&>div]:w-40 max-lg:landscape:[&>div]:snap-start",
+            ],
             immersive &&
               "absolute right-4 top-12 z-10 w-44 flex-col overflow-y-auto overflow-x-visible max-h-[calc(100%-5rem)] sm:w-56 lg:w-56 [&>div]:w-full [&>div]:shadow-2xl",
             immersive && !showPeople && "hidden",
