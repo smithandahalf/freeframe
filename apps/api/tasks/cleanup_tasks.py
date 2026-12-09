@@ -290,6 +290,11 @@ def _purge_asset(db, asset_id, counts: PurgeCounts) -> None:
     db.query(AssetShare).filter(AssetShare.asset_id == asset_id).delete(synchronize_session=False)
     _purge_activity_logs(db, ActivityLog.asset_id, asset_id)
     db.query(Notification).filter(Notification.asset_id == asset_id).delete(synchronize_session=False)
+    # Transcripts elsewhere that were matched against this asset as a script
+    # keep their speaker labels; only the link to the script goes.
+    db.query(Transcript).filter(Transcript.script_asset_id == asset_id).update(
+        {Transcript.script_asset_id: None}, synchronize_session=False,
+    )
     db.query(Asset).filter(Asset.id == asset_id).delete(synchronize_session=False)
     counts.assets += 1
     db.flush()

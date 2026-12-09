@@ -6,6 +6,10 @@ export interface TranscriptSegment {
   start: number
   end: number
   text: string
+  /** Character matched from a script, or set by hand. */
+  speaker?: string
+  /** 0..1; 1 when set by hand. */
+  speaker_confidence?: number
 }
 
 export interface Transcript {
@@ -19,7 +23,18 @@ export interface Transcript {
   error: string | null
   /** 0..1 while lines are arriving window by window; null otherwise. */
   progress?: number | null
+  /** The script document speakers were matched against. */
+  script_asset_id?: string | null
+  speakers?: string[]
   updated_at: string | null
+}
+
+/** A steady colour per speaker name, from a small palette that reads on dark. */
+const SPEAKER_COLORS = ['#7aa2f7', '#e0af68', '#9ece6a', '#f7768e', '#bb9af7', '#7dcfff', '#ff9e64', '#73daca']
+export function speakerColor(name: string): string {
+  let h = 0
+  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0
+  return SPEAKER_COLORS[h % SPEAKER_COLORS.length]
 }
 
 /** Whisper language codes offered in the picker. English first: most work is in English. */
@@ -58,8 +73,11 @@ export function segmentAt(segments: TranscriptSegment[], time: number): number {
   return -1
 }
 
-export async function downloadCaptions(assetId: string, versionId: string, format: 'srt' | 'vtt'): Promise<void> {
-  const res = await fetch(`${API_URL}/assets/${assetId}/versions/${versionId}/captions?format=${format}`, {
+export async function downloadCaptions(
+  assetId: string, versionId: string, format: 'srt' | 'vtt', withSpeakers = false,
+): Promise<void> {
+  const sp = withSpeakers ? '&speakers=true' : ''
+  const res = await fetch(`${API_URL}/assets/${assetId}/versions/${versionId}/captions?format=${format}${sp}`, {
     headers: { Authorization: `Bearer ${getAccessToken()}` },
   })
   if (!res.ok) throw new Error(`Export failed (${res.status})`)

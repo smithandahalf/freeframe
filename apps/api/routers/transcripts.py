@@ -18,6 +18,7 @@ from ..models.project import ProjectRole
 from ..models.transcript import Transcript
 from ..models.user import User
 from ..services.captions import to_srt, to_vtt
+from ..services.script_match import label_segments, parse_script, speakers_of
 from ..services.s3_service import build_content_disposition
 from ..services.permissions import require_asset_access, require_project_role
 
@@ -47,7 +48,8 @@ def _body(transcript: Transcript | None) -> dict:
             "default_language": (settings.whisper_language or "auto").lower()}
     if transcript is None:
         return {**base, "status": "none", "segments": [], "language": None, "model": None,
-                "error": None, "progress": None, "updated_at": None}
+                "error": None, "progress": None, "script_asset_id": None, "speakers": [],
+                "updated_at": None}
     return {
         **base,
         "status": transcript.status.value,
@@ -56,6 +58,8 @@ def _body(transcript: Transcript | None) -> dict:
         "model": transcript.model,
         "error": transcript.error,
         "progress": transcript.progress,
+        "script_asset_id": str(transcript.script_asset_id) if transcript.script_asset_id else None,
+        "speakers": speakers_of(transcript.segments or []),
         "updated_at": transcript.updated_at.isoformat() if transcript.updated_at else None,
     }
 
@@ -106,11 +110,114 @@ def request_transcript(
     return _body(transcript)
 
 
+class SpeakersRequest(BaseModel):
+    script_asset_id: uuid.UUID
+
+
+def _ready_transcript(db: Session, version) -> Transcript:
+    transcript = db.query(Transcript).filter(Transcript.version_id == version.id).first()
+    if transcript is None or transcript.status.value != "ready":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Transcribe this version first")
+    return transcript
+
+
+def _script_pages(db: Session, script: Asset) -> list[str]:
+    """The text of a document asset's newest ready version, page by page."""
+    import json
+    from ..models.asset import AssetType, MediaFile, ProcessingStatus
+    from ..services.s3_service import _get_probe_client
+
+    if script.asset_type != AssetType.document:
+        raise HTTPException(status_code=400, detail="Pick a PDF document as the script")
+    row = (
+        db.query(MediaFile)
+        .join(AssetVersion, AssetVersion.id == MediaFile.version_id)
+        .filter(
+            AssetVersion.asset_id == script.id,
+            AssetVersion.deleted_at.is_(None),
+            AssetVersion.processing_status == ProcessingStatus.ready,
+        )
+        .order_by(AssetVersion.version_number.desc())
+        .first()
+    )
+    prefix = row.s3_key_processed if row else None
+    if not prefix or not prefix.endswith("/pages/"):
+        raise HTTPException(status_code=409, detail="That script has not finished processing")
+    try:
+        body = _get_probe_client().get_object(Bucket=settings.s3_bucket, Key=f"{prefix}text.json")["Body"].read()
+        pages = json.loads(body)
+    except Exception:
+        raise HTTPException(status_code=409, detail="Could not read that script's text")
+    return [p if isinstance(p, str) else "" for p in pages]
+
+
+@router.post("/assets/{asset_id}/versions/{version_id}/transcript/speakers")
+def match_speakers(
+    asset_id: uuid.UUID,
+    version_id: uuid.UUID,
+    body: SpeakersRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Label each transcript line with the script character it best matches."""
+    asset, version = _asset_and_version(db, asset_id, version_id)
+    require_project_role(db, asset.project_id, current_user, ProjectRole.editor)
+    transcript = _ready_transcript(db, version)
+
+    script = db.query(Asset).filter(Asset.id == body.script_asset_id, Asset.deleted_at.is_(None)).first()
+    if script is None or script.project_id != asset.project_id:
+        raise HTTPException(status_code=404, detail="Script not found in this project")
+    blocks = parse_script(_script_pages(db, script))
+    if not blocks:
+        raise HTTPException(
+            status_code=422,
+            detail="No dialogue found in that PDF. Character names need to be in capitals "
+                   "above their lines, or written as NAME: line.",
+        )
+    transcript.segments = label_segments(transcript.segments or [], blocks)
+    transcript.script_asset_id = script.id
+    db.commit()
+    return _body(transcript)
+
+
+class SegmentSpeakerUpdate(BaseModel):
+    speaker: str | None = Field(default=None, max_length=80)
+
+
+@router.patch("/assets/{asset_id}/versions/{version_id}/transcript/segments/{index}")
+def set_segment_speaker(
+    asset_id: uuid.UUID,
+    version_id: uuid.UUID,
+    index: int,
+    body: SegmentSpeakerUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Correct (or clear) the speaker of one line. A hand-set speaker is certain."""
+    asset, version = _asset_and_version(db, asset_id, version_id)
+    require_project_role(db, asset.project_id, current_user, ProjectRole.editor)
+    transcript = _ready_transcript(db, version)
+    segments = [dict(s) for s in (transcript.segments or [])]
+    if not 0 <= index < len(segments):
+        raise HTTPException(status_code=404, detail="No such line")
+    name = (body.speaker or "").strip()
+    if name:
+        segments[index]["speaker"] = name
+        segments[index]["speaker_confidence"] = 1.0
+    else:
+        segments[index].pop("speaker", None)
+        segments[index].pop("speaker_confidence", None)
+    transcript.segments = segments  # a new list, so SQLAlchemy sees the change
+    db.commit()
+    return _body(transcript)
+
+
 @router.get("/assets/{asset_id}/versions/{version_id}/captions")
 def export_captions(
     asset_id: uuid.UUID,
     version_id: uuid.UUID,
     format: str = Query("srt", pattern="^(srt|vtt)$"),
+    speakers: bool = Query(False, description="Prefix each line with its speaker"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -122,6 +229,11 @@ def export_captions(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No transcript for this version yet")
 
     segments = transcript.segments or []
+    if speakers:
+        segments = [
+            {**s, "text": f"{s['speaker']}: {s['text']}"} if s.get("speaker") else s
+            for s in segments
+        ]
     body = to_srt(segments) if format == "srt" else to_vtt(segments)
     media_type = "application/x-subrip" if format == "srt" else "text/vtt"
     filename = f"{asset.name} v{version.version_number}.{format}"
