@@ -61,8 +61,8 @@ describe('the shell on settings pages', () => {
       expect(screen.getByTestId('floating-badge')).toBeTruthy()
       const classes = main().className.split(/\s+/)
       expect(classes).toContain('ml-0')
-      expect(classes).not.toContain('ml-[52px]')
-      expect(classes).not.toContain('ml-[220px]')
+      expect(classes).not.toContain('md:ml-[52px]')
+      expect(classes).not.toContain('md:ml-[220px]')
     },
   )
 
@@ -73,7 +73,8 @@ describe('the shell on settings pages', () => {
 
       expect(screen.getByText('rail')).toBeTruthy()
       expect(screen.getByTestId('header')).toBeTruthy()
-      expect(main().className.split(/\s+/)).toContain('ml-[52px]')
+      // The rail, and so its margin, is from md up; phones get a tab bar.
+      expect(main().className.split(/\s+/)).toContain('md:ml-[52px]')
       expect(main().className.split(/\s+/)).not.toContain('ml-0')
     },
   )

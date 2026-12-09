@@ -54,14 +54,14 @@ describe('the uploads panel backdrop', () => {
 
     const b = backdrop()
     expect(classes(b)).not.toContain('inset-0')
-    expect(classes(b)).toEqual(expect.arrayContaining(['fixed', 'top-0', 'right-0', 'bottom-0', 'left-[52px]', 'z-40']))
+    expect(classes(b)).toEqual(expect.arrayContaining(['fixed', 'top-0', 'right-0', 'bottom-0', 'left-0', 'md:left-[52px]', 'z-40']))
     expect(classes(b)).not.toContain('md:left-[220px]')
   })
 
   it('leaves the expanded rail uncovered from md up, as the panel is offset', () => {
     render(<UploadsPanel railCollapsed={false} />)
 
-    expect(classes(backdrop())).toEqual(expect.arrayContaining(['left-[52px]', 'md:left-[220px]']))
+    expect(classes(backdrop())).toEqual(expect.arrayContaining(['left-0', 'md:left-[220px]']))
   })
 
   it('still closes the panel on a click outside it', () => {

@@ -32,8 +32,9 @@ describe('KeyboardShortcuts panel', () => {
     render(<KeyboardShortcuts standalone />)
     fireEvent.keyDown(document.body, { key: '?' })
 
-    // These were listed for a long time with no handler behind them.
-    for (const label of ['Toggle sidebar', 'Mute / unmute', 'Toggle fullscreen', 'New project', 'Go to home', 'Focus comment input']) {
+    // These were listed for a long time with no handler behind them. (Mute
+    // is handled by the video player now, as M.)
+    for (const label of ['Toggle sidebar', 'Toggle fullscreen', 'New project', 'Go to home', 'Focus comment input']) {
       expect(screen.queryByText(label)).not.toBeInTheDocument()
     }
   })

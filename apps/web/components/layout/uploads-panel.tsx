@@ -852,8 +852,10 @@ export function UploadsPanel({
         // unreachable. The rail only expands by hand and does not persist, so
         // below `md` the panel stays where a collapsed rail puts it.
         className={cn(
-          'fixed left-safe top-0 z-50 h-dvh w-[380px]',
-          '[--ff-left:52px]',
+          // On a phone there is no rail: the panel starts at the edge, is at
+          // most the screen wide, and stops above the tab bar.
+          'fixed left-safe top-0 z-50 h-dvh w-[min(380px,100vw)] max-md:h-auto max-md:bottom-[calc(3.5rem+env(safe-area-inset-bottom))]',
+          '[--ff-left:0px] md:[--ff-left:52px]',
           !railCollapsed && 'md:[--ff-left:220px]',
           'border-r border-border bg-bg-secondary shadow-2xl flex flex-col pb-safe animate-in slide-in-from-left-4 duration-150',
         )}

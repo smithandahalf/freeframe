@@ -146,7 +146,7 @@ export function NotificationDrawer({ open, onClose, railCollapsed }: Notificatio
       {/* Drawer */}
       <div
         className={cn(
-          'fixed left-safe [--ff-left:52px] top-0 z-50 h-full w-[380px] border-r border-border bg-bg-primary shadow-2xl flex flex-col pb-safe animate-in slide-in-from-left-2 duration-150',
+          'fixed left-safe [--ff-left:0px] md:[--ff-left:52px] top-0 z-50 h-full max-md:h-auto max-md:bottom-[calc(3.5rem+env(safe-area-inset-bottom))] w-[min(380px,100vw)] border-r border-border bg-bg-primary shadow-2xl flex flex-col pb-safe animate-in slide-in-from-left-2 duration-150',
           !railCollapsed && 'md:[--ff-left:220px]',
         )}
       >
