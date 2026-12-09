@@ -17,6 +17,8 @@ export interface Transcript {
   language: string | null
   model: string | null
   error: string | null
+  /** 0..1 while lines are arriving window by window; null otherwise. */
+  progress?: number | null
   updated_at: string | null
 }
 

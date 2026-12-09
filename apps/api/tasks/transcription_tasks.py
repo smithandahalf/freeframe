@@ -110,6 +110,10 @@ def dispatch_transcription(db, version: AssetVersion, requested_by=None, languag
     transcript.status = TranscriptStatus.queued
     transcript.error = None
     transcript.requested_by = requested_by
+    # A re-run starts from nothing; the old lines would mix with the new.
+    transcript.segments = []
+    transcript.text = None
+    transcript.progress = 0.0
     # Bumped by hand as well as by onupdate, so the sweep's timeout counts
     # from this request even when nothing else on the row changed.
     transcript.updated_at = datetime.now(timezone.utc)
@@ -121,6 +125,9 @@ def dispatch_transcription(db, version: AssetVersion, requested_by=None, languag
         transcript = db.query(Transcript).filter(Transcript.version_id == version.id).first()
         transcript.status = TranscriptStatus.queued
         transcript.error = None
+        transcript.segments = []
+        transcript.text = None
+        transcript.progress = 0.0
         transcript.updated_at = datetime.now(timezone.utc)
         db.commit()
 
@@ -133,6 +140,8 @@ def dispatch_transcription(db, version: AssetVersion, requested_by=None, languag
                 "audio_url": audio_url,
                 "model": settings.whisper_model,
                 "language": language_code,
+                # Ask for lines window by window (append_transcript_segments).
+                "progress": {"version_id": str(version.id), "queue": "transcoding"},
             },
             queue=settings.transcription_queue,
             link=callback,
@@ -170,6 +179,7 @@ def save_transcript(result, version_id: str):
             return  # the version was purged while the job ran
         result = result if isinstance(result, dict) else {"error": "The worker returned nothing usable"}
 
+        transcript.progress = None
         if result.get("error"):
             transcript.status = TranscriptStatus.failed
             transcript.error = str(result["error"])[:MAX_ERROR_CHARS]
@@ -192,6 +202,38 @@ def save_transcript(result, version_id: str):
                 "version_id": version_id,
                 "status": transcript.status.value,
             })
+    finally:
+        db.close()
+
+
+@celery_app.task(name="append_transcript_segments")
+def append_transcript_segments(version_id: str, segments, progress=None):
+    """Lines the worker finished so far, sent while the job is still running.
+
+    Only a transcript still waiting takes them: once the final answer has been
+    saved (or the job was re-requested, which empties the lines), a late batch
+    is dropped rather than mixed in. Lines that start before the last stored
+    line ends are duplicates of what is there and are skipped.
+    """
+    db = SessionLocal()
+    try:
+        transcript = db.query(Transcript).filter(Transcript.version_id == uuid.UUID(version_id)).first()
+        if transcript is None or transcript.status != TranscriptStatus.queued:
+            return
+        existing = list(transcript.segments or [])
+        last_end = existing[-1]["end"] if existing else -1.0
+        fresh = [s for s in _clean_segments(segments) if s["start"] >= last_end - 0.25]
+        if len(existing) + len(fresh) > MAX_SEGMENTS:
+            fresh = fresh[: max(0, MAX_SEGMENTS - len(existing))]
+        transcript.segments = existing + fresh
+        transcript.text = " ".join(s["text"] for s in transcript.segments)
+        try:
+            transcript.progress = max(0.0, min(1.0, float(progress)))
+        except (TypeError, ValueError):
+            pass
+        # Fresh lines are a sign of life: the timeout counts from the last one.
+        transcript.updated_at = datetime.now(timezone.utc)
+        db.commit()
     finally:
         db.close()
 

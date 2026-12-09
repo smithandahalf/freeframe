@@ -88,7 +88,8 @@ def test_dispatch_sends_the_worker_contract():
     assert name == "freeframe.transcribe_audio"
     assert kwargs["queue"] == tt.settings.transcription_queue
     assert kwargs["kwargs"]["audio_url"] == "https://s3/x"
-    assert set(kwargs["kwargs"]) == {"audio_url", "model", "language"}
+    assert set(kwargs["kwargs"]) == {"audio_url", "model", "language", "progress"}
+    assert kwargs["kwargs"]["progress"] == {"version_id": str(version.id), "queue": "transcoding"}
     link = kwargs["link"]
     assert link.task == "save_transcript"
     assert link.args == (str(version.id),)
@@ -273,3 +274,40 @@ def test_request_refuses_a_bad_language(client, mock_db, auth_headers):
         resp = client.post(f"/assets/{A}/versions/{V}/transcript", headers=auth_headers,
                            json={"language": "xx-1"})
     assert resp.status_code == 400
+
+
+
+# ---------------------------------------------------------------- progressive lines
+
+def _appending(transcript, segments, progress):
+    db = MagicMock()
+    db.query.return_value.filter.return_value.first.return_value = transcript
+    with patch.object(tt, "SessionLocal", return_value=db):
+        tt.append_transcript_segments(str(transcript.version_id), segments, progress)
+    return db
+
+
+def test_partial_lines_are_appended_while_queued():
+    t = Transcript(version_id=uuid.uuid4(), status=TranscriptStatus.queued,
+                   segments=[{"start": 0.0, "end": 4.0, "text": "First."}])
+    db = _appending(t, [
+        {"start": 3.0, "end": 4.0, "text": "repeat of the overlap"},
+        {"start": 4.1, "end": 6.0, "text": "Second."},
+    ], 0.4)
+    assert [s["text"] for s in t.segments] == ["First.", "Second."]
+    assert t.progress == 0.4
+    assert t.text == "First. Second."
+    db.commit.assert_called_once()
+
+
+@pytest.mark.parametrize("status", [TranscriptStatus.ready, TranscriptStatus.failed])
+def test_late_partial_lines_are_dropped(status):
+    t = Transcript(version_id=uuid.uuid4(), status=status, segments=[{"start": 0.0, "end": 1.0, "text": "Done."}])
+    db = _appending(t, [{"start": 2.0, "end": 3.0, "text": "late"}], 0.9)
+    assert [s["text"] for s in t.segments] == ["Done."]
+    db.commit.assert_not_called()
+
+
+def test_final_answer_clears_progress():
+    transcript, _ = _saved({"language": "en", "model": "m", "segments": SEGMENTS})
+    assert transcript.progress is None

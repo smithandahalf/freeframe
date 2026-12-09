@@ -116,7 +116,9 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
     </button>
   )
 
-  if (status !== 'ready') {
+  // Lines arrive window by window on long files; show them as they come.
+  const partial = status === 'queued' && segments.length > 0
+  if (status !== 'ready' && !partial) {
     return (
       <div className="flex-1 flex flex-col items-center justify-center gap-3 p-6 text-center">
         <FileText className="h-8 w-8 text-text-tertiary" />
@@ -155,6 +157,17 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
             className="w-full h-8 pl-8 pr-2 rounded-md bg-bg-tertiary border border-border text-xs text-text-primary placeholder:text-text-tertiary focus:outline-none focus:border-accent"
           />
         </div>
+        {partial && (
+          <div className="space-y-1">
+            <p className="text-xs text-text-secondary inline-flex items-center gap-1.5">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              Transcribing… {Math.round((data?.progress ?? 0) * 100)}%. More lines appear as they are done.
+            </p>
+            <div className="h-1 w-full rounded bg-bg-tertiary overflow-hidden">
+              <div className="h-full bg-accent transition-[width] duration-500" style={{ width: `${Math.round((data?.progress ?? 0) * 100)}%` }} />
+            </div>
+          </div>
+        )}
         <div className="flex items-center gap-1.5 flex-wrap">
           <button
             type="button"
@@ -167,12 +180,12 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
           >
             <Captions className="h-3.5 w-3.5" /> Captions {showCaptions ? 'on' : 'off'}
           </button>
-          <button type="button" onClick={() => exportAs('srt')} className="inline-flex items-center gap-1 h-7 px-2 rounded text-xs border border-border text-text-secondary hover:bg-bg-hover">
+          {!partial && <button type="button" onClick={() => exportAs('srt')} className="inline-flex items-center gap-1 h-7 px-2 rounded text-xs border border-border text-text-secondary hover:bg-bg-hover">
             <Download className="h-3.5 w-3.5" /> SRT
-          </button>
-          <button type="button" onClick={() => exportAs('vtt')} className="inline-flex items-center gap-1 h-7 px-2 rounded text-xs border border-border text-text-secondary hover:bg-bg-hover">
+          </button>}
+          {!partial && <button type="button" onClick={() => exportAs('vtt')} className="inline-flex items-center gap-1 h-7 px-2 rounded text-xs border border-border text-text-secondary hover:bg-bg-hover">
             <Download className="h-3.5 w-3.5" /> VTT
-          </button>
+          </button>}
           <span className="flex-1" />
           {languagePicker}
           {requestButton}
@@ -215,9 +228,11 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
 export function CaptionsOverlay({ assetId, versionId }: { assetId: string; versionId: string }) {
   const showCaptions = useCaptionsStore((s) => s.showCaptions)
   const key = transcriptKey(assetId, versionId)
-  const { data } = useSWR<Transcript>(showCaptions ? key : null, () => api.get<Transcript>(key))
+  const { data } = useSWR<Transcript>(showCaptions ? key : null, () => api.get<Transcript>(key), {
+    refreshInterval: (latest) => (latest?.status === 'queued' ? 5000 : 0),
+  })
   const playheadTime = useReviewStore((s) => s.playheadTime)
-  if (!showCaptions || data?.status !== 'ready') return null
+  if (!showCaptions || !data || (data.status !== 'ready' && data.segments.length === 0)) return null
   const i = segmentAt(data.segments, playheadTime)
   if (i < 0) return null
   return (
