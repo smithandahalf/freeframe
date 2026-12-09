@@ -69,10 +69,32 @@ mkdir -p "$APP_DIR" "$(dirname "$PLIST")" "$(dirname "$LOG")"
 "$APP_DIR/.venv/bin/pip" install --quiet --upgrade -r "$HERE/requirements.txt"
 cp "$HERE/worker.py" "$APP_DIR/worker.py"
 
+# --- trusted certificates for FFmpeg ---
+# Homebrew's FFmpeg uses its own OpenSSL, which ignores the macOS keychain. If
+# this Mac reaches FreeFrame's storage over the LAN (an /etc/hosts entry to the
+# NAS) and trusts the NAS's certificate through the keychain, as a Cloudflare
+# Origin certificate is trusted, FFmpeg would refuse it. Build one bundle from
+# the public roots plus every certificate the keychains hold, so the worker
+# trusts exactly what the Mac's browser and curl trust. Rebuilt on each install.
+say "Collecting trusted certificates"
+CA_BUNDLE="$APP_DIR/ca-bundle.pem"
+{
+  cat "$("$APP_DIR/.venv/bin/python" -c 'import certifi; print(certifi.where())')"
+  for kc in /System/Library/Keychains/SystemRootCertificates.keychain \
+            /Library/Keychains/System.keychain \
+            "$HOME/Library/Keychains/login.keychain-db"; do
+    [ -e "$kc" ] && security find-certificate -a -p "$kc" 2>/dev/null || true
+  done
+} > "$CA_BUNDLE.tmp"
+mv "$CA_BUNDLE.tmp" "$CA_BUNDLE"
+echo "$(grep -c 'BEGIN CERTIFICATE' "$CA_BUNDLE") certificates in $CA_BUNDLE"
+
 cat > "$APP_DIR/run.sh" <<'RUN'
 #!/bin/bash
 # Started by launchd. Loads settings, then runs one Whisper job at a time.
 set -a; . "$HOME/.freeframe-transcriber.env"; set +a
+# FFmpeg and Python read this: public roots plus what the keychains trust.
+export SSL_CERT_FILE="$HOME/freeframe-transcriber/ca-bundle.pem"
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 cd "$HOME/freeframe-transcriber"
 exec .venv/bin/celery -A worker worker -Q transcription -c 1 -n "whisper@%h" --loglevel=info
