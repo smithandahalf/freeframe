@@ -7,7 +7,7 @@
  */
 import * as React from "react";
 import Link from "next/link";
-import { ArrowLeft, AudioLines, Loader2, Mic, MicOff, Radio, Video, VideoOff, Volume2, VolumeX } from "lucide-react";
+import { ArrowLeft, AudioLines, Loader2, Maximize2, Minimize2, Users, Mic, MicOff, Radio, Video, VideoOff, Volume2, VolumeX } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { publish, watch, type LiveRoom, type LiveSession, type LiveStream } from "@/lib/live";
@@ -260,6 +260,36 @@ export function LiveRoomView({
   // a third of a second; Live stays as close as the network allows.
   const [smooth, setSmooth] = React.useState(true);
   const [showStats, setShowStats] = React.useState(false);
+  // Fullscreen: the program fills the screen; People floats the cameras
+  // over it. Real fullscreen where the browser allows it on an element; on
+  // a phone it fills the window instead.
+  const stageRef = React.useRef<HTMLDivElement>(null);
+  const [immersive, setImmersive] = React.useState(false);
+  const [showPeople, setShowPeople] = React.useState(true);
+  const enterFullscreen = () => {
+    setImmersive(true);
+    stageRef.current?.requestFullscreen?.().catch(() => {});
+  };
+  const exitFullscreen = () => {
+    setImmersive(false);
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  };
+  React.useEffect(() => {
+    if (!immersive) return;
+    const onChange = () => {
+      // Esc (or the browser's own exit) left real fullscreen.
+      if (!document.fullscreenElement) setImmersive(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setImmersive(false);
+    };
+    document.addEventListener("fullscreenchange", onChange);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("fullscreenchange", onChange);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [immersive]);
   const [voices, setVoices] = React.useState<Map<string, MediaStream>>(() => new Map());
   const onVoice = React.useCallback((path: string, stream: MediaStream | null) => {
     setVoices((cur) => {
@@ -374,9 +404,20 @@ export function LiveRoomView({
         {actions}
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-3 p-3 lg:flex-row">
+      <div
+        ref={stageRef}
+        className={cn(
+          "flex min-h-0 flex-1 flex-col gap-3 p-3 lg:flex-row",
+          immersive && "fixed inset-0 z-[60] block bg-black p-0",
+        )}
+      >
         {/* Program */}
-        <div className="relative flex min-h-[200px] flex-1 items-center justify-center overflow-hidden rounded-lg border border-border bg-black">
+        <div
+          className={cn(
+            "relative flex min-h-[200px] flex-1 items-center justify-center overflow-hidden rounded-lg border border-border bg-black",
+            immersive && "absolute inset-0 rounded-none border-0",
+          )}
+        >
           {!room ? (
             <Loader2 className="h-5 w-5 animate-spin text-white/60" />
           ) : program ? (
@@ -431,6 +472,30 @@ export function LiveRoomView({
               >
                 {smooth ? "Smooth" : "Low delay"}
               </button>
+              {immersive && (
+                <button
+                  type="button"
+                  onClick={() => setShowPeople((v) => !v)}
+                  aria-pressed={showPeople}
+                  title={showPeople ? "Hide the cameras" : "Show the cameras over the picture"}
+                  className={cn(
+                    "flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] text-white hover:bg-black/80",
+                    showPeople ? "bg-accent/80" : "bg-black/60",
+                  )}
+                >
+                  <Users className="h-3.5 w-3.5" />
+                  People
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={immersive ? exitFullscreen : enterFullscreen}
+                aria-label={immersive ? "Exit fullscreen" : "Fullscreen"}
+                title={immersive ? "Exit fullscreen (Esc)" : "Fullscreen"}
+                className="flex items-center rounded-full bg-black/60 px-2 py-1 text-white hover:bg-black/80"
+              >
+                {immersive ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+              </button>
               <button
                 type="button"
                 onClick={() => setShowStats((v) => !v)}
@@ -453,8 +518,16 @@ export function LiveRoomView({
           )}
         </div>
 
-        {/* People */}
-        <div className="flex shrink-0 gap-3 overflow-x-auto lg:w-72 lg:flex-col lg:overflow-y-auto lg:overflow-x-visible">
+        {/* People. In fullscreen they float over the picture, or are hidden
+            (still mounted, so voices keep playing). */}
+        <div
+          className={cn(
+            "flex shrink-0 gap-3 overflow-x-auto lg:w-72 lg:flex-col lg:overflow-y-auto lg:overflow-x-visible",
+            immersive &&
+              "absolute right-4 top-12 z-10 w-44 flex-col overflow-y-auto overflow-x-visible max-h-[calc(100%-5rem)] sm:w-56 lg:w-56 [&>div]:w-full [&>div]:shadow-2xl",
+            immersive && !showPeople && "hidden",
+          )}
+        >
           <div className="relative aspect-video w-48 shrink-0 overflow-hidden rounded-lg border border-border bg-bg-secondary lg:w-full">
             {camera ? (
               <>
