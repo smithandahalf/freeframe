@@ -244,6 +244,8 @@ def test_everyone_who_can_watch_can_watch_the_lighter_copy(env):
     db, state, _ = env
     state["role"] = ProjectRole.viewer
     assert allowed(db, "read", LITE, token())
+    # A guest's link holds while its inviter (the same mocked user) can edit.
+    state["role"] = ProjectRole.editor
     assert allowed(db, "read", LITE, guest())
 
 
