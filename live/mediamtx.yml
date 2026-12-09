@@ -1,0 +1,49 @@
+# MediaMTX for the FreeFrame Live Room (docker-compose.live.yml).
+#
+# Only WebRTC is on: OBS publishes the program feed over WHIP, browsers
+# publish webcams over WHIP and watch over WHEP. Signalling (the WHIP/WHEP
+# HTTP requests) reaches :8889 through Traefik under /live-media on the app's
+# own origin; media goes to the single UDP port :8189, the one port forwarded
+# from the router. Every publish and read is checked by the API's /live/auth.
+#
+# Per-site values come from the environment (see docker-compose.live.yml):
+#   MTX_WEBRTCADDITIONALHOSTS  public host (DDNS name or IP) and the LAN IP
+
+logLevel: info
+logDestinations: [stdout]
+
+authMethod: http
+authHTTPAddress: http://api:8000/live/auth
+# The control API is reachable only on the compose network (no port, no
+# route); the API container lists streams through it.
+authHTTPExclude:
+  - action: api
+  - action: metrics
+  - action: pprof
+
+api: yes
+apiAddress: :9997
+metrics: no
+pprof: no
+playback: no
+
+rtsp: no
+rtmp: no
+hls: no
+srt: no
+
+webrtc: yes
+webrtcAddress: :8889
+webrtcEncryption: no            # TLS ends at Cloudflare/Traefik
+webrtcLocalUDPAddress: :8189
+webrtcLocalTCPAddress: ''
+# The container's own addresses are on Docker's bridge, useless to anyone
+# outside; the reachable hosts come from MTX_WEBRTCADDITIONALHOSTS.
+webrtcIPsFromInterfaces: no
+webrtcAdditionalHosts: []
+webrtcICEServers2: []
+
+paths:
+  # Names are checked by the auth hook: live-media/p/<project>/program and
+  # live-media/p/<project>/cam-<user>.
+  all_others:

@@ -21,6 +21,7 @@ import {
   Users,
   Settings,
   ListFilter,
+  Radio,
 } from "lucide-react";
 import { cn, formatRelativeTime, formatBytes } from "@/lib/utils";
 import { api, ApiError } from "@/lib/api";
@@ -959,6 +960,15 @@ export default function ProjectDetailPage() {
                       title="Saved views: assets grouped by status and custom fields"
                     >
                       <ListFilter className="h-4 w-4" />
+                    </Link>
+                  </Button>
+                  <Button variant="secondary" size="sm" asChild>
+                    <Link
+                      href={`/projects/${projectId}/live`}
+                      aria-label="Live Room"
+                      title="Live Room: watch the OBS feed together, with webcams"
+                    >
+                      <Radio className="h-4 w-4" />
                     </Link>
                   </Button>
                   {canManageMembers && (
