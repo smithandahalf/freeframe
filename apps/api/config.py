@@ -105,6 +105,16 @@ class Settings(BaseSettings):
     stuck_processing_timeout_hours: int = 6
     stale_upload_timeout_hours: int = 24
 
+    # Live Room (fork). A MediaMTX container relays WebRTC: OBS publishes the
+    # program feed over WHIP, browsers publish webcams and watch over WHIP/WHEP.
+    # Signalling goes through the app's own origin under /live-media; media
+    # goes straight to MediaMTX's one UDP port. Off by default.
+    live_enabled: bool = False
+    # MediaMTX's control API, reachable only on the compose network.
+    live_api_url: str = "http://mediamtx:9997"
+    # STUN for browsers behind NAT; comma-separated, empty for none.
+    live_stun_urls: str = "stun:stun.l.google.com:19302"
+
     # Speech-to-text (fork). Transcription runs on a separate Whisper worker
     # (workers/transcriber, on the Mac Studio) that consumes `transcription_queue`.
     # Off by default: with no such worker running, queued jobs would only time out.

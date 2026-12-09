@@ -1,0 +1,161 @@
+"""Live Room: MediaMTX's auth hook lets through exactly who it should.
+
+Every publish and read MediaMTX sees is posted to ``/live/auth``. These drive
+``check_access`` with a mocked session and permission check: the token rules
+(audience, project, kind, OBS key version) are the logic under test.
+"""
+import time
+import uuid
+from unittest.mock import MagicMock, patch
+
+import jwt
+import pytest
+from fastapi import HTTPException
+
+from apps.api.config import settings
+from apps.api.models.project import ProjectRole
+from apps.api.models.user import UserStatus
+from apps.api.routers import live
+
+PID = str(uuid.uuid4())
+UID = str(uuid.uuid4())
+OTHER = str(uuid.uuid4())
+
+PROGRAM = f"live-media/p/{PID}/program"
+MY_CAM = f"live-media/p/{PID}/cam-{UID}"
+THEIR_CAM = f"live-media/p/{PID}/cam-{OTHER}"
+
+ROLE_RANK = {ProjectRole.viewer: 0, ProjectRole.reviewer: 1, ProjectRole.editor: 2, ProjectRole.owner: 3}
+
+
+def token(kind="room", pid=PID, sub=UID, aud=live.AUDIENCE, exp=3600, **extra):
+    now = int(time.time())
+    return jwt.encode(
+        {"sub": sub, "pid": pid, "kind": kind, "aud": aud, "iat": now, "exp": now + exp, **extra},
+        settings.jwt_secret,
+        algorithm="HS256",
+    )
+
+
+@pytest.fixture
+def env():
+    """A live user whose project role the test sets, and an OBS key at version 3."""
+    state = {"role": ProjectRole.editor, "ver": 3}
+    db = MagicMock()
+    user = MagicMock(status=UserStatus.active)
+    db.get.return_value = user
+
+    def fake_role(_db, _pid, _user, minimum, **_kw):
+        if ROLE_RANK[state["role"]] < ROLE_RANK[minimum]:
+            raise HTTPException(status_code=403)
+        return MagicMock(role=state["role"])
+
+    with patch.object(live, "require_project_role", side_effect=fake_role), \
+         patch.object(live, "_obs_key_version", side_effect=lambda _pid: state["ver"]):
+        yield db, state, user
+
+
+def allowed(db, action, path, tok, where="token"):
+    body = {"action": action, "path": path, "protocol": "webrtc"}
+    if where == "token":
+        body["token"] = tok
+    else:
+        body["query"] = f"token={tok}"
+    return live.check_access(db, body)
+
+
+def test_any_member_can_watch(env):
+    db, state, _ = env
+    state["role"] = ProjectRole.viewer
+    assert allowed(db, "read", PROGRAM, token())
+    assert allowed(db, "read", THEIR_CAM, token())
+
+
+def test_a_token_in_the_query_string_works_too(env):
+    db, _, _ = env
+    assert allowed(db, "read", PROGRAM, token(), where="query")
+
+
+def test_you_publish_your_own_camera_only(env):
+    db, state, _ = env
+    state["role"] = ProjectRole.viewer
+    assert allowed(db, "publish", MY_CAM, token())
+    assert not allowed(db, "publish", THEIR_CAM, token())
+
+
+def test_publishing_the_program_from_a_browser_needs_editor(env):
+    db, state, _ = env
+    state["role"] = ProjectRole.reviewer
+    assert not allowed(db, "publish", PROGRAM, token())
+    state["role"] = ProjectRole.editor
+    assert allowed(db, "publish", PROGRAM, token())
+
+
+def test_obs_key_publishes_the_program_while_current(env):
+    db, _, _ = env
+    assert allowed(db, "publish", PROGRAM, token("obs", ver=3))
+
+
+def test_a_regenerated_obs_key_revokes_the_old_one(env):
+    db, state, _ = env
+    state["ver"] = 4
+    assert not allowed(db, "publish", PROGRAM, token("obs", ver=3))
+
+
+def test_obs_key_cannot_watch_or_publish_a_camera(env):
+    db, _, _ = env
+    assert not allowed(db, "read", PROGRAM, token("obs", ver=3))
+    assert not allowed(db, "publish", MY_CAM, token("obs", ver=3))
+
+
+def test_obs_key_dies_with_its_creators_edit_rights(env):
+    db, state, _ = env
+    state["role"] = ProjectRole.reviewer
+    assert not allowed(db, "publish", PROGRAM, token("obs", ver=3))
+
+
+def test_a_token_for_another_project_is_refused(env):
+    db, _, _ = env
+    assert not allowed(db, "read", PROGRAM, token(pid=str(uuid.uuid4())))
+
+
+def test_a_session_token_is_not_a_room_token(env):
+    db, _, _ = env
+    session_like = jwt.encode({"sub": UID, "exp": int(time.time()) + 60}, settings.jwt_secret, algorithm="HS256")
+    assert not allowed(db, "read", PROGRAM, session_like)
+    assert not allowed(db, "read", PROGRAM, token(aud="something-else"))
+
+
+def test_expired_or_missing_tokens_are_refused(env):
+    db, _, _ = env
+    assert not allowed(db, "read", PROGRAM, token(exp=-10))
+    assert not live.check_access(db, {"action": "read", "path": PROGRAM})
+
+
+def test_removed_or_deactivated_users_are_refused(env):
+    db, state, user = env
+    user.status = UserStatus.deactivated
+    assert not allowed(db, "read", PROGRAM, token())
+    db.get.return_value = None
+    assert not allowed(db, "read", PROGRAM, token())
+
+
+def test_paths_outside_the_room_and_other_actions_are_refused(env):
+    db, _, _ = env
+    assert not allowed(db, "read", f"live-media/p/{PID}/secret", token())
+    assert not allowed(db, "read", f"p/{PID}/program", token())
+    assert not live.check_access(db, {"action": "api", "path": PROGRAM, "token": token()})
+    assert not live.check_access(db, {"action": "playback", "path": PROGRAM, "token": token()})
+
+
+def test_hook_answers_401_when_live_is_off(client):
+    with patch.object(settings, "live_enabled", False):
+        r = client.post("/live/auth", json={"action": "read", "path": PROGRAM, "token": token()})
+    assert r.status_code == 401
+
+
+def test_hook_answers_200_for_an_allowed_read(client):
+    with patch.object(settings, "live_enabled", True), \
+         patch.object(live, "check_access", return_value=True):
+        r = client.post("/live/auth", json={"action": "read", "path": PROGRAM, "token": "x"})
+    assert r.status_code == 200

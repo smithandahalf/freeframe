@@ -56,7 +56,10 @@ fi
 # --- the same files for every service, every time ---
 [ -f .env.prod ] || fail ".env.prod not found in $(pwd)"
 COMPOSE+=(--env-file .env.prod)
-for f in docker-compose.yml docker-compose.storage.yml docker-compose.override.yml; do
+LIVE_FILE=""
+# The Live Room's MediaMTX only when switched on (it opens UDP 8189).
+if grep -qE '^LIVE_ENABLED=(true|1|yes)$' .env.prod; then LIVE_FILE=docker-compose.live.yml; fi
+for f in docker-compose.yml docker-compose.storage.yml $LIVE_FILE docker-compose.override.yml; do
   if [ -f "$f" ]; then
     COMPOSE+=(-f "$f")
   elif [ "$f" = docker-compose.yml ]; then
@@ -97,8 +100,8 @@ git log --oneline -1
 # Fix up anything written earlier under the old umask, before it is copied
 # into an image. Only adds read (and directory search) permission.
 say "Making the source readable to the containers"
-if ! chmod -R a+rX apps packages 2>/dev/null; then
-  sudo chmod -R a+rX apps packages
+if ! chmod -R a+rX apps packages live 2>/dev/null; then
+  sudo chmod -R a+rX apps packages live
 fi
 
 say "Rebuilding and restarting"

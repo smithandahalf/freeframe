@@ -1,0 +1,29 @@
+# Live Room (fork): MediaMTX relays WebRTC for a project's program feed (OBS
+# over WHIP) and webcams. nas-update.sh adds this file when .env.prod has
+# LIVE_ENABLED=true.
+#
+# .env.prod:
+#   LIVE_ENABLED=true
+#   LIVE_PUBLIC_HOST=<DDNS name or public IP>   how viewers outside reach :8189
+#   LIVE_LAN_HOST=<NAS LAN IP>                  how viewers at home reach it
+#
+# Router: forward UDP 8189 to the NAS. Nothing else is opened; the WHIP/WHEP
+# requests ride the existing tunnel under /live-media.
+services:
+  mediamtx:
+    image: bluenviron/mediamtx:latest
+    restart: unless-stopped
+    volumes:
+      - ./live/mediamtx.yml:/mediamtx.yml:ro
+    environment:
+      MTX_WEBRTCADDITIONALHOSTS: ${LIVE_PUBLIC_HOST:?set LIVE_PUBLIC_HOST in .env.prod},${LIVE_LAN_HOST:-127.0.0.1}
+    ports:
+      - "8189:8189/udp"
+    depends_on:
+      - api
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.live.rule=PathPrefix(`/live-media/`)
+      - traefik.http.routers.live.entrypoints=web
+      - traefik.http.routers.live.priority=100
+      - traefik.http.services.live.loadbalancer.server.port=8889
