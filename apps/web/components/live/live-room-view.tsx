@@ -10,7 +10,15 @@ import Link from "next/link";
 import { ArrowLeft, AudioLines, Loader2, Maximize2, Minimize2, Users, Mic, MicOff, Radio, Video, VideoOff, Volume2, VolumeX } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { publish, watch, type LiveRoom, type LiveSession, type LiveStream } from "@/lib/live";
+import {
+  publish,
+  watch,
+  type LivePerson,
+  type LiveRoom,
+  type LiveSession,
+  type LiveStream,
+  type SelfState,
+} from "@/lib/live";
 import { useDucking } from "@/lib/live-ducking";
 
 interface LiveStats {
@@ -101,6 +109,7 @@ export function LiveVideo({
   bufferMs = 0,
   showStats = false,
   onStats,
+  onState,
 }: {
   path: string;
   token: string;
@@ -118,13 +127,17 @@ export function LiveVideo({
   showStats?: boolean;
   /** Stats every second, shown or not (the quality chooser watches them). */
   onStats?: (stats: LiveStats) => void;
+  /** live, connecting, or failed (three failed attempts in a row). */
+  onState?: (state: "live" | "connecting" | "failed") => void;
 }) {
   const videoRef = React.useRef<HTMLVideoElement>(null);
   const onStreamRef = React.useRef(onStream);
   const onStatsRef = React.useRef(onStats);
+  const onStateRef = React.useRef(onState);
   React.useEffect(() => {
     onStreamRef.current = onStream;
     onStatsRef.current = onStats;
+    onStateRef.current = onState;
   });
   const wantStats = showStats || Boolean(onStats);
   const [state, setState] = React.useState<"connecting" | "live" | "retrying">("connecting");
@@ -147,9 +160,15 @@ export function LiveVideo({
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let grace: ReturnType<typeof setTimeout> | undefined;
+    let fails = 0;
+    const failed = () => {
+      fails += 1;
+      setFailures(fails);
+      onStateRef.current?.(fails >= 3 ? "failed" : "connecting");
+    };
 
     const restart = (delay: number) => {
-      setFailures((n) => n + 1);
+      failed();
       clearTimeout(grace);
       session?.close();
       sessionRef.current = null;
@@ -172,6 +191,7 @@ export function LiveVideo({
         }
         sessionRef.current = session;
         setState("live");
+        // Signalling succeeded; "live" once the media connects (below).
         session.pc.addEventListener("connectionstatechange", () => {
           const s = session?.pc.connectionState;
           if (stopped) return;
@@ -186,12 +206,14 @@ export function LiveVideo({
             }, 4000);
           } else if (s === "connected") {
             clearTimeout(grace);
+            fails = 0;
             setFailures(0);
+            onStateRef.current?.("live");
           }
         });
       } catch {
         if (stopped) return;
-        setFailures((n) => n + 1);
+        failed();
         setState("retrying");
         timer = setTimeout(start, 3000);
       }
@@ -280,9 +302,15 @@ export function LiveRoomView({
   backHref,
   actions,
   guest = false,
+  people = [],
+  onSelfState,
 }: {
   room: LiveRoom | undefined;
   streams: LiveStream[];
+  /** Everyone in the room, camera or not (lib/live LivePerson). */
+  people?: LivePerson[];
+  /** This browser's own camera and watching state, for the presence poll. */
+  onSelfState?: (state: SelfState) => void;
   title: string;
   backHref?: string;
   actions?: React.ReactNode;
@@ -291,6 +319,17 @@ export function LiveRoomView({
 }) {
   const program = streams.find((s) => s.kind === "program");
   const cams = streams.filter((s) => s.kind === "cam" && s.path !== room?.my_cam.slice(1));
+  // My presence id: the last part of my camera path after "cam-".
+  const selfId = room?.my_cam.split("/").pop()?.replace(/^cam-/, "");
+  const camPaths = new Set(cams.map((c) => c.path.split("/").pop()));
+  const waiting = people.filter((p) => p.id !== selfId && !camPaths.has(`cam-${p.id}`));
+
+  // What this browser tells the room about itself (camera, watching).
+  const selfRef = React.useRef<SelfState>({ cam: "off", watch: "waiting" });
+  const reportSelf = (patch: Partial<SelfState>) => {
+    selfRef.current = { ...selfRef.current, ...patch };
+    onSelfState?.(selfRef.current);
+  };
 
   const [soundOn, setSoundOn] = React.useState(false);
   // Ducking: the program dips while anyone else is talking (lib/live-ducking).
@@ -380,11 +419,18 @@ export function LiveRoomView({
   const leave = React.useCallback(() => {
     sessionRef.current?.close();
     sessionRef.current = null;
+    selfRef.current = { ...selfRef.current, cam: "off" };
+    onSelfStateRef.current?.(selfRef.current);
     setCamera((cur) => {
       cur?.getTracks().forEach((t) => t.stop());
       return null;
     });
   }, []);
+
+  const onSelfStateRef = React.useRef(onSelfState);
+  React.useEffect(() => {
+    onSelfStateRef.current = onSelfState;
+  });
 
   React.useEffect(() => leave, [leave]);
 
@@ -393,6 +439,7 @@ export function LiveRoomView({
     setJoining(true);
     setJoinError(null);
     setSoundOn(true); // the click is the gesture browsers want before sound
+    reportSelf({ cam: "connecting" });
     try {
       const media = await navigator.mediaDevices.getUserMedia({
         video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
@@ -404,11 +451,17 @@ export function LiveRoomView({
         media.getTracks().forEach((t) => t.stop());
         throw err;
       }
+      const pc = sessionRef.current.pc;
+      pc.addEventListener("connectionstatechange", () => {
+        if (pc.connectionState === "connected") reportSelf({ cam: "live" });
+        else if (pc.connectionState === "failed") reportSelf({ cam: "failed" });
+      });
       setCamera(media);
       setMicOn(true);
       setCamOn(true);
       if (previewRef.current) previewRef.current.srcObject = media;
     } catch (err) {
+      reportSelf({ cam: "off" });
       setJoinError(err instanceof Error ? err.message : "Could not start the camera");
     } finally {
       setJoining(false);
@@ -499,6 +552,7 @@ export function LiveRoomView({
               bufferMs={smooth ? 350 : 0}
               showStats={showStats}
               onStats={onProgramStats}
+              onState={(st) => reportSelf({ watch: st })}
               className="absolute inset-0"
             />
           ) : (
@@ -667,6 +721,31 @@ export function LiveRoomView({
                 <span className="absolute bottom-1.5 left-1.5 rounded bg-black/60 px-1.5 py-0.5 text-[11px] text-white">{cam.name}</span>
               </div>
             ))}
+
+          {/* In the room but no camera on air: say who, and why. */}
+          {waiting.map((p) => {
+            const trouble = p.cam === "failed" || p.watch === "failed";
+            const status =
+              p.cam === "failed"
+                ? "Camera can't connect from their network"
+                : p.watch === "failed"
+                  ? "Can't get video on their network"
+                  : p.cam === "connecting"
+                    ? "Turning camera on…"
+                    : "Watching";
+            return (
+              <div
+                key={p.id}
+                className="relative flex aspect-video w-48 shrink-0 flex-col items-center justify-center gap-1.5 overflow-hidden rounded-lg border border-border bg-bg-secondary p-2 text-center lg:w-full"
+              >
+                <span className="flex h-10 w-10 items-center justify-center rounded-full bg-bg-tertiary text-sm font-medium text-text-primary">
+                  {p.name.replace(/\(guest\)$/, "").trim().slice(0, 1).toUpperCase() || "?"}
+                </span>
+                <span className="max-w-full truncate text-xs text-text-primary">{p.name}</span>
+                <span className={cn("text-[11px]", trouble ? "text-amber-400" : "text-text-tertiary")}>{status}</span>
+              </div>
+            );
+          })}
         </div>
       </div>
     </div>

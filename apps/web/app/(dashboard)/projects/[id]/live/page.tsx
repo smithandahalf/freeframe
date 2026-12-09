@@ -14,7 +14,7 @@ import { Check, Copy, Loader2, Settings2, UserPlus, X } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { LiveRoomView } from "@/components/live/live-room-view";
-import type { LiveRoom, LiveStream } from "@/lib/live";
+import type { LivePerson, LiveRoom, LiveStream, SelfState } from "@/lib/live";
 import type { Project } from "@/types";
 
 function CopyField({ label, value }: { label: string; value: string }) {
@@ -202,9 +202,15 @@ export default function LiveRoomPage() {
     (k: string) => api.get<LiveRoom>(k),
     { revalidateOnFocus: false, revalidateOnReconnect: false },
   );
-  const { data: polled } = useSWR<{ streams: LiveStream[] }>(
+  // Each poll also tells the room I'm here, and how my camera and watching
+  // are doing (presence; see the API's live router).
+  const self = React.useRef<SelfState>({ cam: "off", watch: "waiting" });
+  const { data: polled } = useSWR<{ streams: LiveStream[]; people?: LivePerson[] }>(
     room ? `/projects/${projectId}/live/streams` : null,
-    (k: string) => api.get<{ streams: LiveStream[] }>(k),
+    (k: string) =>
+      api.get<{ streams: LiveStream[]; people?: LivePerson[] }>(
+        `${k}?cam=${self.current.cam}&watch=${self.current.watch}`,
+      ),
     { refreshInterval: 4000 },
   );
 
@@ -222,6 +228,10 @@ export default function LiveRoomPage() {
     <LiveRoomView
       room={room}
       streams={polled?.streams ?? room?.streams ?? []}
+      people={polled?.people ?? []}
+      onSelfState={(s) => {
+        self.current = s;
+      }}
       title={project?.name ?? "Project"}
       backHref={`/projects/${projectId}`}
       actions={

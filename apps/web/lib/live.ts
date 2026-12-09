@@ -15,6 +15,21 @@ export interface LiveStream {
   name: string
 }
 
+/** Someone in the room, camera or not (the presence poll). */
+export interface LivePerson {
+  id: string
+  name: string
+  guest: boolean
+  cam: 'off' | 'connecting' | 'live' | 'failed'
+  watch: 'connecting' | 'live' | 'failed' | 'waiting'
+}
+
+/** What a browser reports about itself with each presence poll. */
+export interface SelfState {
+  cam: LivePerson['cam']
+  watch: LivePerson['watch']
+}
+
 export interface LiveRoom {
   token: string
   base: string
