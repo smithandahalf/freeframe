@@ -119,12 +119,52 @@ function StageVideo({ src, audio, autoPlay, onEnded }: { src: string; audio?: bo
       destroy?.()
     }
   }, [src, autoPlay])
+
+  // Space plays and pauses from anywhere on the page, handled here rather
+  // than by the browser's controls: those take keyboard focus on a click
+  // (the video, or the scrub bar inside it) and then draw a focus outline
+  // around whatever Space was pressed on.
+  React.useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code !== 'Space' || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return
+      const t = e.target
+      if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement) return
+      if (t instanceof HTMLElement && t.isContentEditable) return
+      // A focused button or link other than the media keeps its own Space.
+      if (t instanceof HTMLElement && t !== ref.current && t.closest('button, a, [role="button"]')) return
+      const media = ref.current
+      if (!media) return
+      e.preventDefault()
+      if (media.paused) media.play().catch(() => {})
+      else media.pause()
+      media.blur()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  // Give focus back after any click or drag on the controls, so no outline
+  // is left on them.
+  const release = () => {
+    const media = ref.current
+    if (media) setTimeout(() => media.blur(), 0)
+  }
+
   if (audio) {
-    return <audio ref={ref} controls onEnded={onEnded} className="w-full max-w-2xl" />
+    return <audio ref={ref} controls onEnded={onEnded} onPointerUp={release} className="w-full max-w-2xl outline-none" />
   }
   // Sized to the stage, not to the video: before the first frame a video has
   // no size of its own, and max-* alone drew it as a small black box.
-  return <video ref={ref} controls playsInline onEnded={onEnded} className="h-full w-full object-contain rounded-lg shadow-2xl bg-black" />
+  return (
+    <video
+      ref={ref}
+      controls
+      playsInline
+      onEnded={onEnded}
+      onPointerUp={release}
+      className="h-full w-full object-contain rounded-lg shadow-2xl bg-black outline-none focus:outline-none"
+    />
+  )
 }
 
 export function PresentationShareViewer({
