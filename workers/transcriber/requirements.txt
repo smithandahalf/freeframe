@@ -1,5 +1,7 @@
 # Whisper worker for FreeFrame (fork). Runs natively on macOS (Apple Silicon)
 # so MLX can use the GPU; falls back to faster-whisper (CPU) anywhere else.
 celery[redis]>=5.4,<6
+# CA bundle for FFmpeg's https reads (Homebrew FFmpeg has none of its own)
+certifi>=2024.2
 mlx-whisper>=0.4; sys_platform == "darwin" and platform_machine == "arm64"
 faster-whisper>=1.1; sys_platform != "darwin" or platform_machine != "arm64"
