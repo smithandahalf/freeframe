@@ -146,6 +146,9 @@ export function LiveVideo({
   // connection, so a network that blocks the media port shows up as the
   // connection failing again and again; past a few, say so.
   const [failures, setFailures] = React.useState(0);
+  // Why the last attempt failed, shown under the message so a report says
+  // where it broke: the request (blocked, refused) or the media connection.
+  const [lastError, setLastError] = React.useState<string | null>(null);
   const sessionRef = React.useRef<LiveSession | null>(null);
   const bufferRef = React.useRef(bufferMs);
   const [stats, setStats] = React.useState<LiveStats | null>(null);
@@ -162,14 +165,15 @@ export function LiveVideo({
     let timer: ReturnType<typeof setTimeout> | undefined;
     let grace: ReturnType<typeof setTimeout> | undefined;
     let fails = 0;
-    const failed = () => {
+    const failed = (reason: string) => {
       fails += 1;
       setFailures(fails);
+      setLastError(reason);
       onStateRef.current?.(fails >= 3 ? "failed" : "connecting");
     };
 
     const restart = (delay: number) => {
-      failed();
+      failed("Video connection failed after it was set up (the network may block the media port)");
       clearTimeout(grace);
       session?.close();
       sessionRef.current = null;
@@ -224,7 +228,13 @@ export function LiveVideo({
           timer = setTimeout(start, 3000);
           return;
         }
-        failed();
+        failed(
+          err instanceof TypeError
+            ? "Couldn't reach the server for video (request blocked or no connection)"
+            : err instanceof Error
+              ? err.message
+              : "Unknown error",
+        );
         setState("retrying");
         timer = setTimeout(start, 3000);
       }
@@ -295,6 +305,7 @@ export function LiveVideo({
             Some Wi-Fi and mobile networks block video calls. Try switching between Wi-Fi and mobile data; this keeps
             retrying.
           </p>
+          {lastError && <p className="font-mono text-[10px] text-white/40">{lastError}</p>}
         </div>
       ) : state !== "live" && (
         <div className="absolute inset-0 flex items-center justify-center gap-2 text-xs text-white/70">
