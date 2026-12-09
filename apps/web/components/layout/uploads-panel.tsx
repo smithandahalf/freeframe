@@ -849,8 +849,8 @@ export function UploadsPanel({
         // The offset is gated at `md` because the panel is a hard 380px: on a
         // phone, 220 + 380 is wider than the screen, and nothing can scroll to
         // what falls off, so the close button and the tab bar would simply be
-        // unreachable. The rail only expands by hand and does not persist, so
-        // below `md` the panel stays where a collapsed rail puts it.
+        // unreachable. Below `md` there is no rail at all (the tab bar replaces
+        // it), so the panel starts at the screen edge.
         className={cn(
           // On a phone there is no rail: the panel starts at the edge, is at
           // most the screen wide, and stops above the tab bar.
