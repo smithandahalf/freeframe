@@ -11,7 +11,8 @@
 # requests ride the existing tunnel under /live-media.
 services:
   mediamtx:
-    image: bluenviron/mediamtx:latest
+    # The -ffmpeg build: the Data saver copy is encoded with it.
+    image: bluenviron/mediamtx:latest-ffmpeg
     restart: unless-stopped
     volumes:
       - ./live/mediamtx.yml:/mediamtx.yml:ro

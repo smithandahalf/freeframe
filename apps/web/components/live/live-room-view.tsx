@@ -28,10 +28,17 @@ interface LiveStats {
 
 /** The numbers that say whether playback is smooth: frame rate, bitrate,
  * packet loss, freezes, and how much each track is buffered. */
+interface StatsMark {
+  bytes: number;
+  at: number;
+  received: number;
+  lost: number;
+}
+
 async function readStats(
   pc: RTCPeerConnection,
-  prev: { bytes: number; at: number } | null,
-): Promise<{ stats: LiveStats; mark: { bytes: number; at: number } } | null> {
+  prev: StatsMark | null,
+): Promise<{ stats: LiveStats; mark: StatsMark } | null> {
   let report: RTCStatsReport;
   try {
     report = await pc.getStats();
@@ -65,14 +72,19 @@ async function readStats(
       height: v.frameHeight ?? 0,
       fps: v.framesPerSecond ?? 0,
       kbps,
-      lossPct: received + lost > 0 ? (lost / (received + lost)) * 100 : 0,
+      // Over the last interval, not since connecting, so it shows trouble now.
+      lossPct: (() => {
+        const r = received - (prev?.received ?? 0);
+        const l = lost - (prev?.lost ?? 0);
+        return r + l > 0 ? (Math.max(0, l) / (r + l)) * 100 : 0;
+      })(),
       freezes: v.freezeCount ?? 0,
       dropped: v.framesDropped ?? 0,
       videoBufferMs: buf(v),
       audioBufferMs: buf(a),
       audioChannels: audioCodec?.channels ?? 0,
     },
-    mark: { bytes, at },
+    mark: { bytes, at, received, lost },
   };
 }
 
@@ -88,6 +100,7 @@ export function LiveVideo({
   program = false,
   bufferMs = 0,
   showStats = false,
+  onStats,
 }: {
   path: string;
   token: string;
@@ -103,12 +116,17 @@ export function LiveVideo({
   /** Playout buffer in ms (lib/live WatchOptions). */
   bufferMs?: number;
   showStats?: boolean;
+  /** Stats every second, shown or not (the quality chooser watches them). */
+  onStats?: (stats: LiveStats) => void;
 }) {
   const videoRef = React.useRef<HTMLVideoElement>(null);
   const onStreamRef = React.useRef(onStream);
+  const onStatsRef = React.useRef(onStats);
   React.useEffect(() => {
     onStreamRef.current = onStream;
+    onStatsRef.current = onStats;
   });
+  const wantStats = showStats || Boolean(onStats);
   const [state, setState] = React.useState<"connecting" | "live" | "retrying">("connecting");
   const sessionRef = React.useRef<LiveSession | null>(null);
   const bufferRef = React.useRef(bufferMs);
@@ -180,21 +198,28 @@ export function LiveVideo({
     };
   }, [path, token, iceServers, tokenInQuery, program]);
 
-  // Connection stats, once a second, while they are shown.
+  // Connection stats, once a second, while shown or watched.
   React.useEffect(() => {
-    if (!showStats) return;
-    let prev: { bytes: number; at: number } | null = null;
+    if (!wantStats) return;
+    let prev: StatsMark | null = null;
+    let pcSeen: RTCPeerConnection | null = null;
     const timer = setInterval(async () => {
       const pc = sessionRef.current?.pc;
       if (!pc) return;
+      if (pc !== pcSeen) {
+        pcSeen = pc; // a reconnect: start the deltas over
+        prev = null;
+      }
       const next = await readStats(pc, prev);
       if (next) {
+        const first = prev === null;
         prev = next.mark;
         setStats(next.stats);
+        if (!first) onStatsRef.current?.(next.stats);
       }
     }, 1000);
     return () => clearInterval(timer);
-  }, [showStats]);
+  }, [wantStats]);
 
   return (
     <div className={cn("relative overflow-hidden bg-black", className)}>
@@ -260,6 +285,30 @@ export function LiveRoomView({
   // a third of a second; Live stays as close as the network allows.
   const [smooth, setSmooth] = React.useState(true);
   const [showStats, setShowStats] = React.useState(false);
+  // Program quality. HD is OBS's own stream; Data saver a lighter copy the
+  // server makes on demand (720p, 1.5 Mbps). Auto starts in HD and drops to
+  // Data saver when the connection can't keep up: sustained loss, a buffer
+  // that keeps growing, or repeated freezes.
+  const [quality, setQuality] = React.useState<"auto" | "hd" | "lite">("auto");
+  const [autoLite, setAutoLite] = React.useState(false);
+  const strainRef = React.useRef(0);
+  const freezesRef = React.useRef<number | null>(null);
+  const useLite = quality === "lite" || (quality === "auto" && autoLite);
+  const onProgramStats = React.useCallback(
+    (st: LiveStats) => {
+      if (quality !== "auto" || autoLite) return;
+      const newFreezes = freezesRef.current === null ? 0 : st.freezes - freezesRef.current;
+      freezesRef.current = st.freezes;
+      const strained = st.lossPct > 3 || st.videoBufferMs > 1200 || newFreezes > 0;
+      strainRef.current = strained ? strainRef.current + 1 : Math.max(0, strainRef.current - 1);
+      if (strainRef.current >= 4) {
+        strainRef.current = 0;
+        freezesRef.current = null;
+        setAutoLite(true);
+      }
+    },
+    [quality, autoLite],
+  );
   // Fullscreen: the program fills the screen; People floats the cameras
   // over it. Real fullscreen where the browser allows it on an element; on
   // a phone it fills the window instead.
@@ -422,8 +471,8 @@ export function LiveRoomView({
             <Loader2 className="h-5 w-5 animate-spin text-white/60" />
           ) : program ? (
             <LiveVideo
-              key={program.path}
-              path={`/${program.path}`}
+              key={`${program.path}${useLite ? "-lite" : ""}`}
+              path={`/${program.path}${useLite ? "-lite" : ""}`}
               token={room.token}
               iceServers={iceServers}
               muted={!soundOn || programMuted}
@@ -431,6 +480,7 @@ export function LiveRoomView({
               program
               bufferMs={smooth ? 350 : 0}
               showStats={showStats}
+              onStats={onProgramStats}
               className="absolute inset-0"
             />
           ) : (
@@ -460,6 +510,22 @@ export function LiveRoomView({
           )}
           {program && (
             <div className="absolute right-3 bottom-3 flex gap-1.5">
+              <select
+                value={quality}
+                onChange={(e) => {
+                  setQuality(e.target.value as "auto" | "hd" | "lite");
+                  setAutoLite(false);
+                  strainRef.current = 0;
+                  freezesRef.current = null;
+                }}
+                aria-label="Picture quality"
+                title="Auto drops to Data saver when the connection can't keep up"
+                className="rounded-full bg-black/60 px-2 py-1 text-[11px] text-white hover:bg-black/80 focus:outline-none"
+              >
+                <option value="auto">{quality === "auto" ? (autoLite ? "Auto · Data saver" : "Auto · HD") : "Auto"}</option>
+                <option value="hd">HD</option>
+                <option value="lite">Data saver</option>
+              </select>
               <button
                 type="button"
                 onClick={() => setSmooth((v) => !v)}
