@@ -29,6 +29,8 @@ the next time their browser connects.
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import logging
 import re
@@ -63,6 +65,20 @@ GUEST_LINK_SECONDS = 14 * 24 * 3600
 _PATH = re.compile(
     rf"^{PREFIX}/p/(?P<pid>[0-9a-f-]{{36}})/(?:(?P<program>program(?P<lite>-lite)?)|cam-(?P<uid>[0-9a-f-]{{36}})|cam-g-(?P<gid>[0-9a-f]{{32}}))$"
 )
+
+
+MTX_API_USER = "freeframe-api"
+
+
+def _mtx_api_password() -> str:
+    """The password for MediaMTX's control API. Derived from the app's secret,
+    so nothing extra has to be configured: MediaMTX hands whatever a caller
+    sends to /live/auth, and only this app can produce the right value."""
+    return hmac.new(settings.jwt_secret.encode(), b"mediamtx-control-api", hashlib.sha256).hexdigest()
+
+
+def _mtx_auth() -> tuple[str, str]:
+    return (MTX_API_USER, _mtx_api_password())
 
 
 def _require_enabled() -> None:
@@ -112,7 +128,7 @@ def _ice_servers() -> list[dict]:
 def _streams(project_id: uuid.UUID, db: Session) -> list[dict]:
     """The project's paths that have a publisher, from MediaMTX's API."""
     try:
-        r = httpx.get(f"{settings.live_api_url}/v3/paths/list", params={"itemsPerPage": 1000}, timeout=3)
+        r = httpx.get(f"{settings.live_api_url}/v3/paths/list", params={"itemsPerPage": 1000}, auth=_mtx_auth(), timeout=3)
         r.raise_for_status()
         items = r.json().get("items", [])
     except Exception:
@@ -299,7 +315,7 @@ def _kick_guests(project_id: uuid.UUID) -> None:
     """Close the WebRTC sessions of guests already in the room. Their next
     reconnect fails the auth hook."""
     try:
-        r = httpx.get(f"{settings.live_api_url}/v3/webrtcsessions/list", params={"itemsPerPage": 1000}, timeout=3)
+        r = httpx.get(f"{settings.live_api_url}/v3/webrtcsessions/list", params={"itemsPerPage": 1000}, auth=_mtx_auth(), timeout=3)
         r.raise_for_status()
         for sess in r.json().get("items", []):
             q = parse_qs(sess.get("query") or "")
@@ -309,7 +325,7 @@ def _kick_guests(project_id: uuid.UUID) -> None:
             # A guest's sessions: its own camera, and anything it reads.
             claims = _claims((q.get("token") or [None])[0]) if q else None
             if "/cam-g-" in path or (claims and claims.get("kind") == "guest"):
-                httpx.post(f"{settings.live_api_url}/v3/webrtcsessions/kick/{sess['id']}", timeout=3)
+                httpx.post(f"{settings.live_api_url}/v3/webrtcsessions/kick/{sess['id']}", auth=_mtx_auth(), timeout=3)
     except Exception:
         logger.warning("live: could not drop guest sessions", exc_info=True)
 
@@ -414,6 +430,11 @@ _LOOPBACK = {"127.0.0.1", "::1"}
 def check_access(db: Session, body: dict) -> bool:
     """Whether MediaMTX should let this publish or read through."""
     action = body.get("action")
+    if action == "api":
+        # MediaMTX's control API: only this app, with its derived password.
+        return hmac.compare_digest(str(body.get("user") or ""), MTX_API_USER) and hmac.compare_digest(
+            str(body.get("password") or ""), _mtx_api_password()
+        )
     if action not in ("publish", "read"):
         return False
     m = _PATH.match(body.get("path") or "")

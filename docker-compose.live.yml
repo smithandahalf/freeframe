@@ -11,23 +11,50 @@
 # block UDP. Nothing else is opened; the WHIP/WHEP
 # requests ride the existing tunnel under /live-media.
 services:
-  mediamtx:
-    # The -ffmpeg build: the Data saver copy is encoded with it.
-    image: bluenviron/mediamtx:latest-ffmpeg
-    restart: unless-stopped
-    volumes:
-      - ./live/mediamtx.yml:/mediamtx.yml:ro
-    environment:
-      MTX_WEBRTCADDITIONALHOSTS: ${LIVE_PUBLIC_HOST:?set LIVE_PUBLIC_HOST in .env.prod},${LIVE_LAN_HOST:-127.0.0.1}
+  # MediaMTX runs on the NAS's own network (network_mode: host). Through a
+  # Docker port mapping, Synology's Docker relays outside UDP through its
+  # userland proxy: phones on cellular (whose outside port can change mid-call)
+  # connected, got a few seconds of video, then dropped. Host networking takes
+  # the relay out. Three things follow from it, below:
+  #   - the API is published on the host's loopback (127.0.0.1:18000) for
+  #     MediaMTX's auth hook,
+  #   - the API reaches MediaMTX's control API on the host (host-gateway),
+  #   - Traefik reaches MediaMTX's signalling through a small forwarder that
+  #     stays on the compose network (live-http).
+  api:
     ports:
-      - "8189:8189/udp"
-      # Fallback for networks that block UDP; forward TCP 8189 too.
-      - "8189:8189/tcp"
+      - "127.0.0.1:18000:8000"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      LIVE_API_URL: http://host.docker.internal:9997
+
+  live-http:
+    image: alpine/socat:latest
+    restart: unless-stopped
+    command: tcp-listen:8889,fork,reuseaddr tcp-connect:host.docker.internal:8889
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
-      - api
+      - mediamtx
     labels:
       - traefik.enable=true
       - traefik.http.routers.live.rule=PathPrefix(`/live-media/`)
       - traefik.http.routers.live.entrypoints=web
       - traefik.http.routers.live.priority=100
       - traefik.http.services.live.loadbalancer.server.port=8889
+
+  mediamtx:
+    # The -ffmpeg build: the Data saver copy is encoded with it.
+    image: bluenviron/mediamtx:latest-ffmpeg
+    restart: unless-stopped
+    volumes:
+      - ./live/mediamtx.yml:/mediamtx.yml:ro
+    network_mode: host
+    environment:
+      MTX_WEBRTCADDITIONALHOSTS: ${LIVE_PUBLIC_HOST:?set LIVE_PUBLIC_HOST in .env.prod},${LIVE_LAN_HOST:-127.0.0.1}
+    # Listens on the host: 8189 UDP+TCP (media, forwarded from the router),
+    # 8889 (signalling, via live-http), 9997 (control API, needs the API's
+    # credentials), 127.0.0.1:8554 (RTSP, Data saver encoder only).
+    depends_on:
+      - api

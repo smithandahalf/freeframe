@@ -12,12 +12,14 @@
 logLevel: info
 logDestinations: [stdout]
 
+# MediaMTX runs on the host's network (see docker-compose.live.yml), so the
+# API is reached on the loopback port compose publishes for it.
 authMethod: http
-authHTTPAddress: http://api:8000/live/auth
-# The control API is reachable only on the compose network (no port, no
-# route); the API container lists streams through it.
+authHTTPAddress: http://127.0.0.1:18000/live/auth
+# The control API listens on the host now, so it is not excluded from auth:
+# the API container calls it with credentials only it can derive, and the
+# hook checks them (routers/live.py, action "api").
 authHTTPExclude:
-  - action: api
   - action: metrics
   - action: pprof
 
@@ -26,6 +28,7 @@ apiAddress: :9997
 metrics: no
 pprof: no
 playback: no
+moq: no                         # Media-over-QUIC: unused, keep its ports shut
 
 # RTSP only on the container's own loopback, TCP only: the Data saver
 # encoder below reads the program and publishes its lighter copy through it.
