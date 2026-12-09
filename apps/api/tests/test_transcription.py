@@ -311,3 +311,18 @@ def test_late_partial_lines_are_dropped(status):
 def test_final_answer_clears_progress():
     transcript, _ = _saved({"language": "en", "model": "m", "segments": SEGMENTS})
     assert transcript.progress is None
+
+
+def test_repeat_loops_are_dropped():
+    raw = [
+        {"start": 0, "end": 2, "text": "Where were you?"},
+        {"start": 2, "end": 4, "text": "where were you"},      # identical to the line before
+        {"start": 5, "end": 6, "text": "Thank you."},
+        {"start": 7, "end": 8, "text": "Okay."},
+        {"start": 9, "end": 10, "text": "Thank you."},
+        {"start": 11, "end": 12, "text": "Okay."},
+        {"start": 13, "end": 14, "text": "Thank you."},         # third time in 30 s
+        {"start": 60, "end": 61, "text": "Thank you."},         # much later: fine
+    ]
+    texts = [s["text"] for s in tt._clean_segments(raw)]
+    assert texts == ["Where were you?", "Thank you.", "Okay.", "Thank you.", "Okay.", "Thank you."]

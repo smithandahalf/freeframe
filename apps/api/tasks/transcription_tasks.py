@@ -154,7 +154,13 @@ def dispatch_transcription(db, version: AssetVersion, requested_by=None, languag
     return transcript
 
 
+def _norm(text: str) -> str:
+    return " ".join("".join(c for c in text.lower() if c.isalnum() or c.isspace()).split())
+
+
 def _clean_segments(raw) -> list[dict]:
+    """Well-formed lines only, without Whisper's repeat loops (a line identical
+    to the one before it, or said a third time within 30 seconds)."""
     segments = []
     for seg in (raw or [])[:MAX_SEGMENTS]:
         try:
@@ -164,6 +170,17 @@ def _clean_segments(raw) -> list[dict]:
             continue
         text = str(seg.get("text") or "").strip()
         if not text or end < start or start < 0:
+            continue
+        n = _norm(text)
+        if segments and _norm(segments[-1]["text"]) == n:
+            continue
+        repeats = 0
+        for s in reversed(segments):  # only the last 30 seconds matter
+            if start - s["start"] > 30:
+                break
+            if _norm(s["text"]) == n:
+                repeats += 1
+        if repeats >= 2:
             continue
         segments.append({"start": start, "end": end, "text": text})
     return segments
