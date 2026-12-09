@@ -24,7 +24,7 @@ import {
   type RuleOp,
   type ViewRules,
 } from "@/lib/metadata-fields";
-import type { AssetResponse, Collection, MetadataField, MetadataFieldType, Project, ProjectRole } from "@/types";
+import type { AssetResponse, Collection, MetadataField, MetadataFieldType, Project } from "@/types";
 
 const STATUSES = ["draft", "in_review", "approved", "rejected", "archived"];
 const TYPES = ["video", "audio", "image", "image_carousel", "document"];
@@ -220,7 +220,7 @@ function ViewEditor({
 export default function SavedViewsPage() {
   const params = useParams<{ id: string }>();
   const projectId = params.id;
-  const { data: project } = useSWR<Project & { current_role?: ProjectRole }>(`/projects/${projectId}`, (k: string) => api.get(k));
+  const { data: project } = useSWR<Project>(`/projects/${projectId}`, (k: string) => api.get<Project>(k));
   const { data: views, isLoading, mutate } = useSWR<Collection[]>(`/projects/${projectId}/collections`, (k: string) => api.get<Collection[]>(k));
   const { data: fields } = useSWR<MetadataField[]>(`/projects/${projectId}/metadata-fields`, (k: string) => api.get<MetadataField[]>(k));
   const [selected, setSelected] = React.useState<string | null>(null);

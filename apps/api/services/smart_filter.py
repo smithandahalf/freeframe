@@ -22,7 +22,7 @@ import uuid
 from datetime import date
 from typing import Any
 
-from sqlalchemy import Numeric, and_, cast, exists, literal_column, not_, or_, select
+from sqlalchemy import Numeric, and_, cast, exists, literal, literal_column, not_, or_, select
 from sqlalchemy.dialects.postgresql import JSONB
 
 from ..models.asset import Asset
@@ -87,7 +87,12 @@ def clean_value(field: MetadataField, value: Any) -> Any:
 
 
 def _jsonb(v: Any):
-    return cast(json.dumps(v), JSONB)
+    """`v` as a JSONB value in SQL. The JSONB type serialises the Python value
+    itself (passing json.dumps output would encode it twice); JSON null is
+    written out, since a None bind would mean SQL NULL."""
+    if v is None:
+        return literal_column("'null'::jsonb")
+    return literal(v, type_=JSONB)
 
 
 def _text_of(col):
