@@ -85,6 +85,12 @@ CA_BUNDLE="$APP_DIR/ca-bundle.pem"
             "$HOME/Library/Keychains/login.keychain-db"; do
     [ -e "$kc" ] && security find-certificate -a -p "$kc" 2>/dev/null || true
   done
+  # A keychain can trust the NAS's Origin *certificate* itself, which macOS
+  # accepts but OpenSSL does not (a leaf is no trust anchor for it). The roots
+  # that sign Cloudflare Origin certificates, published by Cloudflare:
+  for alg in rsa ecc; do
+    curl -fsSL "https://developers.cloudflare.com/ssl/static/origin_ca_${alg}_root.pem" 2>/dev/null && echo || true
+  done
 } > "$CA_BUNDLE.tmp"
 mv "$CA_BUNDLE.tmp" "$CA_BUNDLE"
 echo "$(grep -c 'BEGIN CERTIFICATE' "$CA_BUNDLE") certificates in $CA_BUNDLE"
