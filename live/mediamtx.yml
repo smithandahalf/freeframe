@@ -53,7 +53,10 @@ webrtcICEServers2: []
 
 paths:
   # Data saver: a lighter copy of a project's program feed (720p, 1.5 Mbps)
-  # for viewers on cellular or slow links. Encoded only while someone is
+  # for viewers on cellular or slow links. RTP packets are kept to 1200 bytes,
+  # what browsers and OBS use: ffmpeg's default (1472) is fine on Wi-Fi but
+  # too big for many cellular paths (IPv6 with 464XLAT), where the connection
+  # sets up but the video packets are silently dropped. Encoded only while someone is
   # watching it (runOnDemand), from the full program over loopback RTSP.
   "~^live-media/p/([0-9a-f-]{36})/program-lite$":
     runOnDemand: >-
@@ -63,6 +66,7 @@ paths:
       -c:v libx264 -preset veryfast -tune zerolatency -profile:v main
       -vf scale=-2:720 -b:v 1500k -maxrate 1500k -bufsize 1500k -g 24 -bf 0
       -c:a copy
+      -pkt_size 1200
       -f rtsp -rtsp_transport tcp rtsp://127.0.0.1:8554/$MTX_PATH
     runOnDemandRestart: yes
     runOnDemandStartTimeout: 15s
