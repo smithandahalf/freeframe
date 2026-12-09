@@ -1,591 +1,347 @@
 "use client";
 
+/**
+ * Saved views (fork): smart collections built from conditions on an asset's
+ * status, type, name, rating and the project's custom fields. Pick a view to
+ * see the assets it matches right now; editors create, edit and delete views.
+ */
 import * as React from "react";
 import { useParams } from "next/navigation";
 import useSWR from "swr";
 import Link from "next/link";
 import * as Dialog from "@radix-ui/react-dialog";
-import {
-  Plus,
-  ChevronRight,
-  Filter,
-  X,
-  Trash2,
-  Share2,
-  Copy,
-  Check,
-  Loader2,
-} from "lucide-react";
-import { cn, copyToClipboard } from "@/lib/utils";
-import { withBasePath } from "@/lib/base-path";
-import { api } from "@/lib/api";
+import { ChevronRight, Filter, Loader2, Pencil, Plus, Trash2, X } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { api, ApiError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { CollectionCard } from "@/components/projects/collection-card";
 import { EmptyState } from "@/components/shared/empty-state";
-import type {
-  Collection,
-  CollectionShare,
-  Project,
-  SharePermission,
-} from "@/types";
+import {
+  OP_LABELS,
+  opsFor,
+  toViewRules,
+  type RuleCondition,
+  type RuleOp,
+  type ViewRules,
+} from "@/lib/metadata-fields";
+import type { AssetResponse, Collection, MetadataField, MetadataFieldType, Project, ProjectRole } from "@/types";
 
-// ─── Filter Rule Builder ───────────────────────────────────────────────────────
-
-type FilterOperator =
-  | "equals"
-  | "contains"
-  | "greater_than"
-  | "less_than"
-  | "in";
-
-interface FilterRule {
-  id: string;
-  field: string;
-  operator: FilterOperator;
-  value: string;
-}
-
-const OPERATORS: { value: FilterOperator; label: string }[] = [
-  { value: "equals", label: "equals" },
-  { value: "contains", label: "contains" },
-  { value: "greater_than", label: "greater than" },
-  { value: "less_than", label: "less than" },
-  { value: "in", label: "in (comma-separated)" },
+const STATUSES = ["draft", "in_review", "approved", "rejected", "archived"];
+const TYPES = ["video", "audio", "image", "image_carousel", "document"];
+const BUILTINS: { id: string; label: string }[] = [
+  { id: "status", label: "Status" },
+  { id: "asset_type", label: "Type" },
+  { id: "name", label: "Name" },
+  { id: "rating", label: "Rating" },
 ];
+const pretty = (s: string) => s.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
 
-function buildFilterJson(rules: FilterRule[]): Record<string, unknown> {
-  if (rules.length === 0) return {};
-  return {
-    and: rules.map((r) => ({
-      field: r.field,
-      operator: r.operator,
-      value:
-        r.operator === "in" ? r.value.split(",").map((v) => v.trim()) : r.value,
-    })),
-  };
+type Kind = MetadataFieldType | "status" | "asset_type" | "name" | "rating";
+
+function kindOf(fieldKey: string, fields: MetadataField[]): { kind: Kind; options: string[] } {
+  if (fieldKey === "status") return { kind: "status", options: STATUSES };
+  if (fieldKey === "asset_type") return { kind: "asset_type", options: TYPES };
+  if (fieldKey === "name" || fieldKey === "rating") return { kind: fieldKey, options: [] };
+  const f = fields.find((x) => `field:${x.id}` === fieldKey);
+  return { kind: (f?.field_type ?? "text") as Kind, options: ((f?.options ?? []) as string[]) };
 }
 
-function FilterRuleRow({
-  rule,
-  onChange,
-  onRemove,
+function describe(rules: ViewRules, fields: MetadataField[]): string {
+  if (rules.conditions.length === 0) return "Every asset in the project";
+  const parts = rules.conditions.map((c) => {
+    const label =
+      BUILTINS.find((b) => b.id === c.field)?.label ??
+      fields.find((f) => `field:${f.id}` === c.field)?.name ??
+      "Deleted field";
+    const v = c.op === "is_set" || c.op === "is_empty" ? "" : ` ${Array.isArray(c.value) ? c.value.join(", ") : String(c.value ?? "")}`;
+    return `${label} ${OP_LABELS[c.op]}${v}`;
+  });
+  return parts.join(rules.match === "any" ? " or " : " and ");
+}
+
+function ConditionRow({
+  cond, fields, onChange, onRemove,
 }: {
-  rule: FilterRule;
-  onChange: (patch: Partial<FilterRule>) => void;
+  cond: RuleCondition;
+  fields: MetadataField[];
+  onChange: (c: RuleCondition) => void;
   onRemove: () => void;
 }) {
+  const { kind, options } = kindOf(cond.field, fields);
+  const ops = opsFor(kind);
+  const needsValue = cond.op !== "is_set" && cond.op !== "is_empty";
+  const cls = "h-8 rounded-md border border-border bg-bg-secondary px-2 text-sm text-text-primary focus:outline-none focus:border-border-focus";
+
+  let valueInput: React.ReactNode = null;
+  if (needsValue) {
+    if (kind === "boolean") {
+      valueInput = (
+        <select className={cn(cls, "flex-1")} value={String(cond.value ?? true)} onChange={(e) => onChange({ ...cond, value: e.target.value === "true" })}>
+          <option value="true">Yes</option>
+          <option value="false">No</option>
+        </select>
+      );
+    } else if (options.length > 0) {
+      valueInput = (
+        <select className={cn(cls, "flex-1 min-w-0")} value={String(cond.value ?? "")} onChange={(e) => onChange({ ...cond, value: e.target.value })}>
+          <option value="" disabled>Choose…</option>
+          {options.map((o) => <option key={o} value={o}>{pretty(o)}</option>)}
+        </select>
+      );
+    } else {
+      const type = kind === "number" || kind === "rating" ? "number" : kind === "date" ? "date" : "text";
+      valueInput = (
+        <input
+          type={type}
+          className={cn(cls, "flex-1 min-w-0")}
+          value={String(cond.value ?? "")}
+          onChange={(e) => onChange({ ...cond, value: type === "number" && e.target.value !== "" ? Number(e.target.value) : e.target.value })}
+          placeholder="value"
+        />
+      );
+    }
+  }
+
   return (
     <div className="flex items-center gap-2">
-      <input
-        type="text"
-        placeholder="field name"
-        value={rule.field}
-        onChange={(e) => onChange({ field: e.target.value })}
-        className="flex h-8 w-28 rounded-md border border-border bg-bg-secondary px-2 text-sm text-text-primary placeholder:text-text-tertiary focus:outline-none focus:border-border-focus"
-      />
       <select
-        value={rule.operator}
-        onChange={(e) =>
-          onChange({ operator: e.target.value as FilterOperator })
-        }
-        className="flex h-8 rounded-md border border-border bg-bg-secondary px-2 text-sm text-text-primary focus:outline-none focus:border-border-focus"
+        className={cn(cls, "w-36 shrink-0")}
+        value={cond.field}
+        onChange={(e) => {
+          const next = kindOf(e.target.value, fields);
+          onChange({ field: e.target.value, op: opsFor(next.kind)[0], value: undefined });
+        }}
       >
-        {OPERATORS.map((op) => (
-          <option key={op.value} value={op.value}>
-            {op.label}
-          </option>
-        ))}
+        {BUILTINS.map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}
+        {fields.length > 0 && (
+          <optgroup label="Custom fields">
+            {fields.map((f) => <option key={f.id} value={`field:${f.id}`}>{f.name}</option>)}
+          </optgroup>
+        )}
       </select>
-      <input
-        type="text"
-        placeholder="value"
-        value={rule.value}
-        onChange={(e) => onChange({ value: e.target.value })}
-        className="flex h-8 flex-1 rounded-md border border-border bg-bg-secondary px-2 text-sm text-text-primary placeholder:text-text-tertiary focus:outline-none focus:border-border-focus"
-      />
-      <button
-        type="button"
-        onClick={onRemove}
-        className="text-text-tertiary hover:text-status-error transition-colors"
-        aria-label="Remove rule"
-      >
-        <Trash2 className="h-4 w-4" />
+      <select className={cn(cls, "w-32 shrink-0")} value={cond.op} onChange={(e) => onChange({ ...cond, op: e.target.value as RuleOp })}>
+        {ops.map((o) => <option key={o} value={o}>{OP_LABELS[o]}</option>)}
+      </select>
+      {valueInput ?? <span className="flex-1" />}
+      <button type="button" onClick={onRemove} aria-label="Remove condition" className="text-text-tertiary hover:text-text-primary">
+        <X className="h-4 w-4" />
       </button>
     </div>
   );
 }
 
-// ─── Collection Share Dialog ───────────────────────────────────────────────────
-
-interface CollectionShareDialogProps {
-  collection: Collection;
+function ViewEditor({
+  projectId, fields, view, open, onOpenChange, onSaved,
+}: {
+  projectId: string;
+  fields: MetadataField[];
+  view: Collection | null;
   open: boolean;
-  onOpenChange: (open: boolean) => void;
-}
-
-function CollectionShareDialog({
-  collection,
-  open,
-  onOpenChange,
-}: CollectionShareDialogProps) {
-  const [permission, setPermission] = React.useState<SharePermission>("view");
-  const [expiresAt, setExpiresAt] = React.useState("");
-  const [generating, setGenerating] = React.useState(false);
+  onOpenChange: (o: boolean) => void;
+  onSaved: (c: Collection) => void;
+}) {
+  const initial = toViewRules(view?.filter_rules);
+  const [name, setName] = React.useState(view?.name ?? "");
+  const [match, setMatch] = React.useState<"all" | "any">(initial.match);
+  const [conditions, setConditions] = React.useState<RuleCondition[]>(initial.conditions);
+  const [saving, setSaving] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
-  const [generatedUrl, setGeneratedUrl] = React.useState<string | null>(null);
-  const [copied, setCopied] = React.useState(false);
 
-  const [shares, setShares] = React.useState<CollectionShare[]>([]);
-  const [loadingShares, setLoadingShares] = React.useState(false);
-
-  React.useEffect(() => {
-    if (!open) return;
-    setLoadingShares(true);
-    api
-      .get<{ shares: CollectionShare[] }>(
-        `/collections/${collection.id}/shares`,
-      )
-      .then((res) => setShares(res.shares ?? []))
-      .catch(() => setShares([]))
-      .finally(() => setLoadingShares(false));
-  }, [open, collection.id]);
-
-  async function handleGenerate() {
-    setGenerating(true);
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    if (!name.trim()) { setError("Give the view a name."); return; }
+    setSaving(true);
     setError(null);
-    setGeneratedUrl(null);
+    const body = { name: name.trim(), filter_rules: { match, conditions } };
     try {
-      const body: Record<string, unknown> = { permission };
-      if (expiresAt) body.expires_at = new Date(expiresAt).toISOString();
-      const res = await api.post<{ share: CollectionShare }>(
-        `/collections/${collection.id}/share`,
-        body,
-      );
-      const newShare = res.share;
-      const url = `${window.location.origin}${withBasePath(`/share/collection/${newShare.token}`)}`;
-      setGeneratedUrl(url);
-      setShares((prev) => [...prev, newShare]);
+      const saved = view
+        ? await api.patch<Collection>(`/projects/${projectId}/collections/${view.id}`, body)
+        : await api.post<Collection>(`/projects/${projectId}/collections`, body);
+      onSaved(saved);
+      onOpenChange(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to generate link");
+      setError(err instanceof ApiError ? err.detail : "Could not save the view");
     } finally {
-      setGenerating(false);
+      setSaving(false);
     }
-  }
-
-  async function handleCopy(text: string) {
-    if (!(await copyToClipboard(text))) return;
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
   }
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-full max-w-md -translate-x-1/2 -translate-y-1/2 data-[state=open]:slide-in-from-left-1/2 data-[state=open]:slide-in-from-top-[48%] data-[state=closed]:slide-out-to-left-1/2 data-[state=closed]:slide-out-to-top-[48%] rounded-xl border border-border bg-bg-secondary p-6 shadow-xl data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95">
-          <Dialog.Close className="absolute right-4 top-4 text-text-tertiary hover:text-text-primary transition-colors">
-            <X className="h-4 w-4" />
-          </Dialog.Close>
-
-          <Dialog.Title className="text-sm font-semibold text-text-primary">
-            Share collection
-          </Dialog.Title>
+        <Dialog.Overlay className="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm" />
+        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-full max-w-xl -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-bg-secondary p-6 shadow-xl">
+          <Dialog.Close className="absolute right-4 top-4 text-text-tertiary hover:text-text-primary"><X className="h-4 w-4" /></Dialog.Close>
+          <Dialog.Title className="text-sm font-semibold text-text-primary">{view ? "Edit view" : "New saved view"}</Dialog.Title>
           <Dialog.Description className="mt-0.5 text-xs text-text-tertiary">
-            Generate a public link to share &quot;{collection.name}&quot;.
+            Shows every asset in the project that matches, kept up to date automatically.
           </Dialog.Description>
-
-          <div className="mt-4 space-y-3">
-            <div className="grid grid-cols-2 gap-3">
-              <div className="flex flex-col gap-1.5">
-                <label className="text-xs font-medium text-text-secondary">
-                  Permission
-                </label>
-                <select
-                  value={permission}
-                  onChange={(e) =>
-                    setPermission(e.target.value as SharePermission)
-                  }
-                  className="flex h-9 rounded-md border border-border bg-bg-tertiary px-3 text-sm text-text-primary focus:outline-none focus:border-border-focus"
-                >
-                  <option value="view">View</option>
-                  <option value="comment">Comment</option>
-                  <option value="approve">Approve</option>
+          <form onSubmit={save} className="mt-4 space-y-4">
+            <Input placeholder="Name, e.g. Approved VFX shots" value={name} onChange={(e) => setName(e.target.value)} maxLength={255} />
+            <div className="space-y-2">
+              <div className="flex items-center gap-2 text-xs text-text-secondary">
+                Show assets that match
+                <select className="h-7 rounded-md border border-border bg-bg-tertiary px-1.5 text-xs text-text-primary" value={match} onChange={(e) => setMatch(e.target.value as "all" | "any")}>
+                  <option value="all">all</option>
+                  <option value="any">any</option>
                 </select>
+                of these conditions
               </div>
-              <div className="flex flex-col gap-1.5">
-                <label className="text-xs font-medium text-text-secondary">
-                  Expiry (optional)
-                </label>
-                <input
-                  type="datetime-local"
-                  value={expiresAt}
-                  onChange={(e) => setExpiresAt(e.target.value)}
-                  className="flex h-9 rounded-md border border-border bg-bg-tertiary px-3 text-sm text-text-primary focus:outline-none focus:border-border-focus"
+              {conditions.map((c, i) => (
+                <ConditionRow
+                  key={i}
+                  cond={c}
+                  fields={fields}
+                  onChange={(next) => setConditions((prev) => prev.map((x, j) => (j === i ? next : x)))}
+                  onRemove={() => setConditions((prev) => prev.filter((_, j) => j !== i))}
                 />
-              </div>
+              ))}
+              <button
+                type="button"
+                onClick={() => setConditions((prev) => [...prev, { field: "status", op: "is", value: "approved" }])}
+                className="inline-flex items-center gap-1 text-xs text-accent hover:underline"
+              >
+                <Plus className="h-3.5 w-3.5" /> Add condition
+              </button>
+              {conditions.length === 0 && <p className="text-xs text-text-tertiary">No conditions: the view shows every asset.</p>}
             </div>
-
             {error && <p className="text-xs text-status-error">{error}</p>}
-
-            <Button
-              size="sm"
-              onClick={handleGenerate}
-              loading={generating}
-              className="w-full"
-            >
-              <Share2 className="h-4 w-4" />
-              Generate link
-            </Button>
-
-            {generatedUrl && (
-              <div className="flex items-center gap-2 rounded-md border border-border bg-bg-tertiary px-3 py-2">
-                <span className="flex-1 truncate font-mono text-xs text-text-primary">
-                  {generatedUrl}
-                </span>
-                <button
-                  onClick={() => handleCopy(generatedUrl)}
-                  className="inline-flex items-center gap-1 text-xs text-text-secondary hover:text-text-primary transition-colors shrink-0"
-                >
-                  {copied ? (
-                    <Check className="h-3.5 w-3.5 text-status-success" />
-                  ) : (
-                    <Copy className="h-3.5 w-3.5" />
-                  )}
-                  {copied ? "Copied!" : "Copy"}
-                </button>
-              </div>
-            )}
-
-            {/* Existing shares */}
-            {(loadingShares || shares.length > 0) && (
-              <div className="space-y-2 pt-1">
-                <p className="text-xs font-medium text-text-secondary">
-                  Existing links
-                </p>
-                {loadingShares ? (
-                  <div className="flex items-center gap-2 py-2">
-                    <Loader2 className="h-4 w-4 animate-spin text-text-tertiary" />
-                    <span className="text-xs text-text-tertiary">Loading…</span>
-                  </div>
-                ) : (
-                  <div className="space-y-1.5 max-h-36 overflow-y-auto">
-                    {shares.map((share) => {
-                      const url = `${typeof window !== "undefined" ? window.location.origin : ""}${withBasePath(`/share/collection/${share.token}`)}`;
-                      return (
-                        <div
-                          key={share.id}
-                          className="flex items-center gap-2 rounded-md border border-border bg-bg-secondary px-3 py-2 text-xs"
-                        >
-                          <div className="flex-1 min-w-0">
-                            <span className="font-medium text-text-primary capitalize">
-                              {share.permission}
-                            </span>
-                            {share.expires_at && (
-                              <span className="ml-2 text-text-tertiary">
-                                expires{" "}
-                                {new Date(
-                                  share.expires_at,
-                                ).toLocaleDateString()}
-                              </span>
-                            )}
-                          </div>
-                          <button
-                            onClick={() => handleCopy(url)}
-                            className="text-text-tertiary hover:text-text-primary transition-colors shrink-0"
-                            title="Copy link"
-                          >
-                            <Copy className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="ghost" size="sm" onClick={() => onOpenChange(false)}>Cancel</Button>
+              <Button type="submit" size="sm" disabled={saving}>{saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : view ? "Save" : "Create view"}</Button>
+            </div>
+          </form>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
   );
 }
 
-// ─── Page ─────────────────────────────────────────────────────────────────────
-
-export default function CollectionsPage() {
-  const params = useParams();
-  const projectId = params.id as string;
-
-  const [dialogOpen, setDialogOpen] = React.useState(false);
-  const [isCreating, setIsCreating] = React.useState(false);
-  const [formError, setFormError] = React.useState("");
-  const [name, setName] = React.useState("");
-  const [description, setDescription] = React.useState("");
-  const [rules, setRules] = React.useState<FilterRule[]>([]);
-
-  // Collection share dialog state
-  const [shareCollection, setShareCollection] =
-    React.useState<Collection | null>(null);
-
-  const { data: project } = useSWR<Project>(`/projects/${projectId}`, () =>
-    api.get<Project>(`/projects/${projectId}`),
+export default function SavedViewsPage() {
+  const params = useParams<{ id: string }>();
+  const projectId = params.id;
+  const { data: project } = useSWR<Project & { current_role?: ProjectRole }>(`/projects/${projectId}`, (k: string) => api.get(k));
+  const { data: views, isLoading, mutate } = useSWR<Collection[]>(`/projects/${projectId}/collections`, (k: string) => api.get<Collection[]>(k));
+  const { data: fields } = useSWR<MetadataField[]>(`/projects/${projectId}/metadata-fields`, (k: string) => api.get<MetadataField[]>(k));
+  const [selected, setSelected] = React.useState<string | null>(null);
+  const [editing, setEditing] = React.useState<Collection | null>(null);
+  const [editorOpen, setEditorOpen] = React.useState(false);
+  const [editorKey, setEditorKey] = React.useState(0);
+  const activeId = selected ?? views?.[0]?.id ?? null;
+  const active = views?.find((v) => v.id === activeId) ?? null;
+  const { data: assets, isLoading: assetsLoading, mutate: mutateAssets } = useSWR<AssetResponse[]>(
+    activeId ? `/projects/${projectId}/collections/${activeId}/assets` : null,
+    (k: string) => api.get<AssetResponse[]>(k),
   );
 
-  const {
-    data: collections,
-    isLoading,
-    mutate,
-  } = useSWR<Collection[]>(`/projects/${projectId}/collections`, () =>
-    api.get<Collection[]>(`/projects/${projectId}/collections`),
-  );
+  function openEditor(view: Collection | null) {
+    setEditing(view);
+    setEditorKey((k) => k + 1); // a fresh form each time
+    setEditorOpen(true);
+  }
 
-  const resetForm = () => {
-    setName("");
-    setDescription("");
-    setRules([]);
-    setFormError("");
-  };
-
-  const addRule = () => {
-    setRules((prev) => [
-      ...prev,
-      { id: `${Date.now()}`, field: "", operator: "equals", value: "" },
-    ]);
-  };
-
-  const updateRule = (id: string, patch: Partial<FilterRule>) => {
-    setRules((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
-  };
-
-  const removeRule = (id: string) => {
-    setRules((prev) => prev.filter((r) => r.id !== id));
-  };
-
-  const handleCreate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!name.trim()) {
-      setFormError("Collection name is required.");
-      return;
-    }
-
-    setIsCreating(true);
-    setFormError("");
-
-    try {
-      await api.post<Collection>(`/projects/${projectId}/collections`, {
-        name: name.trim(),
-        description: description.trim() || null,
-        filter_rules: buildFilterJson(rules),
-      });
-      await mutate();
-      setDialogOpen(false);
-      resetForm();
-    } catch (err) {
-      setFormError(
-        err instanceof Error ? err.message : "Failed to create collection",
-      );
-    } finally {
-      setIsCreating(false);
-    }
-  };
+  async function remove(view: Collection) {
+    if (!window.confirm(`Delete the view "${view.name}"? The assets themselves are not affected.`)) return;
+    await api.delete(`/projects/${projectId}/collections/${view.id}`);
+    if (selected === view.id) setSelected(null);
+    await mutate();
+  }
 
   return (
     <div className="p-6 space-y-6">
-      {/* Breadcrumb */}
       <nav className="flex items-center gap-1.5 text-xs text-text-tertiary">
-        <Link
-          href="/projects"
-          className="hover:text-text-primary transition-colors"
-        >
-          Projects
-        </Link>
+        <Link href="/projects" className="hover:text-text-primary transition-colors">Projects</Link>
         <ChevronRight className="h-3 w-3" />
-        <Link
-          href={`/projects/${projectId}`}
-          className="hover:text-text-primary transition-colors"
-        >
-          {project?.name ?? "..."}
-        </Link>
+        <Link href={`/projects/${projectId}`} className="hover:text-text-primary transition-colors">{project?.name ?? "..."}</Link>
         <ChevronRight className="h-3 w-3" />
-        <span className="text-text-secondary">Collections</span>
+        <span className="text-text-secondary">Saved views</span>
       </nav>
 
-      {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-lg font-semibold text-text-primary">
-            Collections
-          </h1>
-          {collections && (
-            <p className="mt-0.5 text-sm text-text-secondary">
-              {collections.length} collection
-              {collections.length !== 1 ? "s" : ""}
-            </p>
-          )}
+          <h1 className="text-lg font-semibold text-text-primary">Saved views</h1>
+          <p className="text-xs text-text-tertiary">Assets grouped by status, type, rating and your custom fields. Always up to date.</p>
         </div>
-
-        <Dialog.Root
-          open={dialogOpen}
-          onOpenChange={(open) => {
-            setDialogOpen(open);
-            if (!open) resetForm();
-          }}
-        >
-          <Dialog.Trigger asChild>
-            <Button size="sm">
-              <Plus className="h-4 w-4" />
-              New Collection
-            </Button>
-          </Dialog.Trigger>
-
-          <Dialog.Portal>
-            <Dialog.Overlay className="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0" />
-            <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-full max-w-lg -translate-x-1/2 -translate-y-1/2 data-[state=open]:slide-in-from-left-1/2 data-[state=open]:slide-in-from-top-[48%] data-[state=closed]:slide-out-to-left-1/2 data-[state=closed]:slide-out-to-top-[48%] rounded-xl border border-border bg-bg-secondary p-6 shadow-xl overflow-y-auto max-h-[90vh] data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95">
-              <Dialog.Close className="absolute right-4 top-4 text-text-tertiary hover:text-text-primary transition-colors">
-                <X className="h-4 w-4" />
-              </Dialog.Close>
-
-              <Dialog.Title className="text-base font-semibold text-text-primary">
-                New Collection
-              </Dialog.Title>
-              <Dialog.Description className="mt-1 text-sm text-text-secondary">
-                Smart collections automatically group assets based on metadata
-                filter rules.
-              </Dialog.Description>
-
-              <form onSubmit={handleCreate} className="mt-5 space-y-4">
-                <Input
-                  label="Collection name"
-                  placeholder="e.g. Approved Videos"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  required
-                />
-
-                <div className="flex flex-col gap-1.5">
-                  <label className="text-sm font-medium text-text-secondary">
-                    Description
-                  </label>
-                  <textarea
-                    rows={2}
-                    placeholder="Optional description..."
-                    value={description}
-                    onChange={(e) => setDescription(e.target.value)}
-                    className="flex w-full rounded-md border border-border bg-bg-secondary px-3 py-2 text-sm text-text-primary placeholder:text-text-tertiary resize-none focus:outline-none focus:border-border-focus focus:ring-1 focus:ring-border-focus"
-                  />
-                </div>
-
-                {/* Filter rules */}
-                <div className="flex flex-col gap-2">
-                  <div className="flex items-center justify-between">
-                    <label className="text-sm font-medium text-text-secondary">
-                      Filter rules
-                    </label>
-                    <button
-                      type="button"
-                      onClick={addRule}
-                      className="flex items-center gap-1 text-xs text-accent hover:text-accent-hover transition-colors"
-                    >
-                      <Plus className="h-3 w-3" />
-                      Add rule
-                    </button>
-                  </div>
-
-                  {rules.length === 0 ? (
-                    <p className="text-xs text-text-tertiary">
-                      No filter rules — collection will include all assets.
-                    </p>
-                  ) : (
-                    <div className="space-y-2">
-                      {rules.map((rule) => (
-                        <FilterRuleRow
-                          key={rule.id}
-                          rule={rule}
-                          onChange={(patch) => updateRule(rule.id, patch)}
-                          onRemove={() => removeRule(rule.id)}
-                        />
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {formError && (
-                  <p className="text-sm text-status-error">{formError}</p>
-                )}
-
-                <div className="flex justify-end gap-2 pt-2">
-                  <Dialog.Close asChild>
-                    <Button type="button" variant="secondary" size="sm">
-                      Cancel
-                    </Button>
-                  </Dialog.Close>
-                  <Button type="submit" size="sm" loading={isCreating}>
-                    Create collection
-                  </Button>
-                </div>
-              </form>
-            </Dialog.Content>
-          </Dialog.Portal>
-        </Dialog.Root>
+        <Button size="sm" onClick={() => openEditor(null)}><Plus className="h-3.5 w-3.5" /> New view</Button>
       </div>
 
-      {/* Content */}
       {isLoading ? (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {Array.from({ length: 4 }).map((_, i) => (
-            <div
-              key={i}
-              className="h-28 animate-pulse rounded-lg bg-bg-secondary"
-            />
-          ))}
-        </div>
-      ) : !collections || collections.length === 0 ? (
-        <div className="rounded-lg border border-border bg-bg-secondary">
-          <EmptyState
-            icon={Filter}
-            title="No collections yet"
-            description="Create a smart collection to automatically group assets by metadata rules."
-            action={{
-              label: "New Collection",
-              onClick: () => setDialogOpen(true),
-            }}
-          />
-        </div>
+        <Loader2 className="h-5 w-5 animate-spin text-text-tertiary" />
+      ) : !views || views.length === 0 ? (
+        <EmptyState
+          icon={Filter}
+          title="No saved views yet"
+          description="Create a view like “Approved VFX shots” or “Due this week” to find assets across every folder."
+          action={{ label: "New view", onClick: () => openEditor(null) }}
+        />
       ) : (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {collections.map((collection) => (
-            <div key={collection.id} className="relative group/card">
-              <CollectionCard collection={collection} />
-              {/* Share button overlay */}
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setShareCollection(collection);
-                }}
-                className={cn(
-                  "absolute right-3 top-3 flex h-7 w-7 items-center justify-center rounded-md border border-border bg-bg-secondary text-text-tertiary",
-                  "opacity-0 group-hover/card:opacity-100 hover:text-text-primary hover:bg-bg-hover transition-all",
-                )}
-                title="Share collection"
-              >
-                <Share2 className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          ))}
+        <div className="grid gap-6 lg:grid-cols-[280px_1fr]">
+          <ul className="space-y-1.5">
+            {views.map((v) => {
+              const rules = toViewRules(v.filter_rules);
+              return (
+                <li key={v.id}>
+                  <div
+                    className={cn(
+                      "group rounded-lg border px-3 py-2.5 cursor-pointer transition-colors",
+                      v.id === activeId ? "border-accent/60 bg-accent/10" : "border-border bg-bg-secondary hover:bg-bg-tertiary",
+                    )}
+                    onClick={() => setSelected(v.id)}
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="flex-1 truncate text-sm font-medium text-text-primary">{v.name}</span>
+                      <span className="text-xs text-text-tertiary tabular-nums">{v.asset_count ?? ""}</span>
+                      <button type="button" aria-label={`Edit ${v.name}`} onClick={(e) => { e.stopPropagation(); openEditor(v); }} className="opacity-0 group-hover:opacity-100 text-text-tertiary hover:text-text-primary"><Pencil className="h-3.5 w-3.5" /></button>
+                      <button type="button" aria-label={`Delete ${v.name}`} onClick={(e) => { e.stopPropagation(); remove(v); }} className="opacity-0 group-hover:opacity-100 text-text-tertiary hover:text-red-400"><Trash2 className="h-3.5 w-3.5" /></button>
+                    </div>
+                    <p className="mt-0.5 line-clamp-2 text-[11px] text-text-tertiary">{describe(rules, fields ?? [])}</p>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+
+          <section className="min-w-0">
+            {active && <h2 className="mb-3 text-sm font-medium text-text-primary">{active.name}</h2>}
+            {assetsLoading ? (
+              <Loader2 className="h-5 w-5 animate-spin text-text-tertiary" />
+            ) : !assets || assets.length === 0 ? (
+              <p className="text-sm text-text-tertiary">No assets match this view right now.</p>
+            ) : (
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
+                {assets.map((a) => (
+                  <Link key={a.id} href={`/projects/${projectId}/assets/${a.id}`} className="group overflow-hidden rounded-lg border border-border bg-bg-secondary hover:border-border-focus">
+                    <div className="aspect-video bg-bg-tertiary">
+                      {a.thumbnail_url && (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={a.thumbnail_url} alt="" className="h-full w-full object-cover" />
+                      )}
+                    </div>
+                    <div className="px-2.5 py-2">
+                      <p className="truncate text-xs font-medium text-text-primary">{a.name}</p>
+                      <p className="text-[11px] text-text-tertiary">{pretty(a.status)} · {pretty(a.asset_type)}</p>
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            )}
+          </section>
         </div>
       )}
 
-      {/* Collection share dialog */}
-      {shareCollection && (
-        <CollectionShareDialog
-          collection={shareCollection}
-          open={!!shareCollection}
-          onOpenChange={(open) => {
-            if (!open) setShareCollection(null);
-          }}
-        />
-      )}
+      <ViewEditor
+        key={editorKey}
+        projectId={projectId}
+        fields={fields ?? []}
+        view={editing}
+        open={editorOpen}
+        onOpenChange={setEditorOpen}
+        onSaved={async (saved) => {
+          await mutate();
+          setSelected(saved.id);
+          await mutateAssets();
+        }}
+      />
     </div>
   );
 }

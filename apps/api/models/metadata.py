@@ -17,6 +17,9 @@ class FieldType(str, PyEnum):
     date = "date"
     select = "select"
     multi_select = "multi_select"
+    # Fork: the API schema always offered these; the database type now has them.
+    url = "url"
+    boolean = "boolean"
 
 class MetadataField(Base):
     __tablename__ = "metadata_fields"

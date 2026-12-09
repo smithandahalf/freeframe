@@ -16,6 +16,7 @@ import { CommentPanel } from '@/components/review/comment-panel'
 import { CommentInput } from '@/components/review/comment-input'
 import { VersionSwitcher } from '@/components/review/version-switcher'
 import { TranscriptPanel, CaptionsOverlay } from '@/components/review/transcript-panel'
+import { AssetFieldsEditor } from '@/components/projects/asset-fields-editor'
 import { VERDICT_ROW_CLASS, VerdictControls } from '@/components/review/verdict-controls'
 import { ShareDialog } from '@/components/review/share-dialog'
 import { CompareOverlay } from '@/components/review/compare/compare-overlay'
@@ -800,6 +801,7 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
           )
         })()}
       </div>
+      <AssetFieldsEditor assetId={asset.id} projectId={asset.project_id} canEdit={canDeleteVersion} />
     </div>
   )
 
