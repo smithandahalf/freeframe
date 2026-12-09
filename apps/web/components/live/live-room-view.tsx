@@ -11,6 +11,7 @@ import { ArrowLeft, AudioLines, Loader2, Maximize2, Minimize2, Users, Mic, MicOf
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import {
+  OffAirError,
   publish,
   watch,
   type LivePerson,
@@ -140,7 +141,7 @@ export function LiveVideo({
     onStateRef.current = onState;
   });
   const wantStats = showStats || Boolean(onStats);
-  const [state, setState] = React.useState<"connecting" | "live" | "retrying">("connecting");
+  const [state, setState] = React.useState<"connecting" | "live" | "retrying" | "offair">("connecting");
   // Failed attempts in a row. Signalling works over the normal web
   // connection, so a network that blocks the media port shows up as the
   // connection failing again and again; past a few, say so.
@@ -211,8 +212,18 @@ export function LiveVideo({
             onStateRef.current?.("live");
           }
         });
-      } catch {
+      } catch (err) {
         if (stopped) return;
+        if (err instanceof OffAirError) {
+          // Reached the server fine; there is just no feed yet (OBS off).
+          // Not a failure, and not the network's fault: keep waiting.
+          fails = 0;
+          setFailures(0);
+          onStateRef.current?.("connecting");
+          setState("offair");
+          timer = setTimeout(start, 3000);
+          return;
+        }
         failed();
         setState("retrying");
         timer = setTimeout(start, 3000);
@@ -288,7 +299,7 @@ export function LiveVideo({
       ) : state !== "live" && (
         <div className="absolute inset-0 flex items-center justify-center gap-2 text-xs text-white/70">
           <Loader2 className="h-4 w-4 animate-spin" />
-          {state === "connecting" ? "Connecting…" : "Reconnecting…"}
+          {state === "connecting" ? "Connecting…" : state === "offair" ? "Waiting for the feed…" : "Reconnecting…"}
         </div>
       )}
     </div>

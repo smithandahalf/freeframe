@@ -79,6 +79,15 @@ function setBuffer(receivers: RTCRtpReceiver[], ms: number) {
   }
 }
 
+/** The path has no publisher right now (OBS stopped, or a camera left).
+ * Not a network problem: the request got through and the server said so. */
+export class OffAirError extends Error {
+  constructor() {
+    super('Nothing is on air there')
+    this.name = 'OffAirError'
+  }
+}
+
 function waitForCandidates(pc: RTCPeerConnection, ms = 2500): Promise<void> {
   if (pc.iceGatheringState === 'complete') return Promise.resolve()
   return new Promise((resolve) => {
@@ -121,7 +130,7 @@ async function negotiate(
     body: pc.localDescription?.sdp ?? offer.sdp,
   })
   if (res.status === 401) throw new Error('Not allowed in this room')
-  if (res.status === 404) throw new Error('Nothing is on air there')
+  if (res.status === 404) throw new OffAirError()
   if (!res.ok) throw new Error(`The live server answered ${res.status}`)
   const answer = await res.text()
   await pc.setRemoteDescription({ type: 'answer', sdp: answer })
