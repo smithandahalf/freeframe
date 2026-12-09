@@ -346,7 +346,11 @@ export function LiveRoomView({
   // server makes on demand (720p, 1.5 Mbps). Auto starts in HD and drops to
   // Data saver when the connection can't keep up: sustained loss, a buffer
   // that keeps growing, or repeated freezes.
-  const [quality, setQuality] = React.useState<"auto" | "hd" | "lite">("auto");
+  // Guests start on Data saver: they are usually outside the house, and the
+  // NAS sends each viewer their own copy over the home upload (about 20 Mbps
+  // on cable). HD for everyone fills it with three viewers. They can still
+  // pick HD.
+  const [quality, setQuality] = React.useState<"auto" | "hd" | "lite">(guest ? "lite" : "auto");
   const [autoLite, setAutoLite] = React.useState(false);
   const strainRef = React.useRef(0);
   const freezesRef = React.useRef<number | null>(null);
