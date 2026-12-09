@@ -7,7 +7,8 @@
 #   LIVE_PUBLIC_HOST=<DDNS name or public IP>   how viewers outside reach :8189
 #   LIVE_LAN_HOST=<NAS LAN IP>                  how viewers at home reach it
 #
-# Router: forward UDP 8189 to the NAS. Nothing else is opened; the WHIP/WHEP
+# Router: forward UDP 8189 to the NAS, and TCP 8189 for networks that
+# block UDP. Nothing else is opened; the WHIP/WHEP
 # requests ride the existing tunnel under /live-media.
 services:
   mediamtx:
@@ -20,6 +21,8 @@ services:
       MTX_WEBRTCADDITIONALHOSTS: ${LIVE_PUBLIC_HOST:?set LIVE_PUBLIC_HOST in .env.prod},${LIVE_LAN_HOST:-127.0.0.1}
     ports:
       - "8189:8189/udp"
+      # Fallback for networks that block UDP; forward TCP 8189 too.
+      - "8189:8189/tcp"
     depends_on:
       - api
     labels:
