@@ -22,7 +22,7 @@ export function LiveVideo({
   className,
   tokenInQuery = false,
   onStream,
-  videoRef: outerRef,
+  program = false,
 }: {
   path: string;
   token: string;
@@ -32,10 +32,10 @@ export function LiveVideo({
   tokenInQuery?: boolean;
   /** The incoming stream once it arrives (null when this tile goes away). */
   onStream?: (path: string, stream: MediaStream | null) => void;
-  videoRef?: React.RefObject<HTMLVideoElement | null>;
+  /** The program feed: marked for the ducking loop (lib/live-ducking). */
+  program?: boolean;
 }) {
-  const ownRef = React.useRef<HTMLVideoElement>(null);
-  const videoRef = outerRef ?? ownRef;
+  const videoRef = React.useRef<HTMLVideoElement>(null);
   const onStreamRef = React.useRef(onStream);
   React.useEffect(() => {
     onStreamRef.current = onStream;
@@ -82,11 +82,18 @@ export function LiveVideo({
       session?.close();
       onStreamRef.current?.(path, null);
     };
-  }, [path, token, iceServers, tokenInQuery, videoRef]);
+  }, [path, token, iceServers, tokenInQuery]);
 
   return (
     <div className={cn("relative overflow-hidden bg-black", className)}>
-      <video ref={videoRef} autoPlay playsInline muted={muted} className="h-full w-full object-contain" />
+      <video
+        ref={videoRef}
+        autoPlay
+        playsInline
+        muted={muted}
+        data-live-program={program ? "" : undefined}
+        className="h-full w-full object-contain"
+      />
       {state !== "live" && (
         <div className="absolute inset-0 flex items-center justify-center gap-2 text-xs text-white/70">
           <Loader2 className="h-4 w-4 animate-spin" />
@@ -120,7 +127,9 @@ export function LiveRoomView({
   // Ducking: the program dips while anyone else is talking (lib/live-ducking).
   const [duckOn, setDuckOn] = React.useState(true);
   const [duckLevel, setDuckLevel] = React.useState(0.25);
-  const programRef = React.useRef<HTMLVideoElement>(null);
+  // The program alone, muted for me: for whoever runs OBS, who already hears
+  // the Avid in their headphones and would otherwise hear it twice.
+  const [programMuted, setProgramMuted] = React.useState(false);
   const [voices, setVoices] = React.useState<Map<string, MediaStream>>(() => new Map());
   const onVoice = React.useCallback((path: string, stream: MediaStream | null) => {
     setVoices((cur) => {
@@ -131,7 +140,7 @@ export function LiveRoomView({
       return next;
     });
   }, []);
-  const ducking = useDucking({ enabled: duckOn && soundOn, level: duckLevel, programRef, voices });
+  const ducking = useDucking({ enabled: duckOn && soundOn && !programMuted, level: duckLevel, voices });
   const [camera, setCamera] = React.useState<MediaStream | null>(null);
   const [micOn, setMicOn] = React.useState(true);
   const [camOn, setCamOn] = React.useState(true);
@@ -246,9 +255,9 @@ export function LiveRoomView({
               path={`/${program.path}`}
               token={room.token}
               iceServers={iceServers}
-              muted={!soundOn}
+              muted={!soundOn || programMuted}
               tokenInQuery={guest}
-              videoRef={programRef}
+              program
               className="absolute inset-0"
             />
           ) : (
@@ -263,6 +272,18 @@ export function LiveRoomView({
             <span className="absolute left-3 top-3 rounded bg-status-error px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-white">
               LIVE
             </span>
+          )}
+          {program && soundOn && (
+            <button
+              type="button"
+              onClick={() => setProgramMuted((v) => !v)}
+              aria-pressed={programMuted}
+              title={programMuted ? "Hear the program feed again" : "Mute just the program feed for me (keep hearing people)"}
+              className="absolute right-3 top-3 flex items-center gap-1.5 rounded-full bg-black/60 px-2.5 py-1 text-[11px] text-white hover:bg-black/80"
+            >
+              {programMuted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+              {programMuted ? "Program muted" : "Program"}
+            </button>
           )}
           {program && !soundOn && (
             <button

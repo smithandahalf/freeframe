@@ -24,16 +24,20 @@ interface Meter {
   buf: Float32Array<ArrayBuffer>
 }
 
+/** The program feed's video element, marked by the room view. Looked up
+ * rather than passed in, so the hook never writes through a caller's ref. */
+function programVideo(): HTMLVideoElement | null {
+  return document.querySelector<HTMLVideoElement>('video[data-live-program]')
+}
+
 export function useDucking({
   enabled,
   level,
-  programRef,
   voices,
 }: {
   enabled: boolean
   /** Program volume while someone speaks, 0–1. */
   level: number
-  programRef: React.RefObject<HTMLVideoElement | null>
   /** Everyone else's incoming camera streams, by path. */
   voices: Map<string, MediaStream>
 }): boolean {
@@ -79,13 +83,13 @@ export function useDucking({
 
   // The level loop.
   React.useEffect(() => {
-    const program = programRef
     if (!enabled) {
-      if (program.current) program.current.volume = 1
+      const el = programVideo()
+      if (el) el.volume = 1
       return
     }
     let lastVoice = 0
-    let volume = program.current?.volume ?? 1
+    let volume = programVideo()?.volume ?? 1
     let wasDucking = false
     const timer = setInterval(() => {
       let speaking = false
@@ -104,7 +108,8 @@ export function useDucking({
       const target = duck ? level : 1
       volume += (target - volume) * (target < volume ? ATTACK : RELEASE)
       if (Math.abs(target - volume) < 0.005) volume = target
-      if (program.current) program.current.volume = Math.min(1, Math.max(0, volume))
+      const el = programVideo()
+      if (el) el.volume = Math.min(1, Math.max(0, volume))
       if (duck !== wasDucking) {
         wasDucking = duck
         setDucking(duck)
@@ -112,9 +117,10 @@ export function useDucking({
     }, 50)
     return () => {
       clearInterval(timer)
-      if (program.current) program.current.volume = 1
+      const el = programVideo()
+      if (el) el.volume = 1
     }
-  }, [enabled, level, programRef])
+  }, [enabled, level])
 
   // Close the audio context with the room.
   React.useEffect(
