@@ -453,6 +453,8 @@ export interface ShareLinkAppearance {
   aspect_ratio: "landscape" | "square" | "portrait"
   thumbnail_scale: "fit" | "fill"
   show_card_info: boolean
+  /** Fork: review screen (default), a clean presentation page, or a reel. */
+  page_style?: "review" | "presentation" | "reel"
 }
 
 export interface ShareLink {
