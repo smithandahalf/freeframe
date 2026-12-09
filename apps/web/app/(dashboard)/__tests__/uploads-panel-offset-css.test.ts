@@ -68,8 +68,11 @@ function mediaContexts(offset: string): (string | null)[] {
 }
 
 describe('the uploads panel offsets in the compiled CSS', () => {
-  it('emits the collapsed offset, and at every width', () => {
-    expect(mediaContexts('52px')).toContain(null)
+  it('emits the collapsed rail offset from md up, and 0 below (no rail on a phone)', () => {
+    const contexts = mediaContexts('52px')
+    expect(contexts).toContain('@media (min-width: 768px)')
+    expect(contexts).not.toContain(null)
+    expect(mediaContexts('0px')).toContain(null)
   })
 
   it('emits the expanded offset, and only from md up', () => {

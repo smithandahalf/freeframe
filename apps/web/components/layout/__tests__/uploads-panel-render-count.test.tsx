@@ -44,7 +44,8 @@ vi.mock('@/components/ui/confirm-dialog', () => ({
 // The panel's own renders, counted by the one `cn` call only it makes: the
 // classes of its container. Every test checks the mount made exactly one, so a
 // change to those classes fails loudly here rather than counting nothing.
-const PANEL_CLASSES = 'fixed left-safe top-0 z-50 h-dvh w-[380px]'
+const PANEL_CLASSES =
+  'fixed left-safe top-0 z-50 h-dvh w-[min(380px,100vw)] max-md:h-auto max-md:bottom-[calc(3.5rem+env(safe-area-inset-bottom))]'
 const panelRenders = vi.fn()
 vi.mock('@/lib/utils', async (orig) => {
   const actual = await orig<typeof import('@/lib/utils')>()
