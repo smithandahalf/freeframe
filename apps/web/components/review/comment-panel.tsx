@@ -1311,6 +1311,18 @@ export function CommentPanel({
                 >
                   CSV
                 </button>
+                {currentAsset && (
+                  <button
+                    className="flex w-full items-center gap-2.5 px-3 py-2 text-[13px] text-text-secondary hover:bg-bg-tertiary transition-colors border-t border-border"
+                    onClick={() => {
+                      setExportOpen(false);
+                      const v = exportVersionId ?? currentVersion?.id;
+                      window.open(`/report/${currentAsset.id}${v ? `?version=${v}` : ""}`, "_blank", "noopener");
+                    }}
+                  >
+                    Printable report (PDF)
+                  </button>
+                )}
               </Dropdown>
             </div>
           )}
