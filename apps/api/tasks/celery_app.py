@@ -74,6 +74,7 @@ celery_app.conf.update(
         # callback is a quick write, kept off the hourly sweeps' queue.
         "dispatch_pending_transcriptions": {"queue": "maintenance"},
         "save_transcript": {"queue": "transcoding"},
+        "append_transcript_segments": {"queue": "transcoding"},
         # Its own queue, consumed by the `webhook_worker` service alone, so a slow
         # or dead endpoint never holds a transcode, an email, or a housekeeping
         # slot and the queue can be scaled apart.

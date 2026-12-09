@@ -100,12 +100,14 @@ def _extract_audio(url: str, out_path: str) -> None:
 _faster_models: dict = {}
 
 
-def _transcribe(path: str, model: str, language: str | None) -> dict:
+def _transcribe(path: str, model: str, language: str | None, prompt: str | None = None) -> dict:
     if BACKEND == "mlx":
         import mlx_whisper
 
         repo = MLX_REPOS.get(model, model if "/" in model else MLX_REPOS[DEFAULT_MODEL])
-        out = mlx_whisper.transcribe(path, path_or_hf_repo=repo, language=language, verbose=None)
+        out = mlx_whisper.transcribe(
+            path, path_or_hf_repo=repo, language=language, initial_prompt=prompt, verbose=None,
+        )
         segments = [{"start": s["start"], "end": s["end"], "text": s["text"]} for s in out.get("segments", [])]
         return {"language": out.get("language"), "model": repo, "segments": segments}
 
@@ -114,21 +116,110 @@ def _transcribe(path: str, model: str, language: str | None) -> dict:
     name = model or DEFAULT_MODEL
     if name not in _faster_models:
         _faster_models[name] = WhisperModel(name, device="auto", compute_type="int8")
-    segs, info = _faster_models[name].transcribe(path, language=language, vad_filter=True)
+    segs, info = _faster_models[name].transcribe(path, language=language, initial_prompt=prompt, vad_filter=True)
     segments = [{"start": s.start, "end": s.end, "text": s.text} for s in segs]
     return {"language": info.language, "model": f"faster-whisper/{name}", "segments": segments}
 
 
+# Long audio is transcribed in windows of about this many seconds, and each
+# window's lines are sent back as soon as it is done, so the Transcript tab
+# fills in while the job runs instead of all at the end.
+CHUNK_SECONDS = int(os.environ.get("TRANSCRIBE_CHUNK_SECONDS", "300"))
+
+
+def _wav_seconds(path: str) -> float:
+    # 16 kHz, mono, 16-bit PCM: 32000 bytes a second after the 44-byte header.
+    return max(0.0, (os.path.getsize(path) - 44) / 32000.0)
+
+
+def _cut(src: str, dst: str, start: float, length: float) -> None:
+    ffmpeg = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
+    subprocess.run(
+        [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+         "-ss", f"{start:.3f}", "-t", f"{length:.3f}", "-i", src, "-c", "copy", dst],
+        check=True, capture_output=True, timeout=600,
+    )
+
+
+def _transcribe_progressively(wav: str, model: str, language: str | None, report) -> dict:
+    """Transcribe in windows, calling report(segments, fraction) after each.
+
+    A window starts where the previous one's last kept line ended, not at a
+    fixed mark, so a cut never lands in the middle of a sentence Whisper
+    already finished; each window is primed with the previous text so names
+    and spelling stay consistent. The language found in the first window is
+    kept for the rest.
+    """
+    total = _wav_seconds(wav)
+    if total <= CHUNK_SECONDS * 1.5:
+        result = _transcribe(wav, model, language)
+        report(result["segments"], 1.0)
+        return result
+
+    segments: list[dict] = []
+    start = 0.0
+    used_model = model
+    tmp = wav + ".part.wav"
+    while start < total - 0.5:
+        length = min(CHUNK_SECONDS + 2.0, total - start)
+        _cut(wav, tmp, start, length)
+        prompt = " ".join(s["text"].strip() for s in segments[-6:])[-400:] or None
+        part = _transcribe(tmp, model, language, prompt)
+        language = language or part.get("language")
+        used_model = part["model"]
+        last_window = start + length >= total - 0.5
+        keep = []
+        for s in part["segments"]:
+            s0, s1 = s["start"] + start, s["end"] + start
+            # Lines starting in the 2 s overlap belong to the next window.
+            if not last_window and s["start"] >= CHUNK_SECONDS:
+                break
+            keep.append({"start": s0, "end": min(s1, total), "text": s["text"]})
+        segments.extend(keep)
+        report(keep, min(1.0, (start + length) / total) if not last_window else 1.0)
+        if last_window:
+            break
+        # Resume at the end of the last line kept, but always move forward.
+        next_start = keep[-1]["end"] if keep else start + CHUNK_SECONDS
+        start = max(next_start, start + 30.0)
+    try:
+        os.unlink(tmp)
+    except OSError:
+        pass
+    return {"language": language, "model": used_model, "segments": segments}
+
+
 @app.task(name="freeframe.transcribe_audio", time_limit=JOB_TIME_LIMIT + 600, soft_time_limit=JOB_TIME_LIMIT)
-def transcribe_audio(audio_url: str, model: str = DEFAULT_MODEL, language: str | None = None) -> dict:
+def transcribe_audio(
+    audio_url: str, model: str = DEFAULT_MODEL, language: str | None = None,
+    progress: dict | None = None, **_newer_fields,
+) -> dict:
     """Always returns a dict, never raises: FreeFrame's callback only runs on a
-    return, so a failure has to come back as {"error": ...} to be seen."""
+    return, so a failure has to come back as {"error": ...} to be seen.
+
+    `progress` ({"version_id", "queue"}) asks for each window's lines to be
+    sent back as they are done, as `append_transcript_segments` on `queue`.
+    Unknown keyword arguments from a newer FreeFrame are ignored.
+    """
     started = time.monotonic()
+
+    def report(segments: list[dict], fraction: float) -> None:
+        if not progress or not progress.get("version_id"):
+            return
+        try:
+            app.send_task(
+                "append_transcript_segments",
+                args=[progress["version_id"], segments, round(fraction, 3)],
+                queue=progress.get("queue") or "transcoding",
+            )
+        except Exception:  # noqa: BLE001 - progress is a nicety; the result still comes
+            log.warning("Could not send partial transcript", exc_info=True)
+
     try:
         with tempfile.TemporaryDirectory(prefix="ff-whisper-") as tmp:
             wav = os.path.join(tmp, "audio.wav")
             _extract_audio(audio_url, wav)
-            result = _transcribe(wav, model or DEFAULT_MODEL, language or None)
+            result = _transcribe_progressively(wav, model or DEFAULT_MODEL, language or None, report)
         log.info("Transcribed %d segments in %.0fs with %s",
                  len(result["segments"]), time.monotonic() - started, result["model"])
         return result

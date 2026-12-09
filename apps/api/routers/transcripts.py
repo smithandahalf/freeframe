@@ -47,7 +47,7 @@ def _body(transcript: Transcript | None) -> dict:
             "default_language": (settings.whisper_language or "auto").lower()}
     if transcript is None:
         return {**base, "status": "none", "segments": [], "language": None, "model": None,
-                "error": None, "updated_at": None}
+                "error": None, "progress": None, "updated_at": None}
     return {
         **base,
         "status": transcript.status.value,
@@ -55,6 +55,7 @@ def _body(transcript: Transcript | None) -> dict:
         "language": transcript.language,
         "model": transcript.model,
         "error": transcript.error,
+        "progress": transcript.progress,
         "updated_at": transcript.updated_at.isoformat() if transcript.updated_at else None,
     }
 
