@@ -111,7 +111,7 @@ def test_nle_rejected_for_audio_but_csv_allowed(_, client, mock_db, auth_headers
 
 @patch("apps.api.routers.comments.require_asset_access")
 def test_unknown_format_422(_, client, mock_db, auth_headers):
-    r = client.get(f"/assets/{uuid.uuid4()}/comments/export?format=avid", headers=auth_headers)
+    r = client.get(f"/assets/{uuid.uuid4()}/comments/export?format=vegas", headers=auth_headers)
     assert r.status_code == 422
 
 

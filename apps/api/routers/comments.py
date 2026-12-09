@@ -70,6 +70,8 @@ EXPORT_FORMATS = {
     "fcpxml": ("application/xml", "fcpxml"),
     "premiere_xml": ("application/xml", "xml"),
     "csv": ("text/csv; charset=utf-8", "csv"),
+    # Media Composer: Tools > Markers, right-click > Import Markers.
+    "avid": ("text/plain; charset=utf-8", "txt"),
 }
 _START_TC_RE = re.compile(r"^\d{2}[:;]\d{2}[:;]\d{2}[:;]\d{2}$")
 
@@ -996,11 +998,13 @@ def export_comments(
     fps: Optional[float] = Query(default=None, gt=0),
     start_tc: Optional[str] = Query(default=None),
     include_resolved: bool = Query(default=True),
+    track: str = Query(default="V1"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """Export a version's comments as NLE timeline markers (#84):
-    Resolve marker EDL, FCPXML (Final Cut), FCP7 XML (Premiere), or CSV."""
+    Resolve marker EDL, FCPXML (Final Cut), FCP7 XML (Premiere), Media
+    Composer marker text, or CSV."""
     if format not in EXPORT_FORMATS:
         raise HTTPException(
             status_code=422,
@@ -1052,7 +1056,9 @@ def export_comments(
                 detail=f"Unsupported frame rate {effective_fps}; supported: "
                        + ", ".join(str(round(s.fps, 3)) for s in comment_export.FPS_TABLE),
             )
-        if format == "edl":
+        if format == "avid" and not comment_export.avid_track_is_valid(track):
+            raise HTTPException(status_code=422, detail="track must look like V1 or A2")
+        if format in ("edl", "avid"):
             probed_start_tc = None
             if start_tc is None:
                 probe_source = None
@@ -1155,6 +1161,11 @@ def export_comments(
                 )
             content = comment_export.to_edl(
                 markers, edl_spec, comment_export.tc_to_frames(start_tc, edl_spec), asset.name)
+        elif format == "avid":
+            # The sequence's start timecode: what the upload carries (an Avid
+            # export keeps it), else 01:00:00:00, Media Composer's default.
+            content = comment_export.to_avid_markers(
+                markers, edl_spec, comment_export.tc_to_frames(start_tc, edl_spec), track)
         elif format == "fcpxml":
             branding = db.query(InstanceBranding).first()
             org_name = (branding.org_name if branding else None) or DEFAULT_ORG_NAME
