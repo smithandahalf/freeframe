@@ -27,7 +27,13 @@ metrics: no
 pprof: no
 playback: no
 
-rtsp: no
+# RTSP only on the container's own loopback, TCP only: the Data saver
+# encoder below reads the program and publishes its lighter copy through it.
+# Nothing outside the container can reach it (no port, loopback address).
+rtsp: yes
+rtspAddress: 127.0.0.1:8554
+rtspTransports: [tcp]
+rtspEncryption: "no"
 rtmp: no
 hls: no
 srt: no
@@ -44,6 +50,22 @@ webrtcAdditionalHosts: []
 webrtcICEServers2: []
 
 paths:
-  # Names are checked by the auth hook: live-media/p/<project>/program and
-  # live-media/p/<project>/cam-<user>.
+  # Data saver: a lighter copy of a project's program feed (720p, 1.5 Mbps)
+  # for viewers on cellular or slow links. Encoded only while someone is
+  # watching it (runOnDemand), from the full program over loopback RTSP.
+  "~^live-media/p/([0-9a-f-]{36})/program-lite$":
+    runOnDemand: >-
+      ffmpeg -hide_banner -loglevel error
+      -rtsp_transport tcp -i rtsp://127.0.0.1:8554/live-media/p/$G1/program
+      -map 0:v:0 -map 0:a:0?
+      -c:v libx264 -preset veryfast -tune zerolatency -profile:v main
+      -vf scale=-2:720 -b:v 1500k -maxrate 1500k -bufsize 1500k -g 24 -bf 0
+      -c:a copy
+      -f rtsp -rtsp_transport tcp rtsp://127.0.0.1:8554/$MTX_PATH
+    runOnDemandRestart: yes
+    runOnDemandStartTimeout: 15s
+    runOnDemandCloseAfter: 15s
+
+  # Everything else: names are checked by the auth hook,
+  # live-media/p/<project>/program and .../cam-<user> or .../cam-g-<id>.
   all_others:

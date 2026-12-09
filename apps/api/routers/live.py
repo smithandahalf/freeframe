@@ -60,7 +60,7 @@ OBS_KEY_SECONDS = 180 * 24 * 3600
 GUEST_LINK_SECONDS = 14 * 24 * 3600
 
 _PATH = re.compile(
-    rf"^{PREFIX}/p/(?P<pid>[0-9a-f-]{{36}})/(?:(?P<program>program)|cam-(?P<uid>[0-9a-f-]{{36}})|cam-g-(?P<gid>[0-9a-f]{{32}}))$"
+    rf"^{PREFIX}/p/(?P<pid>[0-9a-f-]{{36}})/(?:(?P<program>program(?P<lite>-lite)?)|cam-(?P<uid>[0-9a-f-]{{36}})|cam-g-(?P<gid>[0-9a-f]{{32}}))$"
 )
 
 
@@ -120,7 +120,7 @@ def _streams(project_id: uuid.UUID, db: Session) -> list[dict]:
     out = []
     for item in items:
         m = _PATH.match(item.get("name", ""))
-        if not m or m["pid"] != str(project_id) or not item.get("ready"):
+        if not m or m["pid"] != str(project_id) or not item.get("ready") or m["lite"]:
             continue
         entry = {"path": item["name"], "kind": "program" if m["program"] else "cam", "user_id": m["uid"]}
         if m["gid"]:
@@ -337,6 +337,9 @@ def _token_from(body: dict) -> str | None:
     return (q.get("token") or [None])[0]
 
 
+_LOOPBACK = {"127.0.0.1", "::1"}
+
+
 def check_access(db: Session, body: dict) -> bool:
     """Whether MediaMTX should let this publish or read through."""
     action = body.get("action")
@@ -345,6 +348,15 @@ def check_access(db: Session, body: dict) -> bool:
     m = _PATH.match(body.get("path") or "")
     if not m:
         return False
+    if body.get("protocol") == "rtsp":
+        # RTSP listens only on the MediaMTX container's own loopback: the one
+        # client is its Data saver encoder, reading a program and publishing
+        # its -lite copy. Anything else over RTSP is refused.
+        if body.get("ip") not in _LOOPBACK or not m["program"]:
+            return False
+        return (action == "read" and not m["lite"]) or (action == "publish" and bool(m["lite"]))
+    if action == "publish" and m["lite"]:
+        return False  # only the encoder above makes the lighter copy
     token = _token_from(body)
     if not token:
         return False

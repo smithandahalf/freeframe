@@ -233,3 +233,32 @@ def test_guest_join_hands_out_a_guest_token_for_its_own_camera(client, mock_db):
     assert body["my_cam"] == f"/live-media/p/{PID}/cam-g-{claims['gid']}"
     redis.set.assert_called_once()
     assert redis.set.call_args.args[1] == "Dana Director"
+
+
+# ─── Data saver: the program's lighter copy ─────────────────────────────────
+
+LITE = f"live-media/p/{PID}/program-lite"
+
+
+def test_everyone_who_can_watch_can_watch_the_lighter_copy(env):
+    db, state, _ = env
+    state["role"] = ProjectRole.viewer
+    assert allowed(db, "read", LITE, token())
+    assert allowed(db, "read", LITE, guest())
+
+
+def test_nobody_publishes_the_lighter_copy_over_webrtc(env):
+    db, _, _ = env
+    assert not allowed(db, "publish", LITE, token())
+    assert not allowed(db, "publish", LITE, token("obs", ver=3))
+
+
+def test_the_loopback_encoder_reads_the_program_and_publishes_the_copy(env):
+    db, _, _ = env
+    rtsp = {"protocol": "rtsp", "ip": "127.0.0.1"}
+    assert live.check_access(db, {**rtsp, "action": "read", "path": PROGRAM})
+    assert live.check_access(db, {**rtsp, "action": "publish", "path": LITE})
+    # ...and nothing else, and only from loopback.
+    assert not live.check_access(db, {**rtsp, "action": "publish", "path": PROGRAM})
+    assert not live.check_access(db, {**rtsp, "action": "read", "path": MY_CAM})
+    assert not live.check_access(db, {"protocol": "rtsp", "ip": "172.18.0.4", "action": "read", "path": PROGRAM})
