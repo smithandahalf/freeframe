@@ -208,6 +208,24 @@ export function ShareAppearanceFields({
         </Button>
       )}
 
+      <SegmentRow<NonNullable<ShareLinkAppearance['page_style']>>
+        label="Page"
+        options={[
+          { value: 'review', label: 'Review' },
+          { value: 'presentation', label: 'Presentation' },
+          { value: 'reel', label: 'Reel' },
+        ]}
+        value={appearance.page_style ?? 'review'}
+        onChange={(page_style) => onChange({ page_style })}
+      />
+      {(appearance.page_style ?? 'review') !== 'review' && (
+        <p className="text-xs text-text-tertiary -mt-1">
+          {appearance.page_style === 'reel'
+            ? 'Plays the videos back to back on a clean branded page. Viewers who may comment can still switch to the review screen.'
+            : 'A clean branded page with the work on a big stage and the rest in a strip. Viewers who may comment can still switch to the review screen.'}
+        </p>
+      )}
+
       {isCollection && (
         <>
           {/* Same icons as the folder view's Appearance popover */}

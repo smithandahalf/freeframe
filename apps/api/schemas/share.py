@@ -33,6 +33,10 @@ class ShareLinkAppearance(BaseModel):
     aspect_ratio: Literal["landscape", "square", "portrait"] = "landscape"
     thumbnail_scale: Literal["fit", "fill"] = "fill"
     show_card_info: bool = True
+    # Fork: what the page is. "review" is the review screen and grid;
+    # "presentation" a clean branded stage for clients; "reel" plays the
+    # videos back to back.
+    page_style: Literal["review", "presentation", "reel"] = "review"
 
 
 class ShareLinkCreate(BaseModel):

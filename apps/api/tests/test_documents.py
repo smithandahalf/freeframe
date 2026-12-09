@@ -106,3 +106,14 @@ def test_processor_caps_long_documents():
     assert out["page_count"] == 50 and out["total_pages"] == 900
     render = next(c for c in calls if c[0] == "pdftoppm" and "-singlefile" not in c)
     assert render[render.index("-l") + 1] == "50"
+
+
+# ---------------------------------------------------------------- share page style (fork)
+
+def test_share_page_style_defaults_to_review_and_validates():
+    from pydantic import ValidationError
+    from apps.api.schemas.share import ShareLinkAppearance
+    assert ShareLinkAppearance().page_style == "review"
+    assert ShareLinkAppearance(page_style="reel").page_style == "reel"
+    with pytest.raises(ValidationError):
+        ShareLinkAppearance(page_style="slideshow")

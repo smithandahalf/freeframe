@@ -1,0 +1,350 @@
+'use client'
+
+/**
+ * Presentation and reel share pages (fork).
+ *
+ * A link whose appearance has `page_style: 'presentation'` or `'reel'` opens
+ * this instead of the review screen: the work on a large stage, the project's
+ * logo and the link's title above it, the other items in a strip below, and
+ * nothing else on screen. It is how a finished cut goes to a client.
+ *
+ *   presentation  pick any item from the strip; one at a time
+ *   reel          plays the videos (and audio) back to back from the first,
+ *                 with each item's name shown briefly as it starts
+ *
+ * Viewers who may comment get a "Leave feedback" button that switches to the
+ * ordinary review screen.
+ */
+import * as React from 'react'
+import { ChevronLeft, ChevronRight, Download, FileText, Film, Image as ImageIcon, Loader2, MessageSquare, Music, Play } from 'lucide-react'
+import { cn } from '@/lib/utils'
+import { useShareAppearance } from '@/hooks/use-share-appearance'
+import type { ShareBranding, ShareLinkAppearance, SharePermission } from '@/types'
+
+const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
+
+export interface PresentationItem {
+  id: string
+  name: string
+  asset_type: string
+  thumbnail_url?: string | null
+}
+
+interface StreamInfo {
+  url: string
+  asset_type: string
+  pages?: string[] | null
+}
+
+interface Props {
+  token: string
+  shareSession?: string | null
+  /** Set for a single-asset link; otherwise the link's items are fetched. */
+  singleAsset?: PresentationItem | null
+  title: string
+  description?: string | null
+  createdByName?: string | null
+  permission: SharePermission
+  allowDownload: boolean
+  appearance: ShareLinkAppearance | null
+  branding: ShareBranding | null
+  onOpenReview?: () => void
+}
+
+function sessionParam(shareSession?: string | null, first = false): string {
+  if (!shareSession) return ''
+  return `${first ? '?' : '&'}share_session=${encodeURIComponent(shareSession)}`
+}
+
+/** Every asset in a folder/project link, depth first, in the link's order. */
+async function collectItems(token: string, shareSession?: string | null): Promise<PresentationItem[]> {
+  const out: PresentationItem[] = []
+  async function walk(folderId: string | null, depth: number) {
+    if (depth > 6) return
+    const folder = folderId ? `folder_id=${folderId}&` : ''
+    const res = await fetch(`${API_URL}/share/${token}/assets?${folder}page=1&per_page=500${sessionParam(shareSession)}`)
+    if (!res.ok) return
+    const data = (await res.json()) as { assets?: PresentationItem[]; subfolders?: { id: string }[] }
+    out.push(...(data.assets ?? []))
+    for (const sub of data.subfolders ?? []) await walk(sub.id, depth + 1)
+  }
+  await walk(null, 0)
+  return out
+}
+
+function absolute(url: string): string {
+  return url.startsWith('/') ? `${API_URL}${url}` : url
+}
+
+function TypeIcon({ type, className }: { type: string; className?: string }) {
+  if (type === 'video') return <Film className={className} />
+  if (type === 'audio') return <Music className={className} />
+  if (type === 'document') return <FileText className={className} />
+  return <ImageIcon className={className} />
+}
+
+function StageVideo({ src, audio, autoPlay, onEnded }: { src: string; audio?: boolean; autoPlay: boolean; onEnded?: () => void }) {
+  const ref = React.useRef<HTMLVideoElement & HTMLAudioElement>(null)
+  React.useEffect(() => {
+    const media = ref.current
+    if (!media || !src) return
+    let destroy: (() => void) | undefined
+    let cancelled = false
+    const play = () => { if (autoPlay) media.play().catch(() => {}) }
+    if (src.includes('.m3u8') && !media.canPlayType('application/vnd.apple.mpegurl')) {
+      import('hls.js').then(({ default: Hls }) => {
+        if (cancelled) return
+        if (Hls.isSupported()) {
+          const hls = new Hls()
+          hls.loadSource(src)
+          hls.attachMedia(media)
+          hls.on(Hls.Events.MANIFEST_PARSED, play)
+          destroy = () => hls.destroy()
+        }
+      })
+    } else {
+      media.src = src
+      play()
+    }
+    return () => {
+      cancelled = true
+      destroy?.()
+    }
+  }, [src, autoPlay])
+  if (audio) {
+    return <audio ref={ref} controls onEnded={onEnded} className="w-full max-w-2xl" />
+  }
+  return <video ref={ref} controls playsInline onEnded={onEnded} className="max-h-full max-w-full rounded-lg shadow-2xl bg-black" />
+}
+
+export function PresentationShareViewer({
+  token, shareSession, singleAsset, title, description, createdByName,
+  permission, allowDownload, appearance, branding, onOpenReview,
+}: Props) {
+  const isReel = appearance?.page_style === 'reel'
+  const accentColor = appearance?.accent_color ?? branding?.primary_color
+  const isDark = appearance?.theme !== 'light'
+  useShareAppearance(accentColor, isDark)
+
+  const [items, setItems] = React.useState<PresentationItem[] | null>(singleAsset ? [singleAsset] : null)
+  const [index, setIndex] = React.useState(0)
+  const [stream, setStream] = React.useState<StreamInfo | null>(null)
+  const [loading, setLoading] = React.useState(false)
+  const [error, setError] = React.useState<string | null>(null)
+  // Browsers block sound until the viewer interacts, so a reel starts on a click.
+  const [started, setStarted] = React.useState(!isReel)
+  const [titleCard, setTitleCard] = React.useState(false)
+
+  React.useEffect(() => {
+    if (singleAsset) return
+    let cancelled = false
+    collectItems(token, shareSession).then((all) => {
+      if (cancelled) return
+      // A reel is a run of playable media; a presentation shows everything.
+      setItems(isReel ? all.filter((a) => a.asset_type === 'video' || a.asset_type === 'audio') : all)
+    }).catch(() => { if (!cancelled) setItems([]) })
+    return () => { cancelled = true }
+  }, [token, shareSession, singleAsset, isReel])
+
+  const current = items?.[index] ?? null
+
+  React.useEffect(() => {
+    if (!current) return
+    let cancelled = false
+    setLoading(true)
+    setError(null)
+    setStream(null)
+    fetch(`${API_URL}/share/${token}/stream/${current.id}${sessionParam(shareSession, true)}`)
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error('This item could not be loaded'))))
+      .then((data: StreamInfo) => { if (!cancelled) setStream(data) })
+      .catch((e: Error) => { if (!cancelled) setError(e.message) })
+      .finally(() => { if (!cancelled) setLoading(false) })
+    return () => { cancelled = true }
+  }, [current, token, shareSession])
+
+  // Reel: show the item's name over the picture for a moment as it starts.
+  React.useEffect(() => {
+    if (!isReel || !started || !current) return
+    setTitleCard(true)
+    const t = setTimeout(() => setTitleCard(false), 2500)
+    return () => clearTimeout(t)
+  }, [isReel, started, current])
+
+  const count = items?.length ?? 0
+  const go = React.useCallback((i: number) => {
+    if (!count) return
+    setIndex(Math.max(0, Math.min(count - 1, i)))
+  }, [count])
+  const next = () => { if (index < count - 1) go(index + 1) }
+
+  React.useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null
+      if (el && ['INPUT', 'TEXTAREA', 'SELECT', 'VIDEO', 'AUDIO'].includes(el.tagName)) return
+      if (e.key === 'ArrowRight') go(index + 1)
+      if (e.key === 'ArrowLeft') go(index - 1)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [go, index])
+
+  async function download() {
+    if (!current) return
+    const res = await fetch(`${API_URL}/share/${token}/stream/${current.id}?download=true${sessionParam(shareSession)}`)
+    if (!res.ok) return
+    const data = (await res.json()) as { url: string }
+    window.location.href = absolute(data.url)
+  }
+
+  function renderStage() {
+    if (!current) return null
+    if (loading || (!stream && !error)) {
+      return <Loader2 className="h-8 w-8 animate-spin text-text-tertiary" />
+    }
+    if (error || !stream) {
+      return <p className="text-sm text-text-secondary">{error ?? 'Not available'}</p>
+    }
+    const src = absolute(stream.url)
+    switch (current.asset_type) {
+      case 'video':
+        return <StageVideo key={current.id} src={src} autoPlay={started && (isReel || index > 0)} onEnded={isReel ? next : undefined} />
+      case 'audio':
+        return (
+          <div className="flex w-full flex-col items-center gap-6">
+            <Music className="h-16 w-16 text-text-tertiary" />
+            <StageVideo key={current.id} src={src} audio autoPlay={started && isReel} onEnded={isReel ? next : undefined} />
+          </div>
+        )
+      case 'document':
+        return (
+          <div className="h-full w-full overflow-y-auto">
+            <div className="mx-auto flex max-w-3xl flex-col gap-4 py-2">
+              {(stream.pages ?? []).map((p, i) => (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img key={p} src={p} alt={`${current.name}, page ${i + 1}`} loading="lazy" className="w-full rounded-md shadow-xl bg-white" />
+              ))}
+            </div>
+          </div>
+        )
+      default:
+        // eslint-disable-next-line @next/next/no-img-element
+        return <img src={src} alt={current.name} className="max-h-full max-w-full rounded-lg object-contain shadow-2xl" />
+    }
+  }
+
+  const canComment = permission !== 'view'
+
+  return (
+    <div className="fixed inset-0 z-50 flex flex-col bg-bg-primary text-text-primary">
+      {/* Header: brand, title, actions */}
+      <header className="flex shrink-0 items-center gap-4 px-6 py-4 md:px-10">
+        {branding?.logo_url && (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={branding.logo_url} alt="" className="h-8 w-auto max-w-[160px] object-contain" />
+        )}
+        <div className="min-w-0 flex-1">
+          <h1 className="truncate text-lg font-semibold md:text-xl">{title}</h1>
+          {(description || createdByName) && (
+            <p className="truncate text-sm text-text-secondary">
+              {description}
+              {description && createdByName ? ' · ' : ''}
+              {createdByName ? `Shared by ${createdByName}` : ''}
+            </p>
+          )}
+        </div>
+        {allowDownload && current && (
+          <button type="button" onClick={download} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border px-3 text-sm hover:bg-bg-hover">
+            <Download className="h-4 w-4" /> <span className="hidden sm:inline">Download</span>
+          </button>
+        )}
+        {canComment && onOpenReview && (
+          <button type="button" onClick={onOpenReview} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-accent px-3 text-sm font-medium text-text-inverse hover:bg-accent-hover">
+            <MessageSquare className="h-4 w-4" /> <span className="hidden sm:inline">Leave feedback</span>
+          </button>
+        )}
+      </header>
+
+      {/* Stage */}
+      <main className="relative flex min-h-0 flex-1 items-center justify-center px-4 pb-4 md:px-10">
+        {items === null ? (
+          <Loader2 className="h-8 w-8 animate-spin text-text-tertiary" />
+        ) : count === 0 ? (
+          <p className="text-sm text-text-secondary">{isReel ? 'There is nothing to play in this reel yet.' : 'Nothing has been shared here yet.'}</p>
+        ) : !started ? (
+          <button
+            type="button"
+            onClick={() => setStarted(true)}
+            className="group relative flex aspect-video w-full max-w-4xl items-center justify-center overflow-hidden rounded-xl bg-black shadow-2xl"
+          >
+            {items[0]?.thumbnail_url && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={items[0].thumbnail_url} alt="" className="absolute inset-0 h-full w-full object-cover opacity-60 transition-opacity group-hover:opacity-75" />
+            )}
+            <span className="relative flex flex-col items-center gap-3 text-white">
+              <span className="flex h-16 w-16 items-center justify-center rounded-full bg-accent shadow-lg"><Play className="ml-1 h-7 w-7" /></span>
+              <span className="text-sm font-medium">Play reel · {count} {count === 1 ? 'item' : 'items'}</span>
+            </span>
+          </button>
+        ) : (
+          <>
+            <div className="flex h-full w-full items-center justify-center">{renderStage()}</div>
+            {titleCard && current && (
+              <div className="pointer-events-none absolute left-1/2 top-6 -translate-x-1/2 rounded-full bg-black/70 px-4 py-1.5 text-sm text-white">
+                {current.name}
+              </div>
+            )}
+            {count > 1 && (
+              <>
+                <button type="button" aria-label="Previous" onClick={() => go(index - 1)} disabled={index === 0}
+                  className="absolute left-2 top-1/2 hidden h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-bg-elevated/80 text-text-secondary hover:text-text-primary disabled:opacity-0 md:flex">
+                  <ChevronLeft className="h-5 w-5" />
+                </button>
+                <button type="button" aria-label="Next" onClick={() => go(index + 1)} disabled={index === count - 1}
+                  className="absolute right-2 top-1/2 hidden h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-bg-elevated/80 text-text-secondary hover:text-text-primary disabled:opacity-0 md:flex">
+                  <ChevronRight className="h-5 w-5" />
+                </button>
+              </>
+            )}
+          </>
+        )}
+      </main>
+
+      {/* Caption + strip */}
+      {current && count > 0 && (
+        <footer className="shrink-0 border-t border-border px-4 py-3 md:px-10">
+          <div className="mb-2 flex items-center gap-2 text-sm">
+            <span className="truncate font-medium">{current.name}</span>
+            {count > 1 && <span className="shrink-0 text-text-tertiary tabular-nums">{index + 1} / {count}</span>}
+            {isReel && index < count - 1 && (
+              <span className="ml-auto hidden truncate text-text-tertiary sm:inline">Up next: {items![index + 1].name}</span>
+            )}
+          </div>
+          {count > 1 && (
+            <div className="flex gap-2 overflow-x-auto pb-1">
+              {items!.map((it, i) => (
+                <button
+                  key={it.id}
+                  type="button"
+                  onClick={() => { setStarted(true); go(i) }}
+                  title={it.name}
+                  className={cn(
+                    'relative h-16 w-28 shrink-0 overflow-hidden rounded-md border-2 bg-bg-tertiary transition-colors',
+                    i === index ? 'border-accent' : 'border-transparent opacity-70 hover:opacity-100',
+                  )}
+                >
+                  {it.thumbnail_url ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={it.thumbnail_url} alt="" className="h-full w-full object-cover" />
+                  ) : (
+                    <span className="flex h-full w-full items-center justify-center text-text-tertiary"><TypeIcon type={it.asset_type} className="h-5 w-5" /></span>
+                  )}
+                </button>
+              ))}
+            </div>
+          )}
+          {branding?.custom_footer && <p className="mt-2 text-center text-xs text-text-tertiary">{branding.custom_footer}</p>}
+        </footer>
+      )}
+    </div>
+  )
+}

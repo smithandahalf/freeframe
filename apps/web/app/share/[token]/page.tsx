@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button'
 import { FolderShareViewer } from '@/components/share/folder-share-viewer'
 import { ShareErrorState } from '@/components/share/share-error-state'
 import { ShareReviewScreen } from '@/components/share/share-review-screen'
+import { PresentationShareViewer } from '@/components/share/presentation-share-viewer'
 import { useBranding, useEnsureBranding } from '@/components/shared/branding-provider'
 import { useShareAppearance } from '@/hooks/use-share-appearance'
 import { useResolvedTheme } from '@/hooks/use-resolved-theme'
@@ -241,6 +242,8 @@ export default function SharePage({
       }
 
   const [state, setState] = React.useState<PageState>({ stage: 'loading' })
+  // Presentation and reel pages: a commenter can switch to the review screen.
+  const [reviewMode, setReviewMode] = React.useState(false)
   const [shareSession, setShareSession] = React.useState<string | null>(null)
   const openLogged = React.useRef(false)
   useEnsureBranding()
@@ -385,6 +388,29 @@ export default function SharePage({
         </div>
       </div>
     )
+  }
+
+  if (state.stage === 'folder_ready' || state.stage === 'ready') {
+    const style = state.appearance?.page_style ?? 'review'
+    if (style !== 'review' && !reviewMode) {
+      return (
+        <PresentationShareViewer
+          token={token}
+          shareSession={shareSession}
+          singleAsset={state.stage === 'ready'
+            ? { id: state.asset.id, name: state.asset.name, asset_type: state.asset.asset_type, thumbnail_url: state.asset.thumbnail_url ?? null }
+            : null}
+          title={state.stage === 'folder_ready' ? state.title : state.asset.name}
+          description={state.stage === 'folder_ready' ? state.description : null}
+          createdByName={state.stage === 'folder_ready' ? state.createdByName : null}
+          permission={state.permission}
+          allowDownload={state.allowDownload}
+          appearance={state.appearance}
+          branding={state.branding}
+          onOpenReview={() => setReviewMode(true)}
+        />
+      )
+    }
   }
 
   if (state.stage === 'folder_ready') {
