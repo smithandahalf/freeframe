@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Mac transcode worker runs the fork (fork).** `workers/mac-transcoder/update.sh` builds the worker image from your fork on the Mac and limits it to the Mac's `transcoding_b` queue (it ran the upstream 1.23.1 image with no queue limit before). Re-run it after pulling to update.
 - **Custom fields and saved views (fork).** The asset Fields tab lists the project's custom fields (text, number, date, single or multiple choice, link, yes/no); editors set values in place and can add or remove fields under **Manage fields**. **Saved views** (the filter button on a project) find assets across every folder by status, type, name, rating and custom fields, with all/any conditions, and stay up to date.
 
 ### Fixed
