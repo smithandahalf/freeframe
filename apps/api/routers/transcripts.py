@@ -48,7 +48,7 @@ def _body(transcript: Transcript | None) -> dict:
             "default_language": (settings.whisper_language or "auto").lower()}
     if transcript is None:
         return {**base, "status": "none", "segments": [], "language": None, "model": None,
-                "error": None, "progress": None, "script_asset_id": None, "speakers": [],
+                "error": None, "progress": None, "script_asset_id": None, "speakers": [], "edited": False,
                 "updated_at": None}
     return {
         **base,
@@ -60,6 +60,7 @@ def _body(transcript: Transcript | None) -> dict:
         "progress": transcript.progress,
         "script_asset_id": str(transcript.script_asset_id) if transcript.script_asset_id else None,
         "speakers": speakers_of(transcript.segments or []),
+        "edited": any(seg.get("edited") for seg in (transcript.segments or [])),
         "updated_at": transcript.updated_at.isoformat() if transcript.updated_at else None,
     }
 
@@ -180,36 +181,119 @@ def match_speakers(
     return _body(transcript)
 
 
-class SegmentSpeakerUpdate(BaseModel):
+MAX_LINE_CHARS = 2000
+
+
+class SegmentUpdate(BaseModel):
+    """Fields to change on one line; only the fields sent are changed."""
+    speaker: str | None = Field(default=None, max_length=80)
+    text: str | None = Field(default=None, max_length=MAX_LINE_CHARS)
+    # The number of lines the client was looking at. A mismatch means someone
+    # else deleted lines meanwhile, so the index may name another line.
+    expect_count: int | None = None
+
+
+class SegmentsBulk(BaseModel):
+    indexes: list[int] = Field(min_length=1, max_length=20000)
+    expect_count: int | None = None
+
+
+class SegmentsBulkSpeaker(SegmentsBulk):
     speaker: str | None = Field(default=None, max_length=80)
 
 
+def _editable(db: Session, asset_id: uuid.UUID, version_id: uuid.UUID, user: User, expect_count):
+    asset, version = _asset_and_version(db, asset_id, version_id)
+    require_project_role(db, asset.project_id, user, ProjectRole.editor)
+    transcript = _ready_transcript(db, version)
+    segments = [dict(s) for s in (transcript.segments or [])]
+    if expect_count is not None and expect_count != len(segments):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This transcript changed since you loaded it. Reload and try again.",
+        )
+    return transcript, segments
+
+
+def _apply_speaker(seg: dict, name: str | None) -> None:
+    """Set or clear by hand. `speaker_manual` keeps it through a re-match."""
+    name = (name or "").strip()
+    if name:
+        seg["speaker"] = name
+        seg["speaker_confidence"] = 1.0  # set by a person: certain
+    else:
+        seg.pop("speaker", None)
+        seg.pop("speaker_confidence", None)
+    seg["speaker_manual"] = True
+
+
+def _save(db: Session, transcript: Transcript, segments: list[dict]) -> dict:
+    transcript.segments = segments  # a new list, so SQLAlchemy sees the change
+    transcript.text = " ".join(s.get("text", "") for s in segments)
+    db.commit()
+    return _body(transcript)
+
+
 @router.patch("/assets/{asset_id}/versions/{version_id}/transcript/segments/{index}")
-def set_segment_speaker(
+def update_segment(
     asset_id: uuid.UUID,
     version_id: uuid.UUID,
     index: int,
-    body: SegmentSpeakerUpdate,
+    body: SegmentUpdate,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Correct (or clear) the speaker of one line. A hand-set speaker is certain."""
-    asset, version = _asset_and_version(db, asset_id, version_id)
-    require_project_role(db, asset.project_id, current_user, ProjectRole.editor)
-    transcript = _ready_transcript(db, version)
-    segments = [dict(s) for s in (transcript.segments or [])]
+    """Correct one line's words and/or speaker. Sent fields only."""
+    transcript, segments = _editable(db, asset_id, version_id, current_user, body.expect_count)
     if not 0 <= index < len(segments):
         raise HTTPException(status_code=404, detail="No such line")
-    name = (body.speaker or "").strip()
-    if name:
-        segments[index]["speaker"] = name
-        segments[index]["speaker_confidence"] = 1.0
-    else:
-        segments[index].pop("speaker", None)
-        segments[index].pop("speaker_confidence", None)
-    transcript.segments = segments  # a new list, so SQLAlchemy sees the change
-    db.commit()
-    return _body(transcript)
+    sent = body.model_fields_set
+    if "text" in sent:
+        text = " ".join((body.text or "").split())
+        if not text:
+            raise HTTPException(status_code=400, detail="A line cannot be empty; delete it instead")
+        if text != segments[index].get("text"):
+            segments[index]["text"] = text
+            segments[index]["edited"] = True
+    if "speaker" in sent:
+        _apply_speaker(segments[index], body.speaker)
+    return _save(db, transcript, segments)
+
+
+def _checked_indexes(indexes: list[int], count: int) -> set[int]:
+    chosen = set(indexes)
+    if any(i < 0 or i >= count for i in chosen):
+        raise HTTPException(status_code=404, detail="No such line")
+    return chosen
+
+
+@router.post("/assets/{asset_id}/versions/{version_id}/transcript/segments/delete")
+def delete_segments(
+    asset_id: uuid.UUID,
+    version_id: uuid.UUID,
+    body: SegmentsBulk,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Remove lines (one or many). Transcribing again brings them back."""
+    transcript, segments = _editable(db, asset_id, version_id, current_user, body.expect_count)
+    chosen = _checked_indexes(body.indexes, len(segments))
+    return _save(db, transcript, [s for i, s in enumerate(segments) if i not in chosen])
+
+
+@router.post("/assets/{asset_id}/versions/{version_id}/transcript/segments/speaker")
+def set_segments_speaker(
+    asset_id: uuid.UUID,
+    version_id: uuid.UUID,
+    body: SegmentsBulkSpeaker,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Give many lines the same speaker, or clear it (speaker null)."""
+    transcript, segments = _editable(db, asset_id, version_id, current_user, body.expect_count)
+    for i in _checked_indexes(body.indexes, len(segments)):
+        _apply_speaker(segments[i], body.speaker)
+    return _save(db, transcript, segments)
 
 
 @router.get("/assets/{asset_id}/versions/{version_id}/captions")

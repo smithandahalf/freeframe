@@ -2,7 +2,7 @@
 
 import * as React from 'react'
 import useSWR from 'swr'
-import { Captions, Download, FileText, Loader2, RefreshCw, Search, Sparkles, Users } from 'lucide-react'
+import { Captions, Check, Download, FileText, Loader2, Pencil, RefreshCw, Search, Sparkles, Trash2, Users, X } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import { cn, formatTimecode } from '@/lib/utils'
 import { useReviewStore } from '@/stores/review-store'
@@ -40,6 +40,11 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
   const { showCaptions, setShowCaptions, transcriptLanguage, setTranscriptLanguage } = useCaptionsStore()
   const [query, setQuery] = React.useState('')
   const [speakerFilter, setSpeakerFilter] = React.useState('')
+  // Editing (editors only): a selection of line indexes, and one line being retyped.
+  const [selected, setSelected] = React.useState<Set<number>>(() => new Set())
+  const [anchor, setAnchor] = React.useState<number | null>(null)
+  const [editing, setEditing] = React.useState<number | null>(null)
+  const [draft, setDraft] = React.useState('')
   const [scriptId, setScriptId] = React.useState('')
   const projectId = useReviewStore((s) => s.currentAsset?.project_id)
   // PDFs in this project, to pick a script from. Fetched only for editors.
@@ -74,6 +79,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
   }, [active, query])
 
   async function request() {
+    if (data?.edited && !window.confirm('Transcribing again replaces the lines you corrected or deleted by hand. Continue?')) return
     setBusy(true)
     setError(null)
     try {
@@ -99,19 +105,83 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
     }
   }
 
-  async function setSpeaker(index: number, value: string) {
-    let name: string | null = value
-    if (value === '__other') {
-      name = window.prompt('Speaker name')?.trim() || null
-      if (!name) return
-    }
-    if (value === '__none') name = null
+  /** Run an edit; `expect_count` lets the server refuse a stale view. */
+  async function edit(call: () => Promise<Transcript>, failure: string) {
     setError(null)
     try {
-      await mutate(await api.patch<Transcript>(`${key}/segments/${index}`, { speaker: name }), { revalidate: false })
+      await mutate(await call(), { revalidate: false })
+      return true
     } catch (err) {
-      setError(err instanceof ApiError ? err.detail : 'Could not change the speaker.')
+      setError(err instanceof ApiError ? err.detail : failure)
+      if (err instanceof ApiError && err.status === 409) await mutate()
+      return false
     }
+  }
+
+  function speakerChoice(value: string): string | null | undefined {
+    if (value === '__none') return null
+    if (value === '__other') return window.prompt('Speaker name')?.trim() || undefined
+    return value
+  }
+
+  async function setSpeaker(index: number, value: string) {
+    const name = speakerChoice(value)
+    if (name === undefined) return
+    await edit(
+      () => api.patch<Transcript>(`${key}/segments/${index}`, { speaker: name, expect_count: segments.length }),
+      'Could not change the speaker.',
+    )
+  }
+
+  async function saveText(index: number) {
+    const text = draft.trim()
+    if (!text) return
+    if (text === segments[index]?.text) { setEditing(null); return }
+    const ok = await edit(
+      () => api.patch<Transcript>(`${key}/segments/${index}`, { text, expect_count: segments.length }),
+      'Could not save that line.',
+    )
+    if (ok) setEditing(null)
+  }
+
+  function toggleSelect(index: number, shift: boolean) {
+    setSelected((prev) => {
+      const next = new Set(prev)
+      if (shift && anchor !== null) {
+        // A range over the lines shown, so a search or speaker filter is respected.
+        const order = shown.map((s) => s.i)
+        const a = order.indexOf(anchor)
+        const b = order.indexOf(index)
+        if (a >= 0 && b >= 0) {
+          for (const i of order.slice(Math.min(a, b), Math.max(a, b) + 1)) next.add(i)
+          return next
+        }
+      }
+      if (next.has(index)) next.delete(index)
+      else next.add(index)
+      return next
+    })
+    setAnchor(index)
+  }
+
+  async function deleteSelected() {
+    const n = selected.size
+    if (!n || !window.confirm(`Delete ${n} line${n === 1 ? '' : 's'}? Transcribing again would bring them back.`)) return
+    const ok = await edit(
+      () => api.post<Transcript>(`${key}/segments/delete`, { indexes: [...selected], expect_count: segments.length }),
+      'Could not delete those lines.',
+    )
+    if (ok) setSelected(new Set())
+  }
+
+  async function speakerForSelected(value: string) {
+    const name = speakerChoice(value)
+    if (name === undefined) return
+    const ok = await edit(
+      () => api.post<Transcript>(`${key}/segments/speaker`, { indexes: [...selected], speaker: name, expect_count: segments.length }),
+      'Could not change those speakers.',
+    )
+    if (ok) setSelected(new Set())
   }
 
   async function exportAs(format: 'srt' | 'vtt') {
@@ -277,13 +347,37 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
           </p>
         )}
       </div>
+      {canRequest && !partial && selected.size > 0 && (
+        <div className="mx-2 mb-1 flex items-center gap-1.5 rounded-md border border-accent/40 bg-accent/10 px-2 py-1.5 text-xs shrink-0">
+          <span className="font-medium text-text-primary">{selected.size} selected</span>
+          <span className="flex-1" />
+          <select
+            value=""
+            onChange={(e) => e.target.value && speakerForSelected(e.target.value)}
+            aria-label="Set speaker for the selected lines"
+            className="h-6 rounded bg-bg-tertiary border border-border px-1 text-xs text-text-primary"
+          >
+            <option value="">Set speaker…</option>
+            {speakers.map((n) => <option key={n} value={n}>{n}</option>)}
+            <option value="__other">Other…</option>
+            <option value="__none">Clear speaker</option>
+          </select>
+          <button type="button" onClick={deleteSelected} className="inline-flex items-center gap-1 h-6 px-2 rounded text-red-400 hover:bg-red-400/10">
+            <Trash2 className="h-3.5 w-3.5" /> Delete
+          </button>
+          <button type="button" onClick={() => setSelected(new Set())} aria-label="Clear selection" className="h-6 w-6 inline-flex items-center justify-center rounded text-text-tertiary hover:bg-bg-hover">
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
       <div ref={listRef} className="flex-1 overflow-y-auto px-2 pb-4">
         {shown.map((s) => (
           <div
             key={s.i}
             data-seg={s.i}
             className={cn(
-              'rounded-md transition-colors',
+              'group/line relative rounded-md transition-colors',
+              selected.has(s.i) ? 'bg-accent/10 ring-1 ring-accent/40' : '',
               s.i === active ? 'bg-accent/15 text-text-primary' : 'text-text-secondary hover:bg-bg-hover',
             )}
           >
@@ -313,14 +407,66 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
                 )}
               </div>
             )}
-            <button
-              type="button"
-              onClick={() => seekTo(s.start)}
-              className="w-full text-left flex gap-3 px-2 py-1.5 text-[13px] leading-snug"
-            >
-              <span className="shrink-0 w-[68px] font-mono text-[11px] text-text-tertiary pt-0.5">{formatTimecode(s.start)}</span>
-              <span>{highlight(s.text, query.trim())}</span>
-            </button>
+            {editing === s.i ? (
+              <div className="flex gap-2 px-2 py-1.5">
+                <span className="shrink-0 w-[68px] font-mono text-[11px] text-text-tertiary pt-1.5">{formatTimecode(s.start)}</span>
+                <textarea
+                  autoFocus
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); saveText(s.i) }
+                    if (e.key === 'Escape') { e.preventDefault(); setEditing(null) }
+                  }}
+                  rows={Math.min(5, Math.max(2, Math.ceil(draft.length / 40)))}
+                  aria-label="Line text"
+                  className="flex-1 resize-none rounded bg-bg-tertiary border border-accent/50 px-2 py-1 text-[13px] text-text-primary focus:outline-none"
+                />
+                <div className="flex flex-col gap-1">
+                  <button type="button" onClick={() => saveText(s.i)} aria-label="Save line" className="h-6 w-6 inline-flex items-center justify-center rounded text-accent hover:bg-accent/10"><Check className="h-3.5 w-3.5" /></button>
+                  <button type="button" onClick={() => setEditing(null)} aria-label="Cancel" className="h-6 w-6 inline-flex items-center justify-center rounded text-text-tertiary hover:bg-bg-hover"><X className="h-3.5 w-3.5" /></button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-start">
+                {canRequest && !partial && (
+                  <input
+                    type="checkbox"
+                    checked={selected.has(s.i)}
+                    onChange={() => {}}
+                    onClick={(e) => toggleSelect(s.i, e.shiftKey)}
+                    aria-label="Select line"
+                    className={cn(
+                      'mt-2 ml-1.5 h-3.5 w-3.5 shrink-0 accent-[var(--accent,#5b8def)] cursor-pointer',
+                      selected.size > 0 ? 'opacity-100' : 'opacity-0 group-hover/line:opacity-100 focus:opacity-100',
+                    )}
+                  />
+                )}
+                <button
+                  type="button"
+                  onClick={() => seekTo(s.start)}
+                  onDoubleClick={() => { if (canRequest && !partial) { setEditing(s.i); setDraft(s.text) } }}
+                  className="flex-1 min-w-0 text-left flex gap-3 px-2 py-1.5 text-[13px] leading-snug"
+                >
+                  <span className="shrink-0 w-[68px] font-mono text-[11px] text-text-tertiary pt-0.5">{formatTimecode(s.start)}</span>
+                  <span>
+                    {highlight(s.text, query.trim())}
+                    {s.edited && <span className="ml-1 text-[10px] text-text-tertiary" title="Corrected by hand">(edited)</span>}
+                  </span>
+                </button>
+                {canRequest && !partial && (
+                  <button
+                    type="button"
+                    onClick={() => { setEditing(s.i); setDraft(s.text) }}
+                    aria-label="Edit line"
+                    title="Edit (or double-click the text)"
+                    className="mt-1 mr-1 h-6 w-6 shrink-0 inline-flex items-center justify-center rounded text-text-tertiary opacity-0 group-hover/line:opacity-100 focus:opacity-100 hover:bg-bg-hover"
+                  >
+                    <Pencil className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         ))}
         {shown.length === 0 && <p className="text-xs text-text-tertiary text-center py-6">Nothing matches.</p>}
