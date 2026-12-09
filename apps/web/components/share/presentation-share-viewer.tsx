@@ -128,12 +128,12 @@ export function PresentationShareViewer({
 
   const [items, setItems] = React.useState<PresentationItem[] | null>(singleAsset ? [singleAsset] : null)
   const [index, setIndex] = React.useState(0)
-  const [stream, setStream] = React.useState<StreamInfo | null>(null)
-  const [loading, setLoading] = React.useState(false)
-  const [error, setError] = React.useState<string | null>(null)
+  // The loaded item, tagged with its id: anything else means still loading.
+  const [loaded, setLoaded] = React.useState<{ id: string; stream?: StreamInfo; error?: string } | null>(null)
   // Browsers block sound until the viewer interacts, so a reel starts on a click.
   const [started, setStarted] = React.useState(!isReel)
-  const [titleCard, setTitleCard] = React.useState(false)
+  // The item whose title card has already faded; any other item shows one.
+  const [titleDoneFor, setTitleDoneFor] = React.useState<string | null>(null)
 
   React.useEffect(() => {
     if (singleAsset) return
@@ -151,24 +151,25 @@ export function PresentationShareViewer({
   React.useEffect(() => {
     if (!current) return
     let cancelled = false
-    setLoading(true)
-    setError(null)
-    setStream(null)
-    fetch(`${API_URL}/share/${token}/stream/${current.id}${sessionParam(shareSession, true)}`)
+    const id = current.id
+    fetch(`${API_URL}/share/${token}/stream/${id}${sessionParam(shareSession, true)}`)
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error('This item could not be loaded'))))
-      .then((data: StreamInfo) => { if (!cancelled) setStream(data) })
-      .catch((e: Error) => { if (!cancelled) setError(e.message) })
-      .finally(() => { if (!cancelled) setLoading(false) })
+      .then((data: StreamInfo) => { if (!cancelled) setLoaded({ id, stream: data }) })
+      .catch((e: Error) => { if (!cancelled) setLoaded({ id, error: e.message }) })
     return () => { cancelled = true }
   }, [current, token, shareSession])
+  const ready = loaded && current && loaded.id === current.id ? loaded : null
+  const stream = ready?.stream ?? null
+  const error = ready?.error ?? null
 
   // Reel: show the item's name over the picture for a moment as it starts.
+  const titleCard = isReel && started && !!current && titleDoneFor !== current.id
   React.useEffect(() => {
-    if (!isReel || !started || !current) return
-    setTitleCard(true)
-    const t = setTimeout(() => setTitleCard(false), 2500)
+    if (!titleCard || !current) return
+    const id = current.id
+    const t = setTimeout(() => setTitleDoneFor(id), 2500)
     return () => clearTimeout(t)
-  }, [isReel, started, current])
+  }, [titleCard, current])
 
   const count = items?.length ?? 0
   const go = React.useCallback((i: number) => {
@@ -198,7 +199,7 @@ export function PresentationShareViewer({
 
   function renderStage() {
     if (!current) return null
-    if (loading || (!stream && !error)) {
+    if (!ready) {
       return <Loader2 className="h-8 w-8 animate-spin text-text-tertiary" />
     }
     if (error || !stream) {
