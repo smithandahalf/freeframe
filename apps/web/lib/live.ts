@@ -131,7 +131,12 @@ async function negotiate(
   })
   if (res.status === 401) throw new Error('Not allowed in this room')
   if (res.status === 404) throw new OffAirError()
-  if (!res.ok) throw new Error(`The live server answered ${res.status}`)
+  if (!res.ok) {
+    // Cloudflare marks responses it blocked or challenged; anything else came
+    // from Traefik or MediaMTX.
+    const cf = res.headers.get('cf-mitigated')
+    throw new Error(cf ? `Cloudflare ${cf} (${res.status})` : `Live server answered ${res.status}`)
+  }
   const answer = await res.text()
   await pc.setRemoteDescription({ type: 'answer', sdp: answer })
   const location = res.headers.get('Location')
