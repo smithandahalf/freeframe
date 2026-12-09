@@ -29,6 +29,7 @@ the next time their browser connects.
 """
 from __future__ import annotations
 
+import json
 import logging
 import re
 import time
@@ -154,15 +155,80 @@ def live_room(
     }
 
 
+# ── Presence ──────────────────────────────────────────────────────────────
+#
+# Who is in the room, camera or not. Streams alone only show people whose
+# media got through; someone whose network blocks it would be invisible.
+# Each browser reports itself with every streams poll (every few seconds);
+# an entry not refreshed for PRESENCE_TTL seconds has left.
+
+PRESENCE_TTL = 15
+_CAM_STATES = {"off", "connecting", "live", "failed"}
+_WATCH_STATES = {"connecting", "live", "failed", "waiting"}
+
+
+def _presence_key(project_id: uuid.UUID | str) -> str:
+    return f"live:presence:{project_id}"
+
+
+def _touch_presence(project_id, who: str, name: str, guest: bool, cam: str | None, watch: str | None) -> None:
+    entry = {
+        "id": who,
+        "name": name,
+        "guest": guest,
+        "cam": cam if cam in _CAM_STATES else "off",
+        "watch": watch if watch in _WATCH_STATES else "connecting",
+        "at": time.time(),
+    }
+    try:
+        r = get_redis()
+        r.hset(_presence_key(project_id), who, json.dumps(entry))
+        r.expire(_presence_key(project_id), 3600)
+    except Exception:
+        logger.warning("live: could not record presence", exc_info=True)
+
+
+def _people(project_id) -> list[dict]:
+    try:
+        r = get_redis()
+        raw = r.hgetall(_presence_key(project_id)) or {}
+    except Exception:
+        return []
+    now = time.time()
+    people, stale = [], []
+    for who, value in raw.items():
+        try:
+            e = json.loads(value)
+        except (TypeError, ValueError):
+            stale.append(who)
+            continue
+        if now - float(e.get("at", 0)) > PRESENCE_TTL:
+            stale.append(who)
+            continue
+        e.pop("at", None)
+        people.append(e)
+    if stale:
+        try:
+            r.hdel(_presence_key(project_id), *stale)
+        except Exception:
+            pass
+    people.sort(key=lambda e: (e.get("guest", False), str(e.get("name", "")).lower()))
+    return people
+
+
 @router.get("/projects/{project_id}/live/streams")
 def live_streams(
     project_id: uuid.UUID,
+    cam: str | None = None,
+    watch: str | None = None,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    """What is on air and who is here; also reports the caller as present."""
     _require_enabled()
     require_project_role(db, project_id, user, ProjectRole.viewer)
-    return {"streams": _streams(project_id, db)}
+    _touch_presence(project_id, str(user.id), user.name, False, cam, watch)
+    return {"streams": _streams(project_id, db), "people": _people(project_id)}
 
 
 @router.post("/projects/{project_id}/live/obs-key")
@@ -314,16 +380,21 @@ def live_guest_join(invite: str, body: _GuestJoin, db: Session = Depends(get_db)
 
 class _GuestStreams(BaseModel):
     token: str
+    cam: str | None = None
+    watch: str | None = None
 
 
 @router.post("/live/guest-streams")
 def live_guest_streams(body: _GuestStreams, db: Session = Depends(get_db)):
     """What is on air, for a guest (who has a room token but no session)."""
     _require_enabled()
-    found = _valid_invite(db, _claims(body.token), ("guest",))
+    claims = _claims(body.token)
+    found = _valid_invite(db, claims, ("guest",))
     if not found:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This link has expired or was turned off")
-    return {"streams": _streams(found[0], db)}
+    gid = claims["gid"]
+    _touch_presence(found[0], f"g-{gid}", f"{_guest_name(gid)} (guest)", True, body.cam, body.watch)
+    return {"streams": _streams(found[0], db), "people": _people(found[0])}
 
 
 def _token_from(body: dict) -> str | None:

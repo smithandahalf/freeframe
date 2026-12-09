@@ -10,7 +10,7 @@ import { useParams } from "next/navigation";
 import { Loader2, Radio } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { LiveRoomView } from "@/components/live/live-room-view";
-import type { LiveRoom, LiveStream } from "@/lib/live";
+import type { LivePerson, LiveRoom, LiveStream, SelfState } from "@/lib/live";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 export default function GuestLivePage() {
@@ -18,6 +18,8 @@ export default function GuestLivePage() {
   const [name, setName] = React.useState("");
   const [room, setRoom] = React.useState<LiveRoom | null>(null);
   const [streams, setStreams] = React.useState<LiveStream[]>([]);
+  const [people, setPeople] = React.useState<LivePerson[]>([]);
+  const self = React.useRef<SelfState>({ cam: "off", watch: "waiting" });
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [ended, setEnded] = React.useState(false);
@@ -56,16 +58,21 @@ export default function GuestLivePage() {
         const res = await fetch(`${API_URL}/live/guest-streams`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ token: room.token }),
+          body: JSON.stringify({ token: room.token, ...self.current }),
         });
         if (stopped) return;
         if (res.status === 403) {
           setEnded(true);
           return;
         }
-        if (res.ok) setStreams(((await res.json()) as { streams: LiveStream[] }).streams);
+        if (res.ok) {
+          const data = (await res.json()) as { streams: LiveStream[]; people?: LivePerson[] };
+          setStreams(data.streams);
+          setPeople(data.people ?? []);
+        }
       } catch {}
     };
+    poll(); // show up in the room straight away, not after the first interval
     const timer = setInterval(poll, 4000);
     return () => {
       stopped = true;
@@ -84,7 +91,16 @@ export default function GuestLivePage() {
   if (room) {
     return (
       <div className="h-dvh bg-bg-primary">
-        <LiveRoomView room={room} streams={streams} title={room.project_name ?? "Live Room"} guest />
+        <LiveRoomView
+          room={room}
+          streams={streams}
+          people={people}
+          onSelfState={(s) => {
+            self.current = s;
+          }}
+          title={room.project_name ?? "Live Room"}
+          guest
+        />
       </div>
     );
   }
