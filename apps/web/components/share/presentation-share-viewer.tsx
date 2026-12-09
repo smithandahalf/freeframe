@@ -20,6 +20,7 @@ import { ChevronLeft, ChevronRight, Download, FileText, Film, Image as ImageIcon
 import { cn } from '@/lib/utils'
 import { useShareAppearance } from '@/hooks/use-share-appearance'
 import type { ShareBranding, ShareLinkAppearance, SharePermission } from '@/types'
+import { hlsStartConfig } from '@/lib/hls-bandwidth'
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
 
@@ -91,15 +92,22 @@ function StageVideo({ src, audio, autoPlay, onEnded }: { src: string; audio?: bo
     let destroy: (() => void) | undefined
     let cancelled = false
     const play = () => { if (autoPlay) media.play().catch(() => {}) }
-    if (src.includes('.m3u8') && !media.canPlayType('application/vnd.apple.mpegurl')) {
+    if (src.includes('.m3u8')) {
+      // hls.js wherever it runs, as the review player does; the browser's own
+      // HLS only where it doesn't (older iOS). Chrome now answers "maybe" to
+      // canPlayType for HLS, and its native player stalls on these streams, so
+      // asking canPlayType first left the reel and presentation pages black.
       import('hls.js').then(({ default: Hls }) => {
         if (cancelled) return
         if (Hls.isSupported()) {
-          const hls = new Hls()
+          const hls = new Hls({ enableWorker: true, ...hlsStartConfig() })
           hls.loadSource(src)
           hls.attachMedia(media)
           hls.on(Hls.Events.MANIFEST_PARSED, play)
           destroy = () => hls.destroy()
+        } else {
+          media.src = src
+          play()
         }
       })
     } else {
@@ -114,7 +122,9 @@ function StageVideo({ src, audio, autoPlay, onEnded }: { src: string; audio?: bo
   if (audio) {
     return <audio ref={ref} controls onEnded={onEnded} className="w-full max-w-2xl" />
   }
-  return <video ref={ref} controls playsInline onEnded={onEnded} className="max-h-full max-w-full rounded-lg shadow-2xl bg-black" />
+  // Sized to the stage, not to the video: before the first frame a video has
+  // no size of its own, and max-* alone drew it as a small black box.
+  return <video ref={ref} controls playsInline onEnded={onEnded} className="h-full w-full object-contain rounded-lg shadow-2xl bg-black" />
 }
 
 export function PresentationShareViewer({
