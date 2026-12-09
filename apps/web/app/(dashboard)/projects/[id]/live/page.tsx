@@ -7,100 +7,15 @@
  * project watch here and talk over their cameras.
  */
 import * as React from "react";
-import Link from "next/link";
 import { useParams } from "next/navigation";
 import useSWR from "swr";
 import * as Dialog from "@radix-ui/react-dialog";
-import {
-  ArrowLeft,
-  Check,
-  Copy,
-  Loader2,
-  Mic,
-  MicOff,
-  Radio,
-  Settings2,
-  Video,
-  VideoOff,
-  Volume2,
-  VolumeX,
-  X,
-} from "lucide-react";
-import { cn } from "@/lib/utils";
+import { Check, Copy, Loader2, Settings2, UserPlus, X } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
-import { publish, watch, type LiveRoom, type LiveSession, type LiveStream } from "@/lib/live";
+import { LiveRoomView } from "@/components/live/live-room-view";
+import type { LiveRoom, LiveStream } from "@/lib/live";
 import type { Project } from "@/types";
-
-/** One incoming stream, reconnecting while it is shown. */
-function LiveVideo({
-  path,
-  token,
-  iceServers,
-  muted,
-  className,
-}: {
-  path: string;
-  token: string;
-  iceServers: RTCIceServer[];
-  muted: boolean;
-  className?: string;
-}) {
-  const videoRef = React.useRef<HTMLVideoElement>(null);
-  const [state, setState] = React.useState<"connecting" | "live" | "retrying">("connecting");
-
-  React.useEffect(() => {
-    let session: LiveSession | null = null;
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-
-    const start = async () => {
-      try {
-        session = await watch(path, token, iceServers, (stream) => {
-          if (videoRef.current && videoRef.current.srcObject !== stream) {
-            videoRef.current.srcObject = stream;
-            videoRef.current.play().catch(() => {});
-          }
-        });
-        if (stopped) {
-          session.close();
-          return;
-        }
-        setState("live");
-        session.pc.addEventListener("connectionstatechange", () => {
-          const s = session?.pc.connectionState;
-          if (!stopped && (s === "failed" || s === "disconnected" || s === "closed")) {
-            session?.close();
-            setState("retrying");
-            timer = setTimeout(start, 2000);
-          }
-        });
-      } catch {
-        if (stopped) return;
-        setState("retrying");
-        timer = setTimeout(start, 3000);
-      }
-    };
-    start();
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-      session?.close();
-    };
-  }, [path, token, iceServers]);
-
-  return (
-    <div className={cn("relative overflow-hidden bg-black", className)}>
-      <video ref={videoRef} autoPlay playsInline muted={muted} className="h-full w-full object-contain" />
-      {state !== "live" && (
-        <div className="absolute inset-0 flex items-center justify-center gap-2 text-xs text-white/70">
-          <Loader2 className="h-4 w-4 animate-spin" />
-          {state === "connecting" ? "Connecting…" : "Reconnecting…"}
-        </div>
-      )}
-    </div>
-  );
-}
 
 function CopyField({ label, value }: { label: string; value: string }) {
   const [copied, setCopied] = React.useState(false);
@@ -202,6 +117,81 @@ function ObsDialog({ projectId }: { projectId: string }) {
   );
 }
 
+function GuestLinkDialog({ projectId }: { projectId: string }) {
+  const [open, setOpen] = React.useState(false);
+  const [link, setLink] = React.useState<{ url: string; expires_in_days: number } | null>(null);
+  const [busy, setBusy] = React.useState(false);
+  const [message, setMessage] = React.useState<string | null>(null);
+
+  const make = async () => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      setLink(await api.post<{ url: string; expires_in_days: number }>(`/projects/${projectId}/live/guest-link`, {}));
+    } catch (err) {
+      setMessage(err instanceof ApiError ? err.message : "Could not make a link");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const revoke = async () => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      await api.post(`/projects/${projectId}/live/guest-link/revoke`, {});
+      setLink(null);
+      setMessage("Every guest link is off, and guests in the room were dropped.");
+    } catch (err) {
+      setMessage(err instanceof ApiError ? err.message : "Could not turn the links off");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog.Root open={open} onOpenChange={setOpen}>
+      <Dialog.Trigger asChild>
+        <Button variant="secondary" size="sm">
+          <UserPlus className="h-4 w-4" />
+          <span className="hidden sm:inline">Invite guest</span>
+        </Button>
+      </Dialog.Trigger>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/60" />
+        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-[min(520px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-bg-elevated p-5 shadow-2xl space-y-4">
+          <div className="flex items-start justify-between">
+            <Dialog.Title className="text-sm font-semibold text-text-primary">Invite someone without an account</Dialog.Title>
+            <Dialog.Close className="text-text-tertiary hover:text-text-primary" aria-label="Close">
+              <X className="h-4 w-4" />
+            </Dialog.Close>
+          </div>
+          <p className="text-xs text-text-secondary">
+            Anyone with the link can join this room with their name and camera, as many people as you send it to. They see the
+            program feed and the cameras, nothing else in the project.
+          </p>
+          {link && (
+            <div className="space-y-2">
+              <CopyField label="Join link" value={link.url} />
+              <p className="text-[11px] text-text-tertiary">Works for {link.expires_in_days} days, or until you turn guest links off.</p>
+            </div>
+          )}
+          {message && <p className="text-xs text-text-secondary">{message}</p>}
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" onClick={make} disabled={busy}>
+              {busy && <Loader2 className="h-4 w-4 animate-spin" />}
+              {link ? "Make another link" : "Make a join link"}
+            </Button>
+            <Button size="sm" variant="secondary" onClick={revoke} disabled={busy}>
+              Turn off all guest links
+            </Button>
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
+
 export default function LiveRoomPage() {
   const { id: projectId } = useParams<{ id: string }>();
   const { data: project } = useSWR<Project>(`/projects/${projectId}`, (k: string) => api.get<Project>(k));
@@ -217,61 +207,6 @@ export default function LiveRoomPage() {
     (k: string) => api.get<{ streams: LiveStream[] }>(k),
     { refreshInterval: 4000 },
   );
-  const streams = polled?.streams ?? room?.streams ?? [];
-  const program = streams.find((s) => s.kind === "program");
-  const cams = streams.filter((s) => s.kind === "cam" && s.path !== room?.my_cam.slice(1));
-
-  const [soundOn, setSoundOn] = React.useState(false);
-  const [camera, setCamera] = React.useState<MediaStream | null>(null);
-  const [micOn, setMicOn] = React.useState(true);
-  const [camOn, setCamOn] = React.useState(true);
-  const [joinError, setJoinError] = React.useState<string | null>(null);
-  const [joining, setJoining] = React.useState(false);
-  const sessionRef = React.useRef<LiveSession | null>(null);
-  const previewRef = React.useRef<HTMLVideoElement>(null);
-  const iceServers = React.useMemo(() => room?.ice_servers ?? [], [room]);
-
-  const leave = React.useCallback(() => {
-    sessionRef.current?.close();
-    sessionRef.current = null;
-    setCamera((cur) => {
-      cur?.getTracks().forEach((t) => t.stop());
-      return null;
-    });
-  }, []);
-
-  React.useEffect(() => leave, [leave]);
-
-  const join = async () => {
-    if (!room) return;
-    setJoining(true);
-    setJoinError(null);
-    setSoundOn(true); // the click is the gesture browsers want before sound
-    try {
-      const media = await navigator.mediaDevices.getUserMedia({
-        video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
-        audio: { echoCancellation: true, noiseSuppression: true },
-      });
-      try {
-        sessionRef.current = await publish(room.my_cam, room.token, iceServers, media);
-      } catch (err) {
-        media.getTracks().forEach((t) => t.stop());
-        throw err;
-      }
-      setCamera(media);
-      setMicOn(true);
-      setCamOn(true);
-      if (previewRef.current) previewRef.current.srcObject = media;
-    } catch (err) {
-      setJoinError(err instanceof Error ? err.message : "Could not start the camera");
-    } finally {
-      setJoining(false);
-    }
-  };
-
-  React.useEffect(() => {
-    if (previewRef.current && previewRef.current.srcObject !== camera) previewRef.current.srcObject = camera;
-  }, [camera]);
 
   if (error) {
     return (
@@ -284,122 +219,19 @@ export default function LiveRoomPage() {
   }
 
   return (
-    <div className="flex h-full flex-col">
-      <div className="flex items-center gap-2 border-b border-border px-3 h-12 shrink-0">
-        <Link
-          href={`/projects/${projectId}`}
-          aria-label="Back to project"
-          className="flex h-8 w-8 items-center justify-center rounded-md text-text-secondary hover:bg-bg-hover hover:text-text-primary"
-        >
-          <ArrowLeft className="h-4 w-4" />
-        </Link>
-        <Radio className={cn("h-4 w-4", program ? "text-status-error" : "text-text-tertiary")} />
-        <span className="truncate text-sm font-medium text-text-primary">{project?.name ?? "Project"} · Live</span>
-        <div className="flex-1" />
-        <Button variant="secondary" size="sm" onClick={() => setSoundOn((v) => !v)} aria-label={soundOn ? "Mute room" : "Unmute room"}>
-          {soundOn ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
-          <span className="hidden sm:inline">{soundOn ? "Sound on" : "Sound off"}</span>
-        </Button>
-        {room?.can_manage && <ObsDialog projectId={projectId} />}
-      </div>
-
-      <div className="flex min-h-0 flex-1 flex-col gap-3 p-3 lg:flex-row">
-        {/* Program */}
-        <div className="relative flex min-h-[200px] flex-1 items-center justify-center overflow-hidden rounded-lg border border-border bg-black">
-          {!room ? (
-            <Loader2 className="h-5 w-5 animate-spin text-white/60" />
-          ) : program ? (
-            <LiveVideo
-              key={program.path}
-              path={`/${program.path}`}
-              token={room.token}
-              iceServers={iceServers}
-              muted={!soundOn}
-              className="absolute inset-0"
-            />
-          ) : (
-            <div className="space-y-1 p-6 text-center">
-              <p className="text-sm text-white/80">Waiting for the program feed</p>
-              <p className="text-xs text-white/50">
-                {room.can_manage ? "Start streaming from OBS (OBS setup, above)." : "It starts when the editor goes live from OBS."}
-              </p>
-            </div>
-          )}
-          {program && (
-            <span className="absolute left-3 top-3 rounded bg-status-error px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-white">
-              LIVE
-            </span>
-          )}
-          {program && !soundOn && (
-            <button
-              type="button"
-              onClick={() => setSoundOn(true)}
-              className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-black/70 px-3 py-1.5 text-xs text-white hover:bg-black/90"
-            >
-              Tap for sound
-            </button>
-          )}
-        </div>
-
-        {/* People */}
-        <div className="flex shrink-0 gap-3 overflow-x-auto lg:w-72 lg:flex-col lg:overflow-y-auto lg:overflow-x-visible">
-          <div className="relative aspect-video w-48 shrink-0 overflow-hidden rounded-lg border border-border bg-bg-secondary lg:w-full">
-            {camera ? (
-              <>
-                <video ref={previewRef} autoPlay playsInline muted className={cn("h-full w-full object-cover -scale-x-100", !camOn && "invisible")} />
-                <span className="absolute bottom-1.5 left-1.5 rounded bg-black/60 px-1.5 py-0.5 text-[11px] text-white">You</span>
-                <div className="absolute bottom-1.5 right-1.5 flex gap-1">
-                  <button
-                    type="button"
-                    aria-label={micOn ? "Mute microphone" : "Unmute microphone"}
-                    onClick={() => {
-                      camera.getAudioTracks().forEach((t) => (t.enabled = !micOn));
-                      setMicOn(!micOn);
-                    }}
-                    className={cn("flex h-7 w-7 items-center justify-center rounded-full", micOn ? "bg-black/60 text-white" : "bg-status-error text-white")}
-                  >
-                    {micOn ? <Mic className="h-3.5 w-3.5" /> : <MicOff className="h-3.5 w-3.5" />}
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={camOn ? "Turn camera off" : "Turn camera on"}
-                    onClick={() => {
-                      camera.getVideoTracks().forEach((t) => (t.enabled = !camOn));
-                      setCamOn(!camOn);
-                    }}
-                    className={cn("flex h-7 w-7 items-center justify-center rounded-full", camOn ? "bg-black/60 text-white" : "bg-status-error text-white")}
-                  >
-                    {camOn ? <Video className="h-3.5 w-3.5" /> : <VideoOff className="h-3.5 w-3.5" />}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={leave}
-                    className="rounded-full bg-black/60 px-2 text-[11px] text-white hover:bg-status-error"
-                  >
-                    Leave
-                  </button>
-                </div>
-              </>
-            ) : (
-              <div className="flex h-full flex-col items-center justify-center gap-2 p-3 text-center">
-                <Button size="sm" onClick={join} disabled={!room || joining}>
-                  {joining ? <Loader2 className="h-4 w-4 animate-spin" /> : <Video className="h-4 w-4" />}
-                  Join with camera
-                </Button>
-                {joinError && <p className="text-[11px] text-status-error">{joinError}</p>}
-              </div>
-            )}
-          </div>
-
-          {room &&
-            cams.map((cam) => (
-              <div key={cam.path} className="relative aspect-video w-48 shrink-0 overflow-hidden rounded-lg border border-border lg:w-full">
-                <LiveVideo path={`/${cam.path}`} token={room.token} iceServers={iceServers} muted={!soundOn} className="h-full w-full" />
-                <span className="absolute bottom-1.5 left-1.5 rounded bg-black/60 px-1.5 py-0.5 text-[11px] text-white">{cam.name}</span>
-              </div>
-            ))}
-        </div>
-      </div>
-    </div>
+    <LiveRoomView
+      room={room}
+      streams={polled?.streams ?? room?.streams ?? []}
+      title={project?.name ?? "Project"}
+      backHref={`/projects/${projectId}`}
+      actions={
+        room?.can_manage && (
+          <>
+            <GuestLinkDialog projectId={projectId} />
+            <ObsDialog projectId={projectId} />
+          </>
+        )
+      }
+    />
   );
 }

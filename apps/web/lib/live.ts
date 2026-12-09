@@ -22,6 +22,15 @@ export interface LiveRoom {
   ice_servers: RTCIceServer[]
   can_manage: boolean
   streams: LiveStream[]
+  /** Guests only: shown as the title, since they cannot read the project. */
+  project_name?: string
+}
+
+/** A guest's token also goes in the URL, where MediaMTX's session list shows
+ * it, so revoking guest links can drop guests who are already watching. */
+function sessionUrl(path: string, verb: 'whip' | 'whep', token: string, inQuery: boolean): string {
+  const url = `${window.location.origin}${path}/${verb}`
+  return inQuery ? `${url}?token=${encodeURIComponent(token)}` : url
 }
 
 export interface LiveSession {
@@ -88,6 +97,7 @@ export async function watch(
   token: string,
   iceServers: RTCIceServer[],
   onStream: (stream: MediaStream) => void,
+  tokenInQuery = false,
 ): Promise<LiveSession> {
   const pc = new RTCPeerConnection({ iceServers })
   pc.addTransceiver('video', { direction: 'recvonly' })
@@ -98,7 +108,7 @@ export async function watch(
     onStream(stream)
   })
   try {
-    const session = await negotiate(pc, `${window.location.origin}${path}/whep`, token)
+    const session = await negotiate(pc, sessionUrl(path, 'whep', token, tokenInQuery), token)
     return { pc, close: closer(pc, session, token) }
   } catch (err) {
     pc.close()
@@ -112,13 +122,14 @@ export async function publish(
   token: string,
   iceServers: RTCIceServer[],
   media: MediaStream,
+  tokenInQuery = false,
 ): Promise<LiveSession> {
   const pc = new RTCPeerConnection({ iceServers })
   for (const track of media.getTracks()) {
     pc.addTransceiver(track, { direction: 'sendonly', streams: [media] })
   }
   try {
-    const session = await negotiate(pc, `${window.location.origin}${path}/whip`, token)
+    const session = await negotiate(pc, sessionUrl(path, 'whip', token, tokenInQuery), token)
     return { pc, close: closer(pc, session, token) }
   } catch (err) {
     pc.close()

@@ -24,6 +24,9 @@ OTHER = str(uuid.uuid4())
 PROGRAM = f"live-media/p/{PID}/program"
 MY_CAM = f"live-media/p/{PID}/cam-{UID}"
 THEIR_CAM = f"live-media/p/{PID}/cam-{OTHER}"
+GID = "a" * 32
+GUEST_CAM = f"live-media/p/{PID}/cam-g-{GID}"
+OTHER_GUEST_CAM = f"live-media/p/{PID}/cam-g-{'b' * 32}"
 
 ROLE_RANK = {ProjectRole.viewer: 0, ProjectRole.reviewer: 1, ProjectRole.editor: 2, ProjectRole.owner: 3}
 
@@ -50,8 +53,10 @@ def env():
             raise HTTPException(status_code=403)
         return MagicMock(role=state["role"])
 
+    state["guest_ver"] = 0
     with patch.object(live, "require_project_role", side_effect=fake_role), \
-         patch.object(live, "_obs_key_version", side_effect=lambda _pid: state["ver"]):
+         patch.object(live, "_obs_key_version", side_effect=lambda _pid: state["ver"]), \
+         patch.object(live, "_guest_version", side_effect=lambda _pid: state["guest_ver"]):
         yield db, state, user
 
 
@@ -159,3 +164,72 @@ def test_hook_answers_200_for_an_allowed_read(client):
          patch.object(live, "check_access", return_value=True):
         r = client.post("/live/auth", json={"action": "read", "path": PROGRAM, "token": "x"})
     assert r.status_code == 200
+
+
+# ─── Guests (a director with a link, not a project member) ──────────────────
+
+def guest(**extra):
+    claims = {"gid": GID, "ver": 0}
+    claims.update(extra)
+    return token("guest", **claims)
+
+
+def test_a_guest_watches_everything_in_the_room(env):
+    db, _, _ = env
+    assert allowed(db, "read", PROGRAM, guest())
+    assert allowed(db, "read", THEIR_CAM, guest())
+    assert allowed(db, "read", OTHER_GUEST_CAM, guest())
+
+
+def test_a_guest_sends_its_own_camera_and_nothing_else(env):
+    db, _, _ = env
+    assert allowed(db, "publish", GUEST_CAM, guest())
+    assert not allowed(db, "publish", OTHER_GUEST_CAM, guest())
+    assert not allowed(db, "publish", PROGRAM, guest())
+    assert not allowed(db, "publish", MY_CAM, guest())
+
+
+def test_revoking_guest_links_shuts_guests_out(env):
+    db, state, _ = env
+    state["guest_ver"] = 1
+    assert not allowed(db, "read", PROGRAM, guest())
+
+
+def test_a_guest_is_out_once_the_inviter_cannot_edit(env):
+    db, state, _ = env
+    state["role"] = ProjectRole.reviewer
+    assert not allowed(db, "read", PROGRAM, guest())
+
+
+def test_an_invite_itself_is_not_a_room_token(env):
+    db, _, _ = env
+    assert not allowed(db, "read", PROGRAM, token("invite", ver=0))
+
+
+def test_members_cannot_publish_to_a_guest_camera(env):
+    db, _, _ = env
+    assert not allowed(db, "publish", GUEST_CAM, token())
+
+
+def test_guest_join_needs_a_current_invite(client):
+    with patch.object(settings, "live_enabled", True), \
+         patch.object(live, "_valid_invite", return_value=None):
+        r = client.post(f"/live/guest/{token('invite', ver=0)}", json={"name": "Dana"})
+    assert r.status_code == 403
+
+
+def test_guest_join_hands_out_a_guest_token_for_its_own_camera(client, mock_db):
+    redis = MagicMock()
+    mock_db.get.return_value = MagicMock(name="Project")
+    with patch.object(settings, "live_enabled", True), \
+         patch.object(live, "_valid_invite", return_value=(uuid.UUID(PID), MagicMock())), \
+         patch.object(live, "get_redis", return_value=redis), \
+         patch.object(live, "_streams", return_value=[]):
+        r = client.post(f"/live/guest/{token('invite', ver=0)}", json={"name": "  Dana   Director "})
+    assert r.status_code == 200
+    body = r.json()
+    claims = jwt.decode(body["token"], settings.jwt_secret, algorithms=["HS256"], audience=live.AUDIENCE)
+    assert claims["kind"] == "guest"
+    assert body["my_cam"] == f"/live-media/p/{PID}/cam-g-{claims['gid']}"
+    redis.set.assert_called_once()
+    assert redis.set.call_args.args[1] == "Dana Director"

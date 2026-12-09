@@ -8,11 +8,17 @@ someone is:
 * ``POST /projects/{id}/live/obs-key``   the WHIP server URL and bearer token
                                          to paste into OBS (editors and up);
                                          asking again revokes the old key
+* ``POST /projects/{id}/live/guest-link``  a link that lets someone who is
+                                         not a project member join (editors);
+                                         ``.../guest-link/revoke`` ends them all
+* ``POST /live/guest/{invite}``          a guest joining with a name: a room
+                                         token for watching and one webcam
 * ``POST /live/auth``                    MediaMTX's HTTP auth hook: every
                                          publish and every read is checked here
 
-Stream paths are ``live-media/p/<project>/program`` for the OBS feed and
-``live-media/p/<project>/cam-<user>`` for a webcam. The ``live-media`` prefix
+Stream paths are ``live-media/p/<project>/program`` for the OBS feed,
+``live-media/p/<project>/cam-<user>`` for a member's webcam and
+``live-media/p/<project>/cam-g-<id>`` for a guest's. The ``live-media`` prefix
 is the URL prefix Traefik routes to MediaMTX, kept in the path name so the
 WHIP/WHEP ``Location`` headers MediaMTX writes are valid without rewriting.
 
@@ -32,12 +38,13 @@ from urllib.parse import parse_qs
 import httpx
 import jwt
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..database import get_db
 from ..middleware.auth import get_current_user
-from ..models.project import ProjectRole
+from ..models.project import Project, ProjectRole
 from ..models.user import User, UserStatus
 from ..services.permissions import require_project_role
 from ..services.redis_service import get_redis
@@ -50,9 +57,10 @@ AUDIENCE = "freeframe-live"
 PREFIX = "live-media"
 ROOM_TOKEN_SECONDS = 12 * 3600
 OBS_KEY_SECONDS = 180 * 24 * 3600
+GUEST_LINK_SECONDS = 14 * 24 * 3600
 
 _PATH = re.compile(
-    rf"^{PREFIX}/p/(?P<pid>[0-9a-f-]{{36}})/(?:(?P<program>program)|cam-(?P<uid>[0-9a-f-]{{36}}))$"
+    rf"^{PREFIX}/p/(?P<pid>[0-9a-f-]{{36}})/(?:(?P<program>program)|cam-(?P<uid>[0-9a-f-]{{36}})|cam-g-(?P<gid>[0-9a-f]{{32}}))$"
 )
 
 
@@ -61,12 +69,29 @@ def _require_enabled() -> None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Live Room is not enabled")
 
 
-def _obs_key_version(project_id: uuid.UUID) -> int:
+def _version(kind: str, project_id: uuid.UUID | str) -> int:
+    """The current version of a project's OBS key or guest links. Bumping it
+    revokes every key or link signed with an older one."""
     try:
-        return int(get_redis().get(f"live:obs-key-ver:{project_id}") or 0)
-    except Exception:  # Redis down: no OBS key verifies, rather than any
-        logger.warning("live: could not read the OBS key version", exc_info=True)
+        return int(get_redis().get(f"live:{kind}-ver:{project_id}") or 0)
+    except Exception:  # Redis down: nothing versioned verifies, rather than anything
+        logger.warning("live: could not read the %s version", kind, exc_info=True)
         return -1
+
+
+def _obs_key_version(project_id: uuid.UUID) -> int:
+    return _version("obs-key", project_id)
+
+
+def _guest_version(project_id: uuid.UUID | str) -> int:
+    return _version("guest", project_id)
+
+
+def _guest_name(gid: str) -> str:
+    try:
+        return get_redis().get(f"live:guest-name:{gid}") or "Guest"
+    except Exception:
+        return "Guest"
 
 
 def _sign(claims: dict, seconds: int) -> str:
@@ -98,7 +123,9 @@ def _streams(project_id: uuid.UUID, db: Session) -> list[dict]:
         if not m or m["pid"] != str(project_id) or not item.get("ready"):
             continue
         entry = {"path": item["name"], "kind": "program" if m["program"] else "cam", "user_id": m["uid"]}
-        if m["uid"]:
+        if m["gid"]:
+            entry["name"] = f"{_guest_name(m['gid'])} (guest)"
+        elif m["uid"]:
             u = db.get(User, uuid.UUID(m["uid"]))
             entry["name"] = u.name if u else "Guest"
         else:
@@ -161,6 +188,144 @@ def live_obs_key(
     }
 
 
+@router.post("/projects/{project_id}/live/guest-link")
+def live_guest_link(
+    project_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """A join link for someone outside the project, such as a director.
+
+    The guest can watch everything in the room and send one webcam, nothing
+    else: no assets, no comments. The link works until it expires, until
+    the person who made it can no longer edit the project, or until the
+    links are revoked.
+    """
+    _require_enabled()
+    require_project_role(db, project_id, user, ProjectRole.editor)
+    ver = _guest_version(project_id)
+    if ver < 0:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Could not make a link")
+    invite = _sign(
+        {"sub": str(user.id), "pid": str(project_id), "kind": "invite", "ver": ver}, GUEST_LINK_SECONDS
+    )
+    return {"url": f"{settings.frontend_origin}/live/{invite}", "expires_in_days": GUEST_LINK_SECONDS // 86400}
+
+
+@router.post("/projects/{project_id}/live/guest-link/revoke", status_code=status.HTTP_204_NO_CONTENT)
+def live_guest_link_revoke(
+    project_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Ends every guest link for the project, and drops guests already in."""
+    _require_enabled()
+    require_project_role(db, project_id, user, ProjectRole.editor)
+    try:
+        get_redis().incr(f"live:guest-ver:{project_id}")
+    except Exception:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Could not revoke")
+    _kick_guests(project_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+def _kick_guests(project_id: uuid.UUID) -> None:
+    """Close the WebRTC sessions of guests already in the room. Their next
+    reconnect fails the auth hook."""
+    try:
+        r = httpx.get(f"{settings.live_api_url}/v3/webrtcsessions/list", params={"itemsPerPage": 1000}, timeout=3)
+        r.raise_for_status()
+        for sess in r.json().get("items", []):
+            q = parse_qs(sess.get("query") or "")
+            path = sess.get("path") or ""
+            if not path.startswith(f"{PREFIX}/p/{project_id}/"):
+                continue
+            # A guest's sessions: its own camera, and anything it reads.
+            claims = _claims((q.get("token") or [None])[0]) if q else None
+            if "/cam-g-" in path or (claims and claims.get("kind") == "guest"):
+                httpx.post(f"{settings.live_api_url}/v3/webrtcsessions/kick/{sess['id']}", timeout=3)
+    except Exception:
+        logger.warning("live: could not drop guest sessions", exc_info=True)
+
+
+def _claims(token: str | None) -> dict | None:
+    if not token:
+        return None
+    try:
+        return jwt.decode(token, settings.jwt_secret, algorithms=["HS256"], audience=AUDIENCE)
+    except jwt.PyJWTError:
+        return None
+
+
+def _valid_invite(db: Session, claims: dict | None, kinds: tuple[str, ...]) -> tuple[uuid.UUID, User] | None:
+    """The project and inviting user behind a guest invite or guest token,
+    while the links are unrevoked and the inviter can still edit."""
+    if not claims or claims.get("kind") not in kinds:
+        return None
+    try:
+        pid = uuid.UUID(claims["pid"])
+        inviter = db.get(User, uuid.UUID(claims["sub"]))
+    except (KeyError, ValueError):
+        return None
+    if not inviter or inviter.status == UserStatus.deactivated:
+        return None
+    if claims.get("ver") != _guest_version(pid):
+        return None
+    try:
+        require_project_role(db, pid, inviter, ProjectRole.editor)
+    except HTTPException:
+        return None
+    return pid, inviter
+
+
+class _GuestJoin(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+
+
+@router.post("/live/guest/{invite}")
+def live_guest_join(invite: str, body: _GuestJoin, db: Session = Depends(get_db)):
+    _require_enabled()
+    claims = _claims(invite)
+    found = _valid_invite(db, claims, ("invite",))
+    if not found:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This link has expired or was turned off")
+    pid, _inviter = found
+    name = " ".join(body.name.split())[:60] or "Guest"
+    gid = uuid.uuid4().hex
+    try:
+        get_redis().set(f"live:guest-name:{gid}", name, ex=ROOM_TOKEN_SECONDS)
+    except Exception:
+        logger.warning("live: could not store a guest name", exc_info=True)
+    project = db.get(Project, pid)
+    token = _sign(
+        {"sub": claims["sub"], "pid": str(pid), "kind": "guest", "gid": gid, "ver": claims["ver"]},
+        ROOM_TOKEN_SECONDS,
+    )
+    return {
+        "token": token,
+        "base": f"/{PREFIX}/p/{pid}",
+        "my_cam": f"/{PREFIX}/p/{pid}/cam-g-{gid}",
+        "ice_servers": _ice_servers(),
+        "can_manage": False,
+        "project_name": project.name if project else "Live Room",
+        "streams": _streams(pid, db),
+    }
+
+
+class _GuestStreams(BaseModel):
+    token: str
+
+
+@router.post("/live/guest-streams")
+def live_guest_streams(body: _GuestStreams, db: Session = Depends(get_db)):
+    """What is on air, for a guest (who has a room token but no session)."""
+    _require_enabled()
+    found = _valid_invite(db, _claims(body.token), ("guest",))
+    if not found:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This link has expired or was turned off")
+    return {"streams": _streams(found[0], db)}
+
+
 def _token_from(body: dict) -> str | None:
     """MediaMTX passes a Bearer header as ``token``; a ``?token=`` (what a
     browser that cannot set headers would use) arrives in ``query``."""
@@ -183,12 +348,17 @@ def check_access(db: Session, body: dict) -> bool:
     token = _token_from(body)
     if not token:
         return False
-    try:
-        claims = jwt.decode(token, settings.jwt_secret, algorithms=["HS256"], audience=AUDIENCE)
-    except jwt.PyJWTError:
+    claims = _claims(token)
+    if not claims or claims.get("pid") != m["pid"]:
         return False
-    if claims.get("pid") != m["pid"]:
-        return False
+    if claims.get("kind") == "guest":
+        # A guest watches anything in the room and sends its own camera only,
+        # for as long as its link would still be honoured.
+        if not _valid_invite(db, claims, ("guest",)):
+            return False
+        if action == "read":
+            return True
+        return bool(m["gid"]) and m["gid"] == claims.get("gid")
     try:
         uid = uuid.UUID(claims["sub"])
     except (KeyError, ValueError):
@@ -213,7 +383,7 @@ def check_access(db: Session, body: dict) -> bool:
             minimum = ProjectRole.editor
         else:
             # Your own camera, nobody else's.
-            if m["uid"] != str(uid):
+            if not m["uid"] or m["uid"] != str(uid):
                 return False
             minimum = ProjectRole.viewer
     else:

@@ -7,7 +7,8 @@ import { HOST_REFRESH_COOKIE, LEGACY_REFRESH_COOKIE } from './lib/auth-transport
 const PUBLIC_ROUTES = ['/login', '/setup']
 // `/s/` holds short share links (app/s/[code]), which redirect to a public
 // share page — visitors following one are anonymous by design.
-const PUBLIC_PREFIXES = ['/invite/', '/share/', '/s/']
+// `/live/` holds Live Room guest links (app/live/[invite]): no account by design.
+const PUBLIC_PREFIXES = ['/invite/', '/share/', '/s/', '/live/']
 
 // Server-to-server address, shared with the branding fetch and the
 // short-share-link lookup so the fallback order lives in one place

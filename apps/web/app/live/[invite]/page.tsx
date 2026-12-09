@@ -1,0 +1,121 @@
+"use client";
+
+/**
+ * Live Room for a guest (fork): someone with a join link and no account,
+ * such as a director. They give a name, then see the room: the program feed
+ * and everyone's cameras, and can send their own.
+ */
+import * as React from "react";
+import { useParams } from "next/navigation";
+import { Loader2, Radio } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { LiveRoomView } from "@/components/live/live-room-view";
+import type { LiveRoom, LiveStream } from "@/lib/live";
+
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+export default function GuestLivePage() {
+  const { invite } = useParams<{ invite: string }>();
+  const [name, setName] = React.useState("");
+  const [room, setRoom] = React.useState<LiveRoom | null>(null);
+  const [streams, setStreams] = React.useState<LiveStream[]>([]);
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  const [ended, setEnded] = React.useState(false);
+
+  const join = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch(`${API_URL}/live/guest/${encodeURIComponent(invite)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: trimmed }),
+      });
+      if (res.status === 403) throw new Error("This link has expired or was turned off.");
+      if (res.status === 404) throw new Error("Live rooms aren't switched on for this server.");
+      if (!res.ok) throw new Error("Could not join. Try again in a moment.");
+      const data = (await res.json()) as LiveRoom;
+      setStreams(data.streams);
+      setRoom(data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not join.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // What is on air, every few seconds. A 403 means the links were turned off.
+  React.useEffect(() => {
+    if (!room) return;
+    let stopped = false;
+    const poll = async () => {
+      try {
+        const res = await fetch(`${API_URL}/live/guest-streams`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ token: room.token }),
+        });
+        if (stopped) return;
+        if (res.status === 403) {
+          setEnded(true);
+          return;
+        }
+        if (res.ok) setStreams(((await res.json()) as { streams: LiveStream[] }).streams);
+      } catch {}
+    };
+    const timer = setInterval(poll, 4000);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  }, [room]);
+
+  if (ended) {
+    return (
+      <div className="flex h-dvh items-center justify-center bg-bg-primary p-6 text-center text-sm text-text-secondary">
+        The room was closed to guests. Thanks for joining.
+      </div>
+    );
+  }
+
+  if (room) {
+    return (
+      <div className="h-dvh bg-bg-primary">
+        <LiveRoomView room={room} streams={streams} title={room.project_name ?? "Live Room"} guest />
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex h-dvh items-center justify-center bg-bg-primary p-6">
+      <form onSubmit={join} className="w-full max-w-sm space-y-4 rounded-xl border border-border bg-bg-secondary p-6">
+        <div className="flex items-center gap-2 text-text-primary">
+          <Radio className="h-5 w-5 text-status-error" />
+          <h1 className="text-base font-semibold">Join the live room</h1>
+        </div>
+        <p className="text-xs text-text-secondary">
+          You&apos;ll see the live picture and everyone&apos;s cameras, and can turn on your own once you&apos;re in.
+        </p>
+        <label className="block space-y-1">
+          <span className="text-xs font-medium text-text-secondary">Your name</span>
+          <input
+            autoFocus
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            maxLength={60}
+            placeholder="e.g. Dana (Director)"
+            className="w-full h-10 rounded-md border border-border bg-bg-tertiary px-3 text-sm text-text-primary placeholder:text-text-tertiary focus:outline-none focus:border-accent"
+          />
+        </label>
+        {error && <p className="text-xs text-status-error">{error}</p>}
+        <Button type="submit" className="w-full" disabled={busy || !name.trim()}>
+          {busy && <Loader2 className="h-4 w-4 animate-spin" />}
+          Join
+        </Button>
+      </form>
+    </div>
+  );
+}
