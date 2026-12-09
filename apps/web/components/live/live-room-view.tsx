@@ -7,11 +7,74 @@
  */
 import * as React from "react";
 import Link from "next/link";
-import { ArrowLeft, AudioLines, Loader2, Mic, MicOff, Radio, Video, VideoOff, Volume2, VolumeX } from "lucide-react";
+import { ArrowLeft, AudioLines, Loader2, Maximize2, Minimize2, Users, Mic, MicOff, Radio, Video, VideoOff, Volume2, VolumeX } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { publish, watch, type LiveRoom, type LiveSession, type LiveStream } from "@/lib/live";
 import { useDucking } from "@/lib/live-ducking";
+
+interface LiveStats {
+  width: number;
+  height: number;
+  fps: number;
+  kbps: number;
+  lossPct: number;
+  freezes: number;
+  dropped: number;
+  videoBufferMs: number;
+  audioBufferMs: number;
+  audioChannels: number;
+}
+
+/** The numbers that say whether playback is smooth: frame rate, bitrate,
+ * packet loss, freezes, and how much each track is buffered. */
+async function readStats(
+  pc: RTCPeerConnection,
+  prev: { bytes: number; at: number } | null,
+): Promise<{ stats: LiveStats; mark: { bytes: number; at: number } } | null> {
+  let report: RTCStatsReport;
+  try {
+    report = await pc.getStats();
+  } catch {
+    return null;
+  }
+  // Loosely typed: these fields vary by browser.
+  let video: Record<string, number> | null = null;
+  let audio: Record<string, number> | null = null;
+  const codecs = new Map<string, Record<string, number>>();
+  report.forEach((r) => {
+    const s = r as unknown as Record<string, number> & { type: string; kind?: string; id: string };
+    if (s.type === "inbound-rtp" && s.kind === "video") video = s;
+    if (s.type === "inbound-rtp" && s.kind === "audio") audio = s;
+    if (s.type === "codec") codecs.set(s.id, s);
+  });
+  const v = video as Record<string, number> | null;
+  const a = audio as Record<string, number> | null;
+  if (!v) return null;
+  const at = performance.now();
+  const bytes = v.bytesReceived ?? 0;
+  const kbps = prev ? ((bytes - prev.bytes) * 8) / (at - prev.at) : 0;
+  const received = v.packetsReceived ?? 0;
+  const lost = Math.max(0, v.packetsLost ?? 0);
+  const buf = (s: Record<string, number> | null) =>
+    s && s.jitterBufferEmittedCount ? (s.jitterBufferDelay / s.jitterBufferEmittedCount) * 1000 : 0;
+  const audioCodec = a ? codecs.get(String((a as unknown as { codecId?: string }).codecId)) : undefined;
+  return {
+    stats: {
+      width: v.frameWidth ?? 0,
+      height: v.frameHeight ?? 0,
+      fps: v.framesPerSecond ?? 0,
+      kbps,
+      lossPct: received + lost > 0 ? (lost / (received + lost)) * 100 : 0,
+      freezes: v.freezeCount ?? 0,
+      dropped: v.framesDropped ?? 0,
+      videoBufferMs: buf(v),
+      audioBufferMs: buf(a),
+      audioChannels: audioCodec?.channels ?? 0,
+    },
+    mark: { bytes, at },
+  };
+}
 
 /** One incoming stream, reconnecting while it is shown. */
 export function LiveVideo({
@@ -23,6 +86,8 @@ export function LiveVideo({
   tokenInQuery = false,
   onStream,
   program = false,
+  bufferMs = 0,
+  showStats = false,
 }: {
   path: string;
   token: string;
@@ -32,8 +97,12 @@ export function LiveVideo({
   tokenInQuery?: boolean;
   /** The incoming stream once it arrives (null when this tile goes away). */
   onStream?: (path: string, stream: MediaStream | null) => void;
-  /** The program feed: marked for the ducking loop (lib/live-ducking). */
+  /** The program feed: marked for the ducking loop (lib/live-ducking), and
+   * asked for in stereo. */
   program?: boolean;
+  /** Playout buffer in ms (lib/live WatchOptions). */
+  bufferMs?: number;
+  showStats?: boolean;
 }) {
   const videoRef = React.useRef<HTMLVideoElement>(null);
   const onStreamRef = React.useRef(onStream);
@@ -41,11 +110,29 @@ export function LiveVideo({
     onStreamRef.current = onStream;
   });
   const [state, setState] = React.useState<"connecting" | "live" | "retrying">("connecting");
+  const sessionRef = React.useRef<LiveSession | null>(null);
+  const bufferRef = React.useRef(bufferMs);
+  const [stats, setStats] = React.useState<LiveStats | null>(null);
+
+  // A new buffer applies to the running session, no reconnect.
+  React.useEffect(() => {
+    bufferRef.current = bufferMs;
+    sessionRef.current?.setBuffer?.(bufferMs);
+  }, [bufferMs]);
 
   React.useEffect(() => {
     let session: LiveSession | null = null;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let grace: ReturnType<typeof setTimeout> | undefined;
+
+    const restart = (delay: number) => {
+      clearTimeout(grace);
+      session?.close();
+      sessionRef.current = null;
+      setState("retrying");
+      timer = setTimeout(start, delay);
+    };
 
     const start = async () => {
       try {
@@ -55,19 +142,26 @@ export function LiveVideo({
             videoRef.current.srcObject = stream;
             videoRef.current.play().catch(() => {});
           }
-        }, tokenInQuery);
+        }, tokenInQuery, { bufferMs: bufferRef.current, stereo: program });
         if (stopped) {
           session.close();
           return;
         }
+        sessionRef.current = session;
         setState("live");
         session.pc.addEventListener("connectionstatechange", () => {
           const s = session?.pc.connectionState;
-          if (!stopped && (s === "failed" || s === "disconnected" || s === "closed")) {
-            session?.close();
-            setState("retrying");
-            timer = setTimeout(start, 2000);
-          }
+          if (stopped) return;
+          if (s === "failed" || s === "closed") restart(1000);
+          else if (s === "disconnected") {
+            // Often a hiccup that ICE recovers from by itself in a second or
+            // two; tearing down at once turned every wobble into a black gap.
+            clearTimeout(grace);
+            grace = setTimeout(() => {
+              const now = session?.pc.connectionState;
+              if (!stopped && (now === "disconnected" || now === "failed")) restart(500);
+            }, 4000);
+          } else if (s === "connected") clearTimeout(grace);
         });
       } catch {
         if (stopped) return;
@@ -79,10 +173,28 @@ export function LiveVideo({
     return () => {
       stopped = true;
       clearTimeout(timer);
+      clearTimeout(grace);
       session?.close();
+      sessionRef.current = null;
       onStreamRef.current?.(path, null);
     };
-  }, [path, token, iceServers, tokenInQuery]);
+  }, [path, token, iceServers, tokenInQuery, program]);
+
+  // Connection stats, once a second, while they are shown.
+  React.useEffect(() => {
+    if (!showStats) return;
+    let prev: { bytes: number; at: number } | null = null;
+    const timer = setInterval(async () => {
+      const pc = sessionRef.current?.pc;
+      if (!pc) return;
+      const next = await readStats(pc, prev);
+      if (next) {
+        prev = next.mark;
+        setStats(next.stats);
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [showStats]);
 
   return (
     <div className={cn("relative overflow-hidden bg-black", className)}>
@@ -94,6 +206,20 @@ export function LiveVideo({
         data-live-program={program ? "" : undefined}
         className="h-full w-full object-contain"
       />
+      {showStats && state === "live" && stats && (
+        <div className="absolute bottom-2 left-2 rounded bg-black/70 px-2 py-1 font-mono text-[10px] leading-relaxed text-white/90">
+          <div>
+            {stats.width}×{stats.height} · {stats.fps.toFixed(1)} fps · {(stats.kbps / 1000).toFixed(1)} Mbps
+          </div>
+          <div className={cn(stats.lossPct > 1 && "text-amber-300")}>
+            loss {stats.lossPct.toFixed(2)}% · freezes {stats.freezes} · dropped {stats.dropped}
+          </div>
+          <div>
+            buffer {Math.round(stats.videoBufferMs)} ms video / {Math.round(stats.audioBufferMs)} ms audio
+            {stats.audioChannels ? ` · ${stats.audioChannels === 2 ? "stereo" : "mono"}` : ""}
+          </div>
+        </div>
+      )}
       {state !== "live" && (
         <div className="absolute inset-0 flex items-center justify-center gap-2 text-xs text-white/70">
           <Loader2 className="h-4 w-4 animate-spin" />
@@ -130,6 +256,40 @@ export function LiveRoomView({
   // The program alone, muted for me: for whoever runs OBS, who already hears
   // the Avid in their headphones and would otherwise hear it twice.
   const [programMuted, setProgramMuted] = React.useState(false);
+  // Program playout buffer: Smooth rides out network hiccups at the cost of
+  // a third of a second; Live stays as close as the network allows.
+  const [smooth, setSmooth] = React.useState(true);
+  const [showStats, setShowStats] = React.useState(false);
+  // Fullscreen: the program fills the screen; People floats the cameras
+  // over it. Real fullscreen where the browser allows it on an element; on
+  // a phone it fills the window instead.
+  const stageRef = React.useRef<HTMLDivElement>(null);
+  const [immersive, setImmersive] = React.useState(false);
+  const [showPeople, setShowPeople] = React.useState(true);
+  const enterFullscreen = () => {
+    setImmersive(true);
+    stageRef.current?.requestFullscreen?.().catch(() => {});
+  };
+  const exitFullscreen = () => {
+    setImmersive(false);
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  };
+  React.useEffect(() => {
+    if (!immersive) return;
+    const onChange = () => {
+      // Esc (or the browser's own exit) left real fullscreen.
+      if (!document.fullscreenElement) setImmersive(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setImmersive(false);
+    };
+    document.addEventListener("fullscreenchange", onChange);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("fullscreenchange", onChange);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [immersive]);
   const [voices, setVoices] = React.useState<Map<string, MediaStream>>(() => new Map());
   const onVoice = React.useCallback((path: string, stream: MediaStream | null) => {
     setVoices((cur) => {
@@ -244,9 +404,20 @@ export function LiveRoomView({
         {actions}
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-3 p-3 lg:flex-row">
+      <div
+        ref={stageRef}
+        className={cn(
+          "flex min-h-0 flex-1 flex-col gap-3 p-3 lg:flex-row",
+          immersive && "fixed inset-0 z-[60] block bg-black p-0",
+        )}
+      >
         {/* Program */}
-        <div className="relative flex min-h-[200px] flex-1 items-center justify-center overflow-hidden rounded-lg border border-border bg-black">
+        <div
+          className={cn(
+            "relative flex min-h-[200px] flex-1 items-center justify-center overflow-hidden rounded-lg border border-border bg-black",
+            immersive && "absolute inset-0 rounded-none border-0",
+          )}
+        >
           {!room ? (
             <Loader2 className="h-5 w-5 animate-spin text-white/60" />
           ) : program ? (
@@ -258,6 +429,8 @@ export function LiveRoomView({
               muted={!soundOn || programMuted}
               tokenInQuery={guest}
               program
+              bufferMs={smooth ? 350 : 0}
+              showStats={showStats}
               className="absolute inset-0"
             />
           ) : (
@@ -285,6 +458,55 @@ export function LiveRoomView({
               {programMuted ? "Program muted" : "Program"}
             </button>
           )}
+          {program && (
+            <div className="absolute right-3 bottom-3 flex gap-1.5">
+              <button
+                type="button"
+                onClick={() => setSmooth((v) => !v)}
+                title={
+                  smooth
+                    ? "Smooth: a short buffer rides out network hiccups. Click for the lowest delay."
+                    : "Live: lowest delay, more sensitive to network hiccups. Click for smooth playback."
+                }
+                className="rounded-full bg-black/60 px-2.5 py-1 text-[11px] text-white hover:bg-black/80"
+              >
+                {smooth ? "Smooth" : "Low delay"}
+              </button>
+              {immersive && (
+                <button
+                  type="button"
+                  onClick={() => setShowPeople((v) => !v)}
+                  aria-pressed={showPeople}
+                  title={showPeople ? "Hide the cameras" : "Show the cameras over the picture"}
+                  className={cn(
+                    "flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] text-white hover:bg-black/80",
+                    showPeople ? "bg-accent/80" : "bg-black/60",
+                  )}
+                >
+                  <Users className="h-3.5 w-3.5" />
+                  People
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={immersive ? exitFullscreen : enterFullscreen}
+                aria-label={immersive ? "Exit fullscreen" : "Fullscreen"}
+                title={immersive ? "Exit fullscreen (Esc)" : "Fullscreen"}
+                className="flex items-center rounded-full bg-black/60 px-2 py-1 text-white hover:bg-black/80"
+              >
+                {immersive ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowStats((v) => !v)}
+                aria-pressed={showStats}
+                title="Connection stats"
+                className={cn("rounded-full px-2.5 py-1 text-[11px] text-white hover:bg-black/80", showStats ? "bg-accent/80" : "bg-black/60")}
+              >
+                Stats
+              </button>
+            </div>
+          )}
           {program && !soundOn && (
             <button
               type="button"
@@ -296,8 +518,16 @@ export function LiveRoomView({
           )}
         </div>
 
-        {/* People */}
-        <div className="flex shrink-0 gap-3 overflow-x-auto lg:w-72 lg:flex-col lg:overflow-y-auto lg:overflow-x-visible">
+        {/* People. In fullscreen they float over the picture, or are hidden
+            (still mounted, so voices keep playing). */}
+        <div
+          className={cn(
+            "flex shrink-0 gap-3 overflow-x-auto lg:w-72 lg:flex-col lg:overflow-y-auto lg:overflow-x-visible",
+            immersive &&
+              "absolute right-4 top-12 z-10 w-44 flex-col overflow-y-auto overflow-x-visible max-h-[calc(100%-5rem)] sm:w-56 lg:w-56 [&>div]:w-full [&>div]:shadow-2xl",
+            immersive && !showPeople && "hidden",
+          )}
+        >
           <div className="relative aspect-video w-48 shrink-0 overflow-hidden rounded-lg border border-border bg-bg-secondary lg:w-full">
             {camera ? (
               <>
