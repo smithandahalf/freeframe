@@ -42,7 +42,7 @@ describe('the uploads panel beside the sidebar', () => {
     useUploadStore.setState({ files: [], panelOpen: true, historyLoaded: true, historyHasMore: false })
     render(<DashboardLayout><div>page</div></DashboardLayout>)
 
-    expect(panelBox().className).toContain('[--ff-left:52px]')
+    expect(panelBox().className).toContain('md:[--ff-left:52px]')
     expect(panelBox().className).not.toContain('md:[--ff-left:220px]')
   })
 
@@ -55,17 +55,16 @@ describe('the uploads panel beside the sidebar', () => {
     expect(panelBox().className).toContain('md:[--ff-left:220px]')
   })
 
-  it('keeps the collapsed offset as the base, so a phone never loses the panel', () => {
-    // The panel is a hard 380px. 220 + 380 is wider than a phone, the page
-    // root does not scroll sideways, and there is no gesture that reaches what
-    // falls off -- so with the offset ungated the close button and the whole
-    // tab bar sit outside the screen with only a backdrop tap to escape.
+  it('starts at the screen edge on a phone, so it never runs off the side', () => {
+    // There is no rail below md (a tab bar takes its place), and the panel is
+    // at most the screen wide, so its close button is always on screen.
     useUploadStore.setState({ files: [], panelOpen: true, historyLoaded: true, historyHasMore: false })
     render(<DashboardLayout><div>page</div></DashboardLayout>)
 
     fireEvent.click(screen.getByText('toggle'))
 
-    expect(panelBox().className).toContain('[--ff-left:52px]')
+    expect(panelBox().className).toContain('[--ff-left:0px]')
+    expect(panelBox().className).toContain('w-[min(380px,100vw)]')
   })
 })
 

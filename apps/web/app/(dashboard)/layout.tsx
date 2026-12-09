@@ -77,6 +77,7 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
         <Sidebar
           collapsed={sidebarCollapsed}
           onToggle={() => setSidebarCollapsed((c) => !c)}
+          hideMobileBar={isAssetViewer}
         />
       )}
 
@@ -84,7 +85,9 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
       <main
         className={cn(
           "flex flex-1 flex-col overflow-hidden transition-[margin] duration-200 ease-spring",
-          isSettings ? "ml-0" : sidebarCollapsed ? "ml-[52px]" : "ml-[220px]",
+          isSettings ? "ml-0" : sidebarCollapsed ? "md:ml-[52px]" : "md:ml-[220px]",
+          // Room for the phone tab bar.
+          !isSettings && !isAssetViewer && "max-md:pb-[calc(3.5rem+env(safe-area-inset-bottom))]",
         )}
       >
         {!isAssetViewer && !isSettings && <Header onSearchOpen={() => setCommandOpen(true)} />}
@@ -109,7 +112,7 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
           this one back would restore the send-button collision on exactly the
           widths where the composer is hardest to hit. */}
       {!isAssetViewer && (
-        <PoweredByBadge className="fixed bottom-safe right-safe [--ff-bottom:1rem] [--ff-right:1rem] z-20 rounded-full border border-border bg-bg-elevated/90 px-3 py-1.5 shadow-lg backdrop-blur-sm" />
+        <PoweredByBadge className="fixed bottom-safe right-safe [--ff-bottom:1rem] max-md:[--ff-bottom:4.5rem] [--ff-right:1rem] z-20 rounded-full border border-border bg-bg-elevated/90 px-3 py-1.5 shadow-lg backdrop-blur-sm" />
       )}
 
       <UploadsPanel railCollapsed={sidebarCollapsed} />

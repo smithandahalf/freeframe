@@ -29,9 +29,13 @@ function mediaContexts(property: string, offset: string): (string | null)[] {
 }
 
 describe('the notification drawer offsets in compiled CSS', () => {
-  it('emits both collapsed offsets unconditionally', () => {
-    expect(mediaContexts('--ff-left', '52px')).toContain(null)
-    expect(mediaContexts('left', '52px')).toContain(null)
+  it('emits the collapsed rail offsets only from md up, and 0 below', () => {
+    for (const property of ['--ff-left', 'left']) {
+      const contexts = mediaContexts(property, '52px')
+      expect(contexts).toContain('@media (min-width: 768px)')
+      expect(contexts).not.toContain(null)
+    }
+    expect(mediaContexts('--ff-left', '0px')).toContain(null)
   })
 
   it('emits both expanded offsets only from md up', () => {
