@@ -59,9 +59,9 @@ export function SortPopoverView<K extends string>({
   return (
     <Popover.Root>
       <Popover.Trigger asChild>
-        <button className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-sm text-text-secondary hover:text-text-primary hover:bg-white/5 transition-colors">
+        <button className="flex shrink-0 items-center gap-1.5 whitespace-nowrap px-2.5 py-1.5 rounded-md text-sm text-text-secondary hover:text-text-primary hover:bg-white/5 transition-colors">
           <ArrowUpDown className="h-4 w-4" />
-          <span>Sorted by</span>
+          <span className="hidden sm:inline">Sorted by</span>
           <span className="text-text-primary font-medium">{activeLabel}</span>
         </button>
       </Popover.Trigger>

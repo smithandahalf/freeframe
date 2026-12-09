@@ -62,9 +62,14 @@ export function AppearancePopoverFrame({ children }: { children: React.ReactNode
   return (
     <Popover.Root>
       <Popover.Trigger asChild>
-        <button className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-sm text-text-secondary hover:text-text-primary hover:bg-white/5 transition-colors">
+        <button
+          aria-label="Appearance"
+          title="Appearance"
+          className="flex shrink-0 items-center gap-1.5 px-2.5 py-1.5 rounded-md text-sm text-text-secondary hover:text-text-primary hover:bg-white/5 transition-colors"
+        >
           <SlidersHorizontal className="h-4 w-4" />
-          Appearance
+          {/* On a phone the toolbar has no room for the word. */}
+          <span className="hidden sm:inline">Appearance</span>
         </button>
       </Popover.Trigger>
 
