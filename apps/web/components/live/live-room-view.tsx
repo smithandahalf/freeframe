@@ -7,10 +7,11 @@
  */
 import * as React from "react";
 import Link from "next/link";
-import { ArrowLeft, Loader2, Mic, MicOff, Radio, Video, VideoOff, Volume2, VolumeX } from "lucide-react";
+import { ArrowLeft, AudioLines, Loader2, Mic, MicOff, Radio, Video, VideoOff, Volume2, VolumeX } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { publish, watch, type LiveRoom, type LiveSession, type LiveStream } from "@/lib/live";
+import { useDucking } from "@/lib/live-ducking";
 
 /** One incoming stream, reconnecting while it is shown. */
 export function LiveVideo({
@@ -20,6 +21,8 @@ export function LiveVideo({
   muted,
   className,
   tokenInQuery = false,
+  onStream,
+  program = false,
 }: {
   path: string;
   token: string;
@@ -27,8 +30,16 @@ export function LiveVideo({
   muted: boolean;
   className?: string;
   tokenInQuery?: boolean;
+  /** The incoming stream once it arrives (null when this tile goes away). */
+  onStream?: (path: string, stream: MediaStream | null) => void;
+  /** The program feed: marked for the ducking loop (lib/live-ducking). */
+  program?: boolean;
 }) {
   const videoRef = React.useRef<HTMLVideoElement>(null);
+  const onStreamRef = React.useRef(onStream);
+  React.useEffect(() => {
+    onStreamRef.current = onStream;
+  });
   const [state, setState] = React.useState<"connecting" | "live" | "retrying">("connecting");
 
   React.useEffect(() => {
@@ -39,6 +50,7 @@ export function LiveVideo({
     const start = async () => {
       try {
         session = await watch(path, token, iceServers, (stream) => {
+          onStreamRef.current?.(path, stream);
           if (videoRef.current && videoRef.current.srcObject !== stream) {
             videoRef.current.srcObject = stream;
             videoRef.current.play().catch(() => {});
@@ -68,12 +80,20 @@ export function LiveVideo({
       stopped = true;
       clearTimeout(timer);
       session?.close();
+      onStreamRef.current?.(path, null);
     };
   }, [path, token, iceServers, tokenInQuery]);
 
   return (
     <div className={cn("relative overflow-hidden bg-black", className)}>
-      <video ref={videoRef} autoPlay playsInline muted={muted} className="h-full w-full object-contain" />
+      <video
+        ref={videoRef}
+        autoPlay
+        playsInline
+        muted={muted}
+        data-live-program={program ? "" : undefined}
+        className="h-full w-full object-contain"
+      />
       {state !== "live" && (
         <div className="absolute inset-0 flex items-center justify-center gap-2 text-xs text-white/70">
           <Loader2 className="h-4 w-4 animate-spin" />
@@ -104,6 +124,23 @@ export function LiveRoomView({
   const cams = streams.filter((s) => s.kind === "cam" && s.path !== room?.my_cam.slice(1));
 
   const [soundOn, setSoundOn] = React.useState(false);
+  // Ducking: the program dips while anyone else is talking (lib/live-ducking).
+  const [duckOn, setDuckOn] = React.useState(true);
+  const [duckLevel, setDuckLevel] = React.useState(0.25);
+  // The program alone, muted for me: for whoever runs OBS, who already hears
+  // the Avid in their headphones and would otherwise hear it twice.
+  const [programMuted, setProgramMuted] = React.useState(false);
+  const [voices, setVoices] = React.useState<Map<string, MediaStream>>(() => new Map());
+  const onVoice = React.useCallback((path: string, stream: MediaStream | null) => {
+    setVoices((cur) => {
+      if (stream ? cur.get(path) === stream : !cur.has(path)) return cur;
+      const next = new Map(cur);
+      if (stream) next.set(path, stream);
+      else next.delete(path);
+      return next;
+    });
+  }, []);
+  const ducking = useDucking({ enabled: duckOn && soundOn && !programMuted, level: duckLevel, voices });
   const [camera, setCamera] = React.useState<MediaStream | null>(null);
   const [micOn, setMicOn] = React.useState(true);
   const [camOn, setCamOn] = React.useState(true);
@@ -174,6 +211,36 @@ export function LiveRoomView({
           {soundOn ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
           <span className="hidden sm:inline">{soundOn ? "Sound on" : "Sound off"}</span>
         </Button>
+        <div
+          className={cn(
+            "flex items-center gap-1.5 rounded-md border border-border h-8 px-2 text-xs",
+            duckOn ? "text-text-primary" : "text-text-tertiary",
+          )}
+          title="Turn the program down while someone is talking"
+        >
+          <button
+            type="button"
+            onClick={() => setDuckOn((v) => !v)}
+            aria-pressed={duckOn}
+            className="flex items-center gap-1.5 font-medium"
+          >
+            <AudioLines className={cn("h-4 w-4", ducking && "text-accent")} />
+            <span className="hidden sm:inline">Duck</span>
+          </button>
+          {duckOn && (
+            <select
+              value={duckLevel}
+              onChange={(e) => setDuckLevel(Number(e.target.value))}
+              aria-label="How far to turn the program down"
+              className="bg-transparent text-xs text-text-secondary focus:outline-none"
+            >
+              <option value={0.5}>−6 dB</option>
+              <option value={0.25}>−12 dB</option>
+              <option value={0.125}>−18 dB</option>
+              <option value={0.05}>−26 dB</option>
+            </select>
+          )}
+        </div>
         {actions}
       </div>
 
@@ -188,8 +255,9 @@ export function LiveRoomView({
               path={`/${program.path}`}
               token={room.token}
               iceServers={iceServers}
-              muted={!soundOn}
+              muted={!soundOn || programMuted}
               tokenInQuery={guest}
+              program
               className="absolute inset-0"
             />
           ) : (
@@ -204,6 +272,18 @@ export function LiveRoomView({
             <span className="absolute left-3 top-3 rounded bg-status-error px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-white">
               LIVE
             </span>
+          )}
+          {program && soundOn && (
+            <button
+              type="button"
+              onClick={() => setProgramMuted((v) => !v)}
+              aria-pressed={programMuted}
+              title={programMuted ? "Hear the program feed again" : "Mute just the program feed for me (keep hearing people)"}
+              className="absolute right-3 top-3 flex items-center gap-1.5 rounded-full bg-black/60 px-2.5 py-1 text-[11px] text-white hover:bg-black/80"
+            >
+              {programMuted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+              {programMuted ? "Program muted" : "Program"}
+            </button>
           )}
           {program && !soundOn && (
             <button
@@ -269,7 +349,7 @@ export function LiveRoomView({
           {room &&
             cams.map((cam) => (
               <div key={cam.path} className="relative aspect-video w-48 shrink-0 overflow-hidden rounded-lg border border-border lg:w-full">
-                <LiveVideo path={`/${cam.path}`} token={room.token} iceServers={iceServers} muted={!soundOn} tokenInQuery={guest} className="h-full w-full" />
+                <LiveVideo path={`/${cam.path}`} token={room.token} iceServers={iceServers} muted={!soundOn} tokenInQuery={guest} onStream={onVoice} className="h-full w-full" />
                 <span className="absolute bottom-1.5 left-1.5 rounded bg-black/60 px-1.5 py-0.5 text-[11px] text-white">{cam.name}</span>
               </div>
             ))}
