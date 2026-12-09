@@ -128,6 +128,10 @@ export function LiveVideo({
   });
   const wantStats = showStats || Boolean(onStats);
   const [state, setState] = React.useState<"connecting" | "live" | "retrying">("connecting");
+  // Failed attempts in a row. Signalling works over the normal web
+  // connection, so a network that blocks the media port shows up as the
+  // connection failing again and again; past a few, say so.
+  const [failures, setFailures] = React.useState(0);
   const sessionRef = React.useRef<LiveSession | null>(null);
   const bufferRef = React.useRef(bufferMs);
   const [stats, setStats] = React.useState<LiveStats | null>(null);
@@ -145,6 +149,7 @@ export function LiveVideo({
     let grace: ReturnType<typeof setTimeout> | undefined;
 
     const restart = (delay: number) => {
+      setFailures((n) => n + 1);
       clearTimeout(grace);
       session?.close();
       sessionRef.current = null;
@@ -179,10 +184,14 @@ export function LiveVideo({
               const now = session?.pc.connectionState;
               if (!stopped && (now === "disconnected" || now === "failed")) restart(500);
             }, 4000);
-          } else if (s === "connected") clearTimeout(grace);
+          } else if (s === "connected") {
+            clearTimeout(grace);
+            setFailures(0);
+          }
         });
       } catch {
         if (stopped) return;
+        setFailures((n) => n + 1);
         setState("retrying");
         timer = setTimeout(start, 3000);
       }
@@ -245,7 +254,16 @@ export function LiveVideo({
           </div>
         </div>
       )}
-      {state !== "live" && (
+      {state !== "live" && failures >= 3 ? (
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 p-4 text-center text-xs text-white/80">
+          <Loader2 className="h-4 w-4 animate-spin" />
+          <p>Can&apos;t get the video through on this network.</p>
+          <p className="text-white/50">
+            Some Wi-Fi and mobile networks block video calls. Try switching between Wi-Fi and mobile data; this keeps
+            retrying.
+          </p>
+        </div>
+      ) : state !== "live" && (
         <div className="absolute inset-0 flex items-center justify-center gap-2 text-xs text-white/70">
           <Loader2 className="h-4 w-4 animate-spin" />
           {state === "connecting" ? "Connecting…" : "Reconnecting…"}

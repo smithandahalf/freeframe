@@ -42,7 +42,9 @@ webrtc: yes
 webrtcAddress: :8889
 webrtcEncryption: no            # TLS ends at Cloudflare/Traefik
 webrtcLocalUDPAddress: :8189
-webrtcLocalTCPAddress: ''
+# The same port over TCP, for networks that block UDP (some carriers, work
+# and hotel Wi-Fi): browsers fall back to it when UDP doesn't get through.
+webrtcLocalTCPAddress: :8189
 # The container's own addresses are on Docker's bridge, useless to anyone
 # outside; the reachable hosts come from MTX_WEBRTCADDITIONALHOSTS.
 webrtcIPsFromInterfaces: no
