@@ -2,12 +2,13 @@
 
 import * as React from 'react'
 import useSWR from 'swr'
-import { Captions, Download, FileText, Loader2, RefreshCw, Search, Sparkles } from 'lucide-react'
+import { Captions, Download, FileText, Loader2, RefreshCw, Search, Sparkles, Users } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import { cn, formatTimecode } from '@/lib/utils'
 import { useReviewStore } from '@/stores/review-store'
 import { useCaptionsStore } from '@/stores/captions-store'
-import { downloadCaptions, segmentAt, transcriptKey, TRANSCRIPT_LANGUAGES, type Transcript } from '@/lib/transcripts'
+import { downloadCaptions, segmentAt, speakerColor, transcriptKey, TRANSCRIPT_LANGUAGES, type Transcript } from '@/lib/transcripts'
+import type { AssetResponse } from '@/types'
 
 interface TranscriptPanelProps {
   assetId: string
@@ -38,6 +39,18 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
   const seekTo = useReviewStore((s) => s.seekTo)
   const { showCaptions, setShowCaptions, transcriptLanguage, setTranscriptLanguage } = useCaptionsStore()
   const [query, setQuery] = React.useState('')
+  const [speakerFilter, setSpeakerFilter] = React.useState('')
+  const [scriptId, setScriptId] = React.useState('')
+  const projectId = useReviewStore((s) => s.currentAsset?.project_id)
+  // PDFs in this project, to pick a script from. Fetched only for editors.
+  const { data: projectAssets } = useSWR<AssetResponse[]>(
+    canRequest && projectId ? `/projects/${projectId}/assets` : null,
+    (k: string) => api.get<AssetResponse[]>(k),
+  )
+  const scripts = React.useMemo(
+    () => (projectAssets ?? []).filter((a) => a.asset_type === 'document'),
+    [projectAssets],
+  )
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
   const listRef = React.useRef<HTMLDivElement>(null)
@@ -49,7 +62,9 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
     return segments
       .map((s, i) => ({ ...s, i }))
       .filter((s) => !q || s.text.toLowerCase().includes(q))
-  }, [segments, query])
+      .filter((s) => !speakerFilter || (speakerFilter === '-' ? !s.speaker : s.speaker === speakerFilter))
+  }, [segments, query, speakerFilter])
+  const speakers = data?.speakers ?? []
 
   // Keep the line being spoken in view, unless the reader is searching.
   React.useEffect(() => {
@@ -70,10 +85,39 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
     }
   }
 
+  async function matchSpeakers() {
+    const chosen = scriptId || data?.script_asset_id || scripts[0]?.id
+    if (!chosen) return
+    setBusy(true)
+    setError(null)
+    try {
+      await mutate(await api.post<Transcript>(`${key}/speakers`, { script_asset_id: chosen }), { revalidate: false })
+    } catch (err) {
+      setError(err instanceof ApiError ? err.detail : 'Could not match speakers.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function setSpeaker(index: number, value: string) {
+    let name: string | null = value
+    if (value === '__other') {
+      name = window.prompt('Speaker name')?.trim() || null
+      if (!name) return
+    }
+    if (value === '__none') name = null
+    setError(null)
+    try {
+      await mutate(await api.patch<Transcript>(`${key}/segments/${index}`, { speaker: name }), { revalidate: false })
+    } catch (err) {
+      setError(err instanceof ApiError ? err.detail : 'Could not change the speaker.')
+    }
+  }
+
   async function exportAs(format: 'srt' | 'vtt') {
     setError(null)
     try {
-      await downloadCaptions(assetId, versionId, format)
+      await downloadCaptions(assetId, versionId, format, speakers.length > 0)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Export failed')
     }
@@ -190,6 +234,42 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
           {languagePicker}
           {requestButton}
         </div>
+        {!partial && canRequest && scripts.length > 0 && (
+          <div className="flex items-center gap-1.5">
+            <Users className="h-3.5 w-3.5 text-text-tertiary shrink-0" />
+            <select
+              value={scriptId || data?.script_asset_id || scripts[0]?.id || ''}
+              onChange={(e) => setScriptId(e.target.value)}
+              aria-label="Script to match speakers against"
+              className="h-7 min-w-0 flex-1 rounded bg-bg-tertiary border border-border px-1.5 text-xs text-text-primary focus:outline-none focus:border-accent"
+            >
+              {scripts.map((s) => (
+                <option key={s.id} value={s.id}>{s.name}</option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={matchSpeakers}
+              disabled={busy}
+              title="Label each line with the script character it best matches"
+              className="h-7 px-2 rounded text-xs font-medium border border-border text-text-secondary hover:bg-bg-hover disabled:opacity-50 shrink-0"
+            >
+              {speakers.length ? 'Match again' : 'Match speakers'}
+            </button>
+          </div>
+        )}
+        {speakers.length > 0 && (
+          <select
+            value={speakerFilter}
+            onChange={(e) => setSpeakerFilter(e.target.value)}
+            aria-label="Show lines by speaker"
+            className="h-7 w-full rounded bg-bg-tertiary border border-border px-1.5 text-xs text-text-primary focus:outline-none focus:border-accent"
+          >
+            <option value="">All speakers</option>
+            {speakers.map((n) => <option key={n} value={n}>{n}</option>)}
+            <option value="-">Unlabelled</option>
+          </select>
+        )}
         {error && <p className="text-xs text-red-400">{error}</p>}
         {query && (
           <p className="text-[11px] text-text-tertiary">
@@ -199,19 +279,49 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
       </div>
       <div ref={listRef} className="flex-1 overflow-y-auto px-2 pb-4">
         {shown.map((s) => (
-          <button
+          <div
             key={s.i}
-            type="button"
             data-seg={s.i}
-            onClick={() => seekTo(s.start)}
             className={cn(
-              'w-full text-left flex gap-3 px-2 py-1.5 rounded-md text-[13px] leading-snug transition-colors',
+              'rounded-md transition-colors',
               s.i === active ? 'bg-accent/15 text-text-primary' : 'text-text-secondary hover:bg-bg-hover',
             )}
           >
-            <span className="shrink-0 w-[68px] font-mono text-[11px] text-text-tertiary pt-0.5">{formatTimecode(s.start)}</span>
-            <span>{highlight(s.text, query.trim())}</span>
-          </button>
+            {(s.speaker || (canRequest && speakers.length > 0)) && (
+              <div className="px-2 pt-1.5 flex items-center gap-1 text-[11px] font-semibold">
+                {canRequest ? (
+                  <select
+                    value={s.speaker ?? '__none'}
+                    onChange={(e) => setSpeaker(s.i, e.target.value)}
+                    aria-label="Speaker of this line"
+                    title={s.speaker_confidence !== undefined && s.speaker_confidence < 1
+                      ? `Best guess from the script (${Math.round(s.speaker_confidence * 100)}% match)` : undefined}
+                    className="bg-transparent border-none p-0 pr-1 cursor-pointer focus:outline-none"
+                    style={{ color: s.speaker ? speakerColor(s.speaker) : undefined, opacity: s.speaker && (s.speaker_confidence ?? 1) < 0.75 ? 0.7 : 1 }}
+                  >
+                    <option value="__none">Unknown</option>
+                    {[...new Set([...(s.speaker ? [s.speaker] : []), ...speakers])].map((n) => (
+                      <option key={n} value={n}>{n}</option>
+                    ))}
+                    <option value="__other">Other…</option>
+                  </select>
+                ) : (
+                  <span style={{ color: speakerColor(s.speaker!) }}>{s.speaker}</span>
+                )}
+                {s.speaker && (s.speaker_confidence ?? 1) < 0.75 && (
+                  <span className="text-text-tertiary font-normal" title="Best guess: check it">?</span>
+                )}
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => seekTo(s.start)}
+              className="w-full text-left flex gap-3 px-2 py-1.5 text-[13px] leading-snug"
+            >
+              <span className="shrink-0 w-[68px] font-mono text-[11px] text-text-tertiary pt-0.5">{formatTimecode(s.start)}</span>
+              <span>{highlight(s.text, query.trim())}</span>
+            </button>
+          </div>
         ))}
         {shown.length === 0 && <p className="text-xs text-text-tertiary text-center py-6">Nothing matches.</p>}
       </div>
@@ -238,6 +348,11 @@ export function CaptionsOverlay({ assetId, versionId }: { assetId: string; versi
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-[8%] flex justify-center px-6 z-10">
       <span className="max-w-[80%] text-center text-white text-base md:text-lg leading-snug px-3 py-1 rounded bg-black/70 [text-wrap:balance]">
+        {data.segments[i].speaker && (
+          <span className="font-semibold mr-1.5" style={{ color: speakerColor(data.segments[i].speaker!) }}>
+            {data.segments[i].speaker}:
+          </span>
+        )}
         {data.segments[i].text}
       </span>
     </div>

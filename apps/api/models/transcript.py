@@ -47,6 +47,11 @@ class Transcript(Base):
     # The segments joined, for search.
     text: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # The script (a document asset) speakers were matched against, if any.
+    # Segments then carry "speaker" and "speaker_confidence".
+    script_asset_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("assets.id", ondelete="SET NULL"), nullable=True,
+    )
     # 0..1 while the worker sends lines back window by window; NULL otherwise.
     progress: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     requested_by: Mapped[Optional[uuid.UUID]] = mapped_column(
