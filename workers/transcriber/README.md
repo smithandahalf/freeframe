@@ -36,7 +36,7 @@ Transcript panel.
 | Where | Setting | Default |
 | --- | --- | --- |
 | NAS `.env.prod` | `WHISPER_MODEL` | `large-v3-turbo` (also `tiny` … `large-v3`) |
-| NAS `.env.prod` | `WHISPER_LANGUAGE` | empty = detect |
+| NAS `.env.prod` | `WHISPER_LANGUAGE` | `en` (`auto` = detect; the Transcript tab can pick per run) |
 | NAS `.env.prod` | `TRANSCRIPTION_AUTO` | `true` |
 | NAS `.env.prod` | `TRANSCRIPTION_TIMEOUT_MINUTES` | `360` |
 | Mac `~/.freeframe-transcriber.env` | `WHISPER_BACKEND` | `mlx` on Apple Silicon |

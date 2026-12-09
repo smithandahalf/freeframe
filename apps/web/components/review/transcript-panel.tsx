@@ -7,7 +7,7 @@ import { api, ApiError } from '@/lib/api'
 import { cn, formatTimecode } from '@/lib/utils'
 import { useReviewStore } from '@/stores/review-store'
 import { useCaptionsStore } from '@/stores/captions-store'
-import { downloadCaptions, segmentAt, transcriptKey, type Transcript } from '@/lib/transcripts'
+import { downloadCaptions, segmentAt, transcriptKey, TRANSCRIPT_LANGUAGES, type Transcript } from '@/lib/transcripts'
 
 interface TranscriptPanelProps {
   assetId: string
@@ -36,7 +36,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
   })
   const playheadTime = useReviewStore((s) => s.playheadTime)
   const seekTo = useReviewStore((s) => s.seekTo)
-  const { showCaptions, setShowCaptions } = useCaptionsStore()
+  const { showCaptions, setShowCaptions, transcriptLanguage, setTranscriptLanguage } = useCaptionsStore()
   const [query, setQuery] = React.useState('')
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
@@ -62,7 +62,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
     setBusy(true)
     setError(null)
     try {
-      await mutate(await api.post<Transcript>(key), { revalidate: false })
+      await mutate(await api.post<Transcript>(key, { language }), { revalidate: false })
     } catch (err) {
       setError(err instanceof ApiError ? err.detail : 'Could not start the transcription.')
     } finally {
@@ -88,6 +88,22 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
   }
 
   const status = data?.status ?? 'none'
+  // The person's last pick, else the server's default, else English.
+  const language = transcriptLanguage ?? data?.default_language ?? 'en'
+  const languagePicker = canRequest && data?.enabled && (
+    <select
+      value={language}
+      onChange={(e) => setTranscriptLanguage(e.target.value)}
+      disabled={busy || status === 'queued'}
+      aria-label="Transcription language"
+      title="Language to transcribe in"
+      className="h-8 max-w-[150px] rounded-md bg-bg-tertiary border border-border px-2 text-xs text-text-primary focus:outline-none focus:border-accent disabled:opacity-50"
+    >
+      {TRANSCRIPT_LANGUAGES.map((l) => (
+        <option key={l.code} value={l.code}>{l.label}</option>
+      ))}
+    </select>
+  )
   const requestButton = canRequest && data?.enabled && (
     <button
       type="button"
@@ -117,7 +133,10 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
             {data?.enabled ? 'No transcript for this version yet.' : 'Transcription is not set up on this server.'}
           </p>
         )}
-        {requestButton}
+        <div className="flex items-center gap-2">
+          {languagePicker}
+          {requestButton}
+        </div>
         {error && <p className="text-xs text-red-400">{error}</p>}
       </div>
     )
@@ -155,6 +174,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
             <Download className="h-3.5 w-3.5" /> VTT
           </button>
           <span className="flex-1" />
+          {languagePicker}
           {requestButton}
         </div>
         {error && <p className="text-xs text-red-400">{error}</p>}
