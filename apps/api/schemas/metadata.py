@@ -23,6 +23,14 @@ class MetadataFieldResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class MetadataFieldUpdate(BaseModel):
+    """Only the fields sent change. The type cannot change: stored values
+    would no longer fit it."""
+    name: Optional[str] = Field(default=None, min_length=1, max_length=255)
+    options: Optional[list[str]] = None
+    required: Optional[bool] = None
+
+
 class AssetMetadataSet(BaseModel):
     field_id: uuid.UUID
     value: Optional[Any] = None
@@ -37,6 +45,11 @@ class AssetMetadataResponse(BaseModel):
 
 class CollectionCreate(BaseModel):
     name: str = Field(max_length=255)
+    filter_rules: Optional[dict] = None
+
+
+class CollectionUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=255)
     filter_rules: Optional[dict] = None
 
 

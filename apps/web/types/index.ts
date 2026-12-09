@@ -31,7 +31,7 @@ export type ActivityAction =
 
 export type FileType = "image" | "audio" | "video" | "document";
 
-export type MetadataFieldType = "text" | "number" | "date" | "select" | "multi_select";
+export type MetadataFieldType = "text" | "number" | "date" | "select" | "multi_select" | "url" | "boolean";
 
 export type WatermarkPosition = "center" | "corner" | "tiled";
 
@@ -581,6 +581,9 @@ export interface Collection {
   id: string;
   project_id: string;
   name: string;
+  /** Fork: how many assets the view matches now. */
+  asset_count?: number;
+  is_smart?: boolean;
   description: string | null;
   filter_rules: Record<string, unknown> | null;
   created_by: string;

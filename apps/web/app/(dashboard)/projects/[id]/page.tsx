@@ -20,6 +20,7 @@ import {
   MoreHorizontal,
   Users,
   Settings,
+  ListFilter,
 } from "lucide-react";
 import { cn, formatRelativeTime, formatBytes } from "@/lib/utils";
 import { api, ApiError } from "@/lib/api";
@@ -951,6 +952,15 @@ export default function ProjectDetailPage() {
               }}
               actions={
                 <>
+                  <Button variant="secondary" size="sm" asChild>
+                    <Link
+                      href={`/projects/${projectId}/collections`}
+                      aria-label="Saved views"
+                      title="Saved views: assets grouped by status and custom fields"
+                    >
+                      <ListFilter className="h-4 w-4" />
+                    </Link>
+                  </Button>
                   {canManageMembers && (
                     <>
                       <Button variant="secondary" size="sm" asChild>

@@ -18,6 +18,8 @@ from ..schemas.metadata import (
     AssetMetadataSet,
     CollectionCreate,
     CollectionResponse,
+    CollectionUpdate,
+    MetadataFieldUpdate,
     CollectionShareCreate,
     CollectionShareResponse,
     MetadataFieldCreate,
@@ -25,6 +27,7 @@ from ..schemas.metadata import (
 )
 from ..services.permissions import require_project_role
 from ..services.search import escape_like
+from ..services.smart_filter import RuleError, apply_rules, clean_value, validate_rules
 
 router = APIRouter(tags=["metadata"])
 
@@ -38,20 +41,33 @@ def _get_project_for_asset(db: Session, asset_id: uuid.UUID) -> uuid.UUID:
     return asset.project_id
 
 
+def _project_fields(db: Session, project_id: uuid.UUID) -> dict:
+    return {
+        f.id: f for f in db.query(MetadataField).filter(
+            MetadataField.project_id == project_id,
+            MetadataField.deleted_at.is_(None),
+        ).all()
+    }
+
+
 def _apply_smart_filter(db: Session, project_id: uuid.UUID, rules: dict):
     q = db.query(Asset).filter(
         Asset.project_id == project_id,
         Asset.deleted_at.is_(None),
     )
-    if rules and "status" in rules:
-        q = q.filter(Asset.status == rules["status"])
-    if rules and "asset_type" in rules:
-        q = q.filter(Asset.asset_type == rules["asset_type"])
-    if rules and "name_contains" in rules:
-        # Escape wildcards: a smart collection saved with name_contains="%"
-        # would otherwise match every asset in the project.
-        q = q.filter(Asset.name.ilike(f"%{escape_like(str(rules['name_contains']))}%"))
-    return q
+    try:
+        return apply_rules(q, rules, _project_fields(db, project_id))
+    except RuleError:
+        # A rule that no longer applies (its field was deleted) matches nothing
+        # rather than everything.
+        return q.filter(Asset.id.is_(None))
+
+
+def _checked_rules(db: Session, project_id: uuid.UUID, rules: Optional[dict]) -> dict:
+    try:
+        return validate_rules(rules, _project_fields(db, project_id))
+    except RuleError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
 
 
 def _is_smart(collection: Collection) -> bool:
@@ -100,14 +116,67 @@ def create_metadata_field(
     if existing:
         raise HTTPException(status_code=409, detail="A metadata field with this name already exists")
 
+    options = _clean_options(body.field_type, body.options)
     field = MetadataField(
         project_id=project_id,
-        name=body.name,
+        name=body.name.strip(),
         field_type=body.field_type,
-        options=body.options,
+        options=options,
         required=body.required,
     )
     db.add(field)
+    db.commit()
+    db.refresh(field)
+    return field
+
+
+def _clean_options(field_type: str, options: Optional[list[str]]) -> Optional[list[str]]:
+    if field_type not in ("select", "multi_select"):
+        return None
+    cleaned = list(dict.fromkeys(o.strip() for o in (options or []) if o and o.strip()))
+    if not cleaned:
+        raise HTTPException(status_code=422, detail="A choice field needs at least one option")
+    if len(cleaned) > 200 or any(len(o) > 100 for o in cleaned):
+        raise HTTPException(status_code=422, detail="Up to 200 options of up to 100 characters")
+    return cleaned
+
+
+@router.patch(
+    "/projects/{project_id}/metadata-fields/{field_id}",
+    response_model=MetadataFieldResponse,
+)
+def update_metadata_field(
+    project_id: uuid.UUID,
+    field_id: uuid.UUID,
+    body: MetadataFieldUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Rename a field, change its options or whether it is required."""
+    require_project_role(db, project_id, current_user, ProjectRole.editor)
+    field = db.query(MetadataField).filter(
+        MetadataField.id == field_id,
+        MetadataField.project_id == project_id,
+        MetadataField.deleted_at.is_(None),
+    ).first()
+    if not field:
+        raise HTTPException(status_code=404, detail="Metadata field not found")
+    sent = body.model_fields_set
+    if "name" in sent and body.name:
+        name = body.name.strip()
+        clash = db.query(MetadataField).filter(
+            MetadataField.project_id == project_id,
+            MetadataField.name == name,
+            MetadataField.id != field_id,
+            MetadataField.deleted_at.is_(None),
+        ).first()
+        if clash:
+            raise HTTPException(status_code=409, detail="A metadata field with this name already exists")
+        field.name = name
+    if "options" in sent:
+        field.options = _clean_options(field.field_type.value, body.options)
+    if "required" in sent and body.required is not None:
+        field.required = body.required
     db.commit()
     db.refresh(field)
     return field
@@ -180,17 +249,26 @@ def set_asset_metadata(
                 detail=f"Metadata field {item.field_id} not found in this project",
             )
 
+        try:
+            value = clean_value(field, item.value)
+        except RuleError as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
+
         existing = db.query(AssetMetadata).filter(
             AssetMetadata.asset_id == asset_id,
             AssetMetadata.field_id == item.field_id,
         ).first()
-        if existing:
-            existing.value = item.value
+        if value is None:
+            # Cleared: no row, so "is empty" filters and listings agree.
+            if existing:
+                db.delete(existing)
+        elif existing:
+            existing.value = value
         else:
             db.add(AssetMetadata(
                 asset_id=asset_id,
                 field_id=item.field_id,
-                value=item.value,
+                value=value,
             ))
 
     db.commit()
@@ -250,8 +328,8 @@ def create_collection(
     require_project_role(db, project_id, current_user, ProjectRole.editor)
     collection = Collection(
         project_id=project_id,
-        name=body.name,
-        filter_rules=body.filter_rules or {},
+        name=body.name.strip(),
+        filter_rules=_checked_rules(db, project_id, body.filter_rules),
         created_by=current_user.id,
     )
     db.add(collection)
@@ -298,6 +376,64 @@ def get_collection(
         raise HTTPException(status_code=404, detail="Collection not found")
 
     return _collection_to_response(db, collection)
+
+
+def _live_collection(db: Session, project_id: uuid.UUID, collection_id: uuid.UUID) -> Collection:
+    collection = db.query(Collection).filter(
+        Collection.id == collection_id,
+        Collection.project_id == project_id,
+        Collection.deleted_at.is_(None),
+    ).first()
+    if not collection:
+        raise HTTPException(status_code=404, detail="Collection not found")
+    return collection
+
+
+@router.patch(
+    "/projects/{project_id}/collections/{collection_id}",
+    response_model=CollectionResponse,
+)
+def update_collection(
+    project_id: uuid.UUID,
+    collection_id: uuid.UUID,
+    body: CollectionUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    require_project_role(db, project_id, current_user, ProjectRole.editor)
+    collection = _live_collection(db, project_id, collection_id)
+    sent = body.model_fields_set
+    if "name" in sent and body.name:
+        collection.name = body.name.strip()
+    if "filter_rules" in sent:
+        collection.filter_rules = _checked_rules(db, project_id, body.filter_rules)
+    db.commit()
+    db.refresh(collection)
+    return _collection_to_response(db, collection)
+
+
+@router.get(
+    "/projects/{project_id}/collections/{collection_id}/assets",
+    response_model=list[AssetResponse],
+)
+def list_collection_assets(
+    project_id: uuid.UUID,
+    collection_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """The assets a saved view matches right now, newest first (max 500)."""
+    from .assets import _build_asset_responses_bulk
+
+    require_project_role(db, project_id, current_user, ProjectRole.viewer)
+    collection = _live_collection(db, project_id, collection_id)
+    assets = (
+        _apply_smart_filter(db, project_id, collection.filter_rules or {})
+        .order_by(Asset.created_at.desc())
+        .limit(500)
+        .all()
+    )
+    return _build_asset_responses_bulk(assets, db)
 
 
 @router.delete(

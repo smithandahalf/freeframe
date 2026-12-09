@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Custom fields and saved views (fork).** The asset Fields tab lists the project's custom fields (text, number, date, single or multiple choice, link, yes/no); editors set values in place and can add or remove fields under **Manage fields**. **Saved views** (the filter button on a project) find assets across every folder by status, type, name, rating and custom fields, with all/any conditions, and stay up to date.
+
+### Fixed
+- Custom fields of type link or yes/no could not be created (the database type lacked them), field values were stored unchecked, and smart collections ignored the rules the web app saved. Values are now validated by type, a cleared value removes it, and collections apply their conditions.
 - **Printable comment reports (fork).** Export menu → **Printable report (PDF)** opens every comment on the version in order, each with the video frame at its timecode (or the document page / image), author, date, resolved state and replies. Toggle resolved comments, then **Print / Save as PDF**. Frames are grabbed once and kept with the version.
 - **Presentation and reel share pages (fork).** A share link's Appearance now has **Page: Review / Presentation / Reel**. Presentation is a clean branded page (logo, title, description) with the work on a big stage and the other items in a strip below; Reel plays the videos back to back from a Play button, naming each as it starts and showing what's up next. Arrow keys move between items, downloads follow the link's setting, and viewers who may comment get a **Leave feedback** button that opens the review screen.
 - **Edit transcripts (fork).** Editors can correct a line's words (double-click or the pencil; edited lines are marked), select several lines (checkboxes, shift-click for a range) and delete them or set their speaker together. Hand-set speakers survive a re-match; transcribing again asks first, since it replaces hand edits. A stale view is refused rather than overwriting someone else's edits.
