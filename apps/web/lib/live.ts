@@ -36,6 +36,32 @@ function sessionUrl(path: string, verb: 'whip' | 'whep', token: string, inQuery:
 export interface LiveSession {
   pc: RTCPeerConnection
   close: () => void
+  /** Watching only: change the playout buffer without reconnecting. */
+  setBuffer?: (ms: number) => void
+}
+
+export interface WatchOptions {
+  /** Playout buffer in ms, the same for picture and sound so they stay in
+   * sync. More rides out network hiccups (smoother), less is closer to live.
+   * 0 leaves it to the browser, which keeps it as small as it can. */
+  bufferMs?: number
+  /** Ask for stereo sound (the program feed). */
+  stereo?: boolean
+}
+
+type BufferedReceiver = RTCRtpReceiver & { jitterBufferTarget?: number | null }
+
+/** Chrome and Edge honour this; other browsers ignore it. */
+function setBuffer(receivers: RTCRtpReceiver[], ms: number) {
+  for (const r of receivers as BufferedReceiver[]) {
+    if ('jitterBufferTarget' in r) {
+      try {
+        r.jitterBufferTarget = ms > 0 ? ms : null
+      } catch {
+        // Out of range for this browser: keep its default.
+      }
+    }
+  }
 }
 
 function waitForCandidates(pc: RTCPeerConnection, ms = 2500): Promise<void> {
@@ -54,12 +80,24 @@ function waitForCandidates(pc: RTCPeerConnection, ms = 2500): Promise<void> {
   })
 }
 
+/** Ask for Opus in stereo. Chrome offers Opus without `stereo=1`, and then
+ * decodes a stereo stream (OBS sends one) down to mono. */
+export function preferStereoOpus(sdp: string): string {
+  const pt = /a=rtpmap:(\d+) opus\/48000\/2/i.exec(sdp)?.[1]
+  if (!pt) return sdp
+  return sdp.replace(new RegExp(`(a=fmtp:${pt} [^\r\n]*)`), (line) =>
+    /stereo=1/.test(line) ? line : `${line};stereo=1;sprop-stereo=1`,
+  )
+}
+
 async function negotiate(
   pc: RTCPeerConnection,
   url: string,
   token: string,
+  stereo = false,
 ): Promise<string | null> {
   const offer = await pc.createOffer()
+  if (stereo && offer.sdp) offer.sdp = preferStereoOpus(offer.sdp)
   await pc.setLocalDescription(offer)
   await waitForCandidates(pc)
   const res = await fetch(url, {
@@ -98,18 +136,26 @@ export async function watch(
   iceServers: RTCIceServer[],
   onStream: (stream: MediaStream) => void,
   tokenInQuery = false,
+  options: WatchOptions = {},
 ): Promise<LiveSession> {
   const pc = new RTCPeerConnection({ iceServers })
-  pc.addTransceiver('video', { direction: 'recvonly' })
-  pc.addTransceiver('audio', { direction: 'recvonly' })
+  const receivers = [
+    pc.addTransceiver('video', { direction: 'recvonly' }).receiver,
+    pc.addTransceiver('audio', { direction: 'recvonly' }).receiver,
+  ]
+  setBuffer(receivers, options.bufferMs ?? 0)
   const stream = new MediaStream()
   pc.addEventListener('track', (e) => {
     stream.addTrack(e.track)
     onStream(stream)
   })
   try {
-    const session = await negotiate(pc, sessionUrl(path, 'whep', token, tokenInQuery), token)
-    return { pc, close: closer(pc, session, token) }
+    const session = await negotiate(pc, sessionUrl(path, 'whep', token, tokenInQuery), token, options.stereo)
+    return {
+      pc,
+      close: closer(pc, session, token),
+      setBuffer: (ms: number) => setBuffer(receivers, ms),
+    }
   } catch (err) {
     pc.close()
     throw err

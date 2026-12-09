@@ -13,6 +13,69 @@ import { Button } from "@/components/ui/button";
 import { publish, watch, type LiveRoom, type LiveSession, type LiveStream } from "@/lib/live";
 import { useDucking } from "@/lib/live-ducking";
 
+interface LiveStats {
+  width: number;
+  height: number;
+  fps: number;
+  kbps: number;
+  lossPct: number;
+  freezes: number;
+  dropped: number;
+  videoBufferMs: number;
+  audioBufferMs: number;
+  audioChannels: number;
+}
+
+/** The numbers that say whether playback is smooth: frame rate, bitrate,
+ * packet loss, freezes, and how much each track is buffered. */
+async function readStats(
+  pc: RTCPeerConnection,
+  prev: { bytes: number; at: number } | null,
+): Promise<{ stats: LiveStats; mark: { bytes: number; at: number } } | null> {
+  let report: RTCStatsReport;
+  try {
+    report = await pc.getStats();
+  } catch {
+    return null;
+  }
+  // Loosely typed: these fields vary by browser.
+  let video: Record<string, number> | null = null;
+  let audio: Record<string, number> | null = null;
+  const codecs = new Map<string, Record<string, number>>();
+  report.forEach((r) => {
+    const s = r as unknown as Record<string, number> & { type: string; kind?: string; id: string };
+    if (s.type === "inbound-rtp" && s.kind === "video") video = s;
+    if (s.type === "inbound-rtp" && s.kind === "audio") audio = s;
+    if (s.type === "codec") codecs.set(s.id, s);
+  });
+  const v = video as Record<string, number> | null;
+  const a = audio as Record<string, number> | null;
+  if (!v) return null;
+  const at = performance.now();
+  const bytes = v.bytesReceived ?? 0;
+  const kbps = prev ? ((bytes - prev.bytes) * 8) / (at - prev.at) : 0;
+  const received = v.packetsReceived ?? 0;
+  const lost = Math.max(0, v.packetsLost ?? 0);
+  const buf = (s: Record<string, number> | null) =>
+    s && s.jitterBufferEmittedCount ? (s.jitterBufferDelay / s.jitterBufferEmittedCount) * 1000 : 0;
+  const audioCodec = a ? codecs.get(String((a as unknown as { codecId?: string }).codecId)) : undefined;
+  return {
+    stats: {
+      width: v.frameWidth ?? 0,
+      height: v.frameHeight ?? 0,
+      fps: v.framesPerSecond ?? 0,
+      kbps,
+      lossPct: received + lost > 0 ? (lost / (received + lost)) * 100 : 0,
+      freezes: v.freezeCount ?? 0,
+      dropped: v.framesDropped ?? 0,
+      videoBufferMs: buf(v),
+      audioBufferMs: buf(a),
+      audioChannels: audioCodec?.channels ?? 0,
+    },
+    mark: { bytes, at },
+  };
+}
+
 /** One incoming stream, reconnecting while it is shown. */
 export function LiveVideo({
   path,
@@ -23,6 +86,8 @@ export function LiveVideo({
   tokenInQuery = false,
   onStream,
   program = false,
+  bufferMs = 0,
+  showStats = false,
 }: {
   path: string;
   token: string;
@@ -32,8 +97,12 @@ export function LiveVideo({
   tokenInQuery?: boolean;
   /** The incoming stream once it arrives (null when this tile goes away). */
   onStream?: (path: string, stream: MediaStream | null) => void;
-  /** The program feed: marked for the ducking loop (lib/live-ducking). */
+  /** The program feed: marked for the ducking loop (lib/live-ducking), and
+   * asked for in stereo. */
   program?: boolean;
+  /** Playout buffer in ms (lib/live WatchOptions). */
+  bufferMs?: number;
+  showStats?: boolean;
 }) {
   const videoRef = React.useRef<HTMLVideoElement>(null);
   const onStreamRef = React.useRef(onStream);
@@ -41,11 +110,29 @@ export function LiveVideo({
     onStreamRef.current = onStream;
   });
   const [state, setState] = React.useState<"connecting" | "live" | "retrying">("connecting");
+  const sessionRef = React.useRef<LiveSession | null>(null);
+  const bufferRef = React.useRef(bufferMs);
+  const [stats, setStats] = React.useState<LiveStats | null>(null);
+
+  // A new buffer applies to the running session, no reconnect.
+  React.useEffect(() => {
+    bufferRef.current = bufferMs;
+    sessionRef.current?.setBuffer?.(bufferMs);
+  }, [bufferMs]);
 
   React.useEffect(() => {
     let session: LiveSession | null = null;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let grace: ReturnType<typeof setTimeout> | undefined;
+
+    const restart = (delay: number) => {
+      clearTimeout(grace);
+      session?.close();
+      sessionRef.current = null;
+      setState("retrying");
+      timer = setTimeout(start, delay);
+    };
 
     const start = async () => {
       try {
@@ -55,19 +142,26 @@ export function LiveVideo({
             videoRef.current.srcObject = stream;
             videoRef.current.play().catch(() => {});
           }
-        }, tokenInQuery);
+        }, tokenInQuery, { bufferMs: bufferRef.current, stereo: program });
         if (stopped) {
           session.close();
           return;
         }
+        sessionRef.current = session;
         setState("live");
         session.pc.addEventListener("connectionstatechange", () => {
           const s = session?.pc.connectionState;
-          if (!stopped && (s === "failed" || s === "disconnected" || s === "closed")) {
-            session?.close();
-            setState("retrying");
-            timer = setTimeout(start, 2000);
-          }
+          if (stopped) return;
+          if (s === "failed" || s === "closed") restart(1000);
+          else if (s === "disconnected") {
+            // Often a hiccup that ICE recovers from by itself in a second or
+            // two; tearing down at once turned every wobble into a black gap.
+            clearTimeout(grace);
+            grace = setTimeout(() => {
+              const now = session?.pc.connectionState;
+              if (!stopped && (now === "disconnected" || now === "failed")) restart(500);
+            }, 4000);
+          } else if (s === "connected") clearTimeout(grace);
         });
       } catch {
         if (stopped) return;
@@ -79,10 +173,28 @@ export function LiveVideo({
     return () => {
       stopped = true;
       clearTimeout(timer);
+      clearTimeout(grace);
       session?.close();
+      sessionRef.current = null;
       onStreamRef.current?.(path, null);
     };
-  }, [path, token, iceServers, tokenInQuery]);
+  }, [path, token, iceServers, tokenInQuery, program]);
+
+  // Connection stats, once a second, while they are shown.
+  React.useEffect(() => {
+    if (!showStats) return;
+    let prev: { bytes: number; at: number } | null = null;
+    const timer = setInterval(async () => {
+      const pc = sessionRef.current?.pc;
+      if (!pc) return;
+      const next = await readStats(pc, prev);
+      if (next) {
+        prev = next.mark;
+        setStats(next.stats);
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [showStats]);
 
   return (
     <div className={cn("relative overflow-hidden bg-black", className)}>
@@ -94,6 +206,20 @@ export function LiveVideo({
         data-live-program={program ? "" : undefined}
         className="h-full w-full object-contain"
       />
+      {showStats && state === "live" && stats && (
+        <div className="absolute bottom-2 left-2 rounded bg-black/70 px-2 py-1 font-mono text-[10px] leading-relaxed text-white/90">
+          <div>
+            {stats.width}×{stats.height} · {stats.fps.toFixed(1)} fps · {(stats.kbps / 1000).toFixed(1)} Mbps
+          </div>
+          <div className={cn(stats.lossPct > 1 && "text-amber-300")}>
+            loss {stats.lossPct.toFixed(2)}% · freezes {stats.freezes} · dropped {stats.dropped}
+          </div>
+          <div>
+            buffer {Math.round(stats.videoBufferMs)} ms video / {Math.round(stats.audioBufferMs)} ms audio
+            {stats.audioChannels ? ` · ${stats.audioChannels === 2 ? "stereo" : "mono"}` : ""}
+          </div>
+        </div>
+      )}
       {state !== "live" && (
         <div className="absolute inset-0 flex items-center justify-center gap-2 text-xs text-white/70">
           <Loader2 className="h-4 w-4 animate-spin" />
@@ -130,6 +256,10 @@ export function LiveRoomView({
   // The program alone, muted for me: for whoever runs OBS, who already hears
   // the Avid in their headphones and would otherwise hear it twice.
   const [programMuted, setProgramMuted] = React.useState(false);
+  // Program playout buffer: Smooth rides out network hiccups at the cost of
+  // a third of a second; Live stays as close as the network allows.
+  const [smooth, setSmooth] = React.useState(true);
+  const [showStats, setShowStats] = React.useState(false);
   const [voices, setVoices] = React.useState<Map<string, MediaStream>>(() => new Map());
   const onVoice = React.useCallback((path: string, stream: MediaStream | null) => {
     setVoices((cur) => {
@@ -258,6 +388,8 @@ export function LiveRoomView({
               muted={!soundOn || programMuted}
               tokenInQuery={guest}
               program
+              bufferMs={smooth ? 350 : 0}
+              showStats={showStats}
               className="absolute inset-0"
             />
           ) : (
@@ -284,6 +416,31 @@ export function LiveRoomView({
               {programMuted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
               {programMuted ? "Program muted" : "Program"}
             </button>
+          )}
+          {program && (
+            <div className="absolute right-3 bottom-3 flex gap-1.5">
+              <button
+                type="button"
+                onClick={() => setSmooth((v) => !v)}
+                title={
+                  smooth
+                    ? "Smooth: a short buffer rides out network hiccups. Click for the lowest delay."
+                    : "Live: lowest delay, more sensitive to network hiccups. Click for smooth playback."
+                }
+                className="rounded-full bg-black/60 px-2.5 py-1 text-[11px] text-white hover:bg-black/80"
+              >
+                {smooth ? "Smooth" : "Low delay"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowStats((v) => !v)}
+                aria-pressed={showStats}
+                title="Connection stats"
+                className={cn("rounded-full px-2.5 py-1 text-[11px] text-white hover:bg-black/80", showStats ? "bg-accent/80" : "bg-black/60")}
+              >
+                Stats
+              </button>
+            </div>
           )}
           {program && !soundOn && (
             <button
