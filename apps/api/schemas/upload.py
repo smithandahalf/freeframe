@@ -25,6 +25,8 @@ ALLOWED_MIME_TYPES = {
     "video/x-msvideo", "video/avi",
     "video/x-matroska", "video/matroska",
     "video/webm", "video/mpeg", "video/x-ms-wmv",
+    # Documents (fork): PDFs are reviewed page by page.
+    "application/pdf", "application/x-pdf",
 }
 
 # The part size every new upload is cut on. Returned by initiate and by the
@@ -125,6 +127,8 @@ def mime_to_asset_type(mime_type: str) -> AssetType:
         return AssetType.audio
     elif mime_type.startswith("video/"):
         return AssetType.video
+    elif mime_type in ("application/pdf", "application/x-pdf"):
+        return AssetType.document
     raise ValueError(f"Unsupported mime type: {mime_type}")
 
 class InitiateUploadRequest(BaseModel):

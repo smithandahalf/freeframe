@@ -519,7 +519,7 @@ function ShareReviewInner({
             />
           ) : asset.asset_type === 'audio' && versionReady && AudioPlayer ? (
             <AudioPlayer asset={asset} version={currentVersion} comments={comments} className="flex-1" />
-          ) : (asset.asset_type === 'image' || asset.asset_type === 'image_carousel') && versionReady && ImageViewer ? (
+          ) : (asset.asset_type === 'image' || asset.asset_type === 'image_carousel' || asset.asset_type === 'document') && versionReady && ImageViewer ? (
             <div className="relative flex-1 flex items-center justify-center p-4 overflow-hidden">
               <ImageViewer
                 asset={asset}

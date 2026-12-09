@@ -76,6 +76,8 @@ def process_asset(self, asset_id: str, version_id: str):
                 _process_audio(db, asset, version, media_file, s3, output_prefix)
             elif asset.asset_type in (AssetType.image, AssetType.image_carousel):
                 _process_image(db, asset, version, media_file, s3, output_prefix)
+            elif asset.asset_type == AssetType.document:
+                _process_document(db, asset, version, media_file, s3, output_prefix)
 
             _record_derived_size(db, media_file, output_prefix)
             version.processing_status = ProcessingStatus.ready
@@ -325,6 +327,19 @@ def _process_image(db, asset, version, media_file, s3, output_prefix):
     )
     media_file.s3_key_processed = result.get("webp_key")
     media_file.s3_key_thumbnail = result.get("thumbnail_key")
+    db.flush()
+
+
+def _process_document(db, asset, version, media_file, s3, output_prefix):
+    from packages.transcoder.document_processor import process_document
+    result = process_document(
+        s3, settings.s3_bucket, media_file.s3_key_raw, output_prefix,
+        storage_class=settings.s3_storage_class,
+        max_pages=settings.document_max_pages,
+    )
+    media_file.s3_key_processed = result["pages_prefix"]
+    media_file.s3_key_thumbnail = result["thumbnail_key"]
+    media_file.page_count = result["page_count"]
     db.flush()
 
 

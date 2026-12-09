@@ -18,6 +18,7 @@ import {
   PanelRightClose,
   PanelRightOpen,
   ArrowLeft,
+  FileText,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useShareAppearance } from '@/hooks/use-share-appearance'
@@ -102,6 +103,7 @@ function getAssetTypeIcon(assetType: string): React.ElementType {
     case 'audio': return Music
     case 'image':
     case 'image_carousel': return ImageIcon
+    case 'document': return FileText
     default: return File
   }
 }

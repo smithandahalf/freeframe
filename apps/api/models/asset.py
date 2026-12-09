@@ -15,6 +15,8 @@ class AssetType(str, PyEnum):
     image_carousel = "image_carousel"
     audio = "audio"
     video = "video"
+    # A PDF (script, storyboard, deck): reviewed page by page as images.
+    document = "document"
 
 class AssetStatus(str, PyEnum):
     draft = "draft"
@@ -92,6 +94,7 @@ class FileType(str, PyEnum):
     image = "image"
     audio = "audio"
     video = "video"
+    document = "document"
 
 class MediaFile(Base):
     """The one file a version is made of.
@@ -140,6 +143,9 @@ class MediaFile(Base):
     duration_seconds: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     fps: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     sequence_order: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    # Documents: how many pages were rendered (pages/page-0001.jpg ... under
+    # the version's output prefix). NULL for every other kind of file.
+    page_count: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 class CarouselItem(Base):

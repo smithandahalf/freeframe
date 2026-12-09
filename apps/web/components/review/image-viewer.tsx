@@ -28,6 +28,8 @@ import type { Asset, AssetVersion, MediaFile } from '@/types'
 
 interface StreamResponse {
   url: string
+  /** Documents: one image link per rendered page. */
+  pages?: string[] | null
 }
 
 // AssetVersion already has files?: MediaFile[]
@@ -142,6 +144,8 @@ interface ImageViewerProps {
 
 export function ImageViewer({ asset, version, className, annotationCanvas }: ImageViewerProps) {
   const { isDrawingMode, setFocusedCommentId, setActiveAnnotation } = useReviewStore()
+  const setPlayheadTime = useReviewStore((s) => s.setPlayheadTime)
+  const seekTarget = useReviewStore((s) => s.seekTarget)
 
   const handleImageClick = () => {
     if (!isDrawingMode) {
@@ -172,7 +176,12 @@ export function ImageViewer({ asset, version, className, annotationCanvas }: Ima
   }, [version])
 
   const isCarousel = asset.asset_type === 'image_carousel'
-  const totalImages = isCarousel ? mediaFiles.length : 1
+  // A document is paged like a carousel, from the page images the API links.
+  // The review store's playhead holds the 1-based page number, so a comment's
+  // "timecode" is the page it was left on and clicking it turns to that page.
+  const isDocument = asset.asset_type === 'document'
+  const [pageUrls, setPageUrls] = React.useState<string[]>([])
+  const totalImages = isDocument ? pageUrls.length : isCarousel ? mediaFiles.length : 1
 
   // Access share context for share-mode stream fetching
   let shareToken: string | undefined
@@ -198,7 +207,11 @@ export function ImageViewer({ asset, version, className, annotationCanvas }: Ima
       const sp = shareSession ? `&share_session=${encodeURIComponent(shareSession)}` : ''
       fetch(`${API_URL}/share/${shareToken}/stream/${asset.id}?version_id=${version.id}${sp}`)
         .then(res => res.ok ? res.json() : Promise.reject(new Error('Failed to load image')))
-        .then(data => { if (!cancelled) setImageUrls({ single: data.url }) })
+        .then(data => {
+          if (cancelled) return
+          setImageUrls({ single: data.url })
+          setPageUrls(Array.isArray(data.pages) ? data.pages : [])
+        })
         .catch(err => { if (!cancelled) setError(err.message) })
         .finally(() => { if (!cancelled) setIsLoading(false) })
       return () => { cancelled = true }
@@ -227,6 +240,7 @@ export function ImageViewer({ asset, version, className, annotationCanvas }: Ima
           const data = await api.get<StreamResponse>(`/assets/${asset.id}/stream?version_id=${version.id}`)
           if (!cancelled) {
             setImageUrls({ single: data.url })
+            setPageUrls(Array.isArray(data.pages) ? data.pages : [])
           }
         }
       } catch (err) {
@@ -249,14 +263,43 @@ export function ImageViewer({ asset, version, className, annotationCanvas }: Ima
     setCarouselIndex(0)
   }, [version?.id])
 
+  // Documents: publish the page as the playhead, and turn to the page a
+  // comment (or anything else) seeks to.
+  React.useEffect(() => {
+    if (isDocument) setPlayheadTime(carouselIndex + 1)
+  }, [isDocument, carouselIndex, setPlayheadTime])
+
+  React.useEffect(() => {
+    if (!isDocument || !seekTarget || pageUrls.length === 0) return
+    const page = Math.round(seekTarget.time)
+    setCarouselIndex(Math.min(pageUrls.length - 1, Math.max(0, page - 1)))
+  }, [isDocument, seekTarget, pageUrls.length])
+
+  // Arrow keys / Page Up-Down turn pages, unless someone is typing.
+  React.useEffect(() => {
+    if (!isDocument) return
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null
+      if (el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName))) return
+      if (e.key === 'ArrowRight' || e.key === 'PageDown') {
+        setCarouselIndex((i) => Math.min(pageUrls.length - 1, i + 1))
+      } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+        setCarouselIndex((i) => Math.max(0, i - 1))
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [isDocument, pageUrls.length])
+
   // Current URL to display
   const currentUrl = React.useMemo(() => {
+    if (isDocument) return pageUrls[carouselIndex]
     if (isCarousel) {
       const file = mediaFiles[carouselIndex]
       return file ? imageUrls[file.id] : undefined
     }
     return imageUrls['single']
-  }, [isCarousel, mediaFiles, carouselIndex, imageUrls])
+  }, [isDocument, pageUrls, isCarousel, mediaFiles, carouselIndex, imageUrls])
 
   const handlePrev = () => setCarouselIndex((i) => Math.max(0, i - 1))
   const handleNext = () => setCarouselIndex((i) => Math.min(totalImages - 1, i + 1))
@@ -280,7 +323,7 @@ export function ImageViewer({ asset, version, className, annotationCanvas }: Ima
   if (!currentUrl) {
     return (
       <div className="flex h-full w-full items-center justify-center bg-bg-secondary">
-        <p className="text-sm text-text-tertiary">No image available</p>
+        <p className="text-sm text-text-tertiary">{isDocument ? 'No pages to show yet' : 'No image available'}</p>
       </div>
     )
   }
@@ -322,7 +365,7 @@ export function ImageViewer({ asset, version, className, annotationCanvas }: Ima
       </div>
 
       {/* Carousel navigation */}
-      {isCarousel && totalImages > 1 && (
+      {(isCarousel || isDocument) && totalImages > 1 && (
         <div className="flex shrink-0 items-center justify-center gap-3 border-t border-border bg-bg-secondary px-4 py-2">
           <Button
             variant="ghost"
@@ -335,7 +378,7 @@ export function ImageViewer({ asset, version, className, annotationCanvas }: Ima
           </Button>
 
           <span className="text-sm text-text-secondary tabular-nums">
-            {carouselIndex + 1} / {totalImages}
+            {isDocument ? 'Page ' : ''}{carouselIndex + 1} / {totalImages}
           </span>
 
           <Button
@@ -348,8 +391,8 @@ export function ImageViewer({ asset, version, className, annotationCanvas }: Ima
             <ChevronRight className="h-4 w-4" />
           </Button>
 
-          {/* Dot indicators */}
-          <div className="flex gap-1">
+          {/* Dot indicators: only while they still fit */}
+          {totalImages <= 20 && <div className="flex gap-1">
             {Array.from({ length: totalImages }).map((_, i) => (
               <button
                 key={i}
@@ -360,7 +403,7 @@ export function ImageViewer({ asset, version, className, annotationCanvas }: Ima
                 )}
               />
             ))}
-          </div>
+          </div>}
         </div>
       )}
     </div>

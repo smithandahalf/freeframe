@@ -108,6 +108,9 @@ def download_choices(
     if asset_type == AssetType.video:
         # No processed prefix means no ladder, and so nothing remuxed from it.
         transcode = media_file.s3_key_download if media_file.s3_key_processed else None
+    elif asset_type == AssetType.document:
+        # A document's only file is the PDF; its processed prefix is page images.
+        transcode = None
     else:
         # Audio's MP3 and a still's WebP are already single files.
         transcode = media_file.s3_key_processed

@@ -124,6 +124,9 @@ class Settings(BaseSettings):
     # (the worker was off, or crashed mid-job). Minutes.
     transcription_timeout_minutes: int = 360
 
+    # Documents (fork): a PDF longer than this has only its first pages rendered.
+    document_max_pages: int = 500
+
     # Retention GC: rows soft-deleted (deleted_at) longer than this are hard-deleted and their
     # S3 objects reclaimed. Days. 0 (or negative) DISABLES the sweep (matches the reaper convention).
     soft_delete_retention_days: int = 30

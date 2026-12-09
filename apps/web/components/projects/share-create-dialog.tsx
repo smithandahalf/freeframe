@@ -25,6 +25,7 @@ import {
   Droplets,
   LayoutGrid,
   Paintbrush,
+  FileText,
 } from 'lucide-react'
 import * as Switch from '@radix-ui/react-switch'
 import { cn, copyToClipboard, dateInputValue, endOfDayISO } from '@/lib/utils'
@@ -87,6 +88,8 @@ function AssetTypeIcon({ type, className }: { type: string; className?: string }
       return <Music className={className} />
     case 'image_carousel':
       return <Images className={className} />
+    case 'document':
+      return <FileText className={className} />
     case 'image':
     default:
       return <Image className={className} />
