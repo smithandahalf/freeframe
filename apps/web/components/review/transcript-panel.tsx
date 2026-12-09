@@ -308,7 +308,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
               type="button"
               onClick={() => { setSelectMode(!selectMode); if (selectMode) setSelected(new Set()) }}
               aria-pressed={selectMode}
-              title="Select lines to delete or relabel (or ⌘/Shift-click a line)"
+              title="Select lines to delete or change their speaker"
               className={cn(
                 'inline-flex items-center gap-1 h-7 px-2 rounded text-xs font-medium border',
                 selectMode ? 'bg-accent/15 border-accent/40 text-text-primary' : 'border-border text-text-secondary hover:bg-bg-hover',
@@ -452,9 +452,29 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
               </div>
             ) : (
               <div className="flex items-start">
+                {canRequest && !partial && (
+                  // A round select mark at the line's edge: out of the way until
+                  // the pointer is over the line, always shown once something is
+                  // selected. Clicking it selects; Shift-click takes the range.
+                  <button
+                    type="button"
+                    aria-label={selected.has(s.i) ? 'Deselect line' : 'Select line'}
+                    aria-pressed={selected.has(s.i)}
+                    onMouseDown={(e) => { if (e.shiftKey) e.preventDefault() }}
+                    onClick={(e) => toggleSelect(s.i, e.shiftKey)}
+                    className={cn(
+                      'mt-[7px] ml-1 h-4 w-4 shrink-0 inline-flex items-center justify-center rounded-full border transition-opacity',
+                      selected.has(s.i)
+                        ? 'border-accent bg-accent text-white opacity-100'
+                        : 'border-text-tertiary/60 hover:border-accent',
+                      !selected.has(s.i) && (selected.size > 0 || selectMode ? 'opacity-100' : 'opacity-0 group-hover/line:opacity-100 focus-visible:opacity-100'),
+                    )}
+                  >
+                    {selected.has(s.i) && <Check className="h-2.5 w-2.5" strokeWidth={3} />}
+                  </button>
+                )}
                 <button
                   type="button"
-                  aria-pressed={canRequest && !partial ? selected.has(s.i) : undefined}
                   onClick={(e) => {
                     if (canRequest && !partial && (selectMode || e.metaKey || e.ctrlKey || e.shiftKey)) {
                       toggleSelect(s.i, e.shiftKey)
