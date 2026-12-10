@@ -4,6 +4,11 @@ Used by the printable comment report for each comment's thumbnail. A frame is
 grabbed once with FFmpeg from the version's single-file MP4 (or the master
 when there is none), stored under the version's output prefix so the
 retention purge takes it with the version, and served as a presigned link.
+
+Each version keeps at most MAX_FRAMES_PER_VERSION of them: past that, the
+oldest are deleted as new ones are made, so a long-running report or a caller
+asking for every tenth of a second can't grow a version's folder without end.
+Grabs are also rate limited per caller, since each one runs FFmpeg.
 """
 import logging
 import os
@@ -16,10 +21,12 @@ from sqlalchemy.orm import Session
 
 from ..database import get_db
 from ..middleware.auth import get_current_user
+from ..middleware.rate_limit import rate_limit
 from ..models.asset import AssetType
 from ..models.user import User
 from ..services.s3_service import (
-    generate_internal_presigned_get_url, generate_presigned_get_url, head_object_size, put_object,
+    delete_object, generate_internal_presigned_get_url, generate_presigned_get_url, head_object_size,
+    list_keys, put_object,
 )
 from .assets import _ready_media_file
 
@@ -27,9 +34,29 @@ log = logging.getLogger(__name__)
 router = APIRouter(tags=["frames"])
 
 FRAME_WIDTH = 480
+MAX_FRAMES_PER_VERSION = 300
 
 
-@router.get("/assets/{asset_id}/versions/{version_id}/frame")
+def _trim_frames(prefix: str, keep: int = MAX_FRAMES_PER_VERSION) -> int:
+    """Delete the oldest frames under `prefix` beyond `keep`. Best effort."""
+    try:
+        frames = sorted(list_keys(prefix), key=lambda o: o[1])
+    except Exception:  # noqa: BLE001 - a full folder is not worth failing a request over
+        log.debug("could not list %s", prefix, exc_info=True)
+        return 0
+    extra = frames[: max(0, len(frames) - keep)]
+    for key, _modified, _size in extra:
+        try:
+            delete_object(key)
+        except Exception:  # noqa: BLE001
+            log.debug("could not delete %s", key, exc_info=True)
+    return len(extra)
+
+
+@router.get(
+    "/assets/{asset_id}/versions/{version_id}/frame",
+    dependencies=[Depends(rate_limit("frame_grab", 600, 60))],
+)
 def get_frame(
     asset_id: uuid.UUID,
     version_id: uuid.UUID,
@@ -46,7 +73,8 @@ def get_frame(
     # Tenth-of-a-second steps: close enough for a thumbnail, and repeat
     # requests for nearby comments share one file.
     tenths = int(round(t * 10))
-    key = f"processed/{asset.project_id}/{asset.id}/{media_file.version_id}/frames/{tenths:08d}.jpg"
+    prefix = f"processed/{asset.project_id}/{asset.id}/{media_file.version_id}/frames/"
+    key = f"{prefix}{tenths:08d}.jpg"
 
     try:
         cached = head_object_size(key)
@@ -71,4 +99,5 @@ def get_frame(
         if not data:
             raise HTTPException(status_code=502, detail="Could not grab that frame")
         put_object(key, data, content_type="image/jpeg")
+        _trim_frames(prefix)
     return {"url": generate_presigned_get_url(key)}
