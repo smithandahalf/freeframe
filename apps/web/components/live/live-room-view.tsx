@@ -657,30 +657,42 @@ export function LiveRoomView({
               LIVE
             </span>
           )}
-          {program && soundOn && !programOff && (
-            <button
-              type="button"
-              onClick={() => setProgramMuted((v) => !v)}
-              aria-pressed={programMuted}
-              title={programMuted ? "Hear the program feed again" : "Mute just the program feed for me (keep hearing people)"}
-              className="absolute right-3 top-3 flex items-center gap-1.5 rounded-full bg-black/60 px-2.5 py-1 text-[11px] text-white hover:bg-black/80"
-            >
-              {programMuted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
-              {programMuted ? "Program muted" : "Program"}
-            </button>
-          )}
+          {/* What you get of the program, together: its sound, and whether
+              the picture comes at all. */}
           {program && (
-            <div className="absolute right-3 bottom-3 flex gap-1.5">
+            <div className="absolute right-3 top-3 flex items-center rounded-full bg-black/60 text-[11px] text-white">
+              {soundOn && !programOff && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setProgramMuted((v) => !v)}
+                    aria-pressed={programMuted}
+                    title={programMuted ? "Hear the program feed again" : "Mute just the program feed for me (keep hearing people)"}
+                    className="flex items-center gap-1.5 rounded-l-full py-1 pl-2.5 pr-2 hover:bg-white/10"
+                  >
+                    {programMuted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+                    {programMuted ? "Program muted" : "Program"}
+                  </button>
+                  <span className="h-4 w-px bg-white/20" aria-hidden />
+                </>
+              )}
               <button
                 type="button"
                 onClick={toggleProgramOff}
                 aria-pressed={programOff}
                 title={programOff ? "Turn the program feed back on" : "Stop the program feed for me (watching in Avid, say). You stay in the room."}
-                className="flex items-center gap-1 rounded-full bg-black/60 px-2.5 py-1 text-[11px] text-white hover:bg-black/80"
+                className={cn(
+                  "flex items-center gap-1 py-1 pr-2.5 hover:bg-white/10",
+                  soundOn && !programOff ? "rounded-r-full pl-2" : "rounded-full pl-2.5",
+                )}
               >
                 {programOff ? <Monitor className="h-3.5 w-3.5" /> : <MonitorOff className="h-3.5 w-3.5" />}
                 {programOff ? "Feed on" : "Feed off"}
               </button>
+            </div>
+          )}
+          {program && (
+            <div className="absolute right-3 bottom-3 flex gap-1.5">
               {!programOff && (
               <>
               <select
