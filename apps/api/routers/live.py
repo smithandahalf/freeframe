@@ -63,7 +63,7 @@ OBS_KEY_SECONDS = 180 * 24 * 3600
 GUEST_LINK_SECONDS = 14 * 24 * 3600
 
 _PATH = re.compile(
-    rf"^{PREFIX}/p/(?P<pid>[0-9a-f-]{{36}})/(?:(?P<program>program(?P<lite>-lite)?)|cam-(?P<uid>[0-9a-f-]{{36}})|cam-g-(?P<gid>[0-9a-f]{{32}}))$"
+    rf"^{PREFIX}/p/(?P<pid>[0-9a-f-]{{36}})/(?:(?P<program>program(?P<lite>-lite|-cell)?)|cam-(?P<uid>[0-9a-f-]{{36}})|cam-g-(?P<gid>[0-9a-f]{{32}}))$"
 )
 
 
@@ -441,14 +441,14 @@ def check_access(db: Session, body: dict) -> bool:
     if not m:
         return False
     if body.get("protocol") == "rtsp":
-        # RTSP listens only on the MediaMTX container's own loopback: the one
-        # client is its Data saver encoder, reading a program and publishing
-        # its -lite copy. Anything else over RTSP is refused.
+        # RTSP listens only on MediaMTX's own loopback: the one client is its
+        # encoder, reading a program and publishing its lighter copies (-lite,
+        # -cell). Anything else over RTSP is refused.
         if body.get("ip") not in _LOOPBACK or not m["program"]:
             return False
         return (action == "read" and not m["lite"]) or (action == "publish" and bool(m["lite"]))
     if action == "publish" and m["lite"]:
-        return False  # only the encoder above makes the lighter copy
+        return False  # only the encoder above makes the lighter copies
     token = _token_from(body)
     if not token:
         return False
