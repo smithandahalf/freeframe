@@ -6,8 +6,10 @@ function dragEvent() {
   return { e: { clientX: 100, clientY: 80, dataTransfer: { setDragImage } } as unknown as DragEvent, setDragImage }
 }
 
-afterEach(() => {
+afterEach(async () => {
+  // End the drag and let the stack's fade-out finish removing it.
   document.dispatchEvent(new Event('dragend'))
+  await new Promise((r) => setTimeout(r, 200))
 })
 
 describe('startDragStack', () => {
