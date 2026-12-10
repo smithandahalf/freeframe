@@ -156,15 +156,16 @@ export default function UploadLinkPage() {
       .then(async (res) => {
         if (!res.ok) throw new Error();
         setInfo(await res.json());
+        // Whoever left a name on a share link here before: fill it in.
+        try {
+          const saved = JSON.parse(localStorage.getItem("ff_guest_identity") ?? "null");
+          if (saved?.name) setName((n) => n || saved.name);
+          if (saved?.email) setEmail((e) => e || saved.email);
+        } catch {
+          /* nothing saved */
+        }
       })
       .catch(() => setGone(true));
-    try {
-      const saved = JSON.parse(localStorage.getItem("ff_guest_identity") ?? "null");
-      if (saved?.name) setName(saved.name);
-      if (saved?.email) setEmail(saved.email);
-    } catch {
-      /* nothing saved */
-    }
   }, [token]);
 
   const add = (files: FileList | File[]) => {
