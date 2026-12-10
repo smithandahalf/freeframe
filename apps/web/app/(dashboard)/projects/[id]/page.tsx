@@ -48,6 +48,7 @@ import { useFolders, useTrash } from "@/hooks/use-folders";
 import { useShareLinks } from "@/hooks/use-share-links";
 import { FolderTree } from "@/components/projects/folder-tree";
 import { ShareLinksTable } from "@/components/projects/share-links-table";
+import { UploadLinksSection } from "@/components/projects/upload-links-section";
 import { ShareLinkMenuItems } from "@/components/projects/menus/share-link-menu";
 import { ContextMenuArea, DotsMenu } from "@/components/shared/item-menu";
 import {
@@ -716,6 +717,16 @@ export default function ProjectDetailPage() {
             </div>
           )}
         </div>}
+
+        {/* Upload links: let people outside the project send files in. */}
+        {canSeeShareLinks && (
+          <UploadLinksSection
+            projectId={projectId}
+            projectName={project?.name || "Project"}
+            tree={tree ?? []}
+            currentFolderId={currentFolderId}
+          />
+        )}
 
         {/* Spacer */}
         <div className="flex-1" />

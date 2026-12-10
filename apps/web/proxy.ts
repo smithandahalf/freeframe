@@ -8,7 +8,7 @@ const PUBLIC_ROUTES = ['/login', '/setup']
 // `/s/` holds short share links (app/s/[code]), which redirect to a public
 // share page — visitors following one are anonymous by design.
 // `/live/` holds Live Room guest links (app/live/[invite]): no account by design.
-const PUBLIC_PREFIXES = ['/invite/', '/share/', '/s/', '/live/']
+const PUBLIC_PREFIXES = ['/invite/', '/share/', '/s/', '/live/', '/u/']
 
 // Server-to-server address, shared with the branding fetch and the
 // short-share-link lookup so the fallback order lives in one place
