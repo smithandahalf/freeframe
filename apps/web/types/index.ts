@@ -510,6 +510,8 @@ export interface ShareLinkListItem {
   is_expired: boolean
   /** Only when the list was asked about one asset: how this link shows it. */
   contains_asset?: "direct" | "indirect" | null
+  /** The shared file's thumbnail (or the first of several); none for folders. */
+  thumbnail_url?: string | null
 }
 
 export type ShareActivityAction = "opened" | "viewed_asset" | "commented" | "approved" | "rejected" | "downloaded"
