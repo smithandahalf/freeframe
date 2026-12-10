@@ -16,8 +16,9 @@
  * ordinary review screen.
  */
 import * as React from 'react'
-import { ChevronLeft, ChevronRight, Download, FileText, Film, Image as ImageIcon, Loader2, MessageSquare, Music, Play } from 'lucide-react'
-import { cn } from '@/lib/utils'
+import { ChevronLeft, ChevronRight, Download, FileText, Film, Image as ImageIcon, Loader2, Maximize, MessageSquare, Music, Pause, Play, Volume2, VolumeX } from 'lucide-react'
+import { cn, formatTime } from '@/lib/utils'
+import { ProgressBar } from '@/components/review/progress-bar'
 import { useShareAppearance } from '@/hooks/use-share-appearance'
 import type { ShareBranding, ShareLinkAppearance, SharePermission } from '@/types'
 import { hlsStartConfig } from '@/lib/hls-bandwidth'
@@ -137,33 +138,112 @@ function StageVideo({ src, audio, autoPlay, onEnded }: { src: string; audio?: bo
       e.preventDefault()
       if (media.paused) media.play().catch(() => {})
       else media.pause()
-      media.blur()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  // Give focus back after any click or drag on the controls, so no outline
-  // is left on them.
-  const release = () => {
+  // Our own controls, not the browser's: the browser's scrub bar takes
+  // keyboard focus on a click and then draws a blue outline around itself as
+  // soon as Space is pressed, and nothing outside it can clear that. The same
+  // scrub bar as the review page, which doesn't.
+  const [playing, setPlaying] = React.useState(false)
+  const [time, setTime] = React.useState(0)
+  const [duration, setDuration] = React.useState(0)
+  const [buffered, setBuffered] = React.useState(0)
+  const [muted, setMuted] = React.useState(false)
+  React.useEffect(() => {
     const media = ref.current
-    if (media) setTimeout(() => media.blur(), 0)
+    if (!media) return
+    const sync = () => {
+      setPlaying(!media.paused)
+      setTime(media.currentTime)
+      setDuration(Number.isFinite(media.duration) ? media.duration : 0)
+      setMuted(media.muted)
+      if (media.buffered.length > 0) setBuffered(media.buffered.end(media.buffered.length - 1))
+    }
+    const events = ['play', 'pause', 'timeupdate', 'durationchange', 'loadedmetadata', 'progress', 'volumechange', 'seeked']
+    events.forEach((ev) => media.addEventListener(ev, sync))
+    return () => events.forEach((ev) => media.removeEventListener(ev, sync))
+  }, [src])
+
+  const toggle = () => {
+    const media = ref.current
+    if (!media) return
+    if (media.paused) media.play().catch(() => {})
+    else media.pause()
   }
+  const seek = (t: number) => {
+    const media = ref.current
+    if (media) media.currentTime = Math.max(0, Math.min(t, media.duration || t))
+  }
+  const fullscreen = () => {
+    const box = ref.current?.parentElement
+    if (!box) return
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
+    else box.requestFullscreen?.().catch(() => {})
+  }
+  // Clicking a control must not leave it focused (that is what draws the
+  // outline); keyboard users still reach them with Tab.
+  const noFocus = (e: React.MouseEvent) => e.preventDefault()
+  const btn = 'flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-white/90 hover:bg-white/10 hover:text-white focus:outline-none focus-visible:ring-1 focus-visible:ring-white/40'
+
+  const controls = (
+    <div className="flex items-center gap-2 px-2 py-1.5">
+      <button type="button" onMouseDown={noFocus} onClick={toggle} aria-label={playing ? 'Pause' : 'Play'} className={btn}>
+        {playing ? <Pause className="h-4 w-4 fill-current" /> : <Play className="h-4 w-4 fill-current" />}
+      </button>
+      <div className="min-w-0 flex-1">
+        <ProgressBar currentTime={time} duration={duration} buffered={buffered} streamUrl={audio ? null : src} onSeek={seek} />
+      </div>
+      <span className="shrink-0 font-mono text-[11px] tabular-nums text-white/70">
+        {formatTime(time)} / {formatTime(duration)}
+      </span>
+      <button
+        type="button"
+        onMouseDown={noFocus}
+        onClick={() => { const m = ref.current; if (m) m.muted = !m.muted }}
+        aria-label={muted ? 'Unmute' : 'Mute'}
+        className={btn}
+      >
+        {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+      </button>
+      {!audio && (
+        <button type="button" onMouseDown={noFocus} onClick={fullscreen} aria-label="Fullscreen" className={btn}>
+          <Maximize className="h-4 w-4" />
+        </button>
+      )}
+    </div>
+  )
 
   if (audio) {
-    return <audio ref={ref} controls onEnded={onEnded} onPointerUp={release} className="w-full max-w-2xl outline-none" />
+    return (
+      <div className="w-full max-w-2xl rounded-lg bg-black/60">
+        <audio ref={ref} onEnded={onEnded} className="hidden" />
+        {controls}
+      </div>
+    )
   }
   // Sized to the stage, not to the video: before the first frame a video has
   // no size of its own, and max-* alone drew it as a small black box.
   return (
-    <video
-      ref={ref}
-      controls
-      playsInline
-      onEnded={onEnded}
-      onPointerUp={release}
-      className="h-full w-full object-contain rounded-lg shadow-2xl bg-black outline-none focus:outline-none"
-    />
+    <div className="group relative h-full w-full overflow-hidden rounded-lg bg-black shadow-2xl">
+      <video
+        ref={ref}
+        playsInline
+        onEnded={onEnded}
+        onClick={toggle}
+        className="h-full w-full cursor-pointer object-contain outline-none"
+      />
+      <div
+        className={cn(
+          'absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 to-transparent pt-6 transition-opacity',
+          playing ? 'opacity-0 group-hover:opacity-100 focus-within:opacity-100' : 'opacity-100',
+        )}
+      >
+        {controls}
+      </div>
+    </div>
   )
 }
 
