@@ -262,9 +262,11 @@ def test_storage_file_matches_commented_block():
 
     labels = _labels(STORAGE_COMPOSE, "minio")
     assert labels["traefik.enable"] == "${STORAGE_ROUTED:-false}"
+    # Fork: by name (browsers, through the tunnel) or by a bare IP (LAN
+    # workers such as the Mac Studio's, which use http://<NAS IP>:9000).
     assert (
         labels["traefik.http.routers.minio.rule"]
-        == "Host(`${STORAGE_DOMAIN:-storage.invalid}`)"
+        == "Host(`${STORAGE_DOMAIN:-storage.invalid}`) || HostRegexp(`{ip:[0-9.]+}`)"
     )
     # Fork: storage is routed through the `s3` entrypoint without a
     # certificate resolver (TLS ends at the Cloudflare tunnel).
