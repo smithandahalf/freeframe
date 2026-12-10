@@ -49,6 +49,7 @@ import { useShareLinks } from "@/hooks/use-share-links";
 import { FolderTree } from "@/components/projects/folder-tree";
 import { ShareLinksTable } from "@/components/projects/share-links-table";
 import { UploadLinksSection } from "@/components/projects/upload-links-section";
+import { BackgroundMenu } from "@/components/projects/background-menu";
 import { ShareLinkMenuItems } from "@/components/projects/menus/share-link-menu";
 import { ContextMenuArea, DotsMenu } from "@/components/shared/item-menu";
 import {
@@ -744,6 +745,20 @@ export default function ProjectDetailPage() {
         className="relative flex-1 flex min-w-0 h-full"
         {...regionProps}
       >
+      {/* Right-click on empty space: FreeFrame's menu (upload, new folder),
+          not the browser's. Cards and rows keep their own menus. */}
+      <BackgroundMenu
+        disabled={showTrash || showShareLinks}
+        onPick={canUpload ? handlePick : undefined}
+        onNewFolder={
+          canCreateFolder
+            ? () => {
+                setFolderDialogParentId(currentFolderId);
+                setFolderDialogOpen(true);
+              }
+            : undefined
+        }
+      >
       <div
         className="flex-1 flex flex-col min-w-0 bg-bg-primary h-full overflow-y-auto"
         onClick={() => setSelectedAsset(null)}
@@ -1058,6 +1073,7 @@ export default function ProjectDetailPage() {
           )}
         </div>
       </div>
+      </BackgroundMenu>
       {showRegionFrame && (
         // pointer-events-none is load-bearing: an overlay that takes the
         // pointer swallows the dragleave and the drop underneath it, so the

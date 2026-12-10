@@ -161,6 +161,14 @@ const swallowContextMenu = (e: React.MouseEvent) => {
   e.stopPropagation()
 }
 
+// The innermost ContextMenuArea's menu wins: Radix still opens it (this runs
+// before its own handler and leaves the default alone), but no outer area
+// hears the event.
+const stopContextBubble = (e: React.MouseEvent) => {
+  if (e.defaultPrevented) return
+  e.stopPropagation()
+}
+
 /** A ⋯ button's menu. `children` is the trigger. */
 export function DotsMenu({
   items,
@@ -200,8 +208,9 @@ export function DotsMenu({
  *
  * `children` must be one element that takes a ref and props: it becomes the
  * trigger. With no `items`, or while `disabled` (a rename field showing), the
- * browser's own menu is left alone. Areas must not nest: the event bubbles, and
- * the outer one would open too.
+ * browser's own menu is left alone. An area stops the right-click from
+ * bubbling on, so one may sit inside another (a card inside the project
+ * view's BackgroundMenu): the innermost opens, the outer stays shut.
  */
 export function ContextMenuArea({
   items,
@@ -218,7 +227,7 @@ export function ContextMenuArea({
   if (!items) return children
   return (
     <ContextMenu.Root onOpenChange={onOpenChange}>
-      <ContextMenu.Trigger asChild disabled={disabled}>
+      <ContextMenu.Trigger asChild disabled={disabled} onContextMenu={stopContextBubble}>
         {children}
       </ContextMenu.Trigger>
       <ContextMenu.Portal>
