@@ -197,6 +197,9 @@ class ShareLinkListItem(BaseModel):
     # link is that asset or lists it, "indirect" when it shows it through a folder or the
     # whole project, None when it does not show it.
     contains_asset: Optional[Literal["direct", "indirect"]] = None
+    # A picture for the sidebar: the shared file's thumbnail, or the first
+    # file's on a link of several; None for folders and whole projects.
+    thumbnail_url: Optional[str] = None
     model_config = {"from_attributes": True}
 
 

@@ -678,12 +678,24 @@ export default function ProjectDetailPage() {
                     setCurrentFolderId(null);
                   }}
                 >
-                  {link.share_type === "folder" ? (
-                    <FolderIcon className="h-4 w-4 shrink-0" />
-                  ) : (
-                    <FileText className="h-4 w-4 shrink-0" />
-                  )}
-                  <span className="truncate flex-1">
+                  {/* A picture of what's shared, as Frame.io's sidebar has;
+                      an icon where there is none (folders, whole project). */}
+                  <span className="flex h-6 w-10 shrink-0 items-center justify-center overflow-hidden rounded bg-bg-tertiary">
+                    {link.thumbnail_url ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={link.thumbnail_url}
+                        alt=""
+                        loading="lazy"
+                        className={cn("h-full w-full object-cover", !link.is_enabled && "opacity-40")}
+                      />
+                    ) : link.share_type === "folder" ? (
+                      <FolderIcon className="h-3.5 w-3.5 text-text-tertiary" />
+                    ) : (
+                      <FileText className="h-3.5 w-3.5 text-text-tertiary" />
+                    )}
+                  </span>
+                  <span className={cn("truncate flex-1", !link.is_enabled && "text-text-tertiary")}>
                     {link.title || link.target_name}
                   </span>
                   <DotsMenu items={linkMenu}>

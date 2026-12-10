@@ -1230,6 +1230,12 @@ def list_project_share_links(
         links = db.query(ShareLink).filter(ShareLink.id.in_([row.id for row in results])).all()
         contains = {link.id: _link_shows_asset(db, link, asset) for link in links}
 
+    try:
+        thumbs = _link_thumbnails(db, [row.id for row in results])
+    except Exception:  # noqa: BLE001 - pictures are decoration; the list still answers
+        logger.warning("share link thumbnails failed", exc_info=True)
+        thumbs = {}
+
     return [
         ShareLinkListItem(
             id=row.id,
@@ -1247,9 +1253,56 @@ def list_project_share_links(
             expires_at=row.expires_at,
             is_expired=bool(row.expires_at and row.expires_at < now),
             contains_asset=contains.get(row.id),
+            thumbnail_url=thumbs.get(row.id),
         )
         for row in results
     ]
+
+
+def _link_thumbnails(db: Session, link_ids: list) -> dict:
+    """Each link's picture for the sidebar, in a fixed number of queries: the
+    shared file's thumbnail, or the first file's on a link of several."""
+    if not link_ids:
+        return {}
+    pick: dict = {}
+    for link_id, asset_id in db.query(ShareLink.id, ShareLink.asset_id).filter(
+        ShareLink.id.in_(link_ids), ShareLink.asset_id.isnot(None),
+    ).all():
+        pick[link_id] = asset_id
+    for link_id, asset_id in (
+        db.query(ShareLinkItem.share_link_id, ShareLinkItem.asset_id)
+        .filter(ShareLinkItem.share_link_id.in_(link_ids), ShareLinkItem.asset_id.isnot(None))
+        .order_by(ShareLinkItem.share_link_id, ShareLinkItem.id)
+        .all()
+    ):
+        pick.setdefault(link_id, asset_id)
+    if not pick:
+        return {}
+    # The newest ready version of each asset that has a thumbnail.
+    rows = (
+        db.query(AssetVersion.asset_id, MediaFile.s3_key_thumbnail)
+        .join(MediaFile, MediaFile.version_id == AssetVersion.id)
+        .filter(
+            AssetVersion.asset_id.in_(set(pick.values())),
+            AssetVersion.deleted_at.is_(None),
+            AssetVersion.processing_status == ProcessingStatus.ready,
+            MediaFile.s3_key_thumbnail.isnot(None),
+        )
+        .order_by(AssetVersion.asset_id, AssetVersion.version_number.desc())
+        .all()
+    )
+    key_for: dict = {}
+    for asset_id, key in rows:
+        key_for.setdefault(asset_id, key)
+    out = {}
+    for link_id, asset_id in pick.items():
+        key = key_for.get(asset_id)
+        if key:
+            try:
+                out[link_id] = generate_presigned_get_url(key)
+            except Exception:  # noqa: BLE001 - a missing picture is not an error
+                pass
+    return out
 
 
 # ── Share link activity ───────────────────────────────────────────────────────

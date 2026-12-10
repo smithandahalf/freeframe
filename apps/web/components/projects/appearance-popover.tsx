@@ -58,7 +58,10 @@ export function CardSizeRow({ value, onChange }: { value: CardSize; onChange: (v
 
 // ─── Popover frame ──────────────────────────────────────────────────────────
 
-export function AppearancePopoverFrame({ children }: { children: React.ReactNode }) {
+/** The toolbar reads as a sentence, as Frame.io's does: "Appearance Grid ·
+ * Flattened" next to "Sorted by Name", so the current view is visible without
+ * opening anything. */
+export function AppearancePopoverFrame({ children, summary }: { children: React.ReactNode; summary?: string }) {
   return (
     <Popover.Root>
       <Popover.Trigger asChild>
@@ -70,6 +73,7 @@ export function AppearancePopoverFrame({ children }: { children: React.ReactNode
           <SlidersHorizontal className="h-4 w-4" />
           {/* On a phone the toolbar has no room for the word. */}
           <span className="hidden sm:inline">Appearance</span>
+          {summary && <span className="hidden sm:inline text-text-primary font-medium">{summary}</span>}
         </button>
       </Popover.Trigger>
 
@@ -105,8 +109,12 @@ export function AppearancePopover() {
     showUploader, setShowUploader,
   } = useViewStore()
 
+  const summary = [layout === 'grid' ? 'Grid' : 'List', flattenFolders ? 'Flattened' : null]
+    .filter(Boolean)
+    .join(' · ')
+
   return (
-    <AppearancePopoverFrame>
+    <AppearancePopoverFrame summary={summary}>
       <LayoutRow value={layout} onChange={setLayout} />
 
       {/* Card Size — only in grid mode */}

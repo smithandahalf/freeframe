@@ -12,7 +12,7 @@ export function ProjectsAppearancePopover() {
   } = useProjectsViewStore()
 
   return (
-    <AppearancePopoverFrame>
+    <AppearancePopoverFrame summary={layout === 'grid' ? 'Grid' : 'List'}>
       <LayoutRow value={layout} onChange={setLayout} />
 
       {/* Card options — list rows have no cards */}
