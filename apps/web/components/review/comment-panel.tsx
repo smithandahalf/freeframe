@@ -27,6 +27,7 @@ import {
   Send,
   Lock,
   Download,
+  ListChecks,
 } from "lucide-react";
 import { cn, copyToClipboard, formatRelativeTime } from "@/lib/utils";
 import { useDisplayTime } from "@/lib/use-display-time";
@@ -39,6 +40,7 @@ import {
   type ExportFormat,
 } from "@/lib/export-comments";
 import { FpsPromptDialog } from "@/components/review/fps-prompt-dialog";
+import { NotesSummary } from "@/components/review/notes-summary";
 import { Avatar } from "@/components/shared/avatar";
 
 // ─── Props ────────────────────────────────────────────────────────────────────
@@ -856,6 +858,8 @@ export function CommentPanel({
   const [filters, setFilters] = React.useState<FilterState>(EMPTY_FILTERS);
   const [replyingTo, setReplyingTo] = React.useState<string | null>(null);
   const [exportOpen, setExportOpen] = React.useState(false);
+  const [summaryOpen, setSummaryOpen] = React.useState(false);
+  const panelSeekTo = useReviewStore((s) => s.seekTo);
   const [exportError, setExportError] = React.useState<string | null>(null);
   const [fpsPromptFormat, setFpsPromptFormat] =
     React.useState<ExportFormat | null>(null);
@@ -1253,6 +1257,33 @@ export function CommentPanel({
           >
             <Search className="h-4 w-4" />
           </button>
+
+          {/* Notes summary: the editor's checklist for this version */}
+          <button
+            className={cn(
+              "h-7 w-7 flex items-center justify-center rounded-md transition-colors",
+              summaryOpen
+                ? "text-accent bg-accent/10"
+                : "text-text-tertiary hover:text-text-secondary hover:bg-bg-tertiary",
+            )}
+            title="Notes summary"
+            aria-label="Notes summary"
+            onClick={() => setSummaryOpen(true)}
+          >
+            <ListChecks className="h-4 w-4" />
+          </button>
+          <NotesSummary
+            open={summaryOpen}
+            onOpenChange={setSummaryOpen}
+            comments={comments}
+            assetId={currentAsset?.id}
+            assetName={currentAsset?.name}
+            versionId={exportVersionId ?? currentVersion?.id}
+            versionNumber={exportVersionId ? undefined : currentVersion?.version_number}
+            canLookBack={canExport}
+            onResolve={onResolve}
+            onSeek={(t) => (onSeekToTimecode ?? panelSeekTo)(t, true)}
+          />
 
           {/* Export */}
           {canExport && (
