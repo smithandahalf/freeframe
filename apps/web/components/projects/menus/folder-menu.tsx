@@ -1,13 +1,18 @@
 'use client'
 
 import * as React from 'react'
-import { FolderPlus, Pencil, Share2, Trash2 } from 'lucide-react'
+import { CloudUpload, ExternalLink, FolderPlus, Link as LinkIcon, Pencil, Share2, Trash2 } from 'lucide-react'
+import { copyToClipboard } from '@/lib/utils'
+import { withBasePath } from '@/lib/base-path'
 import { MenuAction, MenuSeparator } from '@/components/shared/item-menu'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { NameDialog } from '../name-dialog'
 import type { Folder } from '@/types'
 
 export interface FolderMenuHandlers {
+  /** With this, Open in New Tab and Copy Folder URL (and, for those who can
+   *  share, Create Upload Link into this folder). */
+  folderId?: string
   onShare?: () => void
   onNewSubfolder?: () => void
   onRename?: () => void
@@ -15,7 +20,20 @@ export interface FolderMenuHandlers {
 }
 
 function hasAny(handlers: { [K in keyof FolderMenuHandlers]?: unknown }) {
-  return !!(handlers.onShare || handlers.onNewSubfolder || handlers.onRename || handlers.onDelete)
+  return !!(handlers.folderId || handlers.onShare || handlers.onNewSubfolder || handlers.onRename || handlers.onDelete)
+}
+
+/** The folder's address in this project: /projects/<id>?folder=<folder>. */
+export function folderUrl(folderId: string): string {
+  const project = window.location.pathname.match(/\/projects\/([^/?#]+)/)?.[1] ?? ''
+  return `${window.location.origin}${withBasePath(`/projects/${project}?folder=${folderId}`)}`
+}
+
+/** Asks the project sidebar's Upload Links section to open its New dialog
+ *  with this folder chosen (it listens for this event). */
+export const NEW_UPLOAD_LINK_EVENT = 'ff:new-upload-link'
+export function requestUploadLink(folderId: string) {
+  window.dispatchEvent(new CustomEvent(NEW_UPLOAD_LINK_EVENT, { detail: { folderId } }))
 }
 
 /**
@@ -24,7 +42,7 @@ function hasAny(handlers: { [K in keyof FolderMenuHandlers]?: unknown }) {
  * when its action is, so share mode can leave them all out. Null when none is.
  */
 export function FolderMenuItems(handlers: FolderMenuHandlers) {
-  const { onShare, onNewSubfolder, onRename, onDelete } = handlers
+  const { folderId, onShare, onNewSubfolder, onRename, onDelete } = handlers
   if (!hasAny(handlers)) return null
   return (
     <>
@@ -33,12 +51,29 @@ export function FolderMenuItems(handlers: FolderMenuHandlers) {
           Create Share Link
         </MenuAction>
       )}
+      {folderId && onShare && (
+        <MenuAction icon={CloudUpload} onSelect={() => requestUploadLink(folderId)}>
+          Create Upload Link
+        </MenuAction>
+      )}
       {onNewSubfolder && (
         <MenuAction icon={FolderPlus} onSelect={onNewSubfolder}>
           New Subfolder
         </MenuAction>
       )}
-      {(onShare || onNewSubfolder) && (onRename || onDelete) && <MenuSeparator />}
+      {folderId && (
+        <>
+          {(onShare || onNewSubfolder) && <MenuSeparator />}
+          {/* immediate: a new tab and the clipboard need the click itself. */}
+          <MenuAction icon={ExternalLink} onSelect={() => window.open(folderUrl(folderId), '_blank', 'noopener')} immediate>
+            Open in New Tab
+          </MenuAction>
+          <MenuAction icon={LinkIcon} onSelect={() => { void copyToClipboard(folderUrl(folderId)) }} immediate>
+            Copy Folder URL
+          </MenuAction>
+        </>
+      )}
+      {(onShare || onNewSubfolder || folderId) && (onRename || onDelete) && <MenuSeparator />}
       {onRename && (
         <MenuAction icon={Pencil} onSelect={onRename}>
           Rename
@@ -73,13 +108,14 @@ export function useFolderMenu(
 
   const items = (
     <FolderMenuItems
+      folderId={folder.id}
       onShare={onShare ? () => onShare(folder.id, folder.name) : undefined}
       onNewSubfolder={onNewSubfolder ? () => onNewSubfolder(folder.id) : undefined}
       onRename={onRename ? () => setRenameOpen(true) : undefined}
       onDelete={onDelete ? () => setDeleteOpen(true) : undefined}
     />
   )
-  const itemsOrNull = hasAny({ onShare, onNewSubfolder, onRename, onDelete }) ? items : null
+  const itemsOrNull = hasAny({ folderId: folder.id, onShare, onNewSubfolder, onRename, onDelete }) ? items : null
 
   const dialogs = (
     <>

@@ -253,6 +253,7 @@ function FolderNode({
   // where the grid asks in a dialog.
   const menuItems = (
     <FolderMenuItems
+      folderId={node.id}
       onShare={onShareFolder ? () => onShareFolder(node.id, node.name) : undefined}
       onNewSubfolder={onCreateFolder ? () => onCreateFolder('', node.id) : undefined}
       // Runs once the menu has closed (see item-menu), so the field that

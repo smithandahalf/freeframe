@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ContextMenuArea, DotsMenu, MenuAction, MenuSeparator } from '@/components/shared/item-menu'
 import type { FolderTreeNode } from '@/types'
+import { NEW_UPLOAD_LINK_EVENT } from './menus/folder-menu'
 
 export interface UploadLink {
   id: string
@@ -157,6 +158,18 @@ export function UploadLinksSection({
   const [expanded, setExpanded] = React.useState(true)
   const [creating, setCreating] = React.useState(false)
   const [copied, setCopied] = React.useState<string | null>(null)
+  // A folder's "Create Upload Link" opens New with that folder chosen.
+  const [presetFolder, setPresetFolder] = React.useState<string | null>(null)
+  React.useEffect(() => {
+    const open = (e: Event) => {
+      const folderId = (e as CustomEvent<{ folderId?: string }>).detail?.folderId ?? null
+      setPresetFolder(folderId)
+      setExpanded(true)
+      setCreating(true)
+    }
+    window.addEventListener(NEW_UPLOAD_LINK_EVENT, open)
+    return () => window.removeEventListener(NEW_UPLOAD_LINK_EVENT, open)
+  }, [])
 
   const copy = async (link: UploadLink) => {
     if (await copyToClipboard(uploadLinkUrl(link.token))) {
@@ -256,11 +269,14 @@ export function UploadLinksSection({
       )}
       <CreateUploadLinkDialog
         open={creating}
-        onOpenChange={setCreating}
+        onOpenChange={(v) => {
+          setCreating(v)
+          if (!v) setPresetFolder(null)
+        }}
         projectId={projectId}
         projectName={projectName}
         tree={tree}
-        defaultFolderId={currentFolderId}
+        defaultFolderId={presetFolder ?? currentFolderId}
         onCreated={(link) => {
           mutate()
           void copy(link)

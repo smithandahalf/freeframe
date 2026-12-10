@@ -62,7 +62,7 @@ describe('folder tree menu', () => {
     renderTree()
     fireEvent.contextMenu(screen.getByText('Episodes'))
     const items = (await screen.findAllByRole('menuitem')).map((i) => i.textContent)
-    expect(items).toEqual(['Create Share Link', 'New Subfolder', 'Rename', 'Delete'])
+    expect(items).toEqual(['Create Share Link', 'Create Upload Link', 'New Subfolder', 'Open in New Tab', 'Copy Folder URL', 'Rename', 'Delete'])
     await user().keyboard('{Escape}')
     await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
 
@@ -113,7 +113,7 @@ describe('folder tree menu', () => {
     renderTree({ onCreateFolder: undefined })
     fireEvent.contextMenu(screen.getByText('Episodes'))
     const items = (await screen.findAllByRole('menuitem')).map((i) => i.textContent)
-    expect(items).toEqual(['Create Share Link', 'Rename', 'Delete'])
+    expect(items).toEqual(['Create Share Link', 'Create Upload Link', 'Open in New Tab', 'Copy Folder URL', 'Rename', 'Delete'])
   })
 
   it('cancelling Delete gives focus back to the ⋯ button', async () => {
