@@ -39,6 +39,7 @@ import {
   type ExportFormat,
 } from "@/lib/export-comments";
 import { FpsPromptDialog } from "@/components/review/fps-prompt-dialog";
+import { ImportDoneMarkers } from "@/components/review/import-done-markers";
 import { Avatar } from "@/components/shared/avatar";
 
 // ─── Props ────────────────────────────────────────────────────────────────────
@@ -856,6 +857,7 @@ export function CommentPanel({
   const [filters, setFilters] = React.useState<FilterState>(EMPTY_FILTERS);
   const [replyingTo, setReplyingTo] = React.useState<string | null>(null);
   const [exportOpen, setExportOpen] = React.useState(false);
+  const [importOpen, setImportOpen] = React.useState(false);
   const [exportError, setExportError] = React.useState<string | null>(null);
   const [fpsPromptFormat, setFpsPromptFormat] =
     React.useState<ExportFormat | null>(null);
@@ -1321,6 +1323,18 @@ export function CommentPanel({
                 >
                   CSV
                 </button>
+                {currentAsset?.asset_type === "video" && (
+                  <button
+                    className="flex w-full items-center gap-2.5 px-3 py-2 text-[13px] text-text-secondary hover:bg-bg-tertiary transition-colors border-t border-border"
+                    onClick={() => {
+                      setExportOpen(false);
+                      setImportOpen(true);
+                    }}
+                    title="Tick off the notes the editor marked green in Media Composer or Resolve"
+                  >
+                    Mark done from Avid / Resolve…
+                  </button>
+                )}
                 {currentAsset && (
                   <button
                     className="flex w-full items-center gap-2.5 px-3 py-2 text-[13px] text-text-secondary hover:bg-bg-tertiary transition-colors border-t border-border"
@@ -1425,7 +1439,13 @@ export function CommentPanel({
           ))}
       </div>
     </div>
-    <FpsPromptDialog
+    <ImportDoneMarkers
+        open={importOpen}
+        onOpenChange={setImportOpen}
+        assetId={currentAsset?.id}
+        versionId={exportVersionId ?? currentVersion?.id}
+      />
+      <FpsPromptDialog
       open={fpsPromptFormat !== null}
       onOpenChange={(open) => !open && setFpsPromptFormat(null)}
       onConfirm={(fps) =>

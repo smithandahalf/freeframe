@@ -20,6 +20,7 @@ from ..middleware.auth import get_current_user, get_optional_user, optional_bear
 from ..middleware.share_auth import get_share_link
 from .share_verdicts import _refuse_stale_sign_in
 from .share import shown_versions
+from pydantic import BaseModel, Field
 from ..services import event_service
 from ..models.asset import Asset, AssetType, AssetVersion, MediaFile, ProcessingStatus
 from ..models.instance_branding import InstanceBranding
@@ -1434,3 +1435,100 @@ def guest_comment(
 
     # Built as the share listing builds it: what this caller reads through the link.
     return _build_comment_response(comment, db, exclude_internal=True)
+
+
+# ── Notes back from the edit (fork) ────────────────────────────────────────────
+
+class MarkerImportRequest(BaseModel):
+    version_id: uuid.UUID
+    content: str = Field(..., max_length=2_000_000)
+    apply: bool = False
+
+
+@router.post("/assets/{asset_id}/comments/import-markers")
+def import_done_markers(
+    asset_id: uuid.UUID,
+    body: MarkerImportRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Resolve the notes an editor ticked off in Media Composer or Resolve.
+
+    `content` is the editor's marker export (Avid marker text or Resolve marker
+    EDL). Green markers, or markers whose text starts with "done", resolve the
+    open notes they refer to (see services/marker_import). With apply=false
+    nothing changes and the matches come back for a confirmation step.
+    """
+    from ..services import marker_import
+
+    asset = _get_asset(db, asset_id)
+    require_asset_access(db, asset, current_user)
+    version = db.query(AssetVersion).filter(
+        AssetVersion.id == body.version_id,
+        AssetVersion.asset_id == asset.id,
+        AssetVersion.deleted_at.is_(None),
+    ).first()
+    if not version:
+        raise HTTPException(status_code=404, detail="Version not found")
+
+    markers = marker_import.parse_markers(body.content)
+    if not markers:
+        raise HTTPException(
+            status_code=422,
+            detail="No markers found. Export markers from Media Composer (Markers window, "
+                   "Export Markers) or Resolve (Timeline, Export, Timeline Markers to EDL).",
+        )
+
+    media_file = db.query(MediaFile).filter(MediaFile.version_id == version.id).first()
+    spec = comment_export.snap_fps((media_file.fps if media_file else None) or 24) or comment_export.snap_fps(24)
+    start_tc = None
+    try:
+        from ..services.redis_service import get_redis
+
+        cached = get_redis().get(f"start_tc:{version.id}")
+        start_tc = cached.decode() if isinstance(cached, bytes) else cached
+    except Exception:  # noqa: BLE001 - fall back to the default start
+        start_tc = None
+    if not start_tc or not _start_timecode_is_valid(start_tc, spec):
+        start_tc = _DEFAULT_EDL_START_TC
+    start_frames = comment_export.tc_to_frames(start_tc, spec)
+
+    open_comments = db.query(Comment).filter(
+        Comment.asset_id == asset.id,
+        Comment.version_id == version.id,
+        Comment.parent_id.is_(None),
+        Comment.deleted_at.is_(None),
+        Comment.resolved.is_(False),
+    ).all()
+    notes = [
+        marker_import.OpenNote(
+            id=str(c.id),
+            body=c.body or "",
+            frame=None if c.timecode_start is None
+            else start_frames + comment_export.seconds_to_frames(c.timecode_start, spec),
+        )
+        for c in open_comments
+    ]
+    ids = marker_import.match_done(markers, notes, lambda tc: comment_export.tc_to_frames(tc, spec))
+    by_id = {str(c.id): c for c in open_comments}
+    matched = [by_id[i] for i in ids if i in by_id]
+
+    if body.apply and matched:
+        for c in matched:
+            c.resolved = True
+        db.commit()
+        for c in matched:
+            event_service.publish_sync(asset.project_id, "comment_resolved", {
+                "comment_id": str(c.id),
+                "resolved": True,
+            })
+
+    return {
+        "markers": len(markers),
+        "done_markers": sum(1 for m in markers if m.done),
+        "applied": bool(body.apply and matched),
+        "matched": [
+            {"comment_id": str(c.id), "body": c.body, "timecode_start": c.timecode_start}
+            for c in matched
+        ],
+    }
