@@ -12,3 +12,4 @@ from .instance_branding import InstanceBranding
 from .activity import Mention, ActivityLog, Notification
 from .transcript import Transcript, TranscriptStatus
 from .view import AssetView
+from .upload_link import UploadLink
