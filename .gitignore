@@ -236,3 +236,6 @@ e2e/.live-files/
 
 .DS_Store
 .worktrees/
+
+# Nightly database copies (docker-compose.backup.yml)
+backups/
