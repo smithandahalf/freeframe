@@ -25,6 +25,7 @@ import { useMediaQuery, MEDIA_SM } from "@/hooks/use-media-query";
 import { useReview } from "./review-provider";
 import { useWatchReport } from "@/lib/watch-report";
 import { ProgressBar } from "./progress-bar";
+import { GUIDES, GuidesOverlay, ViewMenu, ZOOMS, downloadStill, type GuideId, type Zoom } from "./player-view-tools";
 import type { Comment } from "@/types";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -153,9 +154,20 @@ export function VideoPlayer({
     setActiveAnnotation,
     seekTarget,
     currentVersion,
+    currentAsset,
   } = useReviewStore();
   const { registerPauseHandler, registerTogglePlayHandler, shareToken, shareSession } = useReview();
   const [timeFormatOpen, setTimeFormatOpen] = useState(false);
+  // Viewing aids (player-view-tools): framing guides, safe areas, zoom. Zoom
+  // follows the pointer, so moving over the picture looks around it.
+  const [guide, setGuide] = useState<GuideId>("none");
+  const [safeAreas, setSafeAreas] = useState(false);
+  const [zoom, setZoom] = useState<Zoom>(1);
+  const [zoomOrigin, setZoomOrigin] = useState("50% 50%");
+  const saveStill = () => {
+    const video = videoRef.current;
+    if (video) void downloadStill(video, currentAsset?.name ?? "frame");
+  };
   // The media's own width/height ratio, used to size the stage on a portrait
   // phone. 16/9 until `loadedmetadata` lands, so nothing jumps in the common
   // case. See the stage below for why this is needed at all.
@@ -169,6 +181,7 @@ export function VideoPlayer({
   // The Quality row in the overflow menu swaps the menu's rows for the list of
   // rungs; the menu starts on its own rows each time it opens.
   const [qualityListOpen, setQualityListOpen] = useState(false);
+  const [viewListOpen, setViewListOpen] = useState(false);
   const overflowRef = useRef<HTMLDivElement>(null);
   const timeFormatRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -562,17 +575,30 @@ export function VideoPlayer({
         )}
         style={{ "--stage-aspect": String(mediaAspect) } as React.CSSProperties}
         onClick={handleContainerClick}
+        onMouseMove={zoom > 1 ? (e) => {
+          const r = e.currentTarget.getBoundingClientRect();
+          setZoomOrigin(`${((e.clientX - r.left) / r.width) * 100}% ${((e.clientY - r.top) / r.height) * 100}%`);
+        } : undefined}
       >
         <video
             poster={poster || undefined}
           ref={videoRef}
           className={cn(
-            "absolute inset-0 w-full h-full object-contain",
+            "absolute inset-0 w-full h-full object-contain transition-transform duration-150",
             isDrawingMode ? "pointer-events-none" : "",
           )}
+          style={zoom > 1 ? { transform: `scale(${zoom})`, transformOrigin: zoomOrigin } : undefined}
           playsInline
           preload="metadata"
         />
+
+        {/* Framing guides sit on the picture's own box; hidden while zoomed,
+            where they would no longer line up with the frame. */}
+        {zoom === 1 && (guide !== "none" || safeAreas) && (
+          <VideoFrameConstraint videoRef={videoRef}>
+            <GuidesOverlay guide={guide} safe={safeAreas} pictureAspect={mediaAspect} />
+          </VideoFrameConstraint>
+        )}
 
         {/* Loading spinner */}
         {isLoading && (
@@ -589,7 +615,7 @@ export function VideoPlayer({
         )}
 
         {/* Overlay slot (annotation canvas / overlay) — constrained to video frame */}
-        {overlay && (
+        {overlay && zoom === 1 && (
           <VideoFrameConstraint videoRef={videoRef}>
             {overlay}
           </VideoFrameConstraint>
@@ -735,7 +761,7 @@ export function VideoPlayer({
           {compact && (
             <div className="relative" ref={overflowRef}>
               <button
-                onClick={() => setOverflowOpen((p) => !p)}
+                onClick={() => { setOverflowOpen((p) => !p); setViewListOpen(false); }}
                 className="flex h-11 w-11 items-center justify-center rounded text-text-tertiary hover:text-text-primary hover:bg-bg-hover transition-colors"
                 aria-label="More controls"
                 aria-expanded={overflowOpen}
@@ -743,7 +769,7 @@ export function VideoPlayer({
                 <MoreHorizontal className="h-5 w-5" />
               </button>
               {overflowOpen && (
-                <div className="absolute bottom-full right-0 mb-2 z-50 w-44 rounded-xl border border-border bg-bg-elevated shadow-2xl py-1.5">
+                <div className="absolute bottom-full right-0 mb-2 z-50 w-48 max-h-60 overflow-y-auto rounded-xl border border-border bg-bg-elevated shadow-2xl py-1.5">
                   {/* Quality lives here below sm rather than as an inline
                       <select>: the select is ~69px wide, which the compact row
                       has no room for at 360px, and its text-xs would trip
@@ -753,7 +779,38 @@ export function VideoPlayer({
                       of the player on a portrait phone, and four rows (190px)
                       is what fits there. Auto plus the ladder's at most three
                       rungs is exactly four. */}
-                  {qualityListOpen ? (
+                  {viewListOpen ? (
+                    // Swapped in like the quality list, so the menu stays short.
+                    <>
+                      <button
+                        onClick={() => setZoom((z) => ZOOMS[(ZOOMS.indexOf(z) + 1) % ZOOMS.length])}
+                        className="flex h-11 w-full items-center justify-between px-3 text-[13px] text-text-secondary hover:bg-bg-hover transition-colors"
+                      >
+                        Zoom
+                        <span className="tabular-nums text-text-tertiary">{zoom === 1 ? "Fit" : `${zoom * 100}%`}</span>
+                      </button>
+                      <button
+                        onClick={() => setGuide((g) => GUIDES[(GUIDES.findIndex((x) => x.id === g) + 1) % GUIDES.length].id)}
+                        className="flex h-11 w-full items-center justify-between px-3 text-[13px] text-text-secondary hover:bg-bg-hover transition-colors"
+                      >
+                        Guides
+                        <span className="text-text-tertiary">{GUIDES.find((x) => x.id === guide)?.label}</span>
+                      </button>
+                      <button
+                        onClick={() => setSafeAreas((v) => !v)}
+                        className="flex h-11 w-full items-center justify-between px-3 text-[13px] text-text-secondary hover:bg-bg-hover transition-colors"
+                      >
+                        Safe areas
+                        {safeAreas && <Check className="h-4 w-4 text-accent" />}
+                      </button>
+                      <button
+                        onClick={() => { saveStill(); setOverflowOpen(false); }}
+                        className="flex h-11 w-full items-center justify-between px-3 text-[13px] text-text-secondary hover:bg-bg-hover transition-colors"
+                      >
+                        Download still
+                      </button>
+                    </>
+                  ) : qualityListOpen ? (
                     [{ index: -1, label: autoQualityLabel }, ...qualityLevels].map((level) => (
                       <button
                         key={level.index}
@@ -800,6 +857,16 @@ export function VideoPlayer({
                           </span>
                         </button>
                       )}
+                      <button
+                        onClick={() => setViewListOpen(true)}
+                        className="flex h-11 w-full items-center justify-between px-3 text-[13px] text-text-secondary hover:bg-bg-hover transition-colors"
+                      >
+                        View
+                        <span className="flex items-center gap-1 text-text-tertiary">
+                          Guides, zoom, still
+                          <ChevronRight className="h-3 w-3" />
+                        </span>
+                      </button>
                     </>
                   )}
                 </div>
@@ -827,6 +894,18 @@ export function VideoPlayer({
                 </option>
               ))}
             </select>
+          )}
+
+          {!compact && (
+            <ViewMenu
+              guide={guide}
+              onGuide={setGuide}
+              safe={safeAreas}
+              onSafe={setSafeAreas}
+              zoom={zoom}
+              onZoom={setZoom}
+              onStill={saveStill}
+            />
           )}
 
           {/* Fullscreen */}
