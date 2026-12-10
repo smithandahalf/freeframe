@@ -52,7 +52,9 @@ export function NotesSummary({
   const [byPerson, setByPerson] = React.useState(false);
   const [copied, setCopied] = React.useState(false);
   const [busy, setBusy] = React.useState<string | null>(null);
-  const [previous, setPrevious] = React.useState<{ number: number; notes: SummaryNote[] } | null>(null);
+  const [loaded, setLoaded] = React.useState<{ key: string; number: number; notes: SummaryNote[] } | null>(null);
+  const lookKey = `${assetId}:${versionNumber}`;
+  const previous = open && canLookBack && loaded?.key === lookKey ? loaded : null;
 
   const notes = React.useMemo(() => toSummaryNotes(comments), [comments]);
   const tally = counts(notes);
@@ -62,10 +64,7 @@ export function NotesSummary({
   // The previous version's open notes: what the editor was asked to fix last
   // round and nobody has ticked off.
   React.useEffect(() => {
-    if (!open || !canLookBack || !assetId || !versionNumber || versionNumber < 2) {
-      setPrevious(null);
-      return;
-    }
+    if (!open || !canLookBack || !assetId || !versionNumber || versionNumber < 2) return;
     let live = true;
     (async () => {
       try {
@@ -76,7 +75,8 @@ export function NotesSummary({
         if (!prev) return;
         const cs = await api.get<Comment[]>(`/assets/${assetId}/comments?version_id=${prev.id}`);
         if (live) {
-          setPrevious({
+          setLoaded({
+            key: `${assetId}:${versionNumber}`,
             number: prev.version_number,
             notes: toSummaryNotes(cs).filter((n) => !n.resolved),
           });
