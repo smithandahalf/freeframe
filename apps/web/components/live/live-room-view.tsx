@@ -7,7 +7,7 @@
  */
 import * as React from "react";
 import Link from "next/link";
-import { ArrowLeft, AudioLines, Loader2, Maximize2, Minimize2, Users, Mic, MicOff, Radio, Video, VideoOff, Volume2, VolumeX } from "lucide-react";
+import { ArrowLeft, AudioLines, Loader2, Maximize2, Minimize2, Monitor, MonitorOff, Users, Mic, MicOff, Radio, Video, VideoOff, Volume2, VolumeX } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import {
@@ -392,6 +392,14 @@ export function LiveRoomView({
   // the picture and the page with it); guests at Data saver (usually outside
   // the house, and each viewer is a separate copy over the home upload, about
   // 20 Mbps on cable); everyone else at HD.
+  // Feed off: no program pulled for this viewer (they're watching in Avid,
+  // say). They stay in the room; others see them as "feed off".
+  const [programOff, setProgramOff] = React.useState(false);
+  const toggleProgramOff = () => {
+    const next = !programOff;
+    setProgramOff(next);
+    reportSelf({ watch: next ? "off" : "connecting" });
+  };
   const [quality, setQuality] = React.useState<Quality>("auto");
   const [autoLevel, setAutoLevel] = React.useState<number>(() =>
     onMobileData() ? 2 : guest ? 1 : 0,
@@ -606,6 +614,21 @@ export function LiveRoomView({
         >
           {!room ? (
             <Loader2 className="h-5 w-5 animate-spin text-white/60" />
+          ) : program && programOff ? (
+            // Program off: watching in Avid, say. No feed is pulled at all, but
+            // you stay in the room: cameras, voices and presence carry on.
+            <div className="space-y-2 p-6 text-center">
+              <MonitorOff className="mx-auto h-6 w-6 text-white/50" />
+              <p className="text-sm text-white/80">Program feed off for you</p>
+              <p className="text-xs text-white/50">You&apos;re still in the room; people still see and hear you.</p>
+              <button
+                type="button"
+                onClick={toggleProgramOff}
+                className="mt-1 rounded-full bg-white/10 px-3 py-1 text-xs text-white hover:bg-white/20"
+              >
+                Turn the feed back on
+              </button>
+            </div>
           ) : program ? (
             <LiveVideo
               key={`${program.path}${programSuffix}`}
@@ -629,12 +652,12 @@ export function LiveRoomView({
               </p>
             </div>
           )}
-          {program && (
+          {program && !programOff && (
             <span className="absolute left-3 top-3 rounded bg-status-error px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-white">
               LIVE
             </span>
           )}
-          {program && soundOn && (
+          {program && soundOn && !programOff && (
             <button
               type="button"
               onClick={() => setProgramMuted((v) => !v)}
@@ -648,6 +671,18 @@ export function LiveRoomView({
           )}
           {program && (
             <div className="absolute right-3 bottom-3 flex gap-1.5">
+              <button
+                type="button"
+                onClick={toggleProgramOff}
+                aria-pressed={programOff}
+                title={programOff ? "Turn the program feed back on" : "Stop the program feed for me (watching in Avid, say). You stay in the room."}
+                className="flex items-center gap-1 rounded-full bg-black/60 px-2.5 py-1 text-[11px] text-white hover:bg-black/80"
+              >
+                {programOff ? <Monitor className="h-3.5 w-3.5" /> : <MonitorOff className="h-3.5 w-3.5" />}
+                {programOff ? "Feed on" : "Feed off"}
+              </button>
+              {!programOff && (
+              <>
               <select
                 value={quality}
                 onChange={(e) => {
@@ -677,6 +712,8 @@ export function LiveRoomView({
               >
                 {smooth ? "Smooth" : "Low delay"}
               </button>
+              </>
+              )}
               {immersive && (
                 <button
                   type="button"
@@ -810,7 +847,9 @@ export function LiveRoomView({
                   ? "Can't get video on their network"
                   : p.cam === "connecting"
                     ? "Turning camera on…"
-                    : "Watching";
+                    : p.watch === "off"
+                      ? "Feed off (in the room)"
+                      : "Watching";
             return (
               <div
                 key={p.id}

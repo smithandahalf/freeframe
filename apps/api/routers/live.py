@@ -180,7 +180,7 @@ def live_room(
 
 PRESENCE_TTL = 15
 _CAM_STATES = {"off", "connecting", "live", "failed"}
-_WATCH_STATES = {"connecting", "live", "failed", "waiting"}
+_WATCH_STATES = {"connecting", "live", "failed", "waiting", "off"}  # off: feed switched off by the viewer
 
 
 def _presence_key(project_id: uuid.UUID | str) -> str:
