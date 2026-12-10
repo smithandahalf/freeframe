@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import type { Asset, AssetVersion } from '@/types'
+import type { TimecodeBase } from '@/lib/utils'
 
 type DrawingTool = 'pen' | 'rectangle' | 'arrow' | 'line'
 export type TimeFormat = 'standard' | 'timecode' | 'frames'
@@ -13,6 +14,9 @@ interface ReviewState {
   pendingAnnotation: Record<string, unknown> | null
   activeAnnotation: Record<string, unknown> | null
   timeFormat: TimeFormat
+  /** The version's own timecode (start and rate), once known; see
+   *  lib/use-display-time. Null counts from 00:00:00:00. */
+  tcBase: TimecodeBase | null
   isDrawingMode: boolean
   drawingTool: DrawingTool
   drawingColor: string
@@ -25,6 +29,7 @@ interface ReviewState {
   setPendingAnnotation: (data: Record<string, unknown> | null) => void
   setActiveAnnotation: (data: Record<string, unknown> | null) => void
   setTimeFormat: (format: TimeFormat) => void
+  setTcBase: (base: TimecodeBase | null) => void
   toggleDrawingMode: () => void
   setIsDrawingMode: (mode: boolean) => void
   setDrawingTool: (tool: DrawingTool) => void
@@ -42,6 +47,7 @@ const initialState = {
   pendingAnnotation: null,
   activeAnnotation: null,
   timeFormat: 'timecode' as TimeFormat,
+  tcBase: null as TimecodeBase | null,
   isDrawingMode: false,
   drawingTool: 'pen' as DrawingTool,
   drawingColor: '#FF3B30',
@@ -81,6 +87,10 @@ export const useReviewStore = create<ReviewState>()((set) => ({
 
   setActiveAnnotation: (data: Record<string, unknown> | null) => {
     set({ activeAnnotation: data })
+  },
+
+  setTcBase: (base: TimecodeBase | null) => {
+    set({ tcBase: base })
   },
 
   setTimeFormat: (format: TimeFormat) => {

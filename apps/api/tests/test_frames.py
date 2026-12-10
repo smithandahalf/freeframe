@@ -1,7 +1,7 @@
 """Frame grabs for the comment report (fork)."""
 import uuid
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import apps.api.routers.frames as fr
 from apps.api.models.asset import AssetType
@@ -11,7 +11,7 @@ A, V = uuid.uuid4(), uuid.uuid4()
 
 def _ready(asset_type=AssetType.video, duration=10.0):
     asset = SimpleNamespace(id=A, project_id=uuid.uuid4(), asset_type=asset_type)
-    mf = SimpleNamespace(version_id=V, duration_seconds=duration, s3_key_download="d.mp4", s3_key_raw="r.mov")
+    mf = SimpleNamespace(id=uuid.uuid4(), version_id=V, duration_seconds=duration, s3_key_download="d.mp4", s3_key_raw="r.mov", fps=24.0)
     return asset, mf
 
 
@@ -72,3 +72,46 @@ def test_trimming_never_fails_the_request():
     with patch.object(fr, "_get_listing_client"), \
          patch.object(fr, "list_keys", side_effect=RuntimeError("storage down")):
         assert fr._trim_frames("p/frames/") == 0
+
+
+def test_source_timecode_is_probed_once_then_cached():
+    asset, mf = _ready()
+    mf.fps = 23.976
+    mf.s3_key_raw = "raw/x.mov"
+    store = {}
+
+    class R:
+        def get(self, k):
+            return store.get(k)
+
+        def set(self, k, v, ex=None):
+            store[k] = v
+
+    with patch.object(fr, "_ready_media_file", return_value=(asset, mf)), \
+         patch("apps.api.services.redis_service.get_redis", return_value=R()), \
+         patch("apps.api.routers.comments._probe_source_timecode", return_value="01:00:00:00") as probe:
+        a = fr.get_source_timecode(A, V, db=MagicMock(), current_user=MagicMock())
+        b = fr.get_source_timecode(A, V, db=MagicMock(), current_user=MagicMock())
+    assert a == {"start_tc": "01:00:00:00", "fps": 23.976, "drop_frame": False}
+    assert b == a
+    probe.assert_called_once()
+
+
+def test_no_embedded_timecode_is_remembered_as_none():
+    asset, mf = _ready()
+    mf.fps = 29.97
+    mf.s3_key_raw = "raw/x.mov"
+    store = {}
+
+    class R:
+        def get(self, k):
+            return store.get(k)
+
+        def set(self, k, v, ex=None):
+            store[k] = v
+
+    with patch.object(fr, "_ready_media_file", return_value=(asset, mf)), \
+         patch("apps.api.services.redis_service.get_redis", return_value=R()), \
+         patch("apps.api.routers.comments._probe_source_timecode", return_value=None):
+        out = fr.get_source_timecode(A, V, db=MagicMock(), current_user=MagicMock())
+    assert out["start_tc"] is None and list(store.values()) == [""]

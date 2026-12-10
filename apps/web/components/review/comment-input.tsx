@@ -19,7 +19,8 @@ import {
   Globe,
   Lock,
 } from "lucide-react";
-import { cn, formatTime, formatTimecode, formatFrames } from "@/lib/utils";
+import { useDisplayTime } from "@/lib/use-display-time";
+import { cn } from "@/lib/utils";
 import { useReviewStore } from "@/stores/review-store";
 import { useReview } from "./review-provider";
 import { useDrawing } from "@/hooks/use-drawing";
@@ -215,7 +216,6 @@ export function CommentInput({
     drawingTool,
     drawingColor,
     playheadTime: storePlayheadTime,
-    timeFormat,
     pendingAnnotation,
     toggleDrawingMode,
     setIsDrawingMode,
@@ -285,18 +285,10 @@ export function CommentInput({
   // A document's "timecode" is the page a comment is left on (see ImageViewer).
   const hasTimecode = assetType === "video" || assetType === "audio" || isDocument;
 
+  const mediaTime = useDisplayTime();
   function displayTime(seconds: number): string {
     if (isDocument) return `Page ${Math.max(1, Math.round(seconds))}`;
-    switch (timeFormat) {
-      case "frames":
-        return formatFrames(seconds);
-      case "standard":
-        return formatTime(seconds);
-      case "timecode":
-        return formatTimecode(seconds);
-      default:
-        return formatTimecode(seconds);
-    }
+    return mediaTime(seconds);
   }
   const hasAnnotation =
     !!(annotationData && Object.keys(annotationData).length > 0) ||
