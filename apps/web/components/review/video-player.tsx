@@ -15,6 +15,7 @@ import {
   Repeat,
   MoreHorizontal,
   AudioLines,
+  Users,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { renderedMediaBox } from "@/lib/media-frame";
