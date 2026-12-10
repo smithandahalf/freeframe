@@ -56,7 +56,7 @@ const folders = [
 ] as unknown as Folder[]
 
 const ASSET_ITEMS = ['Create Share Link', 'Download', 'Copy Asset URL', 'Rename', 'Delete']
-const FOLDER_ITEMS = ['Create Share Link', 'New Subfolder', 'Rename', 'Delete']
+const FOLDER_ITEMS = ['Create Share Link', 'Create Upload Link', 'New Subfolder', 'Open in New Tab', 'Copy Folder URL', 'Rename', 'Delete']
 
 function renderGrid(props: Record<string, unknown> = {}) {
   const h = {
@@ -181,7 +181,7 @@ describe.each(['grid', 'list'] as const)('AssetGrid right-click (%s view)', (lay
     // Viewers and reviewers: the page passes neither, as for the tree.
     renderGrid({ onFolderNewSubfolder: undefined, onFolderShare: undefined })
     fireEvent.contextMenu(screen.getByText('Selects'))
-    expect(await menuItems()).toEqual(['Rename', 'Delete'])
+    expect(await menuItems()).toEqual(['Open in New Tab', 'Copy Folder URL', 'Rename', 'Delete'])
   })
 
   it('renames a folder through a dialog, with the new name', async () => {
