@@ -28,6 +28,7 @@ import { useWatchReport } from "@/lib/watch-report";
 import { useDisplayTime, useSourceTimecode } from "@/lib/use-display-time";
 import { ProgressBar } from "./progress-bar";
 import { AudioMeters } from "./audio-meters";
+import { WatchTogether } from "./watch-together";
 import { GUIDES, GuidesOverlay, ViewMenu, ZOOMS, downloadStill, type GuideId, type Zoom } from "./player-view-tools";
 import type { Comment } from "@/types";
 
@@ -165,6 +166,8 @@ export function VideoPlayer({
   // follows the pointer, so moving over the picture looks around it.
   const [guide, setGuide] = useState<GuideId>("none");
   const [safeAreas, setSafeAreas] = useState(false);
+  // Watch together: synced playback, pointers and drawings (watch-together.tsx).
+  const [watchOn, setWatchOn] = useState(false);
   // Audio meters (peak per channel + LUFS); mounted on first use only, since
   // tapping the audio reroutes it through Web Audio (see audio-meters.tsx).
   const [metersOn, setMetersOn] = useState(false);
@@ -606,6 +609,16 @@ export function VideoPlayer({
           />
         )}
 
+        {watchOn && !shareToken && (
+          <WatchTogether
+            assetId={assetId}
+            versionId={currentVersion?.id}
+            versionNumber={currentVersion?.version_number}
+            videoRef={videoRef}
+            onLeave={() => setWatchOn(false)}
+          />
+        )}
+
         {/* Loading spinner */}
         {isLoading && (
           <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
@@ -915,6 +928,22 @@ export function VideoPlayer({
               )}
             >
               <AudioLines className="h-4 w-4" />
+            </button>
+          )}
+
+          {!compact && !shareToken && (
+            <button
+              type="button"
+              onClick={() => setWatchOn((v) => !v)}
+              aria-pressed={watchOn}
+              aria-label={watchOn ? "Leave watch together" : "Watch together"}
+              title="Watch together: play in sync, see pointers, draw"
+              className={cn(
+                "flex h-7 w-7 items-center justify-center rounded hover:bg-bg-hover transition-colors",
+                watchOn ? "text-accent" : "text-text-tertiary hover:text-text-primary",
+              )}
+            >
+              <Users className="h-4 w-4" />
             </button>
           )}
 
