@@ -431,10 +431,10 @@ def test_gc_covers_all_inbound_fks_to_purged_tables():
         ("assets", "project_id"), ("folders", "project_id"), ("share_links", "project_id"),
         ("project_brandings", "project_id"), ("watermark_settings", "project_id"),
         ("metadata_fields", "project_id"), ("collections", "project_id"),
-        ("project_members", "project_id"), ("activity_logs", "project_id"),
+        ("project_members", "project_id"), ("activity_logs", "project_id"), ("upload_links", "project_id"),
         # -> folders.id
         ("assets", "folder_id"), ("share_links", "folder_id"), ("share_link_items", "folder_id"),
-        ("asset_shares", "folder_id"), ("folders", "parent_id"),
+        ("asset_shares", "folder_id"), ("folders", "parent_id"), ("upload_links", "folder_id"),
         # -> assets.id
         ("asset_versions", "asset_id"), ("comments", "asset_id"), ("share_links", "asset_id"),
         ("share_link_items", "asset_id"), ("asset_shares", "asset_id"), ("asset_metadata", "asset_id"),

@@ -10,6 +10,7 @@ from .celery_app import celery_app
 from ..database import SessionLocal
 from ..models.transcript import Transcript
 from ..models.view import AssetView
+from ..models.upload_link import UploadLink
 from ..config import settings
 from ..models.asset import (
     Asset, AssetVersion, MediaFile, CarouselItem, ProcessingStatus,
@@ -321,6 +322,7 @@ def _purge_folder(db, folder_id, counts: PurgeCounts) -> None:
         _purge_asset(db, aid, counts)
     for link in db.query(ShareLink).filter(ShareLink.folder_id == folder_id).all():
         _purge_share_link(db, link.id, counts)
+    db.query(UploadLink).filter(UploadLink.folder_id == folder_id).delete(synchronize_session=False)
     db.query(ShareLinkItem).filter(ShareLinkItem.folder_id == folder_id).delete(synchronize_session=False)
     db.query(AssetShare).filter(AssetShare.folder_id == folder_id).delete(synchronize_session=False)
     db.query(Folder).filter(Folder.id == folder_id).delete(synchronize_session=False)
@@ -343,6 +345,7 @@ def _purge_project(db, project_id, counts: PurgeCounts) -> None:
         _purge_folder(db, f.id, counts)
     for link in db.query(ShareLink).filter(ShareLink.project_id == project_id).all():
         _purge_share_link(db, link.id, counts)
+    db.query(UploadLink).filter(UploadLink.project_id == project_id).delete(synchronize_session=False)
     field_ids = [mf.id for mf in db.query(MetadataField).filter(MetadataField.project_id == project_id).all()]
     if field_ids:
         db.query(AssetMetadata).filter(AssetMetadata.field_id.in_(field_ids)).delete(synchronize_session=False)
