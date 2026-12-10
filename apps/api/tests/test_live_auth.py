@@ -266,6 +266,21 @@ def test_the_loopback_encoder_reads_the_program_and_publishes_the_copy(env):
     assert not live.check_access(db, {"protocol": "rtsp", "ip": "172.18.0.4", "action": "read", "path": PROGRAM})
 
 
+CELL = f"live-media/p/{PID}/program-cell"
+
+
+def test_the_cellular_copy_follows_the_same_rules(env):
+    db, state, _ = env
+    state["role"] = ProjectRole.viewer
+    assert allowed(db, "read", CELL, token())
+    assert not allowed(db, "publish", CELL, token("obs", ver=3))
+    rtsp = {"protocol": "rtsp", "ip": "127.0.0.1"}
+    assert live.check_access(db, {**rtsp, "action": "publish", "path": CELL})
+    assert not live.check_access(db, {**rtsp, "action": "read", "path": CELL})
+    # Only the two named copies: no other suffix gets through.
+    assert not allowed(db, "read", f"live-media/p/{PID}/program-hd", token())
+
+
 # ─── MediaMTX control API (it listens on the host now, so it asks the hook) ──
 
 def test_the_control_api_takes_only_the_apps_derived_credentials(env):

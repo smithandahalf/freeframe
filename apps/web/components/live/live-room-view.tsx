@@ -317,6 +317,24 @@ export function LiveVideo({
   );
 }
 
+type Quality = "auto" | "hd" | "lite" | "cell";
+/** Program levels, best first: OBS's own stream, then the server's copies. */
+const LEVELS = ["hd", "lite", "cell"] as const;
+const SUFFIX = ["", "-lite", "-cell"];
+const LABEL = ["HD", "Data saver", "Cellular"];
+
+type NavigatorWithConnection = Navigator & {
+  connection?: EventTarget & { type?: string; saveData?: boolean };
+};
+
+/** On mobile data, or asked to save data. Chrome on Android says so; Safari
+ * doesn't, and there Auto finds out from the stats instead. */
+function onMobileData(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const conn = (navigator as NavigatorWithConnection).connection;
+  return conn?.type === "cellular" || conn?.saveData === true;
+}
+
 export function LiveRoomView({
   room,
   streams,
@@ -364,22 +382,27 @@ export function LiveRoomView({
   // a third of a second; Live stays as close as the network allows.
   const [smooth, setSmooth] = React.useState(true);
   const [showStats, setShowStats] = React.useState(false);
-  // Program quality. HD is OBS's own stream; Data saver a lighter copy the
-  // server makes on demand (720p, 1.5 Mbps). Auto starts in HD and drops to
-  // Data saver when the connection can't keep up: sustained loss, a buffer
-  // that keeps growing, or repeated freezes.
-  // Guests start on Data saver: they are usually outside the house, and the
-  // NAS sends each viewer their own copy over the home upload (about 20 Mbps
-  // on cable). HD for everyone fills it with three viewers. They can still
-  // pick HD.
-  const [quality, setQuality] = React.useState<"auto" | "hd" | "lite">(guest ? "lite" : "auto");
-  const [autoLite, setAutoLite] = React.useState(false);
+  // Program quality. HD is OBS's own stream; Data saver (720p, 1.5 Mbps) and
+  // Cellular (480p, about 0.7 Mbps with sound) are lighter copies the server
+  // makes on demand. Auto starts at the level that suits the connection and
+  // steps down one level each time it can't keep up: sustained loss, a
+  // buffer that keeps growing, or repeated freezes.
+  // Where it starts: phones on mobile data at Cellular (prepaid plans
+  // commonly hold video to about 1.5 Mbps and drop the rest, which stalls
+  // the picture and the page with it); guests at Data saver (usually outside
+  // the house, and each viewer is a separate copy over the home upload, about
+  // 20 Mbps on cable); everyone else at HD.
+  const [quality, setQuality] = React.useState<Quality>("auto");
+  const [autoLevel, setAutoLevel] = React.useState<number>(() =>
+    onMobileData() ? 2 : guest ? 1 : 0,
+  );
   const strainRef = React.useRef(0);
   const freezesRef = React.useRef<number | null>(null);
-  const useLite = quality === "lite" || (quality === "auto" && autoLite);
+  const level = quality === "auto" ? autoLevel : LEVELS.indexOf(quality);
+  const programSuffix = SUFFIX[level];
   const onProgramStats = React.useCallback(
     (st: LiveStats) => {
-      if (quality !== "auto" || autoLite) return;
+      if (quality !== "auto" || autoLevel >= LEVELS.length - 1) return;
       const newFreezes = freezesRef.current === null ? 0 : st.freezes - freezesRef.current;
       freezesRef.current = st.freezes;
       const strained = st.lossPct > 3 || st.videoBufferMs > 1200 || newFreezes > 0;
@@ -387,11 +410,24 @@ export function LiveRoomView({
       if (strainRef.current >= 4) {
         strainRef.current = 0;
         freezesRef.current = null;
-        setAutoLite(true);
+        setAutoLevel((l) => Math.min(LEVELS.length - 1, l + 1));
       }
     },
-    [quality, autoLite],
+    [quality, autoLevel],
   );
+  // A phone that moves between Wi-Fi and mobile data: start over at the
+  // level that suits the new connection.
+  React.useEffect(() => {
+    const conn = (navigator as NavigatorWithConnection).connection;
+    if (!conn?.addEventListener) return;
+    const onChange = () => {
+      strainRef.current = 0;
+      freezesRef.current = null;
+      setAutoLevel(onMobileData() ? 2 : guest ? 1 : 0);
+    };
+    conn.addEventListener("change", onChange);
+    return () => conn.removeEventListener?.("change", onChange);
+  }, [guest]);
   // Fullscreen: the program fills the screen; People floats the cameras
   // over it. Real fullscreen where the browser allows it on an element; on
   // a phone it fills the window instead.
@@ -572,8 +608,8 @@ export function LiveRoomView({
             <Loader2 className="h-5 w-5 animate-spin text-white/60" />
           ) : program ? (
             <LiveVideo
-              key={`${program.path}${useLite ? "-lite" : ""}`}
-              path={`/${program.path}${useLite ? "-lite" : ""}`}
+              key={`${program.path}${programSuffix}`}
+              path={`/${program.path}${programSuffix}`}
               token={room.token}
               iceServers={iceServers}
               muted={!soundOn || programMuted}
@@ -615,18 +651,19 @@ export function LiveRoomView({
               <select
                 value={quality}
                 onChange={(e) => {
-                  setQuality(e.target.value as "auto" | "hd" | "lite");
-                  setAutoLite(false);
+                  setQuality(e.target.value as Quality);
+                  setAutoLevel(onMobileData() ? 2 : guest ? 1 : 0);
                   strainRef.current = 0;
                   freezesRef.current = null;
                 }}
                 aria-label="Picture quality"
-                title="Auto drops to Data saver when the connection can't keep up"
+                title="Auto picks a lighter picture on mobile data, and steps down when the connection can't keep up"
                 className="rounded-full bg-black/60 px-2 py-1 text-[11px] text-white hover:bg-black/80 focus:outline-none"
               >
-                <option value="auto">{quality === "auto" ? (autoLite ? "Auto · Data saver" : "Auto · HD") : "Auto"}</option>
-                <option value="hd">HD</option>
-                <option value="lite">Data saver</option>
+                <option value="auto">{quality === "auto" ? `Auto · ${LABEL[autoLevel]}` : "Auto"}</option>
+                <option value="hd">{LABEL[0]}</option>
+                <option value="lite">{LABEL[1]}</option>
+                <option value="cell">{LABEL[2]}</option>
               </select>
               <button
                 type="button"
