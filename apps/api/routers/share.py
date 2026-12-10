@@ -7,6 +7,8 @@ import bcrypt
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import RedirectResponse
+from fastapi import Response
+from pydantic import BaseModel, Field
 import sqlalchemy
 from sqlalchemy import func as sa_func, case
 from sqlalchemy.orm import Session
@@ -63,6 +65,7 @@ from ..tasks.email_tasks import send_share_email
 from ..tasks.celery_app import send_task_safe
 from ..config import settings
 from ..utils.short_code import generate_short_code
+from ..services.views import record_view, viewer_key
 
 router = APIRouter(tags=["sharing"])
 logger = logging.getLogger(__name__)
@@ -1806,6 +1809,52 @@ def get_share_stream_url(
      "file_size_bytes": media_file.file_size_bytes,
         "created_at": asset.created_at.isoformat() if asset.created_at else None,
     }
+
+
+class ShareViewReport(BaseModel):
+    asset_id: uuid.UUID
+    version_id: Optional[uuid.UUID] = None
+    position: float = Field(ge=0, le=1_000_000)
+    duration: Optional[float] = Field(default=None, ge=0, le=1_000_000)
+    # The id this browser keeps for itself, for people who have not said who
+    # they are; and who they are, once they have (the comment form asks).
+    viewer_id: Optional[str] = Field(default=None, max_length=64)
+    guest_name: Optional[str] = Field(default=None, max_length=255)
+    guest_email: Optional[str] = Field(default=None, max_length=255)
+
+
+@router.post(
+    "/share/{token}/views",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(rate_limit("share_views", 60, 60))],
+)
+def report_share_view(
+    token: str,
+    body: ShareViewReport,
+    share_session: Optional[str] = Query(None, alias="share_session"),
+    db: Session = Depends(get_db),
+    current_user: Optional[User] = Depends(get_optional_user),
+):
+    """Seen by, from a share link: how far this person got in the version the link served."""
+    link = validate_share_link_with_session(db, token, share_session=share_session, current_user=current_user)
+    asset = _get_asset(db, body.asset_id)
+    validate_asset_in_share(db, link, asset)
+    media_file = _share_media_file(db, link, asset, body.version_id)
+    key = viewer_key(
+        user_id=current_user.id if current_user else None,
+        guest_email=body.guest_email,
+        browser_id=body.viewer_id,
+    )
+    if key and media_file.version_id:
+        record_view(
+            db, media_file.version_id, key,
+            position=body.position, duration=body.duration,
+            user_id=current_user.id if current_user else None,
+            name=current_user.name if current_user else (body.guest_name or None),
+            email=current_user.email if current_user else (body.guest_email or None),
+            via_share=True,
+        )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get("/share/{token}/thumbnail/{asset_id}")

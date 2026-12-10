@@ -17,6 +17,7 @@ import { CommentInput } from '@/components/review/comment-input'
 import { VersionSwitcher } from '@/components/review/version-switcher'
 import { TranscriptPanel, CaptionsOverlay } from '@/components/review/transcript-panel'
 import { AssetFieldsEditor } from '@/components/projects/asset-fields-editor'
+import { SeenBy } from '@/components/review/seen-by'
 import { VERDICT_ROW_CLASS, VerdictControls } from '@/components/review/verdict-controls'
 import { ShareDialog } from '@/components/review/share-dialog'
 import { CompareOverlay } from '@/components/review/compare/compare-overlay'
@@ -643,25 +644,43 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
     }
   }
 
+  // The file at a glance, as Frame.io's details card: name and upload date,
+  // then the three numbers people look for first.
+  const summaryFile = currentVersion?.files?.[0]
+  const summaryStats = summaryFile
+    ? [
+        { label: 'Resolution', value: summaryFile.width && summaryFile.height ? `${summaryFile.width} × ${summaryFile.height}` : null },
+        { label: 'Frame rate', value: summaryFile.fps ? `${Number(summaryFile.fps.toFixed(2))} fps` : null },
+        { label: 'Bit rate', value: formatBitrate(summaryFile.file_size_bytes, summaryFile.duration_seconds) },
+      ].filter((st): st is { label: string; value: string } => Boolean(st.value))
+    : []
+
   const fieldsBody = (
     <div className="flex-1 overflow-y-auto p-4 space-y-4">
-      <div className="space-y-3">
-        <div className="flex items-center justify-between">
-          <span className="text-xs text-text-tertiary">Name</span>
-          <span className="text-xs text-text-primary font-medium truncate ml-4">{asset.name}</span>
-        </div>
+      <div className="rounded-lg border border-border bg-bg-secondary p-3">
+        <p className="truncate text-sm font-medium text-text-primary" title={asset.name}>{asset.name}</p>
+        {asset.created_at && (
+          <p className="mt-0.5 text-[11px] text-text-tertiary">
+            Uploaded {new Date(asset.created_at).toLocaleString()}
+          </p>
+        )}
+        {summaryStats.length > 0 && (
+          <div className="mt-3 grid grid-cols-3 gap-2">
+            {summaryStats.map((st) => (
+              <div key={st.label} className="min-w-0">
+                <p className="text-[10px] uppercase tracking-wide text-text-tertiary">{st.label}</p>
+                <p className="truncate font-mono text-xs text-text-primary">{st.value}</p>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+      <SeenBy assetId={asset.id} versionId={currentVersion?.id} />
+      <div className="space-y-3 border-t border-border pt-4">
         <div className="flex items-center justify-between">
           <span className="text-xs text-text-tertiary">Type</span>
           <span className="text-xs text-text-primary capitalize">{asset.asset_type.replace('_', ' ')}</span>
         </div>
-        {asset.created_at && (
-          <div className="flex items-center justify-between">
-            <span className="text-xs text-text-tertiary">Uploaded</span>
-            <span className="text-xs text-text-primary">
-              {new Date(asset.created_at).toLocaleString()}
-            </span>
-          </div>
-        )}
         {currentVersion && (
           <div className="flex items-center justify-between">
             <span className="text-xs text-text-tertiary">Version</span>
@@ -761,9 +780,6 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
           const mf = currentVersion?.files?.[0]
           if (!mf) return null
           const duration = formatDuration(mf.duration_seconds)
-          const resolution = mf.width && mf.height ? `${mf.width} × ${mf.height}` : null
-          const framerate = mf.fps ? `${Number(mf.fps.toFixed(2))} fps` : null
-          const bitrate = formatBitrate(mf.file_size_bytes, mf.duration_seconds)
           const fileSize = formatBytes(mf.file_size_bytes)
           return (
             <>
@@ -771,24 +787,6 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
                 <div className="flex items-center justify-between">
                   <span className="text-xs text-text-tertiary">Duration</span>
                   <span className="text-xs text-text-primary font-mono">{duration}</span>
-                </div>
-              )}
-              {resolution && (
-                <div className="flex items-center justify-between">
-                  <span className="text-xs text-text-tertiary">Resolution</span>
-                  <span className="text-xs text-text-primary font-mono">{resolution}</span>
-                </div>
-              )}
-              {framerate && (
-                <div className="flex items-center justify-between">
-                  <span className="text-xs text-text-tertiary">Framerate</span>
-                  <span className="text-xs text-text-primary font-mono">{framerate}</span>
-                </div>
-              )}
-              {bitrate && (
-                <div className="flex items-center justify-between">
-                  <span className="text-xs text-text-tertiary">Bitrate</span>
-                  <span className="text-xs text-text-primary font-mono">{bitrate}</span>
                 </div>
               )}
               {fileSize && (
