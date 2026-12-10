@@ -59,7 +59,10 @@ COMPOSE+=(--env-file .env.prod)
 LIVE_FILE=""
 # The Live Room's MediaMTX only when switched on (it opens UDP 8189).
 if grep -qE '^LIVE_ENABLED=(true|1|yes)$' .env.prod; then LIVE_FILE=docker-compose.live.yml; fi
-for f in docker-compose.yml docker-compose.storage.yml docker-compose.backup.yml $LIVE_FILE docker-compose.override.yml; do
+# The watch folder only when an inbox is named (see docker-compose.watch.yml).
+WATCH_FILE=""
+if grep -qE '^WATCH_FOLDER_HOST=.+' .env.prod; then WATCH_FILE=docker-compose.watch.yml; fi
+for f in docker-compose.yml docker-compose.storage.yml docker-compose.backup.yml $LIVE_FILE $WATCH_FILE docker-compose.override.yml; do
   if [ -f "$f" ]; then
     COMPOSE+=(-f "$f")
   elif [ "$f" = docker-compose.yml ]; then

@@ -1,0 +1,25 @@
+# Watch folder (fork): renders dropped into the inbox on the NAS go into
+# FreeFrame by themselves, as new files or as the next version of a file with
+# the same name (apps/api/tasks/watch_folder.py).
+#
+# nas-update.sh includes this file when .env.prod sets WATCH_FOLDER_HOST to the
+# inbox's path on the NAS, e.g.
+#   WATCH_FOLDER_HOST=/volume1/FreeFrame Inbox
+# Inside it, make one folder per project, named like the project.
+services:
+  watch-folder:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile.prod
+    env_file:
+      - .env.prod
+    environment:
+      - WATCH_FOLDER_PATH=/watch
+    # Root inside the container so it can move finished files into Done/Failed
+    # whatever the shared folder's permissions are. It reads and writes only
+    # the inbox.
+    user: "0:0"
+    command: ["python", "-m", "apps.api.tasks.watch_folder"]
+    volumes:
+      - ${WATCH_FOLDER_HOST:-./inbox}:/watch
+    restart: unless-stopped

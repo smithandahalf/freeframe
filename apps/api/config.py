@@ -106,6 +106,11 @@ class Settings(BaseSettings):
     # Media waits this long on the Mac Studio's queue, with no Mac answering a
     # ping, before it is sent to the NAS instead (fork; see worker_fallback).
     mac_fallback_after_seconds: int = 300
+    # Watch folder (fork, tasks/watch_folder.py): where the inbox is mounted in
+    # the watch-folder service, and how long a file must sit still before it is
+    # taken (an export still being written keeps changing).
+    watch_folder_path: str = "/watch"
+    watch_folder_settle_seconds: int = 30
     stale_upload_timeout_hours: int = 24
 
     # Live Room (fork). A MediaMTX container relays WebRTC: OBS publishes the
