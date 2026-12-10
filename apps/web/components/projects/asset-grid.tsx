@@ -4,7 +4,7 @@ import { api } from '@/lib/api'
 
 import * as React from 'react'
 import { useSWRConfig } from 'swr'
-import { X, Download, MoreHorizontal, Layers, Share2, Trash2, FolderInput, FolderIcon, Check, Film, Music, Image as ImageIcon, Images } from 'lucide-react'
+import { X, Download, MoreHorizontal, Layers, Share2, Trash2, FolderInput, FolderIcon, Check, ChevronDown, Film, Music, Image as ImageIcon, Images } from 'lucide-react'
 import { cn, formatBytes } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Avatar } from '@/components/shared/avatar'
@@ -100,6 +100,98 @@ interface AssetGridProps {
   onDeselectAll?: () => void
 }
 
+// ─── List view parts (Frame.io's list) ──────────────────────────────────────
+
+const LIST_ROW =
+  'group mx-1 flex h-16 items-center gap-4 rounded-lg border-b border-border/40 px-2 transition-colors hover:border-transparent hover:bg-bg-hover cursor-pointer'
+
+function ListDash() {
+  return <span className="text-text-tertiary/60">—</span>
+}
+
+function initials(name: string): string {
+  return name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]?.toUpperCase()).join('') || '?'
+}
+
+/** "08/13/2026 at 9:38 AM", with "at" quieter, as Frame.io writes it. */
+function ListDate({ iso }: { iso: string }) {
+  const d = new Date(iso)
+  const ok = !Number.isNaN(d.getTime())
+  return (
+    <div className="hidden lg:block w-48 shrink-0 text-sm text-text-secondary tabular-nums whitespace-nowrap">
+      {ok ? (
+        <>
+          {d.toLocaleDateString('en-US', { month: '2-digit', day: '2-digit', year: 'numeric' })}
+          <span className="text-text-tertiary"> at </span>
+          {d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
+        </>
+      ) : (
+        <ListDash />
+      )}
+    </div>
+  )
+}
+
+function ListCheckbox({ checked, onClick, label }: { checked: boolean; onClick: (e: React.MouseEvent) => void; label: string }) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      aria-pressed={checked}
+      onClick={(e) => {
+        e.stopPropagation()
+        onClick(e)
+      }}
+      className={cn(
+        'flex h-5 w-5 shrink-0 items-center justify-center rounded border transition-colors',
+        checked
+          ? 'border-accent bg-accent text-accent-foreground'
+          : 'border-text-tertiary/50 text-transparent hover:border-text-secondary',
+      )}
+    >
+      <Check className="h-3 w-3" />
+    </button>
+  )
+}
+
+/** "5 Folders • 568 GB": select all of a kind, or fold it away. */
+function ListGroupHeader({
+  label,
+  detail,
+  collapsed,
+  onToggle,
+  checked,
+  onCheck,
+}: {
+  label: string
+  detail?: string
+  collapsed: boolean
+  onToggle: () => void
+  checked: boolean
+  onCheck: () => void
+}) {
+  return (
+    <div className="mx-1 flex h-11 items-center gap-3 px-2 text-sm text-text-tertiary">
+      <ListCheckbox checked={checked} onClick={onCheck} label={`Select all ${label.toLowerCase()}`} />
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation()
+          onToggle()
+        }}
+        aria-expanded={!collapsed}
+        className="flex items-center gap-2 rounded px-1 py-0.5 hover:text-text-secondary"
+      >
+        <ChevronDown className={cn('h-4 w-4 transition-transform', collapsed && '-rotate-90')} />
+        <span>
+          {label}
+          {detail && <span> &bull; {detail}</span>}
+        </span>
+      </button>
+    </div>
+  )
+}
+
 // Grid column classes based on card size
 const gridColsMap = {
   S: 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5',
@@ -162,6 +254,9 @@ export function AssetGrid({
   const [stackLoading, setStackLoading] = React.useState(false)
   const [unstackingId, setUnstackingId] = React.useState<string | null>(null)
   const [dragOverTargetId, setDragOverTargetId] = React.useState<string | null>(null)
+  // List view: each kind's group can fold away under its header line.
+  const [foldersCollapsed, setFoldersCollapsed] = React.useState(false)
+  const [assetsCollapsed, setAssetsCollapsed] = React.useState(false)
 
   const openStackModal = React.useCallback(async (asset: Asset) => {
     setStackModalAsset(asset)
@@ -313,6 +408,10 @@ export function AssetGrid({
   )
 
   const showFolders = !flattenFolders && folders && folders.length > 0
+  const assetsTotalSize = React.useMemo(
+    () => filtered.reduce((sum, a) => sum + (fileSizes[a.id] ?? 0), 0),
+    [filtered, fileSizes],
+  )
 
   /** Add every folder and asset between the anchor and this item, in the
    *  order shown: folders first, then assets. */
@@ -636,21 +735,39 @@ export function AssetGrid({
         </div>
       ) : layout === 'list' && (showFolders || filtered.length > 0) ? (
         /* ─── Unified list view (folders + assets) ─────────────────── */
-        <div className="rounded-lg border border-border overflow-hidden">
+        /* Frame.io's list: no box, a quiet header in plain words, a group
+           line per kind with its count, tall rows with a 16:9 picture, a
+           divider after the name, and the date written out. */
+        <div className="-mx-2">
           {/* Column headers */}
-          <div className="flex items-center gap-4 px-3 py-2 border-b border-border bg-bg-secondary/50 text-[10px] text-text-tertiary font-medium uppercase tracking-wider">
-            <div className="h-10 w-10 shrink-0" />
+          <div className="flex items-center gap-4 px-3 pb-2 text-xs text-text-tertiary">
+            <div className="w-5 shrink-0" />
+            <div className="w-[68px] shrink-0" />
             <div className="flex-1 min-w-0">Name</div>
-            {showUploader && <div className="hidden md:block w-32">Uploader</div>}
-            {showFileSize && <div className="hidden sm:block w-24 text-right">Size</div>}
-            <div className="hidden md:block w-10 text-center">Ver.</div>
-            <div className="hidden sm:block w-28">Date</div>
+            <div className="hidden lg:block w-48 shrink-0">Date Uploaded</div>
+            {showUploader && <div className="hidden md:block w-40 shrink-0">Uploader</div>}
+            <div className="hidden xl:block w-24 shrink-0">Comments</div>
+            {showFileSize && <div className="hidden sm:block w-24 shrink-0 text-right">File Size</div>}
+            <div className="hidden md:block w-12 shrink-0 text-center">Version</div>
             <div className="w-8 shrink-0" />
             <div className="w-8 shrink-0" />
           </div>
 
           {/* Folder rows */}
-          {showFolders && folders!.map((folder, i) => {
+          {showFolders && (
+            <ListGroupHeader
+              label={`${folders!.length} ${folders!.length === 1 ? 'Folder' : 'Folders'}`}
+              collapsed={foldersCollapsed}
+              onToggle={() => setFoldersCollapsed((v) => !v)}
+              checked={folders!.length > 0 && folders!.every((f) => selectedFolderIds.has(f.id))}
+              onCheck={() =>
+                setSelectedFolderIds((prev) =>
+                  folders!.every((f) => prev.has(f.id)) ? new Set() : new Set(folders!.map((f) => f.id)),
+                )
+              }
+            />
+          )}
+          {showFolders && !foldersCollapsed && folders!.map((folder) => {
             const isFolderSelected = selectedFolderIds.has(folder.id)
             return (
               <WithFolderMenu
@@ -667,8 +784,7 @@ export function AssetGrid({
               <ContextMenuArea items={selectionMenuFor('folder', folder.id) ?? folderMenu}>
               <div
                 className={cn(
-                  'group flex items-center gap-4 px-3 py-2.5 transition-colors hover:bg-bg-hover cursor-pointer',
-                  i !== folders!.length - 1 || filtered.length > 0 ? 'border-b border-border' : '',
+                  LIST_ROW,
                   isFolderSelected && 'bg-accent/5',
                   dragOverTargetId === folder.id && 'ring-2 ring-inset ring-accent bg-accent/10',
                 )}
@@ -713,46 +829,23 @@ export function AssetGrid({
                   } catch {}
                 }}
               >
-                {/* Folder icon with checkbox overlay — aligned with asset thumbnail */}
-                <div className="relative h-10 w-10 shrink-0 rounded-md bg-bg-tertiary flex items-center justify-center overflow-hidden">
-                  <FolderIcon className="h-5 w-5 text-text-tertiary/60" />
-                  <button
-                    className={cn(
-                      'absolute inset-0 flex items-center justify-center transition-all',
-                      isFolderSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
-                    )}
-                    onClick={(e) => handleFolderCheckbox(folder.id, e)}
-                  >
-                    <div className={cn(
-                      'h-4 w-4 rounded border flex items-center justify-center transition-all',
-                      isFolderSelected
-                        ? 'bg-accent border-accent text-accent-foreground'
-                        : 'bg-black/40 border-white/40 text-transparent',
-                    )}>
-                      {isFolderSelected && <Check className="h-2.5 w-2.5" />}
-                    </div>
-                  </button>
+                <ListCheckbox checked={isFolderSelected} onClick={(e) => handleFolderCheckbox(folder.id, e)} label={`Select ${folder.name}`} />
+                <div className="h-[38px] w-[68px] shrink-0 rounded-md bg-bg-tertiary flex items-center justify-center">
+                  <FolderIcon className="h-5 w-5 text-text-tertiary/70" />
                 </div>
 
-                {/* Name */}
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm font-medium text-text-primary truncate leading-snug">{folder.name}</p>
+                {/* Name, then the divider Frame.io draws after it */}
+                <div className="flex-1 min-w-0 self-stretch flex flex-col justify-center pr-4 border-r border-border/60">
+                  <p className="text-[15px] font-medium text-text-primary truncate leading-snug">{folder.name}</p>
                   <p className="text-xs text-text-tertiary mt-0.5">{folder.item_count ?? 0} item{(folder.item_count ?? 0) !== 1 ? 's' : ''}</p>
                 </div>
 
-                {/* Uploader placeholder */}
-                {showUploader && <div className="hidden md:block w-32 text-xs text-text-tertiary">—</div>}
+                <ListDate iso={folder.created_at} />
 
-                {/* Size placeholder */}
-                {showFileSize && <div className="hidden sm:block w-24 text-right text-sm text-text-tertiary">—</div>}
-
-                {/* Version placeholder */}
-                <div className="hidden md:block w-10 text-center text-xs text-text-tertiary">—</div>
-
-                {/* Date */}
-                <div className="hidden sm:block w-28 text-xs text-text-tertiary shrink-0">
-                  {new Date(folder.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
-                </div>
+                {showUploader && <div className="hidden md:block w-40 shrink-0"><ListDash /></div>}
+                <div className="hidden xl:block w-24 shrink-0"><ListDash /></div>
+                {showFileSize && <div className="hidden sm:block w-24 shrink-0 text-right"><ListDash /></div>}
+                <div className="hidden md:block w-12 shrink-0 text-center"><ListDash /></div>
 
                 {/* Assignee placeholder — keeps column alignment */}
                 <div className="w-8 shrink-0" />
@@ -777,7 +870,21 @@ export function AssetGrid({
               </WithFolderMenu>
             )
           })}
-          {filtered.map((asset, i) => {
+          {filtered.length > 0 && (
+            <ListGroupHeader
+              label={`${filtered.length} ${filtered.length === 1 ? 'Asset' : 'Assets'}`}
+              detail={assetsTotalSize > 0 ? formatBytes(assetsTotalSize) : undefined}
+              collapsed={assetsCollapsed}
+              onToggle={() => setAssetsCollapsed((v) => !v)}
+              checked={filtered.every((a) => selectedAssetIds.has(a.id))}
+              onCheck={() =>
+                setSelectedAssetIds((prev) =>
+                  filtered.every((a) => prev.has(a.id)) ? new Set() : new Set(filtered.map((a) => a.id)),
+                )
+              }
+            />
+          )}
+          {!assetsCollapsed && filtered.map((asset) => {
             const thumb = thumbnails[asset.id]
             const assignee = asset.assignee_id ? assignees[asset.assignee_id] : null
             const fileSize = fileSizes[asset.id]
@@ -840,60 +947,53 @@ export function AssetGrid({
                   }
                 }}
                 className={cn(
-                  'group flex items-center gap-4 px-3 py-2 transition-colors hover:bg-bg-hover cursor-pointer',
-                  i !== filtered.length - 1 && 'border-b border-border',
+                  LIST_ROW,
                   selectedAssetId === asset.id ? 'bg-accent/10' : selectedAssetIds.has(asset.id) && 'bg-accent/5',
                   dragOverTargetId === asset.id && 'ring-2 ring-inset ring-accent bg-accent/10',
                 )}
               >
-                {/* Square thumbnail with checkbox overlay */}
-                <div className="relative h-10 w-10 shrink-0 rounded-md bg-bg-tertiary overflow-hidden flex items-center justify-center">
+                <ListCheckbox
+                  checked={selectedAssetIds.has(asset.id)}
+                  onClick={(e) => { e.stopPropagation(); handleAssetCheckbox(asset.id, e) }}
+                  label={`Select ${asset.name}`}
+                />
+                <div className="h-[38px] w-[68px] shrink-0 rounded-md bg-bg-tertiary overflow-hidden flex items-center justify-center">
                   {thumb ? (
                     // eslint-disable-next-line @next/next/no-img-element
-                    <img src={thumb} alt={asset.name} className="h-full w-full object-cover" />
+                    <img src={thumb} alt="" className="h-full w-full object-cover" loading="lazy" />
                   ) : (
-                    <TypeIcon className="h-6 w-6 text-text-tertiary/60" />
+                    <TypeIcon className="h-5 w-5 text-text-tertiary/70" />
                   )}
-                  <button
-                    className={cn(
-                      'absolute inset-0 flex items-center justify-center transition-all',
-                      selectedAssetIds.has(asset.id) ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
-                    )}
-                    onClick={(e) => { e.stopPropagation(); handleAssetCheckbox(asset.id, e) }}
-                  >
-                    <div className={cn(
-                      'h-4 w-4 rounded border flex items-center justify-center transition-all',
-                      selectedAssetIds.has(asset.id)
-                        ? 'bg-accent border-accent text-accent-foreground'
-                        : 'bg-black/40 border-white/40 text-transparent',
-                    )}>
-                      {selectedAssetIds.has(asset.id) && <Check className="h-2.5 w-2.5" />}
-                    </div>
-                  </button>
                 </div>
-                {/* Name + status */}
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm font-medium text-text-primary truncate leading-snug">{asset.name}</p>
+                {/* Name, then the divider */}
+                <div className="flex-1 min-w-0 self-stretch flex items-center pr-4 border-r border-border/60">
+                  <p className="text-[15px] font-medium text-text-primary truncate leading-snug">{asset.name}</p>
                 </div>
-                {/* Uploader */}
+                <ListDate iso={asset.created_at} />
                 {showUploader && (
-                  <div className="hidden md:block w-32 text-xs text-text-tertiary truncate shrink-0">
-                    {author || '—'}
+                  <div className="hidden md:block w-40 shrink-0">
+                    {author ? (
+                      <span className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-bg-tertiary py-0.5 pl-0.5 pr-2 text-xs text-text-secondary">
+                        <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-accent/80 text-[9px] font-semibold text-white">
+                          {initials(author)}
+                        </span>
+                        <span className="truncate">{author}</span>
+                      </span>
+                    ) : (
+                      <ListDash />
+                    )}
                   </div>
                 )}
-                {/* File size */}
-                {showFileSize && (
-                  <div className="hidden sm:block w-24 text-right text-sm text-text-tertiary tabular-nums shrink-0">
-                    {fileSize ? formatBytes(fileSize) : '—'}
-                  </div>
-                )}
-                {/* Version */}
-                <div className="hidden md:block w-10 text-center text-xs text-text-tertiary tabular-nums shrink-0">
-                  {versionCount ? `v${versionCount}` : 'v1'}
+                <div className="hidden xl:block w-24 shrink-0 text-sm text-text-secondary tabular-nums">
+                  {asset.comment_count ? asset.comment_count : <ListDash />}
                 </div>
-                {/* Date */}
-                <div className="hidden sm:block w-28 text-xs text-text-tertiary shrink-0">
-                  {new Date(asset.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+                {showFileSize && (
+                  <div className="hidden sm:block w-24 shrink-0 text-right text-sm text-text-secondary tabular-nums">
+                    {fileSize ? formatBytes(fileSize) : <ListDash />}
+                  </div>
+                )}
+                <div className="hidden md:block w-12 shrink-0 text-center text-sm text-text-secondary tabular-nums">
+                  {versionCount ? `v${versionCount}` : 'v1'}
                 </div>
                 {/* Assignee */}
                 <div className="w-8 shrink-0 flex justify-center">
