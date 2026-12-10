@@ -9,6 +9,7 @@ import { cn, formatBytes } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Avatar } from '@/components/shared/avatar'
 import { EmptyState } from '@/components/shared/empty-state'
+import { startDragStack, type DragStackItem } from '@/lib/drag-stack'
 import { ContextMenuArea, DotsMenu } from '@/components/shared/item-menu'
 import { AssetCard } from './asset-card'
 import { FolderCard } from './folder-card'
@@ -198,6 +199,20 @@ export function AssetGrid({
 
   // Legacy alias
   const selectedIds = selectedAssetIds
+
+  // The floating stack that follows the cursor while dragging (lib/drag-stack):
+  // what was grabbed first, then the rest of the selection.
+  const dragStack = (e: React.DragEvent, grabbed: { kind: 'asset' | 'folder'; id: string }, assetIds: string[], folderIds: string[]) => {
+    const asItem = (kind: 'asset' | 'folder', id: string): DragStackItem =>
+      kind === 'asset'
+        ? { kind, thumb: thumbnails[id], name: assets.find((a) => a.id === id)?.name ?? '' }
+        : { kind, name: folders?.find((f) => f.id === id)?.name ?? 'Folder' }
+    const rest = [
+      ...folderIds.filter((id) => !(grabbed.kind === 'folder' && id === grabbed.id)).map((id) => asItem('folder', id)),
+      ...assetIds.filter((id) => !(grabbed.kind === 'asset' && id === grabbed.id)).map((id) => asItem('asset', id)),
+    ]
+    startDragStack(e, [asItem(grabbed.kind, grabbed.id), ...rest])
+  }
 
   // Clear selection when share mode changes
   React.useEffect(() => {
@@ -586,6 +601,7 @@ export function AssetGrid({
                     JSON.stringify({ assetIds: ids, folderIds: [] }),
                   )
                   e.dataTransfer.effectAllowed = 'move'
+                  dragStack(e, { kind: 'asset', id: asset.id }, ids, [])
                 }}
                 className={dragOverTargetId === asset.id ? '!border-accent ring-2 ring-accent/40 bg-accent/10' : undefined}
                 onDragOver={(e: React.DragEvent) => {
@@ -673,6 +689,7 @@ export function AssetGrid({
                     JSON.stringify({ assetIds: [], folderIds: ids }),
                   )
                   e.dataTransfer.effectAllowed = "move"
+                  dragStack(e, { kind: 'folder', id: folder.id }, [], ids)
                 }}
                 onDragOver={(e: React.DragEvent) => {
                   if (shareMode || !onDropToFolder) return
@@ -794,6 +811,7 @@ export function AssetGrid({
                     JSON.stringify({ assetIds: ids, folderIds: [] }),
                   )
                   e.dataTransfer.effectAllowed = "move"
+                  dragStack(e, { kind: 'asset', id: asset.id }, ids, [])
                 }}
                 onDragOver={(e: React.DragEvent) => {
                   if (shareMode) return
