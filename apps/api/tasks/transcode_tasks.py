@@ -15,6 +15,7 @@ from ..database import SessionLocal
 from ..models.asset import AssetVersion, MediaFile, ProcessingStatus, AssetType
 from ..models.asset import Asset
 from ..services.s3_service import get_s3_client
+from ..services import worker_fallback
 from ..config import settings
 
 log = logging.getLogger("celery.transcode")
@@ -54,6 +55,7 @@ def process_asset(self, asset_id: str, version_id: str):
         # Reset to processing status before each attempt
         version.processing_status = ProcessingStatus.processing
         db.commit()
+        worker_fallback.mark_started(version_id, getattr(self.request, "hostname", None) or "")
 
         output_prefix = f"processed/{asset.project_id}/{asset_id}/{version_id}"
         s3 = get_s3_client()
@@ -112,6 +114,18 @@ def process_asset(self, asset_id: str, version_id: str):
             # /upload/complete's retry guard, the reaper and the client each got
             # a different answer depending on when they asked.
             if final_attempt:
+                # The Mac gave up: let the NAS try once before calling it failed.
+                if worker_fallback.can_fall_back(version_id):
+                    try:
+                        from packages.transcoder.redact import redact_presigned_urls
+
+                        worker_fallback.fall_back(
+                            asset_id, version_id,
+                            f"Mac Studio couldn't process it: {redact_presigned_urls(str(exc))[:150]}",
+                        )
+                        return
+                    except Exception:  # noqa: BLE001 - fall through to failed
+                        log.warning("fallback to the NAS failed for %s", version_id, exc_info=True)
                 _record_failure()
                 raise
 

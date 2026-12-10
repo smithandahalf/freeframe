@@ -63,6 +63,7 @@ celery_app.conf.update(
         "send_due_date_reminders": {"queue": "maintenance"},
         "cleanup_soft_deleted": {"queue": "maintenance"},
         "requeue_stuck_processing": {"queue": "maintenance"},
+        "fallback_unclaimed_transcodes": {"queue": "maintenance"},
         "sweep_orphan_s3": {"queue": "maintenance"},
         # A listing per unmeasured version: long, I/O heavy, latency-insensitive.
         "backfill_media_derived_size": {"queue": "maintenance"},
@@ -103,6 +104,10 @@ celery_app.conf.beat_schedule = {
         "task": "reap_stale_uploads",
         "schedule": crontab(minute="0"),  # every hour
     },
+    "fallback-unclaimed-transcodes": {
+        "task": "fallback_unclaimed_transcodes",
+        "schedule": 120.0,  # every two minutes: the Mac fallback's clock
+    },
     "requeue-stuck-processing": {
         "task": "requeue_stuck_processing",
         "schedule": crontab(minute="30"),  # every hour, offset from the reaper
@@ -123,6 +128,7 @@ celery_app.conf.beat_schedule = {
 
 
 import logging
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 _task_logger = logging.getLogger("celery.dispatch")
@@ -176,6 +182,10 @@ def dispatch_transcode(asset_id: str, version_id: str, queue: str = "transcoding
     r = redis.from_url(settings.redis_url, decode_responses=True)
     r.set(f"transcode_task:{version_id}", task_id, ex=86400)
     r.set(f"transcode_queue:{version_id}", queue, ex=86400)
+    # For the Mac fallback: when it was sent, and that no worker has started
+    # this dispatch yet (the worker sets transcode_started as it begins).
+    r.set(f"transcode_dispatched_at:{version_id}", str(time.time()), ex=86400)
+    r.delete(f"transcode_started:{version_id}")
 
     def _send():
         try:
