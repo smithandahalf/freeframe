@@ -918,6 +918,9 @@ def requeue_version_processing(
     old_task_id = r.get(f"transcode_task:{version_id}")
     if old_task_id:
         celery_app.control.revoke(old_task_id, terminate=True, signal="SIGKILL")
+    # A choice made by hand starts the fallback over: a Mac picked again may
+    # fall back again if it still can't do it.
+    r.delete(f"transcode_fellback:{version_id}")
 
     version.processing_status = ProcessingStatus.processing
     db.commit()
@@ -938,8 +941,20 @@ def get_version_worker(
     require_asset_access(db, asset, current_user)
     _live_version(db, asset_id, version_id)
 
+    from ..services import worker_fallback
+
     queue = _transcode_redis().get(f"transcode_queue:{version_id}") or "transcoding_b"
-    return {"queue": queue}
+    # Why it moved to the NAS, when the Mac fallback moved it.
+    return {"queue": queue, "fell_back": worker_fallback.fell_back(str(version_id))}
+
+
+@router.get("/workers/status")
+def get_workers_status(current_user: User = Depends(get_current_user)):
+    """Whether the Mac Studio and the NAS workers are online (a quick ping,
+    cached for 20 seconds)."""
+    from ..services import worker_fallback
+
+    return worker_fallback.worker_status()
 
 
 class StackAssetsRequest(BaseModel):

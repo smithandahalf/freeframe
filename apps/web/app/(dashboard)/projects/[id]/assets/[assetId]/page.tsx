@@ -76,10 +76,12 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
   const [selectedWorker, setSelectedWorker] = useState<'transcoding' | 'transcoding_b'>('transcoding_b')
   const [workerBusy, setWorkerBusy] = useState(false)
   const [activeWorker, setActiveWorker] = useState<'transcoding' | 'transcoding_b' | null>(null)
+  // Why the Mac fallback moved this version to the NAS, if it did.
+  const [fellBack, setFellBack] = useState<string | null>(null)
   useEffect(() => {
     if (!asset?.id || !currentVersion?.id) return
     api
-      .get<{ queue: 'transcoding' | 'transcoding_b' }>(
+      .get<{ queue: 'transcoding' | 'transcoding_b'; fell_back?: string | null }>(
         `/assets/${asset.id}/versions/${currentVersion.id}/worker`
       )
       .then((res) => {
@@ -87,9 +89,17 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
           setSelectedWorker(res.queue)
           setActiveWorker(res.queue)
         }
+        setFellBack(res?.fell_back ?? null)
       })
       .catch(() => {})
-  }, [asset?.id, currentVersion?.id])
+  }, [asset?.id, currentVersion?.id, currentVersion?.processing_status])
+  // Whether each worker answers right now, for the dots beside their names.
+  const { data: workerStatus } = useSWR<Record<'transcoding' | 'transcoding_b', { online: boolean }>>(
+    currentVersion ? '/workers/status' : null,
+    (url: string) => api.get(url),
+    { refreshInterval: 30_000 },
+  )
+  const workerOnline = (q: 'transcoding' | 'transcoding_b') => workerStatus?.[q]?.online
   const [annotationData, setAnnotationData] = useState<Record<string, unknown> | null>(null)
   const [activeTab, setActiveTab] = useState<'comments' | 'fields' | 'transcript'>('comments')
   // Open on a desktop-width viewport, closed on a phone. A 360px sidebar on a
@@ -738,9 +748,19 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
               <div className="flex flex-col">
                 <span className="text-xs text-text-tertiary">Worker</span>
                 {activeWorker && (
-                  <span className="text-[10px] text-text-secondary">
+                  <span className="flex items-center gap-1 text-[10px] text-text-secondary">
+                    {workerOnline(activeWorker) !== undefined && (
+                      <span
+                        className={cn(
+                          'inline-block h-1.5 w-1.5 rounded-full',
+                          workerOnline(activeWorker) ? 'bg-status-success' : 'bg-status-error',
+                        )}
+                        title={workerOnline(activeWorker) ? 'Online' : 'Not answering'}
+                      />
+                    )}
                     {currentVersion.processing_status === 'processing' ? 'Running on ' : 'Last: '}
                     {activeWorker === 'transcoding_b' ? 'Mac Studio' : 'Synology NAS'}
+                    {workerOnline(activeWorker) === false ? ' (offline)' : ''}
                   </span>
                 )}
               </div>
@@ -751,8 +771,8 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
                   disabled={workerBusy}
                   className="h-7 rounded border border-border bg-bg-secondary px-2 text-xs text-text-primary focus:outline-none"
                 >
-                  <option value="transcoding_b">Mac Studio</option>
-                  <option value="transcoding">Synology NAS</option>
+                  <option value="transcoding_b">Mac Studio{workerOnline('transcoding_b') === false ? ' (offline)' : ''}</option>
+                  <option value="transcoding">Synology NAS{workerOnline('transcoding') === false ? ' (offline)' : ''}</option>
                 </select>
                 <button
                   type="button"
@@ -764,6 +784,9 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
                 </button>
               </div>
             </div>
+            {fellBack && activeWorker === 'transcoding' && (
+              <p className="text-[10px] text-text-tertiary">Moved to the NAS automatically: {fellBack}</p>
+            )}
             {currentVersion.processing_status === 'processing' && (
               <button
                 type="button"

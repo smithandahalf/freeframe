@@ -103,6 +103,9 @@ class Settings(BaseSettings):
     # ceiling, or a legitimately slow encode gets a second worker on top of it.
     # 0 disables the sweep.
     stuck_processing_timeout_hours: int = 6
+    # Media waits this long on the Mac Studio's queue, with no Mac answering a
+    # ping, before it is sent to the NAS instead (fork; see worker_fallback).
+    mac_fallback_after_seconds: int = 300
     stale_upload_timeout_hours: int = 24
 
     # Live Room (fork). A MediaMTX container relays WebRTC: OBS publishes the

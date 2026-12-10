@@ -698,6 +698,51 @@ def requeue_stuck_processing():
         db.close()
 
 
+@celery_app.task(name="fallback_unclaimed_transcodes")
+def fallback_unclaimed_transcodes():
+    """Move media off the Mac Studio's queue when no Mac is there to take it.
+
+    Every two minutes: a version still `processing`, sent to the Mac's queue,
+    not started, waiting longer than `mac_fallback_after_seconds`, while nothing
+    on that queue answers a ping, goes to the NAS. A Mac that is online but busy
+    keeps its queue. See services/worker_fallback.
+    """
+    from ..services import worker_fallback as wf
+
+    db = SessionLocal()
+    try:
+        waiting = db.query(AssetVersion.id, AssetVersion.asset_id).filter(
+            AssetVersion.processing_status == ProcessingStatus.processing,
+            AssetVersion.deleted_at.is_(None),
+        ).limit(500).all()
+        candidates = []
+        limit = wf.mac_wait_limit()
+        for version_id, asset_id in waiting:
+            vid = str(version_id)
+            if not wf.can_fall_back(vid):
+                continue
+            waited = wf.unclaimed_for(vid)
+            if waited is not None and waited > limit:
+                candidates.append((str(asset_id), vid, waited))
+        if not candidates:
+            return 0
+        if wf.worker_status(force=True)[wf.MAC_QUEUE]["online"]:
+            return 0  # the Mac is there, just busy: leave its queue alone
+        from .celery_app import celery_app as app
+
+        moved = 0
+        r = wf._redis()
+        for asset_id, vid, waited in candidates:
+            old = r.get(f"transcode_task:{vid}")
+            if old:
+                app.control.revoke(old)
+            wf.fall_back(asset_id, vid, f"Mac Studio was offline for {int(waited // 60)} min")
+            moved += 1
+        return moved
+    finally:
+        db.close()
+
+
 @celery_app.task(name="cleanup_soft_deleted")
 def cleanup_soft_deleted():
     """Daily beat task: retention-window GC + expired-share sweep."""
