@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from .celery_app import celery_app
 from ..database import SessionLocal
 from ..models.transcript import Transcript
+from ..models.view import AssetView
 from ..config import settings
 from ..models.asset import (
     Asset, AssetVersion, MediaFile, CarouselItem, ProcessingStatus,
@@ -209,6 +210,7 @@ def _purge_version(db, version_id, counts: PurgeCounts) -> None:
     db.query(Approval).filter(Approval.version_id == version_id).delete(synchronize_session=False)
     # The FK cascades too; deleted here as well so the purge does not lean on it.
     db.query(Transcript).filter(Transcript.version_id == version_id).delete(synchronize_session=False)
+    db.query(AssetView).filter(AssetView.version_id == version_id).delete(synchronize_session=False)
     db.query(AssetVersion).filter(AssetVersion.id == version_id).delete(synchronize_session=False)
     counts.versions += 1
     db.flush()

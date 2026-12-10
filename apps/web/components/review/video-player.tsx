@@ -23,6 +23,7 @@ import { useVideoPlayer } from "@/hooks/use-video-player";
 import { useShuttle } from "@/hooks/use-shuttle";
 import { useMediaQuery, MEDIA_SM } from "@/hooks/use-media-query";
 import { useReview } from "./review-provider";
+import { useWatchReport } from "@/lib/watch-report";
 import { ProgressBar } from "./progress-bar";
 import type { Comment } from "@/types";
 
@@ -153,7 +154,7 @@ export function VideoPlayer({
     seekTarget,
     currentVersion,
   } = useReviewStore();
-  const { registerPauseHandler, registerTogglePlayHandler } = useReview();
+  const { registerPauseHandler, registerTogglePlayHandler, shareToken, shareSession } = useReview();
   const [timeFormatOpen, setTimeFormatOpen] = useState(false);
   // The media's own width/height ratio, used to size the stage on a portrait
   // phone. 16/9 until `loadedmetadata` lands, so nothing jumps in the common
@@ -267,6 +268,15 @@ export function VideoPlayer({
   }, [assetId, initialStreamUrl, versionId]);
 
   const player = useVideoPlayer(streamUrl);
+  useWatchReport({
+    assetId,
+    versionId: currentVersion?.id,
+    isPlaying: player.isPlaying,
+    currentTime: player.currentTime,
+    duration: player.duration,
+    shareToken,
+    shareSession,
+  });
 
   const {
     videoRef,
