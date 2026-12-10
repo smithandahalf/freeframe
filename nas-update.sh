@@ -99,6 +99,10 @@ git log --oneline -1
 
 # Fix up anything written earlier under the old umask, before it is copied
 # into an image. Only adds read (and directory search) permission.
+# Folders the containers write into. Synology's Docker refuses to start a
+# container whose bind-mount source is missing rather than creating it.
+mkdir -p backups/db 2>/dev/null || sudo mkdir -p backups/db
+
 say "Making the source readable to the containers"
 if ! chmod -R a+rX apps packages live deploy 2>/dev/null; then
   sudo chmod -R a+rX apps packages live deploy
