@@ -54,7 +54,11 @@ services:
     restart: unless-stopped
     labels:
       - traefik.enable=${STORAGE_ROUTED:-false}
-      - traefik.http.routers.minio.rule=Host(`${STORAGE_DOMAIN:-storage.invalid}`)
+      # By name (the browser, through the tunnel), or by a bare IP address:
+      # workers on the LAN, like the Mac Studio's, reach storage as
+      # http://<NAS IP>:9000, and a Host-only rule answered them 404 for
+      # every object.
+      - traefik.http.routers.minio.rule=Host(`${STORAGE_DOMAIN:-storage.invalid}`) || HostRegexp(`{ip:[0-9.]+}`)
       - traefik.http.routers.minio.entrypoints=s3
       - traefik.http.services.minio.loadbalancer.server.port=9000
 
