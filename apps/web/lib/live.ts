@@ -21,7 +21,7 @@ export interface LivePerson {
   name: string
   guest: boolean
   cam: 'off' | 'connecting' | 'live' | 'failed'
-  watch: 'connecting' | 'live' | 'failed' | 'waiting'
+  watch: 'connecting' | 'live' | 'failed' | 'waiting' | 'off'
 }
 
 /** What a browser reports about itself with each presence poll. */
