@@ -11,6 +11,9 @@ export function useShareLinks(projectId: string, assetId?: string) {
       ? `/projects/${projectId}/share-links${assetId ? `?asset_id=${assetId}` : ""}`
       : null,
     (key: string) => api.get<ShareLinkListItem[]>(key),
+    // The list carries thumbnail links that expire after an hour; fetch it
+    // again well before that, so a page left open keeps its pictures.
+    { refreshInterval: 40 * 60 * 1000 },
   )
 
   async function toggleEnabled(token: string, is_enabled: boolean) {
