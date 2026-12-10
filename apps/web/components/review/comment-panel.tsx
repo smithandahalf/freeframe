@@ -28,7 +28,8 @@ import {
   Lock,
   Download,
 } from "lucide-react";
-import { cn, copyToClipboard, formatTime, formatRelativeTime } from "@/lib/utils";
+import { cn, copyToClipboard, formatRelativeTime } from "@/lib/utils";
+import { useDisplayTime } from "@/lib/use-display-time";
 import { useReviewStore } from "@/stores/review-store";
 import type { Asset } from "@/types";
 import type { CommentWithReplies } from "@/hooks/use-comments";
@@ -434,7 +435,9 @@ function CommentItem({
   const storeSeekTo = useReviewStore((s) => s.seekTo);
   // On a document a comment's timecode is its page number.
   const onDocument = useReviewStore((s) => s.currentAsset?.asset_type === "document");
-  const stamp = (t: number) => (onDocument ? `Page ${Math.max(1, Math.round(t))}` : formatTime(t));
+  const mediaTime = useDisplayTime();
+  // Comments read in the same time format and timecode as the player.
+  const stamp = (t: number) => (onDocument ? `Page ${Math.max(1, Math.round(t))}` : mediaTime(t));
   const seekTo = onSeekToTimecode ?? storeSeekTo;
   const setActiveAnnotation = useReviewStore((s) => s.setActiveAnnotation);
   const showAnnotation = onShowAnnotation ?? setActiveAnnotation;

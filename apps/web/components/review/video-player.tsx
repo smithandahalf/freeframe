@@ -15,7 +15,7 @@ import {
   Repeat,
   MoreHorizontal,
 } from "lucide-react";
-import { cn, formatTime, formatTimecode, formatFrames } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 import { renderedMediaBox } from "@/lib/media-frame";
 import { api } from "@/lib/api";
 import { useReviewStore, type TimeFormat } from "@/stores/review-store";
@@ -24,6 +24,7 @@ import { useShuttle } from "@/hooks/use-shuttle";
 import { useMediaQuery, MEDIA_SM } from "@/hooks/use-media-query";
 import { useReview } from "./review-provider";
 import { useWatchReport } from "@/lib/watch-report";
+import { useDisplayTime, useSourceTimecode } from "@/lib/use-display-time";
 import { ProgressBar } from "./progress-bar";
 import { GUIDES, GuidesOverlay, ViewMenu, ZOOMS, downloadStill, type GuideId, type Zoom } from "./player-view-tools";
 import type { Comment } from "@/types";
@@ -227,18 +228,7 @@ export function VideoPlayer({
     return () => document.removeEventListener("mousedown", handleClick);
   }, [timeFormatOpen]);
 
-  function displayTime(seconds: number): string {
-    switch (timeFormat) {
-      case "frames":
-        return formatFrames(seconds);
-      case "standard":
-        return formatTime(seconds);
-      case "timecode":
-        return formatTimecode(seconds);
-      default:
-        return formatTimecode(seconds);
-    }
-  }
+  const displayTime = useDisplayTime();
 
   // Load the stream URL — reset immediately on asset OR version change so the old
   // video doesn't keep playing while the new URL is being fetched.
@@ -281,6 +271,9 @@ export function VideoPlayer({
   }, [assetId, initialStreamUrl, versionId]);
 
   const player = useVideoPlayer(streamUrl);
+  // The cut's own timecode (01:00:00:00...), for the time display, the scrub
+  // bar and comments (lib/use-display-time). Signed-in viewers only.
+  useSourceTimecode(assetId, currentVersion?.id, !shareToken);
   useWatchReport({
     assetId,
     versionId: currentVersion?.id,

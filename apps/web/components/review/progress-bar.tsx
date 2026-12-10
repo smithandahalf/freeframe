@@ -3,7 +3,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import Hls from 'hls.js'
-import { cn, formatTimecode } from '@/lib/utils'
+import { cn } from '@/lib/utils'
+import { useDisplayTime } from '@/lib/use-display-time'
 import { useReviewStore } from '@/stores/review-store'
 import type { Comment } from '@/types'
 import { Avatar } from '@/components/shared/avatar'
@@ -166,6 +167,7 @@ function CommentMarker({
   onLeave,
   onSeek,
 }: CommentMarkerProps) {
+  const displayTime = useDisplayTime()
   const markerRef = useRef<HTMLDivElement>(null)
   const setFocusedCommentId = useReviewStore((s) => s.setFocusedCommentId)
   const setActiveAnnotation = useReviewStore((s) => s.setActiveAnnotation)
@@ -244,7 +246,7 @@ function CommentMarker({
               <span className="text-xs font-medium text-white truncate">{authorName}</span>
               {comment.timecode_start !== null && (
                 <span className="ml-auto text-[10px] font-mono text-indigo-400 bg-indigo-500/10 px-1.5 py-0.5 rounded">
-                  {formatTimecode(comment.timecode_start)}
+                  {displayTime(comment.timecode_start)}
                 </span>
               )}
             </div>
@@ -274,6 +276,7 @@ export function ProgressBar({
   onSeek,
   className,
 }: ProgressBarProps) {
+  const displayTime = useDisplayTime()
   const trackRef = useRef<HTMLDivElement>(null)
   const activePointerIdRef = useRef<number | null>(null)
   const [isDragging, setIsDragging] = useState(false)
@@ -512,7 +515,7 @@ export function ProgressBar({
           {/* Time label */}
           <div className="flex justify-center">
             <span className="bg-black/90 text-white text-[11px] font-mono px-2 py-0.5 rounded-md">
-              {formatTimecode(hoverTime)}
+              {displayTime(hoverTime)}
             </span>
           </div>
         </div>

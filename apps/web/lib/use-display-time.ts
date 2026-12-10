@@ -1,0 +1,60 @@
+'use client'
+
+import * as React from 'react'
+import { api } from '@/lib/api'
+import { formatFrames, formatSourceTimecode, formatTime, parseTimecode, type TimecodeBase } from '@/lib/utils'
+import { useReviewStore } from '@/stores/review-store'
+
+/**
+ * Loads the version's own start timecode (read from the master's tags by the
+ * API) into the review store, so times show as the editor's timeline does:
+ * a cut starting at 01:00:00:00 reads 01:04:12:08, not 00:04:12:08. Until it
+ * arrives, and for a file with none, times count from zero at the file's
+ * real frame rate. Call once where the player is.
+ */
+export function useSourceTimecode(assetId: string | undefined, versionId: string | undefined, enabled = true) {
+  const setTcBase = useReviewStore((s) => s.setTcBase)
+  React.useEffect(() => {
+    setTcBase(null)
+    if (!enabled || !assetId || !versionId) return
+    let live = true
+    api
+      .get<{ start_tc: string | null; fps: number | null; drop_frame: boolean }>(
+        `/assets/${assetId}/versions/${versionId}/timecode`,
+      )
+      .then((res) => {
+        if (!live || !res) return
+        const fps = res.fps && res.fps > 0 ? res.fps : null
+        if (!fps) return
+        const parsed = res.start_tc ? parseTimecode(res.start_tc, fps) : null
+        setTcBase({ fps, startFrames: parsed?.frames ?? 0, dropFrame: parsed?.dropFrame ?? false })
+      })
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [assetId, versionId, enabled, setTcBase])
+}
+
+/** Seconds as the viewer has chosen to read them (timecode, frames or
+ *  minutes:seconds), in the version's own timecode and frame rate. */
+export function useDisplayTime(): (seconds: number) => string {
+  const timeFormat = useReviewStore((s) => s.timeFormat)
+  const tcBase = useReviewStore((s) => s.tcBase)
+  const fileFps = useReviewStore((s) => s.currentVersion?.files?.[0]?.fps ?? null)
+  return React.useCallback(
+    (seconds: number) => {
+      const base: TimecodeBase | null =
+        tcBase ?? (fileFps && fileFps > 0 ? { fps: fileFps, startFrames: 0, dropFrame: false } : null)
+      switch (timeFormat) {
+        case 'frames':
+          return formatFrames(seconds, base?.fps ?? 24)
+        case 'standard':
+          return formatTime(seconds)
+        default:
+          return formatSourceTimecode(seconds, base)
+      }
+    },
+    [timeFormat, tcBase, fileFps],
+  )
+}

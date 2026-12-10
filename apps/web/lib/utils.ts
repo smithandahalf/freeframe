@@ -51,6 +51,59 @@ export function formatTimecode(seconds: number, fps = 24): string {
 }
 
 /**
+ * The source's own timecode (fork): what the editor's timeline shows, so a
+ * note at 01:04:12:08 lands on the same frame in Avid.
+ *
+ * `fps` is the real rate (23.976, 25, 29.97...); timecode counts in the
+ * nominal timebase (24, 25, 30). `startFrames` is the first frame's timecode
+ * as a frame count in that timebase. Drop-frame (29.97/59.94 written with ;)
+ * skips frame numbers 0-1 (0-3 at 59.94) each minute except every tenth.
+ */
+export interface TimecodeBase {
+  fps: number
+  startFrames: number
+  dropFrame: boolean
+}
+
+export function parseTimecode(tc: string, fps: number): { frames: number; dropFrame: boolean } | null {
+  const m = /^(\d{1,2})[:;](\d{2})[:;](\d{2})([:;])(\d{2})$/.exec(tc.trim())
+  if (!m) return null
+  const tb = Math.round(fps) || 24
+  const [hh, mm, ss, ff] = [m[1], m[2], m[3], m[5]].map(Number)
+  const dropFrame = m[4] === ';' && (tb === 30 || tb === 60)
+  let frames = ((hh * 60 + mm) * 60 + ss) * tb + ff
+  if (dropFrame) {
+    const drop = tb === 60 ? 4 : 2
+    const totalMinutes = hh * 60 + mm
+    frames -= drop * (totalMinutes - Math.floor(totalMinutes / 10))
+  }
+  return { frames, dropFrame }
+}
+
+export function formatSourceTimecode(seconds: number, base: TimecodeBase | null | undefined): string {
+  if (!base) return formatTimecode(seconds)
+  const rate = base.fps > 0 ? base.fps : 24
+  const tb = Math.round(rate) || 24
+  const dayFrames = tb * 86400
+  let n = (base.startFrames + frameIndex(seconds, rate)) % dayFrames
+  let sep = ':'
+  if (base.dropFrame && (tb === 30 || tb === 60)) {
+    // Frame count to drop-frame timecode (SMPTE 12M).
+    const drop = tb === 60 ? 4 : 2
+    const per10 = tb * 600 - drop * 9
+    const per1 = tb * 60 - drop
+    const d = Math.floor(n / per10)
+    const r = n % per10
+    n += drop * 9 * d + (r > drop ? drop * Math.floor((r - drop) / per1) : 0)
+    sep = ';'
+  }
+  const ff = n % tb
+  const totalSeconds = Math.floor(n / tb)
+  const two = (v: number) => String(v).padStart(2, '0')
+  return `${two(Math.floor(totalSeconds / 3600) % 24)}:${two(Math.floor(totalSeconds / 60) % 60)}:${two(totalSeconds % 60)}${sep}${two(ff)}`
+}
+
+/**
  * Format seconds as frame count at given fps
  * e.g. 83.5 at 24fps → "2004"
  */

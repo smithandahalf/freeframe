@@ -15,6 +15,7 @@ import os
 import subprocess
 import tempfile
 import uuid
+from types import SimpleNamespace
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
@@ -53,6 +54,49 @@ def _trim_frames(prefix: str, keep: int = MAX_FRAMES_PER_VERSION) -> int:
         except Exception:  # noqa: BLE001
             log.debug("could not delete %s", key, exc_info=True)
     return len(extra)
+
+
+@router.get("/assets/{asset_id}/versions/{version_id}/timecode")
+def get_source_timecode(
+    asset_id: uuid.UUID,
+    version_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """The source's own start timecode, so the player can show the editor's
+    timeline timecode (01:00:00:00...) instead of counting from zero.
+
+    {"start_tc": "01:00:00:00" | null, "fps": 23.976 | null, "drop_frame": bool}.
+    Read once from the master's tags with ffprobe and kept in Redis for 30 days
+    (an empty string remembers "none"), so only the first viewer waits.
+    """
+    from ..services import comment_export
+    from ..services.redis_service import get_redis
+    from .comments import _probe_source_timecode
+
+    asset, media_file = _ready_media_file(db, asset_id, version_id, current_user)
+    fps = media_file.fps
+    if asset.asset_type != AssetType.video:
+        return {"start_tc": None, "fps": fps, "drop_frame": False}
+    key = f"start_tc:{media_file.version_id}"
+    try:
+        r = get_redis()
+        cached = r.get(key)
+    except Exception:  # noqa: BLE001 - no cache: probe every time
+        r, cached = None, None
+    if cached is None:
+        spec = comment_export.snap_fps(fps or 24) or comment_export.snap_fps(24)
+        probe = SimpleNamespace(id=media_file.id, s3_key_raw=media_file.s3_key_raw)
+        db.commit()  # don't hold the read transaction across the probe
+        tc = _probe_source_timecode(probe, spec) or ""
+        if r is not None:
+            try:
+                r.set(key, tc, ex=30 * 86400)
+            except Exception:  # noqa: BLE001
+                pass
+    else:
+        tc = cached.decode() if isinstance(cached, bytes) else cached
+    return {"start_tc": tc or None, "fps": fps, "drop_frame": ";" in (tc or "")}
 
 
 @router.get(
