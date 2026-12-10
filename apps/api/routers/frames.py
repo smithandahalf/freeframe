@@ -26,7 +26,7 @@ from ..models.asset import AssetType
 from ..models.user import User
 from ..services.s3_service import (
     delete_object, generate_internal_presigned_get_url, generate_presigned_get_url, head_object_size,
-    list_keys, put_object,
+    _get_listing_client, list_keys, put_object,
 )
 from .assets import _ready_media_file
 
@@ -40,7 +40,9 @@ MAX_FRAMES_PER_VERSION = 300
 def _trim_frames(prefix: str, keep: int = MAX_FRAMES_PER_VERSION) -> int:
     """Delete the oldest frames under `prefix` beyond `keep`. Best effort."""
     try:
-        frames = sorted(list_keys(prefix), key=lambda o: o[1])
+        # The listing client has short timeouts: a slow store must not hold
+        # up the request that just made a frame.
+        frames = sorted(list_keys(prefix, client=_get_listing_client()), key=lambda o: o[1])
     except Exception:  # noqa: BLE001 - a full folder is not worth failing a request over
         log.debug("could not list %s", prefix, exc_info=True)
         return 0

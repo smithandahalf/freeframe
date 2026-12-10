@@ -40,12 +40,14 @@ def test_frame_is_grabbed_once_when_missing(client, mock_db, auth_headers):
          patch.object(fr, "generate_internal_presigned_get_url", return_value="http://minio/d.mp4"), \
          patch.object(fr, "generate_presigned_get_url", return_value="https://s3/x"), \
          patch.object(fr, "put_object") as put, \
+         patch.object(fr, "_trim_frames") as trim, \
          patch.object(fr.subprocess, "run", side_effect=fake_ffmpeg) as run:
         resp = client.get(f"/assets/{A}/versions/{V}/frame?t=2.5", headers=auth_headers)
     assert resp.status_code == 200
     cmd = run.call_args.args[0]
     assert cmd[cmd.index("-ss") + 1] == "2.5" and "http://minio/d.mp4" in cmd
     assert put.call_args.args[0].endswith("/frames/00000025.jpg")
+    trim.assert_called_once()
 
 
 def test_frames_are_video_only(client, mock_db, auth_headers):
@@ -59,12 +61,14 @@ def test_a_versions_frames_are_capped_oldest_first():
 
     base = datetime(2026, 1, 1)
     keys = [(f"p/frames/{i:08d}.jpg", base + timedelta(minutes=i), 30_000) for i in range(305)]
-    with patch.object(fr, "list_keys", return_value=iter(reversed(keys))), \
+    with patch.object(fr, "_get_listing_client"), \
+         patch.object(fr, "list_keys", return_value=iter(reversed(keys))), \
          patch.object(fr, "delete_object") as delete:
         assert fr._trim_frames("p/frames/") == 5
     assert [c.args[0] for c in delete.call_args_list] == [k for k, _m, _s in keys[:5]]
 
 
 def test_trimming_never_fails_the_request():
-    with patch.object(fr, "list_keys", side_effect=RuntimeError("storage down")):
+    with patch.object(fr, "_get_listing_client"), \
+         patch.object(fr, "list_keys", side_effect=RuntimeError("storage down")):
         assert fr._trim_frames("p/frames/") == 0
