@@ -1,0 +1,18 @@
+# Nightly database copies into ./backups/db (see deploy/db-backup.sh).
+# nas-update.sh includes this file. Set BACKUP_HOUR / BACKUP_KEEP / TZ in
+# .env.prod to change when it runs and how many it keeps.
+services:
+  db-backup:
+    image: postgres:15-alpine          # same major version as the postgres service
+    env_file:
+      - .env.prod
+    environment:
+      - TZ=${TZ:-America/Los_Angeles}
+      # The database service's name; no depends_on, so a different name only
+      # leaves this container waiting (its log says so), never breaks an update.
+      - PGHOST=${BACKUP_PGHOST:-postgres}
+    entrypoint: ["/bin/sh", "/scripts/db-backup.sh"]
+    volumes:
+      - ./deploy/db-backup.sh:/scripts/db-backup.sh:ro
+      - ./backups/db:/backups
+    restart: unless-stopped
