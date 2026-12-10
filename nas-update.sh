@@ -104,8 +104,19 @@ if ! chmod -R a+rX apps packages live deploy 2>/dev/null; then
   sudo chmod -R a+rX apps packages live deploy
 fi
 
-say "Rebuilding and restarting"
-"${COMPOSE[@]}" up -d --build
+say "Rebuilding"
+# Seven images share one base, and building them all at once on the NAS's
+# CPU and disks can run BuildKit past its deadline ("failed to solve:
+# DeadlineExceeded"). Build two at a time, and try once more on failure: the
+# layers that finished are cached, so the second pass is quick.
+export COMPOSE_PARALLEL_LIMIT="${COMPOSE_PARALLEL_LIMIT:-2}"
+if ! "${COMPOSE[@]}" build; then
+  echo "    The build stopped partway; trying once more (finished layers are cached)."
+  "${COMPOSE[@]}" build || fail "the build failed twice. Nothing was restarted: the running version is unchanged."
+fi
+
+say "Restarting"
+"${COMPOSE[@]}" up -d
 
 say "Status"
 "${COMPOSE[@]}" ps
