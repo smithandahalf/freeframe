@@ -88,7 +88,7 @@ export default function ProjectDetailPage() {
   // Each project opens in the view it was left in (stores/view-store).
   const setActiveProject = useViewStore((s) => s.setActiveProject);
   React.useEffect(() => {
-    setActiveProject(projectId);
+    setActiveProject?.(projectId);
   }, [projectId, setActiveProject]);
 
   const [currentFolderId, setCurrentFolderId] = React.useState<string | null>(
