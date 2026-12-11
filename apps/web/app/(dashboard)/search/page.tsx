@@ -21,7 +21,7 @@ import type { AssetResponse, Project } from '@/types'
 type Params = Record<string, string>
 
 const STATUSES: [string, string][] = [
-  ['draft', 'Draft'],
+  ['draft', 'WIP'],
   ['in_review', 'In Review'],
   ['approved', 'Approved'],
   ['rejected', 'Rejected'],
