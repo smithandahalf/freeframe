@@ -213,7 +213,10 @@
   --border-secondary: #1f2230;
   --border-focus: #6966ff;
   --list-rule: #1f2230;
-  --bg-shell: #0b0c13; /* the rail and surround: blue-black, not pure black */
+  /* The surround behind rounded panels, and the rail (sidebar) beside them:
+     navy like the panels, a step darker, never black. */
+  --bg-shell: #0f111a;
+  --bg-rail: #161823;
 
   --text-primary: #ececf1;
   --text-secondary: #a1a4b5;
@@ -236,7 +239,7 @@
     background-color: var(--bg-shell);
   }
   [data-panels="rounded"] .ff-rail {
-    background-color: var(--bg-shell);
+    background-color: var(--bg-rail, var(--bg-shell));
     border-right-color: transparent;
   }
   [data-panels="rounded"] .ff-main {
