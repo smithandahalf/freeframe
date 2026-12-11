@@ -3,9 +3,16 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 
 export type Theme = 'dark' | 'light' | 'system'
+/** The dark theme's colours: the original greys, or Frame.io-like midnight blue. */
+export type Palette = 'graphite' | 'midnight'
 
 interface ThemeState {
   theme: Theme
+  palette: Palette
+  /** The main area as a rounded card on a dark surround, as Frame.io lays out. */
+  roundedPanels: boolean
+  setPalette: (palette: Palette) => void
+  setRoundedPanels: (on: boolean) => void
   /** Apply theme locally only (no server save) — used by initializer */
   applyTheme: (theme: Theme) => void
   /** Set theme + save to server — used by settings page */
@@ -30,6 +37,12 @@ function applyToDOM(theme: Theme) {
   document.documentElement.setAttribute('data-theme', resolveTheme(theme))
 }
 
+function applyLookToDOM(palette: Palette, roundedPanels: boolean) {
+  if (typeof document === 'undefined') return
+  document.documentElement.setAttribute('data-palette', palette)
+  document.documentElement.setAttribute('data-panels', roundedPanels ? 'rounded' : 'flat')
+}
+
 async function saveToServer(theme: Theme) {
   try {
     const token = typeof window !== 'undefined' ? getAccessToken() : null
@@ -47,6 +60,18 @@ export const useThemeStore = create<ThemeState>()(
   persist(
     (set) => ({
       theme: 'dark',
+      palette: 'graphite',
+      roundedPanels: false,
+
+      // Kept in this browser only, like the view settings.
+      setPalette: (palette) => {
+        applyLookToDOM(palette, useThemeStore.getState().roundedPanels)
+        set({ palette })
+      },
+      setRoundedPanels: (on) => {
+        applyLookToDOM(useThemeStore.getState().palette, on)
+        set({ roundedPanels: on })
+      },
 
       applyTheme: (theme) => {
         applyToDOM(theme)
@@ -71,7 +96,10 @@ export const useThemeStore = create<ThemeState>()(
       name: 'ff-theme',
       onRehydrateStorage: () => (state) => {
         // Apply theme as soon as localStorage is loaded (before React renders)
-        if (state) applyToDOM(state.theme)
+        if (state) {
+          applyToDOM(state.theme)
+          applyLookToDOM(state.palette ?? 'graphite', !!state.roundedPanels)
+        }
       },
     },
   ),

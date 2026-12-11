@@ -3,8 +3,24 @@
 import * as React from 'react'
 import { Monitor, Moon, Sun, Check } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { useThemeStore, type Theme } from '@/stores/theme-store'
+import { useThemeStore, type Palette, type Theme } from '@/stores/theme-store'
 import { useBranding } from '@/components/shared/branding-provider'
+
+// The dark theme's colours. Swatches: surround, panel, raised, accent.
+const palettes: { value: Palette; label: string; description: string; swatch: string[] }[] = [
+  {
+    value: 'graphite',
+    label: 'Graphite',
+    description: 'Neutral greys (the original)',
+    swatch: ['#0d0d10', '#16161a', '#24242c', '#5b8def'],
+  },
+  {
+    value: 'midnight',
+    label: 'Midnight',
+    description: 'Deep blue-black, like Frame.io',
+    swatch: ['#000000', '#13151d', '#252838', '#5d5bff'],
+  },
+]
 
 const themes: { value: Theme; label: string; description: string; icon: React.ElementType }[] = [
   {
@@ -28,7 +44,7 @@ const themes: { value: Theme; label: string; description: string; icon: React.El
 ]
 
 export default function AppearancePage() {
-  const { theme, setTheme } = useThemeStore()
+  const { theme, setTheme, palette, setPalette, roundedPanels, setRoundedPanels } = useThemeStore()
   const { orgName } = useBranding()
 
   return (
@@ -115,6 +131,79 @@ export default function AppearancePage() {
           })}
         </div>
       </div>
+
+      {/* Palette: the dark theme's colours */}
+      <div className="mt-8 space-y-3">
+        <div>
+          <h3 className="text-sm font-medium text-text-primary">Dark palette</h3>
+          <p className="mt-0.5 text-xs text-text-tertiary">The colours used by the dark theme, in this browser.</p>
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          {palettes.map((p) => {
+            const isActive = palette === p.value
+            return (
+              <button
+                key={p.value}
+                type="button"
+                onClick={() => setPalette(p.value)}
+                aria-pressed={isActive}
+                className={cn(
+                  'relative flex items-center gap-3 rounded-xl border p-3 text-left transition-all',
+                  isActive
+                    ? 'border-accent bg-accent/5 ring-1 ring-accent/30'
+                    : 'border-border bg-bg-secondary hover:bg-bg-tertiary hover:border-border-focus',
+                )}
+              >
+                <span className="flex h-10 w-16 shrink-0 overflow-hidden rounded-md border border-white/10">
+                  {p.swatch.map((c) => (
+                    <span key={c} className="flex-1" style={{ background: c }} />
+                  ))}
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-sm font-medium text-text-primary">{p.label}</span>
+                  <span className="block text-2xs text-text-tertiary">{p.description}</span>
+                </span>
+                {isActive && (
+                  <span className="absolute top-2 right-2 flex h-5 w-5 items-center justify-center rounded-full bg-accent text-accent-foreground">
+                    <Check className="h-3 w-3" />
+                  </span>
+                )}
+              </button>
+            )
+          })}
+        </div>
+      </div>
+
+      {/* Rounded panels */}
+      <label className="mt-8 flex cursor-pointer items-center justify-between gap-4 rounded-xl border border-border bg-bg-secondary p-4">
+        <span>
+          <span className="block text-sm font-medium text-text-primary">Rounded panels</span>
+          <span className="mt-0.5 block text-xs text-text-tertiary">
+            Set the main area into a dark surround with softly rounded corners, as Frame.io does.
+          </span>
+        </span>
+        <input
+          type="checkbox"
+          role="switch"
+          checked={roundedPanels}
+          onChange={(e) => setRoundedPanels(e.target.checked)}
+          className="peer sr-only"
+        />
+        <span
+          aria-hidden
+          className={cn(
+            'relative h-5 w-9 shrink-0 rounded-full transition-colors',
+            roundedPanels ? 'bg-accent' : 'bg-bg-hover',
+          )}
+        >
+          <span
+            className={cn(
+              'absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform',
+              roundedPanels ? 'translate-x-[18px]' : 'translate-x-0.5',
+            )}
+          />
+        </span>
+      </label>
     </div>
   )
 }
