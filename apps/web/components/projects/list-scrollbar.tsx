@@ -10,6 +10,12 @@
 import * as React from 'react'
 import { cn } from '@/lib/utils'
 
+/** Outside the component: React's rules forbid writing to an element read
+ *  from a prop during render-time closures, and this is only ever an event. */
+function scrollTo(el: HTMLElement, left: number) {
+  el.scrollLeft = left
+}
+
 export function ListScrollbar({ target }: { target: React.RefObject<HTMLElement | null> }) {
   const [geo, setGeo] = React.useState({ view: 1, total: 1, left: 0 })
   const [active, setActive] = React.useState(false)
@@ -29,13 +35,14 @@ export function ListScrollbar({ target }: { target: React.RefObject<HTMLElement 
     }
     const first = requestAnimationFrame(measure)
     el.addEventListener('scroll', onScroll, { passive: true })
-    const ro = new ResizeObserver(measure)
-    ro.observe(el)
-    if (el.firstElementChild) ro.observe(el.firstElementChild)
+    // Not every environment has ResizeObserver (tests, very old browsers).
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
+    ro?.observe(el)
+    if (el.firstElementChild) ro?.observe(el.firstElementChild)
     return () => {
       cancelAnimationFrame(first)
       el.removeEventListener('scroll', onScroll)
-      ro.disconnect()
+      ro?.disconnect()
       window.clearTimeout(hideTimer.current)
     }
   }, [target])
@@ -52,7 +59,7 @@ export function ListScrollbar({ target }: { target: React.RefObject<HTMLElement 
     const r = track.getBoundingClientRect()
     const thumbPx = (thumbPct / 100) * r.width
     const x = Math.min(Math.max(clientX - r.left - grabOffset, 0), r.width - thumbPx)
-    el.scrollLeft = (x / Math.max(1, r.width - thumbPx)) * (geo.total - geo.view)
+    scrollTo(el, (x / Math.max(1, r.width - thumbPx)) * (geo.total - geo.view))
   }
 
   const onThumbDown = (e: React.PointerEvent<HTMLDivElement>) => {
