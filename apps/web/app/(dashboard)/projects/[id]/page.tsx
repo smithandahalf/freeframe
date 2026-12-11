@@ -116,6 +116,19 @@ export default function ProjectDetailPage() {
   const [selectedShareLink, setSelectedShareLink] = React.useState<
     string | null
   >(null);
+  // Follow the address: the header's path (Projects > FDD > test) links to
+  // ?folder=… or to the project itself, which changes the address but not
+  // this page, so the folder shown has to follow it here. (Opening a folder
+  // in the page writes the address too; that comes back here unchanged.)
+  const folderInAddress = searchParams.get("folder") || null;
+  const [addressFolder, setAddressFolder] = React.useState(folderInAddress);
+  if (folderInAddress !== addressFolder) {
+    setAddressFolder(folderInAddress);
+    setCurrentFolderId(folderInAddress);
+    setShowTrash(false);
+    setShowShareLinks(false);
+    setSelectedShareLink(null);
+  }
   const [folderDialogOpen, setFolderDialogOpen] = React.useState(false);
   const [folderDialogParentId, setFolderDialogParentId] = React.useState<
     string | null
