@@ -5,7 +5,7 @@ import { INTERNAL_API_URL } from './lib/server-api'
 import { HOST_REFRESH_COOKIE, LEGACY_REFRESH_COOKIE } from './lib/auth-transport'
 
 // The manifest is read by the phone when installing, without a sign-in.
-const PUBLIC_ROUTES = ['/login', '/setup', '/manifest.webmanifest']
+const PUBLIC_ROUTES = ['/login', '/setup', '/manifest.webmanifest', '/app-icon.png']
 // `/s/` holds short share links (app/s/[code]), which redirect to a public
 // share page — visitors following one are anonymous by design.
 // `/live/` holds Live Room guest links (app/live/[invite]): no account by design.

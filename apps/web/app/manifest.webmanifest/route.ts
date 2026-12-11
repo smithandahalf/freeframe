@@ -3,14 +3,13 @@
  * FreeFrame is installed or added to the home screen. Without one, Android
  * took the favicon on a light tile and a white opening screen.
  *
- * The icon is the instance's dark-background logo when one is set in
+ * The icon (app-icon.png) is the instance's dark-background logo when one is set in
  * Settings, Branding (the version made for dark backgrounds), else the
  * favicon, else FreeFrame's own dark mark; the opening screen and the bar
  * colours are the app's dark background.
  */
 import { NextResponse } from 'next/server'
 import { getServerBranding } from '@/lib/branding-server'
-import { logoUrlFromApi } from '@/lib/branding-logo'
 import { withBasePath } from '@/lib/base-path'
 
 export const dynamic = 'force-dynamic'
@@ -20,10 +19,9 @@ const DARK_BACKGROUND = '#0A0A0B' // as the page's themeColor (app/layout.tsx)
 export async function GET() {
   const branding = await getServerBranding()
   const name = branding?.org_name?.trim() || 'FreeFrame'
-  const icon =
-    logoUrlFromApi(branding?.logo_dark_url) ||
-    logoUrlFromApi(branding?.favicon_url) ||
-    withBasePath('/logo-icon-dark.png')
+  // The logo already set on the dark background (app-icon.png), so a
+  // see-through logo can't come out white on white.
+  const icon = withBasePath('/app-icon.png')
 
   const manifest = {
     name,
@@ -34,8 +32,8 @@ export async function GET() {
     background_color: DARK_BACKGROUND,
     theme_color: DARK_BACKGROUND,
     icons: [
-      { src: icon, sizes: 'any', purpose: 'any' },
-      { src: icon, sizes: 'any', purpose: 'maskable' },
+      { src: icon, sizes: '512x512', type: 'image/png', purpose: 'any' },
+      { src: icon, sizes: '512x512', type: 'image/png', purpose: 'maskable' },
     ],
   }
   return new NextResponse(JSON.stringify(manifest), {
