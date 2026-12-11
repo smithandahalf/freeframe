@@ -580,6 +580,78 @@ function TrashList({
 
 // ── the tab ───────────────────────────────────────────────────────────────────
 
+interface OldVersions {
+  keep: number;
+  count: number;
+  total_bytes: number;
+  version_ids: string[];
+  largest: { version_id: string; asset_name: string; version_number: number; total_bytes: number }[];
+}
+
+/**
+ * Clear old versions (fork): every version beyond each file's newest one (or
+ * two, or three), across the instance, selected in one click. Moving them to
+ * the trash then goes through the usual Delete confirmation below, and the
+ * trash frees the space.
+ */
+function OldVersionsCard({ onSelect }: { onSelect: (ids: string[], bytes: number) => void }) {
+  const [keep, setKeep] = React.useState(1);
+  const { data } = useSWR<OldVersions>(`/admin/storage/old-versions?keep=${keep}`, (k: string) =>
+    api.get<OldVersions>(k),
+  );
+  if (!data) return null;
+  return (
+    <div className="rounded-lg border border-border bg-bg-secondary p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h4 className="text-sm font-medium text-text-primary">Old versions</h4>
+          <p className="mt-0.5 text-xs text-text-tertiary">
+            {data.count === 0
+              ? "Nothing to clear: every file is down to its newest versions."
+              : `${count(data.count, "version")} beyond each file's newest ${data.keep === 1 ? "one" : data.keep}, taking ${formatBytes(data.total_bytes)}.`}
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <label className="flex items-center gap-1.5 text-xs text-text-secondary">
+            Keep newest
+            <select
+              value={keep}
+              onChange={(e) => setKeep(Number(e.target.value))}
+              className="h-7 rounded-md border border-border bg-bg-tertiary px-1.5 text-xs text-text-primary"
+            >
+              {[1, 2, 3, 5].map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            disabled={data.count === 0}
+            onClick={() => onSelect(data.version_ids, data.total_bytes)}
+            className="h-7 rounded-md border border-border px-2.5 text-xs text-text-primary hover:bg-bg-tertiary disabled:opacity-50"
+          >
+            Select them
+          </button>
+        </div>
+      </div>
+      {data.largest.length > 0 && (
+        <ul className="mt-3 space-y-1 text-xs text-text-tertiary">
+          {data.largest.slice(0, 5).map((v) => (
+            <li key={v.version_id} className="flex justify-between gap-3">
+              <span className="truncate">
+                {v.asset_name} <span className="text-text-secondary">v{v.version_number}</span>
+              </span>
+              <span className="tabular-nums">{formatBytes(v.total_bytes)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 export function StorageTab() {
   const { data, isLoading, error, mutate } = useSWR<StorageOverview>(
     "/admin/storage",
@@ -689,6 +761,7 @@ export function StorageTab() {
     setSelection(EMPTY);
     setPhraseRequired(false);
     void refresh();
+    void revalidate((key) => typeof key === "string" && key.startsWith("/admin/storage/old-versions"));
   };
 
   if (showTrash) {
@@ -764,6 +837,14 @@ export function StorageTab() {
           )}
         </div>
       )}
+
+      <OldVersionsCard
+        onSelect={(ids, bytes) => {
+          setSelection({ projects: new Set(), assets: new Set(), versions: new Set(ids) });
+          // Priced by the server, so the dialog can ask for the phrase up front.
+          setPhraseRequired(bytes > CONFIRM_ABOVE_BYTES);
+        }}
+      />
 
       {failure && !confirming && <p className="text-sm text-status-error">{failure}</p>}
 

@@ -247,6 +247,29 @@ def storage_project_files(
     )
 
 
+@router.get("/storage/old-versions")
+def storage_old_versions(
+    keep: int = Query(1, ge=1, le=10, description="How many of each file's newest versions to keep."),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin),
+):
+    """Versions beyond each file's newest `keep` (fork), for "Select old
+    versions" on the Storage page. Superadmin only. Lists; changes nothing:
+    the page then moves them to the trash through POST /admin/delete and its
+    usual confirmation gate."""
+    rows = admin_panel.old_version_rows(db, keep)
+    return {
+        "keep": keep,
+        "count": len(rows),
+        "total_bytes": sum(r["total_bytes"] for r in rows),
+        "version_ids": [str(r["version_id"]) for r in rows],
+        "largest": [
+            {**r, "version_id": str(r["version_id"]), "asset_id": str(r["asset_id"]), "project_id": str(r["project_id"])}
+            for r in rows[:10]
+        ],
+    }
+
+
 @router.post("/delete", response_model=AdminDeleteResponse)
 def admin_delete(
     body: AdminDeleteRequest,

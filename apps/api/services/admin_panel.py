@@ -230,6 +230,46 @@ def storage_asset_rows(db: Session, project_id: uuid.UUID) -> list[dict]:
     return out
 
 
+def old_version_rows(db: Session, keep: int) -> list[dict]:
+    """Versions beyond each file's newest `keep`, instance-wide, largest first
+    (fork). What "clear old versions" offers to move to the trash: the newest
+    showable version is always kept, whatever `keep` says, so the delete gate
+    never has to refuse one of these."""
+    rows = (
+        storage_service.live_media(
+            db,
+            Asset.id.label("asset_id"),
+            Asset.name.label("asset_name"),
+            Asset.project_id.label("project_id"),
+            AssetVersion.id.label("version_id"),
+            AssetVersion.version_number.label("version_number"),
+            *_byte_columns(),
+        )
+        .group_by(Asset.id, Asset.name, Asset.project_id, AssetVersion.id, AssetVersion.version_number)
+        .all()
+    )
+    by_asset: dict = {}
+    for r in rows:
+        by_asset.setdefault(r.asset_id, []).append(r)
+    newest = latest_version_ids(db, list(by_asset))
+    out = []
+    for asset_id, versions in by_asset.items():
+        versions.sort(key=lambda r: r.version_number, reverse=True)
+        for r in versions[max(1, keep):]:
+            if newest.get(asset_id) == r.version_id:
+                continue
+            out.append({
+                "version_id": r.version_id,
+                "asset_id": asset_id,
+                "asset_name": r.asset_name,
+                "project_id": r.project_id,
+                "version_number": r.version_number,
+                "total_bytes": int(r.original_bytes) + int(r.derived_bytes),
+            })
+    out.sort(key=lambda v: v["total_bytes"], reverse=True)
+    return out
+
+
 # ── Delete, trash, restore ────────────────────────────────────────────────────
 
 
