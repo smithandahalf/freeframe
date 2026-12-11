@@ -69,6 +69,22 @@ def note_windows(notes: list[tuple[float, Optional[float], str]], duration: Opti
     return out
 
 
+CORNERS = {
+    "top_left": ("24", "24"),
+    "top_right": ("w-tw-24", "24"),
+    "bottom_left": ("24", "h-th-24"),
+    "bottom_right": ("w-tw-24", "h-th-24"),
+}
+WATERMARK_SIZES = {"small": "h/18", "medium": "h/11", "large": "h/7"}
+
+
+def _textfile(tmp: str, name: str, text: str) -> str:
+    path = os.path.join(tmp, name)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+    return path
+
+
 def build_filters(
     *,
     tmp: str,
@@ -77,40 +93,96 @@ def build_filters(
     title: Optional[str],
     watermark: Optional[str],
     notes: list[tuple[float, float, str]],
+    timecode_corner: str = "top_right",
+    title_corner: str = "top_left",
+    watermark_position: str = "center",
+    watermark_opacity: float = 0.22,
+    watermark_size: str = "medium",
 ) -> list[str]:
-    """The -vf chain. Text goes through files so nothing in it needs escaping."""
+    """The -vf chain. Text goes through files so nothing in it needs escaping.
+
+    Notes sit along the bottom, so a corner label there is lifted above them.
+    """
     box = "box=1:boxcolor=black@0.55:boxborderw=10"
     font = "fontcolor=white:fontsize=h/30"
     vf = ["scale=-2:'min(1080,ih)'"]
+
+    def corner(name: str) -> str:
+        x, y = CORNERS.get(name, CORNERS["top_right"])
+        return f"x={x}:y={y}"
+
     if start_tc:
         rate = f"{fps:.3f}".rstrip("0").rstrip(".")
         vf.append(
-            f"drawtext=timecode='{_esc(start_tc)}':timecode_rate={rate}:{font}:{box}"
-            ":x=w-tw-24:y=24"
+            f"drawtext=timecode='{_esc(start_tc)}':timecode_rate={rate}:{font}:{box}:{corner(timecode_corner)}"
         )
     if title:
-        path = os.path.join(tmp, "title.txt")
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(title)
-        vf.append(f"drawtext=textfile='{_esc(path)}':{font}:{box}:x=24:y=24")
+        if title_corner == timecode_corner:
+            # Never on top of each other: the title takes the other side.
+            title_corner = timecode_corner.replace("right", "LEFT").replace("left", "right").replace("LEFT", "left")
+        path = _textfile(tmp, "title.txt", title)
+        vf.append(f"drawtext=textfile='{_esc(path)}':{font}:{box}:{corner(title_corner)}")
     if watermark:
-        path = os.path.join(tmp, "watermark.txt")
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(watermark)
-        vf.append(
-            f"drawtext=textfile='{_esc(path)}':fontcolor=white@0.22:fontsize=h/9"
-            ":x=(w-tw)/2:y=(h-th)/2"
-        )
+        path = _textfile(tmp, "watermark.txt", watermark)
+        alpha = max(0.05, min(0.8, float(watermark_opacity)))
+        size = WATERMARK_SIZES.get(watermark_size, WATERMARK_SIZES["medium"])
+        mark = f"drawtext=textfile='{_esc(path)}':fontcolor=white@{alpha:.2f}:fontsize={size}:line_spacing=8"
+        if watermark_position == "tiled":
+            # A loose grid, so no part of the frame is clean.
+            for col, row in ((1, 1), (3, 1), (2, 2), (1, 3), (3, 3)):
+                vf.append(f"{mark}:x=w*{col}/4-tw/2:y=h*{row}/4-th/2")
+        elif watermark_position == "lower_third":
+            vf.append(f"{mark}:x=(w-tw)/2:y=h*0.68-th/2")
+        elif watermark_position in CORNERS:
+            x, y = CORNERS[watermark_position]
+            vf.append(f"{mark}:x={x}:y={y.replace('24', '72') if 'h-th' in y else y}")
+        else:
+            vf.append(f"{mark}:x=(w-tw)/2:y=(h-th)/2")
     for i, (a, b, text) in enumerate(notes):
-        path = os.path.join(tmp, f"note{i}.txt")
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(text)
+        path = _textfile(tmp, f"note{i}.txt", text)
         vf.append(
             f"drawtext=textfile='{_esc(path)}':{font}:{box}:x=(w-tw)/2:y=h-th-40"
             f":enable='between(t\\,{a}\\,{b})'"
         )
     vf.append("pad=ceil(iw/2)*2:ceil(ih/2)*2")
     return vf
+
+
+def watermark_text(options: dict, today: str) -> Optional[str]:
+    """The watermark's lines, in order: who it is for, their company, any
+    other text, then the date if asked. Each line at most 60 characters."""
+    lines = []
+    for key in ("watermark_name", "watermark_company", "watermark"):
+        v = " ".join(str(options.get(key) or "").split())[:60]
+        if v:
+            lines.append(v)
+    if lines and options.get("watermark_date"):
+        lines.append(today)
+    return "\n".join(lines) or None
+
+
+def title_text(options: dict, asset_name: str, version_number: int, project_name: Optional[str], today: str) -> Optional[str]:
+    parts = []
+    if options.get("name", True):
+        parts.append(asset_name)
+    if options.get("show_version", True):
+        parts.append(f"v{version_number}")
+    if options.get("show_project") and project_name:
+        parts.append(project_name)
+    if options.get("show_date"):
+        parts.append(today)
+    return "  ·  ".join(parts) or None
+
+
+def _filename(asset_name: str, version_number: int, options: dict) -> str:
+    """"Cut_v5_review.mp4", or "Cut_v5_for_Pat_Lee.mp4" for a named copy."""
+    import re
+
+    base = f"{os.path.splitext(asset_name)[0]}_v{version_number}"
+    who = " ".join(str(options.get("watermark_name") or "").split())
+    if who:
+        return f"{base}_for_{re.sub(r'[^A-Za-z0-9._-]+', '_', who).strip('_')[:40]}.mp4"
+    return f"{base}_review.mp4"
 
 
 def _wrap(text: str, width: int = 70, lines: int = 3) -> str:
@@ -169,14 +241,19 @@ def render_review_copy(self, job_id: str, version_id: str, options: dict) -> Non
             } if author_ids else {}
             for c in rows:
                 who = names.get(getattr(c, "author_id", None)) or getattr(getattr(c, "guest_author", None), "name", None) or ""
-                text = f"{who}: {c.body}" if who else (c.body or "")
+                text = f"{who}: {c.body}" if who and options.get("note_authors", True) else (c.body or "")
                 notes.append((float(c.timecode_start), getattr(c, "timecode_end", None), _wrap(text)))
 
         start_tc = None
         if options.get("timecode"):
             start_tc = options.get("start_tc") or "00:00:00:00"
-        title = f"{asset.name}  v{version.version_number}" if options.get("name") else None
-        watermark = (options.get("watermark") or "").strip()[:80] or None
+        from datetime import date
+        from ..models.project import Project
+
+        today = date.today().strftime("%b %d, %Y")
+        project = db.query(Project).filter(Project.id == asset.project_id).first()
+        title = title_text(options, asset.name, version.version_number, getattr(project, "name", None), today)
+        watermark = watermark_text(options, today)
 
         s3 = get_s3_client()
         with tempfile.TemporaryDirectory() as tmp:
@@ -189,6 +266,11 @@ def render_review_copy(self, job_id: str, version_id: str, options: dict) -> Non
                 title=title,
                 watermark=watermark,
                 notes=note_windows(notes, media.duration_seconds),
+                timecode_corner=options.get("timecode_corner") or "top_right",
+                title_corner=options.get("title_corner") or "top_left",
+                watermark_position=options.get("watermark_position") or "center",
+                watermark_opacity=float(options.get("watermark_opacity") or 0.22),
+                watermark_size=options.get("watermark_size") or "medium",
             )
             out = os.path.join(tmp, "review.mp4")
             cmd = ["ffmpeg", "-y", "-i", src, "-vf", ",".join(vf)]
@@ -215,7 +297,7 @@ def render_review_copy(self, job_id: str, version_id: str, options: dict) -> Non
             job_id,
             status="ready",
             key=key,
-            filename=f"{os.path.splitext(asset.name)[0]}_v{version.version_number}_review.mp4",
+            filename=_filename(asset.name, version.version_number, options),
         )
     except subprocess.TimeoutExpired:
         set_job(job_id, status="failed", error="The render took too long.")

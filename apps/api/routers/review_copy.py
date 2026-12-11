@@ -4,8 +4,9 @@ POST /assets/{asset_id}/versions/{version_id}/review-copy
 GET  /review-copies/{job_id}
 """
 import json
+import time
 import uuid
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
@@ -20,13 +21,30 @@ from ..services.permissions import require_asset_access
 router = APIRouter(tags=["review-copy"])
 
 
+Corner = Literal["top_left", "top_right", "bottom_left", "bottom_right"]
+
+
 class ReviewCopyRequest(BaseModel):
+    # What is written on the picture.
     timecode: bool = True
+    timecode_corner: Corner = "top_right"
     name: bool = True
+    show_version: bool = True
+    show_project: bool = False
+    show_date: bool = False
+    title_corner: Corner = "top_left"
     notes: bool = True
+    note_authors: bool = True
     include_resolved: bool = False
     include_internal: bool = False
-    watermark: Optional[str] = Field(default=None, max_length=80)
+    # The watermark: who the copy is for, their company, any other text.
+    watermark_name: Optional[str] = Field(default=None, max_length=60)
+    watermark_company: Optional[str] = Field(default=None, max_length=60)
+    watermark: Optional[str] = Field(default=None, max_length=60)
+    watermark_date: bool = False
+    watermark_position: Literal["center", "lower_third", "tiled", "top_left", "top_right", "bottom_left", "bottom_right"] = "center"
+    watermark_opacity: float = Field(default=0.22, ge=0.05, le=0.8)
+    watermark_size: Literal["small", "medium", "large"] = "medium"
 
 
 @router.post(
@@ -70,9 +88,33 @@ def start_review_copy(
         options["start_tc"] = cached or None
 
     job_id = uuid.uuid4().hex
-    get_redis().set(job_key(job_id), json.dumps({"status": "queued", "user_id": str(current_user.id)}), ex=86_400)
-    render_review_copy.delay(job_id, str(version.id), options)
-    return {"job_id": job_id, "status": "queued"}
+    queue = _pick_queue()
+    get_redis().set(job_key(job_id), json.dumps({
+        "status": "queued",
+        "user_id": str(current_user.id),
+        "queue": queue,
+        "version_id": str(version.id),
+        "options": options,
+        "queued_at": time.time(),
+    }), ex=86_400)
+    render_review_copy.apply_async(args=[job_id, str(version.id), options], queue=queue)
+    return {"job_id": job_id, "status": "queued", "worker": WORKER_LABELS.get(queue, queue)}
+
+
+WORKER_LABELS = {"transcoding_b": "Mac Studio", "transcoding": "NAS"}
+#: A job the Mac has not started after this long is sent to the NAS instead.
+MAC_CLAIM_SECONDS = 90
+
+
+def _pick_queue() -> str:
+    """The Mac Studio when its worker is up (it is much faster), else the NAS."""
+    try:
+        from ..services.worker_fallback import MAC_QUEUE, NAS_QUEUE, worker_status
+
+        mac = (worker_status() or {}).get(MAC_QUEUE) or {}
+        return MAC_QUEUE if mac.get("online") else NAS_QUEUE
+    except Exception:  # noqa: BLE001 - no answer: the NAS is always there
+        return "transcoding"
 
 
 def _is_member(db, asset: Asset, user: User) -> bool:
@@ -97,7 +139,24 @@ def review_copy_status(job_id: str, current_user: User = Depends(get_current_use
     state = json.loads(raw)
     if state.get("user_id") != str(current_user.id):
         raise HTTPException(status_code=404, detail="That review copy has expired")
-    out = {"status": state.get("status"), "error": state.get("error")}
+    if (
+        state.get("status") == "queued"
+        and state.get("queue") == "transcoding_b"
+        and time.time() - float(state.get("queued_at") or 0) > MAC_CLAIM_SECONDS
+        and state.get("version_id")
+    ):
+        # The Mac never started it (asleep, or an older worker without this
+        # task): the NAS does it instead.
+        from ..tasks.review_copy_tasks import render_review_copy
+
+        state.update(queue="transcoding", queued_at=time.time())
+        get_redis().set(job_key(job_id), json.dumps(state), ex=86_400)
+        render_review_copy.apply_async(args=[job_id, state["version_id"], state.get("options") or {}], queue="transcoding")
+    out = {
+        "status": state.get("status"),
+        "error": state.get("error"),
+        "worker": WORKER_LABELS.get(state.get("queue") or "", None),
+    }
     if state.get("status") == "ready" and state.get("key"):
         out["url"] = generate_presigned_get_url(
             state["key"], expires_in=3600, download_filename=state.get("filename") or "review.mp4",
