@@ -112,9 +112,12 @@ export function LiveVideo({
   onStats,
   onState,
   relay = false,
+  onFirstFrame,
 }: {
   /** Connect only through the TURN relay (set by a project member). */
   relay?: boolean;
+  /** The picture has started playing (each time it starts). */
+  onFirstFrame?: () => void;
   path: string;
   token: string;
   iceServers: RTCIceServer[];
@@ -138,7 +141,9 @@ export function LiveVideo({
   const onStreamRef = React.useRef(onStream);
   const onStatsRef = React.useRef(onStats);
   const onStateRef = React.useRef(onState);
+  const onFirstFrameRef = React.useRef(onFirstFrame);
   React.useEffect(() => {
+    onFirstFrameRef.current = onFirstFrame;
     onStreamRef.current = onStream;
     onStatsRef.current = onStats;
     onStateRef.current = onState;
@@ -155,6 +160,14 @@ export function LiveVideo({
   const sessionRef = React.useRef<LiveSession | null>(null);
   const bufferRef = React.useRef(bufferMs);
   const [stats, setStats] = React.useState<LiveStats | null>(null);
+
+  React.useEffect(() => {
+    const v = videoRef.current;
+    if (!v) return;
+    const playing = () => onFirstFrameRef.current?.();
+    v.addEventListener("playing", playing);
+    return () => v.removeEventListener("playing", playing);
+  }, []);
 
   // A new buffer applies to the running session, no reconnect.
   React.useEffect(() => {
@@ -317,6 +330,67 @@ export function LiveVideo({
         </div>
       )}
     </div>
+  );
+}
+
+type ProgramLayer = { key: string; path: string; relay: boolean; ready: boolean };
+
+/**
+ * The program, switched without a gap (fork): a new quality or route
+ * connects underneath while the current picture keeps playing, and takes
+ * over once its own picture is moving. Then the old one is closed.
+ */
+function SeamlessProgram({
+  path,
+  relay = false,
+  muted,
+  onStats,
+  onState,
+  ...rest
+}: Omit<React.ComponentProps<typeof LiveVideo>, "program" | "onFirstFrame" | "className">) {
+  const want = `${path}|${relay ? "r" : "d"}`;
+  const [layers, setLayers] = React.useState<ProgramLayer[]>(() => [{ key: want, path, relay, ready: false }]);
+  // A new feed asked for: connect it alongside whatever is showing, dropping
+  // any earlier one still connecting (adjusting state on a prop change).
+  if (layers[layers.length - 1].key !== want) {
+    const shown = layers.filter((l) => l.ready).slice(-1);
+    setLayers([...shown, ...layers.filter((l) => !l.ready && l.key === want), { key: want, path, relay, ready: false }].filter(
+      (l, i, all) => all.findIndex((o) => o.key === l.key) === i,
+    ));
+  }
+  const ready = (key: string) =>
+    setLayers((cur) => {
+      const i = cur.findIndex((l) => l.key === key);
+      if (i < 0 || cur[i].ready) return cur;
+      // From here on, this one is the picture; the older ones go.
+      return cur.slice(i).map((l, j) => (j === 0 ? { ...l, ready: true } : l));
+    });
+  const shownKey = layers.filter((l) => l.ready).slice(-1)[0]?.key ?? layers[0].key;
+  return (
+    <>
+      {layers.map((l) => {
+        const active = l.key === shownKey;
+        return (
+          <div
+            key={l.key}
+            className={cn("absolute inset-0 transition-opacity duration-200", active ? "opacity-100" : "pointer-events-none opacity-0")}
+            aria-hidden={!active}
+          >
+            <LiveVideo
+              {...rest}
+              path={l.path}
+              relay={l.relay}
+              program
+              muted={muted || !active}
+              onFirstFrame={() => ready(l.key)}
+              onStats={active ? onStats : undefined}
+              onState={active ? onState : undefined}
+              className="absolute inset-0"
+            />
+          </div>
+        );
+      })}
+    </>
   );
 }
 
@@ -662,20 +736,18 @@ export function LiveRoomView({
               </button>
             </div>
           ) : program ? (
-            <LiveVideo
-              key={`${program.path}${programSuffix}`}
+            <SeamlessProgram
+              key={program.path}
               path={`/${program.path}${programSuffix}`}
               token={room.token}
               iceServers={iceServers}
               muted={!soundOn || programMuted}
               tokenInQuery={guest}
-              program
               relay={relayed}
               bufferMs={smooth ? 350 : 0}
               showStats={showStats}
               onStats={onProgramStats}
               onState={(st) => reportSelf({ watch: st })}
-              className="absolute inset-0"
             />
           ) : (
             <div className="space-y-1 p-6 text-center">

@@ -27,7 +27,10 @@ interface Meter {
 /** The program feed's video element, marked by the room view. Looked up
  * rather than passed in, so the hook never writes through a caller's ref. */
 function programVideo(): HTMLVideoElement | null {
-  return document.querySelector<HTMLVideoElement>('video[data-live-program]')
+  // While switching quality, the next feed connects alongside, hidden: the
+  // one on screen is the one not inside an aria-hidden layer.
+  const all = Array.from(document.querySelectorAll<HTMLVideoElement>('video[data-live-program]'))
+  return all.find((v) => !v.closest('[aria-hidden="true"]')) ?? all[0] ?? null
 }
 
 export function useDucking({
