@@ -137,7 +137,7 @@ function ListStatus({
   const pill = <Badge status={status} className="text-[11px]" />
   return (
     <div
-      className="hidden md:flex w-[var(--ff-status)] shrink min-w-[104px] items-center"
+      className="hidden md:flex w-[var(--ff-status)] shrink-0 items-center"
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
       onMouseDown={(e) => e.stopPropagation()}
@@ -182,7 +182,7 @@ function ListDate({ iso }: { iso: string }) {
   const d = new Date(iso)
   const ok = !Number.isNaN(d.getTime())
   return (
-    <div className="hidden lg:block w-[var(--ff-date)] shrink min-w-[168px] overflow-hidden text-ellipsis text-[13px] text-text-secondary tabular-nums whitespace-nowrap">
+    <div className="hidden lg:block w-[var(--ff-date)] shrink-0 overflow-hidden text-ellipsis text-[13px] text-text-secondary tabular-nums whitespace-nowrap">
       {ok ? (
         <>
           {d.toLocaleDateString('en-US', { month: '2-digit', day: '2-digit', year: 'numeric' })}
@@ -827,41 +827,44 @@ export function AssetGrid({
         /* Frame.io's list: no box, a quiet header in plain words, a group
            line per kind with its count, tall rows with a 16:9 picture, a
            divider after the name, and the date written out. */
-        <div className="-mx-2" data-list-columns style={listColumnVars(listColumns)}>
+        <div className="-mx-2 overflow-x-auto" data-list-columns style={listColumnVars(listColumns)}>
+        {/* As wide as the columns need: past the window, the list scrolls
+            sideways rather than squeezing a column (lib/list-columns). */}
+        <div style={{ minWidth: "var(--ff-row-min)" }}>
           {/* Column headers */}
           <div className="mx-1 flex h-9 items-center gap-3 border-b border-[var(--list-rule)] px-2 text-[13px] text-text-tertiary">
             <div className="w-4 shrink-0" />
             <div className="w-[34px] shrink-0" />
             {/* Drag a divider to widen or narrow a column (lib/list-columns). */}
-            <div className="relative [flex:var(--ff-name-flex)] min-w-[200px] self-stretch flex items-center border-r border-[var(--list-rule)]">
+            <div className="relative [flex:var(--ff-name-flex)] min-w-[var(--ff-name-min)] self-stretch flex items-center border-r border-[var(--list-rule)]">
               Name
               <ColumnGrip col="name" label="Name" />
             </div>
-            <div className="relative hidden md:block w-[var(--ff-status)] shrink min-w-[104px] whitespace-nowrap">
+            <div className="relative hidden md:block w-[var(--ff-status)] shrink-0 whitespace-nowrap">
               Status
               <ColumnGrip col="status" label="Status" />
             </div>
-            <div className="relative hidden lg:block w-[var(--ff-date)] shrink min-w-[168px] whitespace-nowrap">
+            <div className="relative hidden lg:block w-[var(--ff-date)] shrink-0 whitespace-nowrap">
               Date Uploaded
               <ColumnGrip col="date" label="Date Uploaded" />
             </div>
             {showUploader && (
-              <div className="relative hidden md:block w-[var(--ff-uploader)] shrink min-w-[100px] whitespace-nowrap">
+              <div className="relative hidden md:block w-[var(--ff-uploader)] shrink-0 whitespace-nowrap">
                 Uploader
                 <ColumnGrip col="uploader" label="Uploader" />
               </div>
             )}
-            <div className="relative hidden xl:block w-[var(--ff-comments)] shrink min-w-[84px] whitespace-nowrap">
+            <div className="relative hidden xl:block w-[var(--ff-comments)] shrink-0 whitespace-nowrap">
               Comments
               <ColumnGrip col="comments" label="Comments" />
             </div>
             {showFileSize && (
-              <div className="relative hidden sm:block w-[var(--ff-size)] shrink min-w-[72px] whitespace-nowrap text-right">
+              <div className="relative hidden sm:block w-[var(--ff-size)] shrink-0 whitespace-nowrap text-right">
                 File Size
                 <ColumnGrip col="size" label="File Size" />
               </div>
             )}
-            <div className="relative hidden md:block w-[var(--ff-version)] shrink min-w-[60px] whitespace-nowrap text-center">
+            <div className="relative hidden md:block w-[var(--ff-version)] shrink-0 whitespace-nowrap text-center">
               Version
               <ColumnGrip col="version" label="Version" />
             </div>
@@ -952,7 +955,7 @@ export function AssetGrid({
                 </div>
 
                 {/* Name, then the divider Frame.io draws after it */}
-                <div className="[flex:var(--ff-name-flex)] min-w-[200px] self-stretch flex items-center pr-4 border-r border-[var(--list-rule)]">
+                <div className="[flex:var(--ff-name-flex)] min-w-[var(--ff-name-min)] self-stretch flex items-center pr-4 border-r border-[var(--list-rule)]">
                   <p
                     className="text-[13px] text-text-primary truncate"
                     title={`${folder.name} · ${folder.item_count ?? 0} item${(folder.item_count ?? 0) !== 1 ? 's' : ''}`}
@@ -961,13 +964,13 @@ export function AssetGrid({
                   </p>
                 </div>
 
-                <div className="hidden md:block w-[var(--ff-status)] shrink min-w-[104px]"><ListDash /></div>
+                <div className="hidden md:block w-[var(--ff-status)] shrink-0"><ListDash /></div>
                 <ListDate iso={folder.created_at} />
 
-                {showUploader && <div className="hidden md:block w-[var(--ff-uploader)] shrink min-w-[100px]"><ListDash /></div>}
-                <div className="hidden xl:block w-[var(--ff-comments)] shrink min-w-[84px]"><ListDash /></div>
-                {showFileSize && <div className="hidden sm:block w-[var(--ff-size)] shrink min-w-[72px] text-right"><ListDash /></div>}
-                <div className="hidden md:block w-[var(--ff-version)] shrink min-w-[60px] text-center"><ListDash /></div>
+                {showUploader && <div className="hidden md:block w-[var(--ff-uploader)] shrink-0"><ListDash /></div>}
+                <div className="hidden xl:block w-[var(--ff-comments)] shrink-0"><ListDash /></div>
+                {showFileSize && <div className="hidden sm:block w-[var(--ff-size)] shrink-0 text-right"><ListDash /></div>}
+                <div className="hidden md:block w-[var(--ff-version)] shrink-0 text-center"><ListDash /></div>
 
                 {/* Assignee placeholder — keeps column alignment */}
                 <div className="w-8 shrink-0" />
@@ -1090,7 +1093,7 @@ export function AssetGrid({
                   )}
                 </div>
                 {/* Name, then the divider */}
-                <div className="[flex:var(--ff-name-flex)] min-w-[200px] self-stretch flex items-center pr-4 border-r border-[var(--list-rule)]">
+                <div className="[flex:var(--ff-name-flex)] min-w-[var(--ff-name-min)] self-stretch flex items-center pr-4 border-r border-[var(--list-rule)]">
                   <p className="text-[13px] text-text-primary truncate" title={asset.name}>{asset.name}</p>
                 </div>
                 <ListStatus
@@ -1099,7 +1102,7 @@ export function AssetGrid({
                 />
                 <ListDate iso={asset.created_at} />
                 {showUploader && (
-                  <div className="hidden md:block w-[var(--ff-uploader)] shrink min-w-[100px]">
+                  <div className="hidden md:block w-[var(--ff-uploader)] shrink-0">
                     {author ? (
                       <span className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-bg-tertiary py-px pl-px pr-2 text-[12px] text-text-secondary">
                         <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-accent/80 text-[8px] font-semibold text-white">
@@ -1112,15 +1115,15 @@ export function AssetGrid({
                     )}
                   </div>
                 )}
-                <div className="hidden xl:block w-[var(--ff-comments)] shrink min-w-[84px] text-[13px] text-text-secondary tabular-nums">
+                <div className="hidden xl:block w-[var(--ff-comments)] shrink-0 text-[13px] text-text-secondary tabular-nums">
                   {asset.comment_count ? asset.comment_count : <ListDash />}
                 </div>
                 {showFileSize && (
-                  <div className="hidden sm:block w-[var(--ff-size)] shrink min-w-[72px] text-right text-[13px] text-text-secondary tabular-nums">
+                  <div className="hidden sm:block w-[var(--ff-size)] shrink-0 text-right text-[13px] text-text-secondary tabular-nums">
                     {fileSize ? formatBytes(fileSize) : <ListDash />}
                   </div>
                 )}
-                <div className="hidden md:block w-[var(--ff-version)] shrink min-w-[60px] text-center text-[13px] text-text-secondary tabular-nums">
+                <div className="hidden md:block w-[var(--ff-version)] shrink-0 text-center text-[13px] text-text-secondary tabular-nums">
                   {versionCount ? `v${versionCount}` : 'v1'}
                 </div>
                 {/* Assignee */}
@@ -1143,6 +1146,7 @@ export function AssetGrid({
               </ContextMenuArea>
             )
           })}
+        </div>
         </div>
       ) : null}
 
