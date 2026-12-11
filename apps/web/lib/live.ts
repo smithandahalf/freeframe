@@ -210,8 +210,10 @@ export async function publish(
   iceServers: RTCIceServer[],
   media: MediaStream,
   tokenInQuery = false,
+  relay = false,
 ): Promise<LiveSession> {
-  const pc = new RTCPeerConnection({ iceServers })
+  // relay: only through the TURN relay (a project member set it, Feeds).
+  const pc = new RTCPeerConnection({ iceServers, iceTransportPolicy: relay ? 'relay' : 'all' })
   for (const track of media.getTracks()) {
     pc.addTransceiver(track, { direction: 'sendonly', streams: [media] })
   }
