@@ -13,6 +13,7 @@ export const GUIDES = [
   { id: "none", label: "None", ratio: 0 },
   { id: "2.39", label: "2.39 : 1", ratio: 2.39 },
   { id: "1.85", label: "1.85 : 1", ratio: 1.85 },
+  { id: "1.66", label: "1.66 : 1", ratio: 1.66 },
   { id: "16:9", label: "16 : 9", ratio: 16 / 9 },
   { id: "4:5", label: "4 : 5", ratio: 4 / 5 },
   { id: "1:1", label: "1 : 1", ratio: 1 },
