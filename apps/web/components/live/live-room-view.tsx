@@ -342,7 +342,7 @@ type ProgramLayer = { key: string; path: string; relay: boolean; ready: boolean 
  */
 function SeamlessProgram({
   path,
-  relay,
+  relay = false,
   muted,
   onStats,
   onState,
