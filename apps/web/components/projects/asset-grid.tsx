@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button'
 import { Avatar } from '@/components/shared/avatar'
 import { EmptyState } from '@/components/shared/empty-state'
 import { startDragStack, type DragStackItem } from '@/lib/drag-stack'
+import { ColumnGrip, listColumnVars, useListColumns } from '@/lib/list-columns'
 import { ContextMenuArea, DotsMenu } from '@/components/shared/item-menu'
 import { AssetCard } from './asset-card'
 import { FolderCard } from './folder-card'
@@ -118,7 +119,7 @@ function ListDate({ iso }: { iso: string }) {
   const d = new Date(iso)
   const ok = !Number.isNaN(d.getTime())
   return (
-    <div className="hidden lg:block w-44 shrink-0 text-[13px] text-text-secondary tabular-nums whitespace-nowrap">
+    <div className="hidden lg:block w-[var(--ff-date)] shrink-0 text-[13px] text-text-secondary tabular-nums whitespace-nowrap">
       {ok ? (
         <>
           {d.toLocaleDateString('en-US', { month: '2-digit', day: '2-digit', year: 'numeric' })}
@@ -255,6 +256,8 @@ export function AssetGrid({
   const [unstackingId, setUnstackingId] = React.useState<string | null>(null)
   const [dragOverTargetId, setDragOverTargetId] = React.useState<string | null>(null)
   // List view: each kind's group can fold away under its header line.
+  // List view column widths, dragged at the header dividers.
+  const listColumns = useListColumns()
   const [foldersCollapsed, setFoldersCollapsed] = React.useState(false)
   const [assetsCollapsed, setAssetsCollapsed] = React.useState(false)
 
@@ -738,17 +741,40 @@ export function AssetGrid({
         /* Frame.io's list: no box, a quiet header in plain words, a group
            line per kind with its count, tall rows with a 16:9 picture, a
            divider after the name, and the date written out. */
-        <div className="-mx-2">
+        <div className="-mx-2" style={listColumnVars(listColumns)}>
           {/* Column headers */}
           <div className="mx-1 flex h-9 items-center gap-3 border-b border-border/60 px-2 text-[13px] text-text-tertiary">
             <div className="w-4 shrink-0" />
             <div className="w-[34px] shrink-0" />
-            <div className="flex-1 min-w-0 self-stretch flex items-center border-r border-border/60">Name</div>
-            <div className="hidden lg:block w-44 shrink-0">Date Uploaded</div>
-            {showUploader && <div className="hidden md:block w-40 shrink-0">Uploader</div>}
-            <div className="hidden xl:block w-24 shrink-0">Comments</div>
-            {showFileSize && <div className="hidden sm:block w-24 shrink-0 text-right">File Size</div>}
-            <div className="hidden md:block w-12 shrink-0 text-center">Version</div>
+            {/* Drag a divider to widen or narrow a column (lib/list-columns). */}
+            <div className="relative [flex:var(--ff-name-flex)] min-w-0 self-stretch flex items-center border-r border-border/60">
+              Name
+              <ColumnGrip col="name" label="Name" />
+            </div>
+            <div className="relative hidden lg:block w-[var(--ff-date)] shrink-0">
+              Date Uploaded
+              <ColumnGrip col="date" label="Date Uploaded" />
+            </div>
+            {showUploader && (
+              <div className="relative hidden md:block w-[var(--ff-uploader)] shrink-0">
+                Uploader
+                <ColumnGrip col="uploader" label="Uploader" />
+              </div>
+            )}
+            <div className="relative hidden xl:block w-[var(--ff-comments)] shrink-0">
+              Comments
+              <ColumnGrip col="comments" label="Comments" />
+            </div>
+            {showFileSize && (
+              <div className="relative hidden sm:block w-[var(--ff-size)] shrink-0 text-right">
+                File Size
+                <ColumnGrip col="size" label="File Size" />
+              </div>
+            )}
+            <div className="relative hidden md:block w-[var(--ff-version)] shrink-0 text-center">
+              Version
+              <ColumnGrip col="version" label="Version" />
+            </div>
             <div className="w-8 shrink-0" />
             <div className="w-8 shrink-0" />
           </div>
@@ -835,7 +861,7 @@ export function AssetGrid({
                 </div>
 
                 {/* Name, then the divider Frame.io draws after it */}
-                <div className="flex-1 min-w-0 self-stretch flex items-center pr-4 border-r border-border/60">
+                <div className="[flex:var(--ff-name-flex)] min-w-0 self-stretch flex items-center pr-4 border-r border-border/60">
                   <p
                     className="text-[13px] text-text-primary truncate"
                     title={`${folder.name} · ${folder.item_count ?? 0} item${(folder.item_count ?? 0) !== 1 ? 's' : ''}`}
@@ -846,10 +872,10 @@ export function AssetGrid({
 
                 <ListDate iso={folder.created_at} />
 
-                {showUploader && <div className="hidden md:block w-40 shrink-0"><ListDash /></div>}
-                <div className="hidden xl:block w-24 shrink-0"><ListDash /></div>
-                {showFileSize && <div className="hidden sm:block w-24 shrink-0 text-right"><ListDash /></div>}
-                <div className="hidden md:block w-12 shrink-0 text-center"><ListDash /></div>
+                {showUploader && <div className="hidden md:block w-[var(--ff-uploader)] shrink-0"><ListDash /></div>}
+                <div className="hidden xl:block w-[var(--ff-comments)] shrink-0"><ListDash /></div>
+                {showFileSize && <div className="hidden sm:block w-[var(--ff-size)] shrink-0 text-right"><ListDash /></div>}
+                <div className="hidden md:block w-[var(--ff-version)] shrink-0 text-center"><ListDash /></div>
 
                 {/* Assignee placeholder — keeps column alignment */}
                 <div className="w-8 shrink-0" />
@@ -970,12 +996,12 @@ export function AssetGrid({
                   )}
                 </div>
                 {/* Name, then the divider */}
-                <div className="flex-1 min-w-0 self-stretch flex items-center pr-4 border-r border-border/60">
+                <div className="[flex:var(--ff-name-flex)] min-w-0 self-stretch flex items-center pr-4 border-r border-border/60">
                   <p className="text-[13px] text-text-primary truncate" title={asset.name}>{asset.name}</p>
                 </div>
                 <ListDate iso={asset.created_at} />
                 {showUploader && (
-                  <div className="hidden md:block w-40 shrink-0">
+                  <div className="hidden md:block w-[var(--ff-uploader)] shrink-0">
                     {author ? (
                       <span className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-bg-tertiary py-px pl-px pr-2 text-[12px] text-text-secondary">
                         <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-accent/80 text-[8px] font-semibold text-white">
@@ -988,15 +1014,15 @@ export function AssetGrid({
                     )}
                   </div>
                 )}
-                <div className="hidden xl:block w-24 shrink-0 text-[13px] text-text-secondary tabular-nums">
+                <div className="hidden xl:block w-[var(--ff-comments)] shrink-0 text-[13px] text-text-secondary tabular-nums">
                   {asset.comment_count ? asset.comment_count : <ListDash />}
                 </div>
                 {showFileSize && (
-                  <div className="hidden sm:block w-24 shrink-0 text-right text-[13px] text-text-secondary tabular-nums">
+                  <div className="hidden sm:block w-[var(--ff-size)] shrink-0 text-right text-[13px] text-text-secondary tabular-nums">
                     {fileSize ? formatBytes(fileSize) : <ListDash />}
                   </div>
                 )}
-                <div className="hidden md:block w-12 shrink-0 text-center text-[13px] text-text-secondary tabular-nums">
+                <div className="hidden md:block w-[var(--ff-version)] shrink-0 text-center text-[13px] text-text-secondary tabular-nums">
                   {versionCount ? `v${versionCount}` : 'v1'}
                 </div>
                 {/* Assignee */}
