@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime, timezone
 from urllib.parse import quote
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from fastapi.responses import RedirectResponse
+from fastapi.responses import RedirectResponse, Response
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -98,6 +98,40 @@ def get_instance_branding(
     """
     branding = db.query(InstanceBranding).first() or _default_instance_branding()
     return _enrich_branding_response(branding)
+
+
+LOGO_RAW_MAX_BYTES = 8 * 1024 * 1024
+
+
+@router.get("/instance/branding/logo/{logo_type}/raw")
+def get_logo_raw(logo_type: str, db: Session = Depends(get_db)):
+    """Anyone: a branding logo's bytes, read from storage here (fork).
+
+    For the web server, which draws the phone's home-screen icon from the
+    logo: the signed link the other route redirects to is on the public
+    storage address, which the server can't always reach from inside.
+    """
+    column = LOGO_TYPES.get(logo_type)
+    branding = db.query(InstanceBranding).first() if column else None
+    key = getattr(branding, column) if branding else None
+    if not is_instance_logo_key(column, key):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Logo not found")
+    try:
+        obj = s3_service.get_s3_client().get_object(Bucket=s3_service.settings.s3_bucket, Key=key)
+        if int(obj.get("ContentLength") or 0) > LOGO_RAW_MAX_BYTES:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Logo not found")
+        body = obj["Body"].read(LOGO_RAW_MAX_BYTES + 1)
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Logo not found")
+    if len(body) > LOGO_RAW_MAX_BYTES:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Logo not found")
+    return Response(
+        content=body,
+        media_type=obj.get("ContentType") or "application/octet-stream",
+        headers={"Cache-Control": f"public, max-age={LOGO_REDIRECT_MAX_AGE}"},
+    )
 
 
 @router.get("/instance/branding/logo/{logo_type}")
