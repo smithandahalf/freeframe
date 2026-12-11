@@ -42,6 +42,7 @@ import {
 import { FpsPromptDialog } from "@/components/review/fps-prompt-dialog";
 import { ImportDoneMarkers } from "@/components/review/import-done-markers";
 import { NotesSummary } from "@/components/review/notes-summary";
+import { ReviewCopyDialog } from "@/components/review/review-copy-dialog";
 import { Avatar } from "@/components/shared/avatar";
 
 // ─── Props ────────────────────────────────────────────────────────────────────
@@ -860,6 +861,7 @@ export function CommentPanel({
   const [replyingTo, setReplyingTo] = React.useState<string | null>(null);
   const [exportOpen, setExportOpen] = React.useState(false);
   const [importOpen, setImportOpen] = React.useState(false);
+  const [reviewCopyOpen, setReviewCopyOpen] = React.useState(false);
   const [summaryOpen, setSummaryOpen] = React.useState(false);
   const panelSeekTo = useReviewStore((s) => s.seekTo);
   const [exportError, setExportError] = React.useState<string | null>(null);
@@ -1366,6 +1368,18 @@ export function CommentPanel({
                     Mark done from Avid / Resolve…
                   </button>
                 )}
+                {currentAsset?.asset_type === "video" && (
+                  <button
+                    className="flex w-full items-center gap-2.5 px-3 py-2 text-[13px] text-text-secondary hover:bg-bg-tertiary transition-colors"
+                    onClick={() => {
+                      setExportOpen(false);
+                      setReviewCopyOpen(true);
+                    }}
+                    title="An MP4 with timecode, name, watermark and notes burned in"
+                  >
+                    Review copy with burn-ins…
+                  </button>
+                )}
                 {currentAsset && (
                   <button
                     className="flex w-full items-center gap-2.5 px-3 py-2 text-[13px] text-text-secondary hover:bg-bg-tertiary transition-colors border-t border-border"
@@ -1470,7 +1484,14 @@ export function CommentPanel({
           ))}
       </div>
     </div>
-    <ImportDoneMarkers
+    <ReviewCopyDialog
+        open={reviewCopyOpen}
+        onOpenChange={setReviewCopyOpen}
+        assetId={currentAsset?.id}
+        versionId={exportVersionId ?? currentVersion?.id}
+        canSeeInternal={canExport}
+      />
+      <ImportDoneMarkers
         open={importOpen}
         onOpenChange={setImportOpen}
         assetId={currentAsset?.id}
