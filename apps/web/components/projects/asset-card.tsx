@@ -47,6 +47,7 @@ interface AssetCardProps {
   onShare?: () => void
   onManageStack?: () => void
   onAddToCollection?: () => void
+  onMoveTo?: () => void
   /** `rendition` is a DownloadOption id; left out, the server picks. */
   onDownload?: (rendition?: string) => void
   /** With this, Download opens a submenu of what the asset can be downloaded as. */
@@ -86,6 +87,7 @@ export function AssetCard({
   onShare,
   onManageStack,
   onAddToCollection,
+  onMoveTo,
   onDownload,
   loadDownloadOptions,
   onRename,
@@ -100,7 +102,7 @@ export function AssetCard({
   thumbnailScale = 'fit',
   className,
 }: AssetCardProps) {
-  // Phones and tablets drag with useTouchDrag instead (see lib/touch-drag).
+  // Phones and tablets: not draggable; a long press opens the menu (Move to…).
   const coarse = useCoarsePointer()
   const TypeIcon = assetTypeIcons[asset.asset_type]
   const lineClamp = titleLines === '1' ? 'line-clamp-1' : titleLines === '2' ? 'line-clamp-2' : 'line-clamp-3'
@@ -112,6 +114,7 @@ export function AssetCard({
       onShare={onShare}
       onManageStack={(versionCount ?? 1) > 1 ? onManageStack : undefined}
       onAddToCollection={onAddToCollection}
+      onMoveTo={onMoveTo}
       onDownload={onDownload}
       loadDownloadOptions={loadDownloadOptions}
       onRename={onRename}

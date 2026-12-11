@@ -90,6 +90,8 @@ interface FolderCardProps {
   onShare?: (folderId: string, folderName: string) => void
   /** New Subfolder in the menu, with this folder as the parent. */
   onNewSubfolder?: (parentId: string) => void
+  /** Move to… in the menu. */
+  onMoveTo?: (folderId: string) => void
   /** Shown on right-click instead of the folder's own menu: the grid passes the
    *  selection's menu when this folder is one of several selected. */
   contextMenu?: React.ReactNode
@@ -118,6 +120,7 @@ export function FolderCard({
   onDelete,
   onShare,
   onNewSubfolder,
+  onMoveTo,
   contextMenu,
   onDropItems,
   onDropFiles,
@@ -125,12 +128,13 @@ export function FolderCard({
   fileDragActive,
   className,
 }: FolderCardProps) {
-  // Phones and tablets drag with useTouchDrag instead (see lib/touch-drag).
+  // Phones and tablets: not draggable; a long press opens the menu (Move to…).
   const coarse = useCoarsePointer()
   const [isDragOver, setIsDragOver] = useState(false)
   const { items: menuItems, dialogs: menuDialogs } = useFolderMenu(folder, {
     onShare,
     onNewSubfolder,
+    onMoveTo,
     onRename,
     onDelete,
   })
