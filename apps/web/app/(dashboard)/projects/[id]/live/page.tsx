@@ -15,6 +15,7 @@ import { api, ApiError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { LiveRoomView } from "@/components/live/live-room-view";
 import type { LivePerson, LiveRoom, LiveStream, SelfState } from "@/lib/live";
+import { FeedControl } from "@/components/live/feed-control";
 import type { Project } from "@/types";
 
 function CopyField({ label, value }: { label: string; value: string }) {
@@ -205,7 +206,7 @@ export default function LiveRoomPage() {
   // Each poll also tells the room I'm here, and how my camera and watching
   // are doing (presence; see the API's live router).
   const self = React.useRef<SelfState>({ cam: "off", watch: "waiting" });
-  const { data: polled } = useSWR<{ streams: LiveStream[]; people?: LivePerson[] }>(
+  const { data: polled, mutate: refreshPoll } = useSWR<{ streams: LiveStream[]; people?: LivePerson[] }>(
     room ? `/projects/${projectId}/live/streams` : null,
     (k: string) =>
       api.get<{ streams: LiveStream[]; people?: LivePerson[] }>(
@@ -237,6 +238,12 @@ export default function LiveRoomPage() {
       actions={
         room?.can_manage && (
           <>
+            <FeedControl
+              projectId={projectId}
+              people={polled?.people ?? []}
+              selfId={room.my_cam.split("/").pop()?.replace(/^cam-/, "")}
+              onChanged={() => void refreshPoll()}
+            />
             <GuestLinkDialog projectId={projectId} />
             <ObsDialog projectId={projectId} />
           </>

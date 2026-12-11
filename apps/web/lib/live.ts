@@ -22,6 +22,15 @@ export interface LivePerson {
   guest: boolean
   cam: 'off' | 'connecting' | 'live' | 'failed'
   watch: 'connecting' | 'live' | 'failed' | 'waiting' | 'off'
+  /** What a project member has set for this person's program feed (fork):
+   *  a fixed quality, and/or relaying through Cloudflare. Absent: their choice. */
+  set?: FeedSet | null
+}
+
+export type FeedQuality = 'hd' | 'lite' | 'cell'
+export interface FeedSet {
+  quality?: FeedQuality | null
+  relay?: boolean
 }
 
 /** What a browser reports about itself with each presence poll. */
@@ -62,6 +71,9 @@ export interface WatchOptions {
   bufferMs?: number
   /** Ask for stereo sound (the program feed). */
   stereo?: boolean
+  /** Only through a relay (TURN), never directly: for a viewer whose network
+   *  keeps dropping the direct path. */
+  relay?: boolean
 }
 
 type BufferedReceiver = RTCRtpReceiver & { jitterBufferTarget?: number | null }
@@ -167,7 +179,7 @@ export async function watch(
   tokenInQuery = false,
   options: WatchOptions = {},
 ): Promise<LiveSession> {
-  const pc = new RTCPeerConnection({ iceServers })
+  const pc = new RTCPeerConnection({ iceServers, iceTransportPolicy: options.relay ? 'relay' : 'all' })
   const receivers = [
     pc.addTransceiver('video', { direction: 'recvonly' }).receiver,
     pc.addTransceiver('audio', { direction: 'recvonly' }).receiver,

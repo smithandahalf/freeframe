@@ -111,7 +111,10 @@ export function LiveVideo({
   showStats = false,
   onStats,
   onState,
+  relay = false,
 }: {
+  /** Connect only through the TURN relay (set by a project member). */
+  relay?: boolean;
   path: string;
   token: string;
   iceServers: RTCIceServer[];
@@ -189,7 +192,7 @@ export function LiveVideo({
             videoRef.current.srcObject = stream;
             videoRef.current.play().catch(() => {});
           }
-        }, tokenInQuery, { bufferMs: bufferRef.current, stereo: program });
+        }, tokenInQuery, { bufferMs: bufferRef.current, stereo: program, relay });
         if (stopped) {
           session.close();
           return;
@@ -248,7 +251,7 @@ export function LiveVideo({
       sessionRef.current = null;
       onStreamRef.current?.(path, null);
     };
-  }, [path, token, iceServers, tokenInQuery, program]);
+  }, [path, token, iceServers, tokenInQuery, program, relay]);
 
   // Connection stats, once a second, while shown or watched.
   React.useEffect(() => {
@@ -406,11 +409,17 @@ export function LiveRoomView({
   );
   const strainRef = React.useRef(0);
   const freezesRef = React.useRef<number | null>(null);
-  const level = quality === "auto" ? autoLevel : LEVELS.indexOf(quality);
+  // A project member may set my feed (people list, "Feeds"): a fixed quality
+  // and/or going through Cloudflare's relay. Their setting wins while it lasts.
+  const mySet = people.find((p) => p.id === selfId)?.set ?? null;
+  const hostQuality = mySet?.quality ?? null;
+  const relayed = !!mySet?.relay;
+  const effectiveQuality: Quality = hostQuality ?? quality;
+  const level = effectiveQuality === "auto" ? autoLevel : LEVELS.indexOf(effectiveQuality);
   const programSuffix = SUFFIX[level];
   const onProgramStats = React.useCallback(
     (st: LiveStats) => {
-      if (quality !== "auto" || autoLevel >= LEVELS.length - 1) return;
+      if (effectiveQuality !== "auto" || autoLevel >= LEVELS.length - 1) return;
       const newFreezes = freezesRef.current === null ? 0 : st.freezes - freezesRef.current;
       freezesRef.current = st.freezes;
       const strained = st.lossPct > 3 || st.videoBufferMs > 1200 || newFreezes > 0;
@@ -421,7 +430,7 @@ export function LiveRoomView({
         setAutoLevel((l) => Math.min(LEVELS.length - 1, l + 1));
       }
     },
-    [quality, autoLevel],
+    [effectiveQuality, autoLevel],
   );
   // A phone that moves between Wi-Fi and mobile data: start over at the
   // level that suits the new connection.
@@ -638,6 +647,7 @@ export function LiveRoomView({
               muted={!soundOn || programMuted}
               tokenInQuery={guest}
               program
+              relay={relayed}
               bufferMs={smooth ? 350 : 0}
               showStats={showStats}
               onStats={onProgramStats}
@@ -695,6 +705,15 @@ export function LiveRoomView({
             <div className="absolute right-3 bottom-3 flex gap-1.5">
               {!programOff && (
               <>
+              {hostQuality || relayed ? (
+                <span
+                  className="rounded-full bg-black/60 px-2 py-1 text-[11px] text-white"
+                  title="A project member set your feed for you; they can change it back at any time"
+                >
+                  {hostQuality ? LABEL[LEVELS.indexOf(hostQuality)] : `Auto · ${LABEL[autoLevel]}`}
+                  {relayed ? " · via Cloudflare" : ""} · set by host
+                </span>
+              ) : (
               <select
                 value={quality}
                 onChange={(e) => {
@@ -712,6 +731,7 @@ export function LiveRoomView({
                 <option value="lite">{LABEL[1]}</option>
                 <option value="cell">{LABEL[2]}</option>
               </select>
+              )}
               <button
                 type="button"
                 onClick={() => setSmooth((v) => !v)}
