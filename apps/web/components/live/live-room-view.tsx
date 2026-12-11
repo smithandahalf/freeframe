@@ -97,6 +97,16 @@ async function readStats(
   };
 }
 
+type VideoWithFrames = HTMLVideoElement & {
+  requestVideoFrameCallback?: (cb: () => void) => number;
+  cancelVideoFrameCallback?: (handle: number) => void;
+};
+
+/** Outside the component: setting a property on an element is an effect. */
+function fadeVolume(v: HTMLVideoElement, volume: number) {
+  v.volume = Math.max(0, Math.min(1, volume));
+}
+
 /** One incoming stream, reconnecting while it is shown. */
 export function LiveVideo({
   path,
@@ -112,12 +122,16 @@ export function LiveVideo({
   onStats,
   onState,
   relay = false,
-  onFirstFrame,
+  onSteady,
+  fadingOut = false,
 }: {
   /** Connect only through the TURN relay (set by a project member). */
   relay?: boolean;
-  /** The picture has started playing (each time it starts). */
-  onFirstFrame?: () => void;
+  /** The picture has played smoothly for a moment after starting (about
+   * 1.5 s with frames still arriving), so it can take over from another. */
+  onSteady?: () => void;
+  /** Being replaced: its sound fades out quickly. */
+  fadingOut?: boolean;
   path: string;
   token: string;
   iceServers: RTCIceServer[];
@@ -141,9 +155,9 @@ export function LiveVideo({
   const onStreamRef = React.useRef(onStream);
   const onStatsRef = React.useRef(onStats);
   const onStateRef = React.useRef(onState);
-  const onFirstFrameRef = React.useRef(onFirstFrame);
+  const onSteadyRef = React.useRef(onSteady);
   React.useEffect(() => {
-    onFirstFrameRef.current = onFirstFrame;
+    onSteadyRef.current = onSteady;
     onStreamRef.current = onStream;
     onStatsRef.current = onStats;
     onStateRef.current = onState;
@@ -161,13 +175,61 @@ export function LiveVideo({
   const bufferRef = React.useRef(bufferMs);
   const [stats, setStats] = React.useState<LiveStats | null>(null);
 
+  // Steady: 1.5 s after the first frame, with frames still coming (at least
+  // five in the last half second), so picture and sound have settled. A
+  // feed that never quite settles still takes over after 6 s.
   React.useEffect(() => {
+    const v = videoRef.current as VideoWithFrames | null;
+    if (!v) return;
+    let firstAt = 0;
+    let done = false;
+    let handle = 0;
+    let cap: ReturnType<typeof setTimeout> | undefined;
+    let recent: number[] = [];
+    const steady = () => {
+      if (done) return;
+      done = true;
+      onSteadyRef.current?.();
+    };
+    const frame = () => {
+      const now = performance.now();
+      recent = recent.filter((t) => now - t < 500);
+      recent.push(now);
+      if (now - firstAt >= 1500 && recent.length >= 5) steady();
+      else if (!done && v.requestVideoFrameCallback) handle = v.requestVideoFrameCallback(frame);
+    };
+    const playing = () => {
+      if (firstAt) return;
+      firstAt = performance.now();
+      cap = setTimeout(steady, 6000);
+      if (v.requestVideoFrameCallback) handle = v.requestVideoFrameCallback(frame);
+      else cap = setTimeout(steady, 1500);
+    };
+    v.addEventListener("playing", playing);
+    return () => {
+      v.removeEventListener("playing", playing);
+      clearTimeout(cap);
+      if (handle) v.cancelVideoFrameCallback?.(handle);
+    };
+  }, []);
+
+  // Replaced by the next feed: fade its sound out over a fifth of a second,
+  // under the new one coming in.
+  React.useEffect(() => {
+    if (!fadingOut) return;
     const v = videoRef.current;
     if (!v) return;
-    const playing = () => onFirstFrameRef.current?.();
-    v.addEventListener("playing", playing);
-    return () => v.removeEventListener("playing", playing);
-  }, []);
+    const from = v.volume;
+    const start = performance.now();
+    let raf = 0;
+    const step = () => {
+      const t = Math.min(1, (performance.now() - start) / 200);
+      fadeVolume(v, from * (1 - t));
+      if (t < 1) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [fadingOut]);
 
   // A new buffer applies to the running session, no reconnect.
   React.useEffect(() => {
@@ -333,12 +395,16 @@ export function LiveVideo({
   );
 }
 
-type ProgramLayer = { key: string; path: string; relay: boolean; ready: boolean };
+type ProgramLayer = { key: string; path: string; relay: boolean; ready: boolean; leaving?: boolean };
 
 /**
  * The program, switched without a gap (fork): a new quality or route
  * connects underneath while the current picture keeps playing, and takes
- * over once its own picture is moving. Then the old one is closed.
+ * over once it has played smoothly for a moment (its sound and picture
+ * settled). The old one's sound fades out under it, then it closes.
+ *
+ * HD is OBS's own stream and the lighter ones are the server's copies, a
+ * little behind it, so a switch still jumps slightly in time.
  */
 function SeamlessProgram({
   path,
@@ -347,33 +413,39 @@ function SeamlessProgram({
   onStats,
   onState,
   ...rest
-}: Omit<React.ComponentProps<typeof LiveVideo>, "program" | "onFirstFrame" | "className">) {
+}: Omit<React.ComponentProps<typeof LiveVideo>, "program" | "onSteady" | "fadingOut" | "className">) {
   const want = `${path}|${relay ? "r" : "d"}`;
   const [layers, setLayers] = React.useState<ProgramLayer[]>(() => [{ key: want, path, relay, ready: false }]);
   // A new feed asked for: connect it alongside whatever is showing, dropping
-  // any earlier one still connecting (adjusting state on a prop change).
-  if (layers[layers.length - 1].key !== want) {
-    const shown = layers.filter((l) => l.ready).slice(-1);
-    setLayers([...shown, ...layers.filter((l) => !l.ready && l.key === want), { key: want, path, relay, ready: false }].filter(
-      (l, i, all) => all.findIndex((o) => o.key === l.key) === i,
-    ));
+  // any other one still connecting (adjusting state on a prop change).
+  const last = layers.filter((l) => !l.leaving).slice(-1)[0];
+  if (!last || last.key !== want) {
+    const shown = layers.filter((l) => l.ready && !l.leaving).slice(-1);
+    const next = shown[0]?.key === want ? shown : [...shown, { key: want, path, relay, ready: false }];
+    setLayers([...layers.filter((l) => l.leaving && l.key !== want), ...next]);
   }
-  const ready = (key: string) =>
+  const ready = (key: string) => {
     setLayers((cur) => {
-      const i = cur.findIndex((l) => l.key === key);
+      const i = cur.findIndex((l) => l.key === key && !l.leaving);
       if (i < 0 || cur[i].ready) return cur;
-      // From here on, this one is the picture; the older ones go.
-      return cur.slice(i).map((l, j) => (j === 0 ? { ...l, ready: true } : l));
+      // This one is the picture now; those before it fade out, then go.
+      return cur.map((l, j) => (j < i ? { ...l, leaving: true } : j === i ? { ...l, ready: true } : l));
     });
-  const shownKey = layers.filter((l) => l.ready).slice(-1)[0]?.key ?? layers[0].key;
+    setTimeout(() => setLayers((cur) => cur.filter((l) => !l.leaving)), 260);
+  };
+  const shownKey = layers.filter((l) => l.ready && !l.leaving).slice(-1)[0]?.key ?? layers.find((l) => !l.leaving)?.key;
   return (
     <>
       {layers.map((l) => {
-        const active = l.key === shownKey;
+        const active = l.key === shownKey && !l.leaving;
         return (
           <div
             key={l.key}
-            className={cn("absolute inset-0 transition-opacity duration-200", active ? "opacity-100" : "pointer-events-none opacity-0")}
+            className={cn(
+              "absolute inset-0",
+              active || l.leaving ? "opacity-100" : "pointer-events-none opacity-0",
+              l.leaving && "pointer-events-none",
+            )}
             aria-hidden={!active}
           >
             <LiveVideo
@@ -381,8 +453,9 @@ function SeamlessProgram({
               path={l.path}
               relay={l.relay}
               program
-              muted={muted || !active}
-              onFirstFrame={() => ready(l.key)}
+              muted={muted || (!active && !l.leaving)}
+              fadingOut={l.leaving}
+              onSteady={() => ready(l.key)}
               onStats={active ? onStats : undefined}
               onState={active ? onState : undefined}
               className="absolute inset-0"
