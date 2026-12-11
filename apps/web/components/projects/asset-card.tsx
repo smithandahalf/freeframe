@@ -1,6 +1,7 @@
 'use client'
 
 import * as React from 'react'
+import { useCoarsePointer } from '@/lib/touch-drag'
 import { Film, Music, Image as ImageIcon, Images, FileText, MoreHorizontal, Check } from 'lucide-react'
 import { cn, formatRelativeTime, formatBytes } from '@/lib/utils'
 import type { Asset, AssetType, DownloadOption, User, VerdictSummary } from '@/types'
@@ -99,6 +100,8 @@ export function AssetCard({
   thumbnailScale = 'fit',
   className,
 }: AssetCardProps) {
+  // Phones and tablets drag with useTouchDrag instead (see lib/touch-drag).
+  const coarse = useCoarsePointer()
   const TypeIcon = assetTypeIcons[asset.asset_type]
   const lineClamp = titleLines === '1' ? 'line-clamp-1' : titleLines === '2' ? 'line-clamp-2' : 'line-clamp-3'
   const [imgError, setImgError] = React.useState(false)
@@ -120,7 +123,7 @@ export function AssetCard({
     // Right-click works with or without the info row, which is where ⋯ lives.
     <ContextMenuArea items={contextMenu ?? menuItems}>
     <div
-      draggable
+      draggable={!coarse}
       onDragStart={onDragStart}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
