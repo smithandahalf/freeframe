@@ -16,14 +16,19 @@ export const dynamic = 'force-dynamic'
 const SIZE = 512
 const BACKGROUND = '#0A0A0B'
 
-async function logoData(url: string | null | undefined): Promise<string | null> {
-  if (!url) return null
+// The logo's bytes from the API's raw route, inside the network: the public
+// link it otherwise redirects to is on the storage address the web server
+// can't reach from inside the NAS.
+async function logoData(slot: 'logo-dark' | 'favicon' | 'apple-icon', present: unknown): Promise<string | null> {
+  if (!present) return null
   try {
-    const abs = url.startsWith('/') && !url.startsWith('//') ? `${INTERNAL_API_URL}${url}` : url
-    const res = await fetch(abs, { signal: AbortSignal.timeout(SERVER_FETCH_TIMEOUT_MS), cache: 'no-store' })
+    const res = await fetch(`${INTERNAL_API_URL}/instance/branding/logo/${slot}/raw`, {
+      signal: AbortSignal.timeout(SERVER_FETCH_TIMEOUT_MS),
+      cache: 'no-store',
+    })
     if (!res.ok) return null
     const type = res.headers.get('content-type')?.split(';')[0] || 'image/png'
-    if (!type.startsWith('image/')) return null
+    if (!type.startsWith('image/') || type === 'image/svg+xml' || type === 'image/x-icon' || type === 'image/vnd.microsoft.icon') return null
     const bytes = Buffer.from(await res.arrayBuffer())
     return `data:${type};base64,${bytes.toString('base64')}`
   } catch {
@@ -33,7 +38,9 @@ async function logoData(url: string | null | undefined): Promise<string | null> 
 
 async function builtIn(): Promise<string | null> {
   try {
-    const bytes = await readFile(path.join(process.cwd(), 'public', 'logo-icon-dark.png'))
+    // logo-icon.png is the white mark (logo-icon-dark.png is the black one,
+    // for light backgrounds).
+    const bytes = await readFile(path.join(process.cwd(), 'public', 'logo-icon.png'))
     return `data:image/png;base64,${bytes.toString('base64')}`
   } catch {
     return null
@@ -43,8 +50,9 @@ async function builtIn(): Promise<string | null> {
 export async function GET() {
   const branding = await getServerBranding()
   const logo =
-    (await logoData(branding?.logo_dark_url)) ??
-    (await logoData(branding?.favicon_url)) ??
+    (await logoData('logo-dark', branding?.logo_dark_url)) ??
+    (await logoData('apple-icon', branding?.apple_icon_url)) ??
+    (await logoData('favicon', branding?.favicon_url)) ??
     (await builtIn())
   const inner = Math.round(SIZE * 0.6)
   return new ImageResponse(
