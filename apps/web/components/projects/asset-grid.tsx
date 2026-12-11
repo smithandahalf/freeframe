@@ -324,7 +324,6 @@ export function AssetGrid({
   // List view: each kind's group can fold away under its header line.
   // List view column widths, dragged at the header dividers.
   const listColumns = useListColumns()
-  }
   // Status picked in the list, shown at once while the change is saved.
   const [statusNow, setStatusNow] = React.useState<Record<string, AssetStatus>>({})
   const changeStatus = onAssetStatusChange
@@ -520,6 +519,7 @@ export function AssetGrid({
       label: n > 1 ? `${n} items` : (one?.name ?? folderName ?? '1 item'),
       thumbnail: n === 1 && one ? (one as { thumbnail_url?: string | null }).thumbnail_url ?? null : null,
     }
+  }
 
   /** Add every folder and asset between the anchor and this item, in the
    *  order shown: folders first, then assets. */
