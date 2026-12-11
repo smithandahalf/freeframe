@@ -180,7 +180,7 @@ function ListDate({ iso }: { iso: string }) {
   const d = new Date(iso)
   const ok = !Number.isNaN(d.getTime())
   return (
-    <div className="hidden lg:block w-[var(--ff-date)] shrink-0 text-[13px] text-text-secondary tabular-nums whitespace-nowrap">
+    <div className="hidden lg:block w-[var(--ff-date)] shrink-0 overflow-hidden text-ellipsis text-[13px] text-text-secondary tabular-nums whitespace-nowrap">
       {ok ? (
         <>
           {d.toLocaleDateString('en-US', { month: '2-digit', day: '2-digit', year: 'numeric' })}
@@ -819,7 +819,7 @@ export function AssetGrid({
         /* Frame.io's list: no box, a quiet header in plain words, a group
            line per kind with its count, tall rows with a 16:9 picture, a
            divider after the name, and the date written out. */
-        <div className="-mx-2" style={listColumnVars(listColumns)}>
+        <div className="-mx-2" data-list-columns style={listColumnVars(listColumns)}>
           {/* Column headers */}
           <div className="mx-1 flex h-9 items-center gap-3 border-b border-[var(--list-rule)] px-2 text-[13px] text-text-tertiary">
             <div className="w-4 shrink-0" />
@@ -829,31 +829,31 @@ export function AssetGrid({
               Name
               <ColumnGrip col="name" label="Name" />
             </div>
-            <div className="relative hidden md:block w-[var(--ff-status)] shrink-0">
+            <div className="relative hidden md:block w-[var(--ff-status)] shrink-0 whitespace-nowrap">
               Status
               <ColumnGrip col="status" label="Status" />
             </div>
-            <div className="relative hidden lg:block w-[var(--ff-date)] shrink-0">
+            <div className="relative hidden lg:block w-[var(--ff-date)] shrink-0 whitespace-nowrap">
               Date Uploaded
               <ColumnGrip col="date" label="Date Uploaded" />
             </div>
             {showUploader && (
-              <div className="relative hidden md:block w-[var(--ff-uploader)] shrink-0">
+              <div className="relative hidden md:block w-[var(--ff-uploader)] shrink-0 whitespace-nowrap">
                 Uploader
                 <ColumnGrip col="uploader" label="Uploader" />
               </div>
             )}
-            <div className="relative hidden xl:block w-[var(--ff-comments)] shrink-0">
+            <div className="relative hidden xl:block w-[var(--ff-comments)] shrink-0 whitespace-nowrap">
               Comments
               <ColumnGrip col="comments" label="Comments" />
             </div>
             {showFileSize && (
-              <div className="relative hidden sm:block w-[var(--ff-size)] shrink-0 text-right">
+              <div className="relative hidden sm:block w-[var(--ff-size)] shrink-0 whitespace-nowrap text-right">
                 File Size
                 <ColumnGrip col="size" label="File Size" />
               </div>
             )}
-            <div className="relative hidden md:block w-[var(--ff-version)] shrink-0 text-center">
+            <div className="relative hidden md:block w-[var(--ff-version)] shrink-0 whitespace-nowrap text-center">
               Version
               <ColumnGrip col="version" label="Version" />
             </div>

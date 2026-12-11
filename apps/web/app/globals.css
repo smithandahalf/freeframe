@@ -213,7 +213,7 @@
   --border-secondary: #1f2230;
   --border-focus: #6966ff;
   --list-rule: #1f2230;
-  --bg-shell: #000000;
+  --bg-shell: #0b0c13; /* the rail and surround: blue-black, not pure black */
 
   --text-primary: #ececf1;
   --text-secondary: #a1a4b5;
