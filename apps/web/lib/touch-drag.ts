@@ -5,8 +5,9 @@
  * drag and drop, which touch screens don't have. Hold an item for a moment
  * (a short buzz says it's picked up), then drag it onto a folder and let go to
  * move it there, with everything selected along with it if it's part of the
- * selection. Holding still instead brings up the item's menu as before:
- * moving first is what makes it a drag.
+ * selection. Holding and letting go without moving brings up the item's menu
+ * instead. The browser's own long-press menu, and Radix's (which would open
+ * the item's menu and the page's behind it), are kept out of the way.
  *
  * Drop targets are any element carrying `data-drop-folder="<folder id>"`.
  */
@@ -120,6 +121,10 @@ export function useTouchDrag(
 
         const hold = window.setTimeout(() => {
           armed = true
+          // Show it's picked up.
+          source.style.transition = 'transform 120ms ease, opacity 120ms ease'
+          source.style.transform = 'scale(0.98)'
+          source.style.opacity = '0.7'
           try {
             navigator.vibrate?.(12)
           } catch {
@@ -173,13 +178,21 @@ export function useTouchDrag(
           if (!raf) raf = requestAnimationFrame(autoScroll)
         }
 
-        // While something is being carried, the long press must not also
-        // open a menu (the item's, or the browser's for a link or picture).
+        // During the press, the long press must not open a menu by itself
+        // (the item's, the page's, or the browser's for a link or picture):
+        // letting go without moving opens the item's menu below.
         const noMenu = (ev: Event) => {
-          if (ghost) {
+          ev.preventDefault()
+          ev.stopPropagation()
+        }
+        // The tap that ends a hold or a drag must not also open the item.
+        const noClick = () => {
+          const block = (ev: Event) => {
             ev.preventDefault()
             ev.stopPropagation()
           }
+          document.addEventListener('click', block, true)
+          window.setTimeout(() => document.removeEventListener('click', block, true), 450)
         }
 
         const end = () => {
@@ -191,6 +204,8 @@ export function useTouchDrag(
           if (raf) cancelAnimationFrame(raf)
           ghost?.remove()
           source.style.opacity = ''
+          source.style.transform = ''
+          source.style.transition = ''
           const target = over
           setOver(null)
           return target
@@ -198,9 +213,17 @@ export function useTouchDrag(
 
         const finish = () => {
           const carried = ghost ? payload : null
+          const held = armed && !ghost
           const target = end()
+          if (armed) noClick()
           const id = target?.dataset.dropFolder
           if (carried && id) dropRef.current(id, carried)
+          else if (held) {
+            // Held still and let go: the item's own menu, where the finger was.
+            source.dispatchEvent(
+              new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: last.x, clientY: last.y }),
+            )
+          }
         }
 
         document.addEventListener('contextmenu', noMenu, true)
@@ -210,6 +233,11 @@ export function useTouchDrag(
       }
       return {
         onTouchStart,
+        // Radix opens a context menu on a touch long press by itself, on the
+        // item and on the page behind it; this turns that off (it checks).
+        onPointerDown: (e: React.PointerEvent<HTMLElement>) => {
+          if (e.pointerType === 'touch') e.preventDefault()
+        },
         // iOS: no "save image" callout or text selection on the long press.
         style: { WebkitTouchCallout: 'none' } as React.CSSProperties,
       }
