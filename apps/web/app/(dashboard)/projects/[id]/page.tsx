@@ -993,6 +993,18 @@ export default function ProjectDetailPage() {
               loadAssetDownloadOptions={(asset) => fetchAssetDownloadOptions(asset.id)}
               onAssetRename={(asset) => setAssetToRename(asset as AssetResponse)}
               onAddToCollection={canUpload ? (ids) => setCollectAssetIds(ids) : undefined}
+              onAssetStatusChange={
+                canUpload
+                  ? async (asset, status) => {
+                      try {
+                        await api.patch(`/assets/${asset.id}`, { status });
+                      } catch (err) {
+                        reportRefusal(err, "Could not change the status");
+                      }
+                      await mutateAssets();
+                    }
+                  : undefined
+              }
               onAssetDelete={(asset) => setAssetToDelete(asset as AssetResponse)}
               onBulkMove={async (assetIds, folderIds, targetFolderId) => {
                 try {

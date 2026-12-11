@@ -6,10 +6,12 @@
  * which hands the widths over as CSS variables for the list to use.
  */
 import * as React from 'react'
+import { cn } from '@/lib/utils'
 
-export type ListColumn = 'name' | 'date' | 'uploader' | 'comments' | 'size' | 'version'
+export type ListColumn = 'name' | 'status' | 'date' | 'uploader' | 'comments' | 'size' | 'version'
 
 export const LIST_COLUMN_DEFAULTS: Record<Exclude<ListColumn, 'name'>, number> = {
+  status: 128,
   date: 176,
   uploader: 160,
   comments: 96,
@@ -17,6 +19,17 @@ export const LIST_COLUMN_DEFAULTS: Record<Exclude<ListColumn, 'name'>, number> =
   version: 48,
 }
 export const LIST_COLUMN_MIN = 40
+/** Narrowest each column may be dragged: enough for its header and a
+ *  typical value, so nothing runs into the next column. */
+export const LIST_COLUMN_FLOOR: Record<ListColumn, number> = {
+  name: 200,
+  status: 104,
+  date: 168,
+  uploader: 100,
+  comments: 84,
+  size: 72,
+  version: 60,
+}
 export const LIST_COLUMN_MAX = 900
 
 type Widths = Partial<Record<ListColumn, number>>
@@ -58,14 +71,15 @@ function subscribe(cb: () => void) {
   }
 }
 
-export function clampWidth(px: number): number {
-  return Math.round(Math.min(LIST_COLUMN_MAX, Math.max(LIST_COLUMN_MIN, px)))
+export function clampWidth(px: number, col?: ListColumn): number {
+  const min = col ? LIST_COLUMN_FLOOR[col] : LIST_COLUMN_MIN
+  return Math.round(Math.min(LIST_COLUMN_MAX, Math.max(min, px)))
 }
 
 export function setListColumnWidth(col: ListColumn, px: number | null): void {
   const next = { ...read() }
   if (px == null) delete next[col]
-  else next[col] = clampWidth(px)
+  else next[col] = clampWidth(px, col)
   try {
     window.localStorage.setItem(KEY, JSON.stringify(next))
   } catch {
@@ -78,9 +92,11 @@ export function setListColumnWidth(col: ListColumn, px: number | null): void {
 /** The CSS variables the list's cells size themselves by. Name grows to fill
  *  the row unless it has been given a width, and then still shrinks to fit. */
 export function listColumnVars(w: Widths): React.CSSProperties {
-  const px = (c: Exclude<ListColumn, 'name'>) => `${w[c] ?? LIST_COLUMN_DEFAULTS[c]}px`
+  // Widths saved before the floors existed are lifted to them.
+  const px = (c: Exclude<ListColumn, 'name'>) => `${w[c] != null ? clampWidth(w[c]!, c) : LIST_COLUMN_DEFAULTS[c]}px`
   return {
-    ['--ff-name-flex' as string]: w.name ? `0 1 ${w.name}px` : '1 1 0%',
+    ['--ff-name-flex' as string]: w.name ? `0 1 ${clampWidth(w.name, 'name')}px` : '1 1 0%',
+    ['--ff-status' as string]: px('status'),
     ['--ff-date' as string]: px('date'),
     ['--ff-uploader' as string]: px('uploader'),
     ['--ff-comments' as string]: px('comments'),
@@ -98,22 +114,39 @@ export function useListColumns(): Widths {
  * column; a double-click puts it back to its usual width.
  */
 export function ColumnGrip({ col, label }: { col: ListColumn; label: string }) {
+  const [dragging, setDragging] = React.useState(false)
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return
     e.preventDefault()
     e.stopPropagation()
     const cell = e.currentTarget.parentElement
+    // The list's own element carries the width variables: while dragging they
+    // are set there directly, so only the columns move, not the whole list
+    // re-rendering under the pointer. The width is saved on release.
+    const list = e.currentTarget.closest<HTMLElement>('[data-list-columns]')
     if (!cell) return
     const startX = e.clientX
     const startW = cell.getBoundingClientRect().width
     const grip = e.currentTarget
     grip.setPointerCapture(e.pointerId)
+    setDragging(true)
     document.body.style.cursor = 'col-resize'
-    const move = (ev: PointerEvent) => setListColumnWidth(col, startW + ev.clientX - startX)
+    document.body.style.userSelect = 'none'
+    let width = startW
+    const move = (ev: PointerEvent) => {
+      width = clampWidth(startW + ev.clientX - startX, col)
+      if (!list) return
+      if (col === 'name') list.style.setProperty('--ff-name-flex', `0 1 ${width}px`)
+      else list.style.setProperty(`--ff-${col === 'size' ? 'size' : col}`, `${width}px`)
+    }
     const up = () => {
       grip.removeEventListener('pointermove', move)
       grip.removeEventListener('pointerup', up)
       grip.removeEventListener('pointercancel', up)
       document.body.style.cursor = ''
+      document.body.style.userSelect = ''
+      setDragging(false)
+      if (Math.abs(width - startW) >= 1) setListColumnWidth(col, width)
     }
     grip.addEventListener('pointermove', move)
     grip.addEventListener('pointerup', up)
@@ -126,10 +159,16 @@ export function ColumnGrip({ col, label }: { col: ListColumn; label: string }) {
       aria-label={`Resize ${label} column`}
       title="Drag to resize. Double-click to reset."
       onPointerDown={onPointerDown}
+      onClick={(e) => e.stopPropagation()}
       onDoubleClick={() => setListColumnWidth(col, null)}
-      className="group/grip absolute -right-1.5 top-0 z-10 flex h-full w-3 cursor-col-resize justify-center"
+      className="group/grip absolute -right-2 top-1 bottom-1 z-10 flex w-4 cursor-col-resize justify-center"
     >
-      <span className="h-full w-px bg-transparent transition-colors group-hover/grip:bg-accent" />
+      <span
+        className={cn(
+          'h-full w-0.5 rounded-full transition-colors',
+          dragging ? 'bg-accent' : 'bg-transparent group-hover/grip:bg-border-focus/70',
+        )}
+      />
     </div>
   )
 }

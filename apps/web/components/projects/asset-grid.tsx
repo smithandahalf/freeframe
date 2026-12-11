@@ -11,6 +11,8 @@ import { Avatar } from '@/components/shared/avatar'
 import { EmptyState } from '@/components/shared/empty-state'
 import { startDragStack, type DragStackItem } from '@/lib/drag-stack'
 import { ColumnGrip, listColumnVars, useListColumns } from '@/lib/list-columns'
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
+import { Badge } from '@/components/shared/badge'
 import { ContextMenuArea, DotsMenu } from '@/components/shared/item-menu'
 import { AssetCard } from './asset-card'
 import { FolderCard } from './folder-card'
@@ -22,7 +24,7 @@ import { SortPopover } from './sort-popover'
 import { MoveToDialog } from './move-to-dialog'
 import { useViewStore } from '@/stores/view-store'
 import { sortAssets } from '@/lib/sort-assets'
-import type { Asset, DownloadOption, User, Folder, FolderTreeNode } from '@/types'
+import type { AssetStatus, Asset, DownloadOption, User, Folder, FolderTreeNode } from '@/types'
 import type { Collected } from '@/lib/upload-folder-walk'
 
 function isCoarsePointer(): boolean {
@@ -92,6 +94,8 @@ interface AssetGridProps {
   onAssetRename?: (asset: Asset) => void
   /** Editors: put assets in a hand-picked collection (the page shows the picker). */
   onAddToCollection?: (assetIds: string[]) => void
+  /** Editors: change an asset's review status from the list's Status column. */
+  onAssetStatusChange?: (asset: Asset, status: AssetStatus) => Promise<void>
   onAssetDelete?: (asset: Asset) => void
   /** Actions rendered on the right side of the navigator bar */
   actions?: React.ReactNode
@@ -119,12 +123,66 @@ function initials(name: string): string {
   return name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]?.toUpperCase()).join('') || '?'
 }
 
+const STATUS_CHOICES: AssetStatus[] = ['draft', 'in_review', 'approved', 'rejected', 'archived']
+
+/** The Status cell: the review status as a pill, and for editors a menu to
+ *  change it on the spot, as in Frame.io's list. */
+function ListStatus({
+  status,
+  onChange,
+}: {
+  status: AssetStatus
+  onChange?: (status: AssetStatus) => void
+}) {
+  const pill = <Badge status={status} className="text-[11px]" />
+  return (
+    <div
+      className="hidden md:flex w-[var(--ff-status)] shrink-0 items-center"
+      onClick={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+      onMouseDown={(e) => e.stopPropagation()}
+    >
+      {onChange ? (
+        <DropdownMenu.Root>
+          <DropdownMenu.Trigger
+            className="rounded-full outline-none transition-opacity hover:opacity-80 focus-visible:ring-2 focus-visible:ring-accent"
+            aria-label="Change status"
+          >
+            {pill}
+          </DropdownMenu.Trigger>
+          <DropdownMenu.Portal>
+            <DropdownMenu.Content
+              align="start"
+              sideOffset={4}
+              className="z-50 min-w-[160px] rounded-lg border border-border bg-bg-elevated p-1 shadow-xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {STATUS_CHOICES.map((s) => (
+                <DropdownMenu.Item
+                  key={s}
+                  onSelect={() => s !== status && onChange(s)}
+                  className="flex cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-1.5 outline-none data-[highlighted]:bg-bg-hover"
+                >
+                  <Badge status={s} className="text-[11px]" />
+                  {s === status && <Check className="h-3.5 w-3.5 text-accent" />}
+                </DropdownMenu.Item>
+              ))}
+            </DropdownMenu.Content>
+          </DropdownMenu.Portal>
+        </DropdownMenu.Root>
+      ) : (
+        pill
+      )}
+    </div>
+  )
+}
+
 /** "08/13/2026 at 9:38 AM", with "at" quieter, as Frame.io writes it. */
 function ListDate({ iso }: { iso: string }) {
   const d = new Date(iso)
   const ok = !Number.isNaN(d.getTime())
   return (
-    <div className="hidden lg:block w-[var(--ff-date)] shrink-0 text-[13px] text-text-secondary tabular-nums whitespace-nowrap">
+    <div className="hidden lg:block w-[var(--ff-date)] shrink-0 overflow-hidden text-ellipsis text-[13px] text-text-secondary tabular-nums whitespace-nowrap">
       {ok ? (
         <>
           {d.toLocaleDateString('en-US', { month: '2-digit', day: '2-digit', year: 'numeric' })}
@@ -250,6 +308,7 @@ export function AssetGrid({
   loadAssetDownloadOptions,
   onAssetRename,
   onAddToCollection,
+  onAssetStatusChange,
   onAssetDelete,
   actions,
   selectionShortcuts = false,
@@ -264,6 +323,22 @@ export function AssetGrid({
   // List view: each kind's group can fold away under its header line.
   // List view column widths, dragged at the header dividers.
   const listColumns = useListColumns()
+  // Status picked in the list, shown at once while the change is saved.
+  const [statusNow, setStatusNow] = React.useState<Record<string, AssetStatus>>({})
+  const changeStatus = onAssetStatusChange
+    ? (asset: Asset, status: AssetStatus) => {
+        setStatusNow((m) => ({ ...m, [asset.id]: status }))
+        onAssetStatusChange(asset, status)
+          .catch(() => {})
+          .finally(() =>
+            setStatusNow((m) => {
+              const next = { ...m }
+              delete next[asset.id]
+              return next
+            }),
+          )
+      }
+    : undefined
   const [foldersCollapsed, setFoldersCollapsed] = React.useState(false)
   const [assetsCollapsed, setAssetsCollapsed] = React.useState(false)
 
@@ -752,7 +827,7 @@ export function AssetGrid({
         /* Frame.io's list: no box, a quiet header in plain words, a group
            line per kind with its count, tall rows with a 16:9 picture, a
            divider after the name, and the date written out. */
-        <div className="-mx-2" style={listColumnVars(listColumns)}>
+        <div className="-mx-2" data-list-columns style={listColumnVars(listColumns)}>
           {/* Column headers */}
           <div className="mx-1 flex h-9 items-center gap-3 border-b border-[var(--list-rule)] px-2 text-[13px] text-text-tertiary">
             <div className="w-4 shrink-0" />
@@ -762,27 +837,31 @@ export function AssetGrid({
               Name
               <ColumnGrip col="name" label="Name" />
             </div>
-            <div className="relative hidden lg:block w-[var(--ff-date)] shrink-0">
+            <div className="relative hidden md:block w-[var(--ff-status)] shrink-0 whitespace-nowrap">
+              Status
+              <ColumnGrip col="status" label="Status" />
+            </div>
+            <div className="relative hidden lg:block w-[var(--ff-date)] shrink-0 whitespace-nowrap">
               Date Uploaded
               <ColumnGrip col="date" label="Date Uploaded" />
             </div>
             {showUploader && (
-              <div className="relative hidden md:block w-[var(--ff-uploader)] shrink-0">
+              <div className="relative hidden md:block w-[var(--ff-uploader)] shrink-0 whitespace-nowrap">
                 Uploader
                 <ColumnGrip col="uploader" label="Uploader" />
               </div>
             )}
-            <div className="relative hidden xl:block w-[var(--ff-comments)] shrink-0">
+            <div className="relative hidden xl:block w-[var(--ff-comments)] shrink-0 whitespace-nowrap">
               Comments
               <ColumnGrip col="comments" label="Comments" />
             </div>
             {showFileSize && (
-              <div className="relative hidden sm:block w-[var(--ff-size)] shrink-0 text-right">
+              <div className="relative hidden sm:block w-[var(--ff-size)] shrink-0 whitespace-nowrap text-right">
                 File Size
                 <ColumnGrip col="size" label="File Size" />
               </div>
             )}
-            <div className="relative hidden md:block w-[var(--ff-version)] shrink-0 text-center">
+            <div className="relative hidden md:block w-[var(--ff-version)] shrink-0 whitespace-nowrap text-center">
               Version
               <ColumnGrip col="version" label="Version" />
             </div>
@@ -882,6 +961,7 @@ export function AssetGrid({
                   </p>
                 </div>
 
+                <div className="hidden md:block w-[var(--ff-status)] shrink-0"><ListDash /></div>
                 <ListDate iso={folder.created_at} />
 
                 {showUploader && <div className="hidden md:block w-[var(--ff-uploader)] shrink-0"><ListDash /></div>}
@@ -1013,6 +1093,10 @@ export function AssetGrid({
                 <div className="[flex:var(--ff-name-flex)] min-w-0 self-stretch flex items-center pr-4 border-r border-[var(--list-rule)]">
                   <p className="text-[13px] text-text-primary truncate" title={asset.name}>{asset.name}</p>
                 </div>
+                <ListStatus
+                  status={statusNow[asset.id] ?? asset.status}
+                  onChange={changeStatus && !shareMode ? (st) => changeStatus(asset, st) : undefined}
+                />
                 <ListDate iso={asset.created_at} />
                 {showUploader && (
                   <div className="hidden md:block w-[var(--ff-uploader)] shrink-0">
