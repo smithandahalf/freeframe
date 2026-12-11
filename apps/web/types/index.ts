@@ -378,6 +378,8 @@ export interface Comment {
   timecode_end: number | null;
   body: string;
   resolved: boolean;
+  /** Fork: when it was handed to the editor. */
+  sent_at?: string | null;
   visibility: string;
   created_at: string;
   updated_at: string;

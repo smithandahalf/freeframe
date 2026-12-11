@@ -1532,3 +1532,45 @@ def import_done_markers(
             for c in matched
         ],
     }
+
+
+# ── Notes sent to the edit (fork) ──────────────────────────────────────────────
+
+class MarkSentRequest(BaseModel):
+    version_id: uuid.UUID
+    comment_ids: list[uuid.UUID] = Field(min_length=1, max_length=2000)
+    sent: bool = True
+
+
+@router.post("/assets/{asset_id}/comments/mark-sent")
+def mark_notes_sent(
+    asset_id: uuid.UUID,
+    body: MarkSentRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Mark notes as handed to the editor (or not). Top-level notes of this
+    version only; anything else in the list is skipped. Editors and up."""
+    from ..models.project import ProjectRole
+    from ..services.permissions import require_project_role
+
+    asset = _get_asset(db, asset_id)
+    require_project_role(db, asset.project_id, current_user, ProjectRole.editor)
+    rows = db.query(Comment).filter(
+        Comment.id.in_(body.comment_ids),
+        Comment.asset_id == asset.id,
+        Comment.version_id == body.version_id,
+        Comment.parent_id.is_(None),
+        Comment.deleted_at.is_(None),
+    ).all()
+    stamp = datetime.now(timezone.utc) if body.sent else None
+    for c in rows:
+        c.sent_at = stamp
+    db.commit()
+    event_service.publish_sync(asset.project_id, "comments_sent", {
+        "asset_id": str(asset.id),
+        "version_id": str(body.version_id),
+        "comment_ids": [str(c.id) for c in rows],
+        "sent": body.sent,
+    })
+    return {"updated": len(rows), "sent_at": stamp.isoformat() if stamp else None}
