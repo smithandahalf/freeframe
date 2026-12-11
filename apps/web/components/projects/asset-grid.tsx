@@ -4,7 +4,7 @@ import { api } from '@/lib/api'
 
 import * as React from 'react'
 import { useSWRConfig } from 'swr'
-import { X, Download, MoreHorizontal, Layers, Share2, Trash2, FolderInput, FolderIcon, Check, ChevronDown, Film, Music, Image as ImageIcon, Images } from 'lucide-react'
+import { X, Download, MoreHorizontal, Layers, Share2, Trash2, FolderInput, FolderIcon, Check, Minus, ChevronDown, Film, Music, Image as ImageIcon, Images } from 'lucide-react'
 import { cn, formatBytes } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Avatar } from '@/components/shared/avatar'
@@ -124,11 +124,19 @@ const LIST_LEAD =
   'sticky left-0 z-[1] -ml-2 pl-2 flex items-center gap-3 self-stretch [flex:var(--ff-lead-flex)] min-w-[var(--ff-lead-min)]'
 // Its own background, so fields scroll under it; it follows the row's hover.
 const LIST_LEAD_BG =
-  'bg-bg-primary transition-colors group-hover:bg-bg-hover group-data-[drop=on]:!bg-[var(--list-drop)]'
+  'bg-bg-primary transition-colors group-hover:bg-bg-hover group-data-[sel=on]:!bg-[var(--list-sel)] group-data-[drop=on]:!bg-[var(--list-drop)]'
 // Dropping onto a row (Frame.io): the whole row fills with the accent, Name
 // included, with no outline. Solid, so the pinned Name block can match it.
 const LIST_DROP =
   '[--list-drop:color-mix(in_srgb,var(--accent)_32%,var(--bg-primary))] !bg-[var(--list-drop)] !border-transparent'
+// A selected row (Frame.io): a lighter fill and a thin accent outline all
+// round, Name included. The outline is drawn above the pinned Name block.
+const LIST_SELECTED =
+  'relative [--list-sel:color-mix(in_srgb,var(--accent)_12%,var(--bg-primary))] !bg-[var(--list-sel)] !border-transparent after:pointer-events-none after:absolute after:inset-0 after:z-[2] after:rounded-md after:border after:border-accent'
+// Selected rows next to each other read as one block (Frame.io): no outline
+// or rounding where they meet.
+const LIST_SELECTED_JOIN_UP = 'rounded-t-none after:rounded-t-none after:border-t-0'
+const LIST_SELECTED_JOIN_DOWN = 'rounded-b-none after:rounded-b-none after:border-b-0'
 // What is being carried fades, as Frame.io does.
 const LIST_CARRIED = 'opacity-40'
 const LIST_FIELD_LABEL: Record<ListField, string> = {
@@ -230,24 +238,24 @@ function ListDate({ iso }: { iso: string }) {
   )
 }
 
-function ListCheckbox({ checked, onClick, label }: { checked: boolean; onClick: (e: React.MouseEvent) => void; label: string }) {
+function ListCheckbox({ checked, mixed = false, onClick, label }: { checked: boolean; mixed?: boolean; onClick: (e: React.MouseEvent) => void; label: string }) {
   return (
     <button
       type="button"
       aria-label={label}
-      aria-pressed={checked}
+      aria-pressed={mixed && !checked ? 'mixed' : checked}
       onClick={(e) => {
         e.stopPropagation()
         onClick(e)
       }}
       className={cn(
         'flex h-4 w-4 shrink-0 items-center justify-center rounded-[4px] border transition-colors',
-        checked
+        checked || mixed
           ? 'border-accent bg-accent text-accent-foreground'
           : 'border-text-tertiary/50 text-transparent hover:border-text-secondary',
       )}
     >
-      <Check className="h-2.5 w-2.5" strokeWidth={3} />
+      {mixed && !checked ? <Minus className="h-2.5 w-2.5" strokeWidth={3} /> : <Check className="h-2.5 w-2.5" strokeWidth={3} />}
     </button>
   )
 }
@@ -259,6 +267,7 @@ function ListGroupHeader({
   collapsed,
   onToggle,
   checked,
+  mixed = false,
   onCheck,
 }: {
   label: string
@@ -266,13 +275,15 @@ function ListGroupHeader({
   collapsed: boolean
   onToggle: () => void
   checked: boolean
+  /** Some of the group selected, not all: a dash, as Frame.io. */
+  mixed?: boolean
   onCheck: () => void
 }) {
   return (
     // The group line stays put while the fields scroll sideways (Frame.io).
     <div className="mx-1 mt-2 flex h-9 items-center text-[13px] text-text-tertiary">
       <div className="sticky left-0 flex items-center gap-3 px-2">
-      <ListCheckbox checked={checked} onClick={onCheck} label={`Select all ${label.toLowerCase()}`} />
+      <ListCheckbox checked={checked} mixed={mixed} onClick={onCheck} label={`Select all ${label.toLowerCase()}`} />
       <button
         type="button"
         onClick={(e) => {
@@ -966,6 +977,7 @@ export function AssetGrid({
               collapsed={foldersCollapsed}
               onToggle={() => setFoldersCollapsed((v) => !v)}
               checked={folders!.length > 0 && folders!.every((f) => selectedFolderIds.has(f.id))}
+              mixed={folders!.some((f) => selectedFolderIds.has(f.id))}
               onCheck={() =>
                 setSelectedFolderIds((prev) =>
                   folders!.every((f) => prev.has(f.id)) ? new Set() : new Set(folders!.map((f) => f.id)),
@@ -975,6 +987,8 @@ export function AssetGrid({
           )}
           {showFolders && !foldersCollapsed && folders!.map((folder, folderIndex) => {
             const isFolderSelected = selectedFolderIds.has(folder.id)
+            const joinUp = isFolderSelected && folderIndex > 0 && selectedFolderIds.has(folders![folderIndex - 1].id)
+            const joinDown = isFolderSelected && folderIndex < folders!.length - 1 && selectedFolderIds.has(folders![folderIndex + 1].id)
             return (
               <WithFolderMenu
                 key={folder.id}
@@ -994,11 +1008,14 @@ export function AssetGrid({
                 className={cn(
                   LIST_ROW,
                   folderIndex === folders!.length - 1 && LIST_ROW_LAST,
-                  isFolderSelected && 'bg-accent/5',
+                  isFolderSelected && LIST_SELECTED,
+                  joinUp && LIST_SELECTED_JOIN_UP,
+                  joinDown && LIST_SELECTED_JOIN_DOWN,
                   dragOverTargetId === folder.id && LIST_DROP,
                   carried.has(folder.id) && LIST_CARRIED,
                 )}
                 data-drop={dragOverTargetId === folder.id ? 'on' : undefined}
+                data-sel={isFolderSelected ? 'on' : undefined}
                 onDragEnd={endCarry}
                 onClick={(e) => {
                   if (handleModifierClick('folder', folder.id, e)) return
@@ -1097,6 +1114,7 @@ export function AssetGrid({
               collapsed={assetsCollapsed}
               onToggle={() => setAssetsCollapsed((v) => !v)}
               checked={filtered.every((a) => selectedAssetIds.has(a.id))}
+              mixed={filtered.some((a) => selectedAssetIds.has(a.id))}
               onCheck={() =>
                 setSelectedAssetIds((prev) =>
                   filtered.every((a) => prev.has(a.id)) ? new Set() : new Set(filtered.map((a) => a.id)),
@@ -1105,6 +1123,10 @@ export function AssetGrid({
             />
           )}
           {!assetsCollapsed && filtered.map((asset, assetIndex) => {
+            const isSel = (a?: { id: string }) => !!a && (selectedAssetId === a.id || selectedAssetIds.has(a.id))
+            const assetSelected = isSel(asset)
+            const joinUp = assetSelected && isSel(filtered[assetIndex - 1])
+            const joinDown = assetSelected && isSel(filtered[assetIndex + 1])
             const thumb = thumbnails[asset.id]
             const assignee = asset.assignee_id ? assignees[asset.assignee_id] : null
             const fileSize = fileSizes[asset.id]
@@ -1171,11 +1193,14 @@ export function AssetGrid({
                 className={cn(
                   LIST_ROW,
                   assetIndex === filtered.length - 1 && LIST_ROW_LAST,
-                  selectedAssetId === asset.id ? 'bg-accent/10' : selectedAssetIds.has(asset.id) && 'bg-accent/5',
+                  assetSelected && LIST_SELECTED,
+                  joinUp && LIST_SELECTED_JOIN_UP,
+                  joinDown && LIST_SELECTED_JOIN_DOWN,
                   dragOverTargetId === asset.id && LIST_DROP,
                   carried.has(asset.id) && LIST_CARRIED,
                 )}
                 data-drop={dragOverTargetId === asset.id ? 'on' : undefined}
+                data-sel={selectedAssetId === asset.id || selectedAssetIds.has(asset.id) ? 'on' : undefined}
                 onDragEnd={endCarry}
               >
                 <div className={cn(LIST_LEAD, LIST_LEAD_BG)}>
