@@ -53,7 +53,7 @@ describe('the rail with the uploads panel open', () => {
   it('a nav link closes the panel as it navigates', () => {
     render(<Sidebar collapsed onToggle={() => {}} />)
 
-    fireEvent.click(screen.getByTitle('Projects'))
+    fireEvent.click(screen.getByTitle('Home'))
 
     expect(useUploadStore.getState().panelOpen).toBe(false)
   })

@@ -5,7 +5,8 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import {
-  Layers,
+  House,
+  Search,
   Bell,
   Upload,
   Settings,
@@ -37,7 +38,9 @@ interface NavItem {
 }
 
 const navItems: NavItem[] = [
-  { href: '/projects', label: 'Projects', icon: Layers },
+  // Frame.io's rail: Home (every project), then Search.
+  { href: '/projects', label: 'Home', icon: House },
+  { href: '/search', label: 'Search', icon: Search },
 ]
 
 interface SidebarProps {
@@ -351,8 +354,19 @@ export function Sidebar({ collapsed, onToggle, hideMobileBar = false }: SidebarP
               pathname.startsWith('/projects') && !notifOpen && !panelOpen ? 'text-text-primary font-medium' : 'text-text-tertiary',
             )}
           >
-            <Layers className="h-5 w-5" />
-            Projects
+            <House className="h-5 w-5" />
+            Home
+          </Link>
+          <Link
+            href="/search"
+            onClick={() => { setNotifOpen(false); closeUploadsPanel() }}
+            className={cn(
+              'flex flex-1 flex-col items-center justify-center gap-0.5 h-14 text-[11px]',
+              pathname.startsWith('/search') && !notifOpen && !panelOpen ? 'text-text-primary font-medium' : 'text-text-tertiary',
+            )}
+          >
+            <Search className="h-5 w-5" />
+            Search
           </Link>
           <button
             type="button"
