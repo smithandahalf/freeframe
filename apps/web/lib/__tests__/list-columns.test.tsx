@@ -11,8 +11,13 @@ afterEach(() => window.localStorage.clear())
 
 describe('list columns', () => {
   it('fills the row with Name until it is given a width', () => {
-    expect(listColumnVars({})).toMatchObject({ '--ff-name-flex': '1 1 0%', '--ff-date': `${LIST_COLUMN_DEFAULTS.date}px` })
-    expect(listColumnVars({ name: 420, date: 200 })).toMatchObject({ '--ff-name-flex': '0 0 420px', '--ff-name-min': '420px', '--ff-date': '200px' })
+    expect(listColumnVars({})).toMatchObject({ '--ff-lead-flex': '1 1 0%', '--ff-date': `${LIST_COLUMN_DEFAULTS.date}px` })
+    // Name 420 plus the checkbox, picture and gaps before it (82 px).
+    expect(listColumnVars({ name: 420, date: 200 })).toMatchObject({ '--ff-lead-flex': '0 0 502px', '--ff-lead-min': '502px', '--ff-date': '200px' })
+    // Only the fields shown count toward the row's width.
+    const all = parseInt(String(listColumnVars({})['--ff-row-min' as keyof object]))
+    const few = parseInt(String(listColumnVars({}, ['date'])['--ff-row-min' as keyof object]))
+    expect(all - few).toBe(128 + 160 + 96 + 96 + 48 + 12 * 5)
   })
 
   it('keeps widths sensible', () => {

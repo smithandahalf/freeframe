@@ -1,5 +1,8 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
+import { LIST_FIELDS, type ListField } from '@/lib/list-fields'
+export { LIST_FIELDS, visibleListFields, type ListField } from '@/lib/list-fields'
+
 
 export type ViewLayout = 'grid' | 'list'
 export type CardSize = 'S' | 'M' | 'L'
@@ -16,6 +19,10 @@ export function naturalSortDirection(key: SortKey): SortDirection {
 }
 
 interface ViewSettings {
+  /** List view columns in the order shown. */
+  listFieldOrder: ListField[]
+  /** List view columns turned off in the Fields menu. */
+  listFieldsHidden: ListField[]
   layout: ViewLayout
   cardSize: CardSize
   aspectRatio: AspectRatio
@@ -36,6 +43,7 @@ type ProjectView = Omit<ViewSettings, 'rightPanelOpen'>
 const PROJECT_KEYS: (keyof ProjectView)[] = [
   'layout', 'cardSize', 'aspectRatio', 'thumbnailScale', 'showCardInfo', 'titleLines',
   'flattenFolders', 'showFileSize', 'showUploader', 'sortKey', 'sortDirection',
+  'listFieldOrder', 'listFieldsHidden',
 ]
 
 interface ViewStore extends ViewSettings {
@@ -54,6 +62,8 @@ interface ViewStore extends ViewSettings {
   setFlattenFolders: (flatten: boolean) => void
   setShowFileSize: (show: boolean) => void
   setShowUploader: (show: boolean) => void
+  setListFieldOrder: (order: ListField[]) => void
+  setListFieldShown: (field: ListField, shown: boolean) => void
   setSortKey: (key: SortKey) => void
   setSortDirection: (dir: SortDirection) => void
   toggleSortDirection: () => void
@@ -91,6 +101,8 @@ export const useViewStore = create<ViewStore>()(
       flattenFolders: false,
       showFileSize: true,
       showUploader: true,
+      listFieldOrder: LIST_FIELDS,
+      listFieldsHidden: [],
       sortKey: 'date',
       sortDirection: 'desc',
       rightPanelOpen: true,
@@ -112,6 +124,17 @@ export const useViewStore = create<ViewStore>()(
       setFlattenFolders: (flatten) => set({ flattenFolders: flatten }),
       setShowFileSize: (show) => set({ showFileSize: show }),
       setShowUploader: (show) => set({ showUploader: show }),
+      setListFieldOrder: (order) => set({ listFieldOrder: order }),
+      setListFieldShown: (field, shown) => {
+        // Uploader and File Size keep their Appearance switches in step.
+        if (field === 'uploader') set({ showUploader: shown })
+        if (field === 'size') set({ showFileSize: shown })
+        set((s) => ({
+          listFieldsHidden: shown
+            ? s.listFieldsHidden.filter((f) => f !== field)
+            : [...s.listFieldsHidden.filter((f) => f !== field), field],
+        }))
+      },
       setSortKey: (key) => set({ sortKey: key, sortDirection: naturalSortDirection(key) }),
       setSortDirection: (dir) => set({ sortDirection: dir }),
       toggleSortDirection: () =>
@@ -131,3 +154,4 @@ export const useViewStore = create<ViewStore>()(
     },
   ),
 )
+

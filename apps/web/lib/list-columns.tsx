@@ -95,23 +95,28 @@ export function setListColumnWidth(col: ListColumn, px: number | null): void {
 
 /** The CSS variables the list's cells size themselves by. Name grows to fill
  *  the row unless it has been given a width, and then still shrinks to fit. */
-export function listColumnVars(w: Widths): React.CSSProperties {
+/** Checkbox, picture and their gaps, before Name; plus the lead's own
+ *  left padding (it covers the row's). */
+const LEAD_EXTRA = 16 + 12 + 34 + 12 + 8
+
+export function listColumnVars(w: Widths, shown?: readonly ListColumn[]): React.CSSProperties {
   // Widths saved before the floors existed are lifted to them.
   const width = (c: Exclude<ListColumn, 'name'>) =>
     w[c] != null ? clampWidth(w[c]!, c) : LIST_COLUMN_DEFAULTS[c]
   const name = w.name ? clampWidth(w.name, 'name') : null
-  const columns = (Object.keys(LIST_COLUMN_DEFAULTS) as Exclude<ListColumn, 'name'>[]).reduce(
-    (sum, c) => sum + width(c),
-    0,
+  const fields = (shown ?? (Object.keys(LIST_COLUMN_DEFAULTS) as ListColumn[])).filter(
+    (c): c is Exclude<ListColumn, 'name'> => c !== 'name',
   )
-  // Checkbox, picture, the two menu columns, gaps and padding, around the
-  // columns themselves: the narrowest a row can be before it scrolls.
-  const chrome = 16 + 34 + 32 + 32 + 12 * 10 + 24
+  const columns = fields.reduce((sum, c) => sum + width(c) + 12, 0)
+  // The two menu columns, their gaps and the row's padding.
+  const chrome = 32 + 32 + 24 + 16
+  const lead = (name ?? LIST_COLUMN_FLOOR.name) + LEAD_EXTRA
   return {
-    // Name fills the rest of the row unless given a width; never below its floor.
-    ['--ff-name-flex' as string]: name ? `0 0 ${name}px` : '1 1 0%',
-    ['--ff-name-min' as string]: `${name ?? LIST_COLUMN_FLOOR.name}px`,
-    ['--ff-row-min' as string]: `${(name ?? LIST_COLUMN_FLOOR.name) + columns + chrome}px`,
+    // Checkbox, picture and Name: fills the rest of the row unless Name has a
+    // width; never narrower than Name's floor (or that width).
+    ['--ff-lead-flex' as string]: name ? `0 0 ${lead}px` : '1 1 0%',
+    ['--ff-lead-min' as string]: `${lead}px`,
+    ['--ff-row-min' as string]: `${lead + columns + chrome}px`,
     ['--ff-status' as string]: `${width('status')}px`,
     ['--ff-date' as string]: `${width('date')}px`,
     ['--ff-uploader' as string]: `${width('uploader')}px`,
@@ -131,42 +136,56 @@ export function useListColumns(): Widths {
  */
 export function ColumnGrip({ col, label }: { col: ListColumn; label: string }) {
   const [dragging, setDragging] = React.useState(false)
+  const stopRef = React.useRef<(() => void) | null>(null)
+  // Leaving the page mid-drag must not leave the resize cursor behind.
+  React.useEffect(() => () => stopRef.current?.(), [])
+
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return
     e.preventDefault()
     e.stopPropagation()
+    stopRef.current?.()
     const cell = e.currentTarget.parentElement
     // The list's own element carries the width variables: while dragging they
     // are set there directly, so only the columns move, not the whole list
     // re-rendering under the pointer. The width is saved on release.
     const list = e.currentTarget.closest<HTMLElement>('[data-list-columns]')
     if (!cell) return
+    const shown = (list?.dataset.listFields ?? '').split(',').filter(Boolean) as ListColumn[]
     const startX = e.clientX
     const startW = cell.getBoundingClientRect().width
-    const grip = e.currentTarget
-    grip.setPointerCapture(e.pointerId)
+    const root = document.documentElement
     setDragging(true)
-    document.body.style.cursor = 'col-resize'
-    document.body.style.userSelect = 'none'
+    root.style.cursor = 'col-resize'
+    root.style.userSelect = 'none'
     let width = startW
     const move = (ev: PointerEvent) => {
       width = clampWidth(startW + ev.clientX - startX, col)
       if (!list) return
-      const vars = listColumnVars({ ...readWidths(), [col]: width })
+      const vars = listColumnVars({ ...readWidths(), [col]: width }, shown)
       for (const [k, v] of Object.entries(vars)) list.style.setProperty(k, String(v))
     }
-    const up = () => {
-      grip.removeEventListener('pointermove', move)
-      grip.removeEventListener('pointerup', up)
-      grip.removeEventListener('pointercancel', up)
-      document.body.style.cursor = ''
-      document.body.style.userSelect = ''
+    const stop = () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      window.removeEventListener('pointercancel', stop)
+      window.removeEventListener('blur', stop)
+      root.style.cursor = ''
+      root.style.userSelect = ''
+      stopRef.current = null
       setDragging(false)
+    }
+    const up = () => {
+      stop()
       if (Math.abs(width - startW) >= 1) setListColumnWidth(col, width)
     }
-    grip.addEventListener('pointermove', move)
-    grip.addEventListener('pointerup', up)
-    grip.addEventListener('pointercancel', up)
+    // On the window, not the handle: the pointer leaves the handle as soon as
+    // it moves, and every way a drag can end must put the cursor back.
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+    window.addEventListener('pointercancel', stop)
+    window.addEventListener('blur', stop)
+    stopRef.current = stop
   }
   return (
     <div
