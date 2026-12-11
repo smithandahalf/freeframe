@@ -7,9 +7,10 @@
  */
 import * as React from 'react'
 
-export type ListColumn = 'name' | 'date' | 'uploader' | 'comments' | 'size' | 'version'
+export type ListColumn = 'name' | 'status' | 'date' | 'uploader' | 'comments' | 'size' | 'version'
 
 export const LIST_COLUMN_DEFAULTS: Record<Exclude<ListColumn, 'name'>, number> = {
+  status: 128,
   date: 176,
   uploader: 160,
   comments: 96,
@@ -81,6 +82,7 @@ export function listColumnVars(w: Widths): React.CSSProperties {
   const px = (c: Exclude<ListColumn, 'name'>) => `${w[c] ?? LIST_COLUMN_DEFAULTS[c]}px`
   return {
     ['--ff-name-flex' as string]: w.name ? `0 1 ${w.name}px` : '1 1 0%',
+    ['--ff-status' as string]: px('status'),
     ['--ff-date' as string]: px('date'),
     ['--ff-uploader' as string]: px('uploader'),
     ['--ff-comments' as string]: px('comments'),
