@@ -12,7 +12,7 @@ afterEach(() => window.localStorage.clear())
 describe('list columns', () => {
   it('fills the row with Name until it is given a width', () => {
     expect(listColumnVars({})).toMatchObject({ '--ff-name-flex': '1 1 0%', '--ff-date': `${LIST_COLUMN_DEFAULTS.date}px` })
-    expect(listColumnVars({ name: 420, date: 200 })).toMatchObject({ '--ff-name-flex': '0 1 420px', '--ff-date': '200px' })
+    expect(listColumnVars({ name: 420, date: 200 })).toMatchObject({ '--ff-name-flex': '0 0 420px', '--ff-name-min': '420px', '--ff-date': '200px' })
   })
 
   it('keeps widths sensible', () => {

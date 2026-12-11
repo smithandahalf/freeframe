@@ -38,6 +38,10 @@ const KEY = 'ff:list-columns'
 const listeners = new Set<() => void>()
 let cache: { raw: string | null; value: Widths } = { raw: null, value: {} }
 
+function readWidths(): Widths {
+  return read()
+}
+
 function read(): Widths {
   let raw: string | null = null
   try {
@@ -93,15 +97,27 @@ export function setListColumnWidth(col: ListColumn, px: number | null): void {
  *  the row unless it has been given a width, and then still shrinks to fit. */
 export function listColumnVars(w: Widths): React.CSSProperties {
   // Widths saved before the floors existed are lifted to them.
-  const px = (c: Exclude<ListColumn, 'name'>) => `${w[c] != null ? clampWidth(w[c]!, c) : LIST_COLUMN_DEFAULTS[c]}px`
+  const width = (c: Exclude<ListColumn, 'name'>) =>
+    w[c] != null ? clampWidth(w[c]!, c) : LIST_COLUMN_DEFAULTS[c]
+  const name = w.name ? clampWidth(w.name, 'name') : null
+  const columns = (Object.keys(LIST_COLUMN_DEFAULTS) as Exclude<ListColumn, 'name'>[]).reduce(
+    (sum, c) => sum + width(c),
+    0,
+  )
+  // Checkbox, picture, the two menu columns, gaps and padding, around the
+  // columns themselves: the narrowest a row can be before it scrolls.
+  const chrome = 16 + 34 + 32 + 32 + 12 * 10 + 24
   return {
-    ['--ff-name-flex' as string]: w.name ? `0 1 ${clampWidth(w.name, 'name')}px` : '1 1 0%',
-    ['--ff-status' as string]: px('status'),
-    ['--ff-date' as string]: px('date'),
-    ['--ff-uploader' as string]: px('uploader'),
-    ['--ff-comments' as string]: px('comments'),
-    ['--ff-size' as string]: px('size'),
-    ['--ff-version' as string]: px('version'),
+    // Name fills the rest of the row unless given a width; never below its floor.
+    ['--ff-name-flex' as string]: name ? `0 0 ${name}px` : '1 1 0%',
+    ['--ff-name-min' as string]: `${name ?? LIST_COLUMN_FLOOR.name}px`,
+    ['--ff-row-min' as string]: `${(name ?? LIST_COLUMN_FLOOR.name) + columns + chrome}px`,
+    ['--ff-status' as string]: `${width('status')}px`,
+    ['--ff-date' as string]: `${width('date')}px`,
+    ['--ff-uploader' as string]: `${width('uploader')}px`,
+    ['--ff-comments' as string]: `${width('comments')}px`,
+    ['--ff-size' as string]: `${width('size')}px`,
+    ['--ff-version' as string]: `${width('version')}px`,
   }
 }
 
@@ -136,8 +152,8 @@ export function ColumnGrip({ col, label }: { col: ListColumn; label: string }) {
     const move = (ev: PointerEvent) => {
       width = clampWidth(startW + ev.clientX - startX, col)
       if (!list) return
-      if (col === 'name') list.style.setProperty('--ff-name-flex', `0 1 ${width}px`)
-      else list.style.setProperty(`--ff-${col === 'size' ? 'size' : col}`, `${width}px`)
+      const vars = listColumnVars({ ...readWidths(), [col]: width })
+      for (const [k, v] of Object.entries(vars)) list.style.setProperty(k, String(v))
     }
     const up = () => {
       grip.removeEventListener('pointermove', move)
