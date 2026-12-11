@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/button'
 import { Avatar } from '@/components/shared/avatar'
 import { EmptyState } from '@/components/shared/empty-state'
 import { startDragStack, type DragStackItem } from '@/lib/drag-stack'
-import { useCoarsePointer, useTouchDrag, type TouchDragPayload } from '@/lib/touch-drag'
+import { useCoarsePointer } from '@/lib/touch-drag'
 import { FIELD_INFO, FieldsPopover } from '@/components/projects/fields-popover'
 import { ListScrollbar } from '@/components/projects/list-scrollbar'
 import { ColumnGrip, listColumnVars, useListColumns } from '@/lib/list-columns'
@@ -426,6 +426,12 @@ export function AssetGrid({
   const [selectedAssetIds, setSelectedAssetIds] = React.useState<Set<string>>(new Set())
   const [selectedFolderIds, setSelectedFolderIds] = React.useState<Set<string>>(new Set())
   const [moveDialogOpen, setMoveDialogOpen] = React.useState(false)
+  // What Move to… moves: one item from its own menu, or (null) the selection.
+  const [moveItems, setMoveItems] = React.useState<{ assetIds: string[]; folderIds: string[] } | null>(null)
+  const moveOne = (kind: 'asset' | 'folder', id: string) => {
+    setMoveItems(kind === 'asset' ? { assetIds: [id], folderIds: [] } : { assetIds: [], folderIds: [id] })
+    setMoveDialogOpen(true)
+  }
 
   // Legacy alias
   const selectedIds = selectedAssetIds
@@ -541,7 +547,12 @@ export function AssetGrid({
     onDownload: onBulkDownload
       ? () => onBulkDownload(Array.from(selectedAssetIds), Array.from(selectedFolderIds))
       : undefined,
-    onMove: onBulkMove ? () => setMoveDialogOpen(true) : undefined,
+    onMove: onBulkMove
+      ? () => {
+          setMoveItems(null)
+          setMoveDialogOpen(true)
+        }
+      : undefined,
     onAddToCollection:
       onAddToCollection && selectedAssetIds.size > 0
         ? () => onAddToCollection(Array.from(selectedAssetIds))
@@ -570,26 +581,9 @@ export function AssetGrid({
     () => filtered.reduce((sum, a) => sum + (fileSizes[a.id] ?? 0), 0),
     [filtered, fileSizes],
   )
-  // Phones and tablets: hold an item, then drag it onto a folder (lib/touch-drag).
+  // Phones and tablets: items aren't draggable there (a long press opens the
+  // menu, which has Move to…).
   const coarse = useCoarsePointer()
-  const touchDrag = useTouchDrag(!shareMode && !!onDropToFolder, (folderId, p) =>
-    onDropToFolder?.(folderId, p.assetIds, p.folderIds),
-  )
-  // What a held item carries: the whole selection if it is part of it.
-  const carry = (kind: 'asset' | 'folder', id: string): TouchDragPayload => {
-    const inSelection = kind === 'asset' ? selectedAssetIds.has(id) : selectedFolderIds.has(id)
-    const assetIds = inSelection ? Array.from(selectedAssetIds) : kind === 'asset' ? [id] : []
-    const folderIds = inSelection ? Array.from(selectedFolderIds) : kind === 'folder' ? [id] : []
-    const n = assetIds.length + folderIds.length
-    const one = kind === 'asset' ? filtered.find((a) => a.id === id) : undefined
-    const folderName = kind === 'folder' ? folders?.find((f) => f.id === id)?.name : undefined
-    return {
-      assetIds,
-      folderIds,
-      label: n > 1 ? `${n} items` : (one?.name ?? folderName ?? '1 item'),
-      thumbnail: n === 1 && one ? (one as { thumbnail_url?: string | null }).thumbnail_url ?? null : null,
-    }
-  }
 
   /** Add every folder and asset between the anchor and this item, in the
    *  order shown: folders first, then assets. */
@@ -771,7 +765,6 @@ export function AssetGrid({
                 <div
                   key={folder.id}
                   data-drop-folder={folder.id}
-                  {...touchDrag(() => carry('folder', folder.id))}
                   className={cn(
                     'group/folder relative',
                     isFolderSelected && 'ring-2 ring-accent rounded-lg',
@@ -804,6 +797,7 @@ export function AssetGrid({
                     onDelete={shareMode ? undefined : onFolderDelete}
                     onShare={shareMode ? undefined : onFolderShare}
                     onNewSubfolder={shareMode ? undefined : onFolderNewSubfolder}
+                    onMoveTo={shareMode || !onBulkMove ? undefined : (id) => moveOne('folder', id)}
                     contextMenu={selectionMenuFor('folder', folder.id)}
                     onDropItems={shareMode ? undefined : onDropToFolder}
                     onDropFiles={shareMode ? undefined : onDropFilesToFolder}
@@ -839,7 +833,6 @@ export function AssetGrid({
           {filtered.map((asset) => (
             <div
               key={asset.id}
-              {...touchDrag(() => carry('asset', asset.id))}
               className={cn(
                 'rounded-lg transition-all cursor-pointer',
                 selectedAssetId === asset.id && 'ring-2 ring-accent ring-offset-1 ring-offset-bg-primary',
@@ -870,6 +863,7 @@ export function AssetGrid({
                 onShare={onAssetShare ? () => onAssetShare(asset) : undefined}
                 onManageStack={() => openStackModal(asset)}
                 onAddToCollection={onAddToCollection ? () => onAddToCollection([asset.id]) : undefined}
+                onMoveTo={onBulkMove && !shareMode ? () => moveOne('asset', asset.id) : undefined}
                 onDownload={onAssetDownload ? (rendition) => onAssetDownload(asset, rendition) : undefined}
                 loadDownloadOptions={loadAssetDownloadOptions ? () => loadAssetDownloadOptions(asset) : undefined}
                 onRename={onAssetRename ? () => onAssetRename(asset) : undefined}
@@ -996,6 +990,7 @@ export function AssetGrid({
                 actions={{
                   onShare: onFolderShare,
                   onNewSubfolder: onFolderNewSubfolder,
+                  onMoveTo: onBulkMove && !shareMode ? (id) => moveOne('folder', id) : undefined,
                   onRename: onFolderRename,
                   onDelete: onFolderDelete,
                 }}
@@ -1004,7 +999,6 @@ export function AssetGrid({
               <ContextMenuArea items={selectionMenuFor('folder', folder.id) ?? folderMenu}>
               <div
                 data-drop-folder={folder.id}
-                {...touchDrag(() => carry('folder', folder.id))}
                 className={cn(
                   LIST_ROW,
                   folderIndex === folders!.length - 1 && LIST_ROW_LAST,
@@ -1139,6 +1133,7 @@ export function AssetGrid({
                 onShare={onAssetShare ? () => onAssetShare(asset) : undefined}
                 onManageStack={(versionCount ?? 1) > 1 ? () => openStackModal(asset) : undefined}
                 onAddToCollection={onAddToCollection ? () => onAddToCollection([asset.id]) : undefined}
+                onMoveTo={onBulkMove && !shareMode ? () => moveOne('asset', asset.id) : undefined}
                 onDownload={onAssetDownload ? (rendition) => onAssetDownload(asset, rendition) : undefined}
                 loadDownloadOptions={loadAssetDownloadOptions ? () => loadAssetDownloadOptions(asset) : undefined}
                 onRename={onAssetRename ? () => onAssetRename(asset) : undefined}
@@ -1148,7 +1143,6 @@ export function AssetGrid({
             return (
               <ContextMenuArea key={asset.id} items={selectionMenuFor('asset', asset.id) ?? assetMenu}>
               <div
-                {...touchDrag(() => carry('asset', asset.id))}
                 onClick={(e) => handleAssetClick(asset, e)}
                 onMouseDown={suppressShiftTextSelection}
                 onDoubleClick={() => onAssetOpen?.(asset)}
@@ -1340,9 +1334,11 @@ export function AssetGrid({
         projectName={projectName}
         tree={folderTree}
         currentFolderId={currentFolderId ?? null}
-        movingFolderIds={Array.from(selectedFolderIds)}
+        movingFolderIds={moveItems ? moveItems.folderIds : Array.from(selectedFolderIds)}
         onMove={(targetFolderId) => {
-          onBulkMove?.(Array.from(selectedAssetIds), Array.from(selectedFolderIds), targetFolderId)
+          if (moveItems) onBulkMove?.(moveItems.assetIds, moveItems.folderIds, targetFolderId)
+          else onBulkMove?.(Array.from(selectedAssetIds), Array.from(selectedFolderIds), targetFolderId)
+          setMoveItems(null)
           clearSelection()
         }}
       />

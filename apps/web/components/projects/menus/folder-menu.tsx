@@ -1,7 +1,7 @@
 'use client'
 
 import * as React from 'react'
-import { CloudUpload, ExternalLink, FolderPlus, Link as LinkIcon, Pencil, Share2, Trash2 } from 'lucide-react'
+import { CloudUpload, ExternalLink, FolderInput, FolderPlus, Link as LinkIcon, Pencil, Share2, Trash2 } from 'lucide-react'
 import { copyToClipboard } from '@/lib/utils'
 import { withBasePath } from '@/lib/base-path'
 import { MenuAction, MenuSeparator } from '@/components/shared/item-menu'
@@ -15,12 +15,14 @@ export interface FolderMenuHandlers {
   folderId?: string
   onShare?: () => void
   onNewSubfolder?: () => void
+  /** Move into another folder (a folder picker). */
+  onMoveTo?: () => void
   onRename?: () => void
   onDelete?: () => void
 }
 
 function hasAny(handlers: { [K in keyof FolderMenuHandlers]?: unknown }) {
-  return !!(handlers.folderId || handlers.onShare || handlers.onNewSubfolder || handlers.onRename || handlers.onDelete)
+  return !!(handlers.folderId || handlers.onShare || handlers.onNewSubfolder || handlers.onMoveTo || handlers.onRename || handlers.onDelete)
 }
 
 /** The folder's address in this project: /projects/<id>?folder=<folder>. */
@@ -42,7 +44,7 @@ export function requestUploadLink(folderId: string) {
  * when its action is, so share mode can leave them all out. Null when none is.
  */
 export function FolderMenuItems(handlers: FolderMenuHandlers) {
-  const { folderId, onShare, onNewSubfolder, onRename, onDelete } = handlers
+  const { folderId, onShare, onNewSubfolder, onMoveTo, onRename, onDelete } = handlers
   if (!hasAny(handlers)) return null
   return (
     <>
@@ -59,6 +61,11 @@ export function FolderMenuItems(handlers: FolderMenuHandlers) {
       {onNewSubfolder && (
         <MenuAction icon={FolderPlus} onSelect={onNewSubfolder}>
           New Subfolder
+        </MenuAction>
+      )}
+      {onMoveTo && (
+        <MenuAction icon={FolderInput} onSelect={onMoveTo}>
+          Move to…
         </MenuAction>
       )}
       {folderId && (
@@ -98,24 +105,26 @@ export function useFolderMenu(
   actions: {
     onShare?: (folderId: string, folderName: string) => void
     onNewSubfolder?: (parentId: string) => void
+    onMoveTo?: (folderId: string) => void
     onRename?: (folderId: string, name: string) => Promise<void> | void
     onDelete?: (folderId: string) => Promise<void> | void
   },
 ) {
   const [renameOpen, setRenameOpen] = React.useState(false)
   const [deleteOpen, setDeleteOpen] = React.useState(false)
-  const { onShare, onNewSubfolder, onRename, onDelete } = actions
+  const { onShare, onNewSubfolder, onMoveTo, onRename, onDelete } = actions
 
   const items = (
     <FolderMenuItems
       folderId={folder.id}
       onShare={onShare ? () => onShare(folder.id, folder.name) : undefined}
       onNewSubfolder={onNewSubfolder ? () => onNewSubfolder(folder.id) : undefined}
+      onMoveTo={onMoveTo ? () => onMoveTo(folder.id) : undefined}
       onRename={onRename ? () => setRenameOpen(true) : undefined}
       onDelete={onDelete ? () => setDeleteOpen(true) : undefined}
     />
   )
-  const itemsOrNull = hasAny({ folderId: folder.id, onShare, onNewSubfolder, onRename, onDelete }) ? items : null
+  const itemsOrNull = hasAny({ folderId: folder.id, onShare, onNewSubfolder, onMoveTo, onRename, onDelete }) ? items : null
 
   const dialogs = (
     <>
