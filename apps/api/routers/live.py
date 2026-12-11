@@ -36,6 +36,7 @@ import logging
 import re
 import time
 import uuid
+from typing import Literal
 from urllib.parse import parse_qs
 
 import httpx
@@ -275,8 +276,54 @@ def _people(project_id) -> list[dict]:
             r.hdel(_presence_key(project_id), *stale)
         except Exception:
             pass
+    # What a project member has set for each person's feed (fork).
+    try:
+        sets = r.hgetall(_feed_key(project_id)) or {}
+    except Exception:
+        sets = {}
+    for e in people:
+        raw_set = sets.get(e.get("id")) or sets.get(str(e.get("id")).encode())
+        if raw_set:
+            try:
+                e["set"] = json.loads(raw_set)
+            except (TypeError, ValueError):
+                pass
     people.sort(key=lambda e: (e.get("guest", False), str(e.get("name", "")).lower()))
     return people
+
+
+def _feed_key(project_id) -> str:
+    return f"live:feed:{project_id}"
+
+
+class _FeedSet(BaseModel):
+    quality: Literal["hd", "lite", "cell"] | None = None
+    relay: bool = False
+
+
+@router.post("/projects/{project_id}/live/people/{who}/feed")
+def live_set_feed(
+    project_id: uuid.UUID,
+    who: str,
+    body: _FeedSet,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Set what one person in the room gets of the program (fork): a fixed
+    quality and/or Cloudflare's relay. Nothing set means their own choice.
+    Project editors and owners only; the person's next poll picks it up."""
+    _require_enabled()
+    require_project_role(db, project_id, user, ProjectRole.editor)
+    if not re.fullmatch(r"[A-Za-z0-9-]{1,80}", who):
+        raise HTTPException(status_code=422, detail="Unknown person")
+    r = get_redis()
+    if body.quality is None and not body.relay:
+        r.hdel(_feed_key(project_id), who)
+        return {"set": None}
+    value = {"quality": body.quality, "relay": body.relay}
+    r.hset(_feed_key(project_id), who, json.dumps(value))
+    r.expire(_feed_key(project_id), 12 * 3600)
+    return {"set": value}
 
 
 @router.get("/projects/{project_id}/live/streams")
