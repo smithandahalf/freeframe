@@ -70,11 +70,16 @@ def get_source_timecode(
     Read once from the master's tags with ffprobe and kept in Redis for 30 days
     (an empty string remembers "none"), so only the first viewer waits.
     """
+    asset, media_file = _ready_media_file(db, asset_id, version_id, current_user)
+    return source_timecode(db, asset, media_file)
+
+
+def source_timecode(db, asset, media_file) -> dict:
+    """The answer for get_source_timecode, shared with share links."""
     from ..services import comment_export
     from ..services.redis_service import get_redis
     from .comments import _probe_source_timecode
 
-    asset, media_file = _ready_media_file(db, asset_id, version_id, current_user)
     fps = media_file.fps
     if asset.asset_type != AssetType.video:
         return {"start_tc": None, "fps": fps, "drop_frame": False}
