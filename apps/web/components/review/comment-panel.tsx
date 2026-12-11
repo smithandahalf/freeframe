@@ -1285,6 +1285,7 @@ export function CommentPanel({
             versionId={exportVersionId ?? currentVersion?.id}
             versionNumber={exportVersionId ? undefined : currentVersion?.version_number}
             canLookBack={canExport}
+            canMarkSent={canExport}
             onResolve={onResolve}
             onSeek={(t) => (onSeekToTimecode ?? panelSeekTo)(t, true)}
           />

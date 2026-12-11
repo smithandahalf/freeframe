@@ -30,6 +30,9 @@ class Comment(Base):
     timecode_end: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     body: Mapped[str] = mapped_column(Text, nullable=False)
     resolved: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Fork: when the note was handed to the editor (copied from the notes
+    # summary or exported as markers), so the next round shows what is new.
+    sent_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     visibility: Mapped[str] = mapped_column(String(20), default="public", server_default="public", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())

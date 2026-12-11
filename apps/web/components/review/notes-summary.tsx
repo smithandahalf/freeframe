@@ -8,7 +8,7 @@
  */
 import * as React from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { Check, ClipboardCopy, Printer, X } from "lucide-react";
+import { Check, ClipboardCopy, Printer, Send, X } from "lucide-react";
 import { api } from "@/lib/api";
 import { cn, copyToClipboard } from "@/lib/utils";
 import { useDisplayTime } from "@/lib/use-display-time";
@@ -33,6 +33,8 @@ interface NotesSummaryProps {
   canLookBack: boolean;
   onResolve: (commentId: string) => Promise<void>;
   onSeek: (time: number) => void;
+  /** Editors: mark notes as handed to the editor (or not). */
+  canMarkSent?: boolean;
 }
 
 export function NotesSummary({
@@ -46,9 +48,13 @@ export function NotesSummary({
   canLookBack,
   onResolve,
   onSeek,
+  canMarkSent = false,
 }: NotesSummaryProps) {
   const fmt = useDisplayTime();
-  const [openOnly, setOpenOnly] = React.useState(true);
+  const [show, setShow] = React.useState<"open" | "unsent" | "all">("open");
+  // Sent marks made here, shown at once (the panel's list catches up).
+  const [sentNow, setSentNow] = React.useState<Record<string, string | null>>({});
+  const [marking, setMarking] = React.useState(false);
   const [byPerson, setByPerson] = React.useState(false);
   const [copied, setCopied] = React.useState(false);
   const [busy, setBusy] = React.useState<string | null>(null);
@@ -56,9 +62,35 @@ export function NotesSummary({
   const lookKey = `${assetId}:${versionNumber}`;
   const previous = open && canLookBack && loaded?.key === lookKey ? loaded : null;
 
-  const notes = React.useMemo(() => toSummaryNotes(comments), [comments]);
+  const notes = React.useMemo(
+    () => toSummaryNotes(comments).map((n) => (n.id in sentNow ? { ...n, sentAt: sentNow[n.id] } : n)),
+    [comments, sentNow],
+  );
   const tally = counts(notes);
-  const shown = openOnly ? notes.filter((n) => !n.resolved) : notes;
+  const shown =
+    show === "open"
+      ? notes.filter((n) => !n.resolved)
+      : show === "unsent"
+        ? notes.filter((n) => !n.resolved && !n.sentAt)
+        : notes;
+  const toSend = shown.filter((n) => !n.resolved && !n.sentAt);
+
+  async function markSent(ids: string[], sent = true) {
+    if (!assetId || !versionId || ids.length === 0) return;
+    setMarking(true);
+    try {
+      const res = await api.post<{ sent_at: string | null }>(`/assets/${assetId}/comments/mark-sent`, {
+        version_id: versionId,
+        comment_ids: ids,
+        sent,
+      });
+      setSentNow((m) => ({ ...m, ...Object.fromEntries(ids.map((id) => [id, res.sent_at])) }));
+    } catch {
+      /* left as it was */
+    } finally {
+      setMarking(false);
+    }
+  }
   const title = `${assetName ?? "Notes"}${versionNumber ? ` v${versionNumber}` : ""}`;
 
   // The previous version's open notes: what the editor was asked to fix last
@@ -142,6 +174,17 @@ export function NotesSummary({
       <div className={cn("min-w-0 flex-1 text-[13px] leading-snug", n.resolved && "text-text-tertiary line-through")}>
         {withWho && <span className="font-medium text-text-primary mr-1.5">{n.who}</span>}
         <span className="whitespace-pre-wrap break-words">{n.body}</span>
+        {n.sentAt && !n.resolved && (
+          <button
+            type="button"
+            disabled={!canMarkSent || marking}
+            onClick={() => markSent([n.id], false)}
+            title={`Sent to the edit ${new Date(n.sentAt).toLocaleString()}${canMarkSent ? ". Click to unmark." : ""}`}
+            className="ml-2 inline-flex items-center rounded-full bg-accent/15 px-1.5 py-px text-[10px] font-medium text-accent no-underline align-middle"
+          >
+            Sent
+          </button>
+        )}
         {(n.replies > 0 || n.internal) && (
           <span className="ml-2 text-[11px] text-text-tertiary no-underline">
             {n.replies > 0 && `${n.replies} ${n.replies === 1 ? "reply" : "replies"}`}
@@ -175,10 +218,11 @@ export function NotesSummary({
 
           <div className="flex flex-wrap items-center gap-2 px-5 pt-3 text-[12px]">
             <Segmented
-              value={openOnly ? "open" : "all"}
-              onChange={(v) => setOpenOnly(v === "open")}
+              value={show}
+              onChange={(v) => setShow(v as typeof show)}
               options={[
                 ["open", `Open (${tally.open})`],
+                ["unsent", `Not sent yet (${tally.unsent})`],
                 ["all", `All (${notes.length})`],
               ]}
             />
@@ -232,6 +276,18 @@ export function NotesSummary({
           </div>
 
           <div className="flex items-center justify-end gap-2 border-t border-border px-5 py-3">
+            {canMarkSent && toSend.length > 0 && (
+              <button
+                type="button"
+                disabled={marking}
+                onClick={() => markSent(toSend.map((n) => n.id))}
+                title="Mark these as handed to the editor, so the next round shows only what is new"
+                className="mr-auto inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-[13px] text-text-secondary hover:bg-bg-tertiary disabled:opacity-50"
+              >
+                <Send className="h-3.5 w-3.5" />
+                Mark {toSend.length} as sent to edit
+              </button>
+            )}
             {canLookBack && assetId && versionId && (
               <a
                 href={`/report/${assetId}?version=${versionId}`}

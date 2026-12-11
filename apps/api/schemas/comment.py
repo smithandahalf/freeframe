@@ -118,6 +118,7 @@ class CommentResponse(BaseModel):
     body: str
     resolved: bool
     visibility: str = "public"
+    sent_at: Optional[datetime] = None
     created_at: datetime
     updated_at: datetime
     author: Optional[AuthorInfo] = None

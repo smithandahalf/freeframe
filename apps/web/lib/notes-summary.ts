@@ -11,6 +11,8 @@ export interface SummaryNote {
   replies: number
   resolved: boolean
   internal: boolean
+  /** When it was handed to the editor, if it has been. */
+  sentAt: string | null
 }
 
 interface NoteLike {
@@ -19,6 +21,7 @@ interface NoteLike {
   timecode_start: number | null
   body: string
   resolved: boolean
+  sent_at?: string | null
   visibility: string
   deleted_at?: string | null
   author?: { name: string } | null
@@ -37,6 +40,7 @@ export function toSummaryNotes(comments: NoteLike[]): SummaryNote[] {
       replies: c.replies?.length ?? 0,
       resolved: c.resolved,
       internal: c.visibility === 'internal',
+      sentAt: c.sent_at ?? null,
     }))
     .sort(byTime)
 }
@@ -64,6 +68,7 @@ export function counts(notes: SummaryNote[]) {
     open: notes.filter((n) => !n.resolved).length,
     done: notes.filter((n) => n.resolved).length,
     people: new Set(notes.map((n) => n.who)).size,
+    unsent: notes.filter((n) => !n.resolved && !n.sentAt).length,
   }
 }
 

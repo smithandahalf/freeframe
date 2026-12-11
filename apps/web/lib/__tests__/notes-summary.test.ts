@@ -18,7 +18,7 @@ describe('notes summary', () => {
   })
 
   it('counts open, done and people', () => {
-    expect(counts(notes)).toEqual({ open: 2, done: 1, people: 2 })
+    expect(counts(notes)).toEqual({ open: 2, done: 1, people: 2, unsent: 2 })
   })
 
   it('groups busiest person first', () => {
