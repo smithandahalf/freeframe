@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button'
 import { Avatar } from '@/components/shared/avatar'
 import { EmptyState } from '@/components/shared/empty-state'
 import { startDragStack, type DragStackItem } from '@/lib/drag-stack'
+import { useTouchDrag, type TouchDragPayload } from '@/lib/touch-drag'
 import { ColumnGrip, listColumnVars, useListColumns } from '@/lib/list-columns'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { Badge } from '@/components/shared/badge'
@@ -323,6 +324,25 @@ export function AssetGrid({
   // List view: each kind's group can fold away under its header line.
   // List view column widths, dragged at the header dividers.
   const listColumns = useListColumns()
+  // Phones and tablets: hold an item, then drag it onto a folder (lib/touch-drag).
+  const touchDrag = useTouchDrag(!shareMode && !!onDropToFolder, (folderId, p) =>
+    onDropToFolder?.(folderId, p.assetIds, p.folderIds),
+  )
+  // What a held item carries: the whole selection if it is part of it.
+  const carry = (kind: 'asset' | 'folder', id: string): TouchDragPayload => {
+    const inSelection = kind === 'asset' ? selectedAssetIds.has(id) : selectedFolderIds.has(id)
+    const assetIds = inSelection ? Array.from(selectedAssetIds) : kind === 'asset' ? [id] : []
+    const folderIds = inSelection ? Array.from(selectedFolderIds) : kind === 'folder' ? [id] : []
+    const n = assetIds.length + folderIds.length
+    const one = kind === 'asset' ? filtered.find((a) => a.id === id) : undefined
+    const folderName = kind === 'folder' ? folders?.find((f) => f.id === id)?.name : undefined
+    return {
+      assetIds,
+      folderIds,
+      label: n > 1 ? `${n} items` : (one?.name ?? folderName ?? '1 item'),
+      thumbnail: n === 1 && one ? (one as { thumbnail_url?: string | null }).thumbnail_url ?? null : null,
+    }
+  }
   // Status picked in the list, shown at once while the change is saved.
   const [statusNow, setStatusNow] = React.useState<Record<string, AssetStatus>>({})
   const changeStatus = onAssetStatusChange
@@ -678,6 +698,8 @@ export function AssetGrid({
               return (
                 <div
                   key={folder.id}
+                  data-drop-folder={folder.id}
+                  {...touchDrag(() => carry('folder', folder.id))}
                   className={cn(
                     'group/folder relative',
                     isFolderSelected && 'ring-2 ring-accent rounded-lg',
@@ -745,6 +767,7 @@ export function AssetGrid({
           {filtered.map((asset) => (
             <div
               key={asset.id}
+              {...touchDrag(() => carry('asset', asset.id))}
               className={cn(
                 'rounded-lg transition-all cursor-pointer',
                 selectedAssetId === asset.id && 'ring-2 ring-accent ring-offset-1 ring-offset-bg-primary',
@@ -899,6 +922,8 @@ export function AssetGrid({
                 {(folderMenu) => (
               <ContextMenuArea items={selectionMenuFor('folder', folder.id) ?? folderMenu}>
               <div
+                data-drop-folder={folder.id}
+                {...touchDrag(() => carry('folder', folder.id))}
                 className={cn(
                   LIST_ROW,
                   folderIndex === folders!.length - 1 && LIST_ROW_LAST,
@@ -1028,6 +1053,7 @@ export function AssetGrid({
             return (
               <ContextMenuArea key={asset.id} items={selectionMenuFor('asset', asset.id) ?? assetMenu}>
               <div
+                {...touchDrag(() => carry('asset', asset.id))}
                 onClick={(e) => handleAssetClick(asset, e)}
                 onMouseDown={suppressShiftTextSelection}
                 onDoubleClick={() => onAssetOpen?.(asset)}
