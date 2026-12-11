@@ -90,6 +90,8 @@ interface AssetGridProps {
   /** With this, Download opens a submenu of what the asset can be downloaded as. */
   loadAssetDownloadOptions?: (asset: Asset) => Promise<DownloadOption[] | null>
   onAssetRename?: (asset: Asset) => void
+  /** Editors: put assets in a hand-picked collection (the page shows the picker). */
+  onAddToCollection?: (assetIds: string[]) => void
   onAssetDelete?: (asset: Asset) => void
   /** Actions rendered on the right side of the navigator bar */
   actions?: React.ReactNode
@@ -247,6 +249,7 @@ export function AssetGrid({
   onAssetDownload,
   loadAssetDownloadOptions,
   onAssetRename,
+  onAddToCollection,
   onAssetDelete,
   actions,
   selectionShortcuts = false,
