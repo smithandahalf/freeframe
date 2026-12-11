@@ -19,7 +19,8 @@ import {
   UserSquare,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { LIST_FIELDS, useViewStore, visibleListFields, type ListField } from '@/stores/view-store'
+import { useViewStore } from '@/stores/view-store'
+import { LIST_FIELDS, visibleListFields, type ListField } from '@/lib/list-fields'
 
 const FIELD_INFO: Record<ListField, { label: string; icon: React.ElementType }> = {
   status: { label: 'Status', icon: CircleDot },
