@@ -123,7 +123,14 @@ const LIST_ROW_LAST = 'border-transparent'
 const LIST_LEAD =
   'sticky left-0 z-[1] -ml-2 pl-2 flex items-center gap-3 self-stretch [flex:var(--ff-lead-flex)] min-w-[var(--ff-lead-min)]'
 // Its own background, so fields scroll under it; it follows the row's hover.
-const LIST_LEAD_BG = 'bg-bg-primary transition-colors group-hover:bg-bg-hover'
+const LIST_LEAD_BG =
+  'bg-bg-primary transition-colors group-hover:bg-bg-hover group-data-[drop=on]:!bg-[var(--list-drop)]'
+// Dropping onto a row (Frame.io): the whole row fills with the accent, Name
+// included, with no outline. Solid, so the pinned Name block can match it.
+const LIST_DROP =
+  '[--list-drop:color-mix(in_srgb,var(--accent)_32%,var(--bg-primary))] !bg-[var(--list-drop)] !border-transparent'
+// What is being carried fades, as Frame.io does.
+const LIST_CARRIED = 'opacity-40'
 const LIST_FIELD_LABEL: Record<ListField, string> = {
   status: 'Status',
   date: 'Date Uploaded',
@@ -347,6 +354,8 @@ export function AssetGrid({
   const [stackLoading, setStackLoading] = React.useState(false)
   const [unstackingId, setUnstackingId] = React.useState<string | null>(null)
   const [dragOverTargetId, setDragOverTargetId] = React.useState<string | null>(null)
+  // The list rows being dragged (asset and folder ids), to fade them.
+  const [carried, setCarried] = React.useState<Set<string>>(() => new Set())
   // List view: each kind's group can fold away under its header line.
   // List view column widths, dragged at the header dividers.
   const listColumns = useListColumns()
@@ -419,7 +428,22 @@ export function AssetGrid({
       ...assetIds.filter((id) => !(grabbed.kind === 'asset' && id === grabbed.id)).map((id) => asItem('asset', id)),
     ]
     startDragStack(e, [asItem(grabbed.kind, grabbed.id), ...rest])
+    setCarried(new Set([...assetIds, ...folderIds, grabbed.id]))
   }
+  const endCarry = () => {
+    setCarried((cur) => (cur.size ? new Set() : cur))
+    setDragOverTargetId(null)
+  }
+  // Grid cards and drops elsewhere end a drag too.
+  React.useEffect(() => {
+    const end = () => setCarried((cur) => (cur.size ? new Set() : cur))
+    window.addEventListener('dragend', end)
+    window.addEventListener('drop', end)
+    return () => {
+      window.removeEventListener('dragend', end)
+      window.removeEventListener('drop', end)
+    }
+  }, [])
 
   // Clear selection when share mode changes
   React.useEffect(() => {
@@ -968,8 +992,11 @@ export function AssetGrid({
                   LIST_ROW,
                   folderIndex === folders!.length - 1 && LIST_ROW_LAST,
                   isFolderSelected && 'bg-accent/5',
-                  dragOverTargetId === folder.id && 'ring-2 ring-inset ring-accent bg-accent/10',
+                  dragOverTargetId === folder.id && LIST_DROP,
+                  carried.has(folder.id) && LIST_CARRIED,
                 )}
+                data-drop={dragOverTargetId === folder.id ? 'on' : undefined}
+                onDragEnd={endCarry}
                 onClick={(e) => {
                   if (handleModifierClick('folder', folder.id, e)) return
                   rangeAnchorRef.current = itemKey('folder', folder.id)
@@ -1142,8 +1169,11 @@ export function AssetGrid({
                   LIST_ROW,
                   assetIndex === filtered.length - 1 && LIST_ROW_LAST,
                   selectedAssetId === asset.id ? 'bg-accent/10' : selectedAssetIds.has(asset.id) && 'bg-accent/5',
-                  dragOverTargetId === asset.id && 'ring-2 ring-inset ring-accent bg-accent/10',
+                  dragOverTargetId === asset.id && LIST_DROP,
+                  carried.has(asset.id) && LIST_CARRIED,
                 )}
+                data-drop={dragOverTargetId === asset.id ? 'on' : undefined}
+                onDragEnd={endCarry}
               >
                 <div className={cn(LIST_LEAD, LIST_LEAD_BG)}>
                   <ListCheckbox
