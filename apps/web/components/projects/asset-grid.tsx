@@ -11,6 +11,7 @@ import { Avatar } from '@/components/shared/avatar'
 import { EmptyState } from '@/components/shared/empty-state'
 import { startDragStack, type DragStackItem } from '@/lib/drag-stack'
 import { useTouchDrag, type TouchDragPayload } from '@/lib/touch-drag'
+import { FieldsPopover } from '@/components/projects/fields-popover'
 import { ColumnGrip, listColumnVars, useListColumns } from '@/lib/list-columns'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { Badge } from '@/components/shared/badge'
@@ -23,7 +24,7 @@ import { SelectionMenuItems, type SelectionActions } from './menus/selection-men
 import { AppearancePopover } from './appearance-popover'
 import { SortPopover } from './sort-popover'
 import { MoveToDialog } from './move-to-dialog'
-import { useViewStore } from '@/stores/view-store'
+import { useViewStore, visibleListFields, type ListField } from '@/stores/view-store'
 import { sortAssets } from '@/lib/sort-assets'
 import type { AssetStatus, Asset, DownloadOption, User, Folder, FolderTreeNode } from '@/types'
 import type { Collected } from '@/lib/upload-folder-walk'
@@ -115,6 +116,29 @@ const LIST_ROW =
   // Frame.io's groups are set apart by space, not a rule.
   'group mx-1 flex h-10 items-center gap-3 rounded-md border-b border-[var(--list-rule)] px-2 transition-colors hover:border-transparent hover:bg-bg-hover cursor-pointer'
 const LIST_ROW_LAST = 'border-transparent'
+// Checkbox, picture and Name: one block that stays at the left edge while the
+// fields scroll sideways. It is as wide as Name plus the 62 px before it.
+const LIST_LEAD =
+  'sticky left-0 z-[1] -ml-2 pl-2 flex items-center gap-3 self-stretch [flex:var(--ff-lead-flex)] min-w-[var(--ff-lead-min)]'
+// Its own background, so fields scroll under it; it follows the row's hover.
+const LIST_LEAD_BG = 'bg-bg-primary transition-colors group-hover:bg-bg-hover'
+const LIST_FIELD_LABEL: Record<ListField, string> = {
+  status: 'Status',
+  date: 'Date Uploaded',
+  uploader: 'Uploader',
+  comments: 'Comments',
+  size: 'File Size',
+  version: 'Version',
+}
+// Each field's cell, header and rows alike (full class names, for Tailwind).
+const LIST_FIELD_CELL: Record<ListField, string> = {
+  status: 'hidden sm:block w-[var(--ff-status)] shrink-0 whitespace-nowrap',
+  date: 'hidden sm:block w-[var(--ff-date)] shrink-0 whitespace-nowrap',
+  uploader: 'hidden sm:block w-[var(--ff-uploader)] shrink-0 whitespace-nowrap',
+  comments: 'hidden sm:block w-[var(--ff-comments)] shrink-0 whitespace-nowrap',
+  size: 'hidden sm:block w-[var(--ff-size)] shrink-0 whitespace-nowrap text-right',
+  version: 'hidden sm:block w-[var(--ff-version)] shrink-0 whitespace-nowrap text-center',
+}
 
 function ListDash() {
   return <span className="text-text-tertiary/60">—</span>
@@ -138,7 +162,7 @@ function ListStatus({
   const pill = <Badge status={status} className="text-[11px]" />
   return (
     <div
-      className="hidden md:flex w-[var(--ff-status)] shrink-0 items-center"
+      className="hidden sm:flex w-[var(--ff-status)] shrink-0 items-center"
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
       onMouseDown={(e) => e.stopPropagation()}
@@ -183,7 +207,7 @@ function ListDate({ iso }: { iso: string }) {
   const d = new Date(iso)
   const ok = !Number.isNaN(d.getTime())
   return (
-    <div className="hidden lg:block w-[var(--ff-date)] shrink-0 overflow-hidden text-ellipsis text-[13px] text-text-secondary tabular-nums whitespace-nowrap">
+    <div className="hidden sm:block w-[var(--ff-date)] shrink-0 overflow-hidden text-ellipsis text-[13px] text-text-secondary tabular-nums whitespace-nowrap">
       {ok ? (
         <>
           {d.toLocaleDateString('en-US', { month: '2-digit', day: '2-digit', year: 'numeric' })}
@@ -413,7 +437,11 @@ export function AssetGrid({
     showUploader,
     sortKey,
     sortDirection,
+    listFieldOrder,
+    listFieldsHidden,
   } = useViewStore()
+  // The list's columns after Name, as the Fields menu orders and shows them.
+  const fields = visibleListFields(listFieldOrder, listFieldsHidden, showUploader, showFileSize)
 
   // Where a shift-click range starts: the last item clicked or toggled, as an
   // `itemKey`, since folders and assets share one range.
@@ -669,6 +697,8 @@ export function AssetGrid({
           {/* Left group: Appearance + Fields + Sort */}
           <AppearancePopover />
 
+          {layout === 'list' && <FieldsPopover />}
+
           <div className="h-4 w-px bg-border mx-0.5" />
 
           <SortPopover />
@@ -850,47 +880,33 @@ export function AssetGrid({
         /* Frame.io's list: no box, a quiet header in plain words, a group
            line per kind with its count, tall rows with a 16:9 picture, a
            divider after the name, and the date written out. */
-        <div className="-mx-2 overflow-x-auto" data-list-columns style={listColumnVars(listColumns)}>
+        <div
+          className="-mx-2 overflow-x-auto"
+          data-list-columns
+          data-list-fields={fields.join(',')}
+          style={listColumnVars(listColumns, fields)}
+        >
         {/* As wide as the columns need: past the window, the list scrolls
             sideways rather than squeezing a column (lib/list-columns). */}
         <div style={{ minWidth: "var(--ff-row-min)" }}>
           {/* Column headers */}
           <div className="mx-1 flex h-9 items-center gap-3 border-b border-[var(--list-rule)] px-2 text-[13px] text-text-tertiary">
-            <div className="w-4 shrink-0" />
-            <div className="w-[34px] shrink-0" />
-            {/* Drag a divider to widen or narrow a column (lib/list-columns). */}
-            <div className="relative [flex:var(--ff-name-flex)] min-w-[var(--ff-name-min)] self-stretch flex items-center border-r border-[var(--list-rule)]">
-              Name
-              <ColumnGrip col="name" label="Name" />
-            </div>
-            <div className="relative hidden md:block w-[var(--ff-status)] shrink-0 whitespace-nowrap">
-              Status
-              <ColumnGrip col="status" label="Status" />
-            </div>
-            <div className="relative hidden lg:block w-[var(--ff-date)] shrink-0 whitespace-nowrap">
-              Date Uploaded
-              <ColumnGrip col="date" label="Date Uploaded" />
-            </div>
-            {showUploader && (
-              <div className="relative hidden md:block w-[var(--ff-uploader)] shrink-0 whitespace-nowrap">
-                Uploader
-                <ColumnGrip col="uploader" label="Uploader" />
+            {/* Checkbox, picture and Name stay put while the fields scroll
+                sideways, as in Frame.io. Drag a divider to resize. */}
+            <div className={cn(LIST_LEAD, 'bg-bg-primary')}>
+              <div className="w-4 shrink-0" />
+              <div className="w-[34px] shrink-0" />
+              <div className="relative min-w-0 flex-1 self-stretch flex items-center border-r border-[var(--list-rule)]">
+                Name
+                <ColumnGrip col="name" label="Name" />
               </div>
-            )}
-            <div className="relative hidden xl:block w-[var(--ff-comments)] shrink-0 whitespace-nowrap">
-              Comments
-              <ColumnGrip col="comments" label="Comments" />
             </div>
-            {showFileSize && (
-              <div className="relative hidden sm:block w-[var(--ff-size)] shrink-0 whitespace-nowrap text-right">
-                File Size
-                <ColumnGrip col="size" label="File Size" />
+            {fields.map((f) => (
+              <div key={f} className={cn('relative', LIST_FIELD_CELL[f])}>
+                {LIST_FIELD_LABEL[f]}
+                <ColumnGrip col={f} label={LIST_FIELD_LABEL[f]} />
               </div>
-            )}
-            <div className="relative hidden md:block w-[var(--ff-version)] shrink-0 whitespace-nowrap text-center">
-              Version
-              <ColumnGrip col="version" label="Version" />
-            </div>
+            ))}
             <div className="w-8 shrink-0" />
             <div className="w-8 shrink-0" />
           </div>
@@ -974,28 +990,31 @@ export function AssetGrid({
                   } catch {}
                 }}
               >
-                <ListCheckbox checked={isFolderSelected} onClick={(e) => handleFolderCheckbox(folder.id, e)} label={`Select ${folder.name}`} />
-                <div className="h-6 w-[34px] shrink-0 rounded-[3px] bg-bg-tertiary flex items-center justify-center">
-                  <FolderIcon className="h-3.5 w-3.5 text-text-tertiary/70" />
+                <div className={cn(LIST_LEAD, LIST_LEAD_BG)}>
+                  <ListCheckbox checked={isFolderSelected} onClick={(e) => handleFolderCheckbox(folder.id, e)} label={`Select ${folder.name}`} />
+                  <div className="h-6 w-[34px] shrink-0 rounded-[3px] bg-bg-tertiary flex items-center justify-center">
+                    <FolderIcon className="h-3.5 w-3.5 text-text-tertiary/70" />
+                  </div>
+                  {/* Name, then the divider Frame.io draws after it */}
+                  <div className="min-w-0 flex-1 self-stretch flex items-center pr-4 border-r border-[var(--list-rule)]">
+                    <p
+                      className="text-[13px] text-text-primary truncate"
+                      title={`${folder.name} · ${folder.item_count ?? 0} item${(folder.item_count ?? 0) !== 1 ? 's' : ''}`}
+                    >
+                      {folder.name}
+                    </p>
+                  </div>
                 </div>
 
-                {/* Name, then the divider Frame.io draws after it */}
-                <div className="[flex:var(--ff-name-flex)] min-w-[var(--ff-name-min)] self-stretch flex items-center pr-4 border-r border-[var(--list-rule)]">
-                  <p
-                    className="text-[13px] text-text-primary truncate"
-                    title={`${folder.name} · ${folder.item_count ?? 0} item${(folder.item_count ?? 0) !== 1 ? 's' : ''}`}
-                  >
-                    {folder.name}
-                  </p>
-                </div>
-
-                <div className="hidden md:block w-[var(--ff-status)] shrink-0"><ListDash /></div>
-                <ListDate iso={folder.created_at} />
-
-                {showUploader && <div className="hidden md:block w-[var(--ff-uploader)] shrink-0"><ListDash /></div>}
-                <div className="hidden xl:block w-[var(--ff-comments)] shrink-0"><ListDash /></div>
-                {showFileSize && <div className="hidden sm:block w-[var(--ff-size)] shrink-0 text-right"><ListDash /></div>}
-                <div className="hidden md:block w-[var(--ff-version)] shrink-0 text-center"><ListDash /></div>
+                {fields.map((f) =>
+                  f === 'date' ? (
+                    <ListDate key={f} iso={folder.created_at} />
+                  ) : (
+                    <div key={f} className={LIST_FIELD_CELL[f]}>
+                      <ListDash />
+                    </div>
+                  ),
+                )}
 
                 {/* Assignee placeholder — keeps column alignment */}
                 <div className="w-8 shrink-0" />
@@ -1105,53 +1124,72 @@ export function AssetGrid({
                   dragOverTargetId === asset.id && 'ring-2 ring-inset ring-accent bg-accent/10',
                 )}
               >
-                <ListCheckbox
-                  checked={selectedAssetIds.has(asset.id)}
-                  onClick={(e) => { e.stopPropagation(); handleAssetCheckbox(asset.id, e) }}
-                  label={`Select ${asset.name}`}
-                />
-                <div className="h-6 w-[34px] shrink-0 rounded-[3px] bg-bg-tertiary overflow-hidden flex items-center justify-center">
-                  {thumb ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={thumb} alt="" className="h-full w-full object-cover" loading="lazy" />
-                  ) : (
-                    <TypeIcon className="h-3.5 w-3.5 text-text-tertiary/70" />
-                  )}
-                </div>
-                {/* Name, then the divider */}
-                <div className="[flex:var(--ff-name-flex)] min-w-[var(--ff-name-min)] self-stretch flex items-center pr-4 border-r border-[var(--list-rule)]">
-                  <p className="text-[13px] text-text-primary truncate" title={asset.name}>{asset.name}</p>
-                </div>
-                <ListStatus
-                  status={statusNow[asset.id] ?? asset.status}
-                  onChange={changeStatus && !shareMode ? (st) => changeStatus(asset, st) : undefined}
-                />
-                <ListDate iso={asset.created_at} />
-                {showUploader && (
-                  <div className="hidden md:block w-[var(--ff-uploader)] shrink-0">
-                    {author ? (
-                      <span className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-bg-tertiary py-px pl-px pr-2 text-[12px] text-text-secondary">
-                        <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-accent/80 text-[8px] font-semibold text-white">
-                          {initials(author)}
-                        </span>
-                        <span className="truncate">{author}</span>
-                      </span>
+                <div className={cn(LIST_LEAD, LIST_LEAD_BG)}>
+                  <ListCheckbox
+                    checked={selectedAssetIds.has(asset.id)}
+                    onClick={(e) => { e.stopPropagation(); handleAssetCheckbox(asset.id, e) }}
+                    label={`Select ${asset.name}`}
+                  />
+                  <div className="h-6 w-[34px] shrink-0 rounded-[3px] bg-bg-tertiary overflow-hidden flex items-center justify-center">
+                    {thumb ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={thumb} alt="" className="h-full w-full object-cover" loading="lazy" />
                     ) : (
-                      <ListDash />
+                      <TypeIcon className="h-3.5 w-3.5 text-text-tertiary/70" />
                     )}
                   </div>
-                )}
-                <div className="hidden xl:block w-[var(--ff-comments)] shrink-0 text-[13px] text-text-secondary tabular-nums">
-                  {asset.comment_count ? asset.comment_count : <ListDash />}
-                </div>
-                {showFileSize && (
-                  <div className="hidden sm:block w-[var(--ff-size)] shrink-0 text-right text-[13px] text-text-secondary tabular-nums">
-                    {fileSize ? formatBytes(fileSize) : <ListDash />}
+                  {/* Name, then the divider */}
+                  <div className="min-w-0 flex-1 self-stretch flex items-center pr-4 border-r border-[var(--list-rule)]">
+                    <p className="text-[13px] text-text-primary truncate" title={asset.name}>{asset.name}</p>
                   </div>
-                )}
-                <div className="hidden md:block w-[var(--ff-version)] shrink-0 text-center text-[13px] text-text-secondary tabular-nums">
-                  {versionCount ? `v${versionCount}` : 'v1'}
                 </div>
+                {fields.map((f) => {
+                  switch (f) {
+                    case 'status':
+                      return (
+                        <ListStatus
+                          key={f}
+                          status={statusNow[asset.id] ?? asset.status}
+                          onChange={changeStatus && !shareMode ? (st) => changeStatus(asset, st) : undefined}
+                        />
+                      )
+                    case 'date':
+                      return <ListDate key={f} iso={asset.created_at} />
+                    case 'uploader':
+                      return (
+                        <div key={f} className={LIST_FIELD_CELL[f]}>
+                          {author ? (
+                            <span className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-bg-tertiary py-px pl-px pr-2 text-[12px] text-text-secondary">
+                              <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-accent/80 text-[8px] font-semibold text-white">
+                                {initials(author)}
+                              </span>
+                              <span className="truncate">{author}</span>
+                            </span>
+                          ) : (
+                            <ListDash />
+                          )}
+                        </div>
+                      )
+                    case 'comments':
+                      return (
+                        <div key={f} className={cn(LIST_FIELD_CELL[f], 'text-[13px] text-text-secondary tabular-nums')}>
+                          {asset.comment_count ? asset.comment_count : <ListDash />}
+                        </div>
+                      )
+                    case 'size':
+                      return (
+                        <div key={f} className={cn(LIST_FIELD_CELL[f], 'text-[13px] text-text-secondary tabular-nums')}>
+                          {fileSize ? formatBytes(fileSize) : <ListDash />}
+                        </div>
+                      )
+                    case 'version':
+                      return (
+                        <div key={f} className={cn(LIST_FIELD_CELL[f], 'text-[13px] text-text-secondary tabular-nums')}>
+                          {versionCount ? `v${versionCount}` : 'v1'}
+                        </div>
+                      )
+                  }
+                })}
                 {/* Assignee */}
                 <div className="w-8 shrink-0 flex justify-center">
                   {assignee && <Avatar src={assignee.avatar_url} name={assignee.name} color={assignee.avatar_color} size="sm" />}
