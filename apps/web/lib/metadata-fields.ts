@@ -34,8 +34,11 @@ export const OP_LABELS: Record<RuleOp, string> = {
 }
 
 /** The conditions that make sense for a kind of field. */
-export function opsFor(kind: MetadataFieldType | 'status' | 'asset_type' | 'name' | 'rating'): RuleOp[] {
+export function opsFor(kind: MetadataFieldType | 'status' | 'asset_type' | 'name' | 'rating' | 'uploaded_days' | 'duration'): RuleOp[] {
   switch (kind) {
+    case 'uploaded_days':
+    case 'duration':
+      return ['lt', 'gt']
     case 'status':
     case 'asset_type':
       return ['is', 'is_not']

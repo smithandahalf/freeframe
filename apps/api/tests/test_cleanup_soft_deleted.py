@@ -453,7 +453,9 @@ def test_gc_covers_all_inbound_fks_to_purged_tables():
         # a verdict outlives its link: `_purge_share_link` nulls it rather than deleting it
         ("approvals", "share_link_id"),
         # -> collections.id
-        ("collection_shares", "collection_id"),
+        ("collection_shares", "collection_id"), ("collection_items", "collection_id"),
+        # -> assets.id (hand-picked collections, fork)
+        ("collection_items", "asset_id"),
         # -> metadata_fields.id
         ("asset_metadata", "field_id"),
     }

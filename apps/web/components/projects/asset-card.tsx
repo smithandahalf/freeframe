@@ -45,6 +45,7 @@ interface AssetCardProps {
   onDrop?: (e: React.DragEvent) => void
   onShare?: () => void
   onManageStack?: () => void
+  onAddToCollection?: () => void
   /** `rendition` is a DownloadOption id; left out, the server picks. */
   onDownload?: (rendition?: string) => void
   /** With this, Download opens a submenu of what the asset can be downloaded as. */
@@ -83,6 +84,7 @@ export function AssetCard({
   onDrop,
   onShare,
   onManageStack,
+  onAddToCollection,
   onDownload,
   loadDownloadOptions,
   onRename,
@@ -106,6 +108,7 @@ export function AssetCard({
       asset={asset}
       onShare={onShare}
       onManageStack={(versionCount ?? 1) > 1 ? onManageStack : undefined}
+      onAddToCollection={onAddToCollection}
       onDownload={onDownload}
       loadDownloadOptions={loadDownloadOptions}
       onRename={onRename}

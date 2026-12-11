@@ -22,6 +22,7 @@ import {
   Settings,
   ListFilter,
   Radio,
+  FolderHeart,
 } from "lucide-react";
 import { cn, formatRelativeTime, formatBytes } from "@/lib/utils";
 import { api, ApiError } from "@/lib/api";
@@ -47,6 +48,7 @@ import { useComments } from "@/hooks/use-comments";
 import { useFolders, useTrash } from "@/hooks/use-folders";
 import { useShareLinks } from "@/hooks/use-share-links";
 import { FolderTree } from "@/components/projects/folder-tree";
+import { AddToCollectionDialog } from "@/components/projects/add-to-collection-dialog";
 import { ShareLinksTable } from "@/components/projects/share-links-table";
 import { UploadLinksSection } from "@/components/projects/upload-links-section";
 import { BackgroundMenu } from "@/components/projects/background-menu";
@@ -68,6 +70,7 @@ import type {
   User,
   Folder,
   ShareLink,
+  Collection,
 } from "@/types";
 
 export default function ProjectDetailPage() {
@@ -85,6 +88,12 @@ export default function ProjectDetailPage() {
     "comments",
   );
   const { rightPanelOpen } = useViewStore();
+  // Assets on their way into a hand-picked collection (the picker is open).
+  const [collectAssetIds, setCollectAssetIds] = React.useState<string[] | null>(null);
+  const { data: collections } = useSWR<Collection[]>(
+    projectId ? `/projects/${projectId}/collections` : null,
+    (k: string) => api.get<Collection[]>(k),
+  );
   // Each project opens in the view it was left in (stores/view-store).
   const setActiveProject = useViewStore((s) => s.setActiveProject);
   React.useEffect(() => {
@@ -606,6 +615,38 @@ export default function ProjectDetailPage() {
           />
         </div>
 
+        {/* Collections (fork): hand-picked groups and saved rules, as in
+            Frame.io's project sidebar. */}
+        <div className="px-3 py-2 border-t border-border">
+          <div className="flex items-center justify-between px-2 mb-1">
+            <Link
+              href={`/projects/${projectId}/collections`}
+              className="text-2xs font-semibold text-text-tertiary uppercase tracking-wider hover:text-text-secondary"
+            >
+              Collections
+            </Link>
+          </div>
+          {(collections ?? []).slice(0, 12).map((c) => (
+            <Link
+              key={c.id}
+              href={`/projects/${projectId}/collections?c=${c.id}`}
+              className="flex h-7 items-center gap-2 rounded-md px-2 text-[13px] text-text-secondary hover:bg-bg-hover hover:text-text-primary"
+            >
+              <FolderHeart className="h-3.5 w-3.5 shrink-0 text-text-tertiary" />
+              <span className="min-w-0 flex-1 truncate">{c.name}</span>
+              <span className="text-[11px] tabular-nums text-text-tertiary">{c.asset_count ?? ""}</span>
+            </Link>
+          ))}
+          {collections && collections.length === 0 && (
+            <Link
+              href={`/projects/${projectId}/collections`}
+              className="block px-2 py-1 text-xs text-text-tertiary hover:text-text-secondary"
+            >
+              New collection…
+            </Link>
+          )}
+        </div>
+
         {/* Share Links section — only visible to owner/editor */}
         {canSeeShareLinks && <div className="px-3 py-2 border-t border-border">
           <div className="w-full flex items-center justify-between px-2 mb-1">
@@ -951,6 +992,7 @@ export default function ProjectDetailPage() {
               }}
               loadAssetDownloadOptions={(asset) => fetchAssetDownloadOptions(asset.id)}
               onAssetRename={(asset) => setAssetToRename(asset as AssetResponse)}
+              onAddToCollection={canUpload ? (ids) => setCollectAssetIds(ids) : undefined}
               onAssetStatusChange={
                 canUpload
                   ? async (asset, status) => {
@@ -1362,6 +1404,12 @@ export default function ProjectDetailPage() {
           )}
         </div>
       )}
+
+      <AddToCollectionDialog
+        projectId={projectId}
+        assetIds={collectAssetIds}
+        onOpenChange={(o) => !o && setCollectAssetIds(null)}
+      />
 
       {/* Create folder dialog */}
       <NameDialog

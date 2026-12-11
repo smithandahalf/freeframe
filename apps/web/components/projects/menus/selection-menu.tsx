@@ -1,13 +1,15 @@
 'use client'
 
 import * as React from 'react'
-import { Download, FolderInput, Share2, Trash2 } from 'lucide-react'
+import { Download, FolderInput, Share2, Trash2, FolderHeart } from 'lucide-react'
 import { MenuAction, MenuLabel, MenuSeparator } from '@/components/shared/item-menu'
 
 export interface SelectionActions {
   onShare?: () => void
   onDownload?: () => void
   onMove?: () => void
+  /** Fork: put the selected assets in a hand-picked collection. */
+  onAddToCollection?: () => void
   onDelete?: () => void
 }
 
@@ -15,7 +17,7 @@ export interface SelectionActions {
  * Right-click on an item inside a selection of several: the selection bar's
  * actions, for everything selected rather than the one item under the pointer.
  */
-export function SelectionMenuItems({ count, onShare, onDownload, onMove, onDelete }: SelectionActions & { count: number }) {
+export function SelectionMenuItems({ count, onShare, onDownload, onMove, onAddToCollection, onDelete }: SelectionActions & { count: number }) {
   return (
     <>
       <MenuLabel>{count} items selected</MenuLabel>
@@ -32,6 +34,11 @@ export function SelectionMenuItems({ count, onShare, onDownload, onMove, onDelet
       {onMove && (
         <MenuAction icon={FolderInput} onSelect={onMove}>
           Move to…
+        </MenuAction>
+      )}
+      {onAddToCollection && (
+        <MenuAction icon={FolderHeart} onSelect={onAddToCollection}>
+          Add to Collection…
         </MenuAction>
       )}
       {onDelete && (

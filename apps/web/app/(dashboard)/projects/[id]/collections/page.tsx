@@ -6,7 +6,7 @@
  * see the assets it matches right now; editors create, edit and delete views.
  */
 import * as React from "react";
-import { useParams } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
 import useSWR from "swr";
 import Link from "next/link";
 import * as Dialog from "@radix-ui/react-dialog";
@@ -33,15 +33,19 @@ const BUILTINS: { id: string; label: string }[] = [
   { id: "asset_type", label: "Type" },
   { id: "name", label: "Name" },
   { id: "rating", label: "Rating" },
+  { id: "uploaded_days", label: "Uploaded (days ago)" },
+  { id: "duration", label: "Length (seconds)" },
 ];
 const pretty = (s: string) => s.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
 
-type Kind = MetadataFieldType | "status" | "asset_type" | "name" | "rating";
+type Kind = MetadataFieldType | "status" | "asset_type" | "name" | "rating" | "uploaded_days" | "duration";
 
 function kindOf(fieldKey: string, fields: MetadataField[]): { kind: Kind; options: string[] } {
   if (fieldKey === "status") return { kind: "status", options: STATUSES };
   if (fieldKey === "asset_type") return { kind: "asset_type", options: TYPES };
-  if (fieldKey === "name" || fieldKey === "rating") return { kind: fieldKey, options: [] };
+  if (fieldKey === "name" || fieldKey === "rating" || fieldKey === "uploaded_days" || fieldKey === "duration") {
+    return { kind: fieldKey, options: [] };
+  }
   const f = fields.find((x) => `field:${x.id}` === fieldKey);
   return { kind: (f?.field_type ?? "text") as Kind, options: ((f?.options ?? []) as string[]) };
 }
@@ -89,7 +93,12 @@ function ConditionRow({
         </select>
       );
     } else {
-      const type = kind === "number" || kind === "rating" ? "number" : kind === "date" ? "date" : "text";
+      const type =
+        kind === "number" || kind === "rating" || kind === "uploaded_days" || kind === "duration"
+          ? "number"
+          : kind === "date"
+            ? "date"
+            : "text";
       valueInput = (
         <input
           type={type}
@@ -144,6 +153,8 @@ function ViewEditor({
   const [name, setName] = React.useState(view?.name ?? "");
   const [match, setMatch] = React.useState<"all" | "any">(initial.match);
   const [conditions, setConditions] = React.useState<RuleCondition[]>(initial.conditions);
+  // New collections: hand-picked (add files yourself) or by rules.
+  const [manual, setManual] = React.useState(!!view?.is_manual);
   const [saving, setSaving] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
@@ -152,7 +163,11 @@ function ViewEditor({
     if (!name.trim()) { setError("Give the view a name."); return; }
     setSaving(true);
     setError(null);
-    const body = { name: name.trim(), filter_rules: { match, conditions } };
+    const body = manual
+      ? view
+        ? { name: name.trim() }
+        : { name: name.trim(), is_manual: true }
+      : { name: name.trim(), filter_rules: { match, conditions } };
     try {
       const saved = view
         ? await api.patch<Collection>(`/projects/${projectId}/collections/${view.id}`, body)
@@ -172,13 +187,35 @@ function ViewEditor({
         <Dialog.Overlay className="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm" />
         <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-full max-w-xl -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-bg-secondary p-6 shadow-xl">
           <Dialog.Close className="absolute right-4 top-4 text-text-tertiary hover:text-text-primary"><X className="h-4 w-4" /></Dialog.Close>
-          <Dialog.Title className="text-sm font-semibold text-text-primary">{view ? "Edit view" : "New saved view"}</Dialog.Title>
+          <Dialog.Title className="text-sm font-semibold text-text-primary">{view ? "Edit collection" : "New collection"}</Dialog.Title>
           <Dialog.Description className="mt-0.5 text-xs text-text-tertiary">
-            Shows every asset in the project that matches, kept up to date automatically.
+            {manual
+              ? "Holds the files you add to it, from any folder. Files stay where they are."
+              : "Shows every asset in the project that matches, kept up to date automatically."}
           </Dialog.Description>
+          {!view && (
+            <div className="mt-3 inline-flex rounded-md bg-bg-tertiary p-0.5 text-xs">
+              {[
+                [true, "Hand-picked"],
+                [false, "By rules"],
+              ].map(([v, label]) => (
+                <button
+                  key={String(v)}
+                  type="button"
+                  onClick={() => setManual(v as boolean)}
+                  className={cn(
+                    "rounded px-2.5 py-1",
+                    manual === v ? "bg-bg-secondary text-text-primary shadow-sm" : "text-text-tertiary hover:text-text-secondary",
+                  )}
+                >
+                  {label as string}
+                </button>
+              ))}
+            </div>
+          )}
           <form onSubmit={save} className="mt-4 space-y-4">
-            <Input placeholder="Name, e.g. Approved VFX shots" value={name} onChange={(e) => setName(e.target.value)} maxLength={255} />
-            <div className="space-y-2">
+            <Input placeholder={manual ? "Name, e.g. Selects for Friday" : "Name, e.g. Approved VFX shots"} value={name} onChange={(e) => setName(e.target.value)} maxLength={255} />
+            {!manual && <div className="space-y-2">
               <div className="flex items-center gap-2 text-xs text-text-secondary">
                 Show assets that match
                 <select className="h-7 rounded-md border border-border bg-bg-tertiary px-1.5 text-xs text-text-primary" value={match} onChange={(e) => setMatch(e.target.value as "all" | "any")}>
@@ -204,11 +241,11 @@ function ViewEditor({
                 <Plus className="h-3.5 w-3.5" /> Add condition
               </button>
               {conditions.length === 0 && <p className="text-xs text-text-tertiary">No conditions: the view shows every asset.</p>}
-            </div>
+            </div>}
             {error && <p className="text-xs text-status-error">{error}</p>}
             <div className="flex justify-end gap-2">
               <Button type="button" variant="ghost" size="sm" onClick={() => onOpenChange(false)}>Cancel</Button>
-              <Button type="submit" size="sm" disabled={saving}>{saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : view ? "Save" : "Create view"}</Button>
+              <Button type="submit" size="sm" disabled={saving}>{saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : view ? "Save" : "Create"}</Button>
             </div>
           </form>
         </Dialog.Content>
@@ -223,7 +260,9 @@ export default function SavedViewsPage() {
   const { data: project } = useSWR<Project>(`/projects/${projectId}`, (k: string) => api.get<Project>(k));
   const { data: views, isLoading, mutate } = useSWR<Collection[]>(`/projects/${projectId}/collections`, (k: string) => api.get<Collection[]>(k));
   const { data: fields } = useSWR<MetadataField[]>(`/projects/${projectId}/metadata-fields`, (k: string) => api.get<MetadataField[]>(k));
-  const [selected, setSelected] = React.useState<string | null>(null);
+  // ?c=<id> opens one (the project sidebar links here that way).
+  const searchParams = useSearchParams();
+  const [selected, setSelected] = React.useState<string | null>(searchParams.get("c"));
   const [editing, setEditing] = React.useState<Collection | null>(null);
   const [editorOpen, setEditorOpen] = React.useState(false);
   const [editorKey, setEditorKey] = React.useState(0);
@@ -241,7 +280,7 @@ export default function SavedViewsPage() {
   }
 
   async function remove(view: Collection) {
-    if (!window.confirm(`Delete the view "${view.name}"? The assets themselves are not affected.`)) return;
+    if (!window.confirm(`Delete the collection "${view.name}"? The files themselves are not affected.`)) return;
     await api.delete(`/projects/${projectId}/collections/${view.id}`);
     if (selected === view.id) setSelected(null);
     await mutate();
@@ -254,15 +293,17 @@ export default function SavedViewsPage() {
         <ChevronRight className="h-3 w-3" />
         <Link href={`/projects/${projectId}`} className="hover:text-text-primary transition-colors">{project?.name ?? "..."}</Link>
         <ChevronRight className="h-3 w-3" />
-        <span className="text-text-secondary">Saved views</span>
+        <span className="text-text-secondary">Collections</span>
       </nav>
 
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-lg font-semibold text-text-primary">Saved views</h1>
-          <p className="text-xs text-text-tertiary">Assets grouped by status, type, rating and your custom fields. Always up to date.</p>
+          <h1 className="text-lg font-semibold text-text-primary">Collections</h1>
+          <p className="text-xs text-text-tertiary">
+            Hand-picked groups of files from any folder, or saved rules (status, type, age, length, custom fields) that stay up to date.
+          </p>
         </div>
-        <Button size="sm" onClick={() => openEditor(null)}><Plus className="h-3.5 w-3.5" /> New view</Button>
+        <Button size="sm" onClick={() => openEditor(null)}><Plus className="h-3.5 w-3.5" /> New collection</Button>
       </div>
 
       {isLoading ? (
@@ -270,9 +311,9 @@ export default function SavedViewsPage() {
       ) : !views || views.length === 0 ? (
         <EmptyState
           icon={Filter}
-          title="No saved views yet"
-          description="Create a view like “Approved VFX shots” or “Due this week” to find assets across every folder."
-          action={{ label: "New view", onClick: () => openEditor(null) }}
+          title="No collections yet"
+          description="Make a hand-picked one like “Selects for Friday”, or one by rules like “Approved this week”."
+          action={{ label: "New collection", onClick: () => openEditor(null) }}
         />
       ) : (
         <div className="grid gap-6 lg:grid-cols-[280px_1fr]">
@@ -294,7 +335,9 @@ export default function SavedViewsPage() {
                       <button type="button" aria-label={`Edit ${v.name}`} onClick={(e) => { e.stopPropagation(); openEditor(v); }} className="opacity-0 group-hover:opacity-100 text-text-tertiary hover:text-text-primary"><Pencil className="h-3.5 w-3.5" /></button>
                       <button type="button" aria-label={`Delete ${v.name}`} onClick={(e) => { e.stopPropagation(); remove(v); }} className="opacity-0 group-hover:opacity-100 text-text-tertiary hover:text-red-400"><Trash2 className="h-3.5 w-3.5" /></button>
                     </div>
-                    <p className="mt-0.5 line-clamp-2 text-[11px] text-text-tertiary">{describe(rules, fields ?? [])}</p>
+                    <p className="mt-0.5 line-clamp-2 text-[11px] text-text-tertiary">
+                      {v.is_manual ? "Hand-picked" : describe(rules, fields ?? [])}
+                    </p>
                   </div>
                 </li>
               );
@@ -306,7 +349,11 @@ export default function SavedViewsPage() {
             {assetsLoading ? (
               <Loader2 className="h-5 w-5 animate-spin text-text-tertiary" />
             ) : !assets || assets.length === 0 ? (
-              <p className="text-sm text-text-tertiary">No assets match this view right now.</p>
+              <p className="text-sm text-text-tertiary">
+                {active?.is_manual
+                  ? "Nothing here yet. In the project, right-click files (or select several) and choose Add to collection."
+                  : "No assets match this view right now."}
+              </p>
             ) : (
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
                 {assets.map((a) => (
@@ -317,9 +364,27 @@ export default function SavedViewsPage() {
                         <img src={a.thumbnail_url} alt="" className="h-full w-full object-cover" />
                       )}
                     </div>
-                    <div className="px-2.5 py-2">
-                      <p className="truncate text-xs font-medium text-text-primary">{a.name}</p>
-                      <p className="text-[11px] text-text-tertiary">{pretty(a.status)} · {pretty(a.asset_type)}</p>
+                    <div className="flex items-start gap-2 px-2.5 py-2">
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-xs font-medium text-text-primary">{a.name}</p>
+                        <p className="text-[11px] text-text-tertiary">{pretty(a.status)} · {pretty(a.asset_type)}</p>
+                      </div>
+                      {active?.is_manual && (
+                        <button
+                          type="button"
+                          aria-label={`Remove ${a.name} from ${active.name}`}
+                          title="Remove from collection"
+                          onClick={async (e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            await api.delete(`/projects/${projectId}/collections/${active.id}/items/${a.id}`);
+                            await Promise.all([mutateAssets(), mutate()]);
+                          }}
+                          className="opacity-0 group-hover:opacity-100 text-text-tertiary hover:text-red-400"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      )}
                     </div>
                   </Link>
                 ))}

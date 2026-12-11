@@ -46,6 +46,8 @@ class AssetMetadataResponse(BaseModel):
 class CollectionCreate(BaseModel):
     name: str = Field(max_length=255)
     filter_rules: Optional[dict] = None
+    # Fork: hand-picked (assets added one by one) rather than rule-based.
+    is_manual: bool = False
 
 
 class CollectionUpdate(BaseModel):
@@ -59,6 +61,7 @@ class CollectionResponse(BaseModel):
     name: str
     filter_rules: Optional[dict] = None
     is_smart: bool
+    is_manual: bool = False
     asset_count: int = 0
     model_config = {"from_attributes": True}
 
@@ -74,3 +77,7 @@ class CollectionShareResponse(BaseModel):
     permission: SharePermission
     expires_at: Optional[datetime] = None
     model_config = {"from_attributes": True}
+
+
+class CollectionItemsAdd(BaseModel):
+    asset_ids: list[uuid.UUID] = Field(min_length=1, max_length=500)
