@@ -85,6 +85,11 @@ export default function ProjectDetailPage() {
     "comments",
   );
   const { rightPanelOpen } = useViewStore();
+  // Each project opens in the view it was left in (stores/view-store).
+  const setActiveProject = useViewStore((s) => s.setActiveProject);
+  React.useEffect(() => {
+    setActiveProject?.(projectId);
+  }, [projectId, setActiveProject]);
 
   const [currentFolderId, setCurrentFolderId] = React.useState<string | null>(
     searchParams.get("folder") || null,
