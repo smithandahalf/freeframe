@@ -269,7 +269,9 @@ function ListGroupHeader({
   onCheck: () => void
 }) {
   return (
-    <div className="mx-1 mt-2 flex h-9 items-center gap-3 px-2 text-[13px] text-text-tertiary">
+    // The group line stays put while the fields scroll sideways (Frame.io).
+    <div className="mx-1 mt-2 flex h-9 items-center text-[13px] text-text-tertiary">
+      <div className="sticky left-0 flex items-center gap-3 px-2">
       <ListCheckbox checked={checked} onClick={onCheck} label={`Select all ${label.toLowerCase()}`} />
       <button
         type="button"
@@ -286,6 +288,7 @@ function ListGroupHeader({
           {detail && <span> &bull; {detail}</span>}
         </span>
       </button>
+      </div>
     </div>
   )
 }

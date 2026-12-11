@@ -3,7 +3,8 @@
 /**
  * The list view's sideways scrollbar (fork). The list's own scrollbar sits at
  * the foot of the list, often far below the screen, so it is hidden and this
- * one floats at the bottom of the window instead, showing only while the list
+ * one is pinned to the bottom of the window instead (the page itself never
+ * scrolls sideways), showing only while the list
  * is scrolled sideways (or hovered there) and fading out after. Its thumb can
  * be dragged and its track clicked, like any scrollbar.
  */
@@ -17,7 +18,7 @@ function scrollTo(el: HTMLElement, left: number) {
 }
 
 export function ListScrollbar({ target }: { target: React.RefObject<HTMLElement | null> }) {
-  const [geo, setGeo] = React.useState({ view: 1, total: 1, left: 0 })
+  const [geo, setGeo] = React.useState({ view: 1, total: 1, left: 0, x: 0, w: 0 })
   const [active, setActive] = React.useState(false)
   const [hover, setHover] = React.useState(false)
   const hideTimer = React.useRef(0)
@@ -26,7 +27,10 @@ export function ListScrollbar({ target }: { target: React.RefObject<HTMLElement 
   React.useEffect(() => {
     const el = target.current
     if (!el) return
-    const measure = () => setGeo({ view: el.clientWidth, total: el.scrollWidth, left: el.scrollLeft })
+    const measure = () => {
+      const r = el.getBoundingClientRect()
+      setGeo({ view: el.clientWidth, total: el.scrollWidth, left: el.scrollLeft, x: r.left, w: r.width })
+    }
     const onScroll = () => {
       measure()
       setActive(true)
@@ -35,6 +39,8 @@ export function ListScrollbar({ target }: { target: React.RefObject<HTMLElement 
     }
     const first = requestAnimationFrame(measure)
     el.addEventListener('scroll', onScroll, { passive: true })
+    // Where the list sits on screen moves with the window and the side panels.
+    window.addEventListener('resize', measure)
     // Not every environment has ResizeObserver (tests, very old browsers).
     const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
     ro?.observe(el)
@@ -42,6 +48,7 @@ export function ListScrollbar({ target }: { target: React.RefObject<HTMLElement 
     return () => {
       cancelAnimationFrame(first)
       el.removeEventListener('scroll', onScroll)
+      window.removeEventListener('resize', measure)
       ro?.disconnect()
       window.clearTimeout(hideTimer.current)
     }
@@ -80,8 +87,11 @@ export function ListScrollbar({ target }: { target: React.RefObject<HTMLElement 
 
   const shown = active || hover
   return (
+    // Fixed to the bottom of the window, under the list's own width: the one
+    // sideways scrollbar, wherever the list ends.
     <div
-      className="pointer-events-none sticky bottom-2 z-20 mt-1 hidden h-3 sm:block"
+      className="pointer-events-none fixed bottom-2 z-30 hidden h-3 sm:block"
+      style={{ left: geo.x, width: geo.w }}
       aria-hidden
     >
       <div
