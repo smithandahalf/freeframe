@@ -48,6 +48,7 @@ import { useComments } from "@/hooks/use-comments";
 import { useFolders, useTrash } from "@/hooks/use-folders";
 import { useShareLinks } from "@/hooks/use-share-links";
 import { FolderTree } from "@/components/projects/folder-tree";
+import { ProjectHeader } from "@/components/projects/project-header";
 import { AddToCollectionDialog } from "@/components/projects/add-to-collection-dialog";
 import { ShareLinksTable } from "@/components/projects/share-links-table";
 import { UploadLinksSection } from "@/components/projects/upload-links-section";
@@ -540,6 +541,22 @@ export default function ProjectDetailPage() {
     <div className="ff-project-split flex h-full flex-col lg:flex-row overflow-hidden">
       {/* ─── Left Sidebar (Frame.io style) ──────────────────────────────── */}
       <div className="ff-project-tree hidden lg:flex w-72 flex-col border-r border-border bg-bg-secondary shrink-0">
+        {/* The project itself: picture, name, members, its menu (Frame.io). */}
+        <ProjectHeader
+          project={project}
+          memberCount={members?.length}
+          canEdit={canCreateFolder}
+          canManage={canManageMembers}
+          onNewFolder={
+            canCreateFolder
+              ? () => {
+                  setFolderDialogParentId(currentFolderId);
+                  setFolderDialogOpen(true);
+                }
+              : undefined
+          }
+        />
+
         {/* Assets section */}
         <div className="p-3 space-y-0.5">
           <div className="flex items-center justify-between px-2 mb-1">
