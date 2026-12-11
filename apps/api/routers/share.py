@@ -1937,6 +1937,27 @@ def get_share_thumbnail_url(
     return {"url": url}
 
 
+@router.get("/share/{token}/timecode/{asset_id}")
+def get_share_source_timecode(
+    token: str,
+    asset_id: uuid.UUID,
+    version_id: Optional[uuid.UUID] = Query(default=None),
+    share_session: Optional[str] = Query(None, alias="share_session"),
+    db: Session = Depends(get_db),
+    current_user: Optional[User] = Depends(get_optional_user),
+):
+    """Public endpoint — optional auth (fork). The shared version's own start
+    timecode and frame rate, so a reviewer on a link reads the same timecode
+    as the editor (see GET /assets/{id}/versions/{vid}/timecode)."""
+    from .frames import source_timecode
+
+    link = validate_share_link_with_session(db, token, share_session=share_session, current_user=current_user)
+    asset = _get_asset(db, asset_id)
+    validate_asset_in_share(db, link, asset)
+    media_file = _share_media_file(db, link, asset, version_id)
+    return source_timecode(db, asset, media_file)
+
+
 @router.get("/share/{token}/assets/{asset_id}/versions", response_model=list[ShareAssetVersionItem])
 def get_share_asset_versions(
     token: str,

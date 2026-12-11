@@ -24,8 +24,12 @@ import {
   openWatchStream,
   pictureRect,
   sendWatchSignal,
+  type WatchShare,
   type WatchSignal,
 } from "@/lib/watch-stream";
+import { readGuestIdentity } from "@/lib/share-request";
+
+const GUEST_NAME_KEY = "ff:watch-name";
 
 interface Peer {
   session: string;
@@ -59,7 +63,10 @@ export function WatchTogether({
   versionNumber,
   videoRef,
   onLeave,
+  share,
 }: {
+  /** On a share link: join through it (guests give a name first). */
+  share?: WatchShare | null;
   assetId: string;
   versionId: string | undefined;
   versionNumber: number | undefined;
@@ -67,6 +74,18 @@ export function WatchTogether({
   onLeave: () => void;
 }) {
   const me = useAuthStore((s) => s.user);
+  // A guest on a share link joins under a name: the one they comment with,
+  // or the one they gave last time.
+  const [guestName, setGuestName] = React.useState<string | null>(() => {
+    if (!share) return null;
+    try {
+      return readGuestIdentity()?.name || window.localStorage.getItem(GUEST_NAME_KEY) || null;
+    } catch {
+      return null;
+    }
+  });
+  const [nameDraft, setNameDraft] = React.useState("");
+  const needsName = !!share && !me && !guestName;
   const [session] = React.useState(() => `t${Math.random().toString(36).slice(2, 12)}`);
   const myColor = colorFor(me?.id ?? session, (me as { avatar_color?: string | null } | null)?.avatar_color);
   const [peers, setPeers] = React.useState<Record<string, Peer>>({});
@@ -84,8 +103,9 @@ export function WatchTogether({
 
   const send = React.useCallback(
     (kind: Parameters<typeof sendWatchSignal>[2], data: Record<string, unknown> = {}) =>
-      sendWatchSignal(assetId, session, kind, data),
-    [assetId, session],
+      sendWatchSignal(assetId, session, kind, data, share, guestName),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [assetId, session, share?.token, share?.session, guestName],
   );
 
   const stateOf = React.useCallback(() => {
@@ -174,6 +194,7 @@ export function WatchTogether({
 
   // ── The channel ──
   React.useEffect(() => {
+    if (needsName) return;
     const onSignal = (s: WatchSignal) => {
       if (s.session === session) return;
       const now = performance.now();
@@ -223,10 +244,15 @@ export function WatchTogether({
         animate();
       }
     };
-    const close = openWatchStream(assetId, onSignal, (c) => {
-      setConnected(c);
-      if (c) send("hello", { join: true, version: versionRef.current.id, n: versionRef.current.n });
-    });
+    const close = openWatchStream(
+      assetId,
+      onSignal,
+      (c) => {
+        setConnected(c);
+        if (c) send("hello", { join: true, version: versionRef.current.id, n: versionRef.current.n });
+      },
+      share,
+    );
     const presence = window.setInterval(() => {
       send("hello", { version: versionRef.current.id, n: versionRef.current.n });
       const cutoff = performance.now() - PEER_TIMEOUT_MS;
@@ -243,7 +269,8 @@ export function WatchTogether({
       bye();
       close();
     };
-  }, [assetId, session, send, stateOf, apply, animate]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [assetId, session, send, stateOf, apply, animate, needsName, share?.token, share?.session]);
 
   // ── My own play / pause / seek ──
   React.useEffect(() => {
@@ -350,6 +377,42 @@ export function WatchTogether({
   const host = geom?.host ?? null;
   const now = geom?.now ?? 0;
 
+  if (needsName) {
+    return (
+      <form
+        className="absolute left-3 top-3 z-20 flex items-center gap-2 rounded-full bg-black/75 py-1 pl-3 pr-1 text-[12px] text-white backdrop-blur-sm"
+        onClick={(e) => e.stopPropagation()}
+        onSubmit={(e) => {
+          e.preventDefault();
+          const n = nameDraft.trim().slice(0, 60);
+          if (!n) return;
+          try {
+            window.localStorage.setItem(GUEST_NAME_KEY, n);
+          } catch {
+            /* remembered for this visit only */
+          }
+          setGuestName(n);
+        }}
+      >
+        <span>Watch together as</span>
+        <input
+          autoFocus
+          value={nameDraft}
+          onChange={(e) => setNameDraft(e.target.value)}
+          placeholder="your name"
+          maxLength={60}
+          className="h-6 w-32 rounded-full bg-white/15 px-2.5 text-white outline-none placeholder:text-white/50"
+        />
+        <button type="submit" className="rounded-full bg-white px-2.5 py-0.5 font-medium text-black disabled:opacity-50" disabled={!nameDraft.trim()}>
+          Join
+        </button>
+        <button type="button" onClick={onLeave} aria-label="Cancel" className="rounded-full p-1 hover:bg-white/15">
+          <LogOut className="h-3.5 w-3.5" />
+        </button>
+      </form>
+    );
+  }
+
   return (
     <>
       {/* Pointer layer: passes clicks through unless drawing. */}
@@ -398,7 +461,7 @@ export function WatchTogether({
         <span className={cn("h-2 w-2 rounded-full", connected ? "bg-green-400" : "bg-yellow-400 animate-pulse")} />
         <span className="font-medium">Watching together</span>
         <div className="flex -space-x-1.5">
-          <Dot name={me?.name ?? "You"} color={myColor} title="You" />
+          <Dot name={me?.name ?? guestName ?? "You"} color={myColor} title="You" />
           {list.map((p) => (
             <Dot
               key={p.session}

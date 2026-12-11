@@ -92,3 +92,28 @@ def test_oversized_and_missing():
 def test_unknown_kinds_are_refused():
     with pytest.raises(Exception):
         watch.WatchSignal(kind="exec", session="tab-1")
+
+
+def test_a_share_link_guest_joins_by_name():
+    asset = SimpleNamespace(id=AID, project_id=uuid.uuid4())
+    with patch.object(watch, "_check_share_access") as gate, \
+         patch.object(watch.event_service, "publish_sync") as pub:
+        watch.send_signal(
+            AID,
+            watch.WatchSignal(kind="hello", session="tab-9", guest_name="  Pat   Lee "),
+            share="tok", share_session=None, db=_db(asset), current_user=None,
+        )
+    gate.assert_called_once()
+    payload = pub.call_args.args[2]
+    assert payload["name"] == "Pat Lee (guest)" and payload["user_id"] == "guest:tab-9"
+
+
+def test_a_guest_must_say_who_they_are_and_strangers_need_a_link():
+    asset = SimpleNamespace(id=AID, project_id=uuid.uuid4())
+    with patch.object(watch, "_check_share_access"), patch.object(watch.event_service, "publish_sync"):
+        with pytest.raises(HTTPException) as e:
+            watch.send_signal(AID, watch.WatchSignal(kind="hello", session="tab-9"), share="tok", share_session=None, db=_db(asset), current_user=None)
+    assert e.value.status_code == 422
+    with pytest.raises(HTTPException) as e:
+        watch.send_signal(AID, watch.WatchSignal(kind="hello", session="tab-9"), db=_db(asset), current_user=None)
+    assert e.value.status_code == 401

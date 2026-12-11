@@ -15,6 +15,7 @@ celery_app = Celery(
     include=[
         "apps.api.tasks.transcode_tasks",
         "apps.api.tasks.watermark_tasks",
+        "apps.api.tasks.review_copy_tasks",
         "apps.api.tasks.reminder_tasks",
         "apps.api.tasks.email_tasks",
         "apps.api.tasks.cleanup_tasks",
@@ -71,6 +72,8 @@ celery_app.conf.update(
         # is a full FFmpeg re-encode, so it belongs with the other transcoding
         # work rather than behind an hour-long bucket sweep.
         "apply_watermark": {"queue": "transcoding"},
+        # Review copies with burn-ins (fork): a full encode, like the watermark.
+        "render_review_copy": {"queue": "transcoding"},
         # Transcription (fork): the sweep is housekeeping; the Whisper worker's
         # callback is a quick write, kept off the hourly sweeps' queue.
         "dispatch_pending_transcriptions": {"queue": "maintenance"},

@@ -92,7 +92,7 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
       >
         {!isAssetViewer && !isSettings && <Header onSearchOpen={() => setCommandOpen(true)} />}
 
-        <div className="relative flex-1 overflow-y-auto">{children}</div>
+        <div className="ff-page relative flex-1 overflow-y-auto">{children}</div>
       </main>
 
       {/* Attribution floats over the content rather than living in the sidebar,
