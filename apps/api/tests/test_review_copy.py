@@ -56,11 +56,13 @@ def test_start_queues_a_job_and_only_its_owner_can_read_it():
     r = _R()
     with patch.object(api, "require_asset_access"), \
          patch("apps.api.services.redis_service.get_redis", return_value=r), \
-         patch.object(rc.render_review_copy, "delay") as delay:
+         patch("apps.api.services.worker_fallback.worker_status", return_value={"transcoding_b": {"online": True}}), \
+         patch.object(rc.render_review_copy, "apply_async") as delay:
         out = api.start_review_copy(aid, vid, api.ReviewCopyRequest(watermark="CLIENT"), db=db, current_user=user)
     job = out["job_id"]
-    args = delay.call_args.args
+    args = delay.call_args.kwargs["args"]
     assert args[0] == job and args[1] == str(vid) and args[2]["watermark"] == "CLIENT"
+    assert delay.call_args.kwargs["queue"] == "transcoding_b" and out["worker"] == "Mac Studio"
 
     r.d[rc.job_key(job)] = json.dumps({"status": "ready", "user_id": str(user.id), "key": "k", "filename": "x.mp4"})
     with patch("apps.api.services.redis_service.get_redis", return_value=r), \
@@ -68,3 +70,38 @@ def test_start_queues_a_job_and_only_its_owner_can_read_it():
         assert api.review_copy_status(job, current_user=user)["url"] == "https://u"
         with pytest.raises(HTTPException):
             api.review_copy_status(job, current_user=SimpleNamespace(id=uuid.uuid4()))
+
+
+def test_watermark_and_title_lines():
+    assert rc.watermark_text({"watermark_name": " Pat  Lee ", "watermark_company": "Acme VFX", "watermark_date": True}, "Dec 10, 2026") == "Pat Lee\nAcme VFX\nDec 10, 2026"
+    assert rc.watermark_text({"watermark_date": True}, "Dec 10, 2026") is None
+    assert rc.title_text({"show_project": True}, "Cut.mov", 5, "DDD", "x") == "Cut.mov  ·  v5  ·  DDD"
+    assert rc._filename("Cut.mov", 5, {"watermark_name": "Pat Lee"}) == "Cut_v5_for_Pat_Lee.mp4"
+
+
+def test_tiled_watermark_and_corners(tmp_path):
+    vf = rc.build_filters(
+        tmp=str(tmp_path), fps=24, start_tc="01:00:00:00", title="Cut", watermark="Pat Lee",
+        notes=[], timecode_corner="top_left", title_corner="top_left", watermark_position="tiled",
+    )
+    joined = ",".join(vf)
+    assert joined.count("watermark.txt") == 5
+    # The title moved off the timecode's corner.
+    title = next(f for f in vf if "title.txt" in f)
+    assert "x=w-tw-24" in title
+
+
+def test_an_unclaimed_mac_job_goes_to_the_nas():
+    import time as _t
+    from apps.api.routers import review_copy as api
+
+    r = _R()
+    user = SimpleNamespace(id=uuid.uuid4())
+    r.d[rc.job_key("j")] = json.dumps({
+        "status": "queued", "user_id": str(user.id), "queue": "transcoding_b",
+        "queued_at": _t.time() - 200, "version_id": "v", "options": {},
+    })
+    with patch("apps.api.services.redis_service.get_redis", return_value=r), \
+         patch.object(rc.render_review_copy, "apply_async") as send:
+        out = api.review_copy_status("j", current_user=user)
+    assert send.call_args.kwargs["queue"] == "transcoding" and out["worker"] == "NAS"
