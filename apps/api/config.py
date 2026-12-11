@@ -122,6 +122,12 @@ class Settings(BaseSettings):
     live_api_url: str = "http://mediamtx:9997"
     # STUN for browsers behind NAT; comma-separated, empty for none.
     live_stun_urls: str = "stun:stun.l.google.com:19302"
+    # Cloudflare TURN (fork): a relay for viewers whose network blocks a direct
+    # path to MediaMTX (some cellular carriers, strict office firewalls). Free
+    # up to Cloudflare's monthly allowance. Both from Cloudflare's dashboard,
+    # Realtime, TURN: the key's id and its API token (a secret). Empty: off.
+    cloudflare_turn_key_id: str = ""
+    cloudflare_turn_api_token: str = ""
 
     # Speech-to-text (fork). Transcription runs on a separate Whisper worker
     # (workers/transcriber, on the Mac Studio) that consumes `transcription_queue`.
