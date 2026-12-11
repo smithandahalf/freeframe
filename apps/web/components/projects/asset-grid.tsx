@@ -324,24 +324,6 @@ export function AssetGrid({
   // List view: each kind's group can fold away under its header line.
   // List view column widths, dragged at the header dividers.
   const listColumns = useListColumns()
-  // Phones and tablets: hold an item, then drag it onto a folder (lib/touch-drag).
-  const touchDrag = useTouchDrag(!shareMode && !!onDropToFolder, (folderId, p) =>
-    onDropToFolder?.(folderId, p.assetIds, p.folderIds),
-  )
-  // What a held item carries: the whole selection if it is part of it.
-  const carry = (kind: 'asset' | 'folder', id: string): TouchDragPayload => {
-    const inSelection = kind === 'asset' ? selectedAssetIds.has(id) : selectedFolderIds.has(id)
-    const assetIds = inSelection ? Array.from(selectedAssetIds) : kind === 'asset' ? [id] : []
-    const folderIds = inSelection ? Array.from(selectedFolderIds) : kind === 'folder' ? [id] : []
-    const n = assetIds.length + folderIds.length
-    const one = kind === 'asset' ? filtered.find((a) => a.id === id) : undefined
-    const folderName = kind === 'folder' ? folders?.find((f) => f.id === id)?.name : undefined
-    return {
-      assetIds,
-      folderIds,
-      label: n > 1 ? `${n} items` : (one?.name ?? folderName ?? '1 item'),
-      thumbnail: n === 1 && one ? (one as { thumbnail_url?: string | null }).thumbnail_url ?? null : null,
-    }
   }
   // Status picked in the list, shown at once while the change is saved.
   const [statusNow, setStatusNow] = React.useState<Record<string, AssetStatus>>({})
@@ -520,6 +502,24 @@ export function AssetGrid({
     () => filtered.reduce((sum, a) => sum + (fileSizes[a.id] ?? 0), 0),
     [filtered, fileSizes],
   )
+  // Phones and tablets: hold an item, then drag it onto a folder (lib/touch-drag).
+  const touchDrag = useTouchDrag(!shareMode && !!onDropToFolder, (folderId, p) =>
+    onDropToFolder?.(folderId, p.assetIds, p.folderIds),
+  )
+  // What a held item carries: the whole selection if it is part of it.
+  const carry = (kind: 'asset' | 'folder', id: string): TouchDragPayload => {
+    const inSelection = kind === 'asset' ? selectedAssetIds.has(id) : selectedFolderIds.has(id)
+    const assetIds = inSelection ? Array.from(selectedAssetIds) : kind === 'asset' ? [id] : []
+    const folderIds = inSelection ? Array.from(selectedFolderIds) : kind === 'folder' ? [id] : []
+    const n = assetIds.length + folderIds.length
+    const one = kind === 'asset' ? filtered.find((a) => a.id === id) : undefined
+    const folderName = kind === 'folder' ? folders?.find((f) => f.id === id)?.name : undefined
+    return {
+      assetIds,
+      folderIds,
+      label: n > 1 ? `${n} items` : (one?.name ?? folderName ?? '1 item'),
+      thumbnail: n === 1 && one ? (one as { thumbnail_url?: string | null }).thumbnail_url ?? null : null,
+    }
 
   /** Add every folder and asset between the anchor and this item, in the
    *  order shown: folders first, then assets. */
