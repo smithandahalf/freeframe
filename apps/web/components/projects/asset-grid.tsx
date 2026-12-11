@@ -103,7 +103,7 @@ interface AssetGridProps {
 // ─── List view parts (Frame.io's list) ──────────────────────────────────────
 
 const LIST_ROW =
-  'group mx-1 flex h-16 items-center gap-4 rounded-lg border-b border-border/40 px-2 transition-colors hover:border-transparent hover:bg-bg-hover cursor-pointer'
+  'group mx-1 flex h-10 items-center gap-3 rounded-md border-b border-border/40 px-2 transition-colors hover:border-transparent hover:bg-bg-hover cursor-pointer'
 
 function ListDash() {
   return <span className="text-text-tertiary/60">—</span>
@@ -118,7 +118,7 @@ function ListDate({ iso }: { iso: string }) {
   const d = new Date(iso)
   const ok = !Number.isNaN(d.getTime())
   return (
-    <div className="hidden lg:block w-48 shrink-0 text-sm text-text-secondary tabular-nums whitespace-nowrap">
+    <div className="hidden lg:block w-44 shrink-0 text-[13px] text-text-secondary tabular-nums whitespace-nowrap">
       {ok ? (
         <>
           {d.toLocaleDateString('en-US', { month: '2-digit', day: '2-digit', year: 'numeric' })}
@@ -143,13 +143,13 @@ function ListCheckbox({ checked, onClick, label }: { checked: boolean; onClick: 
         onClick(e)
       }}
       className={cn(
-        'flex h-5 w-5 shrink-0 items-center justify-center rounded border transition-colors',
+        'flex h-4 w-4 shrink-0 items-center justify-center rounded-[4px] border transition-colors',
         checked
           ? 'border-accent bg-accent text-accent-foreground'
           : 'border-text-tertiary/50 text-transparent hover:border-text-secondary',
       )}
     >
-      <Check className="h-3 w-3" />
+      <Check className="h-2.5 w-2.5" strokeWidth={3} />
     </button>
   )
 }
@@ -171,7 +171,7 @@ function ListGroupHeader({
   onCheck: () => void
 }) {
   return (
-    <div className="mx-1 flex h-11 items-center gap-3 px-2 text-sm text-text-tertiary">
+    <div className="mx-1 mt-2 flex h-9 items-center gap-3 px-2 text-[13px] text-text-tertiary">
       <ListCheckbox checked={checked} onClick={onCheck} label={`Select all ${label.toLowerCase()}`} />
       <button
         type="button"
@@ -182,7 +182,7 @@ function ListGroupHeader({
         aria-expanded={!collapsed}
         className="flex items-center gap-2 rounded px-1 py-0.5 hover:text-text-secondary"
       >
-        <ChevronDown className={cn('h-4 w-4 transition-transform', collapsed && '-rotate-90')} />
+        <ChevronDown className={cn('h-3.5 w-3.5 transition-transform', collapsed && '-rotate-90')} />
         <span>
           {label}
           {detail && <span> &bull; {detail}</span>}
@@ -740,11 +740,11 @@ export function AssetGrid({
            divider after the name, and the date written out. */
         <div className="-mx-2">
           {/* Column headers */}
-          <div className="flex items-center gap-4 px-3 pb-2 text-xs text-text-tertiary">
-            <div className="w-5 shrink-0" />
-            <div className="w-[68px] shrink-0" />
-            <div className="flex-1 min-w-0">Name</div>
-            <div className="hidden lg:block w-48 shrink-0">Date Uploaded</div>
+          <div className="mx-1 flex h-9 items-center gap-3 border-b border-border/60 px-2 text-[13px] text-text-tertiary">
+            <div className="w-4 shrink-0" />
+            <div className="w-[34px] shrink-0" />
+            <div className="flex-1 min-w-0 self-stretch flex items-center border-r border-border/60">Name</div>
+            <div className="hidden lg:block w-44 shrink-0">Date Uploaded</div>
             {showUploader && <div className="hidden md:block w-40 shrink-0">Uploader</div>}
             <div className="hidden xl:block w-24 shrink-0">Comments</div>
             {showFileSize && <div className="hidden sm:block w-24 shrink-0 text-right">File Size</div>}
@@ -830,14 +830,18 @@ export function AssetGrid({
                 }}
               >
                 <ListCheckbox checked={isFolderSelected} onClick={(e) => handleFolderCheckbox(folder.id, e)} label={`Select ${folder.name}`} />
-                <div className="h-[38px] w-[68px] shrink-0 rounded-md bg-bg-tertiary flex items-center justify-center">
-                  <FolderIcon className="h-5 w-5 text-text-tertiary/70" />
+                <div className="h-6 w-[34px] shrink-0 rounded-[3px] bg-bg-tertiary flex items-center justify-center">
+                  <FolderIcon className="h-3.5 w-3.5 text-text-tertiary/70" />
                 </div>
 
                 {/* Name, then the divider Frame.io draws after it */}
-                <div className="flex-1 min-w-0 self-stretch flex flex-col justify-center pr-4 border-r border-border/60">
-                  <p className="text-[15px] font-medium text-text-primary truncate leading-snug">{folder.name}</p>
-                  <p className="text-xs text-text-tertiary mt-0.5">{folder.item_count ?? 0} item{(folder.item_count ?? 0) !== 1 ? 's' : ''}</p>
+                <div className="flex-1 min-w-0 self-stretch flex items-center pr-4 border-r border-border/60">
+                  <p
+                    className="text-[13px] text-text-primary truncate"
+                    title={`${folder.name} · ${folder.item_count ?? 0} item${(folder.item_count ?? 0) !== 1 ? 's' : ''}`}
+                  >
+                    {folder.name}
+                  </p>
                 </div>
 
                 <ListDate iso={folder.created_at} />
@@ -957,24 +961,24 @@ export function AssetGrid({
                   onClick={(e) => { e.stopPropagation(); handleAssetCheckbox(asset.id, e) }}
                   label={`Select ${asset.name}`}
                 />
-                <div className="h-[38px] w-[68px] shrink-0 rounded-md bg-bg-tertiary overflow-hidden flex items-center justify-center">
+                <div className="h-6 w-[34px] shrink-0 rounded-[3px] bg-bg-tertiary overflow-hidden flex items-center justify-center">
                   {thumb ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img src={thumb} alt="" className="h-full w-full object-cover" loading="lazy" />
                   ) : (
-                    <TypeIcon className="h-5 w-5 text-text-tertiary/70" />
+                    <TypeIcon className="h-3.5 w-3.5 text-text-tertiary/70" />
                   )}
                 </div>
                 {/* Name, then the divider */}
                 <div className="flex-1 min-w-0 self-stretch flex items-center pr-4 border-r border-border/60">
-                  <p className="text-[15px] font-medium text-text-primary truncate leading-snug">{asset.name}</p>
+                  <p className="text-[13px] text-text-primary truncate" title={asset.name}>{asset.name}</p>
                 </div>
                 <ListDate iso={asset.created_at} />
                 {showUploader && (
                   <div className="hidden md:block w-40 shrink-0">
                     {author ? (
-                      <span className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-bg-tertiary py-0.5 pl-0.5 pr-2 text-xs text-text-secondary">
-                        <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-accent/80 text-[9px] font-semibold text-white">
+                      <span className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-bg-tertiary py-px pl-px pr-2 text-[12px] text-text-secondary">
+                        <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-accent/80 text-[8px] font-semibold text-white">
                           {initials(author)}
                         </span>
                         <span className="truncate">{author}</span>
@@ -984,15 +988,15 @@ export function AssetGrid({
                     )}
                   </div>
                 )}
-                <div className="hidden xl:block w-24 shrink-0 text-sm text-text-secondary tabular-nums">
+                <div className="hidden xl:block w-24 shrink-0 text-[13px] text-text-secondary tabular-nums">
                   {asset.comment_count ? asset.comment_count : <ListDash />}
                 </div>
                 {showFileSize && (
-                  <div className="hidden sm:block w-24 shrink-0 text-right text-sm text-text-secondary tabular-nums">
+                  <div className="hidden sm:block w-24 shrink-0 text-right text-[13px] text-text-secondary tabular-nums">
                     {fileSize ? formatBytes(fileSize) : <ListDash />}
                   </div>
                 )}
-                <div className="hidden md:block w-12 shrink-0 text-center text-sm text-text-secondary tabular-nums">
+                <div className="hidden md:block w-12 shrink-0 text-center text-[13px] text-text-secondary tabular-nums">
                   {versionCount ? `v${versionCount}` : 'v1'}
                 </div>
                 {/* Assignee */}
