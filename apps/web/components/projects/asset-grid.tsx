@@ -133,6 +133,10 @@ const LIST_DROP =
 // round, Name included. The outline is drawn above the pinned Name block.
 const LIST_SELECTED =
   'relative [--list-sel:color-mix(in_srgb,var(--accent)_12%,var(--bg-primary))] !bg-[var(--list-sel)] !border-transparent after:pointer-events-none after:absolute after:inset-0 after:z-[2] after:rounded-md after:border after:border-accent'
+// Selected rows next to each other read as one block (Frame.io): no outline
+// or rounding where they meet.
+const LIST_SELECTED_JOIN_UP = 'rounded-t-none after:rounded-t-none after:border-t-0'
+const LIST_SELECTED_JOIN_DOWN = 'rounded-b-none after:rounded-b-none after:border-b-0'
 // What is being carried fades, as Frame.io does.
 const LIST_CARRIED = 'opacity-40'
 const LIST_FIELD_LABEL: Record<ListField, string> = {
@@ -983,6 +987,8 @@ export function AssetGrid({
           )}
           {showFolders && !foldersCollapsed && folders!.map((folder, folderIndex) => {
             const isFolderSelected = selectedFolderIds.has(folder.id)
+            const joinUp = isFolderSelected && folderIndex > 0 && selectedFolderIds.has(folders![folderIndex - 1].id)
+            const joinDown = isFolderSelected && folderIndex < folders!.length - 1 && selectedFolderIds.has(folders![folderIndex + 1].id)
             return (
               <WithFolderMenu
                 key={folder.id}
@@ -1003,6 +1009,8 @@ export function AssetGrid({
                   LIST_ROW,
                   folderIndex === folders!.length - 1 && LIST_ROW_LAST,
                   isFolderSelected && LIST_SELECTED,
+                  joinUp && LIST_SELECTED_JOIN_UP,
+                  joinDown && LIST_SELECTED_JOIN_DOWN,
                   dragOverTargetId === folder.id && LIST_DROP,
                   carried.has(folder.id) && LIST_CARRIED,
                 )}
@@ -1115,6 +1123,10 @@ export function AssetGrid({
             />
           )}
           {!assetsCollapsed && filtered.map((asset, assetIndex) => {
+            const isSel = (a?: { id: string }) => !!a && (selectedAssetId === a.id || selectedAssetIds.has(a.id))
+            const assetSelected = isSel(asset)
+            const joinUp = assetSelected && isSel(filtered[assetIndex - 1])
+            const joinDown = assetSelected && isSel(filtered[assetIndex + 1])
             const thumb = thumbnails[asset.id]
             const assignee = asset.assignee_id ? assignees[asset.assignee_id] : null
             const fileSize = fileSizes[asset.id]
@@ -1181,7 +1193,9 @@ export function AssetGrid({
                 className={cn(
                   LIST_ROW,
                   assetIndex === filtered.length - 1 && LIST_ROW_LAST,
-                  (selectedAssetId === asset.id || selectedAssetIds.has(asset.id)) && LIST_SELECTED,
+                  assetSelected && LIST_SELECTED,
+                  joinUp && LIST_SELECTED_JOIN_UP,
+                  joinDown && LIST_SELECTED_JOIN_DOWN,
                   dragOverTargetId === asset.id && LIST_DROP,
                   carried.has(asset.id) && LIST_CARRIED,
                 )}
