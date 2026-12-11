@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
-from sqlalchemy import or_
+from sqlalchemy import String, cast, exists, or_, select
 import uuid
 from datetime import datetime, timezone, timedelta
 from typing import Optional
@@ -22,15 +22,101 @@ from ..services.permissions import accessible_asset_clause
 router = APIRouter(prefix="/me", tags=["me"])
 
 
+def _apply_search_filters(
+    query, user: User, *, status=None, asset_type=None, assignee=None, uploaded_by=None,
+    after=None, before=None, min_duration=None, max_duration=None, transcript=None,
+):
+    """The search page's filters on top of whatever /me/assets has already
+    narrowed to. Duration and transcript look at any live version."""
+    from fastapi import HTTPException as _H
+
+    from ..models.asset import AssetStatus, AssetType, AssetVersion, MediaFile
+    from ..models.transcript import Transcript
+
+    if status:
+        try:
+            query = query.filter(Asset.status == AssetStatus(status))
+        except ValueError:
+            raise _H(status_code=422, detail="Unknown status")
+    if asset_type:
+        try:
+            types = [AssetType(t.strip()) for t in asset_type.split(",") if t.strip()]
+        except ValueError:
+            raise _H(status_code=422, detail="Unknown asset type")
+        if types:
+            query = query.filter(Asset.asset_type.in_(types))
+    if assignee:
+        if assignee == "me":
+            query = query.filter(Asset.assignee_id == user.id)
+        else:
+            try:
+                query = query.filter(Asset.assignee_id == uuid.UUID(assignee))
+            except ValueError:
+                raise _H(status_code=422, detail="Unknown assignee")
+    if uploaded_by:
+        query = query.filter(Asset.created_by == uploaded_by)
+    if after:
+        query = query.filter(Asset.created_at >= after)
+    if before:
+        query = query.filter(Asset.created_at < before)
+    if min_duration is not None or max_duration is not None:
+        dur = (
+            select(MediaFile.id)
+            .join(AssetVersion, AssetVersion.id == MediaFile.version_id)
+            .where(AssetVersion.asset_id == Asset.id, AssetVersion.deleted_at.is_(None))
+        )
+        if min_duration is not None:
+            dur = dur.where(MediaFile.duration_seconds >= min_duration)
+        if max_duration is not None:
+            dur = dur.where(MediaFile.duration_seconds <= max_duration)
+        query = query.filter(exists(dur))
+    if transcript and transcript.strip():
+        said = (
+            select(Transcript.id)
+            .join(AssetVersion, AssetVersion.id == Transcript.version_id)
+            .where(
+                AssetVersion.asset_id == Asset.id,
+                AssetVersion.deleted_at.is_(None),
+                Transcript.text.ilike(f"%{escape_like(transcript.strip())}%"),
+            )
+        )
+        query = query.filter(exists(said))
+    return query
+
+
 @router.get("/assets", response_model=list[AssetResponse])
 def list_my_assets(
     filter: Optional[str] = Query(default=None, description="owned|shared|mentioned|assigned|due_soon"),
     q: Optional[str] = Query(default=None, description="Search by asset name"),
+    # The search page's filters (fork). All optional and combined with AND.
+    status: Optional[str] = Query(default=None, description="draft|in_review|approved|rejected|archived"),
+    asset_type: Optional[str] = Query(default=None, description="Comma-separated asset types"),
+    assignee: Optional[str] = Query(default=None, description="'me' or a user id"),
+    uploaded_by: Optional[uuid.UUID] = Query(default=None),
+    after: Optional[datetime] = Query(default=None, description="Uploaded on or after"),
+    before: Optional[datetime] = Query(default=None, description="Uploaded before"),
+    min_duration: Optional[float] = Query(default=None, ge=0),
+    max_duration: Optional[float] = Query(default=None, ge=0),
+    transcript: Optional[str] = Query(default=None, description="Words said in the latest transcript"),
+    in_text: bool = Query(default=False, description="Also match description and keywords"),
+    sort: str = Query(default="newest", description="newest|oldest|name"),
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=20, ge=1, le=100),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    # Called directly (tests, other routes), unset filters arrive as their
+    # Query() markers; read those as "not given".
+    from fastapi import params as _params
+
+    def _given(v, default=None):
+        return default if isinstance(v, _params.Param) else v
+
+    status, asset_type, assignee = _given(status), _given(asset_type), _given(assignee)
+    uploaded_by, after, before = _given(uploaded_by), _given(after), _given(before)
+    min_duration, max_duration = _given(min_duration), _given(max_duration)
+    transcript, in_text, sort = _given(transcript), _given(in_text, False), _given(sort, "newest")
+
     if filter == "owned":
         query = db.query(Asset).filter(
             Asset.created_by == current_user.id,
@@ -114,9 +200,27 @@ def list_my_assets(
 
     # Apply search filter
     if q and q.strip():
-        query = query.filter(Asset.name.ilike(f"%{escape_like(q.strip())}%"))
+        like = f"%{escape_like(q.strip())}%"
+        if in_text:
+            query = query.filter(or_(
+                Asset.name.ilike(like),
+                Asset.description.ilike(like),
+                cast(Asset.keywords, String).ilike(like),
+            ))
+        else:
+            query = query.filter(Asset.name.ilike(like))
+    query = _apply_search_filters(
+        query, current_user,
+        status=status, asset_type=asset_type, assignee=assignee, uploaded_by=uploaded_by,
+        after=after, before=before, min_duration=min_duration, max_duration=max_duration,
+        transcript=transcript,
+    )
 
-    assets = query.order_by(Asset.created_at.desc()).offset(skip).limit(limit).all()
+    order = {
+        "oldest": Asset.created_at.asc(),
+        "name": Asset.name.asc(),
+    }.get(sort, Asset.created_at.desc())
+    assets = query.order_by(order).offset(skip).limit(limit).all()
     return _build_asset_responses_bulk(assets, db)
 
 
