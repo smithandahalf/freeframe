@@ -9,7 +9,7 @@ interface BadgeProps {
 
 const statusConfig: Record<AssetStatus, { label: string; dot: string; bg: string; text: string }> = {
   draft: {
-    label: 'Draft',
+    label: 'WIP',
     dot: 'bg-text-tertiary',
     bg: 'bg-bg-tertiary',
     text: 'text-text-secondary',

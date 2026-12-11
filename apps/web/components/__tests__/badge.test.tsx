@@ -8,13 +8,13 @@ describe('Badge component', () => {
 
   it.each(statuses)('renders %s status badge', (status) => {
     render(<Badge status={status} />)
-    const badge = screen.getByText(/Draft|In Review|Approved|Rejected|Archived/)
+    const badge = screen.getByText(/WIP|In Review|Approved|Rejected|Archived/)
     expect(badge).toBeInTheDocument()
   })
 
-  it('renders "Draft" label for draft status', () => {
+  it('renders "WIP" label for draft status', () => {
     render(<Badge status="draft" />)
-    expect(screen.getByText('Draft')).toBeInTheDocument()
+    expect(screen.getByText('WIP')).toBeInTheDocument()
   })
 
   it('renders "In Review" label for in_review status', () => {
@@ -39,7 +39,7 @@ describe('Badge component', () => {
 
   it('applies custom className', () => {
     render(<Badge status="draft" className="my-custom-class" />)
-    const badge = screen.getByText('Draft')
+    const badge = screen.getByText('WIP')
     expect(badge.className).toContain('my-custom-class')
   })
 })
