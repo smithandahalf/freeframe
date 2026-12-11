@@ -7,6 +7,7 @@
  */
 import * as React from 'react'
 import * as Popover from '@radix-ui/react-popover'
+import * as RadixSwitch from '@radix-ui/react-switch'
 import {
   Calendar,
   CircleDot,
@@ -22,7 +23,7 @@ import { cn } from '@/lib/utils'
 import { useViewStore } from '@/stores/view-store'
 import { LIST_FIELDS, visibleListFields, type ListField } from '@/lib/list-fields'
 
-const FIELD_INFO: Record<ListField, { label: string; icon: React.ElementType }> = {
+export const FIELD_INFO: Record<ListField, { label: string; icon: React.ElementType }> = {
   status: { label: 'Status', icon: CircleDot },
   date: { label: 'Date Uploaded', icon: Calendar },
   uploader: { label: 'Uploader', icon: UserSquare },
@@ -31,26 +32,26 @@ const FIELD_INFO: Record<ListField, { label: string; icon: React.ElementType }> 
   version: { label: 'Version', icon: Hash },
 }
 
+/** The same switch as the Appearance menu's (components/ui/setting-controls). */
 function Switch({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
   return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
+    <RadixSwitch.Root
+      checked={checked}
+      onCheckedChange={onChange}
       aria-label={label}
-      onClick={() => onChange(!checked)}
+      onPointerDown={(e) => e.stopPropagation()}
       className={cn(
-        'relative h-5 w-9 shrink-0 rounded-full transition-colors',
-        checked ? 'bg-accent' : 'bg-bg-hover',
+        'relative h-5 w-9 shrink-0 cursor-pointer rounded-full transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent',
+        checked ? 'bg-accent' : 'bg-white/15',
       )}
     >
-      <span
+      <RadixSwitch.Thumb
         className={cn(
-          'absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform',
-          checked ? 'translate-x-[18px]' : 'translate-x-0.5',
+          'block h-4 w-4 rounded-full bg-white transition-transform',
+          checked ? 'translate-x-[18px]' : 'translate-x-[2px]',
         )}
       />
-    </button>
+    </RadixSwitch.Root>
   )
 }
 
@@ -82,21 +83,27 @@ export function FieldsPopover() {
       <Popover.Trigger asChild>
         <button
           type="button"
-          className="flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px] text-text-secondary transition-colors hover:bg-bg-hover hover:text-text-primary data-[state=open]:bg-bg-hover data-[state=open]:text-text-primary"
+          aria-label="Fields"
+          title="Fields"
+          className="flex shrink-0 items-center gap-1.5 px-2.5 py-1.5 rounded-md text-sm text-text-secondary hover:text-text-primary hover:bg-white/5 transition-colors data-[state=open]:bg-white/5 data-[state=open]:text-text-primary"
         >
           <ListChecks className="h-4 w-4" />
-          <span>Fields</span>
-          <span className="text-text-tertiary">{visible.size} Visible</span>
+          <span className="hidden sm:inline">Fields</span>
+          <span className="hidden sm:inline text-text-primary font-medium">{visible.size} Visible</span>
         </button>
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content
+          side="bottom"
           align="start"
           sideOffset={6}
-          className="z-50 w-72 rounded-xl border border-border bg-bg-elevated p-3 shadow-xl"
+          className="z-50 w-72 rounded-xl border border-white/10 bg-[#1a1a1f] shadow-2xl p-4
+            data-[state=open]:animate-in data-[state=closed]:animate-out
+            data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0
+            data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95"
         >
-          <p className="px-1 text-xs text-text-tertiary">Fields ({order.length})</p>
-          <label className="mt-2 flex h-8 items-center gap-2 rounded-md border border-border bg-bg-secondary px-2.5">
+          <p className="text-[11px] font-medium uppercase tracking-wider text-text-tertiary">Fields</p>
+          <label className="mt-3 flex h-8 items-center gap-2 rounded-md border border-white/10 bg-white/5 px-2.5">
             <Search className="h-3.5 w-3.5 text-text-tertiary" />
             <input
               value={query}
@@ -105,7 +112,7 @@ export function FieldsPopover() {
               className="min-w-0 flex-1 bg-transparent text-[13px] text-text-primary outline-none placeholder:text-text-tertiary"
             />
           </label>
-          <ul className="mt-2 space-y-0.5" onDragOver={(e) => e.preventDefault()}>
+          <ul className="-mx-1.5 mt-3 space-y-0.5" onDragOver={(e) => e.preventDefault()}>
             {listed.map((f) => {
               const { label, icon: Icon } = FIELD_INFO[f]
               const index = order.indexOf(f)
@@ -133,9 +140,9 @@ export function FieldsPopover() {
                     if (overIndex !== null) drop(overIndex)
                   }}
                   className={cn(
-                    'relative flex h-9 items-center gap-2.5 rounded-md px-1.5 text-[13px] text-text-primary',
+                    'relative flex h-9 items-center gap-2.5 rounded-md px-1.5 text-sm text-text-secondary',
                     dragging === f && 'opacity-40',
-                    !q && 'hover:bg-bg-hover',
+                    !q && 'hover:bg-white/5',
                   )}
                 >
                   {overIndex === index && dragging && dragging !== f && (
@@ -156,7 +163,7 @@ export function FieldsPopover() {
             })}
             {listed.length === 0 && <li className="px-1.5 py-2 text-xs text-text-tertiary">No field by that name.</li>}
           </ul>
-          <p className="mt-2 px-1 text-[11px] text-text-tertiary">Drag ≡ to reorder. Name always comes first.</p>
+          <p className="mt-3 text-xs text-text-tertiary">Drag ≡ to reorder. Name always comes first.</p>
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
