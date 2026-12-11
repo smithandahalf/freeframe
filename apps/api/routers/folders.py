@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Optional
 
+from pydantic import BaseModel
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
@@ -702,3 +703,100 @@ def restore_folder(
 
         db.commit()
     return {"ok": True}
+
+
+class TrashPurgeRequest(BaseModel):
+    """Delete for good from a project's Recently Deleted (fork)."""
+    asset_ids: list[uuid.UUID] = []
+    folder_ids: list[uuid.UUID] = []
+    #: Empty this project's whole Recently Deleted; resolved here, not from a
+    #: list the page put together.
+    everything: bool = False
+
+
+@router.post("/projects/{project_id}/trash/purge", response_model=dict)
+def purge_project_trash(
+    project_id: uuid.UUID,
+    body: TrashPurgeRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Delete items in this project's Recently Deleted permanently, now (fork).
+
+    Cannot be undone. Project owners only. Only what is already in the trash
+    can be reached: an id of something live is simply not found. Runs the
+    nightly collector's own cascade (folders take their contents with them)
+    and frees the storage; the object deletes run after the rows are gone,
+    as the admin panel's purge does.
+    """
+    from ..services import admin_panel
+    from ..services.activity_service import log_activity
+    from ..tasks import cleanup_tasks
+    from sqlalchemy import text
+
+    require_project_role(db, project_id, current_user, ProjectRole.owner)
+
+    assets_q = db.query(Asset.id, Asset.name).filter(Asset.project_id == project_id, Asset.deleted_at.isnot(None))
+    folders_q = db.query(Folder.id, Folder.name).filter(Folder.project_id == project_id, Folder.deleted_at.isnot(None))
+    if not body.everything:
+        assets_q = assets_q.filter(Asset.id.in_(body.asset_ids or [uuid.uuid4()]))
+        folders_q = folders_q.filter(Folder.id.in_(body.folder_ids or [uuid.uuid4()]))
+    assets = assets_q.all()
+    folders = folders_q.all()
+    if not assets and not folders:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Nothing to delete: not in Recently Deleted")
+
+    asset_ids = [a.id for a in assets]
+    in_flight = admin_panel._still_being_written(db, [], asset_ids, [])
+    if in_flight:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=admin_panel._in_flight_refusal(in_flight))
+
+    got_lock = db.execute(
+        text("SELECT pg_try_advisory_xact_lock(:k)"),
+        {"k": cleanup_tasks._PURGE_ADVISORY_LOCK_KEY},
+    ).scalar()
+    if got_lock is False:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="A cleanup pass is already running. Try again in a moment.")
+
+    now = datetime.now(timezone.utc)
+    counts = cleanup_tasks.PurgeCounts(retention_days=admin_panel.retention_days(), deferred=[])
+    freed = admin_panel.trash_selection_bytes(db, [], asset_ids, [])
+    purged_folders = 0
+    # Folders first: their cascade takes the assets inside, which the asset
+    # pass below then finds gone.
+    for f in folders:
+        if cleanup_tasks._lock_if_still_purgeable(db, Folder, f.id, now) is None:
+            continue
+        cleanup_tasks._purge_folder(db, f.id, counts)
+        purged_folders += 1
+    for a in assets:
+        if cleanup_tasks._lock_if_still_purgeable(db, Asset, a.id, now) is None:
+            continue
+        cleanup_tasks._purge_asset(db, a.id, counts)
+    db.flush()
+
+    audit = log_activity(
+        db,
+        "admin_trash_purge",
+        user_id=current_user.id,
+        project_id=project_id,
+        payload={
+            "via": "project_trash",
+            "assets": [{"id": str(a.id), "name": a.name} for a in assets],
+            "folders": [{"id": str(f.id), "name": f.name} for f in folders],
+            "bytes": freed,
+            "s3_queued": len(counts.deferred or []),
+            "at": now.isoformat(),
+        },
+    )
+    db.commit()
+    admin_panel.reclaim_objects(
+        db,
+        {
+            "freed_bytes": freed,
+            "_counts": counts,
+            "_audit": audit,
+            "_actor_id": current_user.id,
+        },
+    )
+    return {"purged_assets": counts.assets, "purged_folders": purged_folders, "freed_bytes": freed}

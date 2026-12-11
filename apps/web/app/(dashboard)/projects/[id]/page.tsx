@@ -186,6 +186,11 @@ export default function ProjectDetailPage() {
   } = useFolders(projectId);
 
   const { trash, mutateTrash } = useTrash(projectId);
+  // Delete for good from Recently Deleted (owners): one item, or everything.
+  const [pendingPurge, setPendingPurge] = React.useState<
+    { kind: "asset" | "folder"; id: string; name: string } | "all" | null
+  >(null);
+  const [purgeError, setPurgeError] = React.useState<string | null>(null);
   const {
     shareLinks,
     toggleEnabled,
@@ -878,9 +883,22 @@ export default function ProjectDetailPage() {
             />
           ) : showTrash ? (
             <div className="flex-1 overflow-y-auto">
-              <h2 className="text-sm font-medium text-text-primary mb-3">
-                Recently Deleted
-              </h2>
+              <div className="mb-3 flex items-center justify-between gap-3">
+                <h2 className="text-sm font-medium text-text-primary">
+                  Recently Deleted
+                </h2>
+                {canManageMembers && (trash.folders.length > 0 || trash.assets.length > 0) && (
+                  <button
+                    className="text-xs text-red-400 hover:text-red-300 hover:underline"
+                    onClick={() => {
+                      setPurgeError(null);
+                      setPendingPurge("all");
+                    }}
+                  >
+                    Empty Recently Deleted
+                  </button>
+                )}
+              </div>
               {trash.folders.length === 0 && trash.assets.length === 0 ? (
                 <p className="text-xs text-text-tertiary">No deleted items</p>
               ) : (
@@ -900,7 +918,7 @@ export default function ProjectDetailPage() {
                         </span>
                       </div>
                       <button
-                        className="text-xs text-accent hover:underline shrink-0"
+                        className="ml-auto pl-3 text-xs text-accent hover:underline shrink-0"
                         onClick={async () => {
                           try {
                             await restoreFolder(item.id);
@@ -914,6 +932,17 @@ export default function ProjectDetailPage() {
                       >
                         Restore
                       </button>
+                      {canManageMembers && (
+                        <button
+                          className="ml-4 text-xs text-red-400 hover:text-red-300 hover:underline shrink-0"
+                          onClick={() => {
+                            setPurgeError(null);
+                            setPendingPurge({ kind: "folder", id: item.id, name: item.name });
+                          }}
+                        >
+                          Delete permanently
+                        </button>
+                      )}
                     </div>
                   ))}
                   {trash.assets.map((item) => (
@@ -930,7 +959,7 @@ export default function ProjectDetailPage() {
                         </span>
                       </div>
                       <button
-                        className="text-xs text-accent hover:underline shrink-0"
+                        className="ml-auto pl-3 text-xs text-accent hover:underline shrink-0"
                         onClick={async () => {
                           try {
                             await restoreAsset(item.id);
@@ -944,6 +973,17 @@ export default function ProjectDetailPage() {
                       >
                         Restore
                       </button>
+                      {canManageMembers && (
+                        <button
+                          className="ml-4 text-xs text-red-400 hover:text-red-300 hover:underline shrink-0"
+                          onClick={() => {
+                            setPurgeError(null);
+                            setPendingPurge({ kind: "asset", id: item.id, name: item.name });
+                          }}
+                        >
+                          Delete permanently
+                        </button>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -1498,6 +1538,46 @@ export default function ProjectDetailPage() {
       />
 
       {/* Bulk delete confirmation */}
+      <ConfirmDialog
+        open={pendingPurge !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingPurge(null);
+        }}
+        title={
+          pendingPurge === "all"
+            ? "Empty Recently Deleted?"
+            : `Delete “${pendingPurge?.name ?? ""}” permanently?`
+        }
+        description={
+          pendingPurge === "all"
+            ? "Everything in Recently Deleted for this project is deleted for good, with its versions, comments and files, and the storage is freed. This can't be undone."
+            : pendingPurge?.kind === "folder"
+              ? "The folder and everything in it are deleted for good, with versions, comments and files. This can't be undone."
+              : "The file is deleted for good, with all its versions, comments and files. This can't be undone."
+        }
+        confirmLabel="Delete permanently"
+        variant="danger"
+        error={purgeError ?? undefined}
+        onConfirm={async () => {
+          if (!pendingPurge) return;
+          setPurgeError(null);
+          try {
+            await api.post(
+              `/projects/${projectId}/trash/purge`,
+              pendingPurge === "all"
+                ? { everything: true }
+                : pendingPurge.kind === "folder"
+                  ? { folder_ids: [pendingPurge.id] }
+                  : { asset_ids: [pendingPurge.id] },
+            );
+          } catch (err) {
+            setPurgeError(err instanceof ApiError ? err.message : "Couldn't delete. Try again.");
+            throw err;
+          }
+          mutateTrash();
+        }}
+      />
+
       <ConfirmDialog
         open={pendingBulkDelete !== null}
         onOpenChange={(open) => {
