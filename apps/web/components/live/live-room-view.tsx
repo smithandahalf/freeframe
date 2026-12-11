@@ -424,7 +424,17 @@ function SeamlessProgram({
     const next = shown[0]?.key === want ? shown : [...shown, { key: want, path, relay, ready: false }];
     setLayers([...layers.filter((l) => l.leaving && l.key !== want), ...next]);
   }
+  // A short note in the corner, so a hiccup during a switch isn't a surprise.
+  const [switched, setSwitched] = React.useState<string | null>(null);
+  const switchedTimer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  React.useEffect(() => () => clearTimeout(switchedTimer.current), []);
   const ready = (key: string) => {
+    const had = layers.some((l) => l.ready && l.key !== key);
+    if (had) {
+      setSwitched(feedLabel(key));
+      clearTimeout(switchedTimer.current);
+      switchedTimer.current = setTimeout(() => setSwitched(null), 2500);
+    }
     setLayers((cur) => {
       const i = cur.findIndex((l) => l.key === key && !l.leaving);
       if (i < 0 || cur[i].ready) return cur;
@@ -434,6 +444,7 @@ function SeamlessProgram({
     setTimeout(() => setLayers((cur) => cur.filter((l) => !l.leaving)), 260);
   };
   const shownKey = layers.filter((l) => l.ready && !l.leaving).slice(-1)[0]?.key ?? layers.find((l) => !l.leaving)?.key;
+  const pending = layers.find((l) => !l.ready && !l.leaving && layers.some((o) => o.ready && !o.leaving));
   return (
     <>
       {layers.map((l) => {
@@ -463,8 +474,30 @@ function SeamlessProgram({
           </div>
         );
       })}
+      {(pending || switched) && (
+        <div
+          role="status"
+          className="pointer-events-none absolute left-3 top-3 z-10 flex items-center gap-1.5 rounded-full bg-black/70 px-2.5 py-1 text-[11px] text-white"
+        >
+          {pending ? (
+            <>
+              <Loader2 className="h-3 w-3 animate-spin" />
+              Switching to {feedLabel(pending.key)}…
+            </>
+          ) : (
+            <>Now {switched}</>
+          )}
+        </div>
+      )}
     </>
   );
+}
+
+/** "Cellular", "HD · via Cloudflare", … for a program layer's key. */
+function feedLabel(key: string): string {
+  const [path, route] = key.split("|");
+  const quality = path.endsWith("-cell") ? "Cellular" : path.endsWith("-lite") ? "Data saver" : "HD";
+  return route === "r" ? `${quality} · via Cloudflare` : quality;
 }
 
 type Quality = "auto" | "hd" | "lite" | "cell";
