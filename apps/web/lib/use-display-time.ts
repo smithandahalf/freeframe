@@ -2,6 +2,7 @@
 
 import * as React from 'react'
 import { api } from '@/lib/api'
+import { shareRequest } from '@/lib/share-request'
 import { formatFrames, formatSourceTimecode, formatTime, parseTimecode, type TimecodeBase } from '@/lib/utils'
 import { useReviewStore } from '@/stores/review-store'
 
@@ -12,16 +13,28 @@ import { useReviewStore } from '@/stores/review-store'
  * arrives, and for a file with none, times count from zero at the file's
  * real frame rate. Call once where the player is.
  */
-export function useSourceTimecode(assetId: string | undefined, versionId: string | undefined, enabled = true) {
+export function useSourceTimecode(
+  assetId: string | undefined,
+  versionId: string | undefined,
+  enabled = true,
+  /** On a share link: read it through the link instead. */
+  share?: { token: string; session?: string | null } | null,
+) {
   const setTcBase = useReviewStore((s) => s.setTcBase)
+  const shareToken = share?.token ?? null
+  const shareSession = share?.session ?? null
   React.useEffect(() => {
     setTcBase(null)
     if (!enabled || !assetId || !versionId) return
     let live = true
-    api
-      .get<{ start_tc: string | null; fps: number | null; drop_frame: boolean }>(
-        `/assets/${assetId}/versions/${versionId}/timecode`,
-      )
+    type Answer = { start_tc: string | null; fps: number | null; drop_frame: boolean }
+    const ask = shareToken
+      ? shareRequest<Answer>(shareToken, `/timecode/${assetId}?version_id=${encodeURIComponent(versionId)}`, {
+          method: 'GET',
+          shareSession,
+        })
+      : api.get<Answer>(`/assets/${assetId}/versions/${versionId}/timecode`)
+    ask
       .then((res) => {
         if (!live || !res) return
         const fps = res.fps && res.fps > 0 ? res.fps : null
@@ -33,7 +46,7 @@ export function useSourceTimecode(assetId: string | undefined, versionId: string
     return () => {
       live = false
     }
-  }, [assetId, versionId, enabled, setTcBase])
+  }, [assetId, versionId, enabled, setTcBase, shareToken, shareSession])
 }
 
 /** Seconds as the viewer has chosen to read them (timecode, frames or

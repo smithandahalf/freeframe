@@ -282,7 +282,12 @@ export function VideoPlayer({
   const player = useVideoPlayer(streamUrl);
   // The cut's own timecode (01:00:00:00...), for the time display, the scrub
   // bar and comments (lib/use-display-time). Signed-in viewers only.
-  useSourceTimecode(assetId, currentVersion?.id, !shareToken);
+  useSourceTimecode(
+    assetId,
+    currentVersion?.id,
+    true,
+    shareToken ? { token: shareToken, session: shareSession } : null,
+  );
   useWatchReport({
     assetId,
     versionId: currentVersion?.id,
@@ -610,8 +615,9 @@ export function VideoPlayer({
           />
         )}
 
-        {watchOn && !shareToken && (
+        {watchOn && (
           <WatchTogether
+            share={shareToken ? { token: shareToken, session: shareSession } : null}
             assetId={assetId}
             versionId={currentVersion?.id}
             versionNumber={currentVersion?.version_number}
@@ -932,7 +938,7 @@ export function VideoPlayer({
             </button>
           )}
 
-          {!compact && !shareToken && (
+          {!compact && (
             <button
               type="button"
               onClick={() => setWatchOn((v) => !v)}

@@ -26,11 +26,18 @@ export interface WatchSignal {
   ts: number
 }
 
+/** A share link the viewer is on (fork): they join through it, signed in or not. */
+export interface WatchShare {
+  token: string
+  session?: string | null
+}
+
 /** Opens the stream; returns a function that closes it for good. */
 export function openWatchStream(
   assetId: string,
   onSignal: (s: WatchSignal) => void,
   onConnected: (connected: boolean) => void,
+  share?: WatchShare | null,
 ): () => void {
   let es: EventSource | null = null
   let timer: ReturnType<typeof setTimeout> | null = null
@@ -45,16 +52,28 @@ export function openWatchStream(
 
   async function connect() {
     if (closed) return
+    if (share) {
+      const url = new URL(`${API_URL}/watch/${assetId}/stream`, window.location.origin)
+      url.searchParams.set('share', share.token)
+      if (share.session) url.searchParams.set('share_session', share.session)
+      es = new EventSource(url.toString())
+      attach(null)
+      return
+    }
     const cookie = usesRefreshCookie()
     let token = getAccessToken()
     if (cookie && !token) token = await ensureAccessToken()
     if (token && (token === rejected || isExpiringSoon(token))) token = await refreshAccessToken()
     if (closed) return
     if (!token) return retry()
-    const used = token
     const url = new URL(`${API_URL}/watch/${assetId}/stream`, window.location.origin)
     url.searchParams.set('token', token)
     es = new EventSource(url.toString())
+    attach(token)
+  }
+
+  function attach(used: string | null) {
+    if (!es) return
     es.onopen = () => {
       tries = 0
       onConnected(true)
@@ -75,7 +94,7 @@ export function openWatchStream(
       onConnected(false)
       es?.close()
       es = null
-      if (TOKEN_REASONS.has(reason)) {
+      if (used && TOKEN_REASONS.has(reason)) {
         rejected = used
         retry()
       } else {
@@ -105,8 +124,24 @@ export function sendWatchSignal(
   session: string,
   kind: SignalKind,
   data: Record<string, unknown> = {},
+  share?: WatchShare | null,
+  guestName?: string | null,
 ): void {
-  api.post(`/watch/${assetId}/signal`, { kind, session, data }).catch(() => {})
+  if (!share) {
+    api.post(`/watch/${assetId}/signal`, { kind, session, data }).catch(() => {})
+    return
+  }
+  // Through the link: the bearer when signed in, else the guest's name.
+  const url = new URL(`${API_URL}/watch/${assetId}/signal`, window.location.origin)
+  url.searchParams.set('share', share.token)
+  if (share.session) url.searchParams.set('share_session', share.session)
+  const bearer = getAccessToken()
+  fetch(url.toString(), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}) },
+    body: JSON.stringify({ kind, session, data, guest_name: bearer ? null : guestName ?? null }),
+    keepalive: kind === 'bye',
+  }).catch(() => {})
 }
 
 /** Where the picture actually is inside an object-contain <video>, in page
