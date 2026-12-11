@@ -196,12 +196,14 @@ export function ColumnGrip({ col, label }: { col: ListColumn; label: string }) {
       onPointerDown={onPointerDown}
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={() => setListColumnWidth(col, null)}
-      className="group/grip absolute -right-2 top-1 bottom-1 z-10 flex w-4 cursor-col-resize justify-center"
+      className="group/grip absolute -right-2 top-0 bottom-0 z-10 flex w-4 cursor-col-resize justify-center"
     >
+      {/* Always there, faintly, so you can see where to grab; the accent
+          colour on hover and while dragging, as in Frame.io. */}
       <span
         className={cn(
-          'h-full w-0.5 rounded-full transition-colors',
-          dragging ? 'bg-accent' : 'bg-transparent group-hover/grip:bg-border-focus/70',
+          'my-2 w-0.5 rounded-full transition-colors',
+          dragging ? 'bg-accent' : 'bg-white/10 group-hover/grip:bg-accent',
         )}
       />
     </div>

@@ -11,7 +11,7 @@ import { Avatar } from '@/components/shared/avatar'
 import { EmptyState } from '@/components/shared/empty-state'
 import { startDragStack, type DragStackItem } from '@/lib/drag-stack'
 import { useCoarsePointer, useTouchDrag, type TouchDragPayload } from '@/lib/touch-drag'
-import { FieldsPopover } from '@/components/projects/fields-popover'
+import { FIELD_INFO, FieldsPopover } from '@/components/projects/fields-popover'
 import { ColumnGrip, listColumnVars, useListColumns } from '@/lib/list-columns'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { Badge } from '@/components/shared/badge'
@@ -883,7 +883,7 @@ export function AssetGrid({
            line per kind with its count, tall rows with a 16:9 picture, a
            divider after the name, and the date written out. */
         <div
-          className="-mx-2 overflow-x-auto"
+          className="-mx-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           data-list-columns
           data-list-fields={fields.join(',')}
           style={listColumnVars(listColumns, fields)}
@@ -892,7 +892,7 @@ export function AssetGrid({
             sideways rather than squeezing a column (lib/list-columns). */}
         <div style={{ minWidth: "var(--ff-row-min)" }}>
           {/* Column headers */}
-          <div className="mx-1 flex h-9 items-center gap-3 border-b border-[var(--list-rule)] px-2 text-[13px] text-text-tertiary">
+          <div className="mx-1 flex h-10 items-center gap-3 border-b border-[var(--list-rule)] px-2 text-[13px] text-text-tertiary">
             {/* Checkbox, picture and Name stay put while the fields scroll
                 sideways, as in Frame.io. Drag a divider to resize. */}
             <div className={cn(LIST_LEAD, 'bg-bg-primary')}>
@@ -903,12 +903,29 @@ export function AssetGrid({
                 <ColumnGrip col="name" label="Name" />
               </div>
             </div>
-            {fields.map((f) => (
-              <div key={f} className={cn('relative', LIST_FIELD_CELL[f])}>
-                {LIST_FIELD_LABEL[f]}
-                <ColumnGrip col={f} label={LIST_FIELD_LABEL[f]} />
-              </div>
-            ))}
+            {fields.map((f) => {
+              const Icon = FIELD_INFO[f].icon
+              return (
+                <div
+                  key={f}
+                  className={cn(
+                    LIST_FIELD_CELL[f],
+                    // Frame.io's header: an icon, the name, a lift on hover,
+                    // and a divider at the right edge to drag.
+                    // The lift is drawn a little wider than the cell, so the
+                    // labels stay in line with the values below.
+                    'relative sm:flex self-stretch items-center gap-1.5 transition-colors hover:text-text-secondary',
+                    "before:pointer-events-none before:absolute before:inset-y-0 before:-left-1.5 before:-right-1.5 before:transition-colors hover:before:bg-white/[0.04]",
+                    f === 'size' && 'justify-end',
+                    f === 'version' && 'justify-center',
+                  )}
+                >
+                  <Icon className="h-3.5 w-3.5 shrink-0 opacity-70" />
+                  <span className="truncate">{LIST_FIELD_LABEL[f]}</span>
+                  <ColumnGrip col={f} label={LIST_FIELD_LABEL[f]} />
+                </div>
+              )
+            })}
             <div className="w-8 shrink-0" />
             <div className="w-8 shrink-0" />
           </div>
