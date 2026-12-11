@@ -106,7 +106,7 @@ export function FeedControl({
                         </option>
                       ))}
                     </select>
-                    <label className="flex items-center gap-1.5 text-[11px] text-text-tertiary" title="Send their feed through Cloudflare's relay">
+                    <label className="flex items-center gap-1.5 text-[11px] text-text-tertiary" title="Send everything they see and send (program, cameras) through Cloudflare's relay">
                       <RadixSwitch.Root
                         checked={!!set?.relay}
                         disabled={busy === p.id}

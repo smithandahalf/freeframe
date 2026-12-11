@@ -513,6 +513,34 @@ export function LiveRoomView({
 
   React.useEffect(() => leave, [leave]);
 
+  // Send my camera, directly or (set by a project member) only through
+  // Cloudflare's relay. Used on joining, and again when that setting changes.
+  const sendCamera = async (media: MediaStream, relay: boolean) => {
+    if (!room) return;
+    const session = await publish(room.my_cam, room.token, iceServers, media, guest, relay);
+    sessionRef.current = session;
+    sentRelayRef.current = relay;
+    const pc = session.pc;
+    pc.addEventListener("connectionstatechange", () => {
+      if (sessionRef.current !== session) return;
+      if (pc.connectionState === "connected") reportSelf({ cam: "live" });
+      else if (pc.connectionState === "failed") reportSelf({ cam: "failed" });
+    });
+  };
+  const sentRelayRef = React.useRef(false);
+
+  // The host switched my feed to or from Cloudflare while my camera is on:
+  // send it again the new way, same camera, no rejoin.
+  React.useEffect(() => {
+    if (!camera || !sessionRef.current || sentRelayRef.current === relayed) return;
+    const old = sessionRef.current;
+    sessionRef.current = null;
+    old.close();
+    reportSelf({ cam: "connecting" });
+    sendCamera(camera, relayed).catch(() => reportSelf({ cam: "failed" }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [relayed, camera]);
+
   const join = async () => {
     if (!room) return;
     setJoining(true);
@@ -525,16 +553,11 @@ export function LiveRoomView({
         audio: { echoCancellation: true, noiseSuppression: true },
       });
       try {
-        sessionRef.current = await publish(room.my_cam, room.token, iceServers, media, guest);
+        await sendCamera(media, relayed);
       } catch (err) {
         media.getTracks().forEach((t) => t.stop());
         throw err;
       }
-      const pc = sessionRef.current.pc;
-      pc.addEventListener("connectionstatechange", () => {
-        if (pc.connectionState === "connected") reportSelf({ cam: "live" });
-        else if (pc.connectionState === "failed") reportSelf({ cam: "failed" });
-      });
       setCamera(media);
       setMicOn(true);
       setCamOn(true);
@@ -864,7 +887,7 @@ export function LiveRoomView({
           {room &&
             cams.map((cam) => (
               <div key={cam.path} className="relative aspect-video w-48 shrink-0 overflow-hidden rounded-lg border border-border lg:w-full">
-                <LiveVideo path={`/${cam.path}`} token={room.token} iceServers={iceServers} muted={!soundOn} tokenInQuery={guest} onStream={onVoice} className="h-full w-full" />
+                <LiveVideo path={`/${cam.path}`} token={room.token} iceServers={iceServers} muted={!soundOn} tokenInQuery={guest} relay={relayed} onStream={onVoice} className="h-full w-full" />
                 <span className="absolute bottom-1.5 left-1.5 rounded bg-black/60 px-1.5 py-0.5 text-[11px] text-white">{cam.name}</span>
               </div>
             ))}
