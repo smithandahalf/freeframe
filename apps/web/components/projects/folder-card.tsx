@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useCallback, useRef, useState } from 'react'
+import { useCoarsePointer } from '@/lib/touch-drag'
 import useSWR from 'swr'
 import { Folder, Film, Music, Image as ImageIcon, Images, MoreHorizontal } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -124,6 +125,8 @@ export function FolderCard({
   fileDragActive,
   className,
 }: FolderCardProps) {
+  // Phones and tablets drag with useTouchDrag instead (see lib/touch-drag).
+  const coarse = useCoarsePointer()
   const [isDragOver, setIsDragOver] = useState(false)
   const { items: menuItems, dialogs: menuDialogs } = useFolderMenu(folder, {
     onShare,
@@ -248,7 +251,7 @@ export function FolderCard({
           (isDragOver || fileDragActive) && 'ring-2 ring-accent/50 bg-accent/5',
           className,
         )}
-        draggable
+        draggable={!coarse}
         onDragStart={handleDragStart}
         onDragEnter={handleDragEnter}
         onDragOver={handleDragOver}

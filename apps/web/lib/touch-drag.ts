@@ -21,6 +21,23 @@ export interface TouchDragPayload {
   thumbnail?: string | null
 }
 
+/**
+ * True on a touch-first device (a phone or tablet without a mouse). There the
+ * items are not `draggable`: Android Chrome turns a long press on a draggable
+ * element into its own drag, which takes the touch away from useTouchDrag.
+ */
+export function useCoarsePointer(): boolean {
+  return React.useSyncExternalStore(
+    (cb) => {
+      const mq = window.matchMedia('(pointer: coarse)')
+      mq.addEventListener('change', cb)
+      return () => mq.removeEventListener('change', cb)
+    },
+    () => window.matchMedia('(pointer: coarse)').matches,
+    () => false,
+  )
+}
+
 const HOLD_MS = 320
 const SLOP_PX = 10
 const EDGE_PX = 72
@@ -156,8 +173,18 @@ export function useTouchDrag(
           if (!raf) raf = requestAnimationFrame(autoScroll)
         }
 
+        // While something is being carried, the long press must not also
+        // open a menu (the item's, or the browser's for a link or picture).
+        const noMenu = (ev: Event) => {
+          if (ghost) {
+            ev.preventDefault()
+            ev.stopPropagation()
+          }
+        }
+
         const end = () => {
           window.clearTimeout(hold)
+          document.removeEventListener('contextmenu', noMenu, true)
           document.removeEventListener('touchmove', move)
           document.removeEventListener('touchend', finish)
           document.removeEventListener('touchcancel', end)
@@ -176,6 +203,7 @@ export function useTouchDrag(
           if (carried && id) dropRef.current(id, carried)
         }
 
+        document.addEventListener('contextmenu', noMenu, true)
         document.addEventListener('touchmove', move, { passive: false })
         document.addEventListener('touchend', finish)
         document.addEventListener('touchcancel', end)

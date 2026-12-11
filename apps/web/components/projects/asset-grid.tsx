@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/button'
 import { Avatar } from '@/components/shared/avatar'
 import { EmptyState } from '@/components/shared/empty-state'
 import { startDragStack, type DragStackItem } from '@/lib/drag-stack'
-import { useTouchDrag, type TouchDragPayload } from '@/lib/touch-drag'
+import { useCoarsePointer, useTouchDrag, type TouchDragPayload } from '@/lib/touch-drag'
 import { FieldsPopover } from '@/components/projects/fields-popover'
 import { ColumnGrip, listColumnVars, useListColumns } from '@/lib/list-columns'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
@@ -531,6 +531,7 @@ export function AssetGrid({
     [filtered, fileSizes],
   )
   // Phones and tablets: hold an item, then drag it onto a folder (lib/touch-drag).
+  const coarse = useCoarsePointer()
   const touchDrag = useTouchDrag(!shareMode && !!onDropToFolder, (folderId, p) =>
     onDropToFolder?.(folderId, p.assetIds, p.folderIds),
   )
@@ -957,7 +958,7 @@ export function AssetGrid({
                 }}
                 onMouseDown={suppressShiftTextSelection}
                 onDoubleClick={() => onFolderOpen?.(folder)}
-                draggable={!shareMode}
+                draggable={!shareMode && !coarse}
                 onDragStart={(e: React.DragEvent) => {
                   const ids = selectedFolderIds.has(folder.id)
                     ? Array.from(selectedFolderIds)
@@ -1080,7 +1081,7 @@ export function AssetGrid({
                 onClick={(e) => handleAssetClick(asset, e)}
                 onMouseDown={suppressShiftTextSelection}
                 onDoubleClick={() => onAssetOpen?.(asset)}
-                draggable={!shareMode}
+                draggable={!shareMode && !coarse}
                 onDragStart={(e: React.DragEvent) => {
                   const ids = selectedAssetIds.has(asset.id)
                     ? Array.from(selectedIds)

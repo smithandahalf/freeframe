@@ -89,6 +89,9 @@ export default async function RootLayout({
         <link rel="icon" href={favicon} data-ff-branding="" />
         <link rel="shortcut icon" href={favicon} data-ff-branding="" />
         <link rel="apple-touch-icon" href={appleIcon} data-ff-branding="" />
+        {/* Installing to a phone's home screen (Android): dark icon and
+            opening screen, from app/manifest.webmanifest. */}
+        <link rel="manifest" href={withBasePath("/manifest.webmanifest")} />
       </head>
       <body className={`${dmSans.variable} font-sans antialiased`}>
         <ThemeInitializer />
