@@ -49,6 +49,7 @@ import { useFolders, useTrash } from "@/hooks/use-folders";
 import { useShareLinks } from "@/hooks/use-share-links";
 import { FolderTree } from "@/components/projects/folder-tree";
 import { ProjectHeader } from "@/components/projects/project-header";
+import { PanelResizer, usePanelWidth } from "@/lib/panel-width";
 import { AddToCollectionDialog } from "@/components/projects/add-to-collection-dialog";
 import { ShareLinksTable } from "@/components/projects/share-links-table";
 import { UploadLinksSection } from "@/components/projects/upload-links-section";
@@ -74,6 +75,11 @@ import type {
   Collection,
 } from "@/types";
 
+// The folder list's width (lib/panel-width): 288 px unless dragged.
+const TREE_WIDTH_KEY = "ff:project-tree-width";
+const TREE_MIN = 220;
+const TREE_MAX = 520;
+
 export default function ProjectDetailPage() {
   const params = useParams();
   const router = useRouter();
@@ -89,6 +95,7 @@ export default function ProjectDetailPage() {
     "comments",
   );
   const { rightPanelOpen } = useViewStore();
+  const treeWidth = usePanelWidth(TREE_WIDTH_KEY, 288, TREE_MIN, TREE_MAX);
   // Assets on their way into a hand-picked collection (the picker is open).
   const [collectAssetIds, setCollectAssetIds] = React.useState<string[] | null>(null);
   const { data: collections } = useSWR<Collection[]>(
@@ -540,7 +547,12 @@ export default function ProjectDetailPage() {
     // all of which are outside this element and were still losing the tab.
     <div className="ff-project-split flex h-full flex-col lg:flex-row overflow-hidden">
       {/* ─── Left Sidebar (Frame.io style) ──────────────────────────────── */}
-      <div className="ff-project-tree hidden lg:flex w-72 flex-col border-r border-border bg-bg-secondary shrink-0">
+      <div
+        className="ff-project-tree relative hidden lg:flex flex-col border-r border-border bg-bg-secondary shrink-0"
+        style={{ width: treeWidth }}
+      >
+        {/* Drag the right edge to widen or narrow the folder list (Frame.io). */}
+        <PanelResizer storageKey={TREE_WIDTH_KEY} min={TREE_MIN} max={TREE_MAX} label="Resize folder list" />
         {/* The project itself: picture, name, members, its menu (Frame.io). */}
         <ProjectHeader
           project={project}

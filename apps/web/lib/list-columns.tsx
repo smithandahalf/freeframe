@@ -75,9 +75,13 @@ function subscribe(cb: () => void) {
   }
 }
 
+/** Widest a field may be dragged; Name may go wider. */
+export const LIST_FIELD_MAX = 480
+
 export function clampWidth(px: number, col?: ListColumn): number {
   const min = col ? LIST_COLUMN_FLOOR[col] : LIST_COLUMN_MIN
-  return Math.round(Math.min(LIST_COLUMN_MAX, Math.max(min, px)))
+  const max = col && col !== 'name' ? LIST_FIELD_MAX : LIST_COLUMN_MAX
+  return Math.round(Math.min(max, Math.max(min, px)))
 }
 
 export function setListColumnWidth(col: ListColumn, px: number | null): void {

@@ -23,6 +23,7 @@ describe('list columns', () => {
   it('keeps widths sensible', () => {
     expect(clampWidth(5)).toBe(40)
     expect(clampWidth(5000)).toBe(900)
+    expect(clampWidth(5000, 'date')).toBe(480)
   })
 
   it('remembers a width, and a double-click forgets it', () => {

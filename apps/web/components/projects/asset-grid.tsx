@@ -12,6 +12,7 @@ import { EmptyState } from '@/components/shared/empty-state'
 import { startDragStack, type DragStackItem } from '@/lib/drag-stack'
 import { useCoarsePointer, useTouchDrag, type TouchDragPayload } from '@/lib/touch-drag'
 import { FIELD_INFO, FieldsPopover } from '@/components/projects/fields-popover'
+import { ListScrollbar } from '@/components/projects/list-scrollbar'
 import { ColumnGrip, listColumnVars, useListColumns } from '@/lib/list-columns'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { Badge } from '@/components/shared/badge'
@@ -137,8 +138,8 @@ const LIST_FIELD_CELL: Record<ListField, string> = {
   date: 'hidden sm:block w-[var(--ff-date)] shrink-0 whitespace-nowrap',
   uploader: 'hidden sm:block w-[var(--ff-uploader)] shrink-0 whitespace-nowrap',
   comments: 'hidden sm:block w-[var(--ff-comments)] shrink-0 whitespace-nowrap',
-  size: 'hidden sm:block w-[var(--ff-size)] shrink-0 whitespace-nowrap text-right',
-  version: 'hidden sm:block w-[var(--ff-version)] shrink-0 whitespace-nowrap text-center',
+  size: 'hidden sm:block w-[var(--ff-size)] shrink-0 whitespace-nowrap',
+  version: 'hidden sm:block w-[var(--ff-version)] shrink-0 whitespace-nowrap',
 }
 
 function ListDash() {
@@ -349,6 +350,7 @@ export function AssetGrid({
   // List view: each kind's group can fold away under its header line.
   // List view column widths, dragged at the header dividers.
   const listColumns = useListColumns()
+  const listScrollRef = React.useRef<HTMLDivElement>(null)
   // Status picked in the list, shown at once while the change is saved.
   const [statusNow, setStatusNow] = React.useState<Record<string, AssetStatus>>({})
   const changeStatus = onAssetStatusChange
@@ -882,7 +884,9 @@ export function AssetGrid({
         /* Frame.io's list: no box, a quiet header in plain words, a group
            line per kind with its count, tall rows with a 16:9 picture, a
            divider after the name, and the date written out. */
+        <>
         <div
+          ref={listScrollRef}
           className="-mx-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           data-list-columns
           data-list-fields={fields.join(',')}
@@ -916,8 +920,6 @@ export function AssetGrid({
                     // labels stay in line with the values below.
                     'relative sm:flex self-stretch items-center gap-1.5 transition-colors hover:text-text-secondary',
                     "before:pointer-events-none before:absolute before:inset-y-0 before:-left-1.5 before:-right-1.5 before:transition-colors hover:before:bg-white/[0.04]",
-                    f === 'size' && 'justify-end',
-                    f === 'version' && 'justify-center',
                   )}
                 >
                   <Icon className="h-3.5 w-3.5 shrink-0 opacity-70" />
@@ -1231,6 +1233,9 @@ export function AssetGrid({
           })}
         </div>
         </div>
+        {/* Floats at the bottom of the window while scrolling sideways. */}
+        <ListScrollbar target={listScrollRef} />
+        </>
       ) : null}
 
       {/* Bottom selection action bar (Frame.io style) */}

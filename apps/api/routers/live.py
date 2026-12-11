@@ -120,9 +120,56 @@ def _sign(claims: dict, seconds: int) -> str:
     )
 
 
+TURN_TTL_SECONDS = 86_400
+TURN_CACHE_KEY = "live:cf_turn_ice"
+
+
+def _cloudflare_turn() -> list[dict]:
+    """Short-lived Cloudflare TURN credentials (fork), shared by everyone for
+    most of a day: asked for with a day's lifetime and cached for 20 hours,
+    so a viewer is never handed ones about to run out. Nothing when not
+    configured or when Cloudflare cannot be reached: viewers then connect
+    as before, directly or not at all."""
+    key_id = settings.cloudflare_turn_key_id.strip()
+    token = settings.cloudflare_turn_api_token.strip()
+    if not key_id or not token:
+        return []
+    r = None
+    try:
+        from ..services.redis_service import get_redis
+
+        r = get_redis()
+        cached = r.get(TURN_CACHE_KEY)
+        if cached:
+            return json.loads(cached)
+    except Exception:  # noqa: BLE001 - no cache: ask Cloudflare
+        r = None
+    try:
+        resp = httpx.post(
+            f"https://rtc.live.cloudflare.com/v1/turn/keys/{key_id}/credentials/generate-ice-servers",
+            headers={"Authorization": f"Bearer {token}"},
+            json={"ttl": TURN_TTL_SECONDS},
+            timeout=5,
+        )
+        resp.raise_for_status()
+        servers = resp.json().get("iceServers") or []
+        if isinstance(servers, dict):
+            servers = [servers]
+        servers = [s for s in servers if isinstance(s, dict) and s.get("urls")]
+    except Exception:  # noqa: BLE001
+        logger.warning("live: Cloudflare TURN credentials unavailable", exc_info=True)
+        return []
+    if r is not None and servers:
+        try:
+            r.set(TURN_CACHE_KEY, json.dumps(servers), ex=20 * 3600)
+        except Exception:  # noqa: BLE001
+            pass
+    return servers
+
+
 def _ice_servers() -> list[dict]:
     urls = [u.strip() for u in settings.live_stun_urls.split(",") if u.strip()]
-    return [{"urls": urls}] if urls else []
+    return ([{"urls": urls}] if urls else []) + _cloudflare_turn()
 
 
 def _streams(project_id: uuid.UUID, db: Session) -> list[dict]:
