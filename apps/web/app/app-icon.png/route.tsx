@@ -60,8 +60,8 @@ export async function GET() {
         }}
       >
         {logo ? (
-          // eslint-disable-next-line @next/next/no-img-element, jsx-a11y/alt-text
-          <img src={logo} width={inner} height={inner} style={{ objectFit: 'contain' }} />
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={logo} alt="" width={inner} height={inner} style={{ objectFit: 'contain' }} />
         ) : null}
       </div>
     ),
