@@ -18,6 +18,7 @@ from ..schemas.metadata import (
     AssetMetadataSet,
     CollectionCreate,
     CollectionResponse,
+    CollectionItemsAdd,
     CollectionUpdate,
     MetadataFieldUpdate,
     CollectionShareCreate,
@@ -71,10 +72,28 @@ def _checked_rules(db: Session, project_id: uuid.UUID, rules: Optional[dict]) ->
 
 
 def _is_smart(collection: Collection) -> bool:
-    return bool(collection.filter_rules)
+    return not getattr(collection, "is_manual", False) and bool(collection.filter_rules)
+
+
+def _manual_assets(db: Session, collection: Collection):
+    """A hand-picked collection's live assets, most recently added first."""
+    from ..models.metadata import CollectionItem
+
+    return (
+        db.query(Asset)
+        .join(CollectionItem, CollectionItem.asset_id == Asset.id)
+        .filter(
+            CollectionItem.collection_id == collection.id,
+            Asset.project_id == collection.project_id,
+            Asset.deleted_at.is_(None),
+        )
+        .order_by(CollectionItem.created_at.desc())
+    )
 
 
 def _collection_asset_count(db: Session, collection: Collection) -> int:
+    if getattr(collection, "is_manual", False):
+        return _manual_assets(db, collection).count()
     if not _is_smart(collection):
         return 0
     return _apply_smart_filter(db, collection.project_id, collection.filter_rules or {}).count()
@@ -88,6 +107,7 @@ def _collection_to_response(db: Session, collection: Collection) -> CollectionRe
         name=collection.name,
         filter_rules=collection.filter_rules or None,
         is_smart=_is_smart(collection),
+        is_manual=bool(getattr(collection, "is_manual", False)),
         asset_count=asset_count,
     )
 
@@ -329,7 +349,8 @@ def create_collection(
     collection = Collection(
         project_id=project_id,
         name=body.name.strip(),
-        filter_rules=_checked_rules(db, project_id, body.filter_rules),
+        filter_rules={} if body.is_manual else _checked_rules(db, project_id, body.filter_rules),
+        is_manual=body.is_manual,
         created_by=current_user.id,
     )
     db.add(collection)
@@ -405,7 +426,7 @@ def update_collection(
     sent = body.model_fields_set
     if "name" in sent and body.name:
         collection.name = body.name.strip()
-    if "filter_rules" in sent:
+    if "filter_rules" in sent and not getattr(collection, "is_manual", False):
         collection.filter_rules = _checked_rules(db, project_id, body.filter_rules)
     db.commit()
     db.refresh(collection)
@@ -427,6 +448,8 @@ def list_collection_assets(
 
     require_project_role(db, project_id, current_user, ProjectRole.viewer)
     collection = _live_collection(db, project_id, collection_id)
+    if getattr(collection, "is_manual", False):
+        return _build_asset_responses_bulk(_manual_assets(db, collection).limit(500).all(), db)
     assets = (
         _apply_smart_filter(db, project_id, collection.filter_rules or {})
         .order_by(Asset.created_at.desc())
@@ -455,6 +478,67 @@ def delete_collection(
     if not collection:
         raise HTTPException(status_code=404, detail="Collection not found")
     collection.deleted_at = datetime.now(timezone.utc)
+    db.commit()
+
+
+# ── Hand-picked collections (fork) ────────────────────────────────────────────
+
+@router.post(
+    "/projects/{project_id}/collections/{collection_id}/items",
+    response_model=CollectionResponse,
+)
+def add_collection_items(
+    project_id: uuid.UUID,
+    collection_id: uuid.UUID,
+    body: CollectionItemsAdd,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Add assets of this project to a hand-picked collection. Ones already
+    in it, or from elsewhere, are skipped."""
+    from ..models.metadata import CollectionItem
+
+    require_project_role(db, project_id, current_user, ProjectRole.editor)
+    collection = _live_collection(db, project_id, collection_id)
+    if not getattr(collection, "is_manual", False):
+        raise HTTPException(status_code=409, detail="This collection picks its assets by rules")
+    wanted = set(body.asset_ids)
+    ours = {
+        a.id for a in db.query(Asset.id).filter(
+            Asset.id.in_(wanted), Asset.project_id == project_id, Asset.deleted_at.is_(None),
+        ).all()
+    }
+    have = {
+        i.asset_id for i in db.query(CollectionItem.asset_id).filter(
+            CollectionItem.collection_id == collection.id, CollectionItem.asset_id.in_(ours),
+        ).all()
+    }
+    for asset_id in body.asset_ids:
+        if asset_id in ours and asset_id not in have:
+            db.add(CollectionItem(collection_id=collection.id, asset_id=asset_id, added_by=current_user.id))
+            have.add(asset_id)
+    db.commit()
+    return _collection_to_response(db, collection)
+
+
+@router.delete(
+    "/projects/{project_id}/collections/{collection_id}/items/{asset_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def remove_collection_item(
+    project_id: uuid.UUID,
+    collection_id: uuid.UUID,
+    asset_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from ..models.metadata import CollectionItem
+
+    require_project_role(db, project_id, current_user, ProjectRole.editor)
+    collection = _live_collection(db, project_id, collection_id)
+    db.query(CollectionItem).filter(
+        CollectionItem.collection_id == collection.id, CollectionItem.asset_id == asset_id,
+    ).delete(synchronize_session=False)
     db.commit()
 
 

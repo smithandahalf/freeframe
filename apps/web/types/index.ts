@@ -586,6 +586,8 @@ export interface Collection {
   /** Fork: how many assets the view matches now. */
   asset_count?: number;
   is_smart?: boolean;
+  /** Fork: hand-picked (assets added one by one) rather than rule-based. */
+  is_manual?: boolean;
   description: string | null;
   filter_rules: Record<string, unknown> | null;
   created_by: string;

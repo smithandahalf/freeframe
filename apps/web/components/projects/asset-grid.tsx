@@ -394,6 +394,10 @@ export function AssetGrid({
       ? () => onBulkDownload(Array.from(selectedAssetIds), Array.from(selectedFolderIds))
       : undefined,
     onMove: onBulkMove ? () => setMoveDialogOpen(true) : undefined,
+    onAddToCollection:
+      onAddToCollection && selectedAssetIds.size > 0
+        ? () => onAddToCollection(Array.from(selectedAssetIds))
+        : undefined,
     onDelete: onBulkDelete
       ? () => onBulkDelete(Array.from(selectedAssetIds), Array.from(selectedFolderIds))
       : undefined,
@@ -692,6 +696,7 @@ export function AssetGrid({
                 thumbnailScale={thumbnailScale}
                 onShare={onAssetShare ? () => onAssetShare(asset) : undefined}
                 onManageStack={() => openStackModal(asset)}
+                onAddToCollection={onAddToCollection ? () => onAddToCollection([asset.id]) : undefined}
                 onDownload={onAssetDownload ? (rendition) => onAssetDownload(asset, rendition) : undefined}
                 loadDownloadOptions={loadAssetDownloadOptions ? () => loadAssetDownloadOptions(asset) : undefined}
                 onRename={onAssetRename ? () => onAssetRename(asset) : undefined}
@@ -930,6 +935,7 @@ export function AssetGrid({
                 asset={asset}
                 onShare={onAssetShare ? () => onAssetShare(asset) : undefined}
                 onManageStack={(versionCount ?? 1) > 1 ? () => openStackModal(asset) : undefined}
+                onAddToCollection={onAddToCollection ? () => onAddToCollection([asset.id]) : undefined}
                 onDownload={onAssetDownload ? (rendition) => onAssetDownload(asset, rendition) : undefined}
                 loadDownloadOptions={loadAssetDownloadOptions ? () => loadAssetDownloadOptions(asset) : undefined}
                 onRename={onAssetRename ? () => onAssetRename(asset) : undefined}

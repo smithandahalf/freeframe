@@ -30,6 +30,9 @@ from ..models.metadata import AssetMetadata, FieldType, MetadataField
 
 OPS = {"is", "is_not", "contains", "gt", "lt", "is_set", "is_empty"}
 BUILTINS = {"status", "asset_type", "name", "rating"}
+# Fork: when it was uploaded (in days ago: lt 7 = in the last week, gt 30 =
+# more than a month ago) and how long it runs (seconds, any live version).
+TIME_BUILTINS = {"uploaded_days", "duration"}
 MAX_CONDITIONS = 20
 MAX_TEXT = 2000
 
@@ -144,6 +147,28 @@ def _condition(cond: dict, fields: dict):
     name, op, value = cond.get("field"), cond.get("op"), cond.get("value")
     if op not in OPS:
         raise RuleError(f"Unknown condition {op!r}")
+    if name in TIME_BUILTINS:
+        if op not in ("gt", "lt"):
+            raise RuleError(f"{name} takes more than / less than")
+        try:
+            n = float(value)
+        except (TypeError, ValueError):
+            raise RuleError(f"{name} takes a number")
+        if n < 0:
+            raise RuleError(f"{name} takes a positive number")
+        if name == "uploaded_days":
+            from datetime import datetime, timedelta, timezone
+            cutoff = datetime.now(timezone.utc) - timedelta(days=n)
+            # Fewer days ago means newer.
+            return Asset.created_at > cutoff if op == "lt" else Asset.created_at < cutoff
+        from ..models.asset import AssetVersion, MediaFile
+        dur = (
+            select(MediaFile.id)
+            .join(AssetVersion, AssetVersion.id == MediaFile.version_id)
+            .where(AssetVersion.asset_id == Asset.id, AssetVersion.deleted_at.is_(None))
+            .where(MediaFile.duration_seconds > n if op == "gt" else MediaFile.duration_seconds < n)
+        )
+        return exists(dur)
     if name in BUILTINS:
         col = {"status": Asset.status, "asset_type": Asset.asset_type,
                "name": Asset.name, "rating": Asset.rating}[name]

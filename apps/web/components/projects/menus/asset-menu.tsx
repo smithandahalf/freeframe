@@ -1,7 +1,7 @@
 'use client'
 
 import * as React from 'react'
-import { Download, Layers, Link as LinkIcon, Pencil, Share2, Trash2 } from 'lucide-react'
+import { Download, FolderHeart, Layers, Link as LinkIcon, Pencil, Share2, Trash2 } from 'lucide-react'
 import { copyToClipboard } from '@/lib/utils'
 import { withBasePath } from '@/lib/base-path'
 import { DownloadSubmenu } from '@/components/shared/download-menu'
@@ -15,6 +15,8 @@ export interface AssetMenuHandlers {
   /** With this, Download opens a submenu of what the asset can be downloaded as. */
   loadDownloadOptions?: () => Promise<DownloadOption[] | null>
   onManageStack?: () => void
+  /** Fork: put the asset in a hand-picked collection. */
+  onAddToCollection?: () => void
   onRename?: () => void
   onDelete?: () => void
 }
@@ -30,6 +32,7 @@ export function AssetMenuItems({
   onDownload,
   loadDownloadOptions,
   onManageStack,
+  onAddToCollection,
   onRename,
   onDelete,
 }: AssetMenuHandlers & { asset: Pick<Asset, 'id' | 'project_id'> }) {
@@ -54,6 +57,11 @@ export function AssetMenuItems({
       {onManageStack && (
         <MenuAction icon={Layers} onSelect={onManageStack}>
           Manage Stack...
+        </MenuAction>
+      )}
+      {onAddToCollection && (
+        <MenuAction icon={FolderHeart} onSelect={onAddToCollection}>
+          Add to Collection…
         </MenuAction>
       )}
       <MenuAction
