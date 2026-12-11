@@ -30,7 +30,21 @@ interface ViewSettings {
   rightPanelOpen: boolean
 }
 
+/** What each project remembers for itself (fork): everything but the right
+ *  panel, which is about the screen rather than the project. */
+type ProjectView = Omit<ViewSettings, 'rightPanelOpen'>
+const PROJECT_KEYS: (keyof ProjectView)[] = [
+  'layout', 'cardSize', 'aspectRatio', 'thumbnailScale', 'showCardInfo', 'titleLines',
+  'flattenFolders', 'showFileSize', 'showUploader', 'sortKey', 'sortDirection',
+]
+
 interface ViewStore extends ViewSettings {
+  /** The project on screen, whose view the setters below also save. */
+  activeProject: string | null
+  /** Each project's own view, in this browser. A project with none opens the
+   *  way the last project was left. */
+  byProject: Record<string, Partial<ProjectView>>
+  setActiveProject: (projectId: string | null) => void
   setLayout: (layout: ViewLayout) => void
   setCardSize: (size: CardSize) => void
   setAspectRatio: (ratio: AspectRatio) => void
@@ -48,7 +62,26 @@ interface ViewStore extends ViewSettings {
 
 export const useViewStore = create<ViewStore>()(
   persist(
-    (set) => ({
+    (rawSet, get) => {
+      // Every change to a project setting is also saved for the project on
+      // screen.
+      const set = (
+        patch: Partial<ViewStore> | ((s: ViewStore) => Partial<ViewStore>),
+      ) => {
+        const next = typeof patch === 'function' ? patch(get()) : patch
+        const id = get().activeProject
+        const own: Partial<ProjectView> = {}
+        for (const k of PROJECT_KEYS) {
+          if (k in next) (own as Record<string, unknown>)[k] = next[k]
+        }
+        if (id && Object.keys(own).length) {
+          const byProject = get().byProject
+          rawSet({ ...next, byProject: { ...byProject, [id]: { ...byProject[id], ...own } } })
+        } else {
+          rawSet(next)
+        }
+      }
+      return {
       layout: 'grid',
       cardSize: 'M',
       aspectRatio: 'landscape',
@@ -61,6 +94,14 @@ export const useViewStore = create<ViewStore>()(
       sortKey: 'date',
       sortDirection: 'desc',
       rightPanelOpen: true,
+      activeProject: null,
+      byProject: {},
+
+      setActiveProject: (projectId) => {
+        if (projectId === get().activeProject) return
+        const saved = projectId ? get().byProject[projectId] : undefined
+        rawSet({ activeProject: projectId, ...(saved ?? {}) })
+      },
 
       setLayout: (layout) => set({ layout }),
       setCardSize: (size) => set({ cardSize: size }),
@@ -77,7 +118,16 @@ export const useViewStore = create<ViewStore>()(
         set((s) => ({ sortDirection: s.sortDirection === 'asc' ? 'desc' : 'asc' })),
       toggleRightPanel: () =>
         set((s) => ({ rightPanelOpen: !s.rightPanelOpen })),
-    }),
-    { name: 'freeframe-view-settings' },
+      }
+    },
+    {
+      name: 'freeframe-view-settings',
+      // The project on screen is not remembered: each page load says which.
+      partialize: (s) => {
+        const { activeProject, ...rest } = s
+        void activeProject
+        return rest
+      },
+    },
   ),
 )
