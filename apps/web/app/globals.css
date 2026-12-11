@@ -227,9 +227,10 @@
 }
 
 /* ── Rounded panels (fork) ─────────────────────────────────────────────────
- * The app's main area as a card with softly rounded corners, set into a dark
- * surround with the rail, as Frame.io lays out its sections. Wider screens
- * only: on a phone the margins would cost too much room. */
+ * Frame.io's layout: the top bar, and the page below it, as separate cards
+ * with softly rounded corners on a dark surround with the rail. On a project,
+ * the folder list, the files and the side panel are each their own card.
+ * Wider screens only: on a phone the margins would cost too much room. */
 @media (min-width: 768px) {
   [data-panels="rounded"] .ff-shell {
     background-color: var(--bg-shell);
@@ -242,12 +243,33 @@
     margin-top: 8px;
     margin-right: 8px;
     margin-bottom: 8px;
+    gap: 8px;
+    background-color: transparent;
+  }
+  [data-panels="rounded"] .ff-main > header,
+  [data-panels="rounded"] .ff-page {
     border: 1px solid var(--border-secondary);
     border-radius: 12px;
     background-color: var(--bg-primary);
   }
-  [data-panels="rounded"] .ff-main > header {
-    border-top-left-radius: 12px;
-    border-top-right-radius: 12px;
+}
+@media (min-width: 1024px) {
+  [data-panels="rounded"] .ff-page:has(.ff-project-split) {
+    border-color: transparent;
+    border-radius: 0;
+    background-color: transparent;
+  }
+  [data-panels="rounded"] .ff-project-split {
+    gap: 8px;
+  }
+  [data-panels="rounded"] .ff-project-tree,
+  [data-panels="rounded"] .ff-project-content,
+  [data-panels="rounded"] .ff-project-side {
+    border: 1px solid var(--border-secondary);
+    border-radius: 12px;
+    overflow: hidden;
+  }
+  [data-panels="rounded"] .ff-project-content {
+    background-color: var(--bg-primary);
   }
 }

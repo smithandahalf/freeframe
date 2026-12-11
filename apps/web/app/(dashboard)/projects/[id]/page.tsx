@@ -528,9 +528,9 @@ export default function ProjectDetailPage() {
     // No refusal handler here: it lives on the dashboard shell, which wraps
     // this page along with the header, the rail and the attribution badge --
     // all of which are outside this element and were still losing the tab.
-    <div className="flex h-full flex-col lg:flex-row overflow-hidden">
+    <div className="ff-project-split flex h-full flex-col lg:flex-row overflow-hidden">
       {/* ─── Left Sidebar (Frame.io style) ──────────────────────────────── */}
-      <div className="hidden lg:flex w-72 flex-col border-r border-border bg-bg-secondary shrink-0">
+      <div className="ff-project-tree hidden lg:flex w-72 flex-col border-r border-border bg-bg-secondary shrink-0">
         {/* Assets section */}
         <div className="p-3 space-y-0.5">
           <div className="flex items-center justify-between px-2 mb-1">
@@ -747,7 +747,7 @@ export default function ProjectDetailPage() {
           than the whole scroll height, and the border stays where the eye is. */}
       <div
         ref={dropRegion}
-        className="relative flex-1 flex min-w-0 h-full"
+        className="ff-project-content relative flex-1 flex min-w-0 h-full"
         {...regionProps}
       >
       {/* Right-click on empty space: FreeFrame's menu (upload, new folder),
@@ -1095,7 +1095,7 @@ export default function ProjectDetailPage() {
       {rightPanelOpen && (
         <div
           className={cn(
-            "hidden xl:flex w-[360px] flex-col border-l border-border bg-bg-secondary shrink-0",
+            "ff-project-side hidden xl:flex w-[360px] flex-col border-l border-border bg-bg-secondary shrink-0",
             // The shell's floating "Powered by FreeFrame" badge sits 1rem from
             // the window's bottom-right corner, and this panel runs into that
             // corner: the badge (30px tall) was drawn over the right half of
