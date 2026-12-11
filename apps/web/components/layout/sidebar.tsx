@@ -106,7 +106,7 @@ export function Sidebar({ collapsed, onToggle, hideMobileBar = false }: SidebarP
         className={cn(
           // Phones get the tab bar below instead: a 52px rail is a sixth of
           // a 375px screen.
-          'fixed left-0 top-0 z-30 hidden md:flex h-screen flex-col border-r border-border',
+          'ff-rail fixed left-0 top-0 z-30 hidden md:flex h-screen flex-col border-r border-border',
           'bg-bg-secondary transition-[width] duration-200 overflow-hidden',
           collapsed ? 'w-[52px]' : 'w-[220px]',
         )}

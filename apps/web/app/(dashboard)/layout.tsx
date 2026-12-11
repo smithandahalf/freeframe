@@ -69,7 +69,7 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
     // the asset area a project page offers as a drop target -- releasing a few
     // pixels off it used to load `file:///...` over the session.
     <div
-      className="flex h-dvh overflow-hidden bg-bg-primary pl-safe pr-safe"
+      className="ff-shell flex h-dvh overflow-hidden bg-bg-primary pl-safe pr-safe"
       onDragOver={refuseFileDrag}
       onDrop={refuseFileDrag}
     >
@@ -84,7 +84,7 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
       {/* Main content area */}
       <main
         className={cn(
-          "flex flex-1 flex-col overflow-hidden transition-[margin] duration-200 ease-spring",
+          "ff-main flex flex-1 flex-col overflow-hidden transition-[margin] duration-200 ease-spring",
           isSettings ? "ml-0" : sidebarCollapsed ? "md:ml-[52px]" : "md:ml-[220px]",
           // Room for the phone tab bar.
           !isSettings && !isAssetViewer && "max-md:pb-[calc(3.5rem+env(safe-area-inset-bottom))]",

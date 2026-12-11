@@ -104,7 +104,10 @@ interface AssetGridProps {
 // ─── List view parts (Frame.io's list) ──────────────────────────────────────
 
 const LIST_ROW =
-  'group mx-1 flex h-10 items-center gap-3 rounded-md border-b border-border/40 px-2 transition-colors hover:border-transparent hover:bg-bg-hover cursor-pointer'
+  // A hairline between rows, none after a group's last row (LIST_ROW_LAST):
+  // Frame.io's groups are set apart by space, not a rule.
+  'group mx-1 flex h-10 items-center gap-3 rounded-md border-b border-[var(--list-rule)] px-2 transition-colors hover:border-transparent hover:bg-bg-hover cursor-pointer'
+const LIST_ROW_LAST = 'border-transparent'
 
 function ListDash() {
   return <span className="text-text-tertiary/60">—</span>
@@ -743,11 +746,11 @@ export function AssetGrid({
            divider after the name, and the date written out. */
         <div className="-mx-2" style={listColumnVars(listColumns)}>
           {/* Column headers */}
-          <div className="mx-1 flex h-9 items-center gap-3 border-b border-border/60 px-2 text-[13px] text-text-tertiary">
+          <div className="mx-1 flex h-9 items-center gap-3 border-b border-[var(--list-rule)] px-2 text-[13px] text-text-tertiary">
             <div className="w-4 shrink-0" />
             <div className="w-[34px] shrink-0" />
             {/* Drag a divider to widen or narrow a column (lib/list-columns). */}
-            <div className="relative [flex:var(--ff-name-flex)] min-w-0 self-stretch flex items-center border-r border-border/60">
+            <div className="relative [flex:var(--ff-name-flex)] min-w-0 self-stretch flex items-center border-r border-[var(--list-rule)]">
               Name
               <ColumnGrip col="name" label="Name" />
             </div>
@@ -793,7 +796,7 @@ export function AssetGrid({
               }
             />
           )}
-          {showFolders && !foldersCollapsed && folders!.map((folder) => {
+          {showFolders && !foldersCollapsed && folders!.map((folder, folderIndex) => {
             const isFolderSelected = selectedFolderIds.has(folder.id)
             return (
               <WithFolderMenu
@@ -811,6 +814,7 @@ export function AssetGrid({
               <div
                 className={cn(
                   LIST_ROW,
+                  folderIndex === folders!.length - 1 && LIST_ROW_LAST,
                   isFolderSelected && 'bg-accent/5',
                   dragOverTargetId === folder.id && 'ring-2 ring-inset ring-accent bg-accent/10',
                 )}
@@ -861,7 +865,7 @@ export function AssetGrid({
                 </div>
 
                 {/* Name, then the divider Frame.io draws after it */}
-                <div className="[flex:var(--ff-name-flex)] min-w-0 self-stretch flex items-center pr-4 border-r border-border/60">
+                <div className="[flex:var(--ff-name-flex)] min-w-0 self-stretch flex items-center pr-4 border-r border-[var(--list-rule)]">
                   <p
                     className="text-[13px] text-text-primary truncate"
                     title={`${folder.name} · ${folder.item_count ?? 0} item${(folder.item_count ?? 0) !== 1 ? 's' : ''}`}
@@ -914,7 +918,7 @@ export function AssetGrid({
               }
             />
           )}
-          {!assetsCollapsed && filtered.map((asset) => {
+          {!assetsCollapsed && filtered.map((asset, assetIndex) => {
             const thumb = thumbnails[asset.id]
             const assignee = asset.assignee_id ? assignees[asset.assignee_id] : null
             const fileSize = fileSizes[asset.id]
@@ -978,6 +982,7 @@ export function AssetGrid({
                 }}
                 className={cn(
                   LIST_ROW,
+                  assetIndex === filtered.length - 1 && LIST_ROW_LAST,
                   selectedAssetId === asset.id ? 'bg-accent/10' : selectedAssetIds.has(asset.id) && 'bg-accent/5',
                   dragOverTargetId === asset.id && 'ring-2 ring-inset ring-accent bg-accent/10',
                 )}
@@ -996,7 +1001,7 @@ export function AssetGrid({
                   )}
                 </div>
                 {/* Name, then the divider */}
-                <div className="[flex:var(--ff-name-flex)] min-w-0 self-stretch flex items-center pr-4 border-r border-border/60">
+                <div className="[flex:var(--ff-name-flex)] min-w-0 self-stretch flex items-center pr-4 border-r border-[var(--list-rule)]">
                   <p className="text-[13px] text-text-primary truncate" title={asset.name}>{asset.name}</p>
                 </div>
                 <ListDate iso={asset.created_at} />

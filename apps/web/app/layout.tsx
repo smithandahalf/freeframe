@@ -80,7 +80,7 @@ export default async function RootLayout({
         {/* Inline script to apply theme BEFORE paint — prevents flash */}
         <script
           dangerouslySetInnerHTML={{
-            __html: `(function(){try{var d=JSON.parse(localStorage.getItem('ff-theme')||'{}');var t=d.state&&d.state.theme||'dark';if(t==='system'){t=window.matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light'}document.documentElement.setAttribute('data-theme',t)}catch(e){document.documentElement.setAttribute('data-theme','dark')}})()`,
+            __html: `(function(){try{var d=JSON.parse(localStorage.getItem('ff-theme')||'{}');var t=d.state&&d.state.theme||'dark';if(t==='system'){t=window.matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light'}document.documentElement.setAttribute('data-theme',t);var s=d.state||{};document.documentElement.setAttribute('data-palette',s.palette==='midnight'?'midnight':'graphite');document.documentElement.setAttribute('data-panels',s.roundedPanels?'rounded':'flat')}catch(e){document.documentElement.setAttribute('data-theme','dark')}})()`,
           }}
         />
         {/* The icon the browser shows while the page is still loading. Carries
