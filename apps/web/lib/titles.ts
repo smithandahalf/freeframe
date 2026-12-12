@@ -214,31 +214,47 @@ export function drawCard(ctx: Ctx, w: number, h: number, look: Look, item: Pick<
   const roleSize = look.role_size * k
   const role = look.role_upper ? item.role.toUpperCase() : item.role
   const names = item.names.map((n) => (look.upper ? n.toUpperCase() : n))
-  type Line = { text: string; size: number; font: string; weight: number; color: string; tracking: number }
-  const roleLine = (text: string): Line => ({ text, size: roleSize, font: look.role_font, weight: 400, color: look.role_color, tracking: Math.max(0.04, look.tracking) })
-  const nameLine = (text: string): Line => ({ text, size: nameSize, font: look.font, weight: look.weight, color: look.color, tracking: look.tracking })
-  const lines: Line[] = []
+  const roleTracking = Math.max(0.04, look.tracking)
+  type Part = { text: string; size: number; font: string; weight: number; color: string; tracking: number }
+  const rolePart = (text: string): Part => ({ text, size: roleSize, font: look.role_font, weight: 400, color: look.role_color, tracking: roleTracking })
+  const namePart = (text: string): Part => ({ text, size: nameSize, font: look.font, weight: look.weight, color: look.color, tracking: look.tracking })
+  // Each line is one or more parts on a shared baseline (role, then name, on
+  // an inline card; each in its own font, size and colour).
+  const lines: Part[][] = []
   if (look.stack === 'inline' && role && names.length) {
-    names.forEach((n, i) => lines.push({ ...nameLine(n), text: i === 0 ? `${role}   ${n}` : n }))
+    names.forEach((n, i) => lines.push(i === 0 ? [rolePart(role), namePart(n)] : [namePart(n)]))
   } else {
-    if (role) lines.push(roleLine(role))
-    names.forEach((n) => lines.push(nameLine(n)))
+    if (role) lines.push([rolePart(role)])
+    names.forEach((n) => lines.push([namePart(n)]))
   }
-  const gap = (l: Line) => l.size * 0.45
-  const total = lines.reduce((a, l, i) => a + l.size + (i ? gap(l) : 0), 0)
-  let y = (look.y / 100) * h - total / 2
+  const height = (line: Part[]) => Math.max(...line.map((p) => p.size))
+  const gap = (line: Part[]) => height(line) * 0.45
+  const total = lines.reduce((a, l, i) => a + height(l) + (i ? gap(l) : 0), 0)
+  let top = (look.y / 100) * h - total / 2
   const x = (look.x / 100) * w
-  ctx.textAlign = look.align
-  ctx.textBaseline = 'top'
+  ctx.textBaseline = 'alphabetic'
   ctx.shadowColor = look.shadow ? 'rgba(0,0,0,0.65)' : 'transparent'
   ctx.shadowBlur = look.shadow ? 10 * k : 0
   ctx.shadowOffsetY = look.shadow ? 2 * k : 0
-  lines.forEach((l, i) => {
-    if (i) y += gap(l)
-    setFont(ctx, l.weight, l.size, l.font, l.tracking)
-    ctx.fillStyle = l.color
-    ctx.fillText(l.text, x, y)
-    y += l.size
+  const space = nameSize * 0.6
+  lines.forEach((line, i) => {
+    if (i) top += gap(line)
+    const lh = height(line)
+    const baseline = top + lh * 0.8
+    const widths = line.map((p) => {
+      setFont(ctx, p.weight, p.size, p.font, p.tracking)
+      return ctx.measureText(p.text).width
+    })
+    const full = widths.reduce((a, b) => a + b, 0) + space * (line.length - 1)
+    let cx = look.align === 'left' ? x : look.align === 'right' ? x - full : x - full / 2
+    ctx.textAlign = 'left'
+    line.forEach((p, j) => {
+      setFont(ctx, p.weight, p.size, p.font, p.tracking)
+      ctx.fillStyle = p.color
+      ctx.fillText(p.text, cx, baseline)
+      cx += widths[j] + space
+    })
+    top += lh
   })
 }
 

@@ -30,6 +30,7 @@ import {
   type Look, type TitleItem, type TitleSection, type TitlesDoc, type TitlesState, type TitleVersion,
 } from '@/lib/titles'
 import { cn } from '@/lib/utils'
+import { useVideoPlayer } from '@/hooks/use-video-player'
 
 type Member = { user_id: string; role: string }
 type Issue = { item_id: string | null; kind: string; message: string }
@@ -161,6 +162,7 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
   const [selected, setSelected] = React.useState<{ section: string; item: string } | null>(null)
   const [lookId, setLookId] = React.useState<string | null>(null)
   const [still, setStill] = React.useState<Still | null>(null)
+  const [stillDuration, setStillDuration] = React.useState<number | undefined>(undefined)
   const [issues, setIssues] = React.useState<Issue[] | null>(null)
   const [busy, setBusy] = React.useState<string | null>(null)
   const [crawlOpen, setCrawlOpen] = React.useState(false)
@@ -579,9 +581,11 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
                     look={lookFor(shown, previewSection, previewItem)}
                     item={previewItem ?? SAMPLE_ITEM}
                     still={previewStill}
+                    onDuration={setStillDuration}
                   />
                 </ReferenceCompare>
                 <StillPicker
+                  duration={stillDuration}
                   cuts={cuts ?? []}
                   still={previewStill}
                   onChange={setStill}
@@ -809,34 +813,66 @@ function NamesField({ value, disabled, onSave }: { value: string[]; disabled?: b
 }
 
 /** A card drawn over a still, as it will look. */
-function CardPreview({ look, item, still }: { look: Look; item: Pick<TitleItem, 'role' | 'names'>; still: Still | null }) {
+function CardPreview({
+  look,
+  item,
+  still,
+  onDuration,
+}: {
+  look: Look
+  item: Pick<TitleItem, 'role' | 'names'>
+  still: Still | null
+  onDuration?: (seconds: number) => void
+}) {
   const ref = React.useRef<HTMLCanvasElement>(null)
-  // The still comes from the version the cut was imported with; if that one
-  // can't give a frame (replaced, still processing), from the video's newest.
-  const frameKey = still?.version_id ? `/assets/${still.asset_id}/versions/${still.version_id}/frame?t=${still.t.toFixed(1)}` : null
-  const { data: frame, error: frameError } = useSWR<{ url: string }>(frameKey, (k: string) => api.get<{ url: string }>(k), {
-    revalidateOnFocus: false,
-    shouldRetryOnError: false,
-  })
-  const { data: latestAsset } = useSWR<{ latest_version?: { id: string } | null }>(
-    frameError && still ? `/assets/${still.asset_id}` : null,
-    (k: string) => api.get<{ latest_version?: { id: string } | null }>(k),
+  // The picture comes straight from the review stream (fast to seek), not a
+  // frame grab from the original. The version the cut was imported with,
+  // or the video's newest if that one can't play.
+  const withVersion = still?.version_id ? `/assets/${still.asset_id}/stream?version_id=${still.version_id}` : null
+  const { data: stream, error: streamError } = useSWR<{ url: string }>(
+    withVersion,
+    (k: string) => api.get<{ url: string }>(k),
+    { revalidateOnFocus: false, shouldRetryOnError: false },
   )
-  const fallbackVersion = latestAsset?.latest_version?.id
-  const fallbackKey =
-    frameError && still && fallbackVersion && fallbackVersion !== still.version_id
-      ? `/assets/${still.asset_id}/versions/${fallbackVersion}/frame?t=${still.t.toFixed(1)}`
+  const { data: fallback, error: fallbackError } = useSWR<{ url: string }>(
+    streamError && still ? `/assets/${still.asset_id}/stream` : null,
+    (k: string) => api.get<{ url: string }>(k),
+    { revalidateOnFocus: false, shouldRetryOnError: false },
+  )
+  const raw = stream?.url ?? fallback?.url ?? null
+  const src = raw ? (raw.startsWith('/') ? `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}${raw}` : raw) : null
+  const player = useVideoPlayer(src, { detached: true })
+  const { videoRef } = player
+  const [ready, setReady] = React.useState(false)
+  const [seenSrc, setSeenSrc] = React.useState(src)
+  if (src !== seenSrc) {
+    setSeenSrc(src)
+    setReady(false)
+  }
+  const t = still?.t ?? 0
+  React.useEffect(() => {
+    const v = videoRef.current
+    if (!v || !src) return
+    const go = () => {
+      if (v.duration && Number.isFinite(v.duration)) onDuration?.(v.duration)
+      v.currentTime = Math.min(t, Math.max(0, (v.duration || t) - 0.1))
+    }
+    const shown = () => setReady(true)
+    v.addEventListener('seeked', shown)
+    if (v.readyState >= 1) go()
+    else v.addEventListener('loadedmetadata', go, { once: true })
+    return () => {
+      v.removeEventListener('loadedmetadata', go)
+      v.removeEventListener('seeked', shown)
+    }
+  }, [videoRef, src, t, onDuration])
+  const stillError =
+    still && streamError && fallbackError
+      ? fallbackError instanceof ApiError
+        ? fallbackError.detail
+        : "Couldn't load that video"
       : null
-  const { data: fallbackFrame, error: fallbackError } = useSWR<{ url: string }>(fallbackKey, (k: string) => api.get<{ url: string }>(k), {
-    revalidateOnFocus: false,
-    shouldRetryOnError: false,
-  })
-  const imageUrl = frame?.url ?? fallbackFrame?.url
-  const stillError = still && !imageUrl && frameError && (fallbackError || (latestAsset && !fallbackKey))
-    ? (fallbackError ?? frameError) instanceof ApiError
-      ? ((fallbackError ?? frameError) as ApiError).detail
-      : "Couldn't grab a still from that video"
-    : null
+
   const [fontTick, setFontTick] = React.useState(0)
   React.useEffect(() => {
     let alive = true
@@ -852,13 +888,18 @@ function CardPreview({ look, item, still }: { look: Look; item: Pick<TitleItem, 
   }, [look, item, fontTick])
   return (
     <div className="relative aspect-video w-full bg-black">
-      {imageUrl && (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={imageUrl} alt="" className="absolute inset-0 h-full w-full object-cover" />
+      <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,#1f2937,#000)]" />
+      {src && (
+        <video
+          ref={videoRef}
+          muted
+          playsInline
+          preload="auto"
+          className={cn('absolute inset-0 h-full w-full object-cover transition-opacity', ready ? 'opacity-100' : 'opacity-0')}
+        />
       )}
-      {!imageUrl && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,#1f2937,#000)]" />}
-      {still && !imageUrl && !stillError && (
-        <span className="absolute left-2 top-2 rounded bg-black/60 px-2 py-0.5 text-[11px] text-white/70">Grabbing a still…</span>
+      {still && !ready && !stillError && (
+        <span className="absolute left-2 top-2 rounded bg-black/60 px-2 py-0.5 text-[11px] text-white/70">Loading the picture…</span>
       )}
       {stillError && (
         <span className="absolute left-2 top-2 rounded bg-black/70 px-2 py-0.5 text-[11px] text-amber-300">{stillError}</span>
@@ -876,7 +917,9 @@ function StillPicker({
   canPin,
   pinned,
   onPin,
+  duration,
 }: {
+  duration?: number
   cuts: CutInfo[]
   still: Still | null
   onChange: (s: Still | null) => void
@@ -915,13 +958,13 @@ function StillPicker({
           <input
             type="range"
             min={0}
-            max={7200}
+            max={Math.max(1, Math.floor(duration || 7200))}
             step={1}
             value={t}
             onChange={(e) => set({ t: Number(e.target.value) })}
             className="min-w-[6rem] flex-1 accent-[var(--accent)]"
           />
-          <button type="button" className="rounded px-1.5 py-1 text-text-secondary hover:bg-white/10" onClick={() => set({ t: t + 10 })}>+10s</button>
+          <button type="button" className="rounded px-1.5 py-1 text-text-secondary hover:bg-white/10" onClick={() => set({ t: duration ? Math.min(duration - 0.1, t + 10) : t + 10 })}>+10s</button>
           <span className="font-mono text-text-tertiary">{mm}:{String(Math.floor(t % 60)).padStart(2, '0')}</span>
         </>
       )}
