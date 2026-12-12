@@ -24,6 +24,7 @@ import {
   type VfxCustomColumn, type VfxEdit, type VfxShot,
 } from '@/lib/vfx'
 import { ShotPreview } from '@/components/editorial/shot-preview'
+import { originOf, type ZoomOrigin } from '@/lib/zoom-origin'
 import { ChangeBadge, ChangesSummary, CutPicker, OlderCutBanner, passesChange } from '@/components/editorial/cut-history'
 import type { ChangeKind } from '@/lib/edit-history'
 import type { VfxList } from '@/lib/vfx'
@@ -88,6 +89,13 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
   const [status, setStatus] = React.useState<string | 'all'>('all')
   const [showHidden, setShowHidden] = React.useState(false)
   const [preview, setPreview] = React.useState<number | null>(null)
+  const [previewOrigin, setPreviewOrigin] = React.useState<ZoomOrigin>(null)
+  // A row picked by clicking it (outside its fields); Space previews it.
+  const [picked, setPicked] = React.useState<string | null>(null)
+  const openPreview = (i: number, from?: Element | null) => {
+    setPreviewOrigin(originOf(from ?? document.querySelector(`[data-shot-row="${i}"]`)))
+    setPreview(i)
+  }
   const [error, setError] = React.useState<string | null>(null)
   const imp = list?.import ?? null
   const fps = imp?.fps || 24
@@ -166,6 +174,27 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
 
   const previewShot = preview !== null ? shots[preview] : undefined
 
+  React.useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (preview !== null || e.metaKey || e.ctrlKey || e.altKey) return
+      const t = e.target as HTMLElement
+      if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable || t.closest('[role="dialog"], [role="menu"]')) return
+      const i = shots.findIndex((s) => s.key === picked)
+      if (i < 0) return
+      if (e.key === ' ') {
+        e.preventDefault()
+        openPreview(i)
+      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault()
+        const j = Math.max(0, Math.min(shots.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))
+        setPicked(shots[j].key)
+        document.querySelector(`[data-shot-row="${j}"]`)?.scrollIntoView({ block: 'nearest' })
+      } else if (e.key === 'Escape') setPicked(null)
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  })
+
   const cell = (s: VfxShot, k: string) => {
     const at = frameToSeconds(s.record_in, imp!)
     const st = statusStyle(s.status)
@@ -174,7 +203,15 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
       case 'still':
         return (
           <td key={k} className="px-3 py-2">
-            <button type="button" className="block w-full" onClick={() => setPreview(shots.indexOf(s))} title="Preview this shot">
+            <button
+              type="button"
+              className="block w-full"
+              onClick={(e) => {
+                setPicked(s.key)
+                openPreview(shots.indexOf(s), e.currentTarget)
+              }}
+              title="Preview this shot"
+            >
               <VfxThumb
                 assetId={mediaAsset}
                 versionId={mediaVersion}
@@ -438,12 +475,32 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
               </thead>
               <tbody>
                 {shots.map((s, i) => (
-                  <tr key={s.key} className={cn('border-t border-border align-top hover:bg-white/[0.02]', s.hidden && 'opacity-60')}>
+                  <tr
+                    key={s.key}
+                    data-shot-row={i}
+                    onClick={(e) => {
+                      const t = e.target as HTMLElement
+                      if (t.closest('input, textarea, select, button, a')) return
+                      setPicked(s.key)
+                    }}
+                    onDoubleClick={(e) => {
+                      const t = e.target as HTMLElement
+                      if (!t.closest('input, textarea, select, button, a')) openPreview(i)
+                    }}
+                    className={cn(
+                      'border-t border-border align-top hover:bg-white/[0.02]',
+                      s.hidden && 'opacity-60',
+                      picked === s.key && 'bg-accent/10 outline outline-1 -outline-offset-1 outline-accent/60 hover:bg-accent/10',
+                    )}
+                  >
                     <td className="px-1.5 py-2 print:hidden">
                       <button
                         type="button"
-                        onClick={() => setPreview(i)}
-                        title="Preview this shot"
+                        onClick={(e) => {
+                          setPicked(s.key)
+                          openPreview(i, e.currentTarget)
+                        }}
+                        title="Preview this shot (or click the row and press Space)"
                         className="inline-flex h-7 w-7 items-center justify-center rounded-md text-text-tertiary hover:bg-bg-hover hover:text-text-primary"
                       >
                         <Play className="h-3.5 w-3.5" />
@@ -489,9 +546,14 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
             end: frameToSeconds(previewShot.record_out, imp),
             frames: previewShot.record_out - previewShot.record_in,
           }}
+          fps={fps}
+          origin={previewOrigin}
           onPrev={preview! > 0 ? () => setPreview(preview! - 1) : undefined}
           onNext={preview! < shots.length - 1 ? () => setPreview(preview! + 1) : undefined}
-          onClose={() => setPreview(null)}
+          onClose={() => {
+            if (preview !== null && shots[preview]) setPicked(shots[preview].key)
+            setPreview(null)
+          }}
         />
       )}
     </div>

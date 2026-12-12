@@ -26,6 +26,7 @@ import { AssetMenuItems } from './menus/asset-menu'
 import { WithFolderMenu } from './menus/folder-menu'
 import { SelectionMenuItems, type SelectionActions } from './menus/selection-menu'
 import { QuickLook } from './quick-look'
+import { originOf, type ZoomOrigin } from '@/lib/zoom-origin'
 import { AppearancePopover } from './appearance-popover'
 import { SortPopover } from './sort-popover'
 import { MoveToDialog } from './move-to-dialog'
@@ -676,6 +677,7 @@ export function AssetGrid({
 
   // Quick look (fork): Space on the selected file previews it over the grid.
   const [quickLook, setQuickLook] = React.useState<string | null>(null)
+  const [quickLookOrigin, setQuickLookOrigin] = React.useState<ZoomOrigin>(null)
   React.useEffect(() => {
     if (!selectionShortcuts) return
     function onSpace(e: KeyboardEvent) {
@@ -697,6 +699,7 @@ export function AssetGrid({
         null
       if (!id || !filtered.some((a) => a.id === id)) return
       e.preventDefault()
+      setQuickLookOrigin(originOf(document.querySelector(`[data-ff-asset="${id}"]`)))
       setQuickLook(id)
     }
     document.addEventListener('keydown', onSpace)
@@ -706,6 +709,7 @@ export function AssetGrid({
     <QuickLook
       assets={filtered as AssetResponse[]}
       startId={quickLook}
+      origin={quickLookOrigin}
       onClose={() => setQuickLook(null)}
       onOpen={(a) => {
         setQuickLook(null)
@@ -883,6 +887,7 @@ export function AssetGrid({
           {filtered.map((asset) => (
             <div
               key={asset.id}
+              data-ff-asset={asset.id}
               className={cn(
                 'rounded-lg transition-all cursor-pointer',
                 selectedAssetId === asset.id && 'ring-2 ring-accent ring-offset-1 ring-offset-bg-primary',
@@ -1192,6 +1197,7 @@ export function AssetGrid({
             return (
               <ContextMenuArea key={asset.id} items={selectionMenuFor('asset', asset.id) ?? assetMenu}>
               <div
+                data-ff-asset={asset.id}
                 onClick={(e) => handleAssetClick(asset, e)}
                 onMouseDown={suppressShiftTextSelection}
                 onDoubleClick={() => onAssetOpen?.(asset)}
