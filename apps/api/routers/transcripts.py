@@ -48,7 +48,7 @@ def _body(transcript: Transcript | None) -> dict:
             "default_language": (settings.whisper_language or "auto").lower()}
     if transcript is None:
         return {**base, "status": "none", "segments": [], "language": None, "model": None,
-                "error": None, "progress": None, "script_asset_id": None, "speakers": [], "edited": False,
+                "error": None, "progress": None, "script_asset_id": None, "script_asset_ids": [], "speakers": [], "edited": False,
                 "updated_at": None}
     return {
         **base,
@@ -59,6 +59,8 @@ def _body(transcript: Transcript | None) -> dict:
         "error": transcript.error,
         "progress": transcript.progress,
         "script_asset_id": str(transcript.script_asset_id) if transcript.script_asset_id else None,
+        "script_asset_ids": [str(x) for x in (transcript.script_asset_ids or [])]
+        or ([str(transcript.script_asset_id)] if transcript.script_asset_id else []),
         "speakers": speakers_of(transcript.segments or []),
         "edited": any(seg.get("edited") for seg in (transcript.segments or [])),
         "updated_at": transcript.updated_at.isoformat() if transcript.updated_at else None,
@@ -112,7 +114,16 @@ def request_transcript(
 
 
 class SpeakersRequest(BaseModel):
-    script_asset_id: uuid.UUID
+    #: One script (older clients) or several (fork): matched against all of
+    #: their dialogue together.
+    script_asset_id: uuid.UUID | None = None
+    script_asset_ids: list[uuid.UUID] = Field(default_factory=list, max_length=10)
+
+    def ids(self) -> list[uuid.UUID]:
+        out = list(self.script_asset_ids)
+        if self.script_asset_id and self.script_asset_id not in out:
+            out.insert(0, self.script_asset_id)
+        return out
 
 
 def _ready_transcript(db: Session, version) -> Transcript:
@@ -152,6 +163,19 @@ def _script_pages(db: Session, script: Asset) -> list[str]:
     return [p if isinstance(p, str) else "" for p in pages]
 
 
+def script_blocks(db: Session, asset: Asset, ids: list) -> list[dict]:
+    """Dialogue of several scripts in the project, in the order given, each
+    block tagged with the script it came from (fork)."""
+    blocks: list[dict] = []
+    for sid in ids:
+        script = db.query(Asset).filter(Asset.id == sid, Asset.deleted_at.is_(None)).first()
+        if script is None or script.project_id != asset.project_id:
+            raise HTTPException(status_code=404, detail="Script not found in this project")
+        for b in parse_script(_script_pages(db, script)):
+            blocks.append({**b, "script": getattr(script, "name", "") or "Script"})
+    return blocks
+
+
 @router.post("/assets/{asset_id}/versions/{version_id}/transcript/speakers")
 def match_speakers(
     asset_id: uuid.UUID,
@@ -165,18 +189,19 @@ def match_speakers(
     require_project_role(db, asset.project_id, current_user, ProjectRole.editor)
     transcript = _ready_transcript(db, version)
 
-    script = db.query(Asset).filter(Asset.id == body.script_asset_id, Asset.deleted_at.is_(None)).first()
-    if script is None or script.project_id != asset.project_id:
-        raise HTTPException(status_code=404, detail="Script not found in this project")
-    blocks = parse_script(_script_pages(db, script))
+    ids = body.ids()
+    if not ids:
+        raise HTTPException(status_code=422, detail="Pick a script")
+    blocks = script_blocks(db, asset, ids)
     if not blocks:
         raise HTTPException(
             status_code=422,
-            detail="No dialogue found in that PDF. Character names need to be in capitals "
+            detail="No dialogue found in those PDFs. Character names need to be in capitals "
                    "above their lines, or written as NAME: line.",
         )
     transcript.segments = label_segments(transcript.segments or [], blocks)
-    transcript.script_asset_id = script.id
+    transcript.script_asset_id = ids[0]
+    transcript.script_asset_ids = [str(x) for x in ids]
     db.commit()
     return _body(transcript)
 

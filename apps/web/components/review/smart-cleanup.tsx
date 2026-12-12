@@ -43,13 +43,13 @@ export function useAiStatus() {
 export function SmartCleanup({
   transcriptKey,
   segmentCount,
-  scriptAssetId,
+  scriptAssetIds,
   onApplied,
   onSeek,
 }: {
   transcriptKey: string
   segmentCount: number
-  scriptAssetId?: string | null
+  scriptAssetIds: string[]
   onApplied: (t: Transcript) => void
   onSeek: (seconds: number) => void
 }) {
@@ -79,7 +79,7 @@ export function SmartCleanup({
     setError(null)
     setDismissed(false)
     try {
-      await mutate(await api.post<CleanupState>(key, { script_asset_id: scriptAssetId ?? null }), { revalidate: false })
+      await mutate(await api.post<CleanupState>(key, { script_asset_ids: scriptAssetIds }), { revalidate: false })
     } catch (err) {
       setError(err instanceof ApiError ? err.detail : 'Could not start Smart cleanup.')
     }

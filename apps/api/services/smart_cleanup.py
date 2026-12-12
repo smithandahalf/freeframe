@@ -72,7 +72,11 @@ def build_context(script_blocks: list[dict], music: list[dict]) -> str:
         cast = sorted({b["character"] for b in script_blocks})
         parts.append("CAST: " + ", ".join(cast))
         parts.append("SCRIPT DIALOGUE (p. = page):")
-        parts.extend(f"p.{b['page']} {b['character']}: {b['text']}" for b in script_blocks)
+        several = len({b.get("script") for b in script_blocks}) > 1
+        parts.extend(
+            (f"[{b.get('script')}] " if several else "") + f"p.{b['page']} {b['character']}: {b['text']}"
+            for b in script_blocks
+        )
     else:
         parts.append("No script was given: suggest speakers only from what the lines say (names used, replies).")
     if music:

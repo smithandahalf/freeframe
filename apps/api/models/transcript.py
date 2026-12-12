@@ -52,6 +52,10 @@ class Transcript(Base):
     script_asset_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         UUID(as_uuid=True), ForeignKey("assets.id", ondelete="SET NULL"), nullable=True,
     )
+    # Every script matched against, in the order picked (fork): the first
+    # script, then a reshoot or pickup script, say. script_asset_id is the
+    # first of them, kept for older readers.
+    script_asset_ids: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
     # 0..1 while the worker sends lines back window by window; NULL otherwise.
     progress: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     requested_by: Mapped[Optional[uuid.UUID]] = mapped_column(

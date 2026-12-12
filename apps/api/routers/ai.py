@@ -16,10 +16,10 @@ from ..models.asset import Asset
 from ..models.editorial import EditImport, MusicCue, MusicSource
 from ..models.project import ProjectRole
 from ..models.user import User
-from ..services import ai, smart_cleanup
+from ..services import ai, script_map, smart_cleanup
 from ..services.permissions import require_asset_access, require_project_role
-from ..services.script_match import parse_script
-from .transcripts import _asset_and_version, _ready_transcript, _script_pages
+from .transcripts import _asset_and_version, _ready_transcript, _script_pages, script_blocks
+from ..services.script_match import parse_scenes
 
 router = APIRouter(tags=["ai"])
 
@@ -52,6 +52,8 @@ def _music_windows(db: Session, asset: Asset) -> list[dict]:
 
 class CleanupRequest(BaseModel):
     script_asset_id: uuid.UUID | None = None
+    #: Several scripts (fork): the first script and a reshoot script, say.
+    script_asset_ids: list[uuid.UUID] = []
 
 
 @router.post("/assets/{asset_id}/versions/{version_id}/transcript/smart-cleanup", status_code=202)
@@ -72,13 +74,12 @@ def start_cleanup(
     if current and current.get("status") == "running":
         return current
 
-    script_id = body.script_asset_id or transcript.script_asset_id
-    blocks: list[dict] = []
-    if script_id:
-        script = db.query(Asset).filter(Asset.id == script_id, Asset.deleted_at.is_(None)).first()
-        if script is None or script.project_id != asset.project_id:
-            raise HTTPException(status_code=404, detail="Script not found in this project")
-        blocks = parse_script(_script_pages(db, script))
+    ids = list(body.script_asset_ids) or ([body.script_asset_id] if body.script_asset_id else [])
+    if not ids:
+        ids = [uuid.UUID(str(x)) for x in (transcript.script_asset_ids or [])] or (
+            [transcript.script_asset_id] if transcript.script_asset_id else []
+        )
+    blocks = script_blocks(db, asset, ids) if ids else []
     segments = [dict(s) for s in (transcript.segments or [])]
     if not segments:
         raise HTTPException(status_code=409, detail="This transcript has no lines")
@@ -100,3 +101,57 @@ def cleanup_state(
     asset, version = _asset_and_version(db, asset_id, version_id)
     require_asset_access(db, asset, current_user)
     return smart_cleanup.read_state(version.id) or {"status": "none", "progress": 0, "suggestions": []}
+
+
+class ScriptMapRequest(BaseModel):
+    script_asset_ids: list[uuid.UUID] = []
+
+
+@router.post("/assets/{asset_id}/versions/{version_id}/transcript/script-map", status_code=202)
+def start_script_map(
+    asset_id: uuid.UUID,
+    version_id: uuid.UUID,
+    body: ScriptMapRequest,
+    background: BackgroundTasks,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Where each scene of the chosen scripts is in this cut (fork)."""
+    if not ai.enabled():
+        raise HTTPException(status_code=503, detail="AI isn't set up on this server yet.")
+    asset, version = _asset_and_version(db, asset_id, version_id)
+    require_project_role(db, asset.project_id, current_user, ProjectRole.editor)
+    transcript = _ready_transcript(db, version)
+    current = script_map.read_state(version.id)
+    if current and current.get("status") == "running":
+        return current
+    ids = list(body.script_asset_ids) or [uuid.UUID(str(x)) for x in (transcript.script_asset_ids or [])] or (
+        [transcript.script_asset_id] if transcript.script_asset_id else [])
+    if not ids:
+        raise HTTPException(status_code=422, detail="Pick the scripts to map")
+    scripts = []
+    for sid in ids[:6]:
+        script = db.query(Asset).filter(Asset.id == sid, Asset.deleted_at.is_(None)).first()
+        if script is None or script.project_id != asset.project_id:
+            raise HTTPException(status_code=404, detail="Script not found in this project")
+        scenes = parse_scenes(_script_pages(db, script))
+        if not scenes:
+            raise HTTPException(status_code=422, detail=f"No scene headings (INT./EXT.) found in {script.name}")
+        scripts.append({"name": getattr(script, "name", "") or "Script", "scenes": scenes})
+    segments = [dict(s) for s in (transcript.segments or [])]
+    state = {"status": "running", "scenes": [], "error": None, "scripts": [s["name"] for s in scripts]}
+    script_map.write_state(version.id, state)
+    background.add_task(script_map.run, version.id, scripts, segments)
+    return state
+
+
+@router.get("/assets/{asset_id}/versions/{version_id}/transcript/script-map")
+def get_script_map(
+    asset_id: uuid.UUID,
+    version_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    asset, version = _asset_and_version(db, asset_id, version_id)
+    require_asset_access(db, asset, current_user)
+    return script_map.read_state(version.id) or {"status": "none", "scenes": []}
