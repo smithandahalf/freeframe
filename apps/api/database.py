@@ -27,7 +27,18 @@ def pin_psycopg2_driver(url: str) -> str:
     return url
 
 
-engine = create_engine(pin_psycopg2_driver(settings.database_url))
+# pool_pre_ping: check a pooled connection before handing it out, and quietly
+# replace it if the database went away (fork). A worker on another machine
+# (the Mac Studio) keeps connections to the NAS's Postgres for hours; when
+# Postgres restarts for an update, every one of them is dead, and the next
+# task failed on its first query ("server closed the connection
+# unexpectedly"). pool_recycle retires connections a router or NAT may have
+# dropped silently.
+engine = create_engine(
+    pin_psycopg2_driver(settings.database_url),
+    pool_pre_ping=True,
+    pool_recycle=1800,
+)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 class Base(DeclarativeBase):
