@@ -473,6 +473,9 @@ export interface ShareLinkAppearance {
   show_card_info: boolean
   /** Fork: review screen (default), a clean presentation page, or a reel. */
   page_style?: "review" | "presentation" | "reel"
+  /** Fork: a read-only cue sheet / VFX list with each video that has an AAF. */
+  include_cue_sheet?: boolean
+  include_vfx?: boolean
 }
 
 export interface ShareLink {
