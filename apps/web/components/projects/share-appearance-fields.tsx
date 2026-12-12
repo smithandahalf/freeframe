@@ -226,6 +226,32 @@ export function ShareAppearanceFields({
         </p>
       )}
 
+      <div className="space-y-1.5">
+        <p className="text-xs font-medium text-text-secondary">Include with videos</p>
+        <label className="flex items-center gap-2 text-sm text-text-primary">
+          <input
+            type="checkbox"
+            className="accent-[var(--accent)]"
+            checked={!!appearance.include_cue_sheet}
+            onChange={(e) => onChange({ include_cue_sheet: e.target.checked })}
+          />
+          Music cue sheet
+        </label>
+        <label className="flex items-center gap-2 text-sm text-text-primary">
+          <input
+            type="checkbox"
+            className="accent-[var(--accent)]"
+            checked={!!appearance.include_vfx}
+            onChange={(e) => onChange({ include_vfx: e.target.checked })}
+          />
+          VFX list
+        </label>
+        <p className="text-xs text-text-tertiary">
+          For videos with an AAF imported: a read-only tab with a CSV download. Notes, licence status and hidden
+          items stay internal.
+        </p>
+      </div>
+
       {isCollection && (
         <>
           {/* Same icons as the folder view's Appearance popover */}

@@ -13,6 +13,10 @@ export interface ScriptElement {
   id: string
   type: ElementType
   text: string
+  /** The revision colour it was last changed in (asterisked when printed). */
+  rev?: string | null
+  /** A locked scene number (12, 12A…); scene headings only. */
+  num?: string | null
 }
 
 export interface TitlePage {
@@ -27,6 +31,85 @@ export interface TitlePage {
 export interface ScreenplayDoc {
   title_page: TitlePage
   elements: ScriptElement[]
+  /** Revision mode: changes are marked in this colour. */
+  revision?: { on: boolean; color: string; date?: string } | null
+  /** Scene numbers locked: new scenes get 12A, 12B… */
+  locked?: boolean
+}
+
+/** The standard order of revision colours. */
+export const REV_COLORS: { name: string; hex: string }[] = [
+  { name: 'White', hex: '#ffffff' },
+  { name: 'Blue', hex: '#9ec5ff' },
+  { name: 'Pink', hex: '#ffb3d1' },
+  { name: 'Yellow', hex: '#fff59d' },
+  { name: 'Green', hex: '#a5e8a5' },
+  { name: 'Goldenrod', hex: '#f1c75b' },
+  { name: 'Buff', hex: '#f0dcb4' },
+  { name: 'Salmon', hex: '#ffa58a' },
+  { name: 'Cherry', hex: '#e8798f' },
+  { name: 'Tan', hex: '#d2b48c' },
+]
+
+export function revHex(name: string | null | undefined) {
+  return REV_COLORS.find((c) => c.name === name)?.hex ?? '#ffffff'
+}
+
+/** Mark what changed between two element lists in the revision colour. */
+export function markRevisions(prev: ScriptElement[], next: ScriptElement[], color: string): ScriptElement[] {
+  const before = new Map(prev.map((e) => [e.id, e]))
+  return next.map((e) => {
+    const b = before.get(e.id)
+    const changed = !b || b.text !== e.text || b.type !== e.type
+    return changed && e.rev !== color && (e.text.trim() || !b) ? { ...e, rev: color } : e
+  })
+}
+
+function nextLetter(num: string) {
+  const m = /^(\d*)([A-Z]*)$/.exec(num)
+  if (!m) return `${num}A`
+  const letters = m[2]
+  if (!letters) return `${m[1]}A`
+  const last = letters[letters.length - 1]
+  return last === 'Z' ? `${m[1]}${letters}A` : `${m[1]}${letters.slice(0, -1)}${String.fromCharCode(last.charCodeAt(0) + 1)}`
+}
+
+/** Locked numbering: give every scene heading a number, the new ones
+ *  after the one before (12 → 12A → 12B), A1, B1… before the first. */
+export function lockNumbers(elements: ScriptElement[], fresh = false): ScriptElement[] {
+  let n = 0
+  let prevNum: string | null = null
+  let leading = 0
+  return elements.map((e) => {
+    if (e.type !== 'scene') return e
+    if (fresh) {
+      n += 1
+      return { ...e, num: String(n) }
+    }
+    if (e.num) {
+      prevNum = e.num
+      return e
+    }
+    let num: string
+    if (prevNum === null) {
+      leading += 1
+      num = `${String.fromCharCode(64 + Math.min(26, leading))}1`
+    } else num = nextLetter(prevNum)
+    prevNum = num
+    return { ...e, num }
+  })
+}
+
+/** The number to show for each scene heading, by element index. */
+export function displayNumbers(doc: Pick<ScreenplayDoc, 'elements' | 'locked'>) {
+  const out = new Map<number, string>()
+  let n = 0
+  doc.elements.forEach((e, i) => {
+    if (e.type !== 'scene') return
+    n += 1
+    out.set(i, doc.locked && e.num ? e.num : String(n))
+  })
+  return out
 }
 
 export interface ScreenplaySummary {
@@ -190,9 +273,11 @@ export function toFountain(doc: ScreenplayDoc): string {
     const joined = prev === 'character' || prev === 'parenthetical' || (prev === 'dialogue' && el.type === 'parenthetical')
     if (!joined && out.length) out.push('')
     switch (el.type) {
-      case 'scene':
-        out.push(HEADING.test(t) ? t : `.${t}`)
+      case 'scene': {
+        const num = doc.locked && el.num ? ` #${el.num}#` : ''
+        out.push((HEADING.test(t) ? t : `.${t}`) + num)
         break
+      }
       case 'character':
         out.push(/[a-z]/.test(t) ? `@${t}` : t)
         break
@@ -246,8 +331,15 @@ export function fromFountain(src: string): ScreenplayDoc {
   for (const b of blocks) {
     const first = b[0].trim()
     if (/^={3,}$/.test(first) || first.startsWith('#') || first.startsWith('=')) continue
-    if (b.length === 1 && first.startsWith('.') && !first.startsWith('..')) add('scene', first.slice(1).replace(/#.*#$/, ''))
-    else if (b.length === 1 && HEADING.test(first)) add('scene', first.replace(/\s*#.*#$/, ''))
+    if (b.length === 1 && ((first.startsWith('.') && !first.startsWith('..')) || HEADING.test(first))) {
+      const m = /^(.*?)\s*#([^#]+)#$/.exec(first)
+      const heading = (m ? m[1] : first).replace(/^\.(?!\.)/, '')
+      add('scene', heading)
+      if (m) {
+        doc.elements[doc.elements.length - 1].num = m[2].trim()
+        doc.locked = true
+      }
+    }
     else if (b.length === 1 && first.startsWith('>') && !first.endsWith('<')) add('transition', first.slice(1))
     else if (b.length === 1 && /^[A-Z0-9 .'-]+TO:$/.test(first)) add('transition', first)
     else if (first.startsWith('!')) add('action', [first.slice(1), ...b.slice(1)].join('\n'))
@@ -296,7 +388,10 @@ const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 
 export function toFdx(doc: ScreenplayDoc): string {
   const paras = doc.elements
-    .map((e) => `    <Paragraph Type="${FDX_TYPES[e.type]}">\n      <Text>${esc(shown(e))}</Text>\n    </Paragraph>`)
+    .map((e) => {
+      const num = doc.locked && e.type === 'scene' && e.num ? ` Number="${esc(e.num)}"` : ''
+      return `    <Paragraph${num} Type="${FDX_TYPES[e.type]}">\n      <Text>${esc(shown(e))}</Text>\n    </Paragraph>`
+    })
     .join('\n')
   const tp = doc.title_page
   const tpLines = [tp.title.toUpperCase(), '', tp.credit, '', tp.author, tp.source && '', tp.source].filter((x) => x !== undefined) as string[]
@@ -326,7 +421,9 @@ export function fromFdx(xml: string): ScreenplayDoc {
   for (const p of Array.from(content?.querySelectorAll(':scope > Paragraph') ?? [])) {
     const type = byName[(p.getAttribute('Type') ?? '').toLowerCase()] ?? 'action'
     const text = Array.from(p.querySelectorAll('Text')).map((t) => t.textContent ?? '').join('')
-    doc.elements.push({ id: newElementId(), type, text })
+    const num = type === 'scene' ? p.getAttribute('Number') : null
+    doc.elements.push({ id: newElementId(), type, text, ...(num ? { num } : {}) })
+    if (num) doc.locked = true
   }
   const tp = Array.from(dom.querySelectorAll('TitlePage Paragraph Text')).map((t) => (t.textContent ?? '').trim()).filter(Boolean)
   if (tp[0]) doc.title_page.title = tp[0]

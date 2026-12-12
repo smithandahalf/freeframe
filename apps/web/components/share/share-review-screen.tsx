@@ -12,9 +12,12 @@
  */
 import { assetDisplayName, extensionAsFileName } from '@/lib/file-kinds'
 import * as React from 'react'
+import useSWR from 'swr'
+import { api } from '@/lib/api'
 import { ArrowLeft, ChevronDown, Download, Loader2, PanelRightClose, PanelRightOpen } from 'lucide-react'
 import { useReview, type CreateCommentPayload } from '@/components/review/review-provider'
 import { useReviewStore } from '@/stores/review-store'
+import { ShareEditorialPanel, type ShareEditorial } from './share-editorial-panel'
 import { MobileCommentSheet, PEEK_PX, type SheetState } from '@/components/review/mobile-comment-sheet'
 import { useMediaQuery } from '@/hooks/use-media-query'
 import { useLandscapeLayout } from '@/hooks/use-landscape-layout'
@@ -187,7 +190,17 @@ function ShareReviewInner({
     // layout (it waits on the version), so it is measured again.
   }, [useSheet, sheetHeight, showsVerdictRow])
 
-  const [activeTab, setActiveTab] = React.useState<'comments' | 'fields'>('comments')
+  const [activeTab, setActiveTab] = React.useState<'comments' | 'fields' | 'cues' | 'vfx'>('comments')
+  // The cue sheet / VFX list, if the link includes them (fork).
+  const { data: editorial } = useSWR<ShareEditorial>(
+    asset?.id && asset.asset_type === 'video'
+      ? `/share/${token}/editorial/${asset.id}${shareSession ? `?share_session=${encodeURIComponent(shareSession)}` : ''}`
+      : null,
+    (k: string) => api.get<ShareEditorial>(k),
+    { revalidateOnFocus: false },
+  )
+  const hasCues = !!editorial?.import && !!editorial.cues?.length
+  const hasVfx = !!editorial?.import && !!editorial.shots?.length
   const [AnnotationOverlay, setAnnotationOverlay] = React.useState<any>(null)
   const [AnnotationCanvas, setAnnotationCanvas] = React.useState<any>(null)
 
@@ -324,6 +337,16 @@ function ShareReviewInner({
         <button onClick={() => setActiveTab('fields')} className={`flex-1 py-1.5 text-[13px] font-medium rounded-md transition-all ${activeTab === 'fields' ? 'bg-bg-hover text-text-primary shadow-sm' : 'text-text-tertiary'}`}>
           Fields
         </button>
+        {hasCues && (
+          <button onClick={() => setActiveTab('cues')} className={`flex-1 py-1.5 text-[13px] font-medium rounded-md transition-all ${activeTab === 'cues' ? 'bg-bg-hover text-text-primary shadow-sm' : 'text-text-tertiary'}`}>
+            Music
+          </button>
+        )}
+        {hasVfx && (
+          <button onClick={() => setActiveTab('vfx')} className={`flex-1 py-1.5 text-[13px] font-medium rounded-md transition-all ${activeTab === 'vfx' ? 'bg-bg-hover text-text-primary shadow-sm' : 'text-text-tertiary'}`}>
+            VFX
+          </button>
+        )}
       </div>
     </div>
   )
@@ -360,6 +383,13 @@ function ShareReviewInner({
       }}
     />
   ) : null
+
+  const editorialNode =
+    editorial && (activeTab === 'cues' || activeTab === 'vfx') ? (
+      <div className="flex min-h-0 flex-1 flex-col pt-1">
+        <ShareEditorialPanel kind={activeTab} data={editorial} assetName={asset.name} />
+      </div>
+    ) : null
 
   const fieldsPanelNode = (
     <div className="p-4 space-y-3 overflow-y-auto flex-1">
@@ -565,8 +595,10 @@ function ShareReviewInner({
                 {commentPanelNode}
                 {commentInputNode}
               </>
-            ) : (
+            ) : activeTab === 'fields' ? (
               fieldsPanelNode
+            ) : (
+              editorialNode
             )}
           </div>
         )}
@@ -589,7 +621,7 @@ function ShareReviewInner({
           composer={activeTab === 'comments' ? commentInputNode : undefined}
         >
           {panelTabs}
-          {activeTab === 'comments' ? commentPanelNode : fieldsPanelNode}
+          {activeTab === 'comments' ? commentPanelNode : activeTab === 'fields' ? fieldsPanelNode : editorialNode}
         </MobileCommentSheet>
       )}
 

@@ -37,6 +37,10 @@ class ShareLinkAppearance(BaseModel):
     # "presentation" a clean branded stage for clients; "reel" plays the
     # videos back to back.
     page_style: Literal["review", "presentation", "reel"] = "review"
+    # Fork: read-only editorial lists on the share page, for videos that
+    # have an AAF imported. Notes and licence status stay internal.
+    include_cue_sheet: bool = False
+    include_vfx: bool = False
 
 
 class ShareLinkCreate(BaseModel):

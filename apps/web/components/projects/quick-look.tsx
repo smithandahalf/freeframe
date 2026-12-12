@@ -14,6 +14,7 @@ import { api, ApiError } from '@/lib/api'
 import { useVideoPlayer } from '@/hooks/use-video-player'
 import type { AssetResponse } from '@/types'
 import { cn } from '@/lib/utils'
+import { zoomStyle, type ZoomOrigin } from '@/lib/zoom-origin'
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
 
@@ -24,9 +25,11 @@ export function QuickLook({
   startId,
   onClose,
   onOpen,
+  origin = null,
 }: {
   assets: AssetResponse[]
   startId: string
+  origin?: ZoomOrigin
   onClose: () => void
   onOpen: (asset: AssetResponse) => void
 }) {
@@ -58,11 +61,12 @@ export function QuickLook({
   return (
     <Dialog.Root open onOpenChange={(o) => !o && onClose()}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm" />
+        <Dialog.Overlay className="fixed inset-0 z-50 animate-fade-in bg-black/70 backdrop-blur-sm" />
         <Dialog.Content
           onKeyDown={onKey}
           aria-describedby={undefined}
-          className="fixed left-1/2 top-1/2 z-50 flex max-h-[92vh] w-[min(1100px,94vw)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#141418] shadow-2xl outline-none"
+          style={zoomStyle(origin)}
+          className="fixed left-1/2 top-1/2 z-50 flex max-h-[92vh] w-[min(1100px,94vw)] -translate-x-1/2 -translate-y-1/2 animate-zoom-open flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#141418] shadow-2xl outline-none"
         >
           <div className="flex items-center gap-2 px-3 py-2">
             <button type="button" className={btn} onClick={prev} disabled={!prev} title="Previous (←)" aria-label="Previous">

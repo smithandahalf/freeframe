@@ -19,13 +19,13 @@ import tempfile
 import uuid
 from typing import Optional
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from ..database import get_db
-from ..middleware.auth import get_current_user
+from ..middleware.auth import get_current_user, get_optional_user
 from ..models.asset import Asset
 from ..models.asset import AssetVersion
 from ..models.editorial import EditImport, EditImportSnapshot, MusicCue, MusicSource, VfxSettings, VfxShotInfo
@@ -33,7 +33,9 @@ from ..models.project import ProjectRole
 from ..models.user import User
 from ..services import aaf_import, cut_changes
 from ..services.tracker_log import Who, log_change
-from ..services.permissions import require_asset_access, require_project_role
+from ..services.permissions import (
+    require_asset_access, require_project_role, validate_asset_in_share, validate_share_link_with_session,
+)
 
 router = APIRouter(tags=["editorial"])
 
@@ -746,4 +748,75 @@ def history_cue_payload(db: Session, snap: EditImportSnapshot, asset: Asset) -> 
         "cues": rows,
         "hidden": [],
         "changes": _changes(db, snap, "music"),
+    }
+
+
+
+# ── On share pages (fork) ──────────────────────────────────────────────────
+
+
+def shared_cue_rows(db: Session, asset: Asset) -> list[dict]:
+    """The cue sheet as a share page shows it: no hidden cues, no notes, no
+    licence status."""
+    return [
+        {k: c[k] for k in ("cue_number", "reel", "title", "composer", "publisher", "pro", "usage",
+                           "record_in", "record_out")}
+        for c in _cue_rows(db, asset) if not c["hidden"]
+    ]
+
+
+def shared_vfx_rows(db: Session, asset: Asset, imp: EditImport) -> list[dict]:
+    """The VFX list as a share page shows it: no hidden shots, no notes, no
+    project-only columns."""
+    vfx = [t["name"] for t in imp.tracks if t.get("vfx")]
+    shots = aaf_import.build_shots(imp.shots or [], imp.reels or [], vfx)
+    ids = {s["shot_id"] for s in shots}
+    info = {}
+    if ids:
+        info = {
+            r.shot_id: r
+            for r in db.query(VfxShotInfo).filter(
+                VfxShotInfo.project_id == asset.project_id, VfxShotInfo.shot_id.in_(list(ids)),
+            ).all()
+        }
+    out = []
+    for s in shots:
+        r = info.get(s["shot_id"])
+        if r is not None and r.hidden:
+            continue
+        out.append({
+            "shot_id": s["shot_id"], "reel": s["reel"], "record_in": s["record_in"], "record_out": s["record_out"],
+            "description": r.description if r else "", "status": r.status if r else "",
+        })
+    return out
+
+
+@router.get("/share/{token}/editorial/{asset_id}")
+def share_editorial(
+    token: str,
+    asset_id: uuid.UUID,
+    share_session: Optional[str] = Query(None, alias="share_session"),
+    db: Session = Depends(get_db),
+    current_user: Optional[User] = Depends(get_optional_user),
+):
+    """The cue sheet and VFX list a share link includes for one video, if
+    the link's owner turned them on (appearance.include_cue_sheet /
+    include_vfx) and the video has an AAF imported."""
+    link = validate_share_link_with_session(db, token, share_session=share_session, current_user=current_user)
+    appearance = link.appearance or {}
+    want_cues, want_vfx = bool(appearance.get("include_cue_sheet")), bool(appearance.get("include_vfx"))
+    if not (want_cues or want_vfx):
+        return {"import": None, "cues": None, "shots": None}
+    asset = db.query(Asset).filter(Asset.id == asset_id, Asset.deleted_at.is_(None)).first()
+    if asset is None:
+        raise HTTPException(status_code=404, detail="Asset not found")
+    validate_asset_in_share(db, link, asset)
+    imp = db.query(EditImport).filter(EditImport.asset_id == asset.id).first()
+    if imp is None:
+        return {"import": None, "cues": None, "shots": None}
+    return {
+        "import": {"fps": imp.fps, "start_frame": imp.start_frame, "reels": imp.reels or [],
+                   "sequence_name": imp.sequence_name},
+        "cues": shared_cue_rows(db, asset) if want_cues else None,
+        "shots": shared_vfx_rows(db, asset, imp) if want_vfx else None,
     }
