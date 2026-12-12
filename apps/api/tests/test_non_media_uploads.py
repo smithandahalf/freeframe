@@ -105,7 +105,8 @@ def test_only_the_allowed_types_are_media():
         assert is_media_mime(mime)
         assert mime_to_asset_type(mime) != AssetType.file
     # A media family is not enough: only the listed types are transcoded.
-    for mime in ("application/zip", "application/pdf", "text/plain", "image/svg+xml",
+    # (PDFs are media in this fork: reviewed page by page as `document`.)
+    for mime in ("application/zip", "text/plain", "image/svg+xml",
                  "image/vnd.adobe.photoshop", "video/x-unknown", "", "application/octet-stream"):
         assert not is_media_mime(mime)
         assert mime_to_asset_type(mime) == AssetType.file
@@ -474,7 +475,7 @@ def test_a_file_that_is_not_media_is_not_a_version_of_a_media_asset(live_db, see
     asset = seed.media(project, owner)
 
     with pytest.raises(HTTPException) as refused:
-        _new_version(handler, live_db, owner, project, asset, filename="notes.pdf", mime="application/pdf")
+        _new_version(handler, live_db, owner, project, asset, filename="notes.zip", mime="application/zip")
 
     assert refused.value.status_code == 400
     assert refused.value.detail == "This asset is media. Upload other files as a new asset."

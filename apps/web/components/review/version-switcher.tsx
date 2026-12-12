@@ -263,7 +263,7 @@ export function VersionSwitcher({
         onShownVersionDeleted?.(target, remaining[0])
       }
     } catch (err) {
-      setRestoreError(err instanceof ApiError ? err.detail : "Could not unstack this version.")
+      setMenuError(err instanceof ApiError ? err.detail : "Could not unstack this version.")
     }
   }
 

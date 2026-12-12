@@ -5,7 +5,11 @@ export const dynamic = 'force-dynamic'
 export async function GET() {
   try {
     const res = await fetch(
-      'https://api.github.com/repos/Techiebutler/freeframe/compare/smithandahalf:main...Techiebutler:main',
+      // Asked of the fork itself: "what does Techiebutler:main have that our
+      // main doesn't". ahead_by counts upstream's new commits, behind_by our
+      // own. (Asking the upstream repo with both sides as owner:branch could
+      // come back with nothing to compare and read as up to date.)
+      'https://api.github.com/repos/smithandahalf/freeframe/compare/main...Techiebutler:freeframe:main',
       {
         headers: {
           Accept: 'application/vnd.github+json',
@@ -23,6 +27,9 @@ export async function GET() {
     }
 
     const data = await res.json()
+    if (typeof data.ahead_by !== 'number') {
+      return NextResponse.json({ error: 'GitHub gave no comparison' }, { status: 502 })
+    }
     return NextResponse.json({
       status: data.status,
       aheadBy: data.ahead_by ?? 0,
