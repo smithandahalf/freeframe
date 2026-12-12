@@ -29,7 +29,8 @@ function pick(input: HTMLInputElement, files: File[]) {
 describe('UploadMenu', () => {
   it('offers only media in the file picker by default', () => {
     renderMenu()
-    expect(filesInput().accept).toBe('video/*,audio/*,image/*')
+    // PDFs too: reviewed page by page in this fork.
+    expect(filesInput().accept).toBe('video/*,audio/*,image/*,application/pdf,.pdf')
   })
 
   it('offers every file in the file picker where the instance allows files that are not media', () => {

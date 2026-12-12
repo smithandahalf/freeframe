@@ -550,7 +550,7 @@ describe('VersionSwitcher set as current version', () => {
 
     const actions = await openActions(1)
     expect(within(actions).getAllByRole('menuitem').map((i) => i.textContent)).toEqual([
-      'Set as current version', 'Delete version'])
+      'Set as current version', 'Unstack version', 'Delete version'])
     await user().keyboard('{Escape}')
 
     for (const n of [2, 3, 4]) {
