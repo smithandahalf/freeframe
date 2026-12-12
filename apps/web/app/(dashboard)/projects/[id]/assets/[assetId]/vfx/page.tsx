@@ -377,7 +377,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
             <ArrowLeft className="h-4 w-4" /> Back to video
           </Link>
           <div className="flex-1" />
-          <CutPicker projectId={projectId} assetId={assetId} page="vfx" selected={cutId} />
+          <CutPicker projectId={projectId} assetId={assetId} page="vfx" selected={cutId} canEdit={role === 'owner' || role === 'editor'} />
           {(role === 'owner' || role === 'editor') && (
             <Link href={`/projects/${projectId}/tracker-links`} className="text-sm text-accent hover:underline">
               Share trackers
