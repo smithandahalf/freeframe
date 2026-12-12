@@ -8,10 +8,17 @@
 import * as React from 'react'
 import * as Popover from '@radix-ui/react-popover'
 import { FileUp, Loader2, SlidersHorizontal } from 'lucide-react'
+import { mutate as globalMutate } from 'swr'
 import { Button } from '@/components/ui/button'
 import { ApiError } from '@/lib/api'
 import { chooseTracks, importAaf, type CueSheet, type EditImportSummary } from '@/lib/cue-sheet'
 import { cn } from '@/lib/utils'
+
+/** The cue sheet and the VFX list both come from the import: refresh both. */
+function refreshEditorial(assetId: string) {
+  void globalMutate(`/assets/${assetId}/cue-sheet`)
+  void globalMutate(`/assets/${assetId}/vfx`)
+}
 
 export function ImportAafButton({
   assetId,
@@ -42,6 +49,7 @@ export function ImportAafButton({
           setError(null)
           try {
             onDone(await importAaf(assetId, file))
+            refreshEditorial(assetId)
           } catch (err) {
             setError(err instanceof ApiError ? err.message : "Couldn't read that AAF")
           } finally {
@@ -83,6 +91,7 @@ export function TrackPicker({
     setError(null)
     try {
       onDone(await chooseTracks(assetId, nextMusic, nextVfx))
+      refreshEditorial(assetId)
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Couldn't change the tracks")
     } finally {

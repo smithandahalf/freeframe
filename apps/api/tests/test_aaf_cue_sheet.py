@@ -77,3 +77,19 @@ def test_reel_locator_names():
     for name, n in (("R2", "2"), ("r 3", "3"), ("Reel 4", "4"), ("R05", "5")):
         assert aaf.REEL_LOCATOR.fullmatch(name).group(1) == n
     assert aaf.REEL_LOCATOR.fullmatch("Reel break here") is None
+
+
+def test_vfx_shots_from_the_chosen_label_track_in_order():
+    shots = [
+        {"track": "VFX ID", "text": "DDD_008_010", "in": 101000, "out": 101046},
+        {"track": "VFX ID", "text": "DDD_001_010\nsky replacement", "in": 90000, "out": 90507},
+        {"track": "TITLES", "text": "MAIN TITLE", "in": 86400, "out": 86500},
+        {"track": "VFX ID", "text": "DDD_008_010", "in": 102000, "out": 102017},
+    ]
+    rows = aaf.build_shots(shots, REELS, ["VFX ID"])
+    assert [(r["shot_id"], r["reel"], r["record_in"]) for r in rows] == [
+        ("DDD_001_010", 1, 90000),
+        ("DDD_008_010", 2, 101000),
+        ("DDD_008_010", 2, 102000),
+    ]
+    assert rows[0]["label"] == "DDD_001_010\nsky replacement"

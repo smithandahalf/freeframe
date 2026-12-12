@@ -1,0 +1,46 @@
+'use client'
+
+/** A still of the cut at a shot (fork), from the frame-grab API, loaded when
+ *  it scrolls into view. */
+import * as React from 'react'
+import useSWR from 'swr'
+import { api } from '@/lib/api'
+import { cn } from '@/lib/utils'
+
+export function VfxThumb({
+  assetId,
+  versionId,
+  seconds,
+  className,
+}: {
+  assetId: string
+  versionId: string | undefined
+  seconds: number
+  className?: string
+}) {
+  const ref = React.useRef<HTMLDivElement>(null)
+  // Without IntersectionObserver (tests, old browsers) it just loads.
+  const [visible, setVisible] = React.useState(() => typeof IntersectionObserver === 'undefined')
+  React.useEffect(() => {
+    const el = ref.current
+    if (!el || typeof IntersectionObserver === 'undefined') return
+    const io = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting)) {
+        setVisible(true)
+        io.disconnect()
+      }
+    }, { rootMargin: '200px' })
+    io.observe(el)
+    return () => io.disconnect()
+  }, [])
+  const key = visible && versionId ? `/assets/${assetId}/versions/${versionId}/frame?t=${seconds.toFixed(1)}` : null
+  const { data } = useSWR<{ url: string }>(key, (k: string) => api.get<{ url: string }>(k), { revalidateOnFocus: false })
+  return (
+    <div ref={ref} className={cn('overflow-hidden rounded-md bg-black/40', className)}>
+      {data?.url ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={data.url} alt="" className="h-full w-full object-cover" loading="lazy" />
+      ) : null}
+    </div>
+  )
+}

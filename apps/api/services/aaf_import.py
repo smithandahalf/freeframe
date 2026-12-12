@@ -270,3 +270,23 @@ def timecode(frame: int, fps: int) -> str:
     f = frame % fps
     s = frame // fps
     return f"{s // 3600:02d}:{s // 60 % 60:02d}:{s % 60:02d}:{f:02d}"
+
+
+def build_shots(shots: list[dict], reels: list[dict], vfx_tracks: list[str]) -> list[dict]:
+    """The VFX list: every label on the chosen tracks, in timeline order, with
+    its reel. The same shot ID can appear more than once (a shot recut in two
+    places); each appearance is its own row, sharing the shot's details."""
+    chosen = set(vfx_tracks)
+    out = []
+    for s in sorted((s for s in shots if s["track"] in chosen and s["out"] > s["in"]), key=lambda s: s["in"]):
+        text = (s.get("text") or "").strip()
+        shot_id = text.split("\n", 1)[0]
+        shot_id = shot_id.strip() or "(no label)"
+        out.append({
+            "shot_id": shot_id[:200],
+            "label": text,
+            "reel": reel_of(s["in"], reels),
+            "record_in": int(s["in"]),
+            "record_out": int(s["out"]),
+        })
+    return out

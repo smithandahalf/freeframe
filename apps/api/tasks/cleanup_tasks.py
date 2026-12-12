@@ -21,7 +21,7 @@ from ..models.share import ShareLink, ShareLinkItem, ShareLinkActivity, AssetSha
 from ..models.project import Project, ProjectMember
 from ..models.folder import Folder
 from ..models.metadata import MetadataField, AssetMetadata, Collection, CollectionItem, CollectionShare
-from ..models.editorial import EditImport, MusicCue, MusicSource
+from ..models.editorial import EditImport, MusicCue, MusicSource, VfxShotInfo
 from ..models.branding import ProjectBranding, WatermarkSettings
 from ..models.instance_branding import InstanceBranding
 from ..models.user import User
@@ -361,6 +361,7 @@ def _purge_project(db, project_id, counts: PurgeCounts) -> None:
     db.query(Collection).filter(Collection.project_id == project_id).delete(synchronize_session=False)
     db.query(EditImport).filter(EditImport.project_id == project_id).delete(synchronize_session=False)
     db.query(MusicSource).filter(MusicSource.project_id == project_id).delete(synchronize_session=False)
+    db.query(VfxShotInfo).filter(VfxShotInfo.project_id == project_id).delete(synchronize_session=False)
     branding = db.query(ProjectBranding).filter(ProjectBranding.project_id == project_id).first()
     if branding is not None:
         # Only a logo this project's upload step issued. A row written before
