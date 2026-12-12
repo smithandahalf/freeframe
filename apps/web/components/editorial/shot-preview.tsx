@@ -4,12 +4,12 @@
  * A quick look at one VFX shot (fork), over the tracker: plays the shot from
  * its first frame to its last, then stops or loops. Replay, loop, previous /
  * next shot; Esc or a click outside closes it.
- * Keys: Space play/pause, R replay, L loop, ←/→ previous/next shot.
+ * Keys: Space play/pause, R replay, L loop, M sound, ←/→ previous/next shot.
  */
 import * as React from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import useSWR from 'swr'
-import { ChevronLeft, ChevronRight, Loader2, Pause, Play, Repeat, RotateCcw, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Loader2, Pause, Play, Repeat, RotateCcw, Volume2, VolumeX, X } from 'lucide-react'
 import { api } from '@/lib/api'
 import { useVideoPlayer } from '@/hooks/use-video-player'
 import { cn } from '@/lib/utils'
@@ -24,6 +24,8 @@ export interface PreviewShot {
   subtitle?: string
   start: number
   end: number
+  /** Cut frames, shown with the length. */
+  frames?: number
 }
 
 export function ShotPreview({
@@ -49,6 +51,13 @@ export function ShotPreview({
   const [loop, setLoop] = React.useState(() => {
     try {
       return localStorage.getItem('ff:vfx-preview-loop') === '1'
+    } catch {
+      return false
+    }
+  })
+  const [muted, setMuted] = React.useState(() => {
+    try {
+      return localStorage.getItem('ff:vfx-preview-muted') === '1'
     } catch {
       return false
     }
@@ -114,6 +123,15 @@ export function ShotPreview({
       else void v.play().catch(() => {})
     } else v.pause()
   }
+  const toggleMuted = () => {
+    const next = !muted
+    setMuted(next)
+    try {
+      localStorage.setItem('ff:vfx-preview-muted', next ? '1' : '0')
+    } catch {
+      // not remembered
+    }
+  }
   const toggleLoop = () => {
     const next = !loop
     setLoop(next)
@@ -130,6 +148,7 @@ export function ShotPreview({
       toggle()
     } else if (e.key === 'r' || e.key === 'R') replay()
     else if (e.key === 'l' || e.key === 'L') toggleLoop()
+    else if (e.key === 'm' || e.key === 'M') toggleMuted()
     else if (e.key === 'ArrowLeft' && onPrev) onPrev()
     else if (e.key === 'ArrowRight' && onNext) onNext()
   }
@@ -156,7 +175,7 @@ export function ShotPreview({
             </Dialog.Close>
           </div>
           <div className="relative aspect-video w-full bg-black" onClick={toggle}>
-            <video ref={videoRef} playsInline className="h-full w-full object-contain" />
+            <video ref={videoRef} playsInline muted={muted} className="h-full w-full object-contain" />
             {(!src || player.isLoading) && (
               <Loader2 className="absolute left-1/2 top-1/2 h-6 w-6 -translate-x-1/2 -translate-y-1/2 animate-spin text-white/70" />
             )}
@@ -194,8 +213,21 @@ export function ShotPreview({
             <button type="button" className={iconBtn} onClick={onNext} disabled={!onNext} title="Next shot (→)">
               <ChevronRight className="h-4 w-4" />
             </button>
-            <span className="ml-auto font-mono text-xs text-text-tertiary">
+            <button
+              type="button"
+              className={cn(iconBtn, muted && 'text-text-tertiary')}
+              onClick={toggleMuted}
+              aria-pressed={!muted}
+              title={muted ? 'Sound off (M)' : 'Sound on (M)'}
+            >
+              {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+            </button>
+            <span className="ml-auto text-right font-mono text-xs text-text-tertiary">
               {Math.max(0, time - start).toFixed(1)}s / {length.toFixed(1)}s
+              {shot.frames !== undefined && <span className="ml-1.5">· {shot.frames}f</span>}
+              <span className="block font-sans text-[10px] uppercase tracking-wider text-text-tertiary/70">
+                Cut length · no handles
+              </span>
             </span>
           </div>
         </Dialog.Content>

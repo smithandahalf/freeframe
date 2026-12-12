@@ -487,6 +487,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
               .join(' · '),
             start: shotSeconds(previewShot.record_in, imp),
             end: frameToSeconds(previewShot.record_out, imp),
+            frames: previewShot.record_out - previewShot.record_in,
           }}
           onPrev={preview! > 0 ? () => setPreview(preview! - 1) : undefined}
           onNext={preview! < shots.length - 1 ? () => setPreview(preview! + 1) : undefined}
