@@ -688,11 +688,12 @@ function UpdateNow({ behind }: { behind: boolean }) {
       {!st.available || !watcherOk ? (
         <div className="mt-2 space-y-1 text-text-tertiary">
           <p>
-            Once, in DSM: Control Panel › Task Scheduler › Create › Scheduled Task › User-defined script. User{" "}
-            <span className="font-medium text-text-secondary">root</span>; schedule daily, repeating every minute (or every 5) all
-            day; script:
+            Once, in DSM: Control Panel › Task Scheduler › Create › Triggered Task › User-defined script. User{" "}
+            <span className="font-medium text-text-secondary">root</span>, event{" "}
+            <span className="font-medium text-text-secondary">Boot-up</span>, script:
           </p>
-          <pre className="overflow-x-auto rounded bg-bg-primary p-2 text-[11px] text-text-primary">bash /volume1/docker/freeframe/deploy/nas-update-watch.sh</pre>
+          <pre className="overflow-x-auto rounded bg-bg-primary p-2 text-[11px] text-text-primary">bash /volume1/docker/freeframe/deploy/nas-update-watch.sh --loop</pre>
+          <p>Then select the task and click Run, so it starts now (it keeps checking every 20 seconds).</p>
           <p>Then run ./nas-update.sh once by hand so the API can see the requests folder.</p>
         </div>
       ) : null}

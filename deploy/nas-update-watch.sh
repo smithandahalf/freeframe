@@ -3,10 +3,13 @@
 # nas-update-watch.sh - run the update FreeFrame's "Update now" asked for
 # ============================================================
 # Set up once in DSM: Control Panel > Task Scheduler > Create >
-# Scheduled Task > User-defined script.
-#   User:     root
-#   Schedule: daily, repeat every 1 minute (or every 5) all day
-#   Script:   bash /volume1/docker/freeframe/deploy/nas-update-watch.sh
+# Triggered Task > User-defined script.
+#   User:   root
+#   Event:  Boot-up
+#   Script: bash /volume1/docker/freeframe/deploy/nas-update-watch.sh --loop
+# Then select the task and Run it once, so it starts without a reboot.
+# (--loop keeps checking every 20 seconds; only one copy runs. Without it
+# the script checks once, for a scheduled task if you'd rather.)
 #
 # Each run: notes that it looked (heartbeat.json). If the app left
 # update-requests/request.json, it runs ./nas-update.sh with the output in
@@ -16,10 +19,26 @@
 # ============================================================
 set -uo pipefail
 
+SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 DIR="$REPO/update-requests"
 mkdir -p "$DIR" && chmod 777 "$DIR"
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+
+if [ "${1:-}" = "--loop" ]; then
+  # Run in the background (DSM's task returns at once) and only one copy.
+  if [ -z "${FF_WATCH_CHILD:-}" ]; then
+    FF_WATCH_CHILD=1 nohup bash "$SELF" --loop >> "$DIR/watch.log" 2>&1 &
+    exit 0
+  fi
+  exec 8>"$DIR/.loop.lock"
+  flock -n 8 || { echo "$(now) another watcher is running"; exit 0; }
+  echo "$(now) watching for update requests"
+  while true; do
+    bash "$SELF" || true
+    sleep 20
+  done
+fi
 printf '{"at":"%s"}\n' "$(now)" > "$DIR/heartbeat.json"
 chmod 666 "$DIR/heartbeat.json"
 
