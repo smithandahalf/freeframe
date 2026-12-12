@@ -293,6 +293,11 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
           </Link>
           <div className="flex-1" />
           <SaveState state={saving} onReload={reloadFromServer} />
+          {(role === 'owner' || role === 'editor') && (
+            <Link href={`/projects/${projectId}/tracker-links`} className="text-sm text-accent hover:underline">
+              Share
+            </Link>
+          )}
           <VersionsMenu
             projectId={projectId}
             versions={versions ?? []}

@@ -23,6 +23,7 @@ from ..models.folder import Folder
 from ..models.metadata import MetadataField, AssetMetadata, Collection, CollectionItem, CollectionShare
 from ..models.titles import TitleList, TitleListVersion
 from ..models.screenplay import Screenplay, ScreenplayVersion
+from ..models.tracker_link import TrackerChange, TrackerCollaborator, TrackerLink
 from ..models.editorial import EditImport, EditImportSnapshot, MusicCue, MusicSource, VfxSettings, VfxShotInfo
 from ..models.branding import ProjectBranding, WatermarkSettings
 from ..models.instance_branding import InstanceBranding
@@ -298,6 +299,10 @@ def _purge_asset(db, asset_id, counts: PurgeCounts) -> None:
     db.query(MusicCue).filter(MusicCue.asset_id == asset_id).delete(synchronize_session=False)
     db.query(EditImport).filter(EditImport.asset_id == asset_id).delete(synchronize_session=False)
     db.query(EditImportSnapshot).filter(EditImportSnapshot.asset_id == asset_id).delete(synchronize_session=False)
+    # A tracker link pinned to this cut follows the newest cut instead.
+    db.query(TrackerLink).filter(TrackerLink.asset_id == asset_id).update(
+        {TrackerLink.asset_id: None}, synchronize_session=False,
+    )
     for link in db.query(ShareLink).filter(ShareLink.asset_id == asset_id).all():
         _purge_share_link(db, link.id, counts)
     # share-link items in OTHER (multi-asset) links that reference this asset
@@ -370,6 +375,10 @@ def _purge_project(db, project_id, counts: PurgeCounts) -> None:
         db.query(CollectionItem).filter(CollectionItem.collection_id.in_(coll_ids)).delete(synchronize_session=False)
     db.query(Collection).filter(Collection.project_id == project_id).delete(synchronize_session=False)
     db.query(EditImport).filter(EditImport.project_id == project_id).delete(synchronize_session=False)
+    links = db.query(TrackerLink.id).filter(TrackerLink.project_id == project_id)
+    db.query(TrackerChange).filter(TrackerChange.project_id == project_id).delete(synchronize_session=False)
+    db.query(TrackerCollaborator).filter(TrackerCollaborator.link_id.in_(links.subquery())).delete(synchronize_session=False)
+    db.query(TrackerLink).filter(TrackerLink.project_id == project_id).delete(synchronize_session=False)
     plays = db.query(Screenplay.id).filter(Screenplay.project_id == project_id)
     db.query(ScreenplayVersion).filter(ScreenplayVersion.screenplay_id.in_(plays.subquery())).delete(synchronize_session=False)
     db.query(Screenplay).filter(Screenplay.project_id == project_id).delete(synchronize_session=False)

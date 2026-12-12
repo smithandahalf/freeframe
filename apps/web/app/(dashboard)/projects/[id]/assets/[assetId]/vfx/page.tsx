@@ -302,6 +302,11 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
           </Link>
           <div className="flex-1" />
           <CutPicker projectId={projectId} assetId={assetId} page="vfx" selected={cutId} />
+          {(role === 'owner' || role === 'editor') && (
+            <Link href={`/projects/${projectId}/tracker-links`} className="text-sm text-accent hover:underline">
+              Share trackers
+            </Link>
+          )}
           {canEdit && <ImportAafButton assetId={assetId} hasImport={!!imp} onDone={() => void mutate()} />}
           {canEdit && imp && <TrackPicker assetId={assetId} imp={imp} onDone={() => void mutate()} />}
           {imp && (

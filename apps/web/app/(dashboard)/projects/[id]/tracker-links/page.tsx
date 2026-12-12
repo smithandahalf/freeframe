@@ -1,0 +1,217 @@
+'use client'
+
+/**
+ * Tracker links (fork): share the VFX list, music cue sheet and titles on
+ * one link, decide who may edit, see everyone who joined, and the log of
+ * every change (from the app or a link).
+ */
+import * as React from 'react'
+import Link from 'next/link'
+import useSWR from 'swr'
+import { ArrowLeft, Check, Copy, Link2, Plus, Trash2 } from 'lucide-react'
+import { api, ApiError } from '@/lib/api'
+import { Button } from '@/components/ui/button'
+import { useEditHistory, cutLabel } from '@/lib/edit-history'
+import {
+  createTrackerLink, deleteTrackerLink, trackerLinkUrl, updateCollaborator, updateTrackerLink,
+  type TrackerChange, type TrackerCollaborator, type TrackerLink, type TrackerLinkChange,
+} from '@/lib/tracker-links'
+import { cn } from '@/lib/utils'
+
+const AREA = { vfx: 'VFX', music: 'Music', titles: 'Titles' } as const
+
+export default function TrackerLinksPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id: projectId } = React.use(params)
+  const { data: project } = useSWR<{ name: string }>(`/projects/${projectId}`, (k: string) => api.get<{ name: string }>(k))
+  const { data: links, mutate } = useSWR<TrackerLink[]>(`/projects/${projectId}/tracker-links`, (k: string) => api.get<TrackerLink[]>(k))
+  const { data: people, mutate: mutatePeople } = useSWR<TrackerCollaborator[]>(
+    `/projects/${projectId}/tracker-collaborators`,
+    (k: string) => api.get<TrackerCollaborator[]>(k),
+  )
+  const [area, setArea] = React.useState<'' | 'vfx' | 'music' | 'titles'>('')
+  const { data: changes } = useSWR<TrackerChange[]>(
+    `/projects/${projectId}/tracker-changes${area ? `?area=${area}` : ''}`,
+    (k: string) => api.get<TrackerChange[]>(k),
+  )
+  const cuts = useEditHistory(projectId)
+  const videos = (cuts ?? []).filter((c, i, all) => all.findIndex((x) => x.asset_id === c.asset_id) === i)
+  const [error, setError] = React.useState<string | null>(null)
+
+  const run = async (fn: () => Promise<unknown>) => {
+    setError(null)
+    try {
+      await fn()
+      void mutate()
+      void mutatePeople()
+    } catch (err) {
+      setError(err instanceof ApiError ? err.detail : 'That didn’t work')
+    }
+  }
+
+  return (
+    <div className="absolute inset-0 overflow-auto bg-bg-primary">
+      <div className="mx-auto max-w-5xl px-4 py-5 sm:px-6">
+        <Link href={`/projects/${projectId}`} className="inline-flex items-center gap-1.5 text-sm text-text-secondary hover:text-text-primary">
+          <ArrowLeft className="h-4 w-4" /> {project?.name ?? 'Project'}
+        </Link>
+        <div className="mt-4 flex items-center gap-3">
+          <div className="flex-1">
+            <h1 className="text-lg font-semibold text-text-primary">Tracker links</h1>
+            <p className="text-sm text-text-tertiary">
+              The VFX list, music cue sheet and titles on one link, in tabs. People can ask to edit with their name and
+              the edit password; every change is logged below.
+            </p>
+          </div>
+          <Button size="sm" onClick={() => run(() => createTrackerLink(projectId, { title: `${project?.name ?? 'Project'} trackers` }))}>
+            <Plus className="mr-1.5 h-3.5 w-3.5" /> New link
+          </Button>
+        </div>
+        {error && <p className="mt-3 text-sm text-status-error">{error}</p>}
+
+        <div className="mt-5 space-y-4">
+          {(links ?? []).map((l) => (
+            <LinkCard
+              key={l.id}
+              link={l}
+              videos={videos}
+              onChange={(c) => run(() => updateTrackerLink(l.id, c))}
+              onDelete={() => window.confirm(`Delete “${l.title}”? The link stops working for everyone.`) && run(() => deleteTrackerLink(l.id))}
+            />
+          ))}
+          {links && links.length === 0 && (
+            <div className="rounded-xl border border-dashed border-border p-8 text-center text-sm text-text-tertiary">No tracker links yet.</div>
+          )}
+        </div>
+
+        <h2 className="mt-10 text-base font-semibold text-text-primary">People</h2>
+        <p className="text-sm text-text-tertiary">Everyone who opened a tracker link with their name.</p>
+        <ul className="mt-3 divide-y divide-border rounded-xl border border-border">
+          {(people ?? []).map((p) => (
+            <li key={p.id} className="flex flex-wrap items-center gap-3 px-4 py-2.5 text-sm">
+              <span className="min-w-0 flex-1">
+                <span className={cn('font-medium text-text-primary', p.revoked && 'line-through opacity-60')}>{p.name}</span>
+                <span className="ml-2 text-xs text-text-tertiary">
+                  via {p.link_title} · {p.edits} edit{p.edits === 1 ? '' : 's'}
+                  {p.last_seen_at && ` · last seen ${new Date(p.last_seen_at).toLocaleString()}`}
+                </span>
+              </span>
+              <label className="flex items-center gap-1.5 text-xs text-text-secondary">
+                <input type="checkbox" className="accent-[var(--accent)]" checked={p.can_edit} disabled={p.revoked}
+                  onChange={(e) => run(() => updateCollaborator(p.id, { can_edit: e.target.checked }))} />
+                Can edit
+              </label>
+              <button type="button" onClick={() => run(() => updateCollaborator(p.id, { revoked: !p.revoked }))} className="text-xs text-accent hover:underline">
+                {p.revoked ? 'Let back in' : 'Remove'}
+              </button>
+            </li>
+          ))}
+          {people && people.length === 0 && <li className="px-4 py-3 text-sm text-text-tertiary">No one yet.</li>}
+        </ul>
+
+        <div className="mt-10 flex flex-wrap items-center gap-2">
+          <h2 className="flex-1 text-base font-semibold text-text-primary">Change history</h2>
+          {(['', 'vfx', 'music', 'titles'] as const).map((a) => (
+            <button key={a || 'all'} type="button" onClick={() => setArea(a)}
+              className={cn('rounded-full px-3 py-1 text-xs', area === a ? 'bg-accent text-text-inverse' : 'bg-bg-tertiary text-text-secondary hover:bg-bg-hover')}>
+              {a ? AREA[a] : 'All'}
+            </button>
+          ))}
+        </div>
+        <ul className="mt-3 divide-y divide-border rounded-xl border border-border">
+          {(changes ?? []).map((c) => (
+            <li key={c.id} className="px-4 py-2.5 text-sm">
+              <div className="flex flex-wrap items-baseline gap-x-2">
+                <span className="rounded bg-bg-tertiary px-1.5 text-[10px] uppercase tracking-wide text-text-tertiary">{AREA[c.area]}</span>
+                <span className="font-medium text-text-primary">{c.target}</span>
+                <span className="text-text-tertiary">{c.field.replace(/^extra:/, '')}</span>
+                <span className="ml-auto text-xs text-text-tertiary">
+                  <span className={cn(c.guest && 'text-amber-300')}>{c.who}</span>
+                  {c.created_at && ` · ${new Date(c.created_at).toLocaleString()}`}
+                </span>
+              </div>
+              <div className="mt-0.5 text-xs">
+                <span className="text-red-300/80 line-through">{c.old || '—'}</span>
+                <span className="mx-1.5 text-text-tertiary">→</span>
+                <span className="text-emerald-300">{c.new || '—'}</span>
+              </div>
+            </li>
+          ))}
+          {changes && changes.length === 0 && <li className="px-4 py-3 text-sm text-text-tertiary">No changes yet.</li>}
+        </ul>
+      </div>
+    </div>
+  )
+}
+
+function LinkCard({
+  link, videos, onChange, onDelete,
+}: {
+  link: TrackerLink
+  videos: { asset_id: string; asset_name: string; file_name: string; created_at: string | null; id: string; version_id: string | null; sequence_name: string }[]
+  onChange: (c: TrackerLinkChange) => void
+  onDelete: () => void
+}) {
+  const [copied, setCopied] = React.useState(false)
+  const [title, setTitle] = React.useState(link.title)
+  const [pw, setPw] = React.useState('')
+  const [editPw, setEditPw] = React.useState('')
+  const url = trackerLinkUrl(link.token)
+  const toggle = (k: keyof TrackerLinkChange, label: string, value: boolean, hint?: string) => (
+    <label className="flex items-start gap-2 text-sm text-text-primary" title={hint}>
+      <input type="checkbox" className="mt-0.5 accent-[var(--accent)]" checked={value} onChange={(e) => onChange({ [k]: e.target.checked })} />
+      <span>{label}{hint && <span className="block text-[11px] text-text-tertiary">{hint}</span>}</span>
+    </label>
+  )
+  return (
+    <div className={cn('rounded-xl border border-border bg-bg-secondary/40 p-4', !link.enabled && 'opacity-60')}>
+      <div className="flex flex-wrap items-center gap-2">
+        <Link2 className="h-4 w-4 text-text-tertiary" />
+        <input value={title} onChange={(e) => setTitle(e.target.value)} onBlur={() => title.trim() && title !== link.title && onChange({ title: title.trim() })}
+          className="min-w-0 flex-1 rounded-md border border-transparent bg-transparent px-2 py-1 text-sm font-semibold text-text-primary outline-none hover:border-border focus:border-accent" />
+        <button type="button" onClick={() => { void navigator.clipboard.writeText(url); setCopied(true); setTimeout(() => setCopied(false), 1500) }}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-text-inverse">
+          {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />} {copied ? 'Copied' : 'Copy link'}
+        </button>
+        <a href={url} target="_blank" rel="noreferrer" className="text-xs text-accent hover:underline">Open</a>
+        <button type="button" onClick={onDelete} aria-label="Delete link" className="rounded-md p-1.5 text-text-tertiary hover:bg-white/10 hover:text-status-error">
+          <Trash2 className="h-4 w-4" />
+        </button>
+      </div>
+      <div className="mt-3 grid gap-4 sm:grid-cols-3">
+        <div className="space-y-2">
+          <p className="text-[11px] uppercase tracking-wider text-text-tertiary">Tabs</p>
+          {toggle('include_vfx', 'VFX list', link.include_vfx)}
+          {toggle('include_music', 'Music cue sheet', link.include_music)}
+          {toggle('include_titles', 'Titles & credits', link.include_titles)}
+          <select value={link.asset_id ?? ''} onChange={(e) => onChange(e.target.value ? { asset_id: e.target.value } : { latest_cut: true })}
+            className="mt-1 w-full rounded-md border border-border bg-bg-tertiary px-2 py-1.5 text-xs text-text-primary">
+            <option value="">Cut: always the newest AAF import</option>
+            {videos.map((v) => <option key={v.asset_id} value={v.asset_id}>Cut: {cutLabel(v).title}</option>)}
+          </select>
+        </div>
+        <div className="space-y-2">
+          <p className="text-[11px] uppercase tracking-wider text-text-tertiary">What they see</p>
+          {toggle('show_notes', 'Notes and licence status', link.show_notes, 'Editors always see them')}
+          {toggle('allow_history', 'Older cuts', link.allow_history, 'Read-only, from the cut history')}
+          {toggle('enabled', 'Link is on', link.enabled)}
+          <form onSubmit={(e) => { e.preventDefault(); onChange({ password: pw }); setPw('') }} className="flex gap-1.5">
+            <input value={pw} onChange={(e) => setPw(e.target.value)} type="password" placeholder={link.has_password ? 'Password set · change' : 'Password to open (optional)'}
+              className="h-8 min-w-0 flex-1 rounded-md border border-border bg-bg-tertiary px-2 text-xs text-text-primary outline-none focus:border-accent" />
+            <Button type="submit" size="sm" variant="secondary" disabled={!pw}>Set</Button>
+          </form>
+          {link.has_password && <button type="button" onClick={() => onChange({ password: '' })} className="text-xs text-accent hover:underline">Remove password</button>}
+        </div>
+        <div className="space-y-2">
+          <p className="text-[11px] uppercase tracking-wider text-text-tertiary">Editing</p>
+          <form onSubmit={(e) => { e.preventDefault(); onChange({ edit_password: editPw, edit_enabled: true }); setEditPw('') }} className="flex gap-1.5">
+            <input value={editPw} onChange={(e) => setEditPw(e.target.value)} type="password" placeholder={link.has_edit_password ? 'Edit password set · change' : 'Edit password'}
+              className="h-8 min-w-0 flex-1 rounded-md border border-border bg-bg-tertiary px-2 text-xs text-text-primary outline-none focus:border-accent" />
+            <Button type="submit" size="sm" variant="secondary" disabled={!editPw}>Set</Button>
+          </form>
+          {link.has_edit_password && toggle('edit_enabled', 'People can ask to edit', link.edit_enabled, 'With their name and the edit password')}
+          <p className="text-[11px] text-text-tertiary">Editors can change details (status, vendor, titles…), never the cut, and can’t hide or delete anything.</p>
+        </div>
+      </div>
+    </div>
+  )
+}

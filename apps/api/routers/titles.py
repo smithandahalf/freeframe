@@ -34,6 +34,7 @@ from ..models.titles import TitleList, TitleListVersion
 from ..models.user import User
 from ..services import ai
 from ..services.permissions import require_project_role
+from ..services.tracker_log import Who, log_change
 
 router = APIRouter(tags=["titles"])
 
@@ -97,18 +98,38 @@ def save_titles(
     db: Session = Depends(get_db), current_user: User = Depends(get_current_user),
 ):
     require_project_role(db, project_id, current_user, ProjectRole.editor)
-    doc = _check_doc(body.doc)
+    return apply_titles_save(db, project_id, body.doc, body.rev, Who.member(current_user), current_user.id)
+
+
+def _credits(doc: dict) -> dict:
+    out = {}
+    for sec in (doc or {}).get("sections") or []:
+        for it in sec.get("items") or []:
+            if isinstance(it, dict) and it.get("id"):
+                out[it["id"]] = f"{it.get('role', '')}: {', '.join(it.get('names') or [])}".strip(": ")
+    return out
+
+
+def apply_titles_save(db: Session, project_id: uuid.UUID, doc: dict, rev: int, who: Who, user_id=None) -> dict:
+    """Save the list (app or tracker link), logging each credit added,
+    changed or removed."""
+    doc = _check_doc(doc)
     row = _list(db, project_id)
     current = row.rev if row else 0
-    if body.rev != current:
+    if rev != current:
         raise HTTPException(status_code=409, detail="Someone else saved the titles meanwhile. Reload to see their changes.")
+    before, after = _credits(row.doc if row else {}), _credits(doc)
+    for cid in list(before) + [c for c in after if c not in before]:
+        old, new = before.get(cid, ""), after.get(cid, "")
+        if old != new:
+            log_change(db, project_id, "titles", (new or old).split(":")[0][:200] or "credit", "credit", old, new, who)
     if row is None:
-        row = TitleList(project_id=project_id, doc=doc, rev=1, updated_by=current_user.id)
+        row = TitleList(project_id=project_id, doc=doc, rev=1, updated_by=user_id)
         db.add(row)
     else:
         row.doc = doc
         row.rev = current + 1
-        row.updated_by = current_user.id
+        row.updated_by = user_id
     db.commit()
     return {"rev": row.rev}
 

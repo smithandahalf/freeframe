@@ -32,6 +32,7 @@ from ..models.editorial import EditImport, EditImportSnapshot, MusicCue, MusicSo
 from ..models.project import ProjectRole
 from ..models.user import User
 from ..services import aaf_import, cut_changes
+from ..services.tracker_log import Who, log_change
 from ..services.permissions import require_asset_access, require_project_role
 
 router = APIRouter(tags=["editorial"])
@@ -317,7 +318,10 @@ def get_cue_sheet(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    asset = _asset(db, asset_id, current_user)
+    return cue_payload(db, _asset(db, asset_id, current_user))
+
+
+def cue_payload(db: Session, asset: Asset) -> dict:
     imp = db.query(EditImport).filter(EditImport.asset_id == asset.id).first()
     return {
         "import": _summary(imp),
@@ -396,25 +400,21 @@ class CueEdit(BaseModel):
     license_status: Optional[str] = Field(default=None, max_length=100)
 
 
-@router.patch("/assets/{asset_id}/cues/{cue_id}")
-def edit_cue(
-    asset_id: uuid.UUID,
-    cue_id: uuid.UUID,
-    body: CueEdit,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-):
-    """Usage and notes belong to this cue. Title, composer, publisher, PRO and
-    licence belong to the music, so they change on every use of it."""
-    asset = _asset(db, asset_id, current_user, editor=True)
+def apply_cue_edit(db: Session, asset: Asset, cue_id: uuid.UUID, body: "CueEdit", who: "Who") -> dict:
+    """Usage and notes belong to the cue; title, composer, publisher, PRO and
+    licence to the music (every use of it). Each change is logged."""
     cue = db.query(MusicCue).filter(MusicCue.id == cue_id, MusicCue.asset_id == asset.id).first()
     if cue is None:
         raise HTTPException(status_code=404, detail="Cue not found")
+    target = cue.source_name
     if body.usage is not None:
+        log_change(db, asset.project_id, "music", target, f"usage ({cue.cue_number})", cue.usage or "", body.usage.strip(), who)
         cue.usage = body.usage.strip()
     if body.notes is not None:
+        log_change(db, asset.project_id, "music", target, f"notes ({cue.cue_number})", cue.notes or "", body.notes, who)
         cue.notes = body.notes
     if body.hidden is not None and body.hidden != cue.hidden:
+        log_change(db, asset.project_id, "music", target, f"hidden ({cue.cue_number})", str(bool(cue.hidden)), str(body.hidden), who)
         cue.hidden = body.hidden
         db.flush()
         _renumber(db, asset)
@@ -425,9 +425,22 @@ def edit_cue(
             src = MusicSource(project_id=asset.project_id, source_name=cue.source_name)
             db.add(src)
         for f, v in changes.items():
+            log_change(db, asset.project_id, "music", target, f, getattr(src, f, "") or "", v.strip(), who)
             setattr(src, f, v.strip())
     db.commit()
     return {"cues": _cue_rows(db, asset)}
+
+
+@router.patch("/assets/{asset_id}/cues/{cue_id}")
+def edit_cue(
+    asset_id: uuid.UUID,
+    cue_id: uuid.UUID,
+    body: CueEdit,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    asset = _asset(db, asset_id, current_user, editor=True)
+    return apply_cue_edit(db, asset, cue_id, body, Who.member(current_user))
 
 
 @router.get("/assets/{asset_id}/cue-sheet.csv")
@@ -472,7 +485,10 @@ def get_vfx(
 ):
     """Where each VFX shot is in this cut (from the AAF's labels), with what
     the project knows about it."""
-    asset = _asset(db, asset_id, current_user)
+    return vfx_payload(db, _asset(db, asset_id, current_user))
+
+
+def vfx_payload(db: Session, asset: Asset) -> dict:
     imp = db.query(EditImport).filter(EditImport.asset_id == asset.id).first()
     settings_row = db.query(VfxSettings).filter(VfxSettings.project_id == asset.project_id).first()
     columns = list(settings_row.columns or []) if settings_row else []
@@ -518,6 +534,46 @@ class VfxEdit(BaseModel):
     extra: Optional[dict[str, str]] = None
 
 
+def apply_vfx_edit(db: Session, project_id: uuid.UUID, shot_id: str, body: "VfxEdit", who: "Who") -> dict:
+    """Change a shot's details (app or tracker link), logging each change."""
+    shot_id = shot_id.strip()[:200]
+    if not shot_id:
+        raise HTTPException(status_code=422, detail="Shot ID is empty")
+    row = db.query(VfxShotInfo).filter(VfxShotInfo.project_id == project_id, VfxShotInfo.shot_id == shot_id).first()
+    if row is None:
+        row = VfxShotInfo(project_id=project_id, shot_id=shot_id, description="", status="", vendor="",
+                          due_date="", notes="", hidden=False, extra={})
+        db.add(row)
+    for f in VFX_FIELDS:
+        v = getattr(body, f)
+        if v is not None:
+            v = v.strip() if f != "notes" and f != "description" else v
+            log_change(db, project_id, "vfx", shot_id, f, getattr(row, f, "") or "", v, who)
+            setattr(row, f, v)
+    if body.hidden is not None:
+        log_change(db, project_id, "vfx", shot_id, "hidden", str(bool(row.hidden)), str(body.hidden), who)
+        row.hidden = body.hidden
+    if body.handles is not None:
+        new = None if body.handles < 0 else body.handles
+        log_change(db, project_id, "vfx", shot_id, "handles", "" if row.handles is None else str(row.handles),
+                   "" if new is None else str(new), who)
+        row.handles = new
+    if body.extra:
+        extra = dict(row.extra or {})
+        for k, v in body.extra.items():
+            k = str(k)[:40]
+            v = (v or "")[:5000]
+            log_change(db, project_id, "vfx", shot_id, f"extra:{k}", extra.get(k, ""), v, who)
+            if v.strip():
+                extra[k] = v
+            else:
+                extra.pop(k, None)
+        row.extra = extra
+    db.commit()
+    return {"shot_id": shot_id, **{f: getattr(row, f) for f in VFX_FIELDS},
+            "hidden": bool(row.hidden), "handles": row.handles, "extra": dict(row.extra or {})}
+
+
 @router.patch("/projects/{project_id}/vfx/{shot_id}")
 def edit_vfx_shot(
     project_id: uuid.UUID,
@@ -528,34 +584,7 @@ def edit_vfx_shot(
 ):
     """A shot's details, for every place it's cut in, in every cut."""
     require_project_role(db, project_id, current_user, ProjectRole.editor)
-    shot_id = shot_id.strip()[:200]
-    if not shot_id:
-        raise HTTPException(status_code=422, detail="Shot ID is empty")
-    row = db.query(VfxShotInfo).filter(VfxShotInfo.project_id == project_id, VfxShotInfo.shot_id == shot_id).first()
-    if row is None:
-        row = VfxShotInfo(project_id=project_id, shot_id=shot_id)
-        db.add(row)
-    for f in VFX_FIELDS:
-        v = getattr(body, f)
-        if v is not None:
-            setattr(row, f, v.strip() if f != "notes" and f != "description" else v)
-    if body.hidden is not None:
-        row.hidden = body.hidden
-    if body.handles is not None:
-        row.handles = None if body.handles < 0 else body.handles
-    if body.extra:
-        extra = dict(row.extra or {})
-        for k, v in body.extra.items():
-            k = str(k)[:40]
-            v = (v or "")[:5000]
-            if v.strip():
-                extra[k] = v
-            else:
-                extra.pop(k, None)
-        row.extra = extra
-    db.commit()
-    return {"shot_id": shot_id, **{f: getattr(row, f) for f in VFX_FIELDS},
-            "hidden": bool(row.hidden), "handles": row.handles, "extra": dict(row.extra or {})}
+    return apply_vfx_edit(db, project_id, shot_id, body, Who.member(current_user))
 
 
 class VfxColumn(BaseModel):
@@ -653,6 +682,10 @@ def history_vfx(
 ):
     """An older cut's VFX list, read-only, with today's details for each shot."""
     snap, asset = _snapshot(db, snapshot_id, current_user)
+    return history_vfx_payload(db, snap, asset)
+
+
+def history_vfx_payload(db: Session, snap: EditImportSnapshot, asset: Asset) -> dict:
     shots = _snap_shots(snap)
     ids = {s["shot_id"] for s in shots}
     info = {}
@@ -693,6 +726,10 @@ def history_cues(
     """An older cut's cue sheet, read-only, with today's details for each
     piece of music."""
     snap, asset = _snapshot(db, snapshot_id, current_user)
+    return history_cue_payload(db, snap, asset)
+
+
+def history_cue_payload(db: Session, snap: EditImportSnapshot, asset: Asset) -> dict:
     hidden = _hidden_sources(db, snap.project_id)
     cues = _snap_cues(snap, hidden)
     sources = _sources_for(db, snap.project_id, {c["source_name"] for c in cues})
