@@ -27,10 +27,11 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..middleware.auth import get_current_user
 from ..models.asset import Asset
-from ..models.editorial import EditImport, MusicCue, MusicSource, VfxSettings, VfxShotInfo
+from ..models.asset import AssetVersion
+from ..models.editorial import EditImport, EditImportSnapshot, MusicCue, MusicSource, VfxSettings, VfxShotInfo
 from ..models.project import ProjectRole
 from ..models.user import User
-from ..services import aaf_import
+from ..services import aaf_import, cut_changes
 from ..services.permissions import require_asset_access, require_project_role
 
 router = APIRouter(tags=["editorial"])
@@ -128,6 +129,86 @@ def _hidden_in(db: Session, asset: Asset, imp: EditImport) -> list[str]:
     return sorted({u["source"] for u in (imp.uses or []) if u["track"] in music and u["source"] in hidden})
 
 
+def _latest_version_id(db: Session, asset_id: uuid.UUID):
+    v = (
+        db.query(AssetVersion)
+        .filter(AssetVersion.asset_id == asset_id, AssetVersion.deleted_at.is_(None))
+        .order_by(AssetVersion.version_number.desc())
+        .first()
+    )
+    return getattr(v, "id", None)
+
+
+def _latest_snapshot(db: Session, asset_id: uuid.UUID) -> Optional[EditImportSnapshot]:
+    return (
+        db.query(EditImportSnapshot)
+        .filter(EditImportSnapshot.asset_id == asset_id)
+        .order_by(EditImportSnapshot.created_at.desc())
+        .first()
+    )
+
+
+def _snapshot_before(db: Session, snap: EditImportSnapshot) -> Optional[EditImportSnapshot]:
+    """The cut imported before this one in the project (its video still there)."""
+    return (
+        db.query(EditImportSnapshot)
+        .join(Asset, Asset.id == EditImportSnapshot.asset_id)
+        .filter(
+            EditImportSnapshot.project_id == snap.project_id,
+            EditImportSnapshot.id != snap.id,
+            EditImportSnapshot.created_at < snap.created_at,
+            Asset.deleted_at.is_(None),
+        )
+        .order_by(EditImportSnapshot.created_at.desc())
+        .first()
+    )
+
+
+def _snap_shots(snap) -> list[dict]:
+    return aaf_import.build_shots(snap.shots or [], snap.reels or [], [t["name"] for t in snap.tracks or [] if t.get("vfx")])
+
+
+def _snap_cues(snap, hidden: set[str]) -> list[dict]:
+    uses = [u for u in (snap.uses or []) if u["source"] not in hidden]
+    return aaf_import.build_cues(uses, snap.reels or [], [t["name"] for t in snap.tracks or [] if t.get("music")])
+
+
+def _snap_info(snap: EditImportSnapshot, asset_name: str = "") -> dict:
+    return {
+        "id": str(snap.id),
+        "asset_id": str(snap.asset_id),
+        "asset_name": asset_name,
+        "version_id": str(snap.version_id) if snap.version_id else None,
+        "file_name": snap.file_name,
+        "sequence_name": snap.sequence_name,
+        "created_at": snap.created_at.isoformat() if snap.created_at else None,
+    }
+
+
+def _changes(db: Session, snap: Optional[EditImportSnapshot], kind: str) -> Optional[dict]:
+    """What changed in this cut since the one imported before it. Never in
+    the way of the tracker itself: on any trouble there's just no summary."""
+    try:
+        return _changes_or_raise(db, snap, kind)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _changes_or_raise(db: Session, snap: Optional[EditImportSnapshot], kind: str) -> Optional[dict]:
+    if not isinstance(snap, EditImportSnapshot):
+        return None
+    prev = _snapshot_before(db, snap)
+    if not isinstance(prev, EditImportSnapshot):
+        return None
+    if kind == "vfx":
+        out = cut_changes.compare(_snap_shots(prev), _snap_shots(snap), "shot_id")
+    else:
+        hidden = _hidden_sources(db, snap.project_id)
+        out = cut_changes.compare(_snap_cues(prev, hidden), _snap_cues(snap, hidden), "source_name")
+    prev_asset = db.query(Asset).filter(Asset.id == prev.asset_id).first()
+    return {"since": _snap_info(prev, getattr(prev_asset, "name", "") or ""), **out}
+
+
 def _summary(imp: Optional[EditImport]) -> Optional[dict]:
     if imp is None:
         return None
@@ -218,6 +299,11 @@ async def import_aaf(
     imp.tracks = tracks
     imp.uses = data.uses
     imp.shots = data.shots
+    db.add(EditImportSnapshot(
+        project_id=asset.project_id, asset_id=asset.id, version_id=_latest_version_id(db, asset.id),
+        file_name=imp.file_name, sequence_name=imp.sequence_name, fps=imp.fps, start_frame=imp.start_frame,
+        reels=imp.reels, tracks=tracks, uses=imp.uses, shots=imp.shots, created_by=current_user.id,
+    ))
     db.flush()
     _rebuild(db, asset, imp)
     db.commit()
@@ -237,6 +323,7 @@ def get_cue_sheet(
         "import": _summary(imp),
         "cues": _cue_rows(db, asset) if imp else [],
         "hidden": _hidden_in(db, asset, imp) if imp else [],
+        "changes": _changes(db, _latest_snapshot(db, asset.id), "music") if imp else None,
     }
 
 
@@ -258,6 +345,9 @@ def choose_tracks(
         raise HTTPException(status_code=404, detail="Import an AAF first")
     music, vfx = set(body.music), set(body.vfx)
     imp.tracks = [{**t, "music": t["name"] in music, "vfx": t["name"] in vfx} for t in imp.tracks]
+    snap = _latest_snapshot(db, asset.id)
+    if snap is not None:
+        snap.tracks = imp.tracks
     db.flush()
     _rebuild(db, asset, imp)
     db.commit()
@@ -411,7 +501,8 @@ def get_vfx(
             "handles": r.handles if r else None,
             "extra": dict(r.extra or {}) if r else {},
         })
-    return {"import": _summary(imp), "shots": rows, "columns": columns, "handles": handles}
+    return {"import": _summary(imp), "shots": rows, "columns": columns, "handles": handles,
+            "changes": _changes(db, _latest_snapshot(db, asset.id), "vfx")}
 
 
 class VfxEdit(BaseModel):
@@ -505,3 +596,117 @@ def set_vfx_settings(
         row.handles = body.handles
     db.commit()
     return {"columns": list(row.columns or []), "handles": row.handles}
+
+
+
+# ── Cut history (fork) ─────────────────────────────────────────────────────
+
+
+@router.get("/projects/{project_id}/edit-history")
+def edit_history(
+    project_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Every AAF imported in the project, newest first."""
+    require_project_role(db, project_id, current_user, ProjectRole.viewer)
+    rows = (
+        db.query(EditImportSnapshot, Asset.name)
+        .join(Asset, Asset.id == EditImportSnapshot.asset_id)
+        .filter(EditImportSnapshot.project_id == project_id, Asset.deleted_at.is_(None))
+        .order_by(EditImportSnapshot.created_at.desc())
+        .limit(200)
+        .all()
+    )
+    out = []
+    for snap, name in rows:
+        out.append({
+            **_snap_info(snap, name or ""),
+            "shot_count": len(_snap_shots(snap)),
+            "music_count": len({u["source"] for u in (snap.uses or []) if u["track"] in {t["name"] for t in snap.tracks or [] if t.get("music")}}),
+        })
+    return out
+
+
+def _snapshot(db: Session, snapshot_id: uuid.UUID, user: User) -> tuple[EditImportSnapshot, Asset]:
+    snap = db.query(EditImportSnapshot).filter(EditImportSnapshot.id == snapshot_id).first()
+    if snap is None:
+        raise HTTPException(status_code=404, detail="That cut isn't here any more")
+    asset = _asset(db, snap.asset_id, user)
+    return snap, asset
+
+
+def _snap_import(snap: EditImportSnapshot) -> dict:
+    return {
+        "file_name": snap.file_name, "sequence_name": snap.sequence_name, "fps": snap.fps,
+        "start_frame": snap.start_frame, "reels": snap.reels or [], "tracks": snap.tracks or [],
+        "shot_count": len(snap.shots or []),
+        "updated_at": snap.created_at.isoformat() if snap.created_at else None,
+    }
+
+
+@router.get("/edit-history/{snapshot_id}/vfx")
+def history_vfx(
+    snapshot_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """An older cut's VFX list, read-only, with today's details for each shot."""
+    snap, asset = _snapshot(db, snapshot_id, current_user)
+    shots = _snap_shots(snap)
+    ids = {s["shot_id"] for s in shots}
+    info = {}
+    if ids:
+        info = {
+            r.shot_id: r
+            for r in db.query(VfxShotInfo).filter(
+                VfxShotInfo.project_id == snap.project_id, VfxShotInfo.shot_id.in_(list(ids)),
+            ).all()
+        }
+    settings_row = db.query(VfxSettings).filter(VfxSettings.project_id == snap.project_id).first()
+    rows = []
+    for i, s in enumerate(shots):
+        r = info.get(s["shot_id"])
+        rows.append({
+            "key": f"{i}", **s,
+            **{f: (getattr(r, f) if r else "") for f in VFX_FIELDS},
+            "hidden": bool(r.hidden) if r else False,
+            "handles": r.handles if r else None,
+            "extra": dict(r.extra or {}) if r else {},
+        })
+    return {
+        "cut": _snap_info(snap, asset.name),
+        "import": _snap_import(snap),
+        "shots": rows,
+        "columns": list(settings_row.columns or []) if settings_row else [],
+        "handles": settings_row.handles if settings_row else 8,
+        "changes": _changes(db, snap, "vfx"),
+    }
+
+
+@router.get("/edit-history/{snapshot_id}/cues")
+def history_cues(
+    snapshot_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """An older cut's cue sheet, read-only, with today's details for each
+    piece of music."""
+    snap, asset = _snapshot(db, snapshot_id, current_user)
+    hidden = _hidden_sources(db, snap.project_id)
+    cues = _snap_cues(snap, hidden)
+    sources = _sources_for(db, snap.project_id, {c["source_name"] for c in cues})
+    rows = []
+    for i, c in enumerate(cues):
+        src = sources.get(c["source_name"])
+        rows.append({
+            "id": f"h{i}", **c, "usage": "", "notes": "", "hidden": False,
+            **{f: (getattr(src, f) if src else "") for f in SOURCE_FIELDS},
+        })
+    return {
+        "cut": _snap_info(snap, asset.name),
+        "import": _snap_import(snap),
+        "cues": rows,
+        "hidden": [],
+        "changes": _changes(db, snap, "music"),
+    }

@@ -21,7 +21,7 @@ from ..models.share import ShareLink, ShareLinkItem, ShareLinkActivity, AssetSha
 from ..models.project import Project, ProjectMember
 from ..models.folder import Folder
 from ..models.metadata import MetadataField, AssetMetadata, Collection, CollectionItem, CollectionShare
-from ..models.editorial import EditImport, MusicCue, MusicSource, VfxSettings, VfxShotInfo
+from ..models.editorial import EditImport, EditImportSnapshot, MusicCue, MusicSource, VfxSettings, VfxShotInfo
 from ..models.branding import ProjectBranding, WatermarkSettings
 from ..models.instance_branding import InstanceBranding
 from ..models.user import User
@@ -214,6 +214,9 @@ def _purge_version(db, version_id, counts: PurgeCounts) -> None:
     db.query(Approval).filter(Approval.version_id == version_id).delete(synchronize_session=False)
     # The FK cascades too; deleted here as well so the purge does not lean on it.
     db.query(Transcript).filter(Transcript.version_id == version_id).delete(synchronize_session=False)
+    db.query(EditImportSnapshot).filter(EditImportSnapshot.version_id == version_id).update(
+        {EditImportSnapshot.version_id: None}, synchronize_session=False,
+    )
     db.query(AssetView).filter(AssetView.version_id == version_id).delete(synchronize_session=False)
     db.query(AssetVersion).filter(AssetVersion.id == version_id).delete(synchronize_session=False)
     counts.versions += 1
@@ -292,6 +295,7 @@ def _purge_asset(db, asset_id, counts: PurgeCounts) -> None:
     db.query(CollectionItem).filter(CollectionItem.asset_id == asset_id).delete(synchronize_session=False)
     db.query(MusicCue).filter(MusicCue.asset_id == asset_id).delete(synchronize_session=False)
     db.query(EditImport).filter(EditImport.asset_id == asset_id).delete(synchronize_session=False)
+    db.query(EditImportSnapshot).filter(EditImportSnapshot.asset_id == asset_id).delete(synchronize_session=False)
     for link in db.query(ShareLink).filter(ShareLink.asset_id == asset_id).all():
         _purge_share_link(db, link.id, counts)
     # share-link items in OTHER (multi-asset) links that reference this asset
@@ -364,6 +368,7 @@ def _purge_project(db, project_id, counts: PurgeCounts) -> None:
         db.query(CollectionItem).filter(CollectionItem.collection_id.in_(coll_ids)).delete(synchronize_session=False)
     db.query(Collection).filter(Collection.project_id == project_id).delete(synchronize_session=False)
     db.query(EditImport).filter(EditImport.project_id == project_id).delete(synchronize_session=False)
+    db.query(EditImportSnapshot).filter(EditImportSnapshot.project_id == project_id).delete(synchronize_session=False)
     db.query(MusicSource).filter(MusicSource.project_id == project_id).delete(synchronize_session=False)
     db.query(VfxShotInfo).filter(VfxShotInfo.project_id == project_id).delete(synchronize_session=False)
     db.query(VfxSettings).filter(VfxSettings.project_id == project_id).delete(synchronize_session=False)

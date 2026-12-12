@@ -7,6 +7,9 @@
  */
 import * as React from 'react'
 import Link from 'next/link'
+import { useSearchParams } from 'next/navigation'
+import { ChangeBadge, ChangesSummary, CutPicker, OlderCutBanner, passesChange } from '@/components/editorial/cut-history'
+import type { ChangeKind } from '@/lib/edit-history'
 import useSWR from 'swr'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { AlertTriangle, ArrowLeft, Download, Eye, EyeOff, MoreHorizontal, Play, Printer } from 'lucide-react'
@@ -27,6 +30,7 @@ import {
   useCueSheet,
   type Cue,
   type CueEdit,
+  type CueSheet,
 } from '@/lib/cue-sheet'
 import { cn } from '@/lib/utils'
 import { ResizableTh, useTableColumns } from '@/lib/table-columns'
@@ -53,8 +57,14 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
   const { data: asset } = useSWR<{ id: string; name: string }>(`/assets/${assetId}`, (k: string) => api.get<{ id: string; name: string }>(k))
   const { data: members } = useSWR<Member[]>(`/projects/${projectId}/members`, (k: string) => api.get<Member[]>(k))
   const role = effectiveProjectRole(members?.find((m) => m.user_id === user?.id)?.role, isSuperAdmin) ?? 'viewer'
-  const canEdit = role === 'owner' || role === 'editor'
-  const { sheet, mutate, isLoading } = useCueSheet(assetId)
+  const cutId = useSearchParams().get('cut')
+  const canEdit = (role === 'owner' || role === 'editor') && !cutId
+  const { sheet: currentSheet, mutate, isLoading: loadingCurrent } = useCueSheet(assetId)
+  const { data: older, isLoading: loadingOlder } = useSWR<CueSheet>(cutId ? `/edit-history/${cutId}/cues` : null, (k: string) => api.get<CueSheet>(k))
+  const sheet = cutId ? older : currentSheet
+  const isLoading = cutId ? loadingOlder : loadingCurrent
+  const [changeFilter, setChangeFilter] = React.useState<ChangeKind | 'changed' | null>(null)
+  const changes = sheet?.changes
   const [reel, setReel] = React.useState<number | 'all'>('all')
   const cols = useTableColumns('ff:cue-sheet-columns', CUE_COLUMNS as Record<CueColumn, number>)
   const [error, setError] = React.useState<string | null>(null)
@@ -82,11 +92,13 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
   }
 
   const reels = imp ? Array.from(new Set(sheet!.cues.map((c) => c.reel))).sort((a, b) => a - b) : []
-  const cues = (sheet?.cues ?? []).filter((c) => !c.hidden && (reel === 'all' || c.reel === reel))
+  const cues = (sheet?.cues ?? []).filter(
+    (c) => !c.hidden && (reel === 'all' || c.reel === reel) && passesChange(changes?.items[c.source_name], changeFilter),
+  )
   const hiddenCues = (sheet?.cues ?? []).filter((c) => c.hidden)
   const hiddenMusic = sheet?.hidden ?? []
   const totalFrames = cues.reduce((n, c) => n + (c.record_out - c.record_in), 0)
-  const viewerHref = `/projects/${projectId}/assets/${assetId}`
+  const viewerHref = `/projects/${projectId}/assets/${cutId ? sheet?.cut?.asset_id ?? assetId : assetId}`
   // What has been typed before, offered as you type (composer, publisher, PRO).
   const known = (field: 'composer' | 'publisher' | 'pro') =>
     Array.from(new Set((sheet?.cues ?? []).map((c) => c[field].trim()).filter(Boolean))).sort((a, b) =>
@@ -101,6 +113,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
             <ArrowLeft className="h-4 w-4" /> Back to video
           </Link>
           <div className="flex-1" />
+          <CutPicker projectId={projectId} assetId={assetId} page="cue-sheet" selected={cutId} />
           {canEdit && (
             <ImportAafButton assetId={assetId} hasImport={!!imp} onDone={(s) => void mutate(s, { revalidate: false })} />
           )}
@@ -129,6 +142,10 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
         </p>
 
         {error && <p className="mt-3 text-sm text-status-error print:hidden">{error}</p>}
+        {cutId && sheet?.cut && <OlderCutBanner cut={sheet.cut} currentHref={`/projects/${projectId}/assets/${assetId}/cue-sheet`} />}
+        {imp && (
+          <ChangesSummary changes={changes} fps={fps} noun={['piece of music', 'pieces of music']} filter={changeFilter} onFilter={setChangeFilter} />
+        )}
 
         {!imp && !isLoading && (
           <div className="mt-10 rounded-xl border border-dashed border-border p-10 text-center text-sm text-text-tertiary">
@@ -200,6 +217,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
                       <div className="flex items-center gap-1 px-2 text-[11px] text-text-tertiary" title={c.source_name}>
                         {c.needs_review && <AlertTriangle className="h-3 w-3 shrink-0 text-status-warning" aria-label="Needs a real name" />}
                         <span className="truncate">{c.source_name}</span>
+                        <ChangeBadge change={changes?.items[c.source_name]} />
                       </div>
                     </td>
                     <td className="px-1 py-1"><Cell value={c.composer} list="ff-cue-composer" disabled={!canEdit} onSave={(v) => save(c, { composer: v })} /></td>

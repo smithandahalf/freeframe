@@ -6,6 +6,7 @@
  * what each field means.
  */
 import useSWR from 'swr'
+import type { CutChanges, CutInfo } from '@/lib/edit-history'
 import { api } from '@/lib/api'
 
 export interface EditTrack {
@@ -52,6 +53,10 @@ export interface CueSheet {
   cues: Cue[]
   /** Music hidden everywhere in the project that this cut uses. */
   hidden?: string[]
+  /** What changed since the cut imported before this one. */
+  changes?: CutChanges | null
+  /** Set when this is an older cut, from the history. */
+  cut?: CutInfo
 }
 
 /** Fields of a cue that can be edited. Title to licence belong to the music
