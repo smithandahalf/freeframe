@@ -64,7 +64,9 @@ def _rebuild(db: Session, asset: Asset, imp: EditImport) -> None:
     Usage and notes typed on a cue carry over to the same use of the same
     music (its first, second… use) in the new list."""
     music = [t["name"] for t in imp.tracks if t.get("music")]
-    cues = aaf_import.build_cues(imp.uses or [], imp.reels or [], music)
+    hidden = _hidden_sources(db, asset.project_id)
+    uses = [u for u in (imp.uses or []) if u["source"] not in hidden]
+    cues = aaf_import.build_cues(uses, imp.reels or [], music)
 
     kept: dict[tuple[str, int], MusicCue] = {}
     seen: dict[str, int] = {}
@@ -85,6 +87,7 @@ def _rebuild(db: Session, asset: Asset, imp: EditImport) -> None:
             asset_id=asset.id,
             usage=before.usage if before else "",
             notes=before.notes if before else "",
+            hidden=before.hidden if before else False,
             **c,
         ))
         if name not in known:
@@ -92,6 +95,37 @@ def _rebuild(db: Session, asset: Asset, imp: EditImport) -> None:
             db.add(src)
             known[name] = src
     db.flush()
+    _renumber(db, asset)
+
+
+def _renumber(db: Session, asset: Asset) -> None:
+    """Cue numbers for the cues on the sheet, in order, per reel (1M1, 1M2…,
+    or M1, M2… without reels); a cue taken off gets none."""
+    imp = db.query(EditImport).filter(EditImport.asset_id == asset.id).first()
+    numbered = bool(imp and imp.reels)
+    counts: dict[int, int] = {}
+    for c in db.query(MusicCue).filter(MusicCue.asset_id == asset.id).order_by(MusicCue.position).all():
+        if c.hidden:
+            c.cue_number = "—"
+            continue
+        counts[c.reel] = counts.get(c.reel, 0) + 1
+        c.cue_number = f"{c.reel}M{counts[c.reel]}" if numbered else f"M{counts[c.reel]}"
+    db.flush()
+
+
+def _hidden_sources(db: Session, project_id: uuid.UUID) -> set[str]:
+    return {
+        r[0] for r in db.query(MusicSource.source_name).filter(
+            MusicSource.project_id == project_id, MusicSource.hidden.is_(True),
+        ).all()
+    }
+
+
+def _hidden_in(db: Session, asset: Asset, imp: EditImport) -> list[str]:
+    """Hidden music that this cut uses on its chosen tracks, to show again."""
+    hidden = _hidden_sources(db, asset.project_id)
+    music = {t["name"] for t in imp.tracks if t.get("music")}
+    return sorted({u["source"] for u in (imp.uses or []) if u["track"] in music and u["source"] in hidden})
 
 
 def _summary(imp: Optional[EditImport]) -> Optional[dict]:
@@ -125,6 +159,7 @@ def _cue_rows(db: Session, asset: Asset) -> list[dict]:
             "usage": c.usage,
             "notes": c.notes,
             "needs_review": c.needs_review,
+            "hidden": c.hidden,
             **{f: (getattr(s, f) if s else "") for f in SOURCE_FIELDS},
         })
     return out
@@ -187,7 +222,7 @@ async def import_aaf(
     _rebuild(db, asset, imp)
     db.commit()
     db.refresh(imp)
-    return {"import": _summary(imp), "cues": _cue_rows(db, asset)}
+    return {"import": _summary(imp), "cues": _cue_rows(db, asset), "hidden": _hidden_in(db, asset, imp)}
 
 
 @router.get("/assets/{asset_id}/cue-sheet")
@@ -198,7 +233,11 @@ def get_cue_sheet(
 ):
     asset = _asset(db, asset_id, current_user)
     imp = db.query(EditImport).filter(EditImport.asset_id == asset.id).first()
-    return {"import": _summary(imp), "cues": _cue_rows(db, asset) if imp else []}
+    return {
+        "import": _summary(imp),
+        "cues": _cue_rows(db, asset) if imp else [],
+        "hidden": _hidden_in(db, asset, imp) if imp else [],
+    }
 
 
 class TrackChoice(BaseModel):
@@ -223,10 +262,41 @@ def choose_tracks(
     _rebuild(db, asset, imp)
     db.commit()
     db.refresh(imp)
-    return {"import": _summary(imp), "cues": _cue_rows(db, asset)}
+    return {"import": _summary(imp), "cues": _cue_rows(db, asset), "hidden": _hidden_in(db, asset, imp)}
+
+
+class HideMusic(BaseModel):
+    source_name: str = Field(min_length=1, max_length=500)
+    hidden: bool = True
+
+
+@router.put("/assets/{asset_id}/music-hidden")
+def hide_music(
+    asset_id: uuid.UUID,
+    body: HideMusic,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Leave a piece of music off the cue sheet (or put it back), in this and
+    every cut of the project. The cues are renumbered without it."""
+    asset = _asset(db, asset_id, current_user, editor=True)
+    imp = db.query(EditImport).filter(EditImport.asset_id == asset.id).first()
+    if imp is None:
+        raise HTTPException(status_code=404, detail="Import an AAF first")
+    src = _sources_for(db, asset.project_id, {body.source_name}).get(body.source_name)
+    if src is None:
+        src = MusicSource(project_id=asset.project_id, source_name=body.source_name, title=aaf_import.clean_title(body.source_name))
+        db.add(src)
+    src.hidden = body.hidden
+    db.flush()
+    _rebuild(db, asset, imp)
+    db.commit()
+    return {"import": _summary(imp), "cues": _cue_rows(db, asset), "hidden": _hidden_in(db, asset, imp)}
 
 
 class CueEdit(BaseModel):
+    #: Take the cue off the sheet (true) or put it back (false).
+    hidden: Optional[bool] = None
     usage: Optional[str] = Field(default=None, max_length=50)
     notes: Optional[str] = Field(default=None, max_length=5000)
     title: Optional[str] = Field(default=None, max_length=500)
@@ -254,6 +324,10 @@ def edit_cue(
         cue.usage = body.usage.strip()
     if body.notes is not None:
         cue.notes = body.notes
+    if body.hidden is not None and body.hidden != cue.hidden:
+        cue.hidden = body.hidden
+        db.flush()
+        _renumber(db, asset)
     changes = {f: getattr(body, f) for f in SOURCE_FIELDS if getattr(body, f) is not None}
     if changes:
         src = _sources_for(db, asset.project_id, {cue.source_name}).get(cue.source_name)
@@ -281,6 +355,8 @@ def export_cue_sheet(
     w = csv.writer(buf)
     w.writerow(["Cue", "Reel", "Title", "Composer", "Publisher", "PRO", "Usage", "In", "Out", "Duration", "Licence", "Source", "Notes"])
     for c in _cue_rows(db, asset):
+        if c["hidden"]:
+            continue
         secs = round((c["record_out"] - c["record_in"]) / fps)
         w.writerow([
             c["cue_number"], c["reel"], c["title"], c["composer"], c["publisher"], c["pro"], c["usage"],
