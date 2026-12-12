@@ -32,6 +32,10 @@ export interface VfxShot {
   handles?: number | null
   /** Values of the project's own columns, by key. */
   extra?: Record<string, string>
+  /** On tracker links: seconds as the master tracker places them. */
+  start_t?: number
+  end_t?: number
+  still_t?: number
 }
 
 /** A column the project added to its tracker. */

@@ -7,7 +7,8 @@
  * project). Older cuts can be opened when the link allows it.
  */
 import * as React from 'react'
-import { Download, History, Loader2, Lock, Pencil, Plus, Trash2 } from 'lucide-react'
+import { Download, History, Loader2, Lock, Pencil, Play, Plus, Trash2 } from 'lucide-react'
+import { ShotPreview } from '@/components/editorial/shot-preview'
 import { duration, frameToSeconds, LICENCES, timecode, USAGES } from '@/lib/cue-sheet'
 import { VFX_STATUSES, shotFrames, statusStyle, type VfxList, type VfxShot } from '@/lib/vfx'
 import type { CueSheet, Cue } from '@/lib/cue-sheet'
@@ -23,6 +24,7 @@ type Info = {
   requires_password: boolean
   edit_enabled: boolean
   allow_history: boolean
+  allow_previews?: boolean
   cut: { asset_id: string; name: string } | null
   me: { name: string; can_edit: boolean } | null
 }
@@ -130,7 +132,7 @@ export default function TrackerLinkPage({ params }: { params: Promise<{ token: s
             <button type="button" onClick={() => setJoinOpen('view')} className="mt-3 block w-full text-accent hover:underline">Enter it</button>
           </div>
         ) : tab === 'vfx' ? (
-          <VfxTab key={`v${cut}${reload}`} token={token} cut={cut} canEdit={canEdit} />
+          <VfxTab key={`v${cut}${reload}`} token={token} cut={cut} canEdit={canEdit} previews={!!info.allow_previews} />
         ) : tab === 'music' ? (
           <MusicTab key={`m${cut}${reload}`} token={token} cut={cut} canEdit={canEdit} />
         ) : tab === 'titles' ? (
@@ -284,9 +286,10 @@ function Table({ head, children }: { head: string[]; children: React.ReactNode }
   )
 }
 
-function VfxTab({ token, cut, canEdit }: { token: string; cut: string | null; canEdit: boolean }) {
+function VfxTab({ token, cut, canEdit, previews }: { token: string; cut: string | null; canEdit: boolean; previews: boolean }) {
   const { data, setData, error } = useLinkData<VfxList>(token, cut ? `/cuts/${cut}/vfx` : '/vfx')
   const [saveError, setSaveError] = React.useState<string | null>(null)
+  const [playing, setPlaying] = React.useState<number | null>(null)
   if (error) return <p className="text-sm text-status-error">{error}</p>
   if (!data) return <Loader2 className="h-5 w-5 animate-spin text-text-tertiary" />
   if (!data.import) return <p className="text-sm text-text-tertiary">No VFX list yet.</p>
@@ -325,11 +328,24 @@ function VfxTab({ token, cut, canEdit }: { token: string; cut: string | null; ca
           return (
             <tr key={s.key} className="border-t border-border align-top">
               <td className="w-[132px] px-3 py-2">
-                <LinkStill
-                  token={token}
-                  cut={cut}
-                  seconds={Math.min(frameToSeconds(s.record_out, data.import!), frameToSeconds(s.record_in, data.import!) + 0.5) + (data.import!.frame_offset ?? 0) / fps}
-                />
+                <button
+                  type="button"
+                  disabled={!previews}
+                  onClick={() => setPlaying(data.shots.indexOf(s))}
+                  className="group relative block disabled:cursor-default"
+                  title={previews ? 'Play this shot' : undefined}
+                >
+                  <LinkStill
+                    token={token}
+                    cut={cut}
+                    seconds={s.still_t ?? Math.min(frameToSeconds(s.record_out, data.import!), frameToSeconds(s.record_in, data.import!) + 0.5) + (data.import!.frame_offset ?? 0) / fps}
+                  />
+                  {previews && (
+                    <span className="absolute inset-0 flex items-center justify-center opacity-0 transition-opacity group-hover:opacity-100">
+                      <span className="rounded-full bg-black/60 p-1.5"><Play className="h-4 w-4 text-white" /></span>
+                    </span>
+                  )}
+                </button>
               </td>
               <td className="px-3 py-2"><div className="font-mono text-[13px]">{s.shot_id}</div><div className="text-[11px] text-text-tertiary">Reel {s.reel}</div></td>
               <td className="px-3 py-2 font-mono text-xs text-text-secondary">{timecode(s.record_in, fps)}</td>
@@ -354,7 +370,67 @@ function VfxTab({ token, cut, canEdit }: { token: string; cut: string | null; ca
           )
         })}
       </Table>
+      {playing !== null && data.shots[playing] && (
+        <LinkShotPreview
+          token={token}
+          cut={cut}
+          shot={data.shots[playing]}
+          onPrev={playing > 0 ? () => setPlaying(playing - 1) : undefined}
+          onNext={playing < data.shots.length - 1 ? () => setPlaying(playing + 1) : undefined}
+          onClose={() => setPlaying(null)}
+        />
+      )}
     </>
+  )
+}
+
+/** A shot played from its own short clip (the link never gets the cut). */
+function LinkShotPreview({
+  token, cut, shot, onPrev, onNext, onClose,
+}: {
+  token: string; cut: string | null; shot: VfxShot; onPrev?: () => void; onNext?: () => void; onClose: () => void
+}) {
+  type Clip = { url: string; clip_start: number; start_t: number; end_t: number; fps: number; handles: number; record_in: number; record_out: number }
+  const [clip, setClip] = React.useState<Clip | null>(null)
+  const [error, setError] = React.useState<string | null>(null)
+  React.useEffect(() => {
+    let alive = true
+    linkFetch<Clip>(token, `/clip?record_in=${shot.record_in}${cut ? `&cut=${cut}` : ''}`)
+      .then((c) => alive && setClip(c))
+      .catch((e) => alive && setError(e instanceof LinkError ? e.message : "Couldn't make a clip of that shot"))
+    return () => {
+      alive = false
+    }
+  }, [token, cut, shot.record_in])
+  if (!clip) {
+    return (
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70" onClick={onClose}>
+        <div className="rounded-xl bg-[#141418] px-5 py-4 text-sm text-text-secondary">
+          {error ?? (<span className="inline-flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" /> Making a clip of {shot.shot_id}…</span>)}
+        </div>
+      </div>
+    )
+  }
+  return (
+    <ShotPreview
+      assetId=""
+      versionId={undefined}
+      src={clip.url}
+      fps={clip.fps}
+      handles={clip.handles}
+      recordIn={clip.record_in}
+      shot={{
+        key: `${shot.key}`,
+        title: shot.shot_id,
+        subtitle: shot.description || undefined,
+        start: clip.start_t - clip.clip_start,
+        end: clip.end_t - clip.clip_start,
+        frames: clip.record_out - clip.record_in,
+      }}
+      onPrev={onPrev}
+      onNext={onNext}
+      onClose={onClose}
+    />
   )
 }
 
