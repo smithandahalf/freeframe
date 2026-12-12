@@ -16,7 +16,7 @@ import * as Popover from '@radix-ui/react-popover'
 import * as Dialog from '@radix-ui/react-dialog'
 import {
   AlertTriangle, ArrowDown, ArrowLeft, ArrowUp, Check, ChevronDown, Download, Film, History, Loader2, Palette,
-  Play, Plus, Printer, RotateCcw, Sparkles, Trash2, Wand2, X,
+  Play, Plus, Printer, Redo2, RotateCcw, Shuffle, Sparkles, Trash2, Undo2, Wand2, X,
 } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import { effectiveProjectRole } from '@/lib/project-role'
@@ -26,10 +26,11 @@ import { useAiStatus } from '@/components/review/smart-cleanup'
 import { useEditHistory, cutLabel, type CutInfo } from '@/lib/edit-history'
 import {
   DEFAULT_LOOK, FONTS, SECTION_KINDS, canvasBlob, defaultLook, downloadBlob, drawCard, drawCrawl, fontsReady, linkTitleFonts,
-  lookFor, newId, safeName, saveTitles, titlesKey, zip,
+  lookFor, newId, randomLook, safeName, saveTitles, titlesKey, zip,
   type Look, type TitleItem, type TitleSection, type TitlesDoc, type TitlesState, type TitleVersion,
 } from '@/lib/titles'
 import { cn } from '@/lib/utils'
+import { useVideoPlayer } from '@/hooks/use-video-player'
 
 type Member = { user_id: string; role: string }
 type Issue = { item_id: string | null; kind: string; message: string }
@@ -104,8 +105,16 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
     }
   }
 
+  // Undo / redo of the whole list (fork): up to 100 steps this session.
+  const undoStack = React.useRef<TitlesDoc[]>([])
+  const redoStack = React.useRef<TitlesDoc[]>([])
+  const [counts, setCounts] = React.useState({ undo: 0, redo: 0 })
   const change = (fn: (d: TitlesDoc) => TitlesDoc) => {
     if (!canEdit || !doc) return
+    undoStack.current.push(doc)
+    if (undoStack.current.length > 100) undoStack.current.shift()
+    redoStack.current = []
+    setCounts({ undo: undoStack.current.length, redo: 0 })
     setDoc(fn(doc))
     setSaving('pending')
     if (timer.current) clearTimeout(timer.current)
@@ -114,6 +123,31 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
   React.useEffect(() => () => {
     if (timer.current) clearTimeout(timer.current)
   }, [])
+  const step = (back: boolean) => {
+    if (!canEdit || !doc) return
+    const from = back ? undoStack.current : redoStack.current
+    const to = back ? redoStack.current : undoStack.current
+    const prev = from.pop()
+    if (!prev) return
+    to.push(doc)
+    setCounts({ undo: undoStack.current.length, redo: redoStack.current.length })
+    setDoc(prev)
+    setSaving('pending')
+    if (timer.current) clearTimeout(timer.current)
+    timer.current = setTimeout(() => void flush(), 800)
+  }
+  // ⌘/Ctrl+Z and ⌘/Ctrl+Shift+Z outside text fields (they keep their own undo).
+  React.useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'z') return
+      const t = e.target as HTMLElement
+      if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable) return
+      e.preventDefault()
+      step(!e.shiftKey)
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  })
 
   const reloadFromServer = async () => {
     const fresh = await mutate()
@@ -128,6 +162,7 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
   const [selected, setSelected] = React.useState<{ section: string; item: string } | null>(null)
   const [lookId, setLookId] = React.useState<string | null>(null)
   const [still, setStill] = React.useState<Still | null>(null)
+  const [stillDuration, setStillDuration] = React.useState<number | undefined>(undefined)
   const [issues, setIssues] = React.useState<Issue[] | null>(null)
   const [busy, setBusy] = React.useState<string | null>(null)
   const [crawlOpen, setCrawlOpen] = React.useState(false)
@@ -292,6 +327,18 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
             <ArrowLeft className="h-4 w-4" /> {project?.name ?? 'Project'}
           </Link>
           <div className="flex-1" />
+          {canEdit && (
+            <span className="flex items-center">
+              <button type="button" onClick={() => step(true)} disabled={!counts.undo} title="Undo (⌘Z)" aria-label="Undo"
+                className="rounded-md p-1.5 text-text-secondary hover:bg-white/10 disabled:opacity-30">
+                <Undo2 className="h-4 w-4" />
+              </button>
+              <button type="button" onClick={() => step(false)} disabled={!counts.redo} title="Redo (⇧⌘Z)" aria-label="Redo"
+                className="rounded-md p-1.5 text-text-secondary hover:bg-white/10 disabled:opacity-30">
+                <Redo2 className="h-4 w-4" />
+              </button>
+            </span>
+          )}
           <SaveState state={saving} onReload={reloadFromServer} />
           {(role === 'owner' || role === 'editor') && (
             <Link href={`/projects/${projectId}/tracker-links`} className="text-sm text-accent hover:underline">
@@ -534,12 +581,16 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
             {/* ── Preview and looks ── */}
             <div className="space-y-4 print:hidden lg:sticky lg:top-4 lg:self-start">
               <div className={cn(panel, 'overflow-hidden')}>
-                <CardPreview
-                  look={lookFor(shown, previewSection, previewItem)}
-                  item={previewItem ?? SAMPLE_ITEM}
-                  still={previewStill}
-                />
+                <ReferenceCompare reference={lookFor(shown, previewSection, previewItem).reference ?? editingLook?.reference ?? null}>
+                  <CardPreview
+                    look={lookFor(shown, previewSection, previewItem)}
+                    item={previewItem ?? SAMPLE_ITEM}
+                    still={previewStill}
+                    onDuration={setStillDuration}
+                  />
+                </ReferenceCompare>
                 <StillPicker
+                  duration={stillDuration}
                   cuts={cuts ?? []}
                   still={previewStill}
                   onChange={setStill}
@@ -562,6 +613,23 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
                       <Plus className="h-3 w-3" /> New look
                     </button>
                   )}
+                  {canEdit && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const l = randomLook()
+                        if (editingLook && shown.looks.some((x) => x.id === editingLook.id)) {
+                          const { id: _id, ...rest } = l
+                          void _id
+                          setLook(editingLook.id, { ...rest, name: editingLook.name })
+                        } else addLooks([l])
+                      }}
+                      title="Shuffle the selected look (or make a random one). Undo goes back."
+                      className="inline-flex items-center gap-1 text-xs text-accent hover:underline"
+                    >
+                      <Shuffle className="h-3 w-3" /> Shuffle
+                    </button>
+                  )}
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {shown.looks.map((l) => (
@@ -577,6 +645,26 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
                   ))}
                   {shown.looks.length === 0 && <p className="text-xs text-text-tertiary">No looks yet: cards use a clean centred default.</p>}
                 </div>
+                {canEdit && ai?.enabled && (
+                  <Inspire
+                    busy={busy === 'inspire'}
+                    onAsk={async (url) => {
+                      const res = await runAi<{ looks: Look[] }>('inspire', 'inspire', { url, count: 3 })
+                      if (res?.looks.length) addLooks(res.looks)
+                    }}
+                  />
+                )}
+                {editingLook?.note && (
+                  <p className="mt-2 text-[11px] text-text-tertiary">
+                    {editingLook.note}
+                    {editingLook.source && (
+                      <>
+                        {' '}
+                        <a href={editingLook.source} target="_blank" rel="noreferrer" className="text-accent hover:underline">Source</a>
+                      </>
+                    )}
+                  </p>
+                )}
                 {canEdit && ai?.enabled && <SuggestLooks busy={busy === 'looks'} onAsk={async (prompt) => {
                   const res = await runAi<{ looks: Look[] }>('looks', 'looks', { prompt, count: 3 })
                   if (res?.looks.length) addLooks(res.looks)
@@ -730,10 +818,66 @@ function NamesField({ value, disabled, onSave }: { value: string[]; disabled?: b
 }
 
 /** A card drawn over a still, as it will look. */
-function CardPreview({ look, item, still }: { look: Look; item: Pick<TitleItem, 'role' | 'names'>; still: Still | null }) {
+function CardPreview({
+  look,
+  item,
+  still,
+  onDuration,
+}: {
+  look: Look
+  item: Pick<TitleItem, 'role' | 'names'>
+  still: Still | null
+  onDuration?: (seconds: number) => void
+}) {
   const ref = React.useRef<HTMLCanvasElement>(null)
-  const frameKey = still?.version_id ? `/assets/${still.asset_id}/versions/${still.version_id}/frame?t=${still.t.toFixed(1)}` : null
-  const { data: frame } = useSWR<{ url: string }>(frameKey, (k: string) => api.get<{ url: string }>(k), { revalidateOnFocus: false })
+  // The picture comes straight from the review stream (fast to seek), not a
+  // frame grab from the original. The version the cut was imported with,
+  // or the video's newest if that one can't play.
+  const withVersion = still?.version_id ? `/assets/${still.asset_id}/stream?version_id=${still.version_id}` : null
+  const { data: stream, error: streamError } = useSWR<{ url: string }>(
+    withVersion,
+    (k: string) => api.get<{ url: string }>(k),
+    { revalidateOnFocus: false, shouldRetryOnError: false },
+  )
+  const { data: fallback, error: fallbackError } = useSWR<{ url: string }>(
+    streamError && still ? `/assets/${still.asset_id}/stream` : null,
+    (k: string) => api.get<{ url: string }>(k),
+    { revalidateOnFocus: false, shouldRetryOnError: false },
+  )
+  const raw = stream?.url ?? fallback?.url ?? null
+  const src = raw ? (raw.startsWith('/') ? `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}${raw}` : raw) : null
+  const player = useVideoPlayer(src, { detached: true })
+  const { videoRef } = player
+  const [ready, setReady] = React.useState(false)
+  const [seenSrc, setSeenSrc] = React.useState(src)
+  if (src !== seenSrc) {
+    setSeenSrc(src)
+    setReady(false)
+  }
+  const t = still?.t ?? 0
+  React.useEffect(() => {
+    const v = videoRef.current
+    if (!v || !src) return
+    const go = () => {
+      if (v.duration && Number.isFinite(v.duration)) onDuration?.(v.duration)
+      v.currentTime = Math.min(t, Math.max(0, (v.duration || t) - 0.1))
+    }
+    const shown = () => setReady(true)
+    v.addEventListener('seeked', shown)
+    if (v.readyState >= 1) go()
+    else v.addEventListener('loadedmetadata', go, { once: true })
+    return () => {
+      v.removeEventListener('loadedmetadata', go)
+      v.removeEventListener('seeked', shown)
+    }
+  }, [videoRef, src, t, onDuration])
+  const stillError =
+    still && streamError && fallbackError
+      ? fallbackError instanceof ApiError
+        ? fallbackError.detail
+        : "Couldn't load that video"
+      : null
+
   const [fontTick, setFontTick] = React.useState(0)
   React.useEffect(() => {
     let alive = true
@@ -749,11 +893,22 @@ function CardPreview({ look, item, still }: { look: Look; item: Pick<TitleItem, 
   }, [look, item, fontTick])
   return (
     <div className="relative aspect-video w-full bg-black">
-      {frame?.url && (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={frame.url} alt="" className="absolute inset-0 h-full w-full object-cover" />
+      <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,#1f2937,#000)]" />
+      {src && (
+        <video
+          ref={videoRef}
+          muted
+          playsInline
+          preload="auto"
+          className={cn('absolute inset-0 h-full w-full object-cover transition-opacity', ready ? 'opacity-100' : 'opacity-0')}
+        />
       )}
-      {!frame?.url && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,#1f2937,#000)]" />}
+      {still && !ready && !stillError && (
+        <span className="absolute left-2 top-2 rounded bg-black/60 px-2 py-0.5 text-[11px] text-white/70">Loading the picture…</span>
+      )}
+      {stillError && (
+        <span className="absolute left-2 top-2 rounded bg-black/70 px-2 py-0.5 text-[11px] text-amber-300">{stillError}</span>
+      )}
       <canvas ref={ref} width={1280} height={720} className="absolute inset-0 h-full w-full" />
     </div>
   )
@@ -767,7 +922,9 @@ function StillPicker({
   canPin,
   pinned,
   onPin,
+  duration,
 }: {
+  duration?: number
   cuts: CutInfo[]
   still: Still | null
   onChange: (s: Still | null) => void
@@ -806,13 +963,13 @@ function StillPicker({
           <input
             type="range"
             min={0}
-            max={7200}
+            max={Math.max(1, Math.floor(duration || 7200))}
             step={1}
             value={t}
             onChange={(e) => set({ t: Number(e.target.value) })}
             className="min-w-[6rem] flex-1 accent-[var(--accent)]"
           />
-          <button type="button" className="rounded px-1.5 py-1 text-text-secondary hover:bg-white/10" onClick={() => set({ t: t + 10 })}>+10s</button>
+          <button type="button" className="rounded px-1.5 py-1 text-text-secondary hover:bg-white/10" onClick={() => set({ t: duration ? Math.min(duration - 0.1, t + 10) : t + 10 })}>+10s</button>
           <span className="font-mono text-text-tertiary">{mm}:{String(Math.floor(t % 60)).padStart(2, '0')}</span>
         </>
       )}
@@ -826,6 +983,84 @@ function StillPicker({
           {pinned ? <><X className="h-3 w-3" /> Unpin still</> : <><Check className="h-3 w-3" /> Pin to this card</>}
         </button>
       )}
+    </div>
+  )
+}
+
+/** The look's reference picture beside the preview, or over it to line
+ *  things up (opacity slider). */
+function ReferenceCompare({ reference, children }: { reference: string | null; children: React.ReactNode }) {
+  const [mode, setMode] = React.useState<'side' | 'overlay' | 'off'>('side')
+  const [opacity, setOpacity] = React.useState(50)
+  if (!reference) return <>{children}</>
+  return (
+    <div>
+      <div className="flex items-center gap-1.5 border-b border-white/10 px-3 py-1.5 text-[11px] text-text-tertiary">
+        <span className="flex-1">Reference</span>
+        {(['side', 'overlay', 'off'] as const).map((m) => (
+          <button key={m} type="button" onClick={() => setMode(m)}
+            className={cn('rounded px-2 py-0.5', mode === m ? 'bg-accent text-text-inverse' : 'hover:bg-white/10')}>
+            {m === 'side' ? 'Side by side' : m === 'overlay' ? 'Overlay' : 'Hide'}
+          </button>
+        ))}
+        {mode === 'overlay' && (
+          <input type="range" min={10} max={90} value={opacity} onChange={(e) => setOpacity(Number(e.target.value))} className="w-20 accent-[var(--accent)]" aria-label="Reference opacity" />
+        )}
+      </div>
+      {mode === 'side' ? (
+        <div className="grid grid-cols-2 gap-px bg-white/10">
+          <div className="relative aspect-video bg-black">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={reference} alt="Reference" referrerPolicy="no-referrer" className="absolute inset-0 h-full w-full object-contain" />
+          </div>
+          <div>{children}</div>
+        </div>
+      ) : (
+        <div className="relative">
+          {children}
+          {mode === 'overlay' && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={reference} alt="" referrerPolicy="no-referrer" className="pointer-events-none absolute inset-0 h-full w-full object-cover" style={{ opacity: opacity / 100 }} />
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+const FONTS_IN_USE = 'https://fontsinuse.com/in/2/formats/15/film-video'
+
+/** Looks from a reference page: browse Fonts In Use's film and video
+ *  section, open an entry you like, paste its link. */
+function Inspire({ busy, onAsk }: { busy: boolean; onAsk: (url: string) => void }) {
+  const [url, setUrl] = React.useState('')
+  return (
+    <div className="mt-3 rounded-lg border border-white/10 p-2.5">
+      <div className="flex items-center gap-2 text-xs">
+        <span className="flex-1 font-medium text-text-secondary">Inspiration</span>
+        <a href={FONTS_IN_USE} target="_blank" rel="noreferrer" className="text-accent hover:underline">Browse Fonts In Use: film ↗</a>
+      </div>
+      <form
+        className="mt-1.5 flex items-center gap-1.5"
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (url.trim()) onAsk(url.trim())
+        }}
+      >
+        <input
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+          placeholder="Paste a Fonts In Use entry (or any page about a film's titles)"
+          className="h-8 min-w-0 flex-1 rounded-md border border-border bg-bg-tertiary px-2 text-xs text-text-primary outline-none focus:border-accent"
+        />
+        <Button type="submit" size="sm" variant="secondary" disabled={busy || !/^https:\/\//.test(url.trim())}>
+          {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+        </Button>
+      </form>
+      <p className="mt-1 text-[11px] text-text-tertiary">
+        Claude reads the page and looks at its picture, then recreates it as closely as the fonts here allow (e.g.
+        Futura → Jost). The picture shows beside the preview to compare, or over it to line things up.
+      </p>
     </div>
   )
 }

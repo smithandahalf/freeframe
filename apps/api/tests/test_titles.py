@@ -39,3 +39,28 @@ def test_looks_are_clamped_to_what_the_app_can_draw():
     look = tr.tidy_look({"font": "Comic Sans", "size": 900, "color": "red", "align": "middle", "x": 140})
     assert look["font"] == "Inter" and look["size"] == 200 and look["color"] == "#ffffff"
     assert look["align"] == "center" and look["x"] == 100
+
+
+def test_page_text_keeps_the_readable_parts():
+    html = """<html><head><title>Moonrise Kingdom &amp; Futura</title>
+    <meta property="og:description" content="Titles set in Futura Bold."></head>
+    <body><script>var x=1</script><nav>menu</nav><p>Opening credits use <b>Futura</b>.</p></body></html>"""
+    text = tr.page_text(html)
+    assert text.splitlines()[0] == "Moonrise Kingdom & Futura"
+    assert "Titles set in Futura Bold." in text and "Opening credits use Futura ." in text
+    assert "var x" not in text and "menu" not in text
+
+
+def test_only_public_https_pages_are_fetched():
+    import pytest
+    from fastapi import HTTPException
+    for bad in ("http://example.com", "https://127.0.0.1/x", "https://localhost/x"):
+        with pytest.raises(HTTPException):
+            tr._public_url(bad)
+
+
+def test_the_reference_picture_is_the_pages_og_image():
+    html = '<meta property="og:image" content="/images/moonrise.jpg">'
+    assert tr.reference_image(html, "https://fontsinuse.com/uses/123") == "https://fontsinuse.com/images/moonrise.jpg"
+    assert tr.reference_image('<meta property="og:image" content="http://x.com/a.jpg">', "https://a.com") is None
+    assert tr.reference_image("<p>no picture</p>", "https://a.com") is None
