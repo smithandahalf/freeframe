@@ -13,10 +13,10 @@ import { ChevronLeft, ChevronRight, Loader2, Pause, Play, Repeat, RotateCcw, Vol
 import { api } from '@/lib/api'
 import { useVideoPlayer } from '@/hooks/use-video-player'
 import { cn } from '@/lib/utils'
+import { zoomStyle, type ZoomOrigin } from '@/lib/zoom-origin'
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
 /** A little of the cut either side, so the shot isn't cut off mid-frame. */
-const PAD = 0
 
 export interface PreviewShot {
   key: string
@@ -35,10 +35,22 @@ export function ShotPreview({
   onPrev,
   onNext,
   onClose,
+  fps = 24,
+  origin = null,
+  pad = 0,
+  note = 'Cut length · no handles',
 }: {
   assetId: string
   versionId: string | undefined
   shot: PreviewShot
+  /** Frames a second of the cut, to show exactly the shot's frames. */
+  fps?: number
+  /** Where it zooms open from. */
+  origin?: ZoomOrigin
+  /** Seconds of the cut to play before and after (music previews). */
+  pad?: number
+  /** The line under the time. */
+  note?: string
   onPrev?: () => void
   onNext?: () => void
   onClose: () => void
@@ -70,39 +82,80 @@ export function ShotPreview({
     shotRef.current = shot
   })
 
-  const start = shot.start - PAD
+  const PAD = pad
+  const padRef = React.useRef(pad)
+  React.useEffect(() => {
+    padRef.current = pad
+  })
+  const start = Math.max(0, shot.start - PAD)
   const end = shot.end + PAD
   const length = Math.max(0.001, end - start)
 
-  const replay = React.useCallback(() => {
+  const fpsRef = React.useRef(fps)
+  React.useEffect(() => {
+    fpsRef.current = fps
+  })
+
+  // Plays from the shot's first frame (hidden until a frame of the shot is
+  // on screen, so the frame before it never flashes) and stops on its last.
+  const begin = React.useCallback(() => {
     const v = videoRef.current
     if (!v) return
-    v.currentTime = Math.max(0, shotRef.current.start - PAD)
+    v.style.opacity = '0'
+    v.currentTime = Math.max(0, shotRef.current.start - padRef.current)
     void v.play().catch(() => {})
   }, [videoRef])
+  const replay = begin
 
-  // Start at the shot when the video (or the shot) is ready, and keep the
-  // playhead inside the shot: stop or loop at its end.
   React.useEffect(() => {
     const v = videoRef.current
     if (!v) return
-    const begin = () => {
-      v.currentTime = Math.max(0, shotRef.current.start - PAD)
-      void v.play().catch(() => {})
-    }
     if (v.readyState >= 1) begin()
     else v.addEventListener('loadedmetadata', begin, { once: true })
     let raf = 0
-    const tick = () => {
+    let vfc = 0
+    let loopTimer: ReturnType<typeof setTimeout> | null = null
+    const frameAccurate = typeof (v as { requestVideoFrameCallback?: unknown }).requestVideoFrameCallback === 'function'
+    const bounds = () => {
       const s = shotRef.current
-      const stop = s.end + PAD
-      if (v.currentTime >= stop - 0.01) {
+      const f = 1 / (fpsRef.current || 24)
+      // Shot frames are [in, out): first at start - f/2 (start is half a frame in), last at end - f.
+      const p = padRef.current
+      return { first: Math.max(0, s.start - f / 2 - p), last: s.end - f + p, f }
+    }
+    const onFrame = (_now: number, meta: { mediaTime: number }) => {
+      const { first, last, f } = bounds()
+      const t = meta.mediaTime
+      const before = t < first - f / 4
+      const after = t > last + f / 4
+      v.style.opacity = before || after ? '0' : '1'
+      if (!v.paused && t >= last - f / 4) {
+        v.pause()
+        if (after) v.currentTime = last + f / 2
         if (loopRef.current) {
-          v.currentTime = Math.max(0, s.start - PAD)
-          if (v.paused) void v.play().catch(() => {})
-        } else if (!v.paused) {
-          v.pause()
-          v.currentTime = Math.max(0, stop - 0.04)
+          if (loopTimer) clearTimeout(loopTimer)
+          loopTimer = setTimeout(begin, Math.max(0, f * 1000))
+        }
+      }
+      vfc = (v as HTMLVideoElement & { requestVideoFrameCallback: (cb: typeof onFrame) => number }).requestVideoFrameCallback(onFrame)
+    }
+    if (frameAccurate) {
+      vfc = (v as HTMLVideoElement & { requestVideoFrameCallback: (cb: typeof onFrame) => number }).requestVideoFrameCallback(onFrame)
+    }
+    const tick = () => {
+      if (!frameAccurate) {
+        // Older browsers: stop or loop by the clock.
+        v.style.opacity = '1'
+        const s = shotRef.current
+        const stop = s.end + padRef.current
+        if (v.currentTime >= stop - 0.01) {
+          if (loopRef.current) {
+            v.currentTime = Math.max(0, s.start - padRef.current)
+            if (v.paused) void v.play().catch(() => {})
+          } else if (!v.paused) {
+            v.pause()
+            v.currentTime = Math.max(0, stop - 0.04)
+          }
         }
       }
       setTime(v.currentTime)
@@ -111,9 +164,11 @@ export function ShotPreview({
     raf = requestAnimationFrame(tick)
     return () => {
       cancelAnimationFrame(raf)
+      if (frameAccurate) (v as HTMLVideoElement & { cancelVideoFrameCallback: (h: number) => void }).cancelVideoFrameCallback(vfc)
+      if (loopTimer) clearTimeout(loopTimer)
       v.removeEventListener('loadedmetadata', begin)
     }
-  }, [videoRef, src, shot.key])
+  }, [videoRef, src, shot.key, begin])
 
   const toggle = () => {
     const v = videoRef.current
@@ -159,11 +214,12 @@ export function ShotPreview({
   return (
     <Dialog.Root open onOpenChange={(o) => !o && onClose()}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm" />
+        <Dialog.Overlay className="fixed inset-0 z-50 animate-fade-in bg-black/70 backdrop-blur-sm" />
         <Dialog.Content
           onKeyDown={onKey}
           aria-describedby={undefined}
-          className="fixed left-1/2 top-1/2 z-50 w-[min(960px,94vw)] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-2xl border border-white/10 bg-[#141418] shadow-2xl outline-none"
+          style={zoomStyle(origin)}
+          className="fixed left-1/2 top-1/2 z-50 w-[min(960px,94vw)] -translate-x-1/2 -translate-y-1/2 animate-zoom-open overflow-hidden rounded-2xl border border-white/10 bg-[#141418] shadow-2xl outline-none"
         >
           <div className="flex items-center gap-3 px-4 py-2.5">
             <div className="min-w-0 flex-1">
@@ -190,6 +246,12 @@ export function ShotPreview({
             }}
           >
             <div className="absolute inset-y-0 left-0 bg-accent" style={{ width: `${progress * 100}%` }} />
+            {PAD > 0 && (
+              <>
+                <div className="absolute inset-y-0 w-0.5 bg-white/70" style={{ left: `${((shot.start - start) / length) * 100}%` }} title="In" />
+                <div className="absolute inset-y-0 w-0.5 bg-white/70" style={{ left: `${((shot.end - start) / length) * 100}%` }} title="Out" />
+              </>
+            )}
           </div>
           <div className="flex items-center gap-1 px-3 py-2">
             <button type="button" className={iconBtn} onClick={onPrev} disabled={!onPrev} title="Previous shot (←)">
@@ -226,7 +288,7 @@ export function ShotPreview({
               {Math.max(0, time - start).toFixed(1)}s / {length.toFixed(1)}s
               {shot.frames !== undefined && <span className="ml-1.5">· {shot.frames}f</span>}
               <span className="block font-sans text-[10px] uppercase tracking-wider text-text-tertiary/70">
-                Cut length · no handles
+                {note}
               </span>
             </span>
           </div>
