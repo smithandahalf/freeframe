@@ -56,6 +56,7 @@ import { PanelResizer, usePanelWidth } from "@/lib/panel-width";
 import { AddToCollectionDialog } from "@/components/projects/add-to-collection-dialog";
 import { ShareLinksTable } from "@/components/projects/share-links-table";
 import { UploadLinksSection } from "@/components/projects/upload-links-section";
+import { ProjectToolsSection } from "@/components/projects/project-tools-section";
 import { BackgroundMenu } from "@/components/projects/background-menu";
 import { ShareLinkMenuItems } from "@/components/projects/menus/share-link-menu";
 import { ContextMenuArea, DotsMenu } from "@/components/shared/item-menu";
@@ -665,6 +666,9 @@ export default function ProjectDetailPage() {
             }}
           />
         </div>
+
+        {/* Tools (fork): VFX, music, titles, scripts, tracker links. */}
+        <ProjectToolsSection projectId={projectId} canEdit={canSeeShareLinks} />
 
         {/* Collections (fork): hand-picked groups and saved rules, as in
             Frame.io's project sidebar. */}
