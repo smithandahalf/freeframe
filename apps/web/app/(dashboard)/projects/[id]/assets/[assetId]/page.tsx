@@ -255,8 +255,22 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
   const refetchIfThisAsset = (eventAssetId: string) => {
     if (eventAssetId === asset?.id) refetchVersions()
   }
+  // How far the worker has got with this asset's version, from its progress
+  // events, shown with the Processing spinner.
+  const [transcode, setTranscode] = useState<{ versionId?: string; percent: number; finalizing: boolean } | null>(null)
   useSSE(asset?.project_id, {
-    onTranscodeProgress: (d) => refetchIfThisAsset(d.asset_id),
+    onTranscodeProgress: (d) => {
+      if (d.asset_id !== asset?.id) return
+      const finalizing = typeof d.finalize_percent === 'number'
+      setTranscode({
+        versionId: d.version_id,
+        percent: Math.max(0, Math.min(100, finalizing ? d.finalize_percent! : d.percent)),
+        finalizing,
+      })
+      // The version list only needs to learn it's processing once, not on
+      // every percent.
+      if (!transcode) refetchVersions()
+    },
     onTranscodeComplete: (d) => refetchIfThisAsset(d.asset_id),
     onTranscodeFailed: (d) => refetchIfThisAsset(d.asset_id),
     // The event is project-wide, and only this asset's verdicts are on screen.
@@ -435,6 +449,11 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
     currentVersion?.processing_status === 'processing' ||
     currentVersion?.processing_status === 'uploading'
 
+  // The percent for the version on screen (an event from a worker too old to
+  // name its version counts for whichever is processing).
+  const transcodePct =
+    transcode && (!transcode.versionId || transcode.versionId === currentVersion?.id) ? transcode.percent : null
+
   const renderMediaViewer = () => {
     if (!currentVersion || !versionReady) {
       return (
@@ -446,10 +465,23 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
                   <Loader2 className="h-6 w-6 animate-spin text-accent" />
                 </div>
                 <div>
-                  <p className="text-sm font-medium text-text-primary">Processing asset</p>
-                  <p className="text-xs text-text-tertiary mt-1">
-                    This may take a few minutes depending on file size.
+                  <p className="text-sm font-medium text-text-primary">
+                    {transcodePct !== null
+                      ? `${transcode?.finalizing ? 'Finishing' : 'Processing'} asset · ${transcodePct}%`
+                      : 'Processing asset'}
                   </p>
+                  {transcodePct !== null ? (
+                    <div className="mx-auto mt-3 h-1.5 w-56 overflow-hidden rounded-full bg-white/10">
+                      <div
+                        className="h-full rounded-full bg-accent transition-[width] duration-500"
+                        style={{ width: `${transcodePct}%` }}
+                      />
+                    </div>
+                  ) : (
+                    <p className="text-xs text-text-tertiary mt-1">
+                      This may take a few minutes depending on file size.
+                    </p>
+                  )}
                 </div>
               </>
             ) : currentVersion?.processing_status === 'failed' ? (
