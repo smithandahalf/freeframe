@@ -212,6 +212,16 @@ export function DotsMenu({
  * bubbling on, so one may sit inside another (a card inside the project
  * view's BackgroundMenu): the innermost opens, the outer stays shut.
  */
+/**
+ * A long press on a phone: Radix opens a context menu on a touch long press
+ * by itself, starting from pointerdown, so an item's area inside the page's
+ * BackgroundMenu opened both menus at once. Stopping the touch press here
+ * keeps it to the item's own menu (this area's own handler still runs).
+ */
+function stopTouchBubble(e: React.PointerEvent) {
+  if (e.pointerType === 'touch') e.stopPropagation()
+}
+
 export function ContextMenuArea({
   items,
   disabled,
@@ -227,7 +237,13 @@ export function ContextMenuArea({
   if (!items) return children
   return (
     <ContextMenu.Root onOpenChange={onOpenChange}>
-      <ContextMenu.Trigger asChild disabled={disabled} onContextMenu={stopContextBubble}>
+      <ContextMenu.Trigger
+        asChild
+        disabled={disabled}
+        onContextMenu={stopContextBubble}
+        onPointerDown={stopTouchBubble}
+        data-ff-menu-area=""
+      >
         {children}
       </ContextMenu.Trigger>
       <ContextMenu.Portal>
