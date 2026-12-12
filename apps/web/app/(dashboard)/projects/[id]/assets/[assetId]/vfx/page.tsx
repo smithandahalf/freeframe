@@ -19,6 +19,16 @@ import { VfxThumb } from '@/components/editorial/vfx-thumb'
 import { frameToSeconds, timecode } from '@/lib/cue-sheet'
 import { VFX_STATUSES, downloadVfxCsv, editVfxShot, statusStyle, useVfx, type VfxEdit, type VfxShot } from '@/lib/vfx'
 import { cn } from '@/lib/utils'
+import { ResizableTh, useTableColumns } from '@/lib/table-columns'
+
+const VFX_COLUMNS = {
+  still: 150, shot: 170, description: 280, status: 150, vendor: 170, due: 150, in: 120, frames: 80, notes: 260,
+} as const
+type VfxColumn = keyof typeof VFX_COLUMNS
+const VFX_LABELS: Record<VfxColumn, string> = {
+  still: '', shot: 'Shot', description: 'Description', status: 'Status', vendor: 'Vendor', due: 'Due',
+  in: 'In', frames: 'Frames', notes: 'Notes',
+}
 
 type Member = { user_id: string; role: string }
 type AssetInfo = { id: string; name: string; latest_version?: { id: string } | null }
@@ -32,6 +42,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
   const canEdit = role === 'owner' || role === 'editor'
   const { list, mutate, isLoading } = useVfx(assetId)
   const [reel, setReel] = React.useState<number | 'all'>('all')
+  const cols = useTableColumns('ff:vfx-columns', VFX_COLUMNS as Record<VfxColumn, number>)
   const [status, setStatus] = React.useState<string | 'all'>('all')
   const [error, setError] = React.useState<string | null>(null)
   const imp = list?.import ?? null
@@ -143,19 +154,26 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
 
         {imp && (
           <div className="mt-4 overflow-x-auto rounded-xl border border-border">
-            <table className="w-full min-w-[1250px] border-collapse text-sm">
+            <table className="table-fixed border-collapse text-sm" style={{ width: cols.total + 48 }}>
+              <colgroup>
+                {(Object.keys(VFX_COLUMNS) as VfxColumn[]).map((k) => (
+                  <col key={k} style={{ width: cols.widths[k] }} />
+                ))}
+                <col style={{ width: 48 }} />
+              </colgroup>
               <thead>
                 <tr className="bg-bg-secondary text-left text-[11px] uppercase tracking-wider text-text-tertiary">
-                  <th className="w-36 px-3 py-2 font-medium" />
-                  <th className="w-40 px-3 py-2 font-medium">Shot</th>
-                  <th className="min-w-[220px] px-3 py-2 font-medium">Description</th>
-                  <th className="w-36 px-3 py-2 font-medium">Status</th>
-                  <th className="w-40 px-3 py-2 font-medium">Vendor</th>
-                  <th className="w-36 px-3 py-2 font-medium">Due</th>
-                  <th className="w-28 px-3 py-2 font-medium">In</th>
-                  <th className="w-20 px-3 py-2 font-medium">Frames</th>
-                  <th className="min-w-[180px] px-3 py-2 font-medium">Notes</th>
-                  <th className="w-10 px-3 py-2 print:hidden" />
+                  {(Object.keys(VFX_COLUMNS) as VfxColumn[]).map((k) => (
+                    <ResizableTh
+                      key={k}
+                      width={cols.widths[k]}
+                      onResize={(px, done) => cols.setWidth(k, px, done)}
+                      onReset={() => cols.reset(k)}
+                    >
+                      {VFX_LABELS[k]}
+                    </ResizableTh>
+                  ))}
+                  <th className="print:hidden" />
                 </tr>
               </thead>
               <tbody>
@@ -169,7 +187,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
                           assetId={assetId}
                           versionId={asset?.latest_version?.id}
                           seconds={Math.min(frameToSeconds(s.record_out, imp), at + 0.5)}
-                          className="aspect-video w-32"
+                          className="aspect-video w-full"
                         />
                       </td>
                       <td className="px-3 py-2">
