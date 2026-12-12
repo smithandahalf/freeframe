@@ -70,9 +70,17 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
     canRequest && projectId ? `/projects/${projectId}/assets` : null,
     (k: string) => api.get<AssetResponse[]>(k),
   )
+  // Screenplays written in FreeFrame (fork) can be picked too.
+  const { data: screenplays } = useSWR<{ id: string; title: string }[]>(
+    canRequest && projectId ? `/projects/${projectId}/screenplays` : null,
+    (k: string) => api.get<{ id: string; title: string }[]>(k),
+  )
   const scripts = React.useMemo(
-    () => (projectAssets ?? []).filter((a) => a.asset_type === 'document'),
-    [projectAssets],
+    () => [
+      ...(projectAssets ?? []).filter((a) => a.asset_type === 'document').map((a) => ({ id: a.id, name: a.name })),
+      ...(screenplays ?? []).map((p) => ({ id: p.id, name: `${p.title} (written here)` })),
+    ],
+    [projectAssets, screenplays],
   )
   const uploaded = useUploadStore((st) => {
     if (!scriptUpload) return null

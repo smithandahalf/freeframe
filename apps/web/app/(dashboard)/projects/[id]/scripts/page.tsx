@@ -1,0 +1,124 @@
+'use client'
+
+/** A project's screenplays (fork): open, start a new one, import Fountain or
+ *  Final Draft, delete. */
+import * as React from 'react'
+import Link from 'next/link'
+import { useRouter } from 'next/navigation'
+import useSWR from 'swr'
+import { ArrowLeft, FileText, Loader2, Plus, Trash2, Upload } from 'lucide-react'
+import { api, ApiError } from '@/lib/api'
+import { effectiveProjectRole } from '@/lib/project-role'
+import { useAuthStore } from '@/stores/auth-store'
+import { Button } from '@/components/ui/button'
+import { importScreenplay, type ScreenplaySummary } from '@/lib/screenplay'
+
+type Member = { user_id: string; role: string }
+
+export default function ScriptsPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id: projectId } = React.use(params)
+  const router = useRouter()
+  const { user, isSuperAdmin } = useAuthStore()
+  const { data: members } = useSWR<Member[]>(`/projects/${projectId}/members`, (k: string) => api.get<Member[]>(k))
+  const { data: project } = useSWR<{ name: string }>(`/projects/${projectId}`, (k: string) => api.get<{ name: string }>(k))
+  const role = effectiveProjectRole(members?.find((m) => m.user_id === user?.id)?.role, isSuperAdmin) ?? 'viewer'
+  const canEdit = role === 'owner' || role === 'editor'
+  const key = `/projects/${projectId}/screenplays`
+  const { data: plays, mutate } = useSWR<ScreenplaySummary[]>(key, (k: string) => api.get<ScreenplaySummary[]>(k))
+  const [busy, setBusy] = React.useState(false)
+  const [error, setError] = React.useState<string | null>(null)
+  const fileRef = React.useRef<HTMLInputElement>(null)
+
+  const create = async (title: string, doc?: unknown) => {
+    setBusy(true)
+    setError(null)
+    try {
+      const s = await api.post<ScreenplaySummary>(key, { title, doc })
+      router.push(`/projects/${projectId}/scripts/${s.id}`)
+    } catch (err) {
+      setError(err instanceof ApiError ? err.detail : "Couldn't create the screenplay")
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="absolute inset-0 overflow-auto bg-bg-primary">
+      <div className="mx-auto max-w-4xl px-4 py-5 sm:px-6">
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+          <Link href={`/projects/${projectId}`} className="inline-flex items-center gap-1.5 text-sm text-text-secondary hover:text-text-primary">
+            <ArrowLeft className="h-4 w-4" /> {project?.name ?? 'Project'}
+          </Link>
+          <div className="flex-1" />
+          {canEdit && (
+            <>
+              <input
+                ref={fileRef}
+                type="file"
+                accept=".fountain,.spmd,.txt,.fdx"
+                className="hidden"
+                onChange={async (e) => {
+                  const f = e.target.files?.[0]
+                  e.target.value = ''
+                  if (!f) return
+                  try {
+                    const doc = importScreenplay(f.name, await f.text())
+                    await create(doc.title_page.title || f.name, doc)
+                  } catch {
+                    setError("Couldn't read that file. Fountain (.fountain, .txt) and Final Draft (.fdx) work.")
+                  }
+                }}
+              />
+              <Button variant="secondary" size="sm" onClick={() => fileRef.current?.click()} disabled={busy}>
+                <Upload className="mr-1.5 h-3.5 w-3.5" /> Import
+              </Button>
+              <Button size="sm" onClick={() => create('Untitled')} disabled={busy}>
+                {busy ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Plus className="mr-1.5 h-3.5 w-3.5" />}
+                New screenplay
+              </Button>
+            </>
+          )}
+        </div>
+        <h1 className="text-lg font-semibold text-text-primary">Scripts</h1>
+        <p className="mt-0.5 text-sm text-text-tertiary">
+          Written here, in screenplay format. Any of them can be picked as the script in a video&apos;s Transcript tab.
+        </p>
+        {error && <p className="mt-3 text-sm text-status-error">{error}</p>}
+        {!plays && <p className="mt-8 text-sm text-text-tertiary">Loading…</p>}
+        {plays && plays.length === 0 && (
+          <div className="mt-8 rounded-xl border border-dashed border-border p-10 text-center text-sm text-text-tertiary">
+            No screenplays yet. Start a new one, or import a Fountain or Final Draft file.
+          </div>
+        )}
+        <ul className="mt-5 divide-y divide-border rounded-xl border border-border">
+          {(plays ?? []).map((p) => (
+            <li key={p.id} className="flex items-center gap-3 px-4 py-3 hover:bg-white/[0.02]">
+              <FileText className="h-5 w-5 shrink-0 text-text-tertiary" />
+              <Link href={`/projects/${projectId}/scripts/${p.id}`} className="min-w-0 flex-1">
+                <span className="block truncate text-sm font-medium text-text-primary">{p.title}</span>
+                <span className="block text-xs text-text-tertiary">
+                  {p.pages} page{p.pages === 1 ? '' : 's'} · {p.scenes} scene{p.scenes === 1 ? '' : 's'}
+                  {p.updated_at && ` · edited ${new Date(p.updated_at).toLocaleString()}`}
+                </span>
+              </Link>
+              {canEdit && (
+                <button
+                  type="button"
+                  title="Delete"
+                  aria-label={`Delete ${p.title}`}
+                  onClick={async () => {
+                    if (!window.confirm(`Delete “${p.title}”?`)) return
+                    await api.delete(`/screenplays/${p.id}`)
+                    void mutate()
+                  }}
+                  className="rounded-md p-2 text-text-tertiary hover:bg-white/10 hover:text-status-error"
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  )
+}
