@@ -180,3 +180,34 @@ def label_segments(segments: list[dict], blocks: list[dict]) -> list[dict]:
 
 def speakers_of(segments: list[dict]) -> list[str]:
     return sorted({s["speaker"] for s in segments if s.get("speaker")})
+
+
+def parse_scenes(pages: list[str], max_chars: int = 1800) -> list[dict]:
+    """Scenes in order, split at their headings (fork), numbered or not:
+    {"n", "heading", "page", "characters", "text"}. Text is trimmed to
+    `max_chars` (enough to recognise a scene by its dialogue)."""
+    scenes: list[dict] = []
+    current: dict | None = None
+    for page_no, page in enumerate(pages, start=1):
+        for raw in (page or "").splitlines():
+            line = raw.strip()
+            bare = re.sub(r"^\d+[A-Z]?\.?\s+", "", line)  # a scene number in front
+            bare = re.sub(r"\s+\d+[A-Z]?\.?$", "", bare)   # and one at the end
+            if _HEADING.match(bare):
+                current = {"n": len(scenes) + 1, "heading": bare, "page": page_no, "lines": [], "characters": set()}
+                scenes.append(current)
+                continue
+            if current is None or not line:
+                continue
+            if _is_cue(line):
+                current["characters"].add(_display(line))
+            current["lines"].append(line)
+    out = []
+    for sc in scenes:
+        text = " ".join(sc["lines"])
+        out.append({
+            "n": sc["n"], "heading": sc["heading"], "page": sc["page"],
+            "characters": sorted(sc["characters"]),
+            "text": text[:max_chars],
+        })
+    return out

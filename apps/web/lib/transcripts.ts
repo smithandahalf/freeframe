@@ -27,6 +27,8 @@ export interface Transcript {
   progress?: number | null
   /** The script document speakers were matched against. */
   script_asset_id?: string | null
+  /** Every script matched against (fork). */
+  script_asset_ids?: string[]
   speakers?: string[]
   /** Some line was corrected by hand; transcribing again would lose that. */
   edited?: boolean

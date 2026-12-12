@@ -50,3 +50,35 @@ def test_not_set_up_says_so(monkeypatch):
     assert not ai.enabled()
     with pytest.raises(ai.AiError):
         ai.ask_json("s", "", "p")
+
+
+def test_scenes_are_found_numbered_or_not():
+    from apps.api.services.script_match import parse_scenes
+    pages = [
+        "12 INT. DINER - NIGHT 12\nHARRY\nWhere were you last night?\nMAY\nOut.\n",
+        "EXT. PIER - DAY\nHARRY\nThe coin. Where is it?\n",
+    ]
+    scenes = parse_scenes(pages)
+    assert [(s["n"], s["heading"], s["page"]) for s in scenes] == [
+        (1, "INT. DINER - NIGHT", 1), (2, "EXT. PIER - DAY", 2)]
+    assert scenes[0]["characters"] == ["HARRY", "MAY"]
+
+
+def test_script_map_answers_cover_every_scene():
+    from apps.api.services import script_map as sm
+    scripts = [
+        {"name": "Script", "scenes": [{"n": 1, "heading": "INT. DINER", "page": 1, "characters": [], "text": ""},
+                                      {"n": 2, "heading": "EXT. PIER", "page": 2, "characters": [], "text": ""}]},
+        {"name": "Reshoots", "scenes": [{"n": 1, "heading": "INT. CAR", "page": 1, "characters": [], "text": ""}]},
+    ]
+    raw = [
+        {"id": "A1", "status": "in_cut", "start": 10, "end": 9999, "confidence": 0.9},
+        {"id": "B1", "status": "in_cut", "start": 50, "end": 80, "relation": "replaces", "other": "A2"},
+        {"id": "ZZ", "status": "in_cut"},
+    ]
+    out = sm.tidy(raw, scripts, duration=600)
+    assert [(s["id"], s["status"], s["start"], s["end"], s["relation"], s["other"]) for s in out] == [
+        ("A1", "in_cut", 10.0, 600, "original", None),
+        ("A2", "unknown", None, None, "original", None),
+        ("B1", "in_cut", 50.0, 80.0, "replaces", "A2"),
+    ]

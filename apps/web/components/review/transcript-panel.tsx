@@ -1,6 +1,7 @@
 'use client'
 
 import * as React from 'react'
+import * as Popover from '@radix-ui/react-popover'
 import useSWR from 'swr'
 import { Captions, Check, Download, FileText, FileUp, ListChecks, Loader2, Pencil, RefreshCw, Search, Sparkles, Trash2, Users, X } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
@@ -53,7 +54,9 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
   const [selectMode, setSelectMode] = React.useState(false)
   const [editing, setEditing] = React.useState<number | null>(null)
   const [draft, setDraft] = React.useState('')
-  const [scriptId, setScriptId] = React.useState('')
+  // The scripts to match against (fork: several, e.g. the first script and a
+  // reshoot script). null: whatever the transcript was last matched with.
+  const [scriptIds, setScriptIds] = React.useState<string[] | null>(null)
   // Phones (fork): swipe a line left to show a red Delete for it.
   const [swiped, setSwiped] = React.useState<number | null>(null)
   const [dragX, setDragX] = React.useState<{ i: number; dx: number } | null>(null)
@@ -82,7 +85,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
     return useUploadStore.subscribe((st) => {
       const f = st.files.find((x) => x.id === scriptUpload)
       if (f?.status === 'complete' && f.assetId) {
-        setScriptId(f.assetId)
+        setScriptIds((cur) => [...(cur ?? []), f.assetId!])
         setScriptUpload(null)
         void mutateProjectAssets()
       } else if (!f || f.status === 'failed' || f.status === 'cancelled') {
@@ -94,6 +97,10 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
   const [error, setError] = React.useState<string | null>(null)
   const listRef = React.useRef<HTMLDivElement>(null)
 
+  const chosenScripts = (
+    scriptIds ??
+    (data?.script_asset_ids?.length ? data.script_asset_ids : data?.script_asset_id ? [data.script_asset_id] : scripts[0] ? [scripts[0].id] : [])
+  ).filter((id) => scripts.some((s) => s.id === id))
   const segments = data?.segments ?? []
   const active = segmentAt(segments, playheadTime)
   const shown = React.useMemo(() => {
@@ -126,12 +133,11 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
   }
 
   async function matchSpeakers() {
-    const chosen = scriptId || data?.script_asset_id || scripts[0]?.id
-    if (!chosen) return
+    if (!chosenScripts.length) return
     setBusy(true)
     setError(null)
     try {
-      await mutate(await api.post<Transcript>(`${key}/speakers`, { script_asset_id: chosen }), { revalidate: false })
+      await mutate(await api.post<Transcript>(`${key}/speakers`, { script_asset_ids: chosenScripts }), { revalidate: false })
     } catch (err) {
       setError(err instanceof ApiError ? err.detail : 'Could not match speakers.')
     } finally {
@@ -422,16 +428,49 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
               )}
             </button>
             {scripts.length > 0 && (
-            <select
-              value={scriptId || data?.script_asset_id || scripts[0]?.id || ''}
-              onChange={(e) => setScriptId(e.target.value)}
-              aria-label="Script to match speakers against"
-              className="h-7 min-w-0 flex-1 rounded bg-bg-tertiary border border-border px-1.5 text-xs text-text-primary focus:outline-none focus:border-accent"
-            >
-              {scripts.map((s) => (
-                <option key={s.id} value={s.id}>{s.name}</option>
-              ))}
-            </select>
+              <Popover.Root>
+                <Popover.Trigger asChild>
+                  <button
+                    type="button"
+                    aria-label="Scripts to match against"
+                    className="h-7 min-w-0 flex-1 truncate rounded bg-bg-tertiary border border-border px-2 text-left text-xs text-text-primary focus:outline-none focus:border-accent"
+                  >
+                    {chosenScripts.length === 0
+                      ? 'Pick scripts…'
+                      : chosenScripts.length === 1
+                        ? scripts.find((x) => x.id === chosenScripts[0])?.name
+                        : `${chosenScripts.length} scripts`}
+                  </button>
+                </Popover.Trigger>
+                <Popover.Portal>
+                  <Popover.Content
+                    align="start"
+                    sideOffset={4}
+                    className="z-50 max-h-72 w-64 overflow-y-auto rounded-xl border border-white/10 bg-[#1a1a1f] p-2 shadow-2xl"
+                  >
+                    <p className="px-1 pb-1.5 text-[11px] text-text-tertiary">
+                      Pick every script this cut draws on: the first script, reshoots, pickups.
+                    </p>
+                    {scripts.map((sc) => (
+                      <label key={sc.id} className="flex cursor-pointer items-center gap-2 rounded px-1.5 py-1.5 text-xs text-text-primary hover:bg-white/5">
+                        <input
+                          type="checkbox"
+                          className="accent-[var(--accent)]"
+                          checked={chosenScripts.includes(sc.id)}
+                          onChange={() =>
+                            setScriptIds(
+                              chosenScripts.includes(sc.id)
+                                ? chosenScripts.filter((x) => x !== sc.id)
+                                : [...chosenScripts, sc.id],
+                            )
+                          }
+                        />
+                        <span className="truncate">{sc.name}</span>
+                      </label>
+                    ))}
+                  </Popover.Content>
+                </Popover.Portal>
+              </Popover.Root>
             )}
             {scripts.length > 0 && (
             <button
@@ -450,10 +489,19 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
           <SmartCleanup
             transcriptKey={key}
             segmentCount={segments.length}
-            scriptAssetId={scriptId || data?.script_asset_id || null}
+            scriptAssetIds={chosenScripts}
             onApplied={(t) => void mutate(t, { revalidate: false })}
             onSeek={(t) => seekTo(t)}
           />
+        )}
+        {!partial && canRequest && segments.length > 0 && chosenScripts.length > 0 && projectId && (
+          <a
+            href={`/projects/${projectId}/assets/${assetId}/script-map?v=${versionId}&s=${chosenScripts.join(',')}`}
+            className="inline-flex items-center gap-1 self-start text-xs text-accent hover:underline"
+            title="Where each scene of the chosen scripts plays in this cut"
+          >
+            <FileText className="h-3 w-3" /> Script map{chosenScripts.length > 1 ? ` (${chosenScripts.length} scripts)` : ''}
+          </a>
         )}
         {speakers.length > 0 && (
           <select
