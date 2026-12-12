@@ -137,6 +137,10 @@ class Settings(BaseSettings):
     # Claude Console organization (a Max plan's monthly API credits work).
     anthropic_api_key: str = ""
     ai_model: str = "claude-sonnet-5-5"
+    # Fork: "Update now" in the version checker writes a request here; a
+    # task on the NAS (deploy/nas-update-watch.sh) picks it up, runs
+    # nas-update.sh, and writes its progress back. Empty: no button.
+    update_request_dir: str = "/update-requests"
 
     # Speech-to-text (fork). Transcription runs on a separate Whisper worker
     # (workers/transcriber, on the Mac Studio) that consumes `transcription_queue`.

@@ -1,0 +1,8 @@
+# Update from the app (fork): the API leaves an update request in
+# ./update-requests; deploy/nas-update-watch.sh, run by a scheduled task on
+# the NAS, picks it up, runs ./nas-update.sh and writes the progress back.
+# nas-update.sh always includes this file. The API sees only that folder.
+services:
+  api:
+    volumes:
+      - ./update-requests:/update-requests
