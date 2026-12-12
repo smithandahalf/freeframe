@@ -2,13 +2,17 @@
 
 import * as React from 'react'
 import useSWR from 'swr'
-import { Captions, Check, Download, FileText, ListChecks, Loader2, Pencil, RefreshCw, Search, Sparkles, Trash2, Users, X } from 'lucide-react'
+import { Captions, Check, Download, FileText, FileUp, ListChecks, Loader2, Pencil, RefreshCw, Search, Sparkles, Trash2, Users, X } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import { cn, formatTimecode } from '@/lib/utils'
 import { useReviewStore } from '@/stores/review-store'
 import { useCaptionsStore } from '@/stores/captions-store'
+import { useUploadStore } from '@/stores/upload-store'
 import { downloadCaptions, segmentAt, speakerColor, transcriptKey, TRANSCRIPT_LANGUAGES, type Transcript } from '@/lib/transcripts'
 import type { AssetResponse } from '@/types'
+
+/** How far a swiped line opens to show its Delete. */
+const SWIPE_OPEN = 76
 
 interface TranscriptPanelProps {
   assetId: string
@@ -49,9 +53,16 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
   const [editing, setEditing] = React.useState<number | null>(null)
   const [draft, setDraft] = React.useState('')
   const [scriptId, setScriptId] = React.useState('')
+  // Phones (fork): swipe a line left to show a red Delete for it.
+  const [swiped, setSwiped] = React.useState<number | null>(null)
+  const [dragX, setDragX] = React.useState<{ i: number; dx: number } | null>(null)
+  const touchStart = React.useRef<{ i: number; x: number; y: number; horizontal: boolean | null } | null>(null)
+  // A script PDF uploaded from here, until it lands and can be picked.
+  const [scriptUpload, setScriptUpload] = React.useState<string | null>(null)
+  const scriptInput = React.useRef<HTMLInputElement>(null)
   const projectId = useReviewStore((s) => s.currentAsset?.project_id)
   // PDFs in this project, to pick a script from. Fetched only for editors.
-  const { data: projectAssets } = useSWR<AssetResponse[]>(
+  const { data: projectAssets, mutate: mutateProjectAssets } = useSWR<AssetResponse[]>(
     canRequest && projectId ? `/projects/${projectId}/assets` : null,
     (k: string) => api.get<AssetResponse[]>(k),
   )
@@ -59,6 +70,25 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
     () => (projectAssets ?? []).filter((a) => a.asset_type === 'document'),
     [projectAssets],
   )
+  const uploaded = useUploadStore((st) => {
+    if (!scriptUpload) return null
+    const f = st.files.find((x) => x.id === scriptUpload)
+    return f ? { status: f.status, assetId: f.assetId ?? null, progress: Math.round(f.progress) } : null
+  })
+  // Landed: pick it, and fetch the project's PDFs again so it's listed.
+  React.useEffect(() => {
+    if (!scriptUpload) return
+    return useUploadStore.subscribe((st) => {
+      const f = st.files.find((x) => x.id === scriptUpload)
+      if (f?.status === 'complete' && f.assetId) {
+        setScriptId(f.assetId)
+        setScriptUpload(null)
+        void mutateProjectAssets()
+      } else if (!f || f.status === 'failed' || f.status === 'cancelled') {
+        setScriptUpload(null)
+      }
+    })
+  }, [scriptUpload, mutateProjectAssets])
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
   const listRef = React.useRef<HTMLDivElement>(null)
@@ -165,6 +195,49 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
       return next
     })
     setAnchor(index)
+  }
+
+  const editable = canRequest && !(data?.status === 'queued' || data?.status === 'processing')
+
+  function onLineTouchStart(i: number, e: React.TouchEvent) {
+    if (!editable || editing !== null) return
+    const t = e.touches[0]
+    touchStart.current = { i, x: t.clientX, y: t.clientY, horizontal: null }
+  }
+  function onLineTouchMove(e: React.TouchEvent) {
+    const st = touchStart.current
+    if (!st) return
+    const t = e.touches[0]
+    const dx = t.clientX - st.x
+    const dy = t.clientY - st.y
+    if (st.horizontal === null && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) st.horizontal = Math.abs(dx) > Math.abs(dy)
+    if (!st.horizontal) return
+    const base = swiped === st.i ? -SWIPE_OPEN : 0
+    setDragX({ i: st.i, dx: Math.max(-SWIPE_OPEN - 24, Math.min(0, base + dx)) })
+  }
+  function onLineTouchEnd() {
+    const st = touchStart.current
+    touchStart.current = null
+    if (!st || !st.horizontal || !dragX) {
+      setDragX(null)
+      return
+    }
+    setSwiped(dragX.dx < -SWIPE_OPEN / 2 ? st.i : null)
+    setDragX(null)
+  }
+
+  async function deleteLine(index: number) {
+    setSwiped(null)
+    await edit(
+      () => api.post<Transcript>(`${key}/segments/delete`, { indexes: [index], expect_count: segments.length }),
+      'Could not delete that line.',
+    )
+  }
+
+  function pickScript(file: File | undefined) {
+    if (!file || !projectId) return
+    const id = useUploadStore.getState().startUpload(file, projectId, file.name.replace(/\.pdf$/i, ''))
+    if (id) setScriptUpload(id)
   }
 
   async function deleteSelected() {
@@ -321,9 +394,33 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
           {languagePicker}
           {requestButton}
         </div>
-        {!partial && canRequest && scripts.length > 0 && (
+        {!partial && canRequest && (
           <div className="flex items-center gap-1.5">
             <Users className="h-3.5 w-3.5 text-text-tertiary shrink-0" />
+            <input
+              ref={scriptInput}
+              type="file"
+              accept="application/pdf,.pdf"
+              className="hidden"
+              onChange={(e) => {
+                pickScript(e.target.files?.[0])
+                e.target.value = ''
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => scriptInput.current?.click()}
+              disabled={!!uploaded && uploaded.status !== 'complete' && uploaded.status !== 'failed'}
+              title="Upload the script as a PDF to match speakers against"
+              className="h-7 px-2 inline-flex items-center gap-1 rounded text-xs font-medium border border-border text-text-secondary hover:bg-bg-hover disabled:opacity-60 shrink-0"
+            >
+              {uploaded && uploaded.status !== 'complete' && uploaded.status !== 'failed' ? (
+                <><Loader2 className="h-3 w-3 animate-spin" />{uploaded.progress}%</>
+              ) : (
+                <><FileUp className="h-3 w-3" />{scripts.length ? '' : 'Upload script'}</>
+              )}
+            </button>
+            {scripts.length > 0 && (
             <select
               value={scriptId || data?.script_asset_id || scripts[0]?.id || ''}
               onChange={(e) => setScriptId(e.target.value)}
@@ -334,6 +431,8 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
                 <option key={s.id} value={s.id}>{s.name}</option>
               ))}
             </select>
+            )}
+            {scripts.length > 0 && (
             <button
               type="button"
               onClick={matchSpeakers}
@@ -343,6 +442,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
             >
               {speakers.length ? 'Match again' : 'Match speakers'}
             </button>
+            )}
           </div>
         )}
         {speakers.length > 0 && (
@@ -402,8 +502,38 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
               // in place of a column of checkboxes.
               selected.has(s.i) &&
                 'bg-accent/20 text-text-primary before:absolute before:left-0 before:top-1 before:bottom-1 before:w-[3px] before:rounded-full before:bg-accent',
+              'overflow-hidden',
             )}
+            onTouchStart={(e) => onLineTouchStart(s.i, e)}
+            onTouchMove={onLineTouchMove}
+            onTouchEnd={onLineTouchEnd}
+            onTouchCancel={onLineTouchEnd}
           >
+            {editable && (swiped === s.i || dragX?.i === s.i) && (
+              <button
+                type="button"
+                onClick={() => deleteLine(s.i)}
+                className="absolute inset-y-0 right-0 z-0 flex items-center justify-center bg-status-error px-3 text-xs font-medium text-white"
+                style={{ width: SWIPE_OPEN }}
+              >
+                <Trash2 className="mr-1 h-3.5 w-3.5" /> Delete
+              </button>
+            )}
+            <div
+              className={cn('relative z-[1] bg-inherit', dragX?.i !== s.i && 'transition-transform duration-150')}
+              style={{
+                transform: `translateX(${dragX?.i === s.i ? dragX.dx : swiped === s.i ? -SWIPE_OPEN : 0}px)`,
+                backgroundColor: swiped === s.i || dragX?.i === s.i ? 'var(--bg-primary)' : undefined,
+              }}
+              onClickCapture={(e) => {
+                // A tap on a swiped-open line just closes it.
+                if (swiped === s.i) {
+                  e.stopPropagation()
+                  e.preventDefault()
+                  setSwiped(null)
+                }
+              }}
+            >
             {(s.speaker || (canRequest && speakers.length > 0)) && (
               <div className="px-2 pt-1.5 flex items-center gap-1 text-[11px] font-semibold">
                 {canRequest ? (
@@ -508,6 +638,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
                 )}
               </div>
             )}
+            </div>
           </div>
         ))}
         {shown.length === 0 && <p className="text-xs text-text-tertiary text-center py-6">Nothing matches.</p>}
