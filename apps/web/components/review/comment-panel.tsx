@@ -44,6 +44,7 @@ import { ImportDoneMarkers } from "@/components/review/import-done-markers";
 import { NotesSummary } from "@/components/review/notes-summary";
 import { ReviewCopyDialog } from "@/components/review/review-copy-dialog";
 import { Avatar } from "@/components/shared/avatar";
+import { CommentBody } from "@/lib/linkify";
 
 // ─── Props ────────────────────────────────────────────────────────────────────
 
@@ -643,7 +644,7 @@ function CommentItem({
             </div>
           ) : (
             <p className="mt-1 text-[13px] text-text-secondary leading-relaxed break-words">
-              {comment.body}
+              <CommentBody body={comment.body} />
             </p>
           )}
 

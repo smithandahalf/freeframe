@@ -15,7 +15,7 @@ from ..models.share import AssetShare
 from ..models.activity import Mention, Notification, NotificationType
 from ..models.comment import Comment, COMMENT_TREE_MAX_DEPTH
 from ..models.approval import Approval
-from ..schemas.asset import AssetResponse, AssetVersionResponse, AssetVersionChangeResponse, DeletedVersionResponse, AssetUpdate, StreamUrlResponse, MediaFileResponse, DownloadOption
+from ..schemas.asset import AssetResponse, AssetVersionResponse, AssetVersionChangeResponse, CurrentVersionUpdate, DeletedVersionResponse, AssetUpdate, StreamUrlResponse, MediaFileResponse, DownloadOption
 from ..schemas.notification import AssignmentUpdate
 from ..schemas.verdict import VerdictSummary
 from ..services.permissions import require_project_role, require_project_visible, require_asset_access, can_access_asset_audited
@@ -29,11 +29,12 @@ from ..services.downloads import (
 from .hls_proxy import create_hls_token
 from ..schemas.upload import (
     InitiateUploadRequest, InitiateUploadResponse,
-    ALLOWED_MIME_TYPES, mime_to_asset_type,
+    NON_MEDIA_CONTENT_TYPE, file_type_for, is_media_mime, non_media_mime, normalize_mime,
+    version_type_error,
 )
-from ..services.storage import choose_part_size, upload_guard_error
+from ..services.storage import choose_part_size, get_allow_non_media_uploads, upload_guard_error
 from ..services.restore_rules import RESTORABLE_STATUSES, version_comes_back
-from ..services.versions import UNVIEWABLE_STATUSES, next_version_number
+from ..services.versions import UNVIEWABLE_STATUSES, current_version, end_current_version, next_version_number
 from ..services.s3_service import create_multipart_upload
 from .upload import commit_initiated_upload, storage_initiate_error
 
@@ -42,22 +43,20 @@ router = APIRouter(tags=["assets"])
 
 
 
-def _pick_version(db: Session, asset_id: uuid.UUID, preferred) -> AssetVersion | None:
-    """Newest version matching `preferred`, falling back to the newest overall.
+def _pick_version(
+    db: Session, asset_id: uuid.UUID, preferred, follow_pin: bool = True,
+) -> AssetVersion | None:
+    """The current version matching `preferred`, falling back to the newest overall.
 
-    The fallback is what keeps a brand new asset honest: with nothing preferable to
-    show it still reports the version that is uploading, rather than reporting
-    nothing at all.
+    Current is the version an editor set as current, else the newest (see
+    `current_version`). The fallback is what keeps a brand new asset honest:
+    with nothing preferable to show it still reports the version that is
+    uploading, rather than reporting nothing at all.
     """
-    base = (AssetVersion.asset_id == asset_id, AssetVersion.deleted_at.is_(None))
-    hit = db.query(AssetVersion).filter(*base, preferred).order_by(
-        AssetVersion.version_number.desc()
-    ).first()
-    if hit:
-        return hit
-    return db.query(AssetVersion).filter(*base).order_by(
-        AssetVersion.version_number.desc()
-    ).first()
+    return (
+        current_version(db, asset_id, preferred, follow_pin=follow_pin)
+        or current_version(db, asset_id, follow_pin=follow_pin)
+    )
 
 
 def _display_version(db: Session, asset_id: uuid.UUID) -> AssetVersion | None:
@@ -69,6 +68,14 @@ def _display_version(db: Session, asset_id: uuid.UUID) -> AssetVersion | None:
     """
     return _pick_version(
         db, asset_id, AssetVersion.processing_status.notin_(UNVIEWABLE_STATUSES)
+    )
+
+
+def _display_version_by_default(db: Session, asset_id: uuid.UUID) -> AssetVersion | None:
+    """`_display_version` as it would be with no version set as current."""
+    return _pick_version(
+        db, asset_id, AssetVersion.processing_status.notin_(UNVIEWABLE_STATUSES),
+        follow_pin=False,
     )
 
 
@@ -146,8 +153,14 @@ def _build_asset_response(asset: Asset, db: Session) -> AssetResponse:
     return resp
 
 
-def _build_asset_responses_bulk(assets: list[Asset], db: Session) -> list[AssetResponse]:
-    """Build AssetResponse list with bulk-loaded versions and files (no N+1)."""
+def _build_asset_responses_bulk(
+    assets: list[Asset], db: Session, uploaded_by: Optional[uuid.UUID] = None,
+) -> list[AssetResponse]:
+    """Build AssetResponse list with bulk-loaded versions and files (no N+1).
+
+    With `uploaded_by`, each response also carries `uploaded_version`: that
+    user's newest live version of the asset, or none when they have none.
+    """
     if not assets:
         return []
 
@@ -156,13 +169,15 @@ def _build_asset_responses_bulk(assets: list[Asset], db: Session) -> list[AssetR
     # Bulk load the version to display per asset, matching _display_version: the
     # newest viewable one, falling back to the newest overall. Two grouped queries
     # rather than one, still no N+1.
-    def _max_version_rows(viewable_only: bool):
+    def _max_version_rows(viewable_only: bool, created_by: Optional[uuid.UUID] = None):
         q = db.query(
             AssetVersion.asset_id,
             func.max(AssetVersion.version_number).label("max_version"),
         ).filter(AssetVersion.asset_id.in_(asset_ids), AssetVersion.deleted_at.is_(None))
         if viewable_only:
             q = q.filter(AssetVersion.processing_status.notin_(UNVIEWABLE_STATUSES))
+        if created_by is not None:
+            q = q.filter(AssetVersion.created_by == created_by)
         subq = q.group_by(AssetVersion.asset_id).subquery()
         return (
             db.query(AssetVersion)
@@ -177,17 +192,37 @@ def _build_asset_responses_bulk(assets: list[Asset], db: Session) -> list[AssetR
     version_by_asset = {v.asset_id: v for v in _max_version_rows(viewable_only=False)}
     # Viewable wins where one exists; the fallback above covers assets with none.
     version_by_asset.update({v.asset_id: v for v in _max_version_rows(viewable_only=True)})
+    # And a version set as current wins over both, while it is live and viewable.
+    pinned = [a.current_version_id for a in assets if a.current_version_id]
+    if pinned:
+        version_by_asset.update({v.asset_id: v for v in db.query(AssetVersion).filter(
+            AssetVersion.id.in_(pinned),
+            AssetVersion.deleted_at.is_(None),
+            AssetVersion.processing_status.notin_(UNVIEWABLE_STATUSES),
+        ).all()})
     latest_versions = list(version_by_asset.values())
+    # Whatever its status: an upload that is still going, or that failed, is
+    # still the user's upload.
+    uploaded_by_asset = (
+        {v.asset_id: v for v in _max_version_rows(viewable_only=False, created_by=uploaded_by)}
+        if uploaded_by is not None else {}
+    )
 
     # Bulk load media files for all those versions
     version_ids = [v.id for v in latest_versions]
-    all_files = db.query(MediaFile).filter(MediaFile.version_id.in_(version_ids)).all() if version_ids else []
+    file_version_ids = list({*version_ids, *(v.id for v in uploaded_by_asset.values())})
+    all_files = db.query(MediaFile).filter(MediaFile.version_id.in_(file_version_ids)).all() if file_version_ids else []
     comment_counts = _comment_counts(db, version_ids)
     # One grouped query for the page: every version asked for is present, zeroed.
     verdicts = verdict_summaries(db, version_ids)
     files_by_version: dict = {}
     for f in all_files:
         files_by_version.setdefault(f.version_id, []).append(f)
+
+    def _version_response(version: AssetVersion) -> AssetVersionResponse:
+        response = AssetVersionResponse.model_validate(version)
+        response.files = [MediaFileResponse.model_validate(f) for f in files_by_version.get(version.id, [])]
+        return response
 
     result = []
     for asset in assets:
@@ -196,8 +231,7 @@ def _build_asset_responses_bulk(assets: list[Asset], db: Session) -> list[AssetR
         thumbnail_url = None
         if version:
             files = files_by_version.get(version.id, [])
-            version_response = AssetVersionResponse.model_validate(version)
-            version_response.files = [MediaFileResponse.model_validate(f) for f in files]
+            version_response = _version_response(version)
             # Audio stores waveform JSON in s3_key_thumbnail — skip it, it's not an image.
             if asset.asset_type != AssetType.audio:
                 for f in files:
@@ -210,6 +244,9 @@ def _build_asset_responses_bulk(assets: list[Asset], db: Session) -> list[AssetR
         asset_resp.thumbnail_url = thumbnail_url
         asset_resp.comment_count = comment_counts.get(version.id, 0) if version else 0
         asset_resp.verdict_summary = verdicts[version.id] if version else VerdictSummary()
+        uploaded = uploaded_by_asset.get(asset.id)
+        if uploaded is not None:
+            asset_resp.uploaded_version = _version_response(uploaded)
         result.append(asset_resp)
     return result
 
@@ -379,7 +416,8 @@ def delete_asset_version(
 
     Answers with the asset's latest version afterwards, because deleting the
     newest one quietly makes the previous one current, share links set to show
-    the latest included.
+    the latest included. Deleting the version set as current ends that
+    setting, and a restore does not bring it back.
     """
     _lock_live_asset(db, asset_id, current_user)
     version = db.query(AssetVersion).filter(
@@ -417,6 +455,7 @@ def delete_asset_version(
             ),
         )
     version.deleted_at = datetime.now(timezone.utc)
+    end_current_version(db, [asset_id], [version.id])
     db.flush()
     latest = _version_response(db, _display_version(db, asset_id))
     db.commit()
@@ -498,11 +537,55 @@ def list_asset_versions(
     for f in all_files:
         files_by_version.setdefault(f.version_id, []).append(f)
 
+    # The version a share link or the player opens with.
+    current = current_version(db, asset_id, AssetVersion.processing_status == ProcessingStatus.ready)
     for v in versions:
         vr = AssetVersionResponse.model_validate(v)
         vr.files = [MediaFileResponse.model_validate(f) for f in files_by_version.get(v.id, [])]
+        vr.is_current = current is not None and v.id == current.id
         result.append(vr)
     return result
+
+
+@router.put("/assets/{asset_id}/current-version", response_model=AssetVersionChangeResponse)
+def set_current_version(
+    asset_id: uuid.UUID,
+    body: CurrentVersionUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Set the version that stands for the asset in place of the newest one.
+
+    It then is the version everything else resolves as the latest: the grid's
+    thumbnail and comment count, the version the review page opens with,
+    share links that show the latest only, downloads and the comment export
+    when no version is named. Only a ready version can be set. Setting the
+    version that is current by default anyway clears the setting, so at the
+    moment it is set a setting always changes something. It need not stay
+    that way: deleting the newer versions can make the set version the
+    default as well, and the setting then stays, so restoring one of them
+    leaves the asset where it was set. It ends when that version is deleted,
+    and when a newer version becomes ready.
+    """
+    asset = _lock_live_asset(db, asset_id, current_user)
+    version = db.query(AssetVersion).filter(
+        AssetVersion.id == body.version_id,
+        AssetVersion.asset_id == asset_id,
+        AssetVersion.deleted_at.is_(None),
+    ).first()
+    if not version:
+        raise HTTPException(status_code=404, detail="Version not found")
+    if version.processing_status != ProcessingStatus.ready:
+        raise HTTPException(
+            status_code=409,
+            detail="Only a version that is ready can be the current version.",
+        )
+    default = _display_version_by_default(db, asset_id)
+    asset.current_version_id = None if default is not None and default.id == version.id else version.id
+    db.flush()
+    latest = _version_response(db, _display_version(db, asset_id))
+    db.commit()
+    return AssetVersionChangeResponse(latest_version=latest)
 
 
 @router.get("/assets/{asset_id}/deleted-versions", response_model=list[DeletedVersionResponse])
@@ -563,7 +646,8 @@ def _ready_media_file(
             AssetVersion.deleted_at.is_(None),
         ).first()
     else:
-        # With no version asked for, serve the newest one that can actually play.
+        # With no version asked for, serve the current one that can actually play:
+        # the one set as current, else the newest.
         # Picking the highest-numbered version regardless meant an upload in flight,
         # or one that died, made every earlier version unplayable: the newest was
         # selected and then rejected as not ready, with no way to reach v1 short of
@@ -597,6 +681,12 @@ def get_stream_url(
 ):
     asset, media_file = _ready_media_file(db, asset_id, version_id, current_user)
 
+    if not download and asset.asset_type == AssetType.file:
+        # There is nothing to play, and the object is never handed out to be
+        # opened in a page: its type is the uploader's word. A download is
+        # served with an attachment disposition, and is the only way out.
+        raise HTTPException(status_code=409, detail="This file has no preview. Download it instead.")
+
     if download:
         # A download needs one file, and the ladder is segments. With no choice
         # made this is the MP4 remuxed from the top rung: it is what the reviewer
@@ -615,6 +705,10 @@ def get_stream_url(
             download_filename=download_filename(
                 asset, media_file, choice,
                 version_in_name(ready_versions(db, asset.id), media_file.version_id),
+            ),
+            # Not left to the stored type: see NON_MEDIA_CONTENT_TYPE.
+            response_content_type=(
+                NON_MEDIA_CONTENT_TYPE if asset.asset_type == AssetType.file else None
             ),
         )
     elif asset.asset_type == AssetType.video and media_file.s3_key_processed:
@@ -666,8 +760,16 @@ def initiate_new_version(
         raise HTTPException(status_code=404, detail="Asset not found")
     require_project_role(db, asset.project_id, current_user, ProjectRole.editor)
 
-    if body.mime_type not in ALLOWED_MIME_TYPES:
+    # See initiate_upload: a type that is not media is accepted only where the
+    # instance allows it, and only as a version of an asset that is not media.
+    declared = normalize_mime(body.mime_type)
+    media = is_media_mime(declared)
+    if not media and not get_allow_non_media_uploads(db):
         raise HTTPException(status_code=400, detail="Unsupported file type")
+    type_error = version_type_error(asset.asset_type, declared)
+    if type_error:
+        raise HTTPException(status_code=400, detail=type_error)
+    mime_type = declared if media else non_media_mime(declared)
     guard_error = upload_guard_error(db, body.file_size_bytes)
     if guard_error:
         raise HTTPException(status_code=400, detail=guard_error)
@@ -689,7 +791,7 @@ def initiate_new_version(
     ext = os.path.splitext(body.original_filename)[1].lower()
     s3_key = f"raw/{asset.project_id}/{asset_id}/{version.id}/original{ext}"
     try:
-        upload_id = create_multipart_upload(s3_key, body.mime_type)
+        upload_id = create_multipart_upload(s3_key, mime_type if media else NON_MEDIA_CONTENT_TYPE)
     except Exception as exc:  # noqa: BLE001 - classified by storage_initiate_error
         err = storage_initiate_error(exc)
         if err is None:
@@ -706,12 +808,11 @@ def initiate_new_version(
     # of the client that happens to be pushing it.
     version.chunk_size_bytes = part_size
 
-    file_type_map = {AssetType.image: FileType.image, AssetType.audio: FileType.audio, AssetType.video: FileType.video, AssetType.image_carousel: FileType.image, AssetType.document: FileType.document}
     media_file = MediaFile(
         version_id=version.id,
-        file_type=file_type_map.get(asset.asset_type, FileType.video),
+        file_type=file_type_for(asset.asset_type),
         original_filename=body.original_filename,
-        mime_type=body.mime_type,
+        mime_type=mime_type,
         file_size_bytes=body.file_size_bytes,
         s3_key_raw=s3_key,
     )

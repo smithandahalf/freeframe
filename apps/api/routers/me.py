@@ -1,13 +1,13 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
-from sqlalchemy import String, cast, exists, or_, select
+from sqlalchemy import String, cast, exists, func, or_, select
 import uuid
 from datetime import datetime, timezone, timedelta
 from typing import Optional
 from ..database import get_db
 from ..middleware.auth import get_current_user
 from ..models.user import User
-from ..models.asset import Asset
+from ..models.asset import Asset, AssetVersion
 from ..models.folder import Folder
 from ..models.project import Project, ProjectMember
 from ..models.share import AssetShare
@@ -15,7 +15,6 @@ from ..models.activity import Mention, Notification
 from ..models.comment import Comment
 from ..schemas.asset import AssetResponse, NotificationResponse
 from ..routers.assets import _build_asset_response, _build_asset_responses_bulk
-from ..routers.comments import _comment_is_listed
 from ..services.search import escape_like
 from ..services.permissions import accessible_asset_clause
 
@@ -86,7 +85,7 @@ def _apply_search_filters(
 
 @router.get("/assets", response_model=list[AssetResponse])
 def list_my_assets(
-    filter: Optional[str] = Query(default=None, description="owned|shared|mentioned|assigned|due_soon"),
+    filter: Optional[str] = Query(default=None, description="owned|uploaded|shared|mentioned|assigned|due_soon"),
     q: Optional[str] = Query(default=None, description="Search by asset name"),
     # The search page's filters (fork). All optional and combined with AND.
     status: Optional[str] = Query(default=None, description="draft|in_review|approved|rejected|archived"),
@@ -116,12 +115,39 @@ def list_my_assets(
     uploaded_by, after, before = _given(uploaded_by), _given(after), _given(before)
     min_duration, max_duration = _given(min_duration), _given(max_duration)
     transcript, in_text, sort = _given(transcript), _given(in_text, False), _given(sort, "newest")
+    # Newest first, by when the asset was created; `uploaded` pages by its own time.
+    newest_first = Asset.created_at.desc()
 
     if filter == "owned":
         query = db.query(Asset).filter(
             Asset.created_by == current_user.id,
             Asset.deleted_at.is_(None),
         )
+
+    elif filter == "uploaded":
+        # Every asset the caller has uploaded a live version of, whoever created
+        # the asset: a new version of a colleague's asset is the caller's upload,
+        # and `owned` (the asset's creator) leaves it out. Newest upload first,
+        # so an asset created long ago that the caller sent a version of today is
+        # on the first page. A version deleted on its own, a discarded upload
+        # included, no longer counts. Each response carries the version it is
+        # listed for as `uploaded_version`.
+        uploads = (
+            db.query(
+                AssetVersion.asset_id,
+                func.max(AssetVersion.created_at).label("uploaded_at"),
+            )
+            .filter(
+                AssetVersion.created_by == current_user.id,
+                AssetVersion.deleted_at.is_(None),
+            )
+            .group_by(AssetVersion.asset_id)
+            .subquery()
+        )
+        query = db.query(Asset).join(uploads, uploads.c.asset_id == Asset.id).filter(
+            Asset.deleted_at.is_(None),
+        )
+        newest_first = uploads.c.uploaded_at.desc()
 
     elif filter == "shared":
         shared_ids = db.query(AssetShare.asset_id).filter(
@@ -134,26 +160,52 @@ def list_my_assets(
         )
 
     elif filter == "mentioned":
-        mentioned = (
-            db.query(Comment)
-            .join(Asset, Comment.asset_id == Asset.id)
+        # Only a mention in a comment the asset's listing still shows: the rule
+        # of `_comment_is_listed`, so the two change together, but in one query
+        # for every mention at once rather than a walk per comment. From each
+        # mentioned comment it goes up `parent_id` only through comments that
+        # are live and on the same asset, and the mention counts when that
+        # reaches a root on a live version of the asset. The root decides, not
+        # the comment's own `version_id`: the listings select a thread by its
+        # root. UNION, not UNION ALL, so a cycle in bad data ends.
+        #
+        # Seeded only from assets the user can still open, so the walk covers
+        # nothing the filters below would drop anyway: nothing in a trashed
+        # project, and nothing the user has lost access to.
+        chain = (
+            select(Comment.id, Comment.parent_id, Comment.asset_id, Comment.version_id)
+            .join(Asset, Asset.id == Comment.asset_id)
             .join(Mention, Mention.comment_id == Comment.id)
-            .filter(
+            .where(
                 Mention.mentioned_user_id == current_user.id,
+                Comment.deleted_at.is_(None),
                 Asset.deleted_at.is_(None),
+                accessible_asset_clause(current_user),
+            )
+            .cte("mentioned_chain", recursive=True)
+        )
+        chain = chain.union(
+            select(Comment.id, Comment.parent_id, Comment.asset_id, Comment.version_id)
+            .where(
+                Comment.id == chain.c.parent_id,
+                Comment.asset_id == chain.c.asset_id,
                 Comment.deleted_at.is_(None),
             )
-            .all()
         )
-        # Only a mention in a comment the asset's listing still shows, as the
-        # bell does: not one in a thread that begins on a deleted version (#419)
-        # or under a deleted comment. SQL cannot see that, so each comment is
-        # walked up its thread, until its asset is already in.
-        ids: set[uuid.UUID] = set()
-        for comment in mentioned:
-            if comment.asset_id not in ids and _comment_is_listed(db, comment):
-                ids.add(comment.asset_id)
-        query = db.query(Asset).filter(Asset.id.in_(ids), Asset.deleted_at.is_(None))
+        # Materialized, so the version check runs once over the roots rather
+        # than once per asset when the planner misjudges the table sizes.
+        listed = (
+            select(chain.c.asset_id)
+            .join(AssetVersion, AssetVersion.id == chain.c.version_id)
+            .where(
+                chain.c.parent_id.is_(None),
+                AssetVersion.asset_id == chain.c.asset_id,
+                AssetVersion.deleted_at.is_(None),
+            )
+            .cte("mentioned_listed")
+            .prefix_with("MATERIALIZED")
+        )
+        query = db.query(Asset).filter(Asset.id.in_(select(listed.c.asset_id)), Asset.deleted_at.is_(None))
 
     elif filter == "assigned":
         query = db.query(Asset).filter(
@@ -216,12 +268,16 @@ def list_my_assets(
         transcript=transcript,
     )
 
-    order = {
-        "oldest": Asset.created_at.asc(),
-        "name": Asset.name.asc(),
-    }.get(sort, Asset.created_at.desc())
-    assets = query.order_by(order).offset(skip).limit(limit).all()
-    return _build_asset_responses_bulk(assets, db)
+    if filter != "uploaded":
+        # The asset browser's own sort (fork): oldest, name, or newest.
+        newest_first = {
+            "oldest": Asset.created_at.asc(),
+            "name": Asset.name.asc(),
+        }.get(sort, newest_first)
+    assets = query.order_by(newest_first).offset(skip).limit(limit).all()
+    return _build_asset_responses_bulk(
+        assets, db, uploaded_by=current_user.id if filter == "uploaded" else None,
+    )
 
 
 @router.get("/folders")

@@ -111,6 +111,10 @@ class Settings(BaseSettings):
     # taken (an export still being written keeps changing).
     watch_folder_path: str = "/watch"
     watch_folder_settle_seconds: int = 30
+    # How many times the stuck-processing sweep will re-dispatch one version.
+    # Once the cap is reached the version is marked failed, because nothing
+    # re-queues a failed version. 0 disables the cap (the previous behaviour).
+    stuck_processing_max_requeues: int = 3
     stale_upload_timeout_hours: int = 24
 
     # Live Room (fork). A MediaMTX container relays WebRTC: OBS publishes the

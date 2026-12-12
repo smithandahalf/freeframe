@@ -1,10 +1,12 @@
 'use client'
 
 import { api } from '@/lib/api'
+import { assetDisplayName } from '@/lib/file-kinds'
 
 import * as React from 'react'
 import { useSWRConfig } from 'swr'
-import { X, Download, MoreHorizontal, Layers, Share2, Trash2, FolderInput, FolderIcon, Check, Minus, ChevronDown, Film, Music, Image as ImageIcon, Images } from 'lucide-react'
+import { X, Download, MoreHorizontal, Layers, Share2, Trash2, FolderInput, FolderIcon, Check, Minus, ChevronDown } from 'lucide-react'
+import { AssetTypeIcon } from '@/components/shared/file-type-icon'
 import { cn, formatBytes } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Avatar } from '@/components/shared/avatar'
@@ -41,13 +43,6 @@ type ItemKind = 'asset' | 'folder'
 /** One key space for folders and assets, whose ids could otherwise collide. */
 function itemKey(kind: ItemKind, id: string): string {
   return `${kind}:${id}`
-}
-
-const assetTypeIcons: Record<string, React.ElementType> = {
-  video: Film,
-  audio: Music,
-  image: ImageIcon,
-  image_carousel: Images,
 }
 
 interface AssetGridProps {
@@ -1127,7 +1122,6 @@ export function AssetGrid({
             const fileSize = fileSizes[asset.id]
             const versionCount = versionCounts[asset.id]
             const author = authorNames[asset.created_by]
-            const TypeIcon = assetTypeIcons[asset.asset_type] ?? ImageIcon
             const assetMenu = (
               <AssetMenuItems
                 asset={asset}
@@ -1209,12 +1203,12 @@ export function AssetGrid({
                       // eslint-disable-next-line @next/next/no-img-element
                       <img src={thumb} alt="" className="h-full w-full object-cover" loading="lazy" />
                     ) : (
-                      <TypeIcon className="h-3.5 w-3.5 text-text-tertiary/70" />
+                      <AssetTypeIcon asset={asset} className="h-3.5 w-3.5 text-text-tertiary/70" />
                     )}
                   </div>
                   {/* Name, then the divider */}
                   <div className="min-w-0 flex-1 self-stretch flex items-center pr-4 border-r border-[var(--list-rule)]">
-                    <p className="text-[13px] text-text-primary truncate" title={asset.name}>{asset.name}</p>
+                    <p className="text-[13px] text-text-primary truncate" title={assetDisplayName(asset)}>{assetDisplayName(asset)}</p>
                     <UploadStateBadge
                       variant="inline"
                       className="ml-2"

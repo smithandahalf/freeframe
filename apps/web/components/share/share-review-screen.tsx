@@ -10,17 +10,20 @@
  * with a plain textarea, no timecode control and no version concept at all
  * (#117, #123).
  */
+import { assetDisplayName, extensionAsFileName } from '@/lib/file-kinds'
 import * as React from 'react'
 import { ArrowLeft, ChevronDown, Download, Loader2, PanelRightClose, PanelRightOpen } from 'lucide-react'
 import { useReview, type CreateCommentPayload } from '@/components/review/review-provider'
 import { useReviewStore } from '@/stores/review-store'
 import { MobileCommentSheet, PEEK_PX, type SheetState } from '@/components/review/mobile-comment-sheet'
 import { useMediaQuery } from '@/hooks/use-media-query'
+import { useLandscapeLayout } from '@/hooks/use-landscape-layout'
 import { useMediaTransport } from '@/hooks/use-media-transport'
 import { formatTimecode } from '@/lib/utils'
 import type { SharePermission } from '@/types'
 import { fetchShareDownloadOptions, handleDownload } from './share-download'
 import { DownloadMenu } from '@/components/shared/download-menu'
+import { FileViewer } from '@/components/review/file-viewer'
 import { ShareBrandMark } from './share-brand-mark'
 import { VERDICT_ROW_CLASS } from '@/components/review/verdict-controls'
 import { bootstrapSession } from '@/lib/auth'
@@ -123,7 +126,7 @@ function ShareReviewInner({
   // Same rule as the project review screen: a bottom sheet on a portrait phone
   // so the media stays in view, the side-by-side column on a landscape one.
   const isWide = useMediaQuery('(min-width: 768px)')
-  const isLandscape = useMediaQuery('(orientation: landscape)')
+  const isLandscape = useLandscapeLayout()
   const useSheet = !isWide && !isLandscape
   // Where the verdict buttons go, by the asset page's rule: the top bar from
   // `lg` up, and below that a row of their own under it. Clients often approve
@@ -455,7 +458,7 @@ function ShareReviewInner({
           <ShareBrandMark theme={theme} projectLogoUrl={projectLogoUrl} />
           {/* The name gives way last: the logo shrinks first (ShareBrandMark),
               and Download is icon-only on a phone. */}
-          <span className="text-[13px] font-medium text-text-primary truncate min-w-[4rem]">{assetName}</span>
+          <span className="text-[13px] font-medium text-text-primary truncate min-w-[4rem]">{asset ? assetDisplayName(asset) : assetName}</span>
         </div>
         <div className="flex items-center gap-2">
           {showsVerdicts && verdictsInTopBar && verdictControls('toolbar')}
@@ -532,6 +535,19 @@ function ShareReviewInner({
                 }
               />
             </div>
+          ) : asset.asset_type === 'file' && versionReady ? (
+            // No preview and no stream: the kind, the name, and a download
+            // where the link allows one.
+            <FileViewer
+              name={assetDisplayName(asset)}
+              fileName={extensionAsFileName((asset as any).file_extension)}
+              sizeBytes={(asset as any).file_size}
+              onDownload={
+                allowDownload
+                  ? () => handleDownload(token, asset.id, shareSession, undefined, downloadVersionId)
+                  : undefined
+              }
+            />
           ) : (
             <div className="flex-1 flex items-center justify-center">
               <Loader2 className="h-8 w-8 animate-spin text-text-tertiary" />

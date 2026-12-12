@@ -224,6 +224,9 @@ class FolderShareAssetItem(BaseModel):
     thumbnail_url: Optional[str] = None
     file_size: Optional[int] = None
     duration_seconds: Optional[float] = None
+    # Only for a file that is not media: its extension without the dot, lower
+    # case ("zip"), for the icon. The rest of the file's name is not sent.
+    file_extension: Optional[str] = None
     comment_count: int = 0
     version_count: int = 1
     created_by_name: Optional[str] = None
@@ -251,6 +254,8 @@ class ShareAssetVersionItem(BaseModel):
     version_number: int
     processing_status: str
     created_at: datetime
+    # The version the link opens with: the one set as current, else the newest.
+    is_current: bool = False
     model_config = {"from_attributes": True}
 
 
