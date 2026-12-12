@@ -216,12 +216,12 @@ describe('Delete version on the review page', () => {
     menu.appendChild(item)
     document.body.appendChild(menu)
 
-    fireEvent.keyDown(item, { key: 'ArrowLeft' })
-    fireEvent.keyDown(item, { key: 'ArrowRight' })
+    fireEvent.keyDown(item, { key: 'ArrowUp' })
+    fireEvent.keyDown(item, { key: 'ArrowDown' })
     expect(routerPush).not.toHaveBeenCalled()
 
-    // Outside a menu the arrows still walk the folder.
-    fireEvent.keyDown(document.body, { key: 'ArrowLeft' })
+    // Outside a menu Up / Down still walk the folder.
+    fireEvent.keyDown(document.body, { key: 'ArrowUp' })
     expect(routerPush).toHaveBeenCalledWith('/projects/p1/assets/a1')
     menu.remove()
     delete assetsByFolder.root

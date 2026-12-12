@@ -4,8 +4,9 @@
  * A quick look at one VFX shot (fork), over the tracker: plays the shot from
  * its first frame to its last, then stops or loops. Replay, loop, previous /
  * next shot; Esc or a click outside closes it.
- * Keys: Space closes (as it opens), click or K play/pause, ←/→ a frame back /
- * forward, ↑/↓ previous / next shot, R replay, L loop, M sound.
+ * Keys: Space, K or a click play/pause; Esc or × closes; ←/→ a frame back /
+ * forward; ↑/↓ previous / next shot; H handles; T timecode overlay; R replay;
+ * L loop; M sound.
  */
 import * as React from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
@@ -14,6 +15,7 @@ import { ChevronLeft, ChevronRight, Loader2, Pause, Play, Repeat, RotateCcw, Vol
 import { api } from '@/lib/api'
 import { useVideoPlayer } from '@/hooks/use-video-player'
 import { cn } from '@/lib/utils'
+import { timecode } from '@/lib/cue-sheet'
 import { zoomStyle, type ZoomOrigin } from '@/lib/zoom-origin'
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
@@ -42,6 +44,8 @@ export function ShotPreview({
   note = 'Cut length · no handles',
   offset = 0,
   onOffset,
+  handles,
+  recordIn,
 }: {
   assetId: string
   versionId: string | undefined
@@ -58,6 +62,10 @@ export function ShotPreview({
   offset?: number
   /** Change it (editors); without it the Sync buttons don't show. */
   onOffset?: (frames: number) => void
+  /** Frames either side to look at with Handles on (VFX). */
+  handles?: number
+  /** The AAF frame of the shot's first frame, for the timecode overlay. */
+  recordIn?: number
   onPrev?: () => void
   onNext?: () => void
   onClose: () => void
@@ -80,6 +88,29 @@ export function ShotPreview({
     } catch {
       return false
     }
+  })
+  const remembered = (key: string) => {
+    try {
+      return localStorage.getItem(key) === '1'
+    } catch {
+      return false
+    }
+  }
+  const remember = (key: string, on: boolean) => {
+    try {
+      localStorage.setItem(key, on ? '1' : '0')
+    } catch {
+      // not remembered
+    }
+  }
+  // Handles: the frames either side can be looked at (stepping, the bar);
+  // playing still runs first frame to last. Overlay: timecode and frame count.
+  const [extra, setExtra] = React.useState(() => remembered('ff:vfx-preview-extra'))
+  const [overlay, setOverlay] = React.useState(() => remembered('ff:vfx-preview-overlay'))
+  const extraFrames = handles !== undefined && extra ? Math.max(0, handles) : 0
+  const extraRef = React.useRef(extraFrames)
+  React.useEffect(() => {
+    extraRef.current = extraFrames
   })
   const [time, setTime] = React.useState(givenShot.start)
   const loopRef = React.useRef(loop)
@@ -144,12 +175,13 @@ export function ShotPreview({
     const onFrame = (_now: number, meta: { mediaTime: number }) => {
       const { first, last, f } = bounds()
       const t = meta.mediaTime
-      const before = t < first - f / 4
-      const after = t > last + f / 4
+      const ex = extraRef.current * f
+      const before = t < first - ex - f / 4
+      const after = t > last + ex + f / 4
       v.style.opacity = before || after ? '0' : '1'
       if (!v.paused && t >= last - f / 4) {
         v.pause()
-        if (after) v.currentTime = last + f / 2
+        if (t > last + f / 4) v.currentTime = last + f / 2
         if (loopRef.current) {
           if (loopTimer) clearTimeout(loopTimer)
           loopTimer = setTimeout(begin, Math.max(0, f * 1000))
@@ -221,8 +253,9 @@ export function ShotPreview({
     if (!v) return
     v.pause()
     const f = 1 / (fps || 24)
-    const first = Math.max(0, shotRef.current.start - f / 2 - padRef.current)
-    const last = shotRef.current.end - f + padRef.current
+    const ex = extraRef.current * f
+    const first = Math.max(0, shotRef.current.start - f / 2 - padRef.current - ex)
+    const last = shotRef.current.end - f + padRef.current + ex
     // Land mid-frame so rounding never shows the neighbour.
     const cur = Math.round((v.currentTime - f / 2) / f) * f + f / 2
     v.currentTime = Math.min(last + f / 2, Math.max(first + f / 2, cur + by * f))
@@ -230,10 +263,12 @@ export function ShotPreview({
   }
 
   const onKey = (e: React.KeyboardEvent) => {
-    if (e.key === ' ') {
+    if (e.key === ' ' || e.key === 'k' || e.key === 'K') {
       e.preventDefault()
-      onClose()
-    } else if (e.key === 'k' || e.key === 'K') toggle()
+      toggle()
+    } else if (e.key === 'h' || e.key === 'H') {
+      if (handles !== undefined) toggleExtra()
+    } else if (e.key === 't' || e.key === 'T') toggleOverlay()
     else if (e.key === 'r' || e.key === 'R') replay()
     else if (e.key === 'l' || e.key === 'L') toggleLoop()
     else if (e.key === 'm' || e.key === 'M') toggleMuted()
@@ -252,7 +287,26 @@ export function ShotPreview({
     }
   }
 
-  const progress = Math.max(0, Math.min(1, (time - start) / length))
+  const toggleExtra = () => {
+    setExtra((v) => {
+      remember('ff:vfx-preview-extra', !v)
+      return !v
+    })
+  }
+  const toggleOverlay = () => {
+    setOverlay((v) => {
+      remember('ff:vfx-preview-overlay', !v)
+      return !v
+    })
+  }
+  const exSec = extraFrames * f1
+  const viewStart = Math.max(0, start - exSec)
+  const viewLength = Math.max(0.001, end + exSec - viewStart)
+  const progress = Math.max(0, Math.min(1, (time - viewStart) / viewLength))
+  // Which frame of the shot is on screen (0 = its first), for the overlay.
+  const rel = Math.round((time - shot.start) / f1)
+  const shotFrames = givenShot.frames ?? Math.max(1, Math.round((givenShot.end - givenShot.start) / f1 + 0.5))
+  const outside = rel < 0 || rel >= shotFrames
   const iconBtn = 'inline-flex h-9 w-9 items-center justify-center rounded-lg text-text-secondary hover:bg-white/10 hover:text-text-primary disabled:opacity-30'
 
   return (
@@ -262,6 +316,12 @@ export function ShotPreview({
         <Dialog.Content
           onKeyDown={onKey}
           aria-describedby={undefined}
+          tabIndex={-1}
+          // Focus the preview itself, not the close button (no ring on open).
+          onOpenAutoFocus={(e) => {
+            e.preventDefault()
+            ;(e.currentTarget as HTMLElement | null)?.focus?.()
+          }}
           style={zoomStyle(origin)}
           className="fixed left-1/2 top-1/2 z-50 w-[min(960px,94vw)] -translate-x-1/2 -translate-y-1/2 animate-zoom-open overflow-hidden rounded-2xl border border-white/10 bg-[#141418] shadow-2xl outline-none"
         >
@@ -276,6 +336,19 @@ export function ShotPreview({
           </div>
           <div className="relative aspect-video w-full bg-black" onClick={toggle}>
             <video ref={videoRef} playsInline muted={muted} className="h-full w-full object-contain" />
+            {overlay && (
+              <div className="pointer-events-none absolute left-3 top-3 rounded-md bg-black/65 px-2 py-1 font-mono text-[13px] leading-tight text-white">
+                {recordIn !== undefined && <div>{timecode(recordIn + rel, Math.round(fps || 24))}</div>}
+                <div className={cn('text-[11px]', outside ? 'text-amber-300' : 'text-white/70')}>
+                  {rel < 0 ? `${-rel} before the shot` : rel >= shotFrames ? `${rel - shotFrames + 1} after the shot` : `frame ${rel + 1} / ${shotFrames}`}
+                </div>
+              </div>
+            )}
+            {extraFrames > 0 && outside && !overlay && (
+              <div className="pointer-events-none absolute left-3 top-3 rounded bg-amber-500/80 px-1.5 py-0.5 text-[11px] font-medium text-black">
+                {rel < 0 ? 'Before the shot' : 'After the shot'}
+              </div>
+            )}
             {(!src || player.isLoading) && (
               <Loader2 className="absolute left-1/2 top-1/2 h-6 w-6 -translate-x-1/2 -translate-y-1/2 animate-spin text-white/70" />
             )}
@@ -286,14 +359,22 @@ export function ShotPreview({
               const v = videoRef.current
               if (!v) return
               const r = e.currentTarget.getBoundingClientRect()
-              v.currentTime = start + ((e.clientX - r.left) / r.width) * length
+              v.pause()
+              v.currentTime = viewStart + ((e.clientX - r.left) / r.width) * viewLength
+              v.style.opacity = '1'
             }}
           >
-            <div className="absolute inset-y-0 left-0 bg-accent" style={{ width: `${progress * 100}%` }} />
-            {PAD > 0 && (
+            {extraFrames > 0 && (
               <>
-                <div className="absolute inset-y-0 w-0.5 bg-white/70" style={{ left: `${((shot.start - start) / length) * 100}%` }} title="In" />
-                <div className="absolute inset-y-0 w-0.5 bg-white/70" style={{ left: `${((shot.end - start) / length) * 100}%` }} title="Out" />
+                <div className="absolute inset-y-0 left-0 bg-amber-500/25" style={{ width: `${((start - viewStart) / viewLength) * 100}%` }} />
+                <div className="absolute inset-y-0 right-0 bg-amber-500/25" style={{ width: `${((viewStart + viewLength - end) / viewLength) * 100}%` }} />
+              </>
+            )}
+            <div className="absolute inset-y-0 left-0 bg-accent" style={{ width: `${progress * 100}%` }} />
+            {(PAD > 0 || extraFrames > 0) && (
+              <>
+                <div className="absolute inset-y-0 w-0.5 bg-white/80" style={{ left: `${((shot.start - f1 / 2 - viewStart) / viewLength) * 100}%` }} title="In" />
+                <div className="absolute inset-y-0 w-0.5 bg-white/80" style={{ left: `${((shot.end - viewStart) / viewLength) * 100}%` }} title="Out" />
               </>
             )}
           </div>
@@ -301,7 +382,7 @@ export function ShotPreview({
             <button type="button" className={iconBtn} onClick={onPrev} disabled={!onPrev} title="Previous shot (↑)">
               <ChevronLeft className="h-4 w-4" />
             </button>
-            <button type="button" className={iconBtn} onClick={toggle} title="Play / pause (click the picture, or K)">
+            <button type="button" className={iconBtn} onClick={toggle} title="Play / pause (Space, K, or click the picture)">
               {player.isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
             </button>
             <button type="button" className={iconBtn} onClick={replay} title="Replay (R)">
@@ -327,6 +408,26 @@ export function ShotPreview({
               title={muted ? 'Sound off (M)' : 'Sound on (M)'}
             >
               {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+            </button>
+            {handles !== undefined && (
+              <button
+                type="button"
+                onClick={toggleExtra}
+                aria-pressed={extra}
+                title={`Handles: look at ${handles} frames either side with the arrows or the bar; playing still runs first frame to last (H)`}
+                className={cn('h-9 rounded-lg px-2 text-xs font-medium text-text-secondary hover:bg-white/10', extra && 'bg-accent/20 text-accent hover:bg-accent/30')}
+              >
+                Handles
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={toggleOverlay}
+              aria-pressed={overlay}
+              title="Timecode and frame counter on the picture (T)"
+              className={cn('h-9 rounded-lg px-2 text-xs font-medium text-text-secondary hover:bg-white/10', overlay && 'bg-accent/20 text-accent hover:bg-accent/30')}
+            >
+              TC
             </button>
             {onOffset && <span
               className="ml-2 inline-flex items-center gap-0.5 rounded-md bg-white/5 px-1 text-[11px] text-text-tertiary"

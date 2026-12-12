@@ -603,6 +603,8 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
           fps={fps}
           origin={previewOrigin}
           offset={imp.frame_offset ?? 0}
+          handles={shotFrames(previewShot, defaultHandles).handles}
+          recordIn={previewShot.record_in}
           onOffset={canEdit ? (n) => void saveOffset(n) : undefined}
           onPrev={preview! > 0 ? () => setPreview(preview! - 1) : undefined}
           onNext={preview! < shots.length - 1 ? () => setPreview(preview! + 1) : undefined}
