@@ -8,7 +8,7 @@
 import useSWR from 'swr'
 import { api } from '@/lib/api'
 import type { EditImportSummary } from '@/lib/cue-sheet'
-import { duration, timecode } from '@/lib/cue-sheet'
+import { duration, frameToSeconds, timecode } from '@/lib/cue-sheet'
 
 export interface VfxShot {
   key: string
@@ -22,14 +22,53 @@ export interface VfxShot {
   vendor: string
   due_date: string
   notes: string
+  /** Left off the tracker and its exports (for every place it's cut in). */
+  hidden?: boolean
+  /** Handle frames each side for this shot; null: the project's default. */
+  handles?: number | null
+  /** Values of the project's own columns, by key. */
+  extra?: Record<string, string>
+}
+
+/** A column the project added to its tracker. */
+export interface VfxCustomColumn {
+  key: string
+  label: string
 }
 
 export interface VfxList {
   import: EditImportSummary | null
   shots: VfxShot[]
+  columns?: VfxCustomColumn[]
+  /** The project's default handle frames each side. */
+  handles?: number
 }
 
-export type VfxEdit = Partial<Pick<VfxShot, 'description' | 'status' | 'vendor' | 'due_date' | 'notes'>>
+export type VfxEdit = Partial<Pick<VfxShot, 'description' | 'status' | 'vendor' | 'due_date' | 'notes' | 'hidden'>> & {
+  /** -1: back to the project's default. */
+  handles?: number
+  extra?: Record<string, string>
+}
+
+/**
+ * Where to put the playhead for a shot's first frame: half a frame in, so
+ * rounding never lands on the frame before it.
+ */
+export function shotSeconds(frame: number, imp: Pick<EditImportSummary, 'fps' | 'start_frame'>, tcBase?: { fps: number; startFrames: number } | null) {
+  const fps = tcBase?.fps || imp.fps || 24
+  return frameToSeconds(frame, imp, tcBase) + 0.5 / fps
+}
+
+export async function setVfxSettings(projectId: string, change: { columns?: VfxCustomColumn[]; handles?: number }) {
+  return api.put<{ columns: VfxCustomColumn[]; handles: number }>(`/projects/${projectId}/vfx-settings`, change)
+}
+
+/** A shot's handles each side, its cut length, and the frames to pull. */
+export function shotFrames(s: VfxShot, defaultHandles = 8) {
+  const handles = s.handles ?? defaultHandles
+  const cut = s.record_out - s.record_in
+  return { handles, cut, total: cut + 2 * handles, custom: s.handles != null }
+}
 
 /** Status, and the colour its chip takes. */
 export const VFX_STATUSES: { value: string; label: string; className: string }[] = [
@@ -61,12 +100,15 @@ export async function editVfxShot(projectId: string, shotId: string, change: Vfx
 
 export function downloadVfxCsv(name: string, list: VfxList) {
   const fps = list.import?.fps || 24
+  const custom = list.columns ?? []
   const rows = [
-    ['Shot', 'Reel', 'In', 'Out', 'Frames', 'Length', 'Status', 'Vendor', 'Due', 'Description', 'Notes'],
-    ...list.shots.map((s) => [
+    ['Shot', 'Reel', 'In', 'Out', 'Cut frames', 'Length', 'Handles (each side)', 'Total frames', 'Status', 'Vendor', 'Due', 'Description', 'Notes', ...custom.map((c) => c.label)],
+    ...list.shots.filter((s) => !s.hidden).map((s) => [
       s.shot_id, String(s.reel), timecode(s.record_in, fps), timecode(s.record_out, fps),
       String(s.record_out - s.record_in), duration(s.record_out - s.record_in, fps),
+      String(shotFrames(s, list.handles).handles), String(shotFrames(s, list.handles).total),
       statusStyle(s.status).label, s.vendor, s.due_date, s.description, s.notes,
+      ...custom.map((c) => s.extra?.[c.key] ?? ''),
     ]),
   ]
   const csv = rows.map((r) => r.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n')
