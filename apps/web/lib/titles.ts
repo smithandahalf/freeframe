@@ -289,7 +289,7 @@ export async function zip(files: { name: string; blob: Blob }[]): Promise<Blob> 
     local.setUint32(18, data.length, true)
     local.setUint32(22, data.length, true)
     local.setUint16(26, name.length, true)
-    parts.push(local.buffer, name, data)
+    parts.push(local.buffer, name as unknown as BlobPart, data as unknown as BlobPart)
     const cen = new DataView(new ArrayBuffer(46))
     cen.setUint32(0, 0x02014b50, true)
     cen.setUint16(4, 20, true)
@@ -313,7 +313,7 @@ export async function zip(files: { name: string; blob: Blob }[]): Promise<Blob> 
   end.setUint16(10, files.length, true)
   end.setUint32(12, size, true)
   end.setUint32(16, offset, true)
-  return new Blob([...parts, ...central, end.buffer], { type: 'application/zip' })
+  return new Blob([...parts, ...central, end.buffer] as unknown as BlobPart[], { type: 'application/zip' })
 }
 
 // ── API ───────────────────────────────────────────────────────────────────

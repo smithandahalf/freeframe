@@ -230,7 +230,7 @@ LOOKS_SYSTEM = """You design title card looks for a film, from a description.
 Answer JSON only: {"looks": [{"name", "font", "weight", "size", "upper",
 "tracking", "color", "align", "x", "y", "role_font", "role_size",
 "role_color", "role_upper", "stack", "shadow"}]}
-- font and role_font: one of %s.
+- font and role_font: one of FONT_LIST.
 - weight: 300 to 800. size: name height in px on a 1920x1080 frame (24-120).
   role_size likewise (14-60). tracking: letter spacing in em (-0.02 to 0.4).
 - upper / role_upper: true for capitals. color / role_color: #rrggbb.
@@ -238,7 +238,7 @@ Answer JSON only: {"looks": [{"name", "font", "weight", "size", "upper",
   (x 5-95, y 8-92), e.g. lower third left is x 8, y 78.
 - stack: "role_above" (role over names) or "inline" (role, then names on
   one line). shadow: true to keep text readable over picture.
-Give the number of looks asked for, distinct from each other.""" % (", ".join(FONTS),)
+Give the number of looks asked for, distinct from each other.""".replace("FONT_LIST", ", ".join(FONTS))
 
 CHECK_SYSTEM = """You proofread a film's titles and credits list.
 Find things a careful post supervisor would flag:
