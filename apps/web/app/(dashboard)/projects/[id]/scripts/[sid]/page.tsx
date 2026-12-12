@@ -173,7 +173,7 @@ export default function ScreenplayPage({ params }: { params: Promise<{ id: strin
     scheduleSave()
   }
 
-  const els = elements ?? []
+  const els = React.useMemo(() => elements ?? [], [elements])
   const { pageOf, pages } = React.useMemo(() => paginate(els), [els])
   const scenes = React.useMemo(() => sceneNumbers(els), [els])
   const characters = React.useMemo(() => {

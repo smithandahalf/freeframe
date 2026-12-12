@@ -39,7 +39,7 @@ def test_a_written_screenplay_reads_like_a_script():
 
 def test_long_screenplays_break_into_pages():
     doc = {"elements": [_el("action", "A line of action that runs on. " * 4) for _ in range(60)]}
-    assert len(pages(doc)) > 5
+    assert len(pages(doc)) == 4  # 60 x (2 lines + a blank) = 179 lines
 
 
 def test_saving_over_someone_elses_save_is_refused(client, mock_db, auth_headers):
