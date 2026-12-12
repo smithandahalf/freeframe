@@ -52,8 +52,15 @@ def status_body(d: str | None) -> dict:
     # The NAS task says when it last looked, so the page can tell whether
     # it is set up and running.
     seen = _read_json(os.path.join(d, "heartbeat.json"))
+    at = (seen or {}).get("at")
+    recent = False
+    if at:
+        try:
+            recent = (datetime.now(timezone.utc) - datetime.fromisoformat(at.replace("Z", "+00:00"))).total_seconds() < 15 * 60
+        except ValueError:
+            recent = False
     return {"available": True, "pending": pending, "status": status, "log": log,
-            "watcher_seen_at": (seen or {}).get("at")}
+            "watcher_seen_at": at, "watcher_recent": recent}
 
 
 @router.get("/admin/update")

@@ -600,6 +600,7 @@ type UpdateState = {
   status: { state: 'running' | 'done' | 'failed'; started_at: string; finished_at: string | null; commit: string } | null
   log: string[]
   watcher_seen_at?: string | null
+  watcher_recent?: boolean
 }
 
 /** "Update now" (fork): leaves a request the NAS task picks up, then shows
@@ -623,9 +624,10 @@ function UpdateNow({ behind }: { behind: boolean }) {
   const offline = !!loadError
   const busy = !!st?.pending || st?.status?.state === "running"
 
-  if (!st) return null
+  if (!st || typeof st !== "object" || Array.isArray(st)) return null
   const seen = st.watcher_seen_at ? new Date(st.watcher_seen_at) : null
-  const watcherOk = !!seen && Date.now() - seen.getTime() < 15 * 60 * 1000
+  const watcherOk = !!st.watcher_recent
+  const log = Array.isArray(st.log) ? st.log : []
   const finished = st.status?.state === "done" || st.status?.state === "failed"
 
   return (
@@ -673,7 +675,7 @@ function UpdateNow({ behind }: { behind: boolean }) {
             Reload
           </button>
         )}
-        {st.log.length > 0 && (
+        {log.length > 0 && (
           <button type="button" onClick={() => setShowLog((v) => !v)} className="text-accent hover:underline">
             {showLog ? "Hide log" : "Log"}
           </button>
@@ -681,7 +683,7 @@ function UpdateNow({ behind }: { behind: boolean }) {
       </div>
       {error && <p className="mt-2 text-status-error">{error}</p>}
       {showLog && (
-        <pre className="mt-2 max-h-64 overflow-auto rounded bg-bg-primary p-2 text-[11px] text-text-secondary">{st.log.join("\n")}</pre>
+        <pre className="mt-2 max-h-64 overflow-auto rounded bg-bg-primary p-2 text-[11px] text-text-secondary">{log.join("\n")}</pre>
       )}
       {!st.available || !watcherOk ? (
         <div className="mt-2 space-y-1 text-text-tertiary">
