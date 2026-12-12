@@ -56,7 +56,7 @@ export function CuePanel({
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex flex-wrap items-center gap-2 px-4 pb-2">
         <p className="min-w-0 flex-1 truncate text-xs text-text-tertiary" title={imp.file_name}>
-          {sheet!.cues.length} cues · {imp.reels.length || 1} reel{imp.reels.length === 1 ? '' : 's'} · {imp.file_name}
+          {sheet!.cues.filter((c) => !c.hidden).length} cues · {imp.reels.length || 1} reel{imp.reels.length === 1 ? '' : 's'} · {imp.file_name}
         </p>
         <Link
           href={`/projects/${projectId}/assets/${assetId}/cue-sheet`}
@@ -72,7 +72,7 @@ export function CuePanel({
         </div>
       )}
       <ul className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
-        {sheet!.cues.map((c) => (
+        {sheet!.cues.filter((c) => !c.hidden).map((c) => (
           <li key={c.id}>
             <button
               type="button"

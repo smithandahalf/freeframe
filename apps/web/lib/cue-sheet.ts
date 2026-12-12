@@ -38,6 +38,8 @@ export interface Cue {
   usage: string
   notes: string
   needs_review: boolean
+  /** Taken off the sheet by hand: no cue number, left out of exports. */
+  hidden: boolean
   title: string
   composer: string
   publisher: string
@@ -48,12 +50,15 @@ export interface Cue {
 export interface CueSheet {
   import: EditImportSummary | null
   cues: Cue[]
+  /** Music hidden everywhere in the project that this cut uses. */
+  hidden?: string[]
 }
 
 /** Fields of a cue that can be edited. Title to licence belong to the music
  *  (every use of it changes); usage and notes to this cue. */
-export type CueEdit = Partial<Pick<Cue, 'usage' | 'notes' | 'title' | 'composer' | 'publisher' | 'pro' | 'license_status'>>
+export type CueEdit = Partial<Pick<Cue, 'usage' | 'notes' | 'title' | 'composer' | 'publisher' | 'pro' | 'license_status' | 'hidden'>>
 
+/** Cue sheet usage codes (how the music is heard), as PROs and studios list them. */
 export const USAGES = [
   ['', '—'],
   ['BI', 'BI · Background instrumental'],
@@ -89,6 +94,11 @@ export async function editCue(assetId: string, cueId: string, change: CueEdit): 
   return api.patch<{ cues: Cue[] }>(`/assets/${assetId}/cues/${cueId}`, change)
 }
 
+/** Leave a piece of music off the sheet in every cut of the project, or put it back. */
+export async function hideMusic(assetId: string, sourceName: string, hidden: boolean): Promise<CueSheet> {
+  return api.put<CueSheet>(`/assets/${assetId}/music-hidden`, { source_name: sourceName, hidden })
+}
+
 export function timecode(frame: number, fps: number): string {
   const f = Math.max(0, Math.round(frame))
   const n = Math.max(1, Math.round(fps))
@@ -121,7 +131,7 @@ export function downloadCueSheetCsv(name: string, sheet: CueSheet) {
   const fps = sheet.import?.fps || 24
   const rows = [
     ['Cue', 'Reel', 'Title', 'Composer', 'Publisher', 'PRO', 'Usage', 'In', 'Out', 'Duration', 'Licence', 'Source', 'Notes'],
-    ...sheet.cues.map((c) => [
+    ...sheet.cues.filter((c) => !c.hidden).map((c) => [
       c.cue_number, String(c.reel), c.title, c.composer, c.publisher, c.pro, c.usage,
       timecode(c.record_in, fps), timecode(c.record_out, fps), duration(c.record_out - c.record_in, fps),
       c.license_status, c.source_name, c.notes,

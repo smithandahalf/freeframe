@@ -65,6 +65,9 @@ class MusicSource(Base):
     pro: Mapped[str] = mapped_column(String(200), nullable=False, default="")
     license_status: Mapped[str] = mapped_column(String(100), nullable=False, default="")
     notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: Left off the cue sheet (a temp track, a sound effect on a music
+    #: track…), in every cut of the project, until shown again.
+    hidden: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
 
@@ -85,6 +88,9 @@ class MusicCue(Base):
     notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
     #: The AAF gave no real music name (a mixdown or a sub-sequence).
     needs_review: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    #: Taken off the sheet by hand (fork). Kept, so it can be put back, and
+    #: carried to the same use in the next import; gets no cue number.
+    hidden: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
 
 class VfxShotInfo(Base):

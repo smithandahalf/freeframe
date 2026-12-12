@@ -8,7 +8,8 @@
 import * as React from 'react'
 import Link from 'next/link'
 import useSWR from 'swr'
-import { AlertTriangle, ArrowLeft, Download, Play, Printer } from 'lucide-react'
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
+import { AlertTriangle, ArrowLeft, Download, Eye, EyeOff, MoreHorizontal, Play, Printer } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import { effectiveProjectRole } from '@/lib/project-role'
 import { useAuthStore } from '@/stores/auth-store'
@@ -21,6 +22,7 @@ import {
   duration,
   editCue,
   frameToSeconds,
+  hideMusic,
   timecode,
   useCueSheet,
   type Cue,
@@ -69,8 +71,20 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
     }
   }
 
+  const setMusicHidden = async (source: string, hidden: boolean) => {
+    setError(null)
+    try {
+      const next = await hideMusic(assetId, source, hidden)
+      void mutate(next, { revalidate: false })
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Couldn't change that")
+    }
+  }
+
   const reels = imp ? Array.from(new Set(sheet!.cues.map((c) => c.reel))).sort((a, b) => a - b) : []
-  const cues = (sheet?.cues ?? []).filter((c) => reel === 'all' || c.reel === reel)
+  const cues = (sheet?.cues ?? []).filter((c) => !c.hidden && (reel === 'all' || c.reel === reel))
+  const hiddenCues = (sheet?.cues ?? []).filter((c) => c.hidden)
+  const hiddenMusic = sheet?.hidden ?? []
   const totalFrames = cues.reduce((n, c) => n + (c.record_out - c.record_in), 0)
   const viewerHref = `/projects/${projectId}/assets/${assetId}`
   // What has been typed before, offered as you type (composer, publisher, PRO).
@@ -108,7 +122,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
           {asset?.name ?? ''}
           {imp && (
             <>
-              {' '}· {imp.sequence_name} · {sheet!.cues.length} cues · total {duration(totalFrames, fps)}
+              {' '}· {imp.sequence_name} · {sheet!.cues.filter((c) => !c.hidden).length} cues · total {duration(totalFrames, fps)}
               {reel !== 'all' && ` (reel ${reel})`}
             </>
           )}
@@ -155,12 +169,12 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
 
         {imp && (
           <div className="mt-4 overflow-x-auto rounded-xl border border-border">
-            <table className="table-fixed border-collapse text-sm" style={{ width: cols.total + 48 }}>
+            <table className="table-fixed border-collapse text-sm" style={{ width: cols.total + 80 }}>
               <colgroup>
                 {(Object.keys(CUE_COLUMNS) as CueColumn[]).map((k) => (
                   <col key={k} style={{ width: cols.widths[k] }} />
                 ))}
-                <col style={{ width: 48 }} />
+                <col style={{ width: 80 }} />
               </colgroup>
               <thead>
                 <tr className="bg-bg-secondary text-left text-[11px] uppercase tracking-wider text-text-tertiary">
@@ -201,14 +215,49 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
                       <Pick value={c.license_status} options={LICENCES.map((v) => [v, v || '—', v || '—'])} disabled={!canEdit} onSave={(v) => save(c, { license_status: v })} />
                     </td>
                     <td className="px-1 py-1"><Cell value={c.notes} disabled={!canEdit} onSave={(v) => save(c, { notes: v })} /></td>
-                    <td className="px-2 py-2 print:hidden">
-                      <Link
-                        href={`${viewerHref}?t=${frameToSeconds(c.record_in, imp).toFixed(3)}`}
-                        title="Play from this cue"
-                        className="inline-flex h-7 w-7 items-center justify-center rounded-md text-text-tertiary hover:bg-bg-hover hover:text-text-primary"
-                      >
-                        <Play className="h-3.5 w-3.5" />
-                      </Link>
+                    <td className="px-1 py-2 print:hidden">
+                      <div className="flex items-center">
+                        <Link
+                          href={`${viewerHref}?t=${frameToSeconds(c.record_in, imp).toFixed(3)}`}
+                          title="Play from this cue"
+                          className="inline-flex h-7 w-7 items-center justify-center rounded-md text-text-tertiary hover:bg-bg-hover hover:text-text-primary"
+                        >
+                          <Play className="h-3.5 w-3.5" />
+                        </Link>
+                        {canEdit && (
+                          <DropdownMenu.Root>
+                            <DropdownMenu.Trigger asChild>
+                              <button
+                                type="button"
+                                aria-label={`${c.cue_number} menu`}
+                                className="inline-flex h-7 w-7 items-center justify-center rounded-md text-text-tertiary hover:bg-bg-hover hover:text-text-primary"
+                              >
+                                <MoreHorizontal className="h-3.5 w-3.5" />
+                              </button>
+                            </DropdownMenu.Trigger>
+                            <DropdownMenu.Portal>
+                              <DropdownMenu.Content
+                                align="end"
+                                sideOffset={4}
+                                className="z-50 min-w-[240px] rounded-xl border border-white/10 bg-[#1a1a1f] p-1 text-sm shadow-2xl"
+                              >
+                                <DropdownMenu.Item
+                                  onSelect={() => save(c, { hidden: true })}
+                                  className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-text-primary outline-none data-[highlighted]:bg-white/5"
+                                >
+                                  <EyeOff className="h-4 w-4 text-text-tertiary" /> Hide this cue
+                                </DropdownMenu.Item>
+                                <DropdownMenu.Item
+                                  onSelect={() => setMusicHidden(c.source_name, true)}
+                                  className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-text-primary outline-none data-[highlighted]:bg-white/5"
+                                >
+                                  <EyeOff className="h-4 w-4 text-text-tertiary" /> Hide all uses of this music
+                                </DropdownMenu.Item>
+                              </DropdownMenu.Content>
+                            </DropdownMenu.Portal>
+                          </DropdownMenu.Root>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -216,6 +265,34 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
             </table>
           </div>
         )}
+        {imp && canEdit && (hiddenCues.length > 0 || hiddenMusic.length > 0) && (
+          <details className="mt-4 rounded-xl border border-border bg-bg-secondary/40 px-4 py-3 print:hidden">
+            <summary className="cursor-pointer text-sm text-text-secondary">
+              Hidden ({hiddenCues.length + hiddenMusic.length})
+            </summary>
+            <ul className="mt-3 space-y-1">
+              {hiddenMusic.map((name) => (
+                <li key={`m-${name}`} className="flex items-center gap-3 text-sm">
+                  <span className="min-w-0 flex-1 truncate text-text-primary" title={name}>{name}</span>
+                  <span className="text-xs text-text-tertiary">every use, all cuts</span>
+                  <button type="button" onClick={() => setMusicHidden(name, false)} className="inline-flex items-center gap-1 text-xs text-accent hover:underline">
+                    <Eye className="h-3.5 w-3.5" /> Show
+                  </button>
+                </li>
+              ))}
+              {hiddenCues.map((c) => (
+                <li key={c.id} className="flex items-center gap-3 text-sm">
+                  <span className="min-w-0 flex-1 truncate text-text-primary" title={c.source_name}>{c.title || c.source_name}</span>
+                  <span className="font-mono text-xs text-text-tertiary">{timecode(c.record_in, fps)}</span>
+                  <button type="button" onClick={() => save(c, { hidden: false })} className="inline-flex items-center gap-1 text-xs text-accent hover:underline">
+                    <Eye className="h-3.5 w-3.5" /> Show
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+
         {imp && (
           <p className="mt-3 text-xs text-text-tertiary print:hidden">
             Title, composer, publisher, PRO and licence apply to every use of that music in this project. Usage and notes
