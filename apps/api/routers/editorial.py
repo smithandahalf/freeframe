@@ -224,6 +224,7 @@ def _summary(imp: Optional[EditImport]) -> Optional[dict]:
         "tracks": imp.tracks or [],
         "shot_count": len(imp.shots or []),
         "updated_at": imp.updated_at.isoformat() if imp.updated_at else None,
+        "frame_offset": getattr(imp, "frame_offset", None),
     }
 
 
@@ -302,6 +303,8 @@ async def import_aaf(
     imp.tracks = tracks
     imp.uses = data.uses
     imp.shots = data.shots
+    # A new export may sit differently: check the picture again.
+    imp.frame_offset = None
     db.add(EditImportSnapshot(
         project_id=asset.project_id, asset_id=asset.id, version_id=_latest_version_id(db, asset.id),
         file_name=imp.file_name, sequence_name=imp.sequence_name, fps=imp.fps, start_frame=imp.start_frame,
@@ -499,6 +502,7 @@ def vfx_payload(db: Session, asset: Asset) -> dict:
         return {"import": None, "shots": [], "columns": columns, "handles": handles}
     vfx = [t["name"] for t in imp.tracks if t.get("vfx")]
     shots = aaf_import.build_shots(imp.shots or [], imp.reels or [], vfx)
+    hidden_here = {int(x) for x in (getattr(imp, "hidden_shots", None) or [])}
     ids = {s["shot_id"] for s in shots}
     info = {}
     if ids:
@@ -515,7 +519,9 @@ def vfx_payload(db: Session, asset: Asset) -> dict:
             "key": f"{i}",
             **s,
             **{f: (getattr(r, f) if r else "") for f in VFX_FIELDS},
-            "hidden": bool(r.hidden) if r else False,
+            "hidden": (bool(r.hidden) if r else False) or s["record_in"] in hidden_here,
+            # Hidden everywhere (the shot) or just here (this place).
+            "hidden_everywhere": bool(r.hidden) if r else False,
             "handles": r.handles if r else None,
             "extra": dict(r.extra or {}) if r else {},
         })
@@ -689,6 +695,8 @@ def history_vfx(
 
 def history_vfx_payload(db: Session, snap: EditImportSnapshot, asset: Asset) -> dict:
     shots = _snap_shots(snap)
+    imp_here = db.query(EditImport).filter(EditImport.asset_id == asset.id).first()
+    hidden_here = {int(x) for x in (getattr(imp_here, "hidden_shots", None) or [])} if isinstance(imp_here, EditImport) else set()
     ids = {s["shot_id"] for s in shots}
     info = {}
     if ids:
@@ -705,7 +713,7 @@ def history_vfx_payload(db: Session, snap: EditImportSnapshot, asset: Asset) -> 
         rows.append({
             "key": f"{i}", **s,
             **{f: (getattr(r, f) if r else "") for f in VFX_FIELDS},
-            "hidden": bool(r.hidden) if r else False,
+            "hidden": (bool(r.hidden) if r else False) or s["record_in"] in hidden_here,
             "handles": r.handles if r else None,
             "extra": dict(r.extra or {}) if r else {},
         })
@@ -782,7 +790,7 @@ def shared_vfx_rows(db: Session, asset: Asset, imp: EditImport) -> list[dict]:
     out = []
     for s in shots:
         r = info.get(s["shot_id"])
-        if r is not None and r.hidden:
+        if (r is not None and r.hidden) or s["record_in"] in {int(x) for x in (getattr(imp, "hidden_shots", None) or [])}:
             continue
         out.append({
             "shot_id": s["shot_id"], "reel": s["reel"], "record_in": s["record_in"], "record_out": s["record_out"],
@@ -820,3 +828,60 @@ def share_editorial(
         "cues": shared_cue_rows(db, asset) if want_cues else None,
         "shots": shared_vfx_rows(db, asset, imp) if want_vfx else None,
     }
+
+
+
+class HideShot(BaseModel):
+    record_in: int
+    hidden: bool = True
+
+
+@router.put("/assets/{asset_id}/vfx-hidden")
+def hide_shot_here(
+    asset_id: uuid.UUID,
+    body: HideShot,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Hide (or show) one place a VFX shot is cut in, in this cut only (fork).
+    Other places the same shot ID is cut in stay as they are."""
+    asset = _asset(db, asset_id, current_user, editor=True)
+    imp = db.query(EditImport).filter(EditImport.asset_id == asset.id).first()
+    if imp is None:
+        raise HTTPException(status_code=404, detail="Import an AAF first")
+    here = [int(x) for x in (imp.hidden_shots or [])]
+    label = next((s for s in (imp.shots or []) if int(s.get("in", -1)) == body.record_in), None)
+    shot_id = ((label or {}).get("text") or "").strip().split("\n", 1)[0] or str(body.record_in)
+    if body.hidden and body.record_in not in here:
+        here.append(body.record_in)
+    elif not body.hidden:
+        here = [x for x in here if x != body.record_in]
+    log_change(db, asset.project_id, "vfx", shot_id, f"hidden at {aaf_import.timecode(body.record_in, imp.fps or 24)}",
+               str(not body.hidden), str(body.hidden), Who.member(current_user))
+    imp.hidden_shots = here
+    db.commit()
+    return {"hidden_shots": here}
+
+
+
+class FrameOffset(BaseModel):
+    #: Frames the picture runs late against the AAF; null: check again.
+    frames: Optional[int] = Field(default=None, ge=-12, le=12)
+
+
+@router.put("/assets/{asset_id}/frame-offset")
+def set_frame_offset(
+    asset_id: uuid.UUID,
+    body: FrameOffset,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """How many frames this cut's picture is off the AAF (fork), for every
+    preview, the VFX tab and the music previews."""
+    asset = _asset(db, asset_id, current_user, editor=True)
+    imp = db.query(EditImport).filter(EditImport.asset_id == asset.id).first()
+    if imp is None:
+        raise HTTPException(status_code=404, detail="Import an AAF first")
+    imp.frame_offset = body.frames
+    db.commit()
+    return {"frame_offset": imp.frame_offset}

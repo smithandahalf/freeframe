@@ -25,6 +25,8 @@ export interface EditImportSummary {
   start_frame: number
   reels: { reel: number; frame: number }[]
   tracks: EditTrack[]
+  /** Frames the picture runs late against the AAF (fork); null: not checked. */
+  frame_offset?: number | null
   shot_count: number
   updated_at: string | null
 }

@@ -4,7 +4,8 @@
  * A quick look at one VFX shot (fork), over the tracker: plays the shot from
  * its first frame to its last, then stops or loops. Replay, loop, previous /
  * next shot; Esc or a click outside closes it.
- * Keys: Space play/pause, R replay, L loop, M sound, ←/→ previous/next shot.
+ * Keys: Space closes (as it opens), click or K play/pause, ←/→ a frame back /
+ * forward, ↑/↓ previous / next shot, R replay, L loop, M sound.
  */
 import * as React from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
@@ -31,7 +32,7 @@ export interface PreviewShot {
 export function ShotPreview({
   assetId,
   versionId,
-  shot,
+  shot: givenShot,
   onPrev,
   onNext,
   onClose,
@@ -39,6 +40,8 @@ export function ShotPreview({
   origin = null,
   pad = 0,
   note = 'Cut length · no handles',
+  offset = 0,
+  onOffset,
 }: {
   assetId: string
   versionId: string | undefined
@@ -51,6 +54,10 @@ export function ShotPreview({
   pad?: number
   /** The line under the time. */
   note?: string
+  /** Frames the picture runs late against the AAF (picture sync). */
+  offset?: number
+  /** Change it (editors); without it the Sync buttons don't show. */
+  onOffset?: (frames: number) => void
   onPrev?: () => void
   onNext?: () => void
   onClose: () => void
@@ -74,8 +81,19 @@ export function ShotPreview({
       return false
     }
   })
-  const [time, setTime] = React.useState(shot.start)
+  const [time, setTime] = React.useState(givenShot.start)
   const loopRef = React.useRef(loop)
+  // A per-video nudge (frames) when picture and AAF disagree.
+  const nudge = offset
+  const f1 = 1 / (fps || 24)
+  const shot = React.useMemo(
+    () => ({ ...givenShot, start: givenShot.start + nudge * f1, end: givenShot.end + nudge * f1 }),
+    [givenShot, nudge, f1],
+  )
+  const changeNudge = (by: number) => {
+    onOffset?.(Math.max(-12, Math.min(12, nudge + by)))
+    setTimeout(() => begin(), 50)
+  }
   const shotRef = React.useRef(shot)
   React.useEffect(() => {
     loopRef.current = loop
@@ -197,15 +215,41 @@ export function ShotPreview({
     }
   }
 
+  // A frame back or forward (paused), kept within what the preview plays.
+  const stepFrame = (by: number) => {
+    const v = videoRef.current
+    if (!v) return
+    v.pause()
+    const f = 1 / (fps || 24)
+    const first = Math.max(0, shotRef.current.start - f / 2 - padRef.current)
+    const last = shotRef.current.end - f + padRef.current
+    // Land mid-frame so rounding never shows the neighbour.
+    const cur = Math.round((v.currentTime - f / 2) / f) * f + f / 2
+    v.currentTime = Math.min(last + f / 2, Math.max(first + f / 2, cur + by * f))
+    v.style.opacity = '1'
+  }
+
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === ' ') {
       e.preventDefault()
-      toggle()
-    } else if (e.key === 'r' || e.key === 'R') replay()
+      onClose()
+    } else if (e.key === 'k' || e.key === 'K') toggle()
+    else if (e.key === 'r' || e.key === 'R') replay()
     else if (e.key === 'l' || e.key === 'L') toggleLoop()
     else if (e.key === 'm' || e.key === 'M') toggleMuted()
-    else if (e.key === 'ArrowLeft' && onPrev) onPrev()
-    else if (e.key === 'ArrowRight' && onNext) onNext()
+    else if (e.key === 'ArrowUp' && onPrev) {
+      e.preventDefault()
+      onPrev()
+    } else if (e.key === 'ArrowDown' && onNext) {
+      e.preventDefault()
+      onNext()
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault()
+      stepFrame(-1)
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault()
+      stepFrame(1)
+    }
   }
 
   const progress = Math.max(0, Math.min(1, (time - start) / length))
@@ -254,10 +298,10 @@ export function ShotPreview({
             )}
           </div>
           <div className="flex items-center gap-1 px-3 py-2">
-            <button type="button" className={iconBtn} onClick={onPrev} disabled={!onPrev} title="Previous shot (←)">
+            <button type="button" className={iconBtn} onClick={onPrev} disabled={!onPrev} title="Previous shot (↑)">
               <ChevronLeft className="h-4 w-4" />
             </button>
-            <button type="button" className={iconBtn} onClick={toggle} title="Play / pause (Space)">
+            <button type="button" className={iconBtn} onClick={toggle} title="Play / pause (click the picture, or K)">
               {player.isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
             </button>
             <button type="button" className={iconBtn} onClick={replay} title="Replay (R)">
@@ -272,7 +316,7 @@ export function ShotPreview({
             >
               <Repeat className="h-4 w-4" />
             </button>
-            <button type="button" className={iconBtn} onClick={onNext} disabled={!onNext} title="Next shot (→)">
+            <button type="button" className={iconBtn} onClick={onNext} disabled={!onNext} title="Next shot (↓)">
               <ChevronRight className="h-4 w-4" />
             </button>
             <button
@@ -284,6 +328,14 @@ export function ShotPreview({
             >
               {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
             </button>
+            {onOffset && <span
+              className="ml-2 inline-flex items-center gap-0.5 rounded-md bg-white/5 px-1 text-[11px] text-text-tertiary"
+              title="Picture sync for this cut (found by looking at the cuts; nudge it if it's off). Applies to every preview and the VFX tab."
+            >
+              <button type="button" onClick={() => changeNudge(-1)} className="rounded px-1 hover:bg-white/10 hover:text-text-primary">−1f</button>
+              <span className={cn('w-14 text-center', nudge !== 0 && 'text-amber-300')}>Sync {nudge > 0 ? '+' : ''}{nudge}f</span>
+              <button type="button" onClick={() => changeNudge(1)} className="rounded px-1 hover:bg-white/10 hover:text-text-primary">+1f</button>
+            </span>}
             <span className="ml-auto text-right font-mono text-xs text-text-tertiary">
               {Math.max(0, time - start).toFixed(1)}s / {length.toFixed(1)}s
               {shot.frames !== undefined && <span className="ml-1.5">· {shot.frames}f</span>}

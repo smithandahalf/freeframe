@@ -34,7 +34,7 @@ import {
 } from '@/lib/cue-sheet'
 import { cn } from '@/lib/utils'
 import { ShotPreview } from '@/components/editorial/shot-preview'
-import { shotSeconds } from '@/lib/vfx'
+import { shotSeconds, useSourceBase } from '@/lib/vfx'
 import { originOf, type ZoomOrigin } from '@/lib/zoom-origin'
 import { ResizableTh, useTableColumns } from '@/lib/table-columns'
 
@@ -111,6 +111,17 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
   const [preview, setPreview] = React.useState<number | null>(null)
   const [previewOrigin, setPreviewOrigin] = React.useState<ZoomOrigin>(null)
   const [picked, setPicked] = React.useState<string | null>(null)
+  const sourceBase = useSourceBase(mediaAsset, mediaVersion)
+  React.useEffect(() => {
+    if (!picked) return
+    function onDown(e: MouseEvent) {
+      const t = e.target as HTMLElement
+      if (t.closest('[data-cue-row], [role="dialog"], [role="menu"], [role="listbox"]')) return
+      setPicked(null)
+    }
+    document.addEventListener('mousedown', onDown)
+    return () => document.removeEventListener('mousedown', onDown)
+  }, [picked])
   const openPreview = (i: number, from?: Element | null) => {
     setPreviewOrigin(originOf(from ?? document.querySelector(`[data-cue-row="${i}"]`)))
     setPreview(i)
@@ -143,8 +154,8 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
     )
 
   return (
-    <div className="ff-cue-sheet absolute inset-0 overflow-auto bg-bg-primary">
-      <div className="mx-auto max-w-[1600px] px-6 py-5">
+    <div className="ff-cue-sheet absolute inset-0 flex flex-col bg-bg-primary print:static print:block">
+      <div className="mx-auto flex min-h-0 w-full max-w-[1600px] flex-1 flex-col px-6 py-5 print:block">
         <div className="mb-4 flex flex-wrap items-center gap-3 print:hidden">
           <Link href={viewerHref} className="inline-flex items-center gap-1.5 text-sm text-text-secondary hover:text-text-primary">
             <ArrowLeft className="h-4 w-4" /> Back to video
@@ -227,7 +238,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
         )}
 
         {imp && (
-          <div className="mt-4 overflow-x-auto rounded-xl border border-border">
+          <div className="mt-4 min-h-[12rem] flex-1 overflow-auto rounded-xl border border-border print:overflow-visible">
             <table className="table-fixed border-collapse text-sm" style={{ width: cols.total + 80 }}>
               <colgroup>
                 <col style={{ width: 80 }} />
@@ -235,7 +246,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
                   <col key={k} style={{ width: cols.widths[k] }} />
                 ))}
               </colgroup>
-              <thead>
+              <thead className="sticky top-0 z-10 print:static">
                 <tr className="bg-bg-secondary text-left text-[11px] uppercase tracking-wider text-text-tertiary">
                   <th className="print:hidden" />
                   {(Object.keys(CUE_COLUMNS) as CueColumn[]).map((k) => (
@@ -257,7 +268,8 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
                     data-cue-row={i}
                     onClick={(e) => {
                       const t = e.target as HTMLElement
-                      if (t.closest('input, textarea, select, button, a')) return
+                      if (t.closest('button, a')) return
+                      if (!t.closest('input, textarea, select')) (document.activeElement as HTMLElement | null)?.blur?.()
                       setPicked(c.id)
                     }}
                     onDoubleClick={(e) => {
@@ -386,6 +398,15 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
           versionId={mediaVersion}
           fps={fps}
           pad={5}
+          offset={imp.frame_offset ?? 0}
+          onOffset={
+            canEdit
+              ? async (n) => {
+                  void mutate((cur) => (cur && cur.import ? { ...cur, import: { ...cur.import, frame_offset: n } } : cur), { revalidate: false })
+                  await api.put(`/assets/${assetId}/frame-offset`, { frames: n }).catch(() => {})
+                }
+              : undefined
+          }
           note="Cue · 5 s either side"
           origin={previewOrigin}
           shot={{
@@ -394,8 +415,8 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
             subtitle: [previewCue.composer, `${timecode(previewCue.record_in, fps)} · ${duration(previewCue.record_out - previewCue.record_in, fps)}`]
               .filter(Boolean)
               .join(' · '),
-            start: shotSeconds(previewCue.record_in, imp),
-            end: frameToSeconds(previewCue.record_out, imp),
+            start: shotSeconds(previewCue.record_in, imp, sourceBase),
+            end: frameToSeconds(previewCue.record_out, imp, sourceBase),
           }}
           onPrev={preview! > 0 ? () => setPreview(preview! - 1) : undefined}
           onNext={preview! < cues.length - 1 ? () => setPreview(preview! + 1) : undefined}

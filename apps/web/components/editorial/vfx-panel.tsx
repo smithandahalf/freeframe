@@ -77,7 +77,7 @@ export function VfxPanel({
       <ul className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
         {shots.map((s) => {
           const a = frameToSeconds(s.record_in, imp, tcBase)
-          const go = shotSeconds(s.record_in, imp, tcBase)
+          const go = shotSeconds(s.record_in, imp, tcBase) + (imp.frame_offset ?? 0) / (tcBase?.fps || fps)
           const b = frameToSeconds(s.record_out, imp, tcBase)
           const on = playheadTime >= a && playheadTime < b
           const st = statusStyle(s.status)

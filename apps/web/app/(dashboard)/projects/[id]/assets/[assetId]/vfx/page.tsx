@@ -25,6 +25,8 @@ import {
 } from '@/lib/vfx'
 import { ShotPreview } from '@/components/editorial/shot-preview'
 import { originOf, type ZoomOrigin } from '@/lib/zoom-origin'
+import { useSourceBase } from '@/lib/vfx'
+import { PictureSync } from '@/components/editorial/sync-check'
 import { ChangeBadge, ChangesSummary, CutPicker, OlderCutBanner, passesChange } from '@/components/editorial/cut-history'
 import type { ChangeKind } from '@/lib/edit-history'
 import type { VfxList } from '@/lib/vfx'
@@ -91,6 +93,19 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
   const [previewOrigin, setPreviewOrigin] = React.useState<ZoomOrigin>(null)
   // A row picked by clicking it (outside its fields); Space previews it.
   const [picked, setPicked] = React.useState<string | null>(null)
+  // The picture's own start timecode, as the viewer uses it (fork).
+  const sourceBase = useSourceBase(mediaAsset, mediaVersion)
+  // Click anywhere outside the rows to let go of the picked one.
+  React.useEffect(() => {
+    if (!picked) return
+    function onDown(e: MouseEvent) {
+      const t = e.target as HTMLElement
+      if (t.closest('[data-shot-row], [role="dialog"], [role="menu"], [role="listbox"]')) return
+      setPicked(null)
+    }
+    document.addEventListener('mousedown', onDown)
+    return () => document.removeEventListener('mousedown', onDown)
+  }, [picked])
   const openPreview = (i: number, from?: Element | null) => {
     setPreviewOrigin(originOf(from ?? document.querySelector(`[data-shot-row="${i}"]`)))
     setPreview(i)
@@ -135,6 +150,31 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
       await editVfxShot(projectId, shot.shot_id, change)
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Couldn't save that change")
+      void mutate()
+    }
+  }
+
+  // Picture sync for this cut (frames the picture runs late).
+  const saveOffset = async (frames: number) => {
+    void mutate((cur) => (cur && cur.import ? { ...cur, import: { ...cur.import, frame_offset: frames } } : cur), { revalidate: false })
+    try {
+      await api.put(`/assets/${assetId}/frame-offset`, { frames })
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Couldn't save picture sync")
+    }
+  }
+
+  // Hide or show one place a shot is cut in, in this cut only.
+  const hideHere = async (shot: VfxShot, hidden: boolean) => {
+    setError(null)
+    void mutate(
+      (cur) => cur && { ...cur, shots: cur.shots.map((x) => (x.key === shot.key ? { ...x, hidden } : x)) },
+      { revalidate: false },
+    )
+    try {
+      await api.put(`/assets/${assetId}/vfx-hidden`, { record_in: shot.record_in, hidden })
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Couldn't change that")
       void mutate()
     }
   }
@@ -195,7 +235,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
   })
 
   const cell = (s: VfxShot, k: string) => {
-    const at = frameToSeconds(s.record_in, imp!)
+    const at = frameToSeconds(s.record_in, imp!, sourceBase)
     const st = statusStyle(s.status)
     const fr = shotFrames(s, defaultHandles)
     switch (k) {
@@ -214,7 +254,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
               <VfxThumb
                 assetId={mediaAsset}
                 versionId={mediaVersion}
-                seconds={Math.min(frameToSeconds(s.record_out, imp!), at + 0.5)}
+                seconds={Math.min(frameToSeconds(s.record_out, imp!, sourceBase), at + 0.5)}
                 className="aspect-video w-full"
               />
             </button>
@@ -330,8 +370,8 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
   }
 
   return (
-    <div className="ff-cue-sheet absolute inset-0 overflow-auto bg-bg-primary">
-      <div className="mx-auto max-w-[1600px] px-6 py-5">
+    <div className="ff-cue-sheet absolute inset-0 flex flex-col bg-bg-primary print:static print:block">
+      <div className="mx-auto flex min-h-0 w-full max-w-[1600px] flex-1 flex-col px-6 py-5 print:block">
         <div className="mb-4 flex flex-wrap items-center gap-3 print:hidden">
           <Link href={viewerHref} className="inline-flex items-center gap-1.5 text-sm text-text-secondary hover:text-text-primary">
             <ArrowLeft className="h-4 w-4" /> Back to video
@@ -372,6 +412,19 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
           {asset?.name ?? ''}
           {imp && ` · ${visibleShots.length} shot${visibleShots.length === 1 ? '' : 's'} · ${defaultHandles}-frame handles`}
         </p>
+        {imp && !cutId && (
+          <div className="mt-1">
+            <PictureSync
+              assetId={assetId}
+              versionId={mediaVersion}
+              cuts={(list?.shots ?? []).map((x) => frameToSeconds(x.record_in, imp, sourceBase))}
+              fps={sourceBase?.fps || fps}
+              offset={imp.frame_offset ?? null}
+              canEdit={canEdit}
+              onSave={saveOffset}
+            />
+          </div>
+        )}
         {error && <p className="mt-3 text-sm text-status-error print:hidden">{error}</p>}
         {cutId && list?.cut && <OlderCutBanner cut={list.cut} currentHref={`/projects/${projectId}/assets/${assetId}/vfx`} />}
         {imp && (
@@ -452,7 +505,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
         </datalist>
 
         {imp && (
-          <div className="mt-4 overflow-x-auto rounded-xl border border-border">
+          <div className="mt-4 min-h-[12rem] flex-1 overflow-auto rounded-xl border border-border print:overflow-visible">
             <table className="table-fixed border-collapse text-sm" style={{ width: tableWidth }}>
               <colgroup>
                 <col style={{ width: PLAY_W }} />
@@ -460,7 +513,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
                   <col key={k} style={{ width: cols.widths[k] ?? CUSTOM_WIDTH }} />
                 ))}
               </colgroup>
-              <thead>
+              <thead className="sticky top-0 z-10 print:static">
                 <tr className="bg-bg-secondary text-left text-[11px] uppercase tracking-wider text-text-tertiary">
                   <th className="print:hidden" />
                   {shown.map((k) => (
@@ -482,7 +535,8 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
                     data-shot-row={i}
                     onClick={(e) => {
                       const t = e.target as HTMLElement
-                      if (t.closest('input, textarea, select, button, a')) return
+                      if (t.closest('button, a')) return
+                      if (!t.closest('input, textarea, select')) (document.activeElement as HTMLElement | null)?.blur?.()
                       setPicked(s.key)
                     }}
                     onDoubleClick={(e) => {
@@ -510,8 +564,8 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
                       {canEdit && (
                         <button
                           type="button"
-                          onClick={() => save(s, { hidden: !s.hidden })}
-                          title={s.hidden ? 'Show this shot again' : 'Hide this shot (everywhere it is cut in)'}
+                          onClick={() => (s.hidden_everywhere ? save(s, { hidden: false }) : hideHere(s, !s.hidden))}
+                          title={s.hidden ? 'Show it again' : 'Hide this one (other places this shot is cut in stay)'}
                           className="inline-flex h-7 w-7 items-center justify-center rounded-md text-text-tertiary hover:bg-bg-hover hover:text-text-primary"
                         >
                           {s.hidden ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
@@ -542,12 +596,14 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
             subtitle: [previewShot.description, `${timecode(previewShot.record_in, fps)} · ${previewShot.record_out - previewShot.record_in}f`]
               .filter(Boolean)
               .join(' · '),
-            start: shotSeconds(previewShot.record_in, imp),
-            end: frameToSeconds(previewShot.record_out, imp),
+            start: shotSeconds(previewShot.record_in, imp, sourceBase),
+            end: frameToSeconds(previewShot.record_out, imp, sourceBase),
             frames: previewShot.record_out - previewShot.record_in,
           }}
           fps={fps}
           origin={previewOrigin}
+          offset={imp.frame_offset ?? 0}
+          onOffset={canEdit ? (n) => void saveOffset(n) : undefined}
           onPrev={preview! > 0 ? () => setPreview(preview! - 1) : undefined}
           onNext={preview! < shots.length - 1 ? () => setPreview(preview! + 1) : undefined}
           onClose={() => {
