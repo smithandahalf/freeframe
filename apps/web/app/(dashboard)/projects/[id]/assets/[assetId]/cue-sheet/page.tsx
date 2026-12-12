@@ -57,6 +57,11 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
   const cues = (sheet?.cues ?? []).filter((c) => reel === 'all' || c.reel === reel)
   const totalFrames = cues.reduce((n, c) => n + (c.record_out - c.record_in), 0)
   const viewerHref = `/projects/${projectId}/assets/${assetId}`
+  // What has been typed before, offered as you type (composer, publisher, PRO).
+  const known = (field: 'composer' | 'publisher' | 'pro') =>
+    Array.from(new Set((sheet?.cues ?? []).map((c) => c[field].trim()).filter(Boolean))).sort((a, b) =>
+      a.localeCompare(b),
+    )
 
   return (
     <div className="ff-cue-sheet absolute inset-0 overflow-auto bg-bg-primary">
@@ -121,6 +126,18 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
         )}
 
         {imp && (
+          <>
+            {(['composer', 'publisher', 'pro'] as const).map((f) => (
+              <datalist key={f} id={`ff-cue-${f}`}>
+                {known(f).map((v) => (
+                  <option key={v} value={v} />
+                ))}
+              </datalist>
+            ))}
+          </>
+        )}
+
+        {imp && (
           <div className="mt-4 overflow-x-auto rounded-xl border border-border">
             <table className="w-full min-w-[1200px] border-collapse text-sm">
               <thead>
@@ -150,9 +167,9 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
                         <span className="truncate">{c.source_name}</span>
                       </div>
                     </td>
-                    <td className="px-1 py-1"><Cell value={c.composer} disabled={!canEdit} onSave={(v) => save(c, { composer: v })} /></td>
-                    <td className="px-1 py-1"><Cell value={c.publisher} disabled={!canEdit} onSave={(v) => save(c, { publisher: v })} /></td>
-                    <td className="px-1 py-1"><Cell value={c.pro} placeholder="ASCAP…" disabled={!canEdit} onSave={(v) => save(c, { pro: v })} /></td>
+                    <td className="px-1 py-1"><Cell value={c.composer} list="ff-cue-composer" disabled={!canEdit} onSave={(v) => save(c, { composer: v })} /></td>
+                    <td className="px-1 py-1"><Cell value={c.publisher} list="ff-cue-publisher" disabled={!canEdit} onSave={(v) => save(c, { publisher: v })} /></td>
+                    <td className="px-1 py-1"><Cell value={c.pro} list="ff-cue-pro" placeholder="ASCAP…" disabled={!canEdit} onSave={(v) => save(c, { pro: v })} /></td>
                     <td className="px-1 py-1">
                       <Pick value={c.usage} options={USAGES.map(([v, l]) => [v, v || l, l])} disabled={!canEdit} onSave={(v) => save(c, { usage: v })} />
                     </td>
@@ -197,11 +214,14 @@ function Th({ children, className }: { children?: React.ReactNode; className?: s
 function Cell({
   value,
   placeholder,
+  list,
   disabled,
   onSave,
 }: {
   value: string
   placeholder?: string
+  /** A <datalist> id: earlier values offered while typing. */
+  list?: string
   disabled?: boolean
   onSave: (v: string) => void
 }) {
@@ -216,6 +236,8 @@ function Cell({
     <input
       value={draft}
       placeholder={placeholder}
+      list={list}
+      autoComplete="off"
       onChange={(e) => setDraft(e.target.value)}
       onBlur={() => {
         if (draft.trim() !== value) onSave(draft.trim())
