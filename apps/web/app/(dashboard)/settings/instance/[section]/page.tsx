@@ -632,9 +632,12 @@ function VersionUpdatesCard() {
     setTimeout(() => setCopiedKey(null), 2000);
   };
 
-  const dryRunCmd = "cd /volume1/docker/freeframe && git fetch upstream && git merge --no-commit --no-ff upstream/main";
-  const abortCmd = "cd /volume1/docker/freeframe && git merge --abort";
-  const applyCmd = "cd /volume1/docker/freeframe && git commit --no-edit && git push origin main && sudo DOCKER_BUILDKIT=0 COMPOSE_DOCKER_CLI_BUILD=0 docker compose build web api && sudo docker compose up -d --force-recreate web api";
+  // Updating (fork): GitHub's own "Sync fork" merges upstream into this fork
+  // when nothing conflicts; then the NAS pulls and rebuilds as usual. Nothing
+  // is merged on the NAS itself: a merge that stops half way there leaves the
+  // working copy broken for the next update.
+  const syncUrl = "https://github.com/smithandahalf/freeframe";
+  const updateCmd = "cd /volume1/docker/freeframe && ./nas-update.sh";
 
   return (
     <div className="mt-8 rounded-lg border border-border-default bg-bg-secondary p-4">
@@ -713,32 +716,22 @@ function VersionUpdatesCard() {
 
       {showCmds && (
         <div className="mt-4 space-y-3 border-t border-border-default pt-3 text-xs">
+          <p className="text-text-secondary">
+            <span className="font-medium">1.</span> If no files are listed above, open{" "}
+            <a href={syncUrl} target="_blank" rel="noreferrer" className="text-accent hover:underline">
+              your fork on GitHub
+            </a>{" "}
+            and click <span className="font-medium">Sync fork › Update branch</span>. If files are listed, have the
+            merge done as a pull request instead.
+          </p>
           <div>
             <div className="flex items-center justify-between mb-1">
-              <span className="font-medium text-text-secondary">1. Dry-run merge check (safe, does not commit)</span>
-              <button type="button" onClick={() => copyCmd("dry", dryRunCmd)} className="text-accent hover:underline">
-                {copiedKey === "dry" ? "Copied!" : "Copy"}
+              <span className="font-medium text-text-secondary">2. Then update the NAS</span>
+              <button type="button" onClick={() => copyCmd("update", updateCmd)} className="text-accent hover:underline">
+                {copiedKey === "update" ? "Copied!" : "Copy"}
               </button>
             </div>
-            <pre className="overflow-x-auto rounded bg-bg-primary p-2 text-[11px] text-text-primary">{dryRunCmd}</pre>
-          </div>
-          <div>
-            <div className="flex items-center justify-between mb-1">
-              <span className="font-medium text-text-secondary">2a. If conflicts appear, abort cleanly</span>
-              <button type="button" onClick={() => copyCmd("abort", abortCmd)} className="text-accent hover:underline">
-                {copiedKey === "abort" ? "Copied!" : "Copy"}
-              </button>
-            </div>
-            <pre className="overflow-x-auto rounded bg-bg-primary p-2 text-[11px] text-text-primary">{abortCmd}</pre>
-          </div>
-          <div>
-            <div className="flex items-center justify-between mb-1">
-              <span className="font-medium text-text-secondary">2b. If merge went well, commit, push &amp; rebuild</span>
-              <button type="button" onClick={() => copyCmd("apply", applyCmd)} className="text-accent hover:underline">
-                {copiedKey === "apply" ? "Copied!" : "Copy"}
-              </button>
-            </div>
-            <pre className="overflow-x-auto rounded bg-bg-primary p-2 text-[11px] text-text-primary">{applyCmd}</pre>
+            <pre className="overflow-x-auto rounded bg-bg-primary p-2 text-[11px] text-text-primary">{updateCmd}</pre>
           </div>
         </div>
       )}
