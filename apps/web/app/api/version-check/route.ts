@@ -30,7 +30,36 @@ export async function GET() {
     if (typeof data.ahead_by !== 'number') {
       return NextResponse.json({ error: 'GitHub gave no comparison' }, { status: 502 })
     }
+
+    // Files both sides changed since they last met (fork): where a merge can
+    // conflict. GitHub can't say whether it will without trying the merge, so
+    // this is the honest "may need a hand", not a promise either way.
+    let overlap: string[] = []
+    let overlapKnown = false
+    const base: string | undefined = data.merge_base_commit?.sha
+    if (data.ahead_by > 0 && base) {
+      try {
+        const ours = await fetch(
+          `https://api.github.com/repos/smithandahalf/freeframe/compare/${base}...main`,
+          { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'freeframe-version-checker' }, cache: 'no-store' },
+        )
+        if (ours.ok) {
+          const mine = await ours.json()
+          const theirs = new Set<string>((data.files ?? []).map((f: any) => String(f.filename)))
+          overlap = (mine.files ?? [])
+            .map((f: any) => String(f.filename))
+            .filter((f: string) => theirs.has(f))
+            .sort()
+          overlapKnown = true
+        }
+      } catch {
+        // leave it unknown
+      }
+    }
+
     return NextResponse.json({
+      overlap,
+      overlapKnown,
       status: data.status,
       aheadBy: data.ahead_by ?? 0,
       behindBy: data.behind_by ?? 0,
