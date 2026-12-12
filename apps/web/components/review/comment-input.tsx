@@ -280,7 +280,9 @@ export function CommentInput({
     return () => document.removeEventListener("mousedown", handleClick);
   }, [visDropdownOpen, emojiOpen]);
 
-  const canAnnotate = assetType !== "audio" && !disableAnnotations;
+  // Nothing to draw on: audio has no picture, and a file that is not media
+  // has no preview at all.
+  const canAnnotate = assetType !== "audio" && assetType !== "file" && !disableAnnotations;
   const isDocument = assetType === "document";
   // A document's "timecode" is the page a comment is left on (see ImageViewer).
   const hasTimecode = assetType === "video" || assetType === "audio" || isDocument;

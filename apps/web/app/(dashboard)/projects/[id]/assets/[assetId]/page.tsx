@@ -8,6 +8,7 @@ import { VideoPlayer } from '@/components/review/video-player'
 import { AudioPlayer } from '@/components/review/audio-player'
 import { MobileCommentSheet, PEEK_PX, type SheetState } from '@/components/review/mobile-comment-sheet'
 import { useMediaQuery } from '@/hooks/use-media-query'
+import { useLandscapeLayout } from '@/hooks/use-landscape-layout'
 import { useMediaTransport } from '@/hooks/use-media-transport'
 import { ImageViewer } from '@/components/review/image-viewer'
 import { AnnotationCanvas } from '@/components/review/annotation-canvas'
@@ -50,6 +51,9 @@ import {
 import Link from 'next/link'
 import { cn, formatTimecode } from '@/lib/utils'
 import { PoweredByBadge } from '@/components/shared/powered-by-badge'
+import { FileViewer } from '@/components/review/file-viewer'
+import { downloadAsset } from '@/lib/asset-download'
+import { assetTypeLabel, assetDisplayName, nameWithExtension } from '@/lib/file-kinds'
 import { usePageTitle } from '@/hooks/use-page-title'
 import type { Project, AssetResponse, ProjectMember, FolderTreeNode, ProjectRole } from '@/types'
 
@@ -116,7 +120,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
   // column instead (#338): there the room is horizontal, and a sheet would eat
   // the little height there is.
   const isWide = useMediaQuery('(min-width: 768px)')
-  const isLandscape = useMediaQuery('(orientation: landscape)')
+  const isLandscape = useLandscapeLayout()
   const useSheet = !isWide && !isLandscape
   // Where the verdict controls go. The top bar is the first thing to run out of
   // room (see the credit's comment below): at 744px it was already full, and
@@ -201,7 +205,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
 
     setExtraCrumbs([
       ...folderPath.map((f) => ({ label: f.name, href: projectFolderHref(projectId, f.id) })),
-      { label: asset.name }, // asset name — no href (current page)
+      { label: assetDisplayName(asset) }, // asset name — no href (current page)
     ])
   }, [asset?.id, asset?.name, asset?.folder_id, folderTree, setExtraCrumbs])
 
@@ -566,6 +570,24 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
             />
           </div>
         )
+      case 'file': {
+        // Nothing to play or draw on: the file is shown by its kind and name,
+        // and downloaded. The version on screen is the one downloaded.
+        const file = (currentVersion as { files?: Array<{ original_filename?: string; mime_type?: string; file_size_bytes?: number }> }).files?.[0]
+        return (
+          <FileViewer
+            name={nameWithExtension(asset.name, file?.original_filename)}
+            fileName={file?.original_filename}
+            mimeType={file?.mime_type}
+            sizeBytes={file?.file_size_bytes}
+            onDownload={() =>
+              downloadAsset(asset.id, undefined, false, currentVersion.id).catch(() => {
+                toast.error('Download failed')
+              })
+            }
+          />
+        )
+      }
       default:
         return null
     }
@@ -737,7 +759,7 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
   const fieldsBody = (
     <div className="flex-1 overflow-y-auto p-4 space-y-4">
       <div className="rounded-lg border border-border bg-bg-secondary p-3">
-        <p className="truncate text-sm font-medium text-text-primary" title={asset.name}>{asset.name}</p>
+        <p className="truncate text-sm font-medium text-text-primary" title={assetDisplayName(asset)}>{assetDisplayName(asset)}</p>
         {asset.created_at && (
           <p className="mt-0.5 text-[11px] text-text-tertiary">
             Uploaded {new Date(asset.created_at).toLocaleString()}
@@ -758,7 +780,7 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
       <div className="space-y-3 border-t border-border pt-4">
         <div className="flex items-center justify-between">
           <span className="text-xs text-text-tertiary">Type</span>
-          <span className="text-xs text-text-primary capitalize">{asset.asset_type.replace('_', ' ')}</span>
+          <span className="text-xs text-text-primary">{assetTypeLabel(asset)}</span>
         </div>
         {currentVersion && (
           <div className="flex items-center justify-between">
@@ -949,9 +971,9 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
               gives up when the window is narrow. */}
           <span
             className="text-[13px] text-text-primary font-medium truncate"
-            title={asset.name}
+            title={assetDisplayName(asset)}
           >
-            {asset.name}
+            {assetDisplayName(asset)}
           </span>
         </div>
 
@@ -1037,9 +1059,13 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
             versions={versions}
             canDelete={canDeleteVersion}
             onVersionsChanged={() => {
-              // Deleting or restoring a version produces no event, so nothing else refetches.
+              // Deleting, restoring or setting the current version produces no
+              // event, so nothing else refetches.
               refetchVersions()
               refetchComments()
+            }}
+            onCurrentVersionSet={(version) => {
+              toast.info(`v${version.version_number} is now the current version`)
             }}
             onShownVersionDeleted={(deleted, now) => {
               toast.info(now

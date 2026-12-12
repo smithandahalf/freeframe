@@ -1,6 +1,8 @@
 // ─── Enums ───────────────────────────────────────────────────────────────────
 
-export type AssetType = "image" | "image_carousel" | "audio" | "video" | "document";
+/** `file` is anything that is not media: stored and downloaded, never transcoded.
+ *  `document` (fork) is a PDF reviewed page by page. */
+export type AssetType = "image" | "image_carousel" | "audio" | "video" | "document" | "file";
 
 export type AssetStatus = "draft" | "in_review" | "approved" | "rejected" | "archived";
 
@@ -29,7 +31,7 @@ export type ActivityAction =
   | "approved"
   | "rejected";
 
-export type FileType = "image" | "audio" | "video" | "document";
+export type FileType = "image" | "audio" | "video" | "document" | "file";
 
 export type MetadataFieldType = "text" | "number" | "date" | "select" | "multi_select" | "url" | "boolean";
 
@@ -63,6 +65,11 @@ export interface User {
 export interface InstanceSettings {
   storage_limit_bytes: number;
   storage_used_bytes: number;
+  /**
+   * For every member. Whether files that are not media may be uploaded; they
+   * are stored and downloaded as uploaded, and only media is transcoded.
+   */
+  allow_non_media_uploads?: boolean;
   /** Admins only. 0 sizes upload parts from each file; anything else is fixed. */
   upload_part_size_bytes?: number;
   /** Admins only. Whether people outside a project may download originals. */
@@ -289,6 +296,12 @@ export interface AssetVersion {
   /** When the upload last moved; see `mergeHistoryAssets`. */
   last_activity_at?: string | null;
   files?: MediaFile[];
+  /**
+   * Whether this is the version share links and the review page open with:
+   * the one set as current, else the newest ready one. Only
+   * `GET /assets/{id}/versions` says; elsewhere it is absent.
+   */
+  is_current?: boolean | null;
 }
 
 /** A version deleted on its own that can still be restored (`GET /assets/{id}/deleted-versions`). */
@@ -308,6 +321,9 @@ export interface DeletedAssetVersion {
 export interface AssetResponse extends Asset {
   latest_version: AssetVersion | null;
   thumbnail_url: string | null;
+  /** The signed-in user's own newest version of the asset, which need not be
+   *  `latest_version`. Only `/me/assets?filter=uploaded` sets it. */
+  uploaded_version?: AssetVersion | null;
 }
 
 export interface MediaFile {
@@ -538,6 +554,8 @@ export interface FolderShareAssetItem {
   thumbnail_url: string | null
   file_size: number | null
   duration_seconds: number | null
+  /** Only for a file that is not media: its extension, lower case, no dot. */
+  file_extension?: string | null
   comment_count: number
   version_count?: number
   created_by_name: string | null

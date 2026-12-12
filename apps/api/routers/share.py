@@ -1,4 +1,5 @@
 import logging
+import os
 import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -49,11 +50,13 @@ from ..services.permissions import (
 from ..services.auth_service import bcrypt_password_bytes
 from ..services.redis_service import create_share_session, delete_share_sessions
 from ..services.search import escape_like
+from ..services.versions import current_version
 from ..services.owned_keys import is_project_logo_key, sign_if_owned
 from ..services.avatar_keys import sign_avatar
 from ..services.documents import page_urls
 from ..services.s3_service import generate_presigned_get_url, build_download_filename
 from ..schemas.asset import DownloadOption
+from ..schemas.upload import NON_MEDIA_CONTENT_TYPE
 from ..services.downloads import (
     describe_choices, download_choices, download_filename, may_download_original,
     original_allowed_for_download, pick_or_refuse, version_in_name,
@@ -175,25 +178,35 @@ def _log_share_activity(
         db.rollback()
 
 
+def _current_ready_version(db: Session, asset_id: uuid.UUID) -> Optional[AssetVersion]:
+    """The ready version a link shows by default: the one set as current, else the newest."""
+    return current_version(db, asset_id, AssetVersion.processing_status == ProcessingStatus.ready)
+
+
 def _get_latest_media_file(db: Session, asset_id: uuid.UUID) -> Optional[MediaFile]:
-    """Get the first media file from the latest ready version of an asset."""
-    version = db.query(AssetVersion).filter(
-        AssetVersion.asset_id == asset_id,
-        AssetVersion.deleted_at.is_(None),
-        AssetVersion.processing_status == ProcessingStatus.ready,
-    ).order_by(AssetVersion.version_number.desc()).first()
+    """Get the first media file from the current ready version of an asset."""
+    version = _current_ready_version(db, asset_id)
     if not version:
         return None
     return db.query(MediaFile).filter(MediaFile.version_id == version.id).first()
 
 
+def _file_extension(asset, media_file: Optional[MediaFile]) -> Optional[str]:
+    """The extension a file that is not media was uploaded with, lower case
+    and without the dot, for its icon. None for media, and for a file with no
+    extension. A guest gets this much of the name and no more."""
+    if media_file is None or asset.asset_type != AssetType.file:
+        return None
+    name = media_file.original_filename
+    if not isinstance(name, str):
+        return None
+    ext = os.path.splitext(name)[1].lstrip(".").lower()
+    return ext[:16] or None
+
+
 def _latest_version_comment_count(db: Session, asset_id: uuid.UUID) -> int:
     """Count public comments rendered in the asset's share-grid preview."""
-    version = db.query(AssetVersion).filter(
-        AssetVersion.asset_id == asset_id,
-        AssetVersion.deleted_at.is_(None),
-        AssetVersion.processing_status == ProcessingStatus.ready,
-    ).order_by(AssetVersion.version_number.desc()).first()
+    version = _current_ready_version(db, asset_id)
     if not version:
         return 0
 
@@ -369,7 +382,9 @@ def _build_share_validate_response(
             thumbnail_url = generate_presigned_get_url(media_file.s3_key_thumbnail)
         # Get stream URL
         stream_url = None
-        if media_file:
+        # A file that is not media has no stream: it is downloaded, never
+        # opened from storage in the page (see routers/assets.py).
+        if media_file and asset.asset_type != AssetType.file:
             if media_file.s3_key_processed:
                 if asset.asset_type == AssetType.video:
                     # Route through /stream/hls so S3 can stay private (#51)
@@ -1577,6 +1592,7 @@ def get_folder_share_assets(
                     thumbnail_url=thumbnail_url, created_at=a.created_at.isoformat() if a.created_at else "",
                     file_size=mf.file_size_bytes if mf else None,
                     duration_seconds=mf.duration_seconds if mf else None,
+                    file_extension=_file_extension(a, mf),
                     comment_count=comment_count,
                     version_count=(_ready_version_count(db, a.id) if link.show_versions else 1),
                 ))
@@ -1696,6 +1712,7 @@ def get_folder_share_assets(
             thumbnail_url=thumbnail_url,
             file_size=file_size,
             duration_seconds=duration_seconds,
+            file_extension=_file_extension(asset, media_file),
             comment_count=comment_count,
             version_count=(_ready_version_count(db, asset.id) if link.show_versions else 1),
             created_by_name=creator.name if creator else None,
@@ -1822,6 +1839,10 @@ def get_share_stream_url(
                 # history does not give it away in a file name.
                 version_in_name(shown_versions(db, link, asset), media_file.version_id),
             ),
+            # Not left to the stored type: see NON_MEDIA_CONTENT_TYPE.
+            response_content_type=(
+                NON_MEDIA_CONTENT_TYPE if asset.asset_type == AssetType.file else None
+            ),
         )
     elif asset.asset_type == AssetType.video and media_file.s3_key_processed:
         # Route through /stream/hls so S3 can stay private (#51)
@@ -1829,6 +1850,11 @@ def get_share_stream_url(
         url = f"/stream/hls/master.m3u8?token={hls_token}"
     elif asset.asset_type == AssetType.document:
         url = generate_presigned_get_url(media_file.s3_key_raw)
+    elif asset.asset_type == AssetType.file:
+        # Nothing to play, and the object is never handed out to be opened in
+        # a page (see routers/assets.py). The review screen shows the file's
+        # name and icon, and a download is the only way to its bytes.
+        url = None
     else:
         url = generate_presigned_get_url(media_file.s3_key_processed or media_file.s3_key_raw)
 
@@ -1856,11 +1882,14 @@ def get_share_stream_url(
         "thumbnail_url": thumb_url,
         "duration_seconds": media_file.duration_seconds,
         "pages": page_urls(media_file) if (asset.asset_type == AssetType.document and not download) else None,
-     "width": media_file.width,
-     "height": media_file.height,
-     "fps": media_file.fps,
-     "file_size_bytes": media_file.file_size_bytes,
+        "width": media_file.width,
+        "height": media_file.height,
+        "fps": media_file.fps,
+        "file_size_bytes": media_file.file_size_bytes,
         "created_at": asset.created_at.isoformat() if asset.created_at else None,
+        # Only for a file that is not media, for its icon and its size line.
+        "file_extension": _file_extension(asset, media_file),
+        "file_size": media_file.file_size_bytes if asset.asset_type == AssetType.file else None,
     }
 
 
@@ -1969,14 +1998,20 @@ def get_share_asset_versions(
     """Public endpoint — optional auth. Lists a shared asset's ready versions for the viewer.
 
     Only returns multiple versions when the share link enables "Show all versions"; otherwise
-    only the latest ready version is exposed to the guest.
+    only the latest ready version is exposed to the guest. `is_current` marks the one the
+    link opens with: the one set as current, else the newest ready one.
     """
     link = validate_share_link_with_session(db, token, share_session=share_session, current_user=current_user)
 
     asset = _get_asset(db, asset_id)
     validate_asset_in_share(db, link, asset)
 
-    return shown_versions(db, link, asset)
+    versions = shown_versions(db, link, asset)
+    current = next((v for v in versions if v.id == asset.current_version_id), versions[0] if versions else None)
+    return [
+        ShareAssetVersionItem.model_validate(v).model_copy(update={"is_current": v is current})
+        for v in versions
+    ]
 
 
 def shown_versions(db: Session, link: ShareLink, asset: Asset) -> list[AssetVersion]:
@@ -1991,7 +2026,10 @@ def shown_versions(db: Session, link: ShareLink, asset: Asset) -> list[AssetVers
     ).order_by(AssetVersion.version_number.desc()).all()
 
     if not link.show_versions:
-        # Version history hidden — expose only the latest ready version.
-        versions = versions[:1]
+        # Version history hidden — expose only the current ready version: the
+        # one set as current, else the newest. `versions` holds exactly the
+        # candidates `current_version` would choose from, newest first.
+        pinned = [v for v in versions if v.id == asset.current_version_id]
+        versions = pinned or versions[:1]
 
     return versions
