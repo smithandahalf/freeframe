@@ -43,8 +43,7 @@ const VFX_LABELS: Record<VfxColumn, string> = {
 const HIDDEN_BY_DEFAULT: string[] = ['pull']
 const HIDDEN_KEY = 'ff:vfx-hidden-cols'
 const CUSTOM_WIDTH = 200
-const PLAY_W = 44
-const ACTION_W = 44
+const PLAY_W = 76
 
 type Member = { user_id: string; role: string }
 type AssetInfo = { id: string; name: string; latest_version?: { id: string } | null }
@@ -168,7 +167,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
     ...(Object.keys(VFX_COLUMNS) as VfxColumn[]).filter((k) => !hiddenCols.includes(k)),
     ...custom.map((c) => `x_${c.key}`).filter((k) => !hiddenCols.includes(k)),
   ]
-  const tableWidth = PLAY_W + (canEdit ? ACTION_W : 0) + shown.reduce((a, k) => a + (cols.widths[k] ?? CUSTOM_WIDTH), 0)
+  const tableWidth = PLAY_W + shown.reduce((a, k) => a + (cols.widths[k] ?? CUSTOM_WIDTH), 0)
   const label = (k: string) =>
     k.startsWith('x_') ? custom.find((c) => `x_${c.key}` === k)?.label ?? k : VFX_LABELS[k as VfxColumn]
 
@@ -455,7 +454,6 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
                 {shown.map((k) => (
                   <col key={k} style={{ width: cols.widths[k] ?? CUSTOM_WIDTH }} />
                 ))}
-                {canEdit && <col style={{ width: ACTION_W }} />}
               </colgroup>
               <thead>
                 <tr className="bg-bg-secondary text-left text-[11px] uppercase tracking-wider text-text-tertiary">
@@ -470,7 +468,6 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
                       {k === 'still' ? '' : label(k)}
                     </ResizableTh>
                   ))}
-                  {canEdit && <th className="print:hidden" />}
                 </tr>
               </thead>
               <tbody>
@@ -493,7 +490,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
                       picked === s.key && 'bg-accent/10 outline outline-1 -outline-offset-1 outline-accent/60 hover:bg-accent/10',
                     )}
                   >
-                    <td className="px-1.5 py-2 print:hidden">
+                    <td className="whitespace-nowrap px-1 py-2 print:hidden">
                       <button
                         type="button"
                         onClick={(e) => {
@@ -505,10 +502,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
                       >
                         <Play className="h-3.5 w-3.5" />
                       </button>
-                    </td>
-                    {shown.map((k) => cell(s, k))}
-                    {canEdit && (
-                      <td className="px-1.5 py-2 print:hidden">
+                      {canEdit && (
                         <button
                           type="button"
                           onClick={() => save(s, { hidden: !s.hidden })}
@@ -517,8 +511,9 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
                         >
                           {s.hidden ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
                         </button>
-                      </td>
-                    )}
+                      )}
+                    </td>
+                    {shown.map((k) => cell(s, k))}
                   </tr>
                 ))}
               </tbody>

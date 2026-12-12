@@ -17,7 +17,6 @@ import { zoomStyle, type ZoomOrigin } from '@/lib/zoom-origin'
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
 /** A little of the cut either side, so the shot isn't cut off mid-frame. */
-const PAD = 0
 
 export interface PreviewShot {
   key: string
@@ -38,6 +37,8 @@ export function ShotPreview({
   onClose,
   fps = 24,
   origin = null,
+  pad = 0,
+  note = 'Cut length · no handles',
 }: {
   assetId: string
   versionId: string | undefined
@@ -46,6 +47,10 @@ export function ShotPreview({
   fps?: number
   /** Where it zooms open from. */
   origin?: ZoomOrigin
+  /** Seconds of the cut to play before and after (music previews). */
+  pad?: number
+  /** The line under the time. */
+  note?: string
   onPrev?: () => void
   onNext?: () => void
   onClose: () => void
@@ -77,7 +82,12 @@ export function ShotPreview({
     shotRef.current = shot
   })
 
-  const start = shot.start - PAD
+  const PAD = pad
+  const padRef = React.useRef(pad)
+  React.useEffect(() => {
+    padRef.current = pad
+  })
+  const start = Math.max(0, shot.start - PAD)
   const end = shot.end + PAD
   const length = Math.max(0.001, end - start)
 
@@ -92,7 +102,7 @@ export function ShotPreview({
     const v = videoRef.current
     if (!v) return
     v.style.opacity = '0'
-    v.currentTime = Math.max(0, shotRef.current.start - PAD)
+    v.currentTime = Math.max(0, shotRef.current.start - padRef.current)
     void v.play().catch(() => {})
   }, [videoRef])
   const replay = begin
@@ -105,12 +115,13 @@ export function ShotPreview({
     let raf = 0
     let vfc = 0
     let loopTimer: ReturnType<typeof setTimeout> | null = null
-    const frameAccurate = 'requestVideoFrameCallback' in v
+    const frameAccurate = typeof (v as { requestVideoFrameCallback?: unknown }).requestVideoFrameCallback === 'function'
     const bounds = () => {
       const s = shotRef.current
       const f = 1 / (fpsRef.current || 24)
       // Shot frames are [in, out): first at start - f/2 (start is half a frame in), last at end - f.
-      return { first: s.start - f / 2, last: s.end - f, f }
+      const p = padRef.current
+      return { first: Math.max(0, s.start - f / 2 - p), last: s.end - f + p, f }
     }
     const onFrame = (_now: number, meta: { mediaTime: number }) => {
       const { first, last, f } = bounds()
@@ -136,10 +147,10 @@ export function ShotPreview({
         // Older browsers: stop or loop by the clock.
         v.style.opacity = '1'
         const s = shotRef.current
-        const stop = s.end + PAD
+        const stop = s.end + padRef.current
         if (v.currentTime >= stop - 0.01) {
           if (loopRef.current) {
-            v.currentTime = Math.max(0, s.start - PAD)
+            v.currentTime = Math.max(0, s.start - padRef.current)
             if (v.paused) void v.play().catch(() => {})
           } else if (!v.paused) {
             v.pause()
@@ -235,6 +246,12 @@ export function ShotPreview({
             }}
           >
             <div className="absolute inset-y-0 left-0 bg-accent" style={{ width: `${progress * 100}%` }} />
+            {PAD > 0 && (
+              <>
+                <div className="absolute inset-y-0 w-0.5 bg-white/70" style={{ left: `${((shot.start - start) / length) * 100}%` }} title="In" />
+                <div className="absolute inset-y-0 w-0.5 bg-white/70" style={{ left: `${((shot.end - start) / length) * 100}%` }} title="Out" />
+              </>
+            )}
           </div>
           <div className="flex items-center gap-1 px-3 py-2">
             <button type="button" className={iconBtn} onClick={onPrev} disabled={!onPrev} title="Previous shot (←)">
@@ -271,7 +288,7 @@ export function ShotPreview({
               {Math.max(0, time - start).toFixed(1)}s / {length.toFixed(1)}s
               {shot.frames !== undefined && <span className="ml-1.5">· {shot.frames}f</span>}
               <span className="block font-sans text-[10px] uppercase tracking-wider text-text-tertiary/70">
-                Cut length · no handles
+                {note}
               </span>
             </span>
           </div>

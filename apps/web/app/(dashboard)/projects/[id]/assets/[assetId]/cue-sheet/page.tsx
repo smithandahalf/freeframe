@@ -33,6 +33,9 @@ import {
   type CueSheet,
 } from '@/lib/cue-sheet'
 import { cn } from '@/lib/utils'
+import { ShotPreview } from '@/components/editorial/shot-preview'
+import { shotSeconds } from '@/lib/vfx'
+import { originOf, type ZoomOrigin } from '@/lib/zoom-origin'
 import { ResizableTh, useTableColumns } from '@/lib/table-columns'
 
 const CUE_COLUMNS = {
@@ -54,7 +57,10 @@ type Member = { user_id: string; role: string }
 export default function CueSheetPage({ params }: { params: Promise<{ id: string; assetId: string }> }) {
   const { id: projectId, assetId } = React.use(params)
   const { user, isSuperAdmin } = useAuthStore()
-  const { data: asset } = useSWR<{ id: string; name: string }>(`/assets/${assetId}`, (k: string) => api.get<{ id: string; name: string }>(k))
+  const { data: asset } = useSWR<{ id: string; name: string; latest_version?: { id: string } | null }>(
+    `/assets/${assetId}`,
+    (k: string) => api.get<{ id: string; name: string; latest_version?: { id: string } | null }>(k),
+  )
   const { data: members } = useSWR<Member[]>(`/projects/${projectId}/members`, (k: string) => api.get<Member[]>(k))
   const role = effectiveProjectRole(members?.find((m) => m.user_id === user?.id)?.role, isSuperAdmin) ?? 'viewer'
   const cutId = useSearchParams().get('cut')
@@ -99,6 +105,37 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
   const hiddenMusic = sheet?.hidden ?? []
   const totalFrames = cues.reduce((n, c) => n + (c.record_out - c.record_in), 0)
   const viewerHref = `/projects/${projectId}/assets/${cutId ? sheet?.cut?.asset_id ?? assetId : assetId}`
+  // Previews over the page (fork), with 5 s either side of the cue.
+  const mediaAsset = cutId ? sheet?.cut?.asset_id ?? assetId : assetId
+  const mediaVersion = cutId ? sheet?.cut?.version_id ?? undefined : asset?.latest_version?.id
+  const [preview, setPreview] = React.useState<number | null>(null)
+  const [previewOrigin, setPreviewOrigin] = React.useState<ZoomOrigin>(null)
+  const [picked, setPicked] = React.useState<string | null>(null)
+  const openPreview = (i: number, from?: Element | null) => {
+    setPreviewOrigin(originOf(from ?? document.querySelector(`[data-cue-row="${i}"]`)))
+    setPreview(i)
+  }
+  React.useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (preview !== null || e.metaKey || e.ctrlKey || e.altKey) return
+      const t = e.target as HTMLElement
+      if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable || t.closest('[role="dialog"], [role="menu"]')) return
+      const i = cues.findIndex((c) => c.id === picked)
+      if (i < 0) return
+      if (e.key === ' ') {
+        e.preventDefault()
+        openPreview(i)
+      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault()
+        const j = Math.max(0, Math.min(cues.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))
+        setPicked(cues[j].id)
+        document.querySelector(`[data-cue-row="${j}"]`)?.scrollIntoView({ block: 'nearest' })
+      } else if (e.key === 'Escape') setPicked(null)
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  })
+  const previewCue = preview !== null ? cues[preview] : undefined
   // What has been typed before, offered as you type (composer, publisher, PRO).
   const known = (field: 'composer' | 'publisher' | 'pro') =>
     Array.from(new Set((sheet?.cues ?? []).map((c) => c[field].trim()).filter(Boolean))).sort((a, b) =>
@@ -188,13 +225,14 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
           <div className="mt-4 overflow-x-auto rounded-xl border border-border">
             <table className="table-fixed border-collapse text-sm" style={{ width: cols.total + 80 }}>
               <colgroup>
+                <col style={{ width: 80 }} />
                 {(Object.keys(CUE_COLUMNS) as CueColumn[]).map((k) => (
                   <col key={k} style={{ width: cols.widths[k] }} />
                 ))}
-                <col style={{ width: 80 }} />
               </colgroup>
               <thead>
                 <tr className="bg-bg-secondary text-left text-[11px] uppercase tracking-wider text-text-tertiary">
+                  <th className="print:hidden" />
                   {(Object.keys(CUE_COLUMNS) as CueColumn[]).map((k) => (
                     <ResizableTh
                       key={k}
@@ -205,43 +243,40 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
                       <span title={CUE_TIPS[k]}>{CUE_LABELS[k]}</span>
                     </ResizableTh>
                   ))}
-                  <th className="print:hidden" />
                 </tr>
               </thead>
               <tbody>
-                {cues.map((c) => (
-                  <tr key={c.id} className="border-t border-border align-top hover:bg-white/[0.02]">
-                    <td className="px-3 py-2 font-mono text-xs text-text-secondary">{c.cue_number}</td>
-                    <td className="px-1 py-1">
-                      <Cell value={c.title} disabled={!canEdit} onSave={(v) => save(c, { title: v })} />
-                      <div className="flex items-center gap-1 px-2 text-[11px] text-text-tertiary" title={c.source_name}>
-                        {c.needs_review && <AlertTriangle className="h-3 w-3 shrink-0 text-status-warning" aria-label="Needs a real name" />}
-                        <span className="truncate">{c.source_name}</span>
-                        <ChangeBadge change={changes?.items[c.source_name]} />
-                      </div>
-                    </td>
-                    <td className="px-1 py-1"><Cell value={c.composer} list="ff-cue-composer" disabled={!canEdit} onSave={(v) => save(c, { composer: v })} /></td>
-                    <td className="px-1 py-1"><Cell value={c.publisher} list="ff-cue-publisher" disabled={!canEdit} onSave={(v) => save(c, { publisher: v })} /></td>
-                    <td className="px-1 py-1"><Cell value={c.pro} list="ff-cue-pro" placeholder="e.g. ASCAP" disabled={!canEdit} onSave={(v) => save(c, { pro: v })} /></td>
-                    <td className="px-1 py-1">
-                      <Pick value={c.usage} options={USAGES.map(([v, l]) => [v, v || l, l])} disabled={!canEdit} onSave={(v) => save(c, { usage: v })} />
-                    </td>
-                    <td className="px-3 py-2 font-mono text-xs text-text-secondary">{timecode(c.record_in, fps)}</td>
-                    <td className="px-3 py-2 font-mono text-xs text-text-secondary">{timecode(c.record_out, fps)}</td>
-                    <td className="px-3 py-2 font-mono text-xs text-text-secondary">{duration(c.record_out - c.record_in, fps)}</td>
-                    <td className="px-1 py-1">
-                      <Pick value={c.license_status} options={LICENCES.map((v) => [v, v || '—', v || '—'])} disabled={!canEdit} onSave={(v) => save(c, { license_status: v })} />
-                    </td>
-                    <td className="px-1 py-1"><Cell value={c.notes} disabled={!canEdit} onSave={(v) => save(c, { notes: v })} /></td>
+                {cues.map((c, i) => (
+                  <tr
+                    key={c.id}
+                    data-cue-row={i}
+                    onClick={(e) => {
+                      const t = e.target as HTMLElement
+                      if (t.closest('input, textarea, select, button, a')) return
+                      setPicked(c.id)
+                    }}
+                    onDoubleClick={(e) => {
+                      const t = e.target as HTMLElement
+                      if (!t.closest('input, textarea, select, button, a')) openPreview(i)
+                    }}
+                    className={cn(
+                      'border-t border-border align-top hover:bg-white/[0.02]',
+                      picked === c.id && 'bg-accent/10 outline outline-1 -outline-offset-1 outline-accent/60 hover:bg-accent/10',
+                    )}
+                  >
                     <td className="px-1 py-2 print:hidden">
                       <div className="flex items-center">
-                        <Link
-                          href={`${viewerHref}?t=${frameToSeconds(c.record_in, imp).toFixed(3)}`}
-                          title="Play from this cue"
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            setPicked(c.id)
+                            openPreview(i, e.currentTarget)
+                          }}
+                          title="Preview this cue, 5 s either side (or click the row and press Space)"
                           className="inline-flex h-7 w-7 items-center justify-center rounded-md text-text-tertiary hover:bg-bg-hover hover:text-text-primary"
                         >
                           <Play className="h-3.5 w-3.5" />
-                        </Link>
+                        </button>
                         {canEdit && (
                           <DropdownMenu.Root>
                             <DropdownMenu.Trigger asChild>
@@ -277,6 +312,28 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
                         )}
                       </div>
                     </td>
+                    <td className="px-3 py-2 font-mono text-xs text-text-secondary">{c.cue_number}</td>
+                    <td className="px-1 py-1">
+                      <Cell value={c.title} disabled={!canEdit} onSave={(v) => save(c, { title: v })} />
+                      <div className="flex items-center gap-1 px-2 text-[11px] text-text-tertiary" title={c.source_name}>
+                        {c.needs_review && <AlertTriangle className="h-3 w-3 shrink-0 text-status-warning" aria-label="Needs a real name" />}
+                        <span className="truncate">{c.source_name}</span>
+                        <ChangeBadge change={changes?.items[c.source_name]} />
+                      </div>
+                    </td>
+                    <td className="px-1 py-1"><Cell value={c.composer} list="ff-cue-composer" disabled={!canEdit} onSave={(v) => save(c, { composer: v })} /></td>
+                    <td className="px-1 py-1"><Cell value={c.publisher} list="ff-cue-publisher" disabled={!canEdit} onSave={(v) => save(c, { publisher: v })} /></td>
+                    <td className="px-1 py-1"><Cell value={c.pro} list="ff-cue-pro" placeholder="e.g. ASCAP" disabled={!canEdit} onSave={(v) => save(c, { pro: v })} /></td>
+                    <td className="px-1 py-1">
+                      <Pick value={c.usage} options={USAGES.map(([v, l]) => [v, v || l, l])} disabled={!canEdit} onSave={(v) => save(c, { usage: v })} />
+                    </td>
+                    <td className="px-3 py-2 font-mono text-xs text-text-secondary">{timecode(c.record_in, fps)}</td>
+                    <td className="px-3 py-2 font-mono text-xs text-text-secondary">{timecode(c.record_out, fps)}</td>
+                    <td className="px-3 py-2 font-mono text-xs text-text-secondary">{duration(c.record_out - c.record_in, fps)}</td>
+                    <td className="px-1 py-1">
+                      <Pick value={c.license_status} options={LICENCES.map((v) => [v, v || '—', v || '—'])} disabled={!canEdit} onSave={(v) => save(c, { license_status: v })} />
+                    </td>
+                    <td className="px-1 py-1"><Cell value={c.notes} disabled={!canEdit} onSave={(v) => save(c, { notes: v })} /></td>
                   </tr>
                 ))}
               </tbody>
@@ -318,6 +375,31 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
           </p>
         )}
       </div>
+      {previewCue && imp && (
+        <ShotPreview
+          assetId={mediaAsset}
+          versionId={mediaVersion}
+          fps={fps}
+          pad={5}
+          note="Cue · 5 s either side"
+          origin={previewOrigin}
+          shot={{
+            key: previewCue.id,
+            title: `${previewCue.cue_number} ${previewCue.title || previewCue.source_name}`,
+            subtitle: [previewCue.composer, `${timecode(previewCue.record_in, fps)} · ${duration(previewCue.record_out - previewCue.record_in, fps)}`]
+              .filter(Boolean)
+              .join(' · '),
+            start: shotSeconds(previewCue.record_in, imp),
+            end: frameToSeconds(previewCue.record_out, imp),
+          }}
+          onPrev={preview! > 0 ? () => setPreview(preview! - 1) : undefined}
+          onNext={preview! < cues.length - 1 ? () => setPreview(preview! + 1) : undefined}
+          onClose={() => {
+            if (preview !== null && cues[preview]) setPicked(cues[preview].id)
+            setPreview(null)
+          }}
+        />
+      )}
     </div>
   )
 }
