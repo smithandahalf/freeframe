@@ -290,4 +290,15 @@ describe('useRefetchOnUploadStatus', () => {
 
     expect(refetch).toHaveBeenCalledTimes(1)
   })
+
+  it('refetches when an upload gets its asset, so the grid can show its placeholder', () => {
+    useUploadStore.setState({ files: [row('up', 'starting')] })
+    const refetch = vi.fn()
+    renderHook(() => useRefetchOnUploadStatus('p', refetch))
+    refetch.mockClear()
+    act(() => { vi.advanceTimersByTime(GRID_REFETCH_GAP_MS) })
+
+    patch('up', { status: 'uploading', assetId: 'a1' })
+    expect(refetch).toHaveBeenCalledTimes(1)
+  })
 })

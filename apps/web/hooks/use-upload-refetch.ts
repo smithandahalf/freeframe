@@ -104,11 +104,15 @@ export function useRefetchOnUploadStatus(projectId: string, refetch: () => void)
       if (files === seenFiles) return
       seenFiles = files
       let anyComplete = false
+      // An upload that already has its asset on the server: the grid shows it
+      // straight away as a placeholder (fork), so its moves refetch too.
+      let anyPlaceholder = false
       let anyOnItsWay = false
       const parts: string[] = []
       for (const f of files) {
         if (f.projectId !== projectId) continue
         if (f.status === 'complete') anyComplete = true
+        if (f.assetId && (f.status === 'uploading' || f.status === 'processing')) anyPlaceholder = true
         if (onItsWay(f)) anyOnItsWay = true
         const state = gridState(f)
         if (state) parts.push(`${f.id}:${state}`)
@@ -116,7 +120,7 @@ export function useRefetchOnUploadStatus(projectId: string, refetch: () => void)
       const key = `${anyComplete}\n${parts.join('\n')}`
       if (key === seenKey) return
       seenKey = key
-      if (!anyComplete) return
+      if (!anyComplete && !anyPlaceholder) return
       // Settled: nothing is left to fold in, so the grid need not wait for the gap.
       if (!anyOnItsWay && Date.now() - lastAt >= GRID_SETTLE_GAP_MS) {
         refetchNow()

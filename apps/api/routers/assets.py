@@ -238,15 +238,18 @@ def list_assets(
     assets = query.all()
 
     if not include_failed:
-        # Exclude assets where the only version is failed or still uploading
+        # Exclude assets where the only version failed. One still uploading is
+        # listed (fork): it shows in its folder from the start, as in Frame.io,
+        # with its progress, and can be moved or shared before it lands. An
+        # upload abandoned for good is reaped by the stale-upload job.
         asset_ids = [a.id for a in assets]
         if asset_ids:
-            # Find assets that have at least one non-failed, non-uploading version
+            # Find assets that have at least one version that hasn't failed
             usable = set(
                 row[0] for row in db.query(AssetVersion.asset_id).filter(
                     AssetVersion.asset_id.in_(asset_ids),
                     AssetVersion.deleted_at.is_(None),
-                    AssetVersion.processing_status.notin_([ProcessingStatus.failed, ProcessingStatus.uploading]),
+                    AssetVersion.processing_status.notin_([ProcessingStatus.failed]),
                 ).distinct().all()
             )
             # Also include assets with no versions yet (just created)
