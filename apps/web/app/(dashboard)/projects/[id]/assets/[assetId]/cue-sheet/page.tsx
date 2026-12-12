@@ -33,8 +33,8 @@ type Member = { user_id: string; role: string }
 export default function CueSheetPage({ params }: { params: Promise<{ id: string; assetId: string }> }) {
   const { id: projectId, assetId } = React.use(params)
   const { user, isSuperAdmin } = useAuthStore()
-  const { data: asset } = useSWR<{ id: string; name: string }>(`/assets/${assetId}`, (k: string) => api.get(k))
-  const { data: members } = useSWR<Member[]>(`/projects/${projectId}/members`, (k: string) => api.get(k))
+  const { data: asset } = useSWR<{ id: string; name: string }>(`/assets/${assetId}`, (k: string) => api.get<{ id: string; name: string }>(k))
+  const { data: members } = useSWR<Member[]>(`/projects/${projectId}/members`, (k: string) => api.get<Member[]>(k))
   const role = effectiveProjectRole(members?.find((m) => m.user_id === user?.id)?.role, isSuperAdmin) ?? 'viewer'
   const canEdit = role === 'owner' || role === 'editor'
   const { sheet, mutate, isLoading } = useCueSheet(assetId)
