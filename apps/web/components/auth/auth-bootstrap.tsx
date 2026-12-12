@@ -34,6 +34,8 @@ export function AuthBootstrap({ children }: { children: ReactNode }) {
       <button className="underline" onClick={() => setAttempt(value => value + 1)}>Try again</button>
     </div>
   }
-  if (state !== 'ready') return <p className="p-6" role="status">Restoring your session…</p>
+  // Usually a few milliseconds: a blank page rather than a line of text that
+  // flashes on every reload (fork). Said only to screen readers.
+  if (state !== 'ready') return <p className="sr-only" role="status">Restoring your session…</p>
   return children
 }

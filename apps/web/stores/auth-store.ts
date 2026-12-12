@@ -1,3 +1,4 @@
+import { clearPersistedSwr } from '@/lib/swr-persist'
 import { create } from 'zustand'
 import { User } from '@/types'
 import { api } from '@/lib/api'
@@ -31,6 +32,7 @@ export const useAuthStore = create<AuthState>()((set) => ({
   },
 
   logout: () => {
+    clearPersistedSwr()
     const clearUser = () => set({ user: null, isAuthenticated: false, isSuperAdmin: false })
     const pending = clearTokens()
     if (pending) void pending.then((cleared) => { if (cleared) clearUser() })

@@ -15,6 +15,8 @@ import { PoweredByBadge } from "@/components/shared/powered-by-badge";
 import { useUploadLeaveGuard } from "@/hooks/use-upload-leave-guard";
 import { refuseFileDrag } from "@/lib/drag";
 import { cn } from "@/lib/utils";
+import { useSWRConfig } from "swr";
+import { seedSwrCache } from "@/lib/swr-persist";
 
 export default function DashboardLayout({
   children,
@@ -30,6 +32,13 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
   const [commandOpen, setCommandOpen] = React.useState(false);
   const { fetchUser } = useAuthStore();
   const fetchHistory = useUploadStore((s) => s.fetchHistory);
+  // Last session's project and asset lists, shown while fresh ones load
+  // (fork, lib/swr-persist). Before the pages below read the cache.
+  const { cache } = useSWRConfig();
+  React.useState(() => {
+    seedSwrCache(cache as unknown as Parameters<typeof seedSwrCache>[0]);
+    return true;
+  });
 
   // Ask the browser to confirm before the tab goes away with uploads in it.
   useUploadLeaveGuard();

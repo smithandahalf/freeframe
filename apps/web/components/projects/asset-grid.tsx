@@ -673,6 +673,18 @@ export function AssetGrid({
     return () => document.removeEventListener('keydown', handleKeyDown)
   }, [selectionShortcuts, filtered, folders, showFolders, hasSelection, onDeselectAll])
 
+  if (isLoading && layout === 'list') {
+    return (
+      <div className="flex flex-col">
+        {Array.from({ length: 6 }).map((_, i) => (
+          <div key={i} className="flex items-center gap-3 border-b border-border/60 px-2 py-2.5">
+            <div className="h-9 w-14 shrink-0 animate-pulse rounded bg-bg-tertiary" />
+            <div className="h-3 w-1/3 animate-pulse rounded bg-bg-tertiary" />
+          </div>
+        ))}
+      </div>
+    )
+  }
   if (isLoading) {
     return (
       <div className={cn('grid gap-4', gridColsMap[cardSize])}>

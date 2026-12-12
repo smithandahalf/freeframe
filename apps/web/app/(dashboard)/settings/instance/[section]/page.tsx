@@ -638,6 +638,9 @@ function VersionUpdatesCard() {
   // working copy broken for the next update.
   const syncUrl = "https://github.com/smithandahalf/freeframe";
   const updateCmd = "cd /volume1/docker/freeframe && ./nas-update.sh";
+  // The same as "Sync fork", from any computer with the GitHub CLI signed in.
+  // It merges on GitHub and refuses when anything conflicts, like the button.
+  const syncCmd = "gh repo sync smithandahalf/freeframe --source Techiebutler/freeframe --branch main";
 
   return (
     <div className="mt-8 rounded-lg border border-border-default bg-bg-secondary p-4">
@@ -724,6 +727,15 @@ function VersionUpdatesCard() {
             and click <span className="font-medium">Sync fork › Update branch</span>. If files are listed, have the
             merge done as a pull request instead.
           </p>
+          <div>
+            <div className="flex items-center justify-between mb-1">
+              <span className="text-text-tertiary">Or from a terminal (GitHub CLI, signed in)</span>
+              <button type="button" onClick={() => copyCmd("sync", syncCmd)} className="text-accent hover:underline">
+                {copiedKey === "sync" ? "Copied!" : "Copy"}
+              </button>
+            </div>
+            <pre className="overflow-x-auto rounded bg-bg-primary p-2 text-[11px] text-text-primary">{syncCmd}</pre>
+          </div>
           <div>
             <div className="flex items-center justify-between mb-1">
               <span className="font-medium text-text-secondary">2. Then update the NAS</span>
