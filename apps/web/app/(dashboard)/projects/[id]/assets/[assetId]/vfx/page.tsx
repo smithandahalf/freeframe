@@ -153,6 +153,21 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
     }
   }
 
+  // Hide or show one place a shot is cut in, in this cut only.
+  const hideHere = async (shot: VfxShot, hidden: boolean) => {
+    setError(null)
+    void mutate(
+      (cur) => cur && { ...cur, shots: cur.shots.map((x) => (x.key === shot.key ? { ...x, hidden } : x)) },
+      { revalidate: false },
+    )
+    try {
+      await api.put(`/assets/${assetId}/vfx-hidden`, { record_in: shot.record_in, hidden })
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Couldn't change that")
+      void mutate()
+    }
+  }
+
   const saveSettings = async (change: { columns?: VfxCustomColumn[]; handles?: number }) => {
     setError(null)
     void mutate((cur) => cur && { ...cur, ...change }, { revalidate: false })
@@ -344,8 +359,8 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
   }
 
   return (
-    <div className="ff-cue-sheet absolute inset-0 overflow-auto bg-bg-primary">
-      <div className="mx-auto max-w-[1600px] px-6 py-5">
+    <div className="ff-cue-sheet absolute inset-0 flex flex-col bg-bg-primary print:static print:block">
+      <div className="mx-auto flex min-h-0 w-full max-w-[1600px] flex-1 flex-col px-6 py-5 print:block">
         <div className="mb-4 flex flex-wrap items-center gap-3 print:hidden">
           <Link href={viewerHref} className="inline-flex items-center gap-1.5 text-sm text-text-secondary hover:text-text-primary">
             <ArrowLeft className="h-4 w-4" /> Back to video
@@ -466,7 +481,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
         </datalist>
 
         {imp && (
-          <div className="mt-4 overflow-x-auto rounded-xl border border-border">
+          <div className="mt-4 min-h-[12rem] flex-1 overflow-auto rounded-xl border border-border print:overflow-visible">
             <table className="table-fixed border-collapse text-sm" style={{ width: tableWidth }}>
               <colgroup>
                 <col style={{ width: PLAY_W }} />
@@ -474,7 +489,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
                   <col key={k} style={{ width: cols.widths[k] ?? CUSTOM_WIDTH }} />
                 ))}
               </colgroup>
-              <thead>
+              <thead className="sticky top-0 z-10 print:static">
                 <tr className="bg-bg-secondary text-left text-[11px] uppercase tracking-wider text-text-tertiary">
                   <th className="print:hidden" />
                   {shown.map((k) => (
@@ -496,7 +511,8 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
                     data-shot-row={i}
                     onClick={(e) => {
                       const t = e.target as HTMLElement
-                      if (t.closest('input, textarea, select, button, a')) return
+                      if (t.closest('button, a')) return
+                      if (!t.closest('input, textarea, select')) (document.activeElement as HTMLElement | null)?.blur?.()
                       setPicked(s.key)
                     }}
                     onDoubleClick={(e) => {
@@ -524,8 +540,8 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
                       {canEdit && (
                         <button
                           type="button"
-                          onClick={() => save(s, { hidden: !s.hidden })}
-                          title={s.hidden ? 'Show this shot again' : 'Hide this shot (everywhere it is cut in)'}
+                          onClick={() => (s.hidden_everywhere ? save(s, { hidden: false }) : hideHere(s, !s.hidden))}
+                          title={s.hidden ? 'Show it again' : 'Hide this one (other places this shot is cut in stay)'}
                           className="inline-flex h-7 w-7 items-center justify-center rounded-md text-text-tertiary hover:bg-bg-hover hover:text-text-primary"
                         >
                           {s.hidden ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}

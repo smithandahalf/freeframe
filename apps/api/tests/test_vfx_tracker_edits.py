@@ -40,3 +40,18 @@ def test_bad_column_keys_are_refused(client, mock_db, auth_headers):
         resp = client.put(f"/projects/{P}/vfx-settings", headers=auth_headers,
                           json={"columns": [{"key": "Bad Key!", "label": "x"}]})
     assert resp.status_code == 422
+
+
+def test_hiding_one_place_leaves_the_others(client, mock_db, auth_headers):
+    from types import SimpleNamespace
+    from apps.api.models.editorial import EditImport
+    A = uuid.uuid4()
+    asset = SimpleNamespace(id=A, project_id=P, deleted_at=None)
+    imp = EditImport(asset_id=A, project_id=P, fps=24, shots=[{"track": "VFX", "text": "DDD_008_010", "in": 101000, "out": 101046}],
+                     hidden_shots=[5])
+    with patch.object(ed, "_asset", return_value=asset):
+        mock_db.first.return_value = imp
+        resp = client.put(f"/assets/{A}/vfx-hidden", headers=auth_headers, json={"record_in": 101000, "hidden": True})
+        assert resp.status_code == 200 and imp.hidden_shots == [5, 101000]
+        resp = client.put(f"/assets/{A}/vfx-hidden", headers=auth_headers, json={"record_in": 5, "hidden": False})
+        assert imp.hidden_shots == [101000]

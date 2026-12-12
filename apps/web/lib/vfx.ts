@@ -26,6 +26,8 @@ export interface VfxShot {
   notes: string
   /** Left off the tracker and its exports (for every place it's cut in). */
   hidden?: boolean
+  /** Hidden as a shot (every place it's cut in), from before per-place hiding. */
+  hidden_everywhere?: boolean
   /** Handle frames each side for this shot; null: the project's default. */
   handles?: number | null
   /** Values of the project's own columns, by key. */

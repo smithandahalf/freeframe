@@ -43,6 +43,9 @@ class EditImport(Base):
     uses: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
     #: [{"track": "VFX ID", "text": "DDD_001_010", "in": …, "out": …}]
     shots: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    #: VFX labels hidden one by one in this cut (fork), by where they start
+    #: (record in, frames); other places the same shot is cut in stay.
+    hidden_shots: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
     created_by: Mapped[Optional[uuid.UUID]] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True,
     )

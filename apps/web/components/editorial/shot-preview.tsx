@@ -4,7 +4,8 @@
  * A quick look at one VFX shot (fork), over the tracker: plays the shot from
  * its first frame to its last, then stops or loops. Replay, loop, previous /
  * next shot; Esc or a click outside closes it.
- * Keys: Space play/pause, R replay, L loop, M sound, ←/→ previous/next shot.
+ * Keys: Space closes (as it opens), click or K play/pause, ←/→ a frame back /
+ * forward, ↑/↓ previous / next shot, R replay, L loop, M sound.
  */
 import * as React from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
@@ -75,7 +76,7 @@ export function ShotPreview({
       return false
     }
   })
-  const [time, setTime] = React.useState(shot.start)
+  const [time, setTime] = React.useState(givenShot.start)
   const loopRef = React.useRef(loop)
   // A per-video nudge (frames) when picture and AAF disagree.
   const [nudge, setNudge] = React.useState(() => frameNudge(assetId))
@@ -88,6 +89,7 @@ export function ShotPreview({
     const n = Math.max(-5, Math.min(5, nudge + by))
     setNudge(n)
     setFrameNudge(assetId, n)
+    setTimeout(() => begin(), 0)
   }
   const shotRef = React.useRef(shot)
   React.useEffect(() => {
@@ -210,15 +212,41 @@ export function ShotPreview({
     }
   }
 
+  // A frame back or forward (paused), kept within what the preview plays.
+  const stepFrame = (by: number) => {
+    const v = videoRef.current
+    if (!v) return
+    v.pause()
+    const f = 1 / (fps || 24)
+    const first = Math.max(0, shotRef.current.start - f / 2 - padRef.current)
+    const last = shotRef.current.end - f + padRef.current
+    // Land mid-frame so rounding never shows the neighbour.
+    const cur = Math.round((v.currentTime - f / 2) / f) * f + f / 2
+    v.currentTime = Math.min(last + f / 2, Math.max(first + f / 2, cur + by * f))
+    v.style.opacity = '1'
+  }
+
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === ' ') {
       e.preventDefault()
-      toggle()
-    } else if (e.key === 'r' || e.key === 'R') replay()
+      onClose()
+    } else if (e.key === 'k' || e.key === 'K') toggle()
+    else if (e.key === 'r' || e.key === 'R') replay()
     else if (e.key === 'l' || e.key === 'L') toggleLoop()
     else if (e.key === 'm' || e.key === 'M') toggleMuted()
-    else if (e.key === 'ArrowLeft' && onPrev) onPrev()
-    else if (e.key === 'ArrowRight' && onNext) onNext()
+    else if (e.key === 'ArrowUp' && onPrev) {
+      e.preventDefault()
+      onPrev()
+    } else if (e.key === 'ArrowDown' && onNext) {
+      e.preventDefault()
+      onNext()
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault()
+      stepFrame(-1)
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault()
+      stepFrame(1)
+    }
   }
 
   const progress = Math.max(0, Math.min(1, (time - start) / length))
@@ -267,10 +295,10 @@ export function ShotPreview({
             )}
           </div>
           <div className="flex items-center gap-1 px-3 py-2">
-            <button type="button" className={iconBtn} onClick={onPrev} disabled={!onPrev} title="Previous shot (←)">
+            <button type="button" className={iconBtn} onClick={onPrev} disabled={!onPrev} title="Previous shot (↑)">
               <ChevronLeft className="h-4 w-4" />
             </button>
-            <button type="button" className={iconBtn} onClick={toggle} title="Play / pause (Space)">
+            <button type="button" className={iconBtn} onClick={toggle} title="Play / pause (click the picture, or K)">
               {player.isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
             </button>
             <button type="button" className={iconBtn} onClick={replay} title="Replay (R)">
@@ -285,7 +313,7 @@ export function ShotPreview({
             >
               <Repeat className="h-4 w-4" />
             </button>
-            <button type="button" className={iconBtn} onClick={onNext} disabled={!onNext} title="Next shot (→)">
+            <button type="button" className={iconBtn} onClick={onNext} disabled={!onNext} title="Next shot (↓)">
               <ChevronRight className="h-4 w-4" />
             </button>
             <button
