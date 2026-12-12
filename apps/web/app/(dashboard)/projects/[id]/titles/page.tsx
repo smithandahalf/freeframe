@@ -811,8 +811,32 @@ function NamesField({ value, disabled, onSave }: { value: string[]; disabled?: b
 /** A card drawn over a still, as it will look. */
 function CardPreview({ look, item, still }: { look: Look; item: Pick<TitleItem, 'role' | 'names'>; still: Still | null }) {
   const ref = React.useRef<HTMLCanvasElement>(null)
+  // The still comes from the version the cut was imported with; if that one
+  // can't give a frame (replaced, still processing), from the video's newest.
   const frameKey = still?.version_id ? `/assets/${still.asset_id}/versions/${still.version_id}/frame?t=${still.t.toFixed(1)}` : null
-  const { data: frame } = useSWR<{ url: string }>(frameKey, (k: string) => api.get<{ url: string }>(k), { revalidateOnFocus: false })
+  const { data: frame, error: frameError } = useSWR<{ url: string }>(frameKey, (k: string) => api.get<{ url: string }>(k), {
+    revalidateOnFocus: false,
+    shouldRetryOnError: false,
+  })
+  const { data: latestAsset } = useSWR<{ latest_version?: { id: string } | null }>(
+    frameError && still ? `/assets/${still.asset_id}` : null,
+    (k: string) => api.get<{ latest_version?: { id: string } | null }>(k),
+  )
+  const fallbackVersion = latestAsset?.latest_version?.id
+  const fallbackKey =
+    frameError && still && fallbackVersion && fallbackVersion !== still.version_id
+      ? `/assets/${still.asset_id}/versions/${fallbackVersion}/frame?t=${still.t.toFixed(1)}`
+      : null
+  const { data: fallbackFrame, error: fallbackError } = useSWR<{ url: string }>(fallbackKey, (k: string) => api.get<{ url: string }>(k), {
+    revalidateOnFocus: false,
+    shouldRetryOnError: false,
+  })
+  const imageUrl = frame?.url ?? fallbackFrame?.url
+  const stillError = still && !imageUrl && frameError && (fallbackError || (latestAsset && !fallbackKey))
+    ? (fallbackError ?? frameError) instanceof ApiError
+      ? ((fallbackError ?? frameError) as ApiError).detail
+      : "Couldn't grab a still from that video"
+    : null
   const [fontTick, setFontTick] = React.useState(0)
   React.useEffect(() => {
     let alive = true
@@ -828,11 +852,17 @@ function CardPreview({ look, item, still }: { look: Look; item: Pick<TitleItem, 
   }, [look, item, fontTick])
   return (
     <div className="relative aspect-video w-full bg-black">
-      {frame?.url && (
+      {imageUrl && (
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={frame.url} alt="" className="absolute inset-0 h-full w-full object-cover" />
+        <img src={imageUrl} alt="" className="absolute inset-0 h-full w-full object-cover" />
       )}
-      {!frame?.url && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,#1f2937,#000)]" />}
+      {!imageUrl && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,#1f2937,#000)]" />}
+      {still && !imageUrl && !stillError && (
+        <span className="absolute left-2 top-2 rounded bg-black/60 px-2 py-0.5 text-[11px] text-white/70">Grabbing a still…</span>
+      )}
+      {stillError && (
+        <span className="absolute left-2 top-2 rounded bg-black/70 px-2 py-0.5 text-[11px] text-amber-300">{stillError}</span>
+      )}
       <canvas ref={ref} width={1280} height={720} className="absolute inset-0 h-full w-full" />
     </div>
   )
