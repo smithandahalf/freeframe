@@ -69,12 +69,12 @@ describe('video player keyboard shortcuts', () => {
     // Frames advance the display; the listener must see the new time.
     state.currentTime = 12
     rerender(<VideoPlayer {...props} />)
-    fireEvent.keyDown(window, { code: 'ArrowRight' })
+    fireEvent.keyDown(window, { code: 'ArrowRight', shiftKey: true })
     expect(seek).toHaveBeenLastCalledWith(17)
 
     state.currentTime = 30
     rerender(<VideoPlayer {...props} />)
-    fireEvent.keyDown(window, { code: 'ArrowLeft' })
+    fireEvent.keyDown(window, { code: 'ArrowLeft', shiftKey: true })
     expect(seek).toHaveBeenLastCalledWith(25)
   })
 

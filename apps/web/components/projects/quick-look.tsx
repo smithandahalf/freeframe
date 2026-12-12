@@ -65,6 +65,11 @@ export function QuickLook({
         <Dialog.Content
           onKeyDown={onKey}
           aria-describedby={undefined}
+          tabIndex={-1}
+          onOpenAutoFocus={(e) => {
+            e.preventDefault()
+            ;(e.currentTarget as HTMLElement | null)?.focus?.()
+          }}
           style={zoomStyle(origin)}
           className="fixed left-1/2 top-1/2 z-50 flex max-h-[92vh] w-[min(1100px,94vw)] -translate-x-1/2 -translate-y-1/2 animate-zoom-open flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#141418] shadow-2xl outline-none"
         >

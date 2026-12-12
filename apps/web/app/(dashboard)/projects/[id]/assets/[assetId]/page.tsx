@@ -382,11 +382,13 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
       // ⋯ opens and closes on Right and Left); leaving the asset under it
       // took the menu, and the keyboard focus, with it.
       if (e.target instanceof Element && e.target.closest('[role="dialog"], [role="menu"]')) return
-      if (e.key === 'ArrowLeft' && prevAsset) {
+      // Up / Down: the previous / next file (fork). Left / Right step frames
+      // in the player.
+      if (e.key === 'ArrowUp' && prevAsset) {
         e.preventDefault()
         navigateAsset(prevAsset.id)
       }
-      if (e.key === 'ArrowRight' && nextAsset) {
+      if (e.key === 'ArrowDown' && nextAsset) {
         e.preventDefault()
         navigateAsset(nextAsset.id)
       }

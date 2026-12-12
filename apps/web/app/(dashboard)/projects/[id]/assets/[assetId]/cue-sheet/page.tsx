@@ -398,6 +398,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
           versionId={mediaVersion}
           fps={fps}
           pad={5}
+          recordIn={previewCue.record_in}
           offset={imp.frame_offset ?? 0}
           onOffset={
             canEdit

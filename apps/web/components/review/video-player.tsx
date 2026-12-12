@@ -428,14 +428,21 @@ export function VideoPlayer({
           e.preventDefault();
           togglePlay();
           break;
+        // Fork: Left / Right step a frame (as , and . do); with Shift, 5 s.
+        // Up / Down move between the files in the folder (the page's).
         case "ArrowLeft":
+        case "ArrowRight": {
+          if (e.metaKey || e.ctrlKey || e.altKey) break;
           e.preventDefault();
-          seek(currentTimeRef.current - 5);
+          const dir = e.code === "ArrowLeft" ? -1 : 1;
+          if (e.shiftKey) {
+            seek(currentTimeRef.current + dir * 5);
+          } else {
+            pause();
+            seek(currentTimeRef.current + dir / STEP_FPS);
+          }
           break;
-        case "ArrowRight":
-          e.preventDefault();
-          seek(currentTimeRef.current + 5);
-          break;
+        }
         case "KeyJ":
           if (shuttleKey) {
             shuttleReverse();
