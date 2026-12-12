@@ -301,9 +301,9 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
             canSave={canEdit}
             onSave={saveVersion}
           />
-          {canEdit && ai?.enabled && (
+          {canEdit && (
             <Button variant="secondary" size="sm" onClick={() => setTidyOpen(true)}>
-              <Wand2 className="mr-1.5 h-3.5 w-3.5" /> Paste credits
+              <Wand2 className="mr-1.5 h-3.5 w-3.5" /> Import credits
             </Button>
           )}
           {ai?.enabled && (
@@ -613,12 +613,28 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
       {tidyOpen && (
         <TidyDialog
           busy={busy === 'tidy'}
+          ai={!!ai?.enabled}
           onClose={() => setTidyOpen(false)}
-          onTidy={async (text, mode) => {
-            const res = await runAi<{ sections: TitleSection[] }>('tidy', 'tidy', { text })
-            if (!res) return
-            change((d) => (mode === 'replace' ? { ...d, sections: res.sections } : mergeSections(d, res.sections)))
-            setTidyOpen(false)
+          onImport={async (source, mode) => {
+            const form = new FormData()
+            if (source.kind === 'paste') form.append('file', new Blob([source.text], { type: 'text/plain' }), 'pasted.txt')
+            else if (source.kind === 'file') form.append('file', source.file, source.file.name)
+            else form.append('url', source.url)
+            setBusy('tidy')
+            setError(null)
+            try {
+              const res = await api.upload<{ sections: TitleSection[] }>(`/projects/${projectId}/titles/import`, form)
+              if (!res.sections.length) {
+                setError('Nothing that looks like credits was found in that.')
+                return
+              }
+              change((d) => (mode === 'replace' ? { ...d, sections: res.sections } : mergeSections(d, res.sections)))
+              setTidyOpen(false)
+            } catch (err) {
+              setError(err instanceof ApiError ? err.detail : 'Import failed')
+            } finally {
+              setBusy(null)
+            }
           }}
         />
       )}
@@ -997,34 +1013,95 @@ function VersionsMenu({
   )
 }
 
-function TidyDialog({ busy, onClose, onTidy }: { busy: boolean; onClose: () => void; onTidy: (text: string, mode: 'add' | 'replace') => void }) {
+type ImportSource = { kind: 'paste'; text: string } | { kind: 'file'; file: File } | { kind: 'link'; url: string }
+
+function TidyDialog({
+  busy,
+  ai,
+  onClose,
+  onImport,
+}: {
+  busy: boolean
+  ai: boolean
+  onClose: () => void
+  onImport: (source: ImportSource, mode: 'add' | 'replace') => void
+}) {
+  const [tab, setTab] = React.useState<'paste' | 'file' | 'link'>('paste')
   const [text, setText] = React.useState('')
+  const [file, setFile] = React.useState<File | null>(null)
+  const [url, setUrl] = React.useState('')
   const [mode, setMode] = React.useState<'add' | 'replace'>('add')
+  const ready = tab === 'paste' ? !!text.trim() : tab === 'file' ? !!file : /docs\.google\.com\/(document|spreadsheets)\//.test(url)
+  const go = () =>
+    onImport(tab === 'paste' ? { kind: 'paste', text } : tab === 'file' ? { kind: 'file', file: file! } : { kind: 'link', url }, mode)
+  const tabBtn = (t: typeof tab, label: string) => (
+    <button
+      type="button"
+      onClick={() => setTab(t)}
+      className={cn('flex-1 rounded-md py-1.5 text-xs font-medium', tab === t ? 'bg-bg-hover text-text-primary' : 'text-text-tertiary')}
+    >
+      {label}
+    </button>
+  )
   return (
     <Dialog.Root open onOpenChange={(o) => !o && onClose()}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-black/70" />
-        <Dialog.Content aria-describedby={undefined} className="fixed left-1/2 top-1/2 z-50 w-[min(640px,94vw)] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-white/10 bg-[#141418] p-5 shadow-2xl">
-          <Dialog.Title className="text-base font-semibold text-text-primary">Paste credits</Dialog.Title>
+        <Dialog.Content aria-describedby={undefined} className="fixed left-1/2 top-1/2 z-50 w-[min(640px,94vw)] -translate-x-1/2 -translate-y-1/2 animate-zoom-open rounded-2xl border border-white/10 bg-[#141418] p-5 shadow-2xl">
+          <Dialog.Title className="text-base font-semibold text-text-primary">Import credits</Dialog.Title>
           <p className="mt-1 text-sm text-text-tertiary">
-            Any list: a credits doc, deal memo notes, a spreadsheet column. Claude sorts it into roles and sections and
-            keeps every name exactly as written.
+            {ai
+              ? 'Any scrappy list: a Google Doc or Sheet, a Word or Excel file, deal memo notes. Claude sorts it into sections and roles and keeps every name exactly as written.'
+              : 'Lines like “Role: names” or a two-column sheet (role | names) are read as they are. Turn on AI on the server to sort messier lists.'}
           </p>
-          <textarea
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            rows={12}
-            placeholder={'Directed by Jane Doe\nProducers: A. Smith, B. Jones\nDP - Sam Ng\n…'}
-            className="mt-3 w-full rounded-lg border border-border bg-bg-secondary p-3 font-mono text-xs text-text-primary outline-none focus:border-accent"
-          />
+          <div className="mt-3 flex rounded-lg bg-bg-tertiary p-0.5">
+            {tabBtn('paste', 'Paste')}
+            {tabBtn('file', 'File')}
+            {tabBtn('link', 'Google Doc / Sheet')}
+          </div>
+          {tab === 'paste' && (
+            <textarea
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              rows={12}
+              placeholder={'Directed by Jane Doe\nProducers: A. Smith, B. Jones\nDP - Sam Ng\n…'}
+              className="mt-3 w-full rounded-lg border border-border bg-bg-secondary p-3 font-mono text-xs text-text-primary outline-none focus:border-accent"
+            />
+          )}
+          {tab === 'file' && (
+            <label className="mt-3 flex cursor-pointer flex-col items-center gap-2 rounded-lg border border-dashed border-border px-4 py-10 text-center text-sm text-text-secondary hover:bg-white/[0.03]">
+              <input
+                type="file"
+                accept=".docx,.xlsx,.xlsm,.csv,.tsv,.txt,.md,.pdf"
+                className="hidden"
+                onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+              />
+              {file ? <span className="text-text-primary">{file.name}</span> : 'Choose a Word, Excel, CSV, text or PDF file'}
+              <span className="text-xs text-text-tertiary">From Google: File › Download › .docx or .xlsx</span>
+            </label>
+          )}
+          {tab === 'link' && (
+            <div className="mt-3 space-y-1.5">
+              <input
+                value={url}
+                onChange={(e) => setUrl(e.target.value)}
+                placeholder="https://docs.google.com/document/d/…"
+                className="h-9 w-full rounded-lg border border-border bg-bg-secondary px-3 text-sm text-text-primary outline-none focus:border-accent"
+              />
+              <p className="text-xs text-text-tertiary">
+                Its sharing needs to be “Anyone with the link can view”. For a sheet with several tabs, open the tab you
+                want and copy the link from the address bar.
+              </p>
+            </div>
+          )}
           <div className="mt-3 flex flex-wrap items-center gap-3 text-sm text-text-secondary">
             <label className="flex items-center gap-1.5"><input type="radio" checked={mode === 'add'} onChange={() => setMode('add')} className="accent-[var(--accent)]" /> Add to the list</label>
             <label className="flex items-center gap-1.5"><input type="radio" checked={mode === 'replace'} onChange={() => setMode('replace')} className="accent-[var(--accent)]" /> Replace the list</label>
             <div className="flex-1" />
             <Button variant="secondary" size="sm" onClick={onClose}>Cancel</Button>
-            <Button size="sm" disabled={busy || !text.trim()} onClick={() => onTidy(text, mode)}>
+            <Button size="sm" disabled={busy || !ready} onClick={go}>
               {busy ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Wand2 className="mr-1.5 h-3.5 w-3.5" />}
-              Tidy
+              {busy ? (ai ? 'Sorting…' : 'Reading…') : 'Import'}
             </Button>
           </div>
         </Dialog.Content>
