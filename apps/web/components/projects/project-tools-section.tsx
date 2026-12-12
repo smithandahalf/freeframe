@@ -7,7 +7,6 @@
  */
 import * as React from 'react'
 import Link from 'next/link'
-import { usePathname } from 'next/navigation'
 import useSWR from 'swr'
 import { ChevronDown, Clapperboard, FileText, Link2, Music, Sparkles } from 'lucide-react'
 import { api } from '@/lib/api'
@@ -17,7 +16,6 @@ import { cn } from '@/lib/utils'
 const KEY = 'ff:project-tools-open'
 
 export function ProjectToolsSection({ projectId, canEdit }: { projectId: string; canEdit: boolean }) {
-  const pathname = usePathname()
   const [expanded, setExpanded] = React.useState(() => {
     try {
       return localStorage.getItem(KEY) !== '0'
@@ -78,7 +76,6 @@ export function ProjectToolsSection({ projectId, canEdit }: { projectId: string;
             .filter((i) => i.show !== false)
             .map((i) => {
               const Icon = i.icon
-              const on = !!i.href && pathname === i.href
               const body = (
                 <>
                   <Icon className="h-4 w-4 shrink-0" />
@@ -90,7 +87,7 @@ export function ProjectToolsSection({ projectId, canEdit }: { projectId: string;
               )
               const cls = cn(
                 'w-full flex items-center gap-2 px-2 py-1.5 rounded text-sm transition-colors',
-                on ? 'bg-bg-hover text-text-primary' : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
+                'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
               )
               return i.href ? (
                 <Link key={i.label} href={i.href} className={cls}>
