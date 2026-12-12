@@ -1,0 +1,196 @@
+'use client'
+
+/**
+ * Cut history for the VFX and music trackers (fork): pick an older cut to
+ * look at, see what changed since the cut before, and a badge on each row.
+ */
+import * as React from 'react'
+import Link from 'next/link'
+import * as Popover from '@radix-ui/react-popover'
+import { Check, ChevronDown, History } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { cutLabel, useEditHistory, type ChangeKind, type CutChanges, type CutInfo } from '@/lib/edit-history'
+import { duration } from '@/lib/cue-sheet'
+import { cn } from '@/lib/utils'
+
+/** Which cut the tracker shows: this video's latest import, or an older one. */
+export function CutPicker({
+  projectId,
+  assetId,
+  page,
+  selected,
+}: {
+  projectId: string
+  assetId: string
+  /** 'vfx' or 'cue-sheet' */
+  page: string
+  selected: string | null
+}) {
+  const cuts = useEditHistory(projectId)
+  const [open, setOpen] = React.useState(false)
+  if (!cuts || cuts.length < 2) return null
+  // The newest import of this video is "current"; everything else is history.
+  const current = cuts.find((c) => c.asset_id === assetId)
+  const chosen = selected ? cuts.find((c) => c.id === selected) : current
+  const href = (c: CutInfo) =>
+    c.id === current?.id ? `/projects/${projectId}/assets/${assetId}/${page}` : `/projects/${projectId}/assets/${assetId}/${page}?cut=${c.id}`
+  return (
+    <Popover.Root open={open} onOpenChange={setOpen}>
+      <Popover.Trigger asChild>
+        <Button variant="secondary" size="sm">
+          <History className="mr-1.5 h-3.5 w-3.5" />
+          {selected && chosen ? `Older cut: ${cutLabel(chosen).title}` : 'Cut history'}
+          <ChevronDown className="ml-1 h-3.5 w-3.5 opacity-60" />
+        </Button>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content
+          align="end"
+          sideOffset={6}
+          className="z-50 max-h-[60vh] w-80 overflow-y-auto rounded-xl border border-white/10 bg-[#1a1a1f] p-1.5 shadow-2xl"
+        >
+          <p className="px-2 pb-1 pt-1 text-[11px] uppercase tracking-wider text-text-tertiary">Every AAF imported, newest first</p>
+          {cuts.map((c) => {
+            const l = cutLabel(c)
+            const on = chosen?.id === c.id
+            return (
+              <Link
+                key={c.id}
+                href={href(c)}
+                onClick={() => setOpen(false)}
+                className={cn('flex items-start gap-2 rounded-lg px-2 py-2 hover:bg-white/5', on && 'bg-white/5')}
+              >
+                <Check className={cn('mt-0.5 h-3.5 w-3.5 shrink-0 text-accent', !on && 'invisible')} />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm text-text-primary">
+                    {l.title}
+                    {c.id === current?.id && <span className="ml-1.5 text-[11px] text-accent">current</span>}
+                  </span>
+                  <span className="block truncate text-[11px] text-text-tertiary">{l.detail}</span>
+                </span>
+                {page === 'vfx' ? (
+                  <span className="shrink-0 text-[11px] text-text-tertiary">{c.shot_count ?? 0} shots</span>
+                ) : (
+                  <span className="shrink-0 text-[11px] text-text-tertiary">{c.music_count ?? 0} pieces</span>
+                )}
+              </Link>
+            )
+          })}
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
+  )
+}
+
+/** A banner on an older cut, read-only. */
+export function OlderCutBanner({ cut, currentHref }: { cut: CutInfo; currentHref: string }) {
+  const l = cutLabel(cut)
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-sm text-amber-200 print:hidden">
+      <History className="h-4 w-4 shrink-0" />
+      <span className="min-w-0 flex-1">
+        Older cut: <b>{l.title}</b> <span className="text-amber-200/70">({l.detail})</span>. Read only; details are today&apos;s.
+      </span>
+      <Link href={currentHref} className="text-amber-100 underline-offset-2 hover:underline">
+        Back to the current cut
+      </Link>
+    </div>
+  )
+}
+
+const KIND: Record<ChangeKind, { label: string; className: string }> = {
+  new: { label: 'New', className: 'bg-emerald-500/15 text-emerald-300' },
+  longer: { label: 'Longer', className: 'bg-sky-500/15 text-sky-300' },
+  shorter: { label: 'Shorter', className: 'bg-amber-500/15 text-amber-300' },
+}
+
+/** What changed since the cut before: counts, and what's gone. */
+export function ChangesSummary({
+  changes,
+  fps,
+  noun,
+  filter,
+  onFilter,
+}: {
+  changes: CutChanges | null | undefined
+  fps: number
+  /** ['shot', 'shots'] */
+  noun: [string, string]
+  filter: ChangeKind | 'changed' | null
+  onFilter: (f: ChangeKind | 'changed' | null) => void
+}) {
+  if (!changes) return null
+  const counts = { new: 0, longer: 0, shorter: 0 }
+  for (const v of Object.values(changes.items)) counts[v.kind] += 1
+  const total = counts.new + counts.longer + counts.shorter
+  const l = cutLabel(changes.since)
+  const n = (k: number) => `${k} ${k === 1 ? noun[0] : noun[1]}`
+  return (
+    <div className="mt-4 rounded-xl border border-border bg-bg-secondary/40 px-4 py-3 print:hidden">
+      <div className="flex flex-wrap items-center gap-1.5 text-sm">
+        <span className="mr-1 text-text-secondary">
+          Since <span className="text-text-primary">{l.title}</span> <span className="text-text-tertiary">({l.detail})</span>:
+        </span>
+        {total === 0 && changes.removed.length === 0 && <span className="text-text-tertiary">no changes</span>}
+        {total > 0 && (
+          <button
+            type="button"
+            onClick={() => onFilter(filter === 'changed' ? null : 'changed')}
+            className={cn('rounded-full px-2.5 py-0.5 text-xs', filter === 'changed' ? 'bg-accent text-text-inverse' : 'bg-bg-tertiary text-text-secondary hover:bg-bg-hover')}
+          >
+            {n(total)} changed
+          </button>
+        )}
+        {(Object.keys(counts) as ChangeKind[])
+          .filter((k) => counts[k] > 0)
+          .map((k) => (
+            <button
+              key={k}
+              type="button"
+              onClick={() => onFilter(filter === k ? null : k)}
+              className={cn('rounded-full px-2.5 py-0.5 text-xs', KIND[k].className, filter === k && 'ring-1 ring-white/60')}
+            >
+              {counts[k]} {KIND[k].label.toLowerCase()}
+            </button>
+          ))}
+        <span className="text-xs text-text-tertiary">· {changes.unchanged} the same</span>
+      </div>
+      {changes.removed.length > 0 && (
+        <details className="mt-2">
+          <summary className="cursor-pointer text-xs text-red-300">
+            {n(changes.removed.length)} no longer in the cut
+          </summary>
+          <ul className="mt-1.5 grid gap-x-6 gap-y-0.5 sm:grid-cols-2">
+            {changes.removed.map((r) => (
+              <li key={r.name} className="flex items-center gap-2 text-xs">
+                <span className="min-w-0 flex-1 truncate font-mono text-text-secondary line-through decoration-red-400/60" title={r.name}>
+                  {r.name}
+                </span>
+                <span className="font-mono text-text-tertiary">{duration(r.frames, fps)}</span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
+  )
+}
+
+/** The change on one row. */
+export function ChangeBadge({ change }: { change?: { kind: ChangeKind; delta: number } }) {
+  if (!change) return null
+  const k = KIND[change.kind]
+  const text = change.kind === 'new' ? 'New' : `${change.delta > 0 ? '+' : ''}${change.delta}f`
+  return (
+    <span className={cn('inline-block rounded-full px-1.5 py-px text-[10px] font-medium', k.className)} title={change.kind === 'new' ? 'New since the cut before' : `${k.label} by ${Math.abs(change.delta)} frames than in the cut before`}>
+      {text}
+    </span>
+  )
+}
+
+/** Does a row pass the change filter? */
+export function passesChange(change: { kind: ChangeKind } | undefined, filter: ChangeKind | 'changed' | null) {
+  if (!filter) return true
+  if (!change) return false
+  return filter === 'changed' || change.kind === filter
+}

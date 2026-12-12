@@ -50,6 +50,36 @@ class EditImport(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
 
+class EditImportSnapshot(Base):
+    """Every AAF import as it was (fork), so the trackers can show older cuts
+    and what changed since the one before. The track choices follow the last
+    ones made for that import. `version_id` is the version that was current
+    when it was imported, for stills and playback of that cut."""
+    __tablename__ = "edit_import_snapshots"
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True,
+    )
+    asset_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("assets.id", ondelete="CASCADE"), nullable=False, index=True,
+    )
+    version_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("asset_versions.id", ondelete="SET NULL"), nullable=True,
+    )
+    file_name: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    sequence_name: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    fps: Mapped[int] = mapped_column(Integer, nullable=False, default=24)
+    start_frame: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    reels: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    tracks: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    uses: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    shots: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    created_by: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+
+
 class MusicSource(Base):
     __tablename__ = "music_sources"
     __table_args__ = (UniqueConstraint("project_id", "source_name", name="uq_music_sources_project_source"),)

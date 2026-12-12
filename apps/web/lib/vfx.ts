@@ -8,6 +8,7 @@
 import useSWR from 'swr'
 import { api } from '@/lib/api'
 import type { EditImportSummary } from '@/lib/cue-sheet'
+import type { CutChanges, CutInfo } from '@/lib/edit-history'
 import { duration, frameToSeconds, timecode } from '@/lib/cue-sheet'
 
 export interface VfxShot {
@@ -42,6 +43,10 @@ export interface VfxList {
   columns?: VfxCustomColumn[]
   /** The project's default handle frames each side. */
   handles?: number
+  /** What changed since the cut imported before this one. */
+  changes?: CutChanges | null
+  /** Set when this is an older cut, from the history. */
+  cut?: CutInfo
 }
 
 export type VfxEdit = Partial<Pick<VfxShot, 'description' | 'status' | 'vendor' | 'due_date' | 'notes' | 'hidden'>> & {

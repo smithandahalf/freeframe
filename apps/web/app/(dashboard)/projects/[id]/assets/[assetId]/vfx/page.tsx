@@ -8,6 +8,7 @@
  */
 import * as React from 'react'
 import Link from 'next/link'
+import { useSearchParams } from 'next/navigation'
 import useSWR from 'swr'
 import * as Popover from '@radix-ui/react-popover'
 import { ArrowLeft, Columns3, Download, Eye, EyeOff, Play, Plus, Printer, Trash2 } from 'lucide-react'
@@ -23,6 +24,9 @@ import {
   type VfxCustomColumn, type VfxEdit, type VfxShot,
 } from '@/lib/vfx'
 import { ShotPreview } from '@/components/editorial/shot-preview'
+import { ChangeBadge, ChangesSummary, CutPicker, OlderCutBanner, passesChange } from '@/components/editorial/cut-history'
+import type { ChangeKind } from '@/lib/edit-history'
+import type { VfxList } from '@/lib/vfx'
 import { cn } from '@/lib/utils'
 import { ResizableTh, useTableColumns } from '@/lib/table-columns'
 
@@ -59,8 +63,17 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
   const { data: asset } = useSWR<AssetInfo>(`/assets/${assetId}`, (k: string) => api.get<AssetInfo>(k))
   const { data: members } = useSWR<Member[]>(`/projects/${projectId}/members`, (k: string) => api.get<Member[]>(k))
   const role = effectiveProjectRole(members?.find((m) => m.user_id === user?.id)?.role, isSuperAdmin) ?? 'viewer'
-  const canEdit = role === 'owner' || role === 'editor'
-  const { list, mutate, isLoading } = useVfx(assetId)
+  const cutId = useSearchParams().get('cut')
+  const canEdit = (role === 'owner' || role === 'editor') && !cutId
+  const { list: currentList, mutate, isLoading: loadingCurrent } = useVfx(assetId)
+  const { data: older, isLoading: loadingOlder } = useSWR<VfxList>(cutId ? `/edit-history/${cutId}/vfx` : null, (k: string) => api.get<VfxList>(k))
+  const list = cutId ? older : currentList
+  const isLoading = cutId ? loadingOlder : loadingCurrent
+  // Stills and playback come from the cut's own video and version.
+  const mediaAsset = cutId ? older?.cut?.asset_id ?? assetId : assetId
+  const mediaVersion = cutId ? older?.cut?.version_id ?? undefined : asset?.latest_version?.id
+  const [changeFilter, setChangeFilter] = React.useState<ChangeKind | 'changed' | null>(null)
+  const changes = list?.changes
   const [reel, setReel] = React.useState<number | 'all'>('all')
   const custom = React.useMemo(() => list?.columns ?? [], [list?.columns])
   const defaults = React.useMemo(() => {
@@ -134,7 +147,10 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
   const hiddenCount = all.filter((s) => s.hidden).length
   const visibleShots = all.filter((s) => !s.hidden)
   const shots = (showHidden ? all.filter((s) => s.hidden) : visibleShots).filter(
-    (s) => (reel === 'all' || s.reel === reel) && (status === 'all' || s.status === status),
+    (s) =>
+      (reel === 'all' || s.reel === reel) &&
+      (status === 'all' || s.status === status) &&
+      passesChange(changes?.items[s.shot_id], changeFilter),
   )
   const reels = Array.from(new Set(all.map((s) => s.reel))).sort((a, b) => a - b)
   const vendors = Array.from(new Set(all.map((s) => s.vendor.trim()).filter(Boolean))).sort()
@@ -160,8 +176,8 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
           <td key={k} className="px-3 py-2">
             <button type="button" className="block w-full" onClick={() => setPreview(shots.indexOf(s))} title="Preview this shot">
               <VfxThumb
-                assetId={assetId}
-                versionId={asset?.latest_version?.id}
+                assetId={mediaAsset}
+                versionId={mediaVersion}
                 seconds={Math.min(frameToSeconds(s.record_out, imp!), at + 0.5)}
                 className="aspect-video w-full"
               />
@@ -172,7 +188,9 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
         return (
           <td key={k} className="px-3 py-2">
             <div className="font-mono text-[13px] text-text-primary">{s.shot_id}</div>
-            <div className="text-[11px] text-text-tertiary">Reel {s.reel}</div>
+            <div className="flex items-center gap-1.5 text-[11px] text-text-tertiary">
+              Reel {s.reel} <ChangeBadge change={changes?.items[s.shot_id]} />
+            </div>
           </td>
         )
       case 'description':
@@ -283,6 +301,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
             <ArrowLeft className="h-4 w-4" /> Back to video
           </Link>
           <div className="flex-1" />
+          <CutPicker projectId={projectId} assetId={assetId} page="vfx" selected={cutId} />
           {canEdit && <ImportAafButton assetId={assetId} hasImport={!!imp} onDone={() => void mutate()} />}
           {canEdit && imp && <TrackPicker assetId={assetId} imp={imp} onDone={() => void mutate()} />}
           {imp && (
@@ -313,6 +332,10 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
           {imp && ` · ${visibleShots.length} shot${visibleShots.length === 1 ? '' : 's'} · ${defaultHandles}-frame handles`}
         </p>
         {error && <p className="mt-3 text-sm text-status-error print:hidden">{error}</p>}
+        {cutId && list?.cut && <OlderCutBanner cut={list.cut} currentHref={`/projects/${projectId}/assets/${assetId}/vfx`} />}
+        {imp && (
+          <ChangesSummary changes={changes} fps={fps} noun={['shot', 'shots']} filter={changeFilter} onFilter={setChangeFilter} />
+        )}
 
         {!imp && !isLoading && (
           <div className="mt-10 rounded-xl border border-dashed border-border p-10 text-center text-sm text-text-tertiary">
@@ -454,8 +477,8 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
       </div>
       {previewShot && imp && (
         <ShotPreview
-          assetId={assetId}
-          versionId={asset?.latest_version?.id}
+          assetId={mediaAsset}
+          versionId={mediaVersion}
           shot={{
             key: previewShot.key,
             title: previewShot.shot_id,
