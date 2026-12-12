@@ -61,7 +61,7 @@ def test_scenes_are_found_numbered_or_not():
     scenes = parse_scenes(pages)
     assert [(s["n"], s["heading"], s["page"]) for s in scenes] == [
         (1, "INT. DINER - NIGHT", 1), (2, "EXT. PIER - DAY", 2)]
-    assert scenes[0]["characters"] == ["HARRY", "MAY"]
+    assert scenes[0]["characters"] == ["Harry", "May"]
 
 
 def test_script_map_answers_cover_every_scene():
