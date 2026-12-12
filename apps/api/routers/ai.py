@@ -137,7 +137,7 @@ def start_script_map(
         scenes = parse_scenes(_script_pages(db, script))
         if not scenes:
             raise HTTPException(status_code=422, detail=f"No scene headings (INT./EXT.) found in {script.name}")
-        scripts.append({"name": script.name, "scenes": scenes})
+        scripts.append({"name": getattr(script, "name", "") or "Script", "scenes": scenes})
     segments = [dict(s) for s in (transcript.segments or [])]
     state = {"status": "running", "scenes": [], "error": None, "scripts": [s["name"] for s in scripts]}
     script_map.write_state(version.id, state)

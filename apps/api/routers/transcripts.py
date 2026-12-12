@@ -172,7 +172,7 @@ def script_blocks(db: Session, asset: Asset, ids: list) -> list[dict]:
         if script is None or script.project_id != asset.project_id:
             raise HTTPException(status_code=404, detail="Script not found in this project")
         for b in parse_script(_script_pages(db, script)):
-            blocks.append({**b, "script": script.name})
+            blocks.append({**b, "script": getattr(script, "name", "") or "Script"})
     return blocks
 
 
