@@ -57,3 +57,10 @@ def test_only_public_https_pages_are_fetched():
     for bad in ("http://example.com", "https://127.0.0.1/x", "https://localhost/x"):
         with pytest.raises(HTTPException):
             tr._public_url(bad)
+
+
+def test_the_reference_picture_is_the_pages_og_image():
+    html = '<meta property="og:image" content="/images/moonrise.jpg">'
+    assert tr.reference_image(html, "https://fontsinuse.com/uses/123") == "https://fontsinuse.com/images/moonrise.jpg"
+    assert tr.reference_image('<meta property="og:image" content="http://x.com/a.jpg">', "https://a.com") is None
+    assert tr.reference_image("<p>no picture</p>", "https://a.com") is None

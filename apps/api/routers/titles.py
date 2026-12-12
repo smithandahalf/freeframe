@@ -262,9 +262,9 @@ def _ai_or_503():
         raise HTTPException(status_code=503, detail="AI isn't set up on this server yet.")
 
 
-def _ask(system: str, context: str, prompt: str, max_tokens: int = 8000) -> dict:
+def _ask(system: str, context: str, prompt: str, max_tokens: int = 8000, images=None) -> dict:
     try:
-        return ai.ask_json(system, context, prompt, max_tokens=max_tokens, timeout=180)
+        return ai.ask_json(system, context, prompt, max_tokens=max_tokens, timeout=180, images=images)
     except ai.AiError as err:
         raise HTTPException(status_code=502, detail=str(err))
 
@@ -448,7 +448,12 @@ pick the closest match to each typeface named (e.g. Futura -> Jost,
 Helvetica -> Inter, Trajan -> Cinzel, Garamond -> EB Garamond, Didot ->
 Playfair Display, condensed grotesques -> Oswald or Archivo Narrow).
 Name each look after what inspired it (e.g. "Futura, after Moonrise
-Kingdom") and add "note": one line on what you matched to what."""
+Kingdom") and add "note": one line on what you matched to what.
+When an image of the reference is attached, recreate what you see as
+closely as these fonts allow: where the text sits (x, y, align), its
+case, weight, size relative to the frame, letter spacing, colours, and
+whether the role sits above the name or beside it. Make the first look
+the closest recreation; the others variations on it."""
 
 _BLOCKED_NETS = None
 
@@ -517,12 +522,60 @@ def ai_inspire(
     if res.status_code != 200 or "html" not in res.headers.get("content-type", ""):
         raise HTTPException(status_code=422, detail="That page couldn't be read")
     text = page_text(res.text)
-    raw = _ask(INSPIRE_SYSTEM, "", f"Make {body.count} looks.\nPAGE ({url}):\n{text}", max_tokens=4000)
+    image_url = reference_image(res.text, url)
+    images = []
+    if image_url:
+        got = _fetch_image(image_url)
+        if got:
+            images.append(got)
+        else:
+            image_url = None
+    raw = _ask(INSPIRE_SYSTEM, "", f"Make {body.count} looks.\nPAGE ({url}):\n{text}", max_tokens=4000, images=images)
     looks = []
     for l in (raw.get("looks") or [])[: body.count]:
         if isinstance(l, dict):
             look = tidy_look(l)
             look["note"] = str(l.get("note") or "")[:200]
             look["source"] = url
+            if image_url:
+                look["reference"] = image_url
             looks.append(look)
-    return {"looks": looks}
+    return {"looks": looks, "reference": image_url}
+
+
+MAX_IMAGE_BYTES = 4 * 1024 * 1024
+
+
+def reference_image(html: str, page_url: str) -> str | None:
+    """The page's main picture: og:image / twitter:image, absolute https."""
+    from urllib.parse import urljoin
+
+    for pat in (r'<meta[^>]+property=["\']og:image(?::secure_url)?["\'][^>]+content=["\']([^"\']+)',
+                r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+property=["\']og:image["\']',
+                r'<meta[^>]+name=["\']twitter:image["\'][^>]+content=["\']([^"\']+)'):
+        m = re.search(pat, html, re.I)
+        if m:
+            u = urljoin(page_url, m.group(1).strip())
+            return u if u.startswith("https://") else None
+    return None
+
+
+def _fetch_image(url: str) -> tuple[str, str] | None:
+    """(media type, base64) for Claude to look at, or None."""
+    import base64
+    import httpx
+
+    try:
+        _public_url(url)
+        with httpx.stream("GET", url, follow_redirects=False, timeout=20) as r:
+            kind = r.headers.get("content-type", "").split(";")[0].strip()
+            if r.status_code != 200 or kind not in ("image/jpeg", "image/png", "image/webp", "image/gif"):
+                return None
+            data = b""
+            for chunk in r.iter_bytes():
+                data += chunk
+                if len(data) > MAX_IMAGE_BYTES:
+                    return None
+        return kind, base64.b64encode(data).decode()
+    except (HTTPException, httpx.HTTPError):
+        return None

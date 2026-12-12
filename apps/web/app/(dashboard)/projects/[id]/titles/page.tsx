@@ -574,11 +574,13 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
             {/* ── Preview and looks ── */}
             <div className="space-y-4 print:hidden lg:sticky lg:top-4 lg:self-start">
               <div className={cn(panel, 'overflow-hidden')}>
-                <CardPreview
-                  look={lookFor(shown, previewSection, previewItem)}
-                  item={previewItem ?? SAMPLE_ITEM}
-                  still={previewStill}
-                />
+                <ReferenceCompare reference={lookFor(shown, previewSection, previewItem).reference ?? editingLook?.reference ?? null}>
+                  <CardPreview
+                    look={lookFor(shown, previewSection, previewItem)}
+                    item={previewItem ?? SAMPLE_ITEM}
+                    still={previewStill}
+                  />
+                </ReferenceCompare>
                 <StillPicker
                   cuts={cuts ?? []}
                   still={previewStill}
@@ -907,6 +909,47 @@ function StillPicker({
   )
 }
 
+/** The look's reference picture beside the preview, or over it to line
+ *  things up (opacity slider). */
+function ReferenceCompare({ reference, children }: { reference: string | null; children: React.ReactNode }) {
+  const [mode, setMode] = React.useState<'side' | 'overlay' | 'off'>('side')
+  const [opacity, setOpacity] = React.useState(50)
+  if (!reference) return <>{children}</>
+  return (
+    <div>
+      <div className="flex items-center gap-1.5 border-b border-white/10 px-3 py-1.5 text-[11px] text-text-tertiary">
+        <span className="flex-1">Reference</span>
+        {(['side', 'overlay', 'off'] as const).map((m) => (
+          <button key={m} type="button" onClick={() => setMode(m)}
+            className={cn('rounded px-2 py-0.5', mode === m ? 'bg-accent text-text-inverse' : 'hover:bg-white/10')}>
+            {m === 'side' ? 'Side by side' : m === 'overlay' ? 'Overlay' : 'Hide'}
+          </button>
+        ))}
+        {mode === 'overlay' && (
+          <input type="range" min={10} max={90} value={opacity} onChange={(e) => setOpacity(Number(e.target.value))} className="w-20 accent-[var(--accent)]" aria-label="Reference opacity" />
+        )}
+      </div>
+      {mode === 'side' ? (
+        <div className="grid grid-cols-2 gap-px bg-white/10">
+          <div className="relative aspect-video bg-black">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={reference} alt="Reference" referrerPolicy="no-referrer" className="absolute inset-0 h-full w-full object-contain" />
+          </div>
+          <div>{children}</div>
+        </div>
+      ) : (
+        <div className="relative">
+          {children}
+          {mode === 'overlay' && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={reference} alt="" referrerPolicy="no-referrer" className="pointer-events-none absolute inset-0 h-full w-full object-cover" style={{ opacity: opacity / 100 }} />
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
 const FONTS_IN_USE = 'https://fontsinuse.com/in/2/formats/15/film-video'
 
 /** Looks from a reference page: browse Fonts In Use's film and video
@@ -937,7 +980,8 @@ function Inspire({ busy, onAsk }: { busy: boolean; onAsk: (url: string) => void 
         </Button>
       </form>
       <p className="mt-1 text-[11px] text-text-tertiary">
-        Claude reads the page and makes looks in its spirit with the closest fonts here (e.g. Futura → Jost).
+        Claude reads the page and looks at its picture, then recreates it as closely as the fonts here allow (e.g.
+        Futura → Jost). The picture shows beside the preview to compare, or over it to line things up.
       </p>
     </div>
   )

@@ -54,6 +54,8 @@ export interface Look {
   /** Inspiration looks: what was matched to what, and the page. */
   note?: string
   source?: string
+  /** The reference picture it recreates (from the inspiration page). */
+  reference?: string
 }
 
 export interface TitlesDoc {

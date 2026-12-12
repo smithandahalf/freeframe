@@ -71,7 +71,8 @@ def month_usage() -> dict:
         return {"calls": 0, "input_tokens": 0, "output_tokens": 0, "usd": 0.0}
 
 
-def ask_json(system: str, cached_context: str, prompt: str, *, max_tokens: int = 8000, timeout: float = 240) -> dict:
+def ask_json(system: str, cached_context: str, prompt: str, *, max_tokens: int = 8000, timeout: float = 240,
+             images: list[tuple[str, str]] | None = None) -> dict:
     """One call that must answer with a JSON object. `cached_context` (the
     script, say) is marked for prompt caching, so repeating it across the
     chunks of one job is charged at the cached rate after the first."""
@@ -80,6 +81,8 @@ def ask_json(system: str, cached_context: str, prompt: str, *, max_tokens: int =
     content = []
     if cached_context:
         content.append({"type": "text", "text": cached_context, "cache_control": {"type": "ephemeral"}})
+    for media_type, data in images or []:
+        content.append({"type": "image", "source": {"type": "base64", "media_type": media_type, "data": data}})
     content.append({"type": "text", "text": prompt})
     try:
         res = httpx.post(
