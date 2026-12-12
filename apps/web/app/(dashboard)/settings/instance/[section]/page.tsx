@@ -601,6 +601,8 @@ function VersionUpdatesCard() {
     behindBy?: number;
     compareUrl?: string;
     commits?: { sha: string; message: string }[];
+    overlap?: string[];
+    overlapKnown?: boolean;
     error?: string;
   } | null>(null);
   const [loading, setLoading] = React.useState(false);
@@ -683,6 +685,29 @@ function VersionUpdatesCard() {
               <span className="truncate">{c.message}</span>
             </div>
           ))}
+        </div>
+      )}
+
+      {data && !data.error && (data.aheadBy ?? 0) > 0 && data.overlapKnown && (
+        <div className="mt-3 border-t border-border-default pt-3 text-xs">
+          {(data.overlap ?? []).length === 0 ? (
+            <p className="text-status-success">
+              No file was changed on both sides: this update should merge without conflicts.
+            </p>
+          ) : (
+            <>
+              <p className="text-amber-400">
+                {data.overlap!.length} file{data.overlap!.length === 1 ? " was" : "s were"} changed both here and
+                upstream, so the merge may need resolving by hand. Have it done as a pull request (and
+                tested) rather than on the NAS.
+              </p>
+              <ul className="mt-2 max-h-48 space-y-0.5 overflow-y-auto font-mono text-[11px] text-text-secondary">
+                {data.overlap!.map((f) => (
+                  <li key={f} className="truncate" title={f}>{f}</li>
+                ))}
+              </ul>
+            </>
+          )}
         </div>
       )}
 
