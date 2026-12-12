@@ -27,6 +27,21 @@ import {
   type CueEdit,
 } from '@/lib/cue-sheet'
 import { cn } from '@/lib/utils'
+import { ResizableTh, useTableColumns } from '@/lib/table-columns'
+
+const CUE_COLUMNS = {
+  cue: 72, title: 280, composer: 200, publisher: 200, pro: 120, usage: 110,
+  in: 120, out: 120, dur: 72, licence: 140, notes: 260,
+} as const
+type CueColumn = keyof typeof CUE_COLUMNS
+const CUE_LABELS: Record<CueColumn, string> = {
+  cue: 'Cue', title: 'Title', composer: 'Composer', publisher: 'Publisher', pro: 'PRO', usage: 'Usage',
+  in: 'In', out: 'Out', dur: 'Dur.', licence: 'Licence', notes: 'Notes',
+}
+const CUE_TIPS: Partial<Record<CueColumn, string>> = {
+  pro: 'Performing rights organisation that collects the royalties: ASCAP, BMI, SESAC, GMR, PRS, SOCAN…',
+  usage: 'How the music is used: BI background instrumental, VV visual vocal, MT main title…',
+}
 
 type Member = { user_id: string; role: string }
 
@@ -39,6 +54,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
   const canEdit = role === 'owner' || role === 'editor'
   const { sheet, mutate, isLoading } = useCueSheet(assetId)
   const [reel, setReel] = React.useState<number | 'all'>('all')
+  const cols = useTableColumns('ff:cue-sheet-columns', CUE_COLUMNS as Record<CueColumn, number>)
   const [error, setError] = React.useState<string | null>(null)
   const imp = sheet?.import ?? null
   const fps = imp?.fps || 24
@@ -139,21 +155,26 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
 
         {imp && (
           <div className="mt-4 overflow-x-auto rounded-xl border border-border">
-            <table className="w-full min-w-[1200px] border-collapse text-sm">
+            <table className="table-fixed border-collapse text-sm" style={{ width: cols.total + 48 }}>
+              <colgroup>
+                {(Object.keys(CUE_COLUMNS) as CueColumn[]).map((k) => (
+                  <col key={k} style={{ width: cols.widths[k] }} />
+                ))}
+                <col style={{ width: 48 }} />
+              </colgroup>
               <thead>
                 <tr className="bg-bg-secondary text-left text-[11px] uppercase tracking-wider text-text-tertiary">
-                  <Th className="w-16">Cue</Th>
-                  <Th className="min-w-[220px]">Title</Th>
-                  <Th className="min-w-[160px]">Composer</Th>
-                  <Th className="min-w-[160px]">Publisher</Th>
-                  <Th className="w-28">PRO</Th>
-                  <Th className="w-28">Usage</Th>
-                  <Th className="w-28">In</Th>
-                  <Th className="w-28">Out</Th>
-                  <Th className="w-16">Dur.</Th>
-                  <Th className="w-32">Licence</Th>
-                  <Th className="min-w-[180px]">Notes</Th>
-                  <Th className="w-10 print:hidden" />
+                  {(Object.keys(CUE_COLUMNS) as CueColumn[]).map((k) => (
+                    <ResizableTh
+                      key={k}
+                      width={cols.widths[k]}
+                      onResize={(px, done) => cols.setWidth(k, px, done)}
+                      onReset={() => cols.reset(k)}
+                    >
+                      <span title={CUE_TIPS[k]}>{CUE_LABELS[k]}</span>
+                    </ResizableTh>
+                  ))}
+                  <th className="print:hidden" />
                 </tr>
               </thead>
               <tbody>
@@ -169,7 +190,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
                     </td>
                     <td className="px-1 py-1"><Cell value={c.composer} list="ff-cue-composer" disabled={!canEdit} onSave={(v) => save(c, { composer: v })} /></td>
                     <td className="px-1 py-1"><Cell value={c.publisher} list="ff-cue-publisher" disabled={!canEdit} onSave={(v) => save(c, { publisher: v })} /></td>
-                    <td className="px-1 py-1"><Cell value={c.pro} list="ff-cue-pro" placeholder="ASCAP…" disabled={!canEdit} onSave={(v) => save(c, { pro: v })} /></td>
+                    <td className="px-1 py-1"><Cell value={c.pro} list="ff-cue-pro" placeholder="e.g. ASCAP" disabled={!canEdit} onSave={(v) => save(c, { pro: v })} /></td>
                     <td className="px-1 py-1">
                       <Pick value={c.usage} options={USAGES.map(([v, l]) => [v, v || l, l])} disabled={!canEdit} onSave={(v) => save(c, { usage: v })} />
                     </td>
@@ -204,10 +225,6 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
       </div>
     </div>
   )
-}
-
-function Th({ children, className }: { children?: React.ReactNode; className?: string }) {
-  return <th className={cn('px-3 py-2 font-medium', className)}>{children}</th>
 }
 
 /** An inline text field that saves when it loses focus (or on Enter). */
