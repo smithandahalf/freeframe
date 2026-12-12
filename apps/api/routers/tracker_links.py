@@ -1,0 +1,503 @@
+"""Tracker links (fork): the VFX list, music cue sheet and titles of a
+project, in tabs, on one link for people outside it.
+
+In the app (project editors):
+GET    /projects/{id}/tracker-links              the project's links
+POST   /projects/{id}/tracker-links              a new one
+PATCH  /tracker-links/{lid}                      change it (passwords, tabs, …)
+DELETE /tracker-links/{lid}                      delete it
+GET    /projects/{id}/tracker-collaborators      everyone who joined a link
+PATCH  /tracker-collaborators/{cid}              allow / stop editing, revoke
+GET    /projects/{id}/tracker-changes            the change log
+
+On the link (no sign-in; a session header after joining):
+GET    /tl/{token}                               what the link shows, and who I am
+POST   /tl/{token}/join                          name (+ password, + edit password)
+GET    /tl/{token}/vfx | /cues | /titles | /cuts
+GET    /tl/{token}/cuts/{cut}/vfx | /cues        an older cut, if the link allows
+PATCH  /tl/{token}/vfx/{shot_id}                 editors
+PATCH  /tl/{token}/cues/{cue_id}                 editors
+PUT    /tl/{token}/titles                        editors
+
+The session is a random token the browser keeps (X-Tracker-Session); only
+its sha256 is stored. Viewers see notes, licence status and the project's
+own columns only if the link says so; editors always do.
+"""
+from __future__ import annotations
+
+import hashlib
+import secrets
+import uuid
+from datetime import datetime, timezone
+from typing import Optional
+
+from fastapi import APIRouter, Depends, Header, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from ..database import get_db
+from ..middleware.auth import get_current_user
+from ..middleware.rate_limit import rate_limit
+from ..models.asset import Asset
+from ..models.editorial import EditImport, EditImportSnapshot
+from ..models.project import Project, ProjectRole
+from ..models.tracker_link import TrackerChange, TrackerCollaborator, TrackerLink
+from ..models.user import User
+from ..services.auth_service import hash_password, verify_password
+from ..services.permissions import require_project_role
+from ..services.tracker_log import Who
+from . import editorial, titles
+
+router = APIRouter(tags=["tracker-links"])
+
+
+def _hash_session(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _link_body(link: TrackerLink, asset_name: str | None = None) -> dict:
+    return {
+        "id": str(link.id), "token": link.token, "title": link.title,
+        "asset_id": str(link.asset_id) if link.asset_id else None, "asset_name": asset_name,
+        "include_vfx": link.include_vfx, "include_music": link.include_music, "include_titles": link.include_titles,
+        "show_notes": link.show_notes, "allow_history": link.allow_history,
+        "has_password": bool(link.view_password_hash), "edit_enabled": link.edit_enabled,
+        "has_edit_password": bool(link.edit_password_hash), "enabled": link.enabled,
+        "expires_at": link.expires_at.isoformat() if link.expires_at else None,
+        "created_at": link.created_at.isoformat() if link.created_at else None,
+    }
+
+
+# ── In the app ──────────────────────────────────────────────────────────────
+
+
+class LinkIn(BaseModel):
+    title: Optional[str] = Field(default=None, max_length=200)
+    asset_id: Optional[uuid.UUID] = None
+    #: True: always the newest cut (asset_id ignored).
+    latest_cut: Optional[bool] = None
+    include_vfx: Optional[bool] = None
+    include_music: Optional[bool] = None
+    include_titles: Optional[bool] = None
+    show_notes: Optional[bool] = None
+    allow_history: Optional[bool] = None
+    #: "" removes it.
+    password: Optional[str] = Field(default=None, max_length=200)
+    edit_enabled: Optional[bool] = None
+    edit_password: Optional[str] = Field(default=None, max_length=200)
+    enabled: Optional[bool] = None
+    expires_at: Optional[datetime] = None
+
+
+def _apply(db: Session, link: TrackerLink, body: LinkIn) -> None:
+    for f in ("title", "include_vfx", "include_music", "include_titles", "show_notes", "allow_history",
+              "edit_enabled", "enabled", "expires_at"):
+        v = getattr(body, f)
+        if v is not None:
+            setattr(link, f, v.strip() if isinstance(v, str) else v)
+    if body.latest_cut:
+        link.asset_id = None
+    elif body.asset_id is not None:
+        a = db.query(Asset).filter(Asset.id == body.asset_id, Asset.deleted_at.is_(None)).first()
+        if a is None or a.project_id != link.project_id:
+            raise HTTPException(status_code=404, detail="That video isn't in this project")
+        link.asset_id = a.id
+    if body.password is not None:
+        link.view_password_hash = hash_password(body.password) if body.password else None
+    if body.edit_password is not None:
+        link.edit_password_hash = hash_password(body.edit_password) if body.edit_password else None
+    if link.edit_enabled and not link.edit_password_hash:
+        raise HTTPException(status_code=422, detail="Set an edit password to let people edit")
+
+
+def _owned(db: Session, link_id: uuid.UUID, user: User) -> TrackerLink:
+    link = db.query(TrackerLink).filter(TrackerLink.id == link_id).first()
+    if link is None:
+        raise HTTPException(status_code=404, detail="Link not found")
+    require_project_role(db, link.project_id, user, ProjectRole.editor)
+    return link
+
+
+def _asset_names(db: Session, ids: set) -> dict:
+    ids = {i for i in ids if i}
+    if not ids:
+        return {}
+    return {a.id: a.name for a in db.query(Asset).filter(Asset.id.in_(list(ids))).all()}
+
+
+@router.get("/projects/{project_id}/tracker-links")
+def list_links(project_id: uuid.UUID, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    require_project_role(db, project_id, current_user, ProjectRole.editor)
+    links = db.query(TrackerLink).filter(TrackerLink.project_id == project_id).order_by(TrackerLink.created_at.desc()).all()
+    names = _asset_names(db, {l.asset_id for l in links})
+    return [_link_body(l, names.get(l.asset_id)) for l in links]
+
+
+@router.post("/projects/{project_id}/tracker-links", status_code=201)
+def create_link(
+    project_id: uuid.UUID, body: LinkIn,
+    db: Session = Depends(get_db), current_user: User = Depends(get_current_user),
+):
+    require_project_role(db, project_id, current_user, ProjectRole.editor)
+    link = TrackerLink(
+        project_id=project_id, token=secrets.token_urlsafe(24), title="Trackers",
+        include_vfx=True, include_music=True, include_titles=False, show_notes=False, allow_history=False,
+        edit_enabled=False, enabled=True, created_by=current_user.id,
+    )
+    _apply(db, link, body)
+    db.add(link)
+    db.commit()
+    db.refresh(link)
+    return _link_body(link)
+
+
+@router.patch("/tracker-links/{link_id}")
+def update_link(link_id: uuid.UUID, body: LinkIn, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    link = _owned(db, link_id, current_user)
+    _apply(db, link, body)
+    db.commit()
+    return _link_body(link)
+
+
+@router.delete("/tracker-links/{link_id}", status_code=204)
+def delete_link(link_id: uuid.UUID, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    link = _owned(db, link_id, current_user)
+    db.delete(link)
+    db.commit()
+
+
+@router.get("/projects/{project_id}/tracker-collaborators")
+def list_collaborators(project_id: uuid.UUID, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    require_project_role(db, project_id, current_user, ProjectRole.editor)
+    rows = (
+        db.query(TrackerCollaborator, TrackerLink)
+        .join(TrackerLink, TrackerLink.id == TrackerCollaborator.link_id)
+        .filter(TrackerLink.project_id == project_id)
+        .order_by(TrackerCollaborator.last_seen_at.desc())
+        .all()
+    )
+    return [
+        {
+            "id": str(c.id), "name": c.name, "can_edit": c.can_edit, "revoked": c.revoked, "edits": c.edits,
+            "link_id": str(l.id), "link_title": l.title,
+            "created_at": c.created_at.isoformat() if c.created_at else None,
+            "last_seen_at": c.last_seen_at.isoformat() if c.last_seen_at else None,
+        }
+        for c, l in rows
+    ]
+
+
+class CollaboratorIn(BaseModel):
+    can_edit: Optional[bool] = None
+    revoked: Optional[bool] = None
+
+
+@router.patch("/tracker-collaborators/{collab_id}")
+def update_collaborator(
+    collab_id: uuid.UUID, body: CollaboratorIn,
+    db: Session = Depends(get_db), current_user: User = Depends(get_current_user),
+):
+    c = db.query(TrackerCollaborator).filter(TrackerCollaborator.id == collab_id).first()
+    if c is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    link = _owned(db, c.link_id, current_user)
+    if body.can_edit is not None:
+        c.can_edit = body.can_edit and link.edit_enabled
+    if body.revoked is not None:
+        c.revoked = body.revoked
+    db.commit()
+    return {"id": str(c.id), "can_edit": c.can_edit, "revoked": c.revoked}
+
+
+@router.get("/projects/{project_id}/tracker-changes")
+def list_changes(
+    project_id: uuid.UUID, area: Optional[str] = None, limit: int = 300,
+    db: Session = Depends(get_db), current_user: User = Depends(get_current_user),
+):
+    require_project_role(db, project_id, current_user, ProjectRole.viewer)
+    q = db.query(TrackerChange).filter(TrackerChange.project_id == project_id)
+    if area in ("vfx", "music", "titles"):
+        q = q.filter(TrackerChange.area == area)
+    rows = q.order_by(TrackerChange.created_at.desc()).limit(max(1, min(limit, 2000))).all()
+    return [
+        {
+            "id": str(r.id), "area": r.area, "target": r.target, "field": r.field, "old": r.old, "new": r.new,
+            "who": r.who, "guest": r.collaborator_id is not None,
+            "created_at": r.created_at.isoformat() if r.created_at else None,
+        }
+        for r in rows
+    ]
+
+
+# ── On the link ─────────────────────────────────────────────────────────────
+
+
+def _open_link(db: Session, token: str) -> TrackerLink:
+    link = db.query(TrackerLink).filter(TrackerLink.token == token).first()
+    if link is None or not link.enabled:
+        raise HTTPException(status_code=404, detail="This link isn't active")
+    if link.expires_at and link.expires_at < datetime.now(timezone.utc):
+        raise HTTPException(status_code=410, detail="This link has expired")
+    return link
+
+
+def _session(db: Session, link: TrackerLink, session: Optional[str]) -> Optional[TrackerCollaborator]:
+    if not session:
+        return None
+    c = db.query(TrackerCollaborator).filter(TrackerCollaborator.session_hash == _hash_session(session)).first()
+    if c is None or c.link_id != link.id or c.revoked:
+        return None
+    c.last_seen_at = datetime.now(timezone.utc)
+    return c
+
+
+def _viewer(db: Session, token: str, session: Optional[str]) -> tuple[TrackerLink, Optional[TrackerCollaborator]]:
+    link = _open_link(db, token)
+    me = _session(db, link, session)
+    if link.view_password_hash and me is None:
+        raise HTTPException(status_code=401, detail="Enter the link's password")
+    db.commit()
+    return link, me
+
+
+def _editor(db: Session, token: str, session: Optional[str]) -> tuple[TrackerLink, TrackerCollaborator]:
+    link, me = _viewer(db, token, session)
+    if me is None or not me.can_edit or not link.edit_enabled:
+        raise HTTPException(status_code=403, detail="Ask for edit access first")
+    return link, me
+
+
+def _who(link: TrackerLink, me: TrackerCollaborator) -> Who:
+    return Who(name=f"{me.name} (guest, {link.title or 'tracker link'})"[:200], collaborator_id=me.id)
+
+
+def _cut_asset(db: Session, link: TrackerLink) -> Optional[Asset]:
+    if link.asset_id:
+        return db.query(Asset).filter(Asset.id == link.asset_id, Asset.deleted_at.is_(None)).first()
+    snap = (
+        db.query(EditImportSnapshot)
+        .join(Asset, Asset.id == EditImportSnapshot.asset_id)
+        .filter(EditImportSnapshot.project_id == link.project_id, Asset.deleted_at.is_(None))
+        .order_by(EditImportSnapshot.created_at.desc())
+        .first()
+    )
+    if snap is None:
+        imp = db.query(EditImport).filter(EditImport.project_id == link.project_id).order_by(EditImport.updated_at.desc()).first()
+        aid = imp.asset_id if imp else None
+    else:
+        aid = snap.asset_id
+    return db.query(Asset).filter(Asset.id == aid, Asset.deleted_at.is_(None)).first() if aid else None
+
+
+def _private(link: TrackerLink, me: Optional[TrackerCollaborator]) -> bool:
+    return link.show_notes or bool(me and me.can_edit and link.edit_enabled)
+
+
+def _strip_vfx(payload: dict, private: bool) -> dict:
+    payload = dict(payload)
+    payload["shots"] = [
+        {**s, **({} if private else {"notes": "", "extra": {}})} for s in payload.get("shots") or [] if not s.get("hidden")
+    ]
+    if not private:
+        payload["columns"] = []
+    payload.pop("changes", None) if not private else None
+    return payload
+
+
+def _strip_cues(payload: dict, private: bool) -> dict:
+    payload = dict(payload)
+    payload["cues"] = [
+        {**c, **({} if private else {"notes": "", "license_status": ""})} for c in payload.get("cues") or [] if not c.get("hidden")
+    ]
+    payload["hidden"] = []
+    payload.pop("changes", None) if not private else None
+    return payload
+
+
+@router.get("/tl/{token}", dependencies=[Depends(rate_limit("tracker_link", 120, 60))])
+def link_info(token: str, db: Session = Depends(get_db), x_tracker_session: Optional[str] = Header(default=None)):
+    link = _open_link(db, token)
+    me = _session(db, link, x_tracker_session)
+    db.commit()
+    project = db.query(Project).filter(Project.id == link.project_id).first()
+    asset = _cut_asset(db, link)
+    locked = bool(link.view_password_hash) and me is None
+    return {
+        "title": link.title, "project_name": getattr(project, "name", "") or "",
+        "tabs": [t for t, on in (("vfx", link.include_vfx), ("music", link.include_music), ("titles", link.include_titles)) if on],
+        "requires_password": locked, "edit_enabled": link.edit_enabled, "allow_history": link.allow_history,
+        "cut": None if locked or asset is None else {"asset_id": str(asset.id), "name": asset.name},
+        "me": None if me is None else {"name": me.name, "can_edit": me.can_edit and link.edit_enabled},
+    }
+
+
+class JoinIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    password: Optional[str] = Field(default=None, max_length=200)
+    edit_password: Optional[str] = Field(default=None, max_length=200)
+
+
+@router.post("/tl/{token}/join", dependencies=[Depends(rate_limit("tracker_link_join", 10, 60))])
+def join(token: str, body: JoinIn, db: Session = Depends(get_db), x_tracker_session: Optional[str] = Header(default=None)):
+    """Join with a name: the link's password if it has one, and the edit
+    password to edit. Asking again with the edit password upgrades a
+    session that was viewing."""
+    link = _open_link(db, token)
+    edit_ok = bool(body.edit_password) and link.edit_enabled and bool(link.edit_password_hash) \
+        and verify_password(body.edit_password, link.edit_password_hash)
+    if body.edit_password and not edit_ok:
+        raise HTTPException(status_code=403, detail="That edit password isn't right")
+    if link.view_password_hash and not edit_ok:
+        if not body.password or not verify_password(body.password, link.view_password_hash):
+            raise HTTPException(status_code=403, detail="That password isn't right")
+    me = _session(db, link, x_tracker_session)
+    session = None
+    if me is None:
+        session = secrets.token_urlsafe(32)
+        me = TrackerCollaborator(link_id=link.id, name=body.name.strip(), session_hash=_hash_session(session),
+                                 can_edit=edit_ok, revoked=False, edits=0)
+        db.add(me)
+    else:
+        me.name = body.name.strip()
+        me.can_edit = me.can_edit or edit_ok
+    db.commit()
+    return {"session": session, "name": me.name, "can_edit": me.can_edit}
+
+
+@router.get("/tl/{token}/vfx")
+def link_vfx(token: str, db: Session = Depends(get_db), x_tracker_session: Optional[str] = Header(default=None)):
+    link, me = _viewer(db, token, x_tracker_session)
+    if not link.include_vfx:
+        raise HTTPException(status_code=404, detail="Not on this link")
+    asset = _cut_asset(db, link)
+    if asset is None:
+        return {"import": None, "shots": [], "columns": [], "handles": 8}
+    return _strip_vfx(editorial.vfx_payload(db, asset), _private(link, me))
+
+
+@router.get("/tl/{token}/cues")
+def link_cues(token: str, db: Session = Depends(get_db), x_tracker_session: Optional[str] = Header(default=None)):
+    link, me = _viewer(db, token, x_tracker_session)
+    if not link.include_music:
+        raise HTTPException(status_code=404, detail="Not on this link")
+    asset = _cut_asset(db, link)
+    if asset is None:
+        return {"import": None, "cues": [], "hidden": []}
+    return _strip_cues(editorial.cue_payload(db, asset), _private(link, me))
+
+
+@router.get("/tl/{token}/titles")
+def link_titles(token: str, db: Session = Depends(get_db), x_tracker_session: Optional[str] = Header(default=None)):
+    link, _me = _viewer(db, token, x_tracker_session)
+    if not link.include_titles:
+        raise HTTPException(status_code=404, detail="Not on this link")
+    return titles._body(titles._list(db, link.project_id))
+
+
+def _history_snap(db: Session, link: TrackerLink, cut_id: uuid.UUID) -> tuple[EditImportSnapshot, Asset]:
+    if not link.allow_history:
+        raise HTTPException(status_code=403, detail="This link doesn't show older cuts")
+    snap = db.query(EditImportSnapshot).filter(EditImportSnapshot.id == cut_id).first()
+    if snap is None or snap.project_id != link.project_id:
+        raise HTTPException(status_code=404, detail="That cut isn't here")
+    asset = db.query(Asset).filter(Asset.id == snap.asset_id, Asset.deleted_at.is_(None)).first()
+    if asset is None:
+        raise HTTPException(status_code=404, detail="That cut isn't here")
+    return snap, asset
+
+
+@router.get("/tl/{token}/cuts")
+def link_cuts(token: str, db: Session = Depends(get_db), x_tracker_session: Optional[str] = Header(default=None)):
+    link, _me = _viewer(db, token, x_tracker_session)
+    if not link.allow_history:
+        return []
+    rows = (
+        db.query(EditImportSnapshot, Asset.name)
+        .join(Asset, Asset.id == EditImportSnapshot.asset_id)
+        .filter(EditImportSnapshot.project_id == link.project_id, Asset.deleted_at.is_(None))
+        .order_by(EditImportSnapshot.created_at.desc())
+        .limit(100)
+        .all()
+    )
+    return [editorial._snap_info(s, n or "") for s, n in rows]
+
+
+@router.get("/tl/{token}/cuts/{cut_id}/vfx")
+def link_cut_vfx(token: str, cut_id: uuid.UUID, db: Session = Depends(get_db), x_tracker_session: Optional[str] = Header(default=None)):
+    link, me = _viewer(db, token, x_tracker_session)
+    snap, asset = _history_snap(db, link, cut_id)
+    return _strip_vfx(editorial.history_vfx_payload(db, snap, asset), _private(link, me))
+
+
+@router.get("/tl/{token}/cuts/{cut_id}/cues")
+def link_cut_cues(token: str, cut_id: uuid.UUID, db: Session = Depends(get_db), x_tracker_session: Optional[str] = Header(default=None)):
+    link, me = _viewer(db, token, x_tracker_session)
+    snap, asset = _history_snap(db, link, cut_id)
+    return _strip_cues(editorial.history_cue_payload(db, snap, asset), _private(link, me))
+
+
+class LinkVfxEdit(BaseModel):
+    description: Optional[str] = Field(default=None, max_length=5000)
+    status: Optional[str] = Field(default=None, max_length=50)
+    vendor: Optional[str] = Field(default=None, max_length=200)
+    due_date: Optional[str] = Field(default=None, pattern=r"^(\d{4}-\d{2}-\d{2})?$")
+    notes: Optional[str] = Field(default=None, max_length=5000)
+    handles: Optional[int] = Field(default=None, ge=-1, le=500)
+    extra: Optional[dict[str, str]] = None
+
+
+@router.patch("/tl/{token}/vfx/{shot_id}")
+def link_edit_vfx(
+    token: str, shot_id: str, body: LinkVfxEdit,
+    db: Session = Depends(get_db), x_tracker_session: Optional[str] = Header(default=None),
+):
+    link, me = _editor(db, token, x_tracker_session)
+    if not link.include_vfx:
+        raise HTTPException(status_code=404, detail="Not on this link")
+    me.edits += 1
+    edit = editorial.VfxEdit(**body.model_dump(exclude_unset=True))
+    return editorial.apply_vfx_edit(db, link.project_id, shot_id, edit, _who(link, me))
+
+
+class LinkCueEdit(BaseModel):
+    usage: Optional[str] = Field(default=None, max_length=50)
+    notes: Optional[str] = Field(default=None, max_length=5000)
+    title: Optional[str] = Field(default=None, max_length=500)
+    composer: Optional[str] = Field(default=None, max_length=500)
+    publisher: Optional[str] = Field(default=None, max_length=500)
+    pro: Optional[str] = Field(default=None, max_length=200)
+    license_status: Optional[str] = Field(default=None, max_length=100)
+
+
+@router.patch("/tl/{token}/cues/{cue_id}")
+def link_edit_cue(
+    token: str, cue_id: uuid.UUID, body: LinkCueEdit,
+    db: Session = Depends(get_db), x_tracker_session: Optional[str] = Header(default=None),
+):
+    link, me = _editor(db, token, x_tracker_session)
+    if not link.include_music:
+        raise HTTPException(status_code=404, detail="Not on this link")
+    asset = _cut_asset(db, link)
+    if asset is None:
+        raise HTTPException(status_code=404, detail="No cue sheet yet")
+    me.edits += 1
+    edit = editorial.CueEdit(**body.model_dump(exclude_unset=True))
+    res = editorial.apply_cue_edit(db, asset, cue_id, edit, _who(link, me))
+    return _strip_cues({"cues": res["cues"]}, True)
+
+
+class LinkTitlesSave(BaseModel):
+    doc: dict
+    rev: int = Field(ge=0)
+
+
+@router.put("/tl/{token}/titles")
+def link_save_titles(
+    token: str, body: LinkTitlesSave,
+    db: Session = Depends(get_db), x_tracker_session: Optional[str] = Header(default=None),
+):
+    link, me = _editor(db, token, x_tracker_session)
+    if not link.include_titles:
+        raise HTTPException(status_code=404, detail="Not on this link")
+    me.edits += 1
+    return titles.apply_titles_save(db, link.project_id, body.doc, body.rev, _who(link, me))

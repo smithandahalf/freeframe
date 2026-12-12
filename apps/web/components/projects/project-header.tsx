@@ -7,7 +7,7 @@
  */
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { ChevronsUpDown, Clapperboard, FileText, FolderHeart, FolderPlus, Link as LinkIcon, Settings, Trash2, Users } from "lucide-react";
+import { ChevronsUpDown, Clapperboard, FileText, Link2, FolderHeart, FolderPlus, Link as LinkIcon, Settings, Trash2, Users } from "lucide-react";
 import { DotsMenu, MenuAction, MenuSeparator } from "@/components/shared/item-menu";
 import { copyToClipboard } from "@/lib/utils";
 import { withBasePath } from "@/lib/base-path";
@@ -81,6 +81,11 @@ export function ProjectHeader({
       <MenuAction icon={FileText} onSelect={() => id && router.push(`/projects/${id}/scripts`)}>
         Scripts
       </MenuAction>
+      {canEdit && (
+        <MenuAction icon={Link2} onSelect={() => id && router.push(`/projects/${id}/tracker-links`)}>
+          Tracker Links &amp; History
+        </MenuAction>
+      )}
       <MenuAction icon={Clapperboard} onSelect={() => id && router.push(`/projects/${id}/titles`)}>
         Titles &amp; Credits
       </MenuAction>
