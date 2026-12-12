@@ -4,9 +4,10 @@ import * as React from 'react'
 import { useCoarsePointer } from '@/lib/touch-drag'
 import { Film, Music, Image as ImageIcon, Images, FileText, MoreHorizontal, Check } from 'lucide-react'
 import { cn, formatRelativeTime, formatBytes } from '@/lib/utils'
-import type { Asset, AssetType, DownloadOption, User, VerdictSummary } from '@/types'
+import type { Asset, AssetResponse, AssetType, DownloadOption, User, VerdictSummary } from '@/types'
 import { ContextMenuArea, DotsMenu } from '@/components/shared/item-menu'
 import { DurationBadge, VersionCountBadge } from '@/components/shared/asset-thumbnail-badges'
+import { UploadStateBadge } from '@/components/projects/upload-state-badge'
 import { CommentCountBadge } from '@/components/shared/comment-count-badge'
 import { VerdictBadge } from '@/components/review/verdict-badge'
 import { verdictTone } from '@/lib/verdicts'
@@ -185,6 +186,12 @@ export function AssetCard({
           count={versionCount}
           title={`Version ${versionCount}`}
           className={onSelect ? 'left-9' : undefined}
+        />
+
+        {/* Still uploading or processing: shown in its folder anyway (fork). */}
+        <UploadStateBadge
+          assetId={asset.id}
+          status={(asset as AssetResponse).latest_version?.processing_status ?? null}
         />
 
         {/* Duration badge — bottom-right (for video/audio), as in a share link's grid */}

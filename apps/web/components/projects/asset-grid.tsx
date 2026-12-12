@@ -11,6 +11,7 @@ import { Avatar } from '@/components/shared/avatar'
 import { EmptyState } from '@/components/shared/empty-state'
 import { startDragStack, type DragStackItem } from '@/lib/drag-stack'
 import { useCoarsePointer } from '@/lib/touch-drag'
+import { UploadStateBadge } from '@/components/projects/upload-state-badge'
 import { FIELD_INFO, FieldsPopover } from '@/components/projects/fields-popover'
 import { ListScrollbar } from '@/components/projects/list-scrollbar'
 import { ColumnGrip, listColumnVars, useListColumns } from '@/lib/list-columns'
@@ -28,7 +29,7 @@ import { MoveToDialog } from './move-to-dialog'
 import { useViewStore } from '@/stores/view-store'
 import { visibleListFields, type ListField } from '@/lib/list-fields'
 import { sortAssets } from '@/lib/sort-assets'
-import type { AssetStatus, Asset, DownloadOption, User, Folder, FolderTreeNode } from '@/types'
+import type { AssetStatus, Asset, AssetResponse, DownloadOption, User, Folder, FolderTreeNode } from '@/types'
 import type { Collected } from '@/lib/upload-folder-walk'
 
 function isCoarsePointer(): boolean {
@@ -1214,6 +1215,12 @@ export function AssetGrid({
                   {/* Name, then the divider */}
                   <div className="min-w-0 flex-1 self-stretch flex items-center pr-4 border-r border-[var(--list-rule)]">
                     <p className="text-[13px] text-text-primary truncate" title={asset.name}>{asset.name}</p>
+                    <UploadStateBadge
+                      variant="inline"
+                      className="ml-2"
+                      assetId={asset.id}
+                      status={(asset as AssetResponse).latest_version?.processing_status ?? null}
+                    />
                   </div>
                 </div>
                 {fields.map((f) => {
