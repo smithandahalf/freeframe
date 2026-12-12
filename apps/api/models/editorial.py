@@ -46,6 +46,10 @@ class EditImport(Base):
     #: VFX labels hidden one by one in this cut (fork), by where they start
     #: (record in, frames); other places the same shot is cut in stay.
     hidden_shots: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
+    #: Frames the picture runs late (+) or early (-) against the AAF (fork):
+    #: measured by finding the cuts in the picture, or set by hand. None:
+    #: not checked yet.
+    frame_offset: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     created_by: Mapped[Optional[uuid.UUID]] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True,
     )

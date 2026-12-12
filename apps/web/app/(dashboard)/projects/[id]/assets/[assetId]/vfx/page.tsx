@@ -26,6 +26,7 @@ import {
 import { ShotPreview } from '@/components/editorial/shot-preview'
 import { originOf, type ZoomOrigin } from '@/lib/zoom-origin'
 import { useSourceBase } from '@/lib/vfx'
+import { PictureSync } from '@/components/editorial/sync-check'
 import { ChangeBadge, ChangesSummary, CutPicker, OlderCutBanner, passesChange } from '@/components/editorial/cut-history'
 import type { ChangeKind } from '@/lib/edit-history'
 import type { VfxList } from '@/lib/vfx'
@@ -150,6 +151,16 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Couldn't save that change")
       void mutate()
+    }
+  }
+
+  // Picture sync for this cut (frames the picture runs late).
+  const saveOffset = async (frames: number) => {
+    void mutate((cur) => (cur && cur.import ? { ...cur, import: { ...cur.import, frame_offset: frames } } : cur), { revalidate: false })
+    try {
+      await api.put(`/assets/${assetId}/frame-offset`, { frames })
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Couldn't save picture sync")
     }
   }
 
@@ -401,6 +412,19 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
           {asset?.name ?? ''}
           {imp && ` · ${visibleShots.length} shot${visibleShots.length === 1 ? '' : 's'} · ${defaultHandles}-frame handles`}
         </p>
+        {imp && !cutId && (
+          <div className="mt-1">
+            <PictureSync
+              assetId={assetId}
+              versionId={mediaVersion}
+              cuts={(list?.shots ?? []).map((x) => frameToSeconds(x.record_in, imp, sourceBase))}
+              fps={sourceBase?.fps || fps}
+              offset={imp.frame_offset ?? null}
+              canEdit={canEdit}
+              onSave={saveOffset}
+            />
+          </div>
+        )}
         {error && <p className="mt-3 text-sm text-status-error print:hidden">{error}</p>}
         {cutId && list?.cut && <OlderCutBanner cut={list.cut} currentHref={`/projects/${projectId}/assets/${assetId}/vfx`} />}
         {imp && (
@@ -578,6 +602,8 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
           }}
           fps={fps}
           origin={previewOrigin}
+          offset={imp.frame_offset ?? 0}
+          onOffset={canEdit ? (n) => void saveOffset(n) : undefined}
           onPrev={preview! > 0 ? () => setPreview(preview! - 1) : undefined}
           onNext={preview! < shots.length - 1 ? () => setPreview(preview! + 1) : undefined}
           onClose={() => {

@@ -149,22 +149,3 @@ export function useSourceBase(assetId: string | undefined, versionId: string | u
   const parsed = data.start_tc ? parseTimecode(data.start_tc, data.fps) : null
   return parsed ? { fps: data.fps, startFrames: parsed.frames } : null
 }
-
-/** A per-video nudge, in frames, set from a preview when the picture and
- *  the AAF still disagree (remembered in this browser). */
-export function frameNudge(assetId: string): number {
-  try {
-    return Number(localStorage.getItem(`ff:frame-nudge:${assetId}`)) || 0
-  } catch {
-    return 0
-  }
-}
-
-export function setFrameNudge(assetId: string, frames: number) {
-  try {
-    if (frames) localStorage.setItem(`ff:frame-nudge:${assetId}`, String(frames))
-    else localStorage.removeItem(`ff:frame-nudge:${assetId}`)
-  } catch {
-    // not remembered
-  }
-}

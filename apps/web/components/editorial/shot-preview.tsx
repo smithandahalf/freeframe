@@ -15,7 +15,6 @@ import { api } from '@/lib/api'
 import { useVideoPlayer } from '@/hooks/use-video-player'
 import { cn } from '@/lib/utils'
 import { zoomStyle, type ZoomOrigin } from '@/lib/zoom-origin'
-import { frameNudge, setFrameNudge } from '@/lib/vfx'
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
 /** A little of the cut either side, so the shot isn't cut off mid-frame. */
@@ -41,6 +40,8 @@ export function ShotPreview({
   origin = null,
   pad = 0,
   note = 'Cut length · no handles',
+  offset = 0,
+  onOffset,
 }: {
   assetId: string
   versionId: string | undefined
@@ -53,6 +54,10 @@ export function ShotPreview({
   pad?: number
   /** The line under the time. */
   note?: string
+  /** Frames the picture runs late against the AAF (picture sync). */
+  offset?: number
+  /** Change it (editors); without it the Sync buttons don't show. */
+  onOffset?: (frames: number) => void
   onPrev?: () => void
   onNext?: () => void
   onClose: () => void
@@ -79,17 +84,15 @@ export function ShotPreview({
   const [time, setTime] = React.useState(givenShot.start)
   const loopRef = React.useRef(loop)
   // A per-video nudge (frames) when picture and AAF disagree.
-  const [nudge, setNudge] = React.useState(() => frameNudge(assetId))
+  const nudge = offset
   const f1 = 1 / (fps || 24)
   const shot = React.useMemo(
     () => ({ ...givenShot, start: givenShot.start + nudge * f1, end: givenShot.end + nudge * f1 }),
     [givenShot, nudge, f1],
   )
   const changeNudge = (by: number) => {
-    const n = Math.max(-5, Math.min(5, nudge + by))
-    setNudge(n)
-    setFrameNudge(assetId, n)
-    setTimeout(() => begin(), 0)
+    onOffset?.(Math.max(-12, Math.min(12, nudge + by)))
+    setTimeout(() => begin(), 50)
   }
   const shotRef = React.useRef(shot)
   React.useEffect(() => {
@@ -325,14 +328,14 @@ export function ShotPreview({
             >
               {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
             </button>
-            <span
+            {onOffset && <span
               className="ml-2 inline-flex items-center gap-0.5 rounded-md bg-white/5 px-1 text-[11px] text-text-tertiary"
-              title="If the picture shows a frame of the neighbouring shot, nudge it a frame. Remembered for this video, in every preview."
+              title="Picture sync for this cut (found by looking at the cuts; nudge it if it's off). Applies to every preview and the VFX tab."
             >
               <button type="button" onClick={() => changeNudge(-1)} className="rounded px-1 hover:bg-white/10 hover:text-text-primary">−1f</button>
               <span className={cn('w-14 text-center', nudge !== 0 && 'text-amber-300')}>Sync {nudge > 0 ? '+' : ''}{nudge}f</span>
               <button type="button" onClick={() => changeNudge(1)} className="rounded px-1 hover:bg-white/10 hover:text-text-primary">+1f</button>
-            </span>
+            </span>}
             <span className="ml-auto text-right font-mono text-xs text-text-tertiary">
               {Math.max(0, time - start).toFixed(1)}s / {length.toFixed(1)}s
               {shot.frames !== undefined && <span className="ml-1.5">· {shot.frames}f</span>}

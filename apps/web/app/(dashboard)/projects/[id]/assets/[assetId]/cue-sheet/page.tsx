@@ -398,6 +398,15 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
           versionId={mediaVersion}
           fps={fps}
           pad={5}
+          offset={imp.frame_offset ?? 0}
+          onOffset={
+            canEdit
+              ? async (n) => {
+                  void mutate((cur) => (cur && cur.import ? { ...cur, import: { ...cur.import, frame_offset: n } } : cur), { revalidate: false })
+                  await api.put(`/assets/${assetId}/frame-offset`, { frames: n }).catch(() => {})
+                }
+              : undefined
+          }
           note="Cue · 5 s either side"
           origin={previewOrigin}
           shot={{

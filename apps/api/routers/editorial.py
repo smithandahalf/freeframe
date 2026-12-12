@@ -224,6 +224,7 @@ def _summary(imp: Optional[EditImport]) -> Optional[dict]:
         "tracks": imp.tracks or [],
         "shot_count": len(imp.shots or []),
         "updated_at": imp.updated_at.isoformat() if imp.updated_at else None,
+        "frame_offset": getattr(imp, "frame_offset", None),
     }
 
 
@@ -302,6 +303,8 @@ async def import_aaf(
     imp.tracks = tracks
     imp.uses = data.uses
     imp.shots = data.shots
+    # A new export may sit differently: check the picture again.
+    imp.frame_offset = None
     db.add(EditImportSnapshot(
         project_id=asset.project_id, asset_id=asset.id, version_id=_latest_version_id(db, asset.id),
         file_name=imp.file_name, sequence_name=imp.sequence_name, fps=imp.fps, start_frame=imp.start_frame,
@@ -858,3 +861,27 @@ def hide_shot_here(
     imp.hidden_shots = here
     db.commit()
     return {"hidden_shots": here}
+
+
+
+class FrameOffset(BaseModel):
+    #: Frames the picture runs late against the AAF; null: check again.
+    frames: Optional[int] = Field(default=None, ge=-12, le=12)
+
+
+@router.put("/assets/{asset_id}/frame-offset")
+def set_frame_offset(
+    asset_id: uuid.UUID,
+    body: FrameOffset,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """How many frames this cut's picture is off the AAF (fork), for every
+    preview, the VFX tab and the music previews."""
+    asset = _asset(db, asset_id, current_user, editor=True)
+    imp = db.query(EditImport).filter(EditImport.asset_id == asset.id).first()
+    if imp is None:
+        raise HTTPException(status_code=404, detail="Import an AAF first")
+    imp.frame_offset = body.frames
+    db.commit()
+    return {"frame_offset": imp.frame_offset}

@@ -23,7 +23,9 @@ export interface EditImportSummary {
   sequence_name: string
   fps: number
   start_frame: number
-  reels: { reel: number; frame: number }[]
+  reels: { reel: number; frame: number   /** Frames the picture runs late against the AAF (fork); null: not checked. */
+  frame_offset?: number | null
+}[]
   tracks: EditTrack[]
   shot_count: number
   updated_at: string | null

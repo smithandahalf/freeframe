@@ -1,6 +1,6 @@
-"""VFX shots hidden one by one in a cut
+"""VFX shots hidden one by one in a cut; picture sync offset
 
-edit_imports.hidden_shots.
+edit_imports.hidden_shots, edit_imports.frame_offset.
 
 Revision ID: d9c1e3a5b7f0
 Revises: c7b9d1f3e5a8
@@ -22,7 +22,9 @@ depends_on: Union[str, Sequence[str], None] = None
 
 def upgrade() -> None:
     op.add_column('edit_imports', sa.Column('hidden_shots', postgresql.JSONB(), nullable=False, server_default='[]'))
+    op.add_column('edit_imports', sa.Column('frame_offset', sa.Integer(), nullable=True))
 
 
 def downgrade() -> None:
+    op.drop_column('edit_imports', 'frame_offset')
     op.drop_column('edit_imports', 'hidden_shots')
