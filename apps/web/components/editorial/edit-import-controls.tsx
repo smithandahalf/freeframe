@@ -34,6 +34,7 @@ export function ImportAafButton({
   const input = React.useRef<HTMLInputElement>(null)
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
+  const [note, setNote] = React.useState<string | null>(null)
   return (
     <>
       <input
@@ -47,9 +48,20 @@ export function ImportAafButton({
           if (!file) return
           setBusy(true)
           setError(null)
+          setNote(null)
           try {
-            onDone(await importAaf(assetId, file))
+            const res = await importAaf(assetId, file)
+            onDone(res)
             refreshEditorial(assetId)
+            void globalMutate((k) => typeof k === 'string' && k.includes('/edit-history'))
+            if (hasImport) {
+              setNote(
+                (res as CueSheet & { replaced?: boolean }).replaced
+                  ? 'Replaced the AAF for this version (no new cut in the history).'
+                  : 'Added as a new cut in the history.',
+              )
+              setTimeout(() => setNote(null), 6000)
+            }
           } catch (err) {
             setError(err instanceof ApiError ? err.message : "Couldn't read that AAF")
           } finally {
@@ -62,12 +74,17 @@ export function ImportAafButton({
         size={size}
         disabled={busy}
         onClick={() => input.current?.click()}
-        title="An AAF exported from Avid for this cut (File › Export › AAF, link to media)"
+        title={
+          hasImport
+            ? 'A corrected AAF for this version replaces the current one; after uploading a new version, it becomes a new cut in the history'
+            : 'An AAF exported from Avid for this cut (File › Export › AAF, link to media)'
+        }
       >
         {busy ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <FileUp className="mr-1.5 h-3.5 w-3.5" />}
         {busy ? 'Reading…' : hasImport ? 'Import new AAF' : 'Import AAF'}
       </Button>
       {error && <span className="text-xs text-status-error">{error}</span>}
+      {note && <span className="text-xs text-text-tertiary">{note}</span>}
     </>
   )
 }

@@ -7,7 +7,10 @@
 import * as React from 'react'
 import Link from 'next/link'
 import * as Popover from '@radix-ui/react-popover'
-import { Check, ChevronDown, History } from 'lucide-react'
+import { useRouter } from 'next/navigation'
+import { mutate as globalMutate } from 'swr'
+import { Check, ChevronDown, History, Trash2 } from 'lucide-react'
+import { api } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { cutLabel, useEditHistory, type ChangeKind, type CutChanges, type CutInfo } from '@/lib/edit-history'
 import { duration } from '@/lib/cue-sheet'
@@ -19,16 +22,27 @@ export function CutPicker({
   assetId,
   page,
   selected,
+  canEdit = false,
 }: {
   projectId: string
   assetId: string
   /** 'vfx' or 'cue-sheet' */
   page: string
   selected: string | null
+  /** Editors can take a wrong import out of the history. */
+  canEdit?: boolean
 }) {
   const cuts = useEditHistory(projectId)
+  const router = useRouter()
   const [open, setOpen] = React.useState(false)
   if (!cuts || cuts.length < 2) return null
+  const remove = async (c: CutInfo) => {
+    const l = cutLabel(c)
+    if (!window.confirm(`Take “${l.title}” (${l.detail}) out of the cut history? The video's current lists stay as they are.`)) return
+    await api.delete(`/edit-history/${c.id}`).catch(() => {})
+    void globalMutate(`/projects/${projectId}/edit-history`)
+    if (selected === c.id) router.push(`/projects/${projectId}/assets/${assetId}/${page}`)
+  }
   // The newest import of this video is "current"; everything else is history.
   const current = cuts.find((c) => c.asset_id === assetId)
   const chosen = selected ? cuts.find((c) => c.id === selected) : current
@@ -72,6 +86,21 @@ export function CutPicker({
                   <span className="shrink-0 text-[11px] text-text-tertiary">{c.shot_count ?? 0} shots</span>
                 ) : (
                   <span className="shrink-0 text-[11px] text-text-tertiary">{c.music_count ?? 0} pieces</span>
+                )}
+                {canEdit && c.id !== current?.id && (
+                  <button
+                    type="button"
+                    title="Take this import out of the history"
+                    aria-label="Remove from history"
+                    onClick={(e) => {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      void remove(c)
+                    }}
+                    className="shrink-0 rounded p-1 text-text-tertiary hover:bg-white/10 hover:text-status-error"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
                 )}
               </Link>
             )

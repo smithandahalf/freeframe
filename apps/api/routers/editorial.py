@@ -305,16 +305,28 @@ async def import_aaf(
     imp.shots = data.shots
     # A new export may sit differently: check the picture again.
     imp.frame_offset = None
-    db.add(EditImportSnapshot(
-        project_id=asset.project_id, asset_id=asset.id, version_id=_latest_version_id(db, asset.id),
-        file_name=imp.file_name, sequence_name=imp.sequence_name, fps=imp.fps, start_frame=imp.start_frame,
-        reels=imp.reels, tracks=tracks, uses=imp.uses, shots=imp.shots, created_by=current_user.id,
-    ))
+    # Same version as the last import of this video: a correction (wrong
+    # In/Out, wrong export), so it replaces that history entry. A new
+    # version makes a new cut in the history.
+    version_id = _latest_version_id(db, asset.id)
+    last = _latest_snapshot(db, asset.id)
+    replaced = isinstance(last, EditImportSnapshot) and version_id is not None and last.version_id == version_id
+    if replaced:
+        last.file_name, last.sequence_name, last.fps, last.start_frame = imp.file_name, imp.sequence_name, imp.fps, imp.start_frame
+        last.reels, last.tracks, last.uses, last.shots = imp.reels, tracks, imp.uses, imp.shots
+        last.created_by = current_user.id
+    else:
+        db.add(EditImportSnapshot(
+            project_id=asset.project_id, asset_id=asset.id, version_id=version_id,
+            file_name=imp.file_name, sequence_name=imp.sequence_name, fps=imp.fps, start_frame=imp.start_frame,
+            reels=imp.reels, tracks=tracks, uses=imp.uses, shots=imp.shots, created_by=current_user.id,
+        ))
     db.flush()
     _rebuild(db, asset, imp)
     db.commit()
     db.refresh(imp)
-    return {"import": _summary(imp), "cues": _cue_rows(db, asset), "hidden": _hidden_in(db, asset, imp)}
+    return {"import": _summary(imp), "cues": _cue_rows(db, asset), "hidden": _hidden_in(db, asset, imp),
+            "replaced": replaced}
 
 
 @router.get("/assets/{asset_id}/cue-sheet")
@@ -885,3 +897,21 @@ def set_frame_offset(
     imp.frame_offset = body.frames
     db.commit()
     return {"frame_offset": imp.frame_offset}
+
+
+
+@router.delete("/edit-history/{snapshot_id}", status_code=204)
+def delete_history_entry(
+    snapshot_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Take a wrong import out of the cut history (fork). The video's
+    current lists stay; only the history entry goes. Saved title versions
+    that pointed at it keep their text and lose the link."""
+    snap = db.query(EditImportSnapshot).filter(EditImportSnapshot.id == snapshot_id).first()
+    if snap is None:
+        raise HTTPException(status_code=404, detail="That cut isn't in the history")
+    require_project_role(db, snap.project_id, current_user, ProjectRole.editor)
+    db.delete(snap)
+    db.commit()
