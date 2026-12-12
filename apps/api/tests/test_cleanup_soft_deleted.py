@@ -414,6 +414,7 @@ def test_gc_covers_all_inbound_fks_to_purged_tables():
     import apps.api.models.activity  # noqa: F401
     import apps.api.models.user  # noqa: F401
     import apps.api.models.instance_settings  # noqa: F401
+    import apps.api.models.editorial  # noqa: F401
     from apps.api.database import Base
 
     # Every table the GC cascade hard-deletes rows from (grep `cleanup_tasks.py` for
@@ -458,6 +459,9 @@ def test_gc_covers_all_inbound_fks_to_purged_tables():
         ("collection_items", "asset_id"),
         # -> metadata_fields.id
         ("asset_metadata", "field_id"),
+        # cue sheets from an AAF (fork)
+        ("edit_imports", "asset_id"), ("edit_imports", "project_id"),
+        ("music_cues", "asset_id"), ("music_sources", "project_id"),
     }
 
     inbound = set()

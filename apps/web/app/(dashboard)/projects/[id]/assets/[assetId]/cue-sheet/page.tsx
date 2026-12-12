@@ -1,0 +1,260 @@
+'use client'
+
+/**
+ * A video's music cue sheet, editable (fork). Built from the AAF imported for
+ * it; title, composer, publisher, PRO and licence are kept per piece of music
+ * across the project, usage and notes per cue. Export as CSV, or print.
+ */
+import * as React from 'react'
+import Link from 'next/link'
+import useSWR from 'swr'
+import { AlertTriangle, ArrowLeft, Download, Play, Printer } from 'lucide-react'
+import { api, ApiError } from '@/lib/api'
+import { effectiveProjectRole } from '@/lib/project-role'
+import { useAuthStore } from '@/stores/auth-store'
+import { Button } from '@/components/ui/button'
+import { ImportAafButton, TrackPicker } from '@/components/editorial/edit-import-controls'
+import {
+  LICENCES,
+  USAGES,
+  downloadCueSheetCsv,
+  duration,
+  editCue,
+  frameToSeconds,
+  timecode,
+  useCueSheet,
+  type Cue,
+  type CueEdit,
+} from '@/lib/cue-sheet'
+import { cn } from '@/lib/utils'
+
+type Member = { user_id: string; role: string }
+
+export default function CueSheetPage({ params }: { params: Promise<{ id: string; assetId: string }> }) {
+  const { id: projectId, assetId } = React.use(params)
+  const { user, isSuperAdmin } = useAuthStore()
+  const { data: asset } = useSWR<{ id: string; name: string }>(`/assets/${assetId}`, (k: string) => api.get(k))
+  const { data: members } = useSWR<Member[]>(`/projects/${projectId}/members`, (k: string) => api.get(k))
+  const role = effectiveProjectRole(members?.find((m) => m.user_id === user?.id)?.role, isSuperAdmin) ?? 'viewer'
+  const canEdit = role === 'owner' || role === 'editor'
+  const { sheet, mutate, isLoading } = useCueSheet(assetId)
+  const [reel, setReel] = React.useState<number | 'all'>('all')
+  const [error, setError] = React.useState<string | null>(null)
+  const imp = sheet?.import ?? null
+  const fps = imp?.fps || 24
+
+  const save = async (cue: Cue, change: CueEdit) => {
+    setError(null)
+    try {
+      const res = await editCue(assetId, cue.id, change)
+      void mutate((cur) => (cur ? { ...cur, cues: res.cues } : cur), { revalidate: false })
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Couldn't save that change")
+    }
+  }
+
+  const reels = imp ? Array.from(new Set(sheet!.cues.map((c) => c.reel))).sort((a, b) => a - b) : []
+  const cues = (sheet?.cues ?? []).filter((c) => reel === 'all' || c.reel === reel)
+  const totalFrames = cues.reduce((n, c) => n + (c.record_out - c.record_in), 0)
+  const viewerHref = `/projects/${projectId}/assets/${assetId}`
+
+  return (
+    <div className="ff-cue-sheet absolute inset-0 overflow-auto bg-bg-primary">
+      <div className="mx-auto max-w-[1600px] px-6 py-5">
+        <div className="mb-4 flex flex-wrap items-center gap-3 print:hidden">
+          <Link href={viewerHref} className="inline-flex items-center gap-1.5 text-sm text-text-secondary hover:text-text-primary">
+            <ArrowLeft className="h-4 w-4" /> Back to video
+          </Link>
+          <div className="flex-1" />
+          {canEdit && (
+            <ImportAafButton assetId={assetId} hasImport={!!imp} onDone={(s) => void mutate(s, { revalidate: false })} />
+          )}
+          {canEdit && imp && <TrackPicker assetId={assetId} imp={imp} onDone={(s) => void mutate(s, { revalidate: false })} />}
+          {imp && (
+            <>
+              <Button variant="secondary" size="sm" onClick={() => downloadCueSheetCsv(asset?.name ?? 'cue-sheet', { import: imp, cues })}>
+                <Download className="mr-1.5 h-3.5 w-3.5" /> CSV
+              </Button>
+              <Button variant="secondary" size="sm" onClick={() => window.print()}>
+                <Printer className="mr-1.5 h-3.5 w-3.5" /> Print / PDF
+              </Button>
+            </>
+          )}
+        </div>
+
+        <h1 className="text-lg font-semibold text-text-primary">Music cue sheet</h1>
+        <p className="mt-0.5 text-sm text-text-tertiary">
+          {asset?.name ?? ''}
+          {imp && (
+            <>
+              {' '}· {imp.sequence_name} · {sheet!.cues.length} cues · total {duration(totalFrames, fps)}
+              {reel !== 'all' && ` (reel ${reel})`}
+            </>
+          )}
+        </p>
+
+        {error && <p className="mt-3 text-sm text-status-error print:hidden">{error}</p>}
+
+        {!imp && !isLoading && (
+          <div className="mt-10 rounded-xl border border-dashed border-border p-10 text-center text-sm text-text-tertiary">
+            No cue sheet yet. Export an AAF from Avid for this cut (File › Export › AAF, link to media) and import it here.
+            Locators named R1, R2… on the timeline set the reels.
+          </div>
+        )}
+
+        {imp && reels.length > 1 && (
+          <div className="mt-4 flex flex-wrap gap-1.5 print:hidden">
+            {(['all', ...reels] as const).map((r) => (
+              <button
+                key={String(r)}
+                type="button"
+                onClick={() => setReel(r)}
+                className={cn(
+                  'rounded-full px-3 py-1 text-xs transition-colors',
+                  reel === r ? 'bg-accent text-text-inverse' : 'bg-bg-tertiary text-text-secondary hover:bg-bg-hover',
+                )}
+              >
+                {r === 'all' ? 'All reels' : `Reel ${r}`}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {imp && (
+          <div className="mt-4 overflow-x-auto rounded-xl border border-border">
+            <table className="w-full min-w-[1200px] border-collapse text-sm">
+              <thead>
+                <tr className="bg-bg-secondary text-left text-[11px] uppercase tracking-wider text-text-tertiary">
+                  <Th className="w-16">Cue</Th>
+                  <Th className="min-w-[220px]">Title</Th>
+                  <Th className="min-w-[160px]">Composer</Th>
+                  <Th className="min-w-[160px]">Publisher</Th>
+                  <Th className="w-28">PRO</Th>
+                  <Th className="w-28">Usage</Th>
+                  <Th className="w-28">In</Th>
+                  <Th className="w-28">Out</Th>
+                  <Th className="w-16">Dur.</Th>
+                  <Th className="w-32">Licence</Th>
+                  <Th className="min-w-[180px]">Notes</Th>
+                  <Th className="w-10 print:hidden" />
+                </tr>
+              </thead>
+              <tbody>
+                {cues.map((c) => (
+                  <tr key={c.id} className="border-t border-border align-top hover:bg-white/[0.02]">
+                    <td className="px-3 py-2 font-mono text-xs text-text-secondary">{c.cue_number}</td>
+                    <td className="px-1 py-1">
+                      <Cell value={c.title} disabled={!canEdit} onSave={(v) => save(c, { title: v })} />
+                      <div className="flex items-center gap-1 px-2 text-[11px] text-text-tertiary" title={c.source_name}>
+                        {c.needs_review && <AlertTriangle className="h-3 w-3 shrink-0 text-status-warning" aria-label="Needs a real name" />}
+                        <span className="truncate">{c.source_name}</span>
+                      </div>
+                    </td>
+                    <td className="px-1 py-1"><Cell value={c.composer} disabled={!canEdit} onSave={(v) => save(c, { composer: v })} /></td>
+                    <td className="px-1 py-1"><Cell value={c.publisher} disabled={!canEdit} onSave={(v) => save(c, { publisher: v })} /></td>
+                    <td className="px-1 py-1"><Cell value={c.pro} placeholder="ASCAP…" disabled={!canEdit} onSave={(v) => save(c, { pro: v })} /></td>
+                    <td className="px-1 py-1">
+                      <Pick value={c.usage} options={USAGES.map(([v, l]) => [v, v || l, l])} disabled={!canEdit} onSave={(v) => save(c, { usage: v })} />
+                    </td>
+                    <td className="px-3 py-2 font-mono text-xs text-text-secondary">{timecode(c.record_in, fps)}</td>
+                    <td className="px-3 py-2 font-mono text-xs text-text-secondary">{timecode(c.record_out, fps)}</td>
+                    <td className="px-3 py-2 font-mono text-xs text-text-secondary">{duration(c.record_out - c.record_in, fps)}</td>
+                    <td className="px-1 py-1">
+                      <Pick value={c.license_status} options={LICENCES.map((v) => [v, v || '—', v || '—'])} disabled={!canEdit} onSave={(v) => save(c, { license_status: v })} />
+                    </td>
+                    <td className="px-1 py-1"><Cell value={c.notes} disabled={!canEdit} onSave={(v) => save(c, { notes: v })} /></td>
+                    <td className="px-2 py-2 print:hidden">
+                      <Link
+                        href={`${viewerHref}?t=${frameToSeconds(c.record_in, imp).toFixed(3)}`}
+                        title="Play from this cue"
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-md text-text-tertiary hover:bg-bg-hover hover:text-text-primary"
+                      >
+                        <Play className="h-3.5 w-3.5" />
+                      </Link>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {imp && (
+          <p className="mt-3 text-xs text-text-tertiary print:hidden">
+            Title, composer, publisher, PRO and licence apply to every use of that music in this project. Usage and notes
+            are for the one cue.
+          </p>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function Th({ children, className }: { children?: React.ReactNode; className?: string }) {
+  return <th className={cn('px-3 py-2 font-medium', className)}>{children}</th>
+}
+
+/** An inline text field that saves when it loses focus (or on Enter). */
+function Cell({
+  value,
+  placeholder,
+  disabled,
+  onSave,
+}: {
+  value: string
+  placeholder?: string
+  disabled?: boolean
+  onSave: (v: string) => void
+}) {
+  const [draft, setDraft] = React.useState(value)
+  const [seen, setSeen] = React.useState(value)
+  if (value !== seen) {
+    setSeen(value)
+    setDraft(value)
+  }
+  if (disabled) return <div className="px-2 py-1 text-sm text-text-primary">{value || <span className="text-text-tertiary">—</span>}</div>
+  return (
+    <input
+      value={draft}
+      placeholder={placeholder}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={() => {
+        if (draft.trim() !== value) onSave(draft.trim())
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
+        if (e.key === 'Escape') {
+          setDraft(value)
+          ;(e.target as HTMLInputElement).blur()
+        }
+      }}
+      className="w-full rounded-md border border-transparent bg-transparent px-2 py-1 text-sm text-text-primary outline-none placeholder:text-text-tertiary/60 hover:border-border focus:border-accent focus:bg-bg-secondary"
+    />
+  )
+}
+
+function Pick({
+  value,
+  options,
+  disabled,
+  onSave,
+}: {
+  value: string
+  options: string[][]
+  disabled?: boolean
+  onSave: (v: string) => void
+}) {
+  if (disabled) return <div className="px-2 py-1 text-sm text-text-primary">{value || '—'}</div>
+  return (
+    <select
+      value={value}
+      onChange={(e) => onSave(e.target.value)}
+      className="w-full rounded-md border border-transparent bg-transparent px-1.5 py-1 text-sm text-text-primary outline-none hover:border-border focus:border-accent"
+    >
+      {options.map(([v, short, long]) => (
+        <option key={v} value={v} title={long}>
+          {short}
+        </option>
+      ))}
+    </select>
+  )
+}

@@ -1,0 +1,272 @@
+"""Read an Avid AAF export into music uses, VFX labels and reel breaks (fork).
+
+Only what the cue sheet and the VFX list need is read: the sequence's start
+timecode and frame rate, the locators named R1, R2… that mark reel breaks,
+every sound track's clips (by their source's name) and every SubCap on a
+picture track. Clips switched off in Avid (disabled) and tracks muted in the
+mixer are left out, as if they weren't in the cut.
+
+`read_aaf` needs the `aaf2` package (pyaaf2). Building the cue sheet from what
+it returns (`build_cues`) is plain Python, so it can be tested without a file.
+"""
+from __future__ import annotations
+
+import re
+import struct
+from dataclasses import dataclass, field
+
+REEL_LOCATOR = re.compile(r"\s*R(?:eel)?\s*0*(\d{1,2})\s*", re.I)
+#: A source name that isn't a piece of music but something Avid made: an
+#: audio mixdown or a sub-sequence. Its cue gets flagged for a real name.
+GENERATED_SOURCE = re.compile(r"(Audio Mixdown|\.Sub\.\d+|\.Copy\.\d+|\.Exported\.\d+)", re.I)
+
+
+class AafError(ValueError):
+    """The file isn't an AAF this can read; the message says why, plainly."""
+
+
+@dataclass
+class EditData:
+    sequence_name: str = ""
+    fps: int = 24
+    start_frame: int = 0
+    reels: list = field(default_factory=list)   # [{"reel": n, "frame": f}]
+    tracks: list = field(default_factory=list)  # [{"name", "kind", "muted", "clips"}]
+    uses: list = field(default_factory=list)    # [{"track", "source", "in", "out"}]
+    shots: list = field(default_factory=list)   # [{"track", "text", "in", "out"}]
+
+
+# ── reading the file ────────────────────────────────────────────────────────
+
+def _attrs(obj, key: str) -> dict:
+    try:
+        return {t.name: t.value for t in (obj[key].value or [])}
+    except Exception:
+        return {}
+
+
+def _kind(obj) -> str:
+    return type(obj).__name__
+
+
+def _sources(comp) -> list[str]:
+    """The source names under a piece of a track, through effects, nested
+    sequences and selectors."""
+    k = _kind(comp)
+    if k == "SourceClip":
+        mob = comp.mob
+        return [mob.name] if mob is not None and mob.name else []
+    if k == "OperationGroup":
+        out: list[str] = []
+        for s in comp.segments:
+            out += _sources(s)
+        return out
+    if k == "Sequence":
+        out = []
+        for s in comp.components:
+            out += _sources(s)
+        return out
+    if k == "Selector":
+        try:
+            selected = comp["Selected"].value
+        except Exception:
+            selected = None
+        return _sources(selected) if selected is not None else []
+    return []
+
+
+def _pieces(seq, start: int):
+    """(record_in, length, component) for each non-filler piece of a track.
+    A transition overlaps the pieces either side of it, so it steps back."""
+    pos = start
+    for comp in seq.components:
+        k = _kind(comp)
+        if k == "Transition":
+            pos -= comp.length
+            continue
+        if k != "Filler":
+            yield pos, comp.length, comp
+        pos += comp.length
+
+
+def _caption(op) -> str | None:
+    """A SubCap's text. Avid keeps it in a binary 'Caption' parameter: a
+    header, then a 32-bit length (counting the closing NUL), then the text."""
+    for p in op.parameters:
+        if p.name != "Caption":
+            continue
+        try:
+            raw = bytes(p.value)
+        except Exception:
+            return None
+        for i in range(0, len(raw) - 8):
+            n = struct.unpack_from("<I", raw, i)[0]
+            if 1 < n < 1024 and i + 4 + n <= len(raw) and raw[i + 4 + n - 1] == 0:
+                txt = raw[i + 4:i + 4 + n - 1]
+                if txt and all(b >= 32 or b in (9, 10, 13) for b in txt):
+                    try:
+                        return txt.decode("utf-8").strip()
+                    except UnicodeDecodeError:
+                        return txt.decode("latin-1").strip()
+    return None
+
+
+def _unwrap(seg):
+    """A track's sequence, inside the track-wide effects Avid wraps it in."""
+    while seg is not None and _kind(seg) == "OperationGroup":
+        segs = list(seg.segments)
+        seg = segs[0] if segs else None
+    return seg
+
+
+def read_aaf(path: str) -> EditData:
+    try:
+        import aaf2
+    except ImportError as err:  # pragma: no cover - installed in the image
+        raise AafError("AAF reading isn't installed on this server") from err
+
+    try:
+        f = aaf2.open(path, "r")
+    except Exception as err:
+        raise AafError("This doesn't look like an AAF file. Export it from Avid with File > Export > AAF.") from err
+
+    with f:
+        mobs = list(f.content.toplevel())
+        if not mobs:
+            raise AafError("The AAF has no sequence in it.")
+        mob = mobs[0]
+        data = EditData(sequence_name=mob.name or "")
+
+        for slot in mob.slots:
+            seg = slot.segment
+            if str(getattr(slot, "media_kind", "")) == "Timecode" and _kind(seg) == "Timecode":
+                data.start_frame = int(seg.start or 0)
+                data.fps = int(round(float(seg.fps or 24)))
+                break
+
+        start = data.start_frame
+        reels: dict[int, int] = {}
+        for slot in mob.slots:
+            if _kind(slot) == "EventMobSlot":
+                comps = list(slot.segment.components) if hasattr(slot.segment, "components") else [slot.segment]
+                for c in comps:
+                    comment = c["Comment"].value if "Comment" in c.keys() else ""
+                    m = REEL_LOCATOR.fullmatch(comment or "")
+                    if m and "Position" in c.keys():
+                        reels.setdefault(int(m.group(1)), start + int(c["Position"].value))
+                continue
+
+            kind = str(getattr(slot, "media_kind", ""))
+            if kind not in ("Sound", "Picture"):
+                continue
+            name = slot.name or f"{'A' if kind == 'Sound' else 'V'}{slot.slot_id}"
+            muted = _attrs(slot, "TimelineMobAttributeList").get("AudioMixerCompMute") == 1
+            seq = _unwrap(slot.segment)
+            clips = 0
+            if seq is not None and hasattr(seq, "components"):
+                for pos, length, comp in _pieces(seq, start):
+                    if _attrs(comp, "ComponentAttributeList").get("_DISABLE_CLIP_FLAG") == 1:
+                        continue
+                    if _kind(comp) == "OperationGroup" and comp.operation is not None and comp.operation.name == "SubCap":
+                        text = _caption(comp) or _attrs(comp, "ComponentAttributeList").get("_COMMENT") or ""
+                        if not muted:
+                            data.shots.append({"track": name, "text": str(text), "in": pos, "out": pos + length})
+                        clips += 1
+                        continue
+                    if kind != "Sound":
+                        continue
+                    names = sorted(set(_sources(comp)))
+                    if not names:
+                        continue
+                    clips += 1
+                    if not muted:
+                        data.uses.append({"track": name, "source": names[0], "in": pos, "out": pos + length})
+            data.tracks.append({"name": name, "kind": kind.lower(), "muted": muted, "clips": clips})
+
+        data.reels = [{"reel": r, "frame": fr} for r, fr in sorted(reels.items(), key=lambda kv: kv[1])]
+        return data
+
+
+# ── building the cue sheet ──────────────────────────────────────────────────
+
+def default_music_tracks(tracks: list[dict]) -> list[str]:
+    """Which tracks to treat as music before anyone chooses: those named like
+    music (MX, Music, Score…), or else every sound track with clips."""
+    sound = [t for t in tracks if t["kind"] == "sound" and t["clips"] and not t["muted"]]
+    named = [t["name"] for t in sound if re.search(r"\b(mx|music|score|song)", t["name"], re.I)]
+    return named or [t["name"] for t in sound]
+
+
+def default_vfx_tracks(tracks: list[dict], shots: list[dict]) -> list[str]:
+    with_labels = {s["track"] for s in shots}
+    return [t["name"] for t in tracks if t["name"] in with_labels]
+
+
+def reel_of(frame: int, reels: list[dict]) -> int:
+    """The reel a frame falls in. Before the first break (or with none) it's 1."""
+    reel = 1
+    for r in sorted(reels, key=lambda r: r["frame"]):
+        if frame >= r["frame"]:
+            reel = r["reel"]
+    return reel
+
+
+def build_cues(uses: list[dict], reels: list[dict], music_tracks: list[str]) -> list[dict]:
+    """The cue sheet: one cue per continuous use of a piece of music.
+
+    Uses of the same source that touch or overlap (crossfades, a cut in the
+    middle, the same music on two tracks at once) join into one. A use that
+    runs over a reel break is split there, as cue sheets list them. Cues are
+    numbered per reel: 1M1, 1M2… 2M1…, or M1, M2… without reel breaks.
+    """
+    chosen = set(music_tracks)
+    picked = sorted(
+        ((u["source"], int(u["in"]), int(u["out"])) for u in uses if u["track"] in chosen and u["out"] > u["in"]),
+        key=lambda u: (u[0], u[1]),
+    )
+    merged: list[list] = []
+    for source, a, b in picked:
+        if merged and merged[-1][0] == source and a <= merged[-1][2] + 1:
+            merged[-1][2] = max(merged[-1][2], b)
+        else:
+            merged.append([source, a, b])
+
+    breaks = sorted(r["frame"] for r in reels)
+    pieces: list[tuple[int, int, str]] = []
+    for source, a, b in merged:
+        edges = [a] + [x for x in breaks if a < x < b] + [b]
+        for i in range(len(edges) - 1):
+            pieces.append((edges[i], edges[i + 1], source))
+    pieces.sort()
+
+    numbered = bool(reels)
+    counts: dict[int, int] = {}
+    cues = []
+    for i, (a, b, source) in enumerate(pieces):
+        reel = reel_of(a, reels)
+        counts[reel] = counts.get(reel, 0) + 1
+        cues.append({
+            "cue_number": f"{reel}M{counts[reel]}" if numbered else f"M{counts[reel]}",
+            "reel": reel,
+            "position": i,
+            "source_name": source,
+            "record_in": a,
+            "record_out": b,
+            "needs_review": bool(GENERATED_SOURCE.search(source)),
+        })
+    return cues
+
+
+def clean_title(source: str) -> str:
+    """A first guess at a cue's title from its source name: no extension, no
+    leading track number, no trailing Avid timecode."""
+    t = re.sub(r"\.(wav|aif|aiff|mp3|m4a|flac|mxf)$", "", source, flags=re.I)
+    t = re.sub(r"\s\d{2}_\d{2}_\d{2}_\d{2}$", "", t)
+    t = re.sub(r"^\d{1,3}\s*[-.]\s*", "", t)
+    return t.strip()
+
+
+def timecode(frame: int, fps: int) -> str:
+    f = frame % fps
+    s = frame // fps
+    return f"{s // 3600:02d}:{s // 60 % 60:02d}:{s % 60:02d}:{f:02d}"
