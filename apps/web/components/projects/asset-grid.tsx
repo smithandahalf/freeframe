@@ -25,6 +25,7 @@ import { FolderCard } from './folder-card'
 import { AssetMenuItems } from './menus/asset-menu'
 import { WithFolderMenu } from './menus/folder-menu'
 import { SelectionMenuItems, type SelectionActions } from './menus/selection-menu'
+import { QuickLook } from './quick-look'
 import { AppearancePopover } from './appearance-popover'
 import { SortPopover } from './sort-popover'
 import { MoveToDialog } from './move-to-dialog'
@@ -673,6 +674,46 @@ export function AssetGrid({
     return () => document.removeEventListener('keydown', handleKeyDown)
   }, [selectionShortcuts, filtered, folders, showFolders, hasSelection, onDeselectAll])
 
+  // Quick look (fork): Space on the selected file previews it over the grid.
+  const [quickLook, setQuickLook] = React.useState<string | null>(null)
+  React.useEffect(() => {
+    if (!selectionShortcuts) return
+    function onSpace(e: KeyboardEvent) {
+      if (e.key !== ' ' || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return
+      const target = e.target as HTMLElement
+      if (
+        target.tagName === 'INPUT' ||
+        target.tagName === 'TEXTAREA' ||
+        target.tagName === 'SELECT' ||
+        target.isContentEditable ||
+        target.closest('[role="dialog"], [role="menu"], video, audio')
+      ) return
+      const anchor = rangeAnchorRef.current
+      const anchored = anchor?.startsWith('asset:') ? anchor.slice('asset:'.length) : null
+      const id =
+        (anchored && selectedAssetIds.has(anchored) ? anchored : null) ??
+        (selectedAssetIds.size ? filtered.find((a) => selectedAssetIds.has(a.id))?.id : null) ??
+        selectedAssetId ??
+        null
+      if (!id || !filtered.some((a) => a.id === id)) return
+      e.preventDefault()
+      setQuickLook(id)
+    }
+    document.addEventListener('keydown', onSpace)
+    return () => document.removeEventListener('keydown', onSpace)
+  }, [selectionShortcuts, selectedAssetIds, selectedAssetId, filtered])
+  const quickLookView = quickLook ? (
+    <QuickLook
+      assets={filtered as AssetResponse[]}
+      startId={quickLook}
+      onClose={() => setQuickLook(null)}
+      onOpen={(a) => {
+        setQuickLook(null)
+        onAssetOpen?.(a)
+      }}
+    />
+  ) : null
+
   if (isLoading && layout === 'list') {
     return (
       <div className="flex flex-col">
@@ -701,6 +742,7 @@ export function AssetGrid({
 
   return (
     <div className="flex flex-col gap-3 relative">
+      {quickLookView}
       {/* ─── Share Selection Mode Bar ──────────────────────────────────── */}
       {shareMode && (
         <div className="flex items-center justify-between rounded-lg border border-accent/30 bg-accent/5 px-4 py-2.5">
