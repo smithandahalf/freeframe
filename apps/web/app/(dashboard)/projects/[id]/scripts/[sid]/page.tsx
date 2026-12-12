@@ -18,14 +18,14 @@ import Link from 'next/link'
 import useSWR from 'swr'
 import * as Popover from '@radix-ui/react-popover'
 import * as Dialog from '@radix-ui/react-dialog'
-import { ArrowLeft, ChevronDown, Download, History, ListTree, Printer, RotateCcw, Upload, X } from 'lucide-react'
+import { ArrowLeft, ChevronDown, Download, Hash, History, ListTree, Moon, PenLine, Printer, RotateCcw, Sun, Upload, X } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import { effectiveProjectRole } from '@/lib/project-role'
 import { useAuthStore } from '@/stores/auth-store'
 import { Button } from '@/components/ui/button'
 import {
-  ELEMENTS, NEXT, TAB, UPPER, downloadText, importScreenplay, newElementId, paginate, saveScreenplay, sceneNumbers,
-  shown, toFdx, toFountain,
+  ELEMENTS, NEXT, REV_COLORS, TAB, UPPER, displayNumbers, downloadText, importScreenplay, lockNumbers, markRevisions,
+  newElementId, paginate, revHex, saveScreenplay, shown, toFdx, toFountain,
   type ElementType, type ScreenplayDoc, type ScreenplayFull, type ScreenplayVersion, type ScriptElement, type TitlePage,
 } from '@/lib/screenplay'
 import { cn } from '@/lib/utils'
@@ -84,10 +84,14 @@ export default function ScreenplayPage({ params }: { params: Promise<{ id: strin
   const [titlePage, setTitlePage] = React.useState<TitlePage | null>(null)
   const [title, setTitle] = React.useState('')
   const [rev, setRev] = React.useState(0)
+  const [revision, setRevision] = React.useState<ScreenplayDoc['revision']>(null)
+  const [locked, setLocked] = React.useState(false)
   const [seen, setSeen] = React.useState<ScreenplayFull | undefined>(undefined)
   if (server && server !== seen) {
     setSeen(server)
     if (!elements) {
+      setRevision(server.doc.revision ?? null)
+      setLocked(!!server.doc.locked)
       setElements(server.doc.elements?.length ? server.doc.elements : [{ id: newElementId(), type: 'scene', text: '' }])
       setTitlePage(server.doc.title_page ?? { title: server.title, credit: 'Written by', author: '', source: '', contact: '', draft: '' })
       setTitle(server.title)
@@ -98,13 +102,30 @@ export default function ScreenplayPage({ params }: { params: Promise<{ id: strin
   React.useEffect(() => {
     linkCourier()
   }, [])
+  // Dark paper (fork): remembered in this browser; printing is always white.
+  const [dark, setDark] = React.useState(() => {
+    try {
+      return localStorage.getItem('ff:script-dark') === '1'
+    } catch {
+      return false
+    }
+  })
+  const toggleDark = () => {
+    const next = !dark
+    setDark(next)
+    try {
+      localStorage.setItem('ff:script-dark', next ? '1' : '0')
+    } catch {
+      // not remembered
+    }
+  }
 
   // ── saving ──
   const [saving, setSaving] = React.useState<'idle' | 'pending' | 'saving' | 'saved' | 'conflict' | 'error'>('idle')
   const [error, setError] = React.useState<string | null>(null)
-  const latest = React.useRef({ elements: elements ?? [], titlePage, title, rev })
+  const latest = React.useRef({ elements: elements ?? [], titlePage, title, rev, revision, locked })
   React.useEffect(() => {
-    latest.current = { elements: elements ?? [], titlePage, title, rev }
+    latest.current = { elements: elements ?? [], titlePage, title, rev, revision, locked }
   })
   const timer = React.useRef<ReturnType<typeof setTimeout> | null>(null)
   const flush = React.useCallback(async () => {
@@ -112,7 +133,12 @@ export default function ScreenplayPage({ params }: { params: Promise<{ id: strin
     if (!l.titlePage) return
     setSaving('saving')
     try {
-      const res = await saveScreenplay(sid, { title_page: l.titlePage, elements: l.elements }, l.rev, l.title || undefined)
+      const res = await saveScreenplay(
+        sid,
+        { title_page: l.titlePage, elements: l.elements, revision: l.revision, locked: l.locked },
+        l.rev,
+        l.title || undefined,
+      )
       latest.current.rev = res.rev
       setRev(res.rev)
       setSaving('saved')
@@ -166,7 +192,11 @@ export default function ScreenplayPage({ params }: { params: Promise<{ id: strin
     }
   })
 
-  const commit = (next: ScriptElement[], focus?: { id: string; pos: number }) => {
+  const commit = (incoming: ScriptElement[], focus?: { id: string; pos: number }) => {
+    let next = incoming
+    const rv = latest.current.revision
+    if (rv?.on) next = markRevisions(latest.current.elements, next, rv.color)
+    if (latest.current.locked) next = lockNumbers(next)
     setElements(next)
     latest.current.elements = next
     if (focus) focusReq.current = focus
@@ -175,7 +205,7 @@ export default function ScreenplayPage({ params }: { params: Promise<{ id: strin
 
   const els = React.useMemo(() => elements ?? [], [elements])
   const { pageOf, pages } = React.useMemo(() => paginate(els), [els])
-  const scenes = React.useMemo(() => sceneNumbers(els), [els])
+  const scenes = React.useMemo(() => displayNumbers({ elements: els, locked }), [els, locked])
   const characters = React.useMemo(() => {
     const set = new Set<string>()
     for (const e of els) if (e.type === 'character' && e.text.trim()) set.add(e.text.trim().toUpperCase().replace(/\s*\(.*$/, ''))
@@ -348,7 +378,31 @@ export default function ScreenplayPage({ params }: { params: Promise<{ id: strin
   const [navOpen, setNavOpen] = React.useState(true)
   const [tpOpen, setTpOpen] = React.useState(false)
   const importRef = React.useRef<HTMLInputElement>(null)
-  const doc = (): ScreenplayDoc => ({ title_page: titlePage!, elements: els })
+  const doc = (): ScreenplayDoc => ({ title_page: titlePage!, elements: els, revision, locked })
+
+  const setRevisionMode = (next: ScreenplayDoc['revision']) => {
+    setRevision(next)
+    latest.current.revision = next
+    scheduleSave()
+  }
+  const setLocking = (on: boolean) => {
+    if (!on && !window.confirm('Unlock scene numbers? Scenes will be numbered 1, 2, 3… again.')) return
+    remember(null)
+    setLocked(on)
+    latest.current.locked = on
+    const next = on ? lockNumbers(els, true) : els.map((e) => (e.num ? { ...e, num: null } : e))
+    setElements(next)
+    latest.current.elements = next
+    scheduleSave()
+  }
+  const clearMarks = () => {
+    if (!window.confirm('Clear every revision mark (asterisk) in the screenplay?')) return
+    remember(null)
+    const next = els.map((e) => (e.rev ? { ...e, rev: null } : e))
+    setElements(next)
+    latest.current.elements = next
+    scheduleSave()
+  }
   const fileBase = (title || 'screenplay').replace(/[^\p{L}\p{N} ._-]+/gu, '').trim() || 'screenplay'
 
   const restore = async (vid: string, label: string) => {
@@ -358,6 +412,10 @@ export default function ScreenplayPage({ params }: { params: Promise<{ id: strin
       const res = await api.post<ScreenplayFull>(`/screenplays/${sid}/versions/${vid}/restore`, {})
       setElements(res.doc.elements)
       setTitlePage(res.doc.title_page)
+      setRevision(res.doc.revision ?? null)
+      setLocked(!!res.doc.locked)
+      latest.current.revision = res.doc.revision ?? null
+      latest.current.locked = !!res.doc.locked
       setRev(res.rev)
       latest.current.rev = res.rev
       undoStack.current = []
@@ -400,6 +458,8 @@ export default function ScreenplayPage({ params }: { params: Promise<{ id: strin
             if (fresh) {
               setElements(fresh.doc.elements)
               setTitlePage(fresh.doc.title_page)
+              setRevision(fresh.doc.revision ?? null)
+              setLocked(!!fresh.doc.locked)
               setRev(fresh.rev)
               latest.current.rev = fresh.rev
               setSaving('idle')
@@ -420,6 +480,77 @@ export default function ScreenplayPage({ params }: { params: Promise<{ id: strin
               <option key={x.type} value={x.type}>{x.label} ({x.key})</option>
             ))}
           </select>
+        )}
+        <Button variant="secondary" size="sm" onClick={toggleDark} title={dark ? 'Light paper' : 'Dark paper'} aria-label="Dark or light paper">
+          {dark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+        </Button>
+        {canEdit && (
+          <Popover.Root>
+            <Popover.Trigger asChild>
+              <Button variant="secondary" size="sm">
+                <PenLine className="mr-1.5 h-3.5 w-3.5" />
+                {revision?.on ? (
+                  <>
+                    <span className="mr-1.5 inline-block h-2.5 w-2.5 rounded-full" style={{ background: revHex(revision.color) }} />
+                    {revision.color} revs
+                  </>
+                ) : (
+                  'Revisions'
+                )}
+                <ChevronDown className="ml-1 h-3.5 w-3.5 opacity-60" />
+              </Button>
+            </Popover.Trigger>
+            <Popover.Portal>
+              <Popover.Content align="end" sideOffset={6} className="z-50 w-72 space-y-3 rounded-xl border border-white/10 bg-[#1a1a1f] p-3 text-sm shadow-2xl">
+                <label className="flex items-center gap-2 text-text-primary">
+                  <input
+                    type="checkbox"
+                    className="accent-[var(--accent)]"
+                    checked={!!revision?.on}
+                    onChange={(e) =>
+                      setRevisionMode({
+                        on: e.target.checked,
+                        color: revision?.color ?? 'Blue',
+                        date: revision?.date ?? new Date().toLocaleDateString(undefined, { month: '2-digit', day: '2-digit', year: '2-digit' }),
+                      })
+                    }
+                  />
+                  Mark changes (revision mode)
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {REV_COLORS.map((c) => (
+                    <button
+                      key={c.name}
+                      type="button"
+                      title={c.name}
+                      onClick={() => setRevisionMode({ on: revision?.on ?? true, color: c.name, date: revision?.date })}
+                      className={cn('h-6 w-6 rounded-full border border-black/30', revision?.color === c.name && 'ring-2 ring-accent ring-offset-2 ring-offset-[#1a1a1f]')}
+                      style={{ background: c.hex }}
+                    />
+                  ))}
+                </div>
+                <label className="block text-xs text-text-secondary">
+                  Revision date (printed in the page header)
+                  <input
+                    value={revision?.date ?? ''}
+                    onChange={(e) => setRevisionMode({ on: revision?.on ?? false, color: revision?.color ?? 'Blue', date: e.target.value })}
+                    className="mt-1 h-8 w-full rounded-md border border-border bg-bg-tertiary px-2 text-xs text-text-primary outline-none focus:border-accent"
+                  />
+                </label>
+                <p className="text-[11px] text-text-tertiary">
+                  Changed lines get an asterisk in the margin, in the colour they were changed in. Save a draft before each new colour.
+                </p>
+                <button type="button" onClick={clearMarks} className="text-xs text-accent hover:underline">Clear all marks</button>
+                <div className="border-t border-white/10 pt-3">
+                  <label className="flex items-center gap-2 text-text-primary">
+                    <input type="checkbox" className="accent-[var(--accent)]" checked={locked} onChange={(e) => setLocking(e.target.checked)} />
+                    <Hash className="h-3.5 w-3.5 text-text-tertiary" /> Lock scene numbers
+                  </label>
+                  <p className="mt-1 text-[11px] text-text-tertiary">New scenes become 12A, 12B… and existing numbers never change.</p>
+                </div>
+              </Popover.Content>
+            </Popover.Portal>
+          </Popover.Root>
         )}
         <Button variant="secondary" size="sm" onClick={() => setNavOpen((v) => !v)} className="hidden lg:inline-flex">
           <ListTree className="mr-1.5 h-3.5 w-3.5" /> Scenes
@@ -502,6 +633,8 @@ export default function ScreenplayPage({ params }: { params: Promise<{ id: strin
               remember(null)
               setTitlePage(d.title_page)
               latest.current.titlePage = d.title_page
+              setLocked(!!d.locked)
+              latest.current.locked = !!d.locked
               commit(d.elements)
             } catch {
               setError("Couldn't read that file.")
@@ -535,9 +668,12 @@ export default function ScreenplayPage({ params }: { params: Promise<{ id: strin
             )}
           </nav>
         )}
-        <div className="min-h-0 flex-1 overflow-y-auto bg-[#2a2a2e] px-2 py-6 sm:px-6">
+        <div className={cn('min-h-0 flex-1 overflow-y-auto px-2 py-6 sm:px-6', dark ? 'bg-[#0e0e10]' : 'bg-[#2a2a2e]')}>
           <div
-            className="mx-auto w-full max-w-[816px] rounded-sm bg-[#fbfaf7] pb-24 pt-16 text-[#111] shadow-2xl"
+            className={cn(
+              'mx-auto w-full max-w-[816px] rounded-sm pb-24 pt-16 shadow-2xl',
+              dark ? 'bg-[#1b1b1f] text-[#e6e4df] ring-1 ring-white/5' : 'bg-[#fbfaf7] text-[#111]',
+            )}
             style={{ fontFamily: '"Courier Prime", "Courier New", Courier, monospace' }}
           >
             <div className="relative mx-auto w-[calc(100%-2rem)] max-w-[6in] text-[13px] leading-[1.2] sm:text-[16px] sm:leading-[1]">
@@ -549,6 +685,7 @@ export default function ScreenplayPage({ params }: { params: Promise<{ id: strin
                   prevType={i > 0 ? els[i - 1].type : null}
                   pageBreak={i > 0 && pageOf[i] !== pageOf[i - 1] ? pageOf[i] : null}
                   sceneNo={scenes.get(i) ?? null}
+                  dark={dark}
                   hint={active === el.id ? suggest(el) : null}
                   readOnly={!canEdit}
                   register={lineRegister}
@@ -565,7 +702,7 @@ export default function ScreenplayPage({ params }: { params: Promise<{ id: strin
         </div>
       </div>
 
-      <PrintView titlePage={titlePage} elements={els} pageOf={pageOf} scenes={scenes} />
+      <PrintView titlePage={titlePage} elements={els} pageOf={pageOf} scenes={scenes} revision={revision} />
 
       {tpOpen && (
         <TitlePageDialog
@@ -591,6 +728,7 @@ const Line = React.memo(function Line({
   prevType,
   pageBreak,
   sceneNo,
+  dark,
   hint,
   readOnly,
   register,
@@ -602,7 +740,8 @@ const Line = React.memo(function Line({
   first: boolean
   prevType: ElementType | null
   pageBreak: number | null
-  sceneNo: number | null
+  sceneNo: string | null
+  dark: boolean
   hint: string | null
   readOnly: boolean
   register: (id: string, ta: HTMLTextAreaElement | null) => void
@@ -623,13 +762,13 @@ const Line = React.memo(function Line({
   return (
     <>
       {pageBreak && (
-        <div className="relative -mx-4 my-4 border-t border-dashed border-black/20 sm:-mx-[1.5in]">
-          <span className="absolute -top-2.5 right-4 bg-[#fbfaf7] px-1 text-[11px] text-black/40 sm:right-[1in]">{pageBreak}.</span>
+        <div className={cn('relative -mx-4 my-4 border-t border-dashed sm:-mx-[1.5in]', dark ? 'border-white/15' : 'border-black/20')}>
+          <span className={cn('absolute -top-2.5 right-4 px-1 text-[11px] sm:right-[1in]', dark ? 'bg-[#1b1b1f] text-white/35' : 'bg-[#fbfaf7] text-black/40')}>{pageBreak}.</span>
         </div>
       )}
       <div className="relative" style={{ marginTop: gap }}>
         {sceneNo !== null && (
-          <span className="absolute -left-12 top-0 hidden select-none text-black/50 sm:block">{sceneNo}</span>
+          <span className={cn('absolute -left-14 top-0 hidden w-10 select-none text-right sm:block', dark ? 'text-white/40' : 'text-black/50')}>{sceneNo}</span>
         )}
         <textarea
           ref={(ta) => {
@@ -645,7 +784,8 @@ const Line = React.memo(function Line({
           onChange={(e) => onChange(el.id, e.target.value, e.target.selectionStart)}
           onKeyDown={(e) => onKeyDown(e, el.id)}
           className={cn(
-            'block resize-none overflow-hidden border-0 bg-transparent p-0 outline-none placeholder:text-black/20 focus:bg-black/[0.03]',
+            'block resize-none overflow-hidden border-0 bg-transparent p-0 outline-none',
+            dark ? 'placeholder:text-white/20 focus:bg-white/[0.04]' : 'placeholder:text-black/20 focus:bg-black/[0.03]',
             UPPER.has(el.type) && 'uppercase',
             el.type === 'scene' && 'font-bold',
           )}
@@ -658,8 +798,17 @@ const Line = React.memo(function Line({
             color: 'inherit',
           }}
         />
+        {el.rev && (
+          <span
+            className="absolute -right-6 top-0 hidden select-none font-bold sm:block"
+            style={{ color: el.rev === 'White' ? (dark ? '#e6e4df' : '#111') : revHex(el.rev), textShadow: dark ? 'none' : '0 0 1px rgba(0,0,0,.6)' }}
+            title={`Changed in the ${el.rev} revision`}
+          >
+            *
+          </span>
+        )}
         {hint && (
-          <span className="pointer-events-none absolute right-0 top-0 rounded bg-black/5 px-1 text-[11px] text-black/45">
+          <span className={cn('pointer-events-none absolute right-0 top-0 rounded px-1 text-[11px]', dark ? 'bg-white/10 text-white/50' : 'bg-black/5 text-black/45')}>
             ↵ {hint.trim()}
           </span>
         )}
@@ -674,11 +823,13 @@ function PrintView({
   elements,
   pageOf,
   scenes,
+  revision,
 }: {
   titlePage: TitlePage
   elements: ScriptElement[]
   pageOf: number[]
-  scenes: Map<number, number>
+  scenes: Map<number, string>
+  revision: ScreenplayDoc['revision']
 }) {
   const pages: { n: number; items: { el: ScriptElement; i: number }[] }[] = []
   elements.forEach((el, i) => {
@@ -702,7 +853,16 @@ function PrintView({
       </div>
       {pages.map((p) => (
         <div key={p.n} className={page}>
-          {p.n > 1 && <div className="absolute right-[1in] top-[0.5in]">{p.n}.</div>}
+          {(() => {
+            const marked = p.items.find(({ el }) => el.rev)?.el.rev
+            const label = marked ? `${marked} Rev. ${revision?.color === marked && revision?.date ? revision.date : ''}`.trim() : ''
+            return (
+              <div className="absolute right-[1in] top-[0.5in] flex gap-[0.4in]">
+                {label && <span>({label})</span>}
+                {p.n > 1 && <span>{p.n}.</span>}
+              </div>
+            )
+          })()}
           <div className="absolute left-[1.5in] top-[1in] w-[6in]">
             {p.items.map(({ el, i }, k) => {
               const lay = LAYOUT[el.type]
@@ -717,6 +877,7 @@ function PrintView({
                   {scenes.has(i) && <span className="absolute -left-[0.75in]">{scenes.get(i)}</span>}
                   {shown(el) || ' '}
                   {scenes.has(i) && <span className="absolute -right-[0.6in]">{scenes.get(i)}</span>}
+                  {el.rev && <span className="absolute -right-[0.9in]">*</span>}
                 </div>
               )
             })}
