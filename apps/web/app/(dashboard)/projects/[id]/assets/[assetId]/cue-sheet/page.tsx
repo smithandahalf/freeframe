@@ -34,7 +34,7 @@ import {
 } from '@/lib/cue-sheet'
 import { cn } from '@/lib/utils'
 import { ShotPreview } from '@/components/editorial/shot-preview'
-import { shotSeconds } from '@/lib/vfx'
+import { shotSeconds, useSourceBase } from '@/lib/vfx'
 import { originOf, type ZoomOrigin } from '@/lib/zoom-origin'
 import { ResizableTh, useTableColumns } from '@/lib/table-columns'
 
@@ -111,6 +111,17 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
   const [preview, setPreview] = React.useState<number | null>(null)
   const [previewOrigin, setPreviewOrigin] = React.useState<ZoomOrigin>(null)
   const [picked, setPicked] = React.useState<string | null>(null)
+  const sourceBase = useSourceBase(mediaAsset, mediaVersion)
+  React.useEffect(() => {
+    if (!picked) return
+    function onDown(e: MouseEvent) {
+      const t = e.target as HTMLElement
+      if (t.closest('[data-cue-row], [role="dialog"], [role="menu"], [role="listbox"]')) return
+      setPicked(null)
+    }
+    document.addEventListener('mousedown', onDown)
+    return () => document.removeEventListener('mousedown', onDown)
+  }, [picked])
   const openPreview = (i: number, from?: Element | null) => {
     setPreviewOrigin(originOf(from ?? document.querySelector(`[data-cue-row="${i}"]`)))
     setPreview(i)
@@ -389,8 +400,8 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
             subtitle: [previewCue.composer, `${timecode(previewCue.record_in, fps)} · ${duration(previewCue.record_out - previewCue.record_in, fps)}`]
               .filter(Boolean)
               .join(' · '),
-            start: shotSeconds(previewCue.record_in, imp),
-            end: frameToSeconds(previewCue.record_out, imp),
+            start: shotSeconds(previewCue.record_in, imp, sourceBase),
+            end: frameToSeconds(previewCue.record_out, imp, sourceBase),
           }}
           onPrev={preview! > 0 ? () => setPreview(preview! - 1) : undefined}
           onNext={preview! < cues.length - 1 ? () => setPreview(preview! + 1) : undefined}

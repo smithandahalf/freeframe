@@ -7,6 +7,7 @@
  */
 import useSWR from 'swr'
 import { api } from '@/lib/api'
+import { parseTimecode } from '@/lib/utils'
 import type { EditImportSummary } from '@/lib/cue-sheet'
 import type { CutChanges, CutInfo } from '@/lib/edit-history'
 import { duration, frameToSeconds, timecode } from '@/lib/cue-sheet'
@@ -128,4 +129,40 @@ export function downloadVfxCsv(name: string, list: VfxList) {
     a.remove()
     URL.revokeObjectURL(url)
   }, 0)
+}
+
+/**
+ * The video's own start timecode (fork), as the viewer reads it, so
+ * trackers line the AAF's frames up with the picture the same way: a
+ * longplay exported from 00:59:59:23 rather than 01:00:00:00 would
+ * otherwise sit a frame off.
+ */
+export function useSourceBase(assetId: string | undefined, versionId: string | undefined) {
+  const { data } = useSWR<{ start_tc: string | null; fps: number | null }>(
+    assetId && versionId ? `/assets/${assetId}/versions/${versionId}/timecode` : null,
+    (k: string) => api.get<{ start_tc: string | null; fps: number | null }>(k),
+    { revalidateOnFocus: false, shouldRetryOnError: false },
+  )
+  if (!data?.fps || data.fps <= 0) return null
+  const parsed = data.start_tc ? parseTimecode(data.start_tc, data.fps) : null
+  return parsed ? { fps: data.fps, startFrames: parsed.frames } : null
+}
+
+/** A per-video nudge, in frames, set from a preview when the picture and
+ *  the AAF still disagree (remembered in this browser). */
+export function frameNudge(assetId: string): number {
+  try {
+    return Number(localStorage.getItem(`ff:frame-nudge:${assetId}`)) || 0
+  } catch {
+    return 0
+  }
+}
+
+export function setFrameNudge(assetId: string, frames: number) {
+  try {
+    if (frames) localStorage.setItem(`ff:frame-nudge:${assetId}`, String(frames))
+    else localStorage.removeItem(`ff:frame-nudge:${assetId}`)
+  } catch {
+    // not remembered
+  }
 }

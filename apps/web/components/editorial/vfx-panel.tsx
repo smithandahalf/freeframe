@@ -10,7 +10,7 @@ import Link from 'next/link'
 import { ExternalLink, Sparkles } from 'lucide-react'
 import { useReviewStore } from '@/stores/review-store'
 import { frameToSeconds, timecode } from '@/lib/cue-sheet'
-import { shotSeconds, statusStyle, useVfx } from '@/lib/vfx'
+import { frameNudge, shotSeconds, statusStyle, useVfx } from '@/lib/vfx'
 import { ImportAafButton, TrackPicker } from '@/components/editorial/edit-import-controls'
 import { VfxThumb } from '@/components/editorial/vfx-thumb'
 import { cn } from '@/lib/utils'
@@ -77,7 +77,7 @@ export function VfxPanel({
       <ul className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
         {shots.map((s) => {
           const a = frameToSeconds(s.record_in, imp, tcBase)
-          const go = shotSeconds(s.record_in, imp, tcBase)
+          const go = shotSeconds(s.record_in, imp, tcBase) + frameNudge(assetId) / (tcBase?.fps || fps)
           const b = frameToSeconds(s.record_out, imp, tcBase)
           const on = playheadTime >= a && playheadTime < b
           const st = statusStyle(s.status)

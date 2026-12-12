@@ -25,6 +25,7 @@ import {
 } from '@/lib/vfx'
 import { ShotPreview } from '@/components/editorial/shot-preview'
 import { originOf, type ZoomOrigin } from '@/lib/zoom-origin'
+import { useSourceBase } from '@/lib/vfx'
 import { ChangeBadge, ChangesSummary, CutPicker, OlderCutBanner, passesChange } from '@/components/editorial/cut-history'
 import type { ChangeKind } from '@/lib/edit-history'
 import type { VfxList } from '@/lib/vfx'
@@ -91,6 +92,19 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
   const [previewOrigin, setPreviewOrigin] = React.useState<ZoomOrigin>(null)
   // A row picked by clicking it (outside its fields); Space previews it.
   const [picked, setPicked] = React.useState<string | null>(null)
+  // The picture's own start timecode, as the viewer uses it (fork).
+  const sourceBase = useSourceBase(mediaAsset, mediaVersion)
+  // Click anywhere outside the rows to let go of the picked one.
+  React.useEffect(() => {
+    if (!picked) return
+    function onDown(e: MouseEvent) {
+      const t = e.target as HTMLElement
+      if (t.closest('[data-shot-row], [role="dialog"], [role="menu"], [role="listbox"]')) return
+      setPicked(null)
+    }
+    document.addEventListener('mousedown', onDown)
+    return () => document.removeEventListener('mousedown', onDown)
+  }, [picked])
   const openPreview = (i: number, from?: Element | null) => {
     setPreviewOrigin(originOf(from ?? document.querySelector(`[data-shot-row="${i}"]`)))
     setPreview(i)
@@ -195,7 +209,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
   })
 
   const cell = (s: VfxShot, k: string) => {
-    const at = frameToSeconds(s.record_in, imp!)
+    const at = frameToSeconds(s.record_in, imp!, sourceBase)
     const st = statusStyle(s.status)
     const fr = shotFrames(s, defaultHandles)
     switch (k) {
@@ -214,7 +228,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
               <VfxThumb
                 assetId={mediaAsset}
                 versionId={mediaVersion}
-                seconds={Math.min(frameToSeconds(s.record_out, imp!), at + 0.5)}
+                seconds={Math.min(frameToSeconds(s.record_out, imp!, sourceBase), at + 0.5)}
                 className="aspect-video w-full"
               />
             </button>
@@ -537,8 +551,8 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
             subtitle: [previewShot.description, `${timecode(previewShot.record_in, fps)} · ${previewShot.record_out - previewShot.record_in}f`]
               .filter(Boolean)
               .join(' · '),
-            start: shotSeconds(previewShot.record_in, imp),
-            end: frameToSeconds(previewShot.record_out, imp),
+            start: shotSeconds(previewShot.record_in, imp, sourceBase),
+            end: frameToSeconds(previewShot.record_out, imp, sourceBase),
             frames: previewShot.record_out - previewShot.record_in,
           }}
           fps={fps}
