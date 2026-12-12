@@ -8,6 +8,7 @@ GET   /projects/{id}/titles/versions/{vid}       one version's list
 POST  /projects/{id}/titles/versions/{vid}/restore
 DELETE /projects/{id}/titles/versions/{vid}
 POST  /projects/{id}/titles/ai/tidy              pasted text -> sections
+POST  /projects/{id}/titles/import               a file or Google link -> sections
 POST  /projects/{id}/titles/ai/looks             a description -> looks
 POST  /projects/{id}/titles/ai/check             the list -> things to look at
 
@@ -19,10 +20,11 @@ whole; the web app owns its shape.
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -32,7 +34,7 @@ from ..models.editorial import EditImportSnapshot
 from ..models.project import ProjectRole
 from ..models.titles import TitleList, TitleListVersion
 from ..models.user import User
-from ..services import ai
+from ..services import ai, doc_text
 from ..services.permissions import require_project_role
 
 router = APIRouter(tags=["titles"])
@@ -374,3 +376,62 @@ def ai_check(project_id: uuid.UUID, db: Session = Depends(get_db), current_user:
             "message": str(i["message"])[:400],
         })
     return {"issues": issues}
+
+
+MAX_IMPORT_BYTES = 20 * 1024 * 1024
+
+
+def plain_sections(text: str) -> list[dict]:
+    """Without AI: one credit per line that reads "Role: names", "Role | names"
+    or "Role<tab>names"; a line on its own starts a section."""
+    sections: list[dict] = []
+    current: dict | None = None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        m = re.match(r"^(.{1,80}?)\s*(?:\||\t|:|\s{3,}|—|–| - )\s*(.+)$", line)
+        if m:
+            if current is None:
+                current = {"id": uuid.uuid4().hex[:10], "kind": "end_crawl", "name": "Credits", "items": []}
+                sections.append(current)
+            names = [n.strip() for n in re.split(r"\s*(?:\||,|;|\t)\s*", m.group(2)) if n.strip()]
+            current["items"].append({"id": uuid.uuid4().hex[:10], "role": m.group(1).strip(), "names": names})
+        else:
+            current = {"id": uuid.uuid4().hex[:10], "kind": "other", "name": line[:100], "items": []}
+            sections.append(current)
+    return [s for s in sections if s["items"]]
+
+
+@router.post("/projects/{project_id}/titles/import")
+async def import_titles(
+    project_id: uuid.UUID,
+    file: Optional[UploadFile] = File(default=None),
+    url: Optional[str] = Form(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Credits from a scrappy doc: a Word, Excel, CSV, text or PDF file, or a
+    Google Doc / Sheet link. Claude sorts them (names kept exactly); without
+    AI, lines like "Role: name" are read as they are."""
+    require_project_role(db, project_id, current_user, ProjectRole.editor)
+    try:
+        if file is not None:
+            data = await file.read(MAX_IMPORT_BYTES + 1)
+            if len(data) > MAX_IMPORT_BYTES:
+                raise HTTPException(status_code=413, detail="That file is too large (20 MB at most).")
+            text = doc_text.file_text(file.filename or "", data)
+        elif url:
+            from fastapi.concurrency import run_in_threadpool
+            text = await run_in_threadpool(doc_text.url_text, url.strip())
+        else:
+            raise HTTPException(status_code=422, detail="Send a file or a link")
+    except doc_text.DocTextError as err:
+        raise HTTPException(status_code=422, detail=str(err))
+    if not text.strip():
+        raise HTTPException(status_code=422, detail="There's no text in that document.")
+    if ai.enabled():
+        from fastapi.concurrency import run_in_threadpool
+        raw = await run_in_threadpool(_ask, TIDY_SYSTEM, "", "TEXT:\n" + text, 16000)
+        return {"sections": tidy_sections(raw), "ai": True, "chars": len(text)}
+    return {"sections": plain_sections(text), "ai": False, "chars": len(text)}
