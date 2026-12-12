@@ -1,0 +1,809 @@
+'use client'
+
+/**
+ * Screenplay editor (fork), in the style of Final Draft and WriterDuet.
+ *
+ * Each line is an element: scene heading, action, character, parenthetical,
+ * dialogue, transition, shot. Enter starts the element that usually comes
+ * next (character → dialogue → action…); Tab changes the element (action →
+ * character, dialogue → parenthetical…); ⌘/Ctrl+1…7 pick one directly.
+ * Character names and scene headings already used are offered as you type
+ * (Enter takes the suggestion). Shift+Enter breaks a line inside an element.
+ * ⌘/Ctrl+Z undoes. Autosaves; saved drafts; title page; scene navigator;
+ * page breaks and scene numbers as they'll print; export to PDF (print),
+ * Fountain and Final Draft; import Fountain or Final Draft.
+ */
+import * as React from 'react'
+import Link from 'next/link'
+import useSWR from 'swr'
+import * as Popover from '@radix-ui/react-popover'
+import * as Dialog from '@radix-ui/react-dialog'
+import { ArrowLeft, ChevronDown, Download, History, ListTree, Printer, RotateCcw, Upload, X } from 'lucide-react'
+import { api, ApiError } from '@/lib/api'
+import { effectiveProjectRole } from '@/lib/project-role'
+import { useAuthStore } from '@/stores/auth-store'
+import { Button } from '@/components/ui/button'
+import {
+  ELEMENTS, NEXT, TAB, UPPER, downloadText, importScreenplay, newElementId, paginate, saveScreenplay, sceneNumbers,
+  shown, toFdx, toFountain,
+  type ElementType, type ScreenplayDoc, type ScreenplayFull, type ScreenplayVersion, type ScriptElement, type TitlePage,
+} from '@/lib/screenplay'
+import { cn } from '@/lib/utils'
+
+type Member = { user_id: string; role: string }
+
+/** Indent and width of each element inside the 6-inch text column. */
+const LAYOUT: Record<ElementType, { ml: string; w: string; align?: 'right' }> = {
+  scene: { ml: '0%', w: '100%' },
+  action: { ml: '0%', w: '100%' },
+  shot: { ml: '0%', w: '100%' },
+  character: { ml: '36.7%', w: '63.3%' },
+  parenthetical: { ml: '26.7%', w: '33.3%' },
+  dialogue: { ml: '16.7%', w: '58.3%' },
+  transition: { ml: '0%', w: '100%', align: 'right' },
+}
+const PLACEHOLDER: Record<ElementType, string> = {
+  scene: 'INT. LOCATION - DAY',
+  action: 'Action…',
+  character: 'CHARACTER',
+  parenthetical: '(beat)',
+  dialogue: 'Dialogue…',
+  transition: 'CUT TO:',
+  shot: 'CLOSE ON',
+}
+const SCENE_PREFIXES = ['INT. ', 'EXT. ', 'INT./EXT. ']
+const TIMES = ['DAY', 'NIGHT', 'CONTINUOUS', 'LATER', 'MORNING', 'EVENING', 'MOMENTS LATER']
+
+let fontLinked = false
+function linkCourier() {
+  if (fontLinked || typeof document === 'undefined') return
+  fontLinked = true
+  const l = document.createElement('link')
+  l.rel = 'stylesheet'
+  l.href = 'https://fonts.googleapis.com/css2?family=Courier+Prime:ital,wght@0,400;0,700;1,400&display=swap'
+  document.head.appendChild(l)
+}
+
+type Snapshot = { elements: ScriptElement[]; focus: { id: string; pos: number } | null }
+
+export default function ScreenplayPage({ params }: { params: Promise<{ id: string; sid: string }> }) {
+  const { id: projectId, sid } = React.use(params)
+  const { user, isSuperAdmin } = useAuthStore()
+  const { data: members } = useSWR<Member[]>(`/projects/${projectId}/members`, (k: string) => api.get<Member[]>(k))
+  const role = effectiveProjectRole(members?.find((m) => m.user_id === user?.id)?.role, isSuperAdmin) ?? 'viewer'
+  const canEdit = role === 'owner' || role === 'editor'
+  const { data: server, mutate } = useSWR<ScreenplayFull>(`/screenplays/${sid}`, (k: string) => api.get<ScreenplayFull>(k), {
+    revalidateOnFocus: false,
+  })
+  const { data: versions, mutate: mutateVersions } = useSWR<ScreenplayVersion[]>(
+    `/screenplays/${sid}/versions`,
+    (k: string) => api.get<ScreenplayVersion[]>(k),
+  )
+
+  const [elements, setElements] = React.useState<ScriptElement[] | null>(null)
+  const [titlePage, setTitlePage] = React.useState<TitlePage | null>(null)
+  const [title, setTitle] = React.useState('')
+  const [rev, setRev] = React.useState(0)
+  const [seen, setSeen] = React.useState<ScreenplayFull | undefined>(undefined)
+  if (server && server !== seen) {
+    setSeen(server)
+    if (!elements) {
+      setElements(server.doc.elements?.length ? server.doc.elements : [{ id: newElementId(), type: 'scene', text: '' }])
+      setTitlePage(server.doc.title_page ?? { title: server.title, credit: 'Written by', author: '', source: '', contact: '', draft: '' })
+      setTitle(server.title)
+      setRev(server.rev)
+    }
+  }
+
+  React.useEffect(() => {
+    linkCourier()
+  }, [])
+
+  // ── saving ──
+  const [saving, setSaving] = React.useState<'idle' | 'pending' | 'saving' | 'saved' | 'conflict' | 'error'>('idle')
+  const [error, setError] = React.useState<string | null>(null)
+  const latest = React.useRef({ elements: elements ?? [], titlePage, title, rev })
+  React.useEffect(() => {
+    latest.current = { elements: elements ?? [], titlePage, title, rev }
+  })
+  const timer = React.useRef<ReturnType<typeof setTimeout> | null>(null)
+  const flush = React.useCallback(async () => {
+    const l = latest.current
+    if (!l.titlePage) return
+    setSaving('saving')
+    try {
+      const res = await saveScreenplay(sid, { title_page: l.titlePage, elements: l.elements }, l.rev, l.title || undefined)
+      latest.current.rev = res.rev
+      setRev(res.rev)
+      setSaving('saved')
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) setSaving('conflict')
+      else {
+        setSaving('error')
+        setError(err instanceof ApiError ? err.detail : "Couldn't save")
+      }
+    }
+  }, [sid])
+  const scheduleSave = () => {
+    if (!canEdit) return
+    setSaving('pending')
+    if (timer.current) clearTimeout(timer.current)
+    timer.current = setTimeout(() => void flush(), 1200)
+  }
+  React.useEffect(() => () => {
+    if (timer.current) clearTimeout(timer.current)
+  }, [])
+
+  // ── undo ──
+  const undoStack = React.useRef<Snapshot[]>([])
+  const redoStack = React.useRef<Snapshot[]>([])
+  const lastTyping = React.useRef(0)
+  const remember = (focus: Snapshot['focus'], typing = false) => {
+    const now = Date.now()
+    if (typing && now - lastTyping.current < 1000) {
+      lastTyping.current = now
+      return
+    }
+    lastTyping.current = typing ? now : 0
+    undoStack.current.push({ elements: latest.current.elements, focus })
+    if (undoStack.current.length > 300) undoStack.current.shift()
+    redoStack.current = []
+  }
+
+  // ── focus ──
+  const refs = React.useRef(new Map<string, HTMLTextAreaElement>())
+  const focusReq = React.useRef<{ id: string; pos: number } | null>(null)
+  const [active, setActive] = React.useState<string | null>(null)
+  React.useLayoutEffect(() => {
+    const req = focusReq.current
+    if (!req) return
+    focusReq.current = null
+    const ta = refs.current.get(req.id)
+    if (ta) {
+      ta.focus()
+      const p = Math.min(req.pos, ta.value.length)
+      ta.setSelectionRange(p, p)
+    }
+  })
+
+  const commit = (next: ScriptElement[], focus?: { id: string; pos: number }) => {
+    setElements(next)
+    latest.current.elements = next
+    if (focus) focusReq.current = focus
+    scheduleSave()
+  }
+
+  const els = elements ?? []
+  const { pageOf, pages } = React.useMemo(() => paginate(els), [els])
+  const scenes = React.useMemo(() => sceneNumbers(els), [els])
+  const characters = React.useMemo(() => {
+    const set = new Set<string>()
+    for (const e of els) if (e.type === 'character' && e.text.trim()) set.add(e.text.trim().toUpperCase().replace(/\s*\(.*$/, ''))
+    return Array.from(set).sort()
+  }, [els])
+  const headings = React.useMemo(() => {
+    const set = new Set<string>()
+    for (const e of els) if (e.type === 'scene' && e.text.trim()) set.add(e.text.trim().toUpperCase().replace(/\s+-\s+[^-]*$/, ''))
+    return Array.from(set).sort()
+  }, [els])
+
+  const suggest = (el: ScriptElement): string | null => {
+    const t = el.text.toUpperCase()
+    if (!t.trim()) return null
+    if (el.type === 'character') return characters.find((c) => c.startsWith(t) && c !== t) ?? null
+    if (el.type === 'scene') {
+      const pre = SCENE_PREFIXES.find((p) => p.startsWith(t) && p !== t)
+      if (pre) return pre
+      const dash = t.lastIndexOf(' - ')
+      if (dash > 0) {
+        const part = t.slice(dash + 3)
+        const time = TIMES.find((x) => x.startsWith(part) && x !== part)
+        return time ? t.slice(0, dash + 3) + time : null
+      }
+      return headings.find((h) => h.startsWith(t) && h !== t) ?? null
+    }
+    return null
+  }
+
+  const setType = (id: string, type: ElementType, pos: number) => {
+    remember({ id, pos })
+    commit(els.map((e) => (e.id === id ? { ...e, type } : e)), { id, pos })
+  }
+
+  const onChange = (id: string, value: string, pos: number) => {
+    const el = els.find((e) => e.id === id)
+    if (!el) return
+    remember({ id, pos }, true)
+    // "(" at the start of an empty dialogue line makes it a parenthetical.
+    const type: ElementType = el.type === 'dialogue' && el.text === '' && value === '(' ? 'parenthetical' : el.type
+    commit(els.map((e) => (e.id === id ? { ...e, text: value, type } : e)))
+  }
+
+  const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>, id: string) => {
+    const i = els.findIndex((x) => x.id === id)
+    if (i < 0) return
+    const el = els[i]
+    const ta = e.currentTarget
+    const pos = ta.selectionStart
+    const end = ta.selectionEnd
+    const mod = e.metaKey || e.ctrlKey
+
+    if (mod && !e.shiftKey && /^[1-7]$/.test(e.key)) {
+      e.preventDefault()
+      setType(id, ELEMENTS[Number(e.key) - 1].type, pos)
+      return
+    }
+    if (mod && e.key.toLowerCase() === 'z') {
+      e.preventDefault()
+      const from = e.shiftKey ? redoStack.current : undoStack.current
+      const to = e.shiftKey ? undoStack.current : redoStack.current
+      const snap = from.pop()
+      if (!snap) return
+      to.push({ elements: els, focus: { id, pos } })
+      lastTyping.current = 0
+      commit(snap.elements, snap.focus ?? undefined)
+      return
+    }
+    if (mod && e.key.toLowerCase() === 'y') {
+      e.preventDefault()
+      const snap = redoStack.current.pop()
+      if (!snap) return
+      undoStack.current.push({ elements: els, focus: { id, pos } })
+      commit(snap.elements, snap.focus ?? undefined)
+      return
+    }
+    if (!canEdit) return
+
+    if (e.key === 'Enter' && !e.shiftKey && !mod) {
+      e.preventDefault()
+      const hint = pos === el.text.length ? suggest(el) : null
+      if (hint && !hint.endsWith(' ')) {
+        // Take the suggestion, then carry on as Enter does.
+        const filled = { ...el, text: hint }
+        remember({ id, pos })
+        const nextEl: ScriptElement = { id: newElementId(), type: NEXT[el.type], text: '' }
+        commit([...els.slice(0, i), filled, nextEl, ...els.slice(i + 1)], { id: nextEl.id, pos: 0 })
+        return
+      }
+      if (hint) {
+        remember({ id, pos })
+        commit(els.map((x) => (x.id === id ? { ...x, text: hint } : x)), { id, pos: hint.length })
+        return
+      }
+      remember({ id, pos })
+      if (!el.text.trim() && el.type !== 'action') {
+        commit(els.map((x) => (x.id === id ? { ...x, type: 'action', text: '' } : x)), { id, pos: 0 })
+        return
+      }
+      if (pos === 0 && el.text) {
+        const before: ScriptElement = { id: newElementId(), type: el.type, text: '' }
+        commit([...els.slice(0, i), before, ...els.slice(i)], { id, pos: 0 })
+        return
+      }
+      const kept = { ...el, text: el.text.slice(0, pos) }
+      const nextEl: ScriptElement = { id: newElementId(), type: NEXT[el.type], text: el.text.slice(end) }
+      commit([...els.slice(0, i), kept, nextEl, ...els.slice(i + 1)], { id: nextEl.id, pos: 0 })
+      return
+    }
+    if (e.key === 'Tab' && !mod) {
+      e.preventDefault()
+      if (e.shiftKey) {
+        const k = ELEMENTS.findIndex((x) => x.type === el.type)
+        setType(id, ELEMENTS[(k + ELEMENTS.length - 1) % ELEMENTS.length].type, pos)
+      } else {
+        const hint = pos === el.text.length ? suggest(el) : null
+        if (hint) {
+          remember({ id, pos })
+          commit(els.map((x) => (x.id === id ? { ...x, text: hint } : x)), { id, pos: hint.length })
+        } else setType(id, TAB[el.type], pos)
+      }
+      return
+    }
+    if (e.key === 'Backspace' && pos === 0 && end === 0 && i > 0) {
+      e.preventDefault()
+      const prev = els[i - 1]
+      remember({ id, pos })
+      if (!el.text) {
+        commit([...els.slice(0, i), ...els.slice(i + 1)], { id: prev.id, pos: prev.text.length })
+      } else {
+        const merged = { ...prev, text: prev.text + el.text }
+        commit([...els.slice(0, i - 1), merged, ...els.slice(i + 1)], { id: prev.id, pos: prev.text.length })
+      }
+      return
+    }
+    if (e.key === 'Delete' && pos === el.text.length && end === pos && i < els.length - 1) {
+      e.preventDefault()
+      const next = els[i + 1]
+      remember({ id, pos })
+      commit([...els.slice(0, i), { ...el, text: el.text + next.text }, ...els.slice(i + 2)], { id, pos })
+      return
+    }
+    if (e.key === 'ArrowUp' && pos === 0 && end === 0 && i > 0) {
+      e.preventDefault()
+      focusReq.current = { id: els[i - 1].id, pos: els[i - 1].text.length }
+      setActive(els[i - 1].id)
+      return
+    }
+    if (e.key === 'ArrowDown' && pos === el.text.length && end === pos && i < els.length - 1) {
+      e.preventDefault()
+      focusReq.current = { id: els[i + 1].id, pos: 0 }
+      setActive(els[i + 1].id)
+    }
+  }
+
+  // Stable callbacks for the lines, so typing in one re-renders only it.
+  const handlers = React.useRef({ onChange, onKeyDown })
+  React.useEffect(() => {
+    handlers.current = { onChange, onKeyDown }
+  })
+  const lineChange = React.useCallback((id: string, v: string, p: number) => handlers.current.onChange(id, v, p), [])
+  const lineKey = React.useCallback((e: React.KeyboardEvent<HTMLTextAreaElement>, id: string) => handlers.current.onKeyDown(e, id), [])
+  const lineFocus = React.useCallback((id: string) => setActive(id), [])
+  const lineRegister = React.useCallback((id: string, ta: HTMLTextAreaElement | null) => {
+    if (ta) refs.current.set(id, ta)
+    else refs.current.delete(id)
+  }, [])
+
+  const activeEl = els.find((e) => e.id === active) ?? null
+  const [navOpen, setNavOpen] = React.useState(true)
+  const [tpOpen, setTpOpen] = React.useState(false)
+  const importRef = React.useRef<HTMLInputElement>(null)
+  const doc = (): ScreenplayDoc => ({ title_page: titlePage!, elements: els })
+  const fileBase = (title || 'screenplay').replace(/[^\p{L}\p{N} ._-]+/gu, '').trim() || 'screenplay'
+
+  const restore = async (vid: string, label: string) => {
+    if (!window.confirm(`Go back to “${label}”? The screenplay as it is now is saved as a draft first.`)) return
+    if (saving === 'pending' || saving === 'saving') await flush()
+    try {
+      const res = await api.post<ScreenplayFull>(`/screenplays/${sid}/versions/${vid}/restore`, {})
+      setElements(res.doc.elements)
+      setTitlePage(res.doc.title_page)
+      setRev(res.rev)
+      latest.current.rev = res.rev
+      undoStack.current = []
+      redoStack.current = []
+      void mutateVersions()
+      setSaving('saved')
+    } catch (err) {
+      setError(err instanceof ApiError ? err.detail : "Couldn't restore")
+    }
+  }
+
+  if (!elements || !titlePage) {
+    return <div className="absolute inset-0 bg-bg-primary p-6 text-sm text-text-tertiary">Loading…</div>
+  }
+
+  return (
+    <div className="absolute inset-0 flex flex-col bg-bg-primary">
+      {/* Toolbar */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2 print:hidden">
+        <Link href={`/projects/${projectId}/scripts`} className="inline-flex items-center gap-1 text-sm text-text-secondary hover:text-text-primary">
+          <ArrowLeft className="h-4 w-4" />
+        </Link>
+        <input
+          value={title}
+          readOnly={!canEdit}
+          onChange={(e) => {
+            setTitle(e.target.value)
+            latest.current.title = e.target.value
+            scheduleSave()
+          }}
+          className="min-w-0 max-w-[16rem] flex-1 rounded-md border border-transparent bg-transparent px-2 py-1 text-sm font-semibold text-text-primary outline-none hover:border-border focus:border-accent"
+        />
+        <span className="text-xs text-text-tertiary">
+          {pages} page{pages === 1 ? '' : 's'} · {scenes.size} scene{scenes.size === 1 ? '' : 's'}
+        </span>
+        <SaveState
+          state={saving}
+          onReload={async () => {
+            const fresh = await mutate()
+            if (fresh) {
+              setElements(fresh.doc.elements)
+              setTitlePage(fresh.doc.title_page)
+              setRev(fresh.rev)
+              latest.current.rev = fresh.rev
+              setSaving('idle')
+            }
+          }}
+        />
+        <div className="flex-1" />
+        {canEdit && (
+          <select
+            value={activeEl?.type ?? ''}
+            disabled={!activeEl}
+            onChange={(e) => activeEl && setType(activeEl.id, e.target.value as ElementType, refs.current.get(activeEl.id)?.selectionStart ?? 0)}
+            className="h-8 rounded-md border border-border bg-bg-tertiary px-2 text-xs text-text-primary"
+            title="Element (Tab to change, ⌘/Ctrl+1…7)"
+          >
+            {!activeEl && <option value="">Element</option>}
+            {ELEMENTS.map((x) => (
+              <option key={x.type} value={x.type}>{x.label} ({x.key})</option>
+            ))}
+          </select>
+        )}
+        <Button variant="secondary" size="sm" onClick={() => setNavOpen((v) => !v)} className="hidden lg:inline-flex">
+          <ListTree className="mr-1.5 h-3.5 w-3.5" /> Scenes
+        </Button>
+        <Button variant="secondary" size="sm" onClick={() => setTpOpen(true)}>Title page</Button>
+        <Popover.Root>
+          <Popover.Trigger asChild>
+            <Button variant="secondary" size="sm">
+              <History className="mr-1.5 h-3.5 w-3.5" /> Drafts <ChevronDown className="ml-1 h-3.5 w-3.5 opacity-60" />
+            </Button>
+          </Popover.Trigger>
+          <Popover.Portal>
+            <Popover.Content align="end" sideOffset={6} className="z-50 max-h-[70vh] w-80 overflow-y-auto rounded-xl border border-white/10 bg-[#1a1a1f] p-1.5 shadow-2xl">
+              {canEdit && (
+                <DraftForm
+                  onSave={async (label) => {
+                    if (saving === 'pending' || saving === 'saving') await flush()
+                    await api.post(`/screenplays/${sid}/versions`, { label })
+                    void mutateVersions()
+                  }}
+                />
+              )}
+              {(versions ?? []).map((v) => (
+                <div key={v.id} className="flex items-center gap-2 rounded-lg px-2.5 py-2 hover:bg-white/5">
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm text-text-primary">{v.label}</span>
+                    <span className="block text-[11px] text-text-tertiary">
+                      {v.pages} pages{v.created_at && ` · ${new Date(v.created_at).toLocaleString()}`}
+                    </span>
+                  </span>
+                  {canEdit && (
+                    <button type="button" onClick={() => restore(v.id, v.label)} className="inline-flex items-center gap-1 text-xs text-accent hover:underline">
+                      <RotateCcw className="h-3 w-3" /> Restore
+                    </button>
+                  )}
+                </div>
+              ))}
+              {(versions ?? []).length === 0 && <p className="px-2.5 py-2 text-xs text-text-tertiary">No saved drafts yet.</p>}
+            </Popover.Content>
+          </Popover.Portal>
+        </Popover.Root>
+        <Popover.Root>
+          <Popover.Trigger asChild>
+            <Button variant="secondary" size="sm">
+              <Download className="mr-1.5 h-3.5 w-3.5" /> Export <ChevronDown className="ml-1 h-3.5 w-3.5 opacity-60" />
+            </Button>
+          </Popover.Trigger>
+          <Popover.Portal>
+            <Popover.Content align="end" sideOffset={6} className="z-50 w-60 rounded-xl border border-white/10 bg-[#1a1a1f] p-1.5 shadow-2xl">
+              <MenuBtn onClick={() => window.print()}><Printer className="h-4 w-4 text-text-tertiary" /> PDF (print)</MenuBtn>
+              <MenuBtn onClick={() => downloadText(toFountain(doc()), `${fileBase}.fountain`, 'text/plain')}>
+                <Download className="h-4 w-4 text-text-tertiary" /> Fountain (.fountain)
+              </MenuBtn>
+              <MenuBtn onClick={() => downloadText(toFdx(doc()), `${fileBase}.fdx`, 'application/xml')}>
+                <Download className="h-4 w-4 text-text-tertiary" /> Final Draft (.fdx)
+              </MenuBtn>
+              {canEdit && (
+                <>
+                  <div className="my-1 border-t border-white/10" />
+                  <MenuBtn onClick={() => importRef.current?.click()}>
+                    <Upload className="h-4 w-4 text-text-tertiary" /> Replace with a file…
+                  </MenuBtn>
+                </>
+              )}
+            </Popover.Content>
+          </Popover.Portal>
+        </Popover.Root>
+        <input
+          ref={importRef}
+          type="file"
+          accept=".fountain,.spmd,.txt,.fdx"
+          className="hidden"
+          onChange={async (e) => {
+            const f = e.target.files?.[0]
+            e.target.value = ''
+            if (!f) return
+            if (!window.confirm(`Replace this screenplay with “${f.name}”? Save a draft first if you want to keep this version.`)) return
+            try {
+              const d = importScreenplay(f.name, await f.text())
+              remember(null)
+              setTitlePage(d.title_page)
+              latest.current.titlePage = d.title_page
+              commit(d.elements)
+            } catch {
+              setError("Couldn't read that file.")
+            }
+          }}
+        />
+      </div>
+      {error && <p className="px-4 py-2 text-sm text-status-error print:hidden">{error}</p>}
+
+      <div className="flex min-h-0 flex-1 print:hidden">
+        {navOpen && (
+          <nav className="hidden w-64 shrink-0 overflow-y-auto border-r border-border py-2 lg:block">
+            <p className="px-4 pb-1 text-[11px] uppercase tracking-wider text-text-tertiary">Scenes</p>
+            {els.map((e, i) =>
+              e.type === 'scene' ? (
+                <button
+                  key={e.id}
+                  type="button"
+                  onClick={() => {
+                    focusReq.current = { id: e.id, pos: 0 }
+                    setActive(e.id)
+                    refs.current.get(e.id)?.scrollIntoView({ block: 'center' })
+                  }}
+                  className={cn('flex w-full items-baseline gap-2 px-4 py-1.5 text-left text-xs hover:bg-white/5', active === e.id && 'bg-white/5')}
+                >
+                  <span className="w-6 shrink-0 text-right font-mono text-text-tertiary">{scenes.get(i)}</span>
+                  <span className="min-w-0 flex-1 truncate text-text-primary">{shown(e) || 'Untitled scene'}</span>
+                  <span className="shrink-0 font-mono text-[10px] text-text-tertiary">p{pageOf[i]}</span>
+                </button>
+              ) : null,
+            )}
+          </nav>
+        )}
+        <div className="min-h-0 flex-1 overflow-y-auto bg-[#2a2a2e] px-2 py-6 sm:px-6">
+          <div
+            className="mx-auto w-full max-w-[816px] rounded-sm bg-[#fbfaf7] pb-24 pt-16 text-[#111] shadow-2xl"
+            style={{ fontFamily: '"Courier Prime", "Courier New", Courier, monospace' }}
+          >
+            <div className="relative mx-auto w-[calc(100%-2rem)] max-w-[6in] text-[13px] leading-[1.2] sm:text-[16px] sm:leading-[1]">
+              {els.map((el, i) => (
+                <Line
+                  key={el.id}
+                  el={el}
+                  first={i === 0}
+                  prevType={i > 0 ? els[i - 1].type : null}
+                  pageBreak={i > 0 && pageOf[i] !== pageOf[i - 1] ? pageOf[i] : null}
+                  sceneNo={scenes.get(i) ?? null}
+                  hint={active === el.id ? suggest(el) : null}
+                  readOnly={!canEdit}
+                  register={lineRegister}
+                  onFocus={lineFocus}
+                  onChange={lineChange}
+                  onKeyDown={lineKey}
+                />
+              ))}
+            </div>
+          </div>
+          <p className="mx-auto mt-3 max-w-[816px] text-center text-[11px] text-text-tertiary">
+            Enter: next element · Tab: change element · ⌘/Ctrl+1–7: pick one · Shift+Enter: new line · ⌘/Ctrl+Z: undo
+          </p>
+        </div>
+      </div>
+
+      <PrintView titlePage={titlePage} elements={els} pageOf={pageOf} scenes={scenes} />
+
+      {tpOpen && (
+        <TitlePageDialog
+          value={titlePage}
+          readOnly={!canEdit}
+          onClose={() => setTpOpen(false)}
+          onSave={(tp) => {
+            setTitlePage(tp)
+            latest.current.titlePage = tp
+            scheduleSave()
+            setTpOpen(false)
+          }}
+        />
+      )}
+    </div>
+  )
+}
+
+/** One element: an auto-growing text field laid out as it prints. */
+const Line = React.memo(function Line({
+  el,
+  first,
+  prevType,
+  pageBreak,
+  sceneNo,
+  hint,
+  readOnly,
+  register,
+  onFocus,
+  onChange,
+  onKeyDown,
+}: {
+  el: ScriptElement
+  first: boolean
+  prevType: ElementType | null
+  pageBreak: number | null
+  sceneNo: number | null
+  hint: string | null
+  readOnly: boolean
+  register: (id: string, ta: HTMLTextAreaElement | null) => void
+  onFocus: (id: string) => void
+  onChange: (id: string, v: string, pos: number) => void
+  onKeyDown: (e: React.KeyboardEvent<HTMLTextAreaElement>, id: string) => void
+}) {
+  const ref = React.useRef<HTMLTextAreaElement | null>(null)
+  React.useLayoutEffect(() => {
+    const ta = ref.current
+    if (!ta) return
+    ta.style.height = '0px'
+    ta.style.height = `${ta.scrollHeight}px`
+  }, [el.text, el.type])
+  const lay = LAYOUT[el.type]
+  const tight = (el.type === 'parenthetical' || el.type === 'dialogue') && (prevType === 'character' || prevType === 'parenthetical' || prevType === 'dialogue')
+  const gap = first || tight ? '0' : el.type === 'scene' ? '2em' : '1em'
+  return (
+    <>
+      {pageBreak && (
+        <div className="relative -mx-4 my-4 border-t border-dashed border-black/20 sm:-mx-[1.5in]">
+          <span className="absolute -top-2.5 right-4 bg-[#fbfaf7] px-1 text-[11px] text-black/40 sm:right-[1in]">{pageBreak}.</span>
+        </div>
+      )}
+      <div className="relative" style={{ marginTop: gap }}>
+        {sceneNo !== null && (
+          <span className="absolute -left-12 top-0 hidden select-none text-black/50 sm:block">{sceneNo}</span>
+        )}
+        <textarea
+          ref={(ta) => {
+            ref.current = ta
+            register(el.id, ta)
+          }}
+          value={el.text}
+          readOnly={readOnly}
+          rows={1}
+          spellCheck
+          placeholder={PLACEHOLDER[el.type]}
+          onFocus={() => onFocus(el.id)}
+          onChange={(e) => onChange(el.id, e.target.value, e.target.selectionStart)}
+          onKeyDown={(e) => onKeyDown(e, el.id)}
+          className={cn(
+            'block resize-none overflow-hidden border-0 bg-transparent p-0 outline-none placeholder:text-black/20 focus:bg-black/[0.03]',
+            UPPER.has(el.type) && 'uppercase',
+            el.type === 'scene' && 'font-bold',
+          )}
+          style={{
+            marginLeft: lay.ml,
+            width: lay.w,
+            textAlign: lay.align ?? 'left',
+            font: 'inherit',
+            lineHeight: 'inherit',
+            color: 'inherit',
+          }}
+        />
+        {hint && (
+          <span className="pointer-events-none absolute right-0 top-0 rounded bg-black/5 px-1 text-[11px] text-black/45">
+            ↵ {hint.trim()}
+          </span>
+        )}
+      </div>
+    </>
+  )
+})
+
+/** What prints: title page, then pages with numbers and scene numbers. */
+function PrintView({
+  titlePage,
+  elements,
+  pageOf,
+  scenes,
+}: {
+  titlePage: TitlePage
+  elements: ScriptElement[]
+  pageOf: number[]
+  scenes: Map<number, number>
+}) {
+  const pages: { n: number; items: { el: ScriptElement; i: number }[] }[] = []
+  elements.forEach((el, i) => {
+    const n = pageOf[i]
+    if (!pages.length || pages[pages.length - 1].n !== n) pages.push({ n, items: [] })
+    pages[pages.length - 1].items.push({ el, i })
+  })
+  const page = 'relative h-[11in] w-[8.5in] overflow-hidden bg-white text-black [break-after:page]'
+  return (
+    <div className="hidden print:block" style={{ fontFamily: '"Courier Prime", "Courier New", Courier, monospace', fontSize: '12pt', lineHeight: 1 }}>
+      <style>{'@page { size: letter; margin: 0 } @media print { html, body { background: white !important } }'}</style>
+      <div className={page}>
+        <div className="absolute left-[1.5in] right-[1in] top-[3.5in] text-center">
+          <div className="font-bold uppercase underline">{titlePage.title}</div>
+          <div className="mt-[2em]">{titlePage.credit}</div>
+          <div className="mt-[1em]">{titlePage.author}</div>
+          {titlePage.source && <div className="mt-[2em] whitespace-pre-line">{titlePage.source}</div>}
+        </div>
+        <div className="absolute bottom-[1in] left-[1.5in] whitespace-pre-line">{titlePage.contact}</div>
+        <div className="absolute bottom-[1in] right-[1in] whitespace-pre-line text-right">{titlePage.draft}</div>
+      </div>
+      {pages.map((p) => (
+        <div key={p.n} className={page}>
+          {p.n > 1 && <div className="absolute right-[1in] top-[0.5in]">{p.n}.</div>}
+          <div className="absolute left-[1.5in] top-[1in] w-[6in]">
+            {p.items.map(({ el, i }, k) => {
+              const lay = LAYOUT[el.type]
+              const prev = k > 0 ? p.items[k - 1].el.type : null
+              const tight = (el.type === 'parenthetical' || el.type === 'dialogue') && (prev === 'character' || prev === 'parenthetical' || prev === 'dialogue')
+              return (
+                <div
+                  key={el.id}
+                  className={cn('relative whitespace-pre-wrap', el.type === 'scene' && 'font-bold')}
+                  style={{ marginLeft: lay.ml, width: lay.w, textAlign: lay.align ?? 'left', marginTop: k === 0 || tight ? 0 : el.type === 'scene' ? '2em' : '1em' }}
+                >
+                  {scenes.has(i) && <span className="absolute -left-[0.75in]">{scenes.get(i)}</span>}
+                  {shown(el) || ' '}
+                  {scenes.has(i) && <span className="absolute -right-[0.6in]">{scenes.get(i)}</span>}
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function TitlePageDialog({ value, readOnly, onClose, onSave }: { value: TitlePage; readOnly: boolean; onClose: () => void; onSave: (tp: TitlePage) => void }) {
+  const [tp, setTp] = React.useState(value)
+  const field = (k: keyof TitlePage, label: string, multi = false) => (
+    <label className="block text-xs text-text-secondary">
+      {label}
+      {multi ? (
+        <textarea value={tp[k]} readOnly={readOnly} rows={3} onChange={(e) => setTp({ ...tp, [k]: e.target.value })} className="mt-1 w-full rounded-md border border-border bg-bg-tertiary px-2 py-1.5 text-sm text-text-primary outline-none focus:border-accent" />
+      ) : (
+        <input value={tp[k]} readOnly={readOnly} onChange={(e) => setTp({ ...tp, [k]: e.target.value })} className="mt-1 w-full rounded-md border border-border bg-bg-tertiary px-2 py-1.5 text-sm text-text-primary outline-none focus:border-accent" />
+      )}
+    </label>
+  )
+  return (
+    <Dialog.Root open onOpenChange={(o) => !o && onClose()}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/70" />
+        <Dialog.Content aria-describedby={undefined} className="fixed left-1/2 top-1/2 z-50 w-[min(520px,94vw)] -translate-x-1/2 -translate-y-1/2 space-y-3 rounded-2xl border border-white/10 bg-[#141418] p-5 shadow-2xl">
+          <div className="flex items-center">
+            <Dialog.Title className="flex-1 text-base font-semibold text-text-primary">Title page</Dialog.Title>
+            <Dialog.Close className="rounded-md p-1 text-text-tertiary hover:bg-white/10" aria-label="Close"><X className="h-4 w-4" /></Dialog.Close>
+          </div>
+          {field('title', 'Title')}
+          {field('credit', 'Credit (e.g. Written by)')}
+          {field('author', 'Author(s)')}
+          {field('source', 'Based on (optional)', true)}
+          {field('contact', 'Contact', true)}
+          {field('draft', 'Draft and date')}
+          {!readOnly && (
+            <div className="flex justify-end gap-2 pt-1">
+              <Button variant="secondary" size="sm" onClick={onClose}>Cancel</Button>
+              <Button size="sm" onClick={() => onSave(tp)}>Save</Button>
+            </div>
+          )}
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  )
+}
+
+function DraftForm({ onSave }: { onSave: (label: string) => Promise<void> }) {
+  const [label, setLabel] = React.useState('')
+  return (
+    <form
+      className="mb-1 flex gap-1.5 border-b border-white/10 p-1.5 pb-2.5"
+      onSubmit={async (e) => {
+        e.preventDefault()
+        if (!label.trim()) return
+        await onSave(label.trim())
+        setLabel('')
+      }}
+    >
+      <input
+        value={label}
+        onChange={(e) => setLabel(e.target.value)}
+        placeholder="Save draft as, e.g. Blue revisions"
+        className="h-8 min-w-0 flex-1 rounded-md border border-border bg-bg-tertiary px-2 text-xs text-text-primary outline-none focus:border-accent"
+      />
+      <Button type="submit" size="sm" disabled={!label.trim()}>Save</Button>
+    </form>
+  )
+}
+
+function MenuBtn({ onClick, children }: { onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button type="button" onClick={onClick} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-text-primary hover:bg-white/5">
+      {children}
+    </button>
+  )
+}
+
+function SaveState({ state, onReload }: { state: string; onReload: () => void }) {
+  if (state === 'conflict')
+    return (
+      <span className="text-xs text-amber-300">
+        Someone else saved meanwhile. <button type="button" onClick={onReload} className="underline">Load theirs</button>
+      </span>
+    )
+  const text = { pending: 'Unsaved…', saving: 'Saving…', saved: 'Saved', error: 'Not saved' }[state]
+  return text ? <span className={cn('text-xs', state === 'error' ? 'text-status-error' : 'text-text-tertiary')}>{text}</span> : null
+}

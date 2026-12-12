@@ -22,6 +22,7 @@ from ..models.project import Project, ProjectMember
 from ..models.folder import Folder
 from ..models.metadata import MetadataField, AssetMetadata, Collection, CollectionItem, CollectionShare
 from ..models.titles import TitleList, TitleListVersion
+from ..models.screenplay import Screenplay, ScreenplayVersion
 from ..models.editorial import EditImport, EditImportSnapshot, MusicCue, MusicSource, VfxSettings, VfxShotInfo
 from ..models.branding import ProjectBranding, WatermarkSettings
 from ..models.instance_branding import InstanceBranding
@@ -369,6 +370,9 @@ def _purge_project(db, project_id, counts: PurgeCounts) -> None:
         db.query(CollectionItem).filter(CollectionItem.collection_id.in_(coll_ids)).delete(synchronize_session=False)
     db.query(Collection).filter(Collection.project_id == project_id).delete(synchronize_session=False)
     db.query(EditImport).filter(EditImport.project_id == project_id).delete(synchronize_session=False)
+    plays = db.query(Screenplay.id).filter(Screenplay.project_id == project_id)
+    db.query(ScreenplayVersion).filter(ScreenplayVersion.screenplay_id.in_(plays.subquery())).delete(synchronize_session=False)
+    db.query(Screenplay).filter(Screenplay.project_id == project_id).delete(synchronize_session=False)
     db.query(TitleListVersion).filter(TitleListVersion.project_id == project_id).delete(synchronize_session=False)
     db.query(TitleList).filter(TitleList.project_id == project_id).delete(synchronize_session=False)
     db.query(EditImportSnapshot).filter(EditImportSnapshot.project_id == project_id).delete(synchronize_session=False)

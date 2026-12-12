@@ -131,13 +131,12 @@ def start_script_map(
         raise HTTPException(status_code=422, detail="Pick the scripts to map")
     scripts = []
     for sid in ids[:6]:
-        script = db.query(Asset).filter(Asset.id == sid, Asset.deleted_at.is_(None)).first()
-        if script is None or script.project_id != asset.project_id:
-            raise HTTPException(status_code=404, detail="Script not found in this project")
-        scenes = parse_scenes(_script_pages(db, script))
+        from ..services.project_scripts import load_script
+        name, pages = load_script(db, asset.project_id, sid, _script_pages)
+        scenes = parse_scenes(pages)
         if not scenes:
-            raise HTTPException(status_code=422, detail=f"No scene headings (INT./EXT.) found in {script.name}")
-        scripts.append({"name": getattr(script, "name", "") or "Script", "scenes": scenes})
+            raise HTTPException(status_code=422, detail=f"No scene headings (INT./EXT.) found in {name}")
+        scripts.append({"name": name, "scenes": scenes})
     segments = [dict(s) for s in (transcript.segments or [])]
     state = {"status": "running", "scenes": [], "error": None, "scripts": [s["name"] for s in scripts]}
     script_map.write_state(version.id, state)

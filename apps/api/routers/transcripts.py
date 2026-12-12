@@ -163,16 +163,16 @@ def _script_pages(db: Session, script: Asset) -> list[str]:
     return [p if isinstance(p, str) else "" for p in pages]
 
 
-def script_blocks(db: Session, asset: Asset, ids: list) -> list[dict]:
+def script_blocks(db: Session, asset: Asset, ids: list, kinds: dict | None = None) -> list[dict]:
     """Dialogue of several scripts in the project, in the order given, each
     block tagged with the script it came from (fork)."""
+    from ..services.project_scripts import load_script
+
     blocks: list[dict] = []
     for sid in ids:
-        script = db.query(Asset).filter(Asset.id == sid, Asset.deleted_at.is_(None)).first()
-        if script is None or script.project_id != asset.project_id:
-            raise HTTPException(status_code=404, detail="Script not found in this project")
-        for b in parse_script(_script_pages(db, script)):
-            blocks.append({**b, "script": getattr(script, "name", "") or "Script"})
+        name, pages = load_script(db, asset.project_id, sid, _script_pages, kinds)
+        for b in parse_script(pages):
+            blocks.append({**b, "script": name})
     return blocks
 
 
@@ -192,7 +192,8 @@ def match_speakers(
     ids = body.ids()
     if not ids:
         raise HTTPException(status_code=422, detail="Pick a script")
-    blocks = script_blocks(db, asset, ids)
+    kinds: dict = {}
+    blocks = script_blocks(db, asset, ids, kinds)
     if not blocks:
         raise HTTPException(
             status_code=422,
@@ -200,7 +201,8 @@ def match_speakers(
                    "above their lines, or written as NAME: line.",
         )
     transcript.segments = label_segments(transcript.segments or [], blocks)
-    transcript.script_asset_id = ids[0]
+    # script_asset_id points at assets only; a screenplay is in the list.
+    transcript.script_asset_id = next((i for i in ids if kinds.get(str(i)) == "pdf"), None)
     transcript.script_asset_ids = [str(x) for x in ids]
     db.commit()
     return _body(transcript)

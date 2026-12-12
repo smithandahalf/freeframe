@@ -1,0 +1,200 @@
+"""Screenplays written in FreeFrame (fork).
+
+GET    /projects/{id}/screenplays            the project's screenplays
+POST   /projects/{id}/screenplays            a new one (optionally with a doc, e.g. imported)
+GET    /screenplays/{sid}                    one, with its doc and revision
+PUT    /screenplays/{sid}                    save (409 if someone saved since)
+DELETE /screenplays/{sid}                    to the trash (soft delete)
+GET    /screenplays/{sid}/versions           saved drafts
+POST   /screenplays/{sid}/versions           save the current text as a draft
+GET    /screenplays/{sid}/versions/{vid}     one draft
+POST   /screenplays/{sid}/versions/{vid}/restore
+
+The doc: {"title_page": {"title", "credit", "author", "source", "contact",
+"draft"}, "elements": [{"id", "type", "text"}]}; types: scene, action,
+character, parenthetical, dialogue, transition, shot.
+"""
+from __future__ import annotations
+
+import json
+import uuid
+from datetime import datetime, timezone
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from ..database import get_db
+from ..middleware.auth import get_current_user
+from ..models.project import ProjectRole
+from ..models.screenplay import Screenplay, ScreenplayVersion
+from ..models.user import User
+from ..services import screenplay_text
+from ..services.permissions import require_project_role
+
+router = APIRouter(tags=["screenplays"])
+
+MAX_DOC_CHARS = 4_000_000
+TYPES = {"scene", "action", "character", "parenthetical", "dialogue", "transition", "shot"}
+
+
+def empty_doc(title: str) -> dict:
+    return {
+        "title_page": {"title": title, "credit": "Written by", "author": "", "source": "", "contact": "", "draft": ""},
+        "elements": [{"id": uuid.uuid4().hex[:10], "type": "scene", "text": ""}],
+    }
+
+
+def _check(doc: dict) -> dict:
+    if not isinstance(doc, dict) or not isinstance(doc.get("elements", []), list):
+        raise HTTPException(status_code=422, detail="That isn't a screenplay")
+    for el in doc.get("elements") or []:
+        if not isinstance(el, dict) or el.get("type") not in TYPES:
+            raise HTTPException(status_code=422, detail="Unknown screenplay element")
+    if len(json.dumps(doc)) > MAX_DOC_CHARS:
+        raise HTTPException(status_code=413, detail="That screenplay is too large")
+    return doc
+
+
+def _summary(s: Screenplay) -> dict:
+    els = (s.doc or {}).get("elements") or []
+    return {
+        "id": str(s.id), "project_id": str(s.project_id), "title": s.title,
+        "pages": len(screenplay_text.pages(s.doc or {})),
+        "scenes": sum(1 for e in els if e.get("type") == "scene"),
+        "updated_at": s.updated_at.isoformat() if s.updated_at else None,
+    }
+
+
+def _get(db: Session, sid: uuid.UUID, user: User, role: ProjectRole) -> Screenplay:
+    s = db.query(Screenplay).filter(Screenplay.id == sid, Screenplay.deleted_at.is_(None)).first()
+    if s is None:
+        raise HTTPException(status_code=404, detail="Screenplay not found")
+    require_project_role(db, s.project_id, user, role)
+    return s
+
+
+@router.get("/projects/{project_id}/screenplays")
+def list_screenplays(project_id: uuid.UUID, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    require_project_role(db, project_id, current_user, ProjectRole.viewer)
+    rows = (
+        db.query(Screenplay)
+        .filter(Screenplay.project_id == project_id, Screenplay.deleted_at.is_(None))
+        .order_by(Screenplay.updated_at.desc())
+        .all()
+    )
+    return [_summary(s) for s in rows]
+
+
+class NewScreenplay(BaseModel):
+    title: str = Field(default="Untitled", min_length=1, max_length=300)
+    doc: Optional[dict] = None
+
+
+@router.post("/projects/{project_id}/screenplays", status_code=201)
+def create_screenplay(
+    project_id: uuid.UUID, body: NewScreenplay,
+    db: Session = Depends(get_db), current_user: User = Depends(get_current_user),
+):
+    require_project_role(db, project_id, current_user, ProjectRole.editor)
+    doc = _check(body.doc) if body.doc else empty_doc(body.title.strip())
+    s = Screenplay(project_id=project_id, title=body.title.strip(), doc=doc, rev=1,
+                   created_by=current_user.id, updated_by=current_user.id)
+    db.add(s)
+    db.commit()
+    db.refresh(s)
+    return _summary(s)
+
+
+@router.get("/screenplays/{sid}")
+def get_screenplay(sid: uuid.UUID, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    s = _get(db, sid, current_user, ProjectRole.viewer)
+    return {**_summary(s), "doc": s.doc, "rev": s.rev}
+
+
+class SaveScreenplay(BaseModel):
+    doc: dict
+    rev: int = Field(ge=0)
+    title: Optional[str] = Field(default=None, min_length=1, max_length=300)
+
+
+@router.put("/screenplays/{sid}")
+def save_screenplay(
+    sid: uuid.UUID, body: SaveScreenplay,
+    db: Session = Depends(get_db), current_user: User = Depends(get_current_user),
+):
+    s = _get(db, sid, current_user, ProjectRole.editor)
+    if body.rev != s.rev:
+        raise HTTPException(status_code=409, detail="Someone else saved this screenplay meanwhile. Reload to see their changes.")
+    s.doc = _check(body.doc)
+    if body.title:
+        s.title = body.title.strip()
+    s.rev += 1
+    s.updated_by = current_user.id
+    db.commit()
+    return {"rev": s.rev}
+
+
+@router.delete("/screenplays/{sid}", status_code=204)
+def delete_screenplay(sid: uuid.UUID, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    s = _get(db, sid, current_user, ProjectRole.editor)
+    s.deleted_at = datetime.now(timezone.utc)
+    db.commit()
+
+
+def _version_row(v: ScreenplayVersion) -> dict:
+    return {"id": str(v.id), "label": v.label, "created_at": v.created_at.isoformat() if v.created_at else None,
+            "pages": len(screenplay_text.pages(v.doc or {}))}
+
+
+@router.get("/screenplays/{sid}/versions")
+def list_versions(sid: uuid.UUID, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    s = _get(db, sid, current_user, ProjectRole.viewer)
+    rows = (
+        db.query(ScreenplayVersion).filter(ScreenplayVersion.screenplay_id == s.id)
+        .order_by(ScreenplayVersion.created_at.desc()).limit(200).all()
+    )
+    return [_version_row(v) for v in rows]
+
+
+class NewVersion(BaseModel):
+    label: str = Field(min_length=1, max_length=200)
+
+
+@router.post("/screenplays/{sid}/versions", status_code=201)
+def save_version(sid: uuid.UUID, body: NewVersion, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    s = _get(db, sid, current_user, ProjectRole.editor)
+    v = ScreenplayVersion(screenplay_id=s.id, label=body.label.strip(), doc=s.doc, created_by=current_user.id)
+    db.add(v)
+    db.commit()
+    return _version_row(v)
+
+
+def _version(db: Session, s: Screenplay, vid: uuid.UUID) -> ScreenplayVersion:
+    v = db.query(ScreenplayVersion).filter(ScreenplayVersion.id == vid).first()
+    if v is None or v.screenplay_id != s.id:
+        raise HTTPException(status_code=404, detail="Draft not found")
+    return v
+
+
+@router.get("/screenplays/{sid}/versions/{vid}")
+def get_version(sid: uuid.UUID, vid: uuid.UUID, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    s = _get(db, sid, current_user, ProjectRole.viewer)
+    v = _version(db, s, vid)
+    return {**_version_row(v), "doc": v.doc}
+
+
+@router.post("/screenplays/{sid}/versions/{vid}/restore")
+def restore_version(sid: uuid.UUID, vid: uuid.UUID, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """Make a saved draft the screenplay again; the text as it was is saved
+    as a draft first."""
+    s = _get(db, sid, current_user, ProjectRole.editor)
+    v = _version(db, s, vid)
+    db.add(ScreenplayVersion(screenplay_id=s.id, label=f"Before restoring “{v.label}”"[:200], doc=s.doc,
+                             created_by=current_user.id))
+    s.doc = v.doc
+    s.rev += 1
+    s.updated_by = current_user.id
+    db.commit()
+    return {**_summary(s), "doc": s.doc, "rev": s.rev}
