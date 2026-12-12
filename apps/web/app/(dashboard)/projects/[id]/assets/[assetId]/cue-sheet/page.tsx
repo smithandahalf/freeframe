@@ -111,7 +111,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
   const [preview, setPreview] = React.useState<number | null>(null)
   const [previewOrigin, setPreviewOrigin] = React.useState<ZoomOrigin>(null)
   const [picked, setPicked] = React.useState<string | null>(null)
-  const sourceBase = useSourceBase(mediaAsset, mediaVersion)
+  const sourceBase = useSourceBase(mediaAsset, mediaVersion, sheet?.import ?? null)
   React.useEffect(() => {
     if (!picked) return
     function onDown(e: MouseEvent) {

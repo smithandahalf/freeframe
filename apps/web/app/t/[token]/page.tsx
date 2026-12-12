@@ -8,7 +8,7 @@
  */
 import * as React from 'react'
 import { Download, History, Loader2, Lock, Pencil, Plus, Trash2 } from 'lucide-react'
-import { duration, LICENCES, timecode, USAGES } from '@/lib/cue-sheet'
+import { duration, frameToSeconds, LICENCES, timecode, USAGES } from '@/lib/cue-sheet'
 import { VFX_STATUSES, shotFrames, statusStyle, type VfxList, type VfxShot } from '@/lib/vfx'
 import type { CueSheet, Cue } from '@/lib/cue-sheet'
 import type { TitlesState, TitleSection } from '@/lib/titles'
@@ -169,6 +169,7 @@ function JoinDialog({
   const [password, setPassword] = React.useState('')
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
+  const downOnBackdrop = React.useRef(false)
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
     setBusy(true)
@@ -187,8 +188,19 @@ function JoinDialog({
     }
   }
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" onClick={onClose}>
-      <form onClick={(e) => e.stopPropagation()} onSubmit={submit} className="w-full max-w-sm animate-scale-in space-y-3 rounded-2xl border border-white/10 bg-[#141418] p-5 shadow-2xl">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+      // Close on a click that starts and ends on the backdrop, not when a
+      // text selection started in a field ends out here.
+      onMouseDown={(e) => {
+        downOnBackdrop.current = e.target === e.currentTarget
+      }}
+      onClick={(e) => {
+        if (downOnBackdrop.current && e.target === e.currentTarget) onClose()
+        downOnBackdrop.current = false
+      }}
+    >
+      <form onSubmit={submit} className="w-full max-w-sm animate-scale-in space-y-3 rounded-2xl border border-white/10 bg-[#141418] p-5 shadow-2xl">
         <h2 className="text-base font-semibold">{mode === 'edit' ? 'Edit these lists' : 'Open this link'}</h2>
         <p className="text-sm text-text-tertiary">
           {mode === 'edit'
@@ -306,12 +318,19 @@ function VfxTab({ token, cut, canEdit }: { token: string; cut: string | null; ca
         </button>
       </div>
       {saveError && <p className="mb-2 text-sm text-status-error">{saveError}</p>}
-      <Table head={['Shot', 'In', 'Frames', 'Status', 'Vendor', 'Due', 'Description', ...(showNotes ? ['Notes'] : []), ...columns.map((c) => c.label)]}>
+      <Table head={['', 'Shot', 'In', 'Frames', 'Status', 'Vendor', 'Due', 'Description', ...(showNotes ? ['Notes'] : []), ...columns.map((c) => c.label)]}>
         {data.shots.map((s) => {
           const fr = shotFrames(s, data.handles)
           const st = statusStyle(s.status)
           return (
             <tr key={s.key} className="border-t border-border align-top">
+              <td className="w-[132px] px-3 py-2">
+                <LinkStill
+                  token={token}
+                  cut={cut}
+                  seconds={Math.min(frameToSeconds(s.record_out, data.import!), frameToSeconds(s.record_in, data.import!) + 0.5) + (data.import!.frame_offset ?? 0) / fps}
+                />
+              </td>
               <td className="px-3 py-2"><div className="font-mono text-[13px]">{s.shot_id}</div><div className="text-[11px] text-text-tertiary">Reel {s.reel}</div></td>
               <td className="px-3 py-2 font-mono text-xs text-text-secondary">{timecode(s.record_in, fps)}</td>
               <td className="px-3 py-2 font-mono text-xs"><div>{fr.total} <span className="text-text-tertiary">total</span></div><div className="text-[11px] text-text-tertiary">{fr.cut} + {fr.handles} ×2</div></td>
@@ -336,6 +355,44 @@ function VfxTab({ token, cut, canEdit }: { token: string; cut: string | null; ca
         })}
       </Table>
     </>
+  )
+}
+
+/** A still of the cut for a VFX row, loaded when it scrolls into view. */
+function LinkStill({ token, cut, seconds }: { token: string; cut: string | null; seconds: number }) {
+  const ref = React.useRef<HTMLDivElement>(null)
+  const [url, setUrl] = React.useState<string | null>(null)
+  React.useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    let alive = true
+    const load = () =>
+      linkFetch<{ url: string }>(token, `/frame?t=${seconds.toFixed(1)}${cut ? `&cut=${cut}` : ''}`)
+        .then((r) => alive && setUrl(r.url))
+        .catch(() => {})
+    if (typeof IntersectionObserver === 'undefined') {
+      void load()
+      return () => {
+        alive = false
+      }
+    }
+    const io = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting)) {
+        io.disconnect()
+        void load()
+      }
+    }, { rootMargin: '200px' })
+    io.observe(el)
+    return () => {
+      alive = false
+      io.disconnect()
+    }
+  }, [token, cut, seconds])
+  return (
+    <div ref={ref} className="aspect-video w-[108px] overflow-hidden rounded-md bg-black/40">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      {url && <img src={url} alt="" className="h-full w-full object-cover" loading="lazy" />}
+    </div>
   )
 }
 

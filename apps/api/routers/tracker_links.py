@@ -501,3 +501,38 @@ def link_save_titles(
         raise HTTPException(status_code=404, detail="Not on this link")
     me.edits += 1
     return titles.apply_titles_save(db, link.project_id, body.doc, body.rev, _who(link, me))
+
+
+
+@router.get("/tl/{token}/frame", dependencies=[Depends(rate_limit("tracker_link_frame", 300, 60))])
+def link_frame(
+    token: str, t: float, cut: Optional[uuid.UUID] = None,
+    db: Session = Depends(get_db), x_tracker_session: Optional[str] = Header(default=None),
+):
+    """A still of the cut at `t` seconds, for the VFX tab's thumbnails."""
+    from ..models.asset import AssetVersion, MediaFile, ProcessingStatus
+    from .frames import frame_url
+
+    link, _me = _viewer(db, token, x_tracker_session)
+    if not link.include_vfx:
+        raise HTTPException(status_code=404, detail="Not on this link")
+    version_id = None
+    if cut:
+        snap, asset = _history_snap(db, link, cut)
+        version_id = snap.version_id
+    else:
+        asset = _cut_asset(db, link)
+        if asset is None:
+            raise HTTPException(status_code=404, detail="No cut yet")
+    q = (
+        db.query(MediaFile)
+        .join(AssetVersion, AssetVersion.id == MediaFile.version_id)
+        .filter(AssetVersion.asset_id == asset.id, AssetVersion.deleted_at.is_(None),
+                AssetVersion.processing_status == ProcessingStatus.ready)
+    )
+    if version_id:
+        q = q.filter(AssetVersion.id == version_id)
+    media_file = q.order_by(AssetVersion.version_number.desc()).first()
+    if media_file is None:
+        raise HTTPException(status_code=404, detail="That cut isn't ready")
+    return frame_url(asset, media_file, max(0.0, min(t, 7 * 24 * 3600)))

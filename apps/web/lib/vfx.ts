@@ -139,7 +139,11 @@ export function downloadVfxCsv(name: string, list: VfxList) {
  * longplay exported from 00:59:59:23 rather than 01:00:00:00 would
  * otherwise sit a frame off.
  */
-export function useSourceBase(assetId: string | undefined, versionId: string | undefined) {
+export function useSourceBase(
+  assetId: string | undefined,
+  versionId: string | undefined,
+  imp?: Pick<EditImportSummary, 'start_frame' | 'fps'> | null,
+) {
   const { data } = useSWR<{ start_tc: string | null; fps: number | null }>(
     assetId && versionId ? `/assets/${assetId}/versions/${versionId}/timecode` : null,
     (k: string) => api.get<{ start_tc: string | null; fps: number | null }>(k),
@@ -147,5 +151,9 @@ export function useSourceBase(assetId: string | undefined, versionId: string | u
   )
   if (!data?.fps || data.fps <= 0) return null
   const parsed = data.start_tc ? parseTimecode(data.start_tc, data.fps) : null
-  return parsed ? { fps: data.fps, startFrames: parsed.frames } : null
+  if (!parsed) return null
+  // A file stamped far from the AAF's start (00:00:00:00 on a review copy,
+  // say) isn't the same timeline: keep the AAF's start then.
+  if (imp && Math.abs(parsed.frames - imp.start_frame) > (imp.fps || 24) * 10) return null
+  return { fps: data.fps, startFrames: parsed.frames }
 }
