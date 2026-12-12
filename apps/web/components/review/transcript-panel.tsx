@@ -197,7 +197,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
     setAnchor(index)
   }
 
-  const editable = canRequest && !(data?.status === 'queued' || data?.status === 'processing')
+  const editable = canRequest && data?.status !== 'queued'
 
   function onLineTouchStart(i: number, e: React.TouchEvent) {
     if (!editable || editing !== null) return
