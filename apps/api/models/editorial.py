@@ -85,3 +85,23 @@ class MusicCue(Base):
     notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
     #: The AAF gave no real music name (a mixdown or a sub-sequence).
     needs_review: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+
+class VfxShotInfo(Base):
+    """What is known about one VFX shot (fork), by its ID (the SubCap's text),
+    once per project: so every place it's cut in, and every later cut, shows
+    the same status, vendor and notes. Where the shot is comes from the AAF."""
+    __tablename__ = "vfx_shot_info"
+    __table_args__ = (UniqueConstraint("project_id", "shot_id", name="uq_vfx_shot_info_project_shot"),)
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True,
+    )
+    shot_id: Mapped[str] = mapped_column(String(200), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    status: Mapped[str] = mapped_column(String(50), nullable=False, default="")
+    vendor: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    #: YYYY-MM-DD, or empty.
+    due_date: Mapped[str] = mapped_column(String(10), nullable=False, default="")
+    notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())

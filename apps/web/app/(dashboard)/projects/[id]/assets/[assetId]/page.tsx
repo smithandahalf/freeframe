@@ -16,6 +16,7 @@ import { CommentPanel } from '@/components/review/comment-panel'
 import { CommentInput } from '@/components/review/comment-input'
 import { VersionSwitcher } from '@/components/review/version-switcher'
 import { CuePanel } from '@/components/editorial/cue-panel'
+import { VfxPanel } from '@/components/editorial/vfx-panel'
 import { TranscriptPanel, CaptionsOverlay } from '@/components/review/transcript-panel'
 import { AssetFieldsEditor } from '@/components/projects/asset-fields-editor'
 import { SeenBy } from '@/components/review/seen-by'
@@ -102,7 +103,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
   )
   const workerOnline = (q: 'transcoding' | 'transcoding_b') => workerStatus?.[q]?.online
   const [annotationData, setAnnotationData] = useState<Record<string, unknown> | null>(null)
-  const [activeTab, setActiveTab] = useState<'comments' | 'fields' | 'transcript' | 'cues'>('comments')
+  const [activeTab, setActiveTab] = useState<'comments' | 'fields' | 'transcript' | 'cues' | 'vfx'>('comments')
   // Open on a desktop-width viewport, closed on a phone. A 360px sidebar on a
   // 390px screen left roughly 30px for the video (#331). The share screen has
   // always done this; the project page never did.
@@ -627,6 +628,19 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
               Cues
             </button>
           )}
+          {asset?.asset_type === 'video' && (
+            <button
+              onClick={() => setActiveTab('vfx')}
+              className={cn(
+                'flex-1 py-1.5 text-[13px] font-medium rounded-md transition-all',
+                activeTab === 'vfx'
+                  ? 'bg-bg-hover text-text-primary shadow-sm'
+                  : 'text-text-tertiary hover:text-text-secondary',
+              )}
+            >
+              VFX
+            </button>
+          )}
         </div>
       </div>
     </>
@@ -892,8 +906,19 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
   const cuesBody = hasTimeline ? (
     <CuePanel assetId={asset.id} projectId={asset.project_id} canEdit={canDeleteVersion} />
   ) : null
+  const vfxBody =
+    asset.asset_type === 'video' ? (
+      <VfxPanel
+        assetId={asset.id}
+        projectId={asset.project_id}
+        versionId={currentVersion?.id}
+        canEdit={canDeleteVersion}
+      />
+    ) : null
   const sidePanelBody =
-    activeTab === 'transcript' && transcriptBody
+    activeTab === 'vfx' && vfxBody
+      ? vfxBody
+      : activeTab === 'transcript' && transcriptBody
       ? transcriptBody
       : activeTab === 'cues' && cuesBody
         ? cuesBody

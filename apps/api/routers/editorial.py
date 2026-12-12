@@ -5,6 +5,8 @@ GET   /assets/{asset_id}/cue-sheet            the import summary and the cues
 PUT   /assets/{asset_id}/edit-import/tracks   choose the music and VFX tracks
 PATCH /assets/{asset_id}/cues/{cue_id}        edit a cue (and its music's details)
 GET   /assets/{asset_id}/cue-sheet.csv        export
+GET   /assets/{asset_id}/vfx                  the VFX shots from the AAF's label track
+PATCH /projects/{project_id}/vfx/{shot_id}    a shot's status, vendor, due date…
 
 Reading the file and building the cues is in services/aaf_import.py. What is
 typed about a piece of music lives in `music_sources`, once per project, so it
@@ -25,7 +27,7 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..middleware.auth import get_current_user
 from ..models.asset import Asset
-from ..models.editorial import EditImport, MusicCue, MusicSource
+from ..models.editorial import EditImport, MusicCue, MusicSource, VfxShotInfo
 from ..models.project import ProjectRole
 from ..models.user import User
 from ..services import aaf_import
@@ -291,3 +293,73 @@ def export_cue_sheet(
         media_type="text/csv",
         headers={"Content-Disposition": f'attachment; filename="{name} cue sheet.csv"'},
     )
+
+
+VFX_FIELDS = ("description", "status", "vendor", "due_date", "notes")
+
+
+@router.get("/assets/{asset_id}/vfx")
+def get_vfx(
+    asset_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Where each VFX shot is in this cut (from the AAF's labels), with what
+    the project knows about it."""
+    asset = _asset(db, asset_id, current_user)
+    imp = db.query(EditImport).filter(EditImport.asset_id == asset.id).first()
+    if imp is None:
+        return {"import": None, "shots": []}
+    vfx = [t["name"] for t in imp.tracks if t.get("vfx")]
+    shots = aaf_import.build_shots(imp.shots or [], imp.reels or [], vfx)
+    ids = {s["shot_id"] for s in shots}
+    info = {}
+    if ids:
+        info = {
+            r.shot_id: r
+            for r in db.query(VfxShotInfo).filter(
+                VfxShotInfo.project_id == asset.project_id, VfxShotInfo.shot_id.in_(list(ids)),
+            ).all()
+        }
+    rows = []
+    for i, s in enumerate(shots):
+        r = info.get(s["shot_id"])
+        rows.append({
+            "key": f"{i}",
+            **s,
+            **{f: (getattr(r, f) if r else "") for f in VFX_FIELDS},
+        })
+    return {"import": _summary(imp), "shots": rows}
+
+
+class VfxEdit(BaseModel):
+    description: Optional[str] = Field(default=None, max_length=5000)
+    status: Optional[str] = Field(default=None, max_length=50)
+    vendor: Optional[str] = Field(default=None, max_length=200)
+    due_date: Optional[str] = Field(default=None, pattern=r"^(\d{4}-\d{2}-\d{2})?$")
+    notes: Optional[str] = Field(default=None, max_length=5000)
+
+
+@router.patch("/projects/{project_id}/vfx/{shot_id}")
+def edit_vfx_shot(
+    project_id: uuid.UUID,
+    shot_id: str,
+    body: VfxEdit,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """A shot's details, for every place it's cut in, in every cut."""
+    require_project_role(db, project_id, current_user, ProjectRole.editor)
+    shot_id = shot_id.strip()[:200]
+    if not shot_id:
+        raise HTTPException(status_code=422, detail="Shot ID is empty")
+    row = db.query(VfxShotInfo).filter(VfxShotInfo.project_id == project_id, VfxShotInfo.shot_id == shot_id).first()
+    if row is None:
+        row = VfxShotInfo(project_id=project_id, shot_id=shot_id)
+        db.add(row)
+    for f in VFX_FIELDS:
+        v = getattr(body, f)
+        if v is not None:
+            setattr(row, f, v.strip() if f != "notes" and f != "description" else v)
+    db.commit()
+    return {"shot_id": shot_id, **{f: getattr(row, f) for f in VFX_FIELDS}}
