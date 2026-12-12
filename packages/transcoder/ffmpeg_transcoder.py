@@ -1583,12 +1583,95 @@ def refuse_a_truncated_result(
 # order of 850 of them -- sent serially that is twenty minutes of a worker doing
 # nothing but waiting for latency.
 #
-# Eight because the gain flattens above it, and because botocore's default
-# connection pool holds ten: workers never queue for a socket, and the two
-# thumbnail PUTs that follow still have room. Raising this without raising
-# max_pool_connections on the client would trade waiting on the network for
-# waiting on the pool.
-_UPLOAD_THREADS = 8
+# Up to 24 at once (fork; was 8), and never more than the client's connection
+# pool allows, less two for the thumbnail PUTs that follow: past the pool,
+# threads would only wait for a socket. A store on the local network (MinIO on
+# the NAS) has latency, not bandwidth, as its limit, so more in flight is
+# faster; s3_service gives the shared client a pool of 32 for this.
+_UPLOAD_THREADS = 24
+
+
+def _numbered(path: Path) -> tuple:
+    """Sort key for segment files by their number: seg_999 before seg_1000."""
+    m = re.search(r"(\d+)(?=\.[^.]+$)", path.name)
+    return (str(path.parent), int(m.group(1)) if m else -1, path.name)
+
+
+class _SegmentStreamer:
+    """Uploads HLS segments while ffmpeg is still writing them (fork).
+
+    The ladder used to be uploaded only after the whole encode, so a long film
+    spent its "Finishing" phase sending thousands of 2-second segments one
+    round-trip at a time. A segment is finished once ffmpeg has started the next
+    one in the same variant folder, so every segment but the newest in each
+    folder is sent as the encode goes; what is left at the end is the last
+    segment of each variant and the playlists.
+
+    Playlists are never sent from here: until the encode is accepted there is
+    nothing a player could reach, and a refused (truncated) or failed attempt
+    leaves only segments, which the retry overwrites under the same names.
+    """
+
+    SEGMENT_SUFFIXES = (".ts", ".m4s")
+
+    def __init__(self, transcoder: "FFmpegTranscoder", source_dir: Path, s3_prefix: str, poll_seconds: float = 1.0):
+        import threading
+        self._t = transcoder
+        self._dir = source_dir
+        self._prefix = s3_prefix
+        self._poll = poll_seconds
+        self._stop = threading.Event()
+        self._futures: dict[str, "object"] = {}
+        self._pool = ThreadPoolExecutor(max_workers=transcoder._upload_threads())
+        self._thread = threading.Thread(target=self._loop, name="hls-streamer", daemon=True)
+        self._sent: Optional[set[str]] = None
+
+    def start(self) -> "_SegmentStreamer":
+        self._thread.start()
+        return self
+
+    def _finished_segments(self) -> list[Path]:
+        by_dir: dict[Path, list[Path]] = {}
+        try:
+            for f in self._dir.rglob("*"):
+                if f.is_file() and f.suffix in self.SEGMENT_SUFFIXES:
+                    by_dir.setdefault(f.parent, []).append(f)
+        except OSError:
+            return []
+        done: list[Path] = []
+        for files in by_dir.values():
+            files.sort(key=_numbered)
+            done.extend(files[:-1])
+        return done
+
+    def _loop(self) -> None:
+        while not self._stop.wait(self._poll):
+            try:
+                for path in self._finished_segments():
+                    rel = str(path.relative_to(self._dir))
+                    if rel not in self._futures:
+                        self._futures[rel] = self._pool.submit(self._t._put_file, path, f"{self._prefix}/{rel}")
+            except Exception:  # noqa: BLE001 - finalize uploads whatever this missed
+                pass
+
+    def stop(self) -> set[str]:
+        """Stop looking, wait for uploads in flight, and return the relative
+        paths that made it. One that failed is simply sent again at the end."""
+        if self._sent is not None:
+            return self._sent
+        self._stop.set()
+        if self._thread.is_alive():
+            self._thread.join(timeout=30)
+        sent: set[str] = set()
+        for rel, fut in list(self._futures.items()):
+            try:
+                fut.result()
+                sent.add(rel)
+            except Exception:  # noqa: BLE001
+                pass
+        self._pool.shutdown(wait=True)
+        self._sent = sent
+        return sent
 
 
 class FFmpegTranscoder(BaseTranscoder):
@@ -1911,7 +1994,30 @@ class FFmpegTranscoder(BaseTranscoder):
             )
         return None
 
-    def _upload_directory(self, source_dir: Path, s3_prefix: str, progress_cb: Optional[Callable[[int], None]] = None) -> list[str]:
+    def _upload_threads(self) -> int:
+        try:
+            pool = self.s3.meta.config.max_pool_connections
+        except Exception:  # noqa: BLE001
+            pool = None
+        if not isinstance(pool, int):  # a stub client (tests): no pool to respect
+            pool = _UPLOAD_THREADS + 2
+        return max(2, min(_UPLOAD_THREADS, pool - 2))
+
+    def _put_file(self, path: Path, s3_key: str) -> str:
+        content_type, cache_control = self._get_content_type(path.name)
+        self.s3.upload_file(
+            str(path), self.bucket, s3_key,
+            ExtraArgs=self._extra_args(content_type, cache_control),
+        )
+        return s3_key
+
+    def _upload_directory(
+        self,
+        source_dir: Path,
+        s3_prefix: str,
+        progress_cb: Optional[Callable[[int], None]] = None,
+        already_sent: Optional[set[str]] = None,
+    ) -> list[str]:
         """Upload every file under `source_dir` to `s3_prefix`, several at a time.
 
         This is where a transcode spends time that has nothing to do with
@@ -1931,9 +2037,21 @@ class FFmpegTranscoder(BaseTranscoder):
         and `list()` drains the results inside the pool so a failed upload
         surfaces here rather than being dropped inside a worker.
         """
-        files = sorted(f for f in source_dir.rglob("*") if f.is_file())
-        if not files:
+        all_files = sorted(f for f in source_dir.rglob("*") if f.is_file())
+        if not all_files:
             return []
+        # Segments the streamer already sent during the encode (fork) are not
+        # sent again; their keys are still returned.
+        sent = already_sent or set()
+        files = [f for f in all_files if str(f.relative_to(source_dir)) not in sent]
+        sent_keys = [f"{s3_prefix}/{f.relative_to(source_dir)}" for f in all_files if str(f.relative_to(source_dir)) in sent]
+        if not files:
+            if progress_cb is not None:
+                try:
+                    progress_cb(100)
+                except Exception:
+                    pass
+            return sorted(sent_keys)
 
         import threading
         _lock = threading.Lock()
@@ -1942,12 +2060,7 @@ class FFmpegTranscoder(BaseTranscoder):
         _total = len(files)
 
         def _upload(path: Path) -> str:
-            s3_key = f"{s3_prefix}/{path.relative_to(source_dir)}"
-            content_type, cache_control = self._get_content_type(path.name)
-            self.s3.upload_file(
-                str(path), self.bucket, s3_key,
-                ExtraArgs=self._extra_args(content_type, cache_control),
-            )
+            s3_key = self._put_file(path, f"{s3_prefix}/{path.relative_to(source_dir)}")
             if progress_cb is not None:
                 with _lock:
                     _done[0] += 1
@@ -1961,14 +2074,15 @@ class FFmpegTranscoder(BaseTranscoder):
             return s3_key
 
         started = time.monotonic()
-        with ThreadPoolExecutor(max_workers=min(_UPLOAD_THREADS, len(files))) as pool:
+        with ThreadPoolExecutor(max_workers=min(self._upload_threads(), len(files))) as pool:
             uploaded = list(pool.map(_upload, files))
         print(
             f"[transcoder] uploaded {len(uploaded)} files in "
-            f"{time.monotonic() - started:.1f}s",
+            f"{time.monotonic() - started:.1f}s"
+            + (f" ({len(sent_keys)} already sent during the encode)" if sent_keys else ""),
             flush=True,
         )
-        return uploaded
+        return sorted(uploaded + sent_keys)
 
     def _build_download_mp4(
         self,
@@ -2654,10 +2768,15 @@ class FFmpegTranscoder(BaseTranscoder):
                 return f"'{name}'"
 
             backend = primary_backend
+            streamed: set[str] = set()
             attempt_index = 0
             while attempt_index < len(attempts):
                 attempt_backend, gpu_decode = attempts[attempt_index]
                 ffmpeg_cmd = _build_ffmpeg_cmd(attempt_backend, gpu_decode)
+                # Segments go up while this attempt encodes (fork). Stopped
+                # before anything below can delete the folder for a retry.
+                streamer = _SegmentStreamer(self, hls_dir, job.output_s3_prefix).start()
+                attempt_sent: set[str] = set()
                 try:
                     if job.progress_cb:
                         self._run_with_progress(
@@ -2673,6 +2792,7 @@ class FFmpegTranscoder(BaseTranscoder):
                     # refuse_a_truncated_result. Checked before the backend is
                     # accepted, so a short ladder is not uploaded while there is
                     # still an attempt left to read the source again.
+                    attempt_sent = streamer.stop()
                     refuse_a_truncated_result(
                         hls_dir,
                         source_video_seconds,
@@ -2680,8 +2800,10 @@ class FFmpegTranscoder(BaseTranscoder):
                         final_attempt=job.final_attempt,
                     )
                     backend = attempt_backend
+                    streamed = attempt_sent
                     break
                 except TranscodeTruncated:
+                    streamer.stop()
                     # Deliberately not absorbed by the fallbacks below. The
                     # useful move is to read the source again: the task retries
                     # in a minute, and the next read is a fresh connection to an
@@ -2696,6 +2818,9 @@ class FFmpegTranscoder(BaseTranscoder):
                     # stores the remux's ladder.
                     raise
                 except RuntimeError as exc:
+                    # No upload may still be reading the folder when it is
+                    # cleared for the next attempt.
+                    streamer.stop()
                     is_last = attempt_index == len(attempts) - 1
                     remux = attempt_backend == "copy"
                     cpu_decode_tier = (attempt_backend in _CPU_DECODE_UPLOAD
@@ -2748,12 +2873,22 @@ class FFmpegTranscoder(BaseTranscoder):
             #    Keyed on the backend that actually ran, not on the one the gate
             #    chose: a remux that fell back to the encoder produces an
             #    ordinary ladder and wants the rung like any other.
-            mp4_key = None if backend == "copy" else self._build_download_mp4(
-                hls_dir, qualities, work_dir, job.output_s3_prefix
-            )
+            # 4 and 5 run side by side (fork): the remux reads the finished
+            # segments from disk and the upload sends what the encode didn't
+            # already send, so neither waits for the other.
+            with ThreadPoolExecutor(max_workers=1) as side:
+                mp4_future = None if backend == "copy" else side.submit(
+                    self._build_download_mp4, hls_dir, qualities, work_dir, job.output_s3_prefix,
+                )
 
-            # 5. Upload HLS files to S3
-            uploaded_keys = self._upload_directory(hls_dir, job.output_s3_prefix, progress_cb=job.finalize_progress_cb)
+                # 5. Upload what is left of the HLS ladder: the last segment
+                #    of each variant and the playlists.
+                uploaded_keys = self._upload_directory(
+                    hls_dir, job.output_s3_prefix,
+                    progress_cb=job.finalize_progress_cb,
+                    already_sent=streamed,
+                )
+                mp4_key = mp4_future.result() if mp4_future is not None else None
 
             # 6. Generate and upload thumbnail (using streaming URL)
             thumb_path = work_dir / "thumb_0001.jpg"

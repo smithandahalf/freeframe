@@ -117,6 +117,10 @@ def _build_s3_client(config=None):
     # replaces `retries` whole, so setting it in either baseline config would drop
     # each caller's total_max_attempts (CreateMultipartUpload must be sent once).
     config = config.merge(Config(retries={**(config.retries or {}), "mode": "legacy"}))
+    # Room for the transcoder's parallel segment uploads (fork): it sends up to
+    # 24 at once, and botocore's default pool of 10 would make them queue.
+    if not getattr(config, "max_pool_connections", None) or config.max_pool_connections < 32:
+        config = config.merge(Config(max_pool_connections=32))
     kwargs["config"] = config
     return boto3.client("s3", **kwargs)
 
