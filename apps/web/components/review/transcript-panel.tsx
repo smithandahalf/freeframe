@@ -10,6 +10,7 @@ import { useCaptionsStore } from '@/stores/captions-store'
 import { useUploadStore } from '@/stores/upload-store'
 import { downloadCaptions, segmentAt, speakerColor, transcriptKey, TRANSCRIPT_LANGUAGES, type Transcript } from '@/lib/transcripts'
 import type { AssetResponse } from '@/types'
+import { SmartCleanup } from '@/components/review/smart-cleanup'
 
 /** How far a swiped line opens to show its Delete. */
 const SWIPE_OPEN = 76
@@ -444,6 +445,15 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
             </button>
             )}
           </div>
+        )}
+        {!partial && canRequest && segments.length > 0 && (
+          <SmartCleanup
+            transcriptKey={key}
+            segmentCount={segments.length}
+            scriptAssetId={scriptId || data?.script_asset_id || null}
+            onApplied={(t) => void mutate(t, { revalidate: false })}
+            onSeek={(t) => seekTo(t)}
+          />
         )}
         {speakers.length > 0 && (
           <select

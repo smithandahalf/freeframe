@@ -1,0 +1,128 @@
+"""Calls to Claude for the AI helpers (fork).
+
+Only text goes out (transcript lines, script dialogue, cue names), never the
+media. Every call's token use is counted per month in Redis, so the settings
+page can show what this month has cost against the plan's credit.
+"""
+from __future__ import annotations
+
+import json
+import re
+from datetime import datetime, timezone
+
+import httpx
+
+from ..config import settings
+
+API_URL = "https://api.anthropic.com/v1/messages"
+API_VERSION = "2023-06-01"
+
+#: USD per million tokens (input, output), for the usage readout only.
+PRICES = {
+    "claude-sonnet-5-5": (2.0, 10.0),
+    "claude-opus-5-5": (4.0, 20.0),
+    "claude-haiku-5-5": (0.10, 0.50),
+}
+#: Reading a cached prompt costs a tenth of fresh input.
+CACHE_READ_FACTOR = 0.1
+
+
+class AiError(RuntimeError):
+    """Plain-language reason an AI call failed."""
+
+
+def enabled() -> bool:
+    return bool(settings.anthropic_api_key.strip())
+
+
+def _month() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m")
+
+
+def _record_usage(model: str, usage: dict) -> None:
+    try:
+        from .redis_service import get_redis
+        r = get_redis()
+        key = f"ai:usage:{_month()}"
+        fresh_in = int(usage.get("input_tokens") or 0) + int(usage.get("cache_creation_input_tokens") or 0)
+        cached = int(usage.get("cache_read_input_tokens") or 0)
+        out = int(usage.get("output_tokens") or 0)
+        price_in, price_out = PRICES.get(model, PRICES["claude-sonnet-5-5"])
+        micro = round((fresh_in * price_in + cached * price_in * CACHE_READ_FACTOR + out * price_out))
+        pipe = r.pipeline()
+        pipe.hincrby(key, "input", fresh_in + cached)
+        pipe.hincrby(key, "output", out)
+        pipe.hincrby(key, "calls", 1)
+        pipe.hincrby(key, "micro_usd", micro)  # millionths of a dollar
+        pipe.expire(key, 60 * 60 * 24 * 100)
+        pipe.execute()
+    except Exception:
+        pass
+
+
+def month_usage() -> dict:
+    try:
+        from .redis_service import get_redis
+        raw = get_redis().hgetall(f"ai:usage:{_month()}") or {}
+        val = lambda k: int(raw.get(k) or raw.get(k.encode()) or 0)  # noqa: E731
+        return {"calls": val("calls"), "input_tokens": val("input"), "output_tokens": val("output"),
+                "usd": round(val("micro_usd") / 1_000_000, 2)}
+    except Exception:
+        return {"calls": 0, "input_tokens": 0, "output_tokens": 0, "usd": 0.0}
+
+
+def ask_json(system: str, cached_context: str, prompt: str, *, max_tokens: int = 8000, timeout: float = 240) -> dict:
+    """One call that must answer with a JSON object. `cached_context` (the
+    script, say) is marked for prompt caching, so repeating it across the
+    chunks of one job is charged at the cached rate after the first."""
+    if not enabled():
+        raise AiError("AI isn't set up on this server (no ANTHROPIC_API_KEY).")
+    content = []
+    if cached_context:
+        content.append({"type": "text", "text": cached_context, "cache_control": {"type": "ephemeral"}})
+    content.append({"type": "text", "text": prompt})
+    try:
+        res = httpx.post(
+            API_URL,
+            headers={
+                "x-api-key": settings.anthropic_api_key.strip(),
+                "anthropic-version": API_VERSION,
+                "content-type": "application/json",
+            },
+            json={
+                "model": settings.ai_model,
+                "max_tokens": max_tokens,
+                "system": system,
+                "messages": [{"role": "user", "content": content}],
+            },
+            timeout=timeout,
+        )
+    except httpx.HTTPError as err:
+        raise AiError(f"Couldn't reach Claude: {type(err).__name__}") from err
+    if res.status_code == 401:
+        raise AiError("Claude refused the API key. Check ANTHROPIC_API_KEY.")
+    if res.status_code in (402, 403) or (res.status_code == 400 and "credit" in res.text.lower()):
+        raise AiError("No API credit left this month. It refreshes with your plan, or add credit in the Console.")
+    if res.status_code == 429:
+        raise AiError("Claude is busy (rate limited). Try again in a minute.")
+    if res.status_code >= 400:
+        raise AiError(f"Claude answered {res.status_code}.")
+    data = res.json()
+    _record_usage(data.get("model") or settings.ai_model, data.get("usage") or {})
+    text = "".join(b.get("text", "") for b in data.get("content", []) if b.get("type") == "text")
+    return parse_json(text)
+
+
+def parse_json(text: str) -> dict:
+    """The JSON object in an answer, with or without a ``` fence around it."""
+    t = text.strip()
+    m = re.search(r"```(?:json)?\s*(.*?)```", t, re.S)
+    if m:
+        t = m.group(1).strip()
+    start, end = t.find("{"), t.rfind("}")
+    if start < 0 or end < start:
+        raise AiError("Claude's answer wasn't readable.")
+    try:
+        return json.loads(t[start:end + 1])
+    except json.JSONDecodeError as err:
+        raise AiError("Claude's answer wasn't readable.") from err

@@ -132,6 +132,11 @@ class Settings(BaseSettings):
     # Realtime, TURN: the key's id and its API token (a secret). Empty: off.
     cloudflare_turn_key_id: str = ""
     cloudflare_turn_api_token: str = ""
+    # Claude for the AI helpers (fork): Smart cleanup of transcripts and the
+    # like. Empty: those helpers say they aren't set up. The key comes from a
+    # Claude Console organization (a Max plan's monthly API credits work).
+    anthropic_api_key: str = ""
+    ai_model: str = "claude-sonnet-5-5"
 
     # Speech-to-text (fork). Transcription runs on a separate Whisper worker
     # (workers/transcriber, on the Mac Studio) that consumes `transcription_queue`.
