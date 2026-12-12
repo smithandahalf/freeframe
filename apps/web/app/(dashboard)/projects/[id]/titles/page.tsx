@@ -86,7 +86,7 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
     latest.current = { doc, rev }
   })
 
-  const flush = React.useCallback(async () => {
+  const flush = async () => {
     const { doc: d, rev: r } = latest.current
     if (!d) return
     setSaving('saving')
@@ -102,7 +102,7 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
         setError(err instanceof ApiError ? err.detail : "Couldn't save the titles")
       }
     }
-  }, [projectId])
+  }
 
   const change = (fn: (d: TitlesDoc) => TitlesDoc) => {
     if (!canEdit || !doc) return
