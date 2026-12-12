@@ -7,7 +7,7 @@
  */
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { ChevronsUpDown, FolderHeart, FolderPlus, Link as LinkIcon, Settings, Trash2, Users } from "lucide-react";
+import { ChevronsUpDown, Clapperboard, FolderHeart, FolderPlus, Link as LinkIcon, Settings, Trash2, Users } from "lucide-react";
 import { DotsMenu, MenuAction, MenuSeparator } from "@/components/shared/item-menu";
 import { copyToClipboard } from "@/lib/utils";
 import { withBasePath } from "@/lib/base-path";
@@ -77,6 +77,9 @@ export function ProjectHeader({
         }}
       >
         Copy Project URL
+      </MenuAction>
+      <MenuAction icon={Clapperboard} onSelect={() => id && router.push(`/projects/${id}/titles`)}>
+        Titles &amp; Credits
       </MenuAction>
       {canManage && (
         <MenuAction icon={Users} onSelect={() => router.push(`${settings}?tab=people`)}>
