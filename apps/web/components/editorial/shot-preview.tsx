@@ -1,0 +1,205 @@
+'use client'
+
+/**
+ * A quick look at one VFX shot (fork), over the tracker: plays the shot from
+ * its first frame to its last, then stops or loops. Replay, loop, previous /
+ * next shot; Esc or a click outside closes it.
+ * Keys: Space play/pause, R replay, L loop, ←/→ previous/next shot.
+ */
+import * as React from 'react'
+import * as Dialog from '@radix-ui/react-dialog'
+import useSWR from 'swr'
+import { ChevronLeft, ChevronRight, Loader2, Pause, Play, Repeat, RotateCcw, X } from 'lucide-react'
+import { api } from '@/lib/api'
+import { useVideoPlayer } from '@/hooks/use-video-player'
+import { cn } from '@/lib/utils'
+
+const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
+/** A little of the cut either side, so the shot isn't cut off mid-frame. */
+const PAD = 0
+
+export interface PreviewShot {
+  key: string
+  title: string
+  subtitle?: string
+  start: number
+  end: number
+}
+
+export function ShotPreview({
+  assetId,
+  versionId,
+  shot,
+  onPrev,
+  onNext,
+  onClose,
+}: {
+  assetId: string
+  versionId: string | undefined
+  shot: PreviewShot
+  onPrev?: () => void
+  onNext?: () => void
+  onClose: () => void
+}) {
+  const path = versionId ? `/assets/${assetId}/stream?version_id=${versionId}` : `/assets/${assetId}/stream`
+  const { data } = useSWR<{ url: string }>(path, (k: string) => api.get<{ url: string }>(k), { revalidateOnFocus: false })
+  const src = data?.url ? (data.url.startsWith('/') ? `${API_URL}${data.url}` : data.url) : null
+  const player = useVideoPlayer(src, { detached: true })
+  const { videoRef } = player
+  const [loop, setLoop] = React.useState(() => {
+    try {
+      return localStorage.getItem('ff:vfx-preview-loop') === '1'
+    } catch {
+      return false
+    }
+  })
+  const [time, setTime] = React.useState(shot.start)
+  const loopRef = React.useRef(loop)
+  const shotRef = React.useRef(shot)
+  React.useEffect(() => {
+    loopRef.current = loop
+    shotRef.current = shot
+  })
+
+  const start = shot.start - PAD
+  const end = shot.end + PAD
+  const length = Math.max(0.001, end - start)
+
+  const replay = React.useCallback(() => {
+    const v = videoRef.current
+    if (!v) return
+    v.currentTime = Math.max(0, shotRef.current.start - PAD)
+    void v.play().catch(() => {})
+  }, [videoRef])
+
+  // Start at the shot when the video (or the shot) is ready, and keep the
+  // playhead inside the shot: stop or loop at its end.
+  React.useEffect(() => {
+    const v = videoRef.current
+    if (!v) return
+    const begin = () => {
+      v.currentTime = Math.max(0, shotRef.current.start - PAD)
+      void v.play().catch(() => {})
+    }
+    if (v.readyState >= 1) begin()
+    else v.addEventListener('loadedmetadata', begin, { once: true })
+    let raf = 0
+    const tick = () => {
+      const s = shotRef.current
+      const stop = s.end + PAD
+      if (v.currentTime >= stop - 0.01) {
+        if (loopRef.current) {
+          v.currentTime = Math.max(0, s.start - PAD)
+          if (v.paused) void v.play().catch(() => {})
+        } else if (!v.paused) {
+          v.pause()
+          v.currentTime = Math.max(0, stop - 0.04)
+        }
+      }
+      setTime(v.currentTime)
+      raf = requestAnimationFrame(tick)
+    }
+    raf = requestAnimationFrame(tick)
+    return () => {
+      cancelAnimationFrame(raf)
+      v.removeEventListener('loadedmetadata', begin)
+    }
+  }, [videoRef, src, shot.key])
+
+  const toggle = () => {
+    const v = videoRef.current
+    if (!v) return
+    if (v.paused) {
+      if (v.currentTime >= end - 0.05 || v.currentTime < start - 0.05) replay()
+      else void v.play().catch(() => {})
+    } else v.pause()
+  }
+  const toggleLoop = () => {
+    const next = !loop
+    setLoop(next)
+    try {
+      localStorage.setItem('ff:vfx-preview-loop', next ? '1' : '0')
+    } catch {
+      // not remembered
+    }
+  }
+
+  const onKey = (e: React.KeyboardEvent) => {
+    if (e.key === ' ') {
+      e.preventDefault()
+      toggle()
+    } else if (e.key === 'r' || e.key === 'R') replay()
+    else if (e.key === 'l' || e.key === 'L') toggleLoop()
+    else if (e.key === 'ArrowLeft' && onPrev) onPrev()
+    else if (e.key === 'ArrowRight' && onNext) onNext()
+  }
+
+  const progress = Math.max(0, Math.min(1, (time - start) / length))
+  const iconBtn = 'inline-flex h-9 w-9 items-center justify-center rounded-lg text-text-secondary hover:bg-white/10 hover:text-text-primary disabled:opacity-30'
+
+  return (
+    <Dialog.Root open onOpenChange={(o) => !o && onClose()}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm" />
+        <Dialog.Content
+          onKeyDown={onKey}
+          aria-describedby={undefined}
+          className="fixed left-1/2 top-1/2 z-50 w-[min(960px,94vw)] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-2xl border border-white/10 bg-[#141418] shadow-2xl outline-none"
+        >
+          <div className="flex items-center gap-3 px-4 py-2.5">
+            <div className="min-w-0 flex-1">
+              <Dialog.Title className="truncate font-mono text-sm text-text-primary">{shot.title}</Dialog.Title>
+              {shot.subtitle && <p className="truncate text-xs text-text-tertiary">{shot.subtitle}</p>}
+            </div>
+            <Dialog.Close className={iconBtn} aria-label="Close">
+              <X className="h-4 w-4" />
+            </Dialog.Close>
+          </div>
+          <div className="relative aspect-video w-full bg-black" onClick={toggle}>
+            <video ref={videoRef} playsInline className="h-full w-full object-contain" />
+            {(!src || player.isLoading) && (
+              <Loader2 className="absolute left-1/2 top-1/2 h-6 w-6 -translate-x-1/2 -translate-y-1/2 animate-spin text-white/70" />
+            )}
+          </div>
+          <div
+            className="relative h-1.5 cursor-pointer bg-white/10"
+            onClick={(e) => {
+              const v = videoRef.current
+              if (!v) return
+              const r = e.currentTarget.getBoundingClientRect()
+              v.currentTime = start + ((e.clientX - r.left) / r.width) * length
+            }}
+          >
+            <div className="absolute inset-y-0 left-0 bg-accent" style={{ width: `${progress * 100}%` }} />
+          </div>
+          <div className="flex items-center gap-1 px-3 py-2">
+            <button type="button" className={iconBtn} onClick={onPrev} disabled={!onPrev} title="Previous shot (←)">
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+            <button type="button" className={iconBtn} onClick={toggle} title="Play / pause (Space)">
+              {player.isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+            </button>
+            <button type="button" className={iconBtn} onClick={replay} title="Replay (R)">
+              <RotateCcw className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              className={cn(iconBtn, loop && 'bg-accent/20 text-accent hover:bg-accent/30 hover:text-accent')}
+              onClick={toggleLoop}
+              aria-pressed={loop}
+              title="Loop (L)"
+            >
+              <Repeat className="h-4 w-4" />
+            </button>
+            <button type="button" className={iconBtn} onClick={onNext} disabled={!onNext} title="Next shot (→)">
+              <ChevronRight className="h-4 w-4" />
+            </button>
+            <span className="ml-auto font-mono text-xs text-text-tertiary">
+              {Math.max(0, time - start).toFixed(1)}s / {length.toFixed(1)}s
+            </span>
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  )
+}

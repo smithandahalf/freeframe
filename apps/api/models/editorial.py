@@ -110,4 +110,21 @@ class VfxShotInfo(Base):
     #: YYYY-MM-DD, or empty.
     due_date: Mapped[str] = mapped_column(String(10), nullable=False, default="")
     notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: Left off the tracker and its exports (a stray label, an omitted shot).
+    hidden: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    #: Handle frames each side for this shot; None: the project's default.
+    handles: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    #: Values of the project's own columns, by column key.
+    extra: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict, server_default="{}")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class VfxSettings(Base):
+    """A project's own VFX tracker columns (fork): [{"key", "label"}]."""
+    __tablename__ = "vfx_settings"
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True,
+    )
+    columns: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
+    #: Handle frames each side of every shot, unless a shot says otherwise.
+    handles: Mapped[int] = mapped_column(Integer, nullable=False, default=8, server_default="8")

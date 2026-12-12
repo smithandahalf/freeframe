@@ -10,7 +10,7 @@ import Link from 'next/link'
 import { ExternalLink, Sparkles } from 'lucide-react'
 import { useReviewStore } from '@/stores/review-store'
 import { frameToSeconds, timecode } from '@/lib/cue-sheet'
-import { statusStyle, useVfx } from '@/lib/vfx'
+import { shotSeconds, statusStyle, useVfx } from '@/lib/vfx'
 import { ImportAafButton, TrackPicker } from '@/components/editorial/edit-import-controls'
 import { VfxThumb } from '@/components/editorial/vfx-thumb'
 import { cn } from '@/lib/utils'
@@ -49,11 +49,12 @@ export function VfxPanel({
   }
 
   const fps = imp.fps || 24
+  const shots = list!.shots.filter((s) => !s.hidden)
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex flex-wrap items-center gap-2 px-4 pb-2">
         <p className="min-w-0 flex-1 truncate text-xs text-text-tertiary">
-          {list!.shots.length} shot{list!.shots.length === 1 ? '' : 's'} · {imp.file_name}
+          {shots.length} shot{shots.length === 1 ? '' : 's'} · {imp.file_name}
         </p>
         <Link
           href={`/projects/${projectId}/assets/${assetId}/vfx`}
@@ -68,14 +69,15 @@ export function VfxPanel({
           <TrackPicker assetId={assetId} imp={imp} onDone={refresh} />
         </div>
       )}
-      {list!.shots.length === 0 && (
+      {shots.length === 0 && (
         <p className="px-4 text-xs text-text-tertiary">
           No labels on the chosen track. Pick your VFX label track under Tracks.
         </p>
       )}
       <ul className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
-        {list!.shots.map((s) => {
+        {shots.map((s) => {
           const a = frameToSeconds(s.record_in, imp, tcBase)
+          const go = shotSeconds(s.record_in, imp, tcBase)
           const b = frameToSeconds(s.record_out, imp, tcBase)
           const on = playheadTime >= a && playheadTime < b
           const st = statusStyle(s.status)
@@ -83,7 +85,7 @@ export function VfxPanel({
             <li key={s.key}>
               <button
                 type="button"
-                onClick={() => seekTo(a)}
+                onClick={() => seekTo(go)}
                 className={cn(
                   'flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left transition-colors hover:bg-white/5',
                   on && 'bg-accent/15 hover:bg-accent/20',

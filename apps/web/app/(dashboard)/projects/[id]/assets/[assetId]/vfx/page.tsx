@@ -9,7 +9,8 @@
 import * as React from 'react'
 import Link from 'next/link'
 import useSWR from 'swr'
-import { ArrowLeft, Download, Play, Printer } from 'lucide-react'
+import * as Popover from '@radix-ui/react-popover'
+import { ArrowLeft, Columns3, Download, Eye, EyeOff, Play, Plus, Printer, Trash2 } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import { effectiveProjectRole } from '@/lib/project-role'
 import { useAuthStore } from '@/stores/auth-store'
@@ -17,21 +18,40 @@ import { Button } from '@/components/ui/button'
 import { ImportAafButton, TrackPicker } from '@/components/editorial/edit-import-controls'
 import { VfxThumb } from '@/components/editorial/vfx-thumb'
 import { frameToSeconds, timecode } from '@/lib/cue-sheet'
-import { VFX_STATUSES, downloadVfxCsv, editVfxShot, statusStyle, useVfx, type VfxEdit, type VfxShot } from '@/lib/vfx'
+import {
+  VFX_STATUSES, downloadVfxCsv, editVfxShot, setVfxSettings, shotFrames, shotSeconds, statusStyle, useVfx,
+  type VfxCustomColumn, type VfxEdit, type VfxShot,
+} from '@/lib/vfx'
+import { ShotPreview } from '@/components/editorial/shot-preview'
 import { cn } from '@/lib/utils'
 import { ResizableTh, useTableColumns } from '@/lib/table-columns'
 
 const VFX_COLUMNS = {
-  still: 150, shot: 170, description: 280, status: 150, vendor: 170, due: 150, in: 120, frames: 80, notes: 260,
+  still: 150, shot: 170, description: 280, status: 150, vendor: 170, due: 150, in: 120, frames: 130, pull: 200, notes: 260,
 } as const
 type VfxColumn = keyof typeof VFX_COLUMNS
 const VFX_LABELS: Record<VfxColumn, string> = {
-  still: '', shot: 'Shot', description: 'Description', status: 'Status', vendor: 'Vendor', due: 'Due',
-  in: 'In', frames: 'Frames', notes: 'Notes',
+  still: 'Still', shot: 'Shot', description: 'Description', status: 'Status', vendor: 'Vendor', due: 'Due',
+  in: 'In', frames: 'Frames', pull: 'Pull (with handles)', notes: 'Notes',
 }
+/** Off until someone turns them on. */
+const HIDDEN_BY_DEFAULT: string[] = ['pull']
+const HIDDEN_KEY = 'ff:vfx-hidden-cols'
+const CUSTOM_WIDTH = 200
+const PLAY_W = 44
+const ACTION_W = 44
 
 type Member = { user_id: string; role: string }
 type AssetInfo = { id: string; name: string; latest_version?: { id: string } | null }
+
+function readHidden(): string[] {
+  try {
+    const raw = localStorage.getItem(HIDDEN_KEY)
+    return raw ? (JSON.parse(raw) as string[]) : HIDDEN_BY_DEFAULT
+  } catch {
+    return HIDDEN_BY_DEFAULT
+  }
+}
 
 export default function VfxPage({ params }: { params: Promise<{ id: string; assetId: string }> }) {
   const { id: projectId, assetId } = React.use(params)
@@ -42,18 +62,53 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
   const canEdit = role === 'owner' || role === 'editor'
   const { list, mutate, isLoading } = useVfx(assetId)
   const [reel, setReel] = React.useState<number | 'all'>('all')
-  const cols = useTableColumns('ff:vfx-columns', VFX_COLUMNS as Record<VfxColumn, number>)
+  const custom = React.useMemo(() => list?.columns ?? [], [list?.columns])
+  const defaults = React.useMemo(() => {
+    const d: Record<string, number> = { ...VFX_COLUMNS }
+    for (const c of custom) d[`x_${c.key}`] = CUSTOM_WIDTH
+    return d
+  }, [custom])
+  const cols = useTableColumns<string>('ff:vfx-columns', defaults)
+  const [hiddenCols, setHiddenCols] = React.useState<string[]>(() =>
+    typeof window === 'undefined' ? HIDDEN_BY_DEFAULT : readHidden(),
+  )
   const [status, setStatus] = React.useState<string | 'all'>('all')
+  const [showHidden, setShowHidden] = React.useState(false)
+  const [preview, setPreview] = React.useState<number | null>(null)
   const [error, setError] = React.useState<string | null>(null)
   const imp = list?.import ?? null
   const fps = imp?.fps || 24
+  const defaultHandles = list?.handles ?? 8
   const viewerHref = `/projects/${projectId}/assets/${assetId}`
+
+  const toggleColumn = (key: string) => {
+    const next = hiddenCols.includes(key) ? hiddenCols.filter((k) => k !== key) : [...hiddenCols, key]
+    setHiddenCols(next)
+    try {
+      localStorage.setItem(HIDDEN_KEY, JSON.stringify(next))
+    } catch {
+      // not remembered
+    }
+  }
 
   const save = async (shot: VfxShot, change: VfxEdit) => {
     setError(null)
     // Every row with this shot ID shows the change at once.
     void mutate(
-      (cur) => cur && { ...cur, shots: cur.shots.map((s) => (s.shot_id === shot.shot_id ? { ...s, ...change } : s)) },
+      (cur) =>
+        cur && {
+          ...cur,
+          shots: cur.shots.map((s) =>
+            s.shot_id === shot.shot_id
+              ? {
+                  ...s,
+                  ...change,
+                  handles: change.handles === undefined ? s.handles : change.handles < 0 ? null : change.handles,
+                  extra: change.extra ? { ...(s.extra ?? {}), ...change.extra } : s.extra,
+                }
+              : s,
+          ),
+        },
       { revalidate: false },
     )
     try {
@@ -64,12 +119,161 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
     }
   }
 
-  const shots = (list?.shots ?? []).filter(
+  const saveSettings = async (change: { columns?: VfxCustomColumn[]; handles?: number }) => {
+    setError(null)
+    void mutate((cur) => cur && { ...cur, ...change }, { revalidate: false })
+    try {
+      await setVfxSettings(projectId, change)
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Couldn't save that change")
+      void mutate()
+    }
+  }
+
+  const all = list?.shots ?? []
+  const hiddenCount = all.filter((s) => s.hidden).length
+  const visibleShots = all.filter((s) => !s.hidden)
+  const shots = (showHidden ? all.filter((s) => s.hidden) : visibleShots).filter(
     (s) => (reel === 'all' || s.reel === reel) && (status === 'all' || s.status === status),
   )
-  const reels = Array.from(new Set((list?.shots ?? []).map((s) => s.reel))).sort((a, b) => a - b)
-  const vendors = Array.from(new Set((list?.shots ?? []).map((s) => s.vendor.trim()).filter(Boolean))).sort()
-  const counts = VFX_STATUSES.map((st) => ({ ...st, n: (list?.shots ?? []).filter((s) => s.status === st.value).length }))
+  const reels = Array.from(new Set(all.map((s) => s.reel))).sort((a, b) => a - b)
+  const vendors = Array.from(new Set(all.map((s) => s.vendor.trim()).filter(Boolean))).sort()
+  const counts = VFX_STATUSES.map((st) => ({ ...st, n: visibleShots.filter((s) => s.status === st.value).length }))
+
+  const shown: string[] = [
+    ...(Object.keys(VFX_COLUMNS) as VfxColumn[]).filter((k) => !hiddenCols.includes(k)),
+    ...custom.map((c) => `x_${c.key}`).filter((k) => !hiddenCols.includes(k)),
+  ]
+  const tableWidth = PLAY_W + (canEdit ? ACTION_W : 0) + shown.reduce((a, k) => a + (cols.widths[k] ?? CUSTOM_WIDTH), 0)
+  const label = (k: string) =>
+    k.startsWith('x_') ? custom.find((c) => `x_${c.key}` === k)?.label ?? k : VFX_LABELS[k as VfxColumn]
+
+  const previewShot = preview !== null ? shots[preview] : undefined
+
+  const cell = (s: VfxShot, k: string) => {
+    const at = frameToSeconds(s.record_in, imp!)
+    const st = statusStyle(s.status)
+    const fr = shotFrames(s, defaultHandles)
+    switch (k) {
+      case 'still':
+        return (
+          <td key={k} className="px-3 py-2">
+            <button type="button" className="block w-full" onClick={() => setPreview(shots.indexOf(s))} title="Preview this shot">
+              <VfxThumb
+                assetId={assetId}
+                versionId={asset?.latest_version?.id}
+                seconds={Math.min(frameToSeconds(s.record_out, imp!), at + 0.5)}
+                className="aspect-video w-full"
+              />
+            </button>
+          </td>
+        )
+      case 'shot':
+        return (
+          <td key={k} className="px-3 py-2">
+            <div className="font-mono text-[13px] text-text-primary">{s.shot_id}</div>
+            <div className="text-[11px] text-text-tertiary">Reel {s.reel}</div>
+          </td>
+        )
+      case 'description':
+        return (
+          <td key={k} className="px-1 py-1">
+            <Field value={s.description} disabled={!canEdit} onSave={(v) => save(s, { description: v })} />
+          </td>
+        )
+      case 'status':
+        return (
+          <td key={k} className="px-1 py-1.5">
+            {canEdit ? (
+              <select
+                value={s.status}
+                onChange={(e) => save(s, { status: e.target.value })}
+                className={cn('rounded-full border-0 px-2.5 py-1 text-xs outline-none', st.className)}
+              >
+                {VFX_STATUSES.map((o) => (
+                  <option key={o.value || 'none'} value={o.value} className="bg-bg-secondary text-text-primary no-underline">
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span className={cn('rounded-full px-2.5 py-1 text-xs', st.className)}>{st.label}</span>
+            )}
+          </td>
+        )
+      case 'vendor':
+        return (
+          <td key={k} className="px-1 py-1">
+            <Field value={s.vendor} list="ff-vfx-vendor" disabled={!canEdit} onSave={(v) => save(s, { vendor: v })} />
+          </td>
+        )
+      case 'due':
+        return (
+          <td key={k} className="px-1 py-1">
+            {canEdit ? (
+              <input
+                type="date"
+                value={s.due_date}
+                onChange={(e) => save(s, { due_date: e.target.value })}
+                className="w-full rounded-md border border-transparent bg-transparent px-2 py-1 text-sm text-text-primary outline-none [color-scheme:dark] hover:border-border focus:border-accent"
+              />
+            ) : (
+              <div className="px-2 py-1 text-sm">{s.due_date || '—'}</div>
+            )}
+          </td>
+        )
+      case 'in':
+        return (
+          <td key={k} className="px-3 py-2 font-mono text-xs text-text-secondary">
+            {timecode(s.record_in, fps)}
+            <div className="text-[11px] text-text-tertiary">{timecode(s.record_out, fps)}</div>
+          </td>
+        )
+      case 'frames':
+        return (
+          <td key={k} className="px-3 py-2" title={`${fr.cut} cut frames + ${fr.handles} handles each side = ${fr.total} to pull`}>
+            <div className="font-mono text-[13px] text-text-primary">
+              {fr.total}
+              <span className="ml-1 text-[11px] text-text-tertiary">total</span>
+            </div>
+            <div className="flex items-center gap-1 font-mono text-[11px] text-text-tertiary">
+              {fr.cut} +
+              {canEdit ? (
+                <HandlesInput value={s.handles ?? null} fallback={defaultHandles} onSave={(v) => save(s, { handles: v ?? -1 })} />
+              ) : (
+                <span className={cn(fr.custom && 'text-amber-300')}>{fr.handles}</span>
+              )}
+              ×2
+            </div>
+          </td>
+        )
+      case 'pull':
+        return (
+          <td key={k} className="px-3 py-2 font-mono text-xs text-text-secondary">
+            {timecode(s.record_in - fr.handles, fps)}
+            <div className="text-[11px] text-text-tertiary">{timecode(s.record_out + fr.handles, fps)}</div>
+          </td>
+        )
+      case 'notes':
+        return (
+          <td key={k} className="px-1 py-1">
+            <Field value={s.notes} disabled={!canEdit} onSave={(v) => save(s, { notes: v })} />
+          </td>
+        )
+      default: {
+        const key = k.slice(2)
+        return (
+          <td key={k} className="px-1 py-1">
+            <Field
+              value={s.extra?.[key] ?? ''}
+              disabled={!canEdit}
+              onSave={(v) => save(s, { extra: { [key]: v } })}
+            />
+          </td>
+        )
+      }
+    }
+  }
 
   return (
     <div className="ff-cue-sheet absolute inset-0 overflow-auto bg-bg-primary">
@@ -83,7 +287,17 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
           {canEdit && imp && <TrackPicker assetId={assetId} imp={imp} onDone={() => void mutate()} />}
           {imp && (
             <>
-              <Button variant="secondary" size="sm" onClick={() => downloadVfxCsv(asset?.name ?? 'vfx', { import: imp, shots })}>
+              <ColumnsMenu
+                builtIn={(Object.keys(VFX_COLUMNS) as VfxColumn[]).map((k) => ({ key: k, label: VFX_LABELS[k] }))}
+                custom={custom}
+                hidden={hiddenCols}
+                canEdit={canEdit}
+                handles={defaultHandles}
+                onToggle={toggleColumn}
+                onColumns={(columns) => void saveSettings({ columns })}
+                onHandles={(handles) => void saveSettings({ handles })}
+              />
+              <Button variant="secondary" size="sm" onClick={() => downloadVfxCsv(asset?.name ?? 'vfx', { ...list!, shots })}>
                 <Download className="mr-1.5 h-3.5 w-3.5" /> CSV
               </Button>
               <Button variant="secondary" size="sm" onClick={() => window.print()}>
@@ -96,7 +310,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
         <h1 className="text-lg font-semibold text-text-primary">VFX shots</h1>
         <p className="mt-0.5 text-sm text-text-tertiary">
           {asset?.name ?? ''}
-          {imp && ` · ${list!.shots.length} shot${list!.shots.length === 1 ? '' : 's'}`}
+          {imp && ` · ${visibleShots.length} shot${visibleShots.length === 1 ? '' : 's'} · ${defaultHandles}-frame handles`}
         </p>
         {error && <p className="mt-3 text-sm text-status-error print:hidden">{error}</p>}
 
@@ -126,8 +340,11 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
             <span className="mx-2 h-4 w-px bg-border" />
             <button
               type="button"
-              onClick={() => setStatus('all')}
-              className={cn('rounded-full px-3 py-1 text-xs', status === 'all' ? 'bg-accent text-text-inverse' : 'bg-bg-tertiary text-text-secondary hover:bg-bg-hover')}
+              onClick={() => {
+                setStatus('all')
+                setShowHidden(false)
+              }}
+              className={cn('rounded-full px-3 py-1 text-xs', status === 'all' && !showHidden ? 'bg-accent text-text-inverse' : 'bg-bg-tertiary text-text-secondary hover:bg-bg-hover')}
             >
               All
             </button>
@@ -137,12 +354,30 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
                 <button
                   key={c.value || 'none'}
                   type="button"
-                  onClick={() => setStatus(c.value)}
-                  className={cn('rounded-full px-3 py-1 text-xs', c.className, status === c.value && 'ring-1 ring-white/60')}
+                  onClick={() => {
+                    setStatus(c.value)
+                    setShowHidden(false)
+                  }}
+                  className={cn('rounded-full px-3 py-1 text-xs', c.className, status === c.value && !showHidden && 'ring-1 ring-white/60')}
                 >
                   {c.label} {c.n}
                 </button>
               ))}
+            {hiddenCount > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowHidden((v) => !v)
+                  setStatus('all')
+                }}
+                className={cn(
+                  'ml-1 inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs',
+                  showHidden ? 'bg-accent text-text-inverse' : 'bg-bg-tertiary text-text-tertiary hover:bg-bg-hover',
+                )}
+              >
+                <EyeOff className="h-3 w-3" /> Hidden {hiddenCount}
+              </button>
+            )}
           </div>
         )}
 
@@ -154,98 +389,58 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
 
         {imp && (
           <div className="mt-4 overflow-x-auto rounded-xl border border-border">
-            <table className="table-fixed border-collapse text-sm" style={{ width: cols.total + 48 }}>
+            <table className="table-fixed border-collapse text-sm" style={{ width: tableWidth }}>
               <colgroup>
-                {(Object.keys(VFX_COLUMNS) as VfxColumn[]).map((k) => (
-                  <col key={k} style={{ width: cols.widths[k] }} />
+                <col style={{ width: PLAY_W }} />
+                {shown.map((k) => (
+                  <col key={k} style={{ width: cols.widths[k] ?? CUSTOM_WIDTH }} />
                 ))}
-                <col style={{ width: 48 }} />
+                {canEdit && <col style={{ width: ACTION_W }} />}
               </colgroup>
               <thead>
                 <tr className="bg-bg-secondary text-left text-[11px] uppercase tracking-wider text-text-tertiary">
-                  {(Object.keys(VFX_COLUMNS) as VfxColumn[]).map((k) => (
+                  <th className="print:hidden" />
+                  {shown.map((k) => (
                     <ResizableTh
                       key={k}
-                      width={cols.widths[k]}
+                      width={cols.widths[k] ?? CUSTOM_WIDTH}
                       onResize={(px, done) => cols.setWidth(k, px, done)}
                       onReset={() => cols.reset(k)}
                     >
-                      {VFX_LABELS[k]}
+                      {k === 'still' ? '' : label(k)}
                     </ResizableTh>
                   ))}
-                  <th className="print:hidden" />
+                  {canEdit && <th className="print:hidden" />}
                 </tr>
               </thead>
               <tbody>
-                {shots.map((s) => {
-                  const at = frameToSeconds(s.record_in, imp)
-                  const st = statusStyle(s.status)
-                  return (
-                    <tr key={s.key} className="border-t border-border align-top hover:bg-white/[0.02]">
-                      <td className="px-3 py-2">
-                        <VfxThumb
-                          assetId={assetId}
-                          versionId={asset?.latest_version?.id}
-                          seconds={Math.min(frameToSeconds(s.record_out, imp), at + 0.5)}
-                          className="aspect-video w-full"
-                        />
-                      </td>
-                      <td className="px-3 py-2">
-                        <div className="font-mono text-[13px] text-text-primary">{s.shot_id}</div>
-                        <div className="text-[11px] text-text-tertiary">Reel {s.reel}</div>
-                      </td>
-                      <td className="px-1 py-1">
-                        <Field value={s.description} disabled={!canEdit} onSave={(v) => save(s, { description: v })} />
-                      </td>
-                      <td className="px-1 py-1.5">
-                        {canEdit ? (
-                          <select
-                            value={s.status}
-                            onChange={(e) => save(s, { status: e.target.value })}
-                            className={cn('rounded-full border-0 px-2.5 py-1 text-xs outline-none', st.className)}
-                          >
-                            {VFX_STATUSES.map((o) => (
-                              <option key={o.value || 'none'} value={o.value} className="bg-bg-secondary text-text-primary no-underline">
-                                {o.label}
-                              </option>
-                            ))}
-                          </select>
-                        ) : (
-                          <span className={cn('rounded-full px-2.5 py-1 text-xs', st.className)}>{st.label}</span>
-                        )}
-                      </td>
-                      <td className="px-1 py-1">
-                        <Field value={s.vendor} list="ff-vfx-vendor" disabled={!canEdit} onSave={(v) => save(s, { vendor: v })} />
-                      </td>
-                      <td className="px-1 py-1">
-                        {canEdit ? (
-                          <input
-                            type="date"
-                            value={s.due_date}
-                            onChange={(e) => save(s, { due_date: e.target.value })}
-                            className="w-full rounded-md border border-transparent bg-transparent px-2 py-1 text-sm text-text-primary outline-none [color-scheme:dark] hover:border-border focus:border-accent"
-                          />
-                        ) : (
-                          <div className="px-2 py-1 text-sm">{s.due_date || '—'}</div>
-                        )}
-                      </td>
-                      <td className="px-3 py-2 font-mono text-xs text-text-secondary">{timecode(s.record_in, fps)}</td>
-                      <td className="px-3 py-2 font-mono text-xs text-text-secondary">{s.record_out - s.record_in}</td>
-                      <td className="px-1 py-1">
-                        <Field value={s.notes} disabled={!canEdit} onSave={(v) => save(s, { notes: v })} />
-                      </td>
-                      <td className="px-2 py-2 print:hidden">
-                        <Link
-                          href={`${viewerHref}?t=${at.toFixed(3)}`}
-                          title="Play this shot"
+                {shots.map((s, i) => (
+                  <tr key={s.key} className={cn('border-t border-border align-top hover:bg-white/[0.02]', s.hidden && 'opacity-60')}>
+                    <td className="px-1.5 py-2 print:hidden">
+                      <button
+                        type="button"
+                        onClick={() => setPreview(i)}
+                        title="Preview this shot"
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-md text-text-tertiary hover:bg-bg-hover hover:text-text-primary"
+                      >
+                        <Play className="h-3.5 w-3.5" />
+                      </button>
+                    </td>
+                    {shown.map((k) => cell(s, k))}
+                    {canEdit && (
+                      <td className="px-1.5 py-2 print:hidden">
+                        <button
+                          type="button"
+                          onClick={() => save(s, { hidden: !s.hidden })}
+                          title={s.hidden ? 'Show this shot again' : 'Hide this shot (everywhere it is cut in)'}
                           className="inline-flex h-7 w-7 items-center justify-center rounded-md text-text-tertiary hover:bg-bg-hover hover:text-text-primary"
                         >
-                          <Play className="h-3.5 w-3.5" />
-                        </Link>
+                          {s.hidden ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+                        </button>
                       </td>
-                    </tr>
-                  )
-                })}
+                    )}
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>
@@ -253,10 +448,188 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
         {imp && (
           <p className="mt-3 text-xs text-text-tertiary print:hidden">
             Details belong to the shot ID: every place it&apos;s cut in shows them, and so will the next cut&apos;s import.
+            Hidden shots stay out of the viewer&apos;s VFX tab and the CSV.
           </p>
         )}
       </div>
+      {previewShot && imp && (
+        <ShotPreview
+          assetId={assetId}
+          versionId={asset?.latest_version?.id}
+          shot={{
+            key: previewShot.key,
+            title: previewShot.shot_id,
+            subtitle: [previewShot.description, `${timecode(previewShot.record_in, fps)} · ${previewShot.record_out - previewShot.record_in}f`]
+              .filter(Boolean)
+              .join(' · '),
+            start: shotSeconds(previewShot.record_in, imp),
+            end: frameToSeconds(previewShot.record_out, imp),
+          }}
+          onPrev={preview! > 0 ? () => setPreview(preview! - 1) : undefined}
+          onNext={preview! < shots.length - 1 ? () => setPreview(preview! + 1) : undefined}
+          onClose={() => setPreview(null)}
+        />
+      )}
     </div>
+  )
+}
+
+/** A shot's handles: empty means the project's default. */
+function HandlesInput({ value, fallback, onSave }: { value: number | null; fallback: number; onSave: (v: number | null) => void }) {
+  const [draft, setDraft] = React.useState(value === null ? '' : String(value))
+  const [seen, setSeen] = React.useState(value)
+  if (value !== seen) {
+    setSeen(value)
+    setDraft(value === null ? '' : String(value))
+  }
+  const commit = () => {
+    const t = draft.trim()
+    const next = t === '' ? null : Math.max(0, Math.min(500, Math.round(Number(t))))
+    if (t !== '' && !Number.isFinite(Number(t))) {
+      setDraft(value === null ? '' : String(value))
+      return
+    }
+    if (next !== value) onSave(next)
+  }
+  return (
+    <input
+      value={draft}
+      placeholder={String(fallback)}
+      inputMode="numeric"
+      title="Handle frames each side for this shot (empty: the project's default)"
+      onChange={(e) => setDraft(e.target.value.replace(/[^0-9]/g, ''))}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
+      }}
+      className={cn(
+        'w-8 rounded border border-transparent bg-transparent px-0.5 text-center outline-none placeholder:text-text-tertiary hover:border-border focus:border-accent',
+        value !== null && 'text-amber-300',
+      )}
+    />
+  )
+}
+
+/** Which columns show, the project's own columns, and the default handles. */
+function ColumnsMenu({
+  builtIn,
+  custom,
+  hidden,
+  canEdit,
+  handles,
+  onToggle,
+  onColumns,
+  onHandles,
+}: {
+  builtIn: { key: string; label: string }[]
+  custom: VfxCustomColumn[]
+  hidden: string[]
+  canEdit: boolean
+  handles: number
+  onToggle: (key: string) => void
+  onColumns: (columns: VfxCustomColumn[]) => void
+  onHandles: (handles: number) => void
+}) {
+  const [name, setName] = React.useState('')
+  const [h, setH] = React.useState(String(handles))
+  const [seenH, setSeenH] = React.useState(handles)
+  if (handles !== seenH) {
+    setSeenH(handles)
+    setH(String(handles))
+  }
+  const add = () => {
+    const label = name.trim()
+    if (!label) return
+    let key = label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 30) || 'col'
+    while (custom.some((c) => c.key === key)) key = `${key}_2`
+    onColumns([...custom, { key, label }])
+    setName('')
+  }
+  const row = (key: string, lbl: string, extra?: React.ReactNode) => (
+    <div key={key} className="flex items-center gap-2 rounded px-1.5 py-1 hover:bg-white/5">
+      <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-xs text-text-primary">
+        <input type="checkbox" className="accent-[var(--accent)]" checked={!hidden.includes(key)} onChange={() => onToggle(key)} />
+        <span className="truncate">{lbl}</span>
+      </label>
+      {extra}
+    </div>
+  )
+  return (
+    <Popover.Root>
+      <Popover.Trigger asChild>
+        <Button variant="secondary" size="sm">
+          <Columns3 className="mr-1.5 h-3.5 w-3.5" /> Columns
+        </Button>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content
+          align="end"
+          sideOffset={6}
+          className="z-50 max-h-[70vh] w-72 overflow-y-auto rounded-xl border border-white/10 bg-[#1a1a1f] p-2 shadow-2xl"
+        >
+          <p className="px-1.5 pb-1 text-[11px] uppercase tracking-wider text-text-tertiary">Show</p>
+          {builtIn.map((c) => row(c.key, c.label))}
+          {(custom.length > 0 || canEdit) && (
+            <p className="mt-2 px-1.5 pb-1 text-[11px] uppercase tracking-wider text-text-tertiary">This project&apos;s columns</p>
+          )}
+          {custom.map((c) =>
+            row(
+              `x_${c.key}`,
+              c.label,
+              canEdit ? (
+                <button
+                  type="button"
+                  title="Remove this column (its values are kept, and come back if you add it again)"
+                  onClick={() => onColumns(custom.filter((x) => x.key !== c.key))}
+                  className="rounded p-1 text-text-tertiary hover:bg-white/10 hover:text-status-error"
+                >
+                  <Trash2 className="h-3 w-3" />
+                </button>
+              ) : null,
+            ),
+          )}
+          {canEdit && (
+            <form
+              className="mt-1 flex items-center gap-1.5 px-1.5"
+              onSubmit={(e) => {
+                e.preventDefault()
+                add()
+              }}
+            >
+              <input
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="New column, e.g. Bid"
+                maxLength={60}
+                className="h-7 min-w-0 flex-1 rounded-md border border-border bg-bg-tertiary px-2 text-xs text-text-primary outline-none focus:border-accent"
+              />
+              <button type="submit" className="inline-flex h-7 w-7 items-center justify-center rounded-md text-text-secondary hover:bg-white/10" title="Add column">
+                <Plus className="h-3.5 w-3.5" />
+              </button>
+            </form>
+          )}
+          {canEdit && (
+            <div className="mt-3 flex items-center gap-2 border-t border-white/10 px-1.5 pt-2 text-xs text-text-secondary">
+              <span className="flex-1">Handles each side (frames)</span>
+              <input
+                value={h}
+                inputMode="numeric"
+                onChange={(e) => setH(e.target.value.replace(/[^0-9]/g, ''))}
+                onBlur={() => {
+                  const n = Math.max(0, Math.min(500, Number(h) || 0))
+                  if (n !== handles) onHandles(n)
+                  else setH(String(handles))
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
+                }}
+                className="h-7 w-14 rounded-md border border-border bg-bg-tertiary px-2 text-center text-xs text-text-primary outline-none focus:border-accent"
+              />
+            </div>
+          )}
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
   )
 }
 

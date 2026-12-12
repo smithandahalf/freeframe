@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..middleware.auth import get_current_user
 from ..models.asset import Asset
-from ..models.editorial import EditImport, MusicCue, MusicSource, VfxShotInfo
+from ..models.editorial import EditImport, MusicCue, MusicSource, VfxSettings, VfxShotInfo
 from ..models.project import ProjectRole
 from ..models.user import User
 from ..services import aaf_import
@@ -384,8 +384,11 @@ def get_vfx(
     the project knows about it."""
     asset = _asset(db, asset_id, current_user)
     imp = db.query(EditImport).filter(EditImport.asset_id == asset.id).first()
+    settings_row = db.query(VfxSettings).filter(VfxSettings.project_id == asset.project_id).first()
+    columns = list(settings_row.columns or []) if settings_row else []
+    handles = settings_row.handles if settings_row else 8
     if imp is None:
-        return {"import": None, "shots": []}
+        return {"import": None, "shots": [], "columns": columns, "handles": handles}
     vfx = [t["name"] for t in imp.tracks if t.get("vfx")]
     shots = aaf_import.build_shots(imp.shots or [], imp.reels or [], vfx)
     ids = {s["shot_id"] for s in shots}
@@ -404,8 +407,11 @@ def get_vfx(
             "key": f"{i}",
             **s,
             **{f: (getattr(r, f) if r else "") for f in VFX_FIELDS},
+            "hidden": bool(r.hidden) if r else False,
+            "handles": r.handles if r else None,
+            "extra": dict(r.extra or {}) if r else {},
         })
-    return {"import": _summary(imp), "shots": rows}
+    return {"import": _summary(imp), "shots": rows, "columns": columns, "handles": handles}
 
 
 class VfxEdit(BaseModel):
@@ -414,6 +420,11 @@ class VfxEdit(BaseModel):
     vendor: Optional[str] = Field(default=None, max_length=200)
     due_date: Optional[str] = Field(default=None, pattern=r"^(\d{4}-\d{2}-\d{2})?$")
     notes: Optional[str] = Field(default=None, max_length=5000)
+    hidden: Optional[bool] = None
+    #: Handle frames each side for this shot; -1 goes back to the project's default.
+    handles: Optional[int] = Field(default=None, ge=-1, le=500)
+    #: The project's own columns: key -> value; "" clears one.
+    extra: Optional[dict[str, str]] = None
 
 
 @router.patch("/projects/{project_id}/vfx/{shot_id}")
@@ -437,5 +448,60 @@ def edit_vfx_shot(
         v = getattr(body, f)
         if v is not None:
             setattr(row, f, v.strip() if f != "notes" and f != "description" else v)
+    if body.hidden is not None:
+        row.hidden = body.hidden
+    if body.handles is not None:
+        row.handles = None if body.handles < 0 else body.handles
+    if body.extra:
+        extra = dict(row.extra or {})
+        for k, v in body.extra.items():
+            k = str(k)[:40]
+            v = (v or "")[:5000]
+            if v.strip():
+                extra[k] = v
+            else:
+                extra.pop(k, None)
+        row.extra = extra
     db.commit()
-    return {"shot_id": shot_id, **{f: getattr(row, f) for f in VFX_FIELDS}}
+    return {"shot_id": shot_id, **{f: getattr(row, f) for f in VFX_FIELDS},
+            "hidden": bool(row.hidden), "handles": row.handles, "extra": dict(row.extra or {})}
+
+
+class VfxColumn(BaseModel):
+    key: str = Field(min_length=1, max_length=40, pattern=r"^[a-z0-9_]+$")
+    label: str = Field(min_length=1, max_length=60)
+
+
+class VfxSettingsBody(BaseModel):
+    columns: Optional[list[VfxColumn]] = Field(default=None, max_length=20)
+    handles: Optional[int] = Field(default=None, ge=0, le=500)
+
+
+@router.put("/projects/{project_id}/vfx-settings")
+def set_vfx_settings(
+    project_id: uuid.UUID,
+    body: VfxSettingsBody,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """The project's own tracker columns, in order, and its default handles
+    (fork). Removing a column keeps its values on the shots, so adding it back
+    by the same key restores them."""
+    require_project_role(db, project_id, current_user, ProjectRole.editor)
+    row = db.query(VfxSettings).filter(VfxSettings.project_id == project_id).first()
+    if row is None:
+        row = VfxSettings(project_id=project_id, columns=[], handles=8)
+        db.add(row)
+    if body.columns is not None:
+        seen: set[str] = set()
+        cols = []
+        for c in body.columns:
+            if c.key in seen:
+                continue
+            seen.add(c.key)
+            cols.append({"key": c.key, "label": c.label.strip() or c.key})
+        row.columns = cols
+    if body.handles is not None:
+        row.handles = body.handles
+    db.commit()
+    return {"columns": list(row.columns or []), "handles": row.handles}
