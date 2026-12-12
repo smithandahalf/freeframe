@@ -273,3 +273,13 @@
     background-color: var(--bg-primary);
   }
 }
+
+/* Phones: a long press on an item opens its menu, so it must not also select
+   the name's text or bring up the browser's own callout (fork). */
+@media (pointer: coarse) {
+  [data-ff-menu-area] {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+}
