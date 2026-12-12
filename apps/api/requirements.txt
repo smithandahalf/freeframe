@@ -45,3 +45,6 @@ kombu==5.7.0
 # already present transitively, but nothing declared it, so a clean rebuild
 # could have dropped it and silently skipped the queue-topology guard.
 pyyaml==6.0.4
+# Reads Avid AAF exports for the music cue sheet and VFX list (fork):
+# services/aaf_import.py. Pure Python, MIT.
+pyaaf2==1.7.1

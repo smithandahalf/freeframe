@@ -21,6 +21,7 @@ from ..models.share import ShareLink, ShareLinkItem, ShareLinkActivity, AssetSha
 from ..models.project import Project, ProjectMember
 from ..models.folder import Folder
 from ..models.metadata import MetadataField, AssetMetadata, Collection, CollectionItem, CollectionShare
+from ..models.editorial import EditImport, MusicCue, MusicSource
 from ..models.branding import ProjectBranding, WatermarkSettings
 from ..models.instance_branding import InstanceBranding
 from ..models.user import User
@@ -287,6 +288,8 @@ def _purge_asset(db, asset_id, counts: PurgeCounts) -> None:
     db.query(Approval).filter(Approval.asset_id == asset_id).delete(synchronize_session=False)
     db.query(AssetMetadata).filter(AssetMetadata.asset_id == asset_id).delete(synchronize_session=False)
     db.query(CollectionItem).filter(CollectionItem.asset_id == asset_id).delete(synchronize_session=False)
+    db.query(MusicCue).filter(MusicCue.asset_id == asset_id).delete(synchronize_session=False)
+    db.query(EditImport).filter(EditImport.asset_id == asset_id).delete(synchronize_session=False)
     for link in db.query(ShareLink).filter(ShareLink.asset_id == asset_id).all():
         _purge_share_link(db, link.id, counts)
     # share-link items in OTHER (multi-asset) links that reference this asset
@@ -356,6 +359,8 @@ def _purge_project(db, project_id, counts: PurgeCounts) -> None:
         db.query(CollectionShare).filter(CollectionShare.collection_id.in_(coll_ids)).delete(synchronize_session=False)
         db.query(CollectionItem).filter(CollectionItem.collection_id.in_(coll_ids)).delete(synchronize_session=False)
     db.query(Collection).filter(Collection.project_id == project_id).delete(synchronize_session=False)
+    db.query(EditImport).filter(EditImport.project_id == project_id).delete(synchronize_session=False)
+    db.query(MusicSource).filter(MusicSource.project_id == project_id).delete(synchronize_session=False)
     branding = db.query(ProjectBranding).filter(ProjectBranding.project_id == project_id).first()
     if branding is not None:
         # Only a logo this project's upload step issued. A row written before

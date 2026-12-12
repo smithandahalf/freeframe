@@ -1,0 +1,142 @@
+'use client'
+
+/**
+ * Music cue sheets from an Avid AAF (fork): types, loading, timecode and the
+ * CSV download. The API reads the AAF (routers/editorial.py); see there for
+ * what each field means.
+ */
+import useSWR from 'swr'
+import { api } from '@/lib/api'
+
+export interface EditTrack {
+  name: string
+  kind: 'sound' | 'picture'
+  muted: boolean
+  clips: number
+  music: boolean
+  vfx: boolean
+}
+
+export interface EditImportSummary {
+  file_name: string
+  sequence_name: string
+  fps: number
+  start_frame: number
+  reels: { reel: number; frame: number }[]
+  tracks: EditTrack[]
+  shot_count: number
+  updated_at: string | null
+}
+
+export interface Cue {
+  id: string
+  cue_number: string
+  reel: number
+  source_name: string
+  record_in: number
+  record_out: number
+  usage: string
+  notes: string
+  needs_review: boolean
+  title: string
+  composer: string
+  publisher: string
+  pro: string
+  license_status: string
+}
+
+export interface CueSheet {
+  import: EditImportSummary | null
+  cues: Cue[]
+}
+
+/** Fields of a cue that can be edited. Title to licence belong to the music
+ *  (every use of it changes); usage and notes to this cue. */
+export type CueEdit = Partial<Pick<Cue, 'usage' | 'notes' | 'title' | 'composer' | 'publisher' | 'pro' | 'license_status'>>
+
+export const USAGES = [
+  ['', '—'],
+  ['BI', 'BI · Background instrumental'],
+  ['BV', 'BV · Background vocal'],
+  ['VI', 'VI · Visual instrumental'],
+  ['VV', 'VV · Visual vocal'],
+  ['MT', 'MT · Main title'],
+  ['ET', 'ET · End title'],
+  ['SRC', 'SRC · Source'],
+] as const
+
+export const LICENCES = ['', 'Cleared', 'Pending', 'Temp', 'Not cleared', 'Original score'] as const
+
+export function useCueSheet(assetId: string | undefined) {
+  const { data, mutate, isLoading, error } = useSWR<CueSheet>(
+    assetId ? `/assets/${assetId}/cue-sheet` : null,
+    (key: string) => api.get<CueSheet>(key),
+  )
+  return { sheet: data, mutate, isLoading, error }
+}
+
+export async function importAaf(assetId: string, file: File): Promise<CueSheet> {
+  const form = new FormData()
+  form.append('file', file)
+  return api.upload<CueSheet>(`/assets/${assetId}/edit-import`, form)
+}
+
+export async function chooseTracks(assetId: string, music: string[], vfx: string[]): Promise<CueSheet> {
+  return api.put<CueSheet>(`/assets/${assetId}/edit-import/tracks`, { music, vfx })
+}
+
+export async function editCue(assetId: string, cueId: string, change: CueEdit): Promise<{ cues: Cue[] }> {
+  return api.patch<{ cues: Cue[] }>(`/assets/${assetId}/cues/${cueId}`, change)
+}
+
+export function timecode(frame: number, fps: number): string {
+  const f = Math.max(0, Math.round(frame))
+  const n = Math.max(1, Math.round(fps))
+  const s = Math.floor(f / n)
+  const pad = (v: number) => String(v).padStart(2, '0')
+  return `${pad(Math.floor(s / 3600))}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}:${pad(f % n)}`
+}
+
+export function duration(frames: number, fps: number): string {
+  const s = Math.round(frames / Math.max(1, fps))
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+}
+
+/**
+ * Where a record frame falls in the video, in seconds. The video's own start
+ * timecode (read from the file) wins; without it, the AAF's sequence start is
+ * taken to be the video's first frame.
+ */
+export function frameToSeconds(
+  frame: number,
+  imp: Pick<EditImportSummary, 'fps' | 'start_frame'>,
+  tcBase?: { fps: number; startFrames: number } | null,
+): number {
+  const fps = tcBase?.fps || imp.fps || 24
+  const start = tcBase ? tcBase.startFrames : imp.start_frame
+  return Math.max(0, (frame - start) / fps)
+}
+
+export function downloadCueSheetCsv(name: string, sheet: CueSheet) {
+  const fps = sheet.import?.fps || 24
+  const rows = [
+    ['Cue', 'Reel', 'Title', 'Composer', 'Publisher', 'PRO', 'Usage', 'In', 'Out', 'Duration', 'Licence', 'Source', 'Notes'],
+    ...sheet.cues.map((c) => [
+      c.cue_number, String(c.reel), c.title, c.composer, c.publisher, c.pro, c.usage,
+      timecode(c.record_in, fps), timecode(c.record_out, fps), duration(c.record_out - c.record_in, fps),
+      c.license_status, c.source_name, c.notes,
+    ]),
+  ]
+  const csv = rows.map((r) => r.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n')
+  const blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `${name.replace(/\.[^.]+$/, '')} cue sheet.csv`
+  document.body.appendChild(a)
+  a.click()
+  setTimeout(() => {
+    a.remove()
+    URL.revokeObjectURL(url)
+  }, 0)
+}

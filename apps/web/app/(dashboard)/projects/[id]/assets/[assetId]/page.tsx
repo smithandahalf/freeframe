@@ -15,6 +15,7 @@ import { AnnotationOverlay } from '@/components/review/annotation-overlay'
 import { CommentPanel } from '@/components/review/comment-panel'
 import { CommentInput } from '@/components/review/comment-input'
 import { VersionSwitcher } from '@/components/review/version-switcher'
+import { CuePanel } from '@/components/editorial/cue-panel'
 import { TranscriptPanel, CaptionsOverlay } from '@/components/review/transcript-panel'
 import { AssetFieldsEditor } from '@/components/projects/asset-fields-editor'
 import { SeenBy } from '@/components/review/seen-by'
@@ -101,7 +102,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
   )
   const workerOnline = (q: 'transcoding' | 'transcoding_b') => workerStatus?.[q]?.online
   const [annotationData, setAnnotationData] = useState<Record<string, unknown> | null>(null)
-  const [activeTab, setActiveTab] = useState<'comments' | 'fields' | 'transcript'>('comments')
+  const [activeTab, setActiveTab] = useState<'comments' | 'fields' | 'transcript' | 'cues'>('comments')
   // Open on a desktop-width viewport, closed on a phone. A 360px sidebar on a
   // 390px screen left roughly 30px for the video (#331). The share screen has
   // always done this; the project page never did.
@@ -323,6 +324,15 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
       setActiveAnnotation((target as any).annotation.drawing_data)
     }
   }, [comments, searchParams, seekTo, setFocusedCommentId, setActiveAnnotation])
+
+  // Deep-link to a moment (?t=seconds), e.g. from the cue sheet page.
+  const timeLinkApplied = useRef(false)
+  useEffect(() => {
+    const t = Number(searchParams.get('t'))
+    if (timeLinkApplied.current || !currentVersion || !Number.isFinite(t) || t <= 0) return
+    timeLinkApplied.current = true
+    seekTo(t, true)
+  }, [searchParams, currentVersion, seekTo])
 
   // Version-compare overlay: driven entirely by the ?compare= URL param so it
   // survives refresh/deep-link (?right= names the right pane, see ReviewPage).
@@ -570,6 +580,19 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
               )}
             >
               Transcript
+            </button>
+          )}
+          {hasTimeline && (
+            <button
+              onClick={() => setActiveTab('cues')}
+              className={cn(
+                'flex-1 py-1.5 text-[13px] font-medium rounded-md transition-all',
+                activeTab === 'cues'
+                  ? 'bg-bg-hover text-text-primary shadow-sm'
+                  : 'text-text-tertiary hover:text-text-secondary',
+              )}
+            >
+              Cues
             </button>
           )}
         </div>
@@ -834,7 +857,15 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
       canRequest={canDeleteVersion}
     />
   ) : null
-  const sidePanelBody = activeTab === 'transcript' && transcriptBody ? transcriptBody : fieldsBody
+  const cuesBody = hasTimeline ? (
+    <CuePanel assetId={asset.id} projectId={asset.project_id} canEdit={canDeleteVersion} />
+  ) : null
+  const sidePanelBody =
+    activeTab === 'transcript' && transcriptBody
+      ? transcriptBody
+      : activeTab === 'cues' && cuesBody
+        ? cuesBody
+        : fieldsBody
 
 
   return (

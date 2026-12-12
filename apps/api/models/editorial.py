@@ -1,0 +1,87 @@
+"""Editorial data read from an Avid AAF (fork): music cues and VFX shots.
+
+`EditImport` keeps what the last AAF said about one video (its reel breaks,
+tracks, every music use and every VFX label), so choosing other tracks
+rebuilds the cue sheet without uploading the file again. `MusicCue` rows are
+the cue sheet itself. `MusicSource` holds what someone typed about a piece of
+music (title, composer, publisher…) once per project, so every use of it, in
+this cut and the next, shows the same details.
+"""
+import uuid
+from datetime import datetime
+from typing import Optional
+
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, func
+from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.orm import Mapped, mapped_column
+
+try:
+    from ..database import Base
+except ImportError:
+    from database import Base
+
+
+class EditImport(Base):
+    __tablename__ = "edit_imports"
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    asset_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("assets.id", ondelete="CASCADE"), nullable=False, unique=True,
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True,
+    )
+    file_name: Mapped[str] = mapped_column(String(500), nullable=False)
+    sequence_name: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    fps: Mapped[int] = mapped_column(Integer, nullable=False, default=24)
+    #: The sequence's first frame as a frame count (01:00:00:00 at 24 fps is 86400).
+    start_frame: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    #: [{"reel": 2, "frame": 108259}], from locators named R1, R2…
+    reels: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    #: [{"name": "MX 01", "kind": "sound", "muted": false, "clips": 12, "music": true, "vfx": false}]
+    tracks: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    #: [{"track": "MX 01", "source": "…", "in": 86400, "out": 87600}]
+    uses: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    #: [{"track": "VFX ID", "text": "DDD_001_010", "in": …, "out": …}]
+    shots: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    created_by: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class MusicSource(Base):
+    __tablename__ = "music_sources"
+    __table_args__ = (UniqueConstraint("project_id", "source_name", name="uq_music_sources_project_source"),)
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True,
+    )
+    #: The name the AAF gives the music (the clip's source), the key.
+    source_name: Mapped[str] = mapped_column(String(500), nullable=False)
+    title: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    composer: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    publisher: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    pro: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    license_status: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class MusicCue(Base):
+    __tablename__ = "music_cues"
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    asset_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("assets.id", ondelete="CASCADE"), nullable=False, index=True,
+    )
+    cue_number: Mapped[str] = mapped_column(String(20), nullable=False)
+    reel: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    source_name: Mapped[str] = mapped_column(String(500), nullable=False)
+    record_in: Mapped[int] = mapped_column(Integer, nullable=False)
+    record_out: Mapped[int] = mapped_column(Integer, nullable=False)
+    #: BI (background instrumental), BV, VI, VV, MT, ET… free text.
+    usage: Mapped[str] = mapped_column(String(50), nullable=False, default="")
+    notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: The AAF gave no real music name (a mixdown or a sub-sequence).
+    needs_review: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)

@@ -283,3 +283,13 @@
     -webkit-touch-callout: none;
   }
 }
+
+/* The cue sheet prints on its own, dark text on white (fork). */
+@media print {
+  body * { visibility: hidden; }
+  .ff-cue-sheet, .ff-cue-sheet * { visibility: visible; }
+  .ff-cue-sheet { position: absolute !important; inset: 0 auto auto 0 !important; overflow: visible !important; background: #fff !important; }
+  .ff-cue-sheet, .ff-cue-sheet * { color: #000 !important; background: transparent !important; border-color: #bbb !important; }
+  .ff-cue-sheet select { appearance: none; }
+  @page { size: landscape; margin: 12mm; }
+}

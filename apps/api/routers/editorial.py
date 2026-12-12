@@ -1,0 +1,293 @@
+"""Music cue sheets from an Avid AAF (fork).
+
+POST  /assets/{asset_id}/edit-import          upload an AAF (replaces the last one)
+GET   /assets/{asset_id}/cue-sheet            the import summary and the cues
+PUT   /assets/{asset_id}/edit-import/tracks   choose the music and VFX tracks
+PATCH /assets/{asset_id}/cues/{cue_id}        edit a cue (and its music's details)
+GET   /assets/{asset_id}/cue-sheet.csv        export
+
+Reading the file and building the cues is in services/aaf_import.py. What is
+typed about a piece of music lives in `music_sources`, once per project, so it
+carries to every use and to the next cut's import.
+"""
+import csv
+import io
+import os
+import tempfile
+import uuid
+from typing import Optional
+
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi.responses import Response
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from ..database import get_db
+from ..middleware.auth import get_current_user
+from ..models.asset import Asset
+from ..models.editorial import EditImport, MusicCue, MusicSource
+from ..models.project import ProjectRole
+from ..models.user import User
+from ..services import aaf_import
+from ..services.permissions import require_asset_access, require_project_role
+
+router = APIRouter(tags=["editorial"])
+
+MAX_AAF_BYTES = 200 * 1024 * 1024
+SOURCE_FIELDS = ("title", "composer", "publisher", "pro", "license_status")
+
+
+def _asset(db: Session, asset_id: uuid.UUID, user: User, editor: bool = False) -> Asset:
+    asset = db.query(Asset).filter(Asset.id == asset_id, Asset.deleted_at.is_(None)).first()
+    if not asset:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Asset not found")
+    if editor:
+        require_project_role(db, asset.project_id, user, ProjectRole.editor)
+    else:
+        require_asset_access(db, asset, user)
+    return asset
+
+
+def _sources_for(db: Session, project_id: uuid.UUID, names: set[str]) -> dict[str, MusicSource]:
+    if not names:
+        return {}
+    rows = db.query(MusicSource).filter(
+        MusicSource.project_id == project_id, MusicSource.source_name.in_(list(names)),
+    ).all()
+    return {r.source_name: r for r in rows}
+
+
+def _rebuild(db: Session, asset: Asset, imp: EditImport) -> None:
+    """Make the cue sheet again from the stored import and the tracks chosen.
+    Usage and notes typed on a cue carry over to the same use of the same
+    music (its first, second… use) in the new list."""
+    music = [t["name"] for t in imp.tracks if t.get("music")]
+    cues = aaf_import.build_cues(imp.uses or [], imp.reels or [], music)
+
+    kept: dict[tuple[str, int], MusicCue] = {}
+    seen: dict[str, int] = {}
+    for old in db.query(MusicCue).filter(MusicCue.asset_id == asset.id).order_by(MusicCue.position).all():
+        n = seen.get(old.source_name, 0)
+        seen[old.source_name] = n + 1
+        kept[(old.source_name, n)] = old
+    db.query(MusicCue).filter(MusicCue.asset_id == asset.id).delete(synchronize_session=False)
+
+    known = _sources_for(db, asset.project_id, {c["source_name"] for c in cues})
+    seen = {}
+    for c in cues:
+        name = c["source_name"]
+        n = seen.get(name, 0)
+        seen[name] = n + 1
+        before = kept.get((name, n))
+        db.add(MusicCue(
+            asset_id=asset.id,
+            usage=before.usage if before else "",
+            notes=before.notes if before else "",
+            **c,
+        ))
+        if name not in known:
+            src = MusicSource(project_id=asset.project_id, source_name=name, title=aaf_import.clean_title(name))
+            db.add(src)
+            known[name] = src
+    db.flush()
+
+
+def _summary(imp: Optional[EditImport]) -> Optional[dict]:
+    if imp is None:
+        return None
+    return {
+        "file_name": imp.file_name,
+        "sequence_name": imp.sequence_name,
+        "fps": imp.fps,
+        "start_frame": imp.start_frame,
+        "reels": imp.reels or [],
+        "tracks": imp.tracks or [],
+        "shot_count": len(imp.shots or []),
+        "updated_at": imp.updated_at.isoformat() if imp.updated_at else None,
+    }
+
+
+def _cue_rows(db: Session, asset: Asset) -> list[dict]:
+    cues = db.query(MusicCue).filter(MusicCue.asset_id == asset.id).order_by(MusicCue.position).all()
+    sources = _sources_for(db, asset.project_id, {c.source_name for c in cues})
+    out = []
+    for c in cues:
+        s = sources.get(c.source_name)
+        out.append({
+            "id": str(c.id),
+            "cue_number": c.cue_number,
+            "reel": c.reel,
+            "source_name": c.source_name,
+            "record_in": c.record_in,
+            "record_out": c.record_out,
+            "usage": c.usage,
+            "notes": c.notes,
+            "needs_review": c.needs_review,
+            **{f: (getattr(s, f) if s else "") for f in SOURCE_FIELDS},
+        })
+    return out
+
+
+@router.post("/assets/{asset_id}/edit-import")
+async def import_aaf(
+    asset_id: uuid.UUID,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Read an AAF exported from Avid for this video. Replaces the last import;
+    the music details typed so far stay, and so do the track choices for
+    tracks with the same names."""
+    asset = _asset(db, asset_id, current_user, editor=True)
+    fd, path = tempfile.mkstemp(suffix=".aaf")
+    try:
+        size = 0
+        with os.fdopen(fd, "wb") as out:
+            while chunk := await file.read(1024 * 1024):
+                size += len(chunk)
+                if size > MAX_AAF_BYTES:
+                    raise HTTPException(status_code=413, detail="That AAF is too large (200 MB at most). Export it without media.")
+                out.write(chunk)
+        try:
+            data = aaf_import.read_aaf(path)
+        except aaf_import.AafError as err:
+            raise HTTPException(status_code=422, detail=str(err))
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+    imp = db.query(EditImport).filter(EditImport.asset_id == asset.id).first()
+    previous = {t["name"]: t for t in (imp.tracks if imp else [])}
+    music_default = set(aaf_import.default_music_tracks(data.tracks))
+    vfx_default = set(aaf_import.default_vfx_tracks(data.tracks, data.shots))
+    tracks = []
+    for t in data.tracks:
+        prev = previous.get(t["name"])
+        tracks.append({
+            **t,
+            "music": prev["music"] if prev else t["name"] in music_default,
+            "vfx": prev["vfx"] if prev else t["name"] in vfx_default,
+        })
+    if imp is None:
+        imp = EditImport(asset_id=asset.id, project_id=asset.project_id, created_by=current_user.id)
+        db.add(imp)
+    imp.file_name = (file.filename or "edit.aaf")[:500]
+    imp.sequence_name = data.sequence_name[:500]
+    imp.fps = data.fps
+    imp.start_frame = data.start_frame
+    imp.reels = data.reels
+    imp.tracks = tracks
+    imp.uses = data.uses
+    imp.shots = data.shots
+    db.flush()
+    _rebuild(db, asset, imp)
+    db.commit()
+    db.refresh(imp)
+    return {"import": _summary(imp), "cues": _cue_rows(db, asset)}
+
+
+@router.get("/assets/{asset_id}/cue-sheet")
+def get_cue_sheet(
+    asset_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    asset = _asset(db, asset_id, current_user)
+    imp = db.query(EditImport).filter(EditImport.asset_id == asset.id).first()
+    return {"import": _summary(imp), "cues": _cue_rows(db, asset) if imp else []}
+
+
+class TrackChoice(BaseModel):
+    music: list[str] = Field(default_factory=list)
+    vfx: list[str] = Field(default_factory=list)
+
+
+@router.put("/assets/{asset_id}/edit-import/tracks")
+def choose_tracks(
+    asset_id: uuid.UUID,
+    body: TrackChoice,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    asset = _asset(db, asset_id, current_user, editor=True)
+    imp = db.query(EditImport).filter(EditImport.asset_id == asset.id).first()
+    if imp is None:
+        raise HTTPException(status_code=404, detail="Import an AAF first")
+    music, vfx = set(body.music), set(body.vfx)
+    imp.tracks = [{**t, "music": t["name"] in music, "vfx": t["name"] in vfx} for t in imp.tracks]
+    db.flush()
+    _rebuild(db, asset, imp)
+    db.commit()
+    db.refresh(imp)
+    return {"import": _summary(imp), "cues": _cue_rows(db, asset)}
+
+
+class CueEdit(BaseModel):
+    usage: Optional[str] = Field(default=None, max_length=50)
+    notes: Optional[str] = Field(default=None, max_length=5000)
+    title: Optional[str] = Field(default=None, max_length=500)
+    composer: Optional[str] = Field(default=None, max_length=500)
+    publisher: Optional[str] = Field(default=None, max_length=500)
+    pro: Optional[str] = Field(default=None, max_length=200)
+    license_status: Optional[str] = Field(default=None, max_length=100)
+
+
+@router.patch("/assets/{asset_id}/cues/{cue_id}")
+def edit_cue(
+    asset_id: uuid.UUID,
+    cue_id: uuid.UUID,
+    body: CueEdit,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Usage and notes belong to this cue. Title, composer, publisher, PRO and
+    licence belong to the music, so they change on every use of it."""
+    asset = _asset(db, asset_id, current_user, editor=True)
+    cue = db.query(MusicCue).filter(MusicCue.id == cue_id, MusicCue.asset_id == asset.id).first()
+    if cue is None:
+        raise HTTPException(status_code=404, detail="Cue not found")
+    if body.usage is not None:
+        cue.usage = body.usage.strip()
+    if body.notes is not None:
+        cue.notes = body.notes
+    changes = {f: getattr(body, f) for f in SOURCE_FIELDS if getattr(body, f) is not None}
+    if changes:
+        src = _sources_for(db, asset.project_id, {cue.source_name}).get(cue.source_name)
+        if src is None:
+            src = MusicSource(project_id=asset.project_id, source_name=cue.source_name)
+            db.add(src)
+        for f, v in changes.items():
+            setattr(src, f, v.strip())
+    db.commit()
+    return {"cues": _cue_rows(db, asset)}
+
+
+@router.get("/assets/{asset_id}/cue-sheet.csv")
+def export_cue_sheet(
+    asset_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    asset = _asset(db, asset_id, current_user)
+    imp = db.query(EditImport).filter(EditImport.asset_id == asset.id).first()
+    if imp is None:
+        raise HTTPException(status_code=404, detail="No cue sheet yet")
+    fps = imp.fps or 24
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["Cue", "Reel", "Title", "Composer", "Publisher", "PRO", "Usage", "In", "Out", "Duration", "Licence", "Source", "Notes"])
+    for c in _cue_rows(db, asset):
+        secs = round((c["record_out"] - c["record_in"]) / fps)
+        w.writerow([
+            c["cue_number"], c["reel"], c["title"], c["composer"], c["publisher"], c["pro"], c["usage"],
+            aaf_import.timecode(c["record_in"], fps), aaf_import.timecode(c["record_out"], fps),
+            f"{secs // 60}:{secs % 60:02d}", c["license_status"], c["source_name"], c["notes"],
+        ])
+    name = (asset.name or "cue-sheet").rsplit(".", 1)[0]
+    return Response(
+        content=buf.getvalue(),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{name} cue sheet.csv"'},
+    )
