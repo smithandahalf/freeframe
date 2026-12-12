@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# ============================================================
+# nas-update-watch.sh - run the update FreeFrame's "Update now" asked for
+# ============================================================
+# Set up once in DSM: Control Panel > Task Scheduler > Create >
+# Scheduled Task > User-defined script.
+#   User:     root
+#   Schedule: daily, repeat every 1 minute (or every 5) all day
+#   Script:   bash /volume1/docker/freeframe/deploy/nas-update-watch.sh
+#
+# Each run: notes that it looked (heartbeat.json). If the app left
+# update-requests/request.json, it runs ./nas-update.sh with the output in
+# update-requests/update.log and the state in status.json, which the app
+# shows. One update at a time. Files git changes go back to the folder's
+# owner, so running ./nas-update.sh by hand still works afterwards.
+# ============================================================
+set -uo pipefail
+
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
+DIR="$REPO/update-requests"
+mkdir -p "$DIR" && chmod 777 "$DIR"
+now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+printf '{"at":"%s"}\n' "$(now)" > "$DIR/heartbeat.json"
+chmod 666 "$DIR/heartbeat.json"
+
+[ -f "$DIR/request.json" ] || exit 0
+exec 9>"$DIR/.lock"
+flock -n 9 || exit 0
+
+BRANCH="$(sed -n 's/.*"branch"[^"]*"\([^"]*\)".*/\1/p' "$DIR/request.json")"
+case "$BRANCH" in ""|*[!A-Za-z0-9._/-]*) BRANCH=main ;; esac
+mv "$DIR/request.json" "$DIR/.request.running"
+
+STARTED="$(now)"
+status() { printf '{"state":"%s","branch":"%s","started_at":"%s","finished_at":%s,"commit":"%s"}\n' \
+  "$1" "$BRANCH" "$STARTED" "$2" "$3" > "$DIR/status.json"; chmod 666 "$DIR/status.json"; }
+status running null ""
+: > "$DIR/update.log"; chmod 666 "$DIR/update.log"
+
+OWNER="$(stat -c %u:%g "$REPO")"
+# Root runs git here; let it work in a folder another user owns.
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$REPO"
+
+cd "$REPO"
+if ./nas-update.sh "$BRANCH" >> "$DIR/update.log" 2>&1; then STATE=done; else STATE=failed; fi
+COMMIT="$(git rev-parse --short HEAD 2>/dev/null || true)"
+
+# Give back what git wrote to the folder's owner.
+chown -R "$OWNER" .git 2>/dev/null || true
+git ls-files -z | xargs -0 -r chown -h "$OWNER" 2>/dev/null || true
+
+status "$STATE" "\"$(now)\"" "$COMMIT"
+rm -f "$DIR/.request.running"

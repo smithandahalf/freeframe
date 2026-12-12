@@ -6,7 +6,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { Users, Plus, X, Shield, Link2, Check, Send } from "lucide-react";
 import { cn, copyToClipboard } from "@/lib/utils";
 import { withBasePath } from "@/lib/base-path";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -594,6 +594,112 @@ export default function InstancePage() {
 }
 
 
+type UpdateState = {
+  available: boolean
+  pending: { requested_at: string; by: string } | false | null
+  status: { state: 'running' | 'done' | 'failed'; started_at: string; finished_at: string | null; commit: string } | null
+  log: string[]
+  watcher_seen_at?: string | null
+  watcher_recent?: boolean
+}
+
+/** "Update now" (fork): leaves a request the NAS task picks up, then shows
+ *  its progress, the log, and when FreeFrame is back. */
+function UpdateNow({ behind }: { behind: boolean }) {
+  const [asked, setAsked] = React.useState(false)
+  const [error, setError] = React.useState<string | null>(null)
+  const [showLog, setShowLog] = React.useState(false)
+  const { data: st, error: loadError, mutate: reload } = useSWR<UpdateState>(
+    "/admin/update",
+    (k: string) => api.get<UpdateState>(k),
+    {
+      // Every 3 s while an update is waiting or running, and while the server
+      // is away restarting after one.
+      refreshInterval: (latest) =>
+        latest?.pending || latest?.status?.state === "running" || asked ? 3000 : 0,
+      shouldRetryOnError: true,
+      errorRetryInterval: 3000,
+    },
+  )
+  const offline = !!loadError
+  const busy = !!st?.pending || st?.status?.state === "running"
+
+  if (!st || typeof st !== "object" || Array.isArray(st)) return null
+  const seen = st.watcher_seen_at ? new Date(st.watcher_seen_at) : null
+  const watcherOk = !!st.watcher_recent
+  const log = Array.isArray(st.log) ? st.log : []
+  const finished = st.status?.state === "done" || st.status?.state === "failed"
+
+  return (
+    <div className="mt-4 rounded-md border border-border-default bg-bg-primary/40 p-3 text-xs">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-medium text-text-primary">Update this server</span>
+        <span className="flex-1 text-text-tertiary">
+          {!st.available
+            ? "Not set up yet: add the NAS task below, then run one update by hand."
+            : offline && asked
+              ? "FreeFrame is restarting with the update…"
+              : st.pending
+                ? `Waiting for the NAS to pick it up${watcherOk ? "" : " (its task hasn't checked in lately)"}…`
+                : st.status?.state === "running"
+                  ? "Updating: pulling, rebuilding and restarting (a few minutes)…"
+                  : st.status?.state === "done"
+                    ? `Last update finished ${st.status.finished_at ? new Date(st.status.finished_at).toLocaleString() : ""} · ${st.status.commit}`
+                    : st.status?.state === "failed"
+                      ? "The last update stopped (the running version was left as it was). See the log."
+                      : watcherOk
+                        ? `The NAS task last checked in ${seen!.toLocaleTimeString()}.`
+                        : "The NAS task hasn't checked in yet."}
+        </span>
+        {st.available && (
+          <button
+            type="button"
+            disabled={busy || (asked && offline)}
+            onClick={async () => {
+              setError(null)
+              if (!window.confirm("Update FreeFrame to the newest version now? It restarts for a minute or two when it's done.")) return
+              try {
+                await reload(await api.post<UpdateState>("/admin/update", {}), { revalidate: false })
+                setAsked(true)
+              } catch (err) {
+                setError(err instanceof ApiError ? err.detail : "Couldn't ask for an update")
+              }
+            }}
+            className={`h-7 rounded px-2.5 text-xs font-medium disabled:opacity-50 ${behind ? "bg-accent text-text-inverse" : "border border-border-default bg-bg-tertiary text-text-primary hover:bg-bg-hover"}`}
+          >
+            {busy ? "Updating…" : "Update now"}
+          </button>
+        )}
+        {finished && st.status?.state === "done" && asked && (
+          <button type="button" onClick={() => window.location.reload()} className="h-7 rounded bg-accent/15 px-2.5 text-xs font-medium text-accent">
+            Reload
+          </button>
+        )}
+        {log.length > 0 && (
+          <button type="button" onClick={() => setShowLog((v) => !v)} className="text-accent hover:underline">
+            {showLog ? "Hide log" : "Log"}
+          </button>
+        )}
+      </div>
+      {error && <p className="mt-2 text-status-error">{error}</p>}
+      {showLog && (
+        <pre className="mt-2 max-h-64 overflow-auto rounded bg-bg-primary p-2 text-[11px] text-text-secondary">{log.join("\n")}</pre>
+      )}
+      {!st.available || !watcherOk ? (
+        <div className="mt-2 space-y-1 text-text-tertiary">
+          <p>
+            Once, in DSM: Control Panel › Task Scheduler › Create › Scheduled Task › User-defined script. User{" "}
+            <span className="font-medium text-text-secondary">root</span>; schedule daily, repeating every minute (or every 5) all
+            day; script:
+          </p>
+          <pre className="overflow-x-auto rounded bg-bg-primary p-2 text-[11px] text-text-primary">bash /volume1/docker/freeframe/deploy/nas-update-watch.sh</pre>
+          <p>Then run ./nas-update.sh once by hand so the API can see the requests folder.</p>
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
 function VersionUpdatesCard() {
   const [data, setData] = React.useState<{
     status?: string;
@@ -716,6 +822,8 @@ function VersionUpdatesCard() {
           )}
         </div>
       )}
+
+      <UpdateNow behind={(data?.aheadBy ?? 0) > 0} />
 
       {showCmds && (
         <div className="mt-4 space-y-3 border-t border-border-default pt-3 text-xs">

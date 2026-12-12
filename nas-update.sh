@@ -62,7 +62,7 @@ if grep -qE '^LIVE_ENABLED=(true|1|yes)$' .env.prod; then LIVE_FILE=docker-compo
 # The watch folder only when an inbox is named (see docker-compose.watch.yml).
 WATCH_FILE=""
 if grep -qE '^WATCH_FOLDER_HOST=.+' .env.prod; then WATCH_FILE=docker-compose.watch.yml; fi
-for f in docker-compose.yml docker-compose.storage.yml docker-compose.backup.yml $LIVE_FILE $WATCH_FILE docker-compose.override.yml; do
+for f in docker-compose.yml docker-compose.storage.yml docker-compose.backup.yml docker-compose.update.yml $LIVE_FILE $WATCH_FILE docker-compose.override.yml; do
   if [ -f "$f" ]; then
     COMPOSE+=(-f "$f")
   elif [ "$f" = docker-compose.yml ]; then
@@ -105,6 +105,9 @@ git log --oneline -1
 # Folders the containers write into. Synology's Docker refuses to start a
 # container whose bind-mount source is missing rather than creating it.
 mkdir -p backups/db 2>/dev/null || sudo mkdir -p backups/db
+# Update from the app (fork): the folder the API leaves requests in.
+mkdir -p update-requests 2>/dev/null || sudo mkdir -p update-requests
+chmod 777 update-requests 2>/dev/null || sudo chmod 777 update-requests
 
 say "Making the source readable to the containers"
 if ! chmod -R a+rX apps packages live deploy 2>/dev/null; then
