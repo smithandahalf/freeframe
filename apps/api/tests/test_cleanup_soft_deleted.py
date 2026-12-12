@@ -470,6 +470,7 @@ def test_gc_covers_all_inbound_fks_to_purged_tables():
         ("edit_import_snapshots", "version_id"),
         ("title_lists", "project_id"), ("title_list_versions", "project_id"),
         ("screenplays", "project_id"),
+        ("tracker_links", "project_id"), ("tracker_links", "asset_id"), ("tracker_changes", "project_id"),
     }
 
     inbound = set()

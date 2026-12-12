@@ -151,6 +151,11 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
           </Link>
           <div className="flex-1" />
           <CutPicker projectId={projectId} assetId={assetId} page="cue-sheet" selected={cutId} />
+          {(role === 'owner' || role === 'editor') && (
+            <Link href={`/projects/${projectId}/tracker-links`} className="text-sm text-accent hover:underline">
+              Share trackers
+            </Link>
+          )}
           {canEdit && (
             <ImportAafButton assetId={assetId} hasImport={!!imp} onDone={(s) => void mutate(s, { revalidate: false })} />
           )}
