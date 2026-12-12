@@ -435,3 +435,94 @@ async def import_titles(
         raw = await run_in_threadpool(_ask, TIDY_SYSTEM, "", "TEXT:\n" + text, 16000)
         return {"sections": tidy_sections(raw), "ai": True, "chars": len(text)}
     return {"sections": plain_sections(text), "ai": False, "chars": len(text)}
+
+
+
+# ── Inspiration from a reference page (fork) ───────────────────────────────
+
+INSPIRE_SYSTEM = LOOKS_SYSTEM + """
+You get the text of a reference page (often a Fonts In Use entry or an
+article about a film's titles: the typefaces it names, the film, the
+designer). Make looks in that spirit using ONLY the fonts listed above:
+pick the closest match to each typeface named (e.g. Futura -> Jost,
+Helvetica -> Inter, Trajan -> Cinzel, Garamond -> EB Garamond, Didot ->
+Playfair Display, condensed grotesques -> Oswald or Archivo Narrow).
+Name each look after what inspired it (e.g. "Futura, after Moonrise
+Kingdom") and add "note": one line on what you matched to what."""
+
+_BLOCKED_NETS = None
+
+
+def _public_url(url: str) -> str:
+    """Only https pages on the public internet (no local network)."""
+    import ipaddress
+    import socket
+    from urllib.parse import urlparse
+
+    u = urlparse(url.strip())
+    if u.scheme != "https" or not u.hostname:
+        raise HTTPException(status_code=422, detail="Paste an https:// link to a page")
+    try:
+        infos = socket.getaddrinfo(u.hostname, 443)
+    except OSError:
+        raise HTTPException(status_code=422, detail="That site couldn't be found")
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0])
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+            raise HTTPException(status_code=422, detail="That link points inside a private network")
+    return url.strip()
+
+
+def page_text(html: str, limit: int = 12_000) -> str:
+    """The readable text of a page: title, description and body text."""
+    import html as htmllib
+
+    title = re.search(r"<title[^>]*>(.*?)</title>", html, re.S | re.I)
+    desc = re.search(r'<meta[^>]+(?:name|property)=["\'](?:og:)?description["\'][^>]+content=["\']([^"\']+)', html, re.I)
+    body = re.sub(r"(?is)<(script|style|noscript|svg|nav|footer|header)[^>]*>.*?</\1>", " ", html)
+    body = re.sub(r"(?s)<[^>]+>", " ", body)
+    body = re.sub(r"\s+", " ", htmllib.unescape(body)).strip()
+    parts = [htmllib.unescape(title.group(1).strip()) if title else "", htmllib.unescape(desc.group(1)) if desc else "", body]
+    return "\n".join(p for p in parts if p)[:limit]
+
+
+class InspireRequest(BaseModel):
+    url: str = Field(min_length=8, max_length=2000)
+    count: int = Field(default=3, ge=1, le=6)
+
+
+@router.post("/projects/{project_id}/titles/ai/inspire")
+def ai_inspire(
+    project_id: uuid.UUID, body: InspireRequest,
+    db: Session = Depends(get_db), current_user: User = Depends(get_current_user),
+):
+    """Looks inspired by a reference page (a Fonts In Use entry, an article
+    on a film's titles), drawn with the fonts this app has."""
+    import httpx
+
+    require_project_role(db, project_id, current_user, ProjectRole.editor)
+    _ai_or_503()
+    url = _public_url(body.url)
+    try:
+        res = httpx.get(url, follow_redirects=False, timeout=20,
+                        headers={"User-Agent": "FreeFrame titles inspiration (self-hosted)"})
+    except httpx.HTTPError:
+        raise HTTPException(status_code=502, detail="Couldn't reach that page")
+    if res.status_code in (301, 302, 303, 307, 308) and res.headers.get("location", "").startswith("https://"):
+        url = _public_url(res.headers["location"])
+        try:
+            res = httpx.get(url, follow_redirects=False, timeout=20)
+        except httpx.HTTPError:
+            raise HTTPException(status_code=502, detail="Couldn't reach that page")
+    if res.status_code != 200 or "html" not in res.headers.get("content-type", ""):
+        raise HTTPException(status_code=422, detail="That page couldn't be read")
+    text = page_text(res.text)
+    raw = _ask(INSPIRE_SYSTEM, "", f"Make {body.count} looks.\nPAGE ({url}):\n{text}", max_tokens=4000)
+    looks = []
+    for l in (raw.get("looks") or [])[: body.count]:
+        if isinstance(l, dict):
+            look = tidy_look(l)
+            look["note"] = str(l.get("note") or "")[:200]
+            look["source"] = url
+            looks.append(look)
+    return {"looks": looks}

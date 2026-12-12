@@ -16,7 +16,7 @@ import * as Popover from '@radix-ui/react-popover'
 import * as Dialog from '@radix-ui/react-dialog'
 import {
   AlertTriangle, ArrowDown, ArrowLeft, ArrowUp, Check, ChevronDown, Download, Film, History, Loader2, Palette,
-  Play, Plus, Printer, RotateCcw, Sparkles, Trash2, Wand2, X,
+  Play, Plus, Printer, Redo2, RotateCcw, Shuffle, Sparkles, Trash2, Undo2, Wand2, X,
 } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import { effectiveProjectRole } from '@/lib/project-role'
@@ -26,7 +26,7 @@ import { useAiStatus } from '@/components/review/smart-cleanup'
 import { useEditHistory, cutLabel, type CutInfo } from '@/lib/edit-history'
 import {
   DEFAULT_LOOK, FONTS, SECTION_KINDS, canvasBlob, defaultLook, downloadBlob, drawCard, drawCrawl, fontsReady, linkTitleFonts,
-  lookFor, newId, safeName, saveTitles, titlesKey, zip,
+  lookFor, newId, randomLook, safeName, saveTitles, titlesKey, zip,
   type Look, type TitleItem, type TitleSection, type TitlesDoc, type TitlesState, type TitleVersion,
 } from '@/lib/titles'
 import { cn } from '@/lib/utils'
@@ -104,8 +104,16 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
     }
   }
 
+  // Undo / redo of the whole list (fork): up to 100 steps this session.
+  const undoStack = React.useRef<TitlesDoc[]>([])
+  const redoStack = React.useRef<TitlesDoc[]>([])
+  const [counts, setCounts] = React.useState({ undo: 0, redo: 0 })
   const change = (fn: (d: TitlesDoc) => TitlesDoc) => {
     if (!canEdit || !doc) return
+    undoStack.current.push(doc)
+    if (undoStack.current.length > 100) undoStack.current.shift()
+    redoStack.current = []
+    setCounts({ undo: undoStack.current.length, redo: 0 })
     setDoc(fn(doc))
     setSaving('pending')
     if (timer.current) clearTimeout(timer.current)
@@ -114,6 +122,31 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
   React.useEffect(() => () => {
     if (timer.current) clearTimeout(timer.current)
   }, [])
+  const step = (back: boolean) => {
+    if (!canEdit || !doc) return
+    const from = back ? undoStack.current : redoStack.current
+    const to = back ? redoStack.current : undoStack.current
+    const prev = from.pop()
+    if (!prev) return
+    to.push(doc)
+    setCounts({ undo: undoStack.current.length, redo: redoStack.current.length })
+    setDoc(prev)
+    setSaving('pending')
+    if (timer.current) clearTimeout(timer.current)
+    timer.current = setTimeout(() => void flush(), 800)
+  }
+  // ⌘/Ctrl+Z and ⌘/Ctrl+Shift+Z outside text fields (they keep their own undo).
+  React.useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'z') return
+      const t = e.target as HTMLElement
+      if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable) return
+      e.preventDefault()
+      step(!e.shiftKey)
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  })
 
   const reloadFromServer = async () => {
     const fresh = await mutate()
@@ -292,6 +325,18 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
             <ArrowLeft className="h-4 w-4" /> {project?.name ?? 'Project'}
           </Link>
           <div className="flex-1" />
+          {canEdit && (
+            <span className="flex items-center">
+              <button type="button" onClick={() => step(true)} disabled={!counts.undo} title="Undo (⌘Z)" aria-label="Undo"
+                className="rounded-md p-1.5 text-text-secondary hover:bg-white/10 disabled:opacity-30">
+                <Undo2 className="h-4 w-4" />
+              </button>
+              <button type="button" onClick={() => step(false)} disabled={!counts.redo} title="Redo (⇧⌘Z)" aria-label="Redo"
+                className="rounded-md p-1.5 text-text-secondary hover:bg-white/10 disabled:opacity-30">
+                <Redo2 className="h-4 w-4" />
+              </button>
+            </span>
+          )}
           <SaveState state={saving} onReload={reloadFromServer} />
           <VersionsMenu
             projectId={projectId}
@@ -557,6 +602,23 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
                       <Plus className="h-3 w-3" /> New look
                     </button>
                   )}
+                  {canEdit && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const l = randomLook()
+                        if (editingLook && shown.looks.some((x) => x.id === editingLook.id)) {
+                          const { id: _id, ...rest } = l
+                          void _id
+                          setLook(editingLook.id, { ...rest, name: editingLook.name })
+                        } else addLooks([l])
+                      }}
+                      title="Shuffle the selected look (or make a random one). Undo goes back."
+                      className="inline-flex items-center gap-1 text-xs text-accent hover:underline"
+                    >
+                      <Shuffle className="h-3 w-3" /> Shuffle
+                    </button>
+                  )}
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {shown.looks.map((l) => (
@@ -572,6 +634,26 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
                   ))}
                   {shown.looks.length === 0 && <p className="text-xs text-text-tertiary">No looks yet: cards use a clean centred default.</p>}
                 </div>
+                {canEdit && ai?.enabled && (
+                  <Inspire
+                    busy={busy === 'inspire'}
+                    onAsk={async (url) => {
+                      const res = await runAi<{ looks: Look[] }>('inspire', 'inspire', { url, count: 3 })
+                      if (res?.looks.length) addLooks(res.looks)
+                    }}
+                  />
+                )}
+                {editingLook?.note && (
+                  <p className="mt-2 text-[11px] text-text-tertiary">
+                    {editingLook.note}
+                    {editingLook.source && (
+                      <>
+                        {' '}
+                        <a href={editingLook.source} target="_blank" rel="noreferrer" className="text-accent hover:underline">Source</a>
+                      </>
+                    )}
+                  </p>
+                )}
                 {canEdit && ai?.enabled && <SuggestLooks busy={busy === 'looks'} onAsk={async (prompt) => {
                   const res = await runAi<{ looks: Look[] }>('looks', 'looks', { prompt, count: 3 })
                   if (res?.looks.length) addLooks(res.looks)
@@ -821,6 +903,42 @@ function StillPicker({
           {pinned ? <><X className="h-3 w-3" /> Unpin still</> : <><Check className="h-3 w-3" /> Pin to this card</>}
         </button>
       )}
+    </div>
+  )
+}
+
+const FONTS_IN_USE = 'https://fontsinuse.com/in/2/formats/15/film-video'
+
+/** Looks from a reference page: browse Fonts In Use's film and video
+ *  section, open an entry you like, paste its link. */
+function Inspire({ busy, onAsk }: { busy: boolean; onAsk: (url: string) => void }) {
+  const [url, setUrl] = React.useState('')
+  return (
+    <div className="mt-3 rounded-lg border border-white/10 p-2.5">
+      <div className="flex items-center gap-2 text-xs">
+        <span className="flex-1 font-medium text-text-secondary">Inspiration</span>
+        <a href={FONTS_IN_USE} target="_blank" rel="noreferrer" className="text-accent hover:underline">Browse Fonts In Use: film ↗</a>
+      </div>
+      <form
+        className="mt-1.5 flex items-center gap-1.5"
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (url.trim()) onAsk(url.trim())
+        }}
+      >
+        <input
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+          placeholder="Paste a Fonts In Use entry (or any page about a film's titles)"
+          className="h-8 min-w-0 flex-1 rounded-md border border-border bg-bg-tertiary px-2 text-xs text-text-primary outline-none focus:border-accent"
+        />
+        <Button type="submit" size="sm" variant="secondary" disabled={busy || !/^https:\/\//.test(url.trim())}>
+          {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+        </Button>
+      </form>
+      <p className="mt-1 text-[11px] text-text-tertiary">
+        Claude reads the page and makes looks in its spirit with the closest fonts here (e.g. Futura → Jost).
+      </p>
     </div>
   )
 }
