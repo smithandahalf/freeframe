@@ -465,6 +465,7 @@ def test_gc_covers_all_inbound_fks_to_purged_tables():
         ("edit_imports", "asset_id"), ("edit_imports", "project_id"),
         ("music_cues", "asset_id"), ("music_sources", "project_id"),
         ("vfx_shot_info", "project_id"),
+        ("vfx_settings", "project_id"),
     }
 
     inbound = set()
