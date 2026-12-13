@@ -265,6 +265,7 @@ export function FolderCard({
         <div className="px-3 py-2">
           <div className="flex items-start justify-between gap-1">
             <InlineName
+              armed={!!selected}
               name={folder.name}
               className="text-sm font-medium text-text-primary truncate"
               onRename={onRename ? (n) => onRename(folder.id, n) : undefined}

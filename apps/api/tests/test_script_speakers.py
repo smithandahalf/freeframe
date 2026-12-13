@@ -190,7 +190,8 @@ def test_edit_a_line(client, mock_db, auth_headers):
         resp = client.patch(f"/assets/{A}/versions/{V}/transcript/segments/1", headers=auth_headers,
                             json={"text": "  Two.  ", "expect_count": 3})
     assert resp.status_code == 200
-    assert t.segments[1] == {"start": 1, "end": 2, "text": "Two.", "edited": True}
+    # What the machine heard is kept, to recognise the line in a later transcript.
+    assert t.segments[1] == {"start": 1, "end": 2, "text": "Two.", "orig_text": "Too.", "edited": True}
     assert t.text == "One. Two. Three."
     assert resp.json()["edited"] is True
 

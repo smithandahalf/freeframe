@@ -217,6 +217,7 @@ export function AssetCard({
           {/* Title + context menu */}
           <div className="flex items-start justify-between gap-1">
             <InlineName
+              armed={!!selected}
               name={asset.name}
               display={assetDisplayName(asset)}
               className={cn('text-sm font-medium text-text-primary leading-tight', lineClamp)}

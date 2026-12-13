@@ -319,24 +319,33 @@ def _carry_over(db, transcript: Transcript, segments: list) -> list:
         if memory.get("fresh"):
             transcript.memory = {}
             return segments
-        script_ids = list(transcript.script_asset_ids or [])
-        if not (memory.get("carry") or memory.get("removed") or memory.get("excluded")):
-            version = db.query(AssetVersion).filter(AssetVersion.id == transcript.version_id).first()
-            if version is not None:
-                prev = (
-                    db.query(Transcript).join(AssetVersion, AssetVersion.id == Transcript.version_id)
-                    .filter(AssetVersion.asset_id == version.asset_id, Transcript.id != transcript.id,
-                            Transcript.status == TranscriptStatus.ready)
-                    .order_by(Transcript.updated_at.desc()).first()
-                )
-                if isinstance(prev, Transcript):
-                    memory = prev.memory if isinstance(prev.memory, dict) else {}
-                    if not memory.get("carry"):
-                        memory = tm.remember(memory, list(prev.segments or []))
-                    script_ids = script_ids or list(prev.script_asset_ids or [])
-        out, counts = tm.carry_over(segments, memory)
+        own = transcript.script_asset_ids
+        script_ids = list(own) if isinstance(own, list) else []
+        # Its own session: the job's session is left exactly as it was.
+        side = SessionLocal()
+        try:
+            if not (memory.get("carry") or memory.get("removed") or memory.get("excluded")):
+                version = side.query(AssetVersion).filter(AssetVersion.id == transcript.version_id).first()
+                if version is not None:
+                    prev = (
+                        side.query(Transcript).join(AssetVersion, AssetVersion.id == Transcript.version_id)
+                        .filter(AssetVersion.asset_id == version.asset_id, Transcript.version_id != transcript.version_id,
+                                Transcript.status == TranscriptStatus.ready)
+                        .order_by(Transcript.updated_at.desc()).first()
+                    )
+                    if isinstance(prev, Transcript):
+                        memory = prev.memory if isinstance(prev.memory, dict) else {}
+                        if not memory.get("carry"):
+                            memory = tm.remember(memory, list(prev.segments or []))
+                        script_ids = script_ids or list(prev.script_asset_ids or [])
+            out, counts = tm.carry_over(segments, memory)
+            if script_ids:
+                out = _label(side, transcript, out, script_ids, memory)
+        finally:
+            side.close()
+        if not any(counts.values()) and not memory and not script_ids:
+            return segments
         if script_ids:
-            out = _label(db, transcript, out, script_ids, memory)
             transcript.script_asset_ids = [str(x) for x in script_ids]
         kept = {k: v for k, v in memory.items() if k in ("removed", "excluded")}
         transcript.memory = {**tm.remember(kept, out), "carried": counts if any(counts.values()) else None}

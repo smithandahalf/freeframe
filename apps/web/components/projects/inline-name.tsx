@@ -1,8 +1,8 @@
 'use client'
 
 /**
- * A file or folder name you can rename in place (fork): click the name to
- * type a new one; Enter or clicking away saves, Escape cancels. Clicking the
+ * A file or folder name you can rename in place (fork): with the item
+ * selected, click its name to type a new one; Enter or clicking away saves, Escape cancels. Clicking the
  * name doesn't open the item. Without `onRename` it's plain text.
  */
 import * as React from 'react'
@@ -12,18 +12,24 @@ export function InlineName({
   name,
   display,
   onRename,
+  armed = true,
   className,
 }: {
   name: string
   /** What to show when not editing (defaults to the name). */
   display?: React.ReactNode
   onRename?: (name: string) => Promise<void> | void
+  /** Only rename when the item is already selected (a first click selects,
+   *  as in Finder). */
+  armed?: boolean
   className?: string
 }) {
   const [editing, setEditing] = React.useState(false)
   const [draft, setDraft] = React.useState(name)
   const [busy, setBusy] = React.useState(false)
   const input = React.useRef<HTMLInputElement>(null)
+  // Selected before this press? (A press can select it first.)
+  const wasArmed = React.useRef(false)
   React.useEffect(() => {
     if (!editing) return
     const el = input.current
@@ -84,18 +90,22 @@ export function InlineName({
   }
   return (
     <p
-      className={cn(className, onRename && 'cursor-text rounded hover:bg-white/5')}
-      title={onRename ? 'Click to rename' : undefined}
+      className={cn(className, onRename && armed && 'cursor-text rounded hover:bg-white/5')}
+      title={onRename ? (armed ? 'Click to rename' : 'Click the name again to rename') : undefined}
+      onPointerDownCapture={() => {
+        wasArmed.current = armed
+      }}
       onClick={
-        onRename
+        onRename && armed
           ? (e) => {
+              if (!wasArmed.current) return
               e.stopPropagation()
               setDraft(name)
               setEditing(true)
             }
           : undefined
       }
-      onDoubleClick={onRename ? (e) => e.stopPropagation() : undefined}
+      onDoubleClick={onRename && armed ? (e) => e.stopPropagation() : undefined}
     >
       {display ?? name}
     </p>
