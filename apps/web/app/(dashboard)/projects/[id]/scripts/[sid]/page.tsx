@@ -23,8 +23,9 @@ import { api, ApiError } from '@/lib/api'
 import { effectiveProjectRole } from '@/lib/project-role'
 import { useAuthStore } from '@/stores/auth-store'
 import { Button } from '@/components/ui/button'
+import { ScriptSyncDialog } from '@/components/scripts/scriptsync-dialog'
 import {
-  ELEMENTS, NEXT, REV_COLORS, TAB, UPPER, displayNumbers, downloadText, importScreenplay, lockNumbers, markRevisions,
+  ELEMENTS, NEXT, REV_COLORS, TAB, UPPER, displayNumbers, downloadText, readScreenplayFile, lockNumbers, markRevisions,
   newElementId, paginate, revHex, saveScreenplay, shown, toFdx, toFountain,
   type ElementType, type ScreenplayDoc, type ScreenplayFull, type ScreenplayVersion, type ScriptElement, type TitlePage,
 } from '@/lib/screenplay'
@@ -403,6 +404,13 @@ export default function ScreenplayPage({ params }: { params: Promise<{ id: strin
     latest.current.elements = next
     scheduleSave()
   }
+  const [syncOpen, setSyncOpen] = React.useState(false)
+  // The scene the cursor is in, for "This scene".
+  const currentScene = (() => {
+    const at = active ? els.findIndex((e) => e.id === active) : -1
+    for (let i = at; i >= 0; i--) if (els[i].type === 'scene') return i
+    return null
+  })()
   const fileBase = (title || 'screenplay').replace(/[^\p{L}\p{N} ._-]+/gu, '').trim() || 'screenplay'
 
   const restore = async (vid: string, label: string) => {
@@ -607,6 +615,9 @@ export default function ScreenplayPage({ params }: { params: Promise<{ id: strin
               <MenuBtn onClick={() => downloadText(toFdx(doc()), `${fileBase}.fdx`, 'application/xml')}>
                 <Download className="h-4 w-4 text-text-tertiary" /> Final Draft (.fdx)
               </MenuBtn>
+              <MenuBtn onClick={() => setSyncOpen(true)}>
+                <Download className="h-4 w-4 text-text-tertiary" /> Avid ScriptSync (.txt)…
+              </MenuBtn>
               {canEdit && (
                 <>
                   <div className="my-1 border-t border-white/10" />
@@ -618,10 +629,17 @@ export default function ScreenplayPage({ params }: { params: Promise<{ id: strin
             </Popover.Content>
           </Popover.Portal>
         </Popover.Root>
+        <ScriptSyncDialog
+          open={syncOpen}
+          onOpenChange={setSyncOpen}
+          doc={syncOpen && titlePage ? doc() : null}
+          title={title || 'Script'}
+          current={currentScene}
+        />
         <input
           ref={importRef}
           type="file"
-          accept=".fountain,.spmd,.txt,.fdx"
+          accept=".fountain,.spmd,.txt,.fdx,.pdf"
           className="hidden"
           onChange={async (e) => {
             const f = e.target.files?.[0]
@@ -629,15 +647,15 @@ export default function ScreenplayPage({ params }: { params: Promise<{ id: strin
             if (!f) return
             if (!window.confirm(`Replace this screenplay with “${f.name}”? Save a draft first if you want to keep this version.`)) return
             try {
-              const d = importScreenplay(f.name, await f.text())
+              const d = await readScreenplayFile(projectId, f)
               remember(null)
               setTitlePage(d.title_page)
               latest.current.titlePage = d.title_page
               setLocked(!!d.locked)
               latest.current.locked = !!d.locked
               commit(d.elements)
-            } catch {
-              setError("Couldn't read that file.")
+            } catch (err) {
+              setError(err instanceof ApiError ? err.detail : "Couldn't read that file.")
             }
           }}
         />
