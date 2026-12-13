@@ -38,6 +38,41 @@ def _read_json(path: str) -> dict | None:
         return None
 
 
+#: nas-update.sh's steps ("==> ..." in the log), and roughly how much of
+#: an update each takes. The rebuild is most of it.
+STEPS = [("Fetching", "Getting the new version", 4), ("Checking out", "Switching to it", 2),
+         ("Making the source", "Preparing files", 2), ("Rebuilding", "Rebuilding", 72),
+         ("Restarting", "Restarting FreeFrame", 15), ("Status", "Checking it's up", 3), ("Done", "Done", 2)]
+
+
+def progress(lines: list[str], state: str | None, expect_lines: int | None) -> dict | None:
+    """How far a running update has got: the step it's on and a fraction.
+    Within a step, it moves with the log against the last update's length
+    (when known), so the bar keeps moving through a long rebuild."""
+    if state is None:
+        return None
+    if state in ("done", "failed"):
+        return {"fraction": 1.0 if state == "done" else None, "step": None, "label": "Done" if state == "done" else "Stopped"}
+    total = sum(w for _p, _l, w in STEPS)
+    at = -1
+    for line in lines:
+        if line.startswith("==> "):
+            for i, (prefix, _l, _w) in enumerate(STEPS):
+                if line[4:].startswith(prefix) and i > at:
+                    at = i
+    if at < 0:
+        return {"fraction": 0.01, "step": 0, "steps": len(STEPS) - 1, "label": "Starting"}
+    before = sum(w for _p, _l, w in STEPS[:at])
+    lo, hi = before / total, (before + STEPS[at][2]) / total
+    frac = lo
+    if expect_lines:
+        # Against the last good update's log: keeps moving through a long
+        # rebuild, but never leaves the step it's on.
+        frac = min(max(len(lines) / expect_lines, lo), lo + (hi - lo) * 0.95)
+    return {"fraction": round(min(0.99, max(0.01, frac)), 3), "step": min(at + 1, len(STEPS) - 1),
+            "steps": len(STEPS) - 1, "label": STEPS[at][1]}
+
+
 def status_body(d: str | None) -> dict:
     if d is None:
         return {"available": False, "pending": False, "status": None, "log": []}
@@ -46,9 +81,10 @@ def status_body(d: str | None) -> dict:
     log: list[str] = []
     try:
         with open(os.path.join(d, "update.log"), errors="replace") as f:
-            log = f.read().splitlines()[-LOG_TAIL:]
+            full = f.read().splitlines()
+        log = full[-LOG_TAIL:]
     except OSError:
-        pass
+        full = []
     # The NAS task says when it last looked, so the page can tell whether
     # it is set up and running.
     seen = _read_json(os.path.join(d, "heartbeat.json"))
@@ -59,7 +95,10 @@ def status_body(d: str | None) -> dict:
             recent = (datetime.now(timezone.utc) - datetime.fromisoformat(at.replace("Z", "+00:00"))).total_seconds() < 15 * 60
         except ValueError:
             recent = False
+    st = status or {}
+    expect = st.get("expect_lines")
     return {"available": True, "pending": pending, "status": status, "log": log,
+            "progress": progress(full, st.get("state"), int(expect) if isinstance(expect, int) and expect > 0 else None),
             "watcher_seen_at": at, "watcher_recent": recent}
 
 
