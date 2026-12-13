@@ -86,8 +86,8 @@ def test_filemaker_zip_carries_xml_stills_workbook_and_steps():
 
 
 def test_export_and_link_continuity_routes_exist():
-    from apps.api.main import app
-    paths = {getattr(r, "path", "") for r in app.routes}
+    from apps.api.routers import continuity, exports, tracker_links
+    paths = {r.path for m in (continuity, exports, tracker_links) for r in m.router.routes}
     assert "/assets/{asset_id}/export/{kind}" in paths
     assert "/tl/{token}/export/{kind}" in paths
     assert "/tl/{token}/continuity" in paths
