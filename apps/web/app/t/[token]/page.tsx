@@ -91,7 +91,6 @@ export default function TrackerLinkPage({ params }: { params: Promise<{ token: s
           <div className="min-w-0 flex-1">
             <p className="truncate text-xs text-text-tertiary">{info.project_name}</p>
             <h1 className="truncate text-base font-semibold">{info.title || 'Trackers'}</h1>
-            <PresenceBar people={people} className="ml-2" />
           </div>
           {info.cut && <span className="hidden text-xs text-text-tertiary sm:inline">Cut: {info.cut.name}</span>}
           {info.allow_history && cuts.length > 1 && (tab === 'vfx' || tab === 'music') && (
@@ -112,6 +111,7 @@ export default function TrackerLinkPage({ params }: { params: Promise<{ token: s
               </select>
             </label>
           )}
+          <PresenceBar people={people} />
           {info.me ? (
             <span className="text-xs text-text-secondary">
               {info.me.name}

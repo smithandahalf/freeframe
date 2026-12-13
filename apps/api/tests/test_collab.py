@@ -24,3 +24,48 @@ def test_rooms_and_colours():
     assert collab.room_of("titles", "p") == "titles:p"
     assert collab.color_for("x") == collab.color_for("x")
     assert collab.color_for("x") in collab.COLORS
+
+
+class _FakeRedis:
+    def __init__(self):
+        self.h = {}
+        self.published = []
+
+    def hget(self, k, f):
+        return self.h.get(k, {}).get(f)
+
+    def hset(self, k, f, v):
+        self.h.setdefault(k, {})[f] = v
+
+    def hgetall(self, k):
+        return dict(self.h.get(k, {}))
+
+    def hdel(self, k, f):
+        return self.h.get(k, {}).pop(f, None) is not None
+
+    def expire(self, *a):
+        pass
+
+    def publish(self, ch, msg):
+        self.published.append(msg)
+
+
+def test_one_person_many_tabs_and_going_idle():
+    r = _FakeRedis()
+    with patch.object(collab, "_sync_redis", return_value=r):
+        collab.here("vfx:a", "tab1aaaa", "Mia (guest)", "s1", None, True, False, who="g:1")
+        collab.here("vfx:a", "tab2bbbb", "Mia (guest)", "s1", None, True, False, who="g:1")
+        before = len(r.published)
+        collab.here("vfx:a", "tab1aaaa", "Mia (guest)", "s1", None, True, False, who="g:1", active=False)
+        ppl = collab.people("vfx:a")
+    assert {p["who"] for p in ppl} == {"g:1"} and len(ppl) == 2
+    assert len(r.published) == before + 1  # going idle is announced
+    assert [p["active"] for p in ppl if p["client"] == "tab1aaaa"] == [False]
+
+
+def test_guest_identity():
+    class Me:
+        id = "m1"
+    assert collab.guest_who(Me(), "sess", "c") == "g:m1"
+    assert collab.guest_who(None, "sess", "c") == collab.guest_who(None, "sess", "other").replace("other", "c")
+    assert collab.guest_who(None, None, "tab") == "c:tab"
