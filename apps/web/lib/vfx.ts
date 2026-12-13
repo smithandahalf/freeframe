@@ -54,6 +54,16 @@ export interface VfxList {
   changes?: CutChanges | null
   /** Set when this is an older cut, from the history. */
   cut?: CutInfo
+  /** Tracker links' ready-made shot clips. */
+  previews?: VfxPreviews
+}
+
+export interface VfxPreviews {
+  confirmed: boolean
+  status: 'off' | 'queued' | 'rendering' | 'ready' | 'failed'
+  done: number
+  total: number
+  error?: string | null
 }
 
 export type VfxEdit = Partial<Pick<VfxShot, 'description' | 'status' | 'vendor' | 'due_date' | 'notes' | 'hidden'>> & {

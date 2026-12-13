@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Ready-made VFX shot previews for tracker links (fork): once the picture sync is confirmed on the VFX tracker, every visible shot is rendered as a short clip in the background, kept up to date when the sync, handles or hidden shots change, and cleared when a new AAF goes up.
 - Tracker exports (fork): the VFX list, music cue sheet and continuity export to Excel with a thumbnail on each row, or as a FileMaker package (FMPXMLRESULT, the stills and import steps). Tracker links can export what they show.
 - Tracker links can include the cut's continuity as a read-only tab.
 

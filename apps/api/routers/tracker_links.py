@@ -645,49 +645,21 @@ def link_clip(
     shot = next((s for s in payload.get("shots") or [] if s["record_in"] == record_in and not s.get("hidden")), None)
     if shot is None:
         raise HTTPException(status_code=404, detail="That shot isn't on this list")
+    from ..services.vfx_previews import shot_range
     _with_times({"shots": [shot]}, shot_clock(db, asset, media_file, payload.get("import")))
-    fps = float(media_file.fps or (payload.get("import") or {}).get("fps") or 24)
-    handles = shot.get("handles")
-    handles = int(payload.get("handles") or 8) if handles is None else int(handles)
-    pad = handles / fps + 0.5
-    a = max(0.0, shot["start_t"] - 0.5 / fps - pad)
-    b = shot["end_t"] + pad
+    a, b, handles, fps = shot_range(shot, payload, media_file)
     url = make_clip(asset, media_file, a, b)
     return {"url": url, "clip_start": round(a, 4), "start_t": shot["start_t"], "end_t": shot["end_t"],
             "fps": fps, "handles": handles, "record_in": shot["record_in"], "record_out": shot["record_out"]}
 
 
 def make_clip(asset: Asset, media_file, a: float, b: float) -> str:
-    """A 720p H.264 clip of [a, b] seconds, cached in storage."""
-    import os
-    import subprocess
-    import tempfile
+    """A 720p H.264 clip of [a, b] seconds, cached in storage (ready-made
+    once the sync is confirmed: services/vfx_previews)."""
+    from ..services.s3_service import generate_presigned_get_url
+    from ..services.vfx_previews import render_clip
 
-    from ..services.s3_service import (
-        generate_internal_presigned_get_url, generate_presigned_get_url, head_object_size, put_object,
-    )
-
-    key = (f"processed/{asset.project_id}/{asset.id}/{media_file.version_id}/clips/"
-           f"{int(round(a * 1000)):010d}_{int(round((b - a) * 1000)):07d}.mp4")
     try:
-        cached = head_object_size(key)
-    except Exception:  # noqa: BLE001
-        cached = None
-    if not cached:
-        source = generate_internal_presigned_get_url(media_file.s3_key_download or media_file.s3_key_raw, expires_in=900)
-        with tempfile.TemporaryDirectory(prefix="ff-clip-") as tmp:
-            out = os.path.join(tmp, "clip.mp4")
-            try:
-                subprocess.run(
-                    ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
-                     "-ss", f"{a:.3f}", "-i", source, "-t", f"{b - a:.3f}",
-                     "-vf", "scale=-2:720", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
-                     "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", out],
-                    check=True, capture_output=True, timeout=180,
-                )
-                with open(out, "rb") as f:
-                    data = f.read()
-            except (subprocess.SubprocessError, OSError):
-                raise HTTPException(status_code=502, detail="Couldn't make a clip of that shot")
-        put_object(key, data, content_type="video/mp4")
-    return generate_presigned_get_url(key)
+        return generate_presigned_get_url(render_clip(asset, media_file, a, b))
+    except RuntimeError:
+        raise HTTPException(status_code=502, detail="Couldn't make a clip of that shot")

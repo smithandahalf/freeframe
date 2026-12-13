@@ -313,7 +313,11 @@ function VfxTab({ token, cut, canEdit, previews }: { token: string; cut: string 
   return (
     <>
       <div className="mb-3 flex items-center gap-3">
-        <p className="flex-1 text-sm text-text-tertiary">{data.shots.length} shots · {data.handles ?? 8}-frame handles</p>
+        <p className="flex-1 text-sm text-text-tertiary">
+          {data.shots.length} shots · {data.handles ?? 8}-frame handles
+          {previews && !cut && data.previews?.confirmed && (data.previews.status === 'queued' || data.previews.status === 'rendering') &&
+            ` · getting shots ready to play (${data.previews.done} of ${data.previews.total || '…'})`}
+        </p>
         <button type="button" onClick={() => csv([
           ['Shot', 'Reel', 'In', 'Out', 'Cut frames', 'Total with handles', 'Status', 'Vendor', 'Due', 'Description', ...(showNotes ? ['Notes'] : []), ...columns.map((c) => c.label)],
           ...data.shots.map((s) => {
