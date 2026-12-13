@@ -1316,7 +1316,6 @@ function LookEditor({
 function VersionsMenu({
   projectId,
   versions,
-  cuts,
   current,
   canSave,
   onSaveClick,
