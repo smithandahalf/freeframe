@@ -838,7 +838,6 @@ export function AssetGrid({
                   data-drop-folder={folder.id}
                   className={cn(
                     'group/folder relative',
-                    isFolderSelected && 'ring-2 ring-accent rounded-lg',
                   )}
                   onClick={(e) => {
                     if (shareMode) {
@@ -863,6 +862,7 @@ export function AssetGrid({
                   </button>
                   <FolderCard
                     folder={folder}
+                    selected={isFolderSelected}
                     onOpen={shareMode ? () => {} : onFolderOpen!}
                     onRename={shareMode ? undefined : onFolderRename}
                     onDelete={shareMode ? undefined : onFolderDelete}
