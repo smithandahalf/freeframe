@@ -20,6 +20,21 @@ export interface ScriptElement {
   /** Character cues only: this speech plays at the same time as the one
    *  before it (dual dialogue, printed side by side). */
   dual?: boolean
+  /** Scene headings only: the scene is cut, kept as OMITTED with its number. */
+  omitted?: boolean
+  /** Scene headings only: a line or two for its index card. */
+  synopsis?: string
+  /** Scene headings only: its index card's colour. */
+  color?: string | null
+  /** Notes on this line, not printed. */
+  notes?: ScriptNote[]
+}
+
+export interface ScriptNote {
+  id: string
+  text: string
+  by: string
+  at: string
 }
 
 export interface TitlePage {
@@ -271,6 +286,12 @@ export function paginate(elements: ScriptElement[]): { pageOf: number[]; pages: 
   let prev: ElementType | null = null
   const rightOfDual = new Set<number>()
   for (const g of layoutGroups(elements)) if (g.kind === 'dual') g.right.forEach((k) => rightOfDual.add(k))
+  // An omitted scene's body isn't printed.
+  let omitted = false
+  elements.forEach((e, k) => {
+    if (e.type === 'scene') omitted = !!e.omitted
+    else if (omitted) rightOfDual.add(k)
+  })
   for (const [idx, el] of elements.entries()) {
     if (rightOfDual.has(idx)) {
       // Side by side with the speech before it: no extra lines.

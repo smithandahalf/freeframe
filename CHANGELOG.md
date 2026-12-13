@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Screenplay writing tools (fork): find and replace (and renaming a character's cues), index cards with synopses and colours that move whole scenes, notes on lines, omitted scenes that keep their numbers, reports (characters, locations, scenes as CSV), compare drafts, print sides, and character highlighting.
 - Progress bars for script imports (OCR page by page) and for making VFX link previews (shots ready of total) (fork).
 - Screenplays: scanned PDF scripts are read with OCR (tesseract) in the background, page by page with progress, then laid out and imported like any PDF (fork).
 - Screenplays: dual dialogue (fork). A Dual button sets a speech beside the one before it; it shows and prints side by side, reads and writes the Fountain caret and Final Draft's DualDialogue, and PDF import finds two cues on one line.
