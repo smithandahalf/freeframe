@@ -17,6 +17,8 @@ vi.stubGlobal(
 )
 import { render, screen, fireEvent, act } from '@testing-library/react'
 
+// The update bar polls the server; not under test here.
+vi.mock('@/components/shared/update-banner', () => ({ UpdateBanner: () => null }))
 vi.mock('next/navigation', () => ({ usePathname: () => '/projects/p1' }))
 vi.mock('@/stores/auth-store', () => ({ useAuthStore: () => ({ fetchUser: vi.fn() }) }))
 vi.mock('@/components/layout/sidebar', () => ({
