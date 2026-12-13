@@ -9,6 +9,8 @@ import { cn, formatTimecode } from '@/lib/utils'
 import { useReviewStore } from '@/stores/review-store'
 import { useCaptionsStore } from '@/stores/captions-store'
 import { useUploadStore } from '@/stores/upload-store'
+import { useShallow } from 'zustand/react/shallow'
+import { ProgressLine } from '@/components/shared/progress-line'
 import { downloadCaptions, segmentAt, speakerColor, transcriptKey, TRANSCRIPT_LANGUAGES, type Transcript } from '@/lib/transcripts'
 import type { AssetResponse } from '@/types'
 import { SmartCleanup } from '@/components/review/smart-cleanup'
@@ -63,30 +65,39 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
   const touchStart = React.useRef<{ i: number; x: number; y: number; horizontal: boolean | null } | null>(null)
   // A script PDF uploaded from here, until it lands and can be picked.
   const [scriptUpload, setScriptUpload] = React.useState<string | null>(null)
+  const processingRef = React.useRef(false)
   const scriptInput = React.useRef<HTMLInputElement>(null)
   const projectId = useReviewStore((s) => s.currentAsset?.project_id)
   // PDFs in this project, to pick a script from. Fetched only for editors.
   const { data: projectAssets, mutate: mutateProjectAssets } = useSWR<AssetResponse[]>(
     canRequest && projectId ? `/projects/${projectId}/assets` : null,
     (k: string) => api.get<AssetResponse[]>(k),
+    // While a script just uploaded is being read, check every 3 s.
+    { refreshInterval: () => (processingRef.current ? 3000 : 0) },
   )
   // Screenplays written in FreeFrame (fork) can be picked too.
-  const { data: screenplays } = useSWR<{ id: string; title: string }[]>(
+  const { data: screenplays, mutate: mutateScreenplays } = useSWR<{ id: string; title: string }[]>(
     canRequest && projectId ? `/projects/${projectId}/screenplays` : null,
     (k: string) => api.get<{ id: string; title: string }[]>(k),
   )
   const scripts = React.useMemo(
     () => [
-      ...(projectAssets ?? []).filter((a) => a.asset_type === 'document').map((a) => ({ id: a.id, name: a.name })),
-      ...(screenplays ?? []).map((p) => ({ id: p.id, name: `${p.title} (written here)` })),
+      ...(projectAssets ?? []).filter((a) => a.asset_type === 'document').map((a) => ({ id: a.id, name: a.name, written: false })),
+      ...(screenplays ?? []).map((p) => ({ id: p.id, name: `${p.title} (written here)`, written: true })),
     ],
     [projectAssets, screenplays],
   )
-  const uploaded = useUploadStore((st) => {
-    if (!scriptUpload) return null
-    const f = st.files.find((x) => x.id === scriptUpload)
-    return f ? { status: f.status, assetId: f.assetId ?? null, progress: Math.round(f.progress) } : null
-  })
+  // Plain values (a new object each time would re-render forever).
+  const [upStatus, upAssetId, upProgress] = useUploadStore(
+    useShallow((st) => {
+      const f = scriptUpload ? st.files.find((x) => x.id === scriptUpload) : undefined
+      return [f?.status ?? null, f?.assetId ?? null, f ? Math.round(f.progress) : 0] as const
+    }),
+  )
+  const uploaded = upStatus ? { status: upStatus, assetId: upAssetId, progress: upProgress } : null
+  // After the upload: the PDF is read on the server before it can be matched.
+  const [processing, setProcessing] = React.useState<{ id: string; name: string } | null>(null)
+  const [scriptError, setScriptError] = React.useState<string | null>(null)
   // Landed: pick it, and fetch the project's PDFs again so it's listed.
   React.useEffect(() => {
     if (!scriptUpload) return
@@ -94,13 +105,42 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
       const f = st.files.find((x) => x.id === scriptUpload)
       if (f?.status === 'complete' && f.assetId) {
         setScriptIds((cur) => [...(cur ?? []), f.assetId!])
+        setProcessing({ id: f.assetId, name: f.fileName || 'Script' })
+        processingRef.current = true
         setScriptUpload(null)
         void mutateProjectAssets()
       } else if (!f || f.status === 'failed' || f.status === 'cancelled') {
+        if (f?.status === 'failed') setScriptError("The script didn't upload. Try again.")
         setScriptUpload(null)
       }
     })
   }, [scriptUpload, mutateProjectAssets])
+  const procStatus = processing ? projectAssets?.find((a) => a.id === processing.id)?.latest_version?.processing_status ?? 'processing' : null
+  React.useEffect(() => {
+    processingRef.current = !!processing && procStatus !== 'ready' && procStatus !== 'failed'
+  })
+  const [seenProc, setSeenProc] = React.useState<string | null>(null)
+  if (processing && procStatus !== seenProc) {
+    setSeenProc(procStatus)
+    if (procStatus === 'ready') setProcessing(null)
+    if (procStatus === 'failed') {
+      setProcessing(null)
+      setScriptError(`Couldn't read “${processing.name}”. Is it a PDF with text?`)
+    }
+  }
+
+  async function trashScript(id: string, name: string, written: boolean) {
+    if (!window.confirm(`Move “${name}” to the trash? It can be restored from the project's trash${written ? '' : ' for 30 days'}.`)) return
+    setScriptError(null)
+    try {
+      await api.delete(written ? `/screenplays/${id}` : `/assets/${id}`)
+      setScriptIds((cur) => (cur ?? chosenScripts).filter((x) => x !== id))
+      void mutateProjectAssets()
+      void mutateScreenplays()
+    } catch (err) {
+      setScriptError(err instanceof ApiError ? err.detail : "Couldn't move that to the trash")
+    }
+  }
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
   const listRef = React.useRef<HTMLDivElement>(null)
@@ -251,8 +291,13 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
 
   function pickScript(file: File | undefined) {
     if (!file || !projectId) return
-    const id = useUploadStore.getState().startUpload(file, projectId, file.name.replace(/\.pdf$/i, ''))
-    if (id) setScriptUpload(id)
+    setScriptError(null)
+    try {
+      const id = useUploadStore.getState().startUpload(file, projectId, file.name.replace(/\.pdf$/i, ''))
+      if (id) setScriptUpload(id)
+    } catch {
+      setScriptError("Couldn't start the upload")
+    }
   }
 
   async function deleteSelected() {
@@ -473,7 +518,20 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
                             )
                           }
                         />
-                        <span className="truncate">{sc.name}</span>
+                        <span className="min-w-0 flex-1 truncate">{sc.name}</span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.preventDefault()
+                            e.stopPropagation()
+                            void trashScript(sc.id, sc.name, sc.written)
+                          }}
+                          className="shrink-0 rounded p-0.5 text-text-tertiary hover:bg-white/10 hover:text-status-error"
+                          title="Move to the trash"
+                          aria-label={`Move ${sc.name} to the trash`}
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
                       </label>
                     ))}
                   </Popover.Content>
@@ -491,6 +549,17 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
               {speakers.length ? 'Match again' : 'Match speakers'}
             </button>
             )}
+          </div>
+        )}
+        {!partial && canRequest && (uploaded || processing || scriptError) && (
+          <div className="pl-5">
+            {uploaded && uploaded.status !== 'complete' && uploaded.status !== 'failed' && (
+              <ProgressLine label="Uploading the script" fraction={uploaded.progress / 100} />
+            )}
+            {processing && (
+              <ProgressLine label={`Reading “${processing.name}”… it's picked as soon as it's ready`} fraction={null} />
+            )}
+            {scriptError && <p className="text-xs text-status-error">{scriptError}</p>}
           </div>
         )}
         {!partial && canRequest && segments.length > 0 && (
