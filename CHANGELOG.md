@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Tools on phones and iPads (fork): a Tools button on the project page when the sidebar is hidden; tighter tracker margins and a quick preview whose controls wrap on small screens.
+- Live co-writing in scripts (fork): several writers in one script at once, with avatars and each writer's colour round the line they're in; changes are sent as element operations and merged line by line on the server, and each writer's unsaved work is folded into others' newer saves.
 - Transcripts remember people's work (fork): speakers set by hand, corrected words, deleted lines and removed speakers carry over to the next transcript of the cut (re-transcribed, or a new version), matched by the words; speakers are matched again against the same scripts. From scratch forgets it. Speakers list most-used first, with Remove and Put back.
 - Rename files and folders by clicking their name (fork).
 - Live trackers (fork): the VFX tracker, music cue sheet, continuity, titles and tracker links show who else is on the page (members and link guests) with their colour round the field they're in, and every saved change appears on everyone's screen within a second.

@@ -15,7 +15,7 @@ import { linkFetch, linkSession } from '@/lib/tracker-links'
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
 const FIELDS = 'input:not([type=hidden]),textarea,select'
 
-export type CollabKind = 'vfx' | 'music' | 'continuity' | 'titles'
+export type CollabKind = 'vfx' | 'music' | 'continuity' | 'titles' | 'script'
 
 export interface CollabPerson {
   client: string
@@ -66,8 +66,8 @@ export function useCollab({
   /** A tracker link: its token. */
   guest?: string
   enabled?: boolean
-  /** Someone saved a change: fetch again. */
-  onChanged: () => void
+  /** Someone saved a change: fetch again. Gets what was announced. */
+  onChanged: (data: Record<string, unknown>) => void
 }) {
   const [client] = React.useState(newClientId)
   const [people, setPeople] = React.useState<CollabPerson[]>([])
@@ -113,9 +113,15 @@ export function useCollab({
         // ignore
       }
     })
-    es.addEventListener('changed', () => {
+    es.addEventListener('changed', (e) => {
+      let data: Record<string, unknown> = {}
+      try {
+        data = JSON.parse((e as MessageEvent).data) as Record<string, unknown>
+      } catch {
+        // just "something changed"
+      }
       if (timer) clearTimeout(timer)
-      timer = setTimeout(() => changedRef.current(), 350)
+      timer = setTimeout(() => changedRef.current(data), 350)
     })
     return () => {
       if (timer) clearTimeout(timer)
@@ -171,5 +177,5 @@ export function useCollab({
     }
   }, [marks])
 
-  return { people: others, client }
+  return { people: others, client, tell }
 }
