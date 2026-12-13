@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Screenplays: scanned PDF scripts are read with OCR (tesseract) in the background, page by page with progress, then laid out and imported like any PDF (fork).
 - Screenplays: dual dialogue (fork). A Dual button sets a speech beside the one before it; it shows and prints side by side, reads and writes the Fountain caret and Final Draft's DualDialogue, and PDF import finds two cues on one line.
 - Screenplays: import a PDF script (read from its page layout into an editable screenplay), and export the whole script or chosen scenes for Avid ScriptSync as plain text with layout (fork).
+- Titles designer: Export still saves the previewed card as a 1920×1080 PNG, transparent, over black, or over the picture shown (fork). The preview's "Over black" is now plain black.
 - Update now shows a progress bar (fork): each step of the update, moving through the rebuild against how long the last one took, then restarting, then done or stopped.
 - Ready-made VFX shot previews for tracker links (fork): once the picture sync is confirmed on the VFX tracker, every visible shot is rendered as a short clip in the background, kept up to date when the sync, handles or hidden shots change, and cleared when a new AAF goes up.
 - Tracker exports (fork): the VFX list, music cue sheet and continuity export to Excel with a thumbnail on each row, or as a FileMaker package (FMPXMLRESULT, the stills and import steps). Tracker links can export what they show.

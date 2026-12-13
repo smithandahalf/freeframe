@@ -56,3 +56,25 @@ def test_turning_off_clears_counts_and_queues_cleanup():
         vp.request("a", confirm=False)
     assert store["confirmed"] is False and store["status"] == "off" and store["total"] == 0
     go.assert_called_once()
+
+
+def test_auto_prepares_when_shared_and_synced():
+    asset = SimpleNamespace(id="a", project_id="p")
+    imp = SimpleNamespace(frame_offset=0)
+    db = SimpleNamespace(query=lambda *_: SimpleNamespace(filter=lambda *_: SimpleNamespace(first=lambda: imp)))
+    with patch.object(vp, "get_state", return_value={}), patch.object(vp, "shared_with_previews", return_value=True), \
+            patch.object(vp, "request") as req:
+        vp.auto(db, asset)
+    req.assert_called_once_with("a", confirm=True)
+
+
+def test_auto_waits_for_sync_and_respects_turn_off():
+    asset = SimpleNamespace(id="a", project_id="p")
+    unsynced = SimpleNamespace(query=lambda *_: SimpleNamespace(filter=lambda *_: SimpleNamespace(first=lambda: SimpleNamespace(frame_offset=None))))
+    with patch.object(vp, "get_state", return_value={}), patch.object(vp, "shared_with_previews", return_value=True), \
+            patch.object(vp, "request") as req:
+        vp.auto(unsynced, asset)
+    req.assert_not_called()
+    with patch.object(vp, "get_state", return_value={"off_by_user": True}), patch.object(vp, "request") as req:
+        vp.auto(unsynced, asset)
+    req.assert_not_called()
