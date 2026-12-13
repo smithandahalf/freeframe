@@ -40,7 +40,7 @@ from ..services.permissions import require_project_role
 log = logging.getLogger(__name__)
 router = APIRouter(tags=["collab"])
 
-KINDS = ("vfx", "music", "continuity", "titles")
+KINDS = ("vfx", "music", "continuity", "titles", "script")
 #: A tab that hasn't said it's here for this long has gone.
 STALE_S = 30
 STREAM_MAX_S = 3600
@@ -72,12 +72,12 @@ def _sync_redis():
     return _get_sync_redis()
 
 
-def changed(project_id, *kinds: str) -> None:
+def changed(project_id, *kinds: str, extra: Optional[dict] = None) -> None:
     """Tell open tracker pages of the project to fetch again. Best effort."""
     try:
         r = _sync_redis()
         for k in kinds:
-            r.publish(changes_channel(k, project_id), json.dumps({"kind": k, "at": time.time()}))
+            r.publish(changes_channel(k, project_id), json.dumps({"kind": k, "at": time.time(), **(extra or {})}))
     except Exception:  # noqa: BLE001
         log.debug("collab publish failed", exc_info=True)
 
@@ -179,6 +179,13 @@ def _client(client: str) -> str:
 def _member_room(db: Session, user: User, kind: str, project_id: uuid.UUID, asset_id: Optional[uuid.UUID]) -> str:
     _check_kind(kind)
     require_project_role(db, project_id, user, ProjectRole.viewer)
+    if kind == "script":
+        # A screenplay's room: asset_id is the screenplay's id.
+        from ..models.screenplay import Screenplay
+        sp = db.query(Screenplay).filter(Screenplay.id == asset_id, Screenplay.deleted_at.is_(None)).first() if asset_id else None
+        if sp is None or sp.project_id != project_id:
+            raise HTTPException(status_code=404, detail="Not found")
+        return room_of(kind, project_id, asset_id)
     if asset_id is not None:
         a = db.query(Asset).filter(Asset.id == asset_id, Asset.deleted_at.is_(None)).first()
         if a is None or a.project_id != project_id:
@@ -244,7 +251,7 @@ async def collab_leave(request: Request):
     try:
         body = json.loads((await request.body()) or b"{}")
         room, client = str(body.get("room") or ""), _client(str(body.get("client") or ""))
-        if re.fullmatch(r"(vfx|music|continuity|titles):[0-9a-f-]{36}", room):
+        if re.fullmatch(r"(vfx|music|continuity|titles|script):[0-9a-f-]{36}", room):
             await asyncio.to_thread(leave, room, client)
     except Exception:  # noqa: BLE001
         pass
@@ -257,6 +264,8 @@ def _guest_room(db: Session, token: str, session: Optional[str], kind: str):
     from . import tracker_links as tl
 
     _check_kind(kind)
+    if kind == "script":
+        raise HTTPException(status_code=404, detail="Not on this link")
     link, me = tl._viewer(db, token, session)
     on = {"vfx": link.include_vfx, "music": link.include_music, "titles": link.include_titles,
           "continuity": bool(getattr(link, "include_continuity", False))}[kind]
