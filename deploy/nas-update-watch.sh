@@ -26,11 +26,16 @@ mkdir -p "$DIR" && chmod 777 "$DIR"
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
 if [ "${1:-}" = "--loop" ]; then
-  # Run in the background (DSM's task returns at once) and only one copy.
-  if [ -z "${FF_WATCH_CHILD:-}" ]; then
-    FF_WATCH_CHILD=1 nohup bash "$SELF" --loop >> "$DIR/watch.log" 2>&1 &
+  # Stays running in the foreground: DSM shows the task as running, and
+  # nothing is left behind for DSM to clean up when a task ends (a copy sent
+  # to the background could be stopped that way). --detach, for a terminal,
+  # starts it in its own session and returns.
+  if [ "${2:-}" = "--detach" ]; then
+    setsid nohup bash "$SELF" --loop >> "$DIR/watch.log" 2>&1 < /dev/null &
+    echo "Started the update watcher (log: $DIR/watch.log)"
     exit 0
   fi
+  exec >> "$DIR/watch.log" 2>&1
   exec 8>"$DIR/.loop.lock"
   flock -n 8 || { echo "$(now) another watcher is running"; exit 0; }
   echo "$(now) watching for update requests"
