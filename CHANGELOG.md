@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Screenplays: scanned PDF scripts are read with OCR (tesseract) in the background, page by page with progress, then laid out and imported like any PDF (fork).
 - Screenplays: dual dialogue (fork). A Dual button sets a speech beside the one before it; it shows and prints side by side, reads and writes the Fountain caret and Final Draft's DualDialogue, and PDF import finds two cues on one line.
 - Screenplays: import a PDF script (read from its page layout into an editable screenplay), and export the whole script or chosen scenes for Avid ScriptSync as plain text with layout (fork).
 - Update now shows a progress bar (fork): each step of the update, moving through the rebuild against how long the last one took, then restarting, then done or stopped.

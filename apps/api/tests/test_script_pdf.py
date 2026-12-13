@@ -30,3 +30,25 @@ def test_dual_dialogue_reads_as_two_speeches():
     assert "@MAYA\nWhere were you last night?" in fountain
     assert "@JOHN ^\nI was at my brother's, I swear." in fountain
     assert "They stare." in fountain
+
+
+def test_ocr_word_boxes_lay_out_like_the_page():
+    from apps.api.services.script_pdf import tsv_to_layout
+
+    head = "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext"
+
+    def w(block, line, left, top, text):
+        return f"5\t1\t{block}\t1\t{line}\t1\t{left}\t{top}\t50\t30\t90\t{text}"
+
+    tsv = "\n".join([
+        head,
+        w(1, 1, 300, 200, "INT."), w(1, 1, 400, 200, "DINER"),
+        # Two lines down (a blank line between), a character cue 2.2 in further in.
+        w(2, 1, 740, 267, "MAYA"),
+        w(3, 1, 500, 300, "Hello."),
+    ])
+    lines = tsv_to_layout(tsv, dpi=200).split("\n")
+    assert lines[0] == " " * 15 + "INT. DINER"
+    assert lines[1] == ""
+    assert lines[2] == " " * 37 + "MAYA"
+    assert lines[3] == " " * 25 + "Hello."
