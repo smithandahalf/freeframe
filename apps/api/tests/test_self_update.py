@@ -39,6 +39,9 @@ def test_progress_follows_the_steps_and_the_last_log_length():
     lines = ["==> Fetching origin", "x", "==> Checking out main", "==> Making the source readable", "==> Rebuilding"]
     p = progress(lines, "running", None)
     assert p["label"] == "Rebuilding" and p["step"] == 4 and 0.07 < p["fraction"] < 0.09
+    # No earlier update to compare with: it still moves as the log grows.
+    creeping = progress(lines + ["#5 DONE"] * 300, "running", None)
+    assert 0.3 < creeping["fraction"] < 0.8
     moved = progress(lines + ["#5 DONE"] * 100, "running", 200)
     assert 0.45 < moved["fraction"] < 0.55
     capped = progress(lines + ["#5 DONE"] * 500, "running", 200)
