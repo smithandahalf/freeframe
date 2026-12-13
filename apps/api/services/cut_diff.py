@@ -1,0 +1,263 @@
+"""What changed in the picture between two cuts (fork): a change list.
+
+Each cut is flattened to what's actually seen: at every frame, the topmost
+enabled clip on the picture tracks chosen for pulls (the same rule the VFX
+pulls use, `vfx_pulls.under`). A clip that's covered by one on a track above
+doesn't count; where the upper clip ends and the lower one shows again, that
+part does. Pieces of the same clip whose source runs on without a jump join
+back into one event, so a clip split only by something above it reads as one.
+
+The two lists of events are then matched by source: the same clip (by its
+tape or file and clip name) whose source frames overlap. A matched event is
+unchanged, trimmed (frames added or taken off its head or tail), or moved
+(out of order with its neighbours). What's left over is added, removed, or,
+where an added and a removed event sit in the same gap, replaced.
+
+A layer with a key, a PIP, a title or less than full opacity lets the one
+below show through: those are compared on their own, as overlays, so a title
+laid over a shot doesn't read as the shot being replaced. A SubCap (a VFX ID
+or a note) is never picture: the AAF reader keeps it as a label, and an
+effect with nothing under it (a submaster, a colour correction on an empty
+track) has no clip, so what's below is what's seen.
+"""
+from __future__ import annotations
+
+from .vfx_pulls import under
+
+#: Effects that let a lower track show through the top clip: a title or a
+#: graphic (they come in as keys), a PIP, a resize, less than full opacity.
+SEE_THROUGH = ("key", "pip", "picture-in-picture", "opacity", "matte", "superimpose", "blend", "3d warp", "resize",
+               "title", "graphic")
+
+
+def see_through(p: dict) -> bool:
+    return any(any(w in str(e).lower() for w in SEE_THROUGH) for e in p.get("effects") or [])
+
+
+def _key(p: dict) -> str:
+    return f"{(p.get('tape') or p.get('file') or '').strip().lower()}|{(p.get('clip') or '').strip().lower()}"
+
+
+def visible(picture: list[dict], tracks: list[dict]) -> list[dict]:
+    """The events seen, in record order: [{rec_in, rec_out, clip, tape, file,
+    src_in, src_out, track, speed, effects, layered, key}]. Only clips that
+    cover what's below count; see-through layers (titles, keyed graphics,
+    PIPs) are `overlays`, so a title laid over a shot leaves the shot as it is."""
+    picture = [p for p in picture if not see_through(p)]
+    if not picture:
+        return []
+    order = {t["name"]: i for i, t in enumerate(t for t in tracks if t.get("kind") == "picture")}
+    a = min(int(p["in"]) for p in picture)
+    b = max(int(p["out"]) for p in picture)
+    out: list[dict] = []
+    for x, y, p in under(picture, a, b, set(), order):
+        speed = 1.0 if p.get("speed") in (None, 0) else float(p["speed"])
+        src = p.get("src")
+        s_in = None if src is None else int(src) + int(round((x - int(p["in"])) * speed))
+        s_out = None if s_in is None else s_in + int(round((y - x) * speed))
+        effects = list(p.get("effects") or [])
+        layered = False  # see-through layers are overlays, not here
+        ev = {"rec_in": x, "rec_out": y, "clip": p.get("clip") or "", "tape": p.get("tape") or "",
+              "file": p.get("file") or "", "src_in": s_in, "src_out": s_out, "track": p["track"],
+              "speed": speed, "effects": effects[:6], "layered": layered, "key": _key(p),
+              "src_fps": int(p.get("src_fps") or 24)}
+        prev = out[-1] if out else None
+        if (prev and prev["key"] == ev["key"] and prev["rec_out"] == x and prev["speed"] == speed
+                and prev["src_out"] is not None and prev["src_out"] == s_in):
+            prev["rec_out"], prev["src_out"] = y, s_out
+        else:
+            out.append(ev)
+    return out
+
+
+def overlays(picture: list[dict]) -> list[dict]:
+    """The see-through layers, each as its own event, in record order."""
+    out = []
+    for p in sorted((p for p in picture if see_through(p)), key=lambda p: (int(p["in"]), p["track"])):
+        speed = 1.0 if p.get("speed") in (None, 0) else float(p["speed"])
+        src = p.get("src")
+        s_out = None if src is None else int(src) + int(round((int(p["out"]) - int(p["in"])) * speed))
+        out.append({"rec_in": int(p["in"]), "rec_out": int(p["out"]), "clip": p.get("clip") or "", "tape": p.get("tape") or "",
+                    "file": p.get("file") or "", "src_in": src, "src_out": s_out, "track": p["track"], "speed": speed,
+                    "effects": list(p.get("effects") or [])[:6], "layered": True, "key": _key(p),
+                    "src_fps": int(p.get("src_fps") or 24)})
+    return out
+
+
+def compare_cuts(old_pic: list[dict], old_tracks: list[dict], new_pic: list[dict], new_tracks: list[dict]) -> dict:
+    """The change list for two cuts: what's seen, then the overlays on it."""
+    base = compare(visible(old_pic, old_tracks), visible(new_pic, new_tracks))
+    over = compare(overlays(old_pic), overlays(new_pic))
+    for ch in over["changes"]:
+        ch["overlay"] = True
+    changes = sorted(base["changes"] + over["changes"], key=lambda c: (c["at"], bool(c.get("overlay"))))
+    counts = dict(base["counts"])
+    if over["changes"]:
+        counts["overlay"] = len(over["changes"])
+    return {"changes": changes, "counts": counts,
+            "events": {"old": base["events"]["old"], "new": base["events"]["new"],
+                       "overlays_old": over["events"]["old"], "overlays_new": over["events"]["new"]}}
+
+
+def _overlap(o: dict, n: dict) -> int:
+    if o["key"] != n["key"]:
+        return 0
+    if o["src_in"] is None or n["src_in"] is None:
+        # No source timecode: the same clip, by how close in length.
+        lo, ln = o["rec_out"] - o["rec_in"], n["rec_out"] - n["rec_in"]
+        return max(1, min(lo, ln) - abs(lo - ln))
+    return max(0, min(o["src_out"], n["src_out"]) - max(o["src_in"], n["src_in"]))
+
+
+def _lcs(seq: list[int]) -> set[int]:
+    """Indexes of `seq` in its longest increasing run (the matches still in
+    order); the rest have moved."""
+    import bisect
+    tails: list[int] = []
+    tail_idx: list[int] = []
+    prev = [-1] * len(seq)
+    for i, v in enumerate(seq):
+        j = bisect.bisect_left(tails, v)
+        if j == len(tails):
+            tails.append(v)
+            tail_idx.append(i)
+        else:
+            tails[j] = v
+            tail_idx[j] = i
+        prev[i] = tail_idx[j - 1] if j else -1
+    keep: set[int] = set()
+    i = tail_idx[-1] if tail_idx else -1
+    while i >= 0:
+        keep.add(i)
+        i = prev[i]
+    return keep
+
+
+def _public(ev: dict) -> dict:
+    return {k: ev[k] for k in ("rec_in", "rec_out", "clip", "tape", "file", "src_in", "src_out", "src_fps", "track", "speed", "effects", "layered")}
+
+
+def compare(old: list[dict], new: list[dict]) -> dict:
+    """{"changes": [...], "counts": {...}, "events": {"old": n, "new": n}}.
+
+    Each change: {"kind": "added"|"removed"|"replaced"|"trimmed"|"moved",
+    "new": event|None, "old": event|None, "head": frames, "tail": frames,
+    "length": frames, "shift": frames}. `head`/`tail`: frames added (+) or
+    taken off (-) at that end of the shot; `shift`: how far it now sits from
+    where it was in the cut (new record in minus old)."""
+    pairs = sorted(((_overlap(o, n), i, j) for i, o in enumerate(old) for j, n in enumerate(new) if o["key"] == n["key"]),
+                   key=lambda t: (-t[0], abs(old[t[1]]["rec_in"] - new[t[2]]["rec_in"])))
+    old_to_new: dict[int, int] = {}
+    new_to_old: dict[int, int] = {}
+    for score, i, j in pairs:
+        if score <= 0 or i in old_to_new or j in new_to_old:
+            continue
+        old_to_new[i], new_to_old[j] = j, i
+    # A clip now broken up (a cutaway laid over it, or cut into it) shows as
+    # several pieces of the same source: the rest are pieces of the match.
+    pieces: dict[int, list[int]] = {i: [j] for i, j in old_to_new.items()}
+    piece_of: dict[int, int] = {}
+    for j, n in enumerate(new):
+        if j in new_to_old:
+            continue
+        best = max(((_overlap(old[i], n), i) for i in old_to_new if old[i]["key"] == n["key"]
+                    and old[i]["src_in"] is not None and n["src_in"] is not None), default=(0, -1))
+        if best[0] > 0:
+            pieces[best[1]].append(j)
+            piece_of[j] = best[1]
+    matched_new = sorted(new_to_old)
+    in_order = _lcs([new_to_old[j] for j in matched_new])
+    still = {matched_new[k] for k in in_order}
+
+    changes: list[dict] = []
+    for j, n in enumerate(new):
+        if j not in new_to_old:
+            continue
+        i = new_to_old[j]
+        o = old[i]
+        parts = [new[k] for k in sorted(pieces[i])]
+        seen = sum(p["rec_out"] - p["rec_in"] for p in parts)
+        if o["src_in"] is not None and n["src_in"] is not None:
+            head = o["src_in"] - min(p["src_in"] for p in parts)
+            tail = max(p["src_out"] for p in parts) - o["src_out"]
+        else:
+            head, tail = 0, seen - (o["rec_out"] - o["rec_in"])
+        length = seen - (o["rec_out"] - o["rec_in"])
+        kind = "moved" if j not in still else "trimmed" if (head or tail) else None
+        if kind:
+            changes.append({"kind": kind, "new": _public(n), "old": _public(o), "head": head, "tail": tail,
+                            "length": length, "shift": n["rec_in"] - o["rec_in"], "pieces": len(parts)})
+
+    # Unmatched: added in the new cut, removed from the old. An added and a
+    # removed event between the same kept neighbours were swapped: replaced.
+    def gap_of(idx: int, matched: list[int], side: dict[int, int]) -> int:
+        """Which kept match each unmatched event follows (-1: before all)."""
+        before = [m for m in matched if m < idx and (m in still if side is new_to_old else side[m] in still)]
+        return before[-1] if before else -1
+
+    added = [j for j in range(len(new)) if j not in new_to_old and j not in piece_of]
+    removed = [i for i in range(len(old)) if i not in old_to_new]
+    removed_by_gap: dict[int, list[int]] = {}
+    for i in removed:
+        g = gap_of(i, sorted(old_to_new), old_to_new)
+        removed_by_gap.setdefault(old_to_new[g] if g >= 0 else -1, []).append(i)
+    for j in added:
+        n = new[j]
+        g = gap_of(j, matched_new, new_to_old)
+        waiting = removed_by_gap.get(g) or []
+        if waiting:
+            o = old[waiting.pop(0)]
+            changes.append({"kind": "replaced", "new": _public(n), "old": _public(o), "head": 0, "tail": 0,
+                            "length": (n["rec_out"] - n["rec_in"]) - (o["rec_out"] - o["rec_in"]),
+                            "shift": n["rec_in"] - o["rec_in"]})
+        else:
+            # Between two pieces of one clip: laid over it, or cut into it.
+            over = None
+            if 0 < j < len(new) - 1 and new[j - 1]["key"] == new[j + 1]["key"]:
+                ib = piece_of.get(j - 1, new_to_old.get(j - 1))
+                ia = piece_of.get(j + 1, new_to_old.get(j + 1))
+                if ib is not None and ib == ia:
+                    over = new[j - 1]["clip"]
+            changes.append({"kind": "added", "new": _public(n), "old": None, "head": 0, "tail": 0,
+                            "length": n["rec_out"] - n["rec_in"], "shift": 0, "over": over})
+    for left in removed_by_gap.values():
+        for i in left:
+            o = old[i]
+            changes.append({"kind": "removed", "new": None, "old": _public(o), "head": 0, "tail": 0,
+                            "length": -(o["rec_out"] - o["rec_in"]), "shift": 0})
+
+    def where(c: dict) -> tuple:
+        # In the new cut's order; a removed event where its old neighbour now sits.
+        if c["new"]:
+            return (c["new"]["rec_in"], 0)
+        o = c["old"]
+        prev_new = [new[old_to_new[i]]["rec_out"] for i in old_to_new if old[i]["rec_out"] <= o["rec_in"]]
+        return (max(prev_new) if prev_new else 0, 1)
+
+    changes.sort(key=where)
+    for c in changes:
+        c["at"] = where(c)[0]
+    counts: dict[str, int] = {}
+    for c in changes:
+        counts[c["kind"]] = counts.get(c["kind"], 0) + 1
+    unchanged = len(new_to_old) - sum(1 for c in changes if c["kind"] in ("trimmed", "moved"))
+    return {"changes": changes, "counts": {**counts, "unchanged": unchanged},
+            "events": {"old": len(old), "new": len(new)}}
+
+
+def affected(changes: list[dict], shots_new: list[dict], shots_old: list[dict], cues_new: list[dict]) -> None:
+    """Add the VFX shots and music cues each change touches, in place."""
+    def hits(rows: list[dict], a: int, b: int, key: str) -> list[str]:
+        return sorted({str(r[key]) for r in rows if r.get(key) and int(r["record_in"]) < b and int(r["record_out"]) > a})
+
+    for c in changes:
+        shots: set[str] = set()
+        cues: list[str] = []
+        if c["new"]:
+            a, b = c["new"]["rec_in"], c["new"]["rec_out"]
+            shots |= set(hits(shots_new, a, b, "shot_id"))
+            cues = hits(cues_new, a, b, "cue_number")
+        if c["old"] and c["kind"] in ("removed", "replaced"):
+            shots |= set(hits(shots_old, c["old"]["rec_in"], c["old"]["rec_out"], "shot_id"))
+        c["vfx"] = sorted(shots)
+        c["music"] = cues

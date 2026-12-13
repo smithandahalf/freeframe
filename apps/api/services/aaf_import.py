@@ -315,6 +315,21 @@ def read_aaf(path: str) -> EditData:
                         text = _caption(comp) or _attrs(comp, "ComponentAttributeList").get("_COMMENT") or ""
                         if not muted:
                             data.shots.append({"track": name, "text": str(text), "in": pos, "out": pos + length})
+                            # A SubCap laid on a clip (not on an empty
+                            # track): the label isn't picture, but the clip
+                            # under it is.
+                            if kind == "Picture":
+                                fx: list[str] = []
+                                sp: list[float] = []
+                                sc, off = _primary(comp, 0, fx, sp)
+                                if sc is not None and sc.mob is not None:
+                                    src = resolve_source(sc, off)
+                                    data.picture.append({
+                                        "track": name, "in": pos, "out": pos + length,
+                                        "clip": src["clip"], "tape": src["tape"], "file": src["file"],
+                                        "src": src["src"], "src_fps": src["src_fps"],
+                                        "speed": sp[0] if sp else 1.0, "effects": fx[:6], "avail": src["avail"],
+                                    })
                         clips += 1
                         continue
                     if kind != "Sound":

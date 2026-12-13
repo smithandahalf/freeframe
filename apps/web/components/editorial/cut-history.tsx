@@ -140,9 +140,12 @@ export function ChangesSummary({
   noun,
   filter,
   onFilter,
+  listHref,
 }: {
   changes: CutChanges | null | undefined
   fps: number
+  /** The picture change list for this cut. */
+  listHref?: string
   /** ['shot', 'shots'] */
   noun: [string, string]
   filter: ChangeKind | 'changed' | null
@@ -183,6 +186,11 @@ export function ChangesSummary({
             </button>
           ))}
         <span className="text-xs text-text-tertiary">· {changes.unchanged} the same</span>
+        {listHref && (
+          <Link href={listHref} className="ml-auto text-xs text-accent hover:underline">
+            Picture change list →
+          </Link>
+        )}
       </div>
       {changes.removed.length > 0 && (
         <details className="mt-2">

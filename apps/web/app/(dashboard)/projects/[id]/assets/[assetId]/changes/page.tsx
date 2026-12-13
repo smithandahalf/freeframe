@@ -1,0 +1,259 @@
+'use client'
+
+/**
+ * The picture change list (fork): what's seen in this cut against an earlier
+ * one, event by event, with the VFX shots and music cues each change touches.
+ * Stacked tracks are flattened to the topmost clip, as the picture plays.
+ */
+import * as React from 'react'
+import Link from 'next/link'
+import useSWR from 'swr'
+import { AlertTriangle, ArrowLeft, ArrowRight, Download, Layers } from 'lucide-react'
+import { api, ApiError } from '@/lib/api'
+import { Button } from '@/components/ui/button'
+import { timecode } from '@/lib/cue-sheet'
+import { cutLabel, type CutInfo } from '@/lib/edit-history'
+import { DIFF_KIND, diffCsv, eventName, srcText, trimText, type CutDiff, type DiffChange, type DiffKind } from '@/lib/cut-diff'
+import { cn } from '@/lib/utils'
+
+type Filter = DiffKind | 'vfx' | 'music' | 'overlay' | 'picture' | null
+
+export default function ChangesPage({ params }: { params: Promise<{ id: string; assetId: string }> }) {
+  const { id: projectId, assetId } = React.use(params)
+  const [against, setAgainst] = React.useState<string>('')
+  const [to, setTo] = React.useState<string>('')
+  const [filter, setFilter] = React.useState<Filter>(null)
+  const q = new URLSearchParams()
+  if (against) q.set('against', against)
+  if (to) q.set('to', to)
+  const key = `/assets/${assetId}/cut-diff${q.toString() ? `?${q}` : ''}`
+  const { data, error, isLoading } = useSWR<CutDiff>(key, (k: string) => api.get<CutDiff>(k), { revalidateOnFocus: false })
+  const { data: cuts } = useSWR<CutInfo[]>(`/projects/${projectId}/edit-history`, (k: string) => api.get<CutInfo[]>(k))
+
+  const changes = Array.isArray(data?.changes) ? data!.changes : []
+  const shown = changes.filter((c) =>
+    !filter ? true : filter === 'vfx' ? c.vfx.length > 0 : filter === 'music' ? c.music.length > 0 : filter === 'overlay' ? !!c.overlay : filter === 'picture' ? !c.overlay : c.kind === filter,
+  )
+  const vfxTouched = new Set(changes.flatMap((c) => c.vfx))
+  const musicTouched = new Set(changes.flatMap((c) => c.music))
+
+  const download = () => {
+    if (!data) return
+    const blob = new Blob([diffCsv(data)], { type: 'text/csv' })
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(blob)
+    a.download = `Change list ${cutLabel(data.from).title} to ${cutLabel(data.to).title}.csv`.replace(/[^\w .-]+/g, ' ')
+    a.click()
+    URL.revokeObjectURL(a.href)
+  }
+
+  const cutOptions = (cuts ?? []).map((c) => (
+    <option key={c.id} value={c.id}>
+      {cutLabel(c).title} · {cutLabel(c).detail}
+    </option>
+  ))
+
+  return (
+    <div className="absolute inset-0 overflow-y-auto bg-bg-primary">
+      <div className="mx-auto w-full max-w-[1600px] px-3 py-3 sm:px-6 sm:py-5">
+        <div className="mb-4 flex flex-wrap items-center gap-3">
+          <Link href={`/projects/${projectId}/assets/${assetId}/vfx`} className="inline-flex items-center gap-1.5 text-sm text-text-secondary hover:text-text-primary">
+            <ArrowLeft className="h-4 w-4" /> VFX tracker
+          </Link>
+          <Link href={`/projects/${projectId}/assets/${assetId}/cue-sheet`} className="text-sm text-text-secondary hover:text-text-primary">
+            Music cue sheet
+          </Link>
+          <div className="flex-1" />
+          {data && changes.length > 0 && (
+            <Button variant="secondary" size="sm" onClick={download}>
+              <Download className="mr-1.5 h-3.5 w-3.5" /> CSV
+            </Button>
+          )}
+        </div>
+
+        <h1 className="text-lg font-semibold text-text-primary">Picture changes</h1>
+        <p className="mt-0.5 max-w-3xl text-sm text-text-tertiary">
+          What&apos;s seen in each cut, event by event: on stacked video tracks only the top clip counts, the way it plays, and a
+          clip covered by a cutaway still counts as one shot. VFX IDs and other SubCaps aren&apos;t picture, and titles, keyed
+          graphics and PIPs are listed as overlays, so they don&apos;t hide the shot under them.
+        </p>
+
+        <div className="mt-4 flex flex-wrap items-center gap-2 text-sm">
+          <select
+            aria-label="Earlier cut"
+            value={against || data?.from?.id || ''}
+            onChange={(e) => setAgainst(e.target.value)}
+            className="max-w-[22rem] rounded-md border border-border bg-bg-tertiary px-2 py-1.5 text-sm text-text-primary"
+          >
+            {!cuts && data?.from && <option value={data.from.id}>{cutLabel(data.from).title}</option>}
+            {cutOptions}
+          </select>
+          <ArrowRight className="h-4 w-4 text-text-tertiary" />
+          <select
+            aria-label="Later cut"
+            value={to || data?.to?.id || ''}
+            onChange={(e) => setTo(e.target.value)}
+            className="max-w-[22rem] rounded-md border border-border bg-bg-tertiary px-2 py-1.5 text-sm text-text-primary"
+          >
+            {!cuts && data?.to && <option value={data.to.id}>{cutLabel(data.to).title}</option>}
+            {cutOptions}
+          </select>
+        </div>
+
+        {isLoading && <p className="mt-6 text-sm text-text-tertiary">Comparing…</p>}
+        {error && <p className="mt-6 text-sm text-status-error">{error instanceof ApiError ? error.detail : "Couldn't compare the cuts"}</p>}
+        {data && data.missing.length > 0 && (
+          <div className="mt-6 flex max-w-2xl gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-200">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>
+              {data.missing.map((w) => cutLabel(w === 'from' ? data.from : data.to).title).join(' and ')}{' '}
+              {data.missing.length === 1 ? 'has' : 'have'} no picture tracks on record: import that cut&apos;s AAF again (with its
+              video tracks) to compare it.
+            </span>
+          </div>
+        )}
+
+        {data && data.missing.length === 0 && (
+          <>
+            <div className="mt-4 flex flex-wrap items-center gap-1.5">
+              <Chip on={filter === null} onClick={() => setFilter(null)}>
+                All {changes.length}
+              </Chip>
+              {(Object.keys(DIFF_KIND) as DiffKind[])
+                .filter((k) => data.counts[k])
+                .map((k) => (
+                  <Chip key={k} on={filter === k} className={DIFF_KIND[k].className} onClick={() => setFilter(filter === k ? null : k)}>
+                    {data.counts[k]} {DIFF_KIND[k].label.toLowerCase()}
+                  </Chip>
+                ))}
+              {(data.counts.overlay ?? 0) > 0 && (
+                <>
+                  <Chip on={filter === 'picture'} onClick={() => setFilter(filter === 'picture' ? null : 'picture')}>
+                    Picture only
+                  </Chip>
+                  <Chip on={filter === 'overlay'} onClick={() => setFilter(filter === 'overlay' ? null : 'overlay')}>
+                    {data.counts.overlay} overlay{data.counts.overlay === 1 ? '' : 's'}
+                  </Chip>
+                </>
+              )}
+              {vfxTouched.size > 0 && (
+                <Chip on={filter === 'vfx'} onClick={() => setFilter(filter === 'vfx' ? null : 'vfx')}>
+                  {vfxTouched.size} VFX shot{vfxTouched.size === 1 ? '' : 's'} touched
+                </Chip>
+              )}
+              {musicTouched.size > 0 && (
+                <Chip on={filter === 'music'} onClick={() => setFilter(filter === 'music' ? null : 'music')}>
+                  {musicTouched.size} music cue{musicTouched.size === 1 ? '' : 's'} touched
+                </Chip>
+              )}
+              <span className="text-xs text-text-tertiary">· {data.counts.unchanged ?? 0} events the same</span>
+            </div>
+
+            {changes.length === 0 ? (
+              <p className="mt-6 text-sm text-text-tertiary">The picture is the same in both cuts.</p>
+            ) : (
+              <div className="mt-3 overflow-x-auto rounded-lg border border-border">
+                <table className="w-full min-w-[900px] text-sm">
+                  <thead className="bg-bg-secondary text-left text-[11px] uppercase tracking-wide text-text-tertiary">
+                    <tr>
+                      <th className="px-3 py-2">#</th>
+                      <th className="px-3 py-2">Change</th>
+                      <th className="px-3 py-2">New cut</th>
+                      <th className="px-3 py-2">Clip</th>
+                      <th className="px-3 py-2">Was</th>
+                      <th className="px-3 py-2">Trim</th>
+                      <th className="px-3 py-2">Shift</th>
+                      <th className="px-3 py-2">VFX</th>
+                      <th className="px-3 py-2">Music</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {shown.map((c) => (
+                      <Row key={`${c.kind}${c.at}${eventName(c.new)}${eventName(c.old)}`} n={changes.indexOf(c) + 1} c={c} d={data} />
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function Chip({ on, onClick, className, children }: { on: boolean; onClick: () => void; className?: string; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={cn('rounded-full px-2.5 py-0.5 text-xs', className ?? 'bg-bg-tertiary text-text-secondary hover:bg-bg-hover', on && 'ring-1 ring-white/60')}
+    >
+      {children}
+    </button>
+  )
+}
+
+function Row({ n, c, d }: { n: number; c: DiffChange; d: CutDiff }) {
+  const k = DIFF_KIND[c.kind]
+  const tc = (f: number, fps: number) => timecode(f, fps)
+  return (
+    <tr className="border-t border-border align-top hover:bg-white/[0.03]">
+      <td className="px-3 py-2 text-text-tertiary">{n}</td>
+      <td className="px-3 py-2">
+        <span className={cn('rounded-full px-2 py-0.5 text-[11px] font-medium', k.className)}>{k.label}</span>
+        {c.overlay && <div className="mt-1 text-[11px] text-text-tertiary">overlay</div>}
+        {c.over && <div className="mt-1 text-[11px] text-text-tertiary">over {c.over}</div>}
+      </td>
+      <td className="px-3 py-2 font-mono text-xs text-text-secondary">
+        {c.new ? (
+          <>
+            {tc(c.new.rec_in, d.to.fps)}
+            <div className="text-text-tertiary">{tc(c.new.rec_out, d.to.fps)}</div>
+          </>
+        ) : (
+          <span className="text-text-tertiary">at {tc(c.at, d.to.fps)}</span>
+        )}
+      </td>
+      <td className="px-3 py-2">
+        {c.new ? (
+          <>
+            <div className="max-w-[18rem] truncate text-text-primary" title={eventName(c.new)}>
+              {eventName(c.new)}
+            </div>
+            <div className="font-mono text-[11px] text-text-tertiary">
+              {srcText(c.new)}
+              {c.new.tape ? ` · ${c.new.tape}` : ''}
+              {c.new.track ? ` · ${c.new.track}` : ''}
+            </div>
+            {c.overlay && (
+              <div className="mt-0.5 inline-flex items-center gap-1 text-[11px] text-sky-300" title={c.new.effects.join(', ')}>
+                <Layers className="h-3 w-3" /> Over the picture ({c.new.effects[0] ?? 'see-through'})
+              </div>
+            )}
+          </>
+        ) : (
+          <span className="text-text-tertiary">—</span>
+        )}
+      </td>
+      <td className="px-3 py-2">
+        {c.old ? (
+          <>
+            <div className={cn('max-w-[16rem] truncate', c.kind === 'removed' || c.kind === 'replaced' ? 'text-text-secondary line-through decoration-red-400/60' : 'text-text-secondary')} title={eventName(c.old)}>
+              {eventName(c.old)}
+            </div>
+            <div className="font-mono text-[11px] text-text-tertiary">
+              {tc(c.old.rec_in, d.from.fps)}–{tc(c.old.rec_out, d.from.fps)}
+            </div>
+          </>
+        ) : (
+          <span className="text-text-tertiary">—</span>
+        )}
+      </td>
+      <td className="whitespace-nowrap px-3 py-2 font-mono text-xs text-text-secondary">{trimText(c)}</td>
+      <td className="whitespace-nowrap px-3 py-2 font-mono text-xs text-text-tertiary">{c.shift ? `${c.shift > 0 ? '+' : ''}${c.shift}` : ''}</td>
+      <td className="px-3 py-2 font-mono text-xs text-accent">{c.vfx.join(' ')}</td>
+      <td className="px-3 py-2 font-mono text-xs text-text-secondary">{c.music.join(' ')}</td>
+    </tr>
+  )
+}
