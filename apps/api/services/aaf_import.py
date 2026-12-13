@@ -212,7 +212,7 @@ def _slot(mob, slot_id):
 def resolve_source(clip, offset: int) -> dict:
     """Follow a SourceClip down Avid's chain (master clip, file, tape or
     imported file) to the source timecode of the frame `offset` into it."""
-    info = {"clip": "", "tape": "", "file": "", "src": None, "src_fps": None, "comments": {}}
+    info = {"clip": "", "tape": "", "file": "", "src": None, "src_fps": None, "comments": {}, "avail": None}
     sc, pos = clip, offset
     for _depth in range(8):
         mob = sc.mob
@@ -235,6 +235,12 @@ def resolve_source(clip, offset: int) -> dict:
             tc = _timecode_of(mob)
             if tc is not None:
                 info["src"], info["src_fps"] = tc[0] + pos, tc[1]
+                # How much media there is: the handles a pull can have.
+                try:
+                    n = int(slot.segment.length) if slot is not None and slot.segment is not None else 0
+                except Exception:
+                    n = 0
+                info["avail"] = [tc[0], tc[0] + n] if n > 0 else None
         if slot is None:
             break
         seg = slot.segment
@@ -322,6 +328,7 @@ def read_aaf(path: str) -> EditData:
                                 "clip": src["clip"], "tape": src["tape"], "file": src["file"],
                                 "src": src["src"], "src_fps": src["src_fps"],
                                 "speed": speed[0] if speed else 1.0, "effects": effects[:6],
+                                "avail": src["avail"],
                             })
                             clips += 1
                         continue

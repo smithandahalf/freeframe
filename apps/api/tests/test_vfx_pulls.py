@@ -47,3 +47,13 @@ def test_reel_names_stay_unique():
     used = {}
     assert vp.reel_name("A001C003_250101.mov", used) == "A001C003"
     assert vp.reel_name("A001C003_250199.mov", used) == "A001C002"
+
+
+def test_handles_stop_where_the_media_does():
+    clip = dict(PICTURE[0], avail=[TC(14, 22, 10) - 3, TC(14, 22, 30)])
+    shots = [{"shot_id": "DDD_030", "record_in": TC(1, 0, 0), "record_out": TC(1, 0, 2), "handles": 8}]
+    [e] = vp.build_pulls(shots, [clip], TRACKS, ["VFX ID"], 8)
+    assert (e.handles_head, e.handles_tail) == (3, 8) and (e.wanted_head, e.wanted_tail) == (8, 8)
+    assert e.src_in == TC(14, 22, 10) - 3
+    edl = vp.to_edl("x", [e], 24)
+    assert "* SHORT HANDLES: MEDIA ENDS (WANTED 8/8)" in edl

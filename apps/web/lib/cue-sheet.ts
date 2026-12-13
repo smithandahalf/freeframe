@@ -16,6 +16,8 @@ export interface EditTrack {
   clips: number
   music: boolean
   vfx: boolean
+  /** Picture tracks VFX pulls read from. */
+  pull?: boolean
 }
 
 export interface EditImportSummary {
@@ -93,8 +95,8 @@ export async function importAaf(assetId: string, file: File): Promise<CueSheet> 
   return api.upload<CueSheet>(`/assets/${assetId}/edit-import`, form)
 }
 
-export async function chooseTracks(assetId: string, music: string[], vfx: string[]): Promise<CueSheet> {
-  return api.put<CueSheet>(`/assets/${assetId}/edit-import/tracks`, { music, vfx })
+export async function chooseTracks(assetId: string, music: string[], vfx: string[], pull?: string[]): Promise<CueSheet> {
+  return api.put<CueSheet>(`/assets/${assetId}/edit-import/tracks`, { music, vfx, ...(pull ? { pull } : {}) })
 }
 
 export async function editCue(assetId: string, cueId: string, change: CueEdit): Promise<{ cues: Cue[] }> {

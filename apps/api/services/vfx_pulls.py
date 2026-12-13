@@ -35,6 +35,9 @@ class PullEvent:
     speed: float
     effects: list = field(default_factory=list)
     vendor: str = ""
+    #: Handles asked for, when the media is shorter than that.
+    wanted_head: int = 0
+    wanted_tail: int = 0
     track: str = ""
 
     @property
@@ -82,11 +85,19 @@ def build_pulls(shots: list[dict], picture: list[dict], tracks: list[dict], vfx_
             # 0.0: an effect changes the speed by an amount the AAF didn't say.
             speed = 1.0 if p.get("speed") is None else float(p["speed"])
             src = p.get("src")
+            want_head, want_tail = head, tail
             if src is not None:
-                s_in = int(src) + int(round((x - p["in"]) * (speed or 1.0)))
-                s_out = s_in + int(round((y - x) * (speed or 1.0)))
-                s_in -= int(round(head * (speed or 1.0)))
-                s_out += int(round(tail * (speed or 1.0)))
+                k = speed or 1.0
+                s_in = int(src) + int(round((x - p["in"]) * k))
+                s_out = s_in + int(round((y - x) * k))
+                # Handles beyond the end of the media can't be pulled: give
+                # what there is, and say so.
+                avail = p.get("avail")
+                if avail:
+                    head = max(0, min(head, int((s_in - int(avail[0])) / k)))
+                    tail = max(0, min(tail, int((int(avail[1]) - s_out) / k)))
+                s_in -= int(round(head * k))
+                s_out += int(round(tail * k))
             else:
                 s_in = s_out = None
             events.append(PullEvent(
@@ -95,6 +106,7 @@ def build_pulls(shots: list[dict], picture: list[dict], tracks: list[dict], vfx_
                 src_in=s_in, src_out=s_out, src_fps=int(p.get("src_fps") or 24),
                 rec_in=x - head, rec_out=y + tail, handles_head=head, handles_tail=tail,
                 speed=speed, effects=list(p.get("effects") or []), vendor=s.get("vendor") or "", track=p["track"],
+                wanted_head=want_head, wanted_tail=want_tail,
             ))
     return events
 
@@ -139,6 +151,8 @@ def to_edl(title: str, events: list[PullEvent], fps: int, sort: str = "record") 
         loc_name = e.shot_id + (f" ({e.part} of {e.parts})" if e.parts > 1 else "")
         lines.append(f"* LOC: {timecode(e.rec_in + e.handles_head, fps)} YELLOW  {loc_name}")
         lines.append(f"* VFX: {loc_name}  HANDLES {e.handles_head}/{e.handles_tail}  FRAMES {e.frames}")
+        if (e.handles_head, e.handles_tail) != (e.wanted_head, e.wanted_tail):
+            lines.append(f"* SHORT HANDLES: MEDIA ENDS (WANTED {e.wanted_head}/{e.wanted_tail})")
         if e.effects:
             lines.append(f"* EFFECTS: {', '.join(e.effects)}" + ("  (SPEED CHANGE: CHECK)" if e.speed == 0.0 or (e.speed and abs(e.speed - 1) > 1e-6) else ""))
         lines.append("")
@@ -155,7 +169,10 @@ def pull_rows(events: list[PullEvent], fps: int) -> tuple[list[str], list[list]]
             e.shot_id, f"{e.part} of {e.parts}" if e.parts > 1 else "", e.vendor, e.clip, e.tape,
             timecode(e.src_in, sf) if e.src_in is not None else "not in AAF",
             timecode(e.src_out, sf) if e.src_out is not None else "",
-            timecode(e.rec_in, fps), timecode(e.rec_out, fps), f"{e.handles_head}/{e.handles_tail}", e.frames,
+            timecode(e.rec_in, fps), timecode(e.rec_out, fps),
+            f"{e.handles_head}/{e.handles_tail}" + ("" if (e.handles_head, e.handles_tail) == (e.wanted_head, e.wanted_tail)
+                                                     else f" (short: wanted {e.wanted_head}/{e.wanted_tail})"),
+            e.frames,
             "check" if e.speed == 0.0 else ("" if abs(e.speed - 1.0) < 1e-6 else f"{e.speed * 100:.0f}%"),
             ", ".join(e.effects), e.track,
         ])

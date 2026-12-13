@@ -293,6 +293,10 @@ async def import_aaf(
             **t,
             "music": prev["music"] if prev else t["name"] in music_default,
             "vfx": prev["vfx"] if prev else t["name"] in vfx_default,
+            # Picture tracks VFX pulls read from: all but the label track,
+            # until someone chooses.
+            "pull": prev.get("pull", t["kind"] == "picture" and t["name"] not in vfx_default) if prev
+            else (t["kind"] == "picture" and t["name"] not in vfx_default),
         })
     if imp is None:
         imp = EditImport(asset_id=asset.id, project_id=asset.project_id, created_by=current_user.id)
@@ -357,6 +361,8 @@ def cue_payload(db: Session, asset: Asset) -> dict:
 class TrackChoice(BaseModel):
     music: list[str] = Field(default_factory=list)
     vfx: list[str] = Field(default_factory=list)
+    #: Picture tracks VFX pulls read from (None: leave as they are).
+    pull: Optional[list[str]] = None
 
 
 @router.put("/assets/{asset_id}/edit-import/tracks")
@@ -371,7 +377,10 @@ def choose_tracks(
     if imp is None:
         raise HTTPException(status_code=404, detail="Import an AAF first")
     music, vfx = set(body.music), set(body.vfx)
-    imp.tracks = [{**t, "music": t["name"] in music, "vfx": t["name"] in vfx} for t in imp.tracks]
+    pull = set(body.pull) if body.pull is not None else None
+    imp.tracks = [{**t, "music": t["name"] in music, "vfx": t["name"] in vfx,
+                   "pull": (t["name"] in pull) if pull is not None else t.get("pull", t.get("kind") == "picture" and not t.get("vfx"))}
+                  for t in imp.tracks]
     snap = _latest_snapshot(db, asset.id)
     if snap is not None:
         snap.tracks = imp.tracks
@@ -997,15 +1006,21 @@ def vfx_pulls(
     if vendor:
         shots = [s for s in shots if (s.get("vendor") or "").strip().lower() == vendor.strip().lower()]
     vfx_tracks = [t["name"] for t in imp.tracks if t.get("vfx")]
+    # Only the picture tracks chosen for pulls (and never the label track).
+    chosen = {t["name"] for t in imp.tracks if t.get("pull", t.get("kind") == "picture" and not t.get("vfx")) and not t.get("vfx")}
+    in_aaf = bool(picture)
+    picture = [p for p in picture if p["track"] in chosen]
     events = vp.build_pulls(shots, picture, imp.tracks or [], vfx_tracks, int(payload.get("handles") or 8))
     missing = sorted({s["shot_id"] for s in shots} - {e.shot_id for e in events if e.src_in is not None})
     base = f"{asset.name} VFX pulls" + (f" {vendor}" if vendor else "")
     if format == "json":
         cols, rows = vp.pull_rows(events, fps)
-        return {"has_picture": bool(picture), "shots": len(shots), "events": len(events),
+        return {"has_picture": bool(picture), "picture_in_aaf": in_aaf, "shots": len(shots), "events": len(events),
                 "missing": missing, "columns": cols, "rows": rows}
     if not picture:
-        raise HTTPException(status_code=409, detail="This AAF has no picture tracks. Export it again with the video tracks on (Link to media is fine).")
+        raise HTTPException(status_code=409, detail=(
+            "No picture tracks are chosen for pulls (Tracks)." if in_aaf else
+            "This AAF has no picture tracks. Export it again with the video tracks on (Link to media is fine)."))
     if format == "edl":
         text = vp.to_edl(base, events, fps, sort)
         return Response(content=text.encode("ascii", "replace"), media_type="text/plain",

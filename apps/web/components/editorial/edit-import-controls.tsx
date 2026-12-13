@@ -53,6 +53,8 @@ export function ImportAafButton({
             const res = await importAaf(assetId, file)
             onDone(res)
             refreshEditorial(assetId)
+            // Let the Tracks picker open, to check which tracks are read.
+            setTimeout(() => window.dispatchEvent(new CustomEvent('ff:aaf-imported', { detail: assetId })), 300)
             void globalMutate((k) => typeof k === 'string' && k.includes('/edit-history'))
             if (hasImport) {
               setNote(
@@ -98,16 +100,27 @@ export function TrackPicker({
   imp: EditImportSummary
   onDone: (sheet: CueSheet) => void
 }) {
+  // Opens by itself right after an AAF is imported, to check the tracks.
+  const [open, setOpen] = React.useState(false)
+  React.useEffect(() => {
+    const on = (e: Event) => {
+      if ((e as CustomEvent<string>).detail === assetId) setOpen(true)
+    }
+    window.addEventListener('ff:aaf-imported', on)
+    return () => window.removeEventListener('ff:aaf-imported', on)
+  }, [assetId])
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
   const music = imp.tracks.filter((t) => t.music).map((t) => t.name)
   const vfx = imp.tracks.filter((t) => t.vfx).map((t) => t.name)
+  const pictures = imp.tracks.filter((t) => t.kind === 'picture')
+  const pull = pictures.filter((t) => t.pull ?? !t.vfx).map((t) => t.name)
 
-  async function save(nextMusic: string[], nextVfx: string[]) {
+  async function save(next: { music?: string[]; vfx?: string[]; pull?: string[] }) {
     setBusy(true)
     setError(null)
     try {
-      onDone(await chooseTracks(assetId, nextMusic, nextVfx))
+      onDone(await chooseTracks(assetId, next.music ?? music, next.vfx ?? vfx, next.pull ?? pull))
       refreshEditorial(assetId)
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Couldn't change the tracks")
@@ -116,13 +129,10 @@ export function TrackPicker({
     }
   }
 
-  const toggle = (list: string[], name: string) =>
-    list.includes(name) ? list.filter((n) => n !== name) : [...list, name]
-
   return (
-    <Popover.Root>
+    <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
-        <Button variant="secondary" size="sm" title="Choose the music tracks and the VFX label track">
+        <Button variant="secondary" size="sm" title="Choose the music tracks, the VFX label track and the picture for pulls">
           <SlidersHorizontal className="mr-1.5 h-3.5 w-3.5" />
           Tracks
         </Button>
@@ -131,25 +141,33 @@ export function TrackPicker({
         <Popover.Content
           align="end"
           sideOffset={6}
-          className="z-50 max-h-[70vh] w-72 overflow-y-auto rounded-xl border border-white/10 bg-[#1a1a1f] p-3 shadow-2xl"
+          className="z-50 max-h-[75vh] w-80 overflow-y-auto rounded-xl border border-white/10 bg-[#1a1a1f] p-3 shadow-2xl"
         >
-          <p className="mb-2 text-[11px] font-medium uppercase tracking-wider text-text-tertiary">Music tracks</p>
           <TrackList
+            title="Music tracks"
             tracks={imp.tracks.filter((t) => t.kind === 'sound')}
             chosen={music}
             disabled={busy}
-            onToggle={(name) => save(toggle(music, name), vfx)}
+            onChange={(names) => save({ music: names })}
           />
-          <p className="mb-2 mt-3 text-[11px] font-medium uppercase tracking-wider text-text-tertiary">VFX labels (SubCaps)</p>
           <TrackList
-            tracks={imp.tracks.filter((t) => t.kind === 'picture')}
+            title="VFX labels (SubCaps)"
+            tracks={pictures}
             chosen={vfx}
             disabled={busy}
-            onToggle={(name) => save(music, toggle(vfx, name))}
+            onChange={(names) => save({ vfx: names })}
+          />
+          <TrackList
+            title="Picture for pulls"
+            hint="The video tracks VFX pulls look under each label for (the topmost clip wins)."
+            tracks={pictures.filter((t) => !t.vfx)}
+            chosen={pull}
+            disabled={busy}
+            onChange={(names) => save({ pull: names })}
           />
           {error && <p className="mt-3 text-xs text-status-error">{error}</p>}
           <p className="mt-3 text-[11px] text-text-tertiary">
-            Muted tracks and switched-off clips are always left out. Your choice is kept for the next import.
+            Shift-drag across tracks to tick or untick several. Muted tracks and switched-off clips are always left out. Your choice is kept for the next import.
           </p>
         </Popover.Content>
       </Popover.Portal>
@@ -157,40 +175,113 @@ export function TrackPicker({
   )
 }
 
+/** Tracks to tick: click one, Shift-drag across several (they all take the
+ *  state of the first), or All / None. Saved once, when the drag ends. */
 function TrackList({
+  title,
+  hint,
   tracks,
   chosen,
   disabled,
-  onToggle,
+  onChange,
 }: {
+  title: string
+  hint?: string
   tracks: EditImportSummary['tracks']
   chosen: string[]
   disabled: boolean
-  onToggle: (name: string) => void
+  onChange: (names: string[]) => void
 }) {
-  if (tracks.length === 0) return <p className="text-xs text-text-tertiary">None in this AAF.</p>
+  const [draft, setDraft] = React.useState<Set<string> | null>(null)
+  const drag = React.useRef<{ on: boolean; names: Set<string> } | null>(null)
+  const shown = draft ?? new Set(chosen)
+  const usable = tracks.filter((t) => !t.muted)
+
+  React.useEffect(() => {
+    const end = () => {
+      const d = drag.current
+      if (!d) return
+      drag.current = null
+      setDraft(null)
+      onChange(Array.from(d.names))
+    }
+    window.addEventListener('pointerup', end)
+    return () => window.removeEventListener('pointerup', end)
+  }, [onChange])
+
+  const paint = (name: string) => {
+    const d = drag.current
+    if (!d) return
+    if (d.on) d.names.add(name)
+    else d.names.delete(name)
+    setDraft(new Set(d.names))
+  }
+
   return (
-    <ul className="space-y-0.5">
-      {tracks.map((t) => (
-        <li key={t.name}>
-          <label
-            className={cn(
-              'flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-white/5',
-              t.muted && 'opacity-50',
-            )}
-          >
-            <input
-              type="checkbox"
-              className="accent-[var(--accent)]"
-              checked={chosen.includes(t.name)}
-              disabled={disabled || t.muted}
-              onChange={() => onToggle(t.name)}
-            />
-            <span className="flex-1 truncate text-text-primary">{t.name}</span>
-            <span className="text-xs text-text-tertiary">{t.muted ? 'muted' : `${t.clips}`}</span>
-          </label>
-        </li>
-      ))}
-    </ul>
+    <div className="mb-3">
+      <div className="mb-1.5 flex items-center gap-2">
+        <p className="flex-1 text-[11px] font-medium uppercase tracking-wider text-text-tertiary">{title}</p>
+        {usable.length > 1 && (
+          <>
+            <button type="button" disabled={disabled} className="text-[11px] text-accent hover:underline" onClick={() => onChange(usable.map((t) => t.name))}>
+              All
+            </button>
+            <button type="button" disabled={disabled} className="text-[11px] text-accent hover:underline" onClick={() => onChange([])}>
+              None
+            </button>
+          </>
+        )}
+      </div>
+      {hint && <p className="mb-1.5 text-[11px] text-text-tertiary">{hint}</p>}
+      {tracks.length === 0 ? (
+        <p className="text-xs text-text-tertiary">None in this AAF.</p>
+      ) : (
+        <ul className="select-none space-y-0.5">
+          {tracks.map((t) => (
+            <li key={t.name}>
+              <div
+                role="checkbox"
+                aria-checked={shown.has(t.name)}
+                tabIndex={0}
+                onPointerDown={(e) => {
+                  if (disabled || t.muted) return
+                  e.preventDefault()
+                  const on = !shown.has(t.name)
+                  if (e.shiftKey) {
+                    drag.current = { on, names: new Set(chosen) }
+                    paint(t.name)
+                  } else {
+                    onChange(on ? [...chosen, t.name] : chosen.filter((n) => n !== t.name))
+                  }
+                }}
+                onPointerEnter={() => drag.current && !t.muted && paint(t.name)}
+                onKeyDown={(e) => {
+                  if ((e.key === ' ' || e.key === 'Enter') && !disabled && !t.muted) {
+                    e.preventDefault()
+                    onChange(shown.has(t.name) ? chosen.filter((n) => n !== t.name) : [...chosen, t.name])
+                  }
+                }}
+                className={cn(
+                  'flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-white/5',
+                  t.muted && 'cursor-default opacity-50',
+                  draft && 'cursor-ns-resize',
+                )}
+              >
+                <span
+                  className={cn(
+                    'flex h-3.5 w-3.5 items-center justify-center rounded-sm border',
+                    shown.has(t.name) ? 'border-accent bg-accent text-black' : 'border-white/30',
+                  )}
+                >
+                  {shown.has(t.name) && <svg viewBox="0 0 12 12" className="h-2.5 w-2.5"><path d="M2 6l3 3 5-6" fill="none" stroke="currentColor" strokeWidth="2" /></svg>}
+                </span>
+                <span className="flex-1 truncate text-text-primary">{t.name}</span>
+                <span className="text-xs text-text-tertiary">{t.muted ? 'muted' : `${t.clips}`}</span>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   )
 }
