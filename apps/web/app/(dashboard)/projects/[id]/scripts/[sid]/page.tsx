@@ -30,9 +30,12 @@ import { ReportsDialog } from '@/components/scripts/reports-dialog'
 import { CompareDialog } from '@/components/scripts/compare-dialog'
 import { SceneCards } from '@/components/scripts/scene-cards'
 import { cueName, omittedBody, withoutOmitted } from '@/lib/screenplay-tools'
+import { applyMeta, applyOps, diffOps, type ScriptMeta } from '@/lib/screenplay-sync'
+import { PresenceBar } from '@/components/shared/presence-bar'
+import { useCollab } from '@/lib/collab'
 import {
   ELEMENTS, NEXT, REV_COLORS, TAB, UPPER, displayNumbers, downloadText, layoutGroups, readScreenplayFile, lockNumbers, markRevisions,
-  newElementId, paginate, revHex, saveScreenplay, shown, toFdx, toFountain,
+  newElementId, paginate, revHex, shown, toFdx, toFountain,
   type ElementType, type ScreenplayDoc, type ScreenplayFull, type ScreenplayVersion, type ScriptElement, type TitlePage,
 } from '@/lib/screenplay'
 import { cn } from '@/lib/utils'
@@ -100,6 +103,13 @@ export default function ScreenplayPage({ params }: { params: Promise<{ id: strin
   const [revision, setRevision] = React.useState<ScreenplayDoc['revision']>(null)
   const [locked, setLocked] = React.useState(false)
   const [seen, setSeen] = React.useState<ScreenplayFull | undefined>(undefined)
+  // Live co-writing (fork): the script as the server last had it, so only
+  // this writer's own changes are sent, as element operations.
+  const base = React.useRef<{ elements: ScriptElement[]; meta: ScriptMeta; title: string }>({
+    elements: [],
+    meta: { title_page: null, revision: null, locked: false },
+    title: '',
+  })
   if (server && server !== seen) {
     setSeen(server)
     if (!elements) {
@@ -109,6 +119,11 @@ export default function ScreenplayPage({ params }: { params: Promise<{ id: strin
       setTitlePage(server.doc.title_page ?? { title: server.title, credit: 'Written by', author: '', source: '', contact: '', draft: '' })
       setTitle(server.title)
       setRev(server.rev)
+      base.current = {
+        elements: server.doc.elements ?? [],
+        meta: { title_page: server.doc.title_page ?? null, revision: server.doc.revision ?? null, locked: !!server.doc.locked },
+        title: server.title,
+      }
     }
   }
 
@@ -142,28 +157,117 @@ export default function ScreenplayPage({ params }: { params: Promise<{ id: strin
     latest.current = { elements: elements ?? [], titlePage, title, rev, revision, locked }
   })
   const timer = React.useRef<ReturnType<typeof setTimeout> | null>(null)
-  const flush = React.useCallback(async () => {
+  const inFlight = React.useRef(false)
+  const again = React.useRef(false)
+  const behind = React.useRef(false)
+  const clientRef = React.useRef('')
+  const metaOf = (l: typeof latest.current): ScriptMeta => ({ title_page: l.titlePage, revision: l.revision, locked: l.locked })
+
+  /** Someone else's newer script: put this writer's unsaved changes on top. */
+  const rebase = (doc: ScreenplayDoc, newRev: number, title?: string) => {
+    const l = latest.current
+    const pending = diffOps(base.current.elements, l.elements, base.current.meta, metaOf(l))
+    const els = applyOps(doc.elements?.length ? doc.elements : l.elements, pending)
+    const meta = applyMeta({ title_page: doc.title_page ?? l.titlePage, revision: doc.revision ?? null, locked: !!doc.locked }, pending)
+    base.current = {
+      elements: doc.elements ?? [],
+      meta: { title_page: doc.title_page ?? null, revision: doc.revision ?? null, locked: !!doc.locked },
+      title: title ?? base.current.title,
+    }
+    // Keep the cursor where it was.
+    const ta = document.activeElement instanceof HTMLTextAreaElement ? document.activeElement : null
+    const sel = ta ? [ta.selectionStart, ta.selectionEnd] : null
+    latest.current = { ...l, elements: els, titlePage: meta.title_page, revision: meta.revision, locked: meta.locked, rev: newRev }
+    setElements(els)
+    setTitlePage(meta.title_page)
+    setRevision(meta.revision)
+    setLocked(meta.locked)
+    if (title && title !== l.title && base.current.title === l.title) setTitle(title)
+    setRev(newRev)
+    if (ta && sel) requestAnimationFrame(() => {
+      if (document.activeElement === ta) ta.setSelectionRange(Math.min(sel[0], ta.value.length), Math.min(sel[1], ta.value.length))
+    })
+    return pending.length > 0
+  }
+
+  const flush = async (): Promise<void> => {
     const l = latest.current
     if (!l.titlePage) return
+    if (inFlight.current) {
+      again.current = true
+      return
+    }
+    const meta = metaOf(l)
+    const ops = diffOps(base.current.elements, l.elements, base.current.meta, meta)
+    const titleChanged = !!l.title && l.title !== base.current.title
+    if (!ops.length && !titleChanged) {
+      setSaving((s) => (s === 'pending' || s === 'saving' ? 'saved' : s))
+      return
+    }
+    inFlight.current = true
     setSaving('saving')
+    const sent = { elements: l.elements, meta, title: l.title }
     try {
-      const res = await saveScreenplay(
-        sid,
-        { title_page: l.titlePage, elements: l.elements, revision: l.revision, locked: l.locked },
-        l.rev,
-        l.title || undefined,
-      )
-      latest.current.rev = res.rev
-      setRev(res.rev)
+      const res = await api.post<{ rev: number; doc: ScreenplayDoc | null; title: string }>(`/screenplays/${sid}/ops`, {
+        base_rev: l.rev,
+        ops,
+        title: titleChanged ? l.title : undefined,
+        client: clientRef.current,
+      })
+      if (res.doc) {
+        // Others saved meanwhile: the server's script has theirs and ours.
+        base.current = { elements: sent.elements, meta: sent.meta, title: sent.title }
+        rebase(res.doc, res.rev, res.title)
+      } else {
+        base.current = { elements: sent.elements, meta: sent.meta, title: sent.title }
+        latest.current.rev = res.rev
+        setRev(res.rev)
+      }
       setSaving('saved')
     } catch (err) {
-      if (err instanceof ApiError && err.status === 409) setSaving('conflict')
-      else {
-        setSaving('error')
-        setError(err instanceof ApiError ? err.detail : "Couldn't save")
-      }
+      setSaving('error')
+      setError(err instanceof ApiError ? err.detail : "Couldn't save")
+    } finally {
+      inFlight.current = false
     }
-  }, [sid])
+    if (behind.current) {
+      behind.current = false
+      void catchUp()
+    }
+    if (again.current) {
+      again.current = false
+      void flush()
+    }
+  }
+
+  /** Fetch the script others changed and fold it in. */
+  const catchUp = async () => {
+    if (inFlight.current) {
+      behind.current = true
+      return
+    }
+    try {
+      const fresh = await api.get<ScreenplayFull>(`/screenplays/${sid}`)
+      if (fresh.rev <= latest.current.rev) return
+      if (rebase(fresh.doc, fresh.rev, fresh.title)) scheduleSave()
+    } catch {
+      // next change tries again
+    }
+  }
+  const { people, client } = useCollab({
+    kind: 'script',
+    projectId,
+    assetId: sid,
+    enabled: !!elements,
+    onChanged: (data) => {
+      if (data.sid !== sid || (data.by && data.by === clientRef.current)) return
+      if (typeof data.rev === 'number' && data.rev <= latest.current.rev) return
+      void catchUp()
+    },
+  })
+  React.useEffect(() => {
+    clientRef.current = client
+  }, [client])
   const scheduleSave = () => {
     if (!canEdit) return
     setSaving('pending')
@@ -530,6 +634,11 @@ export default function ScreenplayPage({ params }: { params: Promise<{ id: strin
       latest.current.locked = !!res.doc.locked
       setRev(res.rev)
       latest.current.rev = res.rev
+      base.current = {
+        elements: res.doc.elements,
+        meta: { title_page: res.doc.title_page, revision: res.doc.revision ?? null, locked: !!res.doc.locked },
+        title: base.current.title,
+      }
       undoStack.current = []
       redoStack.current = []
       void mutateVersions()
@@ -563,6 +672,7 @@ export default function ScreenplayPage({ params }: { params: Promise<{ id: strin
         <span className="text-xs text-text-tertiary">
           {pages} page{pages === 1 ? '' : 's'} · {scenes.size} scene{scenes.size === 1 ? '' : 's'}
         </span>
+        <PresenceBar people={people} />
         <SaveState
           state={saving}
           onReload={async () => {
@@ -574,6 +684,11 @@ export default function ScreenplayPage({ params }: { params: Promise<{ id: strin
               setLocked(!!fresh.doc.locked)
               setRev(fresh.rev)
               latest.current.rev = fresh.rev
+              base.current = {
+                elements: fresh.doc.elements,
+                meta: { title_page: fresh.doc.title_page, revision: fresh.doc.revision ?? null, locked: !!fresh.doc.locked },
+                title: fresh.title,
+              }
               setSaving('idle')
             }
           }}
@@ -1081,7 +1196,7 @@ const Line = React.memo(function Line({
           <span className={cn('absolute -top-2.5 right-4 px-1 text-[11px] sm:right-[1in]', dark ? 'bg-[#1b1b1f] text-white/35' : 'bg-[#fbfaf7] text-black/40')}>{pageBreak}.</span>
         </div>
       )}
-      <div className="relative" style={{ marginTop: gap }}>
+      <div className="relative" style={{ marginTop: gap }} data-collab-row={el.id}>
         {sceneNo !== null && (
           <span className={cn('absolute -left-14 top-0 hidden w-10 select-none text-right sm:block', dark ? 'text-white/40' : 'text-black/50')}>{sceneNo}</span>
         )}

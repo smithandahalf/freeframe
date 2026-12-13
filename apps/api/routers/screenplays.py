@@ -194,6 +194,40 @@ def save_screenplay(
     return {"rev": s.rev}
 
 
+class ScreenplayOps(BaseModel):
+    """Changes since `base_rev`, merged into the script as it is now (fork)."""
+    base_rev: int = Field(ge=0)
+    ops: list[dict] = Field(default_factory=list, max_length=20000)
+    title: Optional[str] = Field(default=None, min_length=1, max_length=300)
+    #: The browser tab, so its own change isn't sent back to it.
+    client: Optional[str] = Field(default=None, max_length=64)
+
+
+@router.post("/screenplays/{sid}/ops")
+def screenplay_ops(
+    sid: uuid.UUID, body: ScreenplayOps,
+    db: Session = Depends(get_db), current_user: User = Depends(get_current_user),
+):
+    """Live co-writing: apply one writer's changes to the current script.
+    Returns the new rev, and the whole script when others had saved since
+    `base_rev` (so this writer can catch up)."""
+    from ..services.screenplay_merge import apply_ops
+    from .collab import changed
+
+    s = _get(db, sid, current_user, ProjectRole.editor)
+    behind = body.base_rev != s.rev
+    if body.ops:
+        s.doc = _check(apply_ops(dict(s.doc or {}), body.ops))
+    if body.title:
+        s.title = body.title.strip()
+    if body.ops or body.title:
+        s.rev += 1
+        s.updated_by = current_user.id
+        db.commit()
+        changed(s.project_id, "script", extra={"sid": str(s.id), "rev": s.rev, "by": body.client})
+    return {"rev": s.rev, "doc": s.doc if behind else None, "title": s.title}
+
+
 @router.delete("/screenplays/{sid}", status_code=204)
 def delete_screenplay(sid: uuid.UUID, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     s = _get(db, sid, current_user, ProjectRole.editor)
