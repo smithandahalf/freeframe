@@ -791,7 +791,8 @@ function ServerVersionCard() {
             onClick={async () => {
               setChecking(true)
               try {
-                await mutate(await api.get<UpdateCheck>("/admin/update/check?refresh=true"), { revalidate: false })
+                const fresh = await api.get<UpdateCheck>("/admin/update/check?refresh=true")
+                await mutate?.(fresh, { revalidate: false })
               } catch {
                 // the badge keeps the last answer
               } finally {

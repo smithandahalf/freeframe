@@ -43,15 +43,21 @@ export function useServerVersion() {
     refreshInterval: 5 * 60 * 1000,
     revalidateOnFocus: true,
   })
-  return data?.version ?? null
+  const v = data && typeof data === 'object' ? data.version : null
+  return v && typeof v === 'object' && typeof v.commit === 'string' ? v : null
+}
+
+function asCheck(d: unknown): UpdateCheck | undefined {
+  return d && typeof d === 'object' && Array.isArray((d as UpdateCheck).changes) ? (d as UpdateCheck) : undefined
 }
 
 /** Whether GitHub has newer than what runs here (superadmins only). */
 export function useUpdateCheck() {
   const { isSuperAdmin } = useAuthStore()
-  return useSWR<UpdateCheck>(
+  const swr = useSWR<UpdateCheck>(
     isSuperAdmin ? '/admin/update/check' : null,
     (k: string) => api.get<UpdateCheck>(k),
     { refreshInterval: 10 * 60 * 1000, revalidateOnFocus: false, shouldRetryOnError: false },
   )
+  return { data: asCheck(swr?.data), isValidating: !!swr?.isValidating, mutate: swr?.mutate }
 }
