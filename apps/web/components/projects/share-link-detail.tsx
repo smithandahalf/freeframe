@@ -634,7 +634,7 @@ export function ShareLinkContent({
           setPreviewFolders([]);
         });
     }
-  }, [shareLink, projectId]);
+  }, [shareLink, projectId, token]);
 
   const isAssetLink = !!shareLink?.asset_id;
   React.useEffect(() => {

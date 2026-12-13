@@ -149,7 +149,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
     scriptIds ??
     (data?.script_asset_ids?.length ? data.script_asset_ids : data?.script_asset_id ? [data.script_asset_id] : scripts[0] ? [scripts[0].id] : [])
   ).filter((id) => scripts.some((s) => s.id === id))
-  const segments = data?.segments ?? []
+  const segments = React.useMemo(() => data?.segments ?? [], [data?.segments])
   const active = segmentAt(segments, playheadTime)
   const shown = React.useMemo(() => {
     const q = query.trim().toLowerCase()

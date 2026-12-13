@@ -256,7 +256,7 @@ export function ImageViewer({ asset, version, className, annotationCanvas }: Ima
     return () => {
       cancelled = true
     }
-  }, [asset.id, shareToken, version, isCarousel, mediaFiles])
+  }, [asset.id, shareToken, shareSession, version, isCarousel, mediaFiles])
 
   // Reset carousel index when version changes
   React.useEffect(() => {

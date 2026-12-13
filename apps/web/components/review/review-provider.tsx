@@ -267,7 +267,7 @@ export function ReviewProvider({
     } catch {
       // Comments failing silently — asset is still viewable
     }
-  }, [assetId, shareToken]);
+  }, [assetId, shareToken, shareSessionParam]);
 
   const refetchComments = useCallback(async () => {
     await fetchComments();
@@ -465,6 +465,8 @@ export function ReviewProvider({
     [
       assetId,
       asset,
+      shareToken,
+      shareSession,
       versions,
       comments,
       isLoading,

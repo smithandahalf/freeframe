@@ -11,7 +11,7 @@ import {
   Pencil,
   ExternalLink,
   FolderIcon,
-  Image,
+  Image as ImageIcon,
   Film,
   Music,
   Images,
@@ -95,7 +95,7 @@ function AssetTypeIcon({ type, className }: { type: string; className?: string }
       return <FileTypeIcon kind="generic" className={className} />
     case 'image':
     default:
-      return <Image className={className} />
+      return <ImageIcon className={className} />
   }
 }
 
@@ -715,7 +715,7 @@ function SelectionPhase({
             )}
             {assetCount > 0 && (
               <span className="flex items-center gap-1">
-                <Image className="h-3.5 w-3.5 text-text-tertiary" />
+                <ImageIcon className="h-3.5 w-3.5 text-text-tertiary" />
                 {assetCount} asset{assetCount !== 1 ? 's' : ''}
               </span>
             )}
@@ -916,7 +916,7 @@ function LinkCreatedPhase({ result, allResults, onSelectResult, onDone, onAdvanc
                       : 'bg-bg-tertiary border-border text-text-secondary hover:bg-bg-hover',
                   )}
                 >
-                  {r.itemType === 'folder' ? <FolderIcon className="h-3 w-3" /> : <Image className="h-3 w-3" />}
+                  {r.itemType === 'folder' ? <FolderIcon className="h-3 w-3" /> : <ImageIcon className="h-3 w-3" />}
                   <span className="truncate max-w-[120px]">{r.title}</span>
                 </button>
               ))}
@@ -979,7 +979,7 @@ function LinkCreatedPhase({ result, allResults, onSelectResult, onDone, onAdvanc
                 {result.itemType === 'folder' ? (
                   <FolderIcon className="h-10 w-10 text-text-tertiary/40" />
                 ) : (
-                  <Image className="h-10 w-10 text-text-tertiary/40" />
+                  <ImageIcon className="h-10 w-10 text-text-tertiary/40" />
                 )}
               </div>
             )}
