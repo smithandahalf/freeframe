@@ -1,0 +1,68 @@
+"""The picture change list (fork): visible picture and matching events."""
+from apps.api.services import cut_diff as cd
+
+T = [{"name": "V1", "kind": "picture"}, {"name": "V2", "kind": "picture"}, {"name": "V3", "kind": "picture"}]
+
+
+def c(track, a, b, clip, src, tape="A001", effects=()):
+    return {"track": track, "in": a, "out": b, "clip": clip, "tape": tape, "file": "", "src": src,
+            "src_fps": 24, "speed": 1.0, "effects": list(effects)}
+
+
+def diff(old, new):
+    return cd.compare(cd.visible(old, T), cd.visible(new, T))
+
+
+def kinds(r):
+    return [(x["kind"], (x["new"] or {}).get("clip"), (x["old"] or {}).get("clip")) for x in r["changes"]]
+
+
+def test_only_the_top_clip_is_seen_and_a_clip_split_by_a_cutaway_joins_back():
+    pic = [c("V1", 0, 100, "A", 1000), c("V2", 40, 60, "X", 9000)]
+    v = cd.visible(pic, T)
+    assert [(e["clip"], e["rec_in"], e["rec_out"], e["src_in"]) for e in v] == [
+        ("A", 0, 40, 1000), ("X", 40, 60, 9000), ("A", 60, 100, 1060)]
+    # A clip on V1 covered completely by one on V2 is not in the cut at all.
+    assert [e["clip"] for e in cd.visible([c("V1", 0, 100, "A", 1000), c("V2", 0, 100, "B", 2000)], T)] == ["B"]
+
+
+def test_a_cutaway_laid_over_a_shot_is_added_over_it_and_the_shot_unchanged():
+    r = diff([c("V1", 0, 100, "A", 1000)], [c("V1", 0, 100, "A", 1000), c("V2", 40, 60, "X", 9000)])
+    assert kinds(r) == [("added", "X", None)]
+    assert r["changes"][0]["over"] == "A" and r["counts"]["unchanged"] == 1
+
+
+def test_the_same_picture_rebuilt_on_other_tracks_is_no_change():
+    assert diff([c("V1", 0, 100, "A", 1000)], [c("V3", 0, 100, "A", 1000)])["changes"] == []
+
+
+def test_trims_moves_and_replacements():
+    old = [c("V1", 0, 100, "A", 1000), c("V1", 100, 200, "B", 2000), c("V1", 200, 300, "C", 3000), c("V1", 300, 400, "D", 4000)]
+    new = [c("V1", 0, 90, "A", 1000), c("V1", 90, 190, "D", 4000), c("V1", 190, 290, "B", 2000), c("V1", 290, 350, "E", 5000, "B002")]
+    r = diff(old, new)
+    assert kinds(r) == [("trimmed", "A", "A"), ("moved", "D", "D"), ("replaced", "E", "C")]
+    a = r["changes"][0]
+    assert (a["head"], a["tail"]) == (0, -10)
+    assert r["changes"][1]["shift"] == -210
+
+
+def test_head_extended_and_removed_and_added_at_the_end():
+    old = [c("V1", 0, 100, "A", 1000), c("V1", 100, 150, "B", 2000)]
+    new = [c("V1", 0, 104, "A", 996), c("V1", 104, 130, "Z", 7000, "Z9")]
+    r = diff(old, new)
+    trimmed = [x for x in r["changes"] if x["kind"] == "trimmed"][0]
+    assert trimmed["head"] == 4 and trimmed["tail"] == 0
+    assert ("replaced", "Z", "B") in kinds(r)
+
+
+def test_layered_only_with_a_see_through_effect_over_something():
+    pic = [c("V1", 0, 100, "A", 1000), c("V2", 0, 100, "PIP shot", 5000, effects=["Picture-in-Picture"])]
+    assert cd.visible(pic, T)[0]["layered"] is True
+    assert cd.visible([c("V2", 0, 100, "B", 5000, effects=["Picture-in-Picture"])], T)[0]["layered"] is False
+
+
+def test_affected_vfx_and_music():
+    r = diff([c("V1", 0, 100, "A", 1000)], [c("V1", 0, 80, "A", 1000)])
+    cd.affected(r["changes"], [{"shot_id": "AB_010", "record_in": 50, "record_out": 90}],
+                [], [{"cue_number": "1M1", "record_in": 0, "record_out": 40}])
+    assert r["changes"][0]["vfx"] == ["AB_010"] and r["changes"][0]["music"] == ["1M1"]

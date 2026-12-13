@@ -32,7 +32,7 @@ from ..models.editorial import EditImport, EditImportSnapshot, MusicCue, MusicSo
 from ..models.project import ProjectRole
 from ..models.user import User
 from ..services import vfx_previews
-from ..services import aaf_import, cut_changes
+from ..services import aaf_import, cut_changes, cut_diff
 from ..services.tracker_log import Who, log_change
 from ..services.permissions import (
     require_asset_access, require_project_role, validate_asset_in_share, validate_share_link_with_session,
@@ -321,12 +321,14 @@ async def import_aaf(
     if replaced:
         last.file_name, last.sequence_name, last.fps, last.start_frame = imp.file_name, imp.sequence_name, imp.fps, imp.start_frame
         last.reels, last.tracks, last.uses, last.shots = imp.reels, tracks, imp.uses, imp.shots
+        last.picture = imp.picture
         last.created_by = current_user.id
     else:
         db.add(EditImportSnapshot(
             project_id=asset.project_id, asset_id=asset.id, version_id=version_id,
             file_name=imp.file_name, sequence_name=imp.sequence_name, fps=imp.fps, start_frame=imp.start_frame,
-            reels=imp.reels, tracks=tracks, uses=imp.uses, shots=imp.shots, created_by=current_user.id,
+            reels=imp.reels, tracks=tracks, uses=imp.uses, shots=imp.shots, picture=imp.picture,
+            created_by=current_user.id,
         ))
     db.flush()
     _rebuild(db, asset, imp)
@@ -716,6 +718,58 @@ def edit_history(
             "music_count": len({u["source"] for u in (snap.uses or []) if u["track"] in {t["name"] for t in snap.tracks or [] if t.get("music")}}),
         })
     return out
+
+
+def _snap_picture(db: Session, snap: EditImportSnapshot) -> tuple[list, list]:
+    """(picture clips on the pull tracks, tracks) of a cut. Cuts imported
+    before snapshots kept their picture fall back to the video's import when
+    this is still the cut it holds."""
+    picture = list(getattr(snap, "picture", None) or [])
+    tracks = list(snap.tracks or [])
+    if not picture:
+        imp = db.query(EditImport).filter(EditImport.asset_id == snap.asset_id).first()
+        latest = _latest_snapshot(db, snap.asset_id)
+        if isinstance(imp, EditImport) and isinstance(latest, EditImportSnapshot) and latest.id == snap.id:
+            picture, tracks = list(imp.picture or []), list(imp.tracks or [])
+    chosen = {t["name"] for t in tracks if t.get("pull", t.get("kind") == "picture" and not t.get("vfx")) and not t.get("vfx")}
+    return [p for p in picture if p.get("track") in chosen], tracks
+
+
+@router.get("/assets/{asset_id}/cut-diff")
+def cut_diff_list(
+    asset_id: uuid.UUID,
+    against: Optional[uuid.UUID] = None,
+    to: Optional[uuid.UUID] = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """The picture change list (fork): what's seen in this cut against an
+    earlier one (by default the cut imported before it), event by event,
+    with the VFX shots and music cues each change touches."""
+    asset = _asset(db, asset_id, current_user)
+    new_snap = _snapshot(db, to, current_user)[0] if to else _latest_snapshot(db, asset.id)
+    if not isinstance(new_snap, EditImportSnapshot):
+        raise HTTPException(status_code=404, detail="Import this cut's AAF first")
+    old_snap = _snapshot(db, against, current_user)[0] if against else _snapshot_before(db, new_snap)
+    if not isinstance(old_snap, EditImportSnapshot):
+        raise HTTPException(status_code=404, detail="There's no earlier cut to compare with")
+    if old_snap.project_id != new_snap.project_id:
+        raise HTTPException(status_code=400, detail="Those cuts are in different projects")
+    new_pic, new_tracks = _snap_picture(db, new_snap)
+    old_pic, old_tracks = _snap_picture(db, old_snap)
+    names = {a.id: a.name for a in db.query(Asset).filter(Asset.id.in_([new_snap.asset_id, old_snap.asset_id])).all()}
+    body = {
+        "from": {**_snap_info(old_snap, names.get(old_snap.asset_id, "")), "fps": old_snap.fps, "start_frame": old_snap.start_frame},
+        "to": {**_snap_info(new_snap, names.get(new_snap.asset_id, "")), "fps": new_snap.fps, "start_frame": new_snap.start_frame},
+        "missing": [w for w, pic in (("from", old_pic), ("to", new_pic)) if not pic],
+        "changes": [], "counts": {}, "events": {"old": 0, "new": 0},
+    }
+    if body["missing"]:
+        return body
+    out = cut_diff.compare(cut_diff.visible(old_pic, old_tracks), cut_diff.visible(new_pic, new_tracks))
+    hidden = _hidden_sources(db, new_snap.project_id)
+    cut_diff.affected(out["changes"], _snap_shots(new_snap), _snap_shots(old_snap), _snap_cues(new_snap, hidden))
+    return {**body, **out}
 
 
 def _snapshot(db: Session, snapshot_id: uuid.UUID, user: User) -> tuple[EditImportSnapshot, Asset]:

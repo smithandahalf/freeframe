@@ -84,6 +84,8 @@ class EditImportSnapshot(Base):
     tracks: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
     uses: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
     shots: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    #: The picture clips, as edit_imports.picture: for the picture change list.
+    picture: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
     created_by: Mapped[Optional[uuid.UUID]] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True,
     )
