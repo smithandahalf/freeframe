@@ -30,6 +30,10 @@ export interface Transcript {
   /** Every script matched against (fork). */
   script_asset_ids?: string[]
   speakers?: string[]
+  /** Speakers taken off the list (fork). */
+  excluded_speakers?: string[]
+  /** What carried over from the last transcript of this cut (fork). */
+  carried?: { speakers: number; words: number; removed: number } | null
   /** Some line was corrected by hand; transcribing again would lose that. */
   edited?: boolean
   updated_at: string | null

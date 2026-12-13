@@ -56,6 +56,9 @@ class Transcript(Base):
     # script, then a reshoot or pickup script, say. script_asset_id is the
     # first of them, kept for older readers.
     script_asset_ids: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
+    #: People's work, kept for the next transcript of this cut (fork):
+    #: services/transcript_memory.py.
+    memory: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict, server_default="{}")
     # 0..1 while the worker sends lines back window by window; NULL otherwise.
     progress: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     requested_by: Mapped[Optional[uuid.UUID]] = mapped_column(

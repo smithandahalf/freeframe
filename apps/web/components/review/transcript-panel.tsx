@@ -159,6 +159,11 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
       .filter((s) => !speakerFilter || (speakerFilter === '-' ? !s.speaker : s.speaker === speakerFilter))
   }, [segments, query, speakerFilter])
   const speakers = data?.speakers ?? []
+  const speakerCounts = React.useMemo(() => {
+    const n = new Map<string, number>()
+    for (const s of segments) if (s.speaker) n.set(s.speaker, (n.get(s.speaker) ?? 0) + 1)
+    return n
+  }, [segments])
 
   // Keep the line being spoken in view, unless the reader is searching.
   React.useEffect(() => {
@@ -167,12 +172,12 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
     el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
   }, [active, query])
 
-  async function request() {
-    if (data?.edited && !window.confirm('Transcribing again replaces the lines you corrected or deleted by hand. Continue?')) return
+  async function request(fresh = false) {
+    if (fresh && !window.confirm('Start from scratch? Speakers you set, words you corrected, lines you deleted and speakers you removed are forgotten for this file.')) return
     setBusy(true)
     setError(null)
     try {
-      await mutate(await api.post<Transcript>(key, { language }), { revalidate: false })
+      await mutate(await api.post<Transcript>(key, { language, fresh }), { revalidate: false })
     } catch (err) {
       setError(err instanceof ApiError ? err.detail : 'Could not start the transcription.')
     } finally {
@@ -355,15 +360,29 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
     </select>
   )
   const requestButton = canRequest && data?.enabled && (
+    <span className="inline-flex items-center gap-1.5">
     <button
       type="button"
-      onClick={request}
+      onClick={() => request(false)}
+      title={status === 'none' ? undefined : 'Transcribe again, keeping your speakers, corrections and deletions (they are matched to the new lines by their words)'}
       disabled={busy || status === 'queued'}
       className="inline-flex items-center gap-1.5 h-8 px-3 rounded-md bg-accent text-text-inverse text-xs font-medium hover:bg-accent-hover disabled:opacity-50"
     >
       {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : status === 'none' ? <Sparkles className="h-3.5 w-3.5" /> : <RefreshCw className="h-3.5 w-3.5" />}
       {status === 'none' ? 'Transcribe' : 'Transcribe again'}
     </button>
+    {status !== 'none' && (
+      <button
+        type="button"
+        onClick={() => request(true)}
+        disabled={busy || status === 'queued'}
+        className="h-8 rounded-md px-2 text-[11px] text-text-tertiary hover:bg-bg-hover hover:text-text-primary disabled:opacity-50"
+        title="Transcribe again and forget everything done by hand on this file"
+      >
+        From scratch
+      </button>
+    )}
+    </span>
   )
 
   // Lines arrive window by window on long files; show them as they come.
@@ -580,6 +599,28 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
             <FileText className="h-3 w-3" /> Script map{chosenScripts.length > 1 ? ` (${chosenScripts.length} scripts)` : ''}
           </a>
         )}
+        {canRequest && !partial && (speakers.length > 0 || (data?.excluded_speakers?.length ?? 0) > 0) && (
+          <SpeakerList
+            speakers={speakers}
+            counts={speakerCounts}
+            removed={data?.excluded_speakers ?? []}
+            onRemove={(name, restore) =>
+              edit(
+                () => api.post<Transcript>(`${key}/speakers/remove`, { name, restore, expect_count: segments.length }),
+                restore ? `Could not put ${name} back.` : `Could not remove ${name}.`,
+              )
+            }
+          />
+        )}
+        {data?.carried && (data.carried.speakers || data.carried.words || data.carried.removed) ? (
+          <p className="text-[11px] text-text-tertiary">
+            Kept from before: {[
+              data.carried.speakers ? `${data.carried.speakers} speaker${data.carried.speakers === 1 ? '' : 's'} you set` : '',
+              data.carried.words ? `${data.carried.words} correction${data.carried.words === 1 ? '' : 's'}` : '',
+              data.carried.removed ? `${data.carried.removed} deleted line${data.carried.removed === 1 ? '' : 's'}` : '',
+            ].filter(Boolean).join(', ')}.
+          </p>
+        ) : null}
         {speakers.length > 0 && (
           <select
             value={speakerFilter}
@@ -750,7 +791,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
                     // a focus ring after Space started playback.
                     e.currentTarget.blur()
                   }}
-                  className="flex-1 min-w-0 text-left flex gap-3 px-2 py-1.5 text-[13px] leading-snug rounded-md outline-none focus-visible:ring-1 focus-visible:ring-accent/50"
+                  className="flex-1 min-w-0 text-left flex gap-3 px-2 py-1.5 text-[13px] leading-snug rounded-md outline-none focus-visible:outline-none"
                   // Shift-click selects a range of lines, not a run of text.
                   onMouseDown={(e) => { if (e.shiftKey) e.preventDefault() }}
                 >
@@ -809,5 +850,66 @@ export function CaptionsOverlay({ assetId, versionId }: { assetId: string; versi
         {data.segments[i].text}
       </span>
     </div>
+  )
+}
+
+
+/** The speakers in this transcript, most lines first (fork): take one off the
+ *  list (its lines lose the name; matching won't use it again, here or on the
+ *  next transcript), or put a removed one back. */
+function SpeakerList({
+  speakers,
+  counts,
+  removed,
+  onRemove,
+}: {
+  speakers: string[]
+  counts: Map<string, number>
+  removed: string[]
+  onRemove: (name: string, restore: boolean) => Promise<boolean | void> | void
+}) {
+  return (
+    <Popover.Root>
+      <Popover.Trigger asChild>
+        <button type="button" className="inline-flex h-7 items-center gap-1 self-start rounded border border-border px-2 text-xs text-text-secondary hover:bg-bg-hover">
+          <Users className="h-3 w-3" /> Speakers ({speakers.length})
+        </button>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content align="start" sideOffset={4} className="z-50 max-h-80 w-64 overflow-y-auto rounded-xl border border-white/10 bg-[#1a1a1f] p-2 shadow-2xl">
+          <p className="px-1 pb-1.5 text-[11px] text-text-tertiary">Most lines first. Removing one clears it from its lines and keeps it out of matching.</p>
+          {speakers.map((n) => (
+            <div key={n} className="group flex items-center gap-2 rounded px-1.5 py-1 text-xs hover:bg-white/5">
+              <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: speakerColor(n) }} />
+              <span className="min-w-0 flex-1 truncate text-text-primary">{n}</span>
+              <span className="text-[11px] text-text-tertiary">{counts.get(n) ?? 0}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  const c = counts.get(n) ?? 0
+                  if (window.confirm(`Remove ${n}? ${c} line${c === 1 ? '' : 's'} lose the name, and matching won't use ${n} again.`)) void onRemove(n, false)
+                }}
+                className="rounded p-0.5 text-text-tertiary opacity-0 hover:bg-white/10 hover:text-status-error group-hover:opacity-100"
+                aria-label={`Remove ${n}`}
+                title="Remove from the list"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          ))}
+          {removed.length > 0 && (
+            <>
+              <p className="mt-2 border-t border-white/10 px-1 pb-1 pt-2 text-[11px] text-text-tertiary">Removed</p>
+              {removed.map((n) => (
+                <div key={n} className="flex items-center gap-2 px-1.5 py-1 text-xs">
+                  <span className="min-w-0 flex-1 truncate text-text-tertiary line-through">{n}</span>
+                  <button type="button" onClick={() => void onRemove(n, true)} className="text-[11px] text-accent hover:underline">Put back</button>
+                </div>
+              ))}
+            </>
+          )}
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
   )
 }

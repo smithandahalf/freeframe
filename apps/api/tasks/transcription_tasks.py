@@ -202,6 +202,8 @@ def save_transcript(result, version_id: str):
             transcript.error = str(result["error"])[:MAX_ERROR_CHARS]
         else:
             segments = _clean_segments(result.get("segments"))
+            # People's work on the last transcript of this cut carries over (fork).
+            segments = _carry_over(db, transcript, segments)
             transcript.segments = segments
             transcript.text = " ".join(s["text"] for s in segments)
             transcript.language = (str(result.get("language") or "")[:16]) or None
@@ -302,3 +304,73 @@ def dispatch_pending_transcriptions():
         return {"enabled": True, "timed_out": len(timed_out), "queued": queued}
     finally:
         db.close()
+
+
+
+def _carry_over(db, transcript: Transcript, segments: list) -> list:
+    """Hand-set speakers, corrected words, deleted lines and removed speakers
+    from before: this transcript's own (re-transcribed) or, for a new
+    version of the cut, the latest transcript of an earlier version. Then
+    match speakers against the same scripts. Unless asked to start fresh."""
+    from ..services import transcript_memory as tm
+
+    if not isinstance(transcript.memory, dict):
+        return segments  # a row not loaded from the database (no memory column yet)
+    try:
+        memory = transcript.memory
+        if memory.get("fresh"):
+            transcript.memory = {}
+            return segments
+        own = transcript.script_asset_ids
+        script_ids = list(own) if isinstance(own, list) else []
+        # Its own session: the job's session is left exactly as it was.
+        side = SessionLocal()
+        try:
+            if not (memory.get("carry") or memory.get("removed") or memory.get("excluded")):
+                version = side.query(AssetVersion).filter(AssetVersion.id == transcript.version_id).first()
+                if version is not None:
+                    prev = (
+                        side.query(Transcript).join(AssetVersion, AssetVersion.id == Transcript.version_id)
+                        .filter(AssetVersion.asset_id == version.asset_id, Transcript.version_id != transcript.version_id,
+                                Transcript.status == TranscriptStatus.ready)
+                        .order_by(Transcript.updated_at.desc()).first()
+                    )
+                    if isinstance(prev, Transcript):
+                        memory = prev.memory if isinstance(prev.memory, dict) else {}
+                        if not memory.get("carry"):
+                            memory = tm.remember(memory, list(prev.segments or []))
+                        script_ids = script_ids or list(prev.script_asset_ids or [])
+            out, counts = tm.carry_over(segments, memory)
+            if script_ids:
+                out = _label(side, transcript, out, script_ids, memory)
+        finally:
+            side.close()
+        if not any(counts.values()) and not memory and not script_ids:
+            return segments
+        if script_ids:
+            transcript.script_asset_ids = [str(x) for x in script_ids]
+        kept = {k: v for k, v in memory.items() if k in ("removed", "excluded")}
+        transcript.memory = {**tm.remember(kept, out), "carried": counts if any(counts.values()) else None}
+        return out
+    except Exception:  # noqa: BLE001 - a plain transcript is better than none
+        logger.exception("Carrying transcript work over failed")
+        return segments
+
+
+def _label(db, transcript: Transcript, segments: list, script_ids: list, memory: dict) -> list:
+    """Speakers from the scripts this cut was matched with before."""
+    from ..models.asset import Asset as _Asset
+    from ..routers.transcripts import script_blocks
+    from ..services.script_match import label_segments
+
+    try:
+        version = db.query(AssetVersion).filter(AssetVersion.id == transcript.version_id).first()
+        asset = version and db.query(_Asset).filter(_Asset.id == version.asset_id).first()
+        if asset is None:
+            return segments
+        blocks = script_blocks(db, asset, [uuid.UUID(str(x)) for x in script_ids], {})
+        excluded = {n.lower() for n in (memory.get("excluded") or [])}
+        blocks = [b for b in blocks if str(b.get("character", "")).lower() not in excluded]
+        return label_segments(segments, blocks) if blocks else segments
+    except Exception:  # noqa: BLE001
+        return segments
