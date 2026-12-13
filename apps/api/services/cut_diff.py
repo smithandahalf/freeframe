@@ -13,16 +13,25 @@ unchanged, trimmed (frames added or taken off its head or tail), or moved
 (out of order with its neighbours). What's left over is added, removed, or,
 where an added and a removed event sit in the same gap, replaced.
 
-The top clip is taken to be all that's seen. A layer with a key, a PIP or
-less than full opacity lets the one below show through: such events say so
-(`layered`), since the AAF doesn't say how much of the lower one is seen.
+A layer with a key, a PIP, a title or less than full opacity lets the one
+below show through: those are compared on their own, as overlays, so a title
+laid over a shot doesn't read as the shot being replaced. A SubCap (a VFX ID
+or a note) is never picture: the AAF reader keeps it as a label, and an
+effect with nothing under it (a submaster, a colour correction on an empty
+track) has no clip, so what's below is what's seen.
 """
 from __future__ import annotations
 
 from .vfx_pulls import under
 
-#: Effects that let a lower track show through the top clip.
-SEE_THROUGH = ("key", "pip", "picture-in-picture", "opacity", "matte", "superimpose", "blend", "3d warp", "resize")
+#: Effects that let a lower track show through the top clip: a title or a
+#: graphic (they come in as keys), a PIP, a resize, less than full opacity.
+SEE_THROUGH = ("key", "pip", "picture-in-picture", "opacity", "matte", "superimpose", "blend", "3d warp", "resize",
+               "title", "graphic")
+
+
+def see_through(p: dict) -> bool:
+    return any(any(w in str(e).lower() for w in SEE_THROUGH) for e in p.get("effects") or [])
 
 
 def _key(p: dict) -> str:
@@ -31,7 +40,10 @@ def _key(p: dict) -> str:
 
 def visible(picture: list[dict], tracks: list[dict]) -> list[dict]:
     """The events seen, in record order: [{rec_in, rec_out, clip, tape, file,
-    src_in, src_out, track, speed, effects, layered, key}]."""
+    src_in, src_out, track, speed, effects, layered, key}]. Only clips that
+    cover what's below count; see-through layers (titles, keyed graphics,
+    PIPs) are `overlays`, so a title laid over a shot leaves the shot as it is."""
+    picture = [p for p in picture if not see_through(p)]
     if not picture:
         return []
     order = {t["name"]: i for i, t in enumerate(t for t in tracks if t.get("kind") == "picture")}
@@ -44,10 +56,7 @@ def visible(picture: list[dict], tracks: list[dict]) -> list[dict]:
         s_in = None if src is None else int(src) + int(round((x - int(p["in"])) * speed))
         s_out = None if s_in is None else s_in + int(round((y - x) * speed))
         effects = list(p.get("effects") or [])
-        see_through = any(any(w in e.lower() for w in SEE_THROUGH) for e in effects)
-        layered = see_through and any(
-            q is not p and q["in"] < y and q["out"] > x and order.get(q["track"], -1) < order.get(p["track"], -1)
-            for q in picture)
+        layered = False  # see-through layers are overlays, not here
         ev = {"rec_in": x, "rec_out": y, "clip": p.get("clip") or "", "tape": p.get("tape") or "",
               "file": p.get("file") or "", "src_in": s_in, "src_out": s_out, "track": p["track"],
               "speed": speed, "effects": effects[:6], "layered": layered, "key": _key(p),
@@ -56,10 +65,38 @@ def visible(picture: list[dict], tracks: list[dict]) -> list[dict]:
         if (prev and prev["key"] == ev["key"] and prev["rec_out"] == x and prev["speed"] == speed
                 and prev["src_out"] is not None and prev["src_out"] == s_in):
             prev["rec_out"], prev["src_out"] = y, s_out
-            prev["layered"] = prev["layered"] or layered
         else:
             out.append(ev)
     return out
+
+
+def overlays(picture: list[dict]) -> list[dict]:
+    """The see-through layers, each as its own event, in record order."""
+    out = []
+    for p in sorted((p for p in picture if see_through(p)), key=lambda p: (int(p["in"]), p["track"])):
+        speed = 1.0 if p.get("speed") in (None, 0) else float(p["speed"])
+        src = p.get("src")
+        s_out = None if src is None else int(src) + int(round((int(p["out"]) - int(p["in"])) * speed))
+        out.append({"rec_in": int(p["in"]), "rec_out": int(p["out"]), "clip": p.get("clip") or "", "tape": p.get("tape") or "",
+                    "file": p.get("file") or "", "src_in": src, "src_out": s_out, "track": p["track"], "speed": speed,
+                    "effects": list(p.get("effects") or [])[:6], "layered": True, "key": _key(p),
+                    "src_fps": int(p.get("src_fps") or 24)})
+    return out
+
+
+def compare_cuts(old_pic: list[dict], old_tracks: list[dict], new_pic: list[dict], new_tracks: list[dict]) -> dict:
+    """The change list for two cuts: what's seen, then the overlays on it."""
+    base = compare(visible(old_pic, old_tracks), visible(new_pic, new_tracks))
+    over = compare(overlays(old_pic), overlays(new_pic))
+    for ch in over["changes"]:
+        ch["overlay"] = True
+    changes = sorted(base["changes"] + over["changes"], key=lambda c: (c["at"], bool(c.get("overlay"))))
+    counts = dict(base["counts"])
+    if over["changes"]:
+        counts["overlay"] = len(over["changes"])
+    return {"changes": changes, "counts": counts,
+            "events": {"old": base["events"]["old"], "new": base["events"]["new"],
+                       "overlays_old": over["events"]["old"], "overlays_new": over["events"]["new"]}}
 
 
 def _overlap(o: dict, n: dict) -> int:

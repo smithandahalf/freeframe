@@ -34,6 +34,8 @@ export interface DiffChange {
   at: number
   /** Added between two pieces of this clip (a cutaway over it). */
   over?: string | null
+  /** A see-through layer (a title, keyed graphic, PIP), compared on its own. */
+  overlay?: boolean
   pieces?: number
   vfx: string[]
   music: string[]
@@ -44,7 +46,7 @@ export interface CutDiff {
   to: CutInfo & { fps: number; start_frame: number }
   missing: ('from' | 'to')[]
   changes: DiffChange[]
-  counts: Partial<Record<DiffKind | 'unchanged', number>>
+  counts: Partial<Record<DiffKind | 'unchanged' | 'overlay', number>>
   events: { old: number; new: number }
 }
 
@@ -89,7 +91,7 @@ export function diffCsv(d: CutDiff): string {
       c.old ? timecode(c.old.rec_in, d.from.fps) : '', c.old ? timecode(c.old.rec_out, d.from.fps) : '',
       String(c.head || ''), String(c.tail || ''), String(c.length || ''), String(c.shift || ''),
       c.vfx.join(' '), c.music.join(' '),
-      [c.over ? `over ${c.over}` : '', c.new?.layered ? 'layered: lower track may show' : ''].filter(Boolean).join('; '),
+      [c.over ? `over ${c.over}` : '', c.overlay ? 'overlay (title, graphic or PIP)' : ''].filter(Boolean).join('; '),
     ])
   })
   return rows.map((r) => r.map(q).join(',')).join('\n')

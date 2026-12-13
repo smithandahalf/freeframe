@@ -55,10 +55,15 @@ def test_head_extended_and_removed_and_added_at_the_end():
     assert ("replaced", "Z", "B") in kinds(r)
 
 
-def test_layered_only_with_a_see_through_effect_over_something():
-    pic = [c("V1", 0, 100, "A", 1000), c("V2", 0, 100, "PIP shot", 5000, effects=["Picture-in-Picture"])]
-    assert cd.visible(pic, T)[0]["layered"] is True
-    assert cd.visible([c("V2", 0, 100, "B", 5000, effects=["Picture-in-Picture"])], T)[0]["layered"] is False
+def test_a_title_or_pip_over_a_shot_is_an_overlay_and_the_shot_unchanged():
+    old = [c("V1", 0, 100, "A", 1000)]
+    new = [c("V1", 0, 100, "A", 1000), c("V2", 20, 60, "Main title", 0, effects=["Matte Key"]),
+           c("V3", 70, 90, "PIP shot", 5000, effects=["Picture-in-Picture"])]
+    assert [e["clip"] for e in cd.visible(new, T)] == ["A"]
+    r = cd.compare_cuts(old, T, new, T)
+    assert [(x["kind"], x["new"]["clip"], x.get("overlay")) for x in r["changes"]] == [
+        ("added", "Main title", True), ("added", "PIP shot", True)]
+    assert r["counts"]["overlay"] == 2 and r["counts"]["unchanged"] == 1
 
 
 def test_affected_vfx_and_music():

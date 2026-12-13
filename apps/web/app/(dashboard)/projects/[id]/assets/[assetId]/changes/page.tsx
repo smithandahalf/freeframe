@@ -16,7 +16,7 @@ import { cutLabel, type CutInfo } from '@/lib/edit-history'
 import { DIFF_KIND, diffCsv, eventName, srcText, trimText, type CutDiff, type DiffChange, type DiffKind } from '@/lib/cut-diff'
 import { cn } from '@/lib/utils'
 
-type Filter = DiffKind | 'vfx' | 'music' | null
+type Filter = DiffKind | 'vfx' | 'music' | 'overlay' | 'picture' | null
 
 export default function ChangesPage({ params }: { params: Promise<{ id: string; assetId: string }> }) {
   const { id: projectId, assetId } = React.use(params)
@@ -32,7 +32,7 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
 
   const changes = Array.isArray(data?.changes) ? data!.changes : []
   const shown = changes.filter((c) =>
-    !filter ? true : filter === 'vfx' ? c.vfx.length > 0 : filter === 'music' ? c.music.length > 0 : c.kind === filter,
+    !filter ? true : filter === 'vfx' ? c.vfx.length > 0 : filter === 'music' ? c.music.length > 0 : filter === 'overlay' ? !!c.overlay : filter === 'picture' ? !c.overlay : c.kind === filter,
   )
   const vfxTouched = new Set(changes.flatMap((c) => c.vfx))
   const musicTouched = new Set(changes.flatMap((c) => c.music))
@@ -73,8 +73,9 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
 
         <h1 className="text-lg font-semibold text-text-primary">Picture changes</h1>
         <p className="mt-0.5 max-w-3xl text-sm text-text-tertiary">
-          What&apos;s seen in each cut, event by event: on stacked video tracks only the top clip counts, the way it plays. A clip
-          covered by a cutaway still counts as one shot.
+          What&apos;s seen in each cut, event by event: on stacked video tracks only the top clip counts, the way it plays, and a
+          clip covered by a cutaway still counts as one shot. VFX IDs and other SubCaps aren&apos;t picture, and titles, keyed
+          graphics and PIPs are listed as overlays, so they don&apos;t hide the shot under them.
         </p>
 
         <div className="mt-4 flex flex-wrap items-center gap-2 text-sm">
@@ -125,6 +126,16 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
                     {data.counts[k]} {DIFF_KIND[k].label.toLowerCase()}
                   </Chip>
                 ))}
+              {(data.counts.overlay ?? 0) > 0 && (
+                <>
+                  <Chip on={filter === 'picture'} onClick={() => setFilter(filter === 'picture' ? null : 'picture')}>
+                    Picture only
+                  </Chip>
+                  <Chip on={filter === 'overlay'} onClick={() => setFilter(filter === 'overlay' ? null : 'overlay')}>
+                    {data.counts.overlay} overlay{data.counts.overlay === 1 ? '' : 's'}
+                  </Chip>
+                </>
+              )}
               {vfxTouched.size > 0 && (
                 <Chip on={filter === 'vfx'} onClick={() => setFilter(filter === 'vfx' ? null : 'vfx')}>
                   {vfxTouched.size} VFX shot{vfxTouched.size === 1 ? '' : 's'} touched
@@ -191,6 +202,7 @@ function Row({ n, c, d }: { n: number; c: DiffChange; d: CutDiff }) {
       <td className="px-3 py-2 text-text-tertiary">{n}</td>
       <td className="px-3 py-2">
         <span className={cn('rounded-full px-2 py-0.5 text-[11px] font-medium', k.className)}>{k.label}</span>
+        {c.overlay && <div className="mt-1 text-[11px] text-text-tertiary">overlay</div>}
         {c.over && <div className="mt-1 text-[11px] text-text-tertiary">over {c.over}</div>}
       </td>
       <td className="px-3 py-2 font-mono text-xs text-text-secondary">
@@ -214,9 +226,9 @@ function Row({ n, c, d }: { n: number; c: DiffChange; d: CutDiff }) {
               {c.new.tape ? ` · ${c.new.tape}` : ''}
               {c.new.track ? ` · ${c.new.track}` : ''}
             </div>
-            {c.new.layered && (
-              <div className="mt-0.5 inline-flex items-center gap-1 text-[11px] text-amber-300" title={c.new.effects.join(', ')}>
-                <Layers className="h-3 w-3" /> Layered: the track below may show too
+            {c.overlay && (
+              <div className="mt-0.5 inline-flex items-center gap-1 text-[11px] text-sky-300" title={c.new.effects.join(', ')}>
+                <Layers className="h-3 w-3" /> Over the picture ({c.new.effects[0] ?? 'see-through'})
               </div>
             )}
           </>

@@ -766,7 +766,7 @@ def cut_diff_list(
     }
     if body["missing"]:
         return body
-    out = cut_diff.compare(cut_diff.visible(old_pic, old_tracks), cut_diff.visible(new_pic, new_tracks))
+    out = cut_diff.compare_cuts(old_pic, old_tracks, new_pic, new_tracks)
     hidden = _hidden_sources(db, new_snap.project_id)
     cut_diff.affected(out["changes"], _snap_shots(new_snap), _snap_shots(old_snap), _snap_cues(new_snap, hidden))
     return {**body, **out}
