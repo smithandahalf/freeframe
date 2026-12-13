@@ -41,6 +41,7 @@ celery_app = Celery(
         "apps.api.tasks.webhook_tasks",
         "apps.api.tasks.transcription_tasks",
         "apps.api.tasks.vfx_preview_tasks",
+        "apps.api.tasks.script_ocr_tasks",
     ],
 )
 
@@ -95,6 +96,8 @@ celery_app.conf.update(
         "render_review_copy": {"queue": "transcoding"},
         # Tracker links' ready-made VFX shot clips (fork): short encodes.
         "prepare_vfx_previews": {"queue": "transcoding"},
+        # Scanned screenplay PDFs (fork): OCR, a page at a time.
+        "ocr_screenplay": {"queue": "transcoding"},
         # Transcription (fork): the sweep is housekeeping; the Whisper worker's
         # callback is a quick write, kept off the hourly sweeps' queue.
         "dispatch_pending_transcriptions": {"queue": "maintenance"},

@@ -598,12 +598,40 @@ export function importScreenplay(name: string, text: string): ScreenplayDoc {
 
 /** Any screenplay file: Fountain, Final Draft, or a PDF (read on the
  *  server from its page layout). */
-export async function readScreenplayFile(projectId: string, file: File): Promise<ScreenplayDoc> {
+export async function readScreenplayFile(
+  projectId: string,
+  file: File,
+  onProgress?: (message: string | null) => void,
+): Promise<ScreenplayDoc> {
   if (/\.pdf$/i.test(file.name) || file.type === 'application/pdf') {
     const form = new FormData()
     form.append('file', file)
-    const r = await api.upload<{ fountain: string; title: string }>(`/projects/${projectId}/screenplays/from-pdf`, form)
-    const doc = importScreenplay(file.name.replace(/\.pdf$/i, '.fountain'), r.fountain)
+    onProgress?.('Reading the PDF…')
+    let r = await api.upload<{ fountain?: string; title?: string; job_id?: string; pages?: number }>(
+      `/projects/${projectId}/screenplays/from-pdf`,
+      form,
+    )
+    if (r.job_id) {
+      // A scanned PDF: the server reads it with OCR, a page at a time.
+      for (;;) {
+        await new Promise((res) => setTimeout(res, 2000))
+        const j = await api.get<{ status: string; done: number; total: number; fountain?: string; title?: string; error?: string }>(
+          `/screenplays/pdf-jobs/${r.job_id}`,
+        )
+        if (j.status === 'failed') throw new Error(j.error || 'OCR stopped')
+        if (j.status === 'ready') {
+          r = { fountain: j.fountain, title: j.title }
+          break
+        }
+        onProgress?.(
+          j.status === 'queued'
+            ? 'Scanned PDF: waiting for the worker to read it with OCR…'
+            : `Scanned PDF: reading page ${j.done} of ${j.total || r.pages || '…'} with OCR…`,
+        )
+      }
+    }
+    onProgress?.(null)
+    const doc = importScreenplay(file.name.replace(/\.pdf$/i, '.fountain'), r.fountain ?? '')
     if (r.title && (!doc.title_page.title || doc.title_page.title === file.name.replace(/\.[^.]+$/, ''))) doc.title_page.title = r.title
     return doc
   }

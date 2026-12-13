@@ -35,6 +35,10 @@ class PdfError(Exception):
     pass
 
 
+class ScannedPdf(PdfError):
+    """No text in it: pictures of pages. OCR can read it."""
+
+
 def pdf_pages(data: bytes) -> list[str]:
     if not shutil.which("pdftotext"):
         raise PdfError("PDF reading isn't installed on this server (poppler-utils).")
@@ -47,8 +51,95 @@ def pdf_pages(data: bytes) -> list[str]:
     text = res.stdout.decode("utf-8", errors="replace")
     pages = text.split("\f")
     if not any(p.strip() for p in pages):
-        raise PdfError("That PDF has no text (a scan?): export the script from its writing app, or run OCR first.")
+        raise ScannedPdf("That PDF has no text (a scan?): export the script from its writing app, or run OCR first.")
     return pages
+
+
+# --- OCR, for scanned scripts ------------------------------------------------
+
+OCR_DPI = 200
+
+
+def page_count(data: bytes) -> int:
+    with tempfile.NamedTemporaryFile(suffix=".pdf") as f:
+        f.write(data)
+        f.flush()
+        res = subprocess.run(["pdfinfo", f.name], capture_output=True, timeout=30)
+    m = re.search(rb"Pages:\s+(\d+)", res.stdout)
+    return int(m.group(1)) if m else 0
+
+
+def ocr_available() -> bool:
+    return bool(shutil.which("tesseract") and shutil.which("pdftoppm"))
+
+
+def tsv_to_layout(tsv: str, dpi: int = OCR_DPI) -> str:
+    """Tesseract's word boxes back into a text page laid out like
+    `pdftotext -layout`: ten characters to the inch, a line every sixth of
+    an inch, so indents and blank lines read the same."""
+    char_w = dpi / 10
+    line_h = dpi / 6
+    lines: dict[tuple, list[tuple[int, int, str]]] = {}
+    for row in tsv.splitlines()[1:]:
+        cols = row.split("\t")
+        if len(cols) < 12 or cols[0] != "5":
+            continue
+        text = cols[11].strip()
+        try:
+            conf = float(cols[10])
+        except ValueError:
+            conf = -1
+        if not text or conf < 20:
+            continue
+        key = (int(cols[2]), int(cols[3]), int(cols[4]))
+        lines.setdefault(key, []).append((int(cols[6]), int(cols[7]), text))
+    rows = []
+    for words in lines.values():
+        words.sort()
+        top = sorted(w[1] for w in words)[len(words) // 2]
+        rows.append((top, words))
+    rows.sort(key=lambda r: r[0])
+    # Merge rows tesseract split into blocks on the same baseline (e.g. two
+    # dual-dialogue columns).
+    merged: list[tuple[int, list]] = []
+    for top, words in rows:
+        if merged and abs(merged[-1][0] - top) < line_h * 0.45:
+            merged[-1] = (merged[-1][0], sorted(merged[-1][1] + words))
+        else:
+            merged.append((top, words))
+    out: list[str] = []
+    last_top = None
+    for top, words in merged:
+        if last_top is not None:
+            gap = round((top - last_top) / line_h) - 1
+            out.extend([""] * max(0, min(gap, 4)))
+        line = ""
+        for left, _t, text in words:
+            col = round(left / char_w)
+            if len(line) < col:
+                line += " " * (col - len(line))
+            elif line:
+                line += " "
+            line += text
+        out.append(line)
+        last_top = top
+    return "\n".join(out)
+
+
+def ocr_page(data_path: str, page: int, tmp: str) -> str:
+    """One page of a scanned PDF, read with tesseract, laid out as text."""
+    import os
+    base = os.path.join(tmp, f"p{page}")
+    subprocess.run(["pdftoppm", "-r", str(OCR_DPI), "-gray", "-f", str(page), "-l", str(page), "-png", "-singlefile",
+                    data_path, base], check=True, capture_output=True, timeout=120)
+    res = subprocess.run(["tesseract", f"{base}.png", "-", "--psm", "4", "tsv"], capture_output=True, timeout=180)
+    try:
+        os.remove(f"{base}.png")
+    except OSError:
+        pass
+    if res.returncode != 0:
+        raise PdfError(f"OCR couldn't read page {page}")
+    return tsv_to_layout(res.stdout.decode("utf-8", errors="replace"))
 
 
 def _indent(line: str) -> int:
