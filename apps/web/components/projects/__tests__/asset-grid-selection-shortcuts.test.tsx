@@ -273,6 +273,23 @@ describe.each(['grid', 'list'] as const)('AssetGrid selection shortcuts (%s view
     expect(onFolderOpen).not.toHaveBeenCalled()
   })
 
+  it('one click selects a folder; a double-click opens it', () => {
+    const onFolderOpen = vi.fn()
+    render(
+      <AssetGrid assets={assets} projectId="p1" folders={folders} selectionShortcuts onFolderOpen={onFolderOpen} />,
+    )
+
+    fireEvent.click(folderNamed('Selects'))
+    expect(selectedCount()).toBe(1)
+    expect(onFolderOpen).not.toHaveBeenCalled()
+
+    fireEvent.click(folderNamed('Music'))
+    expect(selectedCount()).toBe(1)
+
+    fireEvent.doubleClick(folderNamed('Music'))
+    expect(onFolderOpen).toHaveBeenCalledTimes(1)
+  })
+
   it('shift-click selects a range of folders', () => {
     const onFolderOpen = vi.fn()
     render(

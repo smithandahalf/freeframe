@@ -515,6 +515,20 @@ export function AssetGrid({
     })
   }
 
+  /** One click on a folder (fork): select just it, as Finder does; a
+   *  double-click opens it. A tap on a touch screen still opens it. */
+  const clickFolder = (folder: Folder, e: React.MouseEvent) => {
+    if (handleModifierClick('folder', folder.id, e)) return
+    rangeAnchorRef.current = itemKey('folder', folder.id)
+    if (isCoarsePointer()) {
+      onFolderOpen?.(folder)
+      return
+    }
+    e.stopPropagation()
+    setSelectedAssetIds(new Set())
+    setSelectedFolderIds(new Set([folder.id]))
+  }
+
   const clearSelection = () => {
     setSelectedAssetIds(new Set())
     setSelectedFolderIds(new Set())
@@ -830,8 +844,8 @@ export function AssetGrid({
                     if (shareMode) {
                       e.stopPropagation()
                       toggleFolderSelect(folder.id)
-                    } else if (!handleModifierClick('folder', folder.id, e)) {
-                      rangeAnchorRef.current = itemKey('folder', folder.id)
+                    } else {
+                      clickFolder(folder, e)
                     }
                   }}
                   onMouseDown={suppressShiftTextSelection}
@@ -1070,11 +1084,7 @@ export function AssetGrid({
                 data-drop={dragOverTargetId === folder.id ? 'on' : undefined}
                 data-sel={isFolderSelected ? 'on' : undefined}
                 onDragEnd={endCarry}
-                onClick={(e) => {
-                  if (handleModifierClick('folder', folder.id, e)) return
-                  rangeAnchorRef.current = itemKey('folder', folder.id)
-                  onFolderOpen?.(folder)
-                }}
+                onClick={(e) => clickFolder(folder, e)}
                 onMouseDown={suppressShiftTextSelection}
                 onDoubleClick={() => onFolderOpen?.(folder)}
                 draggable={!shareMode && !coarse}
