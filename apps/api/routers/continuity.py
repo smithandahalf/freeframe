@@ -1,0 +1,236 @@
+"""Continuity (fork): a cut's scene-by-scene list.
+
+GET   /assets/{id}/continuity          the list (with people's edits), or what's missing
+POST  /assets/{id}/continuity/build    (re)build it from the scripts and transcript
+PATCH /assets/{id}/continuity/rows     edit one scene's summary, story day, notes, status
+GET   /assets/{id}/continuity/history  earlier continuities (one per earlier version)
+GET   /continuity-history/{hid}        one of them, read-only
+"""
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timezone
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from ..database import get_db
+from ..middleware.auth import get_current_user
+from ..models.asset import Asset, AssetVersion, MediaFile
+from ..models.continuity import ContinuityDoc, ContinuityVersion
+from ..models.editorial import EditImport
+from ..models.project import ProjectRole
+from ..models.transcript import Transcript
+from ..models.user import User
+from ..services import ai, continuity
+from ..services.permissions import require_asset_access, require_project_role
+from ..services.project_scripts import load_script
+from .transcripts import _script_pages
+
+router = APIRouter(tags=["continuity"])
+
+STATUSES = ("in_cut", "omitted", "reshoot", "new", "not_in_cut", "unplaced", "moved")
+
+
+def _asset(db: Session, asset_id: uuid.UUID, user: User, editor: bool = False) -> Asset:
+    asset = db.query(Asset).filter(Asset.id == asset_id, Asset.deleted_at.is_(None)).first()
+    if asset is None:
+        raise HTTPException(status_code=404, detail="Asset not found")
+    if editor:
+        require_project_role(db, asset.project_id, user, ProjectRole.editor)
+    else:
+        require_asset_access(db, asset, user)
+    return asset
+
+
+def _transcribed(db: Session, asset: Asset):
+    """The newest version of the cut with a finished transcript."""
+    for v in (
+        db.query(AssetVersion)
+        .filter(AssetVersion.asset_id == asset.id, AssetVersion.deleted_at.is_(None))
+        .order_by(AssetVersion.version_number.desc())
+        .limit(10)
+        .all()
+    ):
+        t = db.query(Transcript).filter(Transcript.version_id == v.id).first()
+        if t is not None and getattr(t.status, "value", t.status) == "ready":
+            return v, t
+    return None, None
+
+
+def _import_info(db: Session, asset: Asset) -> Optional[dict]:
+    imp = db.query(EditImport).filter(EditImport.asset_id == asset.id).first()
+    if not isinstance(imp, EditImport):
+        return None
+    return {"fps": imp.fps, "start_frame": imp.start_frame, "reels": imp.reels or [],
+            "frame_offset": getattr(imp, "frame_offset", None)}
+
+
+def _body(db: Session, asset: Asset, doc: Optional[ContinuityDoc]) -> dict:
+    version, transcript = _transcribed(db, asset)
+    ids = (list(transcript.script_asset_ids or []) or ([str(transcript.script_asset_id)] if transcript and transcript.script_asset_id else [])) if transcript else []
+    edits = (doc.edits or {}) if doc else {}
+    prev = (
+        db.query(ContinuityVersion).filter(ContinuityVersion.asset_id == asset.id)
+        .order_by(ContinuityVersion.built_at.desc()).first()
+    )
+    prev = prev if isinstance(prev, ContinuityVersion) else None
+    was = {r["key"]: r for r in (prev.rows if prev else [])}
+    rows = []
+    for r in (doc.rows if doc else []) or []:
+        e = edits.get(r["key"], {})
+        p = was.get(r["key"])
+        rows.append({**{k: v for k, v in r.items() if k != "text"}, "edit": e,
+                     "was": ({"status": p["status"], "start": p.get("start")} if p else ({"status": None} if prev else None))})
+    return {
+        "rows": rows,
+        "built_at": doc.built_at.isoformat() if doc and doc.built_at else None,
+        "scripts": (doc.scripts if doc else []) or [],
+        "version_id": str(doc.version_id) if doc and doc.version_id else (str(version.id) if version else None),
+        "can_build": bool(transcript and ids),
+        "missing": None if transcript and ids else ("transcript" if not transcript else "scripts"),
+        "import": _import_info(db, asset),
+        "ai": ai.enabled(),
+        "compared_to": ({"id": str(prev.id), "version_number": prev.version_number,
+                         "built_at": prev.built_at.isoformat() if prev.built_at else None} if prev else None),
+    }
+
+
+@router.get("/assets/{asset_id}/continuity")
+def get_continuity(asset_id: uuid.UUID, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    asset = _asset(db, asset_id, current_user)
+    doc = db.query(ContinuityDoc).filter(ContinuityDoc.asset_id == asset.id).first()
+    return _body(db, asset, doc if isinstance(doc, ContinuityDoc) else None)
+
+
+class BuildRequest(BaseModel):
+    summaries: bool = True
+
+
+@router.post("/assets/{asset_id}/continuity/build")
+def build_continuity(
+    asset_id: uuid.UUID, body: BuildRequest,
+    db: Session = Depends(get_db), current_user: User = Depends(get_current_user),
+):
+    """Scenes from the scripts picked in the cut's Transcript tab, placed by
+    matching the transcript to their dialogue. People's edits are kept."""
+    asset = _asset(db, asset_id, current_user, editor=True)
+    version, transcript = _transcribed(db, asset)
+    if transcript is None:
+        raise HTTPException(status_code=409, detail="Transcribe this cut first (Transcript tab in the viewer).")
+    ids = list(transcript.script_asset_ids or []) or ([str(transcript.script_asset_id)] if transcript.script_asset_id else [])
+    if not ids:
+        raise HTTPException(status_code=409, detail="Pick the scripts in this cut's Transcript tab first.")
+    scripts = []
+    for sid in ids[:6]:
+        name, pages = load_script(db, asset.project_id, uuid.UUID(str(sid)), _script_pages)
+        scripts.append({"id": str(sid), "name": name, "pages": pages})
+    segments = list(transcript.segments or [])
+    mf = db.query(MediaFile).filter(MediaFile.version_id == version.id).first()
+    duration = float(getattr(mf, "duration_seconds", None) or max((float(s.get("end") or 0) for s in segments), default=0.0))
+    rows = continuity.build(scripts, segments, duration)
+    if not any(r["script_index"] == 0 for r in rows):
+        raise HTTPException(status_code=422, detail="No scene headings (INT. / EXT.) found in the first script.")
+
+    doc = db.query(ContinuityDoc).filter(ContinuityDoc.asset_id == asset.id).first()
+    if not isinstance(doc, ContinuityDoc):
+        doc = None
+    before = {r["key"]: r for r in (doc.rows if doc else [])}
+    for r in rows:
+        if before.get(r["key"], {}).get("summary"):
+            r["summary"] = before[r["key"]]["summary"]
+    if body.summaries and ai.enabled():
+        todo = [r for r in rows if not r.get("summary") and r["text"]]
+        for i in range(0, len(todo), 80):
+            chunk = todo[i:i + 80]
+            try:
+                answer = ai.ask_json(continuity.SUMMARY_SYSTEM, "", continuity.summary_prompt(chunk), max_tokens=8000, timeout=180)
+            except ai.AiError as err:
+                raise HTTPException(status_code=502, detail=str(err))
+            got = answer.get("summaries") or {}
+            for r in chunk:
+                if isinstance(got.get(r["key"]), str):
+                    r["summary"] = got[r["key"]].strip()[:300]
+    for r in rows:
+        r["text"] = r["text"][:700]
+    if doc is not None and doc.version_id and doc.version_id != version.id and doc.rows:
+        old_v = db.query(AssetVersion).filter(AssetVersion.id == doc.version_id).first()
+        db.add(ContinuityVersion(
+            asset_id=asset.id, project_id=asset.project_id, version_id=doc.version_id,
+            version_number=getattr(old_v, "version_number", None), rows=doc.rows, edits=doc.edits or {},
+            scripts=doc.scripts or [], built_at=doc.built_at,
+        ))
+    if doc is None:
+        doc = ContinuityDoc(asset_id=asset.id, project_id=asset.project_id, edits={})
+        db.add(doc)
+    doc.version_id = version.id
+    doc.rows = rows
+    doc.scripts = [{"id": s["id"], "name": s["name"]} for s in scripts]
+    doc.built_at = datetime.now(timezone.utc)
+    db.commit()
+    return _body(db, asset, doc)
+
+
+class RowEdit(BaseModel):
+    key: str = Field(min_length=1, max_length=600)
+    summary: Optional[str] = Field(default=None, max_length=500)
+    story_day: Optional[str] = Field(default=None, max_length=40)
+    notes: Optional[str] = Field(default=None, max_length=2000)
+    status: Optional[str] = Field(default=None, max_length=20)
+
+
+@router.patch("/assets/{asset_id}/continuity/rows")
+def edit_row(
+    asset_id: uuid.UUID, body: RowEdit,
+    db: Session = Depends(get_db), current_user: User = Depends(get_current_user),
+):
+    asset = _asset(db, asset_id, current_user, editor=True)
+    doc = db.query(ContinuityDoc).filter(ContinuityDoc.asset_id == asset.id).first()
+    if not isinstance(doc, ContinuityDoc):
+        raise HTTPException(status_code=404, detail="Build the continuity first")
+    if body.status is not None and body.status not in STATUSES + ("",):
+        raise HTTPException(status_code=422, detail="Unknown status")
+    edits = dict(doc.edits or {})
+    e = dict(edits.get(body.key, {}))
+    for f in ("summary", "story_day", "notes", "status"):
+        v = getattr(body, f)
+        if v is not None:
+            if v.strip():
+                e[f] = v.strip()
+            else:
+                e.pop(f, None)
+    edits[body.key] = e
+    doc.edits = edits
+    db.commit()
+    return {"key": body.key, "edit": e}
+
+
+
+@router.get("/assets/{asset_id}/continuity/history")
+def continuity_history(asset_id: uuid.UUID, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    asset = _asset(db, asset_id, current_user)
+    rows = (
+        db.query(ContinuityVersion).filter(ContinuityVersion.asset_id == asset.id)
+        .order_by(ContinuityVersion.built_at.desc()).limit(100).all()
+    )
+    return [{"id": str(v.id), "version_number": v.version_number,
+             "built_at": v.built_at.isoformat() if v.built_at else None,
+             "scenes": len(v.rows or [])} for v in rows]
+
+
+@router.get("/continuity-history/{history_id}")
+def continuity_history_entry(history_id: uuid.UUID, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    v = db.query(ContinuityVersion).filter(ContinuityVersion.id == history_id).first()
+    if v is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    asset = _asset(db, v.asset_id, current_user)
+    edits = v.edits or {}
+    return {
+        "rows": [{**{k: x for k, x in r.items() if k != "text"}, "edit": edits.get(r["key"], {}), "was": None} for r in v.rows or []],
+        "built_at": v.built_at.isoformat() if v.built_at else None,
+        "scripts": v.scripts or [], "version_id": str(v.version_id) if v.version_id else None,
+        "version_number": v.version_number, "can_build": False, "missing": None,
+        "import": _import_info(db, asset), "ai": False, "compared_to": None,
+    }

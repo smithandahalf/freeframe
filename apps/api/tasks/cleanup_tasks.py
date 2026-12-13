@@ -24,6 +24,7 @@ from ..models.metadata import MetadataField, AssetMetadata, Collection, Collecti
 from ..models.titles import TitleList, TitleListVersion
 from ..models.screenplay import Screenplay, ScreenplayVersion
 from ..models.tracker_link import TrackerChange, TrackerCollaborator, TrackerLink
+from ..models.continuity import ContinuityDoc, ContinuityVersion
 from ..models.editorial import EditImport, EditImportSnapshot, MusicCue, MusicSource, VfxSettings, VfxShotInfo
 from ..models.branding import ProjectBranding, WatermarkSettings
 from ..models.instance_branding import InstanceBranding
@@ -217,6 +218,12 @@ def _purge_version(db, version_id, counts: PurgeCounts) -> None:
     db.query(Approval).filter(Approval.version_id == version_id).delete(synchronize_session=False)
     # The FK cascades too; deleted here as well so the purge does not lean on it.
     db.query(Transcript).filter(Transcript.version_id == version_id).delete(synchronize_session=False)
+    db.query(ContinuityDoc).filter(ContinuityDoc.version_id == version_id).update(
+        {ContinuityDoc.version_id: None}, synchronize_session=False,
+    )
+    db.query(ContinuityVersion).filter(ContinuityVersion.version_id == version_id).update(
+        {ContinuityVersion.version_id: None}, synchronize_session=False,
+    )
     db.query(EditImportSnapshot).filter(EditImportSnapshot.version_id == version_id).update(
         {EditImportSnapshot.version_id: None}, synchronize_session=False,
     )
@@ -299,6 +306,8 @@ def _purge_asset(db, asset_id, counts: PurgeCounts) -> None:
     db.query(MusicCue).filter(MusicCue.asset_id == asset_id).delete(synchronize_session=False)
     db.query(EditImport).filter(EditImport.asset_id == asset_id).delete(synchronize_session=False)
     db.query(EditImportSnapshot).filter(EditImportSnapshot.asset_id == asset_id).delete(synchronize_session=False)
+    db.query(ContinuityDoc).filter(ContinuityDoc.asset_id == asset_id).delete(synchronize_session=False)
+    db.query(ContinuityVersion).filter(ContinuityVersion.asset_id == asset_id).delete(synchronize_session=False)
     # A tracker link pinned to this cut follows the newest cut instead.
     db.query(TrackerLink).filter(TrackerLink.asset_id == asset_id).update(
         {TrackerLink.asset_id: None}, synchronize_session=False,
@@ -375,6 +384,8 @@ def _purge_project(db, project_id, counts: PurgeCounts) -> None:
         db.query(CollectionItem).filter(CollectionItem.collection_id.in_(coll_ids)).delete(synchronize_session=False)
     db.query(Collection).filter(Collection.project_id == project_id).delete(synchronize_session=False)
     db.query(EditImport).filter(EditImport.project_id == project_id).delete(synchronize_session=False)
+    db.query(ContinuityDoc).filter(ContinuityDoc.project_id == project_id).delete(synchronize_session=False)
+    db.query(ContinuityVersion).filter(ContinuityVersion.project_id == project_id).delete(synchronize_session=False)
     links = db.query(TrackerLink.id).filter(TrackerLink.project_id == project_id)
     db.query(TrackerChange).filter(TrackerChange.project_id == project_id).delete(synchronize_session=False)
     db.query(TrackerCollaborator).filter(TrackerCollaborator.link_id.in_(links.subquery())).delete(synchronize_session=False)
