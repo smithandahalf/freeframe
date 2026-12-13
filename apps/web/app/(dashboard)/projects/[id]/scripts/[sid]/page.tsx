@@ -23,6 +23,7 @@ import { api, ApiError } from '@/lib/api'
 import { effectiveProjectRole } from '@/lib/project-role'
 import { useAuthStore } from '@/stores/auth-store'
 import { Button } from '@/components/ui/button'
+import { ProgressLine } from '@/components/shared/progress-line'
 import { ScriptSyncDialog } from '@/components/scripts/scriptsync-dialog'
 import {
   ELEMENTS, NEXT, REV_COLORS, TAB, UPPER, displayNumbers, downloadText, layoutGroups, readScreenplayFile, lockNumbers, markRevisions,
@@ -130,7 +131,7 @@ export default function ScreenplayPage({ params }: { params: Promise<{ id: strin
   // ── saving ──
   const [saving, setSaving] = React.useState<'idle' | 'pending' | 'saving' | 'saved' | 'conflict' | 'error'>('idle')
   const [error, setError] = React.useState<string | null>(null)
-  const [importNote, setImportNote] = React.useState<string | null>(null)
+  const [importNote, setImportNote] = React.useState<{ label: string; fraction: number | null } | null>(null)
   const latest = React.useRef({ elements: elements ?? [], titlePage, title, rev, revision, locked })
   React.useEffect(() => {
     latest.current = { elements: elements ?? [], titlePage, title, rev, revision, locked }
@@ -686,7 +687,7 @@ export default function ScreenplayPage({ params }: { params: Promise<{ id: strin
             if (!f) return
             if (!window.confirm(`Replace this screenplay with “${f.name}”? Save a draft first if you want to keep this version.`)) return
             try {
-              const d = await readScreenplayFile(projectId, f, setImportNote)
+              const d = await readScreenplayFile(projectId, f, (label, fraction) => setImportNote(label ? { label, fraction: fraction ?? null } : null))
               remember(null)
               setTitlePage(d.title_page)
               latest.current.titlePage = d.title_page
@@ -700,7 +701,7 @@ export default function ScreenplayPage({ params }: { params: Promise<{ id: strin
           }}
         />
       </div>
-      {importNote && <p className="px-4 py-2 text-sm text-text-secondary print:hidden">{importNote}</p>}
+      {importNote && <ProgressLine className="px-4 py-2 print:hidden" label={importNote.label} fraction={importNote.fraction} />}
       {error && <p className="px-4 py-2 text-sm text-status-error print:hidden">{error}</p>}
 
       <div className="flex min-h-0 flex-1 print:hidden">

@@ -11,6 +11,7 @@ import { api, ApiError } from '@/lib/api'
 import { effectiveProjectRole } from '@/lib/project-role'
 import { useAuthStore } from '@/stores/auth-store'
 import { Button } from '@/components/ui/button'
+import { ProgressLine } from '@/components/shared/progress-line'
 import { readScreenplayFile, type ScreenplaySummary } from '@/lib/screenplay'
 
 type Member = { user_id: string; role: string }
@@ -28,7 +29,7 @@ export default function ScriptsPage({ params }: { params: Promise<{ id: string }
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
   const fileRef = React.useRef<HTMLInputElement>(null)
-  const [note, setNote] = React.useState<string | null>(null)
+  const [note, setNote] = React.useState<{ label: string; fraction: number | null } | null>(null)
 
   const create = async (title: string, doc?: unknown) => {
     setBusy(true)
@@ -64,7 +65,7 @@ export default function ScriptsPage({ params }: { params: Promise<{ id: string }
                   setBusy(true)
                   setError(null)
                   try {
-                    const doc = await readScreenplayFile(projectId, f, setNote)
+                    const doc = await readScreenplayFile(projectId, f, (label, fraction) => setNote(label ? { label, fraction: fraction ?? null } : null))
                     await create(doc.title_page.title || f.name, doc)
                   } catch (err) {
                     setBusy(false)
@@ -93,7 +94,7 @@ export default function ScriptsPage({ params }: { params: Promise<{ id: string }
         <p className="mt-0.5 text-sm text-text-tertiary">
           Written here, in screenplay format. Any of them can be picked as the script in a video&apos;s Transcript tab.
         </p>
-        {note && <p className="mt-3 flex items-center gap-2 text-sm text-text-secondary"><Loader2 className="h-3.5 w-3.5 animate-spin" /> {note}</p>}
+        {note && <ProgressLine className="mt-3" label={note.label} fraction={note.fraction} />}
         {error && <p className="mt-3 text-sm text-status-error">{error}</p>}
         {!plays && <p className="mt-8 text-sm text-text-tertiary">Loading…</p>}
         {plays && plays.length === 0 && (

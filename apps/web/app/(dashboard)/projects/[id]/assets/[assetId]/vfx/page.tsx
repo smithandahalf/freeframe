@@ -29,7 +29,7 @@ import { ShotPreview } from '@/components/editorial/shot-preview'
 import { originOf, type ZoomOrigin } from '@/lib/zoom-origin'
 import { useSourceBase } from '@/lib/vfx'
 import { PictureSync } from '@/components/editorial/sync-check'
-import { PreviewPrep } from '@/components/editorial/vfx-previews'
+import { PreviewPrep, PreviewProgress } from '@/components/editorial/vfx-previews'
 import { ChangeBadge, ChangesSummary, CutPicker, OlderCutBanner, passesChange } from '@/components/editorial/cut-history'
 import type { ChangeKind } from '@/lib/edit-history'
 import type { VfxList } from '@/lib/vfx'
@@ -430,6 +430,9 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
             <span className="mx-2 text-text-tertiary/50">·</span>
             <PreviewPrep assetId={assetId} canEdit={canEdit} offsetKnown={imp.frame_offset !== null && imp.frame_offset !== undefined} />
           </div>
+        )}
+        {imp && !cutId && (
+          <PreviewProgress assetId={assetId} />
         )}
         {error && <p className="mt-3 text-sm text-status-error print:hidden">{error}</p>}
         {cutId && list?.cut && <OlderCutBanner cut={list.cut} currentHref={`/projects/${projectId}/assets/${assetId}/vfx`} />}
