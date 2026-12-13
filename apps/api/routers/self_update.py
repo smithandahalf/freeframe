@@ -51,6 +51,8 @@ def progress(lines: list[str], state: str | None, expect_lines: int | None) -> d
     (when known), so the bar keeps moving through a long rebuild."""
     if state is None:
         return None
+    if state == "stalled":
+        return {"fraction": None, "step": None, "label": "Stopped responding"}
     if state in ("done", "failed"):
         return {"fraction": 1.0 if state == "done" else None, "step": None, "label": "Done" if state == "done" else "Stopped"}
     total = sum(w for _p, _l, w in STEPS)
@@ -71,6 +73,21 @@ def progress(lines: list[str], state: str | None, expect_lines: int | None) -> d
         frac = min(max(len(lines) / expect_lines, lo), lo + (hi - lo) * 0.95)
     return {"fraction": round(min(0.99, max(0.01, frac)), 3), "step": min(at + 1, len(STEPS) - 1),
             "steps": len(STEPS) - 1, "label": STEPS[at][1]}
+
+
+#: A running update whose log hasn't moved in this long has stopped (the
+#: NAS task was killed or the NAS restarted): say so and allow another.
+STALL_S = 30 * 60
+
+
+def _stalled(d: str, status: dict | None) -> bool:
+    if not status or status.get("state") != "running":
+        return False
+    try:
+        quiet = datetime.now(timezone.utc).timestamp() - os.path.getmtime(os.path.join(d, "update.log"))
+    except OSError:
+        return False
+    return quiet > STALL_S
 
 
 def status_body(d: str | None) -> dict:
@@ -95,6 +112,8 @@ def status_body(d: str | None) -> dict:
             recent = (datetime.now(timezone.utc) - datetime.fromisoformat(at.replace("Z", "+00:00"))).total_seconds() < 15 * 60
         except ValueError:
             recent = False
+    if _stalled(d, status):
+        status = {**status, "state": "stalled"}
     st = status or {}
     expect = st.get("expect_lines")
     return {"available": True, "pending": pending, "status": status, "log": log,
@@ -113,7 +132,7 @@ def request_update(current_user: User = Depends(require_admin)):
     if d is None:
         raise HTTPException(status_code=409, detail="Updating from here isn't set up on this server yet.")
     status = _read_json(os.path.join(d, "status.json")) or {}
-    if status.get("state") == "running":
+    if status.get("state") == "running" and not _stalled(d, status):
         raise HTTPException(status_code=409, detail="An update is already running.")
     req = {"branch": "main", "requested_at": datetime.now(timezone.utc).isoformat(),
            "by": current_user.email or current_user.name or str(current_user.id)}

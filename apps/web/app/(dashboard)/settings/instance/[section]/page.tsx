@@ -597,7 +597,7 @@ export default function InstancePage() {
 type UpdateState = {
   available: boolean
   pending: { requested_at: string; by: string } | false | null
-  status: { state: 'running' | 'done' | 'failed'; started_at: string; finished_at: string | null; commit: string } | null
+  status: { state: 'running' | 'done' | 'failed' | 'stalled'; started_at: string; finished_at: string | null; commit: string } | null
   log: string[]
   progress?: { fraction: number | null; step: number | null; steps?: number; label: string } | null
   watcher_seen_at?: string | null
@@ -648,6 +648,8 @@ function UpdateNow({ behind }: { behind: boolean }) {
                     ? `Last update finished ${st.status.finished_at ? new Date(st.status.finished_at).toLocaleString() : ""} · ${st.status.commit}`
                     : st.status?.state === "failed"
                       ? "The last update stopped (the running version was left as it was). See the log."
+                      : st.status?.state === "stalled"
+                        ? "The last update stopped responding (its log hasn't moved in 30 minutes). Check the log, then try again."
                       : watcherOk
                         ? `The NAS task last checked in ${seen!.toLocaleTimeString()}.`
                         : "The NAS task hasn't checked in yet."}
