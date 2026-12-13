@@ -18,6 +18,7 @@ export interface TrackerLink {
   include_titles: boolean
   show_notes: boolean
   allow_history: boolean
+  allow_previews: boolean
   has_password: boolean
   edit_enabled: boolean
   has_edit_password: boolean
@@ -35,6 +36,7 @@ export type TrackerLinkChange = Partial<{
   include_titles: boolean
   show_notes: boolean
   allow_history: boolean
+  allow_previews: boolean
   password: string
   edit_enabled: boolean
   edit_password: string

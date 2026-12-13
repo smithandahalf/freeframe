@@ -94,7 +94,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
   // A row picked by clicking it (outside its fields); Space previews it.
   const [picked, setPicked] = React.useState<string | null>(null)
   // The picture's own start timecode, as the viewer uses it (fork).
-  const sourceBase = useSourceBase(mediaAsset, mediaVersion)
+  const sourceBase = useSourceBase(mediaAsset, mediaVersion, list?.import ?? null)
   // Click anywhere outside the rows to let go of the picked one.
   React.useEffect(() => {
     if (!picked) return

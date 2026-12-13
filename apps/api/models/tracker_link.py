@@ -36,6 +36,9 @@ class TrackerLink(Base):
     show_notes: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     #: Older cuts from the cut history can be opened.
     allow_history: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    #: Each VFX shot can be played: a short clip of it (with handles) is
+    #: made on request; the cut itself is never sent.
+    allow_previews: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     view_password_hash: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
     edit_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     edit_password_hash: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)

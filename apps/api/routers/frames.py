@@ -117,6 +117,12 @@ def get_frame(
 ):
     """{"url": presigned JPEG} of the frame at `t` seconds."""
     asset, media_file = _ready_media_file(db, asset_id, version_id, current_user)
+    return frame_url(asset, media_file, t)
+
+
+def frame_url(asset, media_file, t: float) -> dict:
+    """{"url"} of a JPEG of the frame at `t` (grabbed once, then cached).
+    Shared with tracker links (fork)."""
     if asset.asset_type != AssetType.video:
         raise HTTPException(status_code=400, detail="Frames exist only for video")
     if media_file.duration_seconds:

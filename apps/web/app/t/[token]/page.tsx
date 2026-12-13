@@ -7,8 +7,9 @@
  * project). Older cuts can be opened when the link allows it.
  */
 import * as React from 'react'
-import { Download, History, Loader2, Lock, Pencil, Plus, Trash2 } from 'lucide-react'
-import { duration, LICENCES, timecode, USAGES } from '@/lib/cue-sheet'
+import { Download, History, Loader2, Lock, Pencil, Play, Plus, Trash2 } from 'lucide-react'
+import { ShotPreview } from '@/components/editorial/shot-preview'
+import { duration, frameToSeconds, LICENCES, timecode, USAGES } from '@/lib/cue-sheet'
 import { VFX_STATUSES, shotFrames, statusStyle, type VfxList, type VfxShot } from '@/lib/vfx'
 import type { CueSheet, Cue } from '@/lib/cue-sheet'
 import type { TitlesState, TitleSection } from '@/lib/titles'
@@ -23,6 +24,7 @@ type Info = {
   requires_password: boolean
   edit_enabled: boolean
   allow_history: boolean
+  allow_previews?: boolean
   cut: { asset_id: string; name: string } | null
   me: { name: string; can_edit: boolean } | null
 }
@@ -130,7 +132,7 @@ export default function TrackerLinkPage({ params }: { params: Promise<{ token: s
             <button type="button" onClick={() => setJoinOpen('view')} className="mt-3 block w-full text-accent hover:underline">Enter it</button>
           </div>
         ) : tab === 'vfx' ? (
-          <VfxTab key={`v${cut}${reload}`} token={token} cut={cut} canEdit={canEdit} />
+          <VfxTab key={`v${cut}${reload}`} token={token} cut={cut} canEdit={canEdit} previews={!!info.allow_previews} />
         ) : tab === 'music' ? (
           <MusicTab key={`m${cut}${reload}`} token={token} cut={cut} canEdit={canEdit} />
         ) : tab === 'titles' ? (
@@ -169,6 +171,7 @@ function JoinDialog({
   const [password, setPassword] = React.useState('')
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
+  const downOnBackdrop = React.useRef(false)
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
     setBusy(true)
@@ -187,8 +190,19 @@ function JoinDialog({
     }
   }
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" onClick={onClose}>
-      <form onClick={(e) => e.stopPropagation()} onSubmit={submit} className="w-full max-w-sm animate-scale-in space-y-3 rounded-2xl border border-white/10 bg-[#141418] p-5 shadow-2xl">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+      // Close on a click that starts and ends on the backdrop, not when a
+      // text selection started in a field ends out here.
+      onMouseDown={(e) => {
+        downOnBackdrop.current = e.target === e.currentTarget
+      }}
+      onClick={(e) => {
+        if (downOnBackdrop.current && e.target === e.currentTarget) onClose()
+        downOnBackdrop.current = false
+      }}
+    >
+      <form onSubmit={submit} className="w-full max-w-sm animate-scale-in space-y-3 rounded-2xl border border-white/10 bg-[#141418] p-5 shadow-2xl">
         <h2 className="text-base font-semibold">{mode === 'edit' ? 'Edit these lists' : 'Open this link'}</h2>
         <p className="text-sm text-text-tertiary">
           {mode === 'edit'
@@ -272,9 +286,10 @@ function Table({ head, children }: { head: string[]; children: React.ReactNode }
   )
 }
 
-function VfxTab({ token, cut, canEdit }: { token: string; cut: string | null; canEdit: boolean }) {
+function VfxTab({ token, cut, canEdit, previews }: { token: string; cut: string | null; canEdit: boolean; previews: boolean }) {
   const { data, setData, error } = useLinkData<VfxList>(token, cut ? `/cuts/${cut}/vfx` : '/vfx')
   const [saveError, setSaveError] = React.useState<string | null>(null)
+  const [playing, setPlaying] = React.useState<number | null>(null)
   if (error) return <p className="text-sm text-status-error">{error}</p>
   if (!data) return <Loader2 className="h-5 w-5 animate-spin text-text-tertiary" />
   if (!data.import) return <p className="text-sm text-text-tertiary">No VFX list yet.</p>
@@ -306,12 +321,32 @@ function VfxTab({ token, cut, canEdit }: { token: string; cut: string | null; ca
         </button>
       </div>
       {saveError && <p className="mb-2 text-sm text-status-error">{saveError}</p>}
-      <Table head={['Shot', 'In', 'Frames', 'Status', 'Vendor', 'Due', 'Description', ...(showNotes ? ['Notes'] : []), ...columns.map((c) => c.label)]}>
+      <Table head={['', 'Shot', 'In', 'Frames', 'Status', 'Vendor', 'Due', 'Description', ...(showNotes ? ['Notes'] : []), ...columns.map((c) => c.label)]}>
         {data.shots.map((s) => {
           const fr = shotFrames(s, data.handles)
           const st = statusStyle(s.status)
           return (
             <tr key={s.key} className="border-t border-border align-top">
+              <td className="w-[132px] px-3 py-2">
+                <button
+                  type="button"
+                  disabled={!previews}
+                  onClick={() => setPlaying(data.shots.indexOf(s))}
+                  className="group relative block disabled:cursor-default"
+                  title={previews ? 'Play this shot' : undefined}
+                >
+                  <LinkStill
+                    token={token}
+                    cut={cut}
+                    seconds={s.still_t ?? Math.min(frameToSeconds(s.record_out, data.import!), frameToSeconds(s.record_in, data.import!) + 0.5) + (data.import!.frame_offset ?? 0) / fps}
+                  />
+                  {previews && (
+                    <span className="absolute inset-0 flex items-center justify-center opacity-0 transition-opacity group-hover:opacity-100">
+                      <span className="rounded-full bg-black/60 p-1.5"><Play className="h-4 w-4 text-white" /></span>
+                    </span>
+                  )}
+                </button>
+              </td>
               <td className="px-3 py-2"><div className="font-mono text-[13px]">{s.shot_id}</div><div className="text-[11px] text-text-tertiary">Reel {s.reel}</div></td>
               <td className="px-3 py-2 font-mono text-xs text-text-secondary">{timecode(s.record_in, fps)}</td>
               <td className="px-3 py-2 font-mono text-xs"><div>{fr.total} <span className="text-text-tertiary">total</span></div><div className="text-[11px] text-text-tertiary">{fr.cut} + {fr.handles} ×2</div></td>
@@ -335,7 +370,105 @@ function VfxTab({ token, cut, canEdit }: { token: string; cut: string | null; ca
           )
         })}
       </Table>
+      {playing !== null && data.shots[playing] && (
+        <LinkShotPreview
+          token={token}
+          cut={cut}
+          shot={data.shots[playing]}
+          onPrev={playing > 0 ? () => setPlaying(playing - 1) : undefined}
+          onNext={playing < data.shots.length - 1 ? () => setPlaying(playing + 1) : undefined}
+          onClose={() => setPlaying(null)}
+        />
+      )}
     </>
+  )
+}
+
+/** A shot played from its own short clip (the link never gets the cut). */
+function LinkShotPreview({
+  token, cut, shot, onPrev, onNext, onClose,
+}: {
+  token: string; cut: string | null; shot: VfxShot; onPrev?: () => void; onNext?: () => void; onClose: () => void
+}) {
+  type Clip = { url: string; clip_start: number; start_t: number; end_t: number; fps: number; handles: number; record_in: number; record_out: number }
+  const [clip, setClip] = React.useState<Clip | null>(null)
+  const [error, setError] = React.useState<string | null>(null)
+  React.useEffect(() => {
+    let alive = true
+    linkFetch<Clip>(token, `/clip?record_in=${shot.record_in}${cut ? `&cut=${cut}` : ''}`)
+      .then((c) => alive && setClip(c))
+      .catch((e) => alive && setError(e instanceof LinkError ? e.message : "Couldn't make a clip of that shot"))
+    return () => {
+      alive = false
+    }
+  }, [token, cut, shot.record_in])
+  if (!clip) {
+    return (
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70" onClick={onClose}>
+        <div className="rounded-xl bg-[#141418] px-5 py-4 text-sm text-text-secondary">
+          {error ?? (<span className="inline-flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" /> Making a clip of {shot.shot_id}…</span>)}
+        </div>
+      </div>
+    )
+  }
+  return (
+    <ShotPreview
+      assetId=""
+      versionId={undefined}
+      src={clip.url}
+      fps={clip.fps}
+      handles={clip.handles}
+      recordIn={clip.record_in}
+      shot={{
+        key: `${shot.key}`,
+        title: shot.shot_id,
+        subtitle: shot.description || undefined,
+        start: clip.start_t - clip.clip_start,
+        end: clip.end_t - clip.clip_start,
+        frames: clip.record_out - clip.record_in,
+      }}
+      onPrev={onPrev}
+      onNext={onNext}
+      onClose={onClose}
+    />
+  )
+}
+
+/** A still of the cut for a VFX row, loaded when it scrolls into view. */
+function LinkStill({ token, cut, seconds }: { token: string; cut: string | null; seconds: number }) {
+  const ref = React.useRef<HTMLDivElement>(null)
+  const [url, setUrl] = React.useState<string | null>(null)
+  React.useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    let alive = true
+    const load = () =>
+      linkFetch<{ url: string }>(token, `/frame?t=${seconds.toFixed(1)}${cut ? `&cut=${cut}` : ''}`)
+        .then((r) => alive && setUrl(r.url))
+        .catch(() => {})
+    if (typeof IntersectionObserver === 'undefined') {
+      void load()
+      return () => {
+        alive = false
+      }
+    }
+    const io = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting)) {
+        io.disconnect()
+        void load()
+      }
+    }, { rootMargin: '200px' })
+    io.observe(el)
+    return () => {
+      alive = false
+      io.disconnect()
+    }
+  }, [token, cut, seconds])
+  return (
+    <div ref={ref} className="aspect-video w-[108px] overflow-hidden rounded-md bg-black/40">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      {url && <img src={url} alt="" className="h-full w-full object-cover" loading="lazy" />}
+    </div>
   )
 }
 

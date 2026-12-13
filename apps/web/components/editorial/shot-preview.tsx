@@ -46,6 +46,7 @@ export function ShotPreview({
   onOffset,
   handles,
   recordIn,
+  src: srcOverride,
 }: {
   assetId: string
   versionId: string | undefined
@@ -66,13 +67,15 @@ export function ShotPreview({
   handles?: number
   /** The AAF frame of the shot's first frame, for the timecode overlay. */
   recordIn?: number
+  /** Play this file instead of the cut's stream (a clip of the shot). */
+  src?: string | null
   onPrev?: () => void
   onNext?: () => void
   onClose: () => void
 }) {
-  const path = versionId ? `/assets/${assetId}/stream?version_id=${versionId}` : `/assets/${assetId}/stream`
+  const path = srcOverride ? null : versionId ? `/assets/${assetId}/stream?version_id=${versionId}` : `/assets/${assetId}/stream`
   const { data } = useSWR<{ url: string }>(path, (k: string) => api.get<{ url: string }>(k), { revalidateOnFocus: false })
-  const src = data?.url ? (data.url.startsWith('/') ? `${API_URL}${data.url}` : data.url) : null
+  const src = srcOverride ?? (data?.url ? (data.url.startsWith('/') ? `${API_URL}${data.url}` : data.url) : null)
   const player = useVideoPlayer(src, { detached: true })
   const { videoRef } = player
   const [loop, setLoop] = React.useState(() => {

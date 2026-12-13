@@ -61,6 +61,7 @@ def _link_body(link: TrackerLink, asset_name: str | None = None) -> dict:
         "asset_id": str(link.asset_id) if link.asset_id else None, "asset_name": asset_name,
         "include_vfx": link.include_vfx, "include_music": link.include_music, "include_titles": link.include_titles,
         "show_notes": link.show_notes, "allow_history": link.allow_history,
+        "allow_previews": bool(getattr(link, "allow_previews", False)),
         "has_password": bool(link.view_password_hash), "edit_enabled": link.edit_enabled,
         "has_edit_password": bool(link.edit_password_hash), "enabled": link.enabled,
         "expires_at": link.expires_at.isoformat() if link.expires_at else None,
@@ -81,6 +82,7 @@ class LinkIn(BaseModel):
     include_titles: Optional[bool] = None
     show_notes: Optional[bool] = None
     allow_history: Optional[bool] = None
+    allow_previews: Optional[bool] = None
     #: "" removes it.
     password: Optional[str] = Field(default=None, max_length=200)
     edit_enabled: Optional[bool] = None
@@ -90,7 +92,7 @@ class LinkIn(BaseModel):
 
 
 def _apply(db: Session, link: TrackerLink, body: LinkIn) -> None:
-    for f in ("title", "include_vfx", "include_music", "include_titles", "show_notes", "allow_history",
+    for f in ("title", "include_vfx", "include_music", "include_titles", "show_notes", "allow_history", "allow_previews",
               "edit_enabled", "enabled", "expires_at"):
         v = getattr(body, f)
         if v is not None:
@@ -141,7 +143,7 @@ def create_link(
     require_project_role(db, project_id, current_user, ProjectRole.editor)
     link = TrackerLink(
         project_id=project_id, token=secrets.token_urlsafe(24), title="Trackers",
-        include_vfx=True, include_music=True, include_titles=False, show_notes=False, allow_history=False,
+        include_vfx=True, include_music=True, include_titles=False, show_notes=False, allow_history=False, allow_previews=False,
         edit_enabled=False, enabled=True, created_by=current_user.id,
     )
     _apply(db, link, body)
@@ -289,6 +291,61 @@ def _cut_asset(db: Session, link: TrackerLink) -> Optional[Asset]:
     return db.query(Asset).filter(Asset.id == aid, Asset.deleted_at.is_(None)).first() if aid else None
 
 
+def _ready_media(db: Session, asset: Asset, version_id=None):
+    from ..models.asset import AssetVersion, MediaFile, ProcessingStatus
+    q = (
+        db.query(MediaFile)
+        .join(AssetVersion, AssetVersion.id == MediaFile.version_id)
+        .filter(AssetVersion.asset_id == asset.id, AssetVersion.deleted_at.is_(None),
+                AssetVersion.processing_status == ProcessingStatus.ready)
+    )
+    if version_id:
+        q = q.filter(AssetVersion.id == version_id)
+    return q.order_by(AssetVersion.version_number.desc()).first()
+
+
+def _tc_frames(tc: str | None, fps: float) -> Optional[int]:
+    import re as _re
+    m = _re.match(r"^(\d{1,2})[:;](\d{2})[:;](\d{2})[:;](\d{2})$", (tc or "").strip())
+    if not m:
+        return None
+    n = round(fps) or 24
+    h, mi, se, fr = (int(x) for x in m.groups())
+    return ((h * 60 + mi) * 60 + se) * n + fr
+
+
+def shot_clock(db: Session, asset: Asset, media_file, summary: dict | None) -> dict:
+    """How AAF frames map to seconds of this video, the same way the
+    project's own tracker does it: the file's start timecode when it's near
+    the AAF's (else the AAF's start), plus the cut's saved picture-sync
+    offset."""
+    from .frames import source_timecode
+    imp_start = int((summary or {}).get("start_frame") or 0)
+    fps = float(getattr(media_file, "fps", None) or (summary or {}).get("fps") or 24)
+    start = imp_start
+    try:
+        tc = source_timecode(db, asset, media_file).get("start_tc") if media_file is not None else None
+        f = _tc_frames(tc, fps)
+        if f is not None and abs(f - imp_start) <= fps * 10:
+            start = f
+    except Exception:  # noqa: BLE001 - fall back to the AAF's start
+        pass
+    return {"start": start, "fps": fps, "offset": int((summary or {}).get("frame_offset") or 0)}
+
+
+def _with_times(payload: dict, clock: dict) -> dict:
+    """Each shot gets the seconds the master tracker would use: its first
+    frame (half a frame in), its end, and where its still is taken."""
+    f = 1 / clock["fps"]
+    def sec(frame):
+        return max(0.0, (frame - clock["start"]) / clock["fps"]) + clock["offset"] * f
+    for s in payload.get("shots") or []:
+        a, b = sec(s["record_in"]), sec(s["record_out"])
+        s["start_t"], s["end_t"] = round(a + f / 2, 4), round(b, 4)
+        s["still_t"] = round(min(b, a + 0.5), 3)
+    return payload
+
+
 def _private(link: TrackerLink, me: Optional[TrackerCollaborator]) -> bool:
     return link.show_notes or bool(me and me.can_edit and link.edit_enabled)
 
@@ -326,6 +383,7 @@ def link_info(token: str, db: Session = Depends(get_db), x_tracker_session: Opti
         "title": link.title, "project_name": getattr(project, "name", "") or "",
         "tabs": [t for t, on in (("vfx", link.include_vfx), ("music", link.include_music), ("titles", link.include_titles)) if on],
         "requires_password": locked, "edit_enabled": link.edit_enabled, "allow_history": link.allow_history,
+        "allow_previews": bool(getattr(link, "allow_previews", False)) and link.include_vfx,
         "cut": None if locked or asset is None else {"asset_id": str(asset.id), "name": asset.name},
         "me": None if me is None else {"name": me.name, "can_edit": me.can_edit and link.edit_enabled},
     }
@@ -372,7 +430,8 @@ def link_vfx(token: str, db: Session = Depends(get_db), x_tracker_session: Optio
     asset = _cut_asset(db, link)
     if asset is None:
         return {"import": None, "shots": [], "columns": [], "handles": 8}
-    return _strip_vfx(editorial.vfx_payload(db, asset), _private(link, me))
+    payload = _strip_vfx(editorial.vfx_payload(db, asset), _private(link, me))
+    return _with_times(payload, shot_clock(db, asset, _ready_media(db, asset), payload.get("import")))
 
 
 @router.get("/tl/{token}/cues")
@@ -426,7 +485,8 @@ def link_cuts(token: str, db: Session = Depends(get_db), x_tracker_session: Opti
 def link_cut_vfx(token: str, cut_id: uuid.UUID, db: Session = Depends(get_db), x_tracker_session: Optional[str] = Header(default=None)):
     link, me = _viewer(db, token, x_tracker_session)
     snap, asset = _history_snap(db, link, cut_id)
-    return _strip_vfx(editorial.history_vfx_payload(db, snap, asset), _private(link, me))
+    payload = _strip_vfx(editorial.history_vfx_payload(db, snap, asset), _private(link, me))
+    return _with_times(payload, shot_clock(db, asset, _ready_media(db, asset, snap.version_id), payload.get("import")))
 
 
 @router.get("/tl/{token}/cuts/{cut_id}/cues")
@@ -501,3 +561,105 @@ def link_save_titles(
         raise HTTPException(status_code=404, detail="Not on this link")
     me.edits += 1
     return titles.apply_titles_save(db, link.project_id, body.doc, body.rev, _who(link, me))
+
+
+
+@router.get("/tl/{token}/frame", dependencies=[Depends(rate_limit("tracker_link_frame", 300, 60))])
+def link_frame(
+    token: str, t: float, cut: Optional[uuid.UUID] = None,
+    db: Session = Depends(get_db), x_tracker_session: Optional[str] = Header(default=None),
+):
+    """A still of the cut at `t` seconds, for the VFX tab's thumbnails."""
+    from .frames import frame_url
+
+    link, _me = _viewer(db, token, x_tracker_session)
+    if not link.include_vfx:
+        raise HTTPException(status_code=404, detail="Not on this link")
+    version_id = None
+    if cut:
+        snap, asset = _history_snap(db, link, cut)
+        version_id = snap.version_id
+    else:
+        asset = _cut_asset(db, link)
+        if asset is None:
+            raise HTTPException(status_code=404, detail="No cut yet")
+    media_file = _ready_media(db, asset, version_id)
+    if media_file is None:
+        raise HTTPException(status_code=404, detail="That cut isn't ready")
+    return frame_url(asset, media_file, max(0.0, min(t, 7 * 24 * 3600)))
+
+
+
+@router.get("/tl/{token}/clip", dependencies=[Depends(rate_limit("tracker_link_clip", 60, 60))])
+def link_clip(
+    token: str, record_in: int, cut: Optional[uuid.UUID] = None,
+    db: Session = Depends(get_db), x_tracker_session: Optional[str] = Header(default=None),
+):
+    """A short clip of one VFX shot, with its handles, for the link's
+    preview (when the link allows previews). Only shots on the list can be
+    asked for, so the cut itself can't be pieced together. Made once, then
+    kept with the version's other generated files."""
+    link, me = _viewer(db, token, x_tracker_session)
+    if not (link.include_vfx and getattr(link, "allow_previews", False)):
+        raise HTTPException(status_code=403, detail="This link doesn't play shots")
+    if cut:
+        snap, asset = _history_snap(db, link, cut)
+        payload = editorial.history_vfx_payload(db, snap, asset)
+        media_file = _ready_media(db, asset, snap.version_id)
+    else:
+        asset = _cut_asset(db, link)
+        if asset is None:
+            raise HTTPException(status_code=404, detail="No cut yet")
+        payload = editorial.vfx_payload(db, asset)
+        media_file = _ready_media(db, asset)
+    if media_file is None:
+        raise HTTPException(status_code=404, detail="That cut isn't ready")
+    shot = next((s for s in payload.get("shots") or [] if s["record_in"] == record_in and not s.get("hidden")), None)
+    if shot is None:
+        raise HTTPException(status_code=404, detail="That shot isn't on this list")
+    _with_times({"shots": [shot]}, shot_clock(db, asset, media_file, payload.get("import")))
+    fps = float(media_file.fps or (payload.get("import") or {}).get("fps") or 24)
+    handles = shot.get("handles")
+    handles = int(payload.get("handles") or 8) if handles is None else int(handles)
+    pad = handles / fps + 0.5
+    a = max(0.0, shot["start_t"] - 0.5 / fps - pad)
+    b = shot["end_t"] + pad
+    url = make_clip(asset, media_file, a, b)
+    return {"url": url, "clip_start": round(a, 4), "start_t": shot["start_t"], "end_t": shot["end_t"],
+            "fps": fps, "handles": handles, "record_in": shot["record_in"], "record_out": shot["record_out"]}
+
+
+def make_clip(asset: Asset, media_file, a: float, b: float) -> str:
+    """A 720p H.264 clip of [a, b] seconds, cached in storage."""
+    import os
+    import subprocess
+    import tempfile
+
+    from ..services.s3_service import (
+        generate_internal_presigned_get_url, generate_presigned_get_url, head_object_size, put_object,
+    )
+
+    key = (f"processed/{asset.project_id}/{asset.id}/{media_file.version_id}/clips/"
+           f"{int(round(a * 1000)):010d}_{int(round((b - a) * 1000)):07d}.mp4")
+    try:
+        cached = head_object_size(key)
+    except Exception:  # noqa: BLE001
+        cached = None
+    if not cached:
+        source = generate_internal_presigned_get_url(media_file.s3_key_download or media_file.s3_key_raw, expires_in=900)
+        with tempfile.TemporaryDirectory(prefix="ff-clip-") as tmp:
+            out = os.path.join(tmp, "clip.mp4")
+            try:
+                subprocess.run(
+                    ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+                     "-ss", f"{a:.3f}", "-i", source, "-t", f"{b - a:.3f}",
+                     "-vf", "scale=-2:720", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+                     "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", out],
+                    check=True, capture_output=True, timeout=180,
+                )
+                with open(out, "rb") as f:
+                    data = f.read()
+            except (subprocess.SubprocessError, OSError):
+                raise HTTPException(status_code=502, detail="Couldn't make a clip of that shot")
+        put_object(key, data, content_type="video/mp4")
+    return generate_presigned_get_url(key)

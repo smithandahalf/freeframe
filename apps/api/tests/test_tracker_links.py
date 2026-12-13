@@ -49,3 +49,16 @@ def test_viewers_dont_see_notes_or_hidden():
     assert out["columns"] == [] and "changes" not in out
     cues = tl._strip_cues({"cues": [{"notes": "x", "license_status": "Paid", "hidden": False}], "hidden": ["y"]}, private=False)
     assert cues["cues"][0]["notes"] == "" and cues["cues"][0]["license_status"] == "" and cues["hidden"] == []
+
+
+def test_link_shots_use_the_same_clock_as_the_tracker():
+    assert tl._tc_frames("01:00:00:00", 24) == 86400
+    assert tl._tc_frames("00:59:59:23", 23.976) == 86399
+    assert tl._tc_frames("nope", 24) is None
+    payload = {"shots": [{"record_in": 86424, "record_out": 86448}]}
+    out = tl._with_times(payload, {"start": 86400, "fps": 24.0, "offset": 1})
+    s = out["shots"][0]
+    # one second in, half a frame in, plus the one-frame sync offset
+    assert abs(s["start_t"] - (1 + 1 / 48 + 1 / 24)) < 1e-3
+    assert abs(s["end_t"] - (2 + 1 / 24)) < 1e-3
+    assert abs(s["still_t"] - (1 + 1 / 24 + 0.5)) < 1e-3
