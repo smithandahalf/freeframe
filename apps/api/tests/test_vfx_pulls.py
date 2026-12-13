@@ -57,3 +57,31 @@ def test_handles_stop_where_the_media_does():
     assert e.src_in == TC(14, 22, 10) - 3
     edl = vp.to_edl("x", [e], 24)
     assert "* SHORT HANDLES: MEDIA ENDS (WANTED 8/8)" in edl
+
+
+def test_a_recut_temp_joins_into_one_plate():
+    # One clip, cut into three pieces under one VFX ID, out of order.
+    clip = PICTURE[0]
+    pieces = [
+        dict(clip, **{"in": TC(1, 1, 0), "out": TC(1, 1, 1), "src": TC(14, 22, 15)}),
+        dict(clip, **{"in": TC(1, 1, 1), "out": TC(1, 1, 2), "src": TC(14, 22, 11)}),
+        dict(clip, **{"in": TC(1, 1, 2), "out": TC(1, 1, 3), "src": TC(14, 22, 13), "speed": 0.5}),
+    ]
+    shots = [{"key": "7", "shot_id": "DDD_040", "record_in": TC(1, 1, 0), "record_out": TC(1, 1, 3), "handles": 8}]
+    events = vp.build_pulls(shots, pieces, TRACKS, ["VFX ID"], 8)
+    assert len(events) == 3
+    [plate] = vp.join_plates(events)
+    assert len(plate.pieces) == 3 and plate.plate == ""
+    # Every source frame used (14:22:11:00 to the end of the 14:22:15 piece), plus 8 frames each side.
+    assert plate.src_in == TC(14, 22, 11) - 8
+    assert plate.src_out == TC(14, 22, 16) + 8
+    edl = vp.to_edl("x", [plate], 24)
+    assert edl.count("* PIECE ") == 3 and "SPEED 50%" in edl
+    s = vp.summary([plate], 24)["7"]
+    assert s["recut"] and s["speed"] and s["plates"] == 1 and s["pieces"] == 3
+
+
+def test_two_clips_under_one_label_are_two_plates():
+    shots = [{"key": "3", "shot_id": "DDD_020", "record_in": TC(1, 0, 6), "record_out": TC(1, 0, 12), "handles": 12}]
+    plates = vp.join_plates(vp.build_pulls(shots, PICTURE, TRACKS, ["VFX ID"], 8))
+    assert [p.plate for p in plates] == ["A", "B", "C"]

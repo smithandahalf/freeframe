@@ -42,10 +42,11 @@ export function PullsDialog({
   const [vendor, setVendor] = React.useState('')
   const [picked, setPicked] = React.useState<Set<string>>(new Set())
   const [sort, setSort] = React.useState<'record' | 'source'>('record')
+  const [join, setJoin] = React.useState(true)
   const [busy, setBusy] = React.useState<string | null>(null)
   const [error, setError] = React.useState<string | null>(null)
 
-  const params = new URLSearchParams({ sort })
+  const params = new URLSearchParams({ sort, join: join ? 'true' : 'false' })
   if (scope === 'vendor' && vendor) params.set('vendor', vendor)
   if (scope === 'some') params.set('keys', Array.from(picked).join(','))
   const ready = scope !== 'some' || picked.size > 0
@@ -111,6 +112,10 @@ export function PullsDialog({
               <input type="radio" className="accent-[var(--accent)]" checked={scope === 'some'} onChange={() => setScope('some')} /> Chosen shots ({picked.size})
             </label>
             <span className="flex-1" />
+            <label className="flex items-center gap-1.5 text-xs" title="A shot made of several pieces of the same clip (frames taken out, reordered, timewarped for a temp) is pulled as one plate covering every frame used, with the pieces listed in the EDL comments">
+              <input type="checkbox" className="accent-[var(--accent)]" checked={join} onChange={(e) => setJoin(e.target.checked)} />
+              One pull per plate (join recut pieces)
+            </label>
             <label className="flex items-center gap-1.5 text-xs">
               Order
               <select value={sort} onChange={(e) => setSort(e.target.value as 'record' | 'source')} className="rounded-md border border-border bg-bg-tertiary px-1.5 py-1 text-text-primary">

@@ -38,6 +38,10 @@ class PullEvent:
     #: Handles asked for, when the media is shorter than that.
     wanted_head: int = 0
     wanted_tail: int = 0
+    key: str = ""
+    #: Joined from several pieces of the same clip (a recut temp).
+    pieces: list = field(default_factory=list)
+    plate: str = ""
     track: str = ""
 
     @property
@@ -106,9 +110,74 @@ def build_pulls(shots: list[dict], picture: list[dict], tracks: list[dict], vfx_
                 src_in=s_in, src_out=s_out, src_fps=int(p.get("src_fps") or 24),
                 rec_in=x - head, rec_out=y + tail, handles_head=head, handles_tail=tail,
                 speed=speed, effects=list(p.get("effects") or []), vendor=s.get("vendor") or "", track=p["track"],
-                wanted_head=want_head, wanted_tail=want_tail,
+                wanted_head=want_head, wanted_tail=want_tail, key=str(s.get("key") or ""),
             ))
     return events
+
+
+def join_plates(events: list[PullEvent], fps_default: int = 24) -> list[PullEvent]:
+    """One pull per plate: a shot's pieces from the same clip (a temp recut
+    inside the shot: frames taken out, reversed, timewarped) become one event
+    covering every source frame any of them uses, with the shot's handles
+    around that. Pieces from different clips stay separate plates (A, B…).
+    The pieces are kept for the comments."""
+    shots_parts: list[list[PullEvent]] = []
+    for e in events:
+        if e.part == 1 or not shots_parts:
+            shots_parts.append([])
+        shots_parts[-1].append(e)
+    out: list[PullEvent] = []
+    for parts in shots_parts:
+        plates: dict[str, list[PullEvent]] = {}
+        for e in parts:
+            plates.setdefault(f"{e.tape}\u0000{e.clip}", []).append(e)
+        letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        for n, group in enumerate(plates.values()):
+            first = group[0]
+            if len(group) == 1 and len(plates) == 1:
+                out.append(first)
+                continue
+            known = [e for e in group if e.src_in is not None]
+            # The shot's handles, as asked for, around everything used.
+            head = max(e.wanted_head for e in parts)
+            tail = max(e.wanted_tail for e in parts)
+            core_in = min((e.src_in + int(round(e.handles_head * (e.speed or 1.0))) for e in known), default=None)
+            core_out = max((e.src_out - int(round(e.handles_tail * (e.speed or 1.0))) for e in known), default=None)
+            joined = PullEvent(
+                shot_id=first.shot_id, part=n + 1, parts=len(plates), clip=first.clip, tape=first.tape, file=first.file,
+                src_in=None if core_in is None else core_in - head, src_out=None if core_out is None else core_out + tail,
+                src_fps=first.src_fps, rec_in=min(e.rec_in + e.handles_head for e in group) - head,
+                rec_out=max(e.rec_out - e.handles_tail for e in group) + tail,
+                handles_head=head, handles_tail=tail, wanted_head=head, wanted_tail=tail,
+                speed=1.0, effects=sorted({x for e in group for x in e.effects}), vendor=first.vendor, track=first.track,
+                key=first.key, pieces=group if len(group) > 1 else [], plate=letters[n] if len(plates) > 1 else "",
+            )
+            if any(e.speed != 1.0 for e in group):
+                joined.effects = joined.effects + ["speed change inside"]
+            out.append(joined)
+    return out
+
+
+def summary(events: list[PullEvent], fps: int) -> dict[str, dict]:
+    """Per tracker row (key): what its pull is, in a few words."""
+    out: dict[str, dict] = {}
+    for e in events:
+        s = out.setdefault(e.key, {"plates": 0, "pieces": 0, "clip": e.clip, "src_in": None, "src_out": None,
+                                   "src_fps": e.src_fps, "missing": False, "speed": False, "short": False, "recut": False})
+        s["plates"] += 1
+        s["pieces"] += max(1, len(e.pieces))
+        s["recut"] = s["recut"] or len(e.pieces) > 1
+        s["speed"] = s["speed"] or e.speed != 1.0 or any("speed" in x.lower() for x in e.effects)
+        s["short"] = s["short"] or (e.handles_head, e.handles_tail) != (e.wanted_head, e.wanted_tail)
+        if e.src_in is None:
+            s["missing"] = True
+        elif s["src_in"] is None:
+            s["src_in"], s["src_out"] = e.src_in, e.src_out
+    for s in out.values():
+        if s["src_in"] is not None:
+            s["src_in_tc"] = timecode(s["src_in"], s["src_fps"] or fps)
+            s["src_out_tc"] = timecode(s["src_out"], s["src_fps"] or fps)
+    return out
 
 
 def reel_name(tape: str, used: dict[str, str]) -> str:
@@ -148,11 +217,15 @@ def to_edl(title: str, events: list[PullEvent], fps: int, sort: str = "record") 
         lines.append(f"* FROM CLIP NAME: {e.clip}")
         if e.tape and e.tape != reel:
             lines.append(f"* SOURCE FILE: {e.tape}")
-        loc_name = e.shot_id + (f" ({e.part} of {e.parts})" if e.parts > 1 else "")
+        loc_name = e.shot_id + (f" PLATE {e.plate}" if e.plate else f" ({e.part} of {e.parts})" if e.parts > 1 else "")
         lines.append(f"* LOC: {timecode(e.rec_in + e.handles_head, fps)} YELLOW  {loc_name}")
         lines.append(f"* VFX: {loc_name}  HANDLES {e.handles_head}/{e.handles_tail}  FRAMES {e.frames}")
         if (e.handles_head, e.handles_tail) != (e.wanted_head, e.wanted_tail):
             lines.append(f"* SHORT HANDLES: MEDIA ENDS (WANTED {e.wanted_head}/{e.wanted_tail})")
+        for k, p in enumerate(e.pieces, start=1):
+            if p.src_in is not None:
+                lines.append(f"* PIECE {k}: SRC {timecode(p.src_in + p.handles_head, sfps)}-{timecode(p.src_out - p.handles_tail, sfps)} "
+                             f"REC {timecode(p.rec_in + p.handles_head, fps)}" + (f" SPEED {p.speed * 100:.0f}%" if p.speed not in (1.0, 0.0) else " SPEED ?" if p.speed == 0.0 else ""))
         if e.effects:
             lines.append(f"* EFFECTS: {', '.join(e.effects)}" + ("  (SPEED CHANGE: CHECK)" if e.speed == 0.0 or (e.speed and abs(e.speed - 1) > 1e-6) else ""))
         lines.append("")
@@ -166,7 +239,8 @@ def pull_rows(events: list[PullEvent], fps: int) -> tuple[list[str], list[list]]
     for e in events:
         sf = e.src_fps or fps
         rows.append([
-            e.shot_id, f"{e.part} of {e.parts}" if e.parts > 1 else "", e.vendor, e.clip, e.tape,
+            e.shot_id, (f"plate {e.plate}" if e.plate else f"{e.part} of {e.parts}" if e.parts > 1 else "")
+            + (f" · {len(e.pieces)} pieces joined" if e.pieces else ""), e.vendor, e.clip, e.tape,
             timecode(e.src_in, sf) if e.src_in is not None else "not in AAF",
             timecode(e.src_out, sf) if e.src_out is not None else "",
             timecode(e.rec_in, fps), timecode(e.rec_out, fps),

@@ -36,6 +36,18 @@ export interface VfxShot {
   start_t?: number
   end_t?: number
   still_t?: number
+  /** What its pull would be, from the picture under it (AAFs with video tracks). */
+  source?: {
+    plates: number
+    pieces?: number
+    clip?: string
+    src_in_tc?: string
+    src_out_tc?: string
+    missing?: boolean
+    speed?: boolean
+    short?: boolean
+    recut?: boolean
+  } | null
 }
 
 /** A column the project added to its tracker. */
@@ -56,6 +68,8 @@ export interface VfxList {
   cut?: CutInfo
   /** Tracker links' ready-made shot clips. */
   previews?: VfxPreviews
+  /** The AAF had picture tracks to pull from. */
+  has_picture?: boolean
 }
 
 export interface VfxPreviews {

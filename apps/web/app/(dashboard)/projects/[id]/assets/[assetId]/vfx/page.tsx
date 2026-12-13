@@ -38,12 +38,12 @@ import { cn } from '@/lib/utils'
 import { ResizableTh, useTableColumns } from '@/lib/table-columns'
 
 const VFX_COLUMNS = {
-  still: 150, shot: 170, description: 280, status: 150, vendor: 170, due: 150, in: 120, frames: 130, pull: 200, notes: 260,
+  still: 150, shot: 170, description: 280, status: 150, vendor: 170, due: 150, in: 120, frames: 130, source: 230, pull: 200, notes: 260,
 } as const
 type VfxColumn = keyof typeof VFX_COLUMNS
 const VFX_LABELS: Record<VfxColumn, string> = {
   still: 'Still', shot: 'Shot', description: 'Description', status: 'Status', vendor: 'Vendor', due: 'Due',
-  in: 'In', frames: 'Frames', pull: 'Pull (with handles)', notes: 'Notes',
+  in: 'In', frames: 'Frames', source: 'Source', pull: 'Pull (with handles)', notes: 'Notes',
 }
 /** Off until someone turns them on. */
 const HIDDEN_BY_DEFAULT: string[] = ['pull']
@@ -346,6 +346,29 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
             </div>
           </td>
         )
+      case 'source': {
+        const src = s.source
+        return (
+          <td key={k} className="px-3 py-2 text-xs">
+            {!list?.has_picture ? (
+              <span className="text-text-tertiary" title="Import an AAF with its video tracks (V1 and up) to see each shot's source">—</span>
+            ) : !src || src.missing ? (
+              <span className="text-amber-300" title="No clip with source timecode under this label on the tracks chosen for pulls">No source under it</span>
+            ) : (
+              <>
+                <div className="truncate font-mono text-text-primary" title={src.clip}>{src.clip}</div>
+                <div className="font-mono text-[11px] text-text-tertiary">{src.src_in_tc} – {src.src_out_tc}</div>
+                <div className="mt-0.5 flex flex-wrap gap-1">
+                  {src.plates > 1 && <span className="rounded bg-sky-500/15 px-1 text-[10px] text-sky-300">{src.plates} plates</span>}
+                  {src.recut && <span className="rounded bg-violet-500/15 px-1 text-[10px] text-violet-300" title="Pieces of one clip, recut inside the shot: pulled as one plate covering them all">{src.pieces} pieces joined</span>}
+                  {src.speed && <span className="rounded bg-amber-500/15 px-1 text-[10px] text-amber-300">speed</span>}
+                  {src.short && <span className="rounded bg-red-500/15 px-1 text-[10px] text-red-300" title="The media ends before the handles do">short handles</span>}
+                </div>
+              </>
+            )}
+          </td>
+        )
+      }
       case 'pull':
         return (
           <td key={k} className="px-3 py-2 font-mono text-xs text-text-secondary">
