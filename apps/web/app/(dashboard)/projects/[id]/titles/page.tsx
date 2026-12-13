@@ -16,7 +16,7 @@ import * as Popover from '@radix-ui/react-popover'
 import * as Dialog from '@radix-ui/react-dialog'
 import {
   AlertTriangle, ArrowDown, ArrowLeft, ArrowUp, Check, ChevronDown, Download, Film, History, ImageDown, Loader2, Palette,
-  Play, Plus, Printer, Redo2, RotateCcw, Shuffle, Sparkles, Trash2, Undo2, Wand2, X,
+  Play, Plus, Printer, Redo2, RotateCcw, Save, Shuffle, Sparkles, Trash2, Undo2, Wand2, X,
 } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import { effectiveProjectRole } from '@/lib/project-role'
@@ -294,13 +294,16 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
   }
 
   // ── versions ──
-  const saveVersion = async (label: string, cutId: string | null) => {
+  const [saveOpen, setSaveOpen] = React.useState(false)
+  const saveVersion = async (label: string, cutId: string | null): Promise<boolean> => {
     if (saving === 'pending' || saving === 'saving') await flush()
     try {
       await api.post(`/projects/${projectId}/titles/versions`, { label, cut_id: cutId })
       void mutateVersions()
+      return true
     } catch (err) {
       setError(err instanceof ApiError ? err.detail : "Couldn't save the version")
+      return false
     }
   }
   const restore = async (vid: string) => {
@@ -345,13 +348,15 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
               Share
             </Link>
           )}
+          {canEdit && !versionId && (
+            <SaveVersionButton cuts={cuts ?? []} open={saveOpen} onOpenChange={setSaveOpen} onSave={saveVersion} count={(versions ?? []).length} />
+          )}
           <VersionsMenu
             projectId={projectId}
             versions={versions ?? []}
-            cuts={cuts ?? []}
             current={versionId}
-            canSave={canEdit}
-            onSave={saveVersion}
+            canSave={canEdit && !versionId}
+            onSaveClick={() => setSaveOpen(true)}
           />
           {canEdit && (
             <Button variant="secondary" size="sm" onClick={() => setTidyOpen(true)}>
@@ -1311,20 +1316,16 @@ function LookEditor({
 function VersionsMenu({
   projectId,
   versions,
-  cuts,
   current,
   canSave,
-  onSave,
+  onSaveClick,
 }: {
   projectId: string
   versions: TitleVersion[]
-  cuts: CutInfo[]
   current: string | null
   canSave: boolean
-  onSave: (label: string, cutId: string | null) => void
+  onSaveClick: () => void
 }) {
-  const [label, setLabel] = React.useState('')
-  const [cut, setCut] = React.useState('')
   const [open, setOpen] = React.useState(false)
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
@@ -1336,34 +1337,9 @@ function VersionsMenu({
       <Popover.Portal>
         <Popover.Content align="end" sideOffset={6} className={cn(menuBox, 'max-h-[70vh] w-80 overflow-y-auto')}>
           {canSave && (
-            <form
-              className="space-y-1.5 border-b border-white/10 p-1.5 pb-2.5"
-              onSubmit={(e) => {
-                e.preventDefault()
-                if (!label.trim()) return
-                onSave(label.trim(), cut || null)
-                setLabel('')
-                setCut('')
-              }}
-            >
-              <p className="text-[11px] uppercase tracking-wider text-text-tertiary">Save the list as it is now</p>
-              <input
-                value={label}
-                onChange={(e) => setLabel(e.target.value)}
-                placeholder="Name, e.g. Cut 4 / Festival"
-                className="h-8 w-full rounded-md border border-border bg-bg-tertiary px-2 text-xs text-text-primary outline-none focus:border-accent"
-              />
-              {cuts.length > 0 && (
-                <select value={cut} onChange={(e) => setCut(e.target.value)} className="h-8 w-full rounded-md border border-border bg-bg-tertiary px-1.5 text-xs text-text-secondary">
-                  <option value="">For no particular cut</option>
-                  {cuts.map((c) => {
-                    const l = cutLabel(c)
-                    return <option key={c.id} value={c.id}>For {l.title} · {l.detail}</option>
-                  })}
-                </select>
-              )}
-              <Button type="submit" size="sm" className="w-full" disabled={!label.trim()}>Save version</Button>
-            </form>
+            <button type="button" className={cn(menuItem, 'border-b border-white/10 text-accent')} onClick={() => { setOpen(false); onSaveClick() }}>
+              <Save className="h-3.5 w-3.5" /> Save a version…
+            </button>
           )}
           <Link href={`/projects/${projectId}/titles`} onClick={() => setOpen(false)} className={cn(menuItem, !current && 'bg-white/5')}>
             <Check className={cn('h-3.5 w-3.5 text-accent', current && 'invisible')} /> Current list
@@ -1382,6 +1358,88 @@ function VersionsMenu({
             </div>
           ))}
           {versions.length === 0 && <p className="px-2.5 py-2 text-xs text-text-tertiary">No saved versions yet.</p>}
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
+  )
+}
+
+/** Save a named version of the list (fork): a clear button beside Versions,
+ *  with a note on what a version is (the list itself saves as you type). */
+function SaveVersionButton({
+  cuts,
+  open,
+  onOpenChange,
+  onSave,
+  count,
+}: {
+  cuts: CutInfo[]
+  open: boolean
+  onOpenChange: (o: boolean) => void
+  onSave: (label: string, cutId: string | null) => Promise<boolean>
+  count: number
+}) {
+  const latest = cuts[0] ?? null
+  const [label, setLabel] = React.useState('')
+  const [cut, setCut] = React.useState<string | null>(null)
+  const [busy, setBusy] = React.useState(false)
+  const [done, setDone] = React.useState<string | null>(null)
+  const chosenCut = cut ?? latest?.id ?? ''
+  const suggested = latest ? `${cutLabel(latest).title}` : `Version ${count + 1}`
+  const save = async () => {
+    const name = label.trim() || suggested
+    setBusy(true)
+    const ok = await onSave(name, chosenCut || null)
+    setBusy(false)
+    if (ok) {
+      setDone(name)
+      setLabel('')
+      onOpenChange(false)
+      setTimeout(() => setDone(null), 4000)
+    }
+  }
+  return (
+    <Popover.Root open={open} onOpenChange={onOpenChange}>
+      <Popover.Trigger asChild>
+        <Button size="sm" title="Keep the list as it is now as a named version you can come back to">
+          {done ? <Check className="mr-1.5 h-3.5 w-3.5" /> : <Save className="mr-1.5 h-3.5 w-3.5" />}
+          {done ? `Saved “${done.length > 18 ? `${done.slice(0, 17)}…` : done}”` : 'Save version'}
+        </Button>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content align="end" sideOffset={6} className={cn(menuBox, 'w-80 space-y-2 p-3')}>
+          <p className="text-sm font-medium text-text-primary">Save a version</p>
+          <p className="text-[11px] leading-snug text-text-tertiary">
+            Your edits already save as you type. A version is a named copy of the list as it is now (for a cut, a festival, a delivery), kept under Versions to look at or go back to.
+          </p>
+          <form
+            className="space-y-2"
+            onSubmit={(e) => {
+              e.preventDefault()
+              void save()
+            }}
+          >
+            <input
+              autoFocus
+              value={label}
+              onChange={(e) => setLabel(e.target.value)}
+              placeholder={suggested}
+              className="h-8 w-full rounded-md border border-border bg-bg-tertiary px-2 text-sm text-text-primary outline-none focus:border-accent"
+            />
+            {cuts.length > 0 && (
+              <select value={chosenCut} onChange={(e) => setCut(e.target.value)} className="h-8 w-full rounded-md border border-border bg-bg-tertiary px-1.5 text-xs text-text-secondary">
+                <option value="">For no particular cut</option>
+                {cuts.map((c) => {
+                  const l = cutLabel(c)
+                  return <option key={c.id} value={c.id}>For {l.title} · {l.detail}</option>
+                })}
+              </select>
+            )}
+            <Button type="submit" size="sm" className="w-full" disabled={busy}>
+              {busy ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Save className="mr-1.5 h-3.5 w-3.5" />}
+              Save version
+            </Button>
+          </form>
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
