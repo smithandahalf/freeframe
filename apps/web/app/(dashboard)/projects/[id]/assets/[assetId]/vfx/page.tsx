@@ -590,9 +590,10 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
                       if (!t.closest('input, textarea, select, button, a')) openPreview(i)
                     }}
                     className={cn(
-                      'border-t border-border align-top hover:bg-white/[0.02]',
+                      'border-t border-border align-top outline-none hover:bg-white/[0.04]',
                       s.hidden && 'opacity-60',
-                      picked === s.key && 'bg-accent/10 outline outline-1 -outline-offset-1 outline-accent/60 hover:bg-accent/10',
+                      // Selected: the hover tint, kept (no outline box).
+                      picked === s.key && 'bg-white/[0.06] hover:bg-white/[0.06]',
                     )}
                   >
                     <td className="whitespace-nowrap px-1 py-2 print:hidden">

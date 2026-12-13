@@ -286,8 +286,9 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
                       if (!t.closest('input, textarea, select, button, a')) openPreview(i)
                     }}
                     className={cn(
-                      'border-t border-border align-top hover:bg-white/[0.02]',
-                      picked === c.id && 'bg-accent/10 outline outline-1 -outline-offset-1 outline-accent/60 hover:bg-accent/10',
+                      'border-t border-border align-top outline-none hover:bg-white/[0.04]',
+                      // Selected: the hover tint, kept (no outline box).
+                      picked === c.id && 'bg-white/[0.06] hover:bg-white/[0.06]',
                     )}
                   >
                     <td className="px-1 py-2 print:hidden">
@@ -409,14 +410,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
           pad={5}
           recordIn={previewCue.record_in}
           offset={imp.frame_offset ?? 0}
-          onOffset={
-            canEdit
-              ? async (n) => {
-                  void mutate((cur) => (cur && cur.import ? { ...cur, import: { ...cur.import, frame_offset: n } } : cur), { revalidate: false })
-                  await api.put(`/assets/${assetId}/frame-offset`, { frames: n }).catch(() => {})
-                }
-              : undefined
-          }
+          simple
           note="Cue · 5 s either side"
           origin={previewOrigin}
           shot={{

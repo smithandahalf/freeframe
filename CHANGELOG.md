@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Transcripts remember people's work (fork): speakers set by hand, corrected words, deleted lines and removed speakers carry over to the next transcript of the cut (re-transcribed, or a new version), matched by the words; speakers are matched again against the same scripts. From scratch forgets it. Speakers list most-used first, with Remove and Put back.
+- Rename files and folders by clicking their name (fork).
 - Live trackers (fork): the VFX tracker, music cue sheet, continuity, titles and tracker links show who else is on the page (members and link guests) with their colour round the field they're in, and every saved change appears on everyone's screen within a second.
 - Watch history (fork): Seen by keeps each sitting (when it started, how long was watched, from where to where, jumps, device) and opens per person to show the most recent viewing, what of the running time they've seen, total time watching and the history of their sittings with a bar of what each played.
 - VFX pulls (fork): with the AAF exported with its video tracks, each VFX ID is matched to the clip(s) under it and their source timecode; Pulls saves a CMX3600 pull EDL (handles, VFX ID locators, clip and source file names) or an Excel pull list, for all shots, one vendor or chosen shots, in cut or source order.
@@ -485,6 +487,7 @@ Thank you to @jdanna, @Lennart-Pingpong and @sb123sb123 for the pull requests in
 
 ### Fixed
 
+- No focus boxes in the VFX and music quick previews, on selected tracker rows or transcript lines; a selected tracker row keeps the hover tint. The music preview shows just the timecode (no sync, handles or frame counter) (fork).
 - **Replies posted on a share link are saved.** The share review screen handed the comment panel a no-op reply handler, so a reply cleared its box and sent nothing. Folder and project links have had this since v1.0.0, and single-asset links since v1.13.0, when they moved onto the same review screen. Replies now go through the same path as top-level comments, with `parent_id` set, and appear once the thread refetches. A guest without a name yet is asked first, and the typed reply waits in its box instead of being lost. A failed reply keeps its text and says why. On a view-only link, Reply is no longer offered. (#439, #443 by @oliverstreetcreative)
 - **The project page's comment sidebar had the same dead reply box.** It now posts through `useComments().createComment` with the parent. (#439, #443 by @oliverstreetcreative)
 - **`POST /share/{token}/comment` checks a reply's parent.** The parent must be a live, non-internal comment on the asset the link resolves to. Before, an unknown `parent_id` answered 500, and a parent on another asset, a deleted parent, or an internal one was accepted. A share-link reply also now takes its parent's version, as `POST /assets/{id}/comments/{id}/replies` does. (#439, #443 by @oliverstreetcreative)

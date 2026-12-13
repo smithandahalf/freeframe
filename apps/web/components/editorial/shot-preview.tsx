@@ -40,6 +40,7 @@ export function ShotPreview({
   onClose,
   fps = 24,
   origin = null,
+  simple = false,
   pad = 0,
   note = 'Cut length · no handles',
   offset = 0,
@@ -55,6 +56,9 @@ export function ShotPreview({
   fps?: number
   /** Where it zooms open from. */
   origin?: ZoomOrigin
+  /** Music cues: just the timecode on the picture, no frame counter or
+   *  frame count (no sync or handles either: leave those props out). */
+  simple?: boolean
   /** Seconds of the cut to play before and after (music previews). */
   pad?: number
   /** The line under the time. */
@@ -310,7 +314,7 @@ export function ShotPreview({
   const rel = Math.round((time - shot.start) / f1)
   const shotFrames = givenShot.frames ?? Math.max(1, Math.round((givenShot.end - givenShot.start) / f1 + 0.5))
   const outside = rel < 0 || rel >= shotFrames
-  const iconBtn = 'inline-flex h-9 w-9 items-center justify-center rounded-lg text-text-secondary hover:bg-white/10 hover:text-text-primary disabled:opacity-30'
+  const iconBtn = 'inline-flex h-9 w-9 items-center justify-center rounded-lg text-text-secondary outline-none hover:bg-white/10 hover:text-text-primary focus-visible:outline-none disabled:opacity-30'
 
   return (
     <Dialog.Root open onOpenChange={(o) => !o && onClose()}>
@@ -342,9 +346,9 @@ export function ShotPreview({
             {overlay && (
               <div className="pointer-events-none absolute left-3 top-3 rounded-md bg-black/65 px-2 py-1 font-mono text-[13px] leading-tight text-white">
                 {recordIn !== undefined && <div>{timecode(recordIn + rel, Math.round(fps || 24))}</div>}
-                <div className={cn('text-[11px]', outside ? 'text-amber-300' : 'text-white/70')}>
+                {!simple && <div className={cn('text-[11px]', outside ? 'text-amber-300' : 'text-white/70')}>
                   {rel < 0 ? `${-rel} before the shot` : rel >= shotFrames ? `${rel - shotFrames + 1} after the shot` : `frame ${rel + 1} / ${shotFrames}`}
-                </div>
+                </div>}
               </div>
             )}
             {extraFrames > 0 && outside && !overlay && (
@@ -381,7 +385,8 @@ export function ShotPreview({
               </>
             )}
           </div>
-          <div className="flex items-center gap-1 px-3 py-2">
+          {/* No focus boxes on these: the keys drive the player, not the buttons. */}
+          <div className="flex items-center gap-1 px-3 py-2 [&_button]:outline-none [&_button:focus-visible]:outline-none">
             <button type="button" className={iconBtn} onClick={onPrev} disabled={!onPrev} title="Previous shot (↑)">
               <ChevronLeft className="h-4 w-4" />
             </button>
@@ -427,7 +432,7 @@ export function ShotPreview({
               type="button"
               onClick={toggleOverlay}
               aria-pressed={overlay}
-              title="Timecode and frame counter on the picture (T)"
+              title={simple ? 'Timecode on the picture (T)' : 'Timecode and frame counter on the picture (T)'}
               className={cn('h-9 rounded-lg px-2 text-xs font-medium text-text-secondary hover:bg-white/10', overlay && 'bg-accent/20 text-accent hover:bg-accent/30')}
             >
               TC
@@ -442,7 +447,7 @@ export function ShotPreview({
             </span>}
             <span className="ml-auto text-right font-mono text-xs text-text-tertiary">
               {Math.max(0, time - start).toFixed(1)}s / {length.toFixed(1)}s
-              {shot.frames !== undefined && <span className="ml-1.5">· {shot.frames}f</span>}
+              {shot.frames !== undefined && !simple && <span className="ml-1.5">· {shot.frames}f</span>}
               <span className="block font-sans text-[10px] uppercase tracking-wider text-text-tertiary/70">
                 {note}
               </span>

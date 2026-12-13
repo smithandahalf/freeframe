@@ -1,5 +1,6 @@
 'use client'
 
+import { InlineName } from '@/components/projects/inline-name'
 import { assetDisplayName } from '@/lib/file-kinds'
 import * as React from 'react'
 import { useCoarsePointer } from '@/lib/touch-drag'
@@ -48,6 +49,8 @@ interface AssetCardProps {
   /** With this, Download opens a submenu of what the asset can be downloaded as. */
   loadDownloadOptions?: () => Promise<DownloadOption[] | null>
   onRename?: () => void
+  /** Rename in place by clicking the name (fork). */
+  onInlineRename?: (name: string) => Promise<void>
   onDelete?: () => void
   /** Shown on right-click instead of the asset's own menu: the grid passes the
    *  selection's menu when this asset is one of several selected. */
@@ -86,6 +89,7 @@ export function AssetCard({
   onDownload,
   loadDownloadOptions,
   onRename,
+  onInlineRename,
   onDelete,
   contextMenu,
   fileSize,
@@ -212,9 +216,12 @@ export function AssetCard({
         <div className="flex flex-col gap-1 px-2 pt-2 pb-1.5">
           {/* Title + context menu */}
           <div className="flex items-start justify-between gap-1">
-            <p className={cn('text-sm font-medium text-text-primary leading-tight', lineClamp)}>
-              {assetDisplayName(asset)}
-            </p>
+            <InlineName
+              name={asset.name}
+              display={assetDisplayName(asset)}
+              className={cn('text-sm font-medium text-text-primary leading-tight', lineClamp)}
+              onRename={onInlineRename}
+            />
             <DotsMenu items={menuItems}>
               <button
                 aria-label={`${asset.name} menu`}

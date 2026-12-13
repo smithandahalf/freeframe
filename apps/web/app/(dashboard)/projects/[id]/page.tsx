@@ -1082,6 +1082,19 @@ export default function ProjectDetailPage() {
               }}
               loadAssetDownloadOptions={(asset) => fetchAssetDownloadOptions(asset.id)}
               onAssetRename={(asset) => setAssetToRename(asset as AssetResponse)}
+              onAssetRenameInline={
+                canUpload
+                  ? async (asset, name) => {
+                      try {
+                        await api.patch(`/assets/${asset.id}`, { name });
+                      } catch (err) {
+                        reportRefusal(err, "Could not rename it");
+                        throw err;
+                      }
+                      await mutateAssets();
+                    }
+                  : undefined
+              }
               onAddToCollection={canUpload ? (ids) => setCollectAssetIds(ids) : undefined}
               onAssetStatusChange={
                 canUpload

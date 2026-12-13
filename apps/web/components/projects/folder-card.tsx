@@ -1,5 +1,6 @@
 'use client'
 
+import { InlineName } from '@/components/projects/inline-name'
 import React, { useCallback, useRef, useState } from 'react'
 import { useCoarsePointer } from '@/lib/touch-drag'
 import useSWR from 'swr'
@@ -263,7 +264,11 @@ export function FolderCard({
         {/* Info */}
         <div className="px-3 py-2">
           <div className="flex items-start justify-between gap-1">
-            <p className="text-sm font-medium text-text-primary truncate">{folder.name}</p>
+            <InlineName
+              name={folder.name}
+              className="text-sm font-medium text-text-primary truncate"
+              onRename={onRename ? (n) => onRename(folder.id, n) : undefined}
+            />
             {menuItems && (
               <DotsMenu items={menuItems}>
                 <button

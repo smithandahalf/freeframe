@@ -94,6 +94,8 @@ interface AssetGridProps {
   /** With this, Download opens a submenu of what the asset can be downloaded as. */
   loadAssetDownloadOptions?: (asset: Asset) => Promise<DownloadOption[] | null>
   onAssetRename?: (asset: Asset) => void
+  /** Rename in place, by clicking a file's name (fork). */
+  onAssetRenameInline?: (asset: Asset, name: string) => Promise<void>
   /** Editors: put assets in a hand-picked collection (the page shows the picker). */
   onAddToCollection?: (assetIds: string[]) => void
   /** Editors: change an asset's review status from the list's Status column. */
@@ -353,6 +355,7 @@ export function AssetGrid({
   onAssetDownload,
   loadAssetDownloadOptions,
   onAssetRename,
+  onAssetRenameInline,
   onAddToCollection,
   onAssetStatusChange,
   onAssetDelete,
@@ -922,6 +925,7 @@ export function AssetGrid({
                 onDownload={onAssetDownload ? (rendition) => onAssetDownload(asset, rendition) : undefined}
                 loadDownloadOptions={loadAssetDownloadOptions ? () => loadAssetDownloadOptions(asset) : undefined}
                 onRename={onAssetRename ? () => onAssetRename(asset) : undefined}
+                onInlineRename={onAssetRenameInline && !shareMode ? (name: string) => onAssetRenameInline(asset, name) : undefined}
                 onDelete={onAssetDelete ? () => onAssetDelete(asset) : undefined}
                 contextMenu={selectionMenuFor('asset', asset.id)}
                 onDragStart={(e: React.DragEvent) => {

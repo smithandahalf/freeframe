@@ -19,6 +19,7 @@ from ..models.transcript import Transcript
 from ..models.user import User
 from ..services.captions import to_srt, to_vtt
 from ..services.script_match import label_segments, parse_script, speakers_of
+from ..services import transcript_memory as tm
 from ..services.s3_service import build_content_disposition
 from ..services.permissions import require_asset_access, require_project_role
 
@@ -61,7 +62,10 @@ def _body(transcript: Transcript | None) -> dict:
         "script_asset_id": str(transcript.script_asset_id) if transcript.script_asset_id else None,
         "script_asset_ids": [str(x) for x in (transcript.script_asset_ids or [])]
         or ([str(transcript.script_asset_id)] if transcript.script_asset_id else []),
-        "speakers": speakers_of(transcript.segments or []),
+        # Most-used first (fork).
+        "speakers": tm.speakers_by_use(transcript.segments or []),
+        "excluded_speakers": list((transcript.memory or {}).get("excluded") or []) if isinstance(transcript.memory, dict) else [],
+        "carried": (transcript.memory or {}).get("carried") if isinstance(transcript.memory, dict) else None,
         "edited": any(seg.get("edited") for seg in (transcript.segments or [])),
         "updated_at": transcript.updated_at.isoformat() if transcript.updated_at else None,
     }
@@ -83,6 +87,9 @@ def get_transcript(
 class TranscriptRequest(BaseModel):
     # "auto" lets Whisper detect it; omitted uses WHISPER_LANGUAGE.
     language: str | None = Field(default=None, max_length=8)
+    #: Start from scratch: forget hand-set speakers, corrected words, deleted
+    #: lines and removed speakers (fork). Otherwise they carry over.
+    fresh: bool = False
 
 
 @router.post("/assets/{asset_id}/versions/{version_id}/transcript", status_code=status.HTTP_202_ACCEPTED)
@@ -106,10 +113,14 @@ def request_transcript(
     kwargs = {}
     if body is not None and body.language is not None:
         kwargs["language"] = body.language
+    fresh = bool(body is not None and body.fresh)
     try:
         transcript = dispatch_transcription(db, version, requested_by=current_user.id, **kwargs)
     except (NotTranscribable, ValueError) as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    if fresh and isinstance(transcript, Transcript):
+        transcript.memory = {"fresh": True}
+        db.commit()
     return _body(transcript)
 
 
@@ -200,6 +211,8 @@ def match_speakers(
             detail="No dialogue found in those PDFs. Character names need to be in capitals "
                    "above their lines, or written as NAME: line.",
         )
+    excluded = {n.lower() for n in ((transcript.memory or {}).get("excluded") or [])} if isinstance(transcript.memory, dict) else set()
+    blocks = [b for b in blocks if str(b.get("character", "")).lower() not in excluded]
     transcript.segments = label_segments(transcript.segments or [], blocks)
     # script_asset_id points at assets only; a screenplay is in the list.
     transcript.script_asset_id = next((i for i in ids if kinds.get(str(i)) == "pdf"), None)
@@ -256,6 +269,8 @@ def _apply_speaker(seg: dict, name: str | None) -> None:
 
 def _save(db: Session, transcript: Transcript, segments: list[dict]) -> dict:
     transcript.segments = segments  # a new list, so SQLAlchemy sees the change
+    # Keep the hand work for the next transcript of this cut (fork).
+    transcript.memory = tm.remember(transcript.memory if isinstance(transcript.memory, dict) else {}, segments)
     transcript.text = " ".join(s.get("text", "") for s in segments)
     db.commit()
     return _body(transcript)
@@ -280,6 +295,7 @@ def update_segment(
         if not text:
             raise HTTPException(status_code=400, detail="A line cannot be empty; delete it instead")
         if text != segments[index].get("text"):
+            segments[index].setdefault("orig_text", segments[index].get("text", ""))
             segments[index]["text"] = text
             segments[index]["edited"] = True
     if "speaker" in sent:
@@ -305,6 +321,9 @@ def delete_segments(
     """Remove lines (one or many). Transcribing again brings them back."""
     transcript, segments = _editable(db, asset_id, version_id, current_user, body.expect_count)
     chosen = _checked_indexes(body.indexes, len(segments))
+    # Remembered, so a new transcript of this cut leaves them out too.
+    transcript.memory = tm.note_removed(transcript.memory if isinstance(transcript.memory, dict) else {},
+                                        [s for i, s in enumerate(segments) if i in chosen])
     return _save(db, transcript, [s for i, s in enumerate(segments) if i not in chosen])
 
 
@@ -353,3 +372,33 @@ def export_captions(
         media_type=f"{media_type}; charset=utf-8",
         headers={"Content-Disposition": build_content_disposition(filename)},
     )
+
+
+
+class SpeakerRemove(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    #: True: put a removed speaker back on the list (matching may use it again).
+    restore: bool = False
+    expect_count: int | None = None
+
+
+@router.post("/assets/{asset_id}/versions/{version_id}/transcript/speakers/remove")
+def remove_speaker(
+    asset_id: uuid.UUID,
+    version_id: uuid.UUID,
+    body: SpeakerRemove,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Take a speaker off the list (fork): their lines lose the name, and
+    matching never uses it again, here or on the next transcript."""
+    transcript, segments = _editable(db, asset_id, version_id, current_user, body.expect_count)
+    memory = transcript.memory if isinstance(transcript.memory, dict) else {}
+    if not body.restore:
+        for seg in segments:
+            if (seg.get("speaker") or "").lower() == body.name.lower():
+                seg.pop("speaker", None)
+                seg.pop("speaker_confidence", None)
+                seg.pop("speaker_manual", None)
+    transcript.memory = tm.exclude_speaker(memory, body.name.strip(), on=not body.restore)
+    return _save(db, transcript, segments)
