@@ -31,6 +31,8 @@ import { useSourceBase } from '@/lib/vfx'
 import { PictureSync } from '@/components/editorial/sync-check'
 import { PreviewPrep, PreviewProgress } from '@/components/editorial/vfx-previews'
 import { PullsDialog } from '@/components/editorial/pulls-dialog'
+import { PresenceBar } from '@/components/shared/presence-bar'
+import { useCollab } from '@/lib/collab'
 import { ChangeBadge, ChangesSummary, CutPicker, OlderCutBanner, passesChange } from '@/components/editorial/cut-history'
 import type { ChangeKind } from '@/lib/edit-history'
 import type { VfxList } from '@/lib/vfx'
@@ -116,6 +118,8 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
   }
   const [error, setError] = React.useState<string | null>(null)
   const [pullsOpen, setPullsOpen] = React.useState(false)
+  // Live: who else is here, and fetch again when anyone saves.
+  const { people } = useCollab({ kind: 'vfx', projectId, assetId, enabled: !cutId, onChanged: () => void mutate() })
   const imp = list?.import ?? null
   const fps = imp?.fps || 24
   const defaultHandles = list?.handles ?? 8
@@ -406,6 +410,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
             <ArrowLeft className="h-4 w-4" /> Back to video
           </Link>
           <div className="flex-1" />
+          <PresenceBar people={people} />
           <CutPicker projectId={projectId} assetId={assetId} page="vfx" selected={cutId} canEdit={role === 'owner' || role === 'editor'} />
           {(role === 'owner' || role === 'editor') && (
             <Link href={`/projects/${projectId}/tracker-links`} className="text-sm text-accent hover:underline">
@@ -573,6 +578,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
                   <tr
                     key={s.key}
                     data-shot-row={i}
+                    data-collab-row={s.key}
                     onClick={(e) => {
                       const t = e.target as HTMLElement
                       if (t.closest('button, a')) return
@@ -612,7 +618,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
                         </button>
                       )}
                     </td>
-                    {shown.map((k) => cell(s, k))}
+                    {shown.map((k) => React.cloneElement(cell(s, k), { 'data-collab-col': k } as React.HTMLAttributes<HTMLElement>))}
                   </tr>
                 ))}
               </tbody>
