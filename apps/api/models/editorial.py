@@ -41,6 +41,9 @@ class EditImport(Base):
     tracks: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
     #: [{"track": "MX 01", "source": "…", "in": 86400, "out": 87600}]
     uses: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    #: Picture clips with their sources (master clip, tape, source TC), for
+    #: VFX pulls. Empty when the AAF had no picture tracks exported.
+    picture: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
     #: [{"track": "VFX ID", "text": "DDD_001_010", "in": …, "out": …}]
     shots: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
     #: VFX labels hidden one by one in this cut (fork), by where they start

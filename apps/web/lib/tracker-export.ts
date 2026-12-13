@@ -10,7 +10,7 @@ import { linkSession } from '@/lib/tracker-links'
 export type ExportKind = 'vfx' | 'music' | 'continuity'
 export type ExportFormat = 'xlsx' | 'filemaker'
 
-async function download(url: string, headers: Record<string, string>, fallback: string) {
+export async function download(url: string, headers: Record<string, string>, fallback: string) {
   const res = await fetch(url, { headers })
   if (!res.ok) {
     let detail = `Export failed (${res.status})`
@@ -58,4 +58,9 @@ export function exportLink(token: string, kind: ExportKind, format: ExportFormat
     session ? { 'X-Tracker-Session': session } : {},
     fallbackName(format),
   )
+}
+
+/** A file from the API with the signed-in user's token. */
+export function downloadAuthed(path: string, fallback: string) {
+  return download(`${API_URL}${path}`, { Authorization: `Bearer ${getAccessToken()}` }, fallback)
 }

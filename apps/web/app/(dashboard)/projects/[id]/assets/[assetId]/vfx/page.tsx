@@ -11,7 +11,7 @@ import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import useSWR from 'swr'
 import * as Popover from '@radix-ui/react-popover'
-import { ArrowLeft, Columns3, Download, Eye, EyeOff, Play, Plus, Printer, Trash2 } from 'lucide-react'
+import { ArrowLeft, Columns3, Download, Eye, EyeOff, Play, Plus, Printer, Scissors, Trash2 } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import { effectiveProjectRole } from '@/lib/project-role'
 import { useAuthStore } from '@/stores/auth-store'
@@ -30,6 +30,7 @@ import { originOf, type ZoomOrigin } from '@/lib/zoom-origin'
 import { useSourceBase } from '@/lib/vfx'
 import { PictureSync } from '@/components/editorial/sync-check'
 import { PreviewPrep, PreviewProgress } from '@/components/editorial/vfx-previews'
+import { PullsDialog } from '@/components/editorial/pulls-dialog'
 import { ChangeBadge, ChangesSummary, CutPicker, OlderCutBanner, passesChange } from '@/components/editorial/cut-history'
 import type { ChangeKind } from '@/lib/edit-history'
 import type { VfxList } from '@/lib/vfx'
@@ -37,12 +38,12 @@ import { cn } from '@/lib/utils'
 import { ResizableTh, useTableColumns } from '@/lib/table-columns'
 
 const VFX_COLUMNS = {
-  still: 150, shot: 170, description: 280, status: 150, vendor: 170, due: 150, in: 120, frames: 130, pull: 200, notes: 260,
+  still: 150, shot: 170, description: 280, status: 150, vendor: 170, due: 150, in: 120, frames: 130, source: 230, pull: 200, notes: 260,
 } as const
 type VfxColumn = keyof typeof VFX_COLUMNS
 const VFX_LABELS: Record<VfxColumn, string> = {
   still: 'Still', shot: 'Shot', description: 'Description', status: 'Status', vendor: 'Vendor', due: 'Due',
-  in: 'In', frames: 'Frames', pull: 'Pull (with handles)', notes: 'Notes',
+  in: 'In', frames: 'Frames', source: 'Source', pull: 'Pull (with handles)', notes: 'Notes',
 }
 /** Off until someone turns them on. */
 const HIDDEN_BY_DEFAULT: string[] = ['pull']
@@ -114,6 +115,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
     setPreview(i)
   }
   const [error, setError] = React.useState<string | null>(null)
+  const [pullsOpen, setPullsOpen] = React.useState(false)
   const imp = list?.import ?? null
   const fps = imp?.fps || 24
   const defaultHandles = list?.handles ?? 8
@@ -344,6 +346,29 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
             </div>
           </td>
         )
+      case 'source': {
+        const src = s.source
+        return (
+          <td key={k} className="px-3 py-2 text-xs">
+            {!list?.has_picture ? (
+              <span className="text-text-tertiary" title="Import an AAF with its video tracks (V1 and up) to see each shot's source">—</span>
+            ) : !src || src.missing ? (
+              <span className="text-amber-300" title="No clip with source timecode under this label on the tracks chosen for pulls">No Source Information</span>
+            ) : (
+              <>
+                <div className="truncate font-mono text-text-primary" title={src.clip}>{src.clip}</div>
+                <div className="font-mono text-[11px] text-text-tertiary">{src.src_in_tc} – {src.src_out_tc}</div>
+                <div className="mt-0.5 flex flex-wrap gap-1">
+                  {src.plates > 1 && <span className="rounded bg-sky-500/15 px-1 text-[10px] text-sky-300">{src.plates} plates</span>}
+                  {src.recut && <span className="rounded bg-violet-500/15 px-1 text-[10px] text-violet-300" title="Pieces of one clip, recut inside the shot: pulled as one plate covering them all">{src.pieces} pieces joined</span>}
+                  {src.speed && <span className="rounded bg-amber-500/15 px-1 text-[10px] text-amber-300">speed</span>}
+                  {src.short && <span className="rounded bg-red-500/15 px-1 text-[10px] text-red-300" title="The media ends before the handles do">short handles</span>}
+                </div>
+              </>
+            )}
+          </td>
+        )
+      }
       case 'pull':
         return (
           <td key={k} className="px-3 py-2 font-mono text-xs text-text-secondary">
@@ -374,6 +399,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
 
   return (
     <div className="ff-cue-sheet absolute inset-0 flex flex-col bg-bg-primary print:static print:block">
+      <PullsDialog open={pullsOpen} onOpenChange={setPullsOpen} assetId={assetId} shots={list?.shots ?? []} />
       <div className="mx-auto flex min-h-0 w-full max-w-[1600px] flex-1 flex-col px-6 py-5 print:block">
         <div className="mb-4 flex flex-wrap items-center gap-3 print:hidden">
           <Link href={viewerHref} className="inline-flex items-center gap-1.5 text-sm text-text-secondary hover:text-text-primary">
@@ -404,6 +430,11 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
                 <Download className="mr-1.5 h-3.5 w-3.5" /> CSV
               </Button>
               {!cutId && <ExportMenu run={(format, thumbs) => exportAsset(assetId, 'vfx', format, thumbs)} />}
+              {!cutId && (
+                <Button variant="secondary" size="sm" onClick={() => setPullsOpen(true)} title="Source frames for each shot, as an EDL or pull list">
+                  <Scissors className="mr-1.5 h-3.5 w-3.5" /> Pulls
+                </Button>
+              )}
               <Button variant="secondary" size="sm" onClick={() => window.print()}>
                 <Printer className="mr-1.5 h-3.5 w-3.5" /> Print / PDF
               </Button>

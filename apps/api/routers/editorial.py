@@ -226,6 +226,7 @@ def _summary(imp: Optional[EditImport]) -> Optional[dict]:
         "shot_count": len(imp.shots or []),
         "updated_at": imp.updated_at.isoformat() if imp.updated_at else None,
         "frame_offset": getattr(imp, "frame_offset", None),
+        "picture_clips": len(getattr(imp, "picture", None) or []),
     }
 
 
@@ -292,6 +293,10 @@ async def import_aaf(
             **t,
             "music": prev["music"] if prev else t["name"] in music_default,
             "vfx": prev["vfx"] if prev else t["name"] in vfx_default,
+            # Picture tracks VFX pulls read from: all but the label track,
+            # until someone chooses.
+            "pull": prev.get("pull", t["kind"] == "picture" and t["name"] not in vfx_default) if prev
+            else (t["kind"] == "picture" and t["name"] not in vfx_default),
         })
     if imp is None:
         imp = EditImport(asset_id=asset.id, project_id=asset.project_id, created_by=current_user.id)
@@ -303,6 +308,7 @@ async def import_aaf(
     imp.reels = data.reels
     imp.tracks = tracks
     imp.uses = data.uses
+    imp.picture = data.picture
     imp.shots = data.shots
     # A new export may sit differently: check the picture again.
     imp.frame_offset = None
@@ -355,6 +361,8 @@ def cue_payload(db: Session, asset: Asset) -> dict:
 class TrackChoice(BaseModel):
     music: list[str] = Field(default_factory=list)
     vfx: list[str] = Field(default_factory=list)
+    #: Picture tracks VFX pulls read from (None: leave as they are).
+    pull: Optional[list[str]] = None
 
 
 @router.put("/assets/{asset_id}/edit-import/tracks")
@@ -369,7 +377,10 @@ def choose_tracks(
     if imp is None:
         raise HTTPException(status_code=404, detail="Import an AAF first")
     music, vfx = set(body.music), set(body.vfx)
-    imp.tracks = [{**t, "music": t["name"] in music, "vfx": t["name"] in vfx} for t in imp.tracks]
+    pull = set(body.pull) if body.pull is not None else None
+    imp.tracks = [{**t, "music": t["name"] in music, "vfx": t["name"] in vfx,
+                   "pull": (t["name"] in pull) if pull is not None else t.get("pull", t.get("kind") == "picture" and not t.get("vfx"))}
+                  for t in imp.tracks]
     snap = _latest_snapshot(db, asset.id)
     if snap is not None:
         snap.tracks = imp.tracks
@@ -542,9 +553,29 @@ def vfx_payload(db: Session, asset: Asset) -> dict:
             "handles": r.handles if r else None,
             "extra": dict(r.extra or {}) if r else {},
         })
+    # What each shot's pull would be (fork), from the picture under it.
+    picture = list(getattr(imp, "picture", None) or [])
+    has_picture = bool(picture) and isinstance(imp.tracks, list)
+    if has_picture:
+        try:
+            from ..services import vfx_pulls
+            events = vfx_pulls.join_plates(vfx_pulls.build_pulls(
+                [r for r in rows if not r["hidden"]], _pull_picture(imp, picture), imp.tracks, vfx, int(handles or 8)))
+            pulls = vfx_pulls.summary(events, int(imp.fps or 24))
+            for r in rows:
+                r["source"] = pulls.get(r["key"]) or ({"missing": True, "plates": 0} if not r["hidden"] else None)
+        except Exception:  # noqa: BLE001 - the list still shows without it
+            pass
     return {"import": _summary(imp), "shots": rows, "columns": columns, "handles": handles,
             "changes": _changes(db, _latest_snapshot(db, asset.id), "vfx"),
-            "previews": vfx_previews.public_state(asset.id)}
+            "previews": vfx_previews.public_state(asset.id), "has_picture": has_picture}
+
+
+def _pull_picture(imp, picture: list) -> list:
+    """The picture clips on the tracks chosen for pulls (never the label track)."""
+    chosen = {t["name"] for t in imp.tracks
+              if t.get("pull", t.get("kind") == "picture" and not t.get("vfx")) and not t.get("vfx")}
+    return [p for p in picture if p["track"] in chosen]
 
 
 class VfxEdit(BaseModel):
@@ -968,3 +999,62 @@ def set_vfx_previews(
     except Exception:  # noqa: BLE001
         pass
     return vfx_previews.public_state(asset.id)
+
+
+@router.get("/assets/{asset_id}/vfx/pulls")
+def vfx_pulls(
+    asset_id: uuid.UUID,
+    format: str = Query("json", pattern="^(json|edl|xlsx)$"),
+    sort: str = Query("record", pattern="^(record|source)$"),
+    keys: Optional[str] = Query(None, max_length=20000),
+    vendor: Optional[str] = Query(None, max_length=200),
+    join: bool = Query(True),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """VFX pulls (fork): the source frames each shot needs, from the picture
+    under its VFX ID in the AAF. `keys`: only these rows (comma-separated);
+    `vendor`: only that vendor's shots; `join`: a shot's pieces of the same
+    clip (a recut temp) become one pull. Hidden shots are left out."""
+    from fastapi.responses import Response
+    from ..services import tracker_export, vfx_pulls as vp
+    from ..services.s3_service import build_content_disposition
+
+    asset = _asset(db, asset_id, current_user)
+    imp = db.query(EditImport).filter(EditImport.asset_id == asset.id).first()
+    if imp is None:
+        raise HTTPException(status_code=404, detail="Import an AAF first")
+    payload = vfx_payload(db, asset)
+    fps = int(imp.fps or 24)
+    picture = list(getattr(imp, "picture", None) or [])
+    shots = [s for s in payload["shots"] if not s.get("hidden")]
+    if keys:
+        want = set(keys.split(","))
+        shots = [s for s in shots if s["key"] in want]
+    if vendor:
+        shots = [s for s in shots if (s.get("vendor") or "").strip().lower() == vendor.strip().lower()]
+    vfx_tracks = [t["name"] for t in imp.tracks if t.get("vfx")]
+    in_aaf = bool(picture)
+    picture = _pull_picture(imp, picture)
+    events = vp.build_pulls(shots, picture, imp.tracks or [], vfx_tracks, int(payload.get("handles") or 8))
+    if join:
+        events = vp.join_plates(events)
+    missing = sorted({s["shot_id"] for s in shots} - {e.shot_id for e in events if e.src_in is not None})
+    base = f"{asset.name} VFX pulls" + (f" {vendor}" if vendor else "")
+    if format == "json":
+        cols, rows = vp.pull_rows(events, fps)
+        return {"has_picture": bool(picture), "picture_in_aaf": in_aaf, "shots": len(shots), "events": len(events),
+                "missing": missing, "columns": cols, "rows": rows}
+    if not picture:
+        raise HTTPException(status_code=409, detail=(
+            "No picture tracks are chosen for pulls (Tracks)." if in_aaf else
+            "This AAF has no picture tracks. Export it again with the video tracks on (Link to media is fine)."))
+    if format == "edl":
+        text = vp.to_edl(base, events, fps, sort)
+        return Response(content=text.encode("ascii", "replace"), media_type="text/plain",
+                        headers={"Content-Disposition": build_content_disposition(f"{tracker_export.safe_name(base)}.edl")})
+    cols, rows = vp.pull_rows(sorted(events, key=lambda e: (e.tape, e.src_in or 0)) if sort == "source" else events, fps)
+    table = tracker_export.Table(base, cols, rows)
+    return Response(content=tracker_export.to_xlsx(table, f"{len(events)} events · {len(shots)} shots"),
+                    media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": build_content_disposition(f"{tracker_export.safe_name(base)}.xlsx")})

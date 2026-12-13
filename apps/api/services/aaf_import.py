@@ -34,6 +34,11 @@ class EditData:
     tracks: list = field(default_factory=list)  # [{"name", "kind", "muted", "clips"}]
     uses: list = field(default_factory=list)    # [{"track", "source", "in", "out"}]
     shots: list = field(default_factory=list)   # [{"track", "text", "in", "out"}]
+    #: Every clip on the picture tracks, with where it came from, for VFX
+    #: pulls: [{"track", "in", "out", "clip", "tape", "file", "src", "src_fps",
+    #: "speed", "effects"}]. `src` is the source timecode (in frames) at
+    #: record `in`. Empty when the AAF was exported without picture tracks.
+    picture: list = field(default_factory=list)
 
 
 # ── reading the file ────────────────────────────────────────────────────────
@@ -111,6 +116,145 @@ def _caption(op) -> str | None:
     return None
 
 
+#: Effects that change speed; their SpeedRatio parameter (when Avid writes
+#: one) gives the speed.
+SPEED_EFFECT = re.compile(r"motion|timewarp|speed|fit to fill|freeze", re.I)
+
+
+def _rate(x) -> float:
+    try:
+        return float(x)
+    except Exception:
+        return 0.0
+
+
+def _param(op, name: str):
+    for p in getattr(op, "parameters", []) or []:
+        if p.name == name:
+            try:
+                return p.value
+            except Exception:
+                return None
+    return None
+
+
+def _primary(comp, offset: int, effects: list[str], speed: list[float]):
+    """The SourceClip that is seen at `offset` into a piece of a track, through
+    effects (their first input), nested sequences and selectors. Effects met
+    on the way are noted; a speed change scales the offset."""
+    k = _kind(comp)
+    if k == "SourceClip":
+        return comp, offset
+    if k == "OperationGroup":
+        name = comp.operation.name if comp.operation is not None else "Effect"
+        if name != "SubCap":
+            effects.append(name)
+        if SPEED_EFFECT.search(name or ""):
+            ratio = _param(comp, "SpeedRatio")
+            r = _rate(ratio) if ratio is not None else 0.0
+            if r:
+                speed.append(r)
+                offset = int(round(offset * r))
+            else:
+                speed.append(0.0)  # changes speed, by how much unknown
+        segs = list(comp.segments)
+        return _primary(segs[0], offset, effects, speed) if segs else (None, 0)
+    if k == "Sequence":
+        pos = 0
+        for c in comp.components:
+            ck = _kind(c)
+            if ck == "Transition":
+                pos -= c.length
+                continue
+            if pos <= offset < pos + c.length and ck != "Filler":
+                return _primary(c, offset - pos, effects, speed)
+            pos += c.length
+        return None, 0
+    if k == "Selector":
+        try:
+            sel = comp["Selected"].value
+        except Exception:
+            sel = None
+        return _primary(sel, offset, effects, speed) if sel is not None else (None, 0)
+    return None, 0
+
+
+def _comments(mob) -> dict:
+    out = {}
+    try:
+        for t in mob.comments:
+            out[str(t.name).lower()] = str(t.value)
+    except Exception:
+        pass
+    return out
+
+
+def _timecode_of(mob):
+    """(start frame, fps) of a mob's timecode track, if it has one."""
+    for slot in mob.slots:
+        seg = slot.segment
+        if _kind(seg) == "Timecode":
+            return int(seg.start or 0), int(round(float(seg.fps or 24)))
+        if _kind(seg) == "Sequence":
+            for c in seg.components:
+                if _kind(c) == "Timecode":
+                    return int(c.start or 0), int(round(float(c.fps or 24)))
+    return None
+
+
+def _slot(mob, slot_id):
+    for slot in mob.slots:
+        if slot.slot_id == slot_id:
+            return slot
+    return None
+
+
+def resolve_source(clip, offset: int) -> dict:
+    """Follow a SourceClip down Avid's chain (master clip, file, tape or
+    imported file) to the source timecode of the frame `offset` into it."""
+    info = {"clip": "", "tape": "", "file": "", "src": None, "src_fps": None, "comments": {}, "avail": None}
+    sc, pos = clip, offset
+    for _depth in range(8):
+        mob = sc.mob
+        if mob is None:
+            break
+        rate_from = _rate(getattr(sc, "edit_rate", None) or 0)
+        slot = _slot(mob, sc.slot_id)
+        rate_to = _rate(getattr(slot, "edit_rate", None) or 0) if slot is not None else 0
+        pos = int(sc.start or 0) + (int(round(pos * rate_to / rate_from)) if rate_from and rate_to else pos)
+        kind = _kind(mob)
+        if kind == "MasterMob" and not info["clip"]:
+            info["clip"] = mob.name or ""
+            info["comments"] = _comments(mob)
+        if kind == "SourceMob":
+            d = _kind(getattr(mob, "descriptor", None))
+            if d in ("TapeDescriptor", "ImportDescriptor") and mob.name:
+                info["tape"] = mob.name
+            if d == "ImportDescriptor" and mob.name:
+                info["file"] = mob.name
+            tc = _timecode_of(mob)
+            if tc is not None:
+                info["src"], info["src_fps"] = tc[0] + pos, tc[1]
+                # How much media there is: the handles a pull can have.
+                try:
+                    n = int(slot.segment.length) if slot is not None and slot.segment is not None else 0
+                except Exception:
+                    n = 0
+                info["avail"] = [tc[0], tc[0] + n] if n > 0 else None
+        if slot is None:
+            break
+        seg = slot.segment
+        nxt, inner = _primary(seg, pos, [], []) if _kind(seg) != "SourceClip" else (seg, 0)
+        if nxt is None or nxt.mob is None:
+            break
+        sc = nxt
+        pos = inner if _kind(seg) != "SourceClip" else pos
+    c = info["comments"]
+    # Camera roll or tape as Avid's bin columns name them, before the mob names.
+    info["tape"] = c.get("camroll") or c.get("tape") or info["tape"] or info["clip"]
+    return info
+
+
 def _unwrap(seg):
     """A track's sequence, inside the track-wide effects Avid wraps it in."""
     while seg is not None and _kind(seg) == "OperationGroup":
@@ -174,6 +318,19 @@ def read_aaf(path: str) -> EditData:
                         clips += 1
                         continue
                     if kind != "Sound":
+                        effects: list[str] = []
+                        speed: list[float] = []
+                        sc, off = _primary(comp, 0, effects, speed)
+                        if sc is not None and sc.mob is not None and not muted:
+                            src = resolve_source(sc, off)
+                            data.picture.append({
+                                "track": name, "in": pos, "out": pos + length,
+                                "clip": src["clip"], "tape": src["tape"], "file": src["file"],
+                                "src": src["src"], "src_fps": src["src_fps"],
+                                "speed": speed[0] if speed else 1.0, "effects": effects[:6],
+                                "avail": src["avail"],
+                            })
+                            clips += 1
                         continue
                     names = sorted(set(_sources(comp)))
                     if not names:
