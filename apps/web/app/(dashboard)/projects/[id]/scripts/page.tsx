@@ -11,7 +11,8 @@ import { api, ApiError } from '@/lib/api'
 import { effectiveProjectRole } from '@/lib/project-role'
 import { useAuthStore } from '@/stores/auth-store'
 import { Button } from '@/components/ui/button'
-import { importScreenplay, type ScreenplaySummary } from '@/lib/screenplay'
+import { ProgressLine } from '@/components/shared/progress-line'
+import { readScreenplayFile, type ScreenplaySummary } from '@/lib/screenplay'
 
 type Member = { user_id: string; role: string }
 
@@ -28,6 +29,7 @@ export default function ScriptsPage({ params }: { params: Promise<{ id: string }
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
   const fileRef = React.useRef<HTMLInputElement>(null)
+  const [note, setNote] = React.useState<{ label: string; fraction: number | null } | null>(null)
 
   const create = async (title: string, doc?: unknown) => {
     setBusy(true)
@@ -54,17 +56,27 @@ export default function ScriptsPage({ params }: { params: Promise<{ id: string }
               <input
                 ref={fileRef}
                 type="file"
-                accept=".fountain,.spmd,.txt,.fdx"
+                accept=".fountain,.spmd,.txt,.fdx,.pdf"
                 className="hidden"
                 onChange={async (e) => {
                   const f = e.target.files?.[0]
                   e.target.value = ''
                   if (!f) return
+                  setBusy(true)
+                  setError(null)
                   try {
-                    const doc = importScreenplay(f.name, await f.text())
+                    const doc = await readScreenplayFile(projectId, f, (label, fraction) => setNote(label ? { label, fraction: fraction ?? null } : null))
                     await create(doc.title_page.title || f.name, doc)
-                  } catch {
-                    setError("Couldn't read that file. Fountain (.fountain, .txt) and Final Draft (.fdx) work.")
+                  } catch (err) {
+                    setBusy(false)
+                    setNote(null)
+                    setError(
+                      err instanceof ApiError
+                        ? err.detail
+                        : err instanceof Error && err.message.startsWith('OCR')
+                          ? err.message
+                          : "Couldn't read that file. Fountain (.fountain, .txt), Final Draft (.fdx) and PDF work.",
+                    )
                   }
                 }}
               />
@@ -82,6 +94,7 @@ export default function ScriptsPage({ params }: { params: Promise<{ id: string }
         <p className="mt-0.5 text-sm text-text-tertiary">
           Written here, in screenplay format. Any of them can be picked as the script in a video&apos;s Transcript tab.
         </p>
+        {note && <ProgressLine className="mt-3" label={note.label} fraction={note.fraction} />}
         {error && <p className="mt-3 text-sm text-status-error">{error}</p>}
         {!plays && <p className="mt-8 text-sm text-text-tertiary">Loading…</p>}
         {plays && plays.length === 0 && (

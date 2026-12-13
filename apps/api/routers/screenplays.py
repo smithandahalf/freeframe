@@ -21,7 +21,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -90,6 +90,64 @@ def list_screenplays(project_id: uuid.UUID, db: Session = Depends(get_db), curre
 class NewScreenplay(BaseModel):
     title: str = Field(default="Untitled", min_length=1, max_length=300)
     doc: Optional[dict] = None
+
+
+MAX_PDF = 30 * 1024 * 1024
+
+
+@router.post("/projects/{project_id}/screenplays/from-pdf")
+def screenplay_from_pdf(
+    project_id: uuid.UUID, file: UploadFile = File(...),
+    db: Session = Depends(get_db), current_user: User = Depends(get_current_user),
+):
+    """A screenplay PDF read as Fountain (fork): the page layout tells
+    headings, action, characters, parentheticals, dialogue and transitions
+    apart. The app turns it into a screenplay the same way as a .fountain."""
+    from ..services import script_pdf
+
+    require_project_role(db, project_id, current_user, ProjectRole.editor)
+    data = file.file.read(MAX_PDF + 1)
+    if len(data) > MAX_PDF:
+        raise HTTPException(status_code=413, detail="That PDF is over 30 MB")
+    if not data.startswith(b"%PDF"):
+        raise HTTPException(status_code=422, detail="That isn't a PDF")
+    try:
+        fountain, title = script_pdf.to_fountain(script_pdf.pdf_pages(data))
+    except script_pdf.ScannedPdf as err:
+        # Pictures of pages: read them with OCR in the background.
+        if not script_pdf.ocr_available():
+            raise HTTPException(status_code=422, detail=f"{err} (OCR isn't installed on this server.)")
+        from ..services.s3_service import put_object
+        from ..tasks.script_ocr_tasks import ocr_screenplay, set_job
+
+        job_id = uuid.uuid4().hex
+        key = f"tmp/script-ocr/{job_id}.pdf"
+        pages = script_pdf.page_count(data)
+        try:
+            put_object(key, data, content_type="application/pdf")
+            set_job(job_id, status="queued", done=0, total=pages, user_id=str(current_user.id), project_id=str(project_id))
+            ocr_screenplay.apply_async(args=[job_id, key], queue="transcoding")
+        except Exception:  # noqa: BLE001
+            raise HTTPException(status_code=503, detail="Couldn't start reading the scanned pages (is the worker up?)")
+        return {"job_id": job_id, "pages": pages}
+    except script_pdf.PdfError as err:
+        raise HTTPException(status_code=422, detail=str(err))
+    if not fountain.strip():
+        raise HTTPException(status_code=422, detail="No screenplay text found in that PDF")
+    return {"fountain": fountain, "title": title}
+
+
+@router.get("/screenplays/pdf-jobs/{job_id}")
+def screenplay_pdf_job(job_id: str, current_user: User = Depends(get_current_user)):
+    """A scanned PDF being read with OCR: progress, then the Fountain text."""
+    from ..tasks.script_ocr_tasks import get_job
+
+    if not job_id.isalnum() or len(job_id) > 64:
+        raise HTTPException(status_code=404, detail="Not found")
+    job = get_job(job_id)
+    if not job or job.get("user_id") != str(current_user.id):
+        raise HTTPException(status_code=404, detail="Not found")
+    return {k: job.get(k) for k in ("status", "done", "total", "fountain", "title", "error")}
 
 
 @router.post("/projects/{project_id}/screenplays", status_code=201)

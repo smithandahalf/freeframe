@@ -945,6 +945,7 @@ def set_frame_offset(
         vfx_previews.request(asset.id, confirm=body.confirm)
     else:
         vfx_previews.request(asset.id)
+        vfx_previews.auto(db, asset)
     return {"frame_offset": imp.frame_offset, "previews": vfx_previews.public_state(asset.id)}
 
 
@@ -992,6 +993,11 @@ def set_vfx_previews(
         raise HTTPException(status_code=503, detail="Couldn't start them (is Redis up?)")
     if not body.confirm:
         vfx_previews.request(asset.id, confirm=False)
+    try:
+        # Remember a hand "Turn off", so links don't switch them back on.
+        vfx_previews.set_state(asset.id, off_by_user=not body.confirm)
+    except Exception:  # noqa: BLE001
+        pass
     return vfx_previews.public_state(asset.id)
 
 
