@@ -194,7 +194,7 @@ function LinkCard({
           <p className="text-[11px] uppercase tracking-wider text-text-tertiary">What they see</p>
           {toggle('show_notes', 'Notes and licence status', link.show_notes, 'Editors always see them')}
           {toggle('allow_history', 'Older cuts', link.allow_history, 'Read-only, from the cut history')}
-          {toggle('allow_previews', 'Play each VFX shot', link.allow_previews, 'A short clip of each shot with its handles; never the whole cut')}
+          {toggle('allow_previews', 'Play each VFX shot', link.allow_previews, 'A short clip of each shot with its handles, never the whole cut. Clips are made ahead in the background once the cut’s picture sync is checked (the VFX tracker checks it when you open it after a new AAF).')}
           {toggle('enabled', 'Link is on', link.enabled)}
           <form onSubmit={(e) => { e.preventDefault(); onChange({ password: pw }); setPw('') }} className="flex gap-1.5">
             <input value={pw} onChange={(e) => setPw(e.target.value)} type="password" placeholder={link.has_password ? 'Password set · change' : 'Password to open (optional)'}
