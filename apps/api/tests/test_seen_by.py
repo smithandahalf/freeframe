@@ -49,7 +49,6 @@ def test_furthest_point_never_goes_back_and_is_capped_at_the_end():
     assert row.furthest_seconds == 100.0
     assert row.sessions == 1
     # No new AssetView row (a sitting of the watch history may be added).
-    from apps.api.models.view import AssetView
     assert not [c for c in db.add.call_args_list if isinstance(c.args[0], AssetView)]
 
 
