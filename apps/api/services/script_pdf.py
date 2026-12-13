@@ -27,6 +27,10 @@ NOISE = re.compile(
 )
 
 
+#: Two character cues on one line: dual dialogue.
+DUAL_CUES = re.compile(r"^( +)([A-Z][A-Z0-9 .'\-]*(?:\([^)]*\))?)( {4,})([A-Z][A-Z0-9 .'\-]*(?:\([^)]*\))?)\s*$")
+
+
 class PdfError(Exception):
     pass
 
@@ -116,10 +120,51 @@ def to_fountain(pages: list[str]) -> tuple[str, str]:
             out.append("")
         block, kind = [], None
 
+    dual: dict | None = None  # {"split": column, "left": [...], "right": [...]}
+
+    def end_dual():
+        nonlocal dual
+        if dual:
+            for side, mark in (("left", ""), ("right", " ^")):
+                lines = dual[side]
+                if not lines:
+                    continue
+                cue, rest = lines[0], lines[1:]
+                block_lines = [f"@{_clean_cue(cue)}{mark}"]
+                for line in rest:
+                    if line.startswith("(") or block_lines[-1].startswith("@") or (block_lines[-1].startswith("(") and block_lines[-1].endswith(")")):
+                        block_lines.append(line)
+                    else:
+                        block_lines[-1] += " " + line
+                out.extend(block_lines)
+                out.append("")
+        dual = None
+
     for page in body_pages:
         nonblank = [i for i, l in enumerate(page) if l.strip()]
         for idx, raw in enumerate(page):
             text = raw.strip()
+            if dual is not None:
+                if not text:
+                    end_dual()
+                    continue
+                # Runs of text split by 2+ spaces, sorted to a side by where they start.
+                left, right = [], []
+                for m in re.finditer(r"\S+(?: \S+)*", raw):
+                    (left if m.start() < dual["split"] else right).append(m.group(0))
+                if left:
+                    dual["left"].append(" ".join(left))
+                if right:
+                    dual["right"].append(" ".join(right))
+                continue
+            two = DUAL_CUES.match(raw)
+            if two and _indent(raw) - base >= 6 and _is_caps(two.group(2)) and _is_caps(two.group(4)) \
+                    and len(two.group(2).strip()) < 35 and len(two.group(4).strip()) < 35:
+                flush()
+                start1 = len(two.group(1))
+                start2 = start1 + len(two.group(2)) + len(two.group(3))
+                dual = {"split": (start1 + start2) // 2, "left": [two.group(2).strip()], "right": [two.group(4).strip()]}
+                continue
             if not text:
                 if kind == "action":
                     flush()
@@ -168,6 +213,7 @@ def to_fountain(pages: list[str]) -> tuple[str, str]:
                 flush()
                 kind = "action"
             block.append(text)
+    end_dual()
     flush()
     fountain = "\n".join(out).strip() + "\n"
     return fountain, title or (first.strip().splitlines()[0].strip() if first.strip() else "")

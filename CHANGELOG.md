@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Screenplays: dual dialogue (fork). A Dual button sets a speech beside the one before it; it shows and prints side by side, reads and writes the Fountain caret and Final Draft's DualDialogue, and PDF import finds two cues on one line.
 - Screenplays: import a PDF script (read from its page layout into an editable screenplay), and export the whole script or chosen scenes for Avid ScriptSync as plain text with layout (fork).
 - Update now shows a progress bar (fork): each step of the update, moving through the rebuild against how long the last one took, then restarting, then done or stopped.
 - Ready-made VFX shot previews for tracker links (fork): once the picture sync is confirmed on the VFX tracker, every visible shot is rendered as a short clip in the background, kept up to date when the sync, handles or hidden shots change, and cleared when a new AAF goes up.

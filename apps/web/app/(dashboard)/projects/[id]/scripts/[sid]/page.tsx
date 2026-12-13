@@ -18,14 +18,14 @@ import Link from 'next/link'
 import useSWR from 'swr'
 import * as Popover from '@radix-ui/react-popover'
 import * as Dialog from '@radix-ui/react-dialog'
-import { ArrowLeft, ChevronDown, Download, Hash, History, ListTree, Moon, PenLine, Printer, RotateCcw, Sun, Upload, X } from 'lucide-react'
+import { ArrowLeft, ChevronDown, Columns2, Download, Hash, History, ListTree, Moon, PenLine, Printer, RotateCcw, Sun, Upload, X } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import { effectiveProjectRole } from '@/lib/project-role'
 import { useAuthStore } from '@/stores/auth-store'
 import { Button } from '@/components/ui/button'
 import { ScriptSyncDialog } from '@/components/scripts/scriptsync-dialog'
 import {
-  ELEMENTS, NEXT, REV_COLORS, TAB, UPPER, displayNumbers, downloadText, readScreenplayFile, lockNumbers, markRevisions,
+  ELEMENTS, NEXT, REV_COLORS, TAB, UPPER, displayNumbers, downloadText, layoutGroups, readScreenplayFile, lockNumbers, markRevisions,
   newElementId, paginate, revHex, saveScreenplay, shown, toFdx, toFountain,
   type ElementType, type ScreenplayDoc, type ScreenplayFull, type ScreenplayVersion, type ScriptElement, type TitlePage,
 } from '@/lib/screenplay'
@@ -42,6 +42,12 @@ const LAYOUT: Record<ElementType, { ml: string; w: string; align?: 'right' }> = 
   parenthetical: { ml: '26.7%', w: '33.3%' },
   dialogue: { ml: '16.7%', w: '58.3%' },
   transition: { ml: '0%', w: '100%', align: 'right' },
+}
+/** Inside one column of dual dialogue. */
+const DUAL_LAYOUT: Partial<Record<ElementType, { ml: string; w: string }>> = {
+  character: { ml: '24%', w: '76%' },
+  parenthetical: { ml: '12%', w: '76%' },
+  dialogue: { ml: '0%', w: '94%' },
 }
 const PLACEHOLDER: Record<ElementType, string> = {
   scene: 'INT. LOCATION - DAY',
@@ -204,7 +210,28 @@ export default function ScreenplayPage({ params }: { params: Promise<{ id: strin
     scheduleSave()
   }
 
+  /** Dual dialogue: the speech the cursor is in plays at the same time as
+   *  the one before it (or stops doing so). */
+  const toggleDual = () => {
+    const list = latest.current.elements
+    let at = active ? list.findIndex((e) => e.id === active) : -1
+    while (at >= 0 && list[at].type !== 'character' && (list[at].type === 'dialogue' || list[at].type === 'parenthetical')) at--
+    if (at < 0 || list[at].type !== 'character') {
+      setError('Put the cursor in the second of two speeches to make them dual dialogue.')
+      return
+    }
+    const before = list[at - 1]
+    if (!list[at].dual && !(before && (before.type === 'dialogue' || before.type === 'parenthetical'))) {
+      setError('Dual dialogue needs a speech right before this one.')
+      return
+    }
+    setError(null)
+    remember(null)
+    commit(list.map((e, k) => (k === at ? { ...e, dual: !e.dual } : e)))
+  }
+
   const els = React.useMemo(() => elements ?? [], [elements])
+  const groups = React.useMemo(() => layoutGroups(els), [els])
   const { pageOf, pages } = React.useMemo(() => paginate(els), [els])
   const scenes = React.useMemo(() => displayNumbers({ elements: els, locked }), [els, locked])
   const characters = React.useMemo(() => {
@@ -489,6 +516,17 @@ export default function ScreenplayPage({ params }: { params: Promise<{ id: strin
             ))}
           </select>
         )}
+        {canEdit && (
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={toggleDual}
+            disabled={!activeEl || !['character', 'parenthetical', 'dialogue'].includes(activeEl.type)}
+            title="Dual dialogue: this speech and the one before it, side by side"
+          >
+            <Columns2 className="mr-1.5 h-3.5 w-3.5" /> Dual
+          </Button>
+        )}
         <Button variant="secondary" size="sm" onClick={toggleDark} title={dark ? 'Light paper' : 'Dark paper'} aria-label="Dark or light paper">
           {dark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
         </Button>
@@ -695,23 +733,36 @@ export default function ScreenplayPage({ params }: { params: Promise<{ id: strin
             style={{ fontFamily: '"Courier Prime", "Courier New", Courier, monospace' }}
           >
             <div className="relative mx-auto w-[calc(100%-2rem)] max-w-[6in] text-[13px] leading-[1.2] sm:text-[16px] sm:leading-[1]">
-              {els.map((el, i) => (
-                <Line
-                  key={el.id}
-                  el={el}
-                  first={i === 0}
-                  prevType={i > 0 ? els[i - 1].type : null}
-                  pageBreak={i > 0 && pageOf[i] !== pageOf[i - 1] ? pageOf[i] : null}
-                  sceneNo={scenes.get(i) ?? null}
-                  dark={dark}
-                  hint={active === el.id ? suggest(el) : null}
-                  readOnly={!canEdit}
-                  register={lineRegister}
-                  onFocus={lineFocus}
-                  onChange={lineChange}
-                  onKeyDown={lineKey}
-                />
-              ))}
+              {groups.map((g) => {
+                const line = (i: number, side?: 'left' | 'right', firstInGroup = false) => {
+                  const el = els[i]
+                  return (
+                    <Line
+                      key={el.id}
+                      el={el}
+                      first={i === 0 || (!!side && firstInGroup)}
+                      prevType={i > 0 && !(side && firstInGroup) ? els[i - 1].type : null}
+                      pageBreak={!side || (side === 'left' && firstInGroup) ? (i > 0 && pageOf[i] !== pageOf[i - 1] ? pageOf[i] : null) : null}
+                      sceneNo={scenes.get(i) ?? null}
+                      dark={dark}
+                      hint={active === el.id ? suggest(el) : null}
+                      readOnly={!canEdit}
+                      dual={side ? DUAL_LAYOUT[el.type] ?? null : null}
+                      register={lineRegister}
+                      onFocus={lineFocus}
+                      onChange={lineChange}
+                      onKeyDown={lineKey}
+                    />
+                  )
+                }
+                if (g.kind === 'one') return line(g.i)
+                return (
+                  <div key={`dual-${els[g.left[0]].id}`} className="mt-[1em] grid grid-cols-2 gap-[4%]" title="Dual dialogue">
+                    <div>{g.left.map((i, k) => line(i, 'left', k === 0))}</div>
+                    <div>{g.right.map((i, k) => line(i, 'right', k === 0))}</div>
+                  </div>
+                )
+              })}
             </div>
           </div>
           <p className="mx-auto mt-3 max-w-[816px] text-center text-[11px] text-text-tertiary">
@@ -749,6 +800,7 @@ const Line = React.memo(function Line({
   dark,
   hint,
   readOnly,
+  dual,
   register,
   onFocus,
   onChange,
@@ -762,6 +814,8 @@ const Line = React.memo(function Line({
   dark: boolean
   hint: string | null
   readOnly: boolean
+  /** Its place inside a dual dialogue column. */
+  dual?: { ml: string; w: string } | null
   register: (id: string, ta: HTMLTextAreaElement | null) => void
   onFocus: (id: string) => void
   onChange: (id: string, v: string, pos: number) => void
@@ -774,7 +828,7 @@ const Line = React.memo(function Line({
     ta.style.height = '0px'
     ta.style.height = `${ta.scrollHeight}px`
   }, [el.text, el.type])
-  const lay = LAYOUT[el.type]
+  const lay = dual ? { ...LAYOUT[el.type], ...dual } : LAYOUT[el.type]
   const tight = (el.type === 'parenthetical' || el.type === 'dialogue') && (prevType === 'character' || prevType === 'parenthetical' || prevType === 'dialogue')
   const gap = first || tight ? '0' : el.type === 'scene' ? '2em' : '1em'
   return (
@@ -882,23 +936,46 @@ function PrintView({
             )
           })()}
           <div className="absolute left-[1.5in] top-[1in] w-[6in]">
-            {p.items.map(({ el, i }, k) => {
-              const lay = LAYOUT[el.type]
-              const prev = k > 0 ? p.items[k - 1].el.type : null
-              const tight = (el.type === 'parenthetical' || el.type === 'dialogue') && (prev === 'character' || prev === 'parenthetical' || prev === 'dialogue')
-              return (
-                <div
-                  key={el.id}
-                  className={cn('relative whitespace-pre-wrap', el.type === 'scene' && 'font-bold')}
-                  style={{ marginLeft: lay.ml, width: lay.w, textAlign: lay.align ?? 'left', marginTop: k === 0 || tight ? 0 : el.type === 'scene' ? '2em' : '1em' }}
-                >
-                  {scenes.has(i) && <span className="absolute -left-[0.75in]">{scenes.get(i)}</span>}
-                  {shown(el) || ' '}
-                  {scenes.has(i) && <span className="absolute -right-[0.6in]">{scenes.get(i)}</span>}
-                  {el.rev && <span className="absolute -right-[0.9in]">*</span>}
-                </div>
-              )
-            })}
+            {(() => {
+              // Dual dialogue prints side by side, as in the editor.
+              const pairOf = new Map<number, { left: number[]; right: number[] }>()
+              for (const g of layoutGroups(elements)) if (g.kind === 'dual') pairOf.set(g.left[0], g)
+              const inPair = new Set<number>()
+              for (const g of pairOf.values()) [...g.left, ...g.right].forEach((x) => inPair.add(x))
+              const onPage = new Set(p.items.map((x) => x.i))
+              const block = (el: ScriptElement, i: number, prev: ElementType | null, first: boolean, dual?: { ml: string; w: string }) => {
+                const lay = dual ? { ...LAYOUT[el.type], ...dual } : LAYOUT[el.type]
+                const tight = (el.type === 'parenthetical' || el.type === 'dialogue') && (prev === 'character' || prev === 'parenthetical' || prev === 'dialogue')
+                return (
+                  <div
+                    key={el.id}
+                    className={cn('relative whitespace-pre-wrap', el.type === 'scene' && 'font-bold')}
+                    style={{ marginLeft: lay.ml, width: lay.w, textAlign: lay.align ?? 'left', marginTop: first || tight ? 0 : el.type === 'scene' ? '2em' : '1em' }}
+                  >
+                    {scenes.has(i) && <span className="absolute -left-[0.75in]">{scenes.get(i)}</span>}
+                    {shown(el) || ' '}
+                    {scenes.has(i) && <span className="absolute -right-[0.6in]">{scenes.get(i)}</span>}
+                    {el.rev && <span className="absolute -right-[0.9in]">*</span>}
+                  </div>
+                )
+              }
+              return p.items.map(({ el, i }, k) => {
+                const prev = k > 0 ? p.items[k - 1].el.type : null
+                const pair = pairOf.get(i)
+                if (pair) {
+                  const col = (ids: number[]) =>
+                    ids.filter((x) => onPage.has(x) || pair.right.includes(x)).map((x, n) => block(elements[x], x, n > 0 ? elements[x - 1].type : null, n === 0, DUAL_LAYOUT[elements[x].type]))
+                  return (
+                    <div key={`dual-${el.id}`} className="grid grid-cols-2 gap-[4%]" style={{ marginTop: k === 0 ? 0 : '1em' }}>
+                      <div>{col(pair.left)}</div>
+                      <div>{col(pair.right)}</div>
+                    </div>
+                  )
+                }
+                if (inPair.has(i)) return null
+                return block(el, i, prev, k === 0)
+              })
+            })()}
           </div>
         </div>
       ))}

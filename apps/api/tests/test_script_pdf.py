@@ -16,3 +16,17 @@ def test_layout_reads_as_fountain():
     assert "> CUT TO:" in fountain
     assert ".EXT. PIER - DAY" in fountain
     assert "MORE" not in fountain and "2." not in fountain
+
+
+def test_dual_dialogue_reads_as_two_speeches():
+    page = (
+        "\n    INT. CAR - NIGHT\n\n"
+        "            MAYA                            JOHN\n"
+        "     Where were you last night?      I was at my brother's,\n"
+        "                                     I swear.\n\n"
+        "    They stare.\n"
+    )
+    fountain, _ = to_fountain(["Title", page, ""])
+    assert "@MAYA\nWhere were you last night?" in fountain
+    assert "@JOHN ^\nI was at my brother's, I swear." in fountain
+    assert "They stare." in fountain

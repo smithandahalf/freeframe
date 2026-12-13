@@ -17,6 +17,9 @@ export interface ScriptElement {
   rev?: string | null
   /** A locked scene number (12, 12A…); scene headings only. */
   num?: string | null
+  /** Character cues only: this speech plays at the same time as the one
+   *  before it (dual dialogue, printed side by side). */
+  dual?: boolean
 }
 
 export interface TitlePage {
@@ -50,6 +53,43 @@ export const REV_COLORS: { name: string; hex: string }[] = [
   { name: 'Cherry', hex: '#e8798f' },
   { name: 'Tan', hex: '#d2b48c' },
 ]
+
+/** Where the speech starting at `i` (a character cue) ends: the index after
+ *  its last parenthetical or dialogue line. */
+export function speechEnd(elements: ScriptElement[], i: number) {
+  let j = i + 1
+  while (j < elements.length && (elements[j].type === 'parenthetical' || elements[j].type === 'dialogue')) j++
+  return j
+}
+
+export type LayoutGroup = { kind: 'one'; i: number } | { kind: 'dual'; left: number[]; right: number[] }
+
+/** The elements as they lay out: one by one, except two speeches marked dual
+ *  dialogue, which sit side by side. */
+export function layoutGroups(elements: ScriptElement[]): LayoutGroup[] {
+  const out: LayoutGroup[] = []
+  let i = 0
+  while (i < elements.length) {
+    const el = elements[i]
+    if (el.type === 'character') {
+      const end = speechEnd(elements, i)
+      const next = elements[end]
+      if (next && next.type === 'character' && next.dual) {
+        const end2 = speechEnd(elements, end)
+        out.push({
+          kind: 'dual',
+          left: Array.from({ length: end - i }, (_, k) => i + k),
+          right: Array.from({ length: end2 - end }, (_, k) => end + k),
+        })
+        i = end2
+        continue
+      }
+    }
+    out.push({ kind: 'one', i })
+    i++
+  }
+  return out
+}
 
 export function revHex(name: string | null | undefined) {
   return REV_COLORS.find((c) => c.name === name)?.hex ?? '#ffffff'
@@ -229,7 +269,14 @@ export function paginate(elements: ScriptElement[]): { pageOf: number[]; pages: 
   let page = 1
   let used = 0
   let prev: ElementType | null = null
-  for (const el of elements) {
+  const rightOfDual = new Set<number>()
+  for (const g of layoutGroups(elements)) if (g.kind === 'dual') g.right.forEach((k) => rightOfDual.add(k))
+  for (const [idx, el] of elements.entries()) {
+    if (rightOfDual.has(idx)) {
+      // Side by side with the speech before it: no extra lines.
+      pageOf.push(page)
+      continue
+    }
     const body = wrapCount(shown(el), WIDTH[el.type])
     const gap = spaceBefore(prev, el.type)
     if (used > 0 && used + gap + body > LINES_PER_PAGE) {
@@ -369,7 +416,7 @@ export function toFountain(doc: ScreenplayDoc): string {
         break
       }
       case 'character':
-        out.push(/[a-z]/.test(t) ? `@${t}` : t)
+        out.push((/[a-z]/.test(t) ? `@${t}` : t) + (el.dual ? ' ^' : ''))
         break
       case 'transition':
         out.push(t.endsWith('TO:') ? t : `> ${t}`)
@@ -435,6 +482,7 @@ export function fromFountain(src: string): ScreenplayDoc {
     else if (first.startsWith('!')) add('action', [first.slice(1), ...b.slice(1)].join('\n'))
     else if (b.length > 1 && (first.startsWith('@') || isCue(first))) {
       add('character', first.replace(/^@/, '').replace(/\s*\^$/, ''))
+      if (/\^\s*$/.test(first)) doc.elements[doc.elements.length - 1].dual = true
       let dialogue: string[] = []
       const flush = () => {
         if (dialogue.length) add('dialogue', dialogue.join('\n'))
@@ -477,11 +525,17 @@ const FDX_TYPES: Record<ElementType, string> = {
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
 export function toFdx(doc: ScreenplayDoc): string {
-  const paras = doc.elements
-    .map((e) => {
-      const num = doc.locked && e.type === 'scene' && e.num ? ` Number="${esc(e.num)}"` : ''
-      return `    <Paragraph${num} Type="${FDX_TYPES[e.type]}">\n      <Text>${esc(shown(e))}</Text>\n    </Paragraph>`
-    })
+  const para = (e: ScriptElement, pad = '    ') => {
+    const num = doc.locked && e.type === 'scene' && e.num ? ` Number="${esc(e.num)}"` : ''
+    return `${pad}<Paragraph${num} Type="${FDX_TYPES[e.type]}">\n${pad}  <Text>${esc(shown(e))}</Text>\n${pad}</Paragraph>`
+  }
+  // Dual dialogue: both speeches inside one <DualDialogue>, as Final Draft writes it.
+  const paras = layoutGroups(doc.elements)
+    .map((g) =>
+      g.kind === 'one'
+        ? para(doc.elements[g.i])
+        : `    <Paragraph>\n      <DualDialogue>\n${[...g.left, ...g.right].map((k) => para(doc.elements[k], '        ')).join('\n')}\n      </DualDialogue>\n    </Paragraph>`,
+    )
     .join('\n')
   const tp = doc.title_page
   const tpLines = [tp.title.toUpperCase(), '', tp.credit, '', tp.author, tp.source && '', tp.source].filter((x) => x !== undefined) as string[]
@@ -508,12 +562,25 @@ export function fromFdx(xml: string): ScreenplayDoc {
   doc.elements = []
   const byName = Object.fromEntries(Object.entries(FDX_TYPES).map(([k, v]) => [v.toLowerCase(), k as ElementType]))
   const content = dom.querySelector('FinalDraft > Content')
-  for (const p of Array.from(content?.querySelectorAll(':scope > Paragraph') ?? [])) {
+  const read = (p: Element, dual = false) => {
     const type = byName[(p.getAttribute('Type') ?? '').toLowerCase()] ?? 'action'
     const text = Array.from(p.querySelectorAll('Text')).map((t) => t.textContent ?? '').join('')
     const num = type === 'scene' ? p.getAttribute('Number') : null
-    doc.elements.push({ id: newElementId(), type, text, ...(num ? { num } : {}) })
+    doc.elements.push({ id: newElementId(), type, text, ...(num ? { num } : {}), ...(dual ? { dual: true } : {}) })
     if (num) doc.locked = true
+  }
+  for (const p of Array.from(content?.querySelectorAll(':scope > Paragraph') ?? [])) {
+    const pair = p.querySelector(':scope > DualDialogue')
+    if (pair) {
+      let cues = 0
+      for (const q of Array.from(pair.querySelectorAll(':scope > Paragraph'))) {
+        const isCue = (q.getAttribute('Type') ?? '').toLowerCase() === 'character'
+        if (isCue) cues++
+        read(q, isCue && cues === 2)
+      }
+      continue
+    }
+    read(p)
   }
   const tp = Array.from(dom.querySelectorAll('TitlePage Paragraph Text')).map((t) => (t.textContent ?? '').trim()).filter(Boolean)
   if (tp[0]) doc.title_page.title = tp[0]
