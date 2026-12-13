@@ -31,6 +31,7 @@ from ..models.asset import AssetVersion
 from ..models.editorial import EditImport, EditImportSnapshot, MusicCue, MusicSource, VfxSettings, VfxShotInfo
 from ..models.project import ProjectRole
 from ..models.user import User
+from ..services import vfx_previews
 from ..services import aaf_import, cut_changes
 from ..services.tracker_log import Who, log_change
 from ..services.permissions import (
@@ -325,6 +326,9 @@ async def import_aaf(
     _rebuild(db, asset, imp)
     db.commit()
     db.refresh(imp)
+    # A new export may sit differently: ready-made previews wait for the
+    # sync to be confirmed again (their clips are cleared).
+    vfx_previews.request(asset.id, confirm=False)
     return {"import": _summary(imp), "cues": _cue_rows(db, asset), "hidden": _hidden_in(db, asset, imp),
             "replaced": replaced}
 
@@ -373,6 +377,7 @@ def choose_tracks(
     _rebuild(db, asset, imp)
     db.commit()
     db.refresh(imp)
+    vfx_previews.request(asset.id)
     return {"import": _summary(imp), "cues": _cue_rows(db, asset), "hidden": _hidden_in(db, asset, imp)}
 
 
@@ -538,7 +543,8 @@ def vfx_payload(db: Session, asset: Asset) -> dict:
             "extra": dict(r.extra or {}) if r else {},
         })
     return {"import": _summary(imp), "shots": rows, "columns": columns, "handles": handles,
-            "changes": _changes(db, _latest_snapshot(db, asset.id), "vfx")}
+            "changes": _changes(db, _latest_snapshot(db, asset.id), "vfx"),
+            "previews": vfx_previews.public_state(asset.id)}
 
 
 class VfxEdit(BaseModel):
@@ -590,6 +596,8 @@ def apply_vfx_edit(db: Session, project_id: uuid.UUID, shot_id: str, body: "VfxE
                 extra.pop(k, None)
         row.extra = extra
     db.commit()
+    if body.handles is not None or body.hidden is not None:
+        vfx_previews.request_project(db, project_id)
     return {"shot_id": shot_id, **{f: getattr(row, f) for f in VFX_FIELDS},
             "hidden": bool(row.hidden), "handles": row.handles, "extra": dict(row.extra or {})}
 
@@ -644,6 +652,8 @@ def set_vfx_settings(
     if body.handles is not None:
         row.handles = body.handles
     db.commit()
+    if body.handles is not None:
+        vfx_previews.request_project(db, project_id)
     return {"columns": list(row.columns or []), "handles": row.handles}
 
 
@@ -872,6 +882,7 @@ def hide_shot_here(
                str(not body.hidden), str(body.hidden), Who.member(current_user))
     imp.hidden_shots = here
     db.commit()
+    vfx_previews.request(asset.id)
     return {"hidden_shots": here}
 
 
@@ -879,6 +890,9 @@ def hide_shot_here(
 class FrameOffset(BaseModel):
     #: Frames the picture runs late against the AAF; null: check again.
     frames: Optional[int] = Field(default=None, ge=-12, le=12)
+    #: True: the sync is right; make tracker links' VFX clips now (and keep
+    #: them up to date). False: stop and clear them.
+    confirm: Optional[bool] = None
 
 
 @router.put("/assets/{asset_id}/frame-offset")
@@ -896,7 +910,11 @@ def set_frame_offset(
         raise HTTPException(status_code=404, detail="Import an AAF first")
     imp.frame_offset = body.frames
     db.commit()
-    return {"frame_offset": imp.frame_offset}
+    if body.confirm is not None:
+        vfx_previews.request(asset.id, confirm=body.confirm)
+    else:
+        vfx_previews.request(asset.id)
+    return {"frame_offset": imp.frame_offset, "previews": vfx_previews.public_state(asset.id)}
 
 
 
@@ -915,3 +933,32 @@ def delete_history_entry(
     require_project_role(db, snap.project_id, current_user, ProjectRole.editor)
     db.delete(snap)
     db.commit()
+
+
+class PreviewsIn(BaseModel):
+    #: True: the picture sync is right, make the clips now and keep them up
+    #: to date. False: stop and clear them.
+    confirm: bool
+
+
+@router.get("/assets/{asset_id}/vfx-previews")
+def get_vfx_previews(asset_id: uuid.UUID, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """Tracker links' ready-made VFX clips for this cut (fork)."""
+    asset = _asset(db, asset_id, current_user)
+    return vfx_previews.public_state(asset.id)
+
+
+@router.post("/assets/{asset_id}/vfx-previews")
+def set_vfx_previews(
+    asset_id: uuid.UUID, body: PreviewsIn,
+    db: Session = Depends(get_db), current_user: User = Depends(get_current_user),
+):
+    asset = _asset(db, asset_id, current_user, editor=True)
+    imp = db.query(EditImport).filter(EditImport.asset_id == asset.id).first()
+    if imp is None:
+        raise HTTPException(status_code=404, detail="Import an AAF first")
+    if body.confirm and not vfx_previews.request(asset.id, confirm=True):
+        raise HTTPException(status_code=503, detail="Couldn't start them (is Redis up?)")
+    if not body.confirm:
+        vfx_previews.request(asset.id, confirm=False)
+    return vfx_previews.public_state(asset.id)

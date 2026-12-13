@@ -40,6 +40,7 @@ celery_app = Celery(
         "apps.api.tasks.storage_tasks",
         "apps.api.tasks.webhook_tasks",
         "apps.api.tasks.transcription_tasks",
+        "apps.api.tasks.vfx_preview_tasks",
     ],
 )
 
@@ -92,6 +93,8 @@ celery_app.conf.update(
         "apply_watermark": {"queue": "transcoding"},
         # Review copies with burn-ins (fork): a full encode, like the watermark.
         "render_review_copy": {"queue": "transcoding"},
+        # Tracker links' ready-made VFX shot clips (fork): short encodes.
+        "prepare_vfx_previews": {"queue": "transcoding"},
         # Transcription (fork): the sweep is housekeeping; the Whisper worker's
         # callback is a quick write, kept off the hourly sweeps' queue.
         "dispatch_pending_transcriptions": {"queue": "maintenance"},
