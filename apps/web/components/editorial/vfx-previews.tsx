@@ -12,6 +12,7 @@ import useSWR from 'swr'
 import { Check, Film, Loader2 } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import type { VfxPreviews } from '@/lib/vfx'
+import { ProgressLine } from '@/components/shared/progress-line'
 
 export function PreviewPrep({ assetId, canEdit, offsetKnown }: { assetId: string; canEdit: boolean; offsetKnown: boolean }) {
   const { data, mutate } = useSWR<VfxPreviews>(`/assets/${assetId}/vfx-previews`, (k: string) => api.get<VfxPreviews>(k), {
@@ -70,5 +71,26 @@ export function PreviewPrep({ assetId, canEdit, offsetKnown }: { assetId: string
       )}
       {error && <span className="text-status-error">{error}</span>}
     </span>
+  )
+}
+
+/** The bar under the tracker's heading while link previews are being made. */
+export function PreviewProgress({ assetId }: { assetId: string }) {
+  const { data } = useSWR<VfxPreviews>(`/assets/${assetId}/vfx-previews`, (k: string) => api.get<VfxPreviews>(k), {
+    refreshInterval: (d) => (d && (d.status === 'queued' || d.status === 'rendering') ? 3000 : 0),
+    revalidateOnFocus: false,
+  })
+  if (!data || !(data.status === 'queued' || data.status === 'rendering')) return null
+  const fraction = data.status === 'queued' || !data.total ? null : data.done / data.total
+  return (
+    <ProgressLine
+      className="mt-2 print:hidden"
+      label={
+        data.status === 'queued'
+          ? 'Link previews: waiting for the worker…'
+          : `Making link previews: ${data.done} of ${data.total} shots ready`
+      }
+      fraction={fraction}
+    />
   )
 }

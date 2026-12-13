@@ -601,12 +601,13 @@ export function importScreenplay(name: string, text: string): ScreenplayDoc {
 export async function readScreenplayFile(
   projectId: string,
   file: File,
-  onProgress?: (message: string | null) => void,
+  /** What's happening, and how far (null: can't tell yet). */
+  onProgress?: (message: string | null, fraction?: number | null) => void,
 ): Promise<ScreenplayDoc> {
   if (/\.pdf$/i.test(file.name) || file.type === 'application/pdf') {
     const form = new FormData()
     form.append('file', file)
-    onProgress?.('Reading the PDF…')
+    onProgress?.('Reading the PDF…', null)
     let r = await api.upload<{ fountain?: string; title?: string; job_id?: string; pages?: number }>(
       `/projects/${projectId}/screenplays/from-pdf`,
       form,
@@ -623,10 +624,12 @@ export async function readScreenplayFile(
           r = { fountain: j.fountain, title: j.title }
           break
         }
+        const total = j.total || r.pages || 0
         onProgress?.(
           j.status === 'queued'
             ? 'Scanned PDF: waiting for the worker to read it with OCR…'
-            : `Scanned PDF: reading page ${j.done} of ${j.total || r.pages || '…'} with OCR…`,
+            : `Scanned PDF: reading page ${j.done} of ${total || '…'} with OCR`,
+          j.status === 'queued' || !total ? null : j.done / total,
         )
       }
     }
