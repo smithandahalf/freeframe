@@ -82,6 +82,9 @@ function linkCourier() {
 
 type Snapshot = { elements: ScriptElement[]; focus: { id: string; pos: number } | null }
 
+/** Milliseconds now (for grouping keystrokes into one undo step). */
+const clockMs = () => Date.now()
+
 export default function ScreenplayPage({ params }: { params: Promise<{ id: string; sid: string }> }) {
   const { id: projectId, sid } = React.use(params)
   const { user, isSuperAdmin } = useAuthStore()
@@ -119,13 +122,19 @@ export default function ScreenplayPage({ params }: { params: Promise<{ id: strin
       setTitlePage(server.doc.title_page ?? { title: server.title, credit: 'Written by', author: '', source: '', contact: '', draft: '' })
       setTitle(server.title)
       setRev(server.rev)
-      base.current = {
-        elements: server.doc.elements ?? [],
-        meta: { title_page: server.doc.title_page ?? null, revision: server.doc.revision ?? null, locked: !!server.doc.locked },
-        title: server.title,
-      }
     }
   }
+  // What the server had when this page loaded: the base for the first save.
+  const baseSet = React.useRef(false)
+  React.useEffect(() => {
+    if (baseSet.current || !server) return
+    baseSet.current = true
+    base.current = {
+      elements: server.doc.elements ?? [],
+      meta: { title_page: server.doc.title_page ?? null, revision: server.doc.revision ?? null, locked: !!server.doc.locked },
+      title: server.title,
+    }
+  }, [server])
 
   React.useEffect(() => {
     linkCourier()
@@ -283,7 +292,7 @@ export default function ScreenplayPage({ params }: { params: Promise<{ id: strin
   const redoStack = React.useRef<Snapshot[]>([])
   const lastTyping = React.useRef(0)
   const remember = (focus: Snapshot['focus'], typing = false) => {
-    const now = Date.now()
+    const now = clockMs()
     if (typing && now - lastTyping.current < 1000) {
       lastTyping.current = now
       return
