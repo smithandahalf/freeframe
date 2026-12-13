@@ -12,7 +12,7 @@ from typing import Optional
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from ..models.view import AssetView
+from ..models.view import AssetView, AssetViewSession
 
 # A gap this long between reports starts a new sitting.
 NEW_SESSION_AFTER = timedelta(minutes=30)
@@ -56,6 +56,7 @@ def record_view(
     name: Optional[str] = None,
     email: Optional[str] = None,
     via_share: bool = False,
+    device: Optional[str] = None,
 ) -> None:
     position, duration = _clean(position, duration)
     now = datetime.now(timezone.utc)
@@ -80,6 +81,7 @@ def record_view(
     row = db.query(AssetView).filter(AssetView.version_id == version_id, AssetView.viewer_key == key).first()
     if row:
         update(row)
+        _sitting(db, row, position, now, device)
         db.commit()
         return
     db.add(AssetView(
@@ -96,6 +98,10 @@ def record_view(
         last_seen_at=now,
     ))
     try:
+        db.flush()
+        fresh = db.query(AssetView).filter(AssetView.version_id == version_id, AssetView.viewer_key == key).first()
+        if isinstance(fresh, AssetView):
+            _sitting(db, fresh, position, now, device)
         db.commit()
     except IntegrityError:
         # Two reports raced to make the row: the other one won, so update it.
@@ -103,6 +109,7 @@ def record_view(
         row = db.query(AssetView).filter(AssetView.version_id == version_id, AssetView.viewer_key == key).first()
         if row:
             update(row)
+            _sitting(db, row, position, now, device)
             db.commit()
 
 
@@ -110,3 +117,77 @@ def watched_fraction(furthest: float, duration: Optional[float]) -> Optional[flo
     if not duration or duration <= 0:
         return None
     return max(0.0, min(1.0, furthest / duration))
+
+
+# ── sittings (fork) ──────────────────────────────────────────────────────────
+
+#: Slack between "seconds of video moved" and "seconds of clock passed" before
+#: a move counts as a jump rather than play (reports land a little late).
+PLAY_SLACK_S = 4.0
+
+
+def merge_ranges(ranges: list, a: float, b: float) -> list:
+    """Add [a, b] to sorted, merged ranges (touching ones join)."""
+    if b <= a:
+        return ranges
+    out = []
+    placed = False
+    for x, y in sorted([list(r) for r in ranges] + [[a, b]]):
+        if out and x <= out[-1][1] + 0.5:
+            out[-1][1] = max(out[-1][1], y)
+        else:
+            out.append([x, y])
+        placed = True
+    return [[round(x, 2), round(y, 2)] for x, y in out] if placed else ranges
+
+
+def step(last_position: float, last_at: datetime, position: float, now: datetime) -> tuple[float, bool]:
+    """(seconds played, jumped) between two reports: moving forward no faster
+    than the clock is play; anything else is a jump."""
+    elapsed = max(0.0, (now - last_at).total_seconds())
+    delta = position - last_position
+    if 0 <= delta <= elapsed + PLAY_SLACK_S:
+        return delta, False
+    return 0.0, abs(delta) > 1.0
+
+
+def device_of(user_agent: Optional[str]) -> Optional[str]:
+    """A short "Chrome on Mac" from a User-Agent."""
+    ua = user_agent or ""
+    if not ua:
+        return None
+    browser = ("Edge" if "Edg/" in ua else "Chrome" if "Chrome/" in ua and "Chromium" not in ua else
+               "Firefox" if "Firefox/" in ua else "Safari" if "Safari/" in ua else "Browser")
+    os_ = ("iPhone" if "iPhone" in ua else "iPad" if "iPad" in ua else "Android" if "Android" in ua else
+           "Mac" if "Mac OS X" in ua else "Windows" if "Windows" in ua else "Linux" if "Linux" in ua else "")
+    return f"{browser} on {os_}" if os_ else browser
+
+
+def _sitting(db: Session, row: AssetView, position: float, now: datetime, device: Optional[str]) -> None:
+    """Extend this person's latest sitting with a report, or start one."""
+    try:
+        cur = (db.query(AssetViewSession).filter(AssetViewSession.view_id == row.id)
+               .order_by(AssetViewSession.last_at.desc()).first())
+        if not isinstance(cur, AssetViewSession):
+            cur = None
+        last = cur.last_at if cur else None
+        if last is not None and last.tzinfo is None:
+            last = last.replace(tzinfo=timezone.utc)
+        if cur is None or last is None or now - last > NEW_SESSION_AFTER:
+            db.add(AssetViewSession(view_id=row.id, started_at=now, last_at=now, start_position=position,
+                                    last_position=position, played_seconds=0.0, ranges=[], seeks=0, reports=1,
+                                    device=(device or None) and device[:120]))
+            return
+        played, jumped = step(cur.last_position or 0.0, last, position, now)
+        if played > 0:
+            cur.ranges = merge_ranges(list(cur.ranges or []), cur.last_position or 0.0, position)
+            cur.played_seconds = (cur.played_seconds or 0.0) + played
+        if jumped:
+            cur.seeks = (cur.seeks or 0) + 1
+        cur.last_position = position
+        cur.last_at = now
+        cur.reports = (cur.reports or 0) + 1
+        if device and not cur.device:
+            cur.device = device[:120]
+    except Exception:  # noqa: BLE001 - history is extra; "Seen by" still records
+        pass

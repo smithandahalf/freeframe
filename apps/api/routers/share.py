@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 import bcrypt
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from fastapi.responses import RedirectResponse
 from fastapi import Response
 from pydantic import BaseModel, Field
@@ -68,7 +68,7 @@ from ..tasks.email_tasks import send_share_email
 from ..tasks.celery_app import send_task_safe
 from ..config import settings
 from ..utils.short_code import generate_short_code
-from ..services.views import record_view, viewer_key
+from ..services.views import device_of, record_view, viewer_key
 
 router = APIRouter(tags=["sharing"])
 logger = logging.getLogger(__name__)
@@ -1916,6 +1916,7 @@ def report_share_view(
     share_session: Optional[str] = Query(None, alias="share_session"),
     db: Session = Depends(get_db),
     current_user: Optional[User] = Depends(get_optional_user),
+    user_agent: Optional[str] = Header(default=None),
 ):
     """Seen by, from a share link: how far this person got in the version the link served."""
     link = validate_share_link_with_session(db, token, share_session=share_session, current_user=current_user)
@@ -1935,6 +1936,7 @@ def report_share_view(
             name=current_user.name if current_user else (body.guest_name or None),
             email=current_user.email if current_user else (body.guest_email or None),
             via_share=True,
+            device=device_of(user_agent),
         )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 

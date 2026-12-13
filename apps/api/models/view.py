@@ -16,6 +16,7 @@ from datetime import datetime
 from typing import Optional
 
 from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, UniqueConstraint, func
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -46,3 +47,26 @@ class AssetView(Base):
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     __table_args__ = (UniqueConstraint("version_id", "viewer_key", name="uq_asset_views_version_viewer"),)
+
+
+class AssetViewSession(Base):
+    """One sitting (fork): when someone started watching a version, what they
+    played and for how long, where they jumped, on what device. Reports from
+    the player every few seconds extend the latest sitting; a gap of half an
+    hour starts the next. Goes with its AssetView."""
+    __tablename__ = "asset_view_sessions"
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    view_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("asset_views.id", ondelete="CASCADE"), nullable=False, index=True,
+    )
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    last_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    start_position: Mapped[float] = mapped_column(Float, nullable=False, default=0.0, server_default="0")
+    last_position: Mapped[float] = mapped_column(Float, nullable=False, default=0.0, server_default="0")
+    #: Seconds of the video actually played in this sitting.
+    played_seconds: Mapped[float] = mapped_column(Float, nullable=False, default=0.0, server_default="0")
+    #: What was played: [[from, to], ...] seconds, merged.
+    ranges: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
+    seeks: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    reports: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    device: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)

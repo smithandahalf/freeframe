@@ -48,7 +48,8 @@ def test_furthest_point_never_goes_back_and_is_capped_at_the_end():
     views.record_view(db, uuid.uuid4(), "u:1", position=250, duration=100)
     assert row.furthest_seconds == 100.0
     assert row.sessions == 1
-    db.add.assert_not_called()
+    # No new AssetView row (a sitting of the watch history may be added).
+    assert not [c for c in db.add.call_args_list if isinstance(c.args[0], AssetView)]
 
 
 def test_a_long_gap_starts_a_new_sitting():
