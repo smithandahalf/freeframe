@@ -307,7 +307,10 @@ export function ShotPreview({
     })
   }
   const exSec = extraFrames * f1
-  const viewStart = Math.max(0, start - exSec)
+  // The bar starts on a frame edge: `start` is half a frame into the first
+  // frame shown (playback parks on frame middles).
+  const barStart = Math.max(0, start - f1 / 2)
+  const viewStart = Math.max(0, barStart - exSec)
   const viewLength = Math.max(0.001, end + exSec - viewStart)
   // Frames are blocks on the bar, as in an NLE: the shot's first frame starts
   // at the In mark and its last ends at the Out mark. `grid0` is a frame
@@ -381,7 +384,7 @@ export function ShotPreview({
           >
             {extraFrames > 0 && (
               <>
-                <div className="absolute inset-y-0 left-0 bg-amber-500/25" style={{ width: `${((start - viewStart) / viewLength) * 100}%` }} />
+                <div className="absolute inset-y-0 left-0 bg-amber-500/25" style={{ width: `${((barStart - viewStart) / viewLength) * 100}%` }} />
                 <div className="absolute inset-y-0 right-0 bg-amber-500/25" style={{ width: `${((viewStart + viewLength - end) / viewLength) * 100}%` }} />
               </>
             )}
