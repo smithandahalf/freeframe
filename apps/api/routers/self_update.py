@@ -18,7 +18,9 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException
 
 from ..config import settings
+from ..middleware.auth import get_current_user
 from ..models.user import User
+from ..services import fork_version
 from .users import require_admin
 
 router = APIRouter(tags=["self-update"])
@@ -122,6 +124,20 @@ def status_body(d: str | None) -> dict:
     return {"available": True, "pending": pending, "status": status, "log": log,
             "progress": progress(full, st.get("state"), int(expect) if isinstance(expect, int) and expect > 0 else None),
             "watcher_seen_at": at, "watcher_recent": recent}
+
+
+@router.get("/version")
+def get_version(current_user: User = Depends(get_current_user)):
+    """The version this server runs (fork): the commit nas-update.sh last
+    deployed. Null fields when it hasn't said yet."""
+    return {"version": fork_version.running()}
+
+
+@router.get("/admin/update/check")
+def check_update(refresh: bool = False, current_user: User = Depends(require_admin)):
+    """Whether GitHub's update branch has anything newer than what runs here,
+    and what (newest first)."""
+    return fork_version.check(refresh=refresh)
 
 
 @router.get("/admin/update")

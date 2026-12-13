@@ -11,6 +11,7 @@ import {
   Upload,
   Settings,
   LogOut,
+  ArrowUpCircle,
   User,
   ChevronsLeft,
 } from 'lucide-react'
@@ -29,6 +30,7 @@ import { api } from '@/lib/api'
 import { StorageUsage, StorageRing } from '@/components/shared/storage-usage'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { useAfterClose } from '@/components/shared/item-menu'
+import { useServerVersion, useUpdateCheck, versionDate, versionName } from '@/lib/fork-version'
 import type { InstanceSettings } from '@/types'
 
 interface NavItem {
@@ -53,6 +55,9 @@ interface SidebarProps {
 export function Sidebar({ collapsed, onToggle, hideMobileBar = false }: SidebarProps) {
   const pathname = usePathname()
   const { user, logout, isSuperAdmin } = useAuthStore()
+  const serverVersion = useServerVersion()
+  const { data: updateCheck } = useUpdateCheck()
+  const updatesWaiting = updateCheck?.behind ?? 0
   const togglePanel = useUploadStore((s) => s.togglePanel)
   const setPanelOpen = useUploadStore((s) => s.setPanelOpen)
   const panelOpen = useUploadStore((s) => s.panelOpen)
@@ -307,6 +312,18 @@ export function Sidebar({ collapsed, onToggle, hideMobileBar = false }: SidebarP
                     Settings
                   </Link>
                 </DropdownMenu.Item>
+                {isSuperAdmin && updatesWaiting > 0 && (
+                  <DropdownMenu.Item asChild>
+                    <Link
+                      href="/settings/instance/users#updates"
+                      onClick={closeUploadsPanel}
+                      className="flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 text-[13px] text-accent hover:bg-bg-hover focus:outline-none"
+                    >
+                      <ArrowUpCircle className="h-4 w-4" />
+                      Update available ({updatesWaiting})
+                    </Link>
+                  </DropdownMenu.Item>
+                )}
                 <DropdownMenu.Separator className="my-1 h-px bg-border" />
                 <DropdownMenu.Item
                   onSelect={requestLogout}
@@ -315,6 +332,14 @@ export function Sidebar({ collapsed, onToggle, hideMobileBar = false }: SidebarP
                   <LogOut className="h-4 w-4" />
                   Log out
                 </DropdownMenu.Item>
+                {/* Which version this server runs (fork). */}
+                <div
+                  className="px-2.5 pb-1 pt-1.5 text-[10px] text-text-tertiary"
+                  title={serverVersion ? `${serverVersion.title} · ${serverVersion.short}` : undefined}
+                >
+                  FreeFrame {versionName(serverVersion)}
+                  {serverVersion?.date ? ` · ${versionDate(serverVersion)}` : ''}
+                </div>
               </DropdownMenu.Content>
             </DropdownMenu.Portal>
           </DropdownMenu.Root>

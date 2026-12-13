@@ -47,6 +47,12 @@ if [ "${1:-}" = "--loop" ]; then
 fi
 printf '{"at":"%s"}\n' "$(now)" > "$DIR/heartbeat.json"
 chmod 666 "$DIR/heartbeat.json"
+# Which version is running, for the app, if nothing has said yet (a server
+# last updated before the app showed its version).
+if [ ! -f "$DIR/version.json" ] && [ ! -f "$DIR/.request.running" ]; then
+  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$REPO" \
+    bash "$REPO/deploy/write-version.sh" || true
+fi
 
 [ -f "$DIR/request.json" ] || exit 0
 exec 9>"$DIR/.lock"

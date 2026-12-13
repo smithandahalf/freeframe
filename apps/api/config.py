@@ -141,6 +141,10 @@ class Settings(BaseSettings):
     # task on the NAS (deploy/nas-update-watch.sh) picks it up, runs
     # nas-update.sh, and writes its progress back. Empty: no button.
     update_request_dir: str = "/update-requests"
+    # The GitHub repo and branch this server updates from: what "Update
+    # available" compares the running version against.
+    update_repo: str = "smithandahalf/freeframe"
+    update_branch: str = "main"
 
     # Speech-to-text (fork). Transcription runs on a separate Whisper worker
     # (workers/transcriber, on the Mac Studio) that consumes `transcription_queue`.
