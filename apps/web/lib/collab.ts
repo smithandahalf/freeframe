@@ -242,7 +242,7 @@ export function useCollab({
       window.removeEventListener('pagehide', bye)
       for (const ev of ['pointerdown', 'keydown', 'wheel', 'mousemove', 'touchstart'] as const) window.removeEventListener(ev, touched)
     }
-  }, [ready, tell])
+  }, [ready, tell, client])
 
   // Others' fields: their colour round the field, their name on it.
   const others = groupPeople(people, { client, you }, owner)
