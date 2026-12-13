@@ -309,7 +309,14 @@ export function ShotPreview({
   const exSec = extraFrames * f1
   const viewStart = Math.max(0, start - exSec)
   const viewLength = Math.max(0.001, end + exSec - viewStart)
-  const progress = Math.max(0, Math.min(1, (time - viewStart) / viewLength))
+  // Frames are blocks on the bar, as in an NLE: the shot's first frame starts
+  // at the In mark and its last ends at the Out mark. `grid0` is a frame
+  // boundary (the shot's own start; shot.start is half a frame in).
+  const grid0 = shot.start - f1 / 2
+  const pct = (t: number) => ((t - viewStart) / viewLength) * 100
+  const frameStartAt = (t: number) => grid0 + Math.floor((t - grid0) / f1 + 1e-6) * f1
+  const nowFrame = frameStartAt(time)
+  const progress = Math.max(0, Math.min(1, (nowFrame - viewStart) / viewLength))
   // Which frame of the shot is on screen (0 = its first), for the overlay.
   const rel = Math.round((time - shot.start) / f1)
   const shotFrames = givenShot.frames ?? Math.max(1, Math.round((givenShot.end - givenShot.start) / f1 + 0.5))
@@ -367,7 +374,8 @@ export function ShotPreview({
               if (!v) return
               const r = e.currentTarget.getBoundingClientRect()
               v.pause()
-              v.currentTime = viewStart + ((e.clientX - r.left) / r.width) * viewLength
+              // Onto the middle of the frame clicked, like stepping does.
+              v.currentTime = Math.max(0, frameStartAt(viewStart + ((e.clientX - r.left) / r.width) * viewLength) + f1 / 2)
               v.style.opacity = '1'
             }}
           >
@@ -378,10 +386,18 @@ export function ShotPreview({
               </>
             )}
             <div className="absolute inset-y-0 left-0 bg-accent" style={{ width: `${progress * 100}%` }} />
+            {/* The frame on screen, as a block one frame wide. */}
+            <div
+              data-testid="preview-frame"
+              className="absolute inset-y-0 min-w-[2px] bg-white"
+              style={{ left: `${Math.max(0, pct(nowFrame))}%`, width: `${Math.min(100, (f1 / viewLength) * 100)}%` }}
+            />
             {(PAD > 0 || extraFrames > 0) && (
               <>
-                <div className="absolute inset-y-0 w-0.5 bg-white/80" style={{ left: `${((shot.start - f1 / 2 - viewStart) / viewLength) * 100}%` }} title="In" />
-                <div className="absolute inset-y-0 w-0.5 bg-white/80" style={{ left: `${((shot.end - viewStart) / viewLength) * 100}%` }} title="Out" />
+                {/* Outside the shot's frames: In ends where the first frame
+                    starts; Out starts where the last frame ends. */}
+                <div data-testid="preview-in" className="absolute -inset-y-0.5 w-0.5 -translate-x-full bg-amber-300" style={{ left: `${pct(grid0)}%` }} title="In: start of the first frame" />
+                <div data-testid="preview-out" className="absolute -inset-y-0.5 w-0.5 bg-amber-300" style={{ left: `${pct(shot.end)}%` }} title="Out: end of the last frame" />
               </>
             )}
           </div>

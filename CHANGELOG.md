@@ -491,6 +491,7 @@ Thank you to @jdanna, @Lennart-Pingpong and @sb123sb123 for the pull requests in
 
 ### Fixed
 
+- VFX and music quick preview (fork): the bar shows the frame on screen as a block one frame wide, the In mark sits at the start of the shot's first frame and the Out mark at the end of its last (they used to look half a frame off), and clicking the bar lands on a whole frame.
 - CI (fork): the sweep-order database test no longer fails at random (it now lays out the versions table as well as the assets table before checking), and ten lint warnings are gone, leaving room under the warning limit.
 - No focus boxes in the VFX and music quick previews, on selected tracker rows or transcript lines; a selected tracker row keeps the hover tint. The music preview shows just the timecode (no sync, handles or frame counter) (fork).
 - **Replies posted on a share link are saved.** The share review screen handed the comment panel a no-op reply handler, so a reply cleared its box and sent nothing. Folder and project links have had this since v1.0.0, and single-asset links since v1.13.0, when they moved onto the same review screen. Replies now go through the same path as top-level comments, with `parent_id` set, and appear once the thread refetches. A guest without a name yet is asked first, and the typed reply waits in its box instead of being lost. A failed reply keeps its text and says why. On a view-only link, Reply is no longer offered. (#439, #443 by @oliverstreetcreative)
