@@ -36,6 +36,7 @@ if [ "${1:-}" = "--loop" ]; then
     exit 0
   fi
   exec >> "$DIR/watch.log" 2>&1
+  chmod 644 "$DIR/watch.log" 2>/dev/null || true
   exec 8>"$DIR/.loop.lock"
   flock -n 8 || { echo "$(now) another watcher is running"; exit 0; }
   echo "$(now) watching for update requests"
