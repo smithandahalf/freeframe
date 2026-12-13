@@ -12,12 +12,17 @@ import { ShotPreview } from '@/components/editorial/shot-preview'
 import { ContinuitySummary, ContinuityTable, type Doc as ContinuityDoc } from '@/components/editorial/continuity-table'
 import { ExportMenu } from '@/components/editorial/export-menu'
 import { exportLink } from '@/lib/tracker-export'
+import { PresenceBar } from '@/components/shared/presence-bar'
+import { useCollab, type CollabKind } from '@/lib/collab'
 import { duration, frameToSeconds, LICENCES, timecode, USAGES } from '@/lib/cue-sheet'
 import { VFX_STATUSES, shotFrames, statusStyle, type VfxList, type VfxShot } from '@/lib/vfx'
 import type { CueSheet, Cue } from '@/lib/cue-sheet'
 import type { TitlesState, TitleSection } from '@/lib/titles'
 import { LinkError, linkFetch, setLinkSession } from '@/lib/tracker-links'
 import { cn } from '@/lib/utils'
+
+/** Bumped when someone saves a change on this link's trackers (live). */
+const LiveTick = React.createContext(0)
 
 
 type Info = {
@@ -45,6 +50,15 @@ export default function TrackerLinkPage({ params }: { params: Promise<{ token: s
   const [cuts, setCuts] = React.useState<Cut[]>([])
   const [cut, setCut] = React.useState<string | null>(null)
   const [reload, setReload] = React.useState(0)
+  // Live: who else is on this tab (members and guests), and fetch again when
+  // anyone saves a change.
+  const [live, setLive] = React.useState(0)
+  const { people } = useCollab({
+    kind: (tab ?? 'vfx') as CollabKind,
+    guest: token,
+    enabled: !!info && !!tab && !cut && !info.requires_password,
+    onChanged: () => setLive((n) => n + 1),
+  })
 
   React.useEffect(() => {
     let alive = true
@@ -70,12 +84,14 @@ export default function TrackerLinkPage({ params }: { params: Promise<{ token: s
   const locked = info.requires_password
 
   return (
+    <LiveTick.Provider value={live}>
     <div className="min-h-dvh bg-bg-primary text-text-primary">
       <header className="sticky top-0 z-10 border-b border-border bg-bg-primary/90 backdrop-blur">
         <div className="mx-auto flex max-w-[1500px] flex-wrap items-center gap-3 px-4 py-3">
           <div className="min-w-0 flex-1">
             <p className="truncate text-xs text-text-tertiary">{info.project_name}</p>
             <h1 className="truncate text-base font-semibold">{info.title || 'Trackers'}</h1>
+            <PresenceBar people={people} className="ml-2" />
           </div>
           {info.cut && <span className="hidden text-xs text-text-tertiary sm:inline">Cut: {info.cut.name}</span>}
           {info.allow_history && cuts.length > 1 && (tab === 'vfx' || tab === 'music') && (
@@ -160,6 +176,7 @@ export default function TrackerLinkPage({ params }: { params: Promise<{ token: s
         />
       )}
     </div>
+    </LiveTick.Provider>
   )
 }
 
@@ -236,6 +253,8 @@ function JoinDialog({
 function useLinkData<T>(token: string, path: string) {
   const [data, setData] = React.useState<T | null>(null)
   const [error, setError] = React.useState<string | null>(null)
+  // Someone saved a change (live trackers): fetch again in place.
+  const live = React.useContext(LiveTick)
   React.useEffect(() => {
     let alive = true
     linkFetch<T>(token, path)
@@ -244,7 +263,7 @@ function useLinkData<T>(token: string, path: string) {
     return () => {
       alive = false
     }
-  }, [token, path])
+  }, [token, path, live])
   return { data, setData, error }
 }
 
@@ -336,7 +355,7 @@ function VfxTab({ token, cut, canEdit, previews }: { token: string; cut: string 
           const fr = shotFrames(s, data.handles)
           const st = statusStyle(s.status)
           return (
-            <tr key={s.key} className="border-t border-border align-top">
+            <tr key={s.key} data-collab-row={s.key} className="border-t border-border align-top">
               <td className="w-[132px] px-3 py-2">
                 <button
                   type="button"
@@ -360,21 +379,21 @@ function VfxTab({ token, cut, canEdit, previews }: { token: string; cut: string 
               <td className="px-3 py-2"><div className="font-mono text-[13px]">{s.shot_id}</div><div className="text-[11px] text-text-tertiary">Reel {s.reel}</div></td>
               <td className="px-3 py-2 font-mono text-xs text-text-secondary">{timecode(s.record_in, fps)}</td>
               <td className="px-3 py-2 font-mono text-xs"><div>{fr.total} <span className="text-text-tertiary">total</span></div><div className="text-[11px] text-text-tertiary">{fr.cut} + {fr.handles} ×2</div></td>
-              <td className="px-1 py-1.5">
+              <td className="px-1 py-1.5" data-collab-col="status">
                 {canEdit ? (
                   <select value={s.status} onChange={(e) => save(s, { status: e.target.value })} className={cn('rounded-full border-0 px-2.5 py-1 text-xs outline-none', st.className)}>
                     {VFX_STATUSES.map((o) => <option key={o.value || 'none'} value={o.value} className="bg-bg-secondary text-text-primary">{o.label}</option>)}
                   </select>
                 ) : <span className={cn('rounded-full px-2.5 py-1 text-xs', st.className)}>{st.label}</span>}
               </td>
-              <td className="px-1 py-1"><Field value={s.vendor} disabled={!canEdit} onSave={(v) => save(s, { vendor: v })} /></td>
-              <td className="px-1 py-1">
+              <td className="px-1 py-1" data-collab-col="vendor"><Field value={s.vendor} disabled={!canEdit} onSave={(v) => save(s, { vendor: v })} /></td>
+              <td className="px-1 py-1" data-collab-col="due">
                 {canEdit ? <input type="date" value={s.due_date} onChange={(e) => save(s, { due_date: e.target.value })} className={cn(cell, '[color-scheme:dark]')} /> : <div className="px-2 py-1">{s.due_date || '—'}</div>}
               </td>
-              <td className="px-1 py-1"><Field value={s.description} disabled={!canEdit} onSave={(v) => save(s, { description: v })} /></td>
-              {showNotes && <td className="px-1 py-1"><Field value={s.notes} disabled={!canEdit} onSave={(v) => save(s, { notes: v })} /></td>}
+              <td className="px-1 py-1" data-collab-col="description"><Field value={s.description} disabled={!canEdit} onSave={(v) => save(s, { description: v })} /></td>
+              {showNotes && <td className="px-1 py-1" data-collab-col="notes"><Field value={s.notes} disabled={!canEdit} onSave={(v) => save(s, { notes: v })} /></td>}
               {columns.map((c) => (
-                <td key={c.key} className="px-1 py-1"><Field value={s.extra?.[c.key] ?? ''} disabled={!canEdit} onSave={(v) => save(s, { extra: { [c.key]: v } })} /></td>
+                <td key={c.key} className="px-1 py-1" data-collab-col={`x_${c.key}`}><Field value={s.extra?.[c.key] ?? ''} disabled={!canEdit} onSave={(v) => save(s, { extra: { [c.key]: v } })} /></td>
               ))}
             </tr>
           )
@@ -515,12 +534,12 @@ function MusicTab({ token, cut, canEdit }: { token: string; cut: string | null; 
       {saveError && <p className="mb-2 text-sm text-status-error">{saveError}</p>}
       <Table head={['Cue', 'Title', 'Composer', 'Publisher', 'PRO', 'Usage', 'In', 'Dur.', ...(private_ ? ['Licence', 'Notes'] : [])]}>
         {cues.map((c) => (
-          <tr key={c.id} className="border-t border-border align-top">
+          <tr key={c.id} data-collab-row={c.id} className="border-t border-border align-top">
             <td className="px-3 py-2 font-mono text-xs text-text-secondary">{c.cue_number}</td>
-            <td className="px-1 py-1"><Field value={c.title} disabled={!canEdit} onSave={(v) => save(c, { title: v })} /><div className="truncate px-2 text-[11px] text-text-tertiary">{c.source_name}</div></td>
-            <td className="px-1 py-1"><Field value={c.composer} disabled={!canEdit} onSave={(v) => save(c, { composer: v })} /></td>
-            <td className="px-1 py-1"><Field value={c.publisher} disabled={!canEdit} onSave={(v) => save(c, { publisher: v })} /></td>
-            <td className="px-1 py-1"><Field value={c.pro} disabled={!canEdit} onSave={(v) => save(c, { pro: v })} /></td>
+            <td className="px-1 py-1" data-collab-col="title"><Field value={c.title} disabled={!canEdit} onSave={(v) => save(c, { title: v })} /><div className="truncate px-2 text-[11px] text-text-tertiary">{c.source_name}</div></td>
+            <td className="px-1 py-1" data-collab-col="composer"><Field value={c.composer} disabled={!canEdit} onSave={(v) => save(c, { composer: v })} /></td>
+            <td className="px-1 py-1" data-collab-col="publisher"><Field value={c.publisher} disabled={!canEdit} onSave={(v) => save(c, { publisher: v })} /></td>
+            <td className="px-1 py-1" data-collab-col="pro"><Field value={c.pro} disabled={!canEdit} onSave={(v) => save(c, { pro: v })} /></td>
             <td className="px-1 py-1">
               {canEdit ? (
                 <select value={c.usage} onChange={(e) => save(c, { usage: e.target.value })} className={cell}>

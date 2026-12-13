@@ -178,7 +178,7 @@ export function ContinuityTable({
                         : null
                     : null
                   return (
-                    <tr key={r.key} className={cn('border-t border-border align-top print:border-black/20', gone && 'text-text-tertiary')}>
+                    <tr key={r.key} data-collab-row={r.key} className={cn('border-t border-border align-top print:border-black/20', gone && 'text-text-tertiary')}>
                       <td className={cn('px-3 py-2 font-mono text-xs', gone && 'line-through')}>{r.number || (r.script_index > 0 ? 'R' : r.seq)}</td>
                       <td className={cn('px-3 py-2', gone && 'line-through')}>
                         <div className="text-[13px] font-medium text-text-primary print:text-black">{r.heading}</div>
