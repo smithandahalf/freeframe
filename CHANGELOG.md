@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Watch history (fork): Seen by keeps each sitting (when it started, how long was watched, from where to where, jumps, device) and opens per person to show the most recent viewing, what of the running time they've seen, total time watching and the history of their sittings with a bar of what each played.
 - VFX pulls (fork): with the AAF exported with its video tracks, each VFX ID is matched to the clip(s) under it and their source timecode; Pulls saves a CMX3600 pull EDL (handles, VFX ID locators, clip and source file names) or an Excel pull list, for all shots, one vendor or chosen shots, in cut or source order.
 - Screenplay writing tools (fork): find and replace (and renaming a character's cues), index cards with synopses and colours that move whole scenes, notes on lines, omitted scenes that keep their numbers, reports (characters, locations, scenes as CSV), compare drafts, print sides, and character highlighting.
 - Progress bars for script imports (OCR page by page) and for making VFX link previews (shots ready of total) (fork).
