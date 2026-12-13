@@ -252,6 +252,96 @@ export function sceneNumbers(elements: ScriptElement[]) {
   return out
 }
 
+// ── Avid ScriptSync (plain text with layout) ─────────────────────────────
+
+/** Where each element sits on a 10-pitch Courier page, as Final Draft's
+ *  "Text Only with Layout" lays it out; ScriptSync tells dialogue from
+ *  everything else by the indent. */
+const LAYOUT: Record<ElementType, { indent: number; width: number }> = {
+  scene: { indent: 0, width: 61 },
+  action: { indent: 0, width: 61 },
+  shot: { indent: 0, width: 61 },
+  transition: { indent: 0, width: 61 },
+  character: { indent: 22, width: 38 },
+  parenthetical: { indent: 16, width: 25 },
+  dialogue: { indent: 10, width: 35 },
+}
+
+/** Plain ASCII: Avid wants Western (ASCII) text. */
+export function asciiText(s: string) {
+  return s
+    .replace(/[\u2018\u2019\u201B\u2032]/g, "'")
+    .replace(/[\u201C\u201D\u201F\u2033]/g, '"')
+    .replace(/[\u2013\u2212]/g, '-')
+    .replace(/\u2014/g, '--')
+    .replace(/\u2026/g, '...')
+    .replace(/\u00A0/g, ' ')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^\x09\x0A\x0D\x20-\x7E]/g, '')
+}
+
+function wrapLines(text: string, width: number): string[] {
+  const out: string[] = []
+  for (const para of text.split('\n')) {
+    const words = para.split(/\s+/).filter(Boolean)
+    if (!words.length) {
+      out.push('')
+      continue
+    }
+    let line = ''
+    for (const w of words) {
+      if (!line) line = w
+      else if (line.length + 1 + w.length <= width) line += ` ${w}`
+      else {
+        out.push(line)
+        line = w
+      }
+    }
+    out.push(line)
+  }
+  return out
+}
+
+/** The script as plain text with layout, ready for Avid ScriptSync (File >
+ *  New > New Script). `pick` limits it to some scenes (by element index of
+ *  their headings), each with everything up to the next heading. Scene
+ *  numbers go on both sides of each heading. CRLF line ends. */
+export function toScriptSync(doc: ScreenplayDoc, pick?: Set<number>): string {
+  const nums = displayNumbers(doc)
+  const lines: string[] = []
+  let take = !pick
+  let prev: ElementType | null = null
+  doc.elements.forEach((el, i) => {
+    if (el.type === 'scene' && pick) take = pick.has(i)
+    if (!take || !el.text.trim()) return
+    const text = asciiText(shown(el))
+    const gap = prev === null ? 0 : spaceBefore(prev, el.type)
+    for (let g = 0; g < gap; g++) lines.push('')
+    const { indent, width } = LAYOUT[el.type]
+    if (el.type === 'scene') {
+      const n = nums.get(i) ?? ''
+      const body = wrapLines(text, width - 12)
+      body.forEach((l, k) => {
+        const left = k === 0 && n ? n.padEnd(6) : ' '.repeat(6)
+        lines.push(k === 0 && n ? `${left}${l.padEnd(width - 6)}${n}`.trimEnd() : `${left}${l}`)
+      })
+    } else if (el.type === 'transition') {
+      for (const l of wrapLines(text, width)) lines.push(`${' '.repeat(Math.max(0, 6 + width - l.length))}${l}`)
+    } else {
+      for (const l of wrapLines(text, width)) lines.push(l ? `${' '.repeat(6 + indent)}${l}` : '')
+    }
+    prev = el.type
+  })
+  return lines.map((l) => l.trimEnd()).join('\r\n') + '\r\n'
+}
+
+/** A file name Avid takes: ASCII, under 32 characters. */
+export function scriptSyncName(title: string, suffix = '') {
+  const base = asciiText(title).replace(/[^A-Za-z0-9 _-]+/g, '').trim() || 'Script'
+  return `${base.slice(0, 27 - suffix.length).trim()}${suffix}.txt`
+}
+
 // ── Fountain ─────────────────────────────────────────────────────────────
 
 const HEADING = /^(INT|EXT|EST|INT\.?\/EXT|I\/E)[ .]/i
@@ -437,6 +527,20 @@ export function importScreenplay(name: string, text: string): ScreenplayDoc {
   const doc = /\.fdx$/i.test(name) || text.trimStart().startsWith('<?xml') ? fromFdx(text) : fromFountain(text)
   if (!doc.title_page.title || doc.title_page.title === 'Untitled') doc.title_page.title = name.replace(/\.[^.]+$/, '')
   return doc
+}
+
+/** Any screenplay file: Fountain, Final Draft, or a PDF (read on the
+ *  server from its page layout). */
+export async function readScreenplayFile(projectId: string, file: File): Promise<ScreenplayDoc> {
+  if (/\.pdf$/i.test(file.name) || file.type === 'application/pdf') {
+    const form = new FormData()
+    form.append('file', file)
+    const r = await api.upload<{ fountain: string; title: string }>(`/projects/${projectId}/screenplays/from-pdf`, form)
+    const doc = importScreenplay(file.name.replace(/\.pdf$/i, '.fountain'), r.fountain)
+    if (r.title && (!doc.title_page.title || doc.title_page.title === file.name.replace(/\.[^.]+$/, ''))) doc.title_page.title = r.title
+    return doc
+  }
+  return importScreenplay(file.name, await file.text())
 }
 
 export function downloadText(text: string, name: string, type: string) {

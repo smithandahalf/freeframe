@@ -11,7 +11,7 @@ import { api, ApiError } from '@/lib/api'
 import { effectiveProjectRole } from '@/lib/project-role'
 import { useAuthStore } from '@/stores/auth-store'
 import { Button } from '@/components/ui/button'
-import { importScreenplay, type ScreenplaySummary } from '@/lib/screenplay'
+import { readScreenplayFile, type ScreenplaySummary } from '@/lib/screenplay'
 
 type Member = { user_id: string; role: string }
 
@@ -54,17 +54,24 @@ export default function ScriptsPage({ params }: { params: Promise<{ id: string }
               <input
                 ref={fileRef}
                 type="file"
-                accept=".fountain,.spmd,.txt,.fdx"
+                accept=".fountain,.spmd,.txt,.fdx,.pdf"
                 className="hidden"
                 onChange={async (e) => {
                   const f = e.target.files?.[0]
                   e.target.value = ''
                   if (!f) return
+                  setBusy(true)
+                  setError(null)
                   try {
-                    const doc = importScreenplay(f.name, await f.text())
+                    const doc = await readScreenplayFile(projectId, f)
                     await create(doc.title_page.title || f.name, doc)
-                  } catch {
-                    setError("Couldn't read that file. Fountain (.fountain, .txt) and Final Draft (.fdx) work.")
+                  } catch (err) {
+                    setBusy(false)
+                    setError(
+                      err instanceof ApiError
+                        ? err.detail
+                        : "Couldn't read that file. Fountain (.fountain, .txt), Final Draft (.fdx) and PDF work.",
+                    )
                   }
                 }}
               />
