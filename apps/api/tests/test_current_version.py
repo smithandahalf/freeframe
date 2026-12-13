@@ -1330,6 +1330,14 @@ def test_the_sweep_takes_its_assets_in_the_order_the_storage_page_does(ready_rac
                 text("SELECT id FROM assets WHERE id IN (:l, :h) ORDER BY ctid"),
                 {"l": lower.asset, "h": higher.asset})]
 
+    def version_heap_order(lower, higher):
+        """The two assets in the order a seq scan of `asset_versions` meets
+        their stuck v3s."""
+        with _SASession(bind=ready_race.engine) as s:
+            return [i for (i,) in s.execute(
+                text("SELECT asset_id FROM asset_versions WHERE id IN (:l, :h) ORDER BY ctid"),
+                {"l": lower.v3, "h": higher.v3})]
+
     # Lay the assets out until the sweep meets the higher id first, the order
     # that collides with the Storage page; its rows come back in no set order.
     # The higher asset's tuple must also sit ahead of the lower one's in the
@@ -1341,6 +1349,13 @@ def test_the_sweep_takes_its_assets_in_the_order_the_storage_page_does(ready_rac
     # a few rewrites in turn arrange it. They cannot move it to another page,
     # and where earlier tests freed space the two rows can land on different
     # pages, so a pair that does not come round is replaced.
+    #
+    # The sweep's own query (versions joined to assets, no ORDER BY) returns
+    # rows in the order of whichever table its plan scans first, so the
+    # stuck v3s are laid out the same way too: with only the assets arranged,
+    # a plan led by `asset_versions` met the lower id first every time and
+    # the setup gave up (the "flaky" failure).
+    want = lambda lower, higher: [higher.asset, lower.asset]  # noqa: E731
     for _ in range(20):
         a, b = ready_race.add_asset(), ready_race.add_asset()
         lower, higher = sorted((a, b), key=lambda x: x.asset)
@@ -1349,15 +1364,24 @@ def test_the_sweep_takes_its_assets_in_the_order_the_storage_page_does(ready_rac
                 s.execute(update(Asset).where(Asset.id == asset.asset)
                           .values(current_version_id=asset.v1))
             s.commit()
-        for i in range(4):
-            if heap_order(lower, higher) == [higher.asset, lower.asset]:
+        from apps.api.models.asset import AssetVersion
+        for i in range(8):
+            assets_ok = heap_order(lower, higher) == want(lower, higher)
+            versions_ok = version_heap_order(lower, higher) == want(lower, higher)
+            if assets_ok and versions_ok:
                 break
             with _SASession(bind=ready_race.engine) as s:
-                s.execute(update(Asset).where(Asset.id == (lower if i % 2 == 0 else higher).asset)
-                          .values(name=Asset.name))
+                # Rewriting a row moves it after the other: the lower one
+                # first, the higher one if that didn't take.
+                pick = lower if i % 2 == 0 else higher
+                if not assets_ok:
+                    s.execute(update(Asset).where(Asset.id == pick.asset).values(name=Asset.name))
+                if not versions_ok:
+                    s.execute(update(AssetVersion).where(AssetVersion.id == pick.v3)
+                              .values(version_number=AssetVersion.version_number))
                 s.commit()
         met, heap = order_met(), heap_order(lower, higher)
-        if met == heap == [higher.asset, lower.asset]:
+        if met == heap == want(lower, higher):
             break
         ready_race.drop_assets([a.asset, b.asset])
     else:

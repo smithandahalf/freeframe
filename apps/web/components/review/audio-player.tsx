@@ -116,7 +116,7 @@ export function AudioPlayer({ asset, version, comments = [], className }: AudioP
 
     fetchUrl()
     return () => { cancelled = true }
-  }, [asset.id, shareToken, version])
+  }, [asset.id, shareToken, shareSession, version])
 
   // Initialize WaveSurfer
   React.useEffect(() => {
