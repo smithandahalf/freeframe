@@ -20,6 +20,8 @@ import { Button } from '@/components/ui/button'
 import { ExportMenu } from '@/components/editorial/export-menu'
 import { exportAsset } from '@/lib/tracker-export'
 import { ImportAafButton, TrackPicker } from '@/components/editorial/edit-import-controls'
+import { PresenceBar } from '@/components/shared/presence-bar'
+import { useCollab } from '@/lib/collab'
 import {
   LICENCES,
   USAGES,
@@ -68,6 +70,8 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
   const cutId = useSearchParams().get('cut')
   const canEdit = (role === 'owner' || role === 'editor') && !cutId
   const { sheet: currentSheet, mutate, isLoading: loadingCurrent } = useCueSheet(assetId)
+  // Live: who else is here, and fetch again when anyone saves.
+  const { people } = useCollab({ kind: 'music', projectId, assetId, enabled: !cutId, onChanged: () => void mutate() })
   const { data: older, isLoading: loadingOlder } = useSWR<CueSheet>(cutId ? `/edit-history/${cutId}/cues` : null, (k: string) => api.get<CueSheet>(k))
   const sheet = cutId ? older : currentSheet
   const isLoading = cutId ? loadingOlder : loadingCurrent
@@ -163,6 +167,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
             <ArrowLeft className="h-4 w-4" /> Back to video
           </Link>
           <div className="flex-1" />
+          <PresenceBar people={people} />
           <CutPicker projectId={projectId} assetId={assetId} page="cue-sheet" selected={cutId} canEdit={role === 'owner' || role === 'editor'} />
           {(role === 'owner' || role === 'editor') && (
             <Link href={`/projects/${projectId}/tracker-links`} className="text-sm text-accent hover:underline">
@@ -269,6 +274,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
                   <tr
                     key={c.id}
                     data-cue-row={i}
+                    data-collab-row={c.id}
                     onClick={(e) => {
                       const t = e.target as HTMLElement
                       if (t.closest('button, a')) return
@@ -333,7 +339,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
                       </div>
                     </td>
                     <td className="px-3 py-2 font-mono text-xs text-text-secondary">{c.cue_number}</td>
-                    <td className="px-1 py-1">
+                    <td className="px-1 py-1" data-collab-col="title">
                       <Cell value={c.title} disabled={!canEdit} onSave={(v) => save(c, { title: v })} />
                       <div className="flex items-center gap-1 px-2 text-[11px] text-text-tertiary" title={c.source_name}>
                         {c.needs_review && <AlertTriangle className="h-3 w-3 shrink-0 text-status-warning" aria-label="Needs a real name" />}
@@ -341,19 +347,19 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
                         <ChangeBadge change={changes?.items[c.source_name]} />
                       </div>
                     </td>
-                    <td className="px-1 py-1"><Cell value={c.composer} list="ff-cue-composer" disabled={!canEdit} onSave={(v) => save(c, { composer: v })} /></td>
-                    <td className="px-1 py-1"><Cell value={c.publisher} list="ff-cue-publisher" disabled={!canEdit} onSave={(v) => save(c, { publisher: v })} /></td>
-                    <td className="px-1 py-1"><Cell value={c.pro} list="ff-cue-pro" placeholder="e.g. ASCAP" disabled={!canEdit} onSave={(v) => save(c, { pro: v })} /></td>
-                    <td className="px-1 py-1">
+                    <td className="px-1 py-1" data-collab-col="composer"><Cell value={c.composer} list="ff-cue-composer" disabled={!canEdit} onSave={(v) => save(c, { composer: v })} /></td>
+                    <td className="px-1 py-1" data-collab-col="publisher"><Cell value={c.publisher} list="ff-cue-publisher" disabled={!canEdit} onSave={(v) => save(c, { publisher: v })} /></td>
+                    <td className="px-1 py-1" data-collab-col="pro"><Cell value={c.pro} list="ff-cue-pro" placeholder="e.g. ASCAP" disabled={!canEdit} onSave={(v) => save(c, { pro: v })} /></td>
+                    <td className="px-1 py-1" data-collab-col="usage">
                       <Pick value={c.usage} options={USAGES.map(([v, l]) => [v, v || l, l])} disabled={!canEdit} onSave={(v) => save(c, { usage: v })} />
                     </td>
                     <td className="px-3 py-2 font-mono text-xs text-text-secondary">{timecode(c.record_in, fps)}</td>
                     <td className="px-3 py-2 font-mono text-xs text-text-secondary">{timecode(c.record_out, fps)}</td>
                     <td className="px-3 py-2 font-mono text-xs text-text-secondary">{duration(c.record_out - c.record_in, fps)}</td>
-                    <td className="px-1 py-1">
+                    <td className="px-1 py-1" data-collab-col="license">
                       <Pick value={c.license_status} options={LICENCES.map((v) => [v, v || '—', v || '—'])} disabled={!canEdit} onSave={(v) => save(c, { license_status: v })} />
                     </td>
-                    <td className="px-1 py-1"><Cell value={c.notes} disabled={!canEdit} onSave={(v) => save(c, { notes: v })} /></td>
+                    <td className="px-1 py-1" data-collab-col="notes"><Cell value={c.notes} disabled={!canEdit} onSave={(v) => save(c, { notes: v })} /></td>
                   </tr>
                 ))}
               </tbody>

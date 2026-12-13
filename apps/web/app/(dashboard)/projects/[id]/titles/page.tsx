@@ -30,6 +30,8 @@ import {
   type Look, type TitleItem, type TitleSection, type TitlesDoc, type TitlesState, type TitleVersion,
 } from '@/lib/titles'
 import { cn } from '@/lib/utils'
+import { PresenceBar } from '@/components/shared/presence-bar'
+import { useCollab } from '@/lib/collab'
 import { useVideoPlayer } from '@/hooks/use-video-player'
 
 type Member = { user_id: string; role: string }
@@ -157,6 +159,20 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
       setSaving('idle')
     }
   }
+
+  // Live: who else is here; someone else's save comes in by itself when
+  // nothing here is waiting to be saved.
+  const savingRef = React.useRef(saving)
+  React.useEffect(() => {
+    savingRef.current = saving
+  })
+  const { people } = useCollab({
+    kind: 'titles',
+    projectId,
+    onChanged: () => {
+      if (savingRef.current === 'idle' || savingRef.current === 'saved') void reloadFromServer()
+    },
+  })
 
   // Selection, preview still, issues.
   const [selected, setSelected] = React.useState<{ section: string; item: string } | null>(null)
@@ -342,6 +358,7 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
               </button>
             </span>
           )}
+          <PresenceBar people={people} />
           <SaveState state={saving} onReload={reloadFromServer} />
           {(role === 'owner' || role === 'editor') && (
             <Link href={`/projects/${projectId}/tracker-links`} className="text-sm text-accent hover:underline">
@@ -520,6 +537,7 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
                       return (
                         <li
                           key={it.id}
+                          data-collab-row={it.id}
                           onClick={() => setSelected({ section: s.id, item: it.id })}
                           className={cn('group flex items-start gap-2 px-2 py-1.5 print:px-0 print:py-0.5', on && 'bg-accent/10 print:bg-transparent')}
                         >

@@ -22,6 +22,8 @@ import { useAuthStore } from '@/stores/auth-store'
 import { Button } from '@/components/ui/button'
 import { ContinuitySummary, ContinuityTable, type Doc, type Row } from '@/components/editorial/continuity-table'
 import { ExportMenu } from '@/components/editorial/export-menu'
+import { PresenceBar } from '@/components/shared/presence-bar'
+import { useCollab } from '@/lib/collab'
 import { exportAsset } from '@/lib/tracker-export'
 import { cn } from '@/lib/utils'
 
@@ -37,6 +39,8 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
   const canEdit = (role === 'owner' || role === 'editor') && !historyId
   const key = historyId ? `/continuity-history/${historyId}` : `/assets/${assetId}/continuity`
   const { data: doc, mutate } = useSWR<Doc>(key, (k: string) => api.get<Doc>(k))
+  // Live: who else is here, and fetch again when anyone saves.
+  const { people } = useCollab({ kind: 'continuity', projectId, assetId, enabled: !historyId, onChanged: () => void mutate() })
   const { data: history } = useSWR<{ id: string; version_number: number | null; built_at: string | null; scenes: number }[]>(
     `/assets/${assetId}/continuity/history`,
     (k: string) => api.get<{ id: string; version_number: number | null; built_at: string | null; scenes: number }[]>(k),
@@ -80,6 +84,7 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
             <ArrowLeft className="h-4 w-4" /> Back to video
           </Link>
           <div className="flex-1" />
+          <PresenceBar people={people} />
           {history && history.length > 0 && (
             <Popover.Root>
               <Popover.Trigger asChild>
