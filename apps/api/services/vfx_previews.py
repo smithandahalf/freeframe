@@ -88,6 +88,41 @@ def request(asset_id, confirm: Optional[bool] = None) -> dict:
         return {}
 
 
+def shared_with_previews(db, asset) -> bool:
+    """A live tracker link plays this cut's VFX shots."""
+    from datetime import datetime, timezone
+    from ..models.tracker_link import TrackerLink
+    from ..routers.tracker_links import _cut_asset
+
+    now = datetime.now(timezone.utc)
+    for link in db.query(TrackerLink).filter(TrackerLink.project_id == asset.project_id).all():
+        if not (link.enabled and link.include_vfx and getattr(link, "allow_previews", False)):
+            continue
+        if link.expires_at is not None and link.expires_at <= now:
+            continue
+        if link.asset_id == asset.id or (link.asset_id is None and getattr(_cut_asset(db, link), "id", None) == asset.id):
+            return True
+    return False
+
+
+def auto(db, asset) -> None:
+    """Get the clips ready without anyone asking: when a tracker link plays
+    this cut's shots and its picture sync has been checked (by the tracker's
+    own check or by hand). Not if the editor turned them off."""
+    try:
+        from ..models.editorial import EditImport
+        s = get_state(asset.id)
+        if s.get("confirmed") or s.get("off_by_user"):
+            return
+        imp = db.query(EditImport).filter(EditImport.asset_id == asset.id).first()
+        if imp is None or getattr(imp, "frame_offset", None) is None:
+            return
+        if shared_with_previews(db, asset):
+            request(asset.id, confirm=True)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("Auto VFX previews for %s failed: %s", getattr(asset, "id", "?"), exc)
+
+
 def request_project(db, project_id) -> None:
     """A change that can move clips in any of the project's cuts (a shot's
     handles or hiding it everywhere, the default handles)."""

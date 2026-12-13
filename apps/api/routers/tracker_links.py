@@ -114,6 +114,15 @@ def _apply(db: Session, link: TrackerLink, body: LinkIn) -> None:
         raise HTTPException(status_code=422, detail="Set an edit password to let people edit")
 
 
+def _auto_previews(db: Session, link: TrackerLink) -> None:
+    """A link that plays VFX shots: get its cut's clips ready now."""
+    if link.enabled and link.include_vfx and getattr(link, "allow_previews", False):
+        from ..services import vfx_previews
+        asset = _cut_asset(db, link)
+        if asset is not None:
+            vfx_previews.auto(db, asset)
+
+
 def _owned(db: Session, link_id: uuid.UUID, user: User) -> TrackerLink:
     link = db.query(TrackerLink).filter(TrackerLink.id == link_id).first()
     if link is None:
@@ -152,6 +161,7 @@ def create_link(
     db.add(link)
     db.commit()
     db.refresh(link)
+    _auto_previews(db, link)
     return _link_body(link)
 
 
@@ -160,6 +170,7 @@ def update_link(link_id: uuid.UUID, body: LinkIn, db: Session = Depends(get_db),
     link = _owned(db, link_id, current_user)
     _apply(db, link, body)
     db.commit()
+    _auto_previews(db, link)
     return _link_body(link)
 
 
