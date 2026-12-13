@@ -1,5 +1,6 @@
 "use client";
 
+import { useUpdateCheck, versionDate, versionName, type UpdateCheck } from "@/lib/fork-version";
 import * as React from "react";
 import useSWR, { mutate } from "swr";
 import * as Dialog from "@radix-ui/react-dialog";
@@ -363,6 +364,7 @@ export default function InstancePage() {
       {tab === "settings" && <InstanceSettingsTab />}
       {tab === "branding" && <BrandingTab />}
       {tab === "storage" && <StorageTab />}
+      {tab === "users" && <ServerVersionCard />}
       {tab === "users" && <VersionUpdatesCard />}
 
       {/* User management */}
@@ -744,6 +746,91 @@ function UpdateProgress({ st, offline }: { st: UpdateState; offline: boolean }) 
   )
 }
 
+/** This server's version, and what's on GitHub that it doesn't run yet
+ *  (fork). "Update now" lives here: it updates to the fork's newest main. */
+function ServerVersionCard() {
+  const { data: check, isValidating, mutate } = useUpdateCheck()
+  const [checking, setChecking] = React.useState(false)
+  const cur = check?.current ?? null
+  const behind = check?.behind ?? null
+  return (
+    <div id="updates" className="scroll-mt-6 rounded-lg border border-border-default bg-bg-secondary p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h3 className="text-sm font-medium text-text-primary">This server&apos;s version</h3>
+          <p className="mt-0.5 text-xs text-text-secondary">
+            {cur ? (
+              <>
+                <span className="font-medium text-text-primary">FreeFrame {versionName(cur)}</span>
+                {` · ${cur.title}`}
+                {cur.date ? ` · ${versionDate(cur)}` : ""}
+                <code className="ml-1.5 text-[11px] text-text-tertiary">{cur.short}</code>
+                {cur.branch && cur.branch !== check?.branch ? (
+                  <span className="ml-1.5 text-amber-400">(branch {cur.branch})</span>
+                ) : null}
+              </>
+            ) : (
+              "Not known yet: it's noted after the next update (or within a minute once the NAS task runs)."
+            )}
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          {check && !check.error && behind !== null && (
+            <span
+              className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                behind === 0 ? "bg-status-success/10 text-status-success" : "bg-accent/15 text-accent"
+              }`}
+            >
+              {behind === 0 ? "Up to date" : `${behind} update${behind === 1 ? "" : "s"} available`}
+            </span>
+          )}
+          {check?.error && <span className="text-xs text-status-error">{check.error}</span>}
+          <button
+            type="button"
+            disabled={checking || isValidating}
+            onClick={async () => {
+              setChecking(true)
+              try {
+                await mutate(await api.get<UpdateCheck>("/admin/update/check?refresh=true"), { revalidate: false })
+              } catch {
+                // the badge keeps the last answer
+              } finally {
+                setChecking(false)
+              }
+            }}
+            className="h-7 rounded border border-border-default bg-bg-tertiary px-2.5 text-xs font-medium text-text-primary hover:bg-bg-hover disabled:opacity-50"
+          >
+            {checking ? "Checking…" : "Check now"}
+          </button>
+        </div>
+      </div>
+      {check && check.changes.length > 0 && (
+        <div className="mt-3 space-y-1 border-t border-border-default pt-3">
+          <p className="text-[11px] font-medium uppercase tracking-wide text-text-tertiary">
+            New on GitHub ({check.branch}), newest first
+          </p>
+          {check.changes.map((c) => (
+            <div key={c.commit} className="flex items-center gap-2 text-xs text-text-secondary">
+              <code className="w-12 shrink-0 text-[11px] text-accent">{versionName(c)}</code>
+              <span className="min-w-0 flex-1 truncate">{c.title}</span>
+              <span className="shrink-0 text-[11px] text-text-tertiary">{versionDate(c)}</span>
+            </div>
+          ))}
+          {(behind ?? 0) > check.changes.length && (
+            <p className="text-[11px] text-text-tertiary">…and {(behind ?? 0) - check.changes.length} more</p>
+          )}
+        </div>
+      )}
+      {check?.diverged && (
+        <p className="mt-2 text-xs text-amber-400">
+          This server runs a commit that isn&apos;t on {check.branch} (a test branch?). Updating puts it back on {check.branch}.
+        </p>
+      )}
+      <UpdateNow behind={(behind ?? 0) > 0} />
+    </div>
+  )
+}
+
 function VersionUpdatesCard() {
   const [data, setData] = React.useState<{
     status?: string;
@@ -866,8 +953,6 @@ function VersionUpdatesCard() {
           )}
         </div>
       )}
-
-      <UpdateNow behind={(data?.aheadBy ?? 0) > 0} />
 
       {showCmds && (
         <div className="mt-4 space-y-3 border-t border-border-default pt-3 text-xs">

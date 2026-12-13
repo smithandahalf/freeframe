@@ -127,6 +127,8 @@ fi
 
 say "Restarting"
 "${COMPOSE[@]}" up -d
+# The version the app shows, and compares with GitHub (fork).
+bash deploy/write-version.sh "$BRANCH" || true
 
 say "Status"
 "${COMPOSE[@]}" ps

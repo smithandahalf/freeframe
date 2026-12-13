@@ -1,0 +1,107 @@
+"""Which version of the fork this server runs, and whether GitHub has newer.
+
+The running version is the commit nas-update.sh last deployed, which it
+notes in update-requests/version.json (deploy/write-version.sh). Newer is
+whatever the update branch on GitHub has past it: GitHub's compare API,
+asked at most every few minutes per running commit, since unauthenticated
+calls are limited to 60 an hour.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import threading
+import time
+from datetime import datetime, timezone
+
+import httpx
+
+from ..config import settings
+
+CHECK_EVERY_S = 10 * 60
+_cache: dict[str, tuple[float, dict]] = {}
+_lock = threading.Lock()
+
+_PR = re.compile(r"\(#(\d+)\)\s*$")
+_SHA = re.compile(r"^[0-9a-f]{7,40}$")
+
+
+def _dir() -> str | None:
+    d = (settings.update_request_dir or "").strip()
+    return d if d and os.path.isdir(d) else None
+
+
+def describe(commit: str, title: str, date: str | None) -> dict:
+    """One commit as the app shows it: its pull request number when it was
+    merged from one ("Title (#151)"), the title without it, and the date."""
+    m = _PR.search(title or "")
+    return {"commit": commit, "short": commit[:7], "pr": int(m.group(1)) if m else None,
+            "title": _PR.sub("", title or "").strip() or commit[:7], "date": date}
+
+
+def running() -> dict | None:
+    d = _dir()
+    if d is None:
+        return None
+    try:
+        with open(os.path.join(d, "version.json")) as f:
+            v = json.load(f)
+    except (OSError, ValueError):
+        return None
+    sha = str(v.get("commit") or "").lower()
+    if not _SHA.match(sha):
+        return None
+    out = describe(sha, str(v.get("title") or ""), v.get("date"))
+    out["branch"] = v.get("branch") or None
+    out["deployed_at"] = v.get("deployed_at") or None
+    return out
+
+
+def _get(path: str) -> dict:
+    r = httpx.get(f"https://api.github.com/repos/{settings.update_repo}/{path}",
+                  headers={"Accept": "application/vnd.github+json", "User-Agent": "freeframe-update-check"},
+                  timeout=8.0)
+    r.raise_for_status()
+    return r.json()
+
+
+def _commit(c: dict) -> dict:
+    info = c.get("commit") or {}
+    title = str(info.get("message") or "").split("\n", 1)[0]
+    date = (info.get("committer") or {}).get("date") or (info.get("author") or {}).get("date")
+    return describe(str(c.get("sha") or ""), title, date)
+
+
+def check(refresh: bool = False) -> dict:
+    """{current, latest, behind, changes (newest first), checked_at, error}.
+    behind is None when it couldn't be told."""
+    cur = running()
+    key = (cur or {}).get("commit") or "-"
+    now = time.time()
+    with _lock:
+        hit = _cache.get(key)
+        if hit and not refresh and now - hit[0] < CHECK_EVERY_S:
+            return {**hit[1], "current": cur}
+    branch = settings.update_branch or "main"
+    body: dict = {"current": cur, "latest": None, "behind": None, "changes": [], "branch": branch,
+                  "checked_at": datetime.now(timezone.utc).isoformat(), "error": None}
+    try:
+        if cur:
+            data = _get(f"compare/{cur['commit']}...{branch}")
+            commits = [_commit(c) for c in data.get("commits") or []]
+            body["behind"] = int(data.get("ahead_by") or 0)
+            body["changes"] = list(reversed(commits))[:30]
+            body["latest"] = body["changes"][0] if commits else cur
+            if data.get("status") == "diverged":
+                body["diverged"] = True
+        else:
+            body["latest"] = _commit(_get(f"commits/{branch}"))
+    except (httpx.HTTPError, ValueError) as e:
+        status = getattr(getattr(e, "response", None), "status_code", None)
+        body["error"] = ("GitHub doesn't know the running commit (a branch that was deleted?)" if status == 404
+                         else f"Couldn't reach GitHub ({status})" if status else "Couldn't reach GitHub")
+    with _lock:
+        # A failed check is retried sooner than a good one is repeated.
+        _cache[key] = (now if not body["error"] else now - CHECK_EVERY_S + 60, body)
+    return body
