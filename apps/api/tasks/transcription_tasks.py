@@ -314,8 +314,10 @@ def _carry_over(db, transcript: Transcript, segments: list) -> list:
     match speakers against the same scripts. Unless asked to start fresh."""
     from ..services import transcript_memory as tm
 
+    if not isinstance(transcript.memory, dict):
+        return segments  # a row not loaded from the database (no memory column yet)
     try:
-        memory = transcript.memory if isinstance(transcript.memory, dict) else {}
+        memory = transcript.memory
         if memory.get("fresh"):
             transcript.memory = {}
             return segments
