@@ -69,3 +69,19 @@ def test_guest_identity():
     assert collab.guest_who(Me(), "sess", "c") == "g:m1"
     assert collab.guest_who(None, "sess", "c") == collab.guest_who(None, "sess", "other").replace("other", "c")
     assert collab.guest_who(None, None, "tab") == "c:tab"
+
+
+def test_away_for_long_drops_the_badge_and_returning_brings_it_back():
+    r = _FakeRedis()
+    t = [1000.0]
+    with patch.object(collab, "_sync_redis", return_value=r), patch.object(collab.time, "time", side_effect=lambda: t[0]):
+        collab.here("vfx:a", "tab1aaaa", "Mia", "s", None, True, False, who="g:1", active=False)
+        t[0] += 60
+        collab.here("vfx:a", "tab1aaaa", "Mia", "s", None, True, False, who="g:1", active=False)  # a slow background beat
+        t[0] += 100  # longer than an active tab's 30 s, within a background one's allowance
+        assert len(collab.people("vfx:a")) == 1
+        t[0] = 1000.0 + collab.AWAY_DROP_S + 1
+        collab.here("vfx:a", "tab1aaaa", "Mia", "s", None, True, False, who="g:1", active=False)
+        assert collab.people("vfx:a") == []
+        collab.here("vfx:a", "tab1aaaa", "Mia", "s", None, True, False, who="g:1", active=True)
+        assert [p["active"] for p in collab.people("vfx:a")] == [True]

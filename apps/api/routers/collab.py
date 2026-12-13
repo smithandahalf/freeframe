@@ -43,6 +43,12 @@ router = APIRouter(tags=["collab"])
 KINDS = ("vfx", "music", "continuity", "titles", "script")
 #: A tab that hasn't said it's here for this long has gone.
 STALE_S = 30
+#: A tab in the background beats less often (browsers slow its timers to
+#: about once a minute), so it's given longer before it counts as gone.
+STALE_AWAY_S = 150
+#: Away this long (tab in the background, or nothing touched), and the
+#: badge goes; it comes back the moment they return to the page.
+AWAY_DROP_S = 15 * 60
 STREAM_MAX_S = 3600
 COLORS = ["#f97316", "#22c55e", "#3b82f6", "#a855f7", "#ec4899", "#14b8a6", "#eab308", "#ef4444", "#06b6d4", "#84cc16"]
 
@@ -92,9 +98,12 @@ def people(room: str) -> list[dict]:
             p = json.loads(raw)
         except ValueError:
             continue
-        if now - float(p.get("at") or 0) > STALE_S:
+        away = p.get("active") is False
+        if now - float(p.get("at") or 0) > (STALE_AWAY_S if away else STALE_S):
             r.hdel(_who_key(room), client)
             continue
+        if away and now - float(p.get("away_since") or now) > AWAY_DROP_S:
+            continue  # kept, so coming back is quiet; just not shown
         out.append(p)
     out.sort(key=lambda p: p.get("joined") or 0)
     return out
@@ -120,6 +129,8 @@ def here(room: str, client: str, name: str, seed: str, focus: Optional[str], gue
     entry = {"client": client, "who": who or f"c:{client}", "name": name[:80], "color": color_for(seed),
              "focus": (focus or None) and focus[:200], "active": bool(active),
              "guest": guest, "can_edit": can_edit, "at": time.time(), "joined": joined}
+    if not active:
+        entry["away_since"] = old.get("away_since") if old.get("active") is False and old.get("away_since") else time.time()
     r.hset(key, client, json.dumps(entry))
     r.expire(key, 3600)
     if not prev or old.get("focus") != entry["focus"] or old.get("active", True) != entry["active"]:
