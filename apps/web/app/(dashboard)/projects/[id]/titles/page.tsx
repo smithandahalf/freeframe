@@ -15,7 +15,7 @@ import useSWR from 'swr'
 import * as Popover from '@radix-ui/react-popover'
 import * as Dialog from '@radix-ui/react-dialog'
 import {
-  AlertTriangle, ArrowDown, ArrowLeft, ArrowUp, Check, ChevronDown, Download, Film, History, Loader2, Palette,
+  AlertTriangle, ArrowDown, ArrowLeft, ArrowUp, Check, ChevronDown, Download, Film, History, ImageDown, Loader2, Palette,
   Play, Plus, Printer, Redo2, RotateCcw, Shuffle, Sparkles, Trash2, Undo2, Wand2, X,
 } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
@@ -892,8 +892,7 @@ function CardPreview({
     drawCard(c.getContext('2d')!, c.width, c.height, look, item)
   }, [look, item, fontTick])
   return (
-    <div className="relative aspect-video w-full bg-black">
-      <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,#1f2937,#000)]" />
+    <div className="group relative aspect-video w-full bg-black">
       {src && (
         <video
           ref={videoRef}
@@ -910,7 +909,143 @@ function CardPreview({
         <span className="absolute left-2 top-2 rounded bg-black/70 px-2 py-0.5 text-[11px] text-amber-300">{stillError}</span>
       )}
       <canvas ref={ref} width={1280} height={720} className="absolute inset-0 h-full w-full" />
+      <StillExport
+        withPicture={!!still && ready}
+        overBlack={!still}
+        render={async (background) => {
+          const c = document.createElement('canvas')
+          c.width = 1920
+          c.height = 1080
+          const ctx = c.getContext('2d')!
+          if (background === 'black') {
+            ctx.fillStyle = '#000'
+            ctx.fillRect(0, 0, c.width, c.height)
+          } else if (background === 'picture') {
+            const shown = videoRef.current
+            if (!shown || !shown.videoWidth || !src) throw new Error('The picture is still loading')
+            // HLS plays from memory and can be drawn as is; a direct file
+            // is fetched again with CORS so the canvas can be saved.
+            const v = src.includes('.m3u8') ? shown : await corsFrame(src, shown.currentTime)
+            // Cover the frame, as the preview does.
+            const scale = Math.max(c.width / v.videoWidth, c.height / v.videoHeight)
+            const dw = v.videoWidth * scale
+            const dh = v.videoHeight * scale
+            ctx.fillStyle = '#000'
+            ctx.fillRect(0, 0, c.width, c.height)
+            ctx.drawImage(v, (c.width - dw) / 2, (c.height - dh) / 2, dw, dh)
+          }
+          await fontsReady([look])
+          // drawCard clears first: draw the card on its own layer, then on top.
+          const card = document.createElement('canvas')
+          card.width = c.width
+          card.height = c.height
+          drawCard(card.getContext('2d')!, card.width, card.height, look, item)
+          ctx.drawImage(card, 0, 0)
+          try {
+            return await canvasBlob(c)
+          } catch {
+            throw new Error("The browser won't export this picture (the video is from another site without permission)")
+          }
+        }}
+        name={[item.role, item.names[0]].filter(Boolean).join(' - ') || 'Title'}
+      />
     </div>
+  )
+}
+
+/** One frame of a video file, loaded with CORS so a canvas holding it can
+ *  still be saved (the storage allows the app's own address). */
+function corsFrame(src: string, t: number): Promise<HTMLVideoElement> {
+  return new Promise((resolve, reject) => {
+    const v = document.createElement('video')
+    v.crossOrigin = 'anonymous'
+    v.muted = true
+    v.preload = 'auto'
+    const fail = () => reject(new Error("Couldn't load the picture for export (open FreeFrame at its usual address and try again)"))
+    const timer = setTimeout(fail, 20000)
+    v.addEventListener('error', () => {
+      clearTimeout(timer)
+      fail()
+    }, { once: true })
+    v.addEventListener('loadedmetadata', () => {
+      v.currentTime = Math.min(t, Math.max(0, v.duration - 0.05))
+    }, { once: true })
+    v.addEventListener('seeked', () => {
+      clearTimeout(timer)
+      resolve(v)
+    }, { once: true })
+    v.src = src
+  })
+}
+
+/** Save the card as it looks in the preview: on a transparent background
+ *  (to lay over picture in the edit), over black, or over the picture. */
+function StillExport({
+  withPicture,
+  overBlack,
+  render,
+  name,
+}: {
+  withPicture: boolean
+  overBlack: boolean
+  render: (background: 'transparent' | 'black' | 'picture') => Promise<Blob>
+  name: string
+}) {
+  const [busy, setBusy] = React.useState(false)
+  const [error, setError] = React.useState<string | null>(null)
+  const [open, setOpen] = React.useState(false)
+  const go = async (background: 'transparent' | 'black' | 'picture') => {
+    setBusy(true)
+    setError(null)
+    try {
+      const blob = await render(background)
+      const suffix = background === 'transparent' ? ' (transparent)' : background === 'black' ? ' (over black)' : ' (over picture)'
+      downloadBlob(blob, `${safeName(name)}${suffix}.png`)
+      setOpen(false)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't export that")
+    } finally {
+      setBusy(false)
+    }
+  }
+  const item = 'flex w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-text-primary hover:bg-white/5 disabled:opacity-50'
+  return (
+    <Popover.Root open={open} onOpenChange={(o) => !busy && setOpen(o)}>
+      <Popover.Trigger asChild>
+        <button
+          type="button"
+          className="absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-md bg-black/60 px-2 py-1 text-[11px] text-white/85 opacity-80 backdrop-blur hover:bg-black/80 hover:opacity-100 group-hover:opacity-100"
+          title="Save this card as an image"
+        >
+          <ImageDown className="h-3.5 w-3.5" /> Export still
+        </button>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content align="end" sideOffset={6} className="z-50 w-64 rounded-xl border border-white/10 bg-[#1a1a1f] p-1.5 shadow-2xl">
+          <button type="button" className={item} disabled={busy} onClick={() => go('transparent')}>
+            <span>
+              Transparent PNG
+              <span className="block text-[11px] text-text-tertiary">Just the title, 1920×1080, to lay over picture</span>
+            </span>
+          </button>
+          <button
+            type="button"
+            className={item}
+            disabled={busy || (!withPicture && !overBlack)}
+            onClick={() => go(overBlack ? 'black' : 'picture')}
+          >
+            <span>
+              {overBlack ? 'Over black' : 'With the picture'}
+              <span className="block text-[11px] text-text-tertiary">
+                {overBlack ? 'Pick a cut below to export over its picture' : withPicture ? 'The frame shown, as it looks here' : 'Waiting for the picture to load'}
+              </span>
+            </span>
+          </button>
+          {busy && <p className="px-2.5 py-1 text-[11px] text-text-tertiary"><Loader2 className="mr-1 inline h-3 w-3 animate-spin" />Saving…</p>}
+          {error && <p className="px-2.5 py-1 text-[11px] text-status-error">{error}</p>}
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
   )
 }
 
