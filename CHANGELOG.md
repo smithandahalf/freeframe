@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- VFX pulls (fork): with the AAF exported with its video tracks, each VFX ID is matched to the clip(s) under it and their source timecode; Pulls saves a CMX3600 pull EDL (handles, VFX ID locators, clip and source file names) or an Excel pull list, for all shots, one vendor or chosen shots, in cut or source order.
 - Update now shows a progress bar (fork): each step of the update, moving through the rebuild against how long the last one took, then restarting, then done or stopped.
 - Ready-made VFX shot previews for tracker links (fork): once the picture sync is confirmed on the VFX tracker, every visible shot is rendered as a short clip in the background, kept up to date when the sync, handles or hidden shots change, and cleared when a new AAF goes up.
 - Tracker exports (fork): the VFX list, music cue sheet and continuity export to Excel with a thumbnail on each row, or as a FileMaker package (FMPXMLRESULT, the stills and import steps). Tracker links can export what they show.

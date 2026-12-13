@@ -11,7 +11,7 @@ import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import useSWR from 'swr'
 import * as Popover from '@radix-ui/react-popover'
-import { ArrowLeft, Columns3, Download, Eye, EyeOff, Play, Plus, Printer, Trash2 } from 'lucide-react'
+import { ArrowLeft, Columns3, Download, Eye, EyeOff, Play, Plus, Printer, Scissors, Trash2 } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import { effectiveProjectRole } from '@/lib/project-role'
 import { useAuthStore } from '@/stores/auth-store'
@@ -114,6 +114,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
     setPreview(i)
   }
   const [error, setError] = React.useState<string | null>(null)
+  const [pullsOpen, setPullsOpen] = React.useState(false)
   const imp = list?.import ?? null
   const fps = imp?.fps || 24
   const defaultHandles = list?.handles ?? 8
@@ -374,6 +375,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
 
   return (
     <div className="ff-cue-sheet absolute inset-0 flex flex-col bg-bg-primary print:static print:block">
+      <PullsDialog open={pullsOpen} onOpenChange={setPullsOpen} assetId={assetId} shots={list?.shots ?? []} />
       <div className="mx-auto flex min-h-0 w-full max-w-[1600px] flex-1 flex-col px-6 py-5 print:block">
         <div className="mb-4 flex flex-wrap items-center gap-3 print:hidden">
           <Link href={viewerHref} className="inline-flex items-center gap-1.5 text-sm text-text-secondary hover:text-text-primary">
@@ -404,6 +406,11 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
                 <Download className="mr-1.5 h-3.5 w-3.5" /> CSV
               </Button>
               {!cutId && <ExportMenu run={(format, thumbs) => exportAsset(assetId, 'vfx', format, thumbs)} />}
+              {!cutId && (
+                <Button variant="secondary" size="sm" onClick={() => setPullsOpen(true)} title="Source frames for each shot, as an EDL or pull list">
+                  <Scissors className="mr-1.5 h-3.5 w-3.5" /> Pulls
+                </Button>
+              )}
               <Button variant="secondary" size="sm" onClick={() => window.print()}>
                 <Printer className="mr-1.5 h-3.5 w-3.5" /> Print / PDF
               </Button>

@@ -1,0 +1,162 @@
+"""VFX pulls (fork): which source frames each VFX shot needs, as a CMX3600
+EDL and a pull list.
+
+For each shot (a SubCap on the VFX track), the picture under it is the
+topmost clip on the other picture tracks at each frame. A shot over a cut
+becomes one event per clip. Each event's source timecode comes from the AAF
+(see aaf_import.resolve_source); the shot's handles are added before its
+first event and after its last, to source and record alike. Speed changes
+and other effects are flagged, not guessed.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import Optional
+
+from .aaf_import import timecode
+
+
+@dataclass
+class PullEvent:
+    shot_id: str
+    part: int
+    parts: int
+    clip: str
+    tape: str
+    file: str
+    src_in: Optional[int]
+    src_out: Optional[int]
+    src_fps: int
+    rec_in: int
+    rec_out: int
+    handles_head: int
+    handles_tail: int
+    speed: float
+    effects: list = field(default_factory=list)
+    vendor: str = ""
+    track: str = ""
+
+    @property
+    def frames(self) -> int:
+        return self.rec_out - self.rec_in
+
+
+def _track_order(tracks: list[dict]) -> dict[str, int]:
+    """Picture tracks bottom (V1) to top, as the AAF lists them."""
+    return {t["name"]: i for i, t in enumerate(t for t in tracks if t.get("kind") == "picture")}
+
+
+def under(picture: list[dict], a: int, b: int, skip: set[str], order: dict[str, int]) -> list[tuple[int, int, dict]]:
+    """(from, to, clip) for what's seen between record frames a and b: the
+    topmost clip at each frame, from tracks other than `skip`."""
+    pieces = [p for p in picture if p["track"] not in skip and p["out"] > a and p["in"] < b]
+    if not pieces:
+        return []
+    edges = sorted({a, b, *(max(a, p["in"]) for p in pieces), *(min(b, p["out"]) for p in pieces)})
+    out: list[tuple[int, int, dict]] = []
+    for x, y in zip(edges, edges[1:]):
+        live = [p for p in pieces if p["in"] <= x < p["out"]]
+        if not live:
+            continue
+        top = max(live, key=lambda p: order.get(p["track"], -1))
+        if out and out[-1][2] is top and out[-1][1] == x:
+            out[-1] = (out[-1][0], y, top)
+        else:
+            out.append((x, y, top))
+    return out
+
+
+def build_pulls(shots: list[dict], picture: list[dict], tracks: list[dict], vfx_tracks: list[str],
+                default_handles: int) -> list[PullEvent]:
+    order = _track_order(tracks)
+    skip = set(vfx_tracks)
+    events: list[PullEvent] = []
+    for s in shots:
+        a, b = int(s["record_in"]), int(s["record_out"])
+        h = default_handles if s.get("handles") is None else int(s["handles"])
+        parts = under(picture, a, b, skip, order)
+        for n, (x, y, p) in enumerate(parts):
+            head = h if n == 0 else 0
+            tail = h if n == len(parts) - 1 else 0
+            # 0.0: an effect changes the speed by an amount the AAF didn't say.
+            speed = 1.0 if p.get("speed") is None else float(p["speed"])
+            src = p.get("src")
+            if src is not None:
+                s_in = int(src) + int(round((x - p["in"]) * (speed or 1.0)))
+                s_out = s_in + int(round((y - x) * (speed or 1.0)))
+                s_in -= int(round(head * (speed or 1.0)))
+                s_out += int(round(tail * (speed or 1.0)))
+            else:
+                s_in = s_out = None
+            events.append(PullEvent(
+                shot_id=s.get("shot_id") or "", part=n + 1, parts=len(parts),
+                clip=p.get("clip") or "", tape=p.get("tape") or "", file=p.get("file") or "",
+                src_in=s_in, src_out=s_out, src_fps=int(p.get("src_fps") or 24),
+                rec_in=x - head, rec_out=y + tail, handles_head=head, handles_tail=tail,
+                speed=speed, effects=list(p.get("effects") or []), vendor=s.get("vendor") or "", track=p["track"],
+            ))
+    return events
+
+
+def reel_name(tape: str, used: dict[str, str]) -> str:
+    """A CMX3600 reel: eight characters, letters and digits. The full name
+    goes in the event's comments; different tapes never share a short name."""
+    if tape in used:
+        return used[tape]
+    base = re.sub(r"\.[A-Za-z0-9]{2,4}$", "", tape)
+    short = re.sub(r"[^A-Za-z0-9]", "", base).upper()[:8] or "AX"
+    taken = set(used.values())
+    cand, n = short, 1
+    while cand in taken:
+        n += 1
+        cand = f"{short[:8 - len(str(n))]}{n}"
+    used[tape] = cand
+    return cand
+
+
+def to_edl(title: str, events: list[PullEvent], fps: int, sort: str = "record") -> str:
+    """CMX3600, one event per clip of each shot, with the VFX ID as the
+    locator and in the comments, and the full clip and source names."""
+    if sort == "source":
+        events = sorted(events, key=lambda e: (e.tape, e.src_in if e.src_in is not None else 0))
+    reels: dict[str, str] = {}
+    lines = [f"TITLE: {re.sub(r'[^ -~]', '', title)[:70]}", "FCM: NON-DROP FRAME", ""]
+    n = 0
+    for e in events:
+        if e.src_in is None:
+            continue
+        n += 1
+        reel = reel_name(e.tape, reels)
+        sfps = e.src_fps or fps
+        lines.append(f"{n:03d}  {reel:<8} V     C        {timecode(e.src_in, sfps)} {timecode(e.src_out, sfps)} "
+                     f"{timecode(e.rec_in, fps)} {timecode(e.rec_out, fps)}")
+        if e.speed and abs(e.speed - 1.0) > 1e-6:
+            lines.append(f"M2   {reel:<8}       {e.speed * fps:05.1f}                {timecode(e.src_in, sfps)}")
+        lines.append(f"* FROM CLIP NAME: {e.clip}")
+        if e.tape and e.tape != reel:
+            lines.append(f"* SOURCE FILE: {e.tape}")
+        loc_name = e.shot_id + (f" ({e.part} of {e.parts})" if e.parts > 1 else "")
+        lines.append(f"* LOC: {timecode(e.rec_in + e.handles_head, fps)} YELLOW  {loc_name}")
+        lines.append(f"* VFX: {loc_name}  HANDLES {e.handles_head}/{e.handles_tail}  FRAMES {e.frames}")
+        if e.effects:
+            lines.append(f"* EFFECTS: {', '.join(e.effects)}" + ("  (SPEED CHANGE: CHECK)" if e.speed == 0.0 or (e.speed and abs(e.speed - 1) > 1e-6) else ""))
+        lines.append("")
+    return "\r\n".join(lines) + "\r\n"
+
+
+def pull_rows(events: list[PullEvent], fps: int) -> tuple[list[str], list[list]]:
+    cols = ["VFX ID", "Part", "Vendor", "Clip", "Tape / source", "Source in (with handles)", "Source out",
+            "Record in", "Record out", "Handles", "Frames", "Speed", "Effects", "Track"]
+    rows = []
+    for e in events:
+        sf = e.src_fps or fps
+        rows.append([
+            e.shot_id, f"{e.part} of {e.parts}" if e.parts > 1 else "", e.vendor, e.clip, e.tape,
+            timecode(e.src_in, sf) if e.src_in is not None else "not in AAF",
+            timecode(e.src_out, sf) if e.src_out is not None else "",
+            timecode(e.rec_in, fps), timecode(e.rec_out, fps), f"{e.handles_head}/{e.handles_tail}", e.frames,
+            "check" if e.speed == 0.0 else ("" if abs(e.speed - 1.0) < 1e-6 else f"{e.speed * 100:.0f}%"),
+            ", ".join(e.effects), e.track,
+        ])
+    return cols, rows

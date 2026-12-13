@@ -226,6 +226,7 @@ def _summary(imp: Optional[EditImport]) -> Optional[dict]:
         "shot_count": len(imp.shots or []),
         "updated_at": imp.updated_at.isoformat() if imp.updated_at else None,
         "frame_offset": getattr(imp, "frame_offset", None),
+        "picture_clips": len(getattr(imp, "picture", None) or []),
     }
 
 
@@ -303,6 +304,7 @@ async def import_aaf(
     imp.reels = data.reels
     imp.tracks = tracks
     imp.uses = data.uses
+    imp.picture = data.picture
     imp.shots = data.shots
     # A new export may sit differently: check the picture again.
     imp.frame_offset = None
@@ -962,3 +964,54 @@ def set_vfx_previews(
     if not body.confirm:
         vfx_previews.request(asset.id, confirm=False)
     return vfx_previews.public_state(asset.id)
+
+
+@router.get("/assets/{asset_id}/vfx/pulls")
+def vfx_pulls(
+    asset_id: uuid.UUID,
+    format: str = Query("json", pattern="^(json|edl|xlsx)$"),
+    sort: str = Query("record", pattern="^(record|source)$"),
+    keys: Optional[str] = Query(None, max_length=20000),
+    vendor: Optional[str] = Query(None, max_length=200),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """VFX pulls (fork): the source frames each shot needs, from the picture
+    under its VFX ID in the AAF. `keys`: only these rows (comma-separated);
+    `vendor`: only that vendor's shots. Hidden shots are left out."""
+    from fastapi.responses import Response
+    from ..services import tracker_export, vfx_pulls as vp
+    from ..services.s3_service import build_content_disposition
+
+    asset = _asset(db, asset_id, current_user)
+    imp = db.query(EditImport).filter(EditImport.asset_id == asset.id).first()
+    if imp is None:
+        raise HTTPException(status_code=404, detail="Import an AAF first")
+    payload = vfx_payload(db, asset)
+    fps = int(imp.fps or 24)
+    picture = list(getattr(imp, "picture", None) or [])
+    shots = [s for s in payload["shots"] if not s.get("hidden")]
+    if keys:
+        want = set(keys.split(","))
+        shots = [s for s in shots if s["key"] in want]
+    if vendor:
+        shots = [s for s in shots if (s.get("vendor") or "").strip().lower() == vendor.strip().lower()]
+    vfx_tracks = [t["name"] for t in imp.tracks if t.get("vfx")]
+    events = vp.build_pulls(shots, picture, imp.tracks or [], vfx_tracks, int(payload.get("handles") or 8))
+    missing = sorted({s["shot_id"] for s in shots} - {e.shot_id for e in events if e.src_in is not None})
+    base = f"{asset.name} VFX pulls" + (f" {vendor}" if vendor else "")
+    if format == "json":
+        cols, rows = vp.pull_rows(events, fps)
+        return {"has_picture": bool(picture), "shots": len(shots), "events": len(events),
+                "missing": missing, "columns": cols, "rows": rows}
+    if not picture:
+        raise HTTPException(status_code=409, detail="This AAF has no picture tracks. Export it again with the video tracks on (Link to media is fine).")
+    if format == "edl":
+        text = vp.to_edl(base, events, fps, sort)
+        return Response(content=text.encode("ascii", "replace"), media_type="text/plain",
+                        headers={"Content-Disposition": build_content_disposition(f"{tracker_export.safe_name(base)}.edl")})
+    cols, rows = vp.pull_rows(sorted(events, key=lambda e: (e.tape, e.src_in or 0)) if sort == "source" else events, fps)
+    table = tracker_export.Table(base, cols, rows)
+    return Response(content=tracker_export.to_xlsx(table, f"{len(events)} events · {len(shots)} shots"),
+                    media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": build_content_disposition(f"{tracker_export.safe_name(base)}.xlsx")})
