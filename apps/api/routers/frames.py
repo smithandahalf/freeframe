@@ -123,6 +123,19 @@ def get_frame(
 def frame_url(asset, media_file, t: float) -> dict:
     """{"url"} of a JPEG of the frame at `t` (grabbed once, then cached).
     Shared with tracker links (fork)."""
+    return {"url": generate_presigned_get_url(frame_key(asset, media_file, t))}
+
+
+def frame_bytes(asset, media_file, t: float) -> bytes:
+    """The JPEG itself, for exports (fork)."""
+    from ..config import settings
+    from ..services.s3_service import get_s3_client
+    key = frame_key(asset, media_file, t)
+    return get_s3_client().get_object(Bucket=settings.s3_bucket, Key=key)["Body"].read()
+
+
+def frame_key(asset, media_file, t: float) -> str:
+    """The storage key of the frame at `t`, grabbing it first if needed."""
     if asset.asset_type != AssetType.video:
         raise HTTPException(status_code=400, detail="Frames exist only for video")
     if media_file.duration_seconds:
@@ -157,4 +170,4 @@ def frame_url(asset, media_file, t: float) -> dict:
             raise HTTPException(status_code=502, detail="Could not grab that frame")
         put_object(key, data, content_type="image/jpeg")
         _trim_frames(prefix)
-    return {"url": generate_presigned_get_url(key)}
+    return key

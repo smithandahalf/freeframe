@@ -183,6 +183,7 @@ function LinkCard({
           {toggle('include_vfx', 'VFX list', link.include_vfx)}
           {toggle('include_music', 'Music cue sheet', link.include_music)}
           {toggle('include_titles', 'Titles & credits', link.include_titles)}
+          {toggle('include_continuity', 'Continuity', !!link.include_continuity)}
           <select value={link.asset_id ?? ''} onChange={(e) => onChange(e.target.value ? { asset_id: e.target.value } : { latest_cut: true })}
             className="mt-1 w-full rounded-md border border-border bg-bg-tertiary px-2 py-1.5 text-xs text-text-primary">
             <option value="">Cut: always the newest AAF import</option>

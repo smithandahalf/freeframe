@@ -48,3 +48,7 @@ pyyaml==6.0.4
 # Reads Avid AAF exports for the music cue sheet and VFX list (fork):
 # services/aaf_import.py. Pure Python, MIT.
 pyaaf2==1.7.1
+# Tracker exports to Excel with a thumbnail per row (fork):
+# services/tracker_export.py. Pillow sizes the stills openpyxl embeds.
+openpyxl==3.1.5
+pillow==11.3.0

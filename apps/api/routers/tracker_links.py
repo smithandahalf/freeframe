@@ -60,6 +60,7 @@ def _link_body(link: TrackerLink, asset_name: str | None = None) -> dict:
         "id": str(link.id), "token": link.token, "title": link.title,
         "asset_id": str(link.asset_id) if link.asset_id else None, "asset_name": asset_name,
         "include_vfx": link.include_vfx, "include_music": link.include_music, "include_titles": link.include_titles,
+        "include_continuity": bool(getattr(link, "include_continuity", False)),
         "show_notes": link.show_notes, "allow_history": link.allow_history,
         "allow_previews": bool(getattr(link, "allow_previews", False)),
         "has_password": bool(link.view_password_hash), "edit_enabled": link.edit_enabled,
@@ -80,6 +81,7 @@ class LinkIn(BaseModel):
     include_vfx: Optional[bool] = None
     include_music: Optional[bool] = None
     include_titles: Optional[bool] = None
+    include_continuity: Optional[bool] = None
     show_notes: Optional[bool] = None
     allow_history: Optional[bool] = None
     allow_previews: Optional[bool] = None
@@ -92,8 +94,8 @@ class LinkIn(BaseModel):
 
 
 def _apply(db: Session, link: TrackerLink, body: LinkIn) -> None:
-    for f in ("title", "include_vfx", "include_music", "include_titles", "show_notes", "allow_history", "allow_previews",
-              "edit_enabled", "enabled", "expires_at"):
+    for f in ("title", "include_vfx", "include_music", "include_titles", "include_continuity", "show_notes", "allow_history",
+              "allow_previews", "edit_enabled", "enabled", "expires_at"):
         v = getattr(body, f)
         if v is not None:
             setattr(link, f, v.strip() if isinstance(v, str) else v)
@@ -143,7 +145,7 @@ def create_link(
     require_project_role(db, project_id, current_user, ProjectRole.editor)
     link = TrackerLink(
         project_id=project_id, token=secrets.token_urlsafe(24), title="Trackers",
-        include_vfx=True, include_music=True, include_titles=False, show_notes=False, allow_history=False, allow_previews=False,
+        include_vfx=True, include_music=True, include_titles=False, include_continuity=False, show_notes=False, allow_history=False, allow_previews=False,
         edit_enabled=False, enabled=True, created_by=current_user.id,
     )
     _apply(db, link, body)
@@ -381,7 +383,8 @@ def link_info(token: str, db: Session = Depends(get_db), x_tracker_session: Opti
     locked = bool(link.view_password_hash) and me is None
     return {
         "title": link.title, "project_name": getattr(project, "name", "") or "",
-        "tabs": [t for t, on in (("vfx", link.include_vfx), ("music", link.include_music), ("titles", link.include_titles)) if on],
+        "tabs": [t for t, on in (("vfx", link.include_vfx), ("music", link.include_music), ("titles", link.include_titles),
+                                         ("continuity", bool(getattr(link, "include_continuity", False)))) if on],
         "requires_password": locked, "edit_enabled": link.edit_enabled, "allow_history": link.allow_history,
         "allow_previews": bool(getattr(link, "allow_previews", False)) and link.include_vfx,
         "cut": None if locked or asset is None else {"asset_id": str(asset.id), "name": asset.name},
@@ -443,6 +446,31 @@ def link_cues(token: str, db: Session = Depends(get_db), x_tracker_session: Opti
     if asset is None:
         return {"import": None, "cues": [], "hidden": []}
     return _strip_cues(editorial.cue_payload(db, asset), _private(link, me))
+
+
+def link_continuity_body(db: Session, asset: Asset, private: bool) -> dict:
+    """The cut's continuity as a link shows it: read only; notes only
+    where the link shows notes."""
+    from ..models.continuity import ContinuityDoc
+    from . import continuity
+
+    doc = db.query(ContinuityDoc).filter(ContinuityDoc.asset_id == asset.id).first()
+    body = continuity._body(db, asset, doc if isinstance(doc, ContinuityDoc) else None)
+    if not private:
+        body["rows"] = [{**r, "edit": {k: v for k, v in (r.get("edit") or {}).items() if k != "notes"}} for r in body["rows"]]
+    body.update(can_build=False, ai=False, compared_to=None, missing=None if body["rows"] else body.get("missing"))
+    return body
+
+
+@router.get("/tl/{token}/continuity")
+def link_continuity(token: str, db: Session = Depends(get_db), x_tracker_session: Optional[str] = Header(default=None)):
+    link, me = _viewer(db, token, x_tracker_session)
+    if not getattr(link, "include_continuity", False):
+        raise HTTPException(status_code=404, detail="Not on this link")
+    asset = _cut_asset(db, link)
+    if asset is None:
+        return {"rows": [], "import": None, "scripts": [], "built_at": None}
+    return link_continuity_body(db, asset, _private(link, me))
 
 
 @router.get("/tl/{token}/titles")

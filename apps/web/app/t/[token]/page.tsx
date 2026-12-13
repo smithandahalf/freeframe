@@ -9,6 +9,9 @@
 import * as React from 'react'
 import { Download, History, Loader2, Lock, Pencil, Play, Plus, Trash2 } from 'lucide-react'
 import { ShotPreview } from '@/components/editorial/shot-preview'
+import { ContinuitySummary, ContinuityTable, type Doc as ContinuityDoc } from '@/components/editorial/continuity-table'
+import { ExportMenu } from '@/components/editorial/export-menu'
+import { exportLink } from '@/lib/tracker-export'
 import { duration, frameToSeconds, LICENCES, timecode, USAGES } from '@/lib/cue-sheet'
 import { VFX_STATUSES, shotFrames, statusStyle, type VfxList, type VfxShot } from '@/lib/vfx'
 import type { CueSheet, Cue } from '@/lib/cue-sheet'
@@ -20,7 +23,7 @@ import { cn } from '@/lib/utils'
 type Info = {
   title: string
   project_name: string
-  tabs: ('vfx' | 'music' | 'titles')[]
+  tabs: ('vfx' | 'music' | 'titles' | 'continuity')[]
   requires_password: boolean
   edit_enabled: boolean
   allow_history: boolean
@@ -30,7 +33,7 @@ type Info = {
 }
 type Cut = { id: string; asset_name: string; file_name: string; created_at: string | null }
 
-const TAB_LABEL = { vfx: 'VFX', music: 'Music', titles: 'Titles & credits' } as const
+const TAB_LABEL = { vfx: 'VFX', music: 'Music', titles: 'Titles & credits', continuity: 'Continuity' } as const
 const cell = 'w-full rounded-md border border-transparent bg-transparent px-2 py-1 text-sm text-text-primary outline-none hover:border-border focus:border-accent focus:bg-bg-secondary'
 
 export default function TrackerLinkPage({ params }: { params: Promise<{ token: string }> }) {
@@ -137,6 +140,8 @@ export default function TrackerLinkPage({ params }: { params: Promise<{ token: s
           <MusicTab key={`m${cut}${reload}`} token={token} cut={cut} canEdit={canEdit} />
         ) : tab === 'titles' ? (
           <TitlesTab key={`t${reload}`} token={token} canEdit={!!info.me?.can_edit} />
+        ) : tab === 'continuity' ? (
+          <ContinuityTab key={`c${reload}`} token={token} />
         ) : null}
         {cut && <p className="mt-3 text-xs text-amber-300">An older cut: read only.</p>}
       </main>
@@ -319,6 +324,7 @@ function VfxTab({ token, cut, canEdit, previews }: { token: string; cut: string 
         ], 'VFX.csv')} className="inline-flex items-center gap-1 text-xs text-accent hover:underline">
           <Download className="h-3 w-3" /> CSV
         </button>
+        {!cut && <ExportMenu compact run={(format, thumbs) => exportLink(token, 'vfx', format, thumbs)} />}
       </div>
       {saveError && <p className="mb-2 text-sm text-status-error">{saveError}</p>}
       <Table head={['', 'Shot', 'In', 'Frames', 'Status', 'Vendor', 'Due', 'Description', ...(showNotes ? ['Notes'] : []), ...columns.map((c) => c.label)]}>
@@ -500,6 +506,7 @@ function MusicTab({ token, cut, canEdit }: { token: string; cut: string | null; 
         ], 'Cue sheet.csv')} className="inline-flex items-center gap-1 text-xs text-accent hover:underline">
           <Download className="h-3 w-3" /> CSV
         </button>
+        {!cut && <ExportMenu compact run={(format, thumbs) => exportLink(token, 'music', format, thumbs)} />}
       </div>
       {saveError && <p className="mb-2 text-sm text-status-error">{saveError}</p>}
       <Table head={['Cue', 'Title', 'Composer', 'Publisher', 'PRO', 'Usage', 'In', 'Dur.', ...(private_ ? ['Licence', 'Notes'] : [])]}>
@@ -586,6 +593,28 @@ function TitlesTab({ token, canEdit }: { token: string; canEdit: boolean }) {
         </section>
       ))}
       {canEdit && <p className="text-xs text-text-tertiary">Several names in one credit: separate them with commas.</p>}
+    </div>
+  )
+}
+
+
+function ContinuityTab({ token }: { token: string }) {
+  const { data: doc, error } = useLinkData<ContinuityDoc>(token, '/continuity')
+  const [hideOmitted, setHideOmitted] = React.useState(false)
+  if (error) return <p className="text-sm text-status-error">{error}</p>
+  if (!doc) return <p className="text-sm text-text-tertiary">Loading…</p>
+  if (!doc.rows?.length) return <p className="text-sm text-text-tertiary">No continuity yet.</p>
+  return (
+    <div className="flex flex-col">
+      <div className="mb-1 flex flex-wrap items-center gap-3">
+        <div className="flex-1"><ContinuitySummary doc={doc} /></div>
+        <label className="flex items-center gap-1.5 text-xs text-text-secondary">
+          <input type="checkbox" className="accent-[var(--accent)]" checked={hideOmitted} onChange={(e) => setHideOmitted(e.target.checked)} />
+          Hide omitted
+        </label>
+        <ExportMenu compact run={(format, thumbs) => exportLink(token, 'continuity', format, thumbs)} />
+      </div>
+      <ContinuityTable doc={doc} canEdit={false} hideOmitted={hideOmitted} />
     </div>
   )
 }
