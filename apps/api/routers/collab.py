@@ -43,6 +43,12 @@ router = APIRouter(tags=["collab"])
 KINDS = ("vfx", "music", "continuity", "titles", "script")
 #: A tab that hasn't said it's here for this long has gone.
 STALE_S = 30
+#: A tab in the background beats less often (browsers slow its timers to
+#: about once a minute), so it's given longer before it counts as gone.
+STALE_AWAY_S = 150
+#: Away this long (tab in the background, or nothing touched), and the
+#: badge goes; it comes back the moment they return to the page.
+AWAY_DROP_S = 15 * 60
 STREAM_MAX_S = 3600
 COLORS = ["#f97316", "#22c55e", "#3b82f6", "#a855f7", "#ec4899", "#14b8a6", "#eab308", "#ef4444", "#06b6d4", "#84cc16"]
 
@@ -92,9 +98,12 @@ def people(room: str) -> list[dict]:
             p = json.loads(raw)
         except ValueError:
             continue
-        if now - float(p.get("at") or 0) > STALE_S:
+        away = p.get("active") is False
+        if now - float(p.get("at") or 0) > (STALE_AWAY_S if away else STALE_S):
             r.hdel(_who_key(room), client)
             continue
+        if away and now - float(p.get("away_since") or now) > AWAY_DROP_S:
+            continue  # kept, so coming back is quiet; just not shown
         out.append(p)
     out.sort(key=lambda p: p.get("joined") or 0)
     return out
@@ -107,17 +116,54 @@ def _announce(room: str) -> None:
         log.debug("collab presence publish failed", exc_info=True)
 
 
-def here(room: str, client: str, name: str, seed: str, focus: Optional[str], guest: bool, can_edit: bool) -> None:
+def here(room: str, client: str, name: str, seed: str, focus: Optional[str], guest: bool, can_edit: bool,
+         who: Optional[str] = None, active: bool = True) -> None:
+    """Note a tab as here. `who` is the person behind it (the same for each
+    of their tabs, so pages show them once); `active`, whether they're on the
+    tab now (it's in front and they've done something lately)."""
     r = _sync_redis()
     key = _who_key(room)
     prev = r.hget(key, client)
-    joined = json.loads(prev).get("joined") if prev else time.time()
-    entry = {"client": client, "name": name[:80], "color": color_for(seed), "focus": (focus or None) and focus[:200],
+    old = json.loads(prev) if prev else {}
+    joined = old.get("joined") or time.time()
+    entry = {"client": client, "who": who or f"c:{client}", "name": name[:80], "color": color_for(seed),
+             "focus": (focus or None) and focus[:200], "active": bool(active),
              "guest": guest, "can_edit": can_edit, "at": time.time(), "joined": joined}
+    if not active:
+        entry["away_since"] = old.get("away_since") if old.get("active") is False and old.get("away_since") else time.time()
     r.hset(key, client, json.dumps(entry))
     r.expire(key, 3600)
-    if not prev or json.loads(prev).get("focus") != entry["focus"]:
+    if not prev or old.get("focus") != entry["focus"] or old.get("active", True) != entry["active"]:
         _announce(room)
+
+
+def project_owner(db: Session, project_id) -> Optional[dict]:
+    """The project's owner as a presence badge: shown on its tracker pages
+    whether or not they're there (greyed when not)."""
+    try:
+        from ..models.project import Project, ProjectMember
+        row = (db.query(User).join(ProjectMember, ProjectMember.user_id == User.id)
+               .filter(ProjectMember.project_id == project_id, ProjectMember.role == ProjectRole.owner,
+                       ProjectMember.deleted_at.is_(None))
+               .order_by(ProjectMember.invited_at).first())
+        if row is None:
+            proj = db.query(Project).filter(Project.id == project_id).first()
+            row = db.query(User).filter(User.id == proj.created_by).first() if proj is not None else None
+        if row is None or not isinstance(getattr(row, "id", None), uuid.UUID):
+            return None
+        return {"who": f"u:{row.id}", "name": (row.name or row.email or "Owner")[:80], "color": color_for(str(row.id))}
+    except Exception:  # noqa: BLE001 - the badge is a nicety
+        return None
+
+
+def guest_who(me, session: Optional[str], client: str) -> str:
+    """A guest is the same person in every tab: by their name on the link,
+    else by their browser's link session, else just this tab."""
+    if me is not None:
+        return f"g:{me.id}"
+    if session:
+        return "s:" + hashlib.sha1(session.encode()).hexdigest()[:16]
+    return f"c:{client}"
 
 
 def leave(room: str, client: str) -> None:
@@ -225,6 +271,8 @@ class Presence(BaseModel):
     asset_id: Optional[uuid.UUID] = None
     #: The cell they're in ("<row>:<column>"), or None.
     focus: Optional[str] = Field(default=None, max_length=200)
+    #: On the tab now (in front, and they've done something lately).
+    active: bool = True
 
 
 @router.post("/collab/{kind}/{project_id}/presence")
@@ -236,9 +284,10 @@ def member_presence(
     member = require_project_role(db, project_id, current_user, ProjectRole.viewer)
     role = getattr(getattr(member, "role", None), "value", getattr(member, "role", ""))
     try:
+        who = f"u:{current_user.id}"
         here(room, _client(body.client), current_user.name or current_user.email, str(current_user.id), body.focus,
-             guest=False, can_edit=role in ("owner", "editor"))
-        return {"people": people(room)}
+             guest=False, can_edit=role in ("owner", "editor"), who=who, active=body.active)
+        return {"people": people(room), "you": who, "room": room, "owner": project_owner(db, project_id)}
     except HTTPException:
         raise
     except Exception:  # noqa: BLE001 - no Redis: nobody shown, nothing broken
@@ -296,6 +345,7 @@ async def guest_stream(kind: str, token: str, client: str = Query(...), session:
 class GuestPresence(BaseModel):
     client: str = Field(min_length=6, max_length=64)
     focus: Optional[str] = Field(default=None, max_length=200)
+    active: bool = True
 
 
 @router.post("/tl/{token}/collab/{kind}/presence")
@@ -306,9 +356,11 @@ def guest_presence(
     link, me, room = _guest_room(db, token, x_tracker_session, kind)
     name = f"{me.name} (guest)" if me is not None else "Guest"
     try:
-        here(room, _client(body.client), name, str(me.id) if me is not None else body.client, body.focus,
-             guest=True, can_edit=bool(me is not None and me.can_edit and link.edit_enabled))
-        return {"people": people(room)}
+        client = _client(body.client)
+        who = guest_who(me, x_tracker_session, client)
+        here(room, client, name, str(me.id) if me is not None else who, body.focus,
+             guest=True, can_edit=bool(me is not None and me.can_edit and link.edit_enabled), who=who, active=body.active)
+        return {"people": people(room), "you": who, "room": room, "owner": project_owner(db, link.project_id)}
     except HTTPException:
         raise
     except Exception:  # noqa: BLE001

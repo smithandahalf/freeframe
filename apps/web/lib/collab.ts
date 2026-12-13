@@ -19,11 +19,60 @@ export type CollabKind = 'vfx' | 'music' | 'continuity' | 'titles' | 'script'
 
 export interface CollabPerson {
   client: string
+  /** The person behind the tab: the same for each of their tabs. */
+  who?: string
   name: string
   color: string
   focus: string | null
+  /** On the page now (it's in front and they've done something lately). */
+  active?: boolean
   guest: boolean
   can_edit: boolean
+  /** The project's owner (shown even when away). */
+  owner?: boolean
+  /** Not on the page at all (the owner, when away). */
+  away?: boolean
+  /** How many tabs they have open here. */
+  tabs?: number
+}
+
+type Owner = { who: string; name: string; color: string }
+type PresenceReply = { people?: CollabPerson[]; you?: string; room?: string; owner?: Owner | null }
+
+/** Idle after this long without a key, click or scroll. */
+const IDLE_MS = 2 * 60 * 1000
+
+/** One badge per person, however many tabs they have open: active if any
+ *  tab is, in the cell their active tab is in. You aren't shown at all.
+ *  The owner is always shown, greyed when away. */
+export function groupPeople(list: CollabPerson[], me: { client: string; you: string | null }, owner?: Owner | null): CollabPerson[] {
+  const byWho = new Map<string, CollabPerson>()
+  for (const p of list) {
+    const who = p.who ?? `c:${p.client}`
+    if (p.client === me.client || (me.you && who === me.you)) continue
+    const active = p.active !== false
+    const prev = byWho.get(who)
+    if (!prev) {
+      byWho.set(who, { ...p, who, active, tabs: 1 })
+      continue
+    }
+    const takeFocus = active && !(prev.active && prev.focus)
+    byWho.set(who, {
+      ...prev,
+      active: prev.active || active,
+      focus: takeFocus ? p.focus ?? prev.focus : prev.focus ?? (active ? p.focus : null),
+      can_edit: prev.can_edit || p.can_edit,
+      tabs: (prev.tabs ?? 1) + 1,
+    })
+  }
+  const out = Array.from(byWho.values())
+  if (owner && owner.who !== me.you) {
+    const o = byWho.get(owner.who)
+    if (o) o.owner = true
+    else out.unshift({ client: `owner:${owner.who}`, who: owner.who, name: owner.name, color: owner.color, focus: null, active: false, away: true, guest: false, can_edit: true, owner: true })
+  }
+  // The owner first, then those here now, then idle.
+  return out.sort((a, b) => Number(!!b.owner) - Number(!!a.owner) || Number(b.active !== false) - Number(a.active !== false))
 }
 
 function newClientId() {
@@ -71,6 +120,10 @@ export function useCollab({
 }) {
   const [client] = React.useState(newClientId)
   const [people, setPeople] = React.useState<CollabPerson[]>([])
+  const [you, setYou] = React.useState<string | null>(null)
+  const [owner, setOwner] = React.useState<Owner | null>(null)
+  const roomRef = React.useRef<string | null>(null)
+  const activeRef = React.useRef(true)
   const changedRef = React.useRef(onChanged)
   React.useEffect(() => {
     changedRef.current = onChanged
@@ -80,11 +133,15 @@ export function useCollab({
 
   const tell = React.useCallback(async () => {
     const focus = focusRef.current
+    const active = activeRef.current
     try {
       const r = guest
-        ? await linkFetch<{ people: CollabPerson[] }>(guest, `/collab/${kind}/presence`, { method: 'POST', body: { client, focus } })
-        : await api.post<{ people: CollabPerson[] }>(`/collab/${kind}/${projectId}/presence`, { client, asset_id: assetId ?? null, focus })
+        ? await linkFetch<PresenceReply>(guest, `/collab/${kind}/presence`, { method: 'POST', body: { client, focus, active } })
+        : await api.post<PresenceReply>(`/collab/${kind}/${projectId}/presence`, { client, asset_id: assetId ?? null, focus, active })
       setPeople(r.people ?? [])
+      if (r.you) setYou(r.you)
+      if (r.room) roomRef.current = r.room
+      if (r.owner !== undefined) setOwner(r.owner ?? null)
     } catch {
       // not shown; nothing else changes
     }
@@ -143,18 +200,53 @@ export function useCollab({
     }
     const onIn = () => moved()
     const onOut = () => setTimeout(moved, 0)
+    // Here or away, like Google Docs: in front, and touched lately.
+    let lastInput = Date.now()
+    const recheck = () => {
+      const now = document.visibilityState === 'visible' && document.hasFocus() && Date.now() - lastInput < IDLE_MS
+      if (now !== activeRef.current) {
+        activeRef.current = now
+        void tell()
+      }
+    }
+    const touched = () => {
+      lastInput = Date.now()
+      if (!activeRef.current) recheck()
+    }
+    const idleCheck = setInterval(recheck, 15_000)
+    // Closing the tab: leave at once rather than when it goes quiet.
+    const bye = () => {
+      if (roomRef.current) {
+        try {
+          navigator.sendBeacon(`${API_URL}/collab/leave`, JSON.stringify({ room: roomRef.current, client }))
+        } catch {
+          // it drops off by itself shortly
+        }
+      }
+    }
     document.addEventListener('focusin', onIn)
     document.addEventListener('focusout', onOut)
+    document.addEventListener('visibilitychange', recheck)
+    window.addEventListener('focus', recheck)
+    window.addEventListener('blur', recheck)
+    window.addEventListener('pagehide', bye)
+    for (const ev of ['pointerdown', 'keydown', 'wheel', 'mousemove', 'touchstart'] as const) window.addEventListener(ev, touched, { passive: true })
     return () => {
       clearInterval(beat)
+      clearInterval(idleCheck)
       document.removeEventListener('focusin', onIn)
       document.removeEventListener('focusout', onOut)
+      document.removeEventListener('visibilitychange', recheck)
+      window.removeEventListener('focus', recheck)
+      window.removeEventListener('blur', recheck)
+      window.removeEventListener('pagehide', bye)
+      for (const ev of ['pointerdown', 'keydown', 'wheel', 'mousemove', 'touchstart'] as const) window.removeEventListener(ev, touched)
     }
-  }, [ready, tell])
+  }, [ready, tell, client])
 
   // Others' fields: their colour round the field, their name on it.
-  const others = people.filter((p) => p.client !== client)
-  const marks = others.filter((p) => p.focus).map((p) => `${p.focus}\u0000${p.name}\u0000${p.color}`).join('\u0001')
+  const others = groupPeople(people, { client, you }, owner)
+  const marks = others.filter((p) => p.focus && !p.away).map((p) => `${p.focus}\u0000${p.name}\u0000${p.color}`).join('\u0001')
   React.useEffect(() => {
     const done: HTMLElement[] = []
     for (const m of marks ? marks.split('\u0001') : []) {

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Smarter presence on trackers and share links (fork): one badge per person however many tabs they have open (and never yourself); badges are ringed when the person is on the page now and greyed when they're away or idle, like Google Docs; hover a badge for the name and status; the project owner is always shown (with a star, greyed when not there); closing a tab removes its badge at once, and someone away for 15 minutes drops off until they come back. On a tracker link the badges sit top right, beside your own name.
 - Server version and "Update available" (fork): the account menu shows which version the server runs (the last merged pull request, e.g. FreeFrame #151, and its date); superadmins get a bar when GitHub's main has changes the server doesn't run yet, listing them, with a way to update; and anyone with a page open when the server is updated is told to reload. Settings › Instance › Users has the version, what's new, Check now and Update now together.
 - Tools on phones and iPads (fork): a Tools button on the project page when the sidebar is hidden; tighter tracker margins and a quick preview whose controls wrap on small screens.
 - Live co-writing in scripts (fork): several writers in one script at once, with avatars and each writer's colour round the line they're in; changes are sent as element operations and merged line by line on the server, and each writer's unsaved work is folded into others' newer saves.
