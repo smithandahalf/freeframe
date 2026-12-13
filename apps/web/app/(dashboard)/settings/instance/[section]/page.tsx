@@ -597,8 +597,9 @@ export default function InstancePage() {
 type UpdateState = {
   available: boolean
   pending: { requested_at: string; by: string } | false | null
-  status: { state: 'running' | 'done' | 'failed'; started_at: string; finished_at: string | null; commit: string } | null
+  status: { state: 'running' | 'done' | 'failed' | 'stalled'; started_at: string; finished_at: string | null; commit: string } | null
   log: string[]
+  progress?: { fraction: number | null; step: number | null; steps?: number; label: string } | null
   watcher_seen_at?: string | null
   watcher_recent?: boolean
 }
@@ -647,6 +648,8 @@ function UpdateNow({ behind }: { behind: boolean }) {
                     ? `Last update finished ${st.status.finished_at ? new Date(st.status.finished_at).toLocaleString() : ""} · ${st.status.commit}`
                     : st.status?.state === "failed"
                       ? "The last update stopped (the running version was left as it was). See the log."
+                      : st.status?.state === "stalled"
+                        ? "The last update stopped responding (its log hasn't moved in 30 minutes). Check the log, then try again."
                       : watcherOk
                         ? `The NAS task last checked in ${seen!.toLocaleTimeString()}.`
                         : "The NAS task hasn't checked in yet."}
@@ -681,6 +684,9 @@ function UpdateNow({ behind }: { behind: boolean }) {
           </button>
         )}
       </div>
+      {(busy || (asked && offline) || (asked && finished)) && (
+        <UpdateProgress st={st} offline={offline} />
+      )}
       {error && <p className="mt-2 text-status-error">{error}</p>}
       {showLog && (
         <pre className="mt-2 max-h-64 overflow-auto rounded bg-bg-primary p-2 text-[11px] text-text-secondary">{log.join("\n")}</pre>
@@ -697,6 +703,41 @@ function UpdateNow({ behind }: { behind: boolean }) {
           <p>Then run ./nas-update.sh once by hand so the API can see the requests folder.</p>
         </div>
       ) : null}
+    </div>
+  )
+}
+
+/** The bar under "Update this server": waiting, each step of the update,
+ *  restarting, then done (or stopped). */
+function UpdateProgress({ st, offline }: { st: UpdateState; offline: boolean }) {
+  const state = st.status?.state
+  const p = st.progress
+  const failed = state === "failed"
+  const done = state === "done" && !offline
+  const fraction = st.pending ? 0.01 : done ? 1 : offline ? Math.max(p?.fraction ?? 0.85, 0.85) : p?.fraction ?? 0.01
+  const label = st.pending
+    ? "Waiting for the NAS to pick it up"
+    : offline
+      ? "Restarting FreeFrame: this page reconnects by itself"
+      : done
+        ? `Updated${st.status?.commit ? ` to ${st.status.commit}` : ""}: reload to use the new version`
+        : failed
+          ? "Stopped: nothing was changed. See the log."
+          : p?.step && p.steps
+            ? `Step ${p.step} of ${p.steps}: ${p.label}`
+            : p?.label ?? "Starting"
+  return (
+    <div className="mt-2.5" role="status" aria-live="polite">
+      <div className="h-1.5 overflow-hidden rounded-full bg-bg-tertiary">
+        <div
+          className={`h-full rounded-full transition-[width] duration-700 ${failed ? "bg-status-error" : done ? "bg-emerald-500" : "bg-accent"} ${!done && !failed ? "animate-pulse" : ""}`}
+          style={{ width: `${Math.round((failed ? 1 : fraction) * 100)}%` }}
+        />
+      </div>
+      <p className={`mt-1 ${failed ? "text-status-error" : done ? "text-emerald-400" : "text-text-tertiary"}`}>
+        {label}
+        {!done && !failed && !st.pending && !offline && fraction > 0.02 ? ` · ${Math.round(fraction * 100)}%` : ""}
+      </p>
     </div>
   )
 }

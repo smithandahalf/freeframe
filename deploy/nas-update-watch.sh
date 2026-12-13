@@ -51,8 +51,13 @@ case "$BRANCH" in ""|*[!A-Za-z0-9._/-]*) BRANCH=main ;; esac
 mv "$DIR/request.json" "$DIR/.request.running"
 
 STARTED="$(now)"
-status() { printf '{"state":"%s","branch":"%s","started_at":"%s","finished_at":%s,"commit":"%s"}\n' \
-  "$1" "$BRANCH" "$STARTED" "$2" "$3" > "$DIR/status.json"; chmod 666 "$DIR/status.json"; }
+# How long the last good update's log was, so the page can show progress.
+EXPECT="$(sed -n 's/.*"lines":\([0-9]*\).*/\1/p' "$DIR/status.json" 2>/dev/null | head -n 1)"
+LAST_STATE="$(sed -n 's/.*"state":"\([a-z]*\)".*/\1/p' "$DIR/status.json" 2>/dev/null | head -n 1)"
+[ "$LAST_STATE" = done ] || EXPECT="$(sed -n 's/.*"expect_lines":\([0-9]*\).*/\1/p' "$DIR/status.json" 2>/dev/null | head -n 1)"
+case "$EXPECT" in ""|*[!0-9]*) EXPECT=0 ;; esac
+status() { printf '{"state":"%s","branch":"%s","started_at":"%s","finished_at":%s,"commit":"%s","expect_lines":%s,"lines":%s}\n' \
+  "$1" "$BRANCH" "$STARTED" "$2" "$3" "$EXPECT" "${4:-0}" > "$DIR/status.json"; chmod 666 "$DIR/status.json"; }
 status running null ""
 : > "$DIR/update.log"; chmod 666 "$DIR/update.log"
 
@@ -68,5 +73,5 @@ COMMIT="$(git rev-parse --short HEAD 2>/dev/null || true)"
 chown -R "$OWNER" .git 2>/dev/null || true
 git ls-files -z | xargs -0 -r chown -h "$OWNER" 2>/dev/null || true
 
-status "$STATE" "\"$(now)\"" "$COMMIT"
+status "$STATE" "\"$(now)\"" "$COMMIT" "$(wc -l < "$DIR/update.log" | tr -d ' ')"
 rm -f "$DIR/.request.running"

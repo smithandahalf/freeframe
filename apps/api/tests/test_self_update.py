@@ -29,3 +29,34 @@ def test_not_while_one_is_running(client, mock_db, auth_headers, test_user, tmp_
     test_user.is_superadmin = True
     (tmp_path / "status.json").write_text(json.dumps({"state": "running"}))
     assert client.post("/admin/update", headers=auth_headers).status_code == 409
+
+
+def test_progress_follows_the_steps_and_the_last_log_length():
+    from apps.api.routers.self_update import progress
+
+    assert progress([], None, None) is None
+    assert progress([], "running", None)["label"] == "Starting"
+    lines = ["==> Fetching origin", "x", "==> Checking out main", "==> Making the source readable", "==> Rebuilding"]
+    p = progress(lines, "running", None)
+    assert p["label"] == "Rebuilding" and p["step"] == 4 and 0.07 < p["fraction"] < 0.09
+    moved = progress(lines + ["#5 DONE"] * 100, "running", 200)
+    assert 0.45 < moved["fraction"] < 0.55
+    capped = progress(lines + ["#5 DONE"] * 500, "running", 200)
+    assert capped["fraction"] < 0.8 and capped["label"] == "Rebuilding"
+    assert progress(lines, "done", 200)["fraction"] == 1.0
+
+
+def test_a_running_update_with_a_quiet_log_counts_as_stalled(tmp_path):
+    import json
+    import os
+    import time
+    from apps.api.routers.self_update import STALL_S, status_body
+
+    (tmp_path / "status.json").write_text(json.dumps({"state": "running", "started_at": "x", "finished_at": None, "commit": ""}))
+    log = tmp_path / "update.log"
+    log.write_text("==> Rebuilding\n")
+    assert status_body(str(tmp_path))["status"]["state"] == "running"
+    old = time.time() - STALL_S - 60
+    os.utime(log, (old, old))
+    body = status_body(str(tmp_path))
+    assert body["status"]["state"] == "stalled" and body["progress"]["label"] == "Stopped responding"
