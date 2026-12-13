@@ -16,6 +16,8 @@ import { api, ApiError } from '@/lib/api'
 import { effectiveProjectRole } from '@/lib/project-role'
 import { useAuthStore } from '@/stores/auth-store'
 import { Button } from '@/components/ui/button'
+import { ExportMenu } from '@/components/editorial/export-menu'
+import { exportAsset } from '@/lib/tracker-export'
 import { ImportAafButton, TrackPicker } from '@/components/editorial/edit-import-controls'
 import { VfxThumb } from '@/components/editorial/vfx-thumb'
 import { frameToSeconds, timecode } from '@/lib/cue-sheet'
@@ -400,6 +402,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
               <Button variant="secondary" size="sm" onClick={() => downloadVfxCsv(asset?.name ?? 'vfx', { ...list!, shots })}>
                 <Download className="mr-1.5 h-3.5 w-3.5" /> CSV
               </Button>
+              {!cutId && <ExportMenu run={(format, thumbs) => exportAsset(assetId, 'vfx', format, thumbs)} />}
               <Button variant="secondary" size="sm" onClick={() => window.print()}>
                 <Printer className="mr-1.5 h-3.5 w-3.5" /> Print / PDF
               </Button>

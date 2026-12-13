@@ -11,7 +11,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from .config import settings
-from .routers import auth, users, projects, upload, events, assets, me, comments, approvals, share, share_verdicts, metadata, branding, instance_branding, notifications, admin, setup, folders, hls_proxy, instance_settings, transcripts, frames, live, views, upload_links, watch, review_copy, editorial, ai, titles, screenplays, tracker_links, self_update, continuity
+from .routers import auth, users, projects, upload, events, assets, me, comments, approvals, share, share_verdicts, metadata, branding, instance_branding, notifications, admin, setup, folders, hls_proxy, instance_settings, transcripts, frames, live, views, upload_links, watch, review_copy, editorial, ai, titles, screenplays, tracker_links, self_update, continuity, exports
 from .services.event_service import allow_streams, end_streams
 from .services.s3_service import run_startup_bucket_setup
 from .services.email_service import mail_is_configured
@@ -232,6 +232,7 @@ app.include_router(screenplays.router)
 app.include_router(tracker_links.router)
 app.include_router(self_update.router)
 app.include_router(continuity.router)
+app.include_router(exports.router)
 
 # async, so that it needs none of the threads that busy routes share.
 @app.get("/health")

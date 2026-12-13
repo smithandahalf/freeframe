@@ -16,6 +16,7 @@ export interface TrackerLink {
   include_vfx: boolean
   include_music: boolean
   include_titles: boolean
+  include_continuity?: boolean
   show_notes: boolean
   allow_history: boolean
   allow_previews: boolean
@@ -34,6 +35,7 @@ export type TrackerLinkChange = Partial<{
   include_vfx: boolean
   include_music: boolean
   include_titles: boolean
+  include_continuity: boolean
   show_notes: boolean
   allow_history: boolean
   allow_previews: boolean

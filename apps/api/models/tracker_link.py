@@ -31,6 +31,8 @@ class TrackerLink(Base):
     include_vfx: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     include_music: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     include_titles: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    #: The cut's continuity (read only on the link).
+    include_continuity: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     #: Notes, licence status and the project's own columns, for everyone.
     #: (Editors always see them.)
     show_notes: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
