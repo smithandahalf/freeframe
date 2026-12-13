@@ -330,7 +330,7 @@ export function ShotPreview({
             ;(e.currentTarget as HTMLElement | null)?.focus?.()
           }}
           style={zoomStyle(origin)}
-          className="fixed left-1/2 top-1/2 z-50 w-[min(960px,94vw)] -translate-x-1/2 -translate-y-1/2 animate-zoom-open overflow-hidden rounded-2xl border border-white/10 bg-[#141418] shadow-2xl outline-none"
+          className="fixed left-1/2 top-1/2 z-50 w-[min(960px,96vw)] max-h-[96dvh] overflow-y-auto -translate-x-1/2 -translate-y-1/2 animate-zoom-open overflow-hidden rounded-2xl border border-white/10 bg-[#141418] shadow-2xl outline-none"
         >
           <div className="flex items-center gap-3 px-4 py-2.5">
             <div className="min-w-0 flex-1">
@@ -386,7 +386,7 @@ export function ShotPreview({
             )}
           </div>
           {/* No focus boxes on these: the keys drive the player, not the buttons. */}
-          <div className="flex items-center gap-1 px-3 py-2 [&_button]:outline-none [&_button:focus-visible]:outline-none">
+          <div className="flex flex-wrap items-center gap-1 px-3 py-2 [&_button]:outline-none [&_button:focus-visible]:outline-none">
             <button type="button" className={iconBtn} onClick={onPrev} disabled={!onPrev} title="Previous shot (↑)">
               <ChevronLeft className="h-4 w-4" />
             </button>
@@ -445,7 +445,7 @@ export function ShotPreview({
               <span className={cn('w-14 text-center', nudge !== 0 && 'text-amber-300')}>Sync {nudge > 0 ? '+' : ''}{nudge}f</span>
               <button type="button" onClick={() => changeNudge(1)} className="rounded px-1 hover:bg-white/10 hover:text-text-primary">+1f</button>
             </span>}
-            <span className="ml-auto text-right font-mono text-xs text-text-tertiary">
+            <span className="ml-auto text-right font-mono text-xs text-text-tertiary max-sm:w-full">
               {Math.max(0, time - start).toFixed(1)}s / {length.toFixed(1)}s
               {shot.frames !== undefined && !simple && <span className="ml-1.5">· {shot.frames}f</span>}
               <span className="block font-sans text-[10px] uppercase tracking-wider text-text-tertiary/70">

@@ -15,7 +15,7 @@ import { cn } from '@/lib/utils'
 
 const KEY = 'ff:project-tools-open'
 
-export function ProjectToolsSection({ projectId, canEdit }: { projectId: string; canEdit: boolean }) {
+export function ProjectToolsSection({ projectId, canEdit, menu = false }: { projectId: string; canEdit: boolean; menu?: boolean }) {
   const [expanded, setExpanded] = React.useState(() => {
     try {
       return localStorage.getItem(KEY) !== '0'
@@ -61,9 +61,10 @@ export function ProjectToolsSection({ projectId, canEdit }: { projectId: string;
     { href: `${base}/scripts`, label: scripts?.length ? `Scripts (${scripts.length})` : 'Scripts', icon: FileText },
     { href: `${base}/tracker-links`, label: 'Tracker links & history', icon: Link2, show: canEdit },
   ]
+  const open = menu || expanded
   return (
-    <div className="px-3 py-2 border-t border-border">
-      <div className="w-full flex items-center justify-between px-2 mb-1">
+    <div className={cn(menu ? 'p-1' : 'px-3 py-2 border-t border-border')}>
+      {!menu && <div className="w-full flex items-center justify-between px-2 mb-1">
         <button type="button" onClick={toggle} className="text-2xs font-semibold text-text-tertiary uppercase tracking-wider">
           Tools
         </button>
@@ -75,8 +76,8 @@ export function ProjectToolsSection({ projectId, canEdit }: { projectId: string;
         >
           <ChevronDown className={cn('h-3 w-3 transition-transform', !expanded && '-rotate-90')} />
         </button>
-      </div>
-      {expanded && (
+      </div>}
+      {open && (
         <div className="space-y-0.5">
           {items
             .filter((i) => i.show !== false)
@@ -92,7 +93,8 @@ export function ProjectToolsSection({ projectId, canEdit }: { projectId: string;
                 </>
               )
               const cls = cn(
-                'w-full flex items-center gap-2 px-2 py-1.5 rounded text-sm transition-colors',
+                'w-full flex items-center gap-2 px-2 rounded text-sm transition-colors',
+                menu ? 'py-2.5' : 'py-1.5',
                 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
               )
               return i.href ? (

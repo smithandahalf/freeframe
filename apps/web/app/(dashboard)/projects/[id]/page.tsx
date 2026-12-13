@@ -23,7 +23,9 @@ import {
   ListFilter,
   Radio,
   FolderHeart,
+  Wrench,
 } from "lucide-react";
+import * as Popover from "@radix-ui/react-popover";
 import { cn, formatRelativeTime, formatBytes } from "@/lib/utils";
 import { api, ApiError } from "@/lib/api";
 import { withBasePath } from "@/lib/base-path";
@@ -1153,6 +1155,20 @@ export default function ProjectDetailPage() {
               }}
               actions={
                 <>
+                  {/* Phones and tablets: the sidebar's Tools, in a menu (fork). */}
+                  <Popover.Root>
+                    <Popover.Trigger asChild>
+                      <Button variant="secondary" size="sm" className="lg:hidden" aria-label="Tools">
+                        <Wrench className="h-4 w-4" />
+                        <span className="hidden sm:inline">Tools</span>
+                      </Button>
+                    </Popover.Trigger>
+                    <Popover.Portal>
+                      <Popover.Content align="end" sideOffset={6} className="z-50 w-72 max-w-[92vw] rounded-xl border border-white/10 bg-[#1a1a1f] shadow-2xl">
+                        <ProjectToolsSection projectId={projectId} canEdit={canSeeShareLinks} menu />
+                      </Popover.Content>
+                    </Popover.Portal>
+                  </Popover.Root>
                   <Button variant="secondary" size="sm" asChild>
                     <Link
                       href={`/projects/${projectId}/collections`}
