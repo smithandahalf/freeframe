@@ -52,9 +52,19 @@ def run_scan(db, root: str, progress=_set) -> dict:
     from ..models.sfx import SfxFile
     from ..services import sfx_library
 
+    # A folder the server can't open looks just like an empty one: say so.
+    try:
+        os.listdir(root)
+    except PermissionError:
+        raise RuntimeError(
+            "FreeFrame can't open the library folder: its permissions don't let the server read it. "
+            "In DSM, Control Panel › Shared Folder › (the folder) › Edit › Permissions, give Everyone "
+            "(or the system internal user group) Read only."
+        )
     known = {rel: (size, mtime, fid) for rel, size, mtime, fid in
              db.query(SfxFile.rel_path, SfxFile.size, SfxFile.mtime, SfxFile.id).all()}
-    files = list(sfx_library.walk(root))
+    unreadable: list[str] = []
+    files = list(sfx_library.walk(root, onerror=lambda e: unreadable.append(getattr(e, "filename", "") or str(e))))
     progress(state="running", total=len(files), done=0, added=0, changed=0, removed=0)
     added = changed = 0
     seen: set[str] = set()
@@ -86,7 +96,8 @@ def run_scan(db, root: str, progress=_set) -> dict:
     for k in range(0, len(gone), 1000):
         db.query(SfxFile).filter(SfxFile.id.in_(gone[k:k + 1000])).delete(synchronize_session=False)
     db.commit()
-    counts = {"total": len(files), "done": len(files), "added": added, "changed": changed, "removed": len(gone)}
+    counts = {"total": len(files), "done": len(files), "added": added, "changed": changed, "removed": len(gone),
+              "unreadable": len(unreadable), "unreadable_example": (unreadable[0].replace(root, "") if unreadable else None)}
     progress(state="done", finished_at=time.time(), **counts)
     return counts
 

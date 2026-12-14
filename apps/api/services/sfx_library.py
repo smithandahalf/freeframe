@@ -196,10 +196,11 @@ def describe(path: str, rel_path: str) -> dict:
     }
 
 
-def walk(root: str) -> Iterator[tuple[str, str, os.stat_result]]:
+def walk(root: str, onerror=None) -> Iterator[tuple[str, str, os.stat_result]]:
     """(full path, path under root, stat) of every sound file, skipping
-    hidden files, macOS "._" sidecars and Synology's @eaDir."""
-    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+    hidden files, macOS "._" sidecars and Synology's @eaDir. `onerror` hears
+    of each folder that couldn't be opened."""
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False, onerror=onerror):
         dirnames[:] = sorted(d for d in dirnames if not d.startswith((".", "@", "#")))
         for fn in sorted(filenames):
             if fn.startswith((".", "._")):

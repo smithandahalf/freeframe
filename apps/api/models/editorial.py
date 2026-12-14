@@ -11,7 +11,7 @@ import uuid
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, func
+from sqlalchemy import Float, Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -130,6 +130,9 @@ class MusicCue(Base):
     #: What's happening on screen while it plays (fork), for the cue sheet's
     #: scene description: typed, or filled from the cut's continuity.
     scene: Mapped[str] = mapped_column(String(500), nullable=False, default="", server_default="")
+    #: Where its thumbnail is taken, seconds into the cut (fork); None: a
+    #: second into the cue.
+    thumb_t: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
     #: The AAF gave no real music name (a mixdown or a sub-sequence).
     needs_review: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)

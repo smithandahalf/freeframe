@@ -11,6 +11,7 @@ import { CHANNELS_KEY, initials, uploadWithProgress, useChatChannels, type ChatC
 import { ensureAccessToken, getAccessToken } from '@/lib/auth'
 import { API_URL, webClientHeaders } from '@/lib/auth-transport'
 import { ChatView, type ChatTransport } from '@/components/chat/chat-view'
+import { DockButton } from '@/components/dock/dock-button'
 import { useAuthStore } from '@/stores/auth-store'
 import { cn } from '@/lib/utils'
 import { mutate as globalMutate } from 'swr'
@@ -50,7 +51,10 @@ export function ChatPanel({
       <aside className={cn('w-full shrink-0 overflow-y-auto border-r border-border py-3', !compact && 'md:block md:w-72', current ? 'hidden' : 'block')}>
         <div className="flex items-center justify-between px-4 pb-2">
           <h1 className="text-base font-semibold text-text-primary">Chat</h1>
-          <NotifyButton />
+          <span className="flex items-center gap-1">
+            <NotifyButton />
+            {!compact && <DockButton name="chat" chat={current} />}
+          </span>
         </div>
         {[...groups.values()].map((g) => (
           <div key={g.projectId} className="mt-2">

@@ -462,7 +462,20 @@ def link_cues(token: str, db: Session = Depends(get_db), x_tracker_session: Opti
     asset = _cut_asset(db, link)
     if asset is None:
         return {"import": None, "cues": [], "hidden": []}
-    return _strip_cues(editorial.cue_payload(db, asset), _private(link, me))
+    payload = editorial.cue_payload(db, asset)
+    # Each cue's seconds in the video, as the VFX tab works them out: what
+    # its thumbnail and the quick look use.
+    try:
+        clock = shot_clock(db, asset, _ready_media(db, asset), payload.get("import"))
+        f = 1 / clock["fps"]
+        for c in payload.get("cues") or []:
+            a = max(0.0, (c["record_in"] - clock["start"]) / clock["fps"]) + clock["offset"] * f
+            b = max(0.0, (c["record_out"] - clock["start"]) / clock["fps"]) + clock["offset"] * f
+            c["start_t"], c["end_t"] = round(a + f / 2, 4), round(b, 4)
+            c["still_t"] = c.get("thumb_t") if c.get("thumb_t") is not None else round(min(b, a + 1.0), 3)
+    except Exception:  # noqa: BLE001 - the list still shows
+        pass
+    return _strip_cues(payload, _private(link, me))
 
 
 def link_continuity_body(db: Session, asset: Asset, private: bool) -> dict:
@@ -646,7 +659,7 @@ def link_frame(
     from .frames import frame_url
 
     link, _me = _viewer(db, token, x_tracker_session)
-    if not (link.include_vfx or getattr(link, "include_continuity", False)):
+    if not (link.include_vfx or link.include_music or getattr(link, "include_continuity", False)):
         raise HTTPException(status_code=404, detail="Not on this link")
     version_id = None
     if cut:

@@ -39,6 +39,7 @@ import {
 } from '@/lib/cue-sheet'
 import { cn } from '@/lib/utils'
 import { ShotPreview } from '@/components/editorial/shot-preview'
+import { VfxThumb } from '@/components/editorial/vfx-thumb'
 import { shotSeconds, useSourceBase } from '@/lib/vfx'
 import { originOf, type ZoomOrigin } from '@/lib/zoom-origin'
 import { ResizableTh, useTableColumns } from '@/lib/table-columns'
@@ -265,7 +266,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
           <div className="mt-4 min-h-[12rem] flex-1 overflow-auto rounded-xl border border-border print:overflow-visible">
             <table className="table-fixed border-collapse text-sm" style={{ width: cols.total + 80 }}>
               <colgroup>
-                <col style={{ width: 80 }} />
+                <col style={{ width: 172 }} />
                 {(Object.keys(CUE_COLUMNS) as CueColumn[]).map((k) => (
                   <col key={k} style={{ width: cols.widths[k] }} />
                 ))}
@@ -316,9 +317,20 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
                             openPreview(i, e.currentTarget)
                           }}
                           title="Preview this cue, 5 s either side (or click the row and press Space)"
-                          className="inline-flex h-7 w-7 items-center justify-center rounded-md text-text-tertiary hover:bg-bg-hover hover:text-text-primary"
+                          aria-label={`Preview cue ${c.cue_number}`}
+                          className="group relative block aspect-video w-[7.5rem] overflow-hidden rounded-md bg-black/40"
                         >
-                          <Play className="h-3.5 w-3.5" />
+                          {imp && (
+                            <VfxThumb
+                              assetId={mediaAsset}
+                              versionId={mediaVersion}
+                              seconds={c.thumb_t ?? Math.min(frameToSeconds(c.record_out, imp, sourceBase), frameToSeconds(c.record_in, imp, sourceBase) + 1)}
+                              className="h-full w-full"
+                            />
+                          )}
+                          <span className="absolute inset-0 flex items-center justify-center bg-black/0 group-hover:bg-black/40">
+                            <Play className="h-4 w-4 text-white opacity-0 drop-shadow group-hover:opacity-100" />
+                          </span>
                         </button>
                         {canEdit && (
                           <DropdownMenu.Root>
@@ -433,6 +445,8 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
           fps={fps}
           pad={5}
           recordIn={previewCue.record_in}
+          onPickFrame={canEdit && !cutId ? (t) => void save(previewCue, { thumb_t: Number(t.toFixed(3)) }) : undefined}
+          pickLabel="Use as the cue’s thumbnail"
           offset={imp.frame_offset ?? 0}
           simple
           note="Cue · 5 s either side"

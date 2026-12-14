@@ -45,6 +45,12 @@ export interface Cue {
   scene: string
   /** The scenes of the cut's continuity it runs through, when that's built. */
   scene_hint?: string
+  /** Its thumbnail's time in the cut (seconds), when one was picked. */
+  thumb_t?: number | null
+  /** On tracker links: its seconds in the video, worked out by the server. */
+  start_t?: number
+  end_t?: number
+  still_t?: number
   notes: string
   needs_review: boolean
   /** Taken off the sheet by hand: no cue number, left out of exports. */
@@ -69,7 +75,7 @@ export interface CueSheet {
 
 /** Fields of a cue that can be edited. Title to licence belong to the music
  *  (every use of it changes); usage and notes to this cue. */
-export type CueEdit = Partial<Pick<Cue, 'usage' | 'scene' | 'notes' | 'title' | 'composer' | 'publisher' | 'pro' | 'license_status' | 'hidden'>>
+export type CueEdit = Partial<Pick<Cue, 'usage' | 'scene' | 'thumb_t' | 'notes' | 'title' | 'composer' | 'publisher' | 'pro' | 'license_status' | 'hidden'>>
 
 /** Cue sheet usage codes (how the music is heard), as PROs and studios list them. */
 export const USAGES = [

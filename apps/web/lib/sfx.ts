@@ -28,7 +28,10 @@ export interface SfxStatus {
   count: number
   libraries: { name: string; key: string; count: number }[]
   categories: { name: string; count: number }[]
-  scan: { state?: string; done?: number; total?: number; added?: number; changed?: number; removed?: number; error?: string | null; finished_at?: number }
+  scan: {
+    state?: string; done?: number; total?: number; added?: number; changed?: number; removed?: number; error?: string | null
+    finished_at?: number; unreadable?: number; unreadable_example?: string | null
+  }
   can_scan: boolean
 }
 
