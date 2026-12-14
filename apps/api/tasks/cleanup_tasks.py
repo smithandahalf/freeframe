@@ -24,6 +24,7 @@ from ..models.metadata import MetadataField, AssetMetadata, Collection, Collecti
 from ..models.titles import TitleList, TitleListVersion
 from ..models.screenplay import Screenplay, ScreenplayVersion
 from ..models.script_breakdown import ScriptBreakdown
+from ..models.chat import ChatChannel
 from ..models.tracker_link import TrackerChange, TrackerCollaborator, TrackerLink
 from ..models.continuity import ContinuityDoc, ContinuityVersion
 from ..models.editorial import EditImport, EditImportSnapshot, MusicCue, MusicSource, VfxSettings, VfxShotInfo
@@ -395,6 +396,8 @@ def _purge_project(db, project_id, counts: PurgeCounts) -> None:
     db.query(ScreenplayVersion).filter(ScreenplayVersion.screenplay_id.in_(plays.subquery())).delete(synchronize_session=False)
     db.query(Screenplay).filter(Screenplay.project_id == project_id).delete(synchronize_session=False)
     db.query(ScriptBreakdown).filter(ScriptBreakdown.project_id == project_id).delete(synchronize_session=False)
+    # A project's chat goes with it (its messages, invites and guests cascade).
+    db.query(ChatChannel).filter(ChatChannel.project_id == project_id).delete(synchronize_session=False)
     db.query(TitleListVersion).filter(TitleListVersion.project_id == project_id).delete(synchronize_session=False)
     db.query(TitleList).filter(TitleList.project_id == project_id).delete(synchronize_session=False)
     db.query(EditImportSnapshot).filter(EditImportSnapshot.project_id == project_id).delete(synchronize_session=False)

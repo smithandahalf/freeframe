@@ -1,0 +1,500 @@
+'use client'
+
+/** One conversation (fork): its messages, and a box to write in. Used for
+ *  the people on the server and, through a different `transport`, for an
+ *  outside guest on an invite link. */
+import * as React from 'react'
+import { Check, Pencil, SmilePlus, Trash2, X } from 'lucide-react'
+import { dayLabel, EMOJI, initials, onChatEvent, when, type ChatChannelInfo, type ChatEvent, type ChatMemberRow, type ChatMessage } from '@/lib/chat'
+import { cn } from '@/lib/utils'
+
+export interface ChatTransport {
+  load: (before?: string) => Promise<{ messages: ChatMessage[]; more: boolean }>
+  send: (body: string, mentions: string[]) => Promise<ChatMessage>
+  edit: (id: string, body: string) => Promise<unknown>
+  remove: (id: string) => Promise<unknown>
+  react: (id: string, emoji: string, on: boolean) => Promise<unknown>
+  typing: () => Promise<unknown>
+  read?: () => Promise<unknown>
+}
+
+const GROUP_MS = 5 * 60 * 1000
+
+export function ChatView({
+  channel,
+  me,
+  transport,
+  header,
+}: {
+  channel: ChatChannelInfo
+  /** "u:<id>" or "g:<id>" */
+  me: string
+  transport: ChatTransport
+  header?: React.ReactNode
+}) {
+  const [messages, setMessages] = React.useState<ChatMessage[]>([])
+  const [more, setMore] = React.useState(false)
+  const [loading, setLoading] = React.useState(true)
+  const [error, setError] = React.useState<string | null>(null)
+  const [typers, setTypers] = React.useState<Record<string, { name: string; until: number }>>({})
+  const [editing, setEditing] = React.useState<string | null>(null)
+  const listRef = React.useRef<HTMLDivElement>(null)
+  const atBottom = React.useRef(true)
+  const transportRef = React.useRef(transport)
+  React.useEffect(() => {
+    transportRef.current = transport
+  }, [transport])
+
+  const scrollDown = () => {
+    requestAnimationFrame(() => {
+      const el = listRef.current
+      if (el) el.scrollTop = el.scrollHeight
+    })
+  }
+
+  // The latest messages, and again whenever the stream comes back.
+  React.useEffect(() => {
+    let live = true
+    transportRef.current
+      .load()
+      .then((r) => {
+        if (!live) return
+        setMessages(r.messages)
+        setMore(r.more)
+        setLoading(false)
+        scrollDown()
+        void transportRef.current.read?.()
+      })
+      .catch(() => {
+        if (live) {
+          setError("Couldn't load this chat")
+          setLoading(false)
+        }
+      })
+    return () => {
+      live = false
+    }
+  }, [channel.id])
+
+  React.useEffect(
+    () =>
+      onChatEvent((e: ChatEvent) => {
+        if (e.channel_id !== channel.id) return
+        if (e.kind === 'message' || e.kind === 'edit') {
+          const m = e.message
+          setMessages((cur) => {
+            const i = cur.findIndex((x) => x.id === m.id)
+            if (i >= 0) return cur.map((x) => (x.id === m.id ? m : x))
+            return e.kind === 'message' ? [...cur, m] : cur
+          })
+          if (e.kind === 'message') {
+            setTypers((t) => {
+              const n = { ...t }
+              delete n[m.author.who]
+              return n
+            })
+            if (atBottom.current) scrollDown()
+            if (!document.hidden && atBottom.current && m.author.who !== me) void transportRef.current.read?.()
+          }
+        } else if (e.kind === 'typing' && e.who !== me) {
+          setTypers((t) => ({ ...t, [e.who]: { name: e.name, until: Date.now() + 5000 } }))
+        }
+      }),
+    [channel.id, me],
+  )
+
+  // Typing notes fade after a few seconds.
+  React.useEffect(() => {
+    const t = setInterval(() => {
+      setTypers((cur) => {
+        const now = Date.now()
+        const left = Object.fromEntries(Object.entries(cur).filter(([, v]) => v.until > now))
+        return Object.keys(left).length === Object.keys(cur).length ? cur : left
+      })
+    }, 1500)
+    return () => clearInterval(t)
+  }, [])
+
+  const older = async () => {
+    if (!messages.length) return
+    const el = listRef.current
+    const before = el ? el.scrollHeight - el.scrollTop : 0
+    const r = await transport.load(messages[0].id)
+    setMessages((cur) => [...r.messages, ...cur])
+    setMore(r.more)
+    requestAnimationFrame(() => {
+      if (el) el.scrollTop = el.scrollHeight - before
+    })
+  }
+
+  const send = async (body: string, mentions: string[]) => {
+    const m = await transport.send(body, mentions)
+    setMessages((cur) => (cur.some((x) => x.id === m.id) ? cur : [...cur, m]))
+    scrollDown()
+  }
+
+  const typingNames = Object.values(typers).map((t) => t.name)
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      {header}
+      <div
+        ref={listRef}
+        onScroll={(e) => {
+          const el = e.currentTarget
+          const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < 60
+          if (bottom && !atBottom.current) void transport.read?.()
+          atBottom.current = bottom
+          if (el.scrollTop < 40 && more && !loading) void older()
+        }}
+        className="min-h-0 flex-1 overflow-y-auto px-3 py-3 sm:px-5"
+      >
+        {more && (
+          <button type="button" onClick={() => void older()} className="mx-auto mb-3 block rounded-full bg-bg-tertiary px-3 py-1 text-xs text-text-secondary hover:bg-bg-hover">
+            Older messages
+          </button>
+        )}
+        {loading && <p className="py-6 text-center text-sm text-text-tertiary">Loading…</p>}
+        {error && <p className="py-6 text-center text-sm text-status-error">{error}</p>}
+        {!loading && !error && messages.length === 0 && (
+          <div className="py-10 text-center text-sm text-text-tertiary">
+            {channel.kind === 'project' ? `This is the start of #${channel.name}.` : 'No messages yet. Say hello.'}
+          </div>
+        )}
+        {messages.map((m, i) => {
+          const prev = messages[i - 1]
+          const newDay = !prev || new Date(prev.created_at).toDateString() !== new Date(m.created_at).toDateString()
+          const grouped = !newDay && prev && prev.author.who === m.author.who && +new Date(m.created_at) - +new Date(prev.created_at) < GROUP_MS
+          return (
+            <React.Fragment key={m.id}>
+              {newDay && (
+                <div className="my-3 flex items-center gap-3 text-[11px] text-text-tertiary">
+                  <span className="h-px flex-1 bg-border" />
+                  {dayLabel(m.created_at)}
+                  <span className="h-px flex-1 bg-border" />
+                </div>
+              )}
+              <Message
+                m={m}
+                me={me}
+                grouped={!!grouped}
+                editing={editing === m.id}
+                members={channel.members}
+                onEdit={() => setEditing(m.id)}
+                onCancel={() => setEditing(null)}
+                onSave={async (body) => {
+                  await transport.edit(m.id, body)
+                  setEditing(null)
+                }}
+                onDelete={() => {
+                  if (window.confirm('Delete this message?')) void transport.remove(m.id)
+                }}
+                onReact={(emoji, on) => void transport.react(m.id, emoji, on)}
+              />
+            </React.Fragment>
+          )
+        })}
+      </div>
+      <div className="h-5 px-4 text-[11px] text-text-tertiary">
+        {typingNames.length > 0 && `${typingNames.slice(0, 3).join(', ')} ${typingNames.length === 1 ? 'is' : 'are'} typing…`}
+      </div>
+      <Composer
+        placeholder={channel.kind === 'project' ? `Message #${channel.name}` : `Message ${channel.name}`}
+        members={channel.members.filter((x) => x.who !== me && !x.guest)}
+        onSend={send}
+        onTyping={() => void transport.typing()}
+      />
+    </div>
+  )
+}
+
+/** Links, @names and timecodes, as text with a little shape. */
+function Rich({ text, mentions, members }: { text: string; mentions: string[]; members: ChatMemberRow[] }) {
+  const names = members.filter((m) => mentions.includes(m.id)).map((m) => m.name)
+  const parts: React.ReactNode[] = []
+  const re = /(https?:\/\/[^\s<]+)|(@[\w.'-]+(?: [\w.'-]+)?)|(\b\d{2}:\d{2}:\d{2}[:;]\d{2}\b)/g
+  let last = 0
+  let k = 0
+  for (const m of text.matchAll(re)) {
+    const at = m.index ?? 0
+    if (at > last) parts.push(text.slice(last, at))
+    if (m[1]) {
+      parts.push(
+        <a key={k++} href={m[1]} target="_blank" rel="noreferrer" className="text-accent underline-offset-2 hover:underline">
+          {m[1]}
+        </a>,
+      )
+    } else if (m[2]) {
+      const who = m[2].slice(1)
+      const real = names.some((n) => who.toLowerCase().startsWith(n.split(' ')[0].toLowerCase()))
+      parts.push(
+        <span key={k++} className={real ? 'rounded bg-accent/15 px-0.5 font-medium text-accent' : undefined}>
+          {m[2]}
+        </span>,
+      )
+    } else {
+      parts.push(
+        <span key={k++} className="rounded bg-white/10 px-1 font-mono text-[12px]">
+          {m[3]}
+        </span>,
+      )
+    }
+    last = at + m[0].length
+  }
+  if (last < text.length) parts.push(text.slice(last))
+  return <>{parts}</>
+}
+
+function Message({
+  m, me, grouped, editing, members, onEdit, onCancel, onSave, onDelete, onReact,
+}: {
+  m: ChatMessage
+  me: string
+  grouped: boolean
+  editing: boolean
+  members: ChatMemberRow[]
+  onEdit: () => void
+  onCancel: () => void
+  onSave: (body: string) => Promise<void>
+  onDelete: () => void
+  onReact: (emoji: string, on: boolean) => void
+}) {
+  const mine = m.author.who === me
+  const [picker, setPicker] = React.useState(false)
+  const [draft, setDraft] = React.useState(m.body)
+  const forMe = me.startsWith('u:') && m.mentions.includes(me.slice(2))
+  return (
+    <div className={cn('group relative flex gap-2.5 rounded-md px-1.5 hover:bg-white/[0.025]', grouped ? 'py-0.5' : 'mt-2 py-1', forMe && 'bg-accent/[0.06]')}>
+      <div className="w-8 shrink-0">
+        {!grouped && (
+          <span className="flex h-8 w-8 items-center justify-center rounded-full text-[11px] font-semibold text-black" style={{ background: m.author.color }}>
+            {initials(m.author.name)}
+          </span>
+        )}
+      </div>
+      <div className="min-w-0 flex-1">
+        {!grouped && (
+          <div className="flex items-baseline gap-2">
+            <span className="text-sm font-semibold text-text-primary">{m.author.name}</span>
+            {m.author.guest && <span className="rounded bg-white/10 px-1 text-[10px] text-text-tertiary">guest</span>}
+            <span className="text-[11px] text-text-tertiary">{when(m.created_at)}</span>
+          </div>
+        )}
+        {m.deleted ? (
+          <p className="text-sm italic text-text-tertiary">Message deleted</p>
+        ) : editing ? (
+          <div className="mt-1">
+            <textarea
+              autoFocus
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault()
+                  if (draft.trim()) void onSave(draft.trim())
+                }
+                if (e.key === 'Escape') onCancel()
+              }}
+              rows={Math.min(8, draft.split('\n').length + 1)}
+              className="w-full resize-none rounded-md border border-border bg-bg-tertiary px-2 py-1.5 text-sm text-text-primary focus:outline-none"
+            />
+            <div className="mt-1 flex gap-2 text-xs">
+              <button type="button" onClick={() => draft.trim() && void onSave(draft.trim())} className="inline-flex items-center gap-1 text-accent">
+                <Check className="h-3.5 w-3.5" /> Save
+              </button>
+              <button type="button" onClick={onCancel} className="inline-flex items-center gap-1 text-text-tertiary">
+                <X className="h-3.5 w-3.5" /> Cancel
+              </button>
+            </div>
+          </div>
+        ) : (
+          <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-text-primary">
+            <Rich text={m.body} mentions={m.mentions} members={members} />
+            {m.edited && <span className="ml-1 text-[10px] text-text-tertiary">(edited)</span>}
+          </p>
+        )}
+        {m.reactions.length > 0 && (
+          <div className="mt-1 flex flex-wrap gap-1">
+            {m.reactions.map((r) => {
+              const on = r.who.includes(me)
+              const names = r.who.map((w) => members.find((x) => x.who === w)?.name ?? 'someone').join(', ')
+              return (
+                <button
+                  key={r.emoji}
+                  type="button"
+                  title={names}
+                  onClick={() => onReact(r.emoji, !on)}
+                  className={cn('inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-xs', on ? 'border-accent/50 bg-accent/15' : 'border-border bg-bg-tertiary hover:bg-bg-hover')}
+                >
+                  {r.emoji} <span className="text-text-secondary">{r.who.length}</span>
+                </button>
+              )
+            })}
+          </div>
+        )}
+      </div>
+      {!m.deleted && !editing && (
+        <div className="absolute -top-3 right-2 hidden items-center gap-0.5 rounded-md border border-border bg-bg-elevated p-0.5 shadow group-hover:flex group-focus-within:flex">
+          <button type="button" aria-label="React" onClick={() => setPicker((v) => !v)} className="rounded p-1 text-text-tertiary hover:bg-bg-hover hover:text-text-primary">
+            <SmilePlus className="h-3.5 w-3.5" />
+          </button>
+          {mine && (
+            <>
+              <button type="button" aria-label="Edit" onClick={() => { setDraft(m.body); onEdit() }} className="rounded p-1 text-text-tertiary hover:bg-bg-hover hover:text-text-primary">
+                <Pencil className="h-3.5 w-3.5" />
+              </button>
+              <button type="button" aria-label="Delete" onClick={onDelete} className="rounded p-1 text-text-tertiary hover:bg-bg-hover hover:text-status-error">
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            </>
+          )}
+        </div>
+      )}
+      {picker && (
+        <div className="absolute right-2 top-5 z-10 flex gap-0.5 rounded-lg border border-border bg-bg-elevated p-1 shadow-xl">
+          {EMOJI.map((e) => (
+            <button
+              key={e}
+              type="button"
+              onClick={() => {
+                setPicker(false)
+                const has = m.reactions.find((r) => r.emoji === e)?.who.includes(me)
+                onReact(e, !has)
+              }}
+              className="rounded p-1 text-base hover:bg-bg-hover"
+            >
+              {e}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function Composer({
+  placeholder,
+  members,
+  onSend,
+  onTyping,
+}: {
+  placeholder: string
+  members: ChatMemberRow[]
+  onSend: (body: string, mentions: string[]) => Promise<void>
+  onTyping: () => void
+}) {
+  const [text, setText] = React.useState('')
+  const [mentions, setMentions] = React.useState<ChatMemberRow[]>([])
+  const [query, setQuery] = React.useState<string | null>(null)
+  const [pick, setPick] = React.useState(0)
+  const [sending, setSending] = React.useState(false)
+  const [failed, setFailed] = React.useState(false)
+  const lastTyping = React.useRef(0)
+  const ref = React.useRef<HTMLTextAreaElement>(null)
+
+  const matches = query === null ? [] : members.filter((m) => m.name.toLowerCase().includes(query.toLowerCase())).slice(0, 6)
+
+  const onChange = (v: string, caret: number) => {
+    setText(v)
+    setFailed(false)
+    const before = v.slice(0, caret)
+    const m = before.match(/(?:^|\s)@([\w.'-]*)$/)
+    setQuery(m ? m[1] : null)
+    setPick(0)
+    const now = Date.now()
+    if (v.trim() && now - lastTyping.current > 3000) {
+      lastTyping.current = now
+      onTyping()
+    }
+  }
+
+  const choose = (m: ChatMemberRow) => {
+    const el = ref.current
+    const caret = el?.selectionStart ?? text.length
+    const before = text.slice(0, caret).replace(/@([\w.'-]*)$/, `@${m.name} `)
+    const next = before + text.slice(caret)
+    setText(next)
+    setMentions((cur) => (cur.some((x) => x.id === m.id) ? cur : [...cur, m]))
+    setQuery(null)
+    requestAnimationFrame(() => {
+      el?.focus()
+      el?.setSelectionRange(before.length, before.length)
+    })
+  }
+
+  const submit = async () => {
+    const body = text.trim()
+    if (!body || sending) return
+    setSending(true)
+    const ids = mentions.filter((m) => body.includes(`@${m.name}`)).map((m) => m.id)
+    try {
+      await onSend(body, ids)
+      setText('')
+      setMentions([])
+    } catch {
+      // Kept in the box to send again.
+      setFailed(true)
+    } finally {
+      setSending(false)
+    }
+  }
+
+  return (
+    <div className="relative border-t border-border px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2 sm:px-5">
+      {matches.length > 0 && (
+        <div className="absolute bottom-full left-3 mb-1 w-64 rounded-lg border border-border bg-bg-elevated p-1 shadow-xl">
+          {matches.map((m, i) => (
+            <button
+              key={m.id}
+              type="button"
+              onMouseDown={(e) => {
+                e.preventDefault()
+                choose(m)
+              }}
+              className={cn('flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm', i === pick ? 'bg-bg-hover text-text-primary' : 'text-text-secondary')}
+            >
+              <span className="flex h-5 w-5 items-center justify-center rounded-full text-[9px] font-semibold text-black" style={{ background: m.color }}>
+                {initials(m.name)}
+              </span>
+              {m.name}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="flex items-end gap-2 rounded-xl border border-border bg-bg-tertiary px-3 py-2 focus-within:border-accent/50">
+        <textarea
+          ref={ref}
+          value={text}
+          rows={1}
+          placeholder={placeholder}
+          onChange={(e) => onChange(e.target.value, e.target.selectionStart ?? e.target.value.length)}
+          onKeyDown={(e) => {
+            if (matches.length) {
+              if (e.key === 'ArrowDown') { e.preventDefault(); setPick((p) => (p + 1) % matches.length); return }
+              if (e.key === 'ArrowUp') { e.preventDefault(); setPick((p) => (p - 1 + matches.length) % matches.length); return }
+              if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); choose(matches[pick]); return }
+              if (e.key === 'Escape') { setQuery(null); return }
+            }
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault()
+              void submit()
+            }
+          }}
+          style={{ height: `${Math.min(160, Math.max(22, text.split('\n').length * 20))}px` }}
+          className="max-h-40 min-h-[22px] flex-1 resize-none bg-transparent text-sm text-text-primary placeholder:text-text-tertiary focus:outline-none"
+        />
+        <button
+          type="button"
+          onClick={() => void submit()}
+          disabled={!text.trim() || sending}
+          className="rounded-lg bg-accent px-3 py-1 text-xs font-medium text-text-inverse disabled:opacity-40"
+        >
+          Send
+        </button>
+      </div>
+      <p className="mt-1 text-[10px] text-text-tertiary">
+        {failed ? <span className="text-status-error">Not sent: check the connection and press Enter again.</span> : 'Enter to send · Shift+Enter for a new line · @ to mention'}
+      </p>
+    </div>
+  )
+}

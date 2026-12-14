@@ -1,0 +1,714 @@
+"""Chat (fork): project channels, direct messages, and outside people in one
+channel by invite link. See models/chat.py.
+
+Live updates go over the same Redis + Server-Sent Events bus as the rest of
+the app: every person on the server has a stream of their own chat events
+(/events/chat), and each channel has one for its outside guests. Messages are
+in Postgres, so nothing is lost when a stream drops; a client that reconnects
+reloads what it missed.
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import secrets
+import uuid
+from datetime import datetime, timezone
+from typing import Optional
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
+from fastapi.responses import StreamingResponse
+from fastapi.security import HTTPAuthorizationCredentials
+from pydantic import BaseModel, Field
+from sqlalchemy import func
+from sqlalchemy.orm import Session
+
+from ..config import settings
+from ..database import SessionLocal, get_db
+from ..middleware.auth import get_current_user, optional_bearer_scheme
+from ..models.chat import ChatChannel, ChatGuest, ChatInvite, ChatMember, ChatMessage, ChatReaction
+from ..models.project import Project, ProjectMember, ProjectRole
+from ..models.user import User, UserStatus
+from ..services.event_service import event_stream, publish_sync
+from ..services.permissions import require_project_role
+from .collab import color_for
+
+router = APIRouter(tags=["chat"])
+
+PAGE = 60
+EMOJI = {"👍", "❤️", "😂", "🎉", "👀", "✅", "🔥", "🙏", "😮", "👏"}
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _hash(key: str) -> str:
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+# ── Who may see what ───────────────────────────────────────────────────────
+
+
+def _project_ids(db: Session, user: User) -> list[uuid.UUID]:
+    """Projects (not workspaces) this person is a member of."""
+    rows = (db.query(ProjectMember.project_id).join(Project, Project.id == ProjectMember.project_id)
+            .filter(ProjectMember.user_id == user.id, ProjectMember.deleted_at.is_(None),
+                    Project.deleted_at.is_(None), Project.workspace_of.is_(None)).all())
+    return [r[0] for r in rows]
+
+
+def _channel(db: Session, cid: uuid.UUID, user: User) -> ChatChannel:
+    ch = db.query(ChatChannel).filter(ChatChannel.id == cid, ChatChannel.archived_at.is_(None)).first()
+    if not isinstance(ch, ChatChannel):
+        raise HTTPException(status_code=404, detail="That chat isn't here")
+    if ch.kind == "dm":
+        if not db.query(ChatMember).filter(ChatMember.channel_id == ch.id, ChatMember.user_id == user.id).first():
+            raise HTTPException(status_code=404, detail="That chat isn't here")
+    else:
+        require_project_role(db, ch.project_id, user, ProjectRole.viewer)
+    return ch
+
+
+def _audience(db: Session, ch: ChatChannel) -> list[uuid.UUID]:
+    """The people (with accounts) a channel's events go to."""
+    if ch.kind == "dm":
+        return [r[0] for r in db.query(ChatMember.user_id).filter(ChatMember.channel_id == ch.id).all()]
+    return [r[0] for r in db.query(ProjectMember.user_id).filter(
+        ProjectMember.project_id == ch.project_id, ProjectMember.deleted_at.is_(None)).all()]
+
+
+def _tell(db: Session, ch: ChatChannel, payload: dict) -> None:
+    """Everyone in the channel, and its guests' stream."""
+    payload = {**payload, "channel_id": str(ch.id), "dm": ch.kind == "dm"}
+    for uid in _audience(db, ch):
+        publish_sync(f"chat-user:{uid}", "chat", payload)
+    publish_sync(f"chat-ch:{ch.id}", "chat", payload)
+
+
+# ── Shapes ─────────────────────────────────────────────────────────────────
+
+
+def _people(db: Session, msgs: list[ChatMessage]) -> tuple[dict, dict]:
+    uids = {m.user_id for m in msgs if m.user_id}
+    gids = {m.guest_id for m in msgs if m.guest_id}
+    users = {u.id: u for u in db.query(User).filter(User.id.in_(uids)).all()} if uids else {}
+    guests = {g.id: g for g in db.query(ChatGuest).filter(ChatGuest.id.in_(gids)).all()} if gids else {}
+    return users, guests
+
+
+def _author(m: ChatMessage, users: dict, guests: dict) -> dict:
+    if m.user_id and m.user_id in users:
+        u = users[m.user_id]
+        return {"who": f"u:{u.id}", "name": u.name or u.email, "color": color_for(str(u.id)), "guest": False}
+    if m.guest_id and m.guest_id in guests:
+        g = guests[m.guest_id]
+        return {"who": f"g:{g.id}", "name": g.name, "color": color_for(str(g.id)), "guest": True}
+    return {"who": "", "name": "Someone", "color": "#888", "guest": False}
+
+
+def _messages(db: Session, msgs: list[ChatMessage]) -> list[dict]:
+    users, guests = _people(db, msgs)
+    ids = [m.id for m in msgs]
+    reacts: dict = {}
+    if ids:
+        for r in db.query(ChatReaction).filter(ChatReaction.message_id.in_(ids)).all():
+            reacts.setdefault(r.message_id, {}).setdefault(r.emoji, []).append(r.who)
+    out = []
+    for m in msgs:
+        gone = m.deleted_at is not None
+        out.append({
+            "id": str(m.id), "channel_id": str(m.channel_id), "author": _author(m, users, guests),
+            "body": "" if gone else m.body, "deleted": gone,
+            "mentions": [] if gone else list((m.data or {}).get("mentions") or []),
+            "created_at": m.created_at.isoformat() if m.created_at else _now().isoformat(),
+            "edited": m.edited_at is not None,
+            "reactions": [{"emoji": e, "who": w} for e, w in reacts.get(m.id, {}).items()],
+        })
+    return out
+
+
+def _page(db: Session, ch: ChatChannel, before: Optional[uuid.UUID]) -> dict:
+    q = db.query(ChatMessage).filter(ChatMessage.channel_id == ch.id)
+    if before:
+        ref = db.query(ChatMessage).filter(ChatMessage.id == before).first()
+        if isinstance(ref, ChatMessage):
+            q = q.filter(ChatMessage.created_at < ref.created_at)
+    rows = q.order_by(ChatMessage.created_at.desc()).limit(PAGE + 1).all()
+    more = len(rows) > PAGE
+    rows = list(reversed(rows[:PAGE]))
+    return {"messages": _messages(db, rows), "more": more}
+
+
+def _channel_info(db: Session, ch: ChatChannel, me: Optional[User]) -> dict:
+    project = db.query(Project).filter(Project.id == ch.project_id).first() if ch.project_id else None
+    members = []
+    if ch.kind == "dm":
+        uids = [r[0] for r in db.query(ChatMember.user_id).filter(ChatMember.channel_id == ch.id).all()]
+    else:
+        uids = _audience(db, ch)
+    for u in db.query(User).filter(User.id.in_(uids)).all() if uids else []:
+        members.append({"who": f"u:{u.id}", "id": str(u.id), "name": u.name or u.email, "color": color_for(str(u.id)), "guest": False})
+    for g in db.query(ChatGuest).filter(ChatGuest.channel_id == ch.id, ChatGuest.removed_at.is_(None)).all():
+        members.append({"who": f"g:{g.id}", "id": str(g.id), "name": g.name, "color": color_for(str(g.id)), "guest": True})
+    others = [m for m in members if not me or m["who"] != f"u:{me.id}"]
+    name = ch.name if ch.kind == "project" else ", ".join(m["name"] for m in others if not m["guest"]) or "Just you"
+    return {
+        "id": str(ch.id), "kind": ch.kind, "name": name, "topic": ch.topic,
+        "project_id": str(ch.project_id) if ch.project_id else None,
+        "project_name": project.name if isinstance(project, Project) else None,
+        "members": sorted(members, key=lambda m: (m["guest"], m["name"].lower())),
+    }
+
+
+# ── Channels ───────────────────────────────────────────────────────────────
+
+
+def _ensure_general(db: Session, project_ids: list[uuid.UUID]) -> None:
+    have = {r[0] for r in db.query(ChatChannel.project_id).filter(
+        ChatChannel.project_id.in_(project_ids), ChatChannel.name == "general").all()} if project_ids else set()
+    missing = [p for p in project_ids if p not in have]
+    for pid in missing:
+        db.add(ChatChannel(project_id=pid, kind="project", name="general", topic=""))
+    if missing:
+        try:
+            db.commit()
+        except Exception:  # noqa: BLE001 - made by another request at the same moment
+            db.rollback()
+
+
+@router.get("/chat/channels")
+def list_channels(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """Your chats: each project's channels and your direct messages, with
+    unread and @mention counts."""
+    pids = _project_ids(db, current_user)
+    _ensure_general(db, pids)
+    chans = db.query(ChatChannel).filter(ChatChannel.archived_at.is_(None), ChatChannel.kind == "project",
+                                         ChatChannel.project_id.in_(pids)).all() if pids else []
+    dm_ids = [r[0] for r in db.query(ChatMember.channel_id).filter(ChatMember.user_id == current_user.id).all()]
+    if dm_ids:
+        chans += db.query(ChatChannel).filter(ChatChannel.id.in_(dm_ids), ChatChannel.kind == "dm",
+                                              ChatChannel.archived_at.is_(None)).all()
+    reads = {r.channel_id: r.last_read_at for r in db.query(ChatMember).filter(
+        ChatMember.user_id == current_user.id, ChatMember.channel_id.in_([c.id for c in chans])).all()} if chans else {}
+    names = {p.id: p.name for p in db.query(Project).filter(Project.id.in_(pids)).all()} if pids else {}
+    out = []
+    for ch in chans:
+        since = reads.get(ch.id)
+        q = db.query(ChatMessage).filter(ChatMessage.channel_id == ch.id, ChatMessage.deleted_at.is_(None),
+                                         (ChatMessage.user_id.is_(None)) | (ChatMessage.user_id != current_user.id))
+        if since is not None:
+            q = q.filter(ChatMessage.created_at > since)
+        unread = q.count() if (since is not None or ch.last_message_at) else 0
+        mentions = q.filter(ChatMessage.data.contains({"mentions": [str(current_user.id)]})).count() if unread else 0
+        row = {"id": str(ch.id), "kind": ch.kind, "name": ch.name, "topic": ch.topic,
+               "project_id": str(ch.project_id) if ch.project_id else None,
+               "project_name": names.get(ch.project_id), "unread": unread, "mentions": mentions,
+               "last_message_at": ch.last_message_at.isoformat() if ch.last_message_at else None}
+        if ch.kind == "dm":
+            row["name"] = _channel_info(db, ch, current_user)["name"]
+            # A direct message counts every message as calling you.
+            row["mentions"] = unread
+        out.append(row)
+    out.sort(key=lambda r: (r["kind"] != "project", (r["project_name"] or "").lower(), r["name"] != "general", r["name"].lower()))
+    return out
+
+
+@router.get("/chat/channels/{cid}")
+def get_channel(cid: uuid.UUID, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    ch = _channel(db, cid, current_user)
+    info = _channel_info(db, ch, current_user)
+    can_manage = ch.kind == "project" and _role_at_least(db, ch.project_id, current_user, ProjectRole.editor)
+    return {**info, "can_manage": can_manage, "me": f"u:{current_user.id}"}
+
+
+def _role_at_least(db: Session, project_id, user: User, role: ProjectRole) -> bool:
+    try:
+        require_project_role(db, project_id, user, role)
+        return True
+    except HTTPException:
+        return False
+
+
+@router.get("/projects/{project_id}/chat")
+def project_chat(project_id: uuid.UUID, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """A project's #general (made if it isn't there yet)."""
+    require_project_role(db, project_id, current_user, ProjectRole.viewer)
+    _ensure_general(db, [project_id])
+    ch = db.query(ChatChannel).filter(ChatChannel.project_id == project_id, ChatChannel.name == "general").first()
+    return {"id": str(ch.id)}
+
+
+class NewChannel(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    topic: str = Field(default="", max_length=300)
+
+
+def _slug(name: str) -> str:
+    s = "-".join("".join(c if c.isalnum() else " " for c in name.lower()).split())
+    return s[:60] or "channel"
+
+
+@router.post("/projects/{project_id}/chat/channels", status_code=201)
+def new_channel(project_id: uuid.UUID, body: NewChannel, db: Session = Depends(get_db),
+                current_user: User = Depends(get_current_user)):
+    require_project_role(db, project_id, current_user, ProjectRole.editor)
+    name = _slug(body.name)
+    if db.query(ChatChannel).filter(ChatChannel.project_id == project_id, ChatChannel.name == name).first():
+        raise HTTPException(status_code=409, detail=f"#{name} is already there")
+    ch = ChatChannel(project_id=project_id, kind="project", name=name, topic=body.topic.strip(), created_by=current_user.id)
+    db.add(ch)
+    db.commit()
+    _tell(db, ch, {"kind": "channel"})
+    return {"id": str(ch.id), "name": name}
+
+
+class EditChannel(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=60)
+    topic: Optional[str] = Field(default=None, max_length=300)
+
+
+@router.patch("/chat/channels/{cid}")
+def edit_channel(cid: uuid.UUID, body: EditChannel, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    ch = _channel(db, cid, current_user)
+    if ch.kind == "project":
+        require_project_role(db, ch.project_id, current_user, ProjectRole.editor)
+    if body.name is not None and ch.kind == "project" and ch.name != "general":
+        ch.name = _slug(body.name)
+    if body.topic is not None:
+        ch.topic = body.topic.strip()
+    db.commit()
+    _tell(db, ch, {"kind": "channel"})
+    return {"ok": True}
+
+
+@router.delete("/chat/channels/{cid}", status_code=204)
+def archive_channel(cid: uuid.UUID, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    ch = _channel(db, cid, current_user)
+    if ch.kind != "project" or ch.name == "general":
+        raise HTTPException(status_code=400, detail="That chat can't be archived")
+    require_project_role(db, ch.project_id, current_user, ProjectRole.editor)
+    ch.archived_at = _now()
+    db.commit()
+    _tell(db, ch, {"kind": "channel"})
+
+
+@router.get("/chat/people")
+def people(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """Everyone with an account on this server, to message."""
+    rows = db.query(User).filter(User.deleted_at.is_(None), User.status == UserStatus.active).order_by(func.lower(User.name)).all()
+    return [{"id": str(u.id), "name": u.name or u.email, "email": u.email, "color": color_for(str(u.id))}
+            for u in rows if u.id != current_user.id]
+
+
+class NewDm(BaseModel):
+    user_ids: list[uuid.UUID] = Field(min_length=1, max_length=12)
+
+
+@router.post("/chat/dm")
+def open_dm(body: NewDm, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """A direct message with these people: the one you already have, or new."""
+    want = {current_user.id, *body.user_ids}
+    found = db.query(User.id).filter(User.id.in_(want), User.deleted_at.is_(None)).all()
+    if len(found) != len(want):
+        raise HTTPException(status_code=404, detail="Someone there isn't on this server")
+    mine = [r[0] for r in db.query(ChatMember.channel_id).join(ChatChannel, ChatChannel.id == ChatMember.channel_id)
+            .filter(ChatMember.user_id == current_user.id, ChatChannel.kind == "dm").all()]
+    for cid in mine:
+        members = {r[0] for r in db.query(ChatMember.user_id).filter(ChatMember.channel_id == cid).all()}
+        if members == want:
+            return {"id": str(cid)}
+    ch = ChatChannel(kind="dm", name="dm", project_id=None, created_by=current_user.id)
+    db.add(ch)
+    db.flush()
+    for uid in want:
+        db.add(ChatMember(channel_id=ch.id, user_id=uid))
+    db.commit()
+    return {"id": str(ch.id)}
+
+
+# ── Messages ───────────────────────────────────────────────────────────────
+
+
+@router.get("/chat/channels/{cid}/messages")
+def list_messages(cid: uuid.UUID, before: Optional[uuid.UUID] = None, db: Session = Depends(get_db),
+                  current_user: User = Depends(get_current_user)):
+    return _page(db, _channel(db, cid, current_user), before)
+
+
+class NewMessage(BaseModel):
+    body: str = Field(min_length=1, max_length=8000)
+    #: User ids picked with @ in the composer.
+    mentions: list[str] = Field(default_factory=list, max_length=50)
+
+
+def _post(db: Session, ch: ChatChannel, body: NewMessage, user: Optional[User] = None,
+          guest: Optional[ChatGuest] = None) -> dict:
+    text = body.body.strip()
+    if not text:
+        raise HTTPException(status_code=422, detail="Nothing to send")
+    allowed = {str(u) for u in _audience(db, ch)}
+    mentions = [m for m in dict.fromkeys(body.mentions) if m in allowed]
+    m = ChatMessage(channel_id=ch.id, user_id=user.id if user else None, guest_id=guest.id if guest else None,
+                    body=text, data={"mentions": mentions} if mentions else {}, created_at=_now())
+    db.add(m)
+    ch.last_message_at = m.created_at
+    if user is not None:
+        _mark_read(db, ch, user, m.created_at)
+    elif guest is not None:
+        guest.last_read_at = m.created_at
+    db.commit()
+    out = _messages(db, [m])[0]
+    _tell(db, ch, {"kind": "message", "message": out})
+    return out
+
+
+@router.post("/chat/channels/{cid}/messages", status_code=201)
+def send(cid: uuid.UUID, body: NewMessage, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    return _post(db, _channel(db, cid, current_user), body, user=current_user)
+
+
+class EditMessage(BaseModel):
+    body: str = Field(min_length=1, max_length=8000)
+
+
+def _own(db: Session, mid: uuid.UUID, who: str) -> tuple[ChatMessage, ChatChannel]:
+    m = db.query(ChatMessage).filter(ChatMessage.id == mid, ChatMessage.deleted_at.is_(None)).first()
+    if not isinstance(m, ChatMessage):
+        raise HTTPException(status_code=404, detail="That message is gone")
+    mine = (m.user_id and who == f"u:{m.user_id}") or (m.guest_id and who == f"g:{m.guest_id}")
+    if not mine:
+        raise HTTPException(status_code=403, detail="Only who wrote it can change it")
+    ch = db.query(ChatChannel).filter(ChatChannel.id == m.channel_id).first()
+    return m, ch
+
+
+@router.patch("/chat/messages/{mid}")
+def edit_message(mid: uuid.UUID, body: EditMessage, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    m, ch = _own(db, mid, f"u:{current_user.id}")
+    _channel(db, ch.id, current_user)
+    return _edit(db, m, ch, body)
+
+
+def _edit(db: Session, m: ChatMessage, ch: ChatChannel, body: EditMessage) -> dict:
+    m.body = body.body.strip()
+    m.edited_at = _now()
+    db.commit()
+    out = _messages(db, [m])[0]
+    _tell(db, ch, {"kind": "edit", "message": out})
+    return out
+
+
+@router.delete("/chat/messages/{mid}", status_code=204)
+def delete_message(mid: uuid.UUID, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    m, ch = _own(db, mid, f"u:{current_user.id}")
+    _channel(db, ch.id, current_user)
+    _delete(db, m, ch)
+
+
+def _delete(db: Session, m: ChatMessage, ch: ChatChannel) -> None:
+    m.deleted_at = _now()
+    db.commit()
+    _tell(db, ch, {"kind": "edit", "message": _messages(db, [m])[0]})
+
+
+class React(BaseModel):
+    emoji: str = Field(min_length=1, max_length=16)
+
+
+def _react(db: Session, mid: uuid.UUID, who: str, emoji: str, on: bool, channel_check) -> dict:
+    if emoji not in EMOJI:
+        raise HTTPException(status_code=422, detail="Not one of the reactions")
+    m = db.query(ChatMessage).filter(ChatMessage.id == mid, ChatMessage.deleted_at.is_(None)).first()
+    if not isinstance(m, ChatMessage):
+        raise HTTPException(status_code=404, detail="That message is gone")
+    ch = channel_check(m.channel_id)
+    have = db.query(ChatReaction).filter(ChatReaction.message_id == m.id, ChatReaction.who == who, ChatReaction.emoji == emoji).first()
+    if on and not have:
+        db.add(ChatReaction(message_id=m.id, who=who, emoji=emoji))
+    elif not on and have:
+        db.delete(have)
+    db.commit()
+    out = _messages(db, [m])[0]
+    _tell(db, ch, {"kind": "edit", "message": out})
+    return out
+
+
+@router.post("/chat/messages/{mid}/reactions")
+def add_reaction(mid: uuid.UUID, body: React, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    return _react(db, mid, f"u:{current_user.id}", body.emoji, True, lambda cid: _channel(db, cid, current_user))
+
+
+@router.delete("/chat/messages/{mid}/reactions")
+def remove_reaction(mid: uuid.UUID, emoji: str, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    return _react(db, mid, f"u:{current_user.id}", emoji, False, lambda cid: _channel(db, cid, current_user))
+
+
+def _mark_read(db: Session, ch: ChatChannel, user: User, at: datetime) -> None:
+    row = db.query(ChatMember).filter(ChatMember.channel_id == ch.id, ChatMember.user_id == user.id).first()
+    if not isinstance(row, ChatMember):
+        row = ChatMember(channel_id=ch.id, user_id=user.id)
+        db.add(row)
+    if row.last_read_at is None or row.last_read_at < at:
+        row.last_read_at = at
+
+
+@router.post("/chat/channels/{cid}/read", status_code=204)
+def mark_read(cid: uuid.UUID, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    ch = _channel(db, cid, current_user)
+    _mark_read(db, ch, current_user, _now())
+    db.commit()
+    publish_sync(f"chat-user:{current_user.id}", "chat", {"kind": "read", "channel_id": str(ch.id)})
+
+
+@router.post("/chat/channels/{cid}/typing", status_code=204)
+def typing(cid: uuid.UUID, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    ch = _channel(db, cid, current_user)
+    _tell(db, ch, {"kind": "typing", "who": f"u:{current_user.id}", "name": current_user.name or current_user.email})
+
+
+# ── Invites and outside people ─────────────────────────────────────────────
+
+
+def _invite_row(i: ChatInvite, guests: int) -> dict:
+    return {"id": str(i.id), "token": i.token, "label": i.label, "guests": guests,
+            "created_at": i.created_at.isoformat() if i.created_at else None}
+
+
+@router.get("/chat/channels/{cid}/invites")
+def list_invites(cid: uuid.UUID, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    ch = _channel(db, cid, current_user)
+    if ch.kind != "project":
+        return {"invites": [], "guests": []}
+    require_project_role(db, ch.project_id, current_user, ProjectRole.editor)
+    invites = db.query(ChatInvite).filter(ChatInvite.channel_id == ch.id, ChatInvite.revoked_at.is_(None)).all()
+    guests = db.query(ChatGuest).filter(ChatGuest.channel_id == ch.id, ChatGuest.removed_at.is_(None)).all()
+    counts: dict = {}
+    for g in guests:
+        counts[g.invite_id] = counts.get(g.invite_id, 0) + 1
+    return {"invites": [_invite_row(i, counts.get(i.id, 0)) for i in invites],
+            "guests": [{"id": str(g.id), "name": g.name, "email": g.email} for g in guests]}
+
+
+class NewInvite(BaseModel):
+    label: str = Field(default="", max_length=120)
+
+
+@router.post("/chat/channels/{cid}/invites", status_code=201)
+def new_invite(cid: uuid.UUID, body: NewInvite, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    ch = _channel(db, cid, current_user)
+    if ch.kind != "project":
+        raise HTTPException(status_code=400, detail="Outside people can join a project's channels only")
+    require_project_role(db, ch.project_id, current_user, ProjectRole.editor)
+    i = ChatInvite(channel_id=ch.id, token=secrets.token_urlsafe(24), label=body.label.strip(), created_by=current_user.id)
+    db.add(i)
+    db.commit()
+    return _invite_row(i, 0)
+
+
+@router.delete("/chat/invites/{iid}", status_code=204)
+def revoke_invite(iid: uuid.UUID, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    i = db.query(ChatInvite).filter(ChatInvite.id == iid).first()
+    if not isinstance(i, ChatInvite):
+        raise HTTPException(status_code=404, detail="That invite is gone")
+    ch = _channel(db, i.channel_id, current_user)
+    require_project_role(db, ch.project_id, current_user, ProjectRole.editor)
+    i.revoked_at = _now()
+    # Its guests go too.
+    for g in db.query(ChatGuest).filter(ChatGuest.invite_id == i.id, ChatGuest.removed_at.is_(None)).all():
+        g.removed_at = _now()
+    db.commit()
+    _tell(db, ch, {"kind": "channel"})
+
+
+@router.delete("/chat/guests/{gid}", status_code=204)
+def remove_guest(gid: uuid.UUID, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    g = db.query(ChatGuest).filter(ChatGuest.id == gid).first()
+    if not isinstance(g, ChatGuest):
+        raise HTTPException(status_code=404, detail="Not here")
+    ch = _channel(db, g.channel_id, current_user)
+    require_project_role(db, ch.project_id, current_user, ProjectRole.editor)
+    g.removed_at = _now()
+    db.commit()
+    _tell(db, ch, {"kind": "channel"})
+
+
+def _invite(db: Session, token: str) -> tuple[ChatInvite, ChatChannel]:
+    i = db.query(ChatInvite).filter(ChatInvite.token == token, ChatInvite.revoked_at.is_(None)).first()
+    ch = db.query(ChatChannel).filter(ChatChannel.id == i.channel_id, ChatChannel.archived_at.is_(None)).first() \
+        if isinstance(i, ChatInvite) else None
+    if not isinstance(ch, ChatChannel):
+        raise HTTPException(status_code=404, detail="This chat link has been turned off")
+    return i, ch
+
+
+def _guest(db: Session, token: str, cred: Optional[str]) -> tuple[ChatGuest, ChatChannel]:
+    i, ch = _invite(db, token)
+    gid, _, key = (cred or "").partition(".")
+    try:
+        g = db.query(ChatGuest).filter(ChatGuest.id == uuid.UUID(gid)).first()
+    except ValueError:
+        g = None
+    if not isinstance(g, ChatGuest) or g.removed_at is not None or g.invite_id != i.id \
+            or not secrets.compare_digest(g.key_hash, _hash(key)):
+        raise HTTPException(status_code=401, detail="Join the chat first")
+    return g, ch
+
+
+@router.get("/chat/guest/{token}")
+def guest_info(token: str, x_chat_guest: Optional[str] = Header(None), db: Session = Depends(get_db)):
+    i, ch = _invite(db, token)
+    project = db.query(Project).filter(Project.id == ch.project_id).first()
+    me = None
+    if x_chat_guest:
+        try:
+            g, _ = _guest(db, token, x_chat_guest)
+            me = {"who": f"g:{g.id}", "name": g.name}
+        except HTTPException:
+            me = None
+    info = _channel_info(db, ch, None)
+    return {**info, "project_name": project.name if isinstance(project, Project) else "", "me": me, "can_manage": False}
+
+
+class Join(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    email: str = Field(default="", max_length=200)
+
+
+@router.post("/chat/guest/{token}/join", status_code=201)
+def guest_join(token: str, body: Join, db: Session = Depends(get_db)):
+    i, ch = _invite(db, token)
+    key = secrets.token_urlsafe(24)
+    g = ChatGuest(channel_id=ch.id, invite_id=i.id, name=body.name.strip()[:80], email=body.email.strip()[:200],
+                  key_hash=_hash(key))
+    db.add(g)
+    db.commit()
+    _tell(db, ch, {"kind": "channel"})
+    return {"credential": f"{g.id}.{key}", "who": f"g:{g.id}", "name": g.name}
+
+
+@router.get("/chat/guest/{token}/messages")
+def guest_messages(token: str, before: Optional[uuid.UUID] = None, x_chat_guest: Optional[str] = Header(None),
+                   db: Session = Depends(get_db)):
+    _g, ch = _guest(db, token, x_chat_guest)
+    return _page(db, ch, before)
+
+
+@router.post("/chat/guest/{token}/messages", status_code=201)
+def guest_send(token: str, body: NewMessage, x_chat_guest: Optional[str] = Header(None), db: Session = Depends(get_db)):
+    g, ch = _guest(db, token, x_chat_guest)
+    return _post(db, ch, body, guest=g)
+
+
+@router.patch("/chat/guest/{token}/messages/{mid}")
+def guest_edit(token: str, mid: uuid.UUID, body: EditMessage, x_chat_guest: Optional[str] = Header(None), db: Session = Depends(get_db)):
+    g, ch = _guest(db, token, x_chat_guest)
+    m, mch = _own(db, mid, f"g:{g.id}")
+    if mch.id != ch.id:
+        raise HTTPException(status_code=404, detail="That message is gone")
+    return _edit(db, m, ch, body)
+
+
+@router.delete("/chat/guest/{token}/messages/{mid}", status_code=204)
+def guest_delete(token: str, mid: uuid.UUID, x_chat_guest: Optional[str] = Header(None), db: Session = Depends(get_db)):
+    g, ch = _guest(db, token, x_chat_guest)
+    m, mch = _own(db, mid, f"g:{g.id}")
+    if mch.id != ch.id:
+        raise HTTPException(status_code=404, detail="That message is gone")
+    _delete(db, m, ch)
+
+
+def _guest_channel(ch: ChatChannel):
+    def check(cid):
+        if cid != ch.id:
+            raise HTTPException(status_code=404, detail="That message is gone")
+        return ch
+    return check
+
+
+@router.post("/chat/guest/{token}/messages/{mid}/reactions")
+def guest_react(token: str, mid: uuid.UUID, body: React, x_chat_guest: Optional[str] = Header(None), db: Session = Depends(get_db)):
+    g, ch = _guest(db, token, x_chat_guest)
+    return _react(db, mid, f"g:{g.id}", body.emoji, True, _guest_channel(ch))
+
+
+@router.delete("/chat/guest/{token}/messages/{mid}/reactions")
+def guest_unreact(token: str, mid: uuid.UUID, emoji: str, x_chat_guest: Optional[str] = Header(None), db: Session = Depends(get_db)):
+    g, ch = _guest(db, token, x_chat_guest)
+    return _react(db, mid, f"g:{g.id}", emoji, False, _guest_channel(ch))
+
+
+@router.post("/chat/guest/{token}/typing", status_code=204)
+def guest_typing(token: str, x_chat_guest: Optional[str] = Header(None), db: Session = Depends(get_db)):
+    g, ch = _guest(db, token, x_chat_guest)
+    _tell(db, ch, {"kind": "typing", "who": f"g:{g.id}", "name": g.name})
+
+
+# ── Live streams ───────────────────────────────────────────────────────────
+
+
+def _sse(name: str, authorize, expires_at: Optional[float] = None) -> StreamingResponse:
+    return StreamingResponse(
+        event_stream(name, authorize, max_auth_age_seconds=settings.sse_auth_max_age_seconds,
+                     recheck_seconds=settings.sse_auth_recheck_seconds, expires_at=expires_at,
+                     checked_at=asyncio.get_running_loop().time()),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"},
+    )
+
+
+def _user_denial(user_id: uuid.UUID, version: int) -> Optional[str]:
+    db = SessionLocal()
+    try:
+        u = db.query(User).filter(User.id == user_id).first()
+        if u is None or u.deleted_at is not None or u.status != UserStatus.active or int(u.token_version or 1) != version:
+            return "revoked"
+        return None
+    finally:
+        db.close()
+
+
+@router.get("/events/chat/me")
+async def my_stream(token: Optional[str] = Query(None),
+                    credentials: Optional[HTTPAuthorizationCredentials] = Depends(optional_bearer_scheme)):
+    """Your chat events: new messages, edits, reactions, typing, reads."""
+    from .events import _access_claims
+
+    claims = _access_claims(credentials.credentials if credentials else None, token)
+    if claims is None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authenticated")
+    uid, ver, exp = claims
+
+    async def authorize(**_kw) -> Optional[str]:
+        return await asyncio.to_thread(_user_denial, uid, ver)
+
+    if await authorize() is not None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not allowed")
+    # The bus names a stream after a project; a chat stream has a name of its own.
+    return _sse(f"chat-user:{uid}", authorize, exp)
+
+
+@router.get("/chat/guest/{token}/stream")
+async def guest_stream(token: str, g: str = Query(...)):
+    def check() -> Optional[str]:
+        db = SessionLocal()
+        try:
+            _guest(db, token, g)
+            return None
+        except HTTPException:
+            return "revoked"
+        finally:
+            db.close()
+
+    async def authorize(**_kw) -> Optional[str]:
+        return await asyncio.to_thread(check)
+
+    if await authorize() is not None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Join the chat first")
+    db = SessionLocal()
+    try:
+        _g, ch = _guest(db, token, g)
+        cid = ch.id
+    finally:
+        db.close()
+    return _sse(f"chat-ch:{cid}", authorize)
