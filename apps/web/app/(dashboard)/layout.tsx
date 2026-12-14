@@ -14,6 +14,7 @@ import { UploadSSEBridge } from "@/components/layout/upload-sse-bridge";
 import { PoweredByBadge } from "@/components/shared/powered-by-badge";
 import { UpdateBanner } from "@/components/shared/update-banner";
 import { ChatLive } from "@/components/chat/chat-live";
+import { Dock } from "@/components/dock/dock";
 import { useUploadLeaveGuard } from "@/hooks/use-upload-leave-guard";
 import { refuseFileDrag } from "@/lib/drag";
 import { cn } from "@/lib/utils";
@@ -104,6 +105,7 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
         {!isAssetViewer && !isSettings && <Header onSearchOpen={() => setCommandOpen(true)} />}
         {!isAssetViewer && <UpdateBanner />}
         <ChatLive />
+        <Dock />
 
         <div className="ff-page relative flex-1 overflow-y-auto">{children}</div>
       </main>
