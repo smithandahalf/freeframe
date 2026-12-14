@@ -1,0 +1,359 @@
+'use client'
+
+/**
+ * The title designer's pieces (fork), shared by the project's Titles page and
+ * a tracker link's titles tab: a card drawn over black or a frame of the cut,
+ * exporting it as a still, and the editor for a look.
+ */
+import * as React from 'react'
+import useSWR from 'swr'
+import * as Popover from '@radix-ui/react-popover'
+import { ImageDown, Loader2, Trash2 } from 'lucide-react'
+import { api, ApiError } from '@/lib/api'
+import { FONTS, canvasBlob, downloadBlob, drawCard, fontsReady, safeName, type Look, type TitleItem } from '@/lib/titles'
+import { useVideoPlayer } from '@/hooks/use-video-player'
+import { cn } from '@/lib/utils'
+
+/** A frame of the cut behind a card. */
+export type Still = { asset_id: string; version_id: string | null; t: number }
+
+export function IconBtn({ label, disabled, onClick, children }: { label: string; disabled?: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      title={label}
+      aria-label={label}
+      disabled={disabled}
+      onClick={(e) => {
+        e.stopPropagation()
+        onClick()
+      }}
+      className="inline-flex h-7 w-7 items-center justify-center rounded-md text-text-tertiary hover:bg-white/10 hover:text-text-primary disabled:opacity-30"
+    >
+      {children}
+    </button>
+  )
+}
+
+
+/** A card drawn over a still, as it will look. */
+export function CardPreview({
+  look,
+  item,
+  still,
+  onDuration,
+  src: givenSrc,
+}: {
+  look: Look
+  item: Pick<TitleItem, 'role' | 'names'>
+  still: Still | null
+  onDuration?: (seconds: number) => void
+  /** Play this stream behind the card instead of fetching the cut's (links). */
+  src?: string | null
+}) {
+  const ref = React.useRef<HTMLCanvasElement>(null)
+  // The picture comes straight from the review stream (fast to seek), not a
+  // frame grab from the original. The version the cut was imported with,
+  // or the video's newest if that one can't play.
+  const withVersion = givenSrc === undefined && still?.version_id ? `/assets/${still.asset_id}/stream?version_id=${still.version_id}` : null
+  const { data: stream, error: streamError } = useSWR<{ url: string }>(
+    withVersion,
+    (k: string) => api.get<{ url: string }>(k),
+    { revalidateOnFocus: false, shouldRetryOnError: false },
+  )
+  const { data: fallback, error: fallbackError } = useSWR<{ url: string }>(
+    givenSrc === undefined && streamError && still ? `/assets/${still.asset_id}/stream` : null,
+    (k: string) => api.get<{ url: string }>(k),
+    { revalidateOnFocus: false, shouldRetryOnError: false },
+  )
+  const raw = givenSrc !== undefined ? givenSrc : stream?.url ?? fallback?.url ?? null
+  const src = raw ? (raw.startsWith('/') ? `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}${raw}` : raw) : null
+  const player = useVideoPlayer(src, { detached: true })
+  const { videoRef } = player
+  const [ready, setReady] = React.useState(false)
+  const [seenSrc, setSeenSrc] = React.useState(src)
+  if (src !== seenSrc) {
+    setSeenSrc(src)
+    setReady(false)
+  }
+  const t = still?.t ?? 0
+  React.useEffect(() => {
+    const v = videoRef.current
+    if (!v || !src) return
+    const go = () => {
+      if (v.duration && Number.isFinite(v.duration)) onDuration?.(v.duration)
+      v.currentTime = Math.min(t, Math.max(0, (v.duration || t) - 0.1))
+    }
+    const shown = () => setReady(true)
+    v.addEventListener('seeked', shown)
+    if (v.readyState >= 1) go()
+    else v.addEventListener('loadedmetadata', go, { once: true })
+    return () => {
+      v.removeEventListener('loadedmetadata', go)
+      v.removeEventListener('seeked', shown)
+    }
+  }, [videoRef, src, t, onDuration])
+  const stillError =
+    still && streamError && fallbackError
+      ? fallbackError instanceof ApiError
+        ? fallbackError.detail
+        : "Couldn't load that video"
+      : null
+
+  const [fontTick, setFontTick] = React.useState(0)
+  React.useEffect(() => {
+    let alive = true
+    void fontsReady([look]).then(() => alive && setFontTick((n) => n + 1))
+    return () => {
+      alive = false
+    }
+  }, [look])
+  React.useEffect(() => {
+    const c = ref.current
+    if (!c) return
+    drawCard(c.getContext('2d')!, c.width, c.height, look, item)
+  }, [look, item, fontTick])
+  return (
+    <div className="group relative aspect-video w-full bg-black">
+      {src && (
+        <video
+          ref={videoRef}
+          muted
+          playsInline
+          preload="auto"
+          className={cn('absolute inset-0 h-full w-full object-cover transition-opacity', ready ? 'opacity-100' : 'opacity-0')}
+        />
+      )}
+      {still && !ready && !stillError && (
+        <span className="absolute left-2 top-2 rounded bg-black/60 px-2 py-0.5 text-[11px] text-white/70">Loading the picture…</span>
+      )}
+      {stillError && (
+        <span className="absolute left-2 top-2 rounded bg-black/70 px-2 py-0.5 text-[11px] text-amber-300">{stillError}</span>
+      )}
+      <canvas ref={ref} width={1280} height={720} className="absolute inset-0 h-full w-full" />
+      <StillExport
+        withPicture={!!still && ready}
+        overBlack={!still}
+        render={async (background) => {
+          const c = document.createElement('canvas')
+          c.width = 1920
+          c.height = 1080
+          const ctx = c.getContext('2d')!
+          if (background === 'black') {
+            ctx.fillStyle = '#000'
+            ctx.fillRect(0, 0, c.width, c.height)
+          } else if (background === 'picture') {
+            const shown = videoRef.current
+            if (!shown || !shown.videoWidth || !src) throw new Error('The picture is still loading')
+            // HLS plays from memory and can be drawn as is; a direct file
+            // is fetched again with CORS so the canvas can be saved.
+            const v = src.includes('.m3u8') ? shown : await corsFrame(src, shown.currentTime)
+            // Cover the frame, as the preview does.
+            const scale = Math.max(c.width / v.videoWidth, c.height / v.videoHeight)
+            const dw = v.videoWidth * scale
+            const dh = v.videoHeight * scale
+            ctx.fillStyle = '#000'
+            ctx.fillRect(0, 0, c.width, c.height)
+            ctx.drawImage(v, (c.width - dw) / 2, (c.height - dh) / 2, dw, dh)
+          }
+          await fontsReady([look])
+          // drawCard clears first: draw the card on its own layer, then on top.
+          const card = document.createElement('canvas')
+          card.width = c.width
+          card.height = c.height
+          drawCard(card.getContext('2d')!, card.width, card.height, look, item)
+          ctx.drawImage(card, 0, 0)
+          try {
+            return await canvasBlob(c)
+          } catch {
+            throw new Error("The browser won't export this picture (the video is from another site without permission)")
+          }
+        }}
+        name={[item.role, item.names[0]].filter(Boolean).join(' - ') || 'Title'}
+      />
+    </div>
+  )
+}
+
+
+/** One frame of a video file, loaded with CORS so a canvas holding it can
+ *  still be saved (the storage allows the app's own address). */
+export function corsFrame(src: string, t: number): Promise<HTMLVideoElement> {
+  return new Promise((resolve, reject) => {
+    const v = document.createElement('video')
+    v.crossOrigin = 'anonymous'
+    v.muted = true
+    v.preload = 'auto'
+    const fail = () => reject(new Error("Couldn't load the picture for export (open FreeFrame at its usual address and try again)"))
+    const timer = setTimeout(fail, 20000)
+    v.addEventListener('error', () => {
+      clearTimeout(timer)
+      fail()
+    }, { once: true })
+    v.addEventListener('loadedmetadata', () => {
+      v.currentTime = Math.min(t, Math.max(0, v.duration - 0.05))
+    }, { once: true })
+    v.addEventListener('seeked', () => {
+      clearTimeout(timer)
+      resolve(v)
+    }, { once: true })
+    v.src = src
+  })
+}
+
+
+/** Save the card as it looks in the preview: on a transparent background
+ *  (to lay over picture in the edit), over black, or over the picture. */
+export function StillExport({
+  withPicture,
+  overBlack,
+  render,
+  name,
+}: {
+  withPicture: boolean
+  overBlack: boolean
+  render: (background: 'transparent' | 'black' | 'picture') => Promise<Blob>
+  name: string
+}) {
+  const [busy, setBusy] = React.useState(false)
+  const [error, setError] = React.useState<string | null>(null)
+  const [open, setOpen] = React.useState(false)
+  const go = async (background: 'transparent' | 'black' | 'picture') => {
+    setBusy(true)
+    setError(null)
+    try {
+      const blob = await render(background)
+      const suffix = background === 'transparent' ? ' (transparent)' : background === 'black' ? ' (over black)' : ' (over picture)'
+      downloadBlob(blob, `${safeName(name)}${suffix}.png`)
+      setOpen(false)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't export that")
+    } finally {
+      setBusy(false)
+    }
+  }
+  const item = 'flex w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-text-primary hover:bg-white/5 disabled:opacity-50'
+  return (
+    <Popover.Root open={open} onOpenChange={(o) => !busy && setOpen(o)}>
+      <Popover.Trigger asChild>
+        <button
+          type="button"
+          className="absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-md bg-black/60 px-2 py-1 text-[11px] text-white/85 opacity-80 backdrop-blur hover:bg-black/80 hover:opacity-100 group-hover:opacity-100"
+          title="Save this card as an image"
+        >
+          <ImageDown className="h-3.5 w-3.5" /> Export still
+        </button>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content align="end" sideOffset={6} className="z-50 w-64 rounded-xl border border-white/10 bg-[#1a1a1f] p-1.5 shadow-2xl">
+          <button type="button" className={item} disabled={busy} onClick={() => go('transparent')}>
+            <span>
+              Transparent PNG
+              <span className="block text-[11px] text-text-tertiary">Just the title, 1920×1080, to lay over picture</span>
+            </span>
+          </button>
+          <button
+            type="button"
+            className={item}
+            disabled={busy || (!withPicture && !overBlack)}
+            onClick={() => go(overBlack ? 'black' : 'picture')}
+          >
+            <span>
+              {overBlack ? 'Over black' : 'With the picture'}
+              <span className="block text-[11px] text-text-tertiary">
+                {overBlack ? 'Pick a cut below to export over its picture' : withPicture ? 'The frame shown, as it looks here' : 'Waiting for the picture to load'}
+              </span>
+            </span>
+          </button>
+          {busy && <p className="px-2.5 py-1 text-[11px] text-text-tertiary"><Loader2 className="mr-1 inline h-3 w-3 animate-spin" />Saving…</p>}
+          {error && <p className="px-2.5 py-1 text-[11px] text-status-error">{error}</p>}
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
+  )
+}
+
+export function LookEditor({
+  look,
+  onChange,
+  onDelete,
+  onUseForCrawl,
+  isCrawl,
+}: {
+  look: Look
+  onChange: (p: Partial<Look>) => void
+  onDelete: () => void
+  onUseForCrawl: () => void
+  isCrawl: boolean
+}) {
+  const row = 'flex items-center gap-2 text-xs text-text-secondary'
+  const sel = 'min-w-0 flex-1 rounded-md border border-border bg-bg-tertiary px-1.5 py-1 text-xs text-text-primary'
+  const num = (v: string, lo: number, hi: number) => Math.max(lo, Math.min(hi, Number(v) || lo))
+  return (
+    <div className="mt-3 space-y-2 border-t border-white/10 pt-3">
+      <div className={row}>
+        <input value={look.name} onChange={(e) => onChange({ name: e.target.value })} className={cn(sel, 'font-medium')} />
+        <button type="button" onClick={onUseForCrawl} disabled={isCrawl} className="whitespace-nowrap text-accent enabled:hover:underline disabled:text-text-tertiary">
+          {isCrawl ? 'Crawl look' : 'Use for crawl'}
+        </button>
+        <IconBtn label="Delete look" onClick={onDelete}><Trash2 className="h-3.5 w-3.5" /></IconBtn>
+      </div>
+      <p className="pt-1 text-[11px] uppercase tracking-wider text-text-tertiary">Names</p>
+      <div className={row}>
+        <select value={look.font} onChange={(e) => onChange({ font: e.target.value })} className={sel} style={{ fontFamily: `"${look.font}"` }}>
+          {FONTS.map((f) => <option key={f} value={f}>{f}</option>)}
+        </select>
+        <select value={look.weight} onChange={(e) => onChange({ weight: Number(e.target.value) })} className="rounded-md border border-border bg-bg-tertiary px-1 py-1">
+          {[300, 400, 500, 600, 700, 800].map((w) => <option key={w} value={w}>{w}</option>)}
+        </select>
+        <input type="color" value={look.color} onChange={(e) => onChange({ color: e.target.value })} className="h-7 w-9 rounded border border-border bg-transparent" />
+      </div>
+      <div className={row}>
+        Size <input type="range" min={16} max={160} value={look.size} onChange={(e) => onChange({ size: num(e.target.value, 16, 160) })} className="flex-1 accent-[var(--accent)]" />
+        Spacing <input type="range" min={-5} max={40} value={Math.round(look.tracking * 100)} onChange={(e) => onChange({ tracking: Number(e.target.value) / 100 })} className="flex-1 accent-[var(--accent)]" />
+        <label className="flex items-center gap-1"><input type="checkbox" checked={look.upper} onChange={(e) => onChange({ upper: e.target.checked })} className="accent-[var(--accent)]" /> CAPS</label>
+      </div>
+      <p className="pt-1 text-[11px] uppercase tracking-wider text-text-tertiary">Role</p>
+      <div className={row}>
+        <select value={look.role_font} onChange={(e) => onChange({ role_font: e.target.value })} className={sel} style={{ fontFamily: `"${look.role_font}"` }}>
+          {FONTS.map((f) => <option key={f} value={f}>{f}</option>)}
+        </select>
+        <input type="color" value={look.role_color} onChange={(e) => onChange({ role_color: e.target.value })} className="h-7 w-9 rounded border border-border bg-transparent" />
+        <label className="flex items-center gap-1"><input type="checkbox" checked={look.role_upper} onChange={(e) => onChange({ role_upper: e.target.checked })} className="accent-[var(--accent)]" /> CAPS</label>
+      </div>
+      <div className={row}>
+        Size <input type="range" min={10} max={80} value={look.role_size} onChange={(e) => onChange({ role_size: num(e.target.value, 10, 80) })} className="flex-1 accent-[var(--accent)]" />
+        <select value={look.stack} onChange={(e) => onChange({ stack: e.target.value as Look['stack'] })} className="rounded-md border border-border bg-bg-tertiary px-1 py-1">
+          <option value="role_above">Role above names</option>
+          <option value="inline">Role and name on one line</option>
+        </select>
+      </div>
+      <p className="pt-1 text-[11px] uppercase tracking-wider text-text-tertiary">Placement</p>
+      <div className={row}>
+        {(['left', 'center', 'right'] as const).map((a) => (
+          <button key={a} type="button" onClick={() => onChange({ align: a })} className={cn('rounded px-2 py-1', look.align === a ? 'bg-accent text-text-inverse' : 'bg-bg-tertiary hover:bg-bg-hover')}>
+            {a}
+          </button>
+        ))}
+        <label className="ml-auto flex items-center gap-1"><input type="checkbox" checked={look.shadow} onChange={(e) => onChange({ shadow: e.target.checked })} className="accent-[var(--accent)]" /> Shadow</label>
+      </div>
+      <div className={row}>
+        Across <input type="range" min={0} max={100} value={look.x} onChange={(e) => onChange({ x: Number(e.target.value) })} className="flex-1 accent-[var(--accent)]" />
+        Down <input type="range" min={0} max={100} value={look.y} onChange={(e) => onChange({ y: Number(e.target.value) })} className="flex-1 accent-[var(--accent)]" />
+      </div>
+      <div className="flex flex-wrap gap-1.5 pt-1">
+        {[
+          ['Centre', 50, 50, 'center'],
+          ['Lower left', 8, 80, 'left'],
+          ['Lower right', 92, 80, 'right'],
+          ['Upper left', 8, 18, 'left'],
+          ['Lower centre', 50, 82, 'center'],
+        ].map(([l, x, y, a]) => (
+          <button key={l as string} type="button" onClick={() => onChange({ x: x as number, y: y as number, align: a as Look['align'] })} className="rounded-full bg-bg-tertiary px-2.5 py-1 text-[11px] text-text-secondary hover:bg-bg-hover">
+            {l}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}

@@ -22,6 +22,8 @@ export interface TrackerLink {
   allow_previews: boolean
   /** The music tab can play the cut (fork). */
   allow_cut?: boolean
+  /** The titles tab opens the designer (fork). */
+  allow_design?: boolean
   has_password: boolean
   edit_enabled: boolean
   has_edit_password: boolean
@@ -42,6 +44,7 @@ export type TrackerLinkChange = Partial<{
   allow_history: boolean
   allow_previews: boolean
   allow_cut: boolean
+  allow_design: boolean
   password: string
   edit_enabled: boolean
   edit_password: string

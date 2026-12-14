@@ -64,6 +64,7 @@ def _link_body(link: TrackerLink, asset_name: str | None = None) -> dict:
         "show_notes": link.show_notes, "allow_history": link.allow_history,
         "allow_previews": bool(getattr(link, "allow_previews", False)),
         "allow_cut": bool(getattr(link, "allow_cut", False)),
+        "allow_design": bool(getattr(link, "allow_design", False)),
         "has_password": bool(link.view_password_hash), "edit_enabled": link.edit_enabled,
         "has_edit_password": bool(link.edit_password_hash), "enabled": link.enabled,
         "expires_at": link.expires_at.isoformat() if link.expires_at else None,
@@ -87,6 +88,7 @@ class LinkIn(BaseModel):
     allow_history: Optional[bool] = None
     allow_previews: Optional[bool] = None
     allow_cut: Optional[bool] = None
+    allow_design: Optional[bool] = None
     #: "" removes it.
     password: Optional[str] = Field(default=None, max_length=200)
     edit_enabled: Optional[bool] = None
@@ -97,7 +99,7 @@ class LinkIn(BaseModel):
 
 def _apply(db: Session, link: TrackerLink, body: LinkIn) -> None:
     for f in ("title", "include_vfx", "include_music", "include_titles", "include_continuity", "show_notes", "allow_history",
-              "allow_previews", "allow_cut", "edit_enabled", "enabled", "expires_at"):
+              "allow_previews", "allow_cut", "allow_design", "edit_enabled", "enabled", "expires_at"):
         v = getattr(body, f)
         if v is not None:
             setattr(link, f, v.strip() if isinstance(v, str) else v)
@@ -401,6 +403,7 @@ def link_info(token: str, db: Session = Depends(get_db), x_tracker_session: Opti
         "requires_password": locked, "edit_enabled": link.edit_enabled, "allow_history": link.allow_history,
         "allow_previews": bool(getattr(link, "allow_previews", False)) and link.include_vfx,
         "allow_cut": bool(getattr(link, "allow_cut", False)) and link.include_music,
+        "allow_design": bool(getattr(link, "allow_design", False)) and link.include_titles,
         "cut": None if locked or asset is None else {"asset_id": str(asset.id), "name": asset.name},
         "me": None if me is None else {"name": me.name, "can_edit": me.can_edit and link.edit_enabled},
     }
@@ -591,6 +594,33 @@ def link_edit_cue(
 class LinkTitlesSave(BaseModel):
     doc: dict
     rev: int = Field(ge=0)
+
+
+class TitlesSuggestion(BaseModel):
+    doc: dict
+    note: str = Field(default="", max_length=120)
+
+
+@router.post("/tl/{token}/titles/suggest", status_code=201,
+             dependencies=[Depends(rate_limit("tracker_link_suggest", 20, 600))])
+def link_suggest_titles(
+    token: str, body: TitlesSuggestion,
+    db: Session = Depends(get_db), x_tracker_session: Optional[str] = Header(default=None),
+):
+    """Titles someone tried in the designer, sent to the team (fork): saved
+    as a version of the project's titles, never made live from here."""
+    from ..models.titles import TitleListVersion
+
+    link, me = _viewer(db, token, x_tracker_session)
+    if not (link.include_titles and getattr(link, "allow_design", False)):
+        raise HTTPException(status_code=403, detail="This link doesn't open the designer")
+    if me is None:
+        raise HTTPException(status_code=401, detail="Add your name first, so the team knows who it's from")
+    doc = titles._check_doc(body.doc)
+    label = f"Suggested by {me.name}" + (f": {body.note.strip()}" if body.note.strip() else "")
+    db.add(TitleListVersion(project_id=link.project_id, label=label[:200], doc=doc))
+    db.commit()
+    return {"label": label[:200]}
 
 
 @router.put("/tl/{token}/titles")

@@ -17,7 +17,8 @@ import { useCollab, type CollabKind } from '@/lib/collab'
 import { duration, frameToSeconds, LICENCES, timecode, USAGES } from '@/lib/cue-sheet'
 import { VFX_STATUSES, shotFrames, statusStyle, type VfxList, type VfxShot } from '@/lib/vfx'
 import type { CueSheet, Cue } from '@/lib/cue-sheet'
-import type { TitlesState, TitleSection } from '@/lib/titles'
+import { defaultLook, linkTitleFonts, randomLook, type Look, type TitlesState, type TitleSection } from '@/lib/titles'
+import { CardPreview, LookEditor } from '@/components/titles/title-design'
 import { LinkError, linkFetch, setLinkSession } from '@/lib/tracker-links'
 import { API_URL } from '@/lib/auth-transport'
 import { cn } from '@/lib/utils'
@@ -35,6 +36,7 @@ type Info = {
   allow_history: boolean
   allow_previews?: boolean
   allow_cut?: boolean
+  allow_design?: boolean
   cut: { asset_id: string; name: string } | null
   me: { name: string; can_edit: boolean } | null
 }
@@ -157,7 +159,7 @@ export default function TrackerLinkPage({ params }: { params: Promise<{ token: s
         ) : tab === 'music' ? (
           <MusicTab key={`m${cut}${reload}`} token={token} cut={cut} canEdit={canEdit} playable={!!info.allow_cut && !cut} />
         ) : tab === 'titles' ? (
-          <TitlesTab key={`t${reload}`} token={token} canEdit={!!info.me?.can_edit} />
+          <TitlesTab key={`t${reload}`} token={token} canEdit={!!info.me?.can_edit} design={!!info.allow_design} joined={!!info.me} />
         ) : tab === 'continuity' ? (
           <ContinuityTab key={`c${reload}`} token={token} />
         ) : null}
@@ -625,11 +627,30 @@ function MusicTab({ token, cut, canEdit, playable }: { token: string; cut: strin
   )
 }
 
-function TitlesTab({ token, canEdit }: { token: string; canEdit: boolean }) {
+function TitlesTab({ token, canEdit, design, joined }: { token: string; canEdit: boolean; design: boolean; joined: boolean }) {
   const { data, setData, error } = useLinkData<TitlesState>(token, '/titles')
   const [saving, setSaving] = React.useState<string | null>(null)
+  const [view, setView] = React.useState<'list' | 'design'>('list')
   if (error) return <p className="text-sm text-status-error">{error}</p>
   if (!data) return <Loader2 className="h-5 w-5 animate-spin text-text-tertiary" />
+  const switcher = design && (
+    <div className="mx-auto mb-3 flex max-w-5xl gap-1">
+      {(['list', 'design'] as const).map((v) => (
+        <button key={v} type="button" onClick={() => setView(v)}
+          className={cn('rounded-full px-3 py-1 text-xs', view === v ? 'bg-accent text-text-inverse' : 'bg-bg-tertiary text-text-secondary hover:bg-bg-hover')}>
+          {v === 'list' ? 'Credits' : 'Designer'}
+        </button>
+      ))}
+    </div>
+  )
+  if (design && view === 'design') {
+    return (
+      <>
+        {switcher}
+        <LinkDesigner token={token} state={data} canEdit={canEdit} joined={joined} onApplied={(doc, rev) => setData({ ...data, doc, rev })} />
+      </>
+    )
+  }
   const save = async (sections: TitleSection[]) => {
     const doc = { ...data.doc, sections }
     setData({ ...data, doc })
@@ -646,6 +667,8 @@ function TitlesTab({ token, canEdit }: { token: string; canEdit: boolean }) {
   const setItem = (si: number, ii: number, patch: { role?: string; names?: string[] }) =>
     save(sections.map((s, a) => (a !== si ? s : { ...s, items: s.items.map((it, b) => (b === ii ? { ...it, ...patch } : it)) })))
   return (
+    <>
+    {switcher}
     <div className="mx-auto max-w-3xl space-y-4">
       {saving && <p className="text-xs text-text-tertiary">{saving}</p>}
       {sections.map((s, si) => (
@@ -673,6 +696,135 @@ function TitlesTab({ token, canEdit }: { token: string; canEdit: boolean }) {
         </section>
       ))}
       {canEdit && <p className="text-xs text-text-tertiary">Several names in one credit: separate them with commas.</p>}
+    </div>
+    </>
+  )
+}
+
+/** The title designer on a link (fork): try looks on the credits over black.
+ *  Nothing here is live: send it to the team (a saved version they can
+ *  restore), or, for people who may edit, apply it. */
+function LinkDesigner({ token, state, canEdit, joined, onApplied }: {
+  token: string
+  state: TitlesState
+  canEdit: boolean
+  joined: boolean
+  onApplied: (doc: TitlesState['doc'], rev: number) => void
+}) {
+  const [doc, setDoc] = React.useState(() => ({ ...state.doc, looks: state.doc.looks.length ? state.doc.looks : [defaultLook()] }))
+  const [lookId, setLookId] = React.useState<string>(() => doc.looks[0].id)
+  const firstItem = doc.sections.flatMap((s) => s.items.map((it) => ({ s, it })))[0]
+  const [pick, setPick] = React.useState<string | null>(firstItem?.it.id ?? null)
+  const [note, setNote] = React.useState('')
+  const [msg, setMsg] = React.useState<string | null>(null)
+  const [busy, setBusy] = React.useState(false)
+  React.useEffect(() => {
+    linkTitleFonts()
+  }, [])
+  const look = doc.looks.find((l) => l.id === lookId) ?? doc.looks[0]
+  const all = doc.sections.flatMap((s) => s.items.map((it) => ({ s, it })))
+  const shown = all.find((x) => x.it.id === pick) ?? all[0]
+  const item = shown ? shown.it : { role: 'Directed by', names: ['Your Name'] }
+  const setLook = (p: Partial<Look>) => setDoc((d) => ({ ...d, looks: d.looks.map((l) => (l.id === look.id ? { ...l, ...p } : l)) }))
+  const addLook = (l: Look) => {
+    setDoc((d) => ({ ...d, looks: [...d.looks, l] }))
+    setLookId(l.id)
+  }
+  const useFor = (sectionId: string) => setDoc((d) => ({ ...d, sections: d.sections.map((s) => (s.id === sectionId ? { ...s, look: look.id } : s)) }))
+  const send = async () => {
+    setBusy(true)
+    setMsg(null)
+    try {
+      await linkFetch(token, '/titles/suggest', { method: 'POST', body: { doc, note } })
+      setMsg('Sent: the team will find it in Titles › Versions.')
+      setNote('')
+    } catch (e) {
+      setMsg(e instanceof LinkError ? e.message : "Couldn't send it")
+    } finally {
+      setBusy(false)
+    }
+  }
+  const apply = async () => {
+    if (!window.confirm('Make these the live titles for everyone?')) return
+    setBusy(true)
+    setMsg(null)
+    try {
+      const res = await linkFetch<{ rev: number }>(token, '/titles', { method: 'PUT', body: { doc, rev: state.rev } })
+      onApplied(doc, res.rev)
+      setMsg('Applied.')
+    } catch (e) {
+      setMsg(e instanceof LinkError ? e.message : "Couldn't apply it (someone may have changed the titles: reload)")
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="mx-auto grid max-w-5xl gap-4 lg:grid-cols-[1fr_20rem]">
+      <div className="min-w-0">
+        <div className="overflow-hidden rounded-xl border border-border">
+          <CardPreview look={look} item={item} still={null} src={null} />
+        </div>
+        <p className="mt-2 text-[11px] text-text-tertiary">Over black. Pick a credit to see it; the look you edit on the right applies to the sections you give it.</p>
+        <div className="mt-3 max-h-72 space-y-3 overflow-y-auto pr-1">
+          {doc.sections.map((s) => (
+            <div key={s.id}>
+              <div className="mb-1 flex items-center gap-2">
+                <span className="flex-1 text-[11px] font-medium uppercase tracking-wide text-text-tertiary">{s.name}</span>
+                <span className="text-[11px] text-text-tertiary">{(doc.looks.find((l) => l.id === s.look) ?? doc.looks[0]).name}</span>
+                <button type="button" onClick={() => useFor(s.id)} disabled={s.look === look.id} className="text-[11px] text-accent enabled:hover:underline disabled:text-text-tertiary">
+                  {s.look === look.id ? 'Uses this look' : 'Use this look'}
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {s.items.map((it) => (
+                  <button key={it.id} type="button" onClick={() => setPick(it.id)}
+                    className={cn('max-w-[14rem] truncate rounded-md px-2 py-1 text-left text-xs', pick === it.id ? 'bg-accent/20 text-text-primary' : 'bg-bg-tertiary text-text-secondary hover:bg-bg-hover')}>
+                    {it.role ? `${it.role}: ` : ''}{it.names.join(', ')}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+      <div className="rounded-xl border border-border bg-bg-secondary/40 p-3">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <select value={look.id} onChange={(e) => setLookId(e.target.value)} className="h-8 min-w-0 flex-1 rounded-md border border-border bg-bg-tertiary px-2 text-xs text-text-primary">
+            {doc.looks.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+          </select>
+          <button type="button" onClick={() => addLook({ ...look, id: Math.random().toString(36).slice(2, 12), name: `${look.name} copy` })} className="rounded-md bg-bg-tertiary px-2 py-1.5 text-xs text-text-secondary hover:bg-bg-hover">Copy</button>
+          <button type="button" onClick={() => addLook(randomLook())} className="rounded-md bg-bg-tertiary px-2 py-1.5 text-xs text-text-secondary hover:bg-bg-hover">Shuffle</button>
+        </div>
+        <LookEditor
+          look={look}
+          onChange={setLook}
+          onDelete={() => {
+            if (doc.looks.length < 2) return
+            setDoc((d) => ({ ...d, looks: d.looks.filter((l) => l.id !== look.id) }))
+            setLookId(doc.looks.find((l) => l.id !== look.id)!.id)
+          }}
+          onUseForCrawl={() => setDoc((d) => ({ ...d, crawl: { ...d.crawl, look: look.id } }))}
+          isCrawl={doc.crawl.look === look.id}
+        />
+        <div className="mt-4 space-y-2 border-t border-white/10 pt-3">
+          {joined ? (
+            <>
+              <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="A note for the team (optional)" className="h-8 w-full rounded-md border border-border bg-bg-tertiary px-2 text-xs text-text-primary" />
+              <button type="button" disabled={busy} onClick={() => void send()} className="w-full rounded-md bg-accent py-2 text-xs font-medium text-text-inverse disabled:opacity-50">
+                Send to the team
+              </button>
+              {canEdit && (
+                <button type="button" disabled={busy} onClick={() => void apply()} className="w-full rounded-md border border-border py-2 text-xs text-text-primary hover:bg-bg-hover disabled:opacity-50">
+                  Make these the live titles
+                </button>
+              )}
+            </>
+          ) : (
+            <p className="text-xs text-text-tertiary">Play freely: nothing you try here changes the titles. Add your name (top right) to send a version to the team.</p>
+          )}
+          {msg && <p className="text-xs text-text-secondary">{msg}</p>}
+        </div>
+      </div>
     </div>
   )
 }
