@@ -587,7 +587,7 @@ function ScanState({ status, scanning }: { status: SfxStatus; scanning: boolean 
           <p className="mt-1.5 text-xs text-text-tertiary">
             {total ? `${done.toLocaleString()} of ${total.toLocaleString()} files` : 'Finding the files…'}
             {sc.added ? ` · ${sc.added.toLocaleString()} new` : ''}
-            {sc.changed ? ` · ${sc.changed.toLocaleString()} changed` : ''}. You can keep working: sounds appear as they're read.
+            {sc.changed ? ` · ${sc.changed.toLocaleString()} changed` : ''}. You can keep working: sounds appear as they&rsquo;re read.
           </p>
         </>
       ) : sc.state === 'failed' ? (
