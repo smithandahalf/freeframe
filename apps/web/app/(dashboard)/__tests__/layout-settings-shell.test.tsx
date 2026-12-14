@@ -15,6 +15,8 @@ import { render, screen } from '@testing-library/react'
 let pathname = '/projects/p1'
 
 // The update bar polls the server; not under test here.
+// Chat's live stream: not under test here.
+vi.mock('@/components/chat/chat-live', () => ({ ChatLive: () => null }))
 vi.mock('@/components/shared/update-banner', () => ({ UpdateBanner: () => null }))
 vi.mock('next/navigation', () => ({ usePathname: () => pathname }))
 vi.mock('@/stores/auth-store', () => ({ useAuthStore: () => ({ fetchUser: vi.fn() }) }))
