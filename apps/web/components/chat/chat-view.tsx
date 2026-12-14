@@ -4,13 +4,19 @@
  *  the people on the server and, through a different `transport`, for an
  *  outside guest on an invite link. */
 import * as React from 'react'
-import { Check, Pencil, SmilePlus, Trash2, X } from 'lucide-react'
-import { dayLabel, EMOJI, initials, onChatEvent, when, type ChatChannelInfo, type ChatEvent, type ChatMemberRow, type ChatMessage } from '@/lib/chat'
+import * as Popover from '@radix-ui/react-popover'
+import Link from 'next/link'
+import { Check, FileText, Film, FolderOpen, Image as ImageIcon, Music, Paperclip, Pencil, SmilePlus, Trash2, Upload, X } from 'lucide-react'
+import { dayLabel, EMOJI, fileSize, initials, onChatEvent, when, type ChatAttachment, type ChatChannelInfo, type ChatEvent, type ChatMemberRow, type ChatMessage, type OutgoingAttachment } from '@/lib/chat'
 import { cn } from '@/lib/utils'
 
 export interface ChatTransport {
   load: (before?: string) => Promise<{ messages: ChatMessage[]; more: boolean }>
-  send: (body: string, mentions: string[]) => Promise<ChatMessage>
+  send: (body: string, mentions: string[], attachments: OutgoingAttachment[]) => Promise<ChatMessage>
+  /** Store a file for the next message. */
+  upload: (file: File, onProgress: (fraction: number) => void) => Promise<OutgoingAttachment>
+  /** Items of the project to attach (people with accounts only). */
+  items?: (q: string) => Promise<{ id: string; name: string; asset_type: string }[]>
   edit: (id: string, body: string) => Promise<unknown>
   remove: (id: string) => Promise<unknown>
   react: (id: string, emoji: string, on: boolean) => Promise<unknown>
@@ -127,8 +133,8 @@ export function ChatView({
     })
   }
 
-  const send = async (body: string, mentions: string[]) => {
-    const m = await transport.send(body, mentions)
+  const send = async (body: string, mentions: string[], attachments: OutgoingAttachment[]) => {
+    const m = await transport.send(body, mentions, attachments)
     setMessages((cur) => (cur.some((x) => x.id === m.id) ? cur : [...cur, m]))
     scrollDown()
   }
@@ -203,6 +209,8 @@ export function ChatView({
         members={channel.members.filter((x) => x.who !== me && !x.guest)}
         onSend={send}
         onTyping={() => void transport.typing()}
+        upload={transport.upload}
+        items={channel.kind === 'project' ? transport.items : undefined}
       />
     </div>
   )
@@ -308,10 +316,19 @@ function Message({
             </div>
           </div>
         ) : (
-          <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-text-primary">
-            <Rich text={m.body} mentions={m.mentions} members={members} />
-            {m.edited && <span className="ml-1 text-[10px] text-text-tertiary">(edited)</span>}
-          </p>
+          m.body ? (
+            <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-text-primary">
+              <Rich text={m.body} mentions={m.mentions} members={members} />
+              {m.edited && <span className="ml-1 text-[10px] text-text-tertiary">(edited)</span>}
+            </p>
+          ) : null
+        )}
+        {!m.deleted && !!m.attachments?.length && (
+          <div className="mt-1.5 flex flex-wrap gap-2">
+            {m.attachments.map((a, i) => (
+              <Attachment key={i} a={a} />
+            ))}
+          </div>
         )}
         {m.reactions.length > 0 && (
           <div className="mt-1 flex flex-wrap gap-1">
@@ -372,17 +389,39 @@ function Message({
   )
 }
 
+type Pending = { id: string; name: string; progress: number; done?: OutgoingAttachment; error?: string }
+
 function Composer({
   placeholder,
   members,
   onSend,
   onTyping,
+  upload,
+  items,
 }: {
   placeholder: string
   members: ChatMemberRow[]
-  onSend: (body: string, mentions: string[]) => Promise<void>
+  onSend: (body: string, mentions: string[], attachments: OutgoingAttachment[]) => Promise<void>
   onTyping: () => void
+  upload: ChatTransport['upload']
+  items?: ChatTransport['items']
 }) {
+  const [pending, setPending] = React.useState<Pending[]>([])
+  const [dragging, setDragging] = React.useState(false)
+  const fileRef = React.useRef<HTMLInputElement>(null)
+  const addFiles = (files: FileList | File[]) => {
+    for (const f of Array.from(files).slice(0, 10)) {
+      const id = `${Date.now()}-${Math.random()}`
+      setPending((cur) => [...cur, { id, name: f.name || 'pasted image', progress: 0 }])
+      upload(f, (p) => setPending((cur) => cur.map((x) => (x.id === id ? { ...x, progress: p } : x))))
+        .then((done) => setPending((cur) => cur.map((x) => (x.id === id ? { ...x, progress: 1, done } : x))))
+        .catch((e: Error) => setPending((cur) => cur.map((x) => (x.id === id ? { ...x, error: e.message } : x))))
+    }
+  }
+  const addItem = (it: { id: string; name: string; asset_type: string }) => {
+    setPending((cur) => [...cur, { id: `a-${it.id}-${Date.now()}`, name: it.name, progress: 1, done: { type: 'asset', asset_id: it.id, name: it.name, asset_type: it.asset_type } }])
+  }
+  const uploading = pending.some((p) => !p.done && !p.error)
   const [text, setText] = React.useState('')
   const [mentions, setMentions] = React.useState<ChatMemberRow[]>([])
   const [query, setQuery] = React.useState<string | null>(null)
@@ -424,13 +463,15 @@ function Composer({
 
   const submit = async () => {
     const body = text.trim()
-    if (!body || sending) return
+    const ready = pending.filter((p) => p.done).map((p) => p.done!)
+    if ((!body && !ready.length) || sending || uploading) return
     setSending(true)
     const ids = mentions.filter((m) => body.includes(`@${m.name}`)).map((m) => m.id)
     try {
-      await onSend(body, ids)
+      await onSend(body, ids, ready)
       setText('')
       setMentions([])
+      setPending([])
     } catch {
       // Kept in the box to send again.
       setFailed(true)
@@ -440,7 +481,37 @@ function Composer({
   }
 
   return (
-    <div className="relative border-t border-border px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2 sm:px-5">
+    <div
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes('Files')) {
+          e.preventDefault()
+          setDragging(true)
+        }
+      }}
+      onDragLeave={() => setDragging(false)}
+      onDrop={(e) => {
+        if (!e.dataTransfer.files.length) return
+        e.preventDefault()
+        setDragging(false)
+        addFiles(e.dataTransfer.files)
+      }}
+      className={cn('relative border-t border-border px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2 sm:px-5', dragging && 'bg-accent/10')}
+    >
+      <input ref={fileRef} type="file" multiple hidden onChange={(e) => { if (e.target.files) addFiles(e.target.files); e.target.value = '' }} />
+      {pending.length > 0 && (
+        <div className="mb-2 flex flex-wrap gap-1.5">
+          {pending.map((p) => (
+            <span key={p.id} className={cn('relative inline-flex max-w-[16rem] items-center gap-1.5 overflow-hidden rounded-md border px-2 py-1 text-xs', p.error ? 'border-status-error/50 text-status-error' : 'border-border bg-bg-tertiary text-text-primary')}>
+              {!p.done && !p.error && <span className="absolute inset-y-0 left-0 bg-accent/20" style={{ width: `${Math.round(p.progress * 100)}%` }} />}
+              <Paperclip className="relative h-3 w-3 shrink-0" />
+              <span className="relative truncate" title={p.error ?? p.name}>{p.error ? `${p.name}: ${p.error}` : p.name}</span>
+              <button type="button" aria-label={`Remove ${p.name}`} onClick={() => setPending((cur) => cur.filter((x) => x.id !== p.id))} className="relative text-text-tertiary hover:text-text-primary">
+                <X className="h-3 w-3" />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
       {matches.length > 0 && (
         <div className="absolute bottom-full left-3 mb-1 w-64 rounded-lg border border-border bg-bg-elevated p-1 shadow-xl">
           {matches.map((m, i) => (
@@ -462,12 +533,20 @@ function Composer({
         </div>
       )}
       <div className="flex items-end gap-2 rounded-xl border border-border bg-bg-tertiary px-3 py-2 focus-within:border-accent/50">
+        <AttachMenu onComputer={() => fileRef.current?.click()} items={items} onItem={addItem} />
         <textarea
           ref={ref}
           value={text}
           rows={1}
           placeholder={placeholder}
           onChange={(e) => onChange(e.target.value, e.target.selectionStart ?? e.target.value.length)}
+          onPaste={(e) => {
+            const files = Array.from(e.clipboardData.files)
+            if (files.length) {
+              e.preventDefault()
+              addFiles(files)
+            }
+          }}
           onKeyDown={(e) => {
             if (matches.length) {
               if (e.key === 'ArrowDown') { e.preventDefault(); setPick((p) => (p + 1) % matches.length); return }
@@ -486,15 +565,121 @@ function Composer({
         <button
           type="button"
           onClick={() => void submit()}
-          disabled={!text.trim() || sending}
+          disabled={(!text.trim() && !pending.some((p) => p.done)) || sending || uploading}
           className="rounded-lg bg-accent px-3 py-1 text-xs font-medium text-text-inverse disabled:opacity-40"
         >
           Send
         </button>
       </div>
       <p className="mt-1 text-[10px] text-text-tertiary">
-        {failed ? <span className="text-status-error">Not sent: check the connection and press Enter again.</span> : 'Enter to send · Shift+Enter for a new line · @ to mention'}
+        {failed ? <span className="text-status-error">Not sent: check the connection and press Enter again.</span> : uploading ? 'Uploading…' : 'Enter to send · Shift+Enter for a new line · @ to mention · drop or paste files'}
       </p>
     </div>
+  )
+}
+
+function AttachMenu({ onComputer, items, onItem }: {
+  onComputer: () => void
+  items?: ChatTransport['items']
+  onItem: (it: { id: string; name: string; asset_type: string }) => void
+}) {
+  const [open, setOpen] = React.useState(false)
+  const [mode, setMode] = React.useState<'menu' | 'project'>('menu')
+  const [q, setQ] = React.useState('')
+  const [found, setFound] = React.useState<{ id: string; name: string; asset_type: string }[] | null>(null)
+  const search = (v: string) => {
+    setQ(v)
+    if (items) void items(v).then(setFound).catch(() => setFound([]))
+  }
+  if (!items) {
+    return (
+      <button type="button" aria-label="Attach a file" title="Attach a file" onClick={onComputer} className="rounded p-0.5 text-text-tertiary hover:text-text-primary">
+        <Paperclip className="h-4 w-4" />
+      </button>
+    )
+  }
+  return (
+    <Popover.Root open={open} onOpenChange={(o) => { setOpen(o); if (o) { setMode('menu'); setQ(''); setFound(null) } }}>
+      <Popover.Trigger asChild>
+        <button type="button" aria-label="Attach" title="Attach" className="rounded p-0.5 text-text-tertiary hover:text-text-primary">
+          <Paperclip className="h-4 w-4" />
+        </button>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content side="top" align="start" sideOffset={8} className="z-[60] w-72 rounded-lg border border-border bg-bg-elevated p-1 shadow-xl">
+          {mode === 'menu' ? (
+            <>
+              <button type="button" onClick={() => { setOpen(false); onComputer() }} className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm text-text-primary hover:bg-bg-hover">
+                <Upload className="h-4 w-4 text-text-tertiary" /> From this computer
+              </button>
+              <button type="button" onClick={() => { setMode('project'); search('') }} className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm text-text-primary hover:bg-bg-hover">
+                <FolderOpen className="h-4 w-4 text-text-tertiary" /> From the project
+              </button>
+            </>
+          ) : (
+            <>
+              <input autoFocus value={q} onChange={(e) => search(e.target.value)} placeholder="Find in the project" className="mb-1 h-8 w-full rounded-md border border-border bg-bg-tertiary px-2 text-sm text-text-primary focus:outline-none" />
+              <div className="max-h-64 overflow-y-auto">
+                {found === null && <p className="px-2 py-1.5 text-xs text-text-tertiary">Loading…</p>}
+                {found?.length === 0 && <p className="px-2 py-1.5 text-xs text-text-tertiary">Nothing found.</p>}
+                {found?.map((it) => (
+                  <button key={it.id} type="button" onClick={() => { onItem(it); setOpen(false) }} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-text-primary hover:bg-bg-hover">
+                    <KindIcon kind={it.asset_type} />
+                    <span className="min-w-0 flex-1 truncate">{it.name}</span>
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
+  )
+}
+
+function KindIcon({ kind }: { kind: string }) {
+  const c = 'h-4 w-4 shrink-0 text-text-tertiary'
+  if (kind === 'video') return <Film className={c} />
+  if (kind === 'audio') return <Music className={c} />
+  if (kind === 'image' || kind === 'image_carousel') return <ImageIcon className={c} />
+  return <FileText className={c} />
+}
+
+function Attachment({ a }: { a: ChatAttachment }) {
+  if (a.type === 'asset') {
+    return (
+      <Link href={`/projects/${a.project_id}/assets/${a.asset_id}`} className="inline-flex max-w-xs items-center gap-2 rounded-lg border border-border bg-bg-tertiary px-3 py-2 text-sm text-text-primary hover:border-accent/50">
+        <KindIcon kind={a.asset_type} />
+        <span className="min-w-0 truncate">{a.name}</span>
+      </Link>
+    )
+  }
+  if (a.url && a.mime.startsWith('image/')) {
+    return (
+      <a href={a.url} target="_blank" rel="noreferrer" className="block overflow-hidden rounded-lg border border-border">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={a.url} alt={a.name} className="max-h-64 max-w-[18rem] object-contain" />
+      </a>
+    )
+  }
+  if (a.url && a.mime.startsWith('audio/')) {
+    return (
+      <div className="w-72 rounded-lg border border-border bg-bg-tertiary p-2">
+        <p className="mb-1 truncate text-xs text-text-secondary">{a.name}</p>
+        <audio controls preload="none" src={a.url} className="h-8 w-full" />
+      </div>
+    )
+  }
+  if (a.url && a.mime.startsWith('video/')) {
+    return (
+      <video controls preload="metadata" src={a.url} className="max-h-64 max-w-[20rem] rounded-lg border border-border" />
+    )
+  }
+  return (
+    <a href={a.download ?? undefined} className="inline-flex max-w-xs items-center gap-2 rounded-lg border border-border bg-bg-tertiary px-3 py-2 text-sm text-text-primary hover:border-accent/50">
+      <FileText className="h-4 w-4 shrink-0 text-text-tertiary" />
+      <span className="min-w-0 flex-1 truncate">{a.name}</span>
+      <span className="shrink-0 text-[11px] text-text-tertiary">{fileSize(a.size)}</span>
+    </a>
   )
 }

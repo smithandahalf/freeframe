@@ -16,6 +16,16 @@ export interface ChatAuthor {
   guest: boolean
 }
 
+/** A file attached to a message, or an item of the project. */
+export type ChatAttachment =
+  | { type: 'file'; name: string; size: number; mime: string; url: string | null; download: string | null }
+  | { type: 'asset'; asset_id: string; project_id: string; name: string; asset_type: string }
+
+/** What a sender attaches: an uploaded file, or a project item by id. */
+export type OutgoingAttachment =
+  | { type: 'file'; key: string; name: string; size: number; mime: string }
+  | { type: 'asset'; asset_id: string; name: string; asset_type?: string }
+
 export interface ChatMessage {
   id: string
   channel_id: string
@@ -23,6 +33,7 @@ export interface ChatMessage {
   body: string
   deleted: boolean
   mentions: string[]
+  attachments?: ChatAttachment[]
   created_at: string
   edited: boolean
   reactions: { emoji: string; who: string[] }[]
@@ -165,4 +176,49 @@ export function dayLabel(iso: string): string {
 export function initials(name: string): string {
   const parts = name.trim().split(/\s+/)
   return ((parts[0]?.[0] ?? '') + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase() || '?'
+}
+
+/** Upload a file with progress (fetch can't report it). */
+export function uploadWithProgress(
+  url: string,
+  file: File,
+  headers: Record<string, string>,
+  onProgress: (fraction: number) => void,
+): Promise<OutgoingAttachment> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', url)
+    for (const [k, v] of Object.entries(headers)) xhr.setRequestHeader(k, v)
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) onProgress(e.loaded / e.total)
+    }
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try {
+          resolve(JSON.parse(xhr.responseText) as OutgoingAttachment)
+        } catch {
+          reject(new Error('Upload failed'))
+        }
+      } else {
+        let detail = 'Upload failed'
+        try {
+          detail = JSON.parse(xhr.responseText).detail ?? detail
+        } catch {
+          // not JSON
+        }
+        reject(new Error(detail))
+      }
+    }
+    xhr.onerror = () => reject(new Error('Upload failed: check the connection'))
+    const form = new FormData()
+    form.append('file', file)
+    xhr.send(form)
+  })
+}
+
+export function fileSize(n: number): string {
+  if (n < 1024) return `${n} B`
+  if (n < 1024 ** 2) return `${(n / 1024).toFixed(0)} KB`
+  if (n < 1024 ** 3) return `${(n / 1024 ** 2).toFixed(1)} MB`
+  return `${(n / 1024 ** 3).toFixed(2)} GB`
 }

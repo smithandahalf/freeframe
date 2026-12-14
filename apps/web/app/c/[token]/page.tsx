@@ -6,7 +6,7 @@
 import * as React from 'react'
 import { Hash, Lock } from 'lucide-react'
 import { API_URL } from '@/lib/auth-transport'
-import { keepStream, streamUrl, emitChatEvent, type ChatChannelInfo, type ChatEvent } from '@/lib/chat'
+import { keepStream, streamUrl, emitChatEvent, uploadWithProgress, type ChatChannelInfo, type ChatEvent } from '@/lib/chat'
 import { ChatView, type ChatTransport } from '@/components/chat/chat-view'
 
 const KEY = (token: string) => `ff-chat-guest:${token}`
@@ -79,7 +79,9 @@ export default function GuestChatPage({ params }: { params: Promise<{ token: str
       cred
         ? {
             load: (before) => call(token, `/messages${before ? `?before=${before}` : ''}`, cred),
-            send: (body, mentions) => call(token, '/messages', cred, { method: 'POST', body: { body, mentions } }),
+            send: (body, mentions, attachments) => call(token, '/messages', cred, { method: 'POST', body: { body, mentions, attachments } }),
+            upload: (file, onProgress) =>
+              uploadWithProgress(`${API_URL}/chat/guest/${encodeURIComponent(token)}/files`, file, { 'X-Chat-Guest': cred }, onProgress),
             edit: (id, body) => call(token, `/messages/${id}`, cred, { method: 'PATCH', body: { body } }),
             remove: (id) => call(token, `/messages/${id}`, cred, { method: 'DELETE' }),
             react: (id, emoji, on) =>

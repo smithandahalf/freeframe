@@ -396,7 +396,15 @@ def _purge_project(db, project_id, counts: PurgeCounts) -> None:
     db.query(ScreenplayVersion).filter(ScreenplayVersion.screenplay_id.in_(plays.subquery())).delete(synchronize_session=False)
     db.query(Screenplay).filter(Screenplay.project_id == project_id).delete(synchronize_session=False)
     db.query(ScriptBreakdown).filter(ScriptBreakdown.project_id == project_id).delete(synchronize_session=False)
-    # A project's chat goes with it (its messages, invites and guests cascade).
+    # A project's chat goes with it (its messages, invites and guests cascade),
+    # and the files people attached there.
+    for (cid,) in db.query(ChatChannel.id).filter(ChatChannel.project_id == project_id).all():
+        try:
+            from ..services.s3_service import delete_prefix
+
+            delete_prefix(f"chat/{cid}/")
+        except Exception:  # noqa: BLE001 - the orphan sweep gets them later
+            log.warning("chat files of %s not removed", cid, exc_info=True)
     db.query(ChatChannel).filter(ChatChannel.project_id == project_id).delete(synchronize_session=False)
     db.query(TitleListVersion).filter(TitleListVersion.project_id == project_id).delete(synchronize_session=False)
     db.query(TitleList).filter(TitleList.project_id == project_id).delete(synchronize_session=False)
