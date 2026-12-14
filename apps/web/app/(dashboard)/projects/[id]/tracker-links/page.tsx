@@ -8,7 +8,7 @@
 import * as React from 'react'
 import Link from 'next/link'
 import useSWR from 'swr'
-import { ArrowLeft, Check, Copy, Link2, Plus, Trash2 } from 'lucide-react'
+import { ArrowLeft, Check, ChevronDown, Copy, Link2, Plus, Trash2 } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { useEditHistory, cutLabel } from '@/lib/edit-history'
@@ -17,6 +17,7 @@ import {
   type TrackerChange, type TrackerCollaborator, type TrackerLink, type TrackerLinkChange,
 } from '@/lib/tracker-links'
 import { cn } from '@/lib/utils'
+import { useRemembered } from '@/lib/use-remembered'
 
 const AREA = { vfx: 'VFX', music: 'Music', titles: 'Titles' } as const
 
@@ -36,6 +37,7 @@ export default function TrackerLinksPage({ params }: { params: Promise<{ id: str
   const cuts = useEditHistory(projectId)
   const videos = (cuts ?? []).filter((c, i, all) => all.findIndex((x) => x.asset_id === c.asset_id) === i)
   const [error, setError] = React.useState<string | null>(null)
+  const [historyOpen, setHistoryOpen] = useRemembered(`ff-tl-history-open:${projectId}`, true)
 
   const run = async (fn: () => Promise<unknown>) => {
     setError(null)
@@ -109,15 +111,24 @@ export default function TrackerLinksPage({ params }: { params: Promise<{ id: str
         </ul>
 
         <div className="mt-10 flex flex-wrap items-center gap-2">
-          <h2 className="flex-1 text-base font-semibold text-text-primary">Change history</h2>
-          {(['', 'vfx', 'music', 'titles'] as const).map((a) => (
+          <button
+            type="button"
+            onClick={() => setHistoryOpen(!historyOpen)}
+            aria-expanded={historyOpen}
+            className="flex flex-1 items-center gap-1.5 text-left text-base font-semibold text-text-primary"
+          >
+            <ChevronDown className={cn('h-4 w-4 text-text-tertiary transition-transform', !historyOpen && '-rotate-90')} />
+            Change history
+            {!historyOpen && changes && <span className="text-xs font-normal text-text-tertiary">· {changes.length} change{changes.length === 1 ? '' : 's'}</span>}
+          </button>
+          {historyOpen && (['', 'vfx', 'music', 'titles'] as const).map((a) => (
             <button key={a || 'all'} type="button" onClick={() => setArea(a)}
               className={cn('rounded-full px-3 py-1 text-xs', area === a ? 'bg-accent text-text-inverse' : 'bg-bg-tertiary text-text-secondary hover:bg-bg-hover')}>
               {a ? AREA[a] : 'All'}
             </button>
           ))}
         </div>
-        <ul className="mt-3 divide-y divide-border rounded-xl border border-border">
+        {historyOpen && <ul className="mt-3 divide-y divide-border rounded-xl border border-border">
           {(changes ?? []).map((c) => (
             <li key={c.id} className="px-4 py-2.5 text-sm">
               <div className="flex flex-wrap items-baseline gap-x-2">
@@ -137,7 +148,7 @@ export default function TrackerLinksPage({ params }: { params: Promise<{ id: str
             </li>
           ))}
           {changes && changes.length === 0 && <li className="px-4 py-3 text-sm text-text-tertiary">No changes yet.</li>}
-        </ul>
+        </ul>}
       </div>
     </div>
   )
@@ -162,12 +173,23 @@ function LinkCard({
       <span>{label}{hint && <span className="block text-[11px] text-text-tertiary">{hint}</span>}</span>
     </label>
   )
+  const [open, setOpen] = useRemembered(`ff-tl-open:${link.id}`, true)
   return (
-    <div className={cn('rounded-xl border border-border bg-bg-secondary/40 p-4', !link.enabled && 'opacity-60')}>
+    <div className={cn('rounded-xl border bg-bg-secondary/40 p-4', link.enabled ? 'border-border' : 'border-border/60')}>
       <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setOpen(!open)}
+          aria-expanded={open}
+          aria-label={open ? 'Collapse' : 'Expand'}
+          className="rounded-md p-1 text-text-tertiary hover:bg-white/10 hover:text-text-primary"
+        >
+          <ChevronDown className={cn('h-4 w-4 transition-transform', !open && '-rotate-90')} />
+        </button>
         <Link2 className="h-4 w-4 text-text-tertiary" />
         <input value={title} onChange={(e) => setTitle(e.target.value)} onBlur={() => title.trim() && title !== link.title && onChange({ title: title.trim() })}
           className="min-w-0 flex-1 rounded-md border border-transparent bg-transparent px-2 py-1 text-sm font-semibold text-text-primary outline-none hover:border-border focus:border-accent" />
+        <LinkStatus on={link.enabled} compact />
         <button type="button" onClick={() => { void navigator.clipboard.writeText(url); setCopied(true); setTimeout(() => setCopied(false), 1500) }}
           className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-text-inverse">
           {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />} {copied ? 'Copied' : 'Copy link'}
@@ -177,43 +199,63 @@ function LinkCard({
           <Trash2 className="h-4 w-4" />
         </button>
       </div>
-      <div className="mt-3 grid gap-4 sm:grid-cols-3">
-        <div className="space-y-2">
-          <p className="text-[11px] uppercase tracking-wider text-text-tertiary">Tabs</p>
-          {toggle('include_vfx', 'VFX list', link.include_vfx)}
-          {toggle('include_music', 'Music cue sheet', link.include_music)}
-          {toggle('include_titles', 'Titles & credits', link.include_titles)}
-          {toggle('include_continuity', 'Continuity', !!link.include_continuity)}
-          <select value={link.asset_id ?? ''} onChange={(e) => onChange(e.target.value ? { asset_id: e.target.value } : { latest_cut: true })}
-            className="mt-1 w-full rounded-md border border-border bg-bg-tertiary px-2 py-1.5 text-xs text-text-primary">
-            <option value="">Cut: always the newest AAF import</option>
-            {videos.map((v) => <option key={v.asset_id} value={v.asset_id}>Cut: {cutLabel(v).title}</option>)}
-          </select>
+      {open && (
+        <div className="mt-3 grid gap-5 sm:grid-cols-3">
+          {/* Access: whether it opens, with what, and who may edit. */}
+          <div className="space-y-2">
+            <LinkStatus on={link.enabled} password={link.has_password} />
+            {toggle('enabled', 'Link is on', link.enabled)}
+            <form onSubmit={(e) => { e.preventDefault(); onChange({ password: pw }); setPw('') }} className="flex gap-1.5">
+              <input value={pw} onChange={(e) => setPw(e.target.value)} type="password" placeholder={link.has_password ? 'Password set · change' : 'Password to open (optional)'}
+                className="h-8 min-w-0 flex-1 rounded-md border border-border bg-bg-tertiary px-2 text-xs text-text-primary outline-none focus:border-accent" />
+              <Button type="submit" size="sm" variant="secondary" disabled={!pw}>Set</Button>
+            </form>
+            {link.has_password && <button type="button" onClick={() => onChange({ password: '' })} className="text-xs text-accent hover:underline">Remove password</button>}
+            <p className="pt-3 text-[11px] uppercase tracking-wider text-text-tertiary">Editing</p>
+            <form onSubmit={(e) => { e.preventDefault(); onChange({ edit_password: editPw, edit_enabled: true }); setEditPw('') }} className="flex gap-1.5">
+              <input value={editPw} onChange={(e) => setEditPw(e.target.value)} type="password" placeholder={link.has_edit_password ? 'Edit password set · change' : 'Edit password'}
+                className="h-8 min-w-0 flex-1 rounded-md border border-border bg-bg-tertiary px-2 text-xs text-text-primary outline-none focus:border-accent" />
+              <Button type="submit" size="sm" variant="secondary" disabled={!editPw}>Set</Button>
+            </form>
+            {link.has_edit_password && toggle('edit_enabled', 'People can ask to edit', link.edit_enabled, 'With their name and the edit password')}
+            <p className="text-[11px] text-text-tertiary">Editors can change details (status, vendor, titles…), never the cut, and can’t hide or delete anything.</p>
+          </div>
+          <div className={cn('space-y-2', !link.enabled && 'opacity-60')}>
+            <p className="text-[11px] uppercase tracking-wider text-text-tertiary">Tabs</p>
+            {toggle('include_vfx', 'VFX list', link.include_vfx)}
+            {toggle('include_music', 'Music cue sheet', link.include_music)}
+            {toggle('include_titles', 'Titles & credits', link.include_titles)}
+            {toggle('include_continuity', 'Continuity', !!link.include_continuity)}
+            <select value={link.asset_id ?? ''} onChange={(e) => onChange(e.target.value ? { asset_id: e.target.value } : { latest_cut: true })}
+              className="mt-1 w-full rounded-md border border-border bg-bg-tertiary px-2 py-1.5 text-xs text-text-primary">
+              <option value="">Cut: always the newest AAF import</option>
+              {videos.map((v) => <option key={v.asset_id} value={v.asset_id}>Cut: {cutLabel(v).title}</option>)}
+            </select>
+          </div>
+          <div className={cn('space-y-2', !link.enabled && 'opacity-60')}>
+            <p className="text-[11px] uppercase tracking-wider text-text-tertiary">What they see</p>
+            {toggle('show_notes', 'Notes and licence status', link.show_notes, 'Editors always see them')}
+            {toggle('allow_history', 'Older cuts', link.allow_history, 'Read-only, from the cut history')}
+            {toggle('allow_previews', 'Play each VFX shot', link.allow_previews, 'A short clip of each shot with its handles, never the whole cut. Clips are made ahead in the background once the cut’s picture sync is checked (the VFX tracker checks it when you open it after a new AAF).')}
+          </div>
         </div>
-        <div className="space-y-2">
-          <p className="text-[11px] uppercase tracking-wider text-text-tertiary">What they see</p>
-          {toggle('show_notes', 'Notes and licence status', link.show_notes, 'Editors always see them')}
-          {toggle('allow_history', 'Older cuts', link.allow_history, 'Read-only, from the cut history')}
-          {toggle('allow_previews', 'Play each VFX shot', link.allow_previews, 'A short clip of each shot with its handles, never the whole cut. Clips are made ahead in the background once the cut’s picture sync is checked (the VFX tracker checks it when you open it after a new AAF).')}
-          {toggle('enabled', 'Link is on', link.enabled)}
-          <form onSubmit={(e) => { e.preventDefault(); onChange({ password: pw }); setPw('') }} className="flex gap-1.5">
-            <input value={pw} onChange={(e) => setPw(e.target.value)} type="password" placeholder={link.has_password ? 'Password set · change' : 'Password to open (optional)'}
-              className="h-8 min-w-0 flex-1 rounded-md border border-border bg-bg-tertiary px-2 text-xs text-text-primary outline-none focus:border-accent" />
-            <Button type="submit" size="sm" variant="secondary" disabled={!pw}>Set</Button>
-          </form>
-          {link.has_password && <button type="button" onClick={() => onChange({ password: '' })} className="text-xs text-accent hover:underline">Remove password</button>}
-        </div>
-        <div className="space-y-2">
-          <p className="text-[11px] uppercase tracking-wider text-text-tertiary">Editing</p>
-          <form onSubmit={(e) => { e.preventDefault(); onChange({ edit_password: editPw, edit_enabled: true }); setEditPw('') }} className="flex gap-1.5">
-            <input value={editPw} onChange={(e) => setEditPw(e.target.value)} type="password" placeholder={link.has_edit_password ? 'Edit password set · change' : 'Edit password'}
-              className="h-8 min-w-0 flex-1 rounded-md border border-border bg-bg-tertiary px-2 text-xs text-text-primary outline-none focus:border-accent" />
-            <Button type="submit" size="sm" variant="secondary" disabled={!editPw}>Set</Button>
-          </form>
-          {link.has_edit_password && toggle('edit_enabled', 'People can ask to edit', link.edit_enabled, 'With their name and the edit password')}
-          <p className="text-[11px] text-text-tertiary">Editors can change details (status, vendor, titles…), never the cut, and can’t hide or delete anything.</p>
-        </div>
-      </div>
+      )}
     </div>
+  )
+}
+
+/** Whether the link opens: hard to miss, unlike a checkbox. */
+function LinkStatus({ on, compact = false, password = false }: { on: boolean; compact?: boolean; password?: boolean }) {
+  return (
+    <span
+      className={cn(
+        'inline-flex items-center gap-1.5 rounded-full font-medium',
+        compact ? 'px-2 py-0.5 text-[11px]' : 'px-2.5 py-1 text-xs',
+        on ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30' : 'bg-white/5 text-text-tertiary ring-1 ring-white/10',
+      )}
+    >
+      <span className={cn('h-1.5 w-1.5 rounded-full', on ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.9)]' : 'bg-text-tertiary')} />
+      {on ? (compact ? 'Live' : password ? 'Live: opens with the link and its password' : 'Live: anyone with the link can open it') : compact ? 'Off' : 'Off: the link doesn’t open'}
+    </span>
   )
 }
