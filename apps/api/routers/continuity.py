@@ -184,6 +184,8 @@ class RowEdit(BaseModel):
     story_day: Optional[str] = Field(default=None, max_length=40)
     notes: Optional[str] = Field(default=None, max_length=2000)
     status: Optional[str] = Field(default=None, max_length=20)
+    #: The scene's thumbnail: seconds into the cut ("" for the default).
+    thumb_t: Optional[str] = Field(default=None, max_length=20)
 
 
 @router.patch("/assets/{asset_id}/continuity/rows")
@@ -197,9 +199,14 @@ def edit_row(
         raise HTTPException(status_code=404, detail="Build the continuity first")
     if body.status is not None and body.status not in STATUSES + ("",):
         raise HTTPException(status_code=422, detail="Unknown status")
+    if body.thumb_t:
+        try:
+            body.thumb_t = f"{max(0.0, float(body.thumb_t)):.2f}"
+        except ValueError:
+            raise HTTPException(status_code=422, detail="A thumbnail is a time in seconds")
     edits = dict(doc.edits or {})
     e = dict(edits.get(body.key, {}))
-    for f in ("summary", "story_day", "notes", "status"):
+    for f in ("summary", "story_day", "notes", "status", "thumb_t"):
         v = getattr(body, f)
         if v is not None:
             if v.strip():
