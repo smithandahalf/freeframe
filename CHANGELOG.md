@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Title designer: credits highlight on hover and stay highlighted (with an accent edge) when picked; ↑/↓ move between them, Escape lets go. The crawl button now says "Use for end crawl" / "End crawl uses this".
 - Title designer: "Adjust on frame" on the preview: drag the title to move it, its corner to size it, the knob to turn it (Shift: 15° steps; double-click to level). A Turn slider joins the look's settings. Also on tracker links with the title designer.
 - Chat and Sound effects: the same view buttons in the same place and order everywhere (corner pop-up, window, full page, hide), with the current one lit.
 - FreeFrame for Mac (fork, apps/mac): the server in a native Mac window, built by the "Mac app" GitHub Action as FreeFrame.dmg. Sound effects drag out as real files, so they drop into Avid like files from Finder; downloads, uploads and calls work as in Safari.

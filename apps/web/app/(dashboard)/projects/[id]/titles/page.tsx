@@ -44,6 +44,11 @@ const input =
 const menuBox = 'z-50 rounded-xl border border-white/10 bg-[#1a1a1f] p-1.5 shadow-2xl'
 const menuItem = 'flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-text-primary hover:bg-white/5 disabled:opacity-40'
 
+// Outside the component, so the React compiler doesn't read it as render work.
+function clockMs() {
+  return performance.now()
+}
+
 export default function TitlesPage({ params }: { params: Promise<{ id: string }> }) {
   const { id: projectId } = React.use(params)
   const router = useRouter()
@@ -115,7 +120,7 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
   const change = (fn: (d: TitlesDoc) => TitlesDoc) => {
     if (!canEdit || !doc) return
     // A slider or a drag on the frame is one step to undo, not hundreds.
-    const now = performance.now()
+    const now = clockMs()
     if (now - lastChange.current > 600 || !undoStack.current.length) {
       undoStack.current.push(doc)
       if (undoStack.current.length > 100) undoStack.current.shift()
@@ -201,6 +206,29 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
   const previewItem = item ?? firstCard?.items[0]
   const editingLook = shown ? shown.looks.find((l) => l.id === lookId) ?? lookFor(shown, previewSection, previewItem) : null
   const previewStill = previewItem?.still ?? still
+
+  // ↑/↓ move between credits, Escape lets go (not while typing in one).
+  React.useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (!shown || e.metaKey || e.ctrlKey || e.altKey) return
+      const t = e.target as HTMLElement
+      if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable || t.closest('[role="dialog"], [role="menu"]')) return
+      if (e.key === 'Escape') {
+        setSelected(null)
+        return
+      }
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+      const all = shown.sections.flatMap((s) => s.items.map((i) => ({ section: s.id, item: i.id })))
+      if (!all.length) return
+      const i = all.findIndex((x) => x.item === selected?.item)
+      const j = i < 0 ? 0 : Math.max(0, Math.min(all.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))
+      e.preventDefault()
+      setSelected(all[j])
+      document.querySelector(`[data-title-item="${all[j].item}"]`)?.scrollIntoView({ block: 'nearest' })
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  })
 
   // ── edits ──
   const setSection = (id: string, patch: Partial<TitleSection>) =>
@@ -554,7 +582,12 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
                           key={it.id}
                           data-collab-row={it.id}
                           onClick={() => setSelected({ section: s.id, item: it.id })}
-                          className={cn('group flex items-start gap-2 px-2 py-1.5 print:px-0 print:py-0.5', on && 'bg-accent/10 print:bg-transparent')}
+                          data-title-item={it.id}
+                          // Like the trackers: a hover tint, kept (a shade stronger) on the picked credit.
+                          className={cn(
+                            'group flex items-start gap-2 px-2 py-1.5 hover:bg-white/[0.04] print:px-0 print:py-0.5',
+                            on && 'bg-white/[0.07] shadow-[inset_2px_0_0_var(--accent,#6366f1)] hover:bg-white/[0.07] print:bg-transparent print:shadow-none',
+                          )}
                         >
                           <span className="mt-1.5 w-6 shrink-0 text-right font-mono text-[11px] text-text-tertiary print:hidden">{ii + 1}</span>
                           <div className="grid min-w-0 flex-1 gap-1 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] print:hidden">

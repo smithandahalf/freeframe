@@ -8,7 +8,7 @@
 import * as React from 'react'
 import useSWR from 'swr'
 import * as Popover from '@radix-ui/react-popover'
-import { ImageDown, Loader2, Move, Trash2 } from 'lucide-react'
+import { Check, ImageDown, Loader2, Move, Trash2 } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import { DEFAULT_LOOK, FONTS, canvasBlob, downloadBlob, drawCard, fontsReady, safeName, type CardBox, type Look, type TitleItem } from '@/lib/titles'
 import { useVideoPlayer } from '@/hooks/use-video-player'
@@ -413,8 +413,14 @@ export function LookEditor({
     <div className="mt-3 space-y-2 border-t border-white/10 pt-3">
       <div className={row}>
         <input value={look.name} onChange={(e) => onChange({ name: e.target.value })} className={cn(sel, 'font-medium')} />
-        <button type="button" onClick={onUseForCrawl} disabled={isCrawl} className="whitespace-nowrap text-accent enabled:hover:underline disabled:text-text-tertiary">
-          {isCrawl ? 'Crawl look' : 'Use for crawl'}
+        <button
+          type="button"
+          onClick={onUseForCrawl}
+          disabled={isCrawl}
+          title={isCrawl ? 'The end crawl (the scrolling credits at the end) uses this look' : 'Make the end crawl (the scrolling credits at the end) use this look'}
+          className="inline-flex items-center gap-1 whitespace-nowrap text-accent enabled:hover:underline disabled:text-text-tertiary"
+        >
+          {isCrawl ? <><Check className="h-3 w-3" /> End crawl uses this</> : 'Use for end crawl'}
         </button>
         <IconBtn label="Delete look" onClick={onDelete}><Trash2 className="h-3.5 w-3.5" /></IconBtn>
       </div>
