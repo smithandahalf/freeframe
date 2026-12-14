@@ -12,13 +12,16 @@ import json
 import logging
 import os
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 from .celery_app import celery_app
 
 log = logging.getLogger(__name__)
 STATUS_KEY = "sfx:scan"
 LOCK_KEY = "sfx:scan:lock"
-BATCH = 300
+# Files read at once, and files written to the index per commit.
+READERS = int(os.environ.get("SFX_SCAN_READERS", "8"))
+CHUNK = 200
 
 
 def _redis():
@@ -68,30 +71,46 @@ def run_scan(db, root: str, progress=_set) -> dict:
     progress(state="running", total=len(files), done=0, added=0, changed=0, removed=0)
     added = changed = 0
     seen: set[str] = set()
-    for i, (full, rel, st) in enumerate(files, 1):
-        seen.add(rel)
-        old = known.get(rel)
-        if old and old[0] == st.st_size and abs(old[1] - st.st_mtime) < 1:
-            pass
-        else:
-            try:
-                info = sfx_library.describe(full, rel)
-            except Exception as e:  # noqa: BLE001 - one bad file doesn't stop the scan
-                log.warning("sfx: couldn't read %s: %s", rel, e)
-                info = {"name": os.path.basename(rel).rpartition(".")[0], "ext": rel.rpartition(".")[2].lower(),
-                        "library": rel.split("/")[0] if "/" in rel else "", "folder": ""}
-            if old:
-                row = db.get(SfxFile, old[2])
-                for k, v in info.items():
-                    setattr(row, k, v)
-                row.size, row.mtime, row.peaks = st.st_size, st.st_mtime, None
-                changed += 1
-            else:
-                db.add(SfxFile(rel_path=rel[:2000], size=st.st_size, mtime=st.st_mtime, **info))
-                added += 1
-        if i % BATCH == 0:
+    def read(full: str, rel: str) -> dict:
+        try:
+            return sfx_library.describe(full, rel)
+        except Exception as e:  # noqa: BLE001 - one bad file doesn't stop the scan
+            log.warning("sfx: couldn't read %s: %s", rel, e)
+            return {"name": os.path.basename(rel).rpartition(".")[0], "ext": rel.rpartition(".")[2].lower(),
+                    "library": rel.split("/")[0] if "/" in rel else "", "folder": ""}
+
+    # Files are read several at a time (the NAS disks and ffprobe both wait a
+    # lot), a chunk at a time; the database writes stay here, in order.
+    last = time.monotonic()
+    done = 0
+    with ThreadPoolExecutor(max_workers=READERS) as pool:
+        for c in range(0, len(files), CHUNK):
+            chunk = files[c:c + CHUNK]
+            todo = []
+            for full, rel, st in chunk:
+                seen.add(rel)
+                old = known.get(rel)
+                if not (old and old[0] == st.st_size and abs(old[1] - st.st_mtime) < 1):
+                    todo.append((full, rel, st, old))
+            futures = [pool.submit(read, full, rel) for full, rel, _st, _old in todo]
+            done = c + len(chunk) - len(todo)  # unchanged files count as read
+            for (full, rel, st, old), fut in zip(todo, futures):
+                info = fut.result()
+                if old:
+                    row = db.get(SfxFile, old[2])
+                    for k, v in info.items():
+                        setattr(row, k, v)
+                    row.size, row.mtime, row.peaks = st.st_size, st.st_mtime, None
+                    changed += 1
+                else:
+                    db.add(SfxFile(rel_path=rel[:2000], size=st.st_size, mtime=st.st_mtime, **info))
+                    added += 1
+                done += 1
+                if time.monotonic() - last > 1:
+                    last = time.monotonic()
+                    progress(done=done, added=added, changed=changed)
             db.commit()
-            progress(done=i, added=added, changed=changed)
+            progress(done=done, added=added, changed=changed)
     gone = [fid for rel, (_s, _m, fid) in known.items() if rel not in seen]
     for k in range(0, len(gone), 1000):
         db.query(SfxFile).filter(SfxFile.id.in_(gone[k:k + 1000])).delete(synchronize_session=False)

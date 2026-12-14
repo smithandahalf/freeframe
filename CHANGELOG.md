@@ -507,6 +507,7 @@ Thank you to @jdanna, @Lennart-Pingpong and @sb123sb123 for the pull requests in
 
 ### Fixed
 
+- Sound effects scan was slow and looked stuck at 0: files are now read eight at a time (SFX_SCAN_READERS to change it) and progress updates every second.
 - Tracker links: a music cue's quick look showed black; it now uses the same timing as the VFX tab (the video's own start timecode).
 - Transcript search highlights are dark text on amber, readable on any theme (they showed light text on the browser's bright yellow).
 - nas-update.sh (fork): picks its compose files after checking out the new code, so an optional file the update brings (like the sound library's) is used on that same run, not the next.
