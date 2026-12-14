@@ -16,7 +16,7 @@ permissions:
 jobs:
   build:
     name: Mac app
-    runs-on: macos-14
+    runs-on: macos-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
