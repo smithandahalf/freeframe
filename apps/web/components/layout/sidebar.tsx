@@ -12,6 +12,7 @@ import {
   Settings,
   LogOut,
   PenLine,
+  MessagesSquare,
   AudioLines,
   ArrowUpCircle,
   User,
@@ -34,6 +35,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { useAfterClose } from '@/components/shared/item-menu'
 import { useServerVersion, useUpdateCheck, versionDate, versionName } from '@/lib/fork-version'
 import { useWorkspace } from '@/lib/workspace'
+import { useChatChannels } from '@/lib/chat'
 import type { InstanceSettings } from '@/types'
 
 interface NavItem {
@@ -47,6 +49,8 @@ const navItems: NavItem[] = [
   { href: '/projects', label: 'Home', icon: House },
   { href: '/search', label: 'Search', icon: Search },
   // Your own workspace (fork): scripts and titles outside any project.
+  // Chat (fork): project channels and direct messages.
+  { href: '/chat', label: 'Chat', icon: MessagesSquare },
   { href: '/workspace', label: 'My workspace', icon: PenLine },
   // The sound effects library (fork).
   { href: '/sfx', label: 'Sound effects', icon: AudioLines },
@@ -66,6 +70,7 @@ export function Sidebar({ collapsed, onToggle, hideMobileBar = false }: SidebarP
   // Pages of your workspace live under /projects/<its id>: light up
   // "My workspace", not Home, there.
   const { workspace } = useWorkspace(false)
+  const chat = useChatChannels()
   const inWorkspace = pathname.startsWith('/workspace') || (!!workspace && pathname.startsWith(`/projects/${workspace.id}`))
   const { data: updateCheck } = useUpdateCheck()
   const updatesWaiting = updateCheck?.behind ?? 0
@@ -188,6 +193,19 @@ export function Sidebar({ collapsed, onToggle, hideMobileBar = false }: SidebarP
                     className={cn('text-[13px]', isActive && 'font-medium')}
                   >
                     {item.label}
+                  </span>
+                )}
+                {item.href === '/chat' && (chat.mentions > 0 || chat.unread > 0) && (
+                  <span
+                    aria-label={chat.mentions ? `${chat.mentions} mentions` : 'Unread messages'}
+                    className={cn(
+                      collapsed ? 'absolute right-0.5 top-0.5' : 'ml-auto',
+                      chat.mentions > 0
+                        ? 'min-w-[16px] rounded-full bg-status-error px-1 text-center text-[10px] font-bold leading-4 text-white'
+                        : 'h-2 w-2 rounded-full bg-accent',
+                    )}
+                  >
+                    {chat.mentions > 0 ? chat.mentions : null}
                   </span>
                 )}
               </Link>
@@ -405,6 +423,29 @@ export function Sidebar({ collapsed, onToggle, hideMobileBar = false }: SidebarP
           >
             <Search className="h-5 w-5" />
             Search
+          </Link>
+          <Link
+            href="/chat"
+            onClick={() => { setNotifOpen(false); closeUploadsPanel() }}
+            className={cn(
+              'relative flex flex-1 flex-col items-center justify-center gap-0.5 h-14 text-[11px]',
+              pathname.startsWith('/chat') && !notifOpen && !panelOpen ? 'text-text-primary font-medium' : 'text-text-tertiary',
+            )}
+          >
+            <MessagesSquare className="h-5 w-5" />
+            Chat
+            {(chat.mentions > 0 || chat.unread > 0) && (
+              <span
+                className={cn(
+                  'absolute top-1.5 left-1/2 ml-1.5',
+                  chat.mentions > 0
+                    ? 'min-w-[16px] rounded-full bg-status-error px-1 text-center text-[10px] font-bold leading-4 text-white'
+                    : 'h-2 w-2 rounded-full bg-accent',
+                )}
+              >
+                {chat.mentions > 0 ? chat.mentions : null}
+              </span>
+            )}
           </Link>
           <Link
             href="/workspace"
