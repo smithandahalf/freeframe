@@ -8,9 +8,9 @@
 import * as React from 'react'
 import useSWR from 'swr'
 import * as Popover from '@radix-ui/react-popover'
-import { ImageDown, Loader2, Trash2 } from 'lucide-react'
+import { Check, ImageDown, Loader2, Move, Trash2 } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
-import { FONTS, canvasBlob, downloadBlob, drawCard, fontsReady, safeName, type Look, type TitleItem } from '@/lib/titles'
+import { DEFAULT_LOOK, FONTS, canvasBlob, downloadBlob, drawCard, fontsReady, safeName, type CardBox, type Look, type TitleItem } from '@/lib/titles'
 import { useVideoPlayer } from '@/hooks/use-video-player'
 import { cn } from '@/lib/utils'
 
@@ -43,6 +43,7 @@ export function CardPreview({
   still,
   onDuration,
   src: givenSrc,
+  onLook,
 }: {
   look: Look
   item: Pick<TitleItem, 'role' | 'names'>
@@ -50,8 +51,12 @@ export function CardPreview({
   onDuration?: (seconds: number) => void
   /** Play this stream behind the card instead of fetching the cut's (links). */
   src?: string | null
+  /** Given: the card can be moved, sized and turned by hand on the frame. */
+  onLook?: (patch: Partial<Look>) => void
 }) {
   const ref = React.useRef<HTMLCanvasElement>(null)
+  const [handles, setHandles] = React.useState(false)
+  const [box, setBox] = React.useState<CardBox | null>(null)
   // The picture comes straight from the review stream (fast to seek), not a
   // frame grab from the original. The version the cut was imported with,
   // or the video's newest if that one can't play.
@@ -100,19 +105,27 @@ export function CardPreview({
         : "Couldn't load that video"
       : null
 
+  // Fonts are waited for when they change, not on every slider step.
   const [fontTick, setFontTick] = React.useState(0)
+  const fontKey = `${look.weight}|${look.font}|${look.role_font}`
   React.useEffect(() => {
     let alive = true
-    void fontsReady([look]).then(() => alive && setFontTick((n) => n + 1))
+    const [weight, font, roleFont] = fontKey.split('|')
+    void fontsReady([{ ...DEFAULT_LOOK, weight: Number(weight), font, role_font: roleFont }]).then(() => alive && setFontTick((n) => n + 1))
     return () => {
       alive = false
     }
-  }, [look])
+  }, [fontKey])
+  // Drawn once per screen refresh at most, however fast a slider moves.
   React.useEffect(() => {
     const c = ref.current
     if (!c) return
-    drawCard(c.getContext('2d')!, c.width, c.height, look, item)
-  }, [look, item, fontTick])
+    const raf = requestAnimationFrame(() => {
+      const b = drawCard(c.getContext('2d')!, c.width, c.height, look, item)
+      if (handles) setBox(b)
+    })
+    return () => cancelAnimationFrame(raf)
+  }, [look, item, fontTick, handles])
   return (
     <div className="group relative aspect-video w-full bg-black">
       {src && (
@@ -131,6 +144,23 @@ export function CardPreview({
         <span className="absolute left-2 top-2 rounded bg-black/70 px-2 py-0.5 text-[11px] text-amber-300">{stillError}</span>
       )}
       <canvas ref={ref} width={1280} height={720} className="absolute inset-0 h-full w-full" />
+      {onLook && (
+        <>
+          <button
+            type="button"
+            onClick={() => setHandles((v) => !v)}
+            aria-pressed={handles}
+            title="Move, size and turn the title by hand on the frame"
+            className={cn(
+              'absolute right-2 top-2 z-10 inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium shadow',
+              handles ? 'bg-accent text-text-inverse' : 'bg-black/60 text-white/80 opacity-0 hover:bg-black/75 group-hover:opacity-100',
+            )}
+          >
+            <Move className="h-3 w-3" /> {handles ? 'Done' : 'Adjust on frame'}
+          </button>
+          {handles && box && <FrameHandles look={look} box={box} onLook={onLook} />}
+        </>
+      )}
       <StillExport
         withPicture={!!still && ready}
         overBlack={!still}
@@ -204,6 +234,96 @@ export function corsFrame(src: string, t: number): Promise<HTMLVideoElement> {
 
 /** Save the card as it looks in the preview: on a transparent background
  *  (to lay over picture in the edit), over black, or over the picture. */
+/** The title's box on the frame (fork): drag inside to move it, the corner to
+ *  size it, the knob above to turn it (snaps level near 0°; Shift: 15° steps). */
+function FrameHandles({ look, box, onLook }: { look: Look; box: CardBox; onLook: (p: Partial<Look>) => void }) {
+  const root = React.useRef<HTMLDivElement>(null)
+  const drag = React.useRef<
+    | { kind: 'move'; x: number; y: number; lx: number; ly: number }
+    | { kind: 'size'; d0: number; size: number; role: number }
+    | { kind: 'turn' }
+    | null
+  >(null)
+  // Canvas px (1280x720) to % of the frame.
+  const W = 1280
+  const H = 720
+  const pad = 8
+  const left = ((box.left - pad) / W) * 100
+  const top = ((box.top - pad) / H) * 100
+  const width = ((box.right - box.left + pad * 2) / W) * 100
+  const height = ((box.bottom - box.top + pad * 2) / H) * 100
+  const anchor = () => {
+    const r = root.current!.getBoundingClientRect()
+    return { ax: r.left + (look.x / 100) * r.width, ay: r.top + (look.y / 100) * r.height, r }
+  }
+  const start = (kind: 'move' | 'size' | 'turn') => (e: React.PointerEvent) => {
+    e.stopPropagation()
+    e.preventDefault()
+    ;(e.target as Element).setPointerCapture(e.pointerId)
+    const { ax, ay } = anchor()
+    if (kind === 'move') drag.current = { kind, x: e.clientX, y: e.clientY, lx: look.x, ly: look.y }
+    else if (kind === 'size') drag.current = { kind, d0: Math.max(4, Math.hypot(e.clientX - ax, e.clientY - ay)), size: look.size, role: look.role_size }
+    else drag.current = { kind }
+  }
+  const move = (e: React.PointerEvent) => {
+    const d = drag.current
+    if (!d) return
+    if (e.buttons === 0) {
+      drag.current = null
+      return
+    }
+    const { ax, ay, r } = anchor()
+    if (d.kind === 'move') {
+      const nx = Math.min(100, Math.max(0, d.lx + ((e.clientX - d.x) / r.width) * 100))
+      const ny = Math.min(100, Math.max(0, d.ly + ((e.clientY - d.y) / r.height) * 100))
+      onLook({ x: Math.round(nx * 10) / 10, y: Math.round(ny * 10) / 10 })
+    } else if (d.kind === 'size') {
+      const k = Math.hypot(e.clientX - ax, e.clientY - ay) / d.d0
+      onLook({ size: Math.round(Math.min(400, Math.max(8, d.size * k))), role_size: Math.round(Math.min(200, Math.max(6, d.role * k))) })
+    } else {
+      let deg = (Math.atan2(e.clientY - ay, e.clientX - ax) * 180) / Math.PI + 90
+      if (deg > 180) deg -= 360
+      deg = e.shiftKey ? Math.round(deg / 15) * 15 : Math.abs(deg) < 2 ? 0 : Math.round(deg * 10) / 10
+      onLook({ rotate: deg })
+    }
+  }
+  const end = () => {
+    drag.current = null
+  }
+  const ox = look.x - left
+  const oy = look.y - top
+  return (
+    <div ref={root} className="absolute inset-0" onPointerMove={move} onPointerUp={end} onPointerCancel={end}>
+      <div
+        onPointerDown={start('move')}
+        onDoubleClick={() => onLook({ rotate: 0 })}
+        title="Drag to move · double-click to level"
+        className="absolute cursor-move rounded-sm border border-dashed border-white/80 bg-white/[0.03] shadow-[0_0_0_1px_rgba(0,0,0,0.5)]"
+        style={{
+          left: `${left}%`, top: `${top}%`, width: `${width}%`, height: `${height}%`,
+          transform: `rotate(${look.rotate ?? 0}deg)`,
+          transformOrigin: `${(ox / width) * 100}% ${(oy / height) * 100}%`,
+        }}
+      >
+        <span
+          onPointerDown={start('size')}
+          title="Drag to size"
+          className="absolute -bottom-1.5 -right-1.5 h-3 w-3 cursor-nwse-resize rounded-sm border border-black/50 bg-white"
+        />
+        <span className="absolute -top-6 left-1/2 h-5 w-px -translate-x-1/2 bg-white/70" />
+        <span
+          onPointerDown={start('turn')}
+          title="Drag to turn (Shift: 15° steps) · double-click the box to level"
+          className="absolute -top-8 left-1/2 h-3.5 w-3.5 -translate-x-1/2 cursor-grab rounded-full border border-black/50 bg-white"
+        />
+      </div>
+      {!!look.rotate && (
+        <span className="absolute bottom-2 left-2 rounded bg-black/60 px-1.5 py-0.5 font-mono text-[10px] text-white/80">{look.rotate}°</span>
+      )}
+    </div>
+  )
+}
+
 export function StillExport({
   withPicture,
   overBlack,
@@ -293,8 +413,14 @@ export function LookEditor({
     <div className="mt-3 space-y-2 border-t border-white/10 pt-3">
       <div className={row}>
         <input value={look.name} onChange={(e) => onChange({ name: e.target.value })} className={cn(sel, 'font-medium')} />
-        <button type="button" onClick={onUseForCrawl} disabled={isCrawl} className="whitespace-nowrap text-accent enabled:hover:underline disabled:text-text-tertiary">
-          {isCrawl ? 'Crawl look' : 'Use for crawl'}
+        <button
+          type="button"
+          onClick={onUseForCrawl}
+          disabled={isCrawl}
+          title={isCrawl ? 'The end crawl (the scrolling credits at the end) uses this look' : 'Make the end crawl (the scrolling credits at the end) use this look'}
+          className="inline-flex items-center gap-1 whitespace-nowrap text-accent enabled:hover:underline disabled:text-text-tertiary"
+        >
+          {isCrawl ? <><Check className="h-3 w-3" /> End crawl uses this</> : 'Use for end crawl'}
         </button>
         <IconBtn label="Delete look" onClick={onDelete}><Trash2 className="h-3.5 w-3.5" /></IconBtn>
       </div>
@@ -340,6 +466,12 @@ export function LookEditor({
       <div className={row}>
         Across <input type="range" min={0} max={100} value={look.x} onChange={(e) => onChange({ x: Number(e.target.value) })} className="flex-1 accent-[var(--accent)]" />
         Down <input type="range" min={0} max={100} value={look.y} onChange={(e) => onChange({ y: Number(e.target.value) })} className="flex-1 accent-[var(--accent)]" />
+      </div>
+      <div className={row}>
+        Turn <input type="range" min={-180} max={180} step={0.5} value={look.rotate ?? 0} onChange={(e) => onChange({ rotate: Number(e.target.value) })} className="flex-1 accent-[var(--accent)]" />
+        <button type="button" onClick={() => onChange({ rotate: 0 })} title="Level" className="w-12 rounded bg-bg-tertiary px-1 py-0.5 text-right font-mono hover:bg-bg-hover">
+          {(look.rotate ?? 0).toFixed(1)}°
+        </button>
       </div>
       <div className="flex flex-wrap gap-1.5 pt-1">
         {[

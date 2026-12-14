@@ -10,12 +10,13 @@ import * as React from 'react'
 import useSWR from 'swr'
 import useSWRInfinite from 'swr/infinite'
 import {
-  AudioLines, Download, FolderOpen, GripVertical, Pause, Play, RefreshCw, Repeat, Search, Star, X, Volume2, VolumeX } from 'lucide-react'
+  AudioLines, Download, FolderOpen, GripVertical, Pause, Play, RefreshCw, Repeat, Search, Star, X, Volume2, VolumeX, Scissors, Square } from 'lucide-react'
 import { api } from '@/lib/api'
 import { apiHref, fileHref, fileName, format, length, macRoot, setMacRoot, type SfxItem, type SfxStatus } from '@/lib/sfx'
 import { cn } from '@/lib/utils'
 import { DockButton } from '@/components/dock/dock-button'
 import { nativeDrag, prepareDrag } from '@/lib/mac-app'
+import { useRemembered } from '@/lib/use-remembered'
 
 type Page = { total: number; items: SfxItem[] }
 const PAGE = 100
@@ -62,7 +63,7 @@ export function SfxPanel({ compact = false }: {
   const [current, setCurrent] = React.useState<SfxItem | null>(null)
 
   const { data: status, mutate: mutateStatus } = useSWR<SfxStatus>('/sfx/status', (k: string) => api.get<SfxStatus>(k), {
-    refreshInterval: (s) => (s?.scan?.state === 'running' || s?.scan?.state === 'queued' ? 2000 : 0),
+    refreshInterval: (s) => (['running', 'queued', 'stopping'].includes(s?.scan?.state ?? '') ? 2000 : 0),
   })
 
   const params = (offset: number) => {
@@ -138,26 +139,51 @@ export function SfxPanel({ compact = false }: {
           ))}
           {status?.can_scan && (
             <div className="mt-5 border-t border-border px-1 pt-3">
-              <button
-                type="button"
-                disabled={scanning || !status.mounted}
-                onClick={async () => {
-                  try {
-                    await api.post('/sfx/scan', {})
-                  } finally {
-                    void mutateStatus()
-                  }
-                }}
-                className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-text-secondary hover:bg-bg-hover disabled:opacity-50"
-              >
-                <RefreshCw className={cn('h-3.5 w-3.5', scanning && 'animate-spin')} /> {scanning ? 'Reading the library…' : 'Rescan library'}
-              </button>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  disabled={!status.mounted}
+                  title={scanning ? 'Start reading again (what’s been read already is kept)' : undefined}
+                  onClick={async () => {
+                    try {
+                      await api.post('/sfx/scan', {})
+                    } finally {
+                      void mutateStatus()
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-text-secondary hover:bg-bg-hover disabled:opacity-50"
+                >
+                  <RefreshCw className={cn('h-3.5 w-3.5', scanning && 'animate-spin')} /> {scanning ? 'Restart scan' : 'Rescan library'}
+                </button>
+                {(scanning || status.scan?.state === 'stopping') && (
+                  <button
+                    type="button"
+                    disabled={status.scan?.state === 'stopping'}
+                    title="Stop reading the library; sounds read so far stay"
+                    onClick={async () => {
+                      try {
+                        await api.post('/sfx/scan/stop', {})
+                      } finally {
+                        void mutateStatus()
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-text-secondary hover:bg-bg-hover disabled:opacity-50"
+                  >
+                    <Square className="h-3 w-3" /> {status.scan?.state === 'stopping' ? 'Stopping…' : 'Stop'}
+                  </button>
+                )}
+              </div>
               {scanning && status.scan.total ? (
                 <p className="mt-1 px-2 text-[11px] text-text-tertiary">
                   {status.scan.done ?? 0} of {status.scan.total} files
                 </p>
               ) : null}
               {status.scan.state === 'failed' && <p className="mt-1 px-2 text-[11px] text-status-error">{status.scan.error}</p>}
+              {status.scan.state === 'stopped' && (
+                <p className="mt-1 px-2 text-[11px] text-text-tertiary">
+                  Stopped at {(status.scan.done ?? 0).toLocaleString()} of {(status.scan.total ?? 0).toLocaleString()} files. Rescan carries on from there.
+                </p>
+              )}
             </div>
           )}
         </aside>
@@ -413,13 +439,21 @@ function Player({ item, onNext, onPrev, onFavorite, compact, scope }: {
   const streamRef = React.useRef(false)
   const now = (a: HTMLAudioElement) => clock(offsetRef, a)
   const seek = (a: HTMLAudioElement, t: number) => seekTo(offsetRef, streamRef, audioUrl, a, t)
+  // Play a sound as soon as it's picked; drag on the waveform to select
+  // (off: dragging just moves the playhead). Both remembered per browser.
+  const [autoplay, setAutoplay] = useRemembered('ff-sfx-autoplay', true)
+  const [selecting, setSelecting] = useRemembered('ff-sfx-select', false)
+  const autoRef = React.useRef(autoplay)
+  React.useEffect(() => {
+    autoRef.current = autoplay
+  }, [autoplay])
   React.useEffect(() => {
     const a = audioRef.current
     if (!a) return
     offsetRef.current = 0
     streamRef.current = streamed(ext, size, a)
     a.src = apiHref(streamRef.current ? `${audioUrl}&t=0` : playUrl(audioUrl, ext, a))
-    void a.play().catch(() => {})
+    if (autoRef.current) void a.play().catch(() => {})
     let raf = 0
     const tick = () => {
       const r = regionRef.current
@@ -573,7 +607,7 @@ function Player({ item, onNext, onPrev, onFavorite, compact, scope }: {
 
       <canvas
         ref={canvasRef}
-        className={cn('mt-2 w-full cursor-text touch-none rounded bg-black/30', compact ? 'h-14' : 'h-20')}
+        className={cn('mt-2 w-full touch-none', selecting ? 'cursor-text' : 'cursor-pointer', 'rounded bg-black/30', compact ? 'h-14' : 'h-20')}
         onPointerDown={(e) => {
           e.currentTarget.setPointerCapture(e.pointerId)
           drag.current = { from: timeAt(e.clientX) }
@@ -581,6 +615,13 @@ function Player({ item, onNext, onPrev, onFavorite, compact, scope }: {
         onPointerMove={(e) => {
           if (!drag.current) return
           const t = timeAt(e.clientX)
+          if (!selecting) {
+            // Scrub: the playhead follows the pointer.
+            const el = audioRef.current
+            if (el && !streamRef.current) seek(el, t)
+            else setAt(t)
+            return
+          }
           const a = Math.min(drag.current.from, t)
           const b = Math.max(drag.current.from, t)
           if (b - a > 0.02) setRegion({ start: a, end: b })
@@ -591,7 +632,7 @@ function Player({ item, onNext, onPrev, onFavorite, compact, scope }: {
           const t = timeAt(e.clientX)
           const a = audioRef.current
           if (!a) return
-          if (Math.abs(t - from) <= 0.02) {
+          if (!selecting || Math.abs(t - from) <= 0.02) {
             // A click: play from there (and forget the selection if outside it).
             if (region && (t < region.start || t > region.end)) setRegion(null)
             seek(a, t)
@@ -619,6 +660,24 @@ function Player({ item, onNext, onPrev, onFavorite, compact, scope }: {
         </button>
         <button type="button" onClick={() => setLoop((v) => !v)} className={cn('inline-flex items-center gap-1 rounded-md px-2 py-1.5', loop ? 'bg-accent/15 text-accent' : 'text-text-secondary hover:bg-bg-hover')}>
           <Repeat className="h-3.5 w-3.5" /> Loop
+        </button>
+        <button
+          type="button"
+          onClick={() => setAutoplay(!autoplay)}
+          aria-pressed={autoplay}
+          title="Play each sound as soon as you pick it"
+          className={cn('inline-flex items-center gap-1 rounded-md px-2 py-1.5', autoplay ? 'bg-accent/15 text-accent' : 'text-text-secondary hover:bg-bg-hover')}
+        >
+          <Play className="h-3.5 w-3.5" /> Auto-play
+        </button>
+        <button
+          type="button"
+          onClick={() => setSelecting(!selecting)}
+          aria-pressed={selecting}
+          title={selecting ? 'Dragging on the waveform selects a part (to loop or drag out). Click to just move the playhead instead.' : 'Turn on to select a part of the sound by dragging on the waveform'}
+          className={cn('inline-flex items-center gap-1 rounded-md px-2 py-1.5', selecting ? 'bg-accent/15 text-accent' : 'text-text-secondary hover:bg-bg-hover')}
+        >
+          <Scissors className="h-3.5 w-3.5" /> Select
         </button>
         <label className="inline-flex items-center gap-1.5 px-2 text-text-secondary" title="Preview volume. The file you drag or download is unchanged.">
           <button

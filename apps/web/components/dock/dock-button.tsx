@@ -1,25 +1,21 @@
 'use client'
 
-/** "Dock" on the full Chat and Sound effects pages (fork): back to the page
- *  you were on, with this one as a pop-up in the corner. */
+/** On the full Chat and Sound effects pages (fork): the same view buttons as
+ *  the pop-up and window, shrinking back to the page you were on. */
 import { useRouter } from 'next/navigation'
-import { PictureInPicture2 } from 'lucide-react'
 import { dockFromPage } from '@/lib/dock-state'
+import { ViewButtons } from '@/components/dock/view-buttons'
 
 export function DockButton({ name, chat }: { name: 'chat' | 'sfx'; chat?: string | null }) {
   const router = useRouter()
+  const go = (mode: 'window' | 'mini' | 'closed') => {
+    dockFromPage(name, { mode, ...(name === 'chat' ? { chat: chat ?? null } : {}) })
+    if (window.history.length > 1) router.back()
+    else router.push('/')
+  }
   return (
-    <button
-      type="button"
-      title="Dock to the corner: keep it open while you work"
-      onClick={() => {
-        dockFromPage(name, name === 'chat' ? { chat: chat ?? null } : {})
-        if (window.history.length > 1) router.back()
-        else router.push('/')
-      }}
-      className="hidden items-center gap-1 rounded-md px-2 py-1 text-xs text-text-secondary hover:bg-bg-hover hover:text-text-primary md:inline-flex"
-    >
-      <PictureInPicture2 className="h-3.5 w-3.5" /> Dock
-    </button>
+    <span className="hidden md:inline-flex">
+      <ViewButtons view="full" onView={(v) => v !== 'full' && go(v)} onHide={() => go('closed')} />
+    </span>
   )
 }
