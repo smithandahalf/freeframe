@@ -292,7 +292,8 @@ function NewDm({ onMade }: { onMade: (id: string) => void }) {
   const [open, setOpen] = React.useState(false)
   const [q, setQ] = React.useState('')
   const [picked, setPicked] = React.useState<string[]>([])
-  const { data } = useSWR<{ id: string; name: string; email: string; color: string }[]>(open ? '/chat/people' : null, (k: string) => api.get(k))
+  type Person = { id: string; name: string; email: string; color: string }
+  const { data } = useSWR<Person[]>(open ? '/chat/people' : null, (k: string) => api.get<Person[]>(k))
   const people = (data ?? []).filter((p) => `${p.name} ${p.email}`.toLowerCase().includes(q.toLowerCase()))
   return (
     <Popover.Root open={open} onOpenChange={(o) => { setOpen(o); if (!o) { setPicked([]); setQ('') } }}>
