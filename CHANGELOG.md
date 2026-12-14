@@ -507,6 +507,7 @@ Thank you to @jdanna, @Lennart-Pingpong and @sb123sb123 for the pull requests in
 
 ### Fixed
 
+- Sound effects: the playhead didn't move over the waveform for AIFF and other converted files.
 - Sound effects scan was slow and looked stuck at 0: files are now read eight at a time (SFX_SCAN_READERS to change it) and progress updates every second.
 - Tracker links: a music cue's quick look showed black; it now uses the same timing as the VFX tab (the video's own start timecode).
 - Transcript search highlights are dark text on amber, readable on any theme (they showed light text on the browser's bright yellow).
