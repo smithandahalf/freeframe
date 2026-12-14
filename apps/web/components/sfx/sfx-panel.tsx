@@ -304,9 +304,10 @@ function NotSetUp() {
       <p className="mt-1">
         In <code>.env.prod</code> on the NAS, add the library folder&apos;s path, then update the server:
       </p>
-      <pre className="mt-2 rounded bg-bg-tertiary px-3 py-2 text-xs">SFX_LIBRARY_HOST=/volume1/Sound Effects</pre>
+      <pre className="mt-2 rounded bg-bg-tertiary px-3 py-2 text-xs">SFX_LIBRARY_HOST=/volume1/SFX</pre>
       <p className="mt-2 text-xs text-text-tertiary">
-        Each folder directly inside it shows as a library. FreeFrame only reads it: nothing is copied, moved or changed.
+        Use your library&apos;s shared folder (e.g. <code>/volume1/SFX</code>). Each folder directly inside it shows as a library.
+        FreeFrame only reads it: nothing is copied, moved or changed. Already added? Run the update once more.
       </p>
     </div>
   )

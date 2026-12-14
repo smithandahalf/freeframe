@@ -499,6 +499,7 @@ Thank you to @jdanna, @Lennart-Pingpong and @sb123sb123 for the pull requests in
 
 ### Fixed
 
+- nas-update.sh (fork): picks its compose files after checking out the new code, so an optional file the update brings (like the sound library's) is used on that same run, not the next.
 - VFX and music quick preview (fork): the bar shows the frame on screen as a block one frame wide, the In mark sits at the start of the shot's first frame and the Out mark at the end of its last (they used to look half a frame off), and clicking the bar lands on a whole frame.
 - CI (fork): the sweep-order database test no longer fails at random (it now lays out the versions table as well as the assets table before checking), and ten lint warnings are gone, leaving room under the warning limit.
 - No focus boxes in the VFX and music quick previews, on selected tracker rows or transcript lines; a selected tracker row keeps the hover tint. The music preview shows just the timecode (no sync, handles or frame counter) (fork).
