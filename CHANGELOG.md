@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The Mac app is now called Review, with its own icon (Review.dmg; artifact Review-mac).
 - FreeFrame for Mac (fork, apps/mac): the server in a native Mac window, built by the "Mac app" GitHub Action as FreeFrame.dmg. Sound effects drag out as real files, so they drop into Avid like files from Finder; downloads, uploads and calls work as in Safari.
 - Sound effects: a preview volume slider with mute, remembered per browser. It only changes what you hear; files you drag or download are untouched.
 - Music cue thumbnails (fork): each cue shows a still from the cut (a second in, or a frame you pick with "Use as the cue's thumbnail" in its quick look), on the cue sheet and on tracker links. On links, cues now highlight when clicked like the VFX tracker, ↑/↓ move, and Space (or double-click) opens the quick look.

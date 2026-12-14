@@ -1,4 +1,4 @@
-# FreeFrame for Mac (fork)
+# Review for Mac (fork)
 
 Your FreeFrame server in its own Mac window. It shows the server's pages, so
 whatever you deploy appears here straight away; the app only adds what a
@@ -13,15 +13,15 @@ browser can't do:
 
 ## Getting it
 
-GitHub › Actions › **Mac app** › the latest run › **FreeFrame-mac** (a zip
-holding FreeFrame.dmg). Open the dmg and drag FreeFrame to Applications.
+GitHub › Actions › **Mac app** › the latest run › **Review-mac** (a zip
+holding Review.dmg). Open the dmg and drag Review to Applications.
 
 It isn't signed with an Apple developer account, so the first time: right-click
-FreeFrame › **Open** › Open. (If macOS still refuses: System Settings › Privacy
+Review › **Open** › Open. (If macOS still refuses: System Settings › Privacy
 & Security › Open Anyway.)
 
 On first launch it asks for your FreeFrame address; change it later with
-FreeFrame › FreeFrame Address… (⌘,).
+Review › Server Address… (⌘,).
 
 ## Building it yourself
 
@@ -29,4 +29,4 @@ On a Mac with the command line tools (`xcode-select --install`):
 
     apps/mac/build.sh
 
-makes `apps/mac/build/FreeFrame.app` and `FreeFrame.dmg`.
+makes `apps/mac/build/Review.app` and `Review.dmg`.
