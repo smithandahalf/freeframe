@@ -19,6 +19,7 @@ import { VFX_STATUSES, shotFrames, statusStyle, type VfxList, type VfxShot } fro
 import type { CueSheet, Cue } from '@/lib/cue-sheet'
 import type { TitlesState, TitleSection } from '@/lib/titles'
 import { LinkError, linkFetch, setLinkSession } from '@/lib/tracker-links'
+import { API_URL } from '@/lib/auth-transport'
 import { cn } from '@/lib/utils'
 
 /** Bumped when someone saves a change on this link's trackers (live). */
@@ -33,6 +34,7 @@ type Info = {
   edit_enabled: boolean
   allow_history: boolean
   allow_previews?: boolean
+  allow_cut?: boolean
   cut: { asset_id: string; name: string } | null
   me: { name: string; can_edit: boolean } | null
 }
@@ -153,7 +155,7 @@ export default function TrackerLinkPage({ params }: { params: Promise<{ token: s
         ) : tab === 'vfx' ? (
           <VfxTab key={`v${cut}${reload}`} token={token} cut={cut} canEdit={canEdit} previews={!!info.allow_previews} />
         ) : tab === 'music' ? (
-          <MusicTab key={`m${cut}${reload}`} token={token} cut={cut} canEdit={canEdit} />
+          <MusicTab key={`m${cut}${reload}`} token={token} cut={cut} canEdit={canEdit} playable={!!info.allow_cut && !cut} />
         ) : tab === 'titles' ? (
           <TitlesTab key={`t${reload}`} token={token} canEdit={!!info.me?.can_edit} />
         ) : tab === 'continuity' ? (
@@ -281,7 +283,7 @@ function csv(rows: string[][], name: string) {
   }, 0)
 }
 
-function Field({ value, disabled, onSave, list }: { value: string; disabled: boolean; onSave: (v: string) => void; list?: string }) {
+function Field({ value, disabled = false, onSave, list, placeholder }: { value: string; disabled?: boolean; onSave: (v: string) => void; list?: string; placeholder?: string }) {
   const [draft, setDraft] = React.useState(value)
   const [seen, setSeen] = React.useState(value)
   if (value !== seen) {
@@ -290,7 +292,7 @@ function Field({ value, disabled, onSave, list }: { value: string; disabled: boo
   }
   if (disabled) return <div className="px-2 py-1 text-sm">{value || <span className="text-text-tertiary">—</span>}</div>
   return (
-    <input value={draft} list={list} onChange={(e) => setDraft(e.target.value)} onBlur={() => draft.trim() !== value && onSave(draft.trim())}
+    <input value={draft} list={list} placeholder={placeholder} onChange={(e) => setDraft(e.target.value)} onBlur={() => draft.trim() !== value && onSave(draft.trim())}
       onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} className={cell} />
   )
 }
@@ -501,9 +503,25 @@ function LinkStill({ token, cut, seconds }: { token: string; cut: string | null;
   )
 }
 
-function MusicTab({ token, cut, canEdit }: { token: string; cut: string | null; canEdit: boolean }) {
+function MusicTab({ token, cut, canEdit, playable }: { token: string; cut: string | null; canEdit: boolean; playable: boolean }) {
   const { data, setData, error } = useLinkData<CueSheet>(token, cut ? `/cuts/${cut}/cues` : '/cues')
   const [saveError, setSaveError] = React.useState<string | null>(null)
+  const [playing, setPlaying] = React.useState<Cue | null>(null)
+  const [stream, setStream] = React.useState<string | null>(null)
+  const [streamError, setStreamError] = React.useState<string | null>(null)
+  const play = async (c: Cue) => {
+    setStreamError(null)
+    if (!stream) {
+      try {
+        const r = await linkFetch<{ url: string }>(token, '/cut-stream')
+        setStream(r.url.startsWith('/') ? `${API_URL}${r.url}` : r.url)
+      } catch (e) {
+        setStreamError(e instanceof LinkError ? e.message : "Couldn't play the cut")
+        return
+      }
+    }
+    setPlaying(c)
+  }
   if (error) return <p className="text-sm text-status-error">{error}</p>
   if (!data) return <Loader2 className="h-5 w-5 animate-spin text-text-tertiary" />
   if (!data.import) return <p className="text-sm text-text-tertiary">No cue sheet yet.</p>
@@ -524,18 +542,52 @@ function MusicTab({ token, cut, canEdit }: { token: string; cut: string | null; 
       <div className="mb-3 flex items-center gap-3">
         <p className="flex-1 text-sm text-text-tertiary">{cues.length} cues · {data.import.sequence_name}</p>
         <button type="button" onClick={() => csv([
-          ['Cue', 'Reel', 'Title', 'Composer', 'Publisher', 'PRO', 'Usage', 'In', 'Out', 'Duration', ...(private_ ? ['Licence', 'Notes'] : [])],
-          ...cues.map((c) => [c.cue_number, String(c.reel), c.title, c.composer, c.publisher, c.pro, c.usage, timecode(c.record_in, fps), timecode(c.record_out, fps), duration(c.record_out - c.record_in, fps), ...(private_ ? [c.license_status, c.notes] : [])]),
+          ['Cue', 'Reel', 'Title', 'Composer', 'Publisher', 'PRO', 'Usage', 'Scene', 'In', 'Out', 'Duration', ...(private_ ? ['Licence', 'Notes'] : [])],
+          ...cues.map((c) => [c.cue_number, String(c.reel), c.title, c.composer, c.publisher, c.pro, c.usage, c.scene || c.scene_hint || '', timecode(c.record_in, fps), timecode(c.record_out, fps), duration(c.record_out - c.record_in, fps), ...(private_ ? [c.license_status, c.notes] : [])]),
         ], 'Cue sheet.csv')} className="inline-flex items-center gap-1 text-xs text-accent hover:underline">
           <Download className="h-3 w-3" /> CSV
         </button>
         {!cut && <ExportMenu compact run={(format, thumbs) => exportLink(token, 'music', format, thumbs)} />}
       </div>
       {saveError && <p className="mb-2 text-sm text-status-error">{saveError}</p>}
-      <Table head={['Cue', 'Title', 'Composer', 'Publisher', 'PRO', 'Usage', 'In', 'Dur.', ...(private_ ? ['Licence', 'Notes'] : [])]}>
+      {streamError && <p className="mb-2 text-sm text-status-error">{streamError}</p>}
+      {playing && stream && (
+        <ShotPreview
+          assetId=""
+          versionId={undefined}
+          src={stream}
+          fps={fps}
+          pad={5}
+          recordIn={playing.record_in}
+          offset={data.import.frame_offset ?? 0}
+          simple
+          note="Cue · 5 s either side"
+          shot={{
+            key: playing.id,
+            title: `${playing.cue_number} ${playing.title || playing.source_name}`,
+            subtitle: [playing.composer, `${timecode(playing.record_in, fps)} · ${duration(playing.record_out - playing.record_in, fps)}`].filter(Boolean).join(' · '),
+            start: frameToSeconds(playing.record_in, data.import) + 0.5 / fps,
+            end: frameToSeconds(playing.record_out, data.import),
+            frames: playing.record_out - playing.record_in,
+          }}
+          onPrev={() => { const i = cues.findIndex((x) => x.id === playing.id); if (i > 0) setPlaying(cues[i - 1]) }}
+          onNext={() => { const i = cues.findIndex((x) => x.id === playing.id); if (i >= 0 && i < cues.length - 1) setPlaying(cues[i + 1]) }}
+          onClose={() => setPlaying(null)}
+        />
+      )}
+      <Table head={['Cue', 'Title', 'Composer', 'Publisher', 'PRO', 'Usage', 'Scene', 'In', 'Dur.', ...(private_ ? ['Licence', 'Notes'] : [])]}>
         {cues.map((c) => (
           <tr key={c.id} data-collab-row={c.id} className="border-t border-border align-top">
-            <td className="px-3 py-2 font-mono text-xs text-text-secondary">{c.cue_number}</td>
+            <td className="px-3 py-2 font-mono text-xs text-text-secondary">
+              <span className="inline-flex items-center gap-1.5">
+                {playable && (
+                  <button type="button" aria-label={`Play cue ${c.cue_number} in the cut`} title="Play in the cut" onClick={() => void play(c)} className="rounded-full bg-accent/15 p-1 text-accent hover:bg-accent/25">
+                    <Play className="h-3 w-3" />
+                  </button>
+                )}
+                {c.cue_number}
+              </span>
+            </td>
             <td className="px-1 py-1" data-collab-col="title"><Field value={c.title} disabled={!canEdit} onSave={(v) => save(c, { title: v })} /><div className="truncate px-2 text-[11px] text-text-tertiary">{c.source_name}</div></td>
             <td className="px-1 py-1" data-collab-col="composer"><Field value={c.composer} disabled={!canEdit} onSave={(v) => save(c, { composer: v })} /></td>
             <td className="px-1 py-1" data-collab-col="publisher"><Field value={c.publisher} disabled={!canEdit} onSave={(v) => save(c, { publisher: v })} /></td>
@@ -546,6 +598,11 @@ function MusicTab({ token, cut, canEdit }: { token: string; cut: string | null; 
                   {USAGES.map(([v, l]) => <option key={v} value={v} title={l}>{v || l}</option>)}
                 </select>
               ) : <div className="px-2 py-1">{c.usage || '—'}</div>}
+            </td>
+            <td className="min-w-[14rem] px-1 py-1" data-collab-col="scene">
+              {canEdit ? (
+                <Field value={c.scene ?? ''} placeholder={c.scene_hint || 'Scene description'} onSave={(v) => save(c, { scene: v })} />
+              ) : <div className="px-2 py-1 text-sm">{c.scene || c.scene_hint || '—'}</div>}
             </td>
             <td className="px-3 py-2 font-mono text-xs text-text-secondary">{timecode(c.record_in, fps)}</td>
             <td className="px-3 py-2 font-mono text-xs text-text-secondary">{duration(c.record_out - c.record_in, fps)}</td>

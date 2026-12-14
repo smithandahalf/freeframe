@@ -127,6 +127,9 @@ class MusicCue(Base):
     record_out: Mapped[int] = mapped_column(Integer, nullable=False)
     #: BI (background instrumental), BV, VI, VV, MT, ET… free text.
     usage: Mapped[str] = mapped_column(String(50), nullable=False, default="")
+    #: What's happening on screen while it plays (fork), for the cue sheet's
+    #: scene description: typed, or filled from the cut's continuity.
+    scene: Mapped[str] = mapped_column(String(500), nullable=False, default="", server_default="")
     notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
     #: The AAF gave no real music name (a mixdown or a sub-sequence).
     needs_review: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)

@@ -68,7 +68,7 @@ def cue_table(payload: dict, title: str, clock: Optional[dict] = None) -> Table:
     imp = payload.get("import") or {}
     fps = float(imp.get("fps") or 24)
     t = Table(title, ["Cue", "Reel", "Title / source", "Composer", "Publisher", "Record in", "Record out",
-                      "Duration", "Usage", "License", "Notes"])
+                      "Duration", "Usage", "Scene", "License", "Notes"])
     for c in payload.get("cues") or []:
         if c.get("hidden"):
             continue
@@ -77,7 +77,7 @@ def cue_table(payload: dict, title: str, clock: Optional[dict] = None) -> Table:
             c.get("cue_number") or "", c.get("reel") or "", c.get("title") or c.get("source_name") or "",
             c.get("composer") or "", c.get("publisher") or "", tc(a, fps), tc(b, fps),
             _dur((b - a) / fps) if a is not None and b is not None else "", c.get("usage") or "",
-            c.get("license_status") or "", c.get("notes") or "",
+            c.get("scene") or c.get("scene_hint") or "", c.get("license_status") or "", c.get("notes") or "",
         ])
         t.thumb_times.append(
             max(0.0, (a - clock["start"]) / clock["fps"] + clock["offset"] / clock["fps"]) + 1.0
