@@ -1,0 +1,14 @@
+# Sound effects library (fork): a folder of sound files on the NAS, indexed
+# and searchable in FreeFrame, never copied or changed (mounted read-only).
+#
+# nas-update.sh includes this file when .env.prod sets SFX_LIBRARY_HOST to the
+# library's path on the NAS, e.g.
+#   SFX_LIBRARY_HOST=/volume1/Sound Effects
+# Each folder directly inside it shows as one library (e.g. "Boom Library").
+services:
+  api:
+    volumes:
+      - ${SFX_LIBRARY_HOST:-./sfx}:/sfx:ro
+  maintenance_worker:
+    volumes:
+      - ${SFX_LIBRARY_HOST:-./sfx}:/sfx:ro

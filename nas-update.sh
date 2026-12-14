@@ -62,7 +62,10 @@ if grep -qE '^LIVE_ENABLED=(true|1|yes)$' .env.prod; then LIVE_FILE=docker-compo
 # The watch folder only when an inbox is named (see docker-compose.watch.yml).
 WATCH_FILE=""
 if grep -qE '^WATCH_FOLDER_HOST=.+' .env.prod; then WATCH_FILE=docker-compose.watch.yml; fi
-for f in docker-compose.yml docker-compose.storage.yml docker-compose.backup.yml docker-compose.update.yml $LIVE_FILE $WATCH_FILE docker-compose.override.yml; do
+# The sound effects library only when its folder is named (docker-compose.sfx.yml).
+SFX_FILE=""
+if grep -qE '^SFX_LIBRARY_HOST=.+' .env.prod; then SFX_FILE=docker-compose.sfx.yml; fi
+for f in docker-compose.yml docker-compose.storage.yml docker-compose.backup.yml docker-compose.update.yml $LIVE_FILE $WATCH_FILE $SFX_FILE docker-compose.override.yml; do
   if [ -f "$f" ]; then
     COMPOSE+=(-f "$f")
   elif [ "$f" = docker-compose.yml ]; then
