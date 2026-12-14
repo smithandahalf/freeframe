@@ -19,6 +19,7 @@ import { render, screen, fireEvent, act } from '@testing-library/react'
 
 // The update bar polls the server; not under test here.
 // Chat's live stream: not under test here.
+vi.mock('@/components/dock/dock', () => ({ Dock: () => null }))
 vi.mock('@/components/chat/chat-live', () => ({ ChatLive: () => null }))
 vi.mock('@/components/shared/update-banner', () => ({ UpdateBanner: () => null }))
 vi.mock('next/navigation', () => ({ usePathname: () => '/projects/p1' }))

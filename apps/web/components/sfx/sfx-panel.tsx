@@ -1,0 +1,556 @@
+'use client'
+
+/**
+ * Sound effects (fork), as a panel (the full page, or a floating window): a Soundly-style browser for the library folder on the
+ * server. Search by what the files say, preview with a waveform, select part
+ * of a sound, and drag it (or all of it) out of Chrome onto the desktop or
+ * into an Avid bin.
+ */
+import * as React from 'react'
+import useSWR from 'swr'
+import useSWRInfinite from 'swr/infinite'
+import {
+  AudioLines, Download, FolderOpen, GripVertical, Pause, Play, RefreshCw, Repeat, Search, Star, X,
+} from 'lucide-react'
+import { api } from '@/lib/api'
+import { apiHref, fileHref, fileName, format, length, macRoot, setMacRoot, type SfxItem, type SfxStatus } from '@/lib/sfx'
+import { cn } from '@/lib/utils'
+
+type Page = { total: number; items: SfxItem[] }
+const PAGE = 100
+
+export function SfxPanel({ compact = false }: {
+  /** A small floating window: filters in a row, keys only while it has focus. */
+  compact?: boolean
+}) {
+  const rootRef = React.useRef<HTMLDivElement>(null)
+  const [q, setQ] = React.useState('')
+  const [query, setQuery] = React.useState('')
+  const [library, setLibrary] = React.useState<string | null>(null)
+  const [category, setCategory] = React.useState<string | null>(null)
+  const [favorites, setFavorites] = React.useState(false)
+  const [sort, setSort] = React.useState<'best' | 'name' | 'length' | 'newest'>('best')
+  const [current, setCurrent] = React.useState<SfxItem | null>(null)
+
+  const { data: status, mutate: mutateStatus } = useSWR<SfxStatus>('/sfx/status', (k: string) => api.get<SfxStatus>(k), {
+    refreshInterval: (s) => (s?.scan?.state === 'running' || s?.scan?.state === 'queued' ? 2000 : 0),
+  })
+
+  const params = (offset: number) => {
+    const p = new URLSearchParams({ q: query, sort, limit: String(PAGE), offset: String(offset) })
+    if (library !== null) p.set('library', library)
+    if (category) p.set('category', category)
+    if (favorites) p.set('favorites', 'true')
+    return `/sfx/search?${p}`
+  }
+  const { data: pages, size, setSize, isLoading, mutate } = useSWRInfinite<Page>(
+    (i, prev: Page | null) => (prev && prev.items.length < PAGE ? null : params(i * PAGE)),
+    (k: string) => api.get<Page>(k),
+    { revalidateOnFocus: false },
+  )
+  const items = (pages ?? []).flatMap((p) => p.items ?? [])
+  const total = pages?.[0]?.total ?? 0
+
+  // Search as you type, a moment after the last key.
+  const typing = React.useRef<ReturnType<typeof setTimeout> | null>(null)
+  const onType = (v: string) => {
+    setQ(v)
+    if (typing.current) clearTimeout(typing.current)
+    typing.current = setTimeout(() => setQuery(v.trim()), 250)
+  }
+
+  const move = (by: number) => {
+    if (!items.length) return
+    const i = current ? items.findIndex((x) => x.id === current.id) : -1
+    const next = items[Math.max(0, Math.min(items.length - 1, i + by))]
+    if (next) setCurrent(next)
+  }
+
+  const toggleFavorite = async (item: SfxItem) => {
+    const on = !item.favorite
+    await (on ? api.post(`/sfx/files/${item.id}/favorite`, {}) : api.delete(`/sfx/files/${item.id}/favorite`))
+    if (current?.id === item.id) setCurrent({ ...item, favorite: on })
+    void mutate()
+  }
+
+  const scanning = status?.scan?.state === 'running' || status?.scan?.state === 'queued'
+
+  return (
+    <div ref={rootRef} className={cn('flex flex-col bg-bg-primary', compact ? 'h-full w-full' : 'absolute inset-0')}>
+      <div className="flex min-h-0 flex-1">
+        {/* Libraries and categories */}
+        <aside className={cn('hidden w-60 shrink-0 overflow-y-auto border-r border-border px-3 py-4', !compact && 'md:block')}>
+          <div className="mb-3 flex items-center gap-2 px-1">
+            <AudioLines className="h-5 w-5 text-accent" />
+            <h1 className="text-sm font-semibold text-text-primary">Sound effects</h1>
+          </div>
+          <Facet on={library === null && !favorites} onClick={() => { setLibrary(null); setFavorites(false) }} count={status?.count}>
+            All sounds
+          </Facet>
+          <Facet on={favorites} onClick={() => setFavorites((v) => !v)}>
+            <Star className="mr-1.5 inline h-3.5 w-3.5 text-amber-300" />Favourites
+          </Facet>
+          {!!status?.libraries.length && <p className="mb-1 mt-4 px-2 text-[11px] uppercase tracking-wide text-text-tertiary">Libraries</p>}
+          {status?.libraries.map((l) => (
+            <Facet key={l.key} on={library === l.key} onClick={() => setLibrary(library === l.key ? null : l.key)} count={l.count}>
+              {l.name}
+            </Facet>
+          ))}
+          {!!status?.categories.length && <p className="mb-1 mt-4 px-2 text-[11px] uppercase tracking-wide text-text-tertiary">Categories</p>}
+          {status?.categories.map((c) => (
+            <Facet key={c.name} on={category === c.name} onClick={() => setCategory(category === c.name ? null : c.name)} count={c.count}>
+              {c.name}
+            </Facet>
+          ))}
+          {status?.can_scan && (
+            <div className="mt-5 border-t border-border px-1 pt-3">
+              <button
+                type="button"
+                disabled={scanning || !status.mounted}
+                onClick={async () => {
+                  try {
+                    await api.post('/sfx/scan', {})
+                  } finally {
+                    void mutateStatus()
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-text-secondary hover:bg-bg-hover disabled:opacity-50"
+              >
+                <RefreshCw className={cn('h-3.5 w-3.5', scanning && 'animate-spin')} /> {scanning ? 'Reading the library…' : 'Rescan library'}
+              </button>
+              {scanning && status.scan.total ? (
+                <p className="mt-1 px-2 text-[11px] text-text-tertiary">
+                  {status.scan.done ?? 0} of {status.scan.total} files
+                </p>
+              ) : null}
+              {status.scan.state === 'failed' && <p className="mt-1 px-2 text-[11px] text-status-error">{status.scan.error}</p>}
+            </div>
+          )}
+        </aside>
+
+        {/* Results */}
+        <main className="flex min-w-0 flex-1 flex-col">
+          <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2.5 sm:px-4">
+            <div className="relative min-w-0 flex-1">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-text-tertiary" />
+              <input
+                autoFocus
+                value={q}
+                onChange={(e) => onType(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowDown') { e.preventDefault(); move(1) }
+                  if (e.key === 'ArrowUp') { e.preventDefault(); move(-1) }
+                }}
+                placeholder="Search sounds: door creak wood, rain on car roof…"
+                className="h-9 w-full rounded-md border border-border bg-bg-tertiary pl-8 pr-8 text-sm text-text-primary placeholder:text-text-tertiary focus:outline-none"
+              />
+              {q && (
+                <button type="button" aria-label="Clear" onClick={() => onType('')} className="absolute right-2 top-1/2 -translate-y-1/2 text-text-tertiary hover:text-text-primary">
+                  <X className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+            <select
+              aria-label="Sort"
+              value={sort}
+              onChange={(e) => setSort(e.target.value as typeof sort)}
+              className="h-9 rounded-md border border-border bg-bg-tertiary px-2 text-sm text-text-primary"
+            >
+              <option value="best">Best match</option>
+              <option value="name">Name</option>
+              <option value="length">Shortest</option>
+              <option value="newest">Newest</option>
+            </select>
+            <span className="text-xs text-text-tertiary">{total.toLocaleString()} sounds</span>
+            {compact && (
+              <div className="flex w-full items-center gap-1.5">
+                <select
+                  aria-label="Library"
+                  value={favorites ? '__fav__' : library ?? ''}
+                  onChange={(e) => {
+                    const v = e.target.value
+                    setFavorites(v === '__fav__')
+                    setLibrary(v === '' || v === '__fav__' ? null : v)
+                  }}
+                  className="h-8 min-w-0 flex-1 rounded-md border border-border bg-bg-tertiary px-2 text-xs text-text-primary"
+                >
+                  <option value="">All libraries</option>
+                  <option value={'__fav__'}>★ Favourites</option>
+                  {status?.libraries.map((l) => (
+                    <option key={l.key} value={l.key}>{l.name}</option>
+                  ))}
+                </select>
+                <select
+                  aria-label="Category"
+                  value={category ?? ''}
+                  onChange={(e) => setCategory(e.target.value || null)}
+                  className="h-8 min-w-0 flex-1 rounded-md border border-border bg-bg-tertiary px-2 text-xs text-text-primary"
+                >
+                  <option value="">All categories</option>
+                  {status?.categories.map((c) => (
+                    <option key={c.name} value={c.name}>{c.name}</option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
+
+          {status && !status.mounted && status.count === 0 && <NotSetUp />}
+          {status?.mounted && status.count === 0 && !scanning && (
+            <p className="px-4 py-8 text-sm text-text-tertiary">The library hasn&apos;t been read yet. {status.can_scan ? 'Use Rescan library.' : 'Ask an admin to rescan it.'}</p>
+          )}
+
+          <div className="min-h-0 flex-1 overflow-y-auto" tabIndex={-1}>
+            {items.map((it) => (
+              <Row
+                key={it.id}
+                compact={compact}
+                item={it}
+                active={current?.id === it.id}
+                onPick={() => setCurrent(it)}
+                onFavorite={() => void toggleFavorite(it)}
+              />
+            ))}
+            {isLoading && <p className="px-4 py-4 text-sm text-text-tertiary">Searching…</p>}
+            {items.length < total && !isLoading && (
+              <button type="button" onClick={() => void setSize(size + 1)} className="w-full py-3 text-sm text-accent hover:bg-bg-hover">
+                Show more
+              </button>
+            )}
+          </div>
+        </main>
+      </div>
+
+      {current && (
+        <Player key={current.id} item={current} compact={compact} scope={compact ? rootRef : null} onNext={() => move(1)} onPrev={() => move(-1)} onFavorite={() => void toggleFavorite(current)} />
+      )}
+    </div>
+  )
+}
+
+function Facet({ on, onClick, count, children }: { on: boolean; onClick: () => void; count?: number; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={cn('flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px]', on ? 'bg-bg-hover text-text-primary' : 'text-text-secondary hover:bg-bg-hover/60')}
+    >
+      <span className="min-w-0 flex-1 truncate">{children}</span>
+      {count !== undefined && <span className="text-[11px] text-text-tertiary">{count.toLocaleString()}</span>}
+    </button>
+  )
+}
+
+/** Dragging a sound out of Chrome: Chrome writes the file where it's dropped
+ *  (the desktop, a Finder window, an app that takes files). */
+function dragOut(e: React.DragEvent, item: SfxItem, region?: { start: number; end: number } | null) {
+  const url = fileHref(item, region)
+  const type = region ? 'audio/wav' : item.ext === 'mp3' ? 'audio/mpeg' : item.ext.startsWith('aif') ? 'audio/aiff' : 'audio/wav'
+  e.dataTransfer.effectAllowed = 'copy'
+  e.dataTransfer.setData('DownloadURL', `${type}:${fileName(item, region)}:${url}`)
+  e.dataTransfer.setData('text/uri-list', url)
+  e.dataTransfer.setData('text/plain', fileName(item, region))
+}
+
+function Row({ item, active, onPick, onFavorite, compact }: { item: SfxItem; active: boolean; onPick: () => void; onFavorite: () => void; compact: boolean }) {
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      draggable
+      onDragStart={(e) => dragOut(e, item)}
+      onClick={onPick}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') onPick()
+      }}
+      className={cn(
+        'group flex cursor-default items-center gap-3 border-b border-border/60 px-3 py-2 sm:px-4',
+        active ? 'bg-white/[0.06]' : 'hover:bg-white/[0.03]',
+      )}
+    >
+      <GripVertical className="h-4 w-4 shrink-0 text-text-tertiary opacity-0 group-hover:opacity-100" aria-hidden />
+      <span className={cn('flex h-7 w-7 shrink-0 items-center justify-center rounded-full', active ? 'bg-accent text-text-inverse' : 'bg-bg-tertiary text-text-secondary')}>
+        <Play className="h-3.5 w-3.5" />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm text-text-primary">{item.description || item.name}</span>
+        <span className="block truncate text-[11px] text-text-tertiary">
+          {item.name}
+          {item.library ? ` · ${item.library}` : ''}
+          {item.category ? ` · ${item.category}${item.subcategory ? ` ${item.subcategory}` : ''}` : ''}
+        </span>
+      </span>
+      {!compact && <span className="hidden w-32 shrink-0 text-right text-[11px] text-text-tertiary sm:block">{format(item)}</span>}
+      <span className="w-12 shrink-0 text-right font-mono text-xs text-text-secondary">{length(item.duration)}</span>
+      <button
+        type="button"
+        aria-label={item.favorite ? 'Remove from favourites' : 'Add to favourites'}
+        onClick={(e) => {
+          e.stopPropagation()
+          onFavorite()
+        }}
+        className={cn('shrink-0 rounded p-1', item.favorite ? 'text-amber-300' : 'text-text-tertiary opacity-0 hover:text-text-primary group-hover:opacity-100')}
+      >
+        <Star className="h-4 w-4" fill={item.favorite ? 'currentColor' : 'none'} />
+      </button>
+    </div>
+  )
+}
+
+function NotSetUp() {
+  return (
+    <div className="m-4 max-w-2xl rounded-lg border border-border bg-bg-secondary/40 p-4 text-sm text-text-secondary">
+      <p className="font-medium text-text-primary">Point FreeFrame at your sound library</p>
+      <p className="mt-1">
+        In <code>.env.prod</code> on the NAS, add the library folder&apos;s path, then update the server:
+      </p>
+      <pre className="mt-2 rounded bg-bg-tertiary px-3 py-2 text-xs">SFX_LIBRARY_HOST=/volume1/SFX</pre>
+      <p className="mt-2 text-xs text-text-tertiary">
+        Use your library&apos;s shared folder (e.g. <code>/volume1/SFX</code>). Each folder directly inside it shows as a library.
+        FreeFrame only reads it: nothing is copied, moved or changed. Already added? Run the update once more.
+      </p>
+    </div>
+  )
+}
+
+/** The sound at the bottom: waveform, play, a selection, pitch, drag out. */
+function Player({ item, onNext, onPrev, onFavorite, compact, scope }: {
+  item: SfxItem
+  onNext: () => void
+  onPrev: () => void
+  onFavorite: () => void
+  compact: boolean
+  /** Only take keys while focus is inside this (a floating window). */
+  scope: React.RefObject<HTMLDivElement | null> | null
+}) {
+  const audioRef = React.useRef<HTMLAudioElement>(null)
+  const canvasRef = React.useRef<HTMLCanvasElement>(null)
+  const { data: wave } = useSWR<{ peaks: number[]; duration: number | null }>(`/sfx/files/${item.id}/peaks`, (k: string) =>
+    api.get<{ peaks: number[]; duration: number | null }>(k),
+  )
+  const [playing, setPlaying] = React.useState(false)
+  const [at, setAt] = React.useState(0)
+  const [dur, setDur] = React.useState(item.duration ?? 0)
+  const [region, setRegion] = React.useState<{ start: number; end: number } | null>(null)
+  const [loop, setLoop] = React.useState(false)
+  const [semis, setSemis] = React.useState(0)
+  const [note, setNote] = React.useState<string | null>(null)
+  const drag = React.useRef<{ from: number } | null>(null)
+  const regionRef = React.useRef(region)
+  const loopRef = React.useRef(loop)
+  React.useEffect(() => {
+    regionRef.current = region
+    loopRef.current = loop
+  }, [region, loop])
+
+  // Play as soon as a sound is picked, like Soundly.
+  React.useEffect(() => {
+    const a = audioRef.current
+    if (!a) return
+    a.src = apiHref(item.audio)
+    void a.play().catch(() => {})
+    let raf = 0
+    const tick = () => {
+      const r = regionRef.current
+      if (r && a.currentTime >= r.end) {
+        if (loopRef.current) a.currentTime = r.start
+        else a.pause()
+      }
+      setAt(a.currentTime)
+      raf = requestAnimationFrame(tick)
+    }
+    raf = requestAnimationFrame(tick)
+    return () => {
+      cancelAnimationFrame(raf)
+      a.pause()
+    }
+  }, [item.audio])
+
+  React.useEffect(() => {
+    const a = audioRef.current
+    if (!a) return
+    a.loop = loop && !region
+  }, [loop, region])
+
+  React.useEffect(() => {
+    const a = audioRef.current
+    if (!a) return
+    // Pitch as on a tape machine: faster is higher.
+    const pa = a as HTMLAudioElement & { preservesPitch?: boolean; webkitPreservesPitch?: boolean }
+    pa.preservesPitch = false
+    pa.webkitPreservesPitch = false
+    a.playbackRate = Math.pow(2, semis / 12)
+  }, [semis])
+
+  // Draw the waveform, the selection and the playhead.
+  React.useEffect(() => {
+    const c = canvasRef.current
+    if (!c) return
+    const w = c.clientWidth
+    const h = c.clientHeight
+    const dpr = window.devicePixelRatio || 1
+    if (c.width !== w * dpr) c.width = w * dpr
+    if (c.height !== h * dpr) c.height = h * dpr
+    const g = c.getContext('2d')
+    if (!g) return
+    g.setTransform(dpr, 0, 0, dpr, 0, 0)
+    g.clearRect(0, 0, w, h)
+    const peaks = wave?.peaks ?? []
+    const d = dur || 1
+    if (region) {
+      g.fillStyle = 'rgba(99,102,241,0.22)'
+      g.fillRect((region.start / d) * w, 0, ((region.end - region.start) / d) * w, h)
+    }
+    const played = (at / d) * w
+    for (let x = 0; x < w; x++) {
+      const p = peaks.length ? peaks[Math.floor((x / w) * peaks.length)] ?? 0 : 0.02
+      const bar = Math.max(1, p * (h - 6))
+      g.fillStyle = x < played ? 'rgba(129,140,248,0.95)' : 'rgba(255,255,255,0.45)'
+      g.fillRect(x, (h - bar) / 2, 1, bar)
+    }
+    g.fillStyle = '#fff'
+    g.fillRect(Math.min(w - 1, played), 0, 1, h)
+  }, [wave, at, dur, region])
+
+  const toggle = () => {
+    const a = audioRef.current
+    if (!a) return
+    if (a.paused) {
+      if (region && (a.currentTime < region.start || a.currentTime >= region.end)) a.currentTime = region.start
+      void a.play()
+    } else a.pause()
+  }
+
+  // Space plays and stops; ↑/↓ move through the list; Escape clears the selection.
+  React.useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (scope && !scope.current?.contains(document.activeElement)) return
+      const t = e.target as HTMLElement | null
+      const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)
+      if (e.key === ' ' && !typing) {
+        e.preventDefault()
+        toggle()
+      } else if (e.key === 'ArrowDown' && !typing) {
+        e.preventDefault()
+        onNext()
+      } else if (e.key === 'ArrowUp' && !typing) {
+        e.preventDefault()
+        onPrev()
+      } else if (e.key === 'Escape') setRegion(null)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  })
+
+  const timeAt = (clientX: number) => {
+    const c = canvasRef.current
+    if (!c) return 0
+    const r = c.getBoundingClientRect()
+    return Math.max(0, Math.min(1, (clientX - r.left) / r.width)) * (dur || 0)
+  }
+
+  const copyPath = async () => {
+    let root = macRoot()
+    if (!root) {
+      const v = window.prompt('Where is the sound library mounted on this Mac? (e.g. /Volumes/Sound Effects)', '/Volumes/')
+      if (!v) return
+      root = v.replace(/\/$/, '')
+      setMacRoot(root)
+    }
+    await navigator.clipboard.writeText(`${root}/${item.rel_path}`)
+    setNote('Path copied')
+    setTimeout(() => setNote(null), 1500)
+  }
+
+  return (
+    <div className="shrink-0 border-t border-border bg-bg-secondary px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 sm:px-4">
+      <audio
+        ref={audioRef}
+        preload="auto"
+        onPlay={() => setPlaying(true)}
+        onPause={() => setPlaying(false)}
+        onLoadedMetadata={(e) => setDur(e.currentTarget.duration || item.duration || 0)}
+      />
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" onClick={toggle} aria-label={playing ? 'Pause' : 'Play'} className="flex h-9 w-9 items-center justify-center rounded-full bg-accent text-text-inverse">
+          {playing ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+        </button>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-medium text-text-primary">{item.description || item.name}</p>
+          <p className="truncate text-[11px] text-text-tertiary">
+            {item.rel_path} · {format(item)}
+          </p>
+        </div>
+        <span className="font-mono text-xs text-text-secondary">
+          {length(at)} / {length(dur)}
+          {region && <span className="ml-2 text-accent">sel {length(region.end - region.start)}</span>}
+        </span>
+      </div>
+
+      <canvas
+        ref={canvasRef}
+        className={cn('mt-2 w-full cursor-text touch-none rounded bg-black/30', compact ? 'h-14' : 'h-20')}
+        onPointerDown={(e) => {
+          e.currentTarget.setPointerCapture(e.pointerId)
+          drag.current = { from: timeAt(e.clientX) }
+        }}
+        onPointerMove={(e) => {
+          if (!drag.current) return
+          const t = timeAt(e.clientX)
+          const a = Math.min(drag.current.from, t)
+          const b = Math.max(drag.current.from, t)
+          if (b - a > 0.02) setRegion({ start: a, end: b })
+        }}
+        onPointerUp={(e) => {
+          const from = drag.current?.from ?? 0
+          drag.current = null
+          const t = timeAt(e.clientX)
+          const a = audioRef.current
+          if (!a) return
+          if (Math.abs(t - from) <= 0.02) {
+            // A click: play from there (and forget the selection if outside it).
+            if (region && (t < region.start || t > region.end)) setRegion(null)
+            a.currentTime = t
+          } else {
+            a.currentTime = Math.min(from, t)
+          }
+          void a.play()
+        }}
+      />
+
+      <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+        <div
+          draggable
+          onDragStart={(e) => dragOut(e, item, region)}
+          title="Drag onto the desktop, a Finder window or an Avid bin"
+          className="inline-flex cursor-grab items-center gap-1.5 rounded-md border border-accent/40 bg-accent/10 px-2.5 py-1.5 font-medium text-accent active:cursor-grabbing"
+        >
+          <GripVertical className="h-3.5 w-3.5" /> Drag {region ? 'selection' : 'sound'}
+        </div>
+        <a href={fileHref(item, region)} download={fileName(item, region)} className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-text-secondary hover:bg-bg-hover">
+          <Download className="h-3.5 w-3.5" /> Download
+        </a>
+        <button type="button" onClick={() => void copyPath()} className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-text-secondary hover:bg-bg-hover" title="The file's path on your Mac, where the NAS share is mounted">
+          <FolderOpen className="h-3.5 w-3.5" /> {note ?? 'Copy Mac path'}
+        </button>
+        <button type="button" onClick={() => setLoop((v) => !v)} className={cn('inline-flex items-center gap-1 rounded-md px-2 py-1.5', loop ? 'bg-accent/15 text-accent' : 'text-text-secondary hover:bg-bg-hover')}>
+          <Repeat className="h-3.5 w-3.5" /> Loop
+        </button>
+        <label className="inline-flex items-center gap-1.5 px-2 text-text-secondary" title="Pitch while previewing (faster is higher). The file you drag is unchanged.">
+          Pitch
+          <input type="range" min={-12} max={12} step={1} value={semis} onChange={(e) => setSemis(Number(e.target.value))} className="w-24 accent-[var(--accent,#6366f1)]" />
+          <span className="w-8 font-mono">{semis > 0 ? `+${semis}` : semis}</span>
+        </label>
+        {region && (
+          <button type="button" onClick={() => setRegion(null)} className="rounded-md px-2 py-1.5 text-text-tertiary hover:bg-bg-hover">
+            Clear selection
+          </button>
+        )}
+        <div className="flex-1" />
+        <button type="button" onClick={onFavorite} className={cn('inline-flex items-center gap-1 rounded-md px-2 py-1.5', item.favorite ? 'text-amber-300' : 'text-text-secondary hover:bg-bg-hover')}>
+          <Star className="h-3.5 w-3.5" fill={item.favorite ? 'currentColor' : 'none'} /> {item.favorite ? 'Favourite' : 'Add to favourites'}
+        </button>
+      </div>
+    </div>
+  )
+}

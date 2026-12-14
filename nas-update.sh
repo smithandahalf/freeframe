@@ -65,13 +65,6 @@ if grep -qE '^WATCH_FOLDER_HOST=.+' .env.prod; then WATCH_FILE=docker-compose.wa
 # The sound effects library only when its folder is named (docker-compose.sfx.yml).
 SFX_FILE=""
 if grep -qE '^SFX_LIBRARY_HOST=.+' .env.prod; then SFX_FILE=docker-compose.sfx.yml; fi
-for f in docker-compose.yml docker-compose.storage.yml docker-compose.backup.yml docker-compose.update.yml $LIVE_FILE $WATCH_FILE $SFX_FILE docker-compose.override.yml; do
-  if [ -f "$f" ]; then
-    COMPOSE+=(-f "$f")
-  elif [ "$f" = docker-compose.yml ]; then
-    fail "docker-compose.yml not found in $(pwd)"
-  fi
-done
 
 # --- refuse to run over hand edits to tracked files ---
 if ! git diff --quiet || ! git diff --cached --quiet; then
@@ -102,6 +95,16 @@ fi
 say "Checking out $BRANCH"
 git checkout -q -B "$BRANCH" "$REMOTE/$BRANCH"
 git log --oneline -1
+
+# The compose files, chosen after the checkout: an optional file that this
+# update brings (e.g. docker-compose.sfx.yml) is then already here.
+for f in docker-compose.yml docker-compose.storage.yml docker-compose.backup.yml docker-compose.update.yml $LIVE_FILE $WATCH_FILE $SFX_FILE docker-compose.override.yml; do
+  if [ -f "$f" ]; then
+    COMPOSE+=(-f "$f")
+  elif [ "$f" = docker-compose.yml ]; then
+    fail "docker-compose.yml not found in $(pwd)"
+  fi
+done
 
 # Fix up anything written earlier under the old umask, before it is copied
 # into an image. Only adds read (and directory search) permission.

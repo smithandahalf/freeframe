@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Chat and Sound effects from any page (fork): tabs in the bottom-right corner open each as a small pop-up (a quick reply, a quick search), pop out to a window you can move and resize, or go full page; this browser remembers which and where. Not on phones, which have the tab bar.
 - Tracker links (fork): each link shows a clear Live / Off badge; access (on/off, password) and editing sit together in the first column, then the tabs, then what people see; each link and the change history fold away, and stay how you left them.
 - Chat (fork): every project gets a #general channel (add more, like #vfx or #music), plus direct messages with anyone on the server. Live, with unread dots and @mention counts in the sidebar and the phone tab bar, typing indicators, reactions, editing and deleting your own messages, links and timecodes picked out, and desktop notifications for @mentions and direct messages while FreeFrame is in the background. Outside people (a vendor, a composer) can be let into one channel with an invite link: they type their name and see that channel only; turning the link off removes them. Messages are kept on the server and come back after any dropped connection.
 - My music library and script breakdowns (fork): keep music details (title, composer, publisher, PRO, licence, notes) once in your workspace and fill any cue sheet's empty details from it, or save a film's details into it (cue sheet › Music library). Every script has a Breakdown: its scenes with length in eighths, characters, and a summary, story day and notes you add (Claude can write the summaries), with no footage needed; it travels with a script copied into a project and carries into that film's continuity when it's built.
@@ -498,6 +499,7 @@ Thank you to @jdanna, @Lennart-Pingpong and @sb123sb123 for the pull requests in
 
 ### Fixed
 
+- nas-update.sh (fork): picks its compose files after checking out the new code, so an optional file the update brings (like the sound library's) is used on that same run, not the next.
 - VFX and music quick preview (fork): the bar shows the frame on screen as a block one frame wide, the In mark sits at the start of the shot's first frame and the Out mark at the end of its last (they used to look half a frame off), and clicking the bar lands on a whole frame.
 - CI (fork): the sweep-order database test no longer fails at random (it now lays out the versions table as well as the assets table before checking), and ten lint warnings are gone, leaving room under the warning limit.
 - No focus boxes in the VFX and music quick previews, on selected tracker rows or transcript lines; a selected tracker row keeps the hover tint. The music preview shows just the timecode (no sync, handles or frame counter) (fork).
