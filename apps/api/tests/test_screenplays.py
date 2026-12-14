@@ -59,3 +59,38 @@ def test_unknown_elements_are_refused(client, mock_db, auth_headers):
         resp = client.put(f"/screenplays/{play.id}", headers=auth_headers,
                           json={"doc": {"elements": [{"type": "song", "text": "x"}]}, "rev": 1})
     assert resp.status_code == 422
+
+
+def test_a_script_pdf_already_in_the_project_opens_as_a_screenplay(client, mock_db, auth_headers):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from apps.api.models.asset import AssetType
+    from apps.api.services import script_pdf
+
+    asset = SimpleNamespace(id=uuid.uuid4(), project_id=P, name="Pilot_v3.pdf", asset_type=AssetType.document, deleted_at=None)
+    media = SimpleNamespace(s3_key_raw="raw/pilot.pdf")
+    mock_db.first.side_effect = [asset, media]
+    mock_db.join.return_value = mock_db
+    s3 = MagicMock()
+    s3.get_object.return_value = {"Body": MagicMock(read=lambda n=None: b"%PDF-1.4 ...")}
+    with patch.object(sp, "require_project_role"), \
+            patch("apps.api.services.s3_service._get_probe_client", return_value=s3), \
+            patch.object(script_pdf, "pdf_pages", return_value=[[]]), \
+            patch.object(script_pdf, "to_fountain", return_value=("INT. DINER - NIGHT\n\nRain.", "")):
+        r = client.post(f"/projects/{P}/screenplays/from-asset", headers=auth_headers, json={"asset_id": str(asset.id)})
+    assert r.status_code == 200, r.text
+    assert r.json() == {"fountain": "INT. DINER - NIGHT\n\nRain.", "title": "Pilot_v3"}
+    s3.get_object.assert_called_once()  # the file's original upload
+
+
+def test_only_pdf_documents_open_as_screenplays(client, mock_db, auth_headers):
+    from types import SimpleNamespace
+
+    from apps.api.models.asset import AssetType
+
+    video = SimpleNamespace(id=uuid.uuid4(), project_id=P, name="cut.mov", asset_type=AssetType.video, deleted_at=None)
+    mock_db.first.side_effect = [video]
+    with patch.object(sp, "require_project_role"):
+        r = client.post(f"/projects/{P}/screenplays/from-asset", headers=auth_headers, json={"asset_id": str(video.id)})
+    assert r.status_code == 422

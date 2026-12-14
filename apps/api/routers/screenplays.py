@@ -103,10 +103,15 @@ def screenplay_from_pdf(
     """A screenplay PDF read as Fountain (fork): the page layout tells
     headings, action, characters, parentheticals, dialogue and transitions
     apart. The app turns it into a screenplay the same way as a .fountain."""
+    require_project_role(db, project_id, current_user, ProjectRole.editor)
+    return _pdf_to_fountain(file.file.read(MAX_PDF + 1), project_id, current_user)
+
+
+def _pdf_to_fountain(data: bytes, project_id: uuid.UUID, current_user: User, fallback_title: str = "") -> dict:
+    """{fountain, title}, or {job_id, pages} when the pages are scans read
+    with OCR in the background."""
     from ..services import script_pdf
 
-    require_project_role(db, project_id, current_user, ProjectRole.editor)
-    data = file.file.read(MAX_PDF + 1)
     if len(data) > MAX_PDF:
         raise HTTPException(status_code=413, detail="That PDF is over 30 MB")
     if not data.startswith(b"%PDF"):
@@ -134,7 +139,47 @@ def screenplay_from_pdf(
         raise HTTPException(status_code=422, detail=str(err))
     if not fountain.strip():
         raise HTTPException(status_code=422, detail="No screenplay text found in that PDF")
-    return {"fountain": fountain, "title": title}
+    return {"fountain": fountain, "title": title or _title_from_name(fallback_title)}
+
+
+def _title_from_name(name: str) -> str:
+    """"Pilot_v3.pdf" → "Pilot_v3"."""
+    return name.rsplit(".", 1)[0] if name.lower().endswith(".pdf") else name
+
+
+class FromAsset(BaseModel):
+    asset_id: uuid.UUID
+
+
+@router.post("/projects/{project_id}/screenplays/from-asset")
+def screenplay_from_asset(
+    project_id: uuid.UUID, body: FromAsset,
+    db: Session = Depends(get_db), current_user: User = Depends(get_current_user),
+):
+    """A script PDF already in the project (the ones the transcript matches
+    speakers against) read as Fountain, as from-pdf does with an upload."""
+    from ..config import settings
+    from ..models.asset import Asset, AssetType, AssetVersion, MediaFile
+    from ..services.s3_service import _get_probe_client
+
+    require_project_role(db, project_id, current_user, ProjectRole.editor)
+    asset = db.query(Asset).filter(Asset.id == body.asset_id, Asset.project_id == project_id,
+                                   Asset.deleted_at.is_(None)).first()
+    if asset is None:
+        raise HTTPException(status_code=404, detail="That script isn't in this project")
+    if asset.asset_type != AssetType.document:
+        raise HTTPException(status_code=422, detail="That isn't a PDF script")
+    row = (db.query(MediaFile).join(AssetVersion, AssetVersion.id == MediaFile.version_id)
+           .filter(AssetVersion.asset_id == asset.id, AssetVersion.deleted_at.is_(None))
+           .order_by(AssetVersion.version_number.desc()).first())
+    if row is None or not row.s3_key_raw:
+        raise HTTPException(status_code=409, detail="That script's file isn't uploaded yet")
+    try:
+        obj = _get_probe_client().get_object(Bucket=settings.s3_bucket, Key=row.s3_key_raw)
+        data = obj["Body"].read(MAX_PDF + 1)
+    except Exception:  # noqa: BLE001
+        raise HTTPException(status_code=409, detail="Couldn't read that script's file")
+    return _pdf_to_fountain(data, project_id, current_user, fallback_title=asset.name)
 
 
 @router.get("/screenplays/pdf-jobs/{job_id}")
