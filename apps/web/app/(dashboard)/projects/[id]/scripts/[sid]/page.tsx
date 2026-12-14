@@ -681,6 +681,13 @@ export default function ScreenplayPage({ params }: { params: Promise<{ id: strin
         <span className="text-xs text-text-tertiary">
           {pages} page{pages === 1 ? '' : 's'} · {scenes.size} scene{scenes.size === 1 ? '' : 's'}
         </span>
+        <Link
+          href={`/projects/${projectId}/scripts/${sid}/breakdown`}
+          className="text-xs text-accent hover:underline"
+          title="Scene by scene: summaries, story days and notes"
+        >
+          Breakdown
+        </Link>
         <PresenceBar people={people} />
         <SaveState
           state={saving}

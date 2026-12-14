@@ -294,6 +294,10 @@ def copy_screenplay(sid: uuid.UUID, body: CopyScreenplay, db: Session = Depends(
     c = Screenplay(project_id=body.project_id, title=s.title, doc=_check(dict(s.doc or {})), rev=1,
                    created_by=current_user.id, updated_by=current_user.id)
     db.add(c)
+    db.flush()
+    from .script_breakdown import copy_breakdown
+
+    copy_breakdown(db, s.project_id, s.id, body.project_id, c.id)
     db.commit()
     db.refresh(c)
     return _summary(c)

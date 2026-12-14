@@ -171,6 +171,12 @@ export default function ScriptsPage({ params }: { params: Promise<{ id: string }
                   {p.updated_at && ` · edited ${new Date(p.updated_at).toLocaleString()}`}
                 </span>
               </Link>
+              <Link
+                href={`/projects/${projectId}/scripts/${p.id}/breakdown`}
+                className="hidden rounded-md px-2 py-1 text-xs text-text-secondary hover:bg-white/10 hover:text-text-primary sm:inline"
+              >
+                Breakdown
+              </Link>
               <CopyToProject
                 compact
                 currentProjectId={projectId}

@@ -1,0 +1,49 @@
+"""My music library and script breakdowns (fork)."""
+import uuid
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+from apps.api.models.editorial import MusicSource
+from apps.api.models.script_breakdown import ScriptBreakdown
+from apps.api.routers import music_library, script_breakdown
+
+
+def _m(source, title="", **kw):
+    return MusicSource(project_id=uuid.uuid4(), source_name=source, title=title, composer=kw.get("composer", ""),
+                       publisher=kw.get("publisher", ""), pro=kw.get("pro", ""), license_status=kw.get("license_status", ""),
+                       notes="")
+
+
+def test_music_matches_by_source_name_then_title():
+    lib = [_m("01 Night Drive.wav", "Night Drive", composer="A. Writer"), _m("Lullaby", "Lullaby", composer="B")]
+    assert music_library.match(lib, _m("01  night drive.WAV")).composer == "A. Writer"
+    assert music_library.match(lib, _m("NightDrive_v2.aif", "night drive")).composer == "A. Writer"
+    assert music_library.match(lib, _m("lullaby")).composer == "B"
+    assert music_library.match(lib, _m("Something else", "Other")) is None
+
+
+def test_filling_from_the_library_leaves_typed_details(client, mock_db, auth_headers, monkeypatch):
+    ws = SimpleNamespace(id=uuid.uuid4())
+    lib = [_m("Night Drive", "Night Drive", composer="A. Writer", publisher="Pub Co", pro="ASCAP")]
+    mine = _m("Night Drive", "Night Drive", composer="Typed Here")
+    asset = SimpleNamespace(id=uuid.uuid4(), project_id=uuid.uuid4())
+    monkeypatch.setattr(music_library, "get_workspace", lambda db, u, create=True: ws)
+    monkeypatch.setattr("apps.api.routers.editorial._asset", lambda db, aid, u, editor=False: asset)
+    mock_db.all.side_effect = [lib, [mine]]
+    r = client.post(f"/assets/{asset.id}/cue-sheet/fill-from-library", headers=auth_headers)
+    assert r.status_code == 200, r.text
+    assert mine.composer == "Typed Here" and mine.publisher == "Pub Co" and mine.pro == "ASCAP"
+    assert r.json() == {"filled": 2, "music": 1}
+
+
+def test_a_breakdown_carries_into_the_cut_continuity():
+    sid = str(uuid.uuid4())
+    doc = ScriptBreakdown(project_id=uuid.uuid4(), script_id=sid,
+                          edits={"0|12|INT. DINER - NIGHT": {"summary": "Maya waits.", "story_day": "D3", "notes": "rain"}})
+    db = MagicMock()
+    db.query.return_value.filter.return_value.first.return_value = doc
+    rows = [{"key": "0|12|INT. DINER - NIGHT", "script_index": 0, "summary": ""},
+            {"key": "0|13|EXT. PIER - DAY", "script_index": 0, "summary": ""}]
+    out = script_breakdown.carry_into(db, doc.project_id, [{"id": sid}], rows, {"0|12|INT. DINER - NIGHT": {"notes": "cut's own"}})
+    assert rows[0]["summary"] == "Maya waits." and rows[1]["summary"] == ""
+    assert out["0|12|INT. DINER - NIGHT"] == {"notes": "cut's own", "story_day": "D3"}

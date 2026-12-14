@@ -18,6 +18,7 @@ import { effectiveProjectRole } from '@/lib/project-role'
 import { useAuthStore } from '@/stores/auth-store'
 import { Button } from '@/components/ui/button'
 import { ExportMenu } from '@/components/editorial/export-menu'
+import { MusicLibraryMenu } from '@/components/editorial/music-library-menu'
 import { exportAsset } from '@/lib/tracker-export'
 import { ImportAafButton, TrackPicker } from '@/components/editorial/edit-import-controls'
 import { PresenceBar } from '@/components/shared/presence-bar'
@@ -180,6 +181,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
           {canEdit && imp && <TrackPicker assetId={assetId} imp={imp} onDone={(s) => void mutate(s, { revalidate: false })} />}
           {imp && (
             <>
+              {!cutId && <MusicLibraryMenu assetId={assetId} canEdit={canEdit} onFilled={() => void mutate()} />}
               <Button variant="secondary" size="sm" onClick={() => downloadCueSheetCsv(asset?.name ?? 'cue-sheet', { import: imp, cues })}>
                 <Download className="mr-1.5 h-3.5 w-3.5" /> CSV
               </Button>

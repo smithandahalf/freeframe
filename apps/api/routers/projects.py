@@ -207,23 +207,11 @@ def my_workspace(
     """Your own workspace (fork): made the first time it's asked for. Private
     to you, outside the projects list, for scripts and titles that don't
     belong to a project yet."""
-    ws = db.query(Project).filter(Project.workspace_of == current_user.id, Project.deleted_at.is_(None)).first()
-    if not isinstance(ws, Project) and not create:
+    from ..services.workspace import get_workspace
+
+    ws = get_workspace(db, current_user, create=create)
+    if ws is None:
         return None
-    if not isinstance(ws, Project):
-        ws = Project(id=uuid.uuid4(), name="My workspace", description="Scripts and titles that aren't in a project yet.",
-                     project_type=ProjectType.personal, created_by=current_user.id, workspace_of=current_user.id,
-                     is_public=False, created_at=datetime.now(timezone.utc))
-        db.add(ws)
-        db.flush()
-        db.add(ProjectMember(project_id=ws.id, user_id=current_user.id, role=ProjectRole.owner))
-        try:
-            db.commit()
-        except IntegrityError:
-            # Two tabs asked at once: the other one made it.
-            db.rollback()
-            ws = db.query(Project).filter(Project.workspace_of == current_user.id).first()
-        db.refresh(ws)
     resp = ProjectResponse.model_validate(ws)
     resp.role = ProjectRole.owner
     resp.is_workspace = True
