@@ -507,6 +507,7 @@ Thank you to @jdanna, @Lennart-Pingpong and @sb123sb123 for the pull requests in
 
 ### Fixed
 
+- Sound effects: very long AIFFs (over 500 MB, hours of audio) start straight away; they're converted as they play, and clicking the waveform plays from there, instead of being copied whole first.
 - Sound effects: AIFF and CAF play as they are in browsers that can (Safari); elsewhere the server makes a WAV copy once (kept a day) so the sound starts quickly, shows its length and can be scrubbed.
 - Sound effects: the playhead didn't move over the waveform for AIFF and other converted files.
 - Sound effects scan was slow and looked stuck at 0: files are now read eight at a time (SFX_SCAN_READERS to change it) and progress updates every second.

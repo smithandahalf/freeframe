@@ -23,6 +23,26 @@ const PAGE = 100
 // Formats a browser may play as they are (Safari: AIFF and CAF). Where it
 // can, the original is sent; otherwise the server sends a WAV of it.
 const NATIVE: Record<string, string> = { aif: 'audio/aiff', aiff: 'audio/aiff', aifc: 'audio/aiff', caf: 'audio/x-caf', w64: 'audio/x-w64' }
+// Very long converted sounds (hours of AIFF) are streamed as they're
+// converted, from wherever you click, rather than copied whole first.
+const STREAM_OVER = 500 * 1024 * 1024
+function streamed(ext: string, size: number, a: HTMLAudioElement): boolean {
+  const e = (ext || '').toLowerCase()
+  if (!(e in NATIVE) || size <= STREAM_OVER) return false
+  return !a.canPlayType(NATIVE[e])
+}
+type Ref<T> = { current: T }
+function clock(offset: Ref<number>, a: HTMLAudioElement): number {
+  return offset.current + a.currentTime
+}
+function seekTo(offset: Ref<number>, stream: Ref<boolean>, url: string, a: HTMLAudioElement, t: number) {
+  if (!stream.current) {
+    a.currentTime = t
+    return
+  }
+  offset.current = t
+  a.src = apiHref(`${url}&t=${t.toFixed(3)}`)
+}
 function playUrl(audio: string, ext: string, a: HTMLAudioElement): string {
   const mime = NATIVE[(ext || '').toLowerCase()]
   return mime && a.canPlayType(mime) ? `${audio}&raw=1` : audio
@@ -361,19 +381,30 @@ function Player({ item, onNext, onPrev, onFavorite, compact, scope }: {
   // Play as soon as a sound is picked, like Soundly.
   const audioUrl = item.audio
   const ext = item.ext
+  const size = item.size
+  // Where a streamed sound started (seconds): its clock is this plus the
+  // player's. Zero for everything else.
+  const offsetRef = React.useRef(0)
+  const streamRef = React.useRef(false)
+  const now = (a: HTMLAudioElement) => clock(offsetRef, a)
+  const seek = (a: HTMLAudioElement, t: number) => seekTo(offsetRef, streamRef, audioUrl, a, t)
   React.useEffect(() => {
     const a = audioRef.current
     if (!a) return
-    a.src = apiHref(playUrl(audioUrl, ext, a))
+    offsetRef.current = 0
+    streamRef.current = streamed(ext, size, a)
+    a.src = apiHref(streamRef.current ? `${audioUrl}&t=0` : playUrl(audioUrl, ext, a))
     void a.play().catch(() => {})
     let raf = 0
     const tick = () => {
       const r = regionRef.current
-      if (r && a.currentTime >= r.end) {
-        if (loopRef.current) a.currentTime = r.start
-        else a.pause()
+      if (r && !a.paused && clock(offsetRef, a) >= r.end) {
+        if (loopRef.current) {
+          seekTo(offsetRef, streamRef, audioUrl, a, r.start)
+          void a.play().catch(() => {})
+        } else a.pause()
       }
-      setAt(a.currentTime)
+      setAt(clock(offsetRef, a))
       raf = requestAnimationFrame(tick)
     }
     raf = requestAnimationFrame(tick)
@@ -381,12 +412,12 @@ function Player({ item, onNext, onPrev, onFavorite, compact, scope }: {
       cancelAnimationFrame(raf)
       a.pause()
     }
-  }, [audioUrl, ext])
+  }, [audioUrl, ext, size])
 
   React.useEffect(() => {
     const a = audioRef.current
     if (!a) return
-    a.loop = loop && !region
+    a.loop = loop && !region && !streamRef.current
   }, [loop, region])
 
   React.useEffect(() => {
@@ -433,7 +464,7 @@ function Player({ item, onNext, onPrev, onFavorite, compact, scope }: {
     const a = audioRef.current
     if (!a) return
     if (a.paused) {
-      if (region && (a.currentTime < region.start || a.currentTime >= region.end)) a.currentTime = region.start
+      if (region && (now(a) < region.start || now(a) >= region.end)) seek(a, region.start)
       void a.play()
     } else a.pause()
   }
@@ -529,9 +560,9 @@ function Player({ item, onNext, onPrev, onFavorite, compact, scope }: {
           if (Math.abs(t - from) <= 0.02) {
             // A click: play from there (and forget the selection if outside it).
             if (region && (t < region.start || t > region.end)) setRegion(null)
-            a.currentTime = t
+            seek(a, t)
           } else {
-            a.currentTime = Math.min(from, t)
+            seek(a, Math.min(from, t))
           }
           void a.play()
         }}

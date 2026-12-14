@@ -166,6 +166,29 @@ def _clean(name: str) -> str:
 CONVERTED = os.path.join(tempfile.gettempdir(), "sfx-play")
 
 
+STREAM_OVER = 500 * 1024 * 1024  # bytes; the same limit as the library page
+
+
+def _stream(path: str, t: float, bits: Optional[int]):
+    import subprocess
+
+    from fastapi.responses import StreamingResponse
+
+    proc = subprocess.Popen(["ffmpeg", "-v", "quiet", "-ss", f"{t:.3f}", "-i", path, "-map", "0:a:0",
+                             "-c:a", "pcm_s24le" if (bits or 16) > 16 else "pcm_s16le", "-f", "wav", "-"],
+                            stdout=subprocess.PIPE)
+
+    def gen():
+        try:
+            while chunk := proc.stdout.read(64 * 1024):
+                yield chunk
+        finally:
+            proc.kill()
+            proc.wait()
+
+    return StreamingResponse(gen(), media_type="audio/wav", headers={"Cache-Control": "no-store"})
+
+
 def _converted(f, path: str) -> Optional[str]:
     """A WAV copy of a sound the browser can't play, made once and kept a day."""
     import subprocess
@@ -184,7 +207,7 @@ def _converted(f, path: str) -> Optional[str]:
     tmp = out + f".{os.getpid()}.part"
     try:
         r = subprocess.run(["ffmpeg", "-v", "quiet", "-y", "-i", path, "-map", "0:a:0", "-c:a", "pcm_s24le" if (f.bits or 16) > 16 else "pcm_s16le",
-                            "-f", "wav", tmp], timeout=120)
+                            "-f", "wav", tmp], timeout=600)
     except (subprocess.SubprocessError, OSError):
         r = None
     if not r or r.returncode != 0 or not os.path.exists(tmp):
@@ -205,6 +228,7 @@ def audio(
     end: Optional[float] = Query(None, ge=0),
     dl: bool = False,
     raw: bool = False,
+    t: Optional[float] = Query(None, ge=0),
     db: Session = Depends(get_db),
 ):
     """The sound: to play (converted for the browser when it can't play the
@@ -231,6 +255,10 @@ def audio(
         # The browser said it can play this format itself (Safari: AIFF, CAF).
         return FileResponse(path, media_type=MIME.get(f.ext, "application/octet-stream"),
                             headers={"Cache-Control": "private, max-age=3600"})
+    if t is not None or (f.size or 0) > STREAM_OVER:
+        # Hours long: converted as it plays, from `t` seconds (the player
+        # asks again from wherever you click), instead of copied whole first.
+        return _stream(path, t or 0.0, f.bits)
     # AIFF, CAF and the like in a browser that can't play them: the same sound
     # as a WAV (a quick rewrap for PCM), kept a while so it can be scrubbed.
     out = _converted(f, path)
