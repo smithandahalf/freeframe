@@ -15,31 +15,23 @@ import { ChatPanel } from '@/components/chat/chat-panel'
 import { SfxPanel } from '@/components/sfx/sfx-panel'
 import { useChatChannels } from '@/lib/chat'
 import { cn } from '@/lib/utils'
-
-type Mode = 'closed' | 'mini' | 'window'
-type Rect = { x: number; y: number; w: number; h: number }
-type DockState = { mode: Mode; rect: Rect; chat?: string | null }
-type Name = 'chat' | 'sfx'
+import { KEY, load, type DockState, type Name, type Rect } from '@/lib/dock-state'
 
 const MINI = { chat: { w: 360, h: 520 }, sfx: { w: 420, h: 560 } }
-const KEY = (n: Name) => `ff-dock:${n}`
-
-function load(n: Name): DockState {
-  const fallback: DockState = { mode: 'closed', rect: { x: -1, y: -1, w: n === 'chat' ? 560 : 760, h: 620 } }
-  try {
-    const raw = window.localStorage.getItem(KEY(n))
-    return raw ? { ...fallback, ...(JSON.parse(raw) as DockState) } : fallback
-  } catch {
-    return fallback
-  }
-}
 
 function useDock(n: Name) {
   const [state, setState] = React.useState<DockState | null>(null)
   // Read after the first render: the server knows nothing of this browser.
   React.useEffect(() => {
     const t = setTimeout(() => setState(load(n)), 0)
-    return () => clearTimeout(t)
+    const onDock = (e: Event) => {
+      if ((e as CustomEvent).detail === n) setState(load(n))
+    }
+    window.addEventListener('ff-dock', onDock)
+    return () => {
+      clearTimeout(t)
+      window.removeEventListener('ff-dock', onDock)
+    }
   }, [n])
   const update = React.useCallback(
     (patch: Partial<DockState>) =>

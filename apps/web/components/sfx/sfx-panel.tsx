@@ -15,6 +15,7 @@ import {
 import { api } from '@/lib/api'
 import { apiHref, fileHref, fileName, format, length, macRoot, setMacRoot, type SfxItem, type SfxStatus } from '@/lib/sfx'
 import { cn } from '@/lib/utils'
+import { DockButton } from '@/components/dock/dock-button'
 
 type Page = { total: number; items: SfxItem[] }
 const PAGE = 100
@@ -74,6 +75,11 @@ export function SfxPanel({ compact = false }: {
   }
 
   const scanning = status?.scan?.state === 'running' || status?.scan?.state === 'queued'
+  // New sounds show up in the list as the library is read.
+  const count = status?.count ?? 0
+  React.useEffect(() => {
+    if (count) void mutate()
+  }, [count, mutate])
 
   return (
     <div ref={rootRef} className={cn('flex flex-col bg-bg-primary', compact ? 'h-full w-full' : 'absolute inset-0')}>
@@ -162,6 +168,7 @@ export function SfxPanel({ compact = false }: {
               <option value="newest">Newest</option>
             </select>
             <span className="text-xs text-text-tertiary">{total.toLocaleString()} sounds</span>
+            {!compact && <DockButton name="sfx" />}
             {compact && (
               <div className="flex w-full items-center gap-1.5">
                 <select
@@ -196,8 +203,8 @@ export function SfxPanel({ compact = false }: {
           </div>
 
           {status && !status.mounted && status.count === 0 && <NotSetUp />}
-          {status?.mounted && status.count === 0 && !scanning && (
-            <p className="px-4 py-8 text-sm text-text-tertiary">The library hasn&apos;t been read yet. {status.can_scan ? 'Use Rescan library.' : 'Ask an admin to rescan it.'}</p>
+          {status && (scanning || status.scan.state === 'failed' || (status.mounted && status.count === 0) || !!status.scan.unreadable) && (
+            <ScanState status={status} scanning={!!scanning} />
           )}
 
           <div className="min-h-0 flex-1 overflow-y-auto" tabIndex={-1}>
@@ -551,6 +558,53 @@ function Player({ item, onNext, onPrev, onFavorite, compact, scope }: {
           <Star className="h-3.5 w-3.5" fill={item.favorite ? 'currentColor' : 'none'} /> {item.favorite ? 'Favourite' : 'Add to favourites'}
         </button>
       </div>
+    </div>
+  )
+}
+
+/** How reading the library is going: a bar while it runs, and what came of
+ *  it when nothing was found or some folders couldn't be opened. */
+function ScanState({ status, scanning }: { status: SfxStatus; scanning: boolean }) {
+  const sc = status.scan
+  const total = sc.total ?? 0
+  const done = sc.done ?? 0
+  const pct = total ? Math.min(100, Math.round((done / total) * 100)) : null
+  return (
+    <div className="mx-3 my-3 rounded-lg border border-border bg-bg-secondary/40 p-3 text-sm sm:mx-4">
+      {scanning ? (
+        <>
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="font-medium text-text-primary">{sc.state === 'queued' ? 'Starting…' : 'Reading the library'}</span>
+            <span className="font-mono text-xs text-text-secondary">{pct !== null ? `${pct}%` : ''}</span>
+          </div>
+          <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/10">
+            {pct !== null ? (
+              <div className="h-full rounded-full bg-accent transition-[width] duration-500" style={{ width: `${pct}%` }} />
+            ) : (
+              <div className="h-full w-1/3 animate-pulse rounded-full bg-accent/70" />
+            )}
+          </div>
+          <p className="mt-1.5 text-xs text-text-tertiary">
+            {total ? `${done.toLocaleString()} of ${total.toLocaleString()} files` : 'Finding the files…'}
+            {sc.added ? ` · ${sc.added.toLocaleString()} new` : ''}
+            {sc.changed ? ` · ${sc.changed.toLocaleString()} changed` : ''}. You can keep working: sounds appear as they&rsquo;re read.
+          </p>
+        </>
+      ) : sc.state === 'failed' ? (
+        <p className="text-status-error">{sc.error || 'Reading the library stopped.'}</p>
+      ) : status.count === 0 ? (
+        <p className="text-text-secondary">
+          {sc.state === 'done'
+            ? `Read the folder: ${total.toLocaleString()} sound file${total === 1 ? '' : 's'} found.${total === 0 ? ' Check the folder has .wav, .aif, .mp3 or .flac files in it, and that FreeFrame may read it.' : ''}`
+            : `The library hasn't been read yet. ${status.can_scan ? 'Use Rescan library.' : 'Ask an admin to rescan it.'}`}
+        </p>
+      ) : null}
+      {!scanning && !!sc.unreadable && (
+        <p className="mt-1 text-xs text-amber-300">
+          {sc.unreadable} folder{sc.unreadable === 1 ? '' : 's'} couldn&apos;t be opened{sc.unreadable_example ? ` (e.g. ${sc.unreadable_example})` : ''}: their
+          permissions don&apos;t let FreeFrame read them. In DSM, give Everyone Read only on the shared folder.
+        </p>
+      )}
     </div>
   )
 }

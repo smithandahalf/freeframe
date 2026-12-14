@@ -78,3 +78,21 @@ def test_search_words_are_prefixes_and_safe():
     assert tsquery("Door creak  wood") == "door:* & creak:* & wood:*"
     assert tsquery("it's & | !") == "it:* & s:*"
     assert tsquery("   ") is None
+
+
+def test_folders_that_cant_be_opened_are_reported(tmp_path):
+    import os
+
+    (tmp_path / "Open").mkdir()
+    _wav(tmp_path / "Open" / "a.wav")
+    shut = tmp_path / "Locked"
+    shut.mkdir()
+    _wav(shut / "b.wav")
+    os.chmod(shut, 0)
+    try:
+        seen = []
+        files = [rel for _f, rel, _st in s.walk(str(tmp_path), onerror=lambda e: seen.append(e.filename))]
+        if os.geteuid() != 0:  # root reads anything
+            assert files == ["Open/a.wav"] and seen and seen[0].endswith("Locked")
+    finally:
+        os.chmod(shut, 0o755)

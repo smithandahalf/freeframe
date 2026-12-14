@@ -509,8 +509,10 @@ function MusicTab({ token, cut, canEdit, playable }: { token: string; cut: strin
   const { data, setData, error } = useLinkData<CueSheet>(token, cut ? `/cuts/${cut}/cues` : '/cues')
   const [saveError, setSaveError] = React.useState<string | null>(null)
   const [playing, setPlaying] = React.useState<Cue | null>(null)
+  const [picked, setPicked] = React.useState<string | null>(null)
   const [stream, setStream] = React.useState<string | null>(null)
   const [streamError, setStreamError] = React.useState<string | null>(null)
+  const list = data?.cues ?? []
   const play = async (c: Cue) => {
     setStreamError(null)
     if (!stream) {
@@ -524,6 +526,27 @@ function MusicTab({ token, cut, canEdit, playable }: { token: string; cut: strin
     }
     setPlaying(c)
   }
+  // Like the VFX tracker: click a row to pick it, Space looks at it, ↑/↓ move.
+  React.useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (playing || e.metaKey || e.ctrlKey || e.altKey) return
+      const t = e.target as HTMLElement
+      if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable || t.closest('[role="dialog"], [role="menu"]')) return
+      const i = list.findIndex((c) => c.id === picked)
+      if (i < 0) return
+      if (e.key === ' ' && playable) {
+        e.preventDefault()
+        void play(list[i])
+      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault()
+        const j = Math.max(0, Math.min(list.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))
+        setPicked(list[j].id)
+        document.querySelector(`[data-link-cue="${j}"]`)?.scrollIntoView({ block: 'nearest' })
+      } else if (e.key === 'Escape') setPicked(null)
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  })
   if (error) return <p className="text-sm text-status-error">{error}</p>
   if (!data) return <Loader2 className="h-5 w-5 animate-spin text-text-tertiary" />
   if (!data.import) return <p className="text-sm text-text-tertiary">No cue sheet yet.</p>
@@ -561,15 +584,15 @@ function MusicTab({ token, cut, canEdit, playable }: { token: string; cut: strin
           fps={fps}
           pad={5}
           recordIn={playing.record_in}
-          offset={data.import.frame_offset ?? 0}
+          offset={playing.start_t !== undefined ? 0 : data.import.frame_offset ?? 0}
           simple
           note="Cue · 5 s either side"
           shot={{
             key: playing.id,
             title: `${playing.cue_number} ${playing.title || playing.source_name}`,
             subtitle: [playing.composer, `${timecode(playing.record_in, fps)} · ${duration(playing.record_out - playing.record_in, fps)}`].filter(Boolean).join(' · '),
-            start: frameToSeconds(playing.record_in, data.import) + 0.5 / fps,
-            end: frameToSeconds(playing.record_out, data.import),
+            start: playing.start_t ?? frameToSeconds(playing.record_in, data.import) + 0.5 / fps,
+            end: playing.end_t ?? frameToSeconds(playing.record_out, data.import),
             frames: playing.record_out - playing.record_in,
           }}
           onPrev={() => { const i = cues.findIndex((x) => x.id === playing.id); if (i > 0) setPlaying(cues[i - 1]) }}
@@ -577,19 +600,44 @@ function MusicTab({ token, cut, canEdit, playable }: { token: string; cut: strin
           onClose={() => setPlaying(null)}
         />
       )}
-      <Table head={['Cue', 'Title', 'Composer', 'Publisher', 'PRO', 'Usage', 'Scene', 'In', 'Dur.', ...(private_ ? ['Licence', 'Notes'] : [])]}>
-        {cues.map((c) => (
-          <tr key={c.id} data-collab-row={c.id} className="border-t border-border align-top">
-            <td className="px-3 py-2 font-mono text-xs text-text-secondary">
-              <span className="inline-flex items-center gap-1.5">
-                {playable && (
-                  <button type="button" aria-label={`Play cue ${c.cue_number} in the cut`} title="Play in the cut" onClick={() => void play(c)} className="rounded-full bg-accent/15 p-1 text-accent hover:bg-accent/25">
-                    <Play className="h-3 w-3" />
-                  </button>
-                )}
-                {c.cue_number}
-              </span>
+      <Table head={['', 'Cue', 'Title', 'Composer', 'Publisher', 'PRO', 'Usage', 'Scene', 'In', 'Dur.', ...(private_ ? ['Licence', 'Notes'] : [])]}>
+        {cues.map((c, i) => (
+          <tr
+            key={c.id}
+            data-collab-row={c.id}
+            data-link-cue={i}
+            onClick={(e) => {
+              const t = e.target as HTMLElement
+              if (t.closest('button, a')) return
+              if (!t.closest('input, textarea, select')) (document.activeElement as HTMLElement | null)?.blur?.()
+              setPicked(c.id)
+            }}
+            onDoubleClick={(e) => {
+              const t = e.target as HTMLElement
+              if (playable && !t.closest('input, textarea, select, button, a')) void play(c)
+            }}
+            className={cn('border-t border-border align-top hover:bg-white/[0.04]', picked === c.id && 'bg-white/[0.06] hover:bg-white/[0.06]')}
+          >
+            <td className="w-[8rem] px-2 py-1.5">
+              {c.still_t !== undefined ? (
+                <button
+                  type="button"
+                  disabled={!playable}
+                  onClick={() => { setPicked(c.id); void play(c) }}
+                  title={playable ? 'Play in the cut (or pick the row and press Space)' : undefined}
+                  aria-label={`Play cue ${c.cue_number} in the cut`}
+                  className="group relative block aspect-video w-[7.5rem] overflow-hidden rounded-md bg-black/40"
+                >
+                  <LinkStill token={token} cut={null} seconds={c.still_t} fill />
+                  {playable && (
+                    <span className="absolute inset-0 flex items-center justify-center bg-black/0 group-hover:bg-black/40">
+                      <Play className="h-4 w-4 text-white opacity-0 drop-shadow group-hover:opacity-100" />
+                    </span>
+                  )}
+                </button>
+              ) : null}
             </td>
+            <td className="px-3 py-2 font-mono text-xs text-text-secondary">{c.cue_number}</td>
             <td className="px-1 py-1" data-collab-col="title"><Field value={c.title} disabled={!canEdit} onSave={(v) => save(c, { title: v })} /><div className="truncate px-2 text-[11px] text-text-tertiary">{c.source_name}</div></td>
             <td className="px-1 py-1" data-collab-col="composer"><Field value={c.composer} disabled={!canEdit} onSave={(v) => save(c, { composer: v })} /></td>
             <td className="px-1 py-1" data-collab-col="publisher"><Field value={c.publisher} disabled={!canEdit} onSave={(v) => save(c, { publisher: v })} /></td>

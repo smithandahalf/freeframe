@@ -92,6 +92,7 @@ def _rebuild(db: Session, asset: Asset, imp: EditImport) -> None:
             asset_id=asset.id,
             usage=before.usage if before else "",
             scene=(before.scene or "") if before else "",
+            thumb_t=getattr(before, "thumb_t", None) if before else None,
             notes=before.notes if before else "",
             hidden=before.hidden if before else False,
             **c,
@@ -296,6 +297,7 @@ def _cue_rows(db: Session, asset: Asset) -> list[dict]:
             "usage": c.usage,
             "scene": getattr(c, "scene", "") or "",
             "scene_hint": hints.get(c.id, ""),
+            "thumb_t": getattr(c, "thumb_t", None),
             "notes": c.notes,
             "needs_review": c.needs_review,
             "hidden": c.hidden,
@@ -480,6 +482,8 @@ class CueEdit(BaseModel):
     hidden: Optional[bool] = None
     usage: Optional[str] = Field(default=None, max_length=50)
     scene: Optional[str] = Field(default=None, max_length=500)
+    #: Thumbnail at these seconds of the cut; below 0 puts back the default.
+    thumb_t: Optional[float] = None
     notes: Optional[str] = Field(default=None, max_length=5000)
     title: Optional[str] = Field(default=None, max_length=500)
     composer: Optional[str] = Field(default=None, max_length=500)
@@ -498,6 +502,8 @@ def apply_cue_edit(db: Session, asset: Asset, cue_id: uuid.UUID, body: "CueEdit"
     if body.usage is not None:
         log_change(db, asset.project_id, "music", target, f"usage ({cue.cue_number})", cue.usage or "", body.usage.strip(), who)
         cue.usage = body.usage.strip()
+    if body.thumb_t is not None:
+        cue.thumb_t = round(body.thumb_t, 3) if body.thumb_t >= 0 else None
     if body.scene is not None:
         log_change(db, asset.project_id, "music", target, f"scene ({cue.cue_number})", cue.scene or "", body.scene.strip(), who)
         cue.scene = body.scene.strip()
