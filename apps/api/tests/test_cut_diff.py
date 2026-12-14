@@ -83,7 +83,7 @@ def test_a_cue_s_scene_comes_from_the_continuity_it_runs_through():
         {"key": "0|14|unplaced", "number": "14", "heading": "INT. CAR", "start": None, "end": None},
     ]
     edits = {"0|12|INT. DINER - NIGHT": {"summary": "Maya waits for Jack."}}
-    # A cue from 39.5 s to 101 s: just brushes 11 and 13, plays over 12.
+    # A cue from 39.5 s to 101 s: just brushes 11 and 13 (under 2 s), plays over 12.
     hints = scene_hints(rows, edits, 39.5, 101)
     assert [h["number"] for h in hints] == ["12"]
     assert scene_text(hints) == "Sc 12 INT. DINER - NIGHT: Maya waits for Jack."

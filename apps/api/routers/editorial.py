@@ -241,7 +241,7 @@ def scene_hints(rows: list[dict], edits: dict, a: float, b: float) -> list[dict]
         if s is None or e is None or e <= a or s >= b:
             continue
         overlap = min(e, b) - max(s, a)
-        if overlap < min(1.0, (b - a) / 3):
+        if overlap < min(2.0, (b - a) / 3):
             continue  # just brushing it
         key = r.get("key") or ""
         summary = (edits.get(key) or {}).get("summary") or r.get("summary") or ""
@@ -949,8 +949,8 @@ def shared_cue_rows(db: Session, asset: Asset) -> list[dict]:
     """The cue sheet as a share page shows it: no hidden cues, no notes, no
     licence status."""
     return [
-        {k: c[k] for k in ("cue_number", "reel", "title", "composer", "publisher", "pro", "usage", "scene", "scene_hint",
-                           "record_in", "record_out")}
+        {k: c.get(k, "") for k in ("cue_number", "reel", "title", "composer", "publisher", "pro", "usage", "scene", "scene_hint",
+                                   "record_in", "record_out")}
         for c in _cue_rows(db, asset) if not c["hidden"]
     ]
 
