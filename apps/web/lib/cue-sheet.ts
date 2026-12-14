@@ -41,6 +41,10 @@ export interface Cue {
   record_in: number
   record_out: number
   usage: string
+  /** What's on screen while it plays (typed). */
+  scene: string
+  /** The scenes of the cut's continuity it runs through, when that's built. */
+  scene_hint?: string
   notes: string
   needs_review: boolean
   /** Taken off the sheet by hand: no cue number, left out of exports. */
@@ -65,7 +69,7 @@ export interface CueSheet {
 
 /** Fields of a cue that can be edited. Title to licence belong to the music
  *  (every use of it changes); usage and notes to this cue. */
-export type CueEdit = Partial<Pick<Cue, 'usage' | 'notes' | 'title' | 'composer' | 'publisher' | 'pro' | 'license_status' | 'hidden'>>
+export type CueEdit = Partial<Pick<Cue, 'usage' | 'scene' | 'notes' | 'title' | 'composer' | 'publisher' | 'pro' | 'license_status' | 'hidden'>>
 
 /** Cue sheet usage codes (how the music is heard), as PROs and studios list them. */
 export const USAGES = [
@@ -139,9 +143,9 @@ export function frameToSeconds(
 export function downloadCueSheetCsv(name: string, sheet: CueSheet) {
   const fps = sheet.import?.fps || 24
   const rows = [
-    ['Cue', 'Reel', 'Title', 'Composer', 'Publisher', 'PRO', 'Usage', 'In', 'Out', 'Duration', 'Licence', 'Source', 'Notes'],
+    ['Cue', 'Reel', 'Title', 'Composer', 'Publisher', 'PRO', 'Usage', 'Scene', 'In', 'Out', 'Duration', 'Licence', 'Source', 'Notes'],
     ...sheet.cues.filter((c) => !c.hidden).map((c) => [
-      c.cue_number, String(c.reel), c.title, c.composer, c.publisher, c.pro, c.usage,
+      c.cue_number, String(c.reel), c.title, c.composer, c.publisher, c.pro, c.usage, c.scene || c.scene_hint || '',
       timecode(c.record_in, fps), timecode(c.record_out, fps), duration(c.record_out - c.record_in, fps),
       c.license_status, c.source_name, c.notes,
     ]),

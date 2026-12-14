@@ -41,6 +41,9 @@ class TrackerLink(Base):
     #: Each VFX shot can be played: a short clip of it (with handles) is
     #: made on request; the cut itself is never sent.
     allow_previews: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    #: The music tab can play the cut at each cue (fork): the whole cut, for
+    #: people who need to hear the music in place.
+    allow_cut: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     view_password_hash: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
     edit_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     edit_password_hash: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)

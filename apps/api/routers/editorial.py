@@ -91,6 +91,7 @@ def _rebuild(db: Session, asset: Asset, imp: EditImport) -> None:
         db.add(MusicCue(
             asset_id=asset.id,
             usage=before.usage if before else "",
+            scene=(before.scene or "") if before else "",
             notes=before.notes if before else "",
             hidden=before.hidden if before else False,
             **c,
@@ -230,9 +231,58 @@ def _summary(imp: Optional[EditImport]) -> Optional[dict]:
     }
 
 
+def scene_hints(rows: list[dict], edits: dict, a: float, b: float) -> list[dict]:
+    """The scenes of the cut's continuity a stretch of it (seconds) runs
+    through, in order, with their summaries: what a cue sheet's scene
+    description says."""
+    out = []
+    for r in rows or []:
+        s, e = r.get("start"), r.get("end")
+        if s is None or e is None or e <= a or s >= b:
+            continue
+        overlap = min(e, b) - max(s, a)
+        if overlap < min(2.0, (b - a) / 3):
+            continue  # just brushing it
+        key = r.get("key") or ""
+        summary = (edits.get(key) or {}).get("summary") or r.get("summary") or ""
+        out.append({"number": r.get("number") or "", "heading": r.get("heading") or "", "summary": summary, "start": s})
+    return sorted(out, key=lambda x: x["start"])[:4]
+
+
+def scene_text(hints: list[dict]) -> str:
+    """"Sc 12 INT. DINER - NIGHT: Maya waits for Jack. / Sc 13 …" """
+    parts = []
+    for h in hints:
+        head = " ".join(x for x in (f"Sc {h['number']}" if h["number"] else "", h["heading"]) if x)
+        parts.append(f"{head}: {h['summary']}" if h["summary"] else head)
+    return " / ".join(p for p in parts if p)[:500]
+
+
+def _cue_scenes(db: Session, asset: Asset, cues: list) -> dict:
+    """{cue id: hint text}, from this cut's continuity, when it's been built."""
+    from ..models.continuity import ContinuityDoc
+
+    doc = db.query(ContinuityDoc).filter(ContinuityDoc.asset_id == asset.id).first()
+    imp = db.query(EditImport).filter(EditImport.asset_id == asset.id).first()
+    if not isinstance(doc, ContinuityDoc) or not isinstance(imp, EditImport) or not doc.rows:
+        return {}
+    fps = imp.fps or 24
+    off = imp.frame_offset or 0
+    out = {}
+    for c in cues:
+        a = (c.record_in - imp.start_frame + off) / fps
+        b = (c.record_out - imp.start_frame + off) / fps
+        out[c.id] = scene_text(scene_hints(doc.rows, doc.edits or {}, a, b))
+    return out
+
+
 def _cue_rows(db: Session, asset: Asset) -> list[dict]:
     cues = db.query(MusicCue).filter(MusicCue.asset_id == asset.id).order_by(MusicCue.position).all()
     sources = _sources_for(db, asset.project_id, {c.source_name for c in cues})
+    try:
+        hints = _cue_scenes(db, asset, cues)
+    except Exception:  # noqa: BLE001 - a hint is a nicety
+        hints = {}
     out = []
     for c in cues:
         s = sources.get(c.source_name)
@@ -244,6 +294,8 @@ def _cue_rows(db: Session, asset: Asset) -> list[dict]:
             "record_in": c.record_in,
             "record_out": c.record_out,
             "usage": c.usage,
+            "scene": getattr(c, "scene", "") or "",
+            "scene_hint": hints.get(c.id, ""),
             "notes": c.notes,
             "needs_review": c.needs_review,
             "hidden": c.hidden,
@@ -427,6 +479,7 @@ class CueEdit(BaseModel):
     #: Take the cue off the sheet (true) or put it back (false).
     hidden: Optional[bool] = None
     usage: Optional[str] = Field(default=None, max_length=50)
+    scene: Optional[str] = Field(default=None, max_length=500)
     notes: Optional[str] = Field(default=None, max_length=5000)
     title: Optional[str] = Field(default=None, max_length=500)
     composer: Optional[str] = Field(default=None, max_length=500)
@@ -445,6 +498,9 @@ def apply_cue_edit(db: Session, asset: Asset, cue_id: uuid.UUID, body: "CueEdit"
     if body.usage is not None:
         log_change(db, asset.project_id, "music", target, f"usage ({cue.cue_number})", cue.usage or "", body.usage.strip(), who)
         cue.usage = body.usage.strip()
+    if body.scene is not None:
+        log_change(db, asset.project_id, "music", target, f"scene ({cue.cue_number})", cue.scene or "", body.scene.strip(), who)
+        cue.scene = body.scene.strip()
     if body.notes is not None:
         log_change(db, asset.project_id, "music", target, f"notes ({cue.cue_number})", cue.notes or "", body.notes, who)
         cue.notes = body.notes
@@ -464,6 +520,25 @@ def apply_cue_edit(db: Session, asset: Asset, cue_id: uuid.UUID, body: "CueEdit"
             setattr(src, f, v.strip())
     db.commit()
     return {"cues": _cue_rows(db, asset)}
+
+
+@router.post("/assets/{asset_id}/cues/fill-scenes")
+def fill_scenes(asset_id: uuid.UUID, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """Fill each cue's empty scene description from the cut's continuity.
+    Nothing typed is changed."""
+    asset = _asset(db, asset_id, current_user, editor=True)
+    cues = db.query(MusicCue).filter(MusicCue.asset_id == asset.id).all()
+    hints = _cue_scenes(db, asset, cues)
+    who = Who.member(current_user)
+    filled = 0
+    for c in cues:
+        hint = hints.get(c.id)
+        if hint and not (c.scene or "").strip():
+            log_change(db, asset.project_id, "music", c.source_name, f"scene ({c.cue_number})", "", hint, who)
+            c.scene = hint
+            filled += 1
+    db.commit()
+    return {"filled": filled, "cues": _cue_rows(db, asset)}
 
 
 @router.patch("/assets/{asset_id}/cues/{cue_id}")
@@ -491,14 +566,14 @@ def export_cue_sheet(
     fps = imp.fps or 24
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(["Cue", "Reel", "Title", "Composer", "Publisher", "PRO", "Usage", "In", "Out", "Duration", "Licence", "Source", "Notes"])
+    w.writerow(["Cue", "Reel", "Title", "Composer", "Publisher", "PRO", "Usage", "Scene", "In", "Out", "Duration", "Licence", "Source", "Notes"])
     for c in _cue_rows(db, asset):
         if c["hidden"]:
             continue
         secs = round((c["record_out"] - c["record_in"]) / fps)
         w.writerow([
             c["cue_number"], c["reel"], c["title"], c["composer"], c["publisher"], c["pro"], c["usage"],
-            aaf_import.timecode(c["record_in"], fps), aaf_import.timecode(c["record_out"], fps),
+            c["scene"] or c["scene_hint"], aaf_import.timecode(c["record_in"], fps), aaf_import.timecode(c["record_out"], fps),
             f"{secs // 60}:{secs % 60:02d}", c["license_status"], c["source_name"], c["notes"],
         ])
     name = (asset.name or "cue-sheet").rsplit(".", 1)[0]
@@ -854,7 +929,7 @@ def history_cue_payload(db: Session, snap: EditImportSnapshot, asset: Asset) -> 
     for i, c in enumerate(cues):
         src = sources.get(c["source_name"])
         rows.append({
-            "id": f"h{i}", **c, "usage": "", "notes": "", "hidden": False,
+            "id": f"h{i}", **c, "usage": "", "scene": "", "scene_hint": "", "notes": "", "hidden": False,
             **{f: (getattr(src, f) if src else "") for f in SOURCE_FIELDS},
         })
     return {
@@ -874,8 +949,8 @@ def shared_cue_rows(db: Session, asset: Asset) -> list[dict]:
     """The cue sheet as a share page shows it: no hidden cues, no notes, no
     licence status."""
     return [
-        {k: c[k] for k in ("cue_number", "reel", "title", "composer", "publisher", "pro", "usage",
-                           "record_in", "record_out")}
+        {k: c.get(k, "") for k in ("cue_number", "reel", "title", "composer", "publisher", "pro", "usage", "scene", "scene_hint",
+                                   "record_in", "record_out")}
         for c in _cue_rows(db, asset) if not c["hidden"]
     ]
 

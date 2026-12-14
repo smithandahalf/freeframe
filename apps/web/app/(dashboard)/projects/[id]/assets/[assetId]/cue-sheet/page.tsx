@@ -44,17 +44,18 @@ import { originOf, type ZoomOrigin } from '@/lib/zoom-origin'
 import { ResizableTh, useTableColumns } from '@/lib/table-columns'
 
 const CUE_COLUMNS = {
-  cue: 72, title: 280, composer: 200, publisher: 200, pro: 120, usage: 110,
+  cue: 72, title: 280, composer: 200, publisher: 200, pro: 120, usage: 110, scene: 300,
   in: 120, out: 120, dur: 72, licence: 140, notes: 260,
 } as const
 type CueColumn = keyof typeof CUE_COLUMNS
 const CUE_LABELS: Record<CueColumn, string> = {
-  cue: 'Cue', title: 'Title', composer: 'Composer', publisher: 'Publisher', pro: 'PRO', usage: 'Usage',
+  cue: 'Cue', title: 'Title', composer: 'Composer', publisher: 'Publisher', pro: 'PRO', usage: 'Usage', scene: 'Scene',
   in: 'In', out: 'Out', dur: 'Dur.', licence: 'Licence', notes: 'Notes',
 }
 const CUE_TIPS: Partial<Record<CueColumn, string>> = {
   pro: 'Performing rights organisation that collects the royalties: ASCAP, BMI, SESAC, GMR, PRS, SOCAN…',
   usage: 'How the music is used: BI background instrumental, VV visual vocal, MT main title…',
+  scene: 'What’s on screen while it plays. Grey text is from the cut’s continuity: click to keep it, or type your own.',
 }
 
 type Member = { user_id: string; role: string }
@@ -181,6 +182,19 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
           {canEdit && imp && <TrackPicker assetId={assetId} imp={imp} onDone={(s) => void mutate(s, { revalidate: false })} />}
           {imp && (
             <>
+              {!cutId && canEdit && cues.some((c) => !c.hidden && !c.scene && c.scene_hint) && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  title="Fill each empty scene description from the cut’s continuity (what you’ve typed stays)"
+                  onClick={async () => {
+                    await api.post(`/assets/${assetId}/cues/fill-scenes`, {})
+                    void mutate()
+                  }}
+                >
+                  Fill scenes
+                </Button>
+              )}
               {!cutId && <MusicLibraryMenu assetId={assetId} canEdit={canEdit} onFilled={() => void mutate()} />}
               <Button variant="secondary" size="sm" onClick={() => downloadCueSheetCsv(asset?.name ?? 'cue-sheet', { import: imp, cues })}>
                 <Download className="mr-1.5 h-3.5 w-3.5" /> CSV
@@ -355,6 +369,14 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
                     <td className="px-1 py-1" data-collab-col="pro"><Cell value={c.pro} list="ff-cue-pro" placeholder="e.g. ASCAP" disabled={!canEdit} onSave={(v) => save(c, { pro: v })} /></td>
                     <td className="px-1 py-1" data-collab-col="usage">
                       <Pick value={c.usage} options={USAGES.map(([v, l]) => [v, v || l, l])} disabled={!canEdit} onSave={(v) => save(c, { usage: v })} />
+                    </td>
+                    <td className="px-1 py-1" data-collab-col="scene">
+                      <Cell value={c.scene} placeholder={c.scene_hint || 'Scene description'} disabled={!canEdit} onSave={(v) => save(c, { scene: v })} />
+                      {canEdit && !c.scene && c.scene_hint && (
+                        <button type="button" onClick={() => save(c, { scene: c.scene_hint })} className="px-2 text-[10px] text-accent hover:underline print:hidden">
+                          Use this
+                        </button>
+                      )}
                     </td>
                     <td className="px-3 py-2 font-mono text-xs text-text-secondary">{timecode(c.record_in, fps)}</td>
                     <td className="px-3 py-2 font-mono text-xs text-text-secondary">{timecode(c.record_out, fps)}</td>

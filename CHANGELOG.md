@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Music cue sheet scene descriptions (fork): a Scene column on every cue, kept across new AAF imports, in the CSV, Excel and FileMaker exports and on tracker links. Where the cut's continuity is built, each cue suggests the scenes it plays over (number, heading and summary): use one, or Fill scenes for all the empty ones.
+- Tracker links can play the cut with the music (fork): a "Play the cut with the music" switch puts a play button on each cue in the link's music tab, playing the cut from 5 seconds before to 5 seconds after.
 - Chat attachments (fork): attach files from your computer (the paperclip, or drop or paste them into the box; up to 2 GB each) or items from the project; pictures show in the chat, audio and video play there, anything else downloads. Outside guests can send files too. Files are kept in the server's storage and removed with the project.
 - Chat and Sound effects from any page (fork): tabs in the bottom-right corner open each as a small pop-up (a quick reply, a quick search), pop out to a window you can move and resize, or go full page; this browser remembers which and where. Not on phones, which have the tab bar.
 - Tracker links (fork): each link shows a clear Live / Off badge; access (on/off, password) and editing sit together in the first column, then the tabs, then what people see; each link and the change history fold away, and stay how you left them.

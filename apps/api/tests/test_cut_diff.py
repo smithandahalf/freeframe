@@ -71,3 +71,21 @@ def test_affected_vfx_and_music():
     cd.affected(r["changes"], [{"shot_id": "AB_010", "record_in": 50, "record_out": 90}],
                 [], [{"cue_number": "1M1", "record_in": 0, "record_out": 40}])
     assert r["changes"][0]["vfx"] == ["AB_010"] and r["changes"][0]["music"] == ["1M1"]
+
+
+def test_a_cue_s_scene_comes_from_the_continuity_it_runs_through():
+    from apps.api.routers.editorial import scene_hints, scene_text
+
+    rows = [
+        {"key": "0|11|EXT. PIER - DAY", "number": "11", "heading": "EXT. PIER - DAY", "start": 0, "end": 40, "summary": "Jack arrives."},
+        {"key": "0|12|INT. DINER - NIGHT", "number": "12", "heading": "INT. DINER - NIGHT", "start": 40, "end": 100},
+        {"key": "0|13|EXT. STREET - NIGHT", "number": "13", "heading": "EXT. STREET - NIGHT", "start": 100, "end": 160},
+        {"key": "0|14|unplaced", "number": "14", "heading": "INT. CAR", "start": None, "end": None},
+    ]
+    edits = {"0|12|INT. DINER - NIGHT": {"summary": "Maya waits for Jack."}}
+    # A cue from 39.5 s to 101 s: just brushes 11 and 13 (under 2 s), plays over 12.
+    hints = scene_hints(rows, edits, 39.5, 101)
+    assert [h["number"] for h in hints] == ["12"]
+    assert scene_text(hints) == "Sc 12 INT. DINER - NIGHT: Maya waits for Jack."
+    assert scene_text(scene_hints(rows, edits, 30, 120)) == (
+        "Sc 11 EXT. PIER - DAY: Jack arrives. / Sc 12 INT. DINER - NIGHT: Maya waits for Jack. / Sc 13 EXT. STREET - NIGHT")
