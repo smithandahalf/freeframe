@@ -730,7 +730,7 @@ function LinkDesigner({ token, state, canEdit, joined, onApplied }: {
     setDoc((d) => ({ ...d, looks: [...d.looks, l] }))
     setLookId(l.id)
   }
-  const useFor = (sectionId: string) => setDoc((d) => ({ ...d, sections: d.sections.map((s) => (s.id === sectionId ? { ...s, look: look.id } : s)) }))
+  const giveLook = (sectionId: string) => setDoc((d) => ({ ...d, sections: d.sections.map((s) => (s.id === sectionId ? { ...s, look: look.id } : s)) }))
   const send = async () => {
     setBusy(true)
     setMsg(null)
@@ -771,7 +771,7 @@ function LinkDesigner({ token, state, canEdit, joined, onApplied }: {
               <div className="mb-1 flex items-center gap-2">
                 <span className="flex-1 text-[11px] font-medium uppercase tracking-wide text-text-tertiary">{s.name}</span>
                 <span className="text-[11px] text-text-tertiary">{(doc.looks.find((l) => l.id === s.look) ?? doc.looks[0]).name}</span>
-                <button type="button" onClick={() => useFor(s.id)} disabled={s.look === look.id} className="text-[11px] text-accent enabled:hover:underline disabled:text-text-tertiary">
+                <button type="button" onClick={() => giveLook(s.id)} disabled={s.look === look.id} className="text-[11px] text-accent enabled:hover:underline disabled:text-text-tertiary">
                   {s.look === look.id ? 'Uses this look' : 'Use this look'}
                 </button>
               </div>
