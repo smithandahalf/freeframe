@@ -617,49 +617,66 @@ export function importScreenplay(name: string, text: string): ScreenplayDoc {
   return doc
 }
 
+type PdfReply = { fountain?: string; title?: string; job_id?: string; pages?: number }
+type Progress = (message: string | null, fraction?: number | null) => void
+
+/** The server's reading of a PDF, waiting out OCR for a scanned one. */
+async function finishPdf(r: PdfReply, name: string, onProgress?: Progress): Promise<ScreenplayDoc> {
+  if (r.job_id) {
+    // A scanned PDF: the server reads it with OCR, a page at a time.
+    for (;;) {
+      await new Promise((res) => setTimeout(res, 2000))
+      const j = await api.get<{ status: string; done: number; total: number; fountain?: string; title?: string; error?: string }>(
+        `/screenplays/pdf-jobs/${r.job_id}`,
+      )
+      if (j.status === 'failed') throw new Error(j.error || 'OCR stopped')
+      if (j.status === 'ready') {
+        r = { fountain: j.fountain, title: j.title }
+        break
+      }
+      const total = j.total || r.pages || 0
+      onProgress?.(
+        j.status === 'queued'
+          ? 'Scanned PDF: waiting for the worker to read it with OCR…'
+          : `Scanned PDF: reading page ${j.done} of ${total || '…'} with OCR`,
+        j.status === 'queued' || !total ? null : j.done / total,
+      )
+    }
+  }
+  onProgress?.(null)
+  const doc = importScreenplay(name.replace(/\.pdf$/i, '') + '.fountain', r.fountain ?? '')
+  if (r.title && (!doc.title_page.title || doc.title_page.title === name.replace(/\.[^.]+$/, ''))) doc.title_page.title = r.title
+  return doc
+}
+
 /** Any screenplay file: Fountain, Final Draft, or a PDF (read on the
  *  server from its page layout). */
 export async function readScreenplayFile(
   projectId: string,
   file: File,
   /** What's happening, and how far (null: can't tell yet). */
-  onProgress?: (message: string | null, fraction?: number | null) => void,
+  onProgress?: Progress,
 ): Promise<ScreenplayDoc> {
   if (/\.pdf$/i.test(file.name) || file.type === 'application/pdf') {
     const form = new FormData()
     form.append('file', file)
     onProgress?.('Reading the PDF…', null)
-    let r = await api.upload<{ fountain?: string; title?: string; job_id?: string; pages?: number }>(
-      `/projects/${projectId}/screenplays/from-pdf`,
-      form,
-    )
-    if (r.job_id) {
-      // A scanned PDF: the server reads it with OCR, a page at a time.
-      for (;;) {
-        await new Promise((res) => setTimeout(res, 2000))
-        const j = await api.get<{ status: string; done: number; total: number; fountain?: string; title?: string; error?: string }>(
-          `/screenplays/pdf-jobs/${r.job_id}`,
-        )
-        if (j.status === 'failed') throw new Error(j.error || 'OCR stopped')
-        if (j.status === 'ready') {
-          r = { fountain: j.fountain, title: j.title }
-          break
-        }
-        const total = j.total || r.pages || 0
-        onProgress?.(
-          j.status === 'queued'
-            ? 'Scanned PDF: waiting for the worker to read it with OCR…'
-            : `Scanned PDF: reading page ${j.done} of ${total || '…'} with OCR`,
-          j.status === 'queued' || !total ? null : j.done / total,
-        )
-      }
-    }
-    onProgress?.(null)
-    const doc = importScreenplay(file.name.replace(/\.pdf$/i, '.fountain'), r.fountain ?? '')
-    if (r.title && (!doc.title_page.title || doc.title_page.title === file.name.replace(/\.[^.]+$/, ''))) doc.title_page.title = r.title
-    return doc
+    const r = await api.upload<PdfReply>(`/projects/${projectId}/screenplays/from-pdf`, form)
+    return finishPdf(r, file.name, onProgress)
   }
   return importScreenplay(file.name, await file.text())
+}
+
+/** A script PDF already in the project (one the transcript tool uses),
+ *  read the same way as an uploaded PDF. */
+export async function readProjectScript(
+  projectId: string,
+  asset: { id: string; name: string },
+  onProgress?: Progress,
+): Promise<ScreenplayDoc> {
+  onProgress?.(`Reading ${asset.name}…`, null)
+  const r = await api.post<PdfReply>(`/projects/${projectId}/screenplays/from-asset`, { asset_id: asset.id })
+  return finishPdf(r, asset.name, onProgress)
 }
 
 export function downloadText(text: string, name: string, type: string) {
