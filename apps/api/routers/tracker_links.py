@@ -402,7 +402,7 @@ def link_info(token: str, db: Session = Depends(get_db), x_tracker_session: Opti
                                          ("continuity", bool(getattr(link, "include_continuity", False)))) if on],
         "requires_password": locked, "edit_enabled": link.edit_enabled, "allow_history": link.allow_history,
         "allow_previews": bool(getattr(link, "allow_previews", False)) and link.include_vfx,
-        "allow_cut": bool(getattr(link, "allow_cut", False)) and link.include_music,
+        "allow_cut": bool(getattr(link, "allow_cut", False)) and (link.include_music or bool(getattr(link, "include_continuity", False))),
         "allow_design": bool(getattr(link, "allow_design", False)) and link.include_titles,
         "cut": None if locked or asset is None else {"asset_id": str(asset.id), "name": asset.name},
         "me": None if me is None else {"name": me.name, "can_edit": me.can_edit and link.edit_enabled},
@@ -641,11 +641,12 @@ def link_frame(
     token: str, t: float, cut: Optional[uuid.UUID] = None,
     db: Session = Depends(get_db), x_tracker_session: Optional[str] = Header(default=None),
 ):
-    """A still of the cut at `t` seconds, for the VFX tab's thumbnails."""
+    """A still of the cut at `t` seconds, for the VFX and continuity tabs'
+    thumbnails."""
     from .frames import frame_url
 
     link, _me = _viewer(db, token, x_tracker_session)
-    if not link.include_vfx:
+    if not (link.include_vfx or getattr(link, "include_continuity", False)):
         raise HTTPException(status_code=404, detail="Not on this link")
     version_id = None
     if cut:
@@ -664,11 +665,12 @@ def link_frame(
 
 @router.get("/tl/{token}/cut-stream", dependencies=[Depends(rate_limit("tracker_link_cut", 60, 60))])
 def link_cut_stream(token: str, db: Session = Depends(get_db), x_tracker_session: Optional[str] = Header(default=None)):
-    """The cut to play in the music tab, when the link allows it (fork)."""
+    """The cut to play in the music and continuity tabs, when the link
+    allows it (fork)."""
     from .hls_proxy import create_hls_token
 
     link, _me = _viewer(db, token, x_tracker_session)
-    if not (link.include_music and getattr(link, "allow_cut", False)):
+    if not ((link.include_music or getattr(link, "include_continuity", False)) and getattr(link, "allow_cut", False)):
         raise HTTPException(status_code=403, detail="This link doesn't play the cut")
     asset = _cut_asset(db, link)
     media_file = _ready_media(db, asset) if asset is not None else None

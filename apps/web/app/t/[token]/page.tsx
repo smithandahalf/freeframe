@@ -9,7 +9,7 @@
 import * as React from 'react'
 import { Download, History, Loader2, Lock, Pencil, Play, Plus, Trash2 } from 'lucide-react'
 import { ShotPreview } from '@/components/editorial/shot-preview'
-import { ContinuitySummary, ContinuityTable, type Doc as ContinuityDoc } from '@/components/editorial/continuity-table'
+import { ContinuitySummary, ContinuityTable, type Doc as ContinuityDoc, type Row as ContinuityRow } from '@/components/editorial/continuity-table'
 import { ExportMenu } from '@/components/editorial/export-menu'
 import { exportLink } from '@/lib/tracker-export'
 import { PresenceBar } from '@/components/shared/presence-bar'
@@ -161,7 +161,7 @@ export default function TrackerLinkPage({ params }: { params: Promise<{ token: s
         ) : tab === 'titles' ? (
           <TitlesTab key={`t${reload}`} token={token} canEdit={!!info.me?.can_edit} design={!!info.allow_design} joined={!!info.me} />
         ) : tab === 'continuity' ? (
-          <ContinuityTab key={`c${reload}`} token={token} />
+          <ContinuityTab key={`c${reload}`} token={token} playable={!!info.allow_cut} />
         ) : null}
         {cut && <p className="mt-3 text-xs text-amber-300">An older cut: read only.</p>}
       </main>
@@ -468,7 +468,7 @@ function LinkShotPreview({
 }
 
 /** A still of the cut for a VFX row, loaded when it scrolls into view. */
-function LinkStill({ token, cut, seconds }: { token: string; cut: string | null; seconds: number }) {
+function LinkStill({ token, cut, seconds, fill = false }: { token: string; cut: string | null; seconds: number; fill?: boolean }) {
   const ref = React.useRef<HTMLDivElement>(null)
   const [url, setUrl] = React.useState<string | null>(null)
   React.useEffect(() => {
@@ -498,7 +498,7 @@ function LinkStill({ token, cut, seconds }: { token: string; cut: string | null;
     }
   }, [token, cut, seconds])
   return (
-    <div ref={ref} className="aspect-video w-[108px] overflow-hidden rounded-md bg-black/40">
+    <div ref={ref} className={fill ? 'h-full w-full overflow-hidden bg-black/40' : 'aspect-video w-[108px] overflow-hidden rounded-md bg-black/40'}>
       {/* eslint-disable-next-line @next/next/no-img-element */}
       {url && <img src={url} alt="" className="h-full w-full object-cover" loading="lazy" />}
     </div>
@@ -830,9 +830,25 @@ function LinkDesigner({ token, state, canEdit, joined, onApplied }: {
 }
 
 
-function ContinuityTab({ token }: { token: string }) {
+function ContinuityTab({ token, playable }: { token: string; playable: boolean }) {
   const { data: doc, error } = useLinkData<ContinuityDoc>(token, '/continuity')
   const [hideOmitted, setHideOmitted] = React.useState(false)
+  const [look, setLook] = React.useState<ContinuityRow | null>(null)
+  const [stream, setStream] = React.useState<string | null>(null)
+  const [streamError, setStreamError] = React.useState<string | null>(null)
+  const open = async (r: ContinuityRow) => {
+    setStreamError(null)
+    if (!stream) {
+      try {
+        const res = await linkFetch<{ url: string }>(token, '/cut-stream')
+        setStream(res.url.startsWith('/') ? `${API_URL}${res.url}` : res.url)
+      } catch (e) {
+        setStreamError(e instanceof LinkError ? e.message : "Couldn't play the cut")
+        return
+      }
+    }
+    setLook(r)
+  }
   if (error) return <p className="text-sm text-status-error">{error}</p>
   if (!doc) return <p className="text-sm text-text-tertiary">Loading…</p>
   if (!doc.rows?.length) return <p className="text-sm text-text-tertiary">No continuity yet.</p>
@@ -846,7 +862,27 @@ function ContinuityTab({ token }: { token: string }) {
         </label>
         <ExportMenu compact run={(format, thumbs) => exportLink(token, 'continuity', format, thumbs)} />
       </div>
-      <ContinuityTable doc={doc} canEdit={false} hideOmitted={hideOmitted} />
+      {streamError && <p className="mb-2 text-sm text-status-error">{streamError}</p>}
+      <ContinuityTable
+        doc={doc}
+        canEdit={false}
+        hideOmitted={hideOmitted}
+        thumb={(t) => <LinkStill token={token} cut={null} seconds={t} fill />}
+        onPlay={playable ? (r) => void open(r) : undefined}
+      />
+      {look && stream && look.start !== null && (
+        <ShotPreview
+          assetId=""
+          versionId={undefined}
+          src={stream}
+          fps={doc.import?.fps || 24}
+          pad={2}
+          simple
+          note="Scene · 2 s either side"
+          shot={{ key: look.key, title: `${look.number ? `${look.number} ` : ''}${look.heading}`, subtitle: look.edit.summary ?? look.summary ?? undefined, start: look.start, end: look.end ?? look.start + 5 }}
+          onClose={() => setLook(null)}
+        />
+      )}
     </div>
   )
 }

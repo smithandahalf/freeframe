@@ -63,3 +63,18 @@ def test_a_link_suggestion_is_a_version_not_live(client, mock_db, auth_headers, 
     assert v.label == "Suggested by Dana: warmer" and v.project_id == link.project_id
     link.allow_design = False
     assert client.post("/tl/tok/titles/suggest", json={"doc": {}}).status_code == 403
+
+
+def test_a_scene_thumbnail_is_a_time(client, mock_db, auth_headers, monkeypatch):
+    from apps.api.models.continuity import ContinuityDoc
+    from apps.api.routers import continuity
+
+    asset = SimpleNamespace(id=uuid.uuid4(), project_id=uuid.uuid4())
+    doc = ContinuityDoc(asset_id=asset.id, project_id=asset.project_id, rows=[], edits={"k": {"notes": "rain"}})
+    monkeypatch.setattr(continuity, "_asset", lambda db, aid, u, editor=False: asset)
+    mock_db.first.return_value = doc
+    r = client.patch(f"/assets/{asset.id}/continuity/rows", headers=auth_headers, json={"key": "k", "thumb_t": "83.456"})
+    assert r.status_code == 200, r.text
+    assert doc.edits["k"] == {"notes": "rain", "thumb_t": "83.46"}
+    bad = client.patch(f"/assets/{asset.id}/continuity/rows", headers=auth_headers, json={"key": "k", "thumb_t": "soon"})
+    assert bad.status_code == 422

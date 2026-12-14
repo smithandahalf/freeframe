@@ -21,6 +21,8 @@ import { effectiveProjectRole } from '@/lib/project-role'
 import { useAuthStore } from '@/stores/auth-store'
 import { Button } from '@/components/ui/button'
 import { ContinuitySummary, ContinuityTable, type Doc, type Row } from '@/components/editorial/continuity-table'
+import { VfxThumb } from '@/components/editorial/vfx-thumb'
+import { ShotPreview } from '@/components/editorial/shot-preview'
 import { ExportMenu } from '@/components/editorial/export-menu'
 import { PresenceBar } from '@/components/shared/presence-bar'
 import { useCollab } from '@/lib/collab'
@@ -62,6 +64,8 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
       setBusy(false)
     }
   }
+  const [look, setLook] = React.useState<Row | null>(null)
+  const playable = (doc?.rows ?? []).filter((r) => r.start !== null).sort((a, b) => (a.start ?? 0) - (b.start ?? 0))
   const edit = async (row: Row, change: Partial<Row['edit']>) => {
     void mutate(
       (cur) => cur && { ...cur, rows: cur.rows.map((r) => (r.key === row.key ? { ...r, edit: { ...r.edit, ...change } } : r)) },
@@ -168,7 +172,38 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
         )}
 
         {doc && doc.rows.length > 0 && (
-          <ContinuityTable doc={doc} canEdit={canEdit} hideOmitted={hideOmitted} viewer={viewer} historyView={!!historyId} edit={edit} />
+          <ContinuityTable
+            doc={doc}
+            canEdit={canEdit}
+            hideOmitted={hideOmitted}
+            viewer={viewer}
+            historyView={!!historyId}
+            edit={edit}
+            thumb={doc.version_id ? (t) => <VfxThumb assetId={assetId} versionId={doc.version_id ?? undefined} seconds={t} className="h-full w-full" /> : undefined}
+            onPlay={doc.version_id ? (r) => setLook(r) : undefined}
+          />
+        )}
+        {look && look.start !== null && doc?.version_id && (
+          <ShotPreview
+            assetId={assetId}
+            versionId={doc.version_id}
+            fps={doc.import?.fps || 24}
+            pad={2}
+            simple
+            note="Scene · 2 s either side"
+            shot={{
+              key: look.key,
+              title: `${look.number ? `${look.number} ` : ''}${look.heading}`,
+              subtitle: look.edit.summary ?? look.summary ?? undefined,
+              start: look.start,
+              end: look.end ?? look.start + 5,
+            }}
+            onPickFrame={canEdit ? (t) => void edit(look, { thumb_t: t.toFixed(2) }).then(() => setLook(null)) : undefined}
+            pickLabel="Use as the scene’s thumbnail"
+            onPrev={() => { const i = playable.findIndex((x) => x.key === look.key); if (i > 0) setLook(playable[i - 1]) }}
+            onNext={() => { const i = playable.findIndex((x) => x.key === look.key); if (i >= 0 && i < playable.length - 1) setLook(playable[i + 1]) }}
+            onClose={() => setLook(null)}
+          />
         )}
         {doc && doc.rows.length > 0 && (
           <p className="mt-2 text-xs text-text-tertiary print:hidden">
