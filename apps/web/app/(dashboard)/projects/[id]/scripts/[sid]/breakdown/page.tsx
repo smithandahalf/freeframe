@@ -1,0 +1,146 @@
+'use client'
+
+/** A script's breakdown (fork): its scenes, with a summary, story day and
+ *  notes for each, before there's any footage. Carries into the film's
+ *  continuity when it's built from the same script. */
+import * as React from 'react'
+import Link from 'next/link'
+import useSWR from 'swr'
+import { ArrowLeft, Loader2, Sparkles } from 'lucide-react'
+import { api, ApiError } from '@/lib/api'
+import { effectiveProjectRole } from '@/lib/project-role'
+import { useAuthStore } from '@/stores/auth-store'
+import { Button } from '@/components/ui/button'
+
+type Row = {
+  key: string
+  number: string
+  heading: string
+  dn: string
+  page: number
+  eighths: number
+  characters: string[]
+  action: string
+  edit: { summary?: string; story_day?: string; notes?: string }
+}
+type Breakdown = { script: string; rows: Row[]; ai: boolean; pages: number }
+
+/** 11 eighths → "1 3/8" */
+function pages(eighths: number) {
+  const whole = Math.floor(eighths / 8)
+  const rest = eighths % 8
+  return [whole ? String(whole) : '', rest ? `${rest}/8` : ''].filter(Boolean).join(' ') || '0'
+}
+
+export default function BreakdownPage({ params }: { params: Promise<{ id: string; sid: string }> }) {
+  const { id: projectId, sid } = React.use(params)
+  const { user, isSuperAdmin } = useAuthStore()
+  const { data: members } = useSWR<{ user_id: string; role: string }[]>(`/projects/${projectId}/members`, (k: string) => api.get<{ user_id: string; role: string }[]>(k))
+  const role = effectiveProjectRole(members?.find((m) => m.user_id === user?.id)?.role, isSuperAdmin) ?? 'viewer'
+  const canEdit = role === 'owner' || role === 'editor'
+  const key = `/projects/${projectId}/scripts/${sid}/breakdown`
+  const { data, error, mutate } = useSWR<Breakdown>(key, (k: string) => api.get<Breakdown>(k))
+  const [busy, setBusy] = React.useState(false)
+  const [note, setNote] = React.useState<string | null>(null)
+
+  const save = async (r: Row, field: 'summary' | 'story_day' | 'notes', value: string) => {
+    if ((r.edit[field] ?? '') === value.trim()) return
+    try {
+      const res = await api.patch<{ edit: Row['edit'] }>(key, { key: r.key, [field]: value })
+      void mutate((cur) => (cur ? { ...cur, rows: cur.rows.map((x) => (x.key === r.key ? { ...x, edit: res.edit } : x)) } : cur), { revalidate: false })
+    } catch (err) {
+      setNote(err instanceof ApiError ? err.detail : "Couldn't save that")
+    }
+  }
+
+  const rows = data?.rows ?? []
+  const total = rows.reduce((n, r) => n + r.eighths, 0)
+
+  return (
+    <div className="absolute inset-0 overflow-y-auto bg-bg-primary">
+      <div className="mx-auto max-w-[1500px] px-3 py-4 sm:px-6 sm:py-5">
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+          <Link href={`/projects/${projectId}/scripts/${sid}`} className="inline-flex items-center gap-1.5 text-sm text-text-secondary hover:text-text-primary">
+            <ArrowLeft className="h-4 w-4" /> {data?.script ?? 'Script'}
+          </Link>
+          <div className="flex-1" />
+          {canEdit && data?.ai && (
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true)
+                setNote(null)
+                try {
+                  await mutate(await api.post<Breakdown>(`${key}/summaries`, {}), { revalidate: false })
+                } catch (err) {
+                  setNote(err instanceof ApiError ? err.detail : "Couldn't write the summaries")
+                } finally {
+                  setBusy(false)
+                }
+              }}
+            >
+              {busy ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Sparkles className="mr-1.5 h-3.5 w-3.5" />} Write missing summaries
+            </Button>
+          )}
+        </div>
+        <h1 className="text-lg font-semibold text-text-primary">Breakdown</h1>
+        <p className="mt-0.5 max-w-3xl text-sm text-text-tertiary">
+          {rows.length} scenes · {pages(total)} pages. Summaries, story days and notes added here carry into the film&apos;s
+          continuity when it&apos;s built from this script.
+        </p>
+        {note && <p className="mt-3 text-sm text-status-error">{note}</p>}
+        {error && <p className="mt-6 text-sm text-status-error">{error instanceof ApiError ? error.detail : "Couldn't read the script"}</p>}
+        {!data && !error && <p className="mt-6 text-sm text-text-tertiary">Reading the script…</p>}
+        {data && rows.length === 0 && <p className="mt-6 text-sm text-text-tertiary">No scene headings (INT. / EXT.) in this script yet.</p>}
+        {rows.length > 0 && (
+          <div className="mt-4 overflow-x-auto rounded-lg border border-border">
+            <table className="w-full min-w-[1000px] text-sm">
+              <thead className="bg-bg-secondary text-left text-[11px] uppercase tracking-wide text-text-tertiary">
+                <tr>
+                  <th className="px-2 py-2">#</th>
+                  <th className="px-2 py-2">Scene</th>
+                  <th className="px-2 py-2">D/N</th>
+                  <th className="px-2 py-2">Pg</th>
+                  <th className="px-2 py-2">Length</th>
+                  <th className="px-2 py-2">Characters</th>
+                  <th className="min-w-[16rem] px-2 py-2">Summary</th>
+                  <th className="w-24 px-2 py-2">Story day</th>
+                  <th className="min-w-[14rem] px-2 py-2">Notes</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={r.key} className="border-t border-border align-top hover:bg-white/[0.03]">
+                    <td className="px-2 py-2 font-mono text-xs text-text-secondary">{r.number}</td>
+                    <td className="px-2 py-2">
+                      <span className="block text-text-primary">{r.heading}</span>
+                      {r.action && <span className="mt-0.5 block max-w-md truncate text-[11px] text-text-tertiary" title={r.action}>{r.action}</span>}
+                    </td>
+                    <td className="px-2 py-2 text-xs text-text-secondary">{r.dn}</td>
+                    <td className="px-2 py-2 text-xs text-text-secondary">{r.page}</td>
+                    <td className="px-2 py-2 text-xs text-text-secondary">{pages(r.eighths)}</td>
+                    <td className="max-w-[12rem] px-2 py-2 text-xs text-text-secondary">{r.characters.join(', ')}</td>
+                    {(['summary', 'story_day', 'notes'] as const).map((f) => (
+                      <td key={f} className="px-1 py-1">
+                        <textarea
+                          defaultValue={r.edit[f] ?? ''}
+                          readOnly={!canEdit}
+                          rows={f === 'story_day' ? 1 : 2}
+                          aria-label={`${f.replace('_', ' ')} of scene ${r.number || r.heading}`}
+                          onBlur={(e) => void save(r, f, e.target.value)}
+                          className="w-full resize-y rounded bg-transparent px-1.5 py-1 text-sm text-text-primary hover:bg-bg-tertiary focus:bg-bg-tertiary focus:outline-none"
+                        />
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}

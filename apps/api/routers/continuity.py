@@ -165,6 +165,11 @@ def build_continuity(
     if doc is None:
         doc = ContinuityDoc(asset_id=asset.id, project_id=asset.project_id, edits={})
         db.add(doc)
+    # What was worked out in the script's breakdown before there was footage
+    # (summaries, story days, notes) fills what this continuity hasn't got.
+    from .script_breakdown import carry_into
+
+    doc.edits = carry_into(db, asset.project_id, scripts, rows, doc.edits or {})
     doc.version_id = version.id
     doc.rows = rows
     doc.scripts = [{"id": s["id"], "name": s["name"]} for s in scripts]

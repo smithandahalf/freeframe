@@ -1,0 +1,145 @@
+'use client'
+
+/** My music library (fork): music details kept once and reused in every
+ *  project's cue sheet (Music library › Fill from my library). */
+import * as React from 'react'
+import Link from 'next/link'
+import useSWR from 'swr'
+import { ArrowLeft, Library, Plus, Search, Trash2 } from 'lucide-react'
+import { api, ApiError } from '@/lib/api'
+import { Button } from '@/components/ui/button'
+
+type Entry = {
+  id: string
+  source_name: string
+  title: string
+  composer: string
+  publisher: string
+  pro: string
+  license_status: string
+  notes: string
+}
+
+const COLS: { key: keyof Entry; label: string; width: string }[] = [
+  { key: 'title', label: 'Title', width: 'min-w-[14rem]' },
+  { key: 'composer', label: 'Composer', width: 'min-w-[11rem]' },
+  { key: 'publisher', label: 'Publisher', width: 'min-w-[11rem]' },
+  { key: 'pro', label: 'PRO', width: 'min-w-[6rem]' },
+  { key: 'license_status', label: 'Licence', width: 'min-w-[8rem]' },
+  { key: 'notes', label: 'Notes', width: 'min-w-[14rem]' },
+]
+
+export default function MusicLibraryPage() {
+  const { data, mutate } = useSWR<Entry[]>('/me/music-library', (k: string) => api.get<Entry[]>(k))
+  const [q, setQ] = React.useState('')
+  const [error, setError] = React.useState<string | null>(null)
+  const rows = (Array.isArray(data) ? data : []).filter((r) =>
+    !q.trim() ? true : `${r.title} ${r.composer} ${r.publisher} ${r.source_name}`.toLowerCase().includes(q.trim().toLowerCase()),
+  )
+
+  const save = async (r: Entry, key: keyof Entry, value: string) => {
+    if ((r[key] ?? '') === value) return
+    setError(null)
+    try {
+      await api.patch(`/me/music-library/${r.id}`, { [key]: value })
+      void mutate((cur) => (cur ?? []).map((x) => (x.id === r.id ? { ...x, [key]: value } : x)), { revalidate: false })
+    } catch (err) {
+      setError(err instanceof ApiError ? err.detail : "Couldn't save that")
+    }
+  }
+
+  const add = async () => {
+    const title = window.prompt('Title of the music')
+    if (!title?.trim()) return
+    setError(null)
+    try {
+      await api.post('/me/music-library', { title: title.trim() })
+      void mutate()
+    } catch (err) {
+      setError(err instanceof ApiError ? err.detail : "Couldn't add that")
+    }
+  }
+
+  return (
+    <div className="absolute inset-0 overflow-y-auto bg-bg-primary">
+      <div className="mx-auto max-w-[1400px] px-3 py-4 sm:px-6 sm:py-5">
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+          <Link href="/workspace" className="inline-flex items-center gap-1.5 text-sm text-text-secondary hover:text-text-primary">
+            <ArrowLeft className="h-4 w-4" /> My workspace
+          </Link>
+          <div className="flex-1" />
+          <Button size="sm" onClick={() => void add()}>
+            <Plus className="mr-1.5 h-3.5 w-3.5" /> Add music
+          </Button>
+        </div>
+        <h1 className="flex items-center gap-2 text-lg font-semibold text-text-primary">
+          <Library className="h-5 w-5 text-violet-300" /> My music library
+        </h1>
+        <p className="mt-0.5 max-w-3xl text-sm text-text-tertiary">
+          Music details you keep once and reuse. In a project&apos;s cue sheet, <span className="text-text-secondary">Music library › Fill from my library</span> fills
+          empty details by name or title, and <span className="text-text-secondary">Save to my library</span> keeps a film&apos;s details here.
+        </p>
+        <div className="relative mt-4 max-w-sm">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-text-tertiary" />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find music" className="h-9 w-full rounded-md border border-border bg-bg-tertiary pl-8 pr-2 text-sm text-text-primary placeholder:text-text-tertiary focus:outline-none" />
+        </div>
+        {error && <p className="mt-3 text-sm text-status-error">{error}</p>}
+        {data && data.length === 0 && (
+          <div className="mt-6 rounded-xl border border-dashed border-border p-8 text-center text-sm text-text-tertiary">
+            Nothing here yet. Add music, or open a cue sheet and use Music library › Save to my library.
+          </div>
+        )}
+        {rows.length > 0 && (
+          <div className="mt-4 overflow-x-auto rounded-lg border border-border">
+            <table className="w-full text-sm">
+              <thead className="bg-bg-secondary text-left text-[11px] uppercase tracking-wide text-text-tertiary">
+                <tr>
+                  {COLS.map((c) => (
+                    <th key={c.key} className={`px-2 py-2 ${c.width}`}>{c.label}</th>
+                  ))}
+                  <th className="w-10" />
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={r.id} className="border-t border-border align-top hover:bg-white/[0.03]">
+                    {COLS.map((c) => (
+                      <td key={c.key} className="px-1 py-1">
+                        <input
+                          defaultValue={r[c.key]}
+                          aria-label={`${c.label} of ${r.title}`}
+                          onBlur={(e) => void save(r, c.key, e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') e.currentTarget.blur()
+                          }}
+                          className="w-full rounded bg-transparent px-1.5 py-1 text-text-primary hover:bg-bg-tertiary focus:bg-bg-tertiary focus:outline-none"
+                        />
+                        {c.key === 'title' && r.source_name !== r.title && (
+                          <span className="block truncate px-1.5 text-[10px] text-text-tertiary" title="The name in the AAF">{r.source_name}</span>
+                        )}
+                      </td>
+                    ))}
+                    <td className="px-1 py-1">
+                      <button
+                        type="button"
+                        aria-label={`Remove ${r.title}`}
+                        onClick={async () => {
+                          if (!window.confirm(`Remove “${r.title}” from your library?`)) return
+                          await api.delete(`/me/music-library/${r.id}`)
+                          void mutate()
+                        }}
+                        className="rounded p-1.5 text-text-tertiary hover:bg-white/10 hover:text-status-error"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}

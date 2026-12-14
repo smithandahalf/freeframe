@@ -23,6 +23,7 @@ from ..models.folder import Folder
 from ..models.metadata import MetadataField, AssetMetadata, Collection, CollectionItem, CollectionShare
 from ..models.titles import TitleList, TitleListVersion
 from ..models.screenplay import Screenplay, ScreenplayVersion
+from ..models.script_breakdown import ScriptBreakdown
 from ..models.tracker_link import TrackerChange, TrackerCollaborator, TrackerLink
 from ..models.continuity import ContinuityDoc, ContinuityVersion
 from ..models.editorial import EditImport, EditImportSnapshot, MusicCue, MusicSource, VfxSettings, VfxShotInfo
@@ -393,6 +394,7 @@ def _purge_project(db, project_id, counts: PurgeCounts) -> None:
     plays = db.query(Screenplay.id).filter(Screenplay.project_id == project_id)
     db.query(ScreenplayVersion).filter(ScreenplayVersion.screenplay_id.in_(plays.subquery())).delete(synchronize_session=False)
     db.query(Screenplay).filter(Screenplay.project_id == project_id).delete(synchronize_session=False)
+    db.query(ScriptBreakdown).filter(ScriptBreakdown.project_id == project_id).delete(synchronize_session=False)
     db.query(TitleListVersion).filter(TitleListVersion.project_id == project_id).delete(synchronize_session=False)
     db.query(TitleList).filter(TitleList.project_id == project_id).delete(synchronize_session=False)
     db.query(EditImportSnapshot).filter(EditImportSnapshot.project_id == project_id).delete(synchronize_session=False)

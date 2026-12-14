@@ -5,7 +5,7 @@
 import * as React from 'react'
 import Link from 'next/link'
 import useSWR from 'swr'
-import { Clapperboard, FileText, Lock, PenLine } from 'lucide-react'
+import { Clapperboard, FileText, Library, Lock, PenLine } from 'lucide-react'
 import { api } from '@/lib/api'
 import { useWorkspace } from '@/lib/workspace'
 import type { ScreenplaySummary } from '@/lib/screenplay'
@@ -22,6 +22,7 @@ export default function WorkspacePage() {
       text: plays?.length ? `${plays.length} script${plays.length === 1 ? '' : 's'}` : 'Write a screenplay, alone or with co-writers.',
     },
     { href: base && `${base}/titles`, icon: Clapperboard, title: 'Titles & credits', text: 'Design titles and credits over black or a still.' },
+    { href: '/workspace/music', icon: Library, title: 'Music library', text: 'Music details you keep once and fill into any cue sheet.' },
   ]
   return (
     <div className="absolute inset-0 overflow-y-auto bg-bg-primary">
@@ -38,7 +39,8 @@ export default function WorkspacePage() {
           </div>
         </div>
         <p className="mt-4 max-w-2xl text-sm text-text-secondary">
-          For work that doesn&apos;t belong to a film yet. When it does, use <span className="text-text-primary">Copy to project…</span> on a
+          For work that doesn&apos;t belong to a film yet. A script&apos;s <span className="text-text-primary">Breakdown</span> (scene
+          summaries, story days, notes) is its continuity before there&apos;s footage. When it does, use <span className="text-text-primary">Copy to project…</span> on a
           script or on the titles: the copy goes to the project and this one stays here.
         </p>
         {error && <p className="mt-6 text-sm text-status-error">Couldn&apos;t open your workspace.</p>}
