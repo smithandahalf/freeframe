@@ -249,6 +249,8 @@ export interface Project {
   storage_bytes?: number;
   member_count?: number;
   role?: string | null;
+  /** A user's own workspace (fork), not a project. */
+  is_workspace?: boolean;
 }
 
 export interface ProjectMember {

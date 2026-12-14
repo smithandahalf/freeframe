@@ -26,6 +26,8 @@ class ProjectResponse(BaseModel):
     storage_bytes: int = 0
     member_count: int = 0
     role: ProjectRole | None = None
+    #: A user's own workspace (fork), not a project.
+    is_workspace: bool = False
     model_config = {"from_attributes": True}
 
 class ProjectMemberResponse(BaseModel):

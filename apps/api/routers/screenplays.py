@@ -280,6 +280,25 @@ def delete_screenplay(sid: uuid.UUID, db: Session = Depends(get_db), current_use
     db.commit()
 
 
+class CopyScreenplay(BaseModel):
+    project_id: uuid.UUID
+
+
+@router.post("/screenplays/{sid}/copy", status_code=201)
+def copy_screenplay(sid: uuid.UUID, body: CopyScreenplay, db: Session = Depends(get_db),
+                    current_user: User = Depends(get_current_user)):
+    """A copy of this screenplay in another project (fork), e.g. from your
+    workspace into the film's project. The original stays."""
+    s = _get(db, sid, current_user, ProjectRole.viewer)
+    require_project_role(db, body.project_id, current_user, ProjectRole.editor)
+    c = Screenplay(project_id=body.project_id, title=s.title, doc=_check(dict(s.doc or {})), rev=1,
+                   created_by=current_user.id, updated_by=current_user.id)
+    db.add(c)
+    db.commit()
+    db.refresh(c)
+    return _summary(c)
+
+
 def _version_row(v: ScreenplayVersion) -> dict:
     return {"id": str(v.id), "label": v.label, "created_at": v.created_at.isoformat() if v.created_at else None,
             "pages": len(screenplay_text.pages(v.doc or {}))}
