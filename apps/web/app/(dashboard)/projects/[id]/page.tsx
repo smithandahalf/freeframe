@@ -224,6 +224,11 @@ export default function ProjectDetailPage() {
 
   // Register project name for header breadcrumb + page title
   usePageTitle(project?.name ?? null);
+  // A workspace isn't a project: it has its own page (fork).
+  const isWorkspace = !!project?.is_workspace;
+  React.useEffect(() => {
+    if (isWorkspace) router.replace("/workspace");
+  }, [isWorkspace, router]);
   const setLabel = useBreadcrumbStore((s) => s.setLabel);
   const setExtraCrumbs = useBreadcrumbStore((s) => s.setExtraCrumbs);
   React.useEffect(() => {

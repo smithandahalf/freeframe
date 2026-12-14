@@ -31,6 +31,7 @@ import {
 } from '@/lib/titles'
 import { cn } from '@/lib/utils'
 import { PresenceBar } from '@/components/shared/presence-bar'
+import { CopyToProject } from '@/components/shared/copy-to-project'
 import { useCollab } from '@/lib/collab'
 import { useVideoPlayer } from '@/hooks/use-video-player'
 
@@ -50,7 +51,7 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
   const versionId = useSearchParams().get('version')
   const { user, isSuperAdmin } = useAuthStore()
   const { data: members } = useSWR<Member[]>(`/projects/${projectId}/members`, (k: string) => api.get<Member[]>(k))
-  const { data: project } = useSWR<{ name: string }>(`/projects/${projectId}`, (k: string) => api.get<{ name: string }>(k))
+  const { data: project } = useSWR<{ name: string; is_workspace?: boolean }>(`/projects/${projectId}`, (k: string) => api.get<{ name: string; is_workspace?: boolean }>(k))
   const role = effectiveProjectRole(members?.find((m) => m.user_id === user?.id)?.role, isSuperAdmin) ?? 'viewer'
   const canEdit = (role === 'owner' || role === 'editor') && !versionId
   const { data: ai } = useAiStatus()
@@ -342,7 +343,7 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
     <div className="absolute inset-0 overflow-auto bg-bg-primary">
       <div className="mx-auto max-w-[1500px] px-4 py-5 sm:px-6">
         <div className="mb-4 flex flex-wrap items-center gap-2 print:hidden">
-          <Link href={`/projects/${projectId}`} className="inline-flex items-center gap-1.5 text-sm text-text-secondary hover:text-text-primary">
+          <Link href={project?.is_workspace ? '/workspace' : `/projects/${projectId}`} className="inline-flex items-center gap-1.5 text-sm text-text-secondary hover:text-text-primary">
             <ArrowLeft className="h-4 w-4" /> {project?.name ?? 'Project'}
           </Link>
           <div className="flex-1" />
@@ -360,13 +361,22 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
           )}
           <PresenceBar people={people} />
           <SaveState state={saving} onReload={reloadFromServer} />
-          {(role === 'owner' || role === 'editor') && (
+          {(role === 'owner' || role === 'editor') && !project?.is_workspace && (
             <Link href={`/projects/${projectId}/tracker-links`} className="text-sm text-accent hover:underline">
               Share
             </Link>
           )}
           {canEdit && !versionId && (
             <SaveVersionButton cuts={cuts ?? []} open={saveOpen} onOpenChange={setSaveOpen} onSave={saveVersion} count={(versions ?? []).length} />
+          )}
+          {project?.is_workspace && !versionId && (
+            <CopyToProject
+              currentProjectId={projectId}
+              onCopy={async (pid) => {
+                const r = await api.post<{ as: 'list' | 'version' }>(`/projects/${projectId}/titles/copy-to`, { project_id: pid })
+                return r.as === 'list' ? 'Copied: it is that project’s titles now' : 'That project has titles: saved there as a version'
+              }}
+            />
           )}
           <VersionsMenu
             projectId={projectId}

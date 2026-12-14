@@ -11,6 +11,7 @@ import {
   Upload,
   Settings,
   LogOut,
+  PenLine,
   ArrowUpCircle,
   User,
   ChevronsLeft,
@@ -31,6 +32,7 @@ import { StorageUsage, StorageRing } from '@/components/shared/storage-usage'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { useAfterClose } from '@/components/shared/item-menu'
 import { useServerVersion, useUpdateCheck, versionDate, versionName } from '@/lib/fork-version'
+import { useWorkspace } from '@/lib/workspace'
 import type { InstanceSettings } from '@/types'
 
 interface NavItem {
@@ -43,6 +45,8 @@ const navItems: NavItem[] = [
   // Frame.io's rail: Home (every project), then Search.
   { href: '/projects', label: 'Home', icon: House },
   { href: '/search', label: 'Search', icon: Search },
+  // Your own workspace (fork): scripts and titles outside any project.
+  { href: '/workspace', label: 'My workspace', icon: PenLine },
 ]
 
 interface SidebarProps {
@@ -56,6 +60,10 @@ export function Sidebar({ collapsed, onToggle, hideMobileBar = false }: SidebarP
   const pathname = usePathname()
   const { user, logout, isSuperAdmin } = useAuthStore()
   const serverVersion = useServerVersion()
+  // Pages of your workspace live under /projects/<its id>: light up
+  // "My workspace", not Home, there.
+  const { workspace } = useWorkspace(false)
+  const inWorkspace = pathname.startsWith('/workspace') || (!!workspace && pathname.startsWith(`/projects/${workspace.id}`))
   const { data: updateCheck } = useUpdateCheck()
   const updatesWaiting = updateCheck?.behind ?? 0
   const togglePanel = useUploadStore((s) => s.togglePanel)
@@ -148,9 +156,11 @@ export function Sidebar({ collapsed, onToggle, hideMobileBar = false }: SidebarP
         <nav className="flex-1 overflow-y-auto overflow-x-hidden py-2 px-2 space-y-0.5">
           {navItems.map((item) => {
             const isActive =
-              item.href === '/'
-                ? pathname === '/'
-                : pathname.startsWith(item.href)
+              item.href === '/workspace'
+                ? inWorkspace
+                : item.href === '/projects'
+                  ? pathname.startsWith(item.href) && !inWorkspace
+                  : pathname.startsWith(item.href)
             const Icon = item.icon
             return (
               <Link
@@ -376,7 +386,7 @@ export function Sidebar({ collapsed, onToggle, hideMobileBar = false }: SidebarP
             onClick={() => { setNotifOpen(false); closeUploadsPanel() }}
             className={cn(
               'flex flex-1 flex-col items-center justify-center gap-0.5 h-14 text-[11px]',
-              pathname.startsWith('/projects') && !notifOpen && !panelOpen ? 'text-text-primary font-medium' : 'text-text-tertiary',
+              pathname.startsWith('/projects') && !inWorkspace && !notifOpen && !panelOpen ? 'text-text-primary font-medium' : 'text-text-tertiary',
             )}
           >
             <House className="h-5 w-5" />
@@ -392,6 +402,17 @@ export function Sidebar({ collapsed, onToggle, hideMobileBar = false }: SidebarP
           >
             <Search className="h-5 w-5" />
             Search
+          </Link>
+          <Link
+            href="/workspace"
+            onClick={() => { setNotifOpen(false); closeUploadsPanel() }}
+            className={cn(
+              'flex flex-1 flex-col items-center justify-center gap-0.5 h-14 text-[11px]',
+              inWorkspace && !notifOpen && !panelOpen ? 'text-text-primary font-medium' : 'text-text-tertiary',
+            )}
+          >
+            <PenLine className="h-5 w-5" />
+            Workspace
           </Link>
           <button
             type="button"

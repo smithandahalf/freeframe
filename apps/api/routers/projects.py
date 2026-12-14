@@ -1,12 +1,14 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, status, UploadFile, File
 from sqlalchemy.orm import Session
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 import uuid
+from typing import Optional
 from datetime import datetime, timedelta, timezone
 from ..database import get_db
 from ..middleware.auth import get_current_user
 from ..models.user import User, UserStatus
-from ..models.project import Project, ProjectMember, ProjectRole
+from ..models.project import Project, ProjectMember, ProjectRole, ProjectType
 from ..models.asset import Asset
 from ..schemas.project import ProjectCreate, ProjectUpdate, ProjectResponse, ProjectMemberResponse, AddProjectMemberRequest, UpdateProjectMemberRequest
 from ..tasks.email_tasks import send_project_added_email
@@ -147,11 +149,12 @@ def list_projects(
         # claiming another.
         if not is_instance_admin(current_user):
             raise HTTPException(status_code=403, detail="Admin access required")
-        projects = db.query(Project).filter(Project.deleted_at.is_(None)).all()
+        projects = db.query(Project).filter(Project.deleted_at.is_(None), Project.workspace_of.is_(None)).all()
     else:
         # Get projects: user's memberships + all public projects
         projects = db.query(Project).filter(
             Project.deleted_at.is_(None),
+            Project.workspace_of.is_(None),  # workspaces aren't projects (fork)
             or_(
                 Project.id.in_(member_project_ids) if member_project_ids else False,
                 Project.is_public == True,
@@ -195,6 +198,38 @@ def list_projects(
 
     return result
 
+@router.get("/workspace/mine", response_model=Optional[ProjectResponse])
+def my_workspace(
+    create: bool = True,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Your own workspace (fork): made the first time it's asked for. Private
+    to you, outside the projects list, for scripts and titles that don't
+    belong to a project yet."""
+    ws = db.query(Project).filter(Project.workspace_of == current_user.id, Project.deleted_at.is_(None)).first()
+    if not isinstance(ws, Project) and not create:
+        return None
+    if not isinstance(ws, Project):
+        ws = Project(id=uuid.uuid4(), name="My workspace", description="Scripts and titles that aren't in a project yet.",
+                     project_type=ProjectType.personal, created_by=current_user.id, workspace_of=current_user.id,
+                     is_public=False, created_at=datetime.now(timezone.utc))
+        db.add(ws)
+        db.flush()
+        db.add(ProjectMember(project_id=ws.id, user_id=current_user.id, role=ProjectRole.owner))
+        try:
+            db.commit()
+        except IntegrityError:
+            # Two tabs asked at once: the other one made it.
+            db.rollback()
+            ws = db.query(Project).filter(Project.workspace_of == current_user.id).first()
+        db.refresh(ws)
+    resp = ProjectResponse.model_validate(ws)
+    resp.role = ProjectRole.owner
+    resp.is_workspace = True
+    return resp
+
+
 @router.get("/{project_id}", response_model=ProjectResponse)
 def get_project(project_id: uuid.UUID, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     project = _get_project(db, project_id)
@@ -203,6 +238,7 @@ def get_project(project_id: uuid.UUID, db: Session = Depends(get_db), current_us
     member = require_project_visible(db, project_id, current_user, project)
     resp = ProjectResponse.model_validate(project)
     resp.poster_url = _resolve_poster_url(project)
+    resp.is_workspace = isinstance(getattr(project, "workspace_of", None), uuid.UUID)
     # `role` is the caller's own membership. An admin who is not in a private
     # project gets a transient stand-in from the gate, which is not one.
     if is_stored_membership(member):

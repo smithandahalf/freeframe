@@ -13,6 +13,7 @@ import { effectiveProjectRole } from '@/lib/project-role'
 import { useAuthStore } from '@/stores/auth-store'
 import { Button } from '@/components/ui/button'
 import { ProgressLine } from '@/components/shared/progress-line'
+import { CopyToProject } from '@/components/shared/copy-to-project'
 import { readProjectScript, readScreenplayFile, type ScreenplaySummary } from '@/lib/screenplay'
 
 type Member = { user_id: string; role: string }
@@ -22,7 +23,7 @@ export default function ScriptsPage({ params }: { params: Promise<{ id: string }
   const router = useRouter()
   const { user, isSuperAdmin } = useAuthStore()
   const { data: members } = useSWR<Member[]>(`/projects/${projectId}/members`, (k: string) => api.get<Member[]>(k))
-  const { data: project } = useSWR<{ name: string }>(`/projects/${projectId}`, (k: string) => api.get<{ name: string }>(k))
+  const { data: project } = useSWR<{ name: string; is_workspace?: boolean }>(`/projects/${projectId}`, (k: string) => api.get<{ name: string; is_workspace?: boolean }>(k))
   const role = effectiveProjectRole(members?.find((m) => m.user_id === user?.id)?.role, isSuperAdmin) ?? 'viewer'
   const canEdit = role === 'owner' || role === 'editor'
   const key = `/projects/${projectId}/screenplays`
@@ -79,7 +80,7 @@ export default function ScriptsPage({ params }: { params: Promise<{ id: string }
     <div className="absolute inset-0 overflow-auto bg-bg-primary">
       <div className="mx-auto max-w-4xl px-4 py-5 sm:px-6">
         <div className="mb-4 flex flex-wrap items-center gap-2">
-          <Link href={`/projects/${projectId}`} className="inline-flex items-center gap-1.5 text-sm text-text-secondary hover:text-text-primary">
+          <Link href={project?.is_workspace ? '/workspace' : `/projects/${projectId}`} className="inline-flex items-center gap-1.5 text-sm text-text-secondary hover:text-text-primary">
             <ArrowLeft className="h-4 w-4" /> {project?.name ?? 'Project'}
           </Link>
           <div className="flex-1" />
@@ -170,6 +171,14 @@ export default function ScriptsPage({ params }: { params: Promise<{ id: string }
                   {p.updated_at && ` · edited ${new Date(p.updated_at).toLocaleString()}`}
                 </span>
               </Link>
+              <CopyToProject
+                compact
+                currentProjectId={projectId}
+                label={`Copy “${p.title}” to a project`}
+                onCopy={async (pid) => {
+                  await api.post(`/screenplays/${p.id}/copy`, { project_id: pid })
+                }}
+              />
               {canEdit && (
                 <button
                   type="button"

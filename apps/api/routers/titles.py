@@ -185,6 +185,37 @@ def save_version(
     return _version_row(v, cut)
 
 
+class CopyTo(BaseModel):
+    project_id: uuid.UUID
+
+
+@router.post("/projects/{project_id}/titles/copy-to")
+def copy_titles(
+    project_id: uuid.UUID, body: CopyTo,
+    db: Session = Depends(get_db), current_user: User = Depends(get_current_user),
+):
+    """These titles into another project (fork), e.g. from your workspace.
+    A project with no titles yet takes them as its list; one that has some
+    keeps them, and gets these as a saved version to restore if wanted."""
+    from ..models.project import Project
+
+    if body.project_id == project_id:
+        raise HTTPException(status_code=400, detail="That's this project")
+    require_project_role(db, project_id, current_user, ProjectRole.viewer)
+    require_project_role(db, body.project_id, current_user, ProjectRole.editor)
+    src = _list(db, project_id)
+    doc = _check_doc(src.doc if src and src.doc else empty_doc())
+    target = _list(db, body.project_id)
+    if target is None or not any((sec.get("items") or []) for sec in (target.doc or {}).get("sections") or []):
+        apply_titles_save(db, body.project_id, doc, target.rev if target else 0, Who.member(current_user), current_user.id)
+        return {"as": "list"}
+    proj = db.query(Project).filter(Project.id == project_id).first()
+    name = proj.name if isinstance(proj, Project) else "another project"
+    db.add(TitleListVersion(project_id=body.project_id, label=f"From {name}"[:200], doc=doc, created_by=current_user.id))
+    db.commit()
+    return {"as": "version"}
+
+
 def _version(db: Session, project_id: uuid.UUID, version_id: uuid.UUID) -> TitleListVersion:
     v = db.query(TitleListVersion).filter(TitleListVersion.id == version_id).first()
     if v is None or v.project_id != project_id:
