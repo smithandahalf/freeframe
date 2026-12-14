@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Title designer on tracker links (fork): a "Title designer" switch adds a Designer view to the link's titles tab, where people try looks (fonts, sizes, colours, placement, shuffle) on the real credits over black and send them to the team as a saved version ("Suggested by …"); people who may edit can also make them live. Nothing tried there changes the titles until then.
 - Continuity thumbnails and quick look (fork): each placed scene shows a still from the cut; click it to play the scene (2 s either side, previous/next). Editors can pick the thumbnail frame with "Use as the scene's thumbnail" while it plays. Tracker links show the thumbnails too, and play scenes when "Play the cut (music and continuity)" is on.
 - Music cue sheet scene descriptions (fork): a Scene column on every cue, kept across new AAF imports, in the CSV, Excel and FileMaker exports and on tracker links. Where the cut's continuity is built, each cue suggests the scenes it plays over (number, heading and summary): use one, or Fill scenes for all the empty ones.
 - Tracker links can play the cut with the music (fork): a "Play the cut with the music" switch puts a play button on each cue in the link's music tab, playing the cut from 5 seconds before to 5 seconds after.
@@ -503,6 +504,7 @@ Thank you to @jdanna, @Lennart-Pingpong and @sb123sb123 for the pull requests in
 
 ### Fixed
 
+- Transcript search highlights are dark text on amber, readable on any theme (they showed light text on the browser's bright yellow).
 - nas-update.sh (fork): picks its compose files after checking out the new code, so an optional file the update brings (like the sound library's) is used on that same run, not the next.
 - VFX and music quick preview (fork): the bar shows the frame on screen as a block one frame wide, the In mark sits at the start of the shot's first frame and the Out mark at the end of its last (they used to look half a frame off), and clicking the bar lands on a whole frame.
 - CI (fork): the sweep-order database test no longer fails at random (it now lays out the versions table as well as the assets table before checking), and ten lint warnings are gone, leaving room under the warning limit.

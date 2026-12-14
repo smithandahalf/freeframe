@@ -49,6 +49,22 @@ def test_a_breakdown_carries_into_the_cut_continuity():
     assert out["0|12|INT. DINER - NIGHT"] == {"notes": "cut's own", "story_day": "D3"}
 
 
+def test_a_link_suggestion_is_a_version_not_live(client, mock_db, auth_headers, monkeypatch):
+    from apps.api.models.titles import TitleListVersion
+    from apps.api.routers import tracker_links
+
+    link = SimpleNamespace(project_id=uuid.uuid4(), include_titles=True, allow_design=True)
+    me = SimpleNamespace(name="Dana")
+    monkeypatch.setattr(tracker_links, "_viewer", lambda db, t, s: (link, me))
+    monkeypatch.setattr(tracker_links.titles, "_check_doc", lambda d: d)
+    r = client.post("/tl/tok/titles/suggest", json={"doc": {"sections": [], "looks": [], "crawl": {"seconds": 60}}, "note": "warmer"})
+    assert r.status_code == 201, r.text
+    v = next(c.args[0] for c in mock_db.add.call_args_list if isinstance(c.args[0], TitleListVersion))
+    assert v.label == "Suggested by Dana: warmer" and v.project_id == link.project_id
+    link.allow_design = False
+    assert client.post("/tl/tok/titles/suggest", json={"doc": {}}).status_code == 403
+
+
 def test_a_scene_thumbnail_is_a_time(client, mock_db, auth_headers, monkeypatch):
     from apps.api.models.continuity import ContinuityDoc
     from apps.api.routers import continuity

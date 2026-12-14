@@ -236,6 +236,7 @@ function LinkCard({
             {toggle('show_notes', 'Notes and licence status', link.show_notes, 'Editors always see them')}
             {toggle('allow_history', 'Older cuts', link.allow_history, 'Read-only, from the cut history')}
             {toggle('allow_cut', 'Play the cut (music and continuity)', !!link.allow_cut, 'A play button on each music cue and continuity scene, playing that part of the cut. They can scrub the whole cut.')}
+            {toggle('allow_design', 'Title designer', !!link.allow_design, 'The titles tab opens the designer: people try looks and send them to you as a version. Nothing they try goes live.')}
             {toggle('allow_previews', 'Play each VFX shot', link.allow_previews, 'A short clip of each shot with its handles, never the whole cut. Clips are made ahead in the background once the cut’s picture sync is checked (the VFX tracker checks it when you open it after a new AAF).')}
           </div>
         </div>

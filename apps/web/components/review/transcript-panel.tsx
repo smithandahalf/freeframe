@@ -31,7 +31,7 @@ function highlight(text: string, query: string): React.ReactNode {
   return (
     <>
       {text.slice(0, i)}
-      <mark className="bg-accent/30 text-text-primary rounded-sm">{text.slice(i, i + query.length)}</mark>
+      <mark className="rounded-sm bg-amber-300 px-px text-black">{text.slice(i, i + query.length)}</mark>
       {text.slice(i + query.length)}
     </>
   )
