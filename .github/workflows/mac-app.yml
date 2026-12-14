@@ -1,5 +1,5 @@
-# Builds the FreeFrame Mac app (fork, apps/mac) on a GitHub Mac and keeps
-# FreeFrame.dmg as a download on the run's page (Actions › Mac app).
+# Builds the Mac app (Review) (fork, apps/mac) on a GitHub Mac and keeps
+# Review.dmg as a download on the run's page (Actions › Mac app).
 name: Mac app
 
 on:
@@ -24,6 +24,6 @@ jobs:
         run: apps/mac/build.sh "1.0.${{ github.run_number }}"
       - uses: actions/upload-artifact@v4
         with:
-          name: FreeFrame-mac
-          path: apps/mac/build/FreeFrame.dmg
+          name: Review-mac
+          path: apps/mac/build/Review.dmg
           retention-days: 90
