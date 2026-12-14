@@ -5,7 +5,7 @@
 import * as React from 'react'
 import Link from 'next/link'
 import useSWR from 'swr'
-import { Clapperboard, FileText, Library, Lock, PenLine } from 'lucide-react'
+import { AudioLines, Clapperboard, FileText, Library, Lock, PenLine } from 'lucide-react'
 import { api } from '@/lib/api'
 import { useWorkspace } from '@/lib/workspace'
 import type { ScreenplaySummary } from '@/lib/screenplay'
@@ -23,6 +23,7 @@ export default function WorkspacePage() {
     },
     { href: base && `${base}/titles`, icon: Clapperboard, title: 'Titles & credits', text: 'Design titles and credits over black or a still.' },
     { href: '/workspace/music', icon: Library, title: 'Music library', text: 'Music details you keep once and fill into any cue sheet.' },
+    { href: '/sfx', icon: AudioLines, title: 'Sound effects', text: 'Search and preview the sound library; drag sounds out.' },
   ]
   return (
     <div className="absolute inset-0 overflow-y-auto bg-bg-primary">

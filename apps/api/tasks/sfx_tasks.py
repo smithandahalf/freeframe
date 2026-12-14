@@ -1,0 +1,116 @@
+"""Reading the sound effects library into its index (fork).
+
+A scan walks the library folder, reads each new or changed file's format and
+metadata (services/sfx_library.describe) and forgets files that are gone. A
+file whose size and modified time haven't changed isn't read again, so a
+rescan of a big library takes minutes, not hours. Progress is kept in Redis
+for the library page.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import time
+
+from .celery_app import celery_app
+
+log = logging.getLogger(__name__)
+STATUS_KEY = "sfx:scan"
+LOCK_KEY = "sfx:scan:lock"
+BATCH = 300
+
+
+def _redis():
+    import redis
+
+    from ..config import settings
+
+    return redis.Redis.from_url(settings.redis_url, socket_timeout=5)
+
+
+def scan_status() -> dict:
+    try:
+        raw = _redis().get(STATUS_KEY)
+        return json.loads(raw) if raw else {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _set(**kw) -> None:
+    try:
+        r = _redis()
+        cur = json.loads(r.get(STATUS_KEY) or "{}")
+        cur.update(kw)
+        r.set(STATUS_KEY, json.dumps(cur), ex=7 * 86400)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def run_scan(db, root: str, progress=_set) -> dict:
+    """Bring the index in line with the folder. Returns counts."""
+    from ..models.sfx import SfxFile
+    from ..services import sfx_library
+
+    known = {rel: (size, mtime, fid) for rel, size, mtime, fid in
+             db.query(SfxFile.rel_path, SfxFile.size, SfxFile.mtime, SfxFile.id).all()}
+    files = list(sfx_library.walk(root))
+    progress(state="running", total=len(files), done=0, added=0, changed=0, removed=0)
+    added = changed = 0
+    seen: set[str] = set()
+    for i, (full, rel, st) in enumerate(files, 1):
+        seen.add(rel)
+        old = known.get(rel)
+        if old and old[0] == st.st_size and abs(old[1] - st.st_mtime) < 1:
+            pass
+        else:
+            try:
+                info = sfx_library.describe(full, rel)
+            except Exception as e:  # noqa: BLE001 - one bad file doesn't stop the scan
+                log.warning("sfx: couldn't read %s: %s", rel, e)
+                info = {"name": os.path.basename(rel).rpartition(".")[0], "ext": rel.rpartition(".")[2].lower(),
+                        "library": rel.split("/")[0] if "/" in rel else "", "folder": ""}
+            if old:
+                row = db.get(SfxFile, old[2])
+                for k, v in info.items():
+                    setattr(row, k, v)
+                row.size, row.mtime, row.peaks = st.st_size, st.st_mtime, None
+                changed += 1
+            else:
+                db.add(SfxFile(rel_path=rel[:2000], size=st.st_size, mtime=st.st_mtime, **info))
+                added += 1
+        if i % BATCH == 0:
+            db.commit()
+            progress(done=i, added=added, changed=changed)
+    gone = [fid for rel, (_s, _m, fid) in known.items() if rel not in seen]
+    for k in range(0, len(gone), 1000):
+        db.query(SfxFile).filter(SfxFile.id.in_(gone[k:k + 1000])).delete(synchronize_session=False)
+    db.commit()
+    counts = {"total": len(files), "done": len(files), "added": added, "changed": changed, "removed": len(gone)}
+    progress(state="done", finished_at=time.time(), **counts)
+    return counts
+
+
+@celery_app.task(name="scan_sfx_library")
+def scan_sfx_library() -> dict:
+    from ..config import settings
+    from ..database import SessionLocal
+
+    root = settings.sfx_library_path
+    if not root or not os.path.isdir(root):
+        _set(state="failed", error="The sound library folder isn't mounted on the server")
+        return {}
+    r = _redis()
+    if not r.set(LOCK_KEY, "1", nx=True, ex=6 * 3600):
+        return {}  # one scan at a time
+    _set(state="running", started_at=time.time(), error=None, finished_at=None)
+    db = SessionLocal()
+    try:
+        return run_scan(db, root)
+    except Exception as e:  # noqa: BLE001
+        log.exception("sfx scan failed")
+        _set(state="failed", error=str(e)[:300])
+        return {}
+    finally:
+        db.close()
+        r.delete(LOCK_KEY)

@@ -145,6 +145,9 @@ class Settings(BaseSettings):
     # available" compares the running version against.
     update_repo: str = "smithandahalf/freeframe"
     update_branch: str = "main"
+    # The sound effects library (fork): a folder of sound files, mounted
+    # read-only (docker-compose.sfx.yml, from SFX_LIBRARY_HOST on the NAS).
+    sfx_library_path: str = "/sfx"
 
     # Speech-to-text (fork). Transcription runs on a separate Whisper worker
     # (workers/transcriber, on the Mac Studio) that consumes `transcription_queue`.
