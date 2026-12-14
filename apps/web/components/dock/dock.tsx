@@ -10,11 +10,12 @@
  */
 import * as React from 'react'
 import { usePathname, useRouter } from 'next/navigation'
-import { AudioLines, ChevronDown, Maximize2, MessagesSquare, PictureInPicture2, X } from 'lucide-react'
+import { AudioLines, MessagesSquare } from 'lucide-react'
 import { ChatPanel } from '@/components/chat/chat-panel'
 import { SfxPanel } from '@/components/sfx/sfx-panel'
 import { useChatChannels } from '@/lib/chat'
 import { cn } from '@/lib/utils'
+import { ViewButtons } from '@/components/dock/view-buttons'
 import { KEY, load, type DockState, type Name, type Rect } from '@/lib/dock-state'
 
 const MINI = { chat: { w: 360, h: 520 }, sfx: { w: 420, h: 560 } }
@@ -145,6 +146,9 @@ function Panel({
   const [rect, setRect] = React.useState<Rect | null>(null)
   const live = rect ?? (isWindow ? fit(state.rect) : null)
   const drag = React.useRef<{ kind: 'move' | 'size'; x: number; y: number; start: Rect } | null>(null)
+  // The size/place being dragged to, read when the drag ends (state from the
+  // last render could be a step behind, and the window would jump back).
+  const latest = React.useRef<Rect | null>(null)
 
   const begin = (kind: 'move' | 'size') => (e: React.PointerEvent) => {
     if (!isWindow || !live) return
@@ -155,13 +159,21 @@ function Panel({
   const moving = (e: React.PointerEvent) => {
     const d = drag.current
     if (!d) return
+    // The button was let go somewhere we didn't hear about: stop, don't follow.
+    if (e.buttons === 0) {
+      end()
+      return
+    }
     const dx = e.clientX - d.x
     const dy = e.clientY - d.y
-    setRect(fit(d.kind === 'move' ? { ...d.start, x: d.start.x + dx, y: d.start.y + dy } : { ...d.start, w: d.start.w + dx, h: d.start.h + dy }))
+    const next = fit(d.kind === 'move' ? { ...d.start, x: d.start.x + dx, y: d.start.y + dy } : { ...d.start, w: d.start.w + dx, h: d.start.h + dy })
+    latest.current = next
+    setRect(next)
   }
-  const end = () => {
-    if (drag.current && rect) onChange({ rect })
+  function end() {
+    if (drag.current && latest.current) onChange({ rect: latest.current })
     drag.current = null
+    latest.current = null
     setRect(null)
   }
 
@@ -181,41 +193,23 @@ function Panel({
         onPointerDown={begin('move')}
         onPointerMove={moving}
         onPointerUp={end}
+        onPointerCancel={end}
+        onLostPointerCapture={end}
         onDoubleClick={() => onChange({ mode: isWindow ? 'mini' : 'window' })}
         className={cn('flex shrink-0 items-center gap-1.5 border-b border-border bg-bg-secondary px-2.5 py-1.5', isWindow && 'cursor-move select-none')}
       >
         <span className="text-text-tertiary">{icon}</span>
         <span className="flex-1 truncate text-xs font-semibold text-text-primary">{title}</span>
-        <button
-          type="button"
-          title={isWindow ? 'Back to the corner' : 'Window you can move and resize'}
-          aria-label={isWindow ? 'Back to the corner' : 'Pop out to a window'}
-          onClick={() => onChange({ mode: isWindow ? 'mini' : 'window' })}
-          className="rounded p-1 text-text-tertiary hover:bg-bg-hover hover:text-text-primary"
-        >
-          <PictureInPicture2 className="h-3.5 w-3.5" />
-        </button>
-        <button
-          type="button"
-          title="Full page"
-          aria-label="Full page"
-          onClick={() => {
-            onChange({ mode: 'closed' })
-            router.push(fullHref)
+        <ViewButtons
+          view={isWindow ? 'window' : 'mini'}
+          onView={(v) => {
+            if (v === 'full') {
+              onChange({ mode: 'closed' })
+              router.push(fullHref)
+            } else onChange({ mode: v })
           }}
-          className="rounded p-1 text-text-tertiary hover:bg-bg-hover hover:text-text-primary"
-        >
-          <Maximize2 className="h-3.5 w-3.5" />
-        </button>
-        <button
-          type="button"
-          title="Minimise to the corner"
-          aria-label="Minimise"
-          onClick={() => onChange({ mode: 'closed' })}
-          className="rounded p-1 text-text-tertiary hover:bg-bg-hover hover:text-text-primary"
-        >
-          {isWindow ? <X className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-        </button>
+          onHide={() => onChange({ mode: 'closed' })}
+        />
       </div>
       <div className="relative min-h-0 flex-1">{children}</div>
       {isWindow && (
@@ -224,6 +218,8 @@ function Panel({
           onPointerDown={begin('size')}
           onPointerMove={moving}
           onPointerUp={end}
+          onPointerCancel={end}
+          onLostPointerCapture={end}
           className="absolute bottom-0 right-0 h-4 w-4 cursor-nwse-resize"
           style={{ background: 'linear-gradient(135deg, transparent 50%, rgba(255,255,255,0.25) 50%)' }}
         />
