@@ -476,7 +476,9 @@ function Player({ item, onNext, onPrev, onFavorite, compact, scope }: {
         preload="auto"
         onPlay={() => setPlaying(true)}
         onPause={() => setPlaying(false)}
-        onLoadedMetadata={(e) => setDur(e.currentTarget.duration || item.duration || 0)}
+        // AIFF and the like are converted as they play, so the browser can't
+        // tell how long they are (Infinity): the index knows.
+        onLoadedMetadata={(e) => setDur(Number.isFinite(e.currentTarget.duration) && e.currentTarget.duration > 0 ? e.currentTarget.duration : item.duration ?? 0)}
       />
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" onClick={toggle} aria-label={playing ? 'Pause' : 'Play'} className="flex h-9 w-9 items-center justify-center rounded-full bg-accent text-text-inverse">
