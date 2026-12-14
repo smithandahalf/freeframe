@@ -15,7 +15,7 @@ import uuid
 from typing import Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -163,6 +163,38 @@ def _clean(name: str) -> str:
     return re.sub(r"[^\w .-]+", "_", name).strip() or "sound"
 
 
+CONVERTED = os.path.join(tempfile.gettempdir(), "sfx-play")
+
+
+def _converted(f, path: str) -> Optional[str]:
+    """A WAV copy of a sound the browser can't play, made once and kept a day."""
+    import subprocess
+
+    os.makedirs(CONVERTED, exist_ok=True)
+    out = os.path.join(CONVERTED, f"{f.id}-{int(f.mtime or 0)}.wav")
+    if os.path.exists(out):
+        return out
+    now = time.time()
+    for n in os.listdir(CONVERTED):  # tidy: copies not played for a day
+        try:
+            if now - os.path.getatime(os.path.join(CONVERTED, n)) > 86400:
+                os.unlink(os.path.join(CONVERTED, n))
+        except OSError:
+            pass
+    tmp = out + f".{os.getpid()}.part"
+    try:
+        r = subprocess.run(["ffmpeg", "-v", "quiet", "-y", "-i", path, "-map", "0:a:0", "-c:a", "pcm_s24le" if (f.bits or 16) > 16 else "pcm_s16le",
+                            "-f", "wav", tmp], timeout=120)
+    except (subprocess.SubprocessError, OSError):
+        r = None
+    if not r or r.returncode != 0 or not os.path.exists(tmp):
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        return None
+    os.replace(tmp, out)
+    return out
+
+
 @router.get("/sfx/files/{file_id}/audio")
 def audio(
     file_id: uuid.UUID,
@@ -172,6 +204,7 @@ def audio(
     start: Optional[float] = Query(None, ge=0),
     end: Optional[float] = Query(None, ge=0),
     dl: bool = False,
+    raw: bool = False,
     db: Session = Depends(get_db),
 ):
     """The sound: to play (converted for the browser when it can't play the
@@ -194,18 +227,14 @@ def audio(
     if f.ext in sfx_library.PLAYABLE:
         return FileResponse(path, media_type=MIME.get(f.ext, "audio/wav"),
                             headers={"Cache-Control": "private, max-age=3600"})
-    # AIFF, CAF and the like: a browser can't play them, so convert as it plays.
-    import subprocess
-
-    proc = subprocess.Popen(["ffmpeg", "-v", "quiet", "-i", path, "-f", "wav", "-c:a", "pcm_s16le", "-"],
-                            stdout=subprocess.PIPE)
-
-    def gen():
-        try:
-            while chunk := proc.stdout.read(64 * 1024):
-                yield chunk
-        finally:
-            proc.kill()
-
-    return StreamingResponse(gen(), media_type="audio/wav")
+    if raw:
+        # The browser said it can play this format itself (Safari: AIFF, CAF).
+        return FileResponse(path, media_type=MIME.get(f.ext, "application/octet-stream"),
+                            headers={"Cache-Control": "private, max-age=3600"})
+    # AIFF, CAF and the like in a browser that can't play them: the same sound
+    # as a WAV (a quick rewrap for PCM), kept a while so it can be scrubbed.
+    out = _converted(f, path)
+    if not out:
+        raise HTTPException(status_code=500, detail="Couldn't open that sound")
+    return FileResponse(out, media_type="audio/wav", headers={"Cache-Control": "private, max-age=3600"})
 
