@@ -9,9 +9,10 @@
 import * as React from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import useSWR from 'swr'
-import { ChevronLeft, ChevronRight, ExternalLink, FileText, Loader2, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, ExternalLink, FileText, Loader2, Maximize, Pause, Play, Volume2, VolumeX, X } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import { useVideoPlayer } from '@/hooks/use-video-player'
+import { HoverFrame } from '@/components/editorial/hover-frame'
 import type { AssetResponse } from '@/types'
 import { cn } from '@/lib/utils'
 import { zoomStyle, type ZoomOrigin } from '@/lib/zoom-origin'
@@ -179,10 +180,94 @@ function VideoBody({ src }: { src: string }) {
     else v.addEventListener('canplay', go, { once: true })
     return () => v.removeEventListener('canplay', go)
   }, [videoRef, src])
+  // Our own bar (fork): hover shows the frame there, press and drag scrubs.
+  const [now, setNow] = React.useState(0)
+  const [dur, setDur] = React.useState(0)
+  const [paused, setPaused] = React.useState(true)
+  const [muted, setMuted] = React.useState(false)
+  const [hover, setHover] = React.useState<{ t: number; pct: number } | null>(null)
+  const scrubbing = React.useRef(false)
+  const box = React.useRef<HTMLDivElement>(null)
+  React.useEffect(() => {
+    const v = videoRef.current
+    if (!v) return
+    const tick = () => setNow(v.currentTime)
+    const meta = () => setDur(Number.isFinite(v.duration) ? v.duration : 0)
+    const play = () => setPaused(false)
+    const pause = () => setPaused(true)
+    const vol = () => setMuted(v.muted)
+    v.addEventListener('timeupdate', tick)
+    v.addEventListener('seeked', tick)
+    v.addEventListener('loadedmetadata', meta)
+    v.addEventListener('durationchange', meta)
+    v.addEventListener('play', play)
+    v.addEventListener('pause', pause)
+    v.addEventListener('volumechange', vol)
+    return () => {
+      v.removeEventListener('timeupdate', tick)
+      v.removeEventListener('seeked', tick)
+      v.removeEventListener('loadedmetadata', meta)
+      v.removeEventListener('durationchange', meta)
+      v.removeEventListener('play', play)
+      v.removeEventListener('pause', pause)
+      v.removeEventListener('volumechange', vol)
+    }
+  }, [videoRef, src])
+  const toggle = () => {
+    const v = videoRef.current
+    if (!v) return
+    if (v.paused) void v.play().catch(() => {})
+    else v.pause()
+  }
+  const at = (e: React.PointerEvent<HTMLDivElement>) => {
+    const r = e.currentTarget.getBoundingClientRect()
+    const p = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width))
+    return { p, t: p * dur }
+  }
+  const clock = (t: number) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`
+  const btn = 'inline-flex h-8 w-8 items-center justify-center rounded-md text-white/80 hover:bg-white/10 hover:text-white'
   return (
-    <div className="relative bg-black">
-      <video ref={videoRef} playsInline controls className="max-h-[82vh] w-full" />
+    <div ref={box} className="relative bg-black">
+      <video ref={videoRef} playsInline onClick={toggle} className="max-h-[78vh] w-full cursor-pointer" />
       {player.isLoading && <Loader2 className="pointer-events-none absolute left-1/2 top-1/2 h-6 w-6 -translate-x-1/2 -translate-y-1/2 animate-spin text-white/60" />}
+      <div
+        className="relative h-1.5 cursor-pointer touch-none bg-white/15 before:absolute before:-inset-y-2 before:inset-x-0 before:content-['']"
+        onPointerMove={(e) => {
+          const { p, t } = at(e)
+          setHover(scrubbing.current ? null : { t, pct: p * 100 })
+          if (scrubbing.current && e.buttons && videoRef.current) videoRef.current.currentTime = t
+        }}
+        onPointerLeave={() => setHover(null)}
+        onPointerDown={(e) => {
+          e.currentTarget.setPointerCapture(e.pointerId)
+          scrubbing.current = true
+          setHover(null)
+          const { t } = at(e)
+          if (videoRef.current) videoRef.current.currentTime = t
+        }}
+        onPointerUp={() => {
+          scrubbing.current = false
+        }}
+        onPointerCancel={() => {
+          scrubbing.current = false
+        }}
+      >
+        <HoverFrame src={src} time={hover?.t ?? null} pct={hover?.pct ?? 0} />
+        <div className="absolute inset-y-0 left-0 bg-accent" style={{ width: `${dur ? (now / dur) * 100 : 0}%` }} />
+      </div>
+      <div className="flex items-center gap-1 px-2 py-1">
+        <button type="button" className={btn} onClick={toggle} aria-label={paused ? 'Play' : 'Pause'}>
+          {paused ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
+        </button>
+        <span className="font-mono text-xs text-white/70">{clock(now)} / {clock(dur)}</span>
+        <span className="flex-1" />
+        <button type="button" className={btn} aria-label={muted ? 'Unmute' : 'Mute'} onClick={() => videoRef.current && (videoRef.current.muted = !videoRef.current.muted)}>
+          {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+        </button>
+        <button type="button" className={btn} aria-label="Full screen" onClick={() => void box.current?.requestFullscreen?.().catch(() => {})}>
+          <Maximize className="h-4 w-4" />
+        </button>
+      </div>
     </div>
   )
 }

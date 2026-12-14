@@ -16,6 +16,7 @@ import { api } from '@/lib/api'
 import { useVideoPlayer } from '@/hooks/use-video-player'
 import { cn } from '@/lib/utils'
 import { timecode } from '@/lib/cue-sheet'
+import { HoverFrame } from '@/components/editorial/hover-frame'
 import { zoomStyle, type ZoomOrigin } from '@/lib/zoom-origin'
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
@@ -312,6 +313,14 @@ export function ShotPreview({
       return !v
     })
   }
+  const [hover, setHover] = React.useState<{ t: number; pct: number } | null>(null)
+  const scrubbing = React.useRef(false)
+  const seekBar = (t: number) => {
+    const v = videoRef.current
+    if (!v) return
+    v.currentTime = t
+    v.style.opacity = '1'
+  }
   const exSec = extraFrames * f1
   // The bar starts on a frame edge: `start` is half a frame into the first
   // frame shown (playback parks on frame middles).
@@ -377,17 +386,41 @@ export function ShotPreview({
             )}
           </div>
           <div
-            className="relative h-1.5 cursor-pointer bg-white/10"
-            onClick={(e) => {
-              const v = videoRef.current
-              if (!v) return
+            className="group/bar relative h-1.5 cursor-pointer touch-none bg-white/10 before:absolute before:-inset-y-2 before:inset-x-0 before:content-['']"
+            // Hover: the frame under the pointer, small, above the bar.
+            // Press and drag: scrub the picture itself, frame by frame.
+            onPointerMove={(e) => {
               const r = e.currentTarget.getBoundingClientRect()
-              v.pause()
+              const p = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width))
+              const t = Math.max(0, frameStartAt(viewStart + p * viewLength) + f1 / 2)
+              setHover(scrubbing.current ? null : { t, pct: p * 100 })
+              if (scrubbing.current && e.buttons) seekBar(t)
+            }}
+            onPointerLeave={() => setHover(null)}
+            onPointerDown={(e) => {
+              e.currentTarget.setPointerCapture(e.pointerId)
+              scrubbing.current = true
+              const r = e.currentTarget.getBoundingClientRect()
+              const p = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width))
+              videoRef.current?.pause()
+              setHover(null)
               // Onto the middle of the frame clicked, like stepping does.
-              v.currentTime = Math.max(0, frameStartAt(viewStart + ((e.clientX - r.left) / r.width) * viewLength) + f1 / 2)
-              v.style.opacity = '1'
+              seekBar(Math.max(0, frameStartAt(viewStart + p * viewLength) + f1 / 2))
+            }}
+            onPointerUp={() => {
+              scrubbing.current = false
+            }}
+            onPointerCancel={() => {
+              scrubbing.current = false
             }}
           >
+            <HoverFrame
+              src={src}
+              time={hover?.t ?? null}
+              pct={hover?.pct ?? 0}
+              fps={fps}
+              label={hover && recordIn !== undefined ? timecode(recordIn + Math.round((hover.t - shot.start) / f1), Math.round(fps || 24)) : undefined}
+            />
             {extraFrames > 0 && (
               <>
                 <div className="absolute inset-y-0 left-0 bg-amber-500/25" style={{ width: `${((barStart - viewStart) / viewLength) * 100}%` }} />
