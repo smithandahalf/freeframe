@@ -20,6 +20,14 @@ import { DockButton } from '@/components/dock/dock-button'
 type Page = { total: number; items: SfxItem[] }
 const PAGE = 100
 
+// Formats a browser may play as they are (Safari: AIFF and CAF). Where it
+// can, the original is sent; otherwise the server sends a WAV of it.
+const NATIVE: Record<string, string> = { aif: 'audio/aiff', aiff: 'audio/aiff', aifc: 'audio/aiff', caf: 'audio/x-caf', w64: 'audio/x-w64' }
+function playUrl(audio: string, ext: string, a: HTMLAudioElement): string {
+  const mime = NATIVE[(ext || '').toLowerCase()]
+  return mime && a.canPlayType(mime) ? `${audio}&raw=1` : audio
+}
+
 export function SfxPanel({ compact = false }: {
   /** A small floating window: filters in a row, keys only while it has focus. */
   compact?: boolean
@@ -351,10 +359,12 @@ function Player({ item, onNext, onPrev, onFavorite, compact, scope }: {
   }, [region, loop])
 
   // Play as soon as a sound is picked, like Soundly.
+  const audioUrl = item.audio
+  const ext = item.ext
   React.useEffect(() => {
     const a = audioRef.current
     if (!a) return
-    a.src = apiHref(item.audio)
+    a.src = apiHref(playUrl(audioUrl, ext, a))
     void a.play().catch(() => {})
     let raf = 0
     const tick = () => {
@@ -371,7 +381,7 @@ function Player({ item, onNext, onPrev, onFavorite, compact, scope }: {
       cancelAnimationFrame(raf)
       a.pause()
     }
-  }, [item.audio])
+  }, [audioUrl, ext])
 
   React.useEffect(() => {
     const a = audioRef.current
