@@ -58,9 +58,11 @@ export function fileName(item: SfxItem, region?: { start: number; end: number } 
 /** "0:04.2", "1:12" */
 export function length(seconds: number | null): string {
   if (seconds === null || !Number.isFinite(seconds)) return ''
-  const m = Math.floor(seconds / 60)
-  const s = seconds - m * 60
-  return seconds < 60 ? `0:${s.toFixed(1).padStart(4, '0')}` : `${m}:${String(Math.floor(s)).padStart(2, '0')}`
+  // Tenths under a minute (59.97 s shows as 1:00, not 0:60.0).
+  const r = seconds < 59.95 ? Math.round(seconds * 10) / 10 : Math.floor(seconds)
+  const m = Math.floor(r / 60)
+  const s = r - m * 60
+  return r < 60 ? `0:${s.toFixed(1).padStart(4, '0')}` : `${m}:${String(Math.floor(s)).padStart(2, '0')}`
 }
 
 export function format(item: SfxItem): string {

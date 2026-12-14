@@ -10,8 +10,7 @@ import * as React from 'react'
 import useSWR from 'swr'
 import useSWRInfinite from 'swr/infinite'
 import {
-  AudioLines, Download, FolderOpen, GripVertical, Pause, Play, RefreshCw, Repeat, Search, Star, X,
-} from 'lucide-react'
+  AudioLines, Download, FolderOpen, GripVertical, Pause, Play, RefreshCw, Repeat, Search, Star, X, Volume2, VolumeX } from 'lucide-react'
 import { api } from '@/lib/api'
 import { apiHref, fileHref, fileName, format, length, macRoot, setMacRoot, type SfxItem, type SfxStatus } from '@/lib/sfx'
 import { cn } from '@/lib/utils'
@@ -299,7 +298,8 @@ function Row({ item, active, onPick, onFavorite, compact }: { item: SfxItem; act
         if (e.key === 'Enter') onPick()
       }}
       className={cn(
-        'group flex cursor-default items-center gap-3 border-b border-border/60 px-3 py-2 sm:px-4',
+        // No focus box: the highlight already shows which sound is picked.
+        'group flex cursor-default items-center gap-3 border-b border-border/60 px-3 py-2 outline-none focus:outline-none focus-visible:outline-none sm:px-4',
         active ? 'bg-white/[0.06]' : 'hover:bg-white/[0.03]',
       )}
     >
@@ -369,6 +369,23 @@ function Player({ item, onNext, onPrev, onFavorite, compact, scope }: {
   const [region, setRegion] = React.useState<{ start: number; end: number } | null>(null)
   const [loop, setLoop] = React.useState(false)
   const [semis, setSemis] = React.useState(0)
+  // Preview volume, kept per browser; files you drag or download are untouched.
+  const [volume, setVolume] = React.useState(1)
+  React.useEffect(() => {
+    const t = setTimeout(() => {
+      try {
+        const v = Number(window.localStorage.getItem('ff-sfx-volume'))
+        if (window.localStorage.getItem('ff-sfx-volume') !== null && v >= 0 && v <= 1) setVolume(v)
+      } catch {
+        // not kept
+      }
+    }, 0)
+    return () => clearTimeout(t)
+  }, [])
+  React.useEffect(() => {
+    const a = audioRef.current
+    if (a) a.volume = volume
+  }, [volume])
   const [note, setNote] = React.useState<string | null>(null)
   const drag = React.useRef<{ from: number } | null>(null)
   const regionRef = React.useRef(region)
@@ -459,6 +476,15 @@ function Player({ item, onNext, onPrev, onFavorite, compact, scope }: {
     g.fillStyle = '#fff'
     g.fillRect(Math.min(w - 1, played), 0, 1, h)
   }, [wave, at, dur, region])
+
+  const changeVolume = (v: number) => {
+    setVolume(v)
+    try {
+      window.localStorage.setItem('ff-sfx-volume', String(v))
+    } catch {
+      // not kept
+    }
+  }
 
   const toggle = () => {
     const a = audioRef.current
@@ -586,6 +612,21 @@ function Player({ item, onNext, onPrev, onFavorite, compact, scope }: {
         <button type="button" onClick={() => setLoop((v) => !v)} className={cn('inline-flex items-center gap-1 rounded-md px-2 py-1.5', loop ? 'bg-accent/15 text-accent' : 'text-text-secondary hover:bg-bg-hover')}>
           <Repeat className="h-3.5 w-3.5" /> Loop
         </button>
+        <label className="inline-flex items-center gap-1.5 px-2 text-text-secondary" title="Preview volume. The file you drag or download is unchanged.">
+          <button
+            type="button"
+            aria-label={volume ? 'Mute' : 'Unmute'}
+            onClick={(e) => {
+              e.preventDefault()
+              changeVolume(volume ? 0 : 1)
+            }}
+            className="rounded p-0.5 hover:bg-bg-hover hover:text-text-primary"
+          >
+            {volume ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
+          </button>
+          <input type="range" min={0} max={1} step={0.01} value={volume} onChange={(e) => changeVolume(Number(e.target.value))} aria-label="Preview volume" className="w-24 accent-[var(--accent,#6366f1)]" />
+          <span className="w-9 font-mono">{Math.round(volume * 100)}%</span>
+        </label>
         <label className="inline-flex items-center gap-1.5 px-2 text-text-secondary" title="Pitch while previewing (faster is higher). The file you drag is unchanged.">
           Pitch
           <input type="range" min={-12} max={12} step={1} value={semis} onChange={(e) => setSemis(Number(e.target.value))} className="w-24 accent-[var(--accent,#6366f1)]" />

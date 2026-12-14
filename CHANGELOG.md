@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Sound effects: a preview volume slider with mute, remembered per browser. It only changes what you hear; files you drag or download are untouched.
 - Music cue thumbnails (fork): each cue shows a still from the cut (a second in, or a frame you pick with "Use as the cue's thumbnail" in its quick look), on the cue sheet and on tracker links. On links, cues now highlight when clicked like the VFX tracker, ↑/↓ move, and Space (or double-click) opens the quick look.
 - Sound effects scan progress (fork): a progress bar with files read and the percentage while the library is read, sounds appearing as they're found, and a clear message when nothing was found or folders couldn't be opened (permissions).
 - Dock from the full page (fork): Chat and Sound effects pages have a Dock button that takes you back to where you were with them as a pop-up in the corner.
@@ -507,6 +508,7 @@ Thank you to @jdanna, @Lennart-Pingpong and @sb123sb123 for the pull requests in
 
 ### Fixed
 
+- Sound effects: no blue focus box on a sound after Space; lengths just under a minute show as 1:00, not 0:60.0.
 - Sound effects: very long AIFFs (over 500 MB, hours of audio) start straight away; they're converted as they play, and clicking the waveform plays from there, instead of being copied whole first.
 - Sound effects: AIFF and CAF play as they are in browsers that can (Safari); elsewhere the server makes a WAV copy once (kept a day) so the sound starts quickly, shows its length and can be scrubbed.
 - Sound effects: the playhead didn't move over the waveform for AIFF and other converted files.
