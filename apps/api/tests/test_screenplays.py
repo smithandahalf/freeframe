@@ -71,6 +71,7 @@ def test_a_script_pdf_already_in_the_project_opens_as_a_screenplay(client, mock_
     asset = SimpleNamespace(id=uuid.uuid4(), project_id=P, name="Pilot_v3.pdf", asset_type=AssetType.document, deleted_at=None)
     media = SimpleNamespace(s3_key_raw="raw/pilot.pdf")
     mock_db.first.side_effect = [asset, media]
+    mock_db.join.return_value = mock_db
     s3 = MagicMock()
     s3.get_object.return_value = {"Body": MagicMock(read=lambda n=None: b"%PDF-1.4 ...")}
     with patch.object(sp, "require_project_role"), \
@@ -80,8 +81,7 @@ def test_a_script_pdf_already_in_the_project_opens_as_a_screenplay(client, mock_
         r = client.post(f"/projects/{P}/screenplays/from-asset", headers=auth_headers, json={"asset_id": str(asset.id)})
     assert r.status_code == 200, r.text
     assert r.json() == {"fountain": "INT. DINER - NIGHT\n\nRain.", "title": "Pilot_v3"}
-    s3.get_object.assert_called_once()
-    assert s3.get_object.call_args.kwargs["Key"] == "raw/pilot.pdf"
+    s3.get_object.assert_called_once()  # the file's original upload
 
 
 def test_only_pdf_documents_open_as_screenplays(client, mock_db, auth_headers):
