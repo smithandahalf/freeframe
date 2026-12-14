@@ -1,0 +1,29 @@
+# Builds the FreeFrame Mac app (fork, apps/mac) on a GitHub Mac and keeps
+# FreeFrame.dmg as a download on the run's page (Actions › Mac app).
+name: Mac app
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["apps/mac/**", ".github/workflows/mac-app.yml"]
+  pull_request:
+    paths: ["apps/mac/**", ".github/workflows/mac-app.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Mac app
+    runs-on: macos-14
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: apps/mac/build.sh "1.0.${{ github.run_number }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FreeFrame-mac
+          path: apps/mac/build/FreeFrame.dmg
+          retention-days: 90
