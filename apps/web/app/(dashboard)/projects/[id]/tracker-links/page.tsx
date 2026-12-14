@@ -189,7 +189,7 @@ function LinkCard({
         <Link2 className="h-4 w-4 text-text-tertiary" />
         <input value={title} onChange={(e) => setTitle(e.target.value)} onBlur={() => title.trim() && title !== link.title && onChange({ title: title.trim() })}
           className="min-w-0 flex-1 rounded-md border border-transparent bg-transparent px-2 py-1 text-sm font-semibold text-text-primary outline-none hover:border-border focus:border-accent" />
-        <LinkStatus on={link.enabled} compact />
+        <LinkStatus on={link.enabled} password={link.has_password} />
         <button type="button" onClick={() => { void navigator.clipboard.writeText(url); setCopied(true); setTimeout(() => setCopied(false), 1500) }}
           className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-text-inverse">
           {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />} {copied ? 'Copied' : 'Copy link'}
@@ -203,7 +203,6 @@ function LinkCard({
         <div className="mt-3 grid gap-5 sm:grid-cols-3">
           {/* Access: whether it opens, with what, and who may edit. */}
           <div className="space-y-2">
-            <LinkStatus on={link.enabled} password={link.has_password} />
             {toggle('enabled', 'Link is on', link.enabled)}
             <form onSubmit={(e) => { e.preventDefault(); onChange({ password: pw }); setPw('') }} className="flex gap-1.5">
               <input value={pw} onChange={(e) => setPw(e.target.value)} type="password" placeholder={link.has_password ? 'Password set · change' : 'Password to open (optional)'}
@@ -245,17 +244,18 @@ function LinkCard({
 }
 
 /** Whether the link opens: hard to miss, unlike a checkbox. */
-function LinkStatus({ on, compact = false, password = false }: { on: boolean; compact?: boolean; password?: boolean }) {
+function LinkStatus({ on, password = false }: { on: boolean; password?: boolean }) {
   return (
     <span
+      title={on ? (password ? 'Opens with the link and its password' : 'Anyone with the link can open it') : 'The link doesn’t open'}
       className={cn(
         'inline-flex items-center gap-1.5 rounded-full font-medium',
-        compact ? 'px-2 py-0.5 text-[11px]' : 'px-2.5 py-1 text-xs',
+        'px-2 py-0.5 text-[11px]',
         on ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30' : 'bg-white/5 text-text-tertiary ring-1 ring-white/10',
       )}
     >
       <span className={cn('h-1.5 w-1.5 rounded-full', on ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.9)]' : 'bg-text-tertiary')} />
-      {on ? (compact ? 'Live' : password ? 'Live: opens with the link and its password' : 'Live: anyone with the link can open it') : compact ? 'Off' : 'Off: the link doesn’t open'}
+      {on ? (password ? 'Live · password' : 'Live') : 'Off'}
     </span>
   )
 }
