@@ -19,6 +19,10 @@ from .celery_app import celery_app
 log = logging.getLogger(__name__)
 STATUS_KEY = "sfx:scan"
 LOCK_KEY = "sfx:scan:lock"
+STOP_KEY = "sfx:scan:stop"
+# A running scan renews these every few seconds, so one whose worker died
+# (an update restarts it) stops holding the library within two minutes.
+LOCK_TTL = 120
 # Files read at once, and files written to the index per commit.
 READERS = int(os.environ.get("SFX_SCAN_READERS", "8"))
 CHUNK = 200
@@ -50,7 +54,7 @@ def _set(**kw) -> None:
         pass
 
 
-def run_scan(db, root: str, progress=_set) -> dict:
+def run_scan(db, root: str, progress=_set, stop=lambda: False) -> dict:
     """Bring the index in line with the folder. Returns counts."""
     from ..models.sfx import SfxFile
     from ..services import sfx_library
@@ -85,6 +89,12 @@ def run_scan(db, root: str, progress=_set) -> dict:
     done = 0
     with ThreadPoolExecutor(max_workers=READERS) as pool:
         for c in range(0, len(files), CHUNK):
+            if stop():
+                # Keep what's been read; files not reached aren't forgotten.
+                db.commit()
+                counts = {"total": len(files), "done": c, "added": added, "changed": changed, "removed": 0}
+                progress(state="stopped", finished_at=time.time(), **counts)
+                return counts
             chunk = files[c:c + CHUNK]
             todo = []
             for full, rel, st in chunk:
@@ -131,12 +141,29 @@ def scan_sfx_library() -> dict:
         _set(state="failed", error="The sound library folder isn't mounted on the server")
         return {}
     r = _redis()
-    if not r.set(LOCK_KEY, "1", nx=True, ex=6 * 3600):
-        return {}  # one scan at a time
+    # A rescan asked for while one runs: that one is told to stop, and this
+    # one starts as soon as it has (or its lock runs out).
+    deadline = time.time() + LOCK_TTL + 30
+    while not r.set(LOCK_KEY, "1", nx=True, ex=LOCK_TTL):
+        if time.time() > deadline:
+            return {}
+        time.sleep(2)
+    r.delete(STOP_KEY)
     _set(state="running", started_at=time.time(), error=None, finished_at=None)
+
+    def progress(**kw):
+        r.expire(LOCK_KEY, LOCK_TTL)
+        _set(**kw)
+
+    def stop() -> bool:
+        try:
+            return bool(r.exists(STOP_KEY))
+        except Exception:  # noqa: BLE001
+            return False
+
     db = SessionLocal()
     try:
-        return run_scan(db, root)
+        return run_scan(db, root, progress=progress, stop=stop)
     except Exception as e:  # noqa: BLE001
         log.exception("sfx scan failed")
         _set(state="failed", error=str(e)[:300])
@@ -144,3 +171,11 @@ def scan_sfx_library() -> dict:
     finally:
         db.close()
         r.delete(LOCK_KEY)
+
+
+def request_stop() -> None:
+    """Ask a running scan to stop after the files it's reading now."""
+    try:
+        _redis().set(STOP_KEY, "1", ex=LOCK_TTL + 60)
+    except Exception:  # noqa: BLE001
+        pass
