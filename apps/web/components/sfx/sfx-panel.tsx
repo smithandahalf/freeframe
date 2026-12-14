@@ -15,6 +15,7 @@ import { api } from '@/lib/api'
 import { apiHref, fileHref, fileName, format, length, macRoot, setMacRoot, type SfxItem, type SfxStatus } from '@/lib/sfx'
 import { cn } from '@/lib/utils'
 import { DockButton } from '@/components/dock/dock-button'
+import { nativeDrag, prepareDrag } from '@/lib/mac-app'
 
 type Page = { total: number; items: SfxItem[] }
 const PAGE = 100
@@ -278,6 +279,8 @@ function Facet({ on, onClick, count, children }: { on: boolean; onClick: () => v
 /** Dragging a sound out of Chrome: Chrome writes the file where it's dropped
  *  (the desktop, a Finder window, an app that takes files). */
 function dragOut(e: React.DragEvent, item: SfxItem, region?: { start: number; end: number } | null) {
+  // In the FreeFrame Mac app the app does the drag, with a real file.
+  if (nativeDrag(e, item, region)) return
   const url = fileHref(item, region)
   const type = region ? 'audio/wav' : item.ext === 'mp3' ? 'audio/mpeg' : item.ext.startsWith('aif') ? 'audio/aiff' : 'audio/wav'
   e.dataTransfer.effectAllowed = 'copy'
@@ -369,6 +372,11 @@ function Player({ item, onNext, onPrev, onFavorite, compact, scope }: {
   const [region, setRegion] = React.useState<{ start: number; end: number } | null>(null)
   const [loop, setLoop] = React.useState(false)
   const [semis, setSemis] = React.useState(0)
+  // In the Mac app: have the file ready before it's dragged.
+  React.useEffect(() => {
+    const t = setTimeout(() => prepareDrag(item, region), 300)
+    return () => clearTimeout(t)
+  }, [item, region])
   // Preview volume, kept per browser; files you drag or download are untouched.
   const [volume, setVolume] = React.useState(1)
   React.useEffect(() => {

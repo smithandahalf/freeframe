@@ -1,0 +1,355 @@
+// FreeFrame for Mac (fork): the FreeFrame site in a native window.
+//
+// Everything is the server's own pages, so every update you deploy shows up
+// here straight away. What the app adds is what a browser can't do:
+//   * drag a sound effect out as a real file, so it drops into Avid (or any
+//     app) like a file from Finder;
+//   * downloads, file uploads, camera/microphone, notifications-free and quiet.
+//
+// Build: apps/mac/build.sh (or the "Mac app" GitHub Action), no Xcode project.
+
+import AppKit
+import UniformTypeIdentifiers
+import WebKit
+
+let serverKey = "server"
+
+// MARK: - Sound effects drag
+
+/// A file to hand over on drag: the original on the mounted share, or a copy
+/// fetched from the server into the app's cache.
+final class DragFiles {
+    struct Want { let id: String; let url: URL; let name: String; let local: String? }
+    private var ready: [String: URL] = [:]
+    private var fetching: Set<String> = []
+    private let lock = NSLock()
+
+    static let cache: URL = {
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        let dir = base.appendingPathComponent("FreeFrame/Sounds", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }()
+
+    static func want(_ body: [String: Any]) -> Want? {
+        guard let id = body["id"] as? String, let s = body["url"] as? String, let url = URL(string: s),
+              let name = body["name"] as? String else { return nil }
+        return Want(id: id, url: url, name: name, local: body["local"] as? String)
+    }
+
+    /// The file for this sound if it's to hand right now.
+    func file(for w: Want) -> URL? {
+        if let p = w.local, FileManager.default.isReadableFile(atPath: p) { return URL(fileURLWithPath: p) }
+        lock.lock(); defer { lock.unlock() }
+        if let u = ready[w.id], FileManager.default.fileExists(atPath: u.path) { return u }
+        return nil
+    }
+
+    func prepare(_ w: Want, done: ((URL?) -> Void)? = nil) {
+        if let f = file(for: w) { done?(f); return }
+        lock.lock()
+        if fetching.contains(w.id) { lock.unlock(); return }
+        fetching.insert(w.id)
+        lock.unlock()
+        let dir = DragFiles.cache.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        URLSession.shared.downloadTask(with: w.url) { tmp, resp, _ in
+            var out: URL?
+            if let tmp = tmp, (resp as? HTTPURLResponse)?.statusCode ?? 0 < 400 {
+                try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                let dest = dir.appendingPathComponent(w.name)
+                if (try? FileManager.default.moveItem(at: tmp, to: dest)) != nil { out = dest }
+            }
+            self.lock.lock()
+            self.fetching.remove(w.id)
+            if let out = out { self.ready[w.id] = out }
+            self.lock.unlock()
+            done?(out)
+        }.resume()
+    }
+
+    /// Copies not used for a day go.
+    static func tidy() {
+        let fm = FileManager.default
+        guard let items = try? fm.contentsOfDirectory(at: cache, includingPropertiesForKeys: [.contentModificationDateKey]) else { return }
+        for u in items {
+            let d = (try? u.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+            if Date().timeIntervalSince(d) > 86400 { try? fm.removeItem(at: u) }
+        }
+    }
+}
+
+/// Writes a sound that wasn't ready yet when the drag started (Finder and
+/// most apps accept these "promised" files).
+final class PromiseDelegate: NSObject, NSFilePromiseProviderDelegate {
+    let want: DragFiles.Want
+    let files: DragFiles
+    init(_ w: DragFiles.Want, _ f: DragFiles) { want = w; files = f }
+    func filePromiseProvider(_ p: NSFilePromiseProvider, fileNameForType fileType: String) -> String { want.name }
+    func filePromiseProvider(_ p: NSFilePromiseProvider, writePromiseTo url: URL, completionHandler: @escaping (Error?) -> Void) {
+        files.prepare(want) { src in
+            guard let src = src else { completionHandler(CocoaError(.fileReadUnknown)); return }
+            do {
+                try? FileManager.default.removeItem(at: url)
+                try FileManager.default.copyItem(at: src, to: url)
+                completionHandler(nil)
+            } catch { completionHandler(error) }
+        }
+    }
+}
+
+// MARK: - Window
+
+final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, NSDraggingSource, WKDownloadDelegate {
+    let window: NSWindow
+    let web: WKWebView
+    let files = DragFiles()
+    var lastMouse: NSEvent?
+    var promise: PromiseDelegate?
+    var monitor: Any?
+
+    init(url: URL) {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .default()
+        config.mediaTypesRequiringUserActionForPlayback = []
+        config.preferences.setValue(true, forKey: "developerExtrasEnabled")
+        let ucc = WKUserContentController()
+        config.userContentController = ucc
+        web = WKWebView(frame: .zero, configuration: config)
+        web.allowsBackForwardNavigationGestures = true
+        web.customUserAgent = nil
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1400, height: 900),
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                          backing: .buffered, defer: false)
+        super.init()
+        ucc.add(self, name: "freeframe")
+        web.navigationDelegate = self
+        web.uiDelegate = self
+        window.title = "FreeFrame"
+        window.contentView = web
+        window.setFrameAutosaveName("FreeFrameMain")
+        if window.frame.origin == .zero { window.center() }
+        window.makeKeyAndOrderFront(nil)
+        // Remember the mouse, so a drag the page asks for can start from it.
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged]) { [weak self] e in
+            self?.lastMouse = e
+            return e
+        }
+        web.load(URLRequest(url: url))
+    }
+
+    // The page posts {kind: "prepare" | "drag", id, url, name, local}.
+    func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let body = message.body as? [String: Any], let kind = body["kind"] as? String,
+              let w = DragFiles.want(body) else { return }
+        if kind == "prepare" { files.prepare(w); return }
+        guard kind == "drag", let event = lastMouse, NSEvent.pressedMouseButtons & 1 == 1 else { return }
+        let writer: NSPasteboardWriting
+        if let f = files.file(for: w) {
+            writer = f as NSURL
+            promise = nil
+        } else {
+            let p = PromiseDelegate(w, files)
+            promise = p
+            writer = NSFilePromiseProvider(fileType: "public.audio", delegate: p)
+        }
+        let item = NSDraggingItem(pasteboardWriter: writer)
+        let at = web.convert(event.locationInWindow, from: nil)
+        let icon = NSWorkspace.shared.icon(for: .audio)
+        icon.size = NSSize(width: 48, height: 48)
+        item.setDraggingFrame(NSRect(x: at.x - 24, y: at.y - 24, width: 48, height: 48), contents: icon)
+        web.beginDraggingSession(with: [item], event: event, source: self)
+    }
+
+    func draggingSession(_ s: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        context == .outsideApplication ? .copy : []
+    }
+
+    // Links to other sites open in the browser; new windows open here.
+    func webView(_ w: WKWebView, decidePolicyFor a: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        if a.shouldPerformDownload { decisionHandler(.download); return }
+        if let u = a.request.url, let host = u.host, let mine = web.url?.host ?? AppDelegate.server?.host,
+           a.navigationType == .linkActivated, host != mine, u.scheme?.hasPrefix("http") == true {
+            NSWorkspace.shared.open(u)
+            decisionHandler(.cancel)
+            return
+        }
+        decisionHandler(.allow)
+    }
+
+    func webView(_ w: WKWebView, decidePolicyFor r: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        decisionHandler(r.canShowMIMEType ? .allow : .download)
+    }
+
+    func webView(_ w: WKWebView, createWebViewWith c: WKWebViewConfiguration, for a: WKNavigationAction, windowFeatures f: WKWindowFeatures) -> WKWebView? {
+        if let u = a.request.url {
+            if u.host == web.url?.host { web.load(a.request) } else { NSWorkspace.shared.open(u) }
+        }
+        return nil
+    }
+
+    // <input type="file">: uploads.
+    func webView(_ w: WKWebView, runOpenPanelWith p: WKOpenPanelParameters, initiatedByFrame f: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = p.allowsMultipleSelection
+        panel.canChooseDirectories = p.allowsDirectories
+        panel.canChooseFiles = true
+        panel.beginSheetModal(for: window) { r in completionHandler(r == .OK ? panel.urls : nil) }
+    }
+
+    func webView(_ w: WKWebView, runJavaScriptAlertPanelWithMessage m: String, initiatedByFrame f: WKFrameInfo, completionHandler: @escaping () -> Void) {
+        let a = NSAlert(); a.messageText = m; a.addButton(withTitle: "OK")
+        a.beginSheetModal(for: window) { _ in completionHandler() }
+    }
+
+    func webView(_ w: WKWebView, runJavaScriptConfirmPanelWithMessage m: String, initiatedByFrame f: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+        let a = NSAlert(); a.messageText = m; a.addButton(withTitle: "OK"); a.addButton(withTitle: "Cancel")
+        a.beginSheetModal(for: window) { r in completionHandler(r == .alertFirstButtonReturn) }
+    }
+
+    func webView(_ w: WKWebView, runJavaScriptTextInputPanelWithPrompt p: String, defaultText d: String?, initiatedByFrame f: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {
+        let a = NSAlert(); a.messageText = p
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24)); field.stringValue = d ?? ""
+        a.accessoryView = field; a.addButton(withTitle: "OK"); a.addButton(withTitle: "Cancel")
+        a.beginSheetModal(for: window) { r in completionHandler(r == .alertFirstButtonReturn ? field.stringValue : nil) }
+    }
+
+    // Calls and voice notes: the Mac asks once, as for any app.
+    @available(macOS 12.0, *)
+    func webView(_ w: WKWebView, requestMediaCapturePermissionFor o: WKSecurityOrigin, initiatedByFrame f: WKFrameInfo, type: WKMediaCaptureType, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+        decisionHandler(.grant)
+    }
+
+    // Downloads go to Downloads, like Safari.
+    func webView(_ w: WKWebView, navigationAction a: WKNavigationAction, didBecome d: WKDownload) { d.delegate = self }
+    func webView(_ w: WKWebView, navigationResponse r: WKNavigationResponse, didBecome d: WKDownload) { d.delegate = self }
+    func download(_ d: WKDownload, decideDestinationUsing r: URLResponse, suggestedFilename name: String, completionHandler: @escaping (URL?) -> Void) {
+        let dir = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
+        var dest = dir.appendingPathComponent(name)
+        let stem = dest.deletingPathExtension().lastPathComponent, ext = dest.pathExtension
+        var n = 2
+        while FileManager.default.fileExists(atPath: dest.path) {
+            dest = dir.appendingPathComponent(ext.isEmpty ? "\(stem) \(n)" : "\(stem) \(n).\(ext)"); n += 1
+        }
+        completionHandler(dest)
+    }
+    func downloadDidFinish(_ d: WKDownload) { NSSound(named: "Glass")?.play() }
+}
+
+// MARK: - App
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    static var server: URL? {
+        get { UserDefaults.standard.string(forKey: serverKey).flatMap(URL.init(string:)) }
+        set { UserDefaults.standard.set(newValue?.absoluteString, forKey: serverKey) }
+    }
+    var main: WebWindow?
+
+    func applicationDidFinishLaunching(_ n: Notification) {
+        buildMenu()
+        DragFiles.tidy()
+        if AppDelegate.server == nil { askServer() }
+        if let s = AppDelegate.server { main = WebWindow(url: s) } else { NSApp.terminate(nil) }
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { false }
+
+    func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows v: Bool) -> Bool {
+        if !v { main?.window.makeKeyAndOrderFront(nil) }
+        return true
+    }
+
+    @objc func askServer() {
+        let a = NSAlert()
+        a.messageText = "Your FreeFrame address"
+        a.informativeText = "The address you open FreeFrame at in your browser, e.g. https://frame.example.com"
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 340, height: 24))
+        field.stringValue = AppDelegate.server?.absoluteString ?? "https://"
+        a.accessoryView = field
+        a.addButton(withTitle: "Open"); a.addButton(withTitle: "Cancel")
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        var s = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !s.contains("://") { s = "https://" + s }
+        guard let u = URL(string: s), u.host != nil else { return }
+        AppDelegate.server = u
+        if let m = main { m.web.load(URLRequest(url: u)) }
+    }
+
+    @objc func goHome() { if let s = AppDelegate.server { main?.web.load(URLRequest(url: s)) } }
+    @objc func goSounds() { if let s = AppDelegate.server { main?.web.load(URLRequest(url: s.appendingPathComponent("sfx"))) } }
+    @objc func reload() { main?.web.reload() }
+    @objc func back() { main?.web.goBack() }
+    @objc func forward() { main?.web.goForward() }
+    @objc func showWindow() { main?.window.makeKeyAndOrderFront(nil) }
+    @objc func zoomIn() { main.map { $0.web.pageZoom += 0.1 } }
+    @objc func zoomOut() { main.map { $0.web.pageZoom = max(0.5, $0.web.pageZoom - 0.1) } }
+    @objc func zoomReset() { main?.web.pageZoom = 1 }
+    @objc func copyAddress() {
+        guard let u = main?.web.url else { return }
+        NSPasteboard.general.clearContents(); NSPasteboard.general.setString(u.absoluteString, forType: .string)
+    }
+    @objc func openInBrowser() { if let u = main?.web.url { NSWorkspace.shared.open(u) } }
+
+    func buildMenu() {
+        let bar = NSMenu()
+        func menu(_ title: String, _ items: [NSMenuItem]) {
+            let top = NSMenuItem(); let m = NSMenu(title: title)
+            items.forEach(m.addItem); top.submenu = m; bar.addItem(top)
+        }
+        // `app`: send to NSApp; `responder`: to whatever has focus; else this delegate.
+        func item(_ t: String, _ a: Selector?, _ k: String = "", _ mods: NSEvent.ModifierFlags = [.command], app: Bool = false, responder: Bool = false) -> NSMenuItem {
+            let i = NSMenuItem(title: t, action: a, keyEquivalent: k); i.keyEquivalentModifierMask = mods
+            i.target = responder ? nil : (app ? NSApp : self); return i
+        }
+        menu("FreeFrame", [
+            item("About FreeFrame", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), app: true),
+            .separator(),
+            item("FreeFrame Address…", #selector(askServer), ","),
+            .separator(),
+            item("Hide FreeFrame", #selector(NSApplication.hide(_:)), "h", app: true),
+            item("Quit FreeFrame", #selector(NSApplication.terminate(_:)), "q", app: true),
+        ])
+        // Standard editing keys go to the page (copy/paste/undo in text fields).
+        menu("Edit", [
+            NSMenuItem(title: "Undo", action: Selector(("undo:")), keyEquivalent: "z"),
+            { let i = NSMenuItem(title: "Redo", action: Selector(("redo:")), keyEquivalent: "z"); i.keyEquivalentModifierMask = [.command, .shift]; return i }(),
+            .separator(),
+            NSMenuItem(title: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x"),
+            NSMenuItem(title: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c"),
+            NSMenuItem(title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v"),
+            NSMenuItem(title: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a"),
+        ])
+        menu("View", [
+            item("Reload", #selector(reload), "r"),
+            .separator(),
+            item("Actual Size", #selector(zoomReset), "0"),
+            item("Zoom In", #selector(zoomIn), "+"),
+            item("Zoom Out", #selector(zoomOut), "-"),
+            .separator(),
+            item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control], responder: true),
+        ])
+        menu("Go", [
+            item("Back", #selector(back), "["),
+            item("Forward", #selector(forward), "]"),
+            .separator(),
+            item("Home", #selector(goHome), "h", [.command, .shift]),
+            item("Sound Effects", #selector(goSounds), "e", [.command, .shift]),
+            .separator(),
+            item("Copy Page Address", #selector(copyAddress), "c", [.command, .shift]),
+            item("Open in Browser", #selector(openInBrowser), "o", [.command, .shift]),
+        ])
+        menu("Window", [
+            item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m", responder: true),
+            item("Zoom", #selector(NSWindow.performZoom(_:)), "", responder: true),
+            .separator(),
+            item("FreeFrame", #selector(showWindow), "1"),
+        ])
+        NSApp.mainMenu = bar
+    }
+}
+
+let app = NSApplication.shared
+let delegate = AppDelegate()
+app.delegate = delegate
+app.setActivationPolicy(.regular)
+app.run()
