@@ -111,12 +111,18 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
   const undoStack = React.useRef<TitlesDoc[]>([])
   const redoStack = React.useRef<TitlesDoc[]>([])
   const [counts, setCounts] = React.useState({ undo: 0, redo: 0 })
+  const lastChange = React.useRef(0)
   const change = (fn: (d: TitlesDoc) => TitlesDoc) => {
     if (!canEdit || !doc) return
-    undoStack.current.push(doc)
-    if (undoStack.current.length > 100) undoStack.current.shift()
-    redoStack.current = []
-    setCounts({ undo: undoStack.current.length, redo: 0 })
+    // A slider or a drag on the frame is one step to undo, not hundreds.
+    const now = performance.now()
+    if (now - lastChange.current > 600 || !undoStack.current.length) {
+      undoStack.current.push(doc)
+      if (undoStack.current.length > 100) undoStack.current.shift()
+      redoStack.current = []
+      setCounts({ undo: undoStack.current.length, redo: 0 })
+    }
+    lastChange.current = now
     setDoc(fn(doc))
     setSaving('pending')
     if (timer.current) clearTimeout(timer.current)
@@ -619,6 +625,11 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
                     item={previewItem ?? SAMPLE_ITEM}
                     still={previewStill}
                     onDuration={setStillDuration}
+                    onLook={
+                      canEdit && shown.looks.some((l) => l.id === lookFor(shown, previewSection, previewItem).id)
+                        ? (p) => setLook(lookFor(shown, previewSection, previewItem).id, p)
+                        : undefined
+                    }
                   />
                 </ReferenceCompare>
                 <StillPicker

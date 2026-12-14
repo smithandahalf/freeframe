@@ -810,7 +810,7 @@ function LinkDesigner({ token, state, canEdit, joined, onApplied }: {
     <div className="mx-auto grid max-w-5xl gap-4 lg:grid-cols-[1fr_20rem]">
       <div className="min-w-0">
         <div className="overflow-hidden rounded-xl border border-border">
-          <CardPreview look={look} item={item} still={null} src={null} />
+          <CardPreview look={look} item={item} still={null} src={null} onLook={setLook} />
         </div>
         <p className="mt-2 text-[11px] text-text-tertiary">Over black. Pick a credit to see it; the look you edit on the right applies to the sections you give it.</p>
         <div className="mt-3 max-h-72 space-y-3 overflow-y-auto pr-1">

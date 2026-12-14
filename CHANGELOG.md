@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Title designer: "Adjust on frame" on the preview: drag the title to move it, its corner to size it, the knob to turn it (Shift: 15° steps; double-click to level). A Turn slider joins the look's settings. Also on tracker links with the title designer.
+- Chat and Sound effects: the same view buttons in the same place and order everywhere (corner pop-up, window, full page, hide), with the current one lit.
 - FreeFrame for Mac (fork, apps/mac): the server in a native Mac window, built by the "Mac app" GitHub Action as FreeFrame.dmg. Sound effects drag out as real files, so they drop into Avid like files from Finder; downloads, uploads and calls work as in Safari.
 - Sound effects: a preview volume slider with mute, remembered per browser. It only changes what you hear; files you drag or download are untouched.
 - Music cue thumbnails (fork): each cue shows a still from the cut (a second in, or a frame you pick with "Use as the cue's thumbnail" in its quick look), on the cue sheet and on tracker links. On links, cues now highlight when clicked like the VFX tracker, ↑/↓ move, and Space (or double-click) opens the quick look.
@@ -509,6 +511,8 @@ Thank you to @jdanna, @Lennart-Pingpong and @sb123sb123 for the pull requests in
 
 ### Fixed
 
+- Title designer lag: the card redraws at most once per screen refresh, fonts are only waited for when they change, and a slider drag is one undo step.
+- Chat/Sounds window: a resize could jump back to the old size, and the title bar could stick to the pointer after a drag was let go outside the window.
 - Sound effects: no blue focus box on a sound after Space; lengths just under a minute show as 1:00, not 0:60.0.
 - Sound effects: very long AIFFs (over 500 MB, hours of audio) start straight away; they're converted as they play, and clicking the waveform plays from there, instead of being copied whole first.
 - Sound effects: AIFF and CAF play as they are in browsers that can (Safari); elsewhere the server makes a WAV copy once (kept a day) so the sound starts quickly, shows its length and can be scrubbed.

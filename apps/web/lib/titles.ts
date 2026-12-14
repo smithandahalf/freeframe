@@ -51,6 +51,8 @@ export interface Look {
   role_upper: boolean
   stack: 'role_above' | 'inline'
   shadow: boolean
+  /** Turn of the whole block about its anchor, degrees clockwise. */
+  rotate?: number
   /** Inspiration looks: what was matched to what, and the page. */
   note?: string
   source?: string
@@ -207,7 +209,10 @@ function setFont(ctx: Ctx, weight: number, px: number, family: string, tracking:
 }
 
 /** One title card on a transparent canvas of `w` x `h`. */
-export function drawCard(ctx: Ctx, w: number, h: number, look: Look, item: Pick<TitleItem, 'role' | 'names'>) {
+/** The block's extent before turning, in px from its anchor (for the on-frame handles). */
+export type CardBox = { left: number; right: number; top: number; bottom: number }
+
+export function drawCard(ctx: Ctx, w: number, h: number, look: Look, item: Pick<TitleItem, 'role' | 'names'>): CardBox {
   ctx.clearRect(0, 0, w, h)
   const k = h / 1080
   const nameSize = look.size * k
@@ -232,6 +237,14 @@ export function drawCard(ctx: Ctx, w: number, h: number, look: Look, item: Pick<
   const total = lines.reduce((a, l, i) => a + height(l) + (i ? gap(l) : 0), 0)
   let top = (look.y / 100) * h - total / 2
   const x = (look.x / 100) * w
+  const ay = (look.y / 100) * h
+  const box: CardBox = { left: Infinity, right: -Infinity, top: top - ay, bottom: top + total - ay }
+  ctx.save()
+  if (look.rotate) {
+    ctx.translate(x, ay)
+    ctx.rotate((look.rotate * Math.PI) / 180)
+    ctx.translate(-x, -ay)
+  }
   ctx.textBaseline = 'alphabetic'
   ctx.shadowColor = look.shadow ? 'rgba(0,0,0,0.65)' : 'transparent'
   ctx.shadowBlur = look.shadow ? 10 * k : 0
@@ -247,6 +260,8 @@ export function drawCard(ctx: Ctx, w: number, h: number, look: Look, item: Pick<
     })
     const full = widths.reduce((a, b) => a + b, 0) + space * (line.length - 1)
     let cx = look.align === 'left' ? x : look.align === 'right' ? x - full : x - full / 2
+    box.left = Math.min(box.left, cx - x)
+    box.right = Math.max(box.right, cx + full - x)
     ctx.textAlign = 'left'
     line.forEach((p, j) => {
       setFont(ctx, p.weight, p.size, p.font, p.tracking)
@@ -256,6 +271,9 @@ export function drawCard(ctx: Ctx, w: number, h: number, look: Look, item: Pick<
     })
     top += lh
   })
+  ctx.restore()
+  if (!Number.isFinite(box.left)) Object.assign(box, { left: -20 * k, right: 20 * k })
+  return box
 }
 
 /** The end crawl's layout: the height it needs at width `w`. */
