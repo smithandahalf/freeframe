@@ -10,12 +10,13 @@ import * as React from 'react'
 import useSWR from 'swr'
 import useSWRInfinite from 'swr/infinite'
 import {
-  AudioLines, Download, FolderOpen, GripVertical, Pause, Play, RefreshCw, Repeat, Search, Star, X, Volume2, VolumeX } from 'lucide-react'
+  AudioLines, Download, FolderOpen, GripVertical, Pause, Play, RefreshCw, Repeat, Search, Star, X, Volume2, VolumeX, Scissors } from 'lucide-react'
 import { api } from '@/lib/api'
 import { apiHref, fileHref, fileName, format, length, macRoot, setMacRoot, type SfxItem, type SfxStatus } from '@/lib/sfx'
 import { cn } from '@/lib/utils'
 import { DockButton } from '@/components/dock/dock-button'
 import { nativeDrag, prepareDrag } from '@/lib/mac-app'
+import { useRemembered } from '@/lib/use-remembered'
 
 type Page = { total: number; items: SfxItem[] }
 const PAGE = 100
@@ -413,13 +414,21 @@ function Player({ item, onNext, onPrev, onFavorite, compact, scope }: {
   const streamRef = React.useRef(false)
   const now = (a: HTMLAudioElement) => clock(offsetRef, a)
   const seek = (a: HTMLAudioElement, t: number) => seekTo(offsetRef, streamRef, audioUrl, a, t)
+  // Play a sound as soon as it's picked; drag on the waveform to select
+  // (off: dragging just moves the playhead). Both remembered per browser.
+  const [autoplay, setAutoplay] = useRemembered('ff-sfx-autoplay', true)
+  const [selecting, setSelecting] = useRemembered('ff-sfx-select', false)
+  const autoRef = React.useRef(autoplay)
+  React.useEffect(() => {
+    autoRef.current = autoplay
+  }, [autoplay])
   React.useEffect(() => {
     const a = audioRef.current
     if (!a) return
     offsetRef.current = 0
     streamRef.current = streamed(ext, size, a)
     a.src = apiHref(streamRef.current ? `${audioUrl}&t=0` : playUrl(audioUrl, ext, a))
-    void a.play().catch(() => {})
+    if (autoRef.current) void a.play().catch(() => {})
     let raf = 0
     const tick = () => {
       const r = regionRef.current
@@ -573,7 +582,7 @@ function Player({ item, onNext, onPrev, onFavorite, compact, scope }: {
 
       <canvas
         ref={canvasRef}
-        className={cn('mt-2 w-full cursor-text touch-none rounded bg-black/30', compact ? 'h-14' : 'h-20')}
+        className={cn('mt-2 w-full touch-none', selecting ? 'cursor-text' : 'cursor-pointer', 'rounded bg-black/30', compact ? 'h-14' : 'h-20')}
         onPointerDown={(e) => {
           e.currentTarget.setPointerCapture(e.pointerId)
           drag.current = { from: timeAt(e.clientX) }
@@ -581,6 +590,13 @@ function Player({ item, onNext, onPrev, onFavorite, compact, scope }: {
         onPointerMove={(e) => {
           if (!drag.current) return
           const t = timeAt(e.clientX)
+          if (!selecting) {
+            // Scrub: the playhead follows the pointer.
+            const el = audioRef.current
+            if (el && !streamRef.current) seek(el, t)
+            else setAt(t)
+            return
+          }
           const a = Math.min(drag.current.from, t)
           const b = Math.max(drag.current.from, t)
           if (b - a > 0.02) setRegion({ start: a, end: b })
@@ -591,7 +607,7 @@ function Player({ item, onNext, onPrev, onFavorite, compact, scope }: {
           const t = timeAt(e.clientX)
           const a = audioRef.current
           if (!a) return
-          if (Math.abs(t - from) <= 0.02) {
+          if (!selecting || Math.abs(t - from) <= 0.02) {
             // A click: play from there (and forget the selection if outside it).
             if (region && (t < region.start || t > region.end)) setRegion(null)
             seek(a, t)
@@ -619,6 +635,24 @@ function Player({ item, onNext, onPrev, onFavorite, compact, scope }: {
         </button>
         <button type="button" onClick={() => setLoop((v) => !v)} className={cn('inline-flex items-center gap-1 rounded-md px-2 py-1.5', loop ? 'bg-accent/15 text-accent' : 'text-text-secondary hover:bg-bg-hover')}>
           <Repeat className="h-3.5 w-3.5" /> Loop
+        </button>
+        <button
+          type="button"
+          onClick={() => setAutoplay(!autoplay)}
+          aria-pressed={autoplay}
+          title="Play each sound as soon as you pick it"
+          className={cn('inline-flex items-center gap-1 rounded-md px-2 py-1.5', autoplay ? 'bg-accent/15 text-accent' : 'text-text-secondary hover:bg-bg-hover')}
+        >
+          <Play className="h-3.5 w-3.5" /> Auto-play
+        </button>
+        <button
+          type="button"
+          onClick={() => setSelecting(!selecting)}
+          aria-pressed={selecting}
+          title={selecting ? 'Dragging on the waveform selects a part (to loop or drag out). Click to just move the playhead instead.' : 'Turn on to select a part of the sound by dragging on the waveform'}
+          className={cn('inline-flex items-center gap-1 rounded-md px-2 py-1.5', selecting ? 'bg-accent/15 text-accent' : 'text-text-secondary hover:bg-bg-hover')}
+        >
+          <Scissors className="h-3.5 w-3.5" /> Select
         </button>
         <label className="inline-flex items-center gap-1.5 px-2 text-text-secondary" title="Preview volume. The file you drag or download is unchanged.">
           <button
