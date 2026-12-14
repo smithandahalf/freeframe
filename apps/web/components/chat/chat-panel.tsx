@@ -7,7 +7,9 @@ import useSWR from 'swr'
 import * as Popover from '@radix-ui/react-popover'
 import { ArrowLeft, Bell, Copy, Hash, Link2, MessageSquarePlus, Plus, Trash2, Users } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
-import { CHANNELS_KEY, initials, useChatChannels, type ChatChannelInfo, type ChatChannelRow } from '@/lib/chat'
+import { CHANNELS_KEY, initials, uploadWithProgress, useChatChannels, type ChatChannelInfo, type ChatChannelRow } from '@/lib/chat'
+import { ensureAccessToken, getAccessToken } from '@/lib/auth'
+import { API_URL, webClientHeaders } from '@/lib/auth-transport'
 import { ChatView, type ChatTransport } from '@/components/chat/chat-view'
 import { useAuthStore } from '@/stores/auth-store'
 import { cn } from '@/lib/utils'
@@ -107,7 +109,15 @@ function Conversation({ id, me, onBack, compact }: { id: string; me: string; onB
   const transport = React.useMemo<ChatTransport>(
     () => ({
       load: (before) => api.get(`/chat/channels/${id}/messages${before ? `?before=${before}` : ''}`),
-      send: (body, mentions) => api.post(`/chat/channels/${id}/messages`, { body, mentions }),
+      send: (body, mentions, attachments) => api.post(`/chat/channels/${id}/messages`, { body, mentions, attachments }),
+      upload: async (file, onProgress) => {
+        const token = getAccessToken() ?? (await ensureAccessToken())
+        return uploadWithProgress(`${API_URL}/chat/channels/${id}/files`, file, { ...webClientHeaders(), ...(token ? { Authorization: `Bearer ${token}` } : {}) }, onProgress)
+      },
+      items: async (q) => {
+        const ch = await api.get<{ project_id: string | null }>(`/chat/channels/${id}`)
+        return ch.project_id ? api.get(`/projects/${ch.project_id}/chat/items?q=${encodeURIComponent(q)}`) : []
+      },
       edit: (mid, body) => api.patch(`/chat/messages/${mid}`, { body }),
       remove: (mid) => api.delete(`/chat/messages/${mid}`),
       react: (mid, emoji, on) => (on ? api.post(`/chat/messages/${mid}/reactions`, { emoji }) : api.delete(`/chat/messages/${mid}/reactions?emoji=${encodeURIComponent(emoji)}`)),

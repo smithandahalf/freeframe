@@ -72,3 +72,33 @@ def test_reading_moves_forward_only(mock_db):
     mock_db.first.return_value = row
     chat._mark_read(mock_db, ch, user, datetime(2026, 12, 14, 9, tzinfo=timezone.utc))
     assert row.last_read_at == later
+
+
+def test_attachments_must_be_this_chats_files_or_this_projects_items(mock_db):
+    from apps.api.models.asset import Asset
+
+    pid = uuid.uuid4()
+    ch = ChatChannel(id=uuid.uuid4(), project_id=pid, kind="project", name="general")
+    ok = chat.Attach(type="file", key=f"chat/{ch.id}/x/notes.pdf", name="notes.pdf", size=10, mime="application/pdf")
+    assert chat._attachments_in(mock_db, ch, [ok])[0]["key"].startswith(f"chat/{ch.id}/")
+    for bad in (chat.Attach(type="file", key=f"chat/{uuid.uuid4()}/x/a.pdf"), chat.Attach(type="file", key="raw/secret.mov")):
+        try:
+            chat._attachments_in(mock_db, ch, [bad])
+            raise AssertionError("should refuse")
+        except chat.HTTPException as e:
+            assert e.status_code == 422
+    other = Asset(id=uuid.uuid4(), project_id=uuid.uuid4(), name="Other film cut")
+    mock_db.first.return_value = other
+    try:
+        chat._attachments_in(mock_db, ch, [chat.Attach(type="asset", asset_id=other.id)])
+        raise AssertionError("should refuse an item of another project")
+    except chat.HTTPException as e:
+        assert e.status_code == 422
+
+
+def test_files_that_could_run_in_a_browser_only_download():
+    with patch("apps.api.services.s3_service.generate_presigned_get_url", side_effect=lambda key, **kw: f"u?{kw.get('response_content_type')}"):
+        page = chat._attachment_out({"type": "file", "key": "chat/x/a.html", "name": "a.html", "mime": "text/html", "size": 3})
+        pic = chat._attachment_out({"type": "file", "key": "chat/x/a.png", "name": "a.png", "mime": "image/png", "size": 3})
+    assert page["url"] is None and page["download"].endswith("application/octet-stream")
+    assert pic["url"].endswith("image/png")

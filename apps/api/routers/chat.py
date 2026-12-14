@@ -16,7 +16,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
+from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile, status
 from fastapi.responses import StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field
@@ -36,6 +36,13 @@ from .collab import color_for
 router = APIRouter(tags=["chat"])
 
 PAGE = 60
+#: Biggest file a message can carry.
+MAX_FILE = 2 * 1024 ** 3
+#: Shown in the chat as they are; anything else only downloads (never shown
+#: by the browser, so an uploaded page can't run).
+INLINE = {"image/png", "image/jpeg", "image/gif", "image/webp", "audio/mpeg", "audio/wav", "audio/x-wav",
+          "audio/mp4", "audio/aac", "audio/ogg", "audio/flac", "video/mp4", "video/quicktime", "video/webm",
+          "application/pdf"}
 EMOJI = {"👍", "❤️", "😂", "🎉", "👀", "✅", "🔥", "🙏", "😮", "👏"}
 
 
@@ -121,11 +128,74 @@ def _messages(db: Session, msgs: list[ChatMessage]) -> list[dict]:
             "id": str(m.id), "channel_id": str(m.channel_id), "author": _author(m, users, guests),
             "body": "" if gone else m.body, "deleted": gone,
             "mentions": [] if gone else list((m.data or {}).get("mentions") or []),
+            "attachments": [] if gone else [_attachment_out(a) for a in (m.data or {}).get("attachments") or []],
             "created_at": m.created_at.isoformat() if m.created_at else _now().isoformat(),
             "edited": m.edited_at is not None,
             "reactions": [{"emoji": e, "who": w} for e, w in reacts.get(m.id, {}).items()],
         })
     return out
+
+
+def _attachment_out(a: dict) -> dict:
+    """An attachment as a client shows it: a file with links that work for a
+    while, or a project item to open in the app."""
+    if a.get("type") == "file":
+        from ..services.s3_service import generate_presigned_get_url
+
+        mime = a.get("mime") or "application/octet-stream"
+        inline = mime in INLINE
+        try:
+            view = generate_presigned_get_url(a["key"], expires_in=12 * 3600, response_content_type=mime if inline else "application/octet-stream")
+            dl = generate_presigned_get_url(a["key"], expires_in=12 * 3600, download_filename=a.get("name") or "file",
+                                            response_content_type="application/octet-stream")
+        except Exception:  # noqa: BLE001 - no store: the name still shows
+            view = dl = None
+        return {"type": "file", "name": a.get("name"), "size": a.get("size"), "mime": mime,
+                "url": view if inline else None, "download": dl}
+    return {"type": "asset", "asset_id": a.get("asset_id"), "project_id": a.get("project_id"),
+            "name": a.get("name"), "asset_type": a.get("asset_type")}
+
+
+def _attachments_in(db: Session, ch: ChatChannel, items: list["Attach"]) -> list[dict]:
+    """What a sender attached, checked: files they uploaded to this channel,
+    items of this channel's project."""
+    from ..models.asset import Asset
+
+    out = []
+    for it in items[:10]:
+        if it.type == "file":
+            if not it.key or not it.key.startswith(f"chat/{ch.id}/"):
+                raise HTTPException(status_code=422, detail="That file isn't this chat's")
+            out.append({"type": "file", "key": it.key, "name": (it.name or "file")[:300], "size": it.size or 0,
+                        "mime": (it.mime or "application/octet-stream")[:100]})
+        elif it.type == "asset" and it.asset_id:
+            a = db.query(Asset).filter(Asset.id == it.asset_id, Asset.deleted_at.is_(None)).first()
+            if not isinstance(a, Asset) or ch.project_id is None or a.project_id != ch.project_id:
+                raise HTTPException(status_code=422, detail="That isn't in this project")
+            out.append({"type": "asset", "asset_id": str(a.id), "project_id": str(a.project_id), "name": a.name,
+                        "asset_type": getattr(a.asset_type, "value", str(a.asset_type))})
+    return out
+
+
+def _store(ch: ChatChannel, file: UploadFile) -> dict:
+    """A file someone attached, into the object store under this channel."""
+    import re as _re
+
+    from ..services.s3_service import _get_probe_client
+
+    name = _re.sub(r"[^\w .()-]+", "_", file.filename or "file").strip()[:200] or "file"
+    key = f"chat/{ch.id}/{uuid.uuid4()}/{name}"
+    file.file.seek(0, 2)
+    size = file.file.tell()
+    file.file.seek(0)
+    if size > MAX_FILE:
+        raise HTTPException(status_code=413, detail="That file is over 2 GB")
+    mime = (file.content_type or "application/octet-stream")[:100]
+    try:
+        _get_probe_client().upload_fileobj(file.file, settings.s3_bucket, key, ExtraArgs={"ContentType": mime})
+    except Exception:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail="Couldn't store that file")
+    return {"type": "file", "key": key, "name": name, "size": size, "mime": mime}
 
 
 def _page(db: Session, ch: ChatChannel, before: Optional[uuid.UUID]) -> dict:
@@ -336,8 +406,18 @@ def list_messages(cid: uuid.UUID, before: Optional[uuid.UUID] = None, db: Sessio
     return _page(db, _channel(db, cid, current_user), before)
 
 
+class Attach(BaseModel):
+    type: str = Field(pattern="^(file|asset)$")
+    key: Optional[str] = Field(default=None, max_length=600)
+    name: Optional[str] = Field(default=None, max_length=300)
+    size: Optional[int] = None
+    mime: Optional[str] = Field(default=None, max_length=100)
+    asset_id: Optional[uuid.UUID] = None
+
+
 class NewMessage(BaseModel):
-    body: str = Field(min_length=1, max_length=8000)
+    body: str = Field(default="", max_length=8000)
+    attachments: list[Attach] = Field(default_factory=list, max_length=10)
     #: User ids picked with @ in the composer.
     mentions: list[str] = Field(default_factory=list, max_length=50)
 
@@ -345,12 +425,20 @@ class NewMessage(BaseModel):
 def _post(db: Session, ch: ChatChannel, body: NewMessage, user: Optional[User] = None,
           guest: Optional[ChatGuest] = None) -> dict:
     text = body.body.strip()
-    if not text:
+    if guest is not None and any(a.type != "file" for a in body.attachments):
+        raise HTTPException(status_code=403, detail="Guests can attach files only")
+    attached = _attachments_in(db, ch, body.attachments)
+    if not text and not attached:
         raise HTTPException(status_code=422, detail="Nothing to send")
     allowed = {str(u) for u in _audience(db, ch)}
     mentions = [m for m in dict.fromkeys(body.mentions) if m in allowed]
+    data: dict = {}
+    if mentions:
+        data["mentions"] = mentions
+    if attached:
+        data["attachments"] = attached
     m = ChatMessage(channel_id=ch.id, user_id=user.id if user else None, guest_id=guest.id if guest else None,
-                    body=text, data={"mentions": mentions} if mentions else {}, created_at=_now())
+                    body=text, data=data, created_at=_now())
     db.add(m)
     ch.last_message_at = m.created_at
     if user is not None:
@@ -366,6 +454,27 @@ def _post(db: Session, ch: ChatChannel, body: NewMessage, user: Optional[User] =
 @router.post("/chat/channels/{cid}/messages", status_code=201)
 def send(cid: uuid.UUID, body: NewMessage, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     return _post(db, _channel(db, cid, current_user), body, user=current_user)
+
+
+@router.post("/chat/channels/{cid}/files", status_code=201)
+def upload_file(cid: uuid.UUID, file: UploadFile = File(...), db: Session = Depends(get_db),
+                current_user: User = Depends(get_current_user)):
+    """A file to attach to your next message here."""
+    return _store(_channel(db, cid, current_user), file)
+
+
+@router.get("/projects/{project_id}/chat/items")
+def project_items(project_id: uuid.UUID, q: str = "", db: Session = Depends(get_db),
+                  current_user: User = Depends(get_current_user)):
+    """Things in the project to attach: newest first, or matching `q`."""
+    from ..models.asset import Asset
+
+    require_project_role(db, project_id, current_user, ProjectRole.viewer)
+    query = db.query(Asset).filter(Asset.project_id == project_id, Asset.deleted_at.is_(None))
+    if q.strip():
+        query = query.filter(Asset.name.ilike(f"%{q.strip()[:100]}%"))
+    rows = query.order_by(Asset.created_at.desc()).limit(40).all()
+    return [{"id": str(a.id), "name": a.name, "asset_type": getattr(a.asset_type, "value", str(a.asset_type))} for a in rows]
 
 
 class EditMessage(BaseModel):
@@ -592,6 +701,13 @@ def guest_messages(token: str, before: Optional[uuid.UUID] = None, x_chat_guest:
                    db: Session = Depends(get_db)):
     _g, ch = _guest(db, token, x_chat_guest)
     return _page(db, ch, before)
+
+
+@router.post("/chat/guest/{token}/files", status_code=201)
+def guest_upload(token: str, file: UploadFile = File(...), x_chat_guest: Optional[str] = Header(None),
+                 db: Session = Depends(get_db)):
+    _g, ch = _guest(db, token, x_chat_guest)
+    return _store(ch, file)
 
 
 @router.post("/chat/guest/{token}/messages", status_code=201)
