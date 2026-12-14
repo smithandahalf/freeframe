@@ -12,6 +12,7 @@ import {
   Settings,
   LogOut,
   PenLine,
+  AudioLines,
   ArrowUpCircle,
   User,
   ChevronsLeft,
@@ -47,6 +48,8 @@ const navItems: NavItem[] = [
   { href: '/search', label: 'Search', icon: Search },
   // Your own workspace (fork): scripts and titles outside any project.
   { href: '/workspace', label: 'My workspace', icon: PenLine },
+  // The sound effects library (fork).
+  { href: '/sfx', label: 'Sound effects', icon: AudioLines },
 ]
 
 interface SidebarProps {

@@ -42,6 +42,7 @@ celery_app = Celery(
         "apps.api.tasks.transcription_tasks",
         "apps.api.tasks.vfx_preview_tasks",
         "apps.api.tasks.script_ocr_tasks",
+        "apps.api.tasks.sfx_tasks",
     ],
 )
 
@@ -101,6 +102,8 @@ celery_app.conf.update(
         # Transcription (fork): the sweep is housekeeping; the Whisper worker's
         # callback is a quick write, kept off the hourly sweeps' queue.
         "dispatch_pending_transcriptions": {"queue": "maintenance"},
+        # The sound effects library (fork): walking a NAS folder, on the NAS.
+        "scan_sfx_library": {"queue": "maintenance"},
         "save_transcript": {"queue": "transcoding"},
         "append_transcript_segments": {"queue": "transcoding"},
         # Its own queue, consumed by the `webhook_worker` service alone, so a slow
@@ -146,6 +149,10 @@ celery_app.conf.beat_schedule = {
     "dispatch-pending-transcriptions": {
         "task": "dispatch_pending_transcriptions",
         "schedule": crontab(minute="*/2"),  # no-op unless TRANSCRIPTION_ENABLED
+    },
+    "scan-sfx-library": {
+        "task": "scan_sfx_library",
+        "schedule": crontab(minute=20, hour=5),  # daily; quick when nothing changed
     },
     "sweep-orphan-s3": {
         "task": "sweep_orphan_s3",
