@@ -1,6 +1,7 @@
 """The sound effects library (fork): reading files, links, search words."""
 import struct
 import time
+from unittest.mock import MagicMock
 
 from apps.api.routers.sfx import tsquery
 from apps.api.services import sfx_library as s
@@ -96,3 +97,20 @@ def test_folders_that_cant_be_opened_are_reported(tmp_path):
             assert files == ["Open/a.wav"] and seen and seen[0].endswith("Locked")
     finally:
         os.chmod(shut, 0o755)
+
+
+def test_a_stopped_scan_keeps_what_it_read_and_forgets_nothing(tmp_path, monkeypatch):
+    from apps.api.tasks import sfx_tasks
+
+    (tmp_path / "Lib").mkdir()
+    for i in range(5):
+        _wav(tmp_path / "Lib" / f"s{i}.wav")
+    monkeypatch.setattr(sfx_tasks, "CHUNK", 2)
+    db = MagicMock()
+    db.query.return_value.all.return_value = [("Lib/old.wav", 1, 1.0, "id-old")]
+    seen = []
+    calls = iter([False, True])
+    out = sfx_tasks.run_scan(db, str(tmp_path), progress=lambda **kw: seen.append(kw), stop=lambda: next(calls, True))
+    assert seen[-1]["state"] == "stopped"
+    assert out["done"] == 2 and out["removed"] == 0
+    db.query.return_value.filter.return_value.delete.assert_not_called()

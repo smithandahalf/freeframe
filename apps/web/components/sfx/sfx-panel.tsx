@@ -10,7 +10,7 @@ import * as React from 'react'
 import useSWR from 'swr'
 import useSWRInfinite from 'swr/infinite'
 import {
-  AudioLines, Download, FolderOpen, GripVertical, Pause, Play, RefreshCw, Repeat, Search, Star, X, Volume2, VolumeX, Scissors } from 'lucide-react'
+  AudioLines, Download, FolderOpen, GripVertical, Pause, Play, RefreshCw, Repeat, Search, Star, X, Volume2, VolumeX, Scissors, Square } from 'lucide-react'
 import { api } from '@/lib/api'
 import { apiHref, fileHref, fileName, format, length, macRoot, setMacRoot, type SfxItem, type SfxStatus } from '@/lib/sfx'
 import { cn } from '@/lib/utils'
@@ -63,7 +63,7 @@ export function SfxPanel({ compact = false }: {
   const [current, setCurrent] = React.useState<SfxItem | null>(null)
 
   const { data: status, mutate: mutateStatus } = useSWR<SfxStatus>('/sfx/status', (k: string) => api.get<SfxStatus>(k), {
-    refreshInterval: (s) => (s?.scan?.state === 'running' || s?.scan?.state === 'queued' ? 2000 : 0),
+    refreshInterval: (s) => (['running', 'queued', 'stopping'].includes(s?.scan?.state ?? '') ? 2000 : 0),
   })
 
   const params = (offset: number) => {
@@ -139,26 +139,51 @@ export function SfxPanel({ compact = false }: {
           ))}
           {status?.can_scan && (
             <div className="mt-5 border-t border-border px-1 pt-3">
-              <button
-                type="button"
-                disabled={scanning || !status.mounted}
-                onClick={async () => {
-                  try {
-                    await api.post('/sfx/scan', {})
-                  } finally {
-                    void mutateStatus()
-                  }
-                }}
-                className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-text-secondary hover:bg-bg-hover disabled:opacity-50"
-              >
-                <RefreshCw className={cn('h-3.5 w-3.5', scanning && 'animate-spin')} /> {scanning ? 'Reading the library…' : 'Rescan library'}
-              </button>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  disabled={!status.mounted}
+                  title={scanning ? 'Start reading again (what’s been read already is kept)' : undefined}
+                  onClick={async () => {
+                    try {
+                      await api.post('/sfx/scan', {})
+                    } finally {
+                      void mutateStatus()
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-text-secondary hover:bg-bg-hover disabled:opacity-50"
+                >
+                  <RefreshCw className={cn('h-3.5 w-3.5', scanning && 'animate-spin')} /> {scanning ? 'Restart scan' : 'Rescan library'}
+                </button>
+                {(scanning || status.scan?.state === 'stopping') && (
+                  <button
+                    type="button"
+                    disabled={status.scan?.state === 'stopping'}
+                    title="Stop reading the library; sounds read so far stay"
+                    onClick={async () => {
+                      try {
+                        await api.post('/sfx/scan/stop', {})
+                      } finally {
+                        void mutateStatus()
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-text-secondary hover:bg-bg-hover disabled:opacity-50"
+                  >
+                    <Square className="h-3 w-3" /> {status.scan?.state === 'stopping' ? 'Stopping…' : 'Stop'}
+                  </button>
+                )}
+              </div>
               {scanning && status.scan.total ? (
                 <p className="mt-1 px-2 text-[11px] text-text-tertiary">
                   {status.scan.done ?? 0} of {status.scan.total} files
                 </p>
               ) : null}
               {status.scan.state === 'failed' && <p className="mt-1 px-2 text-[11px] text-status-error">{status.scan.error}</p>}
+              {status.scan.state === 'stopped' && (
+                <p className="mt-1 px-2 text-[11px] text-text-tertiary">
+                  Stopped at {(status.scan.done ?? 0).toLocaleString()} of {(status.scan.total ?? 0).toLocaleString()} files. Rescan carries on from there.
+                </p>
+              )}
             </div>
           )}
         </aside>
