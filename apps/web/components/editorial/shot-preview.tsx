@@ -48,6 +48,8 @@ export function ShotPreview({
   handles,
   recordIn,
   src: srcOverride,
+  onPickFrame,
+  pickLabel = 'Use this frame',
 }: {
   assetId: string
   versionId: string | undefined
@@ -73,6 +75,10 @@ export function ShotPreview({
   recordIn?: number
   /** Play this file instead of the cut's stream (a clip of the shot). */
   src?: string | null
+  /** A button that hands back the frame on screen (seconds into the cut),
+   *  e.g. for a scene's thumbnail. */
+  onPickFrame?: (seconds: number) => void
+  pickLabel?: string
   onPrev?: () => void
   onNext?: () => void
   onClose: () => void
@@ -464,6 +470,15 @@ export function ShotPreview({
               <span className={cn('w-14 text-center', nudge !== 0 && 'text-amber-300')}>Sync {nudge > 0 ? '+' : ''}{nudge}f</span>
               <button type="button" onClick={() => changeNudge(1)} className="rounded px-1 hover:bg-white/10 hover:text-text-primary">+1f</button>
             </span>}
+            {onPickFrame && (
+              <button
+                type="button"
+                onClick={() => onPickFrame(videoRef.current?.currentTime ?? time)}
+                className="ml-1 h-9 rounded-lg bg-accent/15 px-2.5 text-xs font-medium text-accent hover:bg-accent/25"
+              >
+                {pickLabel}
+              </button>
+            )}
             <span className="ml-auto text-right font-mono text-xs text-text-tertiary max-sm:w-full">
               {Math.max(0, time - start).toFixed(1)}s / {length.toFixed(1)}s
               {shot.frames !== undefined && !simple && <span className="ml-1.5">· {shot.frames}f</span>}

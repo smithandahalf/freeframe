@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Continuity thumbnails and quick look (fork): each placed scene shows a still from the cut; click it to play the scene (2 s either side, previous/next). Editors can pick the thumbnail frame with "Use as the scene's thumbnail" while it plays. Tracker links show the thumbnails too, and play scenes when "Play the cut (music and continuity)" is on.
 - Music cue sheet scene descriptions (fork): a Scene column on every cue, kept across new AAF imports, in the CSV, Excel and FileMaker exports and on tracker links. Where the cut's continuity is built, each cue suggests the scenes it plays over (number, heading and summary): use one, or Fill scenes for all the empty ones.
 - Tracker links can play the cut with the music (fork): a "Play the cut with the music" switch puts a play button on each cue in the link's music tab, playing the cut from 5 seconds before to 5 seconds after.
 - Chat attachments (fork): attach files from your computer (the paperclip, or drop or paste them into the box; up to 2 GB each) or items from the project; pictures show in the chat, audio and video play there, anything else downloads. Outside guests can send files too. Files are kept in the server's storage and removed with the project.

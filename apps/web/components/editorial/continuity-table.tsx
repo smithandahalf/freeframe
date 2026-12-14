@@ -6,6 +6,7 @@
  * script had them, reshoots and new scenes marked, reel subtotals.
  */
 import * as React from 'react'
+import { Play } from 'lucide-react'
 import Link from 'next/link'
 import { timecode } from '@/lib/cue-sheet'
 import { cn } from '@/lib/utils'
@@ -28,7 +29,7 @@ export interface Row {
   replaces: string | null
   start: number | null
   end: number | null
-  edit: { summary?: string; story_day?: string; notes?: string; status?: string }
+  edit: { summary?: string; story_day?: string; notes?: string; status?: string; thumb_t?: string }
   was: { status: Status | null; start?: number | null } | null
 }
 export interface Doc {
@@ -138,8 +139,18 @@ export function ContinuitySummary({ doc, name }: { doc: Doc; name?: string }) {
   )
 }
 
+/** Where a scene's thumbnail is taken: the chosen frame, else a second in
+ *  (or halfway, for a short one). */
+export function thumbAt(r: Row): number | null {
+  if (r.start === null) return null
+  const chosen = r.edit.thumb_t ? Number(r.edit.thumb_t) : NaN
+  if (Number.isFinite(chosen)) return chosen
+  const len = (r.end ?? r.start) - r.start
+  return r.start + Math.min(1, Math.max(0, len / 2))
+}
+
 export function ContinuityTable({
-  doc, canEdit, hideOmitted, viewer, historyView, edit,
+  doc, canEdit, hideOmitted, viewer, historyView, edit, thumb, onPlay,
 }: {
   doc: Doc
   canEdit: boolean
@@ -148,6 +159,10 @@ export function ContinuityTable({
   viewer?: string
   historyView?: boolean
   edit?: (row: Row, change: Partial<Row['edit']>) => void
+  /** A still of the cut at these seconds. */
+  thumb?: (seconds: number) => React.ReactNode
+  /** Quick look at the scene in the cut. */
+  onPlay?: (row: Row) => void
 }) {
   const { reelAt, statusOf, shown } = continuityTotals(doc, hideOmitted)
   const imp = doc.import
@@ -160,7 +175,7 @@ export function ContinuityTable({
             <table className="w-full min-w-[1100px] border-collapse text-sm print:min-w-0 print:text-[10pt]">
               <thead className="sticky top-0 z-10 print:static">
                 <tr className="bg-bg-secondary text-left text-[11px] uppercase tracking-wider text-text-tertiary print:bg-white print:text-black">
-                  {['#', 'Scene', 'D/N', 'Summary', 'Story day', 'Pgs', 'Reel', 'In', 'Dur', 'Status', 'Notes'].map((h) => (
+                  {[...(thumb || onPlay ? [''] : []), '#', 'Scene', 'D/N', 'Summary', 'Story day', 'Pgs', 'Reel', 'In', 'Dur', 'Status', 'Notes'].map((h) => (
                     <th key={h} className="px-3 py-2 font-medium">{h}</th>
                   ))}
                 </tr>
@@ -179,6 +194,29 @@ export function ContinuityTable({
                     : null
                   return (
                     <tr key={r.key} data-collab-row={r.key} className={cn('border-t border-border align-top print:border-black/20', gone && 'text-text-tertiary')}>
+                      {(thumb || onPlay) && (
+                        <td className="w-[7.5rem] px-2 py-1.5">
+                          {thumbAt(r) !== null ? (
+                            <button
+                              type="button"
+                              disabled={!onPlay}
+                              onClick={() => onPlay?.(r)}
+                              title={onPlay ? 'Quick look (the scene in the cut)' : undefined}
+                              aria-label={`Quick look at ${r.heading}`}
+                              className="group relative block h-[3.75rem] w-28 overflow-hidden rounded-md bg-black/40"
+                            >
+                              {thumb?.(thumbAt(r)!)}
+                              {onPlay && (
+                                <span className="absolute inset-0 flex items-center justify-center bg-black/0 transition-colors group-hover:bg-black/40">
+                                  <Play className="h-5 w-5 text-white opacity-0 drop-shadow group-hover:opacity-100" />
+                                </span>
+                              )}
+                            </button>
+                          ) : (
+                            <div className="h-[3.75rem] w-28 rounded-md bg-white/[0.03]" />
+                          )}
+                        </td>
+                      )}
                       <td className={cn('px-3 py-2 font-mono text-xs', gone && 'line-through')}>{r.number || (r.script_index > 0 ? 'R' : r.seq)}</td>
                       <td className={cn('px-3 py-2', gone && 'line-through')}>
                         <div className="text-[13px] font-medium text-text-primary print:text-black">{r.heading}</div>
