@@ -73,7 +73,7 @@ def month_usage() -> dict:
 
 
 def ask_json(system: str, cached_context: str, prompt: str, *, max_tokens: int = 8000, timeout: float = 240,
-             images: list[tuple[str, str]] | None = None) -> dict:
+             images: list[tuple[str, str]] | None = None, model: str | None = None) -> dict:
     """One call that must answer with a JSON object. `cached_context` (the
     script, say) is marked for prompt caching, so repeating it across the
     chunks of one job is charged at the cached rate after the first."""
@@ -94,7 +94,7 @@ def ask_json(system: str, cached_context: str, prompt: str, *, max_tokens: int =
                 "content-type": "application/json",
             },
             json={
-                "model": settings.ai_model,
+                "model": model or settings.ai_model,
                 "max_tokens": max_tokens,
                 "system": system,
                 "messages": [{"role": "user", "content": content}],

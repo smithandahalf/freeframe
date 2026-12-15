@@ -142,6 +142,8 @@ class Settings(BaseSettings):
     # Claude Console organization (a Max plan's monthly API credits work).
     anthropic_api_key: str = ""
     ai_model: str = "claude-sonnet-5-5"
+    #: The sound library describer (fork): a simple job, so the cheapest model.
+    ai_sfx_model: str = "claude-haiku-5-5"
     # Fork: "Update now" in the version checker writes a request here; a
     # task on the NAS (deploy/nas-update-watch.sh) picks it up, runs
     # nas-update.sh, and writes its progress back. Empty: no button.

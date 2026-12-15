@@ -7,6 +7,7 @@
  * scene says whether it replaces an earlier one, adds to it, or is new.
  */
 import * as React from 'react'
+import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import useSWR from 'swr'
@@ -51,6 +52,7 @@ const SCRIPT_TINT = ['text-sky-300', 'text-violet-300', 'text-pink-300', 'text-a
 
 export default function ScriptMapPage({ params }: { params: Promise<{ id: string; assetId: string }> }) {
   const { id: projectId, assetId } = React.use(params)
+  useTrackerCrumbs(projectId)
   const search = useSearchParams()
   const versionId = search.get('v') ?? ''
   const scriptIds = (search.get('s') ?? '').split(',').filter(Boolean)
