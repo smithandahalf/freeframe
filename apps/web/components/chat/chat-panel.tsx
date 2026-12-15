@@ -53,10 +53,14 @@ export function ChatPanel({
       <aside className={cn('w-full shrink-0 overflow-y-auto border-r border-border py-3', !compact && 'md:block md:w-72', current ? 'hidden' : 'block')}>
         <div className="flex items-center justify-between px-4 pb-2">
           <h1 className="text-base font-semibold text-text-primary">Chat</h1>
-          <span className="flex items-center gap-1">
-            <PushSettings />
-            {!compact && <DockButton name="chat" chat={current} />}
-          </span>
+          {/* With a chat open these sit at the right of its header, as on
+              Sound effects (fork); here only while none is open. */}
+          {!current && (
+            <span className="flex items-center gap-1">
+              <PushSettings />
+              {!compact && <DockButton name="chat" chat={current} />}
+            </span>
+          )}
         </div>
         <SearchChats channels={channels} onGo={(m) => {
           openThreadSoon(m.channel_id, m.thread_id ?? m.id)
@@ -177,6 +181,10 @@ function Conversation({ id, me, onBack, compact }: { id: string; me: string; onB
           <Pins channel={channel} />
           <Members channel={channel} />
           {channel.can_manage && !compact && <Outsiders channel={channel} onChange={() => void mutate()} />}
+          {/* Notifications and the window buttons, far right, as on Sound effects. */}
+          <span aria-hidden className="mx-1 h-5 w-px bg-border" />
+          <PushSettings />
+          {!compact && <DockButton name="chat" chat={id} />}
         </div>
       }
     />
