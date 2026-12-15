@@ -526,7 +526,6 @@ Thank you to @jdanna, @Lennart-Pingpong and @sb123sb123 for the pull requests in
 
 ### Fixed
 
-- A cut could show 00:00:00:00 instead of its own start timecode (01:00:00:00): reading a big master's timecode could run out of time, and the failure was remembered for a month as "no timecode". It now gets a minute, a failed read is retried after five minutes, and every cut's timecode is read again once.
 - Renaming in place: dragging in the name box selects text instead of dragging the file or folder away.
 - The rail, top bar and project file browser no longer select like text (no blue wash on a drag or ⌘A); fields and real text (comments, chat, transcripts, scripts) still do. In the Mac app, ⌘A selects the files in the list, as in the browser.
 - Chat and Sounds windows resize from any edge as well as the corners, with bigger corner grips, wherever the window is.
