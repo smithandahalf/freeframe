@@ -36,10 +36,13 @@ export function VfxThumb({
   const key = visible && versionId ? `/assets/${assetId}/versions/${versionId}/frame?t=${seconds.toFixed(1)}` : null
   const { data } = useSWR<{ url: string }>(key, (k: string) => api.get<{ url: string }>(k), { revalidateOnFocus: false })
   return (
-    <div ref={ref} className={cn('overflow-hidden rounded-md bg-black/40', className)}>
+    <div ref={ref} className={cn('relative overflow-hidden rounded-md bg-black/40', className)}>
       {data?.url ? (
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={data.url} alt="" className="h-full w-full object-cover" loading="lazy" />
+        // Pinned to the box (fork): Safari (the Mac app) sizes a "full height"
+        // image in an aspect-ratio box by the picture itself, and cropped a
+        // tall sliver of it: a frame zoomed right in.
+        <img src={data.url} alt="" className="absolute inset-0 h-full w-full object-cover" loading="lazy" />
       ) : null}
     </div>
   )

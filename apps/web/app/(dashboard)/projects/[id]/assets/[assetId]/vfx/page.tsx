@@ -7,6 +7,7 @@
  * carried into the next cut, keeps them.
  */
 import * as React from 'react'
+import { CutBadge } from '@/components/editorial/cut-badge'
 import Link from 'next/link'
 import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
 import { useSearchParams } from 'next/navigation'
@@ -459,9 +460,9 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
         </div>
 
         <h1 className="text-lg font-semibold text-text-primary">VFX shots</h1>
-        <p className="mt-0.5 text-sm text-text-tertiary">
-          {asset?.name && <Link href={viewerHref} title="Open the cut" className="text-text-secondary hover:text-accent hover:underline print:text-black">{asset.name}</Link>}
-          {imp && ` · ${visibleShots.length} shot${visibleShots.length === 1 ? '' : 's'} · ${defaultHandles}-frame handles`}
+        <CutBadge className="mt-1.5" projectId={projectId} assetId={assetId} name={asset?.name} href={viewerHref} aaf={imp?.sequence_name} />
+        <p className="mt-1 text-sm text-text-tertiary">
+          {imp && `${visibleShots.length} shot${visibleShots.length === 1 ? '' : 's'} · ${defaultHandles}-frame handles`}
         </p>
         {imp && (
           <div className="mt-1">
