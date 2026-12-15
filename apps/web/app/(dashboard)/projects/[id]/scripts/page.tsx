@@ -15,6 +15,8 @@ import { Button } from '@/components/ui/button'
 import { ProgressLine } from '@/components/shared/progress-line'
 import { CopyToProject } from '@/components/shared/copy-to-project'
 import { readProjectScript, readScreenplayFile, type ScreenplaySummary } from '@/lib/screenplay'
+import { useRemembered } from '@/lib/use-remembered'
+import { useAiStatus } from '@/components/review/smart-cleanup'
 
 type Member = { user_id: string; role: string }
 
@@ -39,6 +41,10 @@ export default function ScriptsPage({ params }: { params: Promise<{ id: string }
   )
   const pdfs = (Array.isArray(assets) ? assets : []).filter((a) => a.asset_type === 'document')
   const [pickOpen, setPickOpen] = React.useState(false)
+  // PDFs read by Claude from the page pictures: watermarks, scans and odd
+  // layouts come out clean. Remembered per browser.
+  const { data: ai } = useAiStatus()
+  const [withClaude, setWithClaude] = useRemembered('ff-script-read-claude', false)
 
   const fail = (err: unknown) => {
     setBusy(false)
@@ -57,7 +63,7 @@ export default function ScriptsPage({ params }: { params: Promise<{ id: string }
     setBusy(true)
     setError(null)
     try {
-      const doc = await readProjectScript(projectId, a, (label, fraction) => setNote(label ? { label, fraction: fraction ?? null } : null))
+      const doc = await readProjectScript(projectId, a, (label, fraction) => setNote(label ? { label, fraction: fraction ?? null } : null), withClaude && ai?.enabled ? 'claude' : 'auto')
       await create(doc.title_page.title || a.name.replace(/\.pdf$/i, ''), doc)
     } catch (err) {
       fail(err)
@@ -98,13 +104,22 @@ export default function ScriptsPage({ params }: { params: Promise<{ id: string }
                   setBusy(true)
                   setError(null)
                   try {
-                    const doc = await readScreenplayFile(projectId, f, (label, fraction) => setNote(label ? { label, fraction: fraction ?? null } : null))
+                    const doc = await readScreenplayFile(projectId, f, (label, fraction) => setNote(label ? { label, fraction: fraction ?? null } : null), withClaude && ai?.enabled ? 'claude' : 'auto')
                     await create(doc.title_page.title || f.name, doc)
                   } catch (err) {
                     fail(err)
                   }
                 }}
               />
+              {ai?.enabled && (
+                <label
+                  className="mr-1 inline-flex cursor-pointer items-center gap-1.5 text-xs text-text-secondary"
+                  title="Claude reads PDF pages from their pictures: best for watermarked or scanned scripts. Sends the page images to Anthropic; about a cent a page."
+                >
+                  <input type="checkbox" checked={withClaude} onChange={(e) => setWithClaude(e.target.checked)} className="accent-[var(--accent)]" />
+                  Read PDFs with Claude
+                </label>
+              )}
               <Button variant="secondary" size="sm" onClick={() => fileRef.current?.click()} disabled={busy}>
                 <Upload className="mr-1.5 h-3.5 w-3.5" /> Import
               </Button>

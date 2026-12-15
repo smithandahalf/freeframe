@@ -17,11 +17,12 @@ character, parenthetical, dialogue, transition, shot.
 from __future__ import annotations
 
 import json
+import shutil
 import uuid
 from datetime import datetime, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -97,17 +98,38 @@ MAX_PDF = 30 * 1024 * 1024
 
 @router.post("/projects/{project_id}/screenplays/from-pdf")
 def screenplay_from_pdf(
-    project_id: uuid.UUID, file: UploadFile = File(...),
+    project_id: uuid.UUID, file: UploadFile = File(...), reader: str = Form("auto"),
     db: Session = Depends(get_db), current_user: User = Depends(get_current_user),
 ):
     """A screenplay PDF read as Fountain (fork): the page layout tells
     headings, action, characters, parentheticals, dialogue and transitions
     apart. The app turns it into a screenplay the same way as a .fountain."""
     require_project_role(db, project_id, current_user, ProjectRole.editor)
-    return _pdf_to_fountain(file.file.read(MAX_PDF + 1), project_id, current_user)
+    return _pdf_to_fountain(file.file.read(MAX_PDF + 1), project_id, current_user, reader=reader)
 
 
-def _pdf_to_fountain(data: bytes, project_id: uuid.UUID, current_user: User, fallback_title: str = "") -> dict:
+def _start_read(data: bytes, project_id: uuid.UUID, current_user: User, reader: str) -> dict:
+    """Read the pages in the background: OCR on the worker, or Claude (on
+    the server, where the API key is)."""
+    from ..services import script_pdf
+    from ..services.s3_service import put_object
+    from ..tasks.script_ocr_tasks import ocr_screenplay, set_job
+
+    job_id = uuid.uuid4().hex
+    key = f"tmp/script-ocr/{job_id}.pdf"
+    pages = script_pdf.page_count(data)
+    try:
+        put_object(key, data, content_type="application/pdf")
+        set_job(job_id, status="queued", done=0, total=pages, user_id=str(current_user.id), project_id=str(project_id),
+                reader=reader)
+        ocr_screenplay.apply_async(args=[job_id, key, reader], queue="maintenance" if reader == "claude" else "transcoding")
+    except Exception:  # noqa: BLE001
+        raise HTTPException(status_code=503, detail="Couldn't start reading the pages (is the worker up?)")
+    return {"job_id": job_id, "pages": pages, "reader": reader}
+
+
+def _pdf_to_fountain(data: bytes, project_id: uuid.UUID, current_user: User, fallback_title: str = "",
+                     reader: str = "auto") -> dict:
     """{fountain, title}, or {job_id, pages} when the pages are scans read
     with OCR in the background."""
     from ..services import script_pdf
@@ -116,25 +138,21 @@ def _pdf_to_fountain(data: bytes, project_id: uuid.UUID, current_user: User, fal
         raise HTTPException(status_code=413, detail="That PDF is over 30 MB")
     if not data.startswith(b"%PDF"):
         raise HTTPException(status_code=422, detail="That isn't a PDF")
+    if reader == "claude":
+        from ..services import ai
+
+        if not ai.enabled():
+            raise HTTPException(status_code=409, detail="Reading with Claude needs the API key set up on the server.")
+        if not shutil.which("pdftoppm"):
+            raise HTTPException(status_code=422, detail="PDF reading isn't installed on this server (poppler-utils).")
+        return _start_read(data, project_id, current_user, "claude")
     try:
         fountain, title = script_pdf.to_fountain(script_pdf.pdf_pages(data))
     except script_pdf.ScannedPdf as err:
         # Pictures of pages: read them with OCR in the background.
         if not script_pdf.ocr_available():
             raise HTTPException(status_code=422, detail=f"{err} (OCR isn't installed on this server.)")
-        from ..services.s3_service import put_object
-        from ..tasks.script_ocr_tasks import ocr_screenplay, set_job
-
-        job_id = uuid.uuid4().hex
-        key = f"tmp/script-ocr/{job_id}.pdf"
-        pages = script_pdf.page_count(data)
-        try:
-            put_object(key, data, content_type="application/pdf")
-            set_job(job_id, status="queued", done=0, total=pages, user_id=str(current_user.id), project_id=str(project_id))
-            ocr_screenplay.apply_async(args=[job_id, key], queue="transcoding")
-        except Exception:  # noqa: BLE001
-            raise HTTPException(status_code=503, detail="Couldn't start reading the scanned pages (is the worker up?)")
-        return {"job_id": job_id, "pages": pages}
+        return _start_read(data, project_id, current_user, "ocr")
     except script_pdf.PdfError as err:
         raise HTTPException(status_code=422, detail=str(err))
     if not fountain.strip():
@@ -149,6 +167,8 @@ def _title_from_name(name: str) -> str:
 
 class FromAsset(BaseModel):
     asset_id: uuid.UUID
+    #: "auto" (the PDF's text, or OCR for scans) or "claude" (Claude reads the pages).
+    reader: str = "auto"
 
 
 @router.post("/projects/{project_id}/screenplays/from-asset")
@@ -179,7 +199,7 @@ def screenplay_from_asset(
         data = obj["Body"].read(MAX_PDF + 1)
     except Exception:  # noqa: BLE001
         raise HTTPException(status_code=409, detail="Couldn't read that script's file")
-    return _pdf_to_fountain(data, project_id, current_user, fallback_title=asset.name)
+    return _pdf_to_fountain(data, project_id, current_user, fallback_title=asset.name, reader=body.reader)
 
 
 @router.get("/screenplays/pdf-jobs/{job_id}")
@@ -192,7 +212,7 @@ def screenplay_pdf_job(job_id: str, current_user: User = Depends(get_current_use
     job = get_job(job_id)
     if not job or job.get("user_id") != str(current_user.id):
         raise HTTPException(status_code=404, detail="Not found")
-    return {k: job.get(k) for k in ("status", "done", "total", "fountain", "title", "error")}
+    return {k: job.get(k) for k in ("status", "done", "total", "fountain", "title", "error", "reader")}
 
 
 @router.post("/projects/{project_id}/screenplays", status_code=201)

@@ -45,7 +45,11 @@ def pdf_pages(data: bytes) -> list[str]:
     with tempfile.NamedTemporaryFile(suffix=".pdf") as f:
         f.write(data)
         f.flush()
-        res = subprocess.run(["pdftotext", "-layout", "-enc", "UTF-8", f.name, "-"], capture_output=True, timeout=90)
+        # -nodiag leaves out text set at an angle: the reader's name or
+        # "CONFIDENTIAL" stamped across each page of a watermarked script.
+        res = subprocess.run(["pdftotext", "-layout", "-nodiag", "-enc", "UTF-8", f.name, "-"], capture_output=True, timeout=90)
+        if res.returncode != 0:  # an older poppler without -nodiag
+            res = subprocess.run(["pdftotext", "-layout", "-enc", "UTF-8", f.name, "-"], capture_output=True, timeout=90)
     if res.returncode != 0:
         raise PdfError("Couldn't read that PDF.")
     text = res.stdout.decode("utf-8", errors="replace")
@@ -126,12 +130,31 @@ def tsv_to_layout(tsv: str, dpi: int = OCR_DPI) -> str:
     return "\n".join(out)
 
 
+#: Grey lighter than this is paper (or a watermark printed behind the
+#: text); type is near black.
+WATERMARK_GREY = 165
+
+
+def clear_watermark(png: str) -> None:
+    """Whitens the light grey of a watermark (a name across the page) so
+    OCR reads only the type. A watermark as dark as the type stays: reading
+    with Claude handles those."""
+    try:
+        from PIL import Image
+
+        im = Image.open(png).convert("L")
+        im.point(lambda v: 255 if v > WATERMARK_GREY else v).save(png)
+    except Exception:  # noqa: BLE001 - read it as it is
+        pass
+
+
 def ocr_page(data_path: str, page: int, tmp: str) -> str:
     """One page of a scanned PDF, read with tesseract, laid out as text."""
     import os
     base = os.path.join(tmp, f"p{page}")
     subprocess.run(["pdftoppm", "-r", str(OCR_DPI), "-gray", "-f", str(page), "-l", str(page), "-png", "-singlefile",
                     data_path, base], check=True, capture_output=True, timeout=120)
+    clear_watermark(f"{base}.png")
     res = subprocess.run(["tesseract", f"{base}.png", "-", "--psm", "4", "tsv"], capture_output=True, timeout=180)
     try:
         os.remove(f"{base}.png")
@@ -308,3 +331,48 @@ def to_fountain(pages: list[str]) -> tuple[str, str]:
     flush()
     fountain = "\n".join(out).strip() + "\n"
     return fountain, title or (first.strip().splitlines()[0].strip() if first.strip() else "")
+
+
+# --- Reading pages with Claude (fork) ------------------------------------------
+
+CLAUDE_READ_SYSTEM = """You transcribe one page of a screenplay into Fountain.
+Type exactly what is printed, in reading order, as Fountain:
+- Scene headings on their own line, with the scene number kept as #23A# at
+  the end (INT. DINER - NIGHT #23A#).
+- Character cues in caps, parentheticals in (brackets), dialogue under them;
+  dual dialogue: the second cue ends with ^.
+- Transitions (CUT TO:) on their own line ending in TO: (or prefixed with >).
+- Action as plain paragraphs. A blank line between elements.
+Leave out: watermarks and anything stamped across or behind the page (a
+person's name, an email, "CONFIDENTIAL", "PROPERTY OF"), page numbers, the
+page header, revision asterisks, "(MORE)", "(CONTINUED)", "CONTINUED:" and
+"(CONT'D)" on cues. Don't fix or add words.
+Answer JSON only: {"title": "<the title, only if this is a title page, else empty>",
+"fountain": "<the page in Fountain>"}"""
+
+
+def page_png(data_path: str, page: int, tmp: str, dpi: int = 110) -> bytes:
+    """One page as a PNG, sized for Claude to read (about 1200 px tall)."""
+    import os
+    base = os.path.join(tmp, f"c{page}")
+    subprocess.run(["pdftoppm", "-r", str(dpi), "-gray", "-f", str(page), "-l", str(page), "-png", "-singlefile",
+                    data_path, base], check=True, capture_output=True, timeout=120)
+    with open(f"{base}.png", "rb") as f:
+        data = f.read()
+    try:
+        os.remove(f"{base}.png")
+    except OSError:
+        pass
+    return data
+
+
+def claude_page(data_path: str, page: int, tmp: str) -> tuple[str, str]:
+    """(fountain, title) for one page, read by Claude from its picture."""
+    import base64
+
+    from . import ai
+
+    png = page_png(data_path, page, tmp)
+    answer = ai.ask_json(CLAUDE_READ_SYSTEM, "", f"Page {page}.", max_tokens=4000, timeout=180,
+                         images=[("image/png", base64.b64encode(png).decode())])
+    return str(answer.get("fountain") or "").strip(), str(answer.get("title") or "").strip()
