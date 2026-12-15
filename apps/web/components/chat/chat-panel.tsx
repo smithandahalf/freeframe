@@ -5,9 +5,9 @@
 import * as React from 'react'
 import useSWR from 'swr'
 import * as Popover from '@radix-ui/react-popover'
-import { ArrowLeft, Bell, Copy, Hash, Link2, MessageSquarePlus, Plus, Trash2, Users } from 'lucide-react'
+import { ArrowLeft, AtSign, Bell, Copy, Hash, Link2, MessageSquarePlus, Pin, Plus, Search, Trash2, Users, X } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
-import { CHANNELS_KEY, initials, uploadWithProgress, useChatChannels, type ChatChannelInfo, type ChatChannelRow } from '@/lib/chat'
+import { CHANNELS_KEY, initials, onChatEvent, openThreadSoon, uploadWithProgress, useChatChannels, when, type ChatChannelInfo, type ChatChannelRow, type ChatMessage } from '@/lib/chat'
 import { ensureAccessToken, getAccessToken } from '@/lib/auth'
 import { API_URL, webClientHeaders } from '@/lib/auth-transport'
 import { ChatView, type ChatTransport } from '@/components/chat/chat-view'
@@ -56,6 +56,10 @@ export function ChatPanel({
             {!compact && <DockButton name="chat" chat={current} />}
           </span>
         </div>
+        <SearchChats channels={channels} onGo={(m) => {
+          openThreadSoon(m.channel_id, m.thread_id ?? m.id)
+          open(m.channel_id)
+        }} />
         {[...groups.values()].map((g) => (
           <div key={g.projectId} className="mt-2">
             <div className="group flex items-center justify-between px-4 py-1">
@@ -113,7 +117,9 @@ function Conversation({ id, me, onBack, compact }: { id: string; me: string; onB
   const transport = React.useMemo<ChatTransport>(
     () => ({
       load: (before) => api.get(`/chat/channels/${id}/messages${before ? `?before=${before}` : ''}`),
-      send: (body, mentions, attachments) => api.post(`/chat/channels/${id}/messages`, { body, mentions, attachments }),
+      send: (body, mentions, attachments, threadId) => api.post(`/chat/channels/${id}/messages`, { body, mentions, attachments, thread_id: threadId ?? null }),
+      thread: (mid) => api.get(`/chat/messages/${mid}/thread`),
+      pin: (mid, on) => (on ? api.post(`/chat/messages/${mid}/pin`, {}) : api.delete(`/chat/messages/${mid}/pin`)),
       upload: async (file, onProgress) => {
         const token = getAccessToken() ?? (await ensureAccessToken())
         return uploadWithProgress(`${API_URL}/chat/channels/${id}/files`, file, { ...webClientHeaders(), ...(token ? { Authorization: `Bearer ${token}` } : {}) }, onProgress)
@@ -153,6 +159,7 @@ function Conversation({ id, me, onBack, compact }: { id: string; me: string; onB
             </p>
             {channel.topic && <p className="truncate text-xs text-text-tertiary">{channel.topic}</p>}
           </div>
+          <Pins channel={channel} />
           <Members channel={channel} />
           {channel.can_manage && !compact && <Outsiders channel={channel} onChange={() => void mutate()} />}
         </div>
@@ -361,5 +368,121 @@ function NotifyButton() {
     >
       <Bell className="h-3.5 w-3.5" /> Notify me
     </button>
+  )
+}
+
+/** Find messages across your chats, or the ones that @mention you (fork). */
+function SearchChats({ channels, onGo }: { channels: ChatChannelRow[]; onGo: (m: ChatMessage) => void }) {
+  const [q, setQ] = React.useState('')
+  const [mine, setMine] = React.useState(false)
+  const [hits, setHits] = React.useState<ChatMessage[] | null>(null)
+  React.useEffect(() => {
+    const words = q.trim()
+    if (!words && !mine) return
+    let live = true
+    const t = setTimeout(() => {
+      api.get<ChatMessage[]>(`/chat/search?q=${encodeURIComponent(words)}${mine ? '&mentions=true' : ''}`)
+        .then((r) => live && setHits(r))
+        .catch(() => live && setHits([]))
+    }, 250)
+    return () => {
+      live = false
+      clearTimeout(t)
+    }
+  }, [q, mine])
+  const active = !!q.trim() || mine
+  const names = new Map(channels.map((c) => [c.id, c.kind === 'project' ? `#${c.name}${c.project_name ? ` · ${c.project_name}` : ''}` : c.name]))
+  return (
+    <div className="px-3 pb-2">
+      <div className="flex items-center gap-1">
+        <label className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md border border-border bg-bg-tertiary px-2 py-1">
+          <Search className="h-3.5 w-3.5 shrink-0 text-text-tertiary" />
+          <input
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            onKeyDown={(e) => e.key === 'Escape' && setQ('')}
+            placeholder="Search messages"
+            className="min-w-0 flex-1 bg-transparent text-xs text-text-primary placeholder:text-text-tertiary focus:outline-none"
+          />
+          {q && (
+            <button type="button" aria-label="Clear" onClick={() => setQ('')} className="text-text-tertiary hover:text-text-primary">
+              <X className="h-3 w-3" />
+            </button>
+          )}
+        </label>
+        <button
+          type="button"
+          title="Messages that mention you"
+          aria-pressed={mine}
+          onClick={() => setMine((v) => !v)}
+          className={cn('rounded-md border p-1.5', mine ? 'border-accent/50 bg-accent/15 text-accent' : 'border-border text-text-tertiary hover:bg-bg-hover hover:text-text-primary')}
+        >
+          <AtSign className="h-3.5 w-3.5" />
+        </button>
+      </div>
+      {active && (
+        <div className="mt-1.5 max-h-72 overflow-y-auto rounded-md border border-border bg-bg-secondary">
+          {hits === null && <p className="px-3 py-2 text-xs text-text-tertiary">Searching…</p>}
+          {hits?.length === 0 && <p className="px-3 py-2 text-xs text-text-tertiary">Nothing found</p>}
+          {hits?.map((m) => (
+            <button key={m.id} type="button" onClick={() => onGo(m)} className="block w-full border-b border-border/50 px-3 py-1.5 text-left last:border-0 hover:bg-white/[0.04]">
+              <span className="flex items-baseline gap-1.5 text-[11px] text-text-tertiary">
+                <span className="font-medium text-text-secondary">{m.author.name}</span>
+                <span className="min-w-0 flex-1 truncate">{names.get(m.channel_id) ?? ''}{m.thread_id ? ' · in a thread' : ''}</span>
+                <span className="shrink-0">{when(m.created_at)}</span>
+              </span>
+              <span className="line-clamp-2 text-xs text-text-primary">{m.body || (m.attachments?.length ? 'Attachment' : '')}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** What's pinned in this chat (fork). */
+function Pins({ channel }: { channel: ChatChannelInfo }) {
+  const [open, setOpen] = React.useState(false)
+  const { data, mutate } = useSWR<ChatMessage[]>(`/chat/channels/${channel.id}/pins`, (k: string) => api.get<ChatMessage[]>(k))
+  React.useEffect(
+    () =>
+      onChatEvent((e) => {
+        if (e.channel_id === channel.id && e.kind === 'edit') void mutate()
+      }),
+    [channel.id, mutate],
+  )
+  const n = data?.length ?? 0
+  return (
+    <Popover.Root open={open} onOpenChange={setOpen}>
+      <Popover.Trigger asChild>
+        <button type="button" title="Pinned" aria-label="Pinned messages" className={cn('flex items-center gap-1 rounded px-1.5 py-1 text-xs hover:bg-bg-hover', n ? 'text-text-secondary' : 'text-text-tertiary')}>
+          <Pin className="h-3.5 w-3.5" />
+          {n > 0 && n}
+        </button>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content align="end" sideOffset={6} className="z-50 max-h-96 w-80 overflow-y-auto rounded-lg border border-border bg-bg-elevated p-1 shadow-xl">
+          <p className="px-2 py-1.5 text-xs font-medium text-text-secondary">Pinned</p>
+          {n === 0 && <p className="px-2 pb-2 text-xs text-text-tertiary">Nothing pinned yet. Hover a message and use the pin.</p>}
+          {data?.map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              onClick={() => {
+                setOpen(false)
+                openThreadSoon(channel.id, m.thread_id ?? m.id)
+              }}
+              className="block w-full rounded px-2 py-1.5 text-left hover:bg-bg-hover"
+            >
+              <span className="flex items-baseline gap-1.5 text-[11px] text-text-tertiary">
+                <span className="font-medium text-text-secondary">{m.author.name}</span>
+                <span>{when(m.created_at)}</span>
+              </span>
+              <span className="line-clamp-3 text-xs text-text-primary">{m.body || (m.attachments?.length ? 'Attachment' : '')}</span>
+            </button>
+          ))}
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
   )
 }

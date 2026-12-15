@@ -7,6 +7,7 @@
  */
 import * as React from 'react'
 import Link from 'next/link'
+import { AvidMarkersButton } from '@/components/editorial/avid-markers-button'
 import useSWR from 'swr'
 import { AlertTriangle, ArrowLeft, ArrowRight, Download, Layers } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
@@ -64,6 +65,7 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
             Music cue sheet
           </Link>
           <div className="flex-1" />
+          <AvidMarkersButton assetId={assetId} />
           {data && changes.length > 0 && (
             <Button variant="secondary" size="sm" onClick={download}>
               <Download className="mr-1.5 h-3.5 w-3.5" /> CSV

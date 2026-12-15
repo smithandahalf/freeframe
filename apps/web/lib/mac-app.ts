@@ -19,7 +19,7 @@ export function inMacApp(): boolean {
 
 type Region = { start: number; end: number } | null | undefined
 
-function payload(item: SfxItem, region: Region) {
+function payload(item: SfxItem, region?: Region) {
   const root = macRoot()
   const whole = !region || region.end <= region.start
   return {
@@ -40,6 +40,13 @@ export function prepareDrag(item: SfxItem, region?: Region) {
  *  as the mouse moves, from the mouse event itself. */
 export function armDrag(item: SfxItem, region?: Region) {
   bridge()?.postMessage({ kind: 'arm', ...payload(item, region) })
+}
+
+/** Several sounds at once: each its own file in one drag. Older app builds
+ *  take the first. */
+export function armDragMany(items: SfxItem[]) {
+  if (!items.length) return
+  bridge()?.postMessage({ kind: 'arm', ...payload(items[0]), items: items.map((x) => payload(x)) })
 }
 
 /** Which Mac app: 2 and up start drags from the mouse (armDrag); the first

@@ -20,11 +20,13 @@ export interface ChatAuthor {
 export type ChatAttachment =
   | { type: 'file'; name: string; size: number; mime: string; url: string | null; download: string | null }
   | { type: 'asset'; asset_id: string; project_id: string; name: string; asset_type: string }
+  | { type: 'moment'; asset_id: string; project_id: string; name: string; t: number; tc: string; label: string }
 
 /** What a sender attaches: an uploaded file, or a project item by id. */
 export type OutgoingAttachment =
   | { type: 'file'; key: string; name: string; size: number; mime: string }
   | { type: 'asset'; asset_id: string; name: string; asset_type?: string }
+  | { type: 'moment'; asset_id: string; t: number; tc?: string; label?: string }
 
 export interface ChatMessage {
   id: string
@@ -37,6 +39,11 @@ export interface ChatMessage {
   created_at: string
   edited: boolean
   reactions: { emoji: string; who: string[] }[]
+  /** A reply: the message whose thread it's in. */
+  thread_id?: string | null
+  replies?: number
+  last_reply_at?: string | null
+  pinned?: boolean
 }
 
 export interface ChatChannelRow {
@@ -76,6 +83,7 @@ export type ChatEvent =
   | { kind: 'message' | 'edit'; channel_id: string; message: ChatMessage; dm?: boolean }
   | { kind: 'typing'; channel_id: string; who: string; name: string }
   | { kind: 'read' | 'channel'; channel_id: string }
+  | { kind: 'open-thread'; channel_id: string; message_id: string }
 
 export const EMOJI = ['👍', '❤️', '😂', '🎉', '👀', '✅', '🔥', '🙏', '😮', '👏']
 
@@ -221,4 +229,17 @@ export function fileSize(n: number): string {
   if (n < 1024 ** 2) return `${(n / 1024).toFixed(0)} KB`
   if (n < 1024 ** 3) return `${(n / 1024 ** 2).toFixed(1)} MB`
   return `${(n / 1024 ** 3).toFixed(2)} GB`
+}
+
+/** A thread to open when a chat appears (from search, or an emailed link). */
+let wantThread: { channel: string; id: string } | null = null
+export function openThreadSoon(channel: string, id: string) {
+  wantThread = { channel, id }
+  emitChatEvent({ kind: 'open-thread', channel_id: channel, message_id: id })
+}
+export function takeWantedThread(channel: string): string | null {
+  if (wantThread?.channel !== channel) return null
+  const id = wantThread.id
+  wantThread = null
+  return id
 }

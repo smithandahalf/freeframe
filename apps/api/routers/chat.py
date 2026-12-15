@@ -121,9 +121,17 @@ def _messages(db: Session, msgs: list[ChatMessage]) -> list[dict]:
     if ids:
         for r in db.query(ChatReaction).filter(ChatReaction.message_id.in_(ids)).all():
             reacts.setdefault(r.message_id, {}).setdefault(r.emoji, []).append(r.who)
+    # Threads under these messages: how many replies, and the latest (fork).
+    replies: dict = {}
+    if ids:
+        for tid, n, last in (db.query(ChatMessage.thread_id, func.count(ChatMessage.id), func.max(ChatMessage.created_at))
+                             .filter(ChatMessage.thread_id.in_(ids), ChatMessage.deleted_at.is_(None))
+                             .group_by(ChatMessage.thread_id).all()):
+            replies[tid] = (int(n), last)
     out = []
     for m in msgs:
         gone = m.deleted_at is not None
+        n, last = replies.get(m.id, (0, None))
         out.append({
             "id": str(m.id), "channel_id": str(m.channel_id), "author": _author(m, users, guests),
             "body": "" if gone else m.body, "deleted": gone,
@@ -132,6 +140,9 @@ def _messages(db: Session, msgs: list[ChatMessage]) -> list[dict]:
             "created_at": m.created_at.isoformat() if m.created_at else _now().isoformat(),
             "edited": m.edited_at is not None,
             "reactions": [{"emoji": e, "who": w} for e, w in reacts.get(m.id, {}).items()],
+            "thread_id": str(m.thread_id) if getattr(m, "thread_id", None) else None,
+            "replies": n, "last_reply_at": last.isoformat() if last else None,
+            "pinned": getattr(m, "pinned_at", None) is not None,
         })
     return out
 
@@ -152,6 +163,9 @@ def _attachment_out(a: dict) -> dict:
             view = dl = None
         return {"type": "file", "name": a.get("name"), "size": a.get("size"), "mime": mime,
                 "url": view if inline else None, "download": dl}
+    if a.get("type") == "moment":
+        return {"type": "moment", "asset_id": a.get("asset_id"), "project_id": a.get("project_id"),
+                "name": a.get("name"), "t": a.get("t"), "tc": a.get("tc"), "label": a.get("label")}
     return {"type": "asset", "asset_id": a.get("asset_id"), "project_id": a.get("project_id"),
             "name": a.get("name"), "asset_type": a.get("asset_type")}
 
@@ -168,6 +182,13 @@ def _attachments_in(db: Session, ch: ChatChannel, items: list["Attach"]) -> list
                 raise HTTPException(status_code=422, detail="That file isn't this chat's")
             out.append({"type": "file", "key": it.key, "name": (it.name or "file")[:300], "size": it.size or 0,
                         "mime": (it.mime or "application/octet-stream")[:100]})
+        elif it.type == "moment" and it.asset_id:
+            # A moment in a cut: plays from there when clicked (fork).
+            a = db.query(Asset).filter(Asset.id == it.asset_id, Asset.deleted_at.is_(None)).first()
+            if not isinstance(a, Asset) or ch.project_id is None or a.project_id != ch.project_id:
+                raise HTTPException(status_code=422, detail="That isn't in this project")
+            out.append({"type": "moment", "asset_id": str(a.id), "project_id": str(a.project_id), "name": a.name,
+                        "t": max(0.0, float(it.t or 0)), "tc": (it.tc or "")[:20], "label": (it.label or "")[:200]})
         elif it.type == "asset" and it.asset_id:
             a = db.query(Asset).filter(Asset.id == it.asset_id, Asset.deleted_at.is_(None)).first()
             if not isinstance(a, Asset) or ch.project_id is None or a.project_id != ch.project_id:
@@ -199,7 +220,7 @@ def _store(ch: ChatChannel, file: UploadFile) -> dict:
 
 
 def _page(db: Session, ch: ChatChannel, before: Optional[uuid.UUID]) -> dict:
-    q = db.query(ChatMessage).filter(ChatMessage.channel_id == ch.id)
+    q = db.query(ChatMessage).filter(ChatMessage.channel_id == ch.id, ChatMessage.thread_id.is_(None))
     if before:
         ref = db.query(ChatMessage).filter(ChatMessage.id == before).first()
         if isinstance(ref, ChatMessage):
@@ -407,7 +428,11 @@ def list_messages(cid: uuid.UUID, before: Optional[uuid.UUID] = None, db: Sessio
 
 
 class Attach(BaseModel):
-    type: str = Field(pattern="^(file|asset)$")
+    type: str = Field(pattern="^(file|asset|moment)$")
+    #: A moment: seconds into the cut, its timecode as shown, what it is.
+    t: Optional[float] = None
+    tc: Optional[str] = Field(default=None, max_length=20)
+    label: Optional[str] = Field(default=None, max_length=200)
     key: Optional[str] = Field(default=None, max_length=600)
     name: Optional[str] = Field(default=None, max_length=300)
     size: Optional[int] = None
@@ -420,11 +445,20 @@ class NewMessage(BaseModel):
     attachments: list[Attach] = Field(default_factory=list, max_length=10)
     #: User ids picked with @ in the composer.
     mentions: list[str] = Field(default_factory=list, max_length=50)
+    #: Reply in this message's thread (fork).
+    thread_id: Optional[uuid.UUID] = None
 
 
 def _post(db: Session, ch: ChatChannel, body: NewMessage, user: Optional[User] = None,
           guest: Optional[ChatGuest] = None) -> dict:
     text = body.body.strip()
+    parent = None
+    if body.thread_id is not None:
+        parent = db.query(ChatMessage).filter(ChatMessage.id == body.thread_id).first()
+        if not isinstance(parent, ChatMessage) or parent.channel_id != ch.id or parent.deleted_at is not None:
+            raise HTTPException(status_code=404, detail="That message isn't here")
+        if parent.thread_id is not None:  # a reply to a reply goes in the same thread
+            parent = db.query(ChatMessage).filter(ChatMessage.id == parent.thread_id).first()
     if guest is not None and any(a.type != "file" for a in body.attachments):
         raise HTTPException(status_code=403, detail="Guests can attach files only")
     attached = _attachments_in(db, ch, body.attachments)
@@ -438,7 +472,7 @@ def _post(db: Session, ch: ChatChannel, body: NewMessage, user: Optional[User] =
     if attached:
         data["attachments"] = attached
     m = ChatMessage(channel_id=ch.id, user_id=user.id if user else None, guest_id=guest.id if guest else None,
-                    body=text, data=data, created_at=_now())
+                    body=text, data=data, created_at=_now(), thread_id=parent.id if parent is not None else None)
     db.add(m)
     ch.last_message_at = m.created_at
     if user is not None:
@@ -448,6 +482,16 @@ def _post(db: Session, ch: ChatChannel, body: NewMessage, user: Optional[User] =
     db.commit()
     out = _messages(db, [m])[0]
     _tell(db, ch, {"kind": "message", "message": out})
+    if parent is not None:  # the thread's count, for its starter in the channel
+        _tell(db, ch, {"kind": "edit", "message": _messages(db, [parent])[0]})
+    for uid in mentions:  # an email if they haven't seen it in a few minutes
+        if user is not None and uid == str(user.id):
+            continue
+        try:
+            from ..tasks.email_tasks import send_chat_mention_email
+            send_chat_mention_email.apply_async(args=[str(m.id), uid], countdown=180)
+        except Exception:  # noqa: BLE001 - no queue: the in-app ping still shows
+            pass
     return out
 
 
@@ -828,3 +872,69 @@ async def guest_stream(token: str, g: str = Query(...)):
     finally:
         db.close()
     return _sse(f"chat-ch:{cid}", authorize)
+
+
+# ── Threads, pins, search (fork) ───────────────────────────────────────────
+
+
+def _message_for(db: Session, mid: uuid.UUID, user: User) -> tuple[ChatMessage, ChatChannel]:
+    m = db.query(ChatMessage).filter(ChatMessage.id == mid).first()
+    if not isinstance(m, ChatMessage):
+        raise HTTPException(status_code=404, detail="That message isn't here")
+    return m, _channel(db, m.channel_id, user)
+
+
+@router.get("/chat/messages/{mid}/thread")
+def thread(mid: uuid.UUID, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    m, _ch = _message_for(db, mid, current_user)
+    if m.thread_id is not None:
+        m = db.query(ChatMessage).filter(ChatMessage.id == m.thread_id).first()
+    rows = (db.query(ChatMessage).filter(ChatMessage.thread_id == m.id).order_by(ChatMessage.created_at).limit(500).all())
+    return {"parent": _messages(db, [m])[0], "replies": _messages(db, rows)}
+
+
+@router.post("/chat/messages/{mid}/pin", status_code=204)
+def pin(mid: uuid.UUID, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    m, ch = _message_for(db, mid, current_user)
+    m.pinned_at, m.pinned_by = _now(), current_user.id
+    db.commit()
+    _tell(db, ch, {"kind": "edit", "message": _messages(db, [m])[0]})
+
+
+@router.delete("/chat/messages/{mid}/pin", status_code=204)
+def unpin(mid: uuid.UUID, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    m, ch = _message_for(db, mid, current_user)
+    m.pinned_at, m.pinned_by = None, None
+    db.commit()
+    _tell(db, ch, {"kind": "edit", "message": _messages(db, [m])[0]})
+
+
+@router.get("/chat/channels/{cid}/pins")
+def pins(cid: uuid.UUID, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    ch = _channel(db, cid, current_user)
+    rows = (db.query(ChatMessage).filter(ChatMessage.channel_id == ch.id, ChatMessage.pinned_at.isnot(None),
+                                         ChatMessage.deleted_at.is_(None))
+            .order_by(ChatMessage.pinned_at.desc()).limit(100).all())
+    return _messages(db, rows)
+
+
+@router.get("/chat/search")
+def search(q: str = "", mentions: bool = False, cid: Optional[uuid.UUID] = None,
+           db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """Messages in the chats you're in that contain all of the words in `q`
+    (or that @mention you), newest first."""
+    visible = [uuid.UUID(c["id"]) for c in list_channels(db=db, current_user=current_user)]
+    if cid is not None:
+        visible = [c for c in visible if c == cid]
+    if not visible:
+        return []
+    qry = db.query(ChatMessage).filter(ChatMessage.channel_id.in_(visible), ChatMessage.deleted_at.is_(None))
+    words = [w for w in q.split() if w][:8]
+    for w in words:
+        qry = qry.filter(ChatMessage.body.ilike(f"%{w.replace('%', '').replace('_', '')}%"))
+    if mentions:
+        qry = qry.filter(ChatMessage.data.contains({"mentions": [str(current_user.id)]}))
+    if not words and not mentions:
+        return []
+    rows = qry.order_by(ChatMessage.created_at.desc()).limit(80).all()
+    return _messages(db, rows)

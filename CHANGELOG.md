@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (conform check)
+
+- Conform check (Tools): is the online the same as your locked cut? Bring the online editor's AAF and every frame is checked for the same source, source timecode and speed (slips, wrong takes, missing or extra shots); or compare a render of the online with the cut, two frames from every shot matched by eye, with a look either side for a slip. Each issue opens the cut there, and all of them go to Avid as green markers (Avid markers › Conform check issues).
+
+### Added (scripts)
+
+- Compare now takes any two of: the current text, a saved draft, or another script in the project (import the White and the Blue PDFs and compare them). Side by side or inline, changed words highlighted, and a list of changed scenes to jump to.
+- The index cards are a scene board: rows for acts or sequences (split from any card, name the row), who speaks in each scene, and filters by character or colour to follow a storyline.
+
+### Added (chat)
+
+- Chat threads: reply to any message in a thread beside the chat; the channel shows how many replies and when the last came.
+- Pinned messages: pin from a message's hover bar; the pin button in a chat's header lists them.
+- Search across all your chats, and an @ button that lists messages that mention you.
+- @mentions now email the person if they haven't read the message after three minutes; the email opens the message.
+- "To chat" in the viewer sends the moment under the playhead to one of the project's chats; it opens the cut at that frame.
+
 ### Changed (merged together)
 
 - Chat and Sounds opened from the corner tabs can be resized straight away from any edge or corner (it becomes a window at that size), without moving it first.
@@ -20,6 +37,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Sound effects: More like this (sounds sharing a sound's words, ranked by how many); collections (playlists of sounds, yours or shared, with + in the sidebar and Add to collection on a sound); several sounds picked with ⌘ or Shift-click to add to a collection, download as a zip, or drag out together (as separate files in the Mac app, a zip from a browser); and Describe untagged sounds with Claude, which writes a description, keywords and category for sounds without any, from their names and folders.
+- ADR lines follow recuts: each line remembers the clip and source frames under its In and Out (from the cut's AAF), and when a new AAF comes in (a new version or a stack) it moves to where that picture is now. A line whose picture is gone, or partly gone, keeps its times and says "check this line" until marked OK.
+- Avid markers for a cut (VFX tracker, ADR list, picture changes): one Media Composer marker file with any of open comments (red), VFX shots (cyan), ADR lines (yellow) and the changes from the last cut (magenta), on the cut's own timecode and the track you choose. Import it with Tools › Markers › Import Markers.
 - ADR lines follow recuts: each line remembers the clip and source frames under its In and Out (from the cut's AAF), and when a new AAF comes in (a new version or a stack) it moves to where that picture is now. A line whose picture is gone, or partly gone, keeps its times and says "check this line" until marked OK.
 - PDFs read as one long scroll: every page in a column, the page counter following along (comments are left on the page in view), with a size control. "One page" switches back to page at a time, which is also used while drawing or showing a drawing.
 - PDF uploads show a progress bar while their pages are made (ten pages at a time), as videos do.

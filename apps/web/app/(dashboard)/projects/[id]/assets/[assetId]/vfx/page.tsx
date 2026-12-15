@@ -18,6 +18,7 @@ import { effectiveProjectRole } from '@/lib/project-role'
 import { useAuthStore } from '@/stores/auth-store'
 import { Button } from '@/components/ui/button'
 import { ExportMenu } from '@/components/editorial/export-menu'
+import { AvidMarkersButton } from '@/components/editorial/avid-markers-button'
 import { exportAsset } from '@/lib/tracker-export'
 import { ImportAafButton, TrackPicker } from '@/components/editorial/edit-import-controls'
 import { VfxThumb } from '@/components/editorial/vfx-thumb'
@@ -443,6 +444,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
               <Button variant="secondary" size="sm" onClick={() => downloadVfxCsv(asset?.name ?? 'vfx', { ...list!, shots })}>
                 <Download className="mr-1.5 h-3.5 w-3.5" /> CSV
               </Button>
+              {!cutId && <AvidMarkersButton assetId={assetId} name={asset?.name} />}
               {!cutId && <ExportMenu run={(format, thumbs) => exportAsset(assetId, 'vfx', format, thumbs)} />}
               {!cutId && (
                 <Button variant="secondary" size="sm" onClick={() => setPullsOpen(true)} title="Source frames for each shot, as an EDL or pull list">

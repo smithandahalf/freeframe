@@ -23,6 +23,7 @@ import { originOf, type ZoomOrigin } from '@/lib/zoom-origin'
 import { ShotPreview } from '@/components/editorial/shot-preview'
 import { VfxThumb } from '@/components/editorial/vfx-thumb'
 import { MarkPlayer, type MarkPlayerHandle, type Marks } from '@/components/editorial/mark-player'
+import { AvidMarkersButton } from '@/components/editorial/avid-markers-button'
 import {
   PRIORITY_LABEL, REASON_LABEL, STATUS_LABEL, addAdrLine, deleteAdrLine, editAdrLine, useAdr,
   type AdrEdit, type AdrLine,
@@ -158,6 +159,7 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
           </h1>
           <span className="truncate text-sm text-text-tertiary">{asset?.name && <Link href={`/projects/${projectId}/assets/${assetId}`} title="Open the cut" className="text-text-secondary hover:text-accent hover:underline print:text-black">{asset.name}</Link>} · {lines.length} line{lines.length === 1 ? '' : 's'}</span>
           <span className="flex-1" />
+          <AvidMarkersButton assetId={assetId} name={asset?.name} />
           <Button variant="secondary" size="sm" onClick={csv} disabled={!lines.length}>
             <Download className="mr-1.5 h-3.5 w-3.5" /> CSV
           </Button>

@@ -243,3 +243,27 @@ export function diffDrafts(a: ScriptElement[], b: ScriptElement[]): DiffRow[] {
 export function newNoteId() {
   return newElementId()
 }
+
+/** Word-level changes inside one changed line: which words of the old and the
+ *  new text are not in both (fork). Long lines fall back to whole-line. */
+export function wordDiff(a: string, b: string): { old: { t: string; gone: boolean }[]; new: { t: string; added: boolean }[] } {
+  const A = a.split(/(\s+)/)
+  const B = b.split(/(\s+)/)
+  if (A.length * B.length > 250_000) return { old: [{ t: a, gone: true }], new: [{ t: b, added: true }] }
+  const dp: Uint32Array[] = Array.from({ length: A.length + 1 }, () => new Uint32Array(B.length + 1))
+  for (let i = A.length - 1; i >= 0; i--) for (let j = B.length - 1; j >= 0; j--) dp[i][j] = A[i] === B[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1])
+  const old: { t: string; gone: boolean }[] = []
+  const nw: { t: string; added: boolean }[] = []
+  let i = 0
+  let j = 0
+  while (i < A.length && j < B.length) {
+    if (A[i] === B[j]) {
+      old.push({ t: A[i++], gone: false })
+      nw.push({ t: B[j++], added: false })
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) old.push({ t: A[i++], gone: !/^\s+$/.test(A[i - 1]) })
+    else nw.push({ t: B[j++], added: !/^\s+$/.test(B[j - 1]) })
+  }
+  while (i < A.length) old.push({ t: A[i++], gone: true })
+  while (j < B.length) nw.push({ t: B[j++], added: true })
+  return { old, new: nw }
+}

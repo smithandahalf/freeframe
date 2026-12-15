@@ -105,9 +105,10 @@ final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMes
     let files = DragFiles()
     var lastMouse: NSEvent?
     /// The sound pressed on, waiting for the mouse to move.
-    var armed: DragFiles.Want?
+    var armed: [DragFiles.Want] = []
     var downAt: NSPoint = .zero
     var promise: PromiseDelegate?
+    var promiseList: [PromiseDelegate] = []
     var monitor: Any?
 
     init(url: URL) {
@@ -144,16 +145,17 @@ final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMes
             case .leftMouseDown:
                 self.lastMouse = e
                 self.downAt = e.locationInWindow
-                self.armed = nil
+                self.armed = []
             case .leftMouseUp:
-                self.armed = nil
+                self.armed = []
             default:
                 self.lastMouse = e
-                if let w = self.armed, e.window === self.window {
+                if !self.armed.isEmpty, e.window === self.window {
                     let p = e.locationInWindow
                     if hypot(p.x - self.downAt.x, p.y - self.downAt.y) > 4 {
-                        self.armed = nil
-                        self.startDrag(w, event: e)
+                        let ws = self.armed
+                        self.armed = []
+                        self.startDrag(ws, event: e)
                         return nil
                     }
                 }
@@ -169,31 +171,42 @@ final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMes
               let w = DragFiles.want(body) else { return }
         if kind == "prepare" { files.prepare(w); return }
         if kind == "arm" {
+            // Several sounds picked: each its own file in the one drag.
+            var all = [w]
+            if let list = body["items"] as? [[String: Any]] {
+                let many = list.compactMap { DragFiles.want($0) }
+                if !many.isEmpty { all = many }
+            }
             // Only while the button is still down (the message can arrive late).
-            if NSEvent.pressedMouseButtons & 1 == 1 { armed = w }
-            files.prepare(w)
+            if NSEvent.pressedMouseButtons & 1 == 1 { armed = all }
+            all.forEach { files.prepare($0) }
             return
         }
         guard kind == "drag", let event = lastMouse, NSEvent.pressedMouseButtons & 1 == 1 else { return }
-        startDrag(w, event: event)
+        startDrag([w], event: event)
     }
 
-    func startDrag(_ w: DragFiles.Want, event: NSEvent) {
-        let writer: NSPasteboardWriting
-        if let f = files.file(for: w) {
-            writer = f as NSURL
-            promise = nil
-        } else {
-            let p = PromiseDelegate(w, files)
-            promise = p
-            writer = NSFilePromiseProvider(fileType: "public.audio", delegate: p)
-        }
-        let item = NSDraggingItem(pasteboardWriter: writer)
+    func startDrag(_ ws: [DragFiles.Want], event: NSEvent) {
         let at = web.convert(event.locationInWindow, from: nil)
         let icon = NSWorkspace.shared.icon(for: .audio)
         icon.size = NSSize(width: 48, height: 48)
-        item.setDraggingFrame(NSRect(x: at.x - 24, y: at.y - 24, width: 48, height: 48), contents: icon)
-        web.beginDraggingSession(with: [item], event: event, source: self)
+        var promises: [PromiseDelegate] = []
+        let items: [NSDraggingItem] = ws.enumerated().map { (i, w) in
+            let writer: NSPasteboardWriting
+            if let f = files.file(for: w) {
+                writer = f as NSURL
+            } else {
+                let p = PromiseDelegate(w, files)
+                promises.append(p)
+                writer = NSFilePromiseProvider(fileType: "public.audio", delegate: p)
+            }
+            let item = NSDraggingItem(pasteboardWriter: writer)
+            let o = CGFloat(i) * 6
+            item.setDraggingFrame(NSRect(x: at.x - 24 + o, y: at.y - 24 - o, width: 48, height: 48), contents: icon)
+            return item
+        }
+        promiseList = promises
+        web.beginDraggingSession(with: items, event: event, source: self)
     }
 
     func draggingSession(_ s: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {

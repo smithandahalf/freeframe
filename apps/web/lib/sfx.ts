@@ -19,6 +19,9 @@ export interface SfxItem {
   bits: number | null
   size: number
   favorite: boolean
+  keywords?: string
+  /** "claude" when Claude wrote its description and keywords. */
+  tagged_by?: string
   /** Signed, relative to the API. */
   audio: string
 }
@@ -33,6 +36,17 @@ export interface SfxStatus {
     finished_at?: number; unreadable?: number; unreadable_example?: string | null
   }
   can_scan: boolean
+  /** Claude describing untagged sounds. */
+  describe?: { state?: string; done?: number; total?: number; error?: string | null }
+  untagged?: number
+}
+
+export interface SfxCollection {
+  id: string
+  name: string
+  shared: boolean
+  mine: boolean
+  count: number
 }
 
 /** An absolute link to the API (a file dragged out of the browser needs one). */

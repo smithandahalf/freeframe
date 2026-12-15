@@ -26,6 +26,9 @@ export interface ScriptElement {
   synopsis?: string
   /** Scene headings only: its index card's colour. */
   color?: string | null
+  /** Scene headings only: this scene starts a new act or sequence on the
+   *  card board, with this name (fork). */
+  lane?: string | null
   /** Notes on this line, not printed. */
   notes?: ScriptNote[]
 }

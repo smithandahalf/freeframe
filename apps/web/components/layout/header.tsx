@@ -23,6 +23,7 @@ const LABEL_MAP: Record<string, string> = {
   'cue-sheet': 'Music cue sheet',
   continuity: 'Continuity',
   adr: 'ADR list',
+  conform: 'Conform check',
   changes: 'Picture changes',
   'script-map': 'Script map',
   'tracker-links': 'Tracker links',

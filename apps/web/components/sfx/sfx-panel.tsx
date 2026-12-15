@@ -10,12 +10,15 @@ import * as React from 'react'
 import useSWR from 'swr'
 import useSWRInfinite from 'swr/infinite'
 import {
-  AudioLines, Download, FolderOpen, GripVertical, Pause, Play, RefreshCw, Repeat, Search, Star, X, Volume2, VolumeX, Scissors, Square } from 'lucide-react'
-import { api } from '@/lib/api'
-import { apiHref, fileHref, fileName, format, length, macRoot, setMacRoot, type SfxItem, type SfxStatus } from '@/lib/sfx'
+  AudioLines, Download, FolderOpen, GripVertical, Pause, Play, RefreshCw, Repeat, Search, Star, X, Volume2, VolumeX, Scissors, Square, ListMusic, Plus, Sparkles,
+} from 'lucide-react'
+import { api, ApiError } from '@/lib/api'
+import { apiHref, fileHref, fileName, format, length, macRoot, setMacRoot, type SfxCollection, type SfxItem, type SfxStatus } from '@/lib/sfx'
 import { cn } from '@/lib/utils'
 import { DockButton } from '@/components/dock/dock-button'
-import { armDrag, nativeDrag, prepareDrag } from '@/lib/mac-app'
+import { armDrag, armDragMany, nativeDrag, prepareDrag } from '@/lib/mac-app'
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
+import { downloadAuthed } from '@/lib/tracker-export'
 import { useRemembered } from '@/lib/use-remembered'
 
 type Page = { total: number; items: SfxItem[] }
@@ -59,18 +62,69 @@ export function SfxPanel({ compact = false }: {
   const [library, setLibrary] = React.useState<string | null>(null)
   const [category, setCategory] = React.useState<string | null>(null)
   const [favorites, setFavorites] = React.useState(false)
+  const [collection, setCollection] = React.useState<string | null>(null)
+  const [like, setLike] = React.useState<SfxItem | null>(null)
+  // Several picked (⌘/Shift-click): add them to a collection, zip them, drag them.
+  const [picked, setPicked] = React.useState<string[]>([])
   const [sort, setSort] = React.useState<'best' | 'name' | 'length' | 'newest'>('best')
   const [current, setCurrent] = React.useState<SfxItem | null>(null)
 
   const { data: status, mutate: mutateStatus } = useSWR<SfxStatus>('/sfx/status', (k: string) => api.get<SfxStatus>(k), {
-    refreshInterval: (s) => (['running', 'queued', 'stopping'].includes(s?.scan?.state ?? '') ? 2000 : 0),
+    refreshInterval: (s) =>
+      ['running', 'queued', 'stopping'].includes(s?.scan?.state ?? '') || ['running', 'queued'].includes(s?.describe?.state ?? '') ? 2000 : 0,
   })
+  const { data: collections, mutate: mutateCollections } = useSWR<SfxCollection[]>('/sfx/collections', (k: string) => api.get<SfxCollection[]>(k))
+  const newCollection = async (fileIds: string[] = []) => {
+    const name = window.prompt('Name the collection', 'New collection')
+    if (!name?.trim()) return null
+    const c = await api.post<SfxCollection>('/sfx/collections', { name: name.trim() })
+    if (fileIds.length) await api.post(`/sfx/collections/${c.id}/items`, { file_ids: fileIds })
+    void mutateCollections()
+    return c
+  }
+  const addTo = async (collectionId: string, fileIds: string[]) => {
+    await api.post(`/sfx/collections/${collectionId}/items`, { file_ids: fileIds })
+    void mutateCollections()
+  }
+  const removeFrom = async (fileId: string) => {
+    if (!collection) return
+    await api.delete(`/sfx/collections/${collection}/items/${fileId}`)
+    void mutate()
+    void mutateCollections()
+  }
+  const pickRow = (it: SfxItem, e: React.MouseEvent) => {
+    if (e.metaKey || e.ctrlKey) {
+      setPicked((p) => (p.includes(it.id) ? p.filter((x) => x !== it.id) : [...(p.length ? p : current ? [current.id] : []), it.id]))
+      return
+    }
+    if (e.shiftKey && current) {
+      const a = items.findIndex((x) => x.id === current.id)
+      const b = items.findIndex((x) => x.id === it.id)
+      if (a >= 0 && b >= 0) {
+        setPicked(items.slice(Math.min(a, b), Math.max(a, b) + 1).map((x) => x.id))
+        return
+      }
+    }
+    setPicked([])
+    setCurrent(it)
+  }
+  const showAll = () => {
+    setLibrary(null)
+    setFavorites(false)
+    setCollection(null)
+    setLike(null)
+  }
 
   const params = (offset: number) => {
     const p = new URLSearchParams({ q: query, sort, limit: String(PAGE), offset: String(offset) })
     if (library !== null) p.set('library', library)
     if (category) p.set('category', category)
     if (favorites) p.set('favorites', 'true')
+    if (collection) p.set('collection', collection)
+    if (like) {
+      p.set('like', like.id)
+      p.set('q', '')
+    }
     return `/sfx/search?${p}`
   }
   const { data: pages, size, setSize, isLoading, mutate } = useSWRInfinite<Page>(
@@ -80,6 +134,7 @@ export function SfxPanel({ compact = false }: {
   )
   const items = (pages ?? []).flatMap((p) => p.items ?? [])
   const total = pages?.[0]?.total ?? 0
+  const pickedItems = items.filter((x) => picked.includes(x.id))
 
   // Search as you type, a moment after the last key.
   const typing = React.useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -119,12 +174,31 @@ export function SfxPanel({ compact = false }: {
             <AudioLines className="h-5 w-5 text-accent" />
             <h1 className="text-sm font-semibold text-text-primary">Sound effects</h1>
           </div>
-          <Facet on={library === null && !favorites} onClick={() => { setLibrary(null); setFavorites(false) }} count={status?.count}>
+          <Facet on={library === null && !favorites && !collection && !like} onClick={showAll} count={status?.count}>
             All sounds
           </Facet>
-          <Facet on={favorites} onClick={() => setFavorites((v) => !v)}>
+          <Facet on={favorites} onClick={() => { setCollection(null); setFavorites((v) => !v) }}>
             <Star className="mr-1.5 inline h-3.5 w-3.5 text-amber-300" />Favourites
           </Facet>
+          <div className="mb-1 mt-4 flex items-center px-2">
+            <p className="flex-1 text-[11px] uppercase tracking-wide text-text-tertiary">Collections</p>
+            <button type="button" onClick={() => void newCollection()} title="New collection" className="rounded p-0.5 text-text-tertiary hover:bg-bg-hover hover:text-text-primary">
+              <Plus className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          {(collections ?? []).map((c) => (
+            <Facet
+              key={c.id}
+              on={collection === c.id}
+              onClick={() => { setFavorites(false); setLike(null); setCollection(collection === c.id ? null : c.id) }}
+              count={c.count}
+            >
+              <ListMusic className="mr-1.5 inline h-3.5 w-3.5 text-text-tertiary" />
+              {c.name}
+              {c.shared && <span className="ml-1 text-[10px] text-text-tertiary">shared</span>}
+            </Facet>
+          ))}
+          {!collections?.length && <p className="px-2 text-[11px] text-text-tertiary">Playlists of sounds for a scene or a reel. + makes one.</p>}
           {!!status?.libraries.length && <p className="mb-1 mt-4 px-2 text-[11px] uppercase tracking-wide text-text-tertiary">Libraries</p>}
           {status?.libraries.map((l) => (
             <Facet key={l.key} on={library === l.key} onClick={() => setLibrary(library === l.key ? null : l.key)} count={l.count}>
@@ -179,6 +253,31 @@ export function SfxPanel({ compact = false }: {
                 </p>
               ) : null}
               {status.scan.state === 'failed' && <p className="mt-1 px-2 text-[11px] text-status-error">{status.scan.error}</p>}
+              {status.mounted && ((status.untagged ?? 0) > 0 || ['running', 'queued'].includes(status.describe?.state ?? '')) && (
+                <div className="mt-2">
+                  <button
+                    type="button"
+                    disabled={['running', 'queued'].includes(status.describe?.state ?? '')}
+                    title="Claude writes a description and keywords for each sound without any, from its file name and folders (only the names are sent, not the audio). Roughly a cent per 100 sounds."
+                    onClick={async () => {
+                      try {
+                        await api.post('/sfx/describe', {})
+                      } catch (e) {
+                        window.alert(e instanceof ApiError ? e.detail : "Couldn't start")
+                      } finally {
+                        void mutateStatus()
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs text-text-secondary hover:bg-bg-hover disabled:opacity-60"
+                  >
+                    <Sparkles className="h-3.5 w-3.5 text-accent" />
+                    {['running', 'queued'].includes(status.describe?.state ?? '')
+                      ? `Describing… ${status.describe?.done ?? 0} of ${status.describe?.total ?? '…'}`
+                      : `Describe ${(status.untagged ?? 0).toLocaleString()} untagged sounds with Claude`}
+                  </button>
+                  {status.describe?.state === 'failed' && <p className="px-2 text-[11px] text-status-error">{status.describe.error}</p>}
+                </div>
+              )}
               {status.scan.state === 'stopped' && (
                 <p className="mt-1 px-2 text-[11px] text-text-tertiary">
                   Stopped at {(status.scan.done ?? 0).toLocaleString()} of {(status.scan.total ?? 0).toLocaleString()} files. Rescan carries on from there.
@@ -256,6 +355,30 @@ export function SfxPanel({ compact = false }: {
             )}
           </div>
 
+          {like && (
+            <div className="flex items-center gap-2 border-b border-border bg-accent/10 px-4 py-1.5 text-xs text-text-secondary">
+              <Sparkles className="h-3.5 w-3.5 text-accent" />
+              More like <span className="truncate font-medium text-text-primary">{like.description || like.name}</span>
+              <span className="flex-1" />
+              <button type="button" onClick={() => setLike(null)} className="rounded px-1.5 py-0.5 hover:bg-bg-hover">Back to search</button>
+            </div>
+          )}
+          {picked.length > 1 && (
+            <div className="flex flex-wrap items-center gap-2 border-b border-border bg-bg-secondary px-4 py-1.5 text-xs text-text-secondary">
+              <span className="font-medium text-text-primary">{picked.length} picked</span>
+              <span className="text-text-tertiary">drag them out together, or</span>
+              <CollectionMenu collections={collections ?? []} onAdd={(id) => void addTo(id, picked)} onNew={() => void newCollection(picked)} />
+              <button
+                type="button"
+                onClick={() => void downloadAuthed(`/sfx/zip?ids=${picked.join(',')}`, 'Sounds.zip')}
+                className="inline-flex items-center gap-1 rounded-md px-2 py-1 hover:bg-bg-hover"
+              >
+                <Download className="h-3.5 w-3.5" /> Download as zip
+              </button>
+              <span className="flex-1" />
+              <button type="button" onClick={() => setPicked([])} className="rounded px-1.5 py-0.5 hover:bg-bg-hover">Clear</button>
+            </div>
+          )}
           {status && !status.mounted && status.count === 0 && <NotSetUp />}
           {status && (scanning || status.scan.state === 'failed' || (status.mounted && status.count === 0) || !!status.scan.unreadable) && (
             <ScanState status={status} scanning={!!scanning} />
@@ -268,8 +391,11 @@ export function SfxPanel({ compact = false }: {
                 compact={compact}
                 item={it}
                 active={current?.id === it.id}
-                onPick={() => setCurrent(it)}
+                picked={picked.includes(it.id)}
+                group={picked.length > 1 && picked.includes(it.id) ? pickedItems : null}
+                onPick={(e) => pickRow(it, e)}
                 onFavorite={() => void toggleFavorite(it)}
+                onRemove={collection ? () => void removeFrom(it.id) : undefined}
               />
             ))}
             {isLoading && <p className="px-4 py-4 text-sm text-text-tertiary">Searching…</p>}
@@ -283,7 +409,28 @@ export function SfxPanel({ compact = false }: {
       </div>
 
       {current && (
-        <Player key={current.id} item={current} compact={compact} scope={compact ? rootRef : null} onNext={() => move(1)} onPrev={() => move(-1)} onFavorite={() => void toggleFavorite(current)} />
+        <Player
+          key={current.id}
+          item={current}
+          compact={compact}
+          scope={compact ? rootRef : null}
+          onNext={() => move(1)}
+          onPrev={() => move(-1)}
+          onFavorite={() => void toggleFavorite(current)}
+          extra={
+            <>
+              <button
+                type="button"
+                onClick={() => { setCollection(null); setFavorites(false); setLike(current) }}
+                title="Sounds with the same words: name, category, description, keywords"
+                className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-text-secondary hover:bg-bg-hover"
+              >
+                <Sparkles className="h-3.5 w-3.5" /> More like this
+              </button>
+              <CollectionMenu collections={collections ?? []} onAdd={(id) => void addTo(id, [current.id])} onNew={() => void newCollection([current.id])} />
+            </>
+          }
+        />
       )}
     </div>
   )
@@ -315,22 +462,34 @@ function dragOut(e: React.DragEvent, item: SfxItem, region?: { start: number; en
   e.dataTransfer.setData('text/plain', fileName(item, region))
 }
 
-function Row({ item, active, onPick, onFavorite, compact }: { item: SfxItem; active: boolean; onPick: () => void; onFavorite: () => void; compact: boolean }) {
+function Row({ item, active, picked, group, onPick, onFavorite, onRemove, compact }: {
+  item: SfxItem
+  active: boolean
+  picked: boolean
+  /** Several picked, this among them: a drag takes them all. */
+  group: SfxItem[] | null
+  onPick: (e: React.MouseEvent) => void
+  onFavorite: () => void
+  /** In a collection: take it out. */
+  onRemove?: () => void
+  compact: boolean
+}) {
   return (
     <div
       role="button"
       tabIndex={0}
       draggable
-      onDragStart={(e) => dragOut(e, item)}
-      onPointerDown={(e) => e.button === 0 && armDrag(item)}
+      onDragStart={(e) => (group ? dragGroup(e, group) : dragOut(e, item))}
+      onPointerDown={(e) => e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && (group ? armDragMany(group) : armDrag(item))}
       onClick={onPick}
       onKeyDown={(e) => {
-        if (e.key === 'Enter') onPick()
+        if (e.key === 'Enter') onPick(e as unknown as React.MouseEvent)
       }}
       className={cn(
         // No focus box: the highlight already shows which sound is picked.
         'group flex cursor-default select-none items-center gap-3 border-b border-border/60 px-3 py-2 outline-none focus:outline-none focus-visible:outline-none sm:px-4',
         active ? 'bg-white/[0.06]' : 'hover:bg-white/[0.03]',
+        picked && 'bg-accent/10 hover:bg-accent/15',
       )}
     >
       <GripVertical className="h-4 w-4 shrink-0 text-text-tertiary opacity-0 group-hover:opacity-100" aria-hidden />
@@ -358,7 +517,56 @@ function Row({ item, active, onPick, onFavorite, compact }: { item: SfxItem; act
       >
         <Star className="h-4 w-4" fill={item.favorite ? 'currentColor' : 'none'} />
       </button>
+      {onRemove && (
+        <button
+          type="button"
+          aria-label="Take out of this collection"
+          title="Take out of this collection"
+          onClick={(e) => {
+            e.stopPropagation()
+            onRemove()
+          }}
+          className="shrink-0 rounded p-1 text-text-tertiary opacity-0 hover:text-text-primary group-hover:opacity-100"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      )}
     </div>
+  )
+}
+
+/** Several sounds dragged out of a browser: one zip of them (a browser
+ *  hands over one file per drag). The Mac app drags them as separate files. */
+function dragGroup(e: React.DragEvent, items: SfxItem[]) {
+  if (nativeDrag(e)) return
+  const url = apiHref(`/sfx/zip?ids=${items.map((x) => x.id).join(',')}`)
+  e.dataTransfer.effectAllowed = 'copy'
+  e.dataTransfer.setData('DownloadURL', `application/zip:Sounds.zip:${url}`)
+}
+
+/** Add to a collection, or start a new one with it. */
+function CollectionMenu({ collections, onAdd, onNew }: { collections: SfxCollection[]; onAdd: (id: string) => void; onNew: () => void }) {
+  return (
+    <DropdownMenu.Root>
+      <DropdownMenu.Trigger asChild>
+        <button type="button" className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-text-secondary hover:bg-bg-hover">
+          <ListMusic className="h-3.5 w-3.5" /> Add to collection
+        </button>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content sideOffset={4} align="end" className="z-50 max-h-72 min-w-[200px] overflow-y-auto rounded-lg border border-border bg-bg-elevated p-1 shadow-xl">
+          {collections.map((c) => (
+            <DropdownMenu.Item key={c.id} onSelect={() => onAdd(c.id)} className="cursor-pointer rounded px-2.5 py-1.5 text-sm text-text-primary outline-none data-[highlighted]:bg-bg-hover">
+              {c.name}
+            </DropdownMenu.Item>
+          ))}
+          {collections.length > 0 && <DropdownMenu.Separator className="my-1 h-px bg-border" />}
+          <DropdownMenu.Item onSelect={onNew} className="flex cursor-pointer items-center gap-1.5 rounded px-2.5 py-1.5 text-sm text-accent outline-none data-[highlighted]:bg-bg-hover">
+            <Plus className="h-3.5 w-3.5" /> New collection…
+          </DropdownMenu.Item>
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
   )
 }
 
@@ -379,8 +587,10 @@ function NotSetUp() {
 }
 
 /** The sound at the bottom: waveform, play, a selection, pitch, drag out. */
-function Player({ item, onNext, onPrev, onFavorite, compact, scope }: {
+function Player({ item, onNext, onPrev, onFavorite, compact, scope, extra }: {
   item: SfxItem
+  /** More buttons beside Favourite (More like this, Add to collection). */
+  extra?: React.ReactNode
   onNext: () => void
   onPrev: () => void
   onFavorite: () => void
@@ -707,6 +917,7 @@ function Player({ item, onNext, onPrev, onFavorite, compact, scope }: {
           </button>
         )}
         <div className="flex-1" />
+        {extra}
         <button type="button" onClick={onFavorite} className={cn('inline-flex items-center gap-1 rounded-md px-2 py-1.5', item.favorite ? 'text-amber-300' : 'text-text-secondary hover:bg-bg-hover')}>
           <Star className="h-3.5 w-3.5" fill={item.favorite ? 'currentColor' : 'none'} /> {item.favorite ? 'Favourite' : 'Add to favourites'}
         </button>
