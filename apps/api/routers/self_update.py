@@ -140,6 +140,13 @@ def check_update(refresh: bool = False, current_user: User = Depends(require_adm
     return fork_version.check(refresh=refresh)
 
 
+@router.get("/admin/update/upstream")
+def check_upstream(refresh: bool = False, current_user: User = Depends(require_admin)):
+    """How far this fork is behind the project it came from (fork)."""
+    from ..services import fork_version
+    return fork_version.upstream(refresh)
+
+
 @router.get("/admin/update")
 def get_update(current_user: User = Depends(require_admin)):
     return status_body(_dir())
