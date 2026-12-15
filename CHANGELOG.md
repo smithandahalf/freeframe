@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Scripts: "Read PDFs with Claude" (when the API key is set up). Claude reads each page's picture straight into Fountain, leaving out watermarks, page numbers, CONTINUEDs and revision marks; best for watermarked or scanned scripts. Opt-in, since the page images go to Anthropic (about a cent a page).
+- Continuity places scenes from the cut's clip names when its AAF is imported: every scene in the order it plays, silent ones included, and a scene cut into several places gets a row for each part. The clip naming is worked out per project (23A_4, Sc23A-T4, A001_S23A_T4, …); the transcript fills in what the names don't say. After a build it says how the scenes were placed.
 - Picture sync per cut: each cut in the history keeps its own nudge, so an older cut still lines up with its picture when you look at it again (and can be synced from its VFX page). A new AAF starts unsynced and is checked again, without affecting earlier cuts.
 - Charcoal colour scheme (Settings › Appearance › Dark palette): soft warm greys with a clay accent, like Claude's dark interface.
 - Chat and Sounds windows resize from any corner (the grip stays bottom-right; the others show a resize pointer on hover).
@@ -521,6 +523,8 @@ Thank you to @jdanna, @Lennart-Pingpong and @sb123sb123 for the pull requests in
 
 ### Fixed
 
+- Script PDFs: the revision line across the top of revised pages ("Blue Rev. (07/29/26)   2.") is left out.
+- Watermarked script PDFs: text set at an angle (a name or CONFIDENTIAL across the page) is left out when reading the PDF's text, and a light grey watermark is whitened before OCR.
 - Title fonts load one family at a time, so one font without some weights can't stop the others loading.
 - Title designer lag: the card redraws at most once per screen refresh, fonts are only waited for when they change, and a slider drag is one undo step.
 - Chat/Sounds window: a resize could jump back to the old size, and the title bar could stick to the pointer after a drag was let go outside the window.

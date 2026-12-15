@@ -105,6 +105,25 @@ def get_continuity(asset_id: uuid.UUID, db: Session = Depends(get_db), current_u
     return _body(db, asset, doc if isinstance(doc, ContinuityDoc) else None)
 
 
+def _cut_clips(db: Session, asset) -> list[dict]:
+    """The cut's visible picture clips from its AAF, in seconds of the video
+    (with its picture sync), or [] when no AAF is in."""
+    from ..models.editorial import EditImport
+    from ..services import cut_diff
+
+    imp = db.query(EditImport).filter(EditImport.asset_id == asset.id).first()
+    if not isinstance(imp, EditImport) or not getattr(imp, "picture", None):
+        return []
+    fps = imp.fps or 24
+    off = imp.frame_offset or 0
+    try:
+        events = cut_diff.visible(list(imp.picture or []), list(imp.tracks or []))
+    except Exception:  # noqa: BLE001 - an odd AAF falls back to the transcript
+        return []
+    return [{"a": (e["rec_in"] - imp.start_frame + off) / fps, "b": (e["rec_out"] - imp.start_frame + off) / fps,
+             "clip": e.get("clip") or ""} for e in events]
+
+
 class BuildRequest(BaseModel):
     summaries: bool = True
 
@@ -130,7 +149,8 @@ def build_continuity(
     segments = list(transcript.segments or [])
     mf = db.query(MediaFile).filter(MediaFile.version_id == version.id).first()
     duration = float(getattr(mf, "duration_seconds", None) or max((float(s.get("end") or 0) for s in segments), default=0.0))
-    rows = continuity.build(scripts, segments, duration)
+    info: dict = {}
+    rows = continuity.build(scripts, segments, duration, clips=_cut_clips(db, asset), info=info)
     if not any(r["script_index"] == 0 for r in rows):
         raise HTTPException(status_code=422, detail="No scene headings (INT. / EXT.) found in the first script.")
 
@@ -142,7 +162,7 @@ def build_continuity(
         if before.get(r["key"], {}).get("summary"):
             r["summary"] = before[r["key"]]["summary"]
     if body.summaries and ai.enabled():
-        todo = [r for r in rows if not r.get("summary") and r["text"]]
+        todo = [r for r in rows if not r.get("summary") and r["text"] and not r.get("of")]
         for i in range(0, len(todo), 80):
             chunk = todo[i:i + 80]
             try:
@@ -153,6 +173,11 @@ def build_continuity(
             for r in chunk:
                 if isinstance(got.get(r["key"]), str):
                     r["summary"] = got[r["key"]].strip()[:300]
+    # A scene's later parts say what its first does.
+    firsts = {r["key"]: r for r in rows if not r.get("of")}
+    for r in rows:
+        if r.get("of") and not r.get("summary") and firsts.get(r["of"], {}).get("summary"):
+            r["summary"] = firsts[r["of"]]["summary"]
     for r in rows:
         r["text"] = r["text"][:700]
     if doc is not None and doc.version_id and doc.version_id != version.id and doc.rows:
@@ -175,7 +200,7 @@ def build_continuity(
     doc.scripts = [{"id": s["id"], "name": s["name"]} for s in scripts]
     doc.built_at = datetime.now(timezone.utc)
     db.commit()
-    return _body(db, asset, doc)
+    return {**_body(db, asset, doc), "placed_by": info}
 
 
 class RowEdit(BaseModel):

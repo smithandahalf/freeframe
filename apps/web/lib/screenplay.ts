@@ -617,7 +617,9 @@ export function importScreenplay(name: string, text: string): ScreenplayDoc {
   return doc
 }
 
-type PdfReply = { fountain?: string; title?: string; job_id?: string; pages?: number }
+type PdfReply = { fountain?: string; title?: string; job_id?: string; pages?: number; reader?: string }
+/** How a PDF is read: its text (OCR for scans), or Claude reading the pages. */
+export type PdfReader = 'auto' | 'claude'
 type Progress = (message: string | null, fraction?: number | null) => void
 
 /** The server's reading of a PDF, waiting out OCR for a scanned one. */
@@ -629,16 +631,18 @@ async function finishPdf(r: PdfReply, name: string, onProgress?: Progress): Prom
       const j = await api.get<{ status: string; done: number; total: number; fountain?: string; title?: string; error?: string }>(
         `/screenplays/pdf-jobs/${r.job_id}`,
       )
-      if (j.status === 'failed') throw new Error(j.error || 'OCR stopped')
+      // "OCR…" keeps the page's error message (it shows messages that start so).
+      if (j.status === 'failed') throw new Error(j.error?.startsWith('OCR') ? j.error : `OCR: ${j.error || 'stopped'}`)
       if (j.status === 'ready') {
         r = { fountain: j.fountain, title: j.title }
         break
       }
       const total = j.total || r.pages || 0
+      const claude = r.reader === 'claude'
       onProgress?.(
         j.status === 'queued'
-          ? 'Scanned PDF: waiting for the worker to read it with OCR…'
-          : `Scanned PDF: reading page ${j.done} of ${total || '…'} with OCR`,
+          ? claude ? 'Waiting to read the pages with Claude…' : 'Scanned PDF: waiting for the worker to read it with OCR…'
+          : claude ? `Claude is reading page ${j.done} of ${total || '…'}` : `Scanned PDF: reading page ${j.done} of ${total || '…'} with OCR`,
         j.status === 'queued' || !total ? null : j.done / total,
       )
     }
@@ -656,10 +660,12 @@ export async function readScreenplayFile(
   file: File,
   /** What's happening, and how far (null: can't tell yet). */
   onProgress?: Progress,
+  reader: PdfReader = 'auto',
 ): Promise<ScreenplayDoc> {
   if (/\.pdf$/i.test(file.name) || file.type === 'application/pdf') {
     const form = new FormData()
     form.append('file', file)
+    form.append('reader', reader)
     onProgress?.('Reading the PDF…', null)
     const r = await api.upload<PdfReply>(`/projects/${projectId}/screenplays/from-pdf`, form)
     return finishPdf(r, file.name, onProgress)
@@ -673,9 +679,10 @@ export async function readProjectScript(
   projectId: string,
   asset: { id: string; name: string },
   onProgress?: Progress,
+  reader: PdfReader = 'auto',
 ): Promise<ScreenplayDoc> {
   onProgress?.(`Reading ${asset.name}…`, null)
-  const r = await api.post<PdfReply>(`/projects/${projectId}/screenplays/from-asset`, { asset_id: asset.id })
+  const r = await api.post<PdfReply>(`/projects/${projectId}/screenplays/from-asset`, { asset_id: asset.id, reader })
   return finishPdf(r, asset.name, onProgress)
 }
 

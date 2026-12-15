@@ -36,7 +36,7 @@ def set_job(job_id: str, **changes) -> dict:
 
 
 @celery_app.task(name="ocr_screenplay")
-def ocr_screenplay(job_id: str, s3_key: str) -> None:
+def ocr_screenplay(job_id: str, s3_key: str, reader: str = "ocr") -> None:
     from ..config import settings
     from ..services import script_pdf
     from ..services.s3_service import delete_object, get_s3_client
@@ -49,11 +49,27 @@ def ocr_screenplay(job_id: str, s3_key: str) -> None:
                 f.write(body)
             total = script_pdf.page_count(body) or int(get_job(job_id).get("total") or 0)
             set_job(job_id, status="reading", total=total, done=0)
-            pages = []
-            for n in range(1, total + 1):
-                pages.append(script_pdf.ocr_page(path, n, tmp))
-                set_job(job_id, done=n)
-            fountain, title = script_pdf.to_fountain(pages)
+            if reader == "claude":
+                # Claude reads each page's picture straight into Fountain
+                # (watermarks and page furniture left out), a few at once.
+                from concurrent.futures import ThreadPoolExecutor
+
+                done = 0
+                results: dict[int, tuple[str, str]] = {}
+                with ThreadPoolExecutor(max_workers=4) as pool:
+                    futures = {pool.submit(script_pdf.claude_page, path, n, tmp): n for n in range(1, total + 1)}
+                    for fut in futures:
+                        results[futures[fut]] = fut.result()
+                        done += 1
+                        set_job(job_id, done=done)
+                fountain = "\n\n".join(results[n][0] for n in sorted(results) if results[n][0])
+                title = next((results[n][1] for n in sorted(results) if results[n][1]), "")
+            else:
+                pages = []
+                for n in range(1, total + 1):
+                    pages.append(script_pdf.ocr_page(path, n, tmp))
+                    set_job(job_id, done=n)
+                fountain, title = script_pdf.to_fountain(pages)
         if not fountain.strip():
             set_job(job_id, status="failed", error="OCR found no screenplay text in that PDF.")
         else:

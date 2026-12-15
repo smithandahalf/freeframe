@@ -1,7 +1,8 @@
 """Calls to Claude for the AI helpers (fork).
 
-Only text goes out (transcript lines, script dialogue, cue names), never the
-media. Every call's token use is counted per month in Redis, so the settings
+Mostly text goes out (transcript lines, script dialogue, cue names), never
+the media. The one exception is opt-in: "Read with Claude" on a script PDF
+sends pictures of its pages. Every call's token use is counted per month in Redis, so the settings
 page can show what this month has cost against the plan's credit.
 """
 from __future__ import annotations

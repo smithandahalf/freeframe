@@ -14,6 +14,14 @@ reshoots or new scenes, numbered or not) and the cut's transcript:
    scripts' scenes that play are reshoots (replacing an omitted scene that
    looks like them: same location, same people) or new.
 4. Optionally Claude writes the one-line summaries.
+
+When the cut's AAF is imported, its clip names say the scene directly
+(Avid clips are named by scene and take: "23A_4", "Sc23A-T4", "A001_S23A_T4"
+… it differs by production). Every visible clip whose name gives a scene of
+the script places it there, in the cut's own order, silent scenes and scenes
+cut into several parts included. Which naming a project uses is worked out
+from its clips: the pattern that finds the most of the script's scenes wins.
+The transcript then places only what the clip names don't.
 """
 from __future__ import annotations
 
@@ -177,19 +185,44 @@ def _alike(a: dict, b: dict) -> float:
     return 0.6 * loc + 0.4 * people
 
 
-def build(scripts: list[dict], segments: list[dict], duration: float) -> list[dict]:
-    """scripts: [{"name", "pages"}] (first = original). Rows in script
-    order with placement; the page orders them by the cut."""
+def build(scripts: list[dict], segments: list[dict], duration: float, clips: list[dict] | None = None,
+          info: dict | None = None) -> list[dict]:
+    """scripts: [{"name", "pages"}] (first = original); clips: the cut's
+    visible picture clips [{a, b (seconds), clip}] when its AAF is in. Rows
+    in script order with placement; the page orders them by the cut. A
+    scene that plays in several places gets a row for each later part."""
     scenes: list[dict] = []
     for si, sc in enumerate(scripts):
         scenes.extend(breakdown(sc["pages"], sc["name"], si))
-    placed = place(match_lines(segments, scenes), len(scenes), duration)
+    by_clip: dict[int, list[dict]] = {}
+    pattern, share = clip_naming(clips or [], scenes) if clips else (None, 0.0)
+    if pattern and share >= 0.3:
+        by_clip = place_by_clips(clips or [], scenes, pattern)
+    if info is not None:
+        info.update({"clip_naming": pattern if by_clip else None, "clip_share": round(share, 2)})
+    # Clip names first; the transcript for scenes they don't place, where
+    # the clips haven't already said what's playing.
+    placed_t = place(match_lines(segments, scenes), len(scenes), duration)
+    covered = sorted((p["start"], p["end"]) for ps in by_clip.values() for p in ps)
+
+    def free(p: dict) -> bool:
+        mid = (p["start"] + p["end"]) / 2
+        return not any(a <= mid < b for a, b in covered)
+
+    sure = bool(by_clip) and share >= 0.6
     rows = []
+    extra = []
     for i, s in enumerate(scenes):
-        p = placed.get(i)
+        parts = by_clip.get(i)
+        if parts:
+            p = {"start": parts[0]["start"], "end": parts[0]["end"], "lines": 0}
+        else:
+            t = placed_t.get(i)
+            p = t if t and (not by_clip or free(t)) else None
+            parts = [p] if p else []
         has_dialogue = bool(s["blocks"])
         if s["script_index"] == 0:
-            status = "in_cut" if p else ("omitted" if has_dialogue else "unplaced")
+            status = "in_cut" if p else ("omitted" if has_dialogue or sure else "unplaced")
         else:
             status = "new" if p else "not_in_cut"
         rows.append({
@@ -199,7 +232,11 @@ def build(scripts: list[dict], segments: list[dict], duration: float) -> list[di
             "action": s["action"], "text": s["text"], "status": status, "replaces": None,
             "start": round(p["start"], 2) if p else None, "end": round(p["end"], 2) if p else None,
             "matched_lines": p["lines"] if p else 0,
+            "parts": len(parts),
         })
+        for n, q in enumerate(parts[1:], 2):
+            extra.append({**rows[-1], "key": f"{s['key']}~{n}", "part": n, "start": round(q["start"], 2),
+                          "end": round(q["end"], 2), "of": s["key"]})
     # A later script's scene in the cut that looks like an omitted original
     # scene replaces it.
     omitted = [r for r, s in zip(rows, scenes) if r["status"] == "omitted"]
@@ -209,7 +246,9 @@ def build(scripts: list[dict], segments: list[dict], duration: float) -> list[di
         best = max(omitted, key=lambda o: _alike(s, scenes[rows.index(o)]))
         if _alike(s, scenes[rows.index(best)]) >= 0.55:
             r["status"], r["replaces"] = "reshoot", best["number"] or best["heading"]
-    return rows
+    for x in extra:
+        x["status"] = next(r["status"] for r in rows if r["key"] == x["of"])
+    return rows + extra
 
 
 SUMMARY_SYSTEM = """You write an editor's continuity: one line per scene.
@@ -224,3 +263,93 @@ def summary_prompt(rows: list[dict]) -> str:
     for r in rows:
         parts.append(f"[{r['key']}] {r['heading']} | {', '.join(r['characters'])}\n{r['text'][:700]}")
     return "\n\n".join(parts)
+
+
+# ── Scenes from clip names (fork) ──────────────────────────────────────────
+
+#: Ways productions name clips, each finding the scene (most specific first).
+CLIP_PATTERNS: list[tuple[str, re.Pattern]] = [
+    ("S23A_T4", re.compile(r"(?:^|[ _\-])S(?:C|CN|CENE)?[ ._\-]?(?P<scene>[A-Z]?\d{1,4}[A-Z]{0,3})[ ._\-]?T(?:K|AKE)?[ ._\-]?\d{1,3}", re.I)),
+    ("23A_4", re.compile(r"^(?:SC(?:ENE)?[ ._\-]?)?(?P<scene>[A-Z]?\d{1,4}[A-Z]{0,3})[ _\-/.](?:T(?:K|AKE)?[ ._\-]?)?\d{1,3}(?:\b|_|[A-Z])", re.I)),
+    ("23A4", re.compile(r"^(?P<scene>\d{1,4}[A-Z]{1,3})\d{1,3}$", re.I)),
+    ("Scene 23A", re.compile(r"\bSC(?:ENE)?[ ._\-]?(?P<scene>[A-Z]?\d{1,4}[A-Z]{0,3})\b", re.I)),
+]
+
+
+def _scene_index(scenes: list[dict]) -> dict[str, int]:
+    """Scene number → index of the scene it is (the original script's first)."""
+    out: dict[str, int] = {}
+    for i, sc in sorted(enumerate(scenes), key=lambda x: (x[1]["script_index"], x[0])):
+        n = (sc.get("number") or "").upper().lstrip("0") or (sc.get("number") or "")
+        if n and n not in out:
+            out[n] = i
+    return out
+
+
+def scene_for(label: str, numbers: dict[str, int]) -> int | None:
+    """"23A" is scene 23A if the script has one, else scene 23 (setup A)."""
+    x = label.upper().lstrip("0") or label.upper()
+    if x in numbers:
+        return numbers[x]
+    base = re.sub(r"[A-Z]+$", "", x)
+    if base in numbers:
+        return numbers[base]
+    head = re.sub(r"^[A-Z]", "", base)
+    return numbers.get(head)
+
+
+def clip_naming(events: list[dict], scenes: list[dict]) -> tuple[str | None, float]:
+    """Which naming this cut's clips use: (pattern name, share of the cut's
+    picture it finds a scene for)."""
+    numbers = _scene_index(scenes)
+    total = sum(e["b"] - e["a"] for e in events) or 1
+    best, best_share = None, 0.0
+    for name, rx in CLIP_PATTERNS:
+        hit = 0
+        for e in events:
+            m = rx.search(e["clip"] or "")
+            if m and scene_for(m.group("scene"), numbers) is not None:
+                hit += e["b"] - e["a"]
+        share = hit / total
+        if share > best_share + 0.02:
+            best, best_share = name, share
+    return best, best_share
+
+
+def place_by_clips(events: list[dict], scenes: list[dict], pattern: str) -> dict[int, list[dict]]:
+    """{scene index: [{start, end}, …]} from the clips (seconds, in cut
+    order). Unnamed clips between two of the same scene belong to it; short
+    gaps between a scene's clips don't split it."""
+    rx = dict(CLIP_PATTERNS)[pattern]
+    numbers = _scene_index(scenes)
+    labelled: list[tuple[float, float, int | None]] = []
+    for e in sorted(events, key=lambda e: e["a"]):
+        m = rx.search(e["clip"] or "")
+        si = scene_for(m.group("scene"), numbers) if m else None
+        labelled.append((e["a"], e["b"], si))
+    # Unnamed clips (titles, stock, fills) take the scene either side of them
+    # when it's the same; otherwise the one before.
+    for i, (a, b, si) in enumerate(labelled):
+        if si is None:
+            prev = next((x[2] for x in reversed(labelled[:i]) if x[2] is not None), None)
+            nxt = next((x[2] for x in labelled[i + 1:] if x[2] is not None), None)
+            if prev is not None and (prev == nxt or b - a < 2.0):
+                labelled[i] = (a, b, prev)
+    parts: dict[int, list[dict]] = {}
+    cur: dict | None = None
+    cur_si: int | None = None
+    for a, b, si in labelled:
+        if si is None:
+            cur, cur_si = None, None
+            continue
+        if cur is not None and si == cur_si and a - cur["end"] < 0.5:
+            cur["end"] = b
+            continue
+        cur, cur_si = {"start": a, "end": b}, si
+        parts.setdefault(si, []).append(cur)
+    # A scene's "part" of under a second between others (a flash cut) stays
+    # with the part it's nearest rather than making its own row.
+    for si in list(parts):
+        keep = [p for p in parts[si] if p["end"] - p["start"] >= 1.0] or parts[si][:1]
+        parts[si] = keep
+    return parts
