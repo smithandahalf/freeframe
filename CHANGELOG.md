@@ -524,6 +524,11 @@ Thank you to @jdanna, @Lennart-Pingpong and @sb123sb123 for the pull requests in
 ### Fixed
 
 - Mac app: dragging a sound out now starts from the mouse itself (press on the sound, move), so it drops into Finder and Avid; and dropdowns, scrollbars and pickers follow the dark theme instead of macOS's light ones.
+- Rename in place: in the list view, click the name of a selected file or folder to rename it (as in the grid); in the grid, files can be renamed this way too, not just folders.
+- Scanned script PDFs stuck at 0%: the OCR job is sent to the Mac worker the way its older builds expect again.
+- Sound effects scan stuck after an update: a scan whose worker was restarted left its lock for hours, so Restart and Rescan quietly did nothing. A dead scan is now noticed and cleared, and a scan that can't start says why.
+- Dropdowns are flat with their own chevron (no glossy macOS button in Safari and the Mac app), and fields have no blue focus outline.
+- Moving or resizing the Chat and Sounds windows no longer highlights the page's text under the pointer.
 - Script PDFs: the revision line across the top of revised pages ("Blue Rev. (07/29/26)   2.") is left out.
 - Watermarked script PDFs: text set at an angle (a name or CONFIDENTIAL across the page) is left out when reading the PDF's text, and a light grey watermark is whitened before OCR.
 - Title fonts load one family at a time, so one font without some weights can't stop the others loading.

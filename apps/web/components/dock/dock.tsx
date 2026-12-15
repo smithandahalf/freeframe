@@ -209,6 +209,12 @@ function Panel({
       onChange({ mode: 'window', rect: start })
     }
     if (!start) return
+    // No text selection while dragging: sweeping across the page would
+    // highlight everything the pointer passes over.
+    e.preventDefault()
+    window.getSelection()?.removeAllRanges()
+    document.documentElement.style.userSelect = 'none'
+    document.documentElement.style.setProperty('-webkit-user-select', 'none')
     e.currentTarget.setPointerCapture(e.pointerId)
     drag.current = { kind, x: e.clientX, y: e.clientY, start }
   }
@@ -227,6 +233,10 @@ function Panel({
     setRect(next)
   }
   function end() {
+    if (drag.current) {
+      document.documentElement.style.userSelect = ''
+      document.documentElement.style.removeProperty('-webkit-user-select')
+    }
     if (drag.current && latest.current) onChange({ rect: latest.current })
     drag.current = null
     latest.current = null

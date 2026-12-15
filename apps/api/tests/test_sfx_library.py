@@ -114,3 +114,31 @@ def test_a_stopped_scan_keeps_what_it_read_and_forgets_nothing(tmp_path, monkeyp
     assert seen[-1]["state"] == "stopped"
     assert out["done"] == 2 and out["removed"] == 0
     db.query.return_value.filter.return_value.delete.assert_not_called()
+
+
+def test_a_dead_scans_lock_is_cleared(monkeypatch):
+    from apps.api.tasks import sfx_tasks
+
+    class R:
+        def __init__(self):
+            self.keys = {sfx_tasks.LOCK_KEY: 6 * 3600}
+            self.status = '{"state": "running", "done": 3000}'
+
+        def ttl(self, k):
+            return self.keys.get(k, -2)
+
+        def delete(self, k):
+            self.keys.pop(k, None)
+
+        def get(self, k):
+            return self.status if k == sfx_tasks.STATUS_KEY else None
+
+        def set(self, k, v, ex=None):
+            if k == sfx_tasks.STATUS_KEY:
+                self.status = v
+
+    r = R()
+    monkeypatch.setattr(sfx_tasks, "_redis", lambda: r)
+    assert sfx_tasks.clear_dead_scan() is True
+    assert sfx_tasks.LOCK_KEY not in r.keys
+    assert '"stopped"' in r.status
