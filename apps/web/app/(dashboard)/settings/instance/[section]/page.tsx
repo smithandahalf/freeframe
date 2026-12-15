@@ -850,11 +850,13 @@ function VersionUpdatesCard() {
   const checkUpdates = React.useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch("/api/version-check", { cache: "no-store" });
-      const json = await res.json();
-      setData(json);
-    } catch {
-      setData({ error: "Network error checking GitHub" });
+      // Asked of FreeFrame's own server (fork): on a server, /api/... is the
+      // API, so the page's old /api/version-check never got there, came back
+      // "not found" and read as up to date.
+      const json = await api.get<NonNullable<typeof data>>(`/admin/update/upstream?refresh=true`);
+      setData(typeof json?.aheadBy === "number" || json?.error ? json : { error: "No answer from GitHub" });
+    } catch (e) {
+      setData({ error: e instanceof ApiError ? e.detail : "Network error checking GitHub" });
     } finally {
       setLoading(false);
     }

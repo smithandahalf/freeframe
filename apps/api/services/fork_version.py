@@ -105,3 +105,49 @@ def check(refresh: bool = False) -> dict:
         # A failed check is retried sooner than a good one is repeated.
         _cache[key] = (now if not body["error"] else now - CHECK_EVERY_S + 60, body)
     return body
+
+
+# ── how far behind the original project (fork) ─────────────────────────────
+
+_up_cache: dict = {}
+
+
+def upstream(refresh: bool = False) -> dict:
+    """{status, aheadBy (their new commits), behindBy (ours), compareUrl,
+    commits (newest 5), overlap, overlapKnown} or {error}. Asked of the fork:
+    what does the original's branch have that ours doesn't."""
+    now = time.time()
+    with _lock:
+        hit = _up_cache.get("v")
+        if hit and not refresh and now - hit[0] < CHECK_EVERY_S:
+            return hit[1]
+    owner, _, repo = (settings.upstream_repo or "").partition("/")
+    mine = settings.update_branch or "main"
+    try:
+        data = _get(f"compare/{mine}...{owner}:{repo}:{settings.upstream_branch or 'main'}")
+        if not isinstance(data.get("ahead_by"), int):
+            raise ValueError("GitHub gave no comparison")
+        overlap: list[str] = []
+        known = False
+        base = (data.get("merge_base_commit") or {}).get("sha")
+        if data["ahead_by"] > 0 and base:
+            try:
+                ours = _get(f"compare/{base}...{mine}")
+                theirs = {str(f.get("filename")) for f in data.get("files") or []}
+                overlap = sorted(str(f.get("filename")) for f in ours.get("files") or [] if str(f.get("filename")) in theirs)
+                known = True
+            except (httpx.HTTPError, ValueError):
+                pass
+        body = {
+            "status": data.get("status"), "aheadBy": data["ahead_by"], "behindBy": data.get("behind_by") or 0,
+            "compareUrl": data.get("html_url"), "overlap": overlap, "overlapKnown": known,
+            "commits": [{"sha": str(c.get("sha") or "")[:7],
+                         "message": str((c.get("commit") or {}).get("message") or "").split("\n", 1)[0]}
+                        for c in list(reversed(data.get("commits") or []))[:5]],
+        }
+    except (httpx.HTTPError, ValueError) as e:
+        body = {"error": f"Couldn't ask GitHub: {e}"}
+    with _lock:
+        if "error" not in body:
+            _up_cache["v"] = (now, body)
+    return body
