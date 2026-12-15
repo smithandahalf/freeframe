@@ -211,7 +211,7 @@ def clear_dead_scan() -> bool:
 DESCRIBE_KEY = "sfx:describe"
 DESCRIBE_BATCH = 60
 DESCRIBE_SYSTEM = """You tag a sound effects library for film editors.
-For each sound you get its file name and folder path (no audio). Write:
+For each sound you get a number, its file name and its folder path (no audio). Write:
 - "description": one short plain line of what it most likely is
   ("Wooden door creaks open slowly, interior").
 - "keywords": 4 to 10 lowercase search words, synonyms included
@@ -222,7 +222,7 @@ For each sound you get its file name and folder path (no audio). Write:
   TRANSPORTATION, USER INTERFACE, VEHICLES, VOICE, WATER, WEAPONS, WEATHER,
   WHOOSHES, MISC.
 Go only by what the name and folders say; if they say little, keep it short.
-Answer JSON only: {"sounds": [{"id": "<id>", "description": "...", "keywords": "...", "category": "..."}]}"""
+Answer JSON only, one entry per number: {"sounds": [{"n": 1, "description": "...", "keywords": "...", "category": "..."}]}"""
 
 
 def describe_status() -> dict:
@@ -245,12 +245,22 @@ def set_describe(**kw) -> None:
 def describe_batch(files: list) -> dict[str, dict]:
     from ..services import ai
 
-    lines = "\n".join(f"{f.id}\t{f.name}.{f.ext}\t{f.library}/{f.folder}" for f in files)
-    answer = ai.ask_json(DESCRIBE_SYSTEM, "", "Sounds (id, file, folder):\n" + lines, max_tokens=8000, timeout=180)
+    from ..config import settings
+
+    # Numbered 1…n rather than by id: shorter both ways, so cheaper.
+    lines = "\n".join(f"{i}\t{f.name}.{f.ext}\t{f.library}/{f.folder}" for i, f in enumerate(files, 1))
+    answer = ai.ask_json(DESCRIBE_SYSTEM, "", "Sounds (number, file, folder):\n" + lines, max_tokens=8000, timeout=180,
+                         model=settings.ai_sfx_model or None)
     out: dict[str, dict] = {}
     for s in answer.get("sounds") or []:
-        if isinstance(s, dict) and s.get("id"):
-            out[str(s["id"])] = s
+        if not isinstance(s, dict):
+            continue
+        try:
+            n = int(s.get("n"))
+        except (TypeError, ValueError):
+            continue
+        if 1 <= n <= len(files):
+            out[str(files[n - 1].id)] = s
     return out
 
 

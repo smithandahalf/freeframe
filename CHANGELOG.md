@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (sounds)
+
+- Describing sounds with Claude uses Claude Haiku (AI_SFX_MODEL; the main AI_MODEL is unchanged) and numbers the sounds in each request: the whole library costs about a dollar instead of about $25.
+
 ### Added (conform check)
 
 - Conform check (Tools): is the online the same as your locked cut? Bring the online editor's AAF and every frame is checked for the same source, source timecode and speed (slips, wrong takes, missing or extra shots); or compare a render of the online with the cut, two frames from every shot matched by eye, with a look either side for a slip. Each issue opens the cut there, and all of them go to Avid as green markers (Avid markers › Conform check issues).
