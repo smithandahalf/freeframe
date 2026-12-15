@@ -89,9 +89,23 @@ export const SECTION_KINDS: { value: SectionKind; label: string }[] = [
 ]
 
 export const FONTS = [
-  'Inter', 'DM Sans', 'Montserrat', 'Raleway', 'Josefin Sans', 'Jost', 'Space Grotesk', 'Oswald',
-  'Bebas Neue', 'Archivo Narrow', 'Playfair Display', 'Cormorant Garamond', 'EB Garamond',
-  'Libre Baskerville', 'Cinzel',
+  // Clean sans
+  'Inter', 'DM Sans', 'Montserrat', 'Raleway', 'Josefin Sans', 'Jost', 'Space Grotesk', 'Work Sans', 'Karla',
+  'Lato', 'Open Sans', 'Poppins', 'Rubik', 'Nunito Sans', 'Libre Franklin', 'IBM Plex Sans', 'Manrope',
+  'Outfit', 'Sora', 'Syne', 'Unbounded', 'Tenor Sans', 'Questrial', 'Red Hat Display', 'Figtree',
+  // Condensed and display
+  'Oswald', 'Bebas Neue', 'Archivo Narrow', 'Anton', 'League Gothic', 'Barlow Condensed', 'Roboto Condensed',
+  'Big Shoulders Display', 'Teko', 'Fjalla One', 'Antonio', 'Pathway Gothic One', 'Six Caps', 'Archivo Black',
+  'Saira Condensed', 'Sofia Sans Extra Condensed',
+  // Serif
+  'Playfair Display', 'Cormorant Garamond', 'Cormorant', 'EB Garamond', 'Libre Baskerville', 'Cinzel',
+  'Bodoni Moda', 'DM Serif Display', 'Fraunces', 'Lora', 'Merriweather', 'Crimson Pro', 'Spectral',
+  'Source Serif 4', 'Noto Serif Display', 'IBM Plex Serif', 'Marcellus', 'Forum', 'Italiana',
+  'Instrument Serif', 'Gloock', 'Abril Fatface', 'Prata', 'Cormorant SC', 'Cinzel Decorative',
+  // Typewriter and mono
+  'Courier Prime', 'Special Elite', 'IBM Plex Mono', 'Space Mono', 'JetBrains Mono',
+  // Script and hand
+  'Great Vibes', 'Pinyon Script', 'Allura', 'Caveat', 'Permanent Marker', 'Rock Salt',
 ]
 
 export function newId() {
@@ -125,6 +139,25 @@ const PAIRS: [string, string, number, boolean][] = [
   ['Josefin Sans', 'Josefin Sans', 300, true],
   ['DM Sans', 'Inter', 500, false],
   ['Raleway', 'Raleway', 300, true],
+  ['Anton', 'Barlow Condensed', 400, true],
+  ['League Gothic', 'Roboto Condensed', 400, true],
+  ['Big Shoulders Display', 'Big Shoulders Display', 600, true],
+  ['Six Caps', 'Oswald', 400, true],
+  ['Bodoni Moda', 'Tenor Sans', 500, false],
+  ['DM Serif Display', 'DM Sans', 400, false],
+  ['Fraunces', 'Work Sans', 400, false],
+  ['Italiana', 'Tenor Sans', 400, true],
+  ['Marcellus', 'Marcellus', 400, true],
+  ['Instrument Serif', 'Inter', 400, false],
+  ['Gloock', 'Karla', 400, false],
+  ['Cormorant SC', 'Cormorant Garamond', 500, true],
+  ['Syne', 'Syne', 700, true],
+  ['Unbounded', 'Manrope', 500, true],
+  ['Sora', 'Sora', 300, true],
+  ['Courier Prime', 'Courier Prime', 400, true],
+  ['Special Elite', 'Courier Prime', 400, false],
+  ['Great Vibes', 'Cormorant Garamond', 400, false],
+  ['Permanent Marker', 'Karla', 400, false],
 ]
 const PALETTES: [string, string][] = [
   ['#ffffff', '#d4d4d8'],
@@ -145,13 +178,19 @@ export function randomLook(): Look {
   const [font, roleFont, weight, upper] = pick(PAIRS)
   const [color, roleColor] = pick(PALETTES)
   const [x, y, align] = pick(PLACES)
-  const display = /Bebas|Oswald|Archivo|Cinzel/.test(font)
+  const display = /Bebas|Oswald|Archivo|Cinzel|Anton|League|Shoulders|Six Caps|Teko|Fjalla|Antonio|Pathway|Barlow|Condensed/.test(font)
+  const script = /Vibes|Pinyon|Allura|Caveat|Marker|Salt/.test(font)
+  // Scale, from understated to a statement; corners stay a bit smaller.
+  const scale = pick([0.8, 1, 1, 1.3, 1.6, 2])
+  const corner = align !== 'center'
+  const base = (display ? 78 : script ? 84 : 64) * scale * (corner ? 0.75 : 1)
+  const size = Math.round(Math.min(220, base * (0.9 + Math.random() * 0.25)))
   return {
     id: newId(),
     name: `${font} ${align === 'center' ? 'centred' : align}`,
     font,
     weight,
-    size: Math.round((display ? 60 : 48) + Math.random() * 24),
+    size,
     upper,
     tracking: Math.round((upper ? 0.08 + Math.random() * 0.18 : Math.random() * 0.04) * 100) / 100,
     color,
@@ -159,7 +198,7 @@ export function randomLook(): Look {
     x,
     y,
     role_font: roleFont,
-    role_size: Math.round(18 + Math.random() * 10),
+    role_size: Math.round(Math.min(90, Math.max(16, size * (0.32 + Math.random() * 0.12)))),
     role_color: roleColor,
     role_upper: Math.random() < 0.75,
     stack: Math.random() < 0.8 ? 'role_above' : 'inline',
@@ -182,11 +221,25 @@ let fontsLinked = false
 export function linkTitleFonts() {
   if (fontsLinked || typeof document === 'undefined') return
   fontsLinked = true
-  const fam = FONTS.map((f) => `family=${f.replace(/ /g, '+')}:wght@300;400;500;600;700;800`).join('&')
-  const link = document.createElement('link')
-  link.rel = 'stylesheet'
-  link.href = `https://fonts.googleapis.com/css2?${fam}&display=swap`
-  document.head.appendChild(link)
+  // One stylesheet per family: Google refuses a request naming a weight a
+  // family doesn't have, so each tries all weights, then fewer, then its own.
+  const tries = (f: string) => {
+    const fam = f.replace(/ /g, '+')
+    return [`${fam}:wght@300;400;500;600;700;800`, `${fam}:wght@400;700`, fam]
+  }
+  const add = (list: string[]) => {
+    const [first, ...rest] = list
+    if (!first) return
+    const link = document.createElement('link')
+    link.rel = 'stylesheet'
+    link.href = `https://fonts.googleapis.com/css2?family=${first}&display=swap`
+    link.onerror = () => {
+      link.remove()
+      add(rest)
+    }
+    document.head.appendChild(link)
+  }
+  FONTS.forEach((f) => add(tries(f)))
 }
 
 /** Waits until the look's fonts can be drawn on a canvas (or gives up). */
