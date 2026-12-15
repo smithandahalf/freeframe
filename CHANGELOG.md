@@ -526,6 +526,8 @@ Thank you to @jdanna, @Lennart-Pingpong and @sb123sb123 for the pull requests in
 
 ### Fixed
 
+- Stacking keeps each cut's editorial work: its AAF import and import history, music cue sheet, continuity (the older one kept as an earlier continuity), ADR lines and pinned tracker links move with it. Unstacking a cut takes its own import history, and its current trackers if it was the newest.
+- A VFX shot hidden in one place stays hidden there after a recut, matched by shot ID and which of its places it was, not by where it sat in the old cut.
 - Renaming in place: dragging in the name box selects text instead of dragging the file or folder away.
 - The rail, top bar and project file browser no longer select like text (no blue wash on a drag or ⌘A); fields and real text (comments, chat, transcripts, scripts) still do. In the Mac app, ⌘A selects the files in the list, as in the browser.
 - Chat and Sounds windows resize from any edge as well as the corners, with bigger corner grips, wherever the window is.
