@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Charcoal colour scheme (Settings › Appearance › Dark palette): soft warm greys with a clay accent, like Claude's dark interface.
 - The Mac app is now called Review, with its own icon (Review.dmg; artifact Review-mac).
 - Quick looks (VFX, music, continuity, links, and the project quick look): hover the playbar to see that frame in a small preview above it (with its record timecode on shot previews); press and drag to scrub the picture.
 - Title designer: about 80 fonts (sans, condensed, serif, typewriter, script) instead of 15, and Shuffle picks from wider sizes, from understated to bold. Size sliders go larger.
