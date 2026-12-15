@@ -23,6 +23,8 @@ export interface EditTrack {
 export interface EditImportSummary {
   file_name: string
   sequence_name: string
+  /** Where the picture really cuts (record frames), for picture sync (fork). */
+  cut_points?: number[]
   fps: number
   start_frame: number
   reels: { reel: number; frame: number }[]

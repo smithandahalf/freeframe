@@ -63,7 +63,7 @@ export function PictureSync({
     let cancelled = false
     const run = async () => {
       setState('checking')
-      const r = await checkSync(v, cutsRef.current, fps, 8, () => cancelled)
+      const r = await checkSync(v, cutsRef.current, fps, 12, () => cancelled)
       if (cancelled) return
       setResult(r)
       setWant(false)

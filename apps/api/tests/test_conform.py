@@ -45,3 +45,16 @@ def test_frames_match_by_eye():
 def test_samples_cover_each_shot():
     s = conform.picture_samples(CUT, 0, 200)
     assert {x["rec"] for x in s} >= {2, 50, 102, 152}
+
+
+def test_picture_cuts_skip_labels_and_continuing_clips():
+    from apps.api.routers import editorial
+
+    tracks = [{"name": "V1", "kind": "picture"}, {"name": "V2", "kind": "picture", "vfx": True}]
+    pic = [
+        {"track": "V1", "in": 100, "out": 200, "tape": "A", "src": 1000},
+        {"track": "V1", "in": 200, "out": 300, "tape": "A", "src": 1100},  # same take carried on: not a cut
+        {"track": "V1", "in": 300, "out": 400, "tape": "B", "src": 50},
+        {"track": "V2", "in": 120, "out": 140, "tape": "LABEL", "src": 0},
+    ]
+    assert editorial.picture_cuts(pic, tracks) == [100, 300]
