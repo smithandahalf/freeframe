@@ -130,7 +130,10 @@ final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMes
         ucc.add(self, name: "freeframe")
         // Tells the page this app starts sound drags from the mouse itself (2)
         // and shows Mac notifications (3).
-        ucc.addUserScript(WKUserScript(source: "window.__reviewApp = 3", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        let ver = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        // The app's version too, so the page can say when a newer build is out.
+        ucc.addUserScript(WKUserScript(source: "window.__reviewApp = 3; window.__reviewAppVersion = '\(ver)'",
+                                       injectionTime: .atDocumentStart, forMainFrameOnly: true))
         web.navigationDelegate = self
         web.uiDelegate = self
         window.title = "Review"

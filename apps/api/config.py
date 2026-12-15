@@ -152,6 +152,10 @@ class Settings(BaseSettings):
     # available" compares the running version against.
     update_repo: str = "smithandahalf/freeframe"
     update_branch: str = "main"
+    #: A GitHub token that can read Actions on update_repo (fork): lets the
+    #: server fetch the newest Review for Mac build and offer it for download.
+    #: Without it, "Get the Mac app" opens the build's page on GitHub.
+    mac_app_github_token: str = ""
     # The sound effects library (fork): a folder of sound files, mounted
     # read-only (docker-compose.sfx.yml, from SFX_LIBRARY_HOST on the NAS).
     sfx_library_path: str = "/sfx"

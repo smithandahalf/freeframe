@@ -27,6 +27,7 @@ import { useResolvedTheme } from '@/hooks/use-resolved-theme'
 import { resolveBrandingLogo } from '@/lib/branding-logo'
 import { Avatar } from '@/components/shared/avatar'
 import { ThemedDefaultLogo } from '@/components/shared/themed-default-logo'
+import { MacAppItem } from '@/components/layout/mac-app-item'
 import { NotificationDrawer } from './notification-drawer'
 import useSWR from 'swr'
 import { api } from '@/lib/api'
@@ -344,6 +345,7 @@ export function Sidebar({ collapsed, onToggle, hideMobileBar = false }: SidebarP
                     Settings
                   </Link>
                 </DropdownMenu.Item>
+                <MacAppItem className="flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 text-[13px] text-text-secondary hover:bg-bg-hover hover:text-text-primary focus:outline-none" />
                 {isSuperAdmin && updatesWaiting > 0 && (
                   <DropdownMenu.Item asChild>
                     <Link

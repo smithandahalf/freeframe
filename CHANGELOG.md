@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (Mac app)
+
+- Get the Mac app, in the account menu: the newest Review for Mac build. With MAC_APP_GITHUB_TOKEN set (a GitHub token that can read this repository's Actions) the server downloads it once and hands out the .dmg; without it, the link opens the build's page on GitHub. Inside the app, the item shows only when a newer build is out (Update the Mac app).
+
 ### Fixed (storage)
 
 - Storage answers to a Tailscale name (….ts.net) as well as its public name and bare IP addresses, so video and uploads work in the Review app over Tailscale (S3_PUBLIC_ENDPOINTS_BY_HOST). It answered 404 before, and playback failed with "HLS error: NetworkError".
