@@ -350,6 +350,24 @@ textarea:focus-visible {
   --tw-ring-offset-shadow: 0 0 #0000 !important;
 }
 
+/* ── The app's own furniture doesn't select (fork) ─────────────────────────
+ * The rail, the top bar and the project's file browser behave like an app:
+ * a drag or ⌘A doesn't paint them blue. Fields inside stay editable and
+ * selectable, and everything else (comments, chat, transcripts, scripts,
+ * trackers) can still be selected and copied. */
+.ff-rail,
+.ff-main > header,
+.ff-project-split {
+  -webkit-user-select: none;
+  user-select: none;
+}
+.ff-rail :is(input, textarea, [contenteditable="true"]),
+.ff-main > header :is(input, textarea, [contenteditable="true"]),
+.ff-project-split :is(input, textarea, [contenteditable="true"]) {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
 /* Native controls (scrollbars, date pickers, dropdown menus) in the theme's
  * own light or dark (fork): Safari and the Mac app draw them light otherwise. */
 :root,

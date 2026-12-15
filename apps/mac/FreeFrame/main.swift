@@ -318,6 +318,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func zoomIn() { main.map { $0.web.pageZoom += 0.1 } }
     @objc func zoomOut() { main.map { $0.web.pageZoom = max(0.5, $0.web.pageZoom - 0.1) } }
     @objc func zoomReset() { main?.web.pageZoom = 1 }
+    /// ⌘A: in a text field, its text; anywhere else the page's own ⌘A
+    /// (select every file in the list), not the whole page's text.
+    @objc func selectAllSmart() {
+        guard let web = main?.web else { return }
+        let js = """
+        (function(){var a=document.activeElement;
+        if(a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA'||a.isContentEditable))return 'field';
+        var e=new KeyboardEvent('keydown',{key:'a',code:'KeyA',metaKey:true,bubbles:true,cancelable:true});
+        (a||document.body).dispatchEvent(e);return 'page'})()
+        """
+        web.evaluateJavaScript(js) { result, _ in
+            if (result as? String) == "field" { NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: nil) }
+        }
+    }
+
     @objc func copyAddress() {
         guard let u = main?.web.url else { return }
         NSPasteboard.general.clearContents(); NSPasteboard.general.setString(u.absoluteString, forType: .string)
@@ -351,7 +366,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSMenuItem(title: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x"),
             NSMenuItem(title: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c"),
             NSMenuItem(title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v"),
-            NSMenuItem(title: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a"),
+            item("Select All", #selector(selectAllSmart), "a"),
         ])
         menu("View", [
             item("Reload", #selector(reload), "r"),
