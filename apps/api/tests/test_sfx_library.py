@@ -142,3 +142,15 @@ def test_a_dead_scans_lock_is_cleared(monkeypatch):
     assert sfx_tasks.clear_dead_scan() is True
     assert sfx_tasks.LOCK_KEY not in r.keys
     assert '"stopped"' in r.status
+
+
+def test_more_like_this_uses_the_sounds_own_words():
+    from types import SimpleNamespace
+
+    from apps.api.routers.sfx import like_query
+
+    f = SimpleNamespace(name="DOOR WOOD CREAK OPEN 01", category="DOORS", subcategory="", description="Old wooden door",
+                        keywords="hinge, squeak")
+    q = like_query(f)
+    assert q.startswith("door:* | wood:* | creak:* | open:*")
+    assert "01" not in q and "hinge:*" in q

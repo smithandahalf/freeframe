@@ -42,6 +42,13 @@ export function armDrag(item: SfxItem, region?: Region) {
   bridge()?.postMessage({ kind: 'arm', ...payload(item, region) })
 }
 
+/** Several sounds at once: each its own file in one drag. Older app builds
+ *  take the first. */
+export function armDragMany(items: SfxItem[]) {
+  if (!items.length) return
+  bridge()?.postMessage({ kind: 'arm', ...payload(items[0]), items: items.map((x) => payload(x)) })
+}
+
 /** In the Mac app the page's own drag never starts (the app's does): true.
  *  Elsewhere: false. */
 export function nativeDrag(e: { preventDefault: () => void }): boolean {

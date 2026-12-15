@@ -16,13 +16,14 @@ from typing import Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..database import get_db
 from ..middleware.auth import get_current_user
-from ..models.sfx import SfxFavorite, SfxFile
+from ..models.sfx import SfxCollection, SfxCollectionItem, SfxFavorite, SfxFile
 from ..models.user import User
 from ..services import sfx_library
 from .users import require_admin
@@ -47,8 +48,23 @@ def _row(f: SfxFile, fav: set, exp: int) -> dict:
         "description": f.description, "category": f.category, "subcategory": f.subcategory,
         "duration": f.duration, "sample_rate": f.sample_rate, "channels": f.channels, "bits": f.bits, "size": f.size,
         "favorite": f.id in fav,
+        "keywords": f.keywords, "tagged_by": getattr(f, "tagged_by", "") or "",
         "audio": f"/sfx/files/{fid}/audio?exp={exp}&sig={sfx_library.sign(fid, exp)}",
     }
+
+
+STOP = {"the", "a", "an", "and", "of", "in", "on", "at", "to", "with", "for", "by", "sfx", "fx", "wav", "aif", "aiff",
+        "mono", "stereo", "ms", "st", "take", "tk", "version", "ver", "edit", "mix", "v1", "v2", "01", "02", "03"}
+
+
+def like_query(f: SfxFile) -> Optional[str]:
+    """Its own words (name, category, description, keywords), any of them."""
+    text = " ".join(x or "" for x in (f.name, f.category, f.subcategory, f.description, f.keywords))
+    words = []
+    for w in re.split(r"[^\w]+", text.lower(), flags=re.UNICODE):
+        if len(w) > 2 and w not in STOP and not w.isdigit() and w not in words:
+            words.append(w)
+    return " | ".join(f"{w}:*" for w in words[:16]) or None
 
 
 def tsquery(q: str) -> Optional[str]:
@@ -60,7 +76,7 @@ def tsquery(q: str) -> Optional[str]:
 
 @router.get("/sfx/status")
 def status(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    from ..tasks.sfx_tasks import scan_status
+    from ..tasks.sfx_tasks import describe_status, scan_status
 
     libs = (db.query(SfxFile.library, func.count(SfxFile.id)).group_by(SfxFile.library)
             .order_by(SfxFile.library).all())
@@ -72,6 +88,8 @@ def status(db: Session = Depends(get_db), current_user: User = Depends(get_curre
         "libraries": [{"name": l or "(top level)", "key": l, "count": int(n)} for l, n in libs],
         "categories": [{"name": c, "count": int(n)} for c, n in cats],
         "scan": scan_status(),
+        "describe": describe_status(),
+        "untagged": int(db.query(func.count(SfxFile.id)).filter(SfxFile.description == "", SfxFile.keywords == "").scalar() or 0),
         "can_scan": bool(getattr(current_user, "is_superadmin", False)),
     }
 
@@ -109,6 +127,8 @@ def search(
     library: Optional[str] = None,
     category: Optional[str] = None,
     favorites: bool = False,
+    collection: Optional[uuid.UUID] = None,
+    like: Optional[uuid.UUID] = None,
     sort: str = Query("best", pattern="^(best|name|length|newest)$"),
     limit: int = Query(100, ge=1, le=300),
     offset: int = Query(0, ge=0),
@@ -117,6 +137,22 @@ def search(
 ):
     query = db.query(SfxFile)
     tq = tsquery(q)
+    if like is not None:
+        # More like this: any of its words, ranked by how many it shares.
+        base = db.query(SfxFile).filter(SfxFile.id == like).first()
+        if base is None:
+            raise HTTPException(status_code=404, detail="That sound isn't in the library")
+        lq = like_query(base)
+        if not lq:
+            return {"total": 0, "items": []}
+        query = query.filter(SfxFile.id != base.id, SfxFile.search.op("@@")(func.to_tsquery("simple", lq)))
+        tq, sort = lq, "best"
+    order_by_position = False
+    if collection is not None:
+        coll = _collection(db, collection, current_user)
+        query = query.join(SfxCollectionItem, SfxCollectionItem.file_id == SfxFile.id).filter(
+            SfxCollectionItem.collection_id == coll.id)
+        order_by_position = sort == "best" and not tq
     if tq:
         query = query.filter(SfxFile.search.op("@@")(func.to_tsquery("simple", tq)))
     if library is not None:
@@ -133,6 +169,8 @@ def search(
         query = query.order_by(SfxFile.duration.asc().nullslast())
     elif sort == "newest":
         query = query.order_by(SfxFile.indexed_at.desc())
+    elif order_by_position:
+        query = query.order_by(SfxCollectionItem.position, SfxCollectionItem.created_at)
     elif tq:
         query = query.order_by(func.ts_rank(SfxFile.search, func.to_tsquery("simple", tq)).desc(), SfxFile.name)
     else:
@@ -281,3 +319,144 @@ def audio(
         raise HTTPException(status_code=500, detail="Couldn't open that sound")
     return FileResponse(out, media_type="audio/wav", headers={"Cache-Control": "private, max-age=3600"})
 
+
+
+# ── Collections (fork) ───────────────────────────────────────────────────────
+
+
+def _collection(db: Session, collection_id: uuid.UUID, user: User, mine: bool = False) -> SfxCollection:
+    c = db.query(SfxCollection).filter(SfxCollection.id == collection_id).first()
+    if c is None or (c.owner_id != user.id and (mine or not c.shared)):
+        raise HTTPException(status_code=404, detail="That collection isn't here")
+    return c
+
+
+@router.get("/sfx/collections")
+def list_collections(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    rows = (db.query(SfxCollection).filter((SfxCollection.owner_id == current_user.id) | (SfxCollection.shared.is_(True)))
+            .order_by(SfxCollection.name).all())
+    counts = dict(db.query(SfxCollectionItem.collection_id, func.count(SfxCollectionItem.id))
+                  .filter(SfxCollectionItem.collection_id.in_([c.id for c in rows] or [uuid.uuid4()]))
+                  .group_by(SfxCollectionItem.collection_id).all())
+    return [{"id": str(c.id), "name": c.name, "shared": c.shared, "mine": c.owner_id == current_user.id,
+             "count": int(counts.get(c.id, 0))} for c in rows]
+
+
+class CollectionIn(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=200)
+    shared: Optional[bool] = None
+
+
+@router.post("/sfx/collections", status_code=201)
+def create_collection(body: CollectionIn, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    c = SfxCollection(owner_id=current_user.id, name=(body.name or "New collection").strip(), shared=bool(body.shared))
+    db.add(c)
+    db.commit()
+    return {"id": str(c.id), "name": c.name, "shared": c.shared, "mine": True, "count": 0}
+
+
+@router.patch("/sfx/collections/{collection_id}")
+def edit_collection(collection_id: uuid.UUID, body: CollectionIn, db: Session = Depends(get_db),
+                    current_user: User = Depends(get_current_user)):
+    c = _collection(db, collection_id, current_user, mine=True)
+    if body.name is not None:
+        c.name = body.name.strip()
+    if body.shared is not None:
+        c.shared = body.shared
+    db.commit()
+    return {"id": str(c.id), "name": c.name, "shared": c.shared, "mine": True}
+
+
+@router.delete("/sfx/collections/{collection_id}", status_code=204)
+def delete_collection(collection_id: uuid.UUID, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    c = _collection(db, collection_id, current_user, mine=True)
+    db.delete(c)
+    db.commit()
+
+
+class ItemsIn(BaseModel):
+    file_ids: list[uuid.UUID] = Field(min_length=1, max_length=500)
+
+
+@router.post("/sfx/collections/{collection_id}/items", status_code=204)
+def add_to_collection(collection_id: uuid.UUID, body: ItemsIn, db: Session = Depends(get_db),
+                      current_user: User = Depends(get_current_user)):
+    """Anyone can add to a shared collection; only you to yours."""
+    c = _collection(db, collection_id, current_user)
+    have = {fid for (fid,) in db.query(SfxCollectionItem.file_id).filter(SfxCollectionItem.collection_id == c.id).all()}
+    top = db.query(func.max(SfxCollectionItem.position)).filter(SfxCollectionItem.collection_id == c.id).scalar() or 0
+    for fid in body.file_ids:
+        if fid in have:
+            continue
+        top += 1
+        db.add(SfxCollectionItem(collection_id=c.id, file_id=fid, position=top))
+        have.add(fid)
+    db.commit()
+
+
+@router.delete("/sfx/collections/{collection_id}/items/{file_id}", status_code=204)
+def remove_from_collection(collection_id: uuid.UUID, file_id: uuid.UUID, db: Session = Depends(get_db),
+                           current_user: User = Depends(get_current_user)):
+    c = _collection(db, collection_id, current_user)
+    db.query(SfxCollectionItem).filter(SfxCollectionItem.collection_id == c.id,
+                                       SfxCollectionItem.file_id == file_id).delete(synchronize_session=False)
+    db.commit()
+
+
+# ── Claude writes descriptions (fork) ───────────────────────────────────────
+
+
+@router.post("/sfx/describe", status_code=202)
+def describe(current_user: User = Depends(require_admin)):
+    """Claude describes and tags the sounds that have none, from their names
+    and folders (only text goes out, never the audio)."""
+    from ..services import ai
+    from ..tasks.sfx_tasks import describe_sounds, set_describe
+
+    if not ai.enabled():
+        raise HTTPException(status_code=409, detail="Set up the API key on the server first")
+    set_describe(state="queued", done=0, error=None)
+    describe_sounds.apply_async(queue="maintenance")
+    return {"queued": True}
+
+
+# ── Several at once (fork) ───────────────────────────────────────────────────
+
+
+@router.get("/sfx/zip")
+def zip_sounds(ids: str, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """Several sounds in one zip (originals, not recompressed)."""
+    import zipfile
+
+    want = []
+    for x in ids.split(",")[:200]:
+        try:
+            want.append(uuid.UUID(x.strip()))
+        except ValueError:
+            continue
+    root = _root()
+    if not want or root is None:
+        raise HTTPException(status_code=404, detail="Nothing to zip")
+    files = db.query(SfxFile).filter(SfxFile.id.in_(want)).all()
+    if sum(f.size or 0 for f in files) > 4 * 1024 ** 3:
+        raise HTTPException(status_code=413, detail="That's over 4 GB: pick fewer")
+    out = tempfile.NamedTemporaryFile(suffix=".zip", delete=False)
+    used: set[str] = set()
+    with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as z:
+        for f in files:
+            path = sfx_library.safe_path(root, f.rel_path)
+            if path is None:
+                continue
+            arc = os.path.basename(f.rel_path)
+            n = 2
+            while arc in used:
+                stem, dot, ext = os.path.basename(f.rel_path).rpartition(".")
+                arc = f"{stem} {n}.{ext}" if dot else f"{arc} {n}"
+                n += 1
+            used.add(arc)
+            z.write(path, arc)
+    out.close()
+    from starlette.background import BackgroundTask
+
+    return FileResponse(out.name, media_type="application/zip", filename="Sounds.zip",
+                        background=BackgroundTask(os.unlink, out.name))

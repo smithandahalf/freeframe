@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Sound effects: More like this (sounds sharing a sound's words, ranked by how many); collections (playlists of sounds, yours or shared, with + in the sidebar and Add to collection on a sound); several sounds picked with ⌘ or Shift-click to add to a collection, download as a zip, or drag out together (as separate files in the Mac app, a zip from a browser); and Describe untagged sounds with Claude, which writes a description, keywords and category for sounds without any, from their names and folders.
 - ADR lines follow recuts: each line remembers the clip and source frames under its In and Out (from the cut's AAF), and when a new AAF comes in (a new version or a stack) it moves to where that picture is now. A line whose picture is gone, or partly gone, keeps its times and says "check this line" until marked OK.
 - PDFs read as one long scroll: every page in a column, the page counter following along (comments are left on the page in view), with a size control. "One page" switches back to page at a time, which is also used while drawing or showing a drawing.
 - PDF uploads show a progress bar while their pages are made (ten pages at a time), as videos do.

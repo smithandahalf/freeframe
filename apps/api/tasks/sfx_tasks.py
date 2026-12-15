@@ -112,6 +112,7 @@ def run_scan(db, root: str, progress=_set, stop=lambda: False) -> dict:
                     for k, v in info.items():
                         setattr(row, k, v)
                     row.size, row.mtime, row.peaks = st.st_size, st.st_mtime, None
+                    row.tagged_by = ""
                     changed += 1
                 else:
                     db.add(SfxFile(rel_path=rel[:2000], size=st.st_size, mtime=st.st_mtime, **info))
@@ -203,3 +204,99 @@ def clear_dead_scan() -> bool:
     except Exception:  # noqa: BLE001
         pass
     return False
+
+
+# ── Claude describes untagged sounds (fork) ─────────────────────────────────
+
+DESCRIBE_KEY = "sfx:describe"
+DESCRIBE_BATCH = 60
+DESCRIBE_SYSTEM = """You tag a sound effects library for film editors.
+For each sound you get its file name and folder path (no audio). Write:
+- "description": one short plain line of what it most likely is
+  ("Wooden door creaks open slowly, interior").
+- "keywords": 4 to 10 lowercase search words, synonyms included
+  ("door, creak, wood, hinge, open, squeak, interior").
+- "category": one of AMBIENCE, ANIMALS, CROWDS, DOORS, ELECTRONIC, EXPLOSIONS,
+  FIGHT, FIRE, FOLEY, FOOTSTEPS, HORROR, HOUSEHOLD, IMPACTS, INDUSTRIAL,
+  MACHINES, MAGIC, MUSICAL, NATURE, OFFICE, SCIFI, SPORTS, TECHNOLOGY, TOOLS,
+  TRANSPORTATION, USER INTERFACE, VEHICLES, VOICE, WATER, WEAPONS, WEATHER,
+  WHOOSHES, MISC.
+Go only by what the name and folders say; if they say little, keep it short.
+Answer JSON only: {"sounds": [{"id": "<id>", "description": "...", "keywords": "...", "category": "..."}]}"""
+
+
+def describe_status() -> dict:
+    try:
+        return json.loads(_redis().get(DESCRIBE_KEY) or "{}")
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def set_describe(**kw) -> None:
+    try:
+        r = _redis()
+        cur = json.loads(r.get(DESCRIBE_KEY) or "{}")
+        cur.update(kw)
+        r.set(DESCRIBE_KEY, json.dumps(cur), ex=7 * 86400)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def describe_batch(files: list) -> dict[str, dict]:
+    from ..services import ai
+
+    lines = "\n".join(f"{f.id}\t{f.name}.{f.ext}\t{f.library}/{f.folder}" for f in files)
+    answer = ai.ask_json(DESCRIBE_SYSTEM, "", "Sounds (id, file, folder):\n" + lines, max_tokens=8000, timeout=180)
+    out: dict[str, dict] = {}
+    for s in answer.get("sounds") or []:
+        if isinstance(s, dict) and s.get("id"):
+            out[str(s["id"])] = s
+    return out
+
+
+@celery_app.task(name="sfx.describe_sounds", soft_time_limit=6 * 3600)
+def describe_sounds() -> dict:
+    """Every sound without a description or keywords, a batch at a time."""
+    from ..database import SessionLocal
+    from ..models.sfx import SfxFile
+
+    r = _redis()
+    if not r.set("sfx:describe:lock", "1", nx=True, ex=600):
+        return {}
+    db = SessionLocal()
+    done = 0
+    try:
+        total = db.query(SfxFile).filter(SfxFile.description == "", SfxFile.keywords == "").count()
+        set_describe(state="running", done=0, total=total, error=None, started_at=time.time())
+        last_id = None
+        while True:
+            r.expire("sfx:describe:lock", 600)
+            q = db.query(SfxFile).filter(SfxFile.description == "", SfxFile.keywords == "")
+            if last_id is not None:
+                q = q.filter(SfxFile.id > last_id)
+            batch = q.order_by(SfxFile.id).limit(DESCRIBE_BATCH).all()
+            if not batch:
+                break
+            last_id = batch[-1].id
+            tags = describe_batch(batch)
+            for f in batch:
+                t = tags.get(str(f.id))
+                if not t:
+                    continue
+                f.description = str(t.get("description") or "")[:1000]
+                f.keywords = ", ".join(w.strip() for w in str(t.get("keywords") or "").split(",") if w.strip())[:1000]
+                if not f.category and t.get("category"):
+                    f.category = str(t["category"]).upper()[:100]
+                f.tagged_by = "claude"
+            db.commit()
+            done += len(batch)
+            set_describe(done=done)
+        set_describe(state="done", done=done, finished_at=time.time())
+        return {"done": done}
+    except Exception as e:  # noqa: BLE001
+        log.exception("sfx describe failed")
+        set_describe(state="failed", error=str(e)[:300])
+        return {"done": done}
+    finally:
+        r.delete("sfx:describe:lock")
+        db.close()
