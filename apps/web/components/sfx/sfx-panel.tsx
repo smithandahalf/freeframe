@@ -266,9 +266,13 @@ export function SfxPanel({ compact = false }: {
                   </button>
                 )}
               </div>
-              {scanning && status.scan.total ? (
+              {scanning || status.scan?.state === 'stopping' ? (
                 <p className="mt-1 px-2 text-[11px] text-text-tertiary">
-                  {status.scan.done ?? 0} of {status.scan.total} files
+                  {status.scan.total
+                    ? `${(status.scan.done ?? 0).toLocaleString()} of ${status.scan.total.toLocaleString()} files`
+                    : status.scan.state === 'queued'
+                      ? 'Waiting to start…'
+                      : `Listing files… ${(status.scan.listed ?? 0).toLocaleString()} found`}
                 </p>
               ) : null}
               {status.scan.state === 'failed' && <p className="mt-1 px-2 text-[11px] text-status-error">{status.scan.error}</p>}
@@ -299,7 +303,9 @@ export function SfxPanel({ compact = false }: {
               )}
               {status.scan.state === 'stopped' && (
                 <p className="mt-1 px-2 text-[11px] text-text-tertiary">
-                  Stopped at {(status.scan.done ?? 0).toLocaleString()} of {(status.scan.total ?? 0).toLocaleString()} files. Rescan carries on from there.
+                  {status.scan.total
+                    ? `Stopped at ${(status.scan.done ?? 0).toLocaleString()} of ${status.scan.total.toLocaleString()} files. Rescan carries on from there.`
+                    : 'Stopped. Rescan to read the library.'}
                 </p>
               )}
             </div>

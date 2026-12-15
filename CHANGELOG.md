@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (sound effects)
+
+- Stopping a library scan that's still waiting to start says Stopped right away, and that scan no longer runs when it starts. Stop also works while the scan is still listing files, which now shows how many it has found so far (and no longer looks like a dead scan on a big library).
+
 ### Changed (trackers)
 
 - An older cut that never recorded which video in the stack it goes with says so, and an editor can pick the video; playback and picture sync then use it (sync is found again). Editors can also change an older cut's video from its banner.
