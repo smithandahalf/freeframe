@@ -523,6 +523,7 @@ Thank you to @jdanna, @Lennart-Pingpong and @sb123sb123 for the pull requests in
 
 ### Fixed
 
+- Mac app: dragging a sound out now starts from the mouse itself (press on the sound, move), so it drops into Finder and Avid; and dropdowns, scrollbars and pickers follow the dark theme instead of macOS's light ones.
 - Rename in place: in the list view, click the name of a selected file or folder to rename it (as in the grid); in the grid, files can be renamed this way too, not just folders.
 - Scanned script PDFs stuck at 0%: the OCR job is sent to the Mac worker the way its older builds expect again.
 - Sound effects scan stuck after an update: a scan whose worker was restarted left its lock for hours, so Restart and Rescan quietly did nothing. A dead scan is now noticed and cleared, and a scan that can't start says why.
