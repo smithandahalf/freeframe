@@ -7,9 +7,10 @@
  */
 import * as React from 'react'
 import Link from 'next/link'
+import { useToolCrumbs } from '@/lib/use-tool-crumbs'
 import useSWR from 'swr'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
-import { ArrowLeft, Crosshair, Download, Mic, MoreHorizontal, Play, Plus, Trash2 } from 'lucide-react'
+import { Crosshair, Download, Mic, MoreHorizontal, Play, Plus, Trash2 } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import { downloadAuthed } from '@/lib/tracker-export'
 import { effectiveProjectRole } from '@/lib/project-role'
@@ -31,6 +32,7 @@ type Member = { user_id: string; role: string }
 
 export default function AdrPage({ params }: { params: Promise<{ id: string; assetId: string }> }) {
   const { id: projectId, assetId } = React.use(params)
+  useToolCrumbs(projectId)
   const { user, isSuperAdmin } = useAuthStore()
   const { data: asset } = useSWR<{ id: string; name: string; latest_version?: { id: string } | null }>(
     `/assets/${assetId}`,
@@ -151,13 +153,10 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
     <div className="absolute inset-0 overflow-auto bg-bg-primary">
       <div className="mx-auto max-w-[1500px] px-4 py-4 sm:px-6">
         <div className="mb-3 flex flex-wrap items-center gap-2">
-          <Link href={`/projects/${projectId}`} className="inline-flex items-center gap-1.5 text-sm text-text-secondary hover:text-text-primary">
-            <ArrowLeft className="h-4 w-4" /> Project
-          </Link>
-          <h1 className="ml-2 inline-flex items-center gap-2 text-base font-semibold text-text-primary">
+          <h1 className="inline-flex items-center gap-2 text-base font-semibold text-text-primary">
             <Mic className="h-4 w-4 text-text-tertiary" /> ADR list
           </h1>
-          <span className="truncate text-sm text-text-tertiary">{asset?.name ?? ''} · {lines.length} line{lines.length === 1 ? '' : 's'}</span>
+          <span className="truncate text-sm text-text-tertiary"><Link href={`/projects/${projectId}/assets/${assetId}`} className="hover:text-text-primary hover:underline" title="Open the cut">{asset?.name ?? ''}</Link> · {lines.length} line{lines.length === 1 ? '' : 's'}</span>
           <span className="flex-1" />
           <Button variant="secondary" size="sm" onClick={csv} disabled={!lines.length}>
             <Download className="mr-1.5 h-3.5 w-3.5" /> CSV

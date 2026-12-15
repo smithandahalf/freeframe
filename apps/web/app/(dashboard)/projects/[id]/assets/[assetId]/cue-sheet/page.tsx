@@ -7,12 +7,13 @@
  */
 import * as React from 'react'
 import Link from 'next/link'
+import { useToolCrumbs } from '@/lib/use-tool-crumbs'
 import { useSearchParams } from 'next/navigation'
 import { ChangeBadge, ChangesSummary, CutPicker, OlderCutBanner, passesChange } from '@/components/editorial/cut-history'
 import type { ChangeKind } from '@/lib/edit-history'
 import useSWR from 'swr'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
-import { AlertTriangle, ArrowLeft, Download, Eye, EyeOff, MoreHorizontal, Play, Printer } from 'lucide-react'
+import { AlertTriangle, Download, Eye, EyeOff, MoreHorizontal, Play, Printer } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import { effectiveProjectRole } from '@/lib/project-role'
 import { useAuthStore } from '@/stores/auth-store'
@@ -114,6 +115,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
   const hiddenMusic = sheet?.hidden ?? []
   const totalFrames = cues.reduce((n, c) => n + (c.record_out - c.record_in), 0)
   const viewerHref = `/projects/${projectId}/assets/${cutId ? sheet?.cut?.asset_id ?? assetId : assetId}`
+  useToolCrumbs(projectId)
   // Previews over the page (fork), with 5 s either side of the cue.
   const mediaAsset = cutId ? sheet?.cut?.asset_id ?? assetId : assetId
   const mediaVersion = cutId ? sheet?.cut?.version_id ?? undefined : asset?.latest_version?.id
@@ -166,9 +168,6 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
     <div className="ff-cue-sheet absolute inset-0 flex flex-col bg-bg-primary print:static print:block">
       <div className="mx-auto flex min-h-0 w-full max-w-[1600px] flex-1 flex-col px-3 py-3 sm:px-6 sm:py-5 print:block">
         <div className="mb-4 flex flex-wrap items-center gap-3 print:hidden">
-          <Link href={viewerHref} className="inline-flex items-center gap-1.5 text-sm text-text-secondary hover:text-text-primary">
-            <ArrowLeft className="h-4 w-4" /> Back to video
-          </Link>
           <div className="flex-1" />
           <PresenceBar people={people} />
           <CutPicker projectId={projectId} assetId={assetId} page="cue-sheet" selected={cutId} canEdit={role === 'owner' || role === 'editor'} />
@@ -210,7 +209,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
 
         <h1 className="text-lg font-semibold text-text-primary">Music cue sheet</h1>
         <p className="mt-0.5 text-sm text-text-tertiary">
-          {asset?.name ?? ''}
+          <Link href={viewerHref} className="hover:text-text-primary hover:underline" title="Open the cut">{asset?.name ?? ''}</Link>
           {imp && (
             <>
               {' '}· {imp.sequence_name} · {sheet!.cues.filter((c) => !c.hidden).length} cues · total {duration(totalFrames, fps)}

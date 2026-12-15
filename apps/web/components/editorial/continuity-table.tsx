@@ -123,12 +123,12 @@ export function continuityTotals(doc: Doc, hideOmitted: boolean) {
   return { reelAt, statusOf, shown, playing, total, omittedCount, reels, fps }
 }
 
-export function ContinuitySummary({ doc, name }: { doc: Doc; name?: string }) {
+export function ContinuitySummary({ doc, name, href }: { doc: Doc; name?: string; href?: string }) {
   const { playing, total, omittedCount, reels } = continuityTotals(doc, false)
   return (
     <>
       <p className="mt-0.5 text-sm text-text-tertiary print:text-black">
-        {name ?? ''}
+        {href && name ? <Link href={href} className="hover:text-text-primary hover:underline print:no-underline" title="Open the cut">{name}</Link> : name ?? ''}
         {doc.rows.length > 0 && `${name ? ' · ' : ''}${playing.length} scenes in the cut · ${mmss(total)}${omittedCount ? ` · ${omittedCount} omitted` : ''}`}
         {doc.scripts?.length ? ` · from ${doc.scripts.map((s) => s.name).join(', ')}` : ''}
       </p>

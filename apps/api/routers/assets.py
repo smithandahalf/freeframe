@@ -1120,6 +1120,8 @@ def stack_assets(
         for v in versions:
             _move_version(db, v, target.id, next_version_number(db, target.id))
         src.deleted_at = datetime.now(timezone.utc)
+    # The newest version stacked on top names the asset (fork).
+    target.name = sources[-1].name
     db.commit()
     return {"status": "ok"}
 

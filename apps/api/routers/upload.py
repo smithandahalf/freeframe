@@ -862,6 +862,15 @@ def complete_upload(
             # session, so without this the row says `processing` while the object
             # in hand still says `uploading`.
             version.processing_status = landed
+            # A new version on top of the stack names the asset (fork), as in
+            # Frame.io: the newest cut's file name, not the first one's.
+            name = getattr(media_file, "original_filename", None)
+            number = getattr(version, "version_number", None)
+            if isinstance(number, int) and number > 1 and isinstance(name, str) and name:
+                stem = os.path.splitext(os.path.basename(name))[0].strip()
+                if stem:
+                    db.query(Asset).filter(Asset.id == asset_id).update({Asset.name: stem[:255]}, synchronize_session=False)
+                    db.commit()
             if plain_file:
                 # Read here, not in the task: the request's session is closed
                 # by the time a background task runs.

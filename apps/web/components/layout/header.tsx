@@ -18,7 +18,17 @@ const LABEL_MAP: Record<string, string> = {
   settings: 'Settings',
   new: 'New',
   upload: 'Upload',
+  // A cut's tools (fork): Projects › FDD › VFX tracker.
+  vfx: 'VFX tracker',
+  'cue-sheet': 'Music cue sheet',
+  continuity: 'Continuity',
+  adr: 'ADR list',
+  changes: 'Picture changes',
 }
+
+/** A cut's tool pages: the trail skips the cut's own name (it's a link on
+ *  the page instead). */
+const TOOL_SEGMENTS = new Set(['vfx', 'cue-sheet', 'continuity', 'adr', 'changes', 'script-map'])
 
 /** Looks like a UUID (8-4-4-4-12 hex) */
 function isUuid(s: string): boolean {
@@ -36,8 +46,11 @@ function buildBreadcrumbs(pathname: string, dynamicLabels: Record<string, string
   const crumbs: { label: string; href: string }[] = []
 
   let path = ''
-  for (const segment of segments) {
+  for (const [i, segment] of segments.entries()) {
     path += `/${segment}`
+    if (TOOL_SEGMENTS.has(segment) && segments[i - 2] === 'assets' && crumbs.length && crumbs[crumbs.length - 1].href.endsWith(`/${segments[i - 1]}`)) {
+      crumbs.pop()
+    }
     // Skip structural route segments
     if (SKIP_SEGMENTS.has(segment)) continue
     // Skip UUID segments that don't have a label registered

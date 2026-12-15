@@ -1468,8 +1468,11 @@ export function AssetGrid({
                     className="flex items-center justify-between rounded-lg border border-border bg-bg-tertiary px-3 py-2"
                   >
                     <div className="min-w-0">
-                      <p className="text-xs font-medium text-text-primary">
+                      <p className="text-xs font-medium text-text-primary truncate" title={v.files?.[0]?.original_filename ?? undefined}>
                         Version {v.version_number}
+                        {v.files?.[0]?.original_filename && (
+                          <span className="ml-1.5 font-normal text-text-secondary">{v.files[0].original_filename}</span>
+                        )}
                       </p>
                       <p className="text-[11px] text-text-tertiary truncate">
                         {v.processing_status ?? "ready"}
