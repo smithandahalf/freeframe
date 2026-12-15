@@ -172,7 +172,7 @@ function Panel({
   const latest = React.useRef<Rect | null>(null)
 
   const box = React.useRef<HTMLDivElement>(null)
-  const begin = (kind: 'move' | 'size') => (e: React.PointerEvent) => {
+  const begin = (kind: 'move' | 'size', e: React.PointerEvent) => {
     if ((e.target as HTMLElement).closest('button')) return
     let start = live
     if (!isWindow) {
@@ -224,7 +224,7 @@ function Panel({
       className="pointer-events-auto absolute flex flex-col overflow-hidden rounded-xl border border-border bg-bg-primary shadow-2xl ring-1 ring-black/40"
     >
       <div
-        onPointerDown={begin('move')}
+        onPointerDown={(e) => begin('move', e)}
         onPointerMove={moving}
         onPointerUp={end}
         onPointerCancel={end}
@@ -249,7 +249,7 @@ function Panel({
       {isWindow && (
         <div
           aria-hidden
-          onPointerDown={begin('size')}
+          onPointerDown={(e) => begin('size', e)}
           onPointerMove={moving}
           onPointerUp={end}
           onPointerCancel={end}
