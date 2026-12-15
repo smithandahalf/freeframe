@@ -484,6 +484,7 @@ def _post(db: Session, ch: ChatChannel, body: NewMessage, user: Optional[User] =
     _tell(db, ch, {"kind": "message", "message": out})
     if parent is not None:  # the thread's count, for its starter in the channel
         _tell(db, ch, {"kind": "edit", "message": _messages(db, [parent])[0]})
+    _push_message(db, ch, m, out, mentions, parent, user)
     for uid in mentions:  # an email if they haven't seen it in a few minutes
         if user is not None and uid == str(user.id):
             continue
@@ -938,3 +939,35 @@ def search(q: str = "", mentions: bool = False, cid: Optional[uuid.UUID] = None,
         return []
     rows = qry.order_by(ChatMessage.created_at.desc()).limit(80).all()
     return _messages(db, rows)
+
+
+def _push_message(db: Session, ch: ChatChannel, m: ChatMessage, out: dict, mentions: list[str],
+                  parent: Optional[ChatMessage], user: Optional[User]) -> None:
+    """Phones and browsers with push on (fork): a DM to the others in it; an
+    @mention to who's named; a thread reply to the people in the thread;
+    other channel messages only to those who asked for every message."""
+    from ..services import push
+
+    me = str(user.id) if user is not None else None
+    author = out.get("author", {}).get("name") or "Someone"
+    text = (m.body or "").strip() or ("Sent a file" if (m.data or {}).get("attachments") else "")
+    where = "" if ch.kind == "dm" else f" in #{ch.name}"
+    base = {"body": text[:200], "url": f"/chat?c={ch.id}" + (f"&m={parent.id}" if parent is not None else ""),
+            "tag": f"c{str(ch.id)[:8]}"}
+    told: set[str] = set()
+
+    def send(ids, topic: str, title: str) -> None:
+        ids = [i for i in ids if i and i != me and i not in told]
+        told.update(ids)
+        push.queue(ids, topic, {**base, "title": title})
+
+    if ch.kind == "dm":
+        send([str(r[0]) for r in db.query(ChatMember.user_id).filter(ChatMember.channel_id == ch.id).all()], "dm", author)
+        return
+    send(mentions, "mention", f"{author} mentioned you{where}")
+    if parent is not None:
+        people = {str(parent.user_id)} if parent.user_id else set()
+        people |= {str(r[0]) for r in db.query(ChatMessage.user_id).filter(
+            ChatMessage.thread_id == parent.id, ChatMessage.user_id.isnot(None)).distinct().all()}
+        send(people, "thread", f"{author} replied in a thread{where}")
+    send([str(u) for u in _audience(db, ch)], "channel", f"{author}{where}")
