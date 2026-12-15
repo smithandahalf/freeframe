@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed (trackers)
 
+- An older cut that never recorded which video in the stack it goes with says so, and an editor can pick the video; playback and picture sync then use it (sync is found again). Editors can also change an older cut's video from its banner.
+- Set by hand for picture sync explains how to find the number in a shot's quick look.
 - Cut history and the trackers name each cut after its own file and version (v1 · DDD_LP_WIP_v261210…), not the stack's newest file. An older cut from the history says Older cut instead of Current cut, and its name opens that version.
 - The cut's name on a tracker opens it with a back arrow that returns to the tracker.
 - Picture sync can be set by hand on any cut, older ones included: Set by hand, then − / + frames and Save.

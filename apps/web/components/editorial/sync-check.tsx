@@ -94,7 +94,7 @@ export function PictureSync({
             ? 'Picture in sync with the AAF'
             : `Picture ${Math.abs(offset)} frame${Math.abs(offset) === 1 ? '' : 's'} ${offset > 0 ? 'late' : 'early'}: corrected`
   return (
-    <span className="inline-flex items-center gap-1.5 text-xs text-text-tertiary print:hidden">
+    <span className="inline-flex flex-wrap items-center gap-1.5 text-xs text-text-tertiary print:hidden">
       {state === 'checking' ? (
         <Loader2 className="h-3.5 w-3.5 animate-spin" />
       ) : offset === 0 ? (
@@ -155,6 +155,13 @@ export function PictureSync({
           <button type="button" onClick={() => setAdjust(null)} className="hover:text-text-primary">
             Cancel
           </button>
+        </span>
+      )}
+      {canEdit && adjust !== null && (
+        <span className="basis-full text-text-tertiary">
+          To find it: open any VFX shot&apos;s quick look, turn on TC and press I to go to the shot&apos;s first frame. If
+          you still see the shot before, step forward with → and count: that many frames late. If you&apos;re already into
+          the shot, step back with ←: that many early. The quick look&apos;s −1f / +1f saves the same number.
         </span>
       )}
       {src && <video ref={videoRef} muted playsInline preload="auto" className="hidden" aria-hidden />}

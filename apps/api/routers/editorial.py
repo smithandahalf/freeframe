@@ -1194,6 +1194,41 @@ def set_history_frame_offset(
     return {"frame_offset": snap.frame_offset}
 
 
+class SnapshotVersion(BaseModel):
+    version_id: uuid.UUID
+
+
+@router.put("/edit-history/{snapshot_id}/version")
+def set_history_version(
+    snapshot_id: uuid.UUID,
+    body: SnapshotVersion,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Which video in the cut's stack an older import goes with (fork).
+    Imports from before this was recorded have none, so they played the
+    newest video. Picking another video means picture sync has to be found
+    again, so the cut's saved offset is cleared."""
+    snap, asset = _snapshot(db, snapshot_id, current_user)
+    _asset(db, asset.id, current_user, editor=True)
+    v = (
+        db.query(AssetVersion)
+        .filter(AssetVersion.id == body.version_id, AssetVersion.asset_id == snap.asset_id, AssetVersion.deleted_at.is_(None))
+        .first()
+    )
+    if v is None:
+        raise HTTPException(status_code=400, detail="That version isn't in this cut's stack")
+    if snap.version_id != v.id:
+        snap.version_id = v.id
+        snap.frame_offset = None
+        latest = _latest_snapshot(db, snap.asset_id)
+        imp = db.query(EditImport).filter(EditImport.asset_id == snap.asset_id).first()
+        if isinstance(latest, EditImportSnapshot) and latest.id == snap.id and isinstance(imp, EditImport):
+            imp.frame_offset = None
+    db.commit()
+    return {"version_id": str(v.id), "version_number": v.version_number, "frame_offset": snap.frame_offset}
+
+
 @router.delete("/edit-history/{snapshot_id}", status_code=204)
 def delete_history_entry(
     snapshot_id: uuid.UUID,

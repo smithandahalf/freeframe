@@ -476,6 +476,8 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
         {imp && (
           <div className="mt-1">
             <PictureSync
+              // A new video picked for an older cut starts the check over.
+              key={mediaVersion ?? 'newest'}
               assetId={mediaAsset}
               versionId={mediaVersion}
               // Real picture cuts from the AAF (fork); VFX labels don't always
@@ -498,7 +500,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
           <PreviewProgress assetId={assetId} />
         )}
         {error && <p className="mt-3 text-sm text-status-error print:hidden">{error}</p>}
-        {cutId && list?.cut && <OlderCutBanner cut={list.cut} currentHref={`/projects/${projectId}/assets/${assetId}/vfx`} />}
+        {cutId && list?.cut && <OlderCutBanner cut={list.cut} currentHref={`/projects/${projectId}/assets/${assetId}/vfx`} canEdit={role === 'owner' || role === 'editor'} />}
         {imp && (
           <ChangesSummary changes={changes} fps={fps} noun={['shot', 'shots']} filter={changeFilter} onFilter={setChangeFilter} listHref={`/projects/${projectId}/assets/${assetId}/changes`} />
         )}

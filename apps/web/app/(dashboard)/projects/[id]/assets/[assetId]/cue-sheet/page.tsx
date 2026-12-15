@@ -229,7 +229,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
         </p>
 
         {error && <p className="mt-3 text-sm text-status-error print:hidden">{error}</p>}
-        {cutId && sheet?.cut && <OlderCutBanner cut={sheet.cut} currentHref={`/projects/${projectId}/assets/${assetId}/cue-sheet`} />}
+        {cutId && sheet?.cut && <OlderCutBanner cut={sheet.cut} currentHref={`/projects/${projectId}/assets/${assetId}/cue-sheet`} canEdit={role === 'owner' || role === 'editor'} />}
         {imp && (
           <ChangesSummary changes={changes} fps={fps} noun={['piece of music', 'pieces of music']} filter={changeFilter} onFilter={setChangeFilter} listHref={`/projects/${projectId}/assets/${assetId}/changes`} />
         )}
