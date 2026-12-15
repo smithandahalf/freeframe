@@ -25,6 +25,8 @@ import tempfile
 import uuid
 from typing import Optional
 
+from packages.transcoder.input_policy import upload_input_args
+
 log = logging.getLogger(__name__)
 
 STATE_TTL = 60 * 86_400
@@ -172,7 +174,7 @@ def render_clip(asset, media_file, a: float, b: float) -> str:
         try:
             subprocess.run(
                 ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
-                 "-ss", f"{a:.3f}", "-i", source, "-t", f"{b - a:.3f}",
+                 "-ss", f"{a:.3f}", *upload_input_args(), "-i", source, "-t", f"{b - a:.3f}",
                  "-vf", "scale=-2:720", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
                  "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", out],
                 check=True, capture_output=True, timeout=180,

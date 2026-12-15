@@ -541,7 +541,6 @@ function ShareReviewInner({
               comments={comments}
               className="flex-1"
               initialStreamUrl={(asset as any).stream_url}
-              hideThumbnailButton
               poster={(asset as any).thumbnail_url}
               overlay={
                 <>

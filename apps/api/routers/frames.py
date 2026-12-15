@@ -20,6 +20,8 @@ from types import SimpleNamespace
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
+from packages.transcoder.input_policy import upload_input_args
+
 from ..database import get_db
 from ..middleware.auth import get_current_user
 from ..middleware.rate_limit import rate_limit
@@ -163,7 +165,7 @@ def frame_key(asset, media_file, t: float) -> str:
             try:
                 subprocess.run(
                     ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
-                     "-ss", f"{tenths / 10:.1f}", "-i", source, "-frames:v", "1",
+                     "-ss", f"{tenths / 10:.1f}", *upload_input_args(), "-i", source, "-frames:v", "1",
                      "-vf", f"scale={FRAME_WIDTH}:-2", "-q:v", "4", out],
                     check=True, capture_output=True, timeout=60,
                 )

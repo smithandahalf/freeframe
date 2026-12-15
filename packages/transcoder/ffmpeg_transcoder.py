@@ -15,6 +15,7 @@ from typing import Optional
 import boto3
 from botocore.config import Config
 from .base import BaseTranscoder, TranscodeJob, TranscodeResult, VideoMetadata
+from .input_policy import upload_input_args
 from .redact import redact_presigned_urls, redacted_timeout
 
 # FFmpeg's uppercase `V` excludes streams flagged with the attached_pic disposition.
@@ -353,41 +354,88 @@ def _pipeline_to_backend(pipeline: str | None) -> str | None:
             "intel": "vaapi"}.get(p)
 
 
-def detect_backend(preferred: str | None = None) -> str:
+def _nvenc_or_why() -> tuple[str, str | None]:
+    if not _nvidia_available():
+        return "cpu", "no NVIDIA GPU is visible (nvidia-smi failed)"
+    if not _ffmpeg_has_encoder("hevc_nvenc"):
+        return "cpu", "ffmpeg has no hevc_nvenc encoder"
+    return "nvenc", None
+
+
+def _vaapi_or_why() -> tuple[str, str | None]:
+    if not _intel_available():
+        return "cpu", "/dev/dri is missing (pass the device through to the worker)"
+    if not _ffmpeg_has_encoder("hevc_vaapi"):
+        return "cpu", "ffmpeg has no hevc_vaapi encoder (build the image with ENABLE_HWACCEL=true)"
+    return "vaapi", None
+
+
+def _qsv_or_why() -> tuple[str, str | None]:
+    if not _intel_available():
+        return "cpu", "/dev/dri is missing (pass the device through to the worker)"
+    if not _ffmpeg_has_encoder("hevc_qsv"):
+        return "cpu", "ffmpeg has no hevc_qsv encoder"
+    return "qsv", None
+
+
+def resolve_backend(preferred: str | None = None) -> tuple[str, str, str | None]:
+    """The backend to use, what was asked for, and why they differ.
+
+    Returns `(backend, asked, reason)`. `asked` names the setting that decided,
+    such as `TRANSCODER_PIPELINE=Intel` or `auto`; `reason` is None when the
+    backend is what was asked for (or auto found it), and otherwise says why
+    the worker fell back to the CPU, so the log can say so instead of the
+    timings having to (#707).
+    """
     # 1) High-level PIPELINE knob (Software / NVIDIA / Intel / Auto)
-    pb = _pipeline_to_backend(os.environ.get("TRANSCODER_PIPELINE"))
-    if pb == "cpu":
-        return "cpu"
-    if pb == "nvenc":
-        return "nvenc" if (_nvidia_available() and _ffmpeg_has_encoder("hevc_nvenc")) else "cpu"
-    if pb == "vaapi":
-        return "vaapi" if (_intel_available() and _ffmpeg_has_encoder("hevc_vaapi")) else "cpu"
+    pipeline = os.environ.get("TRANSCODER_PIPELINE")
+    pb = _pipeline_to_backend(pipeline)
+    if pb is not None:
+        asked = f"TRANSCODER_PIPELINE={pipeline.strip()}"
+        if pb == "cpu":
+            return "cpu", asked, None
+        if pb == "nvenc":
+            return _with(asked, _nvenc_or_why())
+        if pb == "vaapi":
+            return _with(asked, _vaapi_or_why())
     # pb is None ("auto" or unset) -> fall through to auto-detection below.
 
     # 2) Legacy low-level TRANSCODER_BACKEND (nvenc/qsv/vaapi/cpu/auto).
     preferred = (preferred or os.environ.get("TRANSCODER_BACKEND", "auto")).lower()
-    if preferred in ("nvidia",):
-        return "nvenc" if (_nvidia_available() and _ffmpeg_has_encoder("hevc_nvenc")) else "cpu"
-    if preferred in ("intel",):
-        return "vaapi" if (_intel_available() and _ffmpeg_has_encoder("hevc_vaapi")) else "cpu"
+    asked = f"TRANSCODER_BACKEND={preferred}" if preferred != "auto" else "auto"
+    if preferred in ("nvidia", "nvenc"):
+        return _with(asked, _nvenc_or_why())
+    if preferred in ("intel", "vaapi"):
+        return _with(asked, _vaapi_or_why())
     if preferred == "cpu":
-        return "cpu"
-    if preferred == "nvenc":
-        return "nvenc" if (_nvidia_available() and _ffmpeg_has_encoder("hevc_nvenc")) else "cpu"
+        return "cpu", asked, None
     if preferred == "qsv":
-        return "qsv" if (_intel_available() and _ffmpeg_has_encoder("hevc_qsv")) else "cpu"
-    if preferred == "vaapi":
-        return "vaapi" if (_intel_available() and _ffmpeg_has_encoder("hevc_vaapi")) else "cpu"
+        return _with(asked, _qsv_or_why())
     # auto: prefer the dedicated GPU (nvenc), then Intel VAAPI, then CPU.
     # QSV is intentionally skipped in auto on this box: its MFX session won't
     # init on the Gen9 iGPU with the oneVPL stack on Debian trixie (see
     # FREEFRAME.md). VAAPI uses the same silicon and works, so the Intel
     # pipeline maps to VAAPI.
     if _nvidia_available() and _ffmpeg_has_encoder("hevc_nvenc"):
-        return "nvenc"
+        return "nvenc", "auto", None
     if _intel_available() and _ffmpeg_has_encoder("hevc_vaapi"):
-        return "vaapi"
-    return "cpu"
+        return "vaapi", "auto", None
+    return "cpu", "auto", None
+
+
+def _with(asked: str, found: tuple[str, str | None]) -> tuple[str, str, str | None]:
+    return found[0], asked, found[1]
+
+
+def detect_backend(preferred: str | None = None) -> str:
+    return resolve_backend(preferred)[0]
+
+
+def backend_log_line(backend: str, asked: str, reason: str | None) -> str:
+    """The line a worker logs when it picks its backend (#707)."""
+    if reason:
+        return f"[transcoder] backend: {backend} ({asked} could not be used: {reason})"
+    return f"[transcoder] backend: {backend} ({asked})"
 
 
 # Per-backend ffmpeg pieces.
@@ -573,9 +621,14 @@ def _poster_seek_args(duration: float | None) -> list[str]:
     return ["-ss", f"{min(duration * 0.1, 120.0):.3f}"]
 
 
-def _thumbnail_filter(is_hdr: bool, dv_software: bool) -> str:
-    """The -vf for the poster frame: pick, tone-map, de-squeeze, fit."""
-    vf = "thumbnail"
+def _thumbnail_filter(is_hdr: bool, dv_software: bool, pick: bool = True) -> str:
+    """The -vf for the poster frame: pick, tone-map, de-squeeze, fit.
+
+    `pick=False` skips the `thumbnail` filter's choice of a representative
+    frame, for a frame someone chose themselves (#703): the caller seeks to it
+    and takes the first frame there, with the same tone mapping and geometry.
+    """
+    vf = "thumbnail" if pick else "null"
     if dv_software:
         vf += ",libplacebo=tonemapping=bt.2446a:colorspace=bt709:color_trc=bt709:range=tv,format=yuvj420p"
     elif is_hdr:
@@ -1381,9 +1434,18 @@ def _failure_detail(err: str) -> str:
 
 
 def get_backend() -> str:
+    """The backend this worker transcodes with, detected once and logged once.
+
+    The log line names the backend and the setting that chose it, and when a
+    GPU pipeline was asked for but cannot be used, why (#707). A device the
+    worker can see but not open still picks the GPU here; each job then logs
+    its runtime failure and retries on the software pipeline.
+    """
     global _BACKEND_CACHE
     if _BACKEND_CACHE is None:
-        _BACKEND_CACHE = {"name": detect_backend()}
+        backend, asked, reason = resolve_backend()
+        print(backend_log_line(backend, asked, reason), flush=True)
+        _BACKEND_CACHE = {"name": backend}
     return _BACKEND_CACHE["name"]
 
 
@@ -1874,7 +1936,8 @@ class FFmpegTranscoder(BaseTranscoder):
         try:
             probed = self._run(
                 [
-                    "ffprobe", "-v", "error", "-select_streams", _PRIMARY_VIDEO_STREAM,
+                    "ffprobe", "-v", "error", *upload_input_args(),
+                    "-select_streams", _PRIMARY_VIDEO_STREAM,
                     "-read_intervals", interval,
                     "-show_entries", "packet=pts_time,flags",
                     "-print_format", "json", input_url,
@@ -1947,7 +2010,7 @@ class FFmpegTranscoder(BaseTranscoder):
             traced = subprocess.run(
                 [
                     "ffmpeg", "-v", "trace", *seek, "-t", f"{length:g}",
-                    "-i", input_url, "-map", f"0:{_PRIMARY_VIDEO_STREAM}", "-c", "copy",
+                    *upload_input_args(), "-i", input_url, "-map", f"0:{_PRIMARY_VIDEO_STREAM}", "-c", "copy",
                     "-bsf:v", "trace_headers", "-f", "null", "-",
                 ],
                 capture_output=True, text=True, errors="replace", timeout=600,
@@ -2156,7 +2219,7 @@ class FFmpegTranscoder(BaseTranscoder):
         """Get video metadata using streaming (no full download)."""
         input_url = self._get_presigned_url(s3_key)
         cmd = [
-            "ffprobe", "-v", "error", "-print_format", "json",
+            "ffprobe", "-v", "error", "-print_format", "json", *upload_input_args(),
             "-show_streams", "-select_streams", _PRIMARY_VIDEO_STREAM,
             "-show_format", input_url,
         ]
@@ -2172,7 +2235,8 @@ class FFmpegTranscoder(BaseTranscoder):
         thumb_dir = tempfile.mkdtemp()
         try:
             cmd = [
-                "ffmpeg", "-i", input_url, "-map", f"0:{_PRIMARY_VIDEO_STREAM}",
+                "ffmpeg", *upload_input_args(), "-i", input_url,
+                "-map", f"0:{_PRIMARY_VIDEO_STREAM}",
                 "-vf", f"fps=0.1,{_THUMB_GEOMETRY},format=yuvj420p",
                 "-q:v", "2",
                 f"{thumb_dir}/thumb_%04d.jpg",
@@ -2204,7 +2268,7 @@ class FFmpegTranscoder(BaseTranscoder):
             # Note: ffprobe result is used for metadata logging only;
             # _run() already fail-fasts on non-zero exit.
             cmd = [
-                "ffprobe", "-v", "error", "-print_format", "json",
+                "ffprobe", "-v", "error", "-print_format", "json", *upload_input_args(),
                 "-show_streams", "-select_streams", _PRIMARY_VIDEO_STREAM,
                 "-show_format", input_url,
             ]
@@ -2242,7 +2306,7 @@ class FFmpegTranscoder(BaseTranscoder):
 
             # 2. Check if input has an audio stream
             audio_cmd = [
-                "ffprobe", "-v", "error", "-print_format", "json",
+                "ffprobe", "-v", "error", "-print_format", "json", *upload_input_args(),
                 "-show_streams", "-select_streams", "a", input_url,
             ]
             audio_result = self._run(audio_cmd, timeout=120, label="ffprobe")
@@ -2387,7 +2451,7 @@ class FFmpegTranscoder(BaseTranscoder):
                 thing being avoided.
                 """
                 cmd = [
-                    "ffmpeg", "-y", "-i", input_url,
+                    "ffmpeg", "-y", *upload_input_args(), "-i", input_url,
                     "-map", f"0:{_PRIMARY_VIDEO_STREAM}",
                 ]
                 if has_audio:
@@ -2555,7 +2619,7 @@ class FFmpegTranscoder(BaseTranscoder):
                     ffmpeg_cmd += cpu_upload["args"]
                 elif not dv_software:
                     ffmpeg_cmd += _BACKEND_HWACCEL.get(backend, [])
-                ffmpeg_cmd += ["-i", input_url]
+                ffmpeg_cmd += [*upload_input_args(), "-i", input_url]
                 ffmpeg_cmd += ["-filter_complex", filter_complex]
                 if cpu_plan is not None:
                     ffmpeg_cmd += ["-filter_complex_threads", str(cpu_plan[1])]
@@ -2894,7 +2958,7 @@ class FFmpegTranscoder(BaseTranscoder):
             thumb_path = work_dir / "thumb_0001.jpg"
             thumb_vf = _thumbnail_filter(is_hdr, dv_software)
             thumb_cmd = [
-                "ffmpeg", "-y", *_poster_seek_args(meta.duration_seconds if meta else None),
+                "ffmpeg", "-y", *upload_input_args(), *_poster_seek_args(meta.duration_seconds if meta else None),
                 "-i", input_url,
                 "-vf", thumb_vf, "-q:v", "2", "-frames:v", "1",
                 str(work_dir / "thumb_%04d.jpg"),
