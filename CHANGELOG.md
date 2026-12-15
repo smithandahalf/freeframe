@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (folders)
+
+- Letting go of a dragged folder on itself, or on a folder inside it, just leaves it where it was: no error message. Anything else dragged with it still moves.
+
 ### Added (conform check)
 
 - Conform check (Tools): is the online the same as your locked cut? Bring the online editor's AAF and every frame is checked for the same source, source timecode and speed (slips, wrong takes, missing or extra shots); or compare a render of the online with the cut, two frames from every shot matched by eye, with a look either side for a slip. Each issue opens the cut there, and all of them go to Avid as green markers (Avid markers › Conform check issues).
