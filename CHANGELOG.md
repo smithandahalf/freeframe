@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (NAS)
+
+- nas-update.sh builds the images one service at a time, so the NAS no longer runs past BuildKit's deadline ("DeadlineExceeded") building them all at once. The old two-at-a-time setting never reached Docker through sudo.
+
 ### Fixed (sound effects)
 
 - Stopping a library scan that's still waiting to start says Stopped right away, and that scan no longer runs when it starts. Stop also works while the scan is still listing files, which now shows how many it has found so far (and no longer looks like a dead scan on a big library).
