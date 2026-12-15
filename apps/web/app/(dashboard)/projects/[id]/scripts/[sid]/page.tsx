@@ -1120,7 +1120,7 @@ export default function ScreenplayPage({ params }: { params: Promise<{ id: strin
         return <PrintView titlePage={titlePage} elements={keep} pageOf={pageOfKept} scenes={sceneMap} revision={revision} noTitle={!!sides} />
       })()}
       <ReportsDialog open={reportsOpen} onOpenChange={setReportsOpen} doc={reportsOpen ? doc() : null} title={fileBase} />
-      <CompareDialog open={compareOpen} onOpenChange={setCompareOpen} sid={sid} versions={versions ?? []} current={els} />
+      <CompareDialog open={compareOpen} onOpenChange={setCompareOpen} sid={sid} projectId={projectId} versions={versions ?? []} current={els} />
       <ScenesDialog
         open={sidesOpen}
         onOpenChange={setSidesOpen}

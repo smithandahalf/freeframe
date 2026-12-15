@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (scripts)
+
+- Compare now takes any two of: the current text, a saved draft, or another script in the project (import the White and the Blue PDFs and compare them). Side by side or inline, changed words highlighted, and a list of changed scenes to jump to.
+- The index cards are a scene board: rows for acts or sequences (split from any card, name the row), who speaks in each scene, and filters by character or colour to follow a storyline.
+
 ### Added (chat)
 
 - Chat threads: reply to any message in a thread beside the chat; the channel shows how many replies and when the last came.
