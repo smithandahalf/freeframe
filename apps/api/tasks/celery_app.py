@@ -104,6 +104,7 @@ celery_app.conf.update(
         "dispatch_pending_transcriptions": {"queue": "maintenance"},
         # The sound effects library (fork): walking a NAS folder, on the NAS.
         "scan_sfx_library": {"queue": "maintenance"},
+        "sfx.describe_sounds": {"queue": "maintenance"},
         "save_transcript": {"queue": "transcoding"},
         "append_transcript_segments": {"queue": "transcoding"},
         # Its own queue, consumed by the `webhook_worker` service alone, so a slow

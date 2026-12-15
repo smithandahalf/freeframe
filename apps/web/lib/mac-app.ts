@@ -19,7 +19,7 @@ export function inMacApp(): boolean {
 
 type Region = { start: number; end: number } | null | undefined
 
-function payload(item: SfxItem, region: Region) {
+function payload(item: SfxItem, region?: Region) {
   const root = macRoot()
   const whole = !region || region.end <= region.start
   return {

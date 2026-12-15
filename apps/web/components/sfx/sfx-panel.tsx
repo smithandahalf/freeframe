@@ -108,7 +108,6 @@ export function SfxPanel({ compact = false }: {
     setPicked([])
     setCurrent(it)
   }
-  const pickedItems = items.filter((x) => picked.includes(x.id))
   const showAll = () => {
     setLibrary(null)
     setFavorites(false)
@@ -135,6 +134,7 @@ export function SfxPanel({ compact = false }: {
   )
   const items = (pages ?? []).flatMap((p) => p.items ?? [])
   const total = pages?.[0]?.total ?? 0
+  const pickedItems = items.filter((x) => picked.includes(x.id))
 
   // Search as you type, a moment after the last key.
   const typing = React.useRef<ReturnType<typeof setTimeout> | null>(null)
