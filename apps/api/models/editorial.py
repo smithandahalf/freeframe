@@ -179,3 +179,7 @@ class VfxSettings(Base):
     columns: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
     #: Handle frames each side of every shot, unless a shot says otherwise.
     handles: Mapped[int] = mapped_column(Integer, nullable=False, default=8, server_default="8")
+    #: The cut the project's trackers open (fork), set by hand. None: the cut
+    #: with the newest version (a stack's top). A plain id: a deleted cut
+    #: just falls back.
+    current_cut_asset_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), nullable=True)

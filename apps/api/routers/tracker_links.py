@@ -295,6 +295,15 @@ def _who(link: TrackerLink, me: TrackerCollaborator) -> Who:
 def _cut_asset(db: Session, link: TrackerLink) -> Optional[Asset]:
     if link.asset_id:
         return db.query(Asset).filter(Asset.id == link.asset_id, Asset.deleted_at.is_(None)).first()
+    # The project's current cut (fork): set by hand, else the newest version's.
+    try:
+        cid = editorial.current_cut_id(db, link.project_id)
+    except Exception:  # noqa: BLE001 - fall back to the newest import
+        cid = None
+    if cid:
+        hit = db.query(Asset).filter(Asset.id == uuid.UUID(cid), Asset.deleted_at.is_(None)).first()
+        if isinstance(hit, Asset):
+            return hit
     snap = (
         db.query(EditImportSnapshot)
         .join(Asset, Asset.id == EditImportSnapshot.asset_id)

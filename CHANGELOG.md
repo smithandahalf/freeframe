@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (trackers)
+
+- The project's trackers (VFX, music cue sheet, continuity, ADR, conform) open the current cut: the cut whose newest version is newest, so the top of a stack, unless you pick one under Tools (Newest cut, or any cut with an AAF). Importing an AAF on an old cut no longer makes it the current one. Tracker links that follow the newest cut follow this too.
+
 ### Fixed (updates)
 
 - Settings › Upstream Version & Updates said "Up to date" when the original project had new commits: on a server its check (/api/version-check) went to the API, which didn't know it. The API now asks GitHub itself, and a check that gets no answer says so instead of "Up to date".

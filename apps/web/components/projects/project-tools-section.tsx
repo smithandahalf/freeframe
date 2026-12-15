@@ -8,12 +8,19 @@
 import * as React from 'react'
 import Link from 'next/link'
 import useSWR from 'swr'
-import { ChevronDown, Clapperboard, FileText, Link2, ListOrdered, Mic, Music, Sparkles, ScanEye } from 'lucide-react'
+import { Check, ChevronDown, Clapperboard, Film, FileText, Link2, ListOrdered, Mic, Music, Sparkles, ScanEye } from 'lucide-react'
 import { api } from '@/lib/api'
-import { useEditHistory } from '@/lib/edit-history'
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { cn } from '@/lib/utils'
 
 const KEY = 'ff:project-tools-open'
+
+type CurrentCut = {
+  asset_id: string | null
+  asset_name: string | null
+  pinned: boolean
+  cuts: { asset_id: string; asset_name: string; newest_version_at: string | null; version_number: number | null }[]
+}
 
 export function ProjectToolsSection({ projectId, canEdit, menu = false }: { projectId: string; canEdit: boolean; menu?: boolean }) {
   const [expanded, setExpanded] = React.useState(() => {
@@ -32,8 +39,11 @@ export function ProjectToolsSection({ projectId, canEdit, menu = false }: { proj
       // not remembered
     }
   }
-  const cuts = useEditHistory(projectId)
-  const latest = cuts?.[0]
+  // The cut the trackers open (fork): chosen here, else the newest one.
+  const { data: cut, mutate: mutateCut } = useSWR<CurrentCut>(`/projects/${projectId}/current-cut`, (k: string) => api.get<CurrentCut>(k), {
+    revalidateOnFocus: false,
+  })
+  const latest = cut?.asset_id ? { asset_id: cut.asset_id, asset_name: cut.asset_name ?? '' } : null
   const { data: scripts } = useSWR<{ id: string }[]>(`/projects/${projectId}/screenplays`, (k: string) => api.get<{ id: string }[]>(k), {
     revalidateOnFocus: false,
   })
@@ -42,31 +52,31 @@ export function ProjectToolsSection({ projectId, canEdit, menu = false }: { proj
     {
       href: latest ? `${base}/assets/${latest.asset_id}/vfx` : null,
       label: 'VFX tracker',
-      hint: latest ? latest.asset_name : 'Import an AAF on a cut first',
+      hint: latest ? undefined : 'Import an AAF on a cut first',
       icon: Sparkles,
     },
     {
       href: latest ? `${base}/assets/${latest.asset_id}/cue-sheet` : null,
       label: 'Music cue sheet',
-      hint: latest ? latest.asset_name : 'Import an AAF on a cut first',
+      hint: latest ? undefined : 'Import an AAF on a cut first',
       icon: Music,
     },
     {
       href: latest ? `${base}/assets/${latest.asset_id}/continuity` : null,
       label: 'Continuity',
-      hint: latest ? latest.asset_name : 'Import an AAF on a cut first',
+      hint: latest ? undefined : 'Import an AAF on a cut first',
       icon: ListOrdered,
     },
     {
       href: latest ? `${base}/assets/${latest.asset_id}/adr` : null,
       label: 'ADR list',
-      hint: latest ? latest.asset_name : 'Import an AAF on a cut first',
+      hint: latest ? undefined : 'Import an AAF on a cut first',
       icon: Mic,
     },
     {
       href: latest ? `${base}/assets/${latest.asset_id}/conform` : null,
       label: 'Conform check',
-      hint: latest ? latest.asset_name : 'Import an AAF on a cut first',
+      hint: latest ? undefined : 'Import an AAF on a cut first',
       icon: ScanEye,
     },
     { href: `${base}/titles`, label: 'Titles & credits', icon: Clapperboard },
@@ -91,6 +101,15 @@ export function ProjectToolsSection({ projectId, canEdit, menu = false }: { proj
       </div>}
       {open && (
         <div className="space-y-0.5">
+          {cut && cut.cuts.length > 0 && (
+            <CutPicker
+              cut={cut}
+              canEdit={canEdit}
+              onPick={async (id) => {
+                await mutateCut(await api.put<CurrentCut>(`/projects/${projectId}/current-cut`, { asset_id: id }), { revalidate: false })
+              }}
+            />
+          )}
           {items
             .filter((i) => i.show !== false)
             .map((i) => {
@@ -122,5 +141,45 @@ export function ProjectToolsSection({ projectId, canEdit, menu = false }: { proj
         </div>
       )}
     </div>
+  )
+}
+
+/** Which cut the trackers open (fork): the newest version's cut unless one
+ *  is picked. Editors pick; everyone sees which it is. */
+function CutPicker({ cut, canEdit, onPick }: { cut: CurrentCut; canEdit: boolean; onPick: (id: string | null) => Promise<void> }) {
+  const label = (
+    <>
+      <Film className="h-3.5 w-3.5 shrink-0" />
+      <span className="min-w-0 flex-1 truncate text-left">{cut.asset_name || 'No cut'}</span>
+      <span className="shrink-0 text-[10px] text-text-tertiary">{cut.pinned ? 'set' : 'newest'}</span>
+      {canEdit && <ChevronDown className="h-3 w-3 shrink-0" />}
+    </>
+  )
+  const cls = 'flex w-full items-center gap-2 rounded px-2 py-1 text-xs text-text-tertiary'
+  if (!canEdit) return <div className={cls} title="The cut the trackers open">{label}</div>
+  const item = 'flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px] text-text-secondary outline-none hover:bg-bg-hover hover:text-text-primary'
+  return (
+    <DropdownMenu.Root>
+      <DropdownMenu.Trigger className={cn(cls, 'hover:bg-bg-hover hover:text-text-primary')} title="The cut the trackers open">
+        {label}
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content align="start" sideOffset={4} className="z-50 max-h-80 min-w-[16rem] overflow-y-auto rounded-lg border border-border bg-bg-elevated p-1 shadow-xl">
+          <DropdownMenu.Item onSelect={() => void onPick(null)} className={item}>
+            <span className="w-3.5">{!cut.pinned && <Check className="h-3.5 w-3.5" />}</span>
+            <span className="flex-1">Newest cut</span>
+            <span className="text-[11px] text-text-tertiary">{cut.cuts[0]?.asset_name}</span>
+          </DropdownMenu.Item>
+          <DropdownMenu.Separator className="my-1 h-px bg-border" />
+          {cut.cuts.map((c) => (
+            <DropdownMenu.Item key={c.asset_id} onSelect={() => void onPick(c.asset_id)} className={item}>
+              <span className="w-3.5">{cut.pinned && cut.asset_id === c.asset_id && <Check className="h-3.5 w-3.5" />}</span>
+              <span className="min-w-0 flex-1 truncate">{c.asset_name}</span>
+              {c.version_number != null && <span className="text-[11px] text-text-tertiary">v{c.version_number}</span>}
+            </DropdownMenu.Item>
+          ))}
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
   )
 }
