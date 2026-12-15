@@ -89,6 +89,10 @@ class AssetVersion(Base):
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     asset_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("assets.id"), nullable=False, index=True)
     version_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    #: Its place in the stack, oldest first (fork). Numbers follow it
+    #: (services/versions.renumber), so a version back from the trash returns
+    #: to its place. None: newly arrived (an upload, a stacked cut), on top.
+    stack_position: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     processing_status: Mapped[ProcessingStatus] = mapped_column(Enum(ProcessingStatus), default=ProcessingStatus.uploading)
     # The S3 multipart upload backing this version while it is being uploaded.
     # NULL for rows created before this was recorded -- treat NULL as "unknown",

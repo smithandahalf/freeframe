@@ -555,11 +555,13 @@ def test_deleting_the_version_set_as_current_ends_it_and_restoring_does_not_brin
     r = _delete(client, w, w.v1)
 
     assert r.status_code == 200, r.text
-    assert r.json()["latest_version"]["version_number"] == 3
+    # Numbered by place (fork): v2 and v3 close up to v1 and v2.
+    assert r.json()["latest_version"]["version_number"] == 2
     assert _pin(db, w) is None
 
     r = _restore(client, w, w.v1)
     assert r.status_code == 200, r.text
+    # v1 goes back to its place at the bottom; the top is v3 again.
     assert r.json()["latest_version"]["version_number"] == 3
     assert _pin(db, w) is None
 
@@ -941,7 +943,8 @@ def test_setting_a_version_waits_for_its_delete_and_then_finds_it_gone(committed
         finally:
             deleter.rollback(); setter.rollback()
             deleter.close(); setter.close()
-    assert _committed_state(committed_pair) == ([2], None)
+    # The version left is v1 now: numbered by place (fork).
+    assert _committed_state(committed_pair) == ([1], None)
 
 
 def test_the_storage_page_waits_for_a_version_being_set_as_current_and_then_holds_it_back(committed_pair):

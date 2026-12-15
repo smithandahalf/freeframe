@@ -115,7 +115,9 @@ def test_the_list_is_newest_first(client, db, w):
     assert _delete(client, w, w.v1).status_code == 200
     assert _delete(client, w, w.v2).status_code == 200
 
-    assert [x["version_number"] for x in _listed(client, w).json()] == [2, 1]
+    # Numbered by place (fork): v3 is v1 now, and the two in the trash come
+    # after it, newest first.
+    assert [x["version_number"] for x in _listed(client, w).json()] == [3, 2]
 
 
 def test_a_restored_version_leaves_the_list(client, w):

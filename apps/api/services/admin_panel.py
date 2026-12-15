@@ -554,6 +554,10 @@ def bulk_soft_delete(db: Session, targets: dict, actor: User) -> dict:
     # editor's delete does, so no restore brings it back. Also when the file
     # or project is ticked with it, where `check_gate` let it through.
     end_current_version(db, {v["asset_id"] for v in targets.get("versions", [])}, version_ids)
+    # The stacks they left close up, v1…vN (fork).
+    from .versions import renumber
+    for aid in {v["asset_id"] for v in targets.get("versions", [])}:
+        renumber(db, aid)
 
     days = retention_days()
     payload = {
@@ -903,6 +907,11 @@ def restore(
         ("asset_deleted_at", "project_deleted_at"),
         restore_version_row,
     )
+    # Back to their places in their stacks, numbered again (fork).
+    if restored_version_ids:
+        from .versions import renumber
+        for (aid,) in db.query(AssetVersion.asset_id).filter(AssetVersion.id.in_(restored_version_ids)).distinct().all():
+            renumber(db, aid)
 
     # Asked for, not in the trash, not blocked by a parent either: nothing to do
     # and nothing done. Reported so a caller can see that its id did not take

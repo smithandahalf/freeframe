@@ -1076,6 +1076,7 @@ def _move_version(db: Session, version: AssetVersion, to_asset_id: uuid.UUID, nu
     """
     version.asset_id = to_asset_id
     version.version_number = number
+    version.stack_position = None  # on top of where it lands (fork)
     db.query(Comment).filter(Comment.version_id == version.id).update(
         {Comment.asset_id: to_asset_id}, synchronize_session=False,
     )

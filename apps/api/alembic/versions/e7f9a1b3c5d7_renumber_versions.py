@@ -9,6 +9,7 @@ Revises: d6e8f0a2b4c6
 """
 from typing import Sequence, Union
 
+import sqlalchemy as sa
 from alembic import op
 
 revision: str = "e7f9a1b3c5d7"
@@ -18,11 +19,14 @@ depends_on = None
 
 
 def upgrade() -> None:
+    op.add_column("asset_versions", sa.Column("stack_position", sa.Integer(), nullable=True))
+    # Each stack's order as it stands: by its numbers.
+    op.execute("UPDATE asset_versions SET stack_position = version_number")
     op.execute("UPDATE asset_versions SET version_number = -1000000 - version_number")
     op.execute("""
         WITH r AS (
             SELECT id, ROW_NUMBER() OVER (
-                PARTITION BY asset_id ORDER BY (deleted_at IS NOT NULL), version_number DESC
+                PARTITION BY asset_id ORDER BY (deleted_at IS NOT NULL), stack_position
             ) AS n
             FROM asset_versions
         )
@@ -41,4 +45,4 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     # The old numbers aren't kept; the new ones stay valid either way.
-    pass
+    op.drop_column("asset_versions", "stack_position")

@@ -175,8 +175,10 @@ def end_current_version(db: Session, asset_ids, version_ids) -> None:
 
 def renumber(db: Session, asset_id) -> None:
     """Number an asset's versions by their place in the stack, as Frame.io
-    does (fork): the live ones v1…vN in their order, oldest first, then any in
-    the trash after them, so a stack never shows gaps (v1, v4). Ids don't
+    does (fork): the live ones v1…vN in stack order, oldest first, then any in
+    the trash after them, so a stack never shows gaps (v1, v4). The order is
+    kept apart from the numbers (`stack_position`), so a version restored from
+    the trash goes back to its place, not on top. Ids don't
     change, so comments, approvals, share links and tracker data, which all
     point at a version by id, follow it. The counter is set to the total, so
     the next upload is the next number.
@@ -186,12 +188,19 @@ def renumber(db: Session, asset_id) -> None:
     params = {"a": str(asset_id)}
     db.flush()
     db.execute(text("UPDATE asset_versions SET version_number = -1000000 - version_number WHERE asset_id = :a"), params)
+    # Place: as kept, new arrivals (no place yet) on top in the order they came.
+    # Number: the live ones by place, then the ones in the trash.
     db.execute(text("""
-        WITH r AS (
-            SELECT id, ROW_NUMBER() OVER (ORDER BY (deleted_at IS NOT NULL), version_number DESC) AS n
+        WITH o AS (
+            SELECT id, deleted_at,
+                   ROW_NUMBER() OVER (ORDER BY stack_position NULLS LAST, version_number DESC) AS place
             FROM asset_versions WHERE asset_id = :a
+        ), r AS (
+            SELECT id, place,
+                   ROW_NUMBER() OVER (ORDER BY (deleted_at IS NOT NULL), place) AS n
+            FROM o
         )
-        UPDATE asset_versions v SET version_number = r.n FROM r WHERE v.id = r.id
+        UPDATE asset_versions v SET version_number = r.n, stack_position = r.place FROM r WHERE v.id = r.id
     """), params)
     db.execute(text("""
         UPDATE assets SET last_version_number = (SELECT count(*) FROM asset_versions WHERE asset_id = :a)
