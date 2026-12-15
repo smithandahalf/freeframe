@@ -1,6 +1,6 @@
 """Push notifications (fork).
 
-Revision ID: b3d5f7a9c1e2
+Revision ID: 8eee7f29cce9
 Revises: a2c4e6f8b0d1
 """
 from typing import Sequence, Union
@@ -9,7 +9,7 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "b3d5f7a9c1e2"
+revision: str = "8eee7f29cce9"
 down_revision: Union[str, Sequence[str], None] = "a2c4e6f8b0d1"
 branch_labels = None
 depends_on = None
