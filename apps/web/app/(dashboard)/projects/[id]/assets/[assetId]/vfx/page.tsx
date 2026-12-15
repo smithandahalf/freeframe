@@ -8,10 +8,11 @@
  */
 import * as React from 'react'
 import Link from 'next/link'
+import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
 import { useSearchParams } from 'next/navigation'
 import useSWR from 'swr'
 import * as Popover from '@radix-ui/react-popover'
-import { ArrowLeft, Columns3, Download, Eye, EyeOff, Play, Plus, Printer, Scissors, Trash2 } from 'lucide-react'
+import { Columns3, Download, Eye, EyeOff, Play, Plus, Printer, Scissors, Trash2 } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import { effectiveProjectRole } from '@/lib/project-role'
 import { useAuthStore } from '@/stores/auth-store'
@@ -67,6 +68,7 @@ function readHidden(): string[] {
 
 export default function VfxPage({ params }: { params: Promise<{ id: string; assetId: string }> }) {
   const { id: projectId, assetId } = React.use(params)
+  useTrackerCrumbs(projectId)
   const { user, isSuperAdmin } = useAuthStore()
   const { data: asset } = useSWR<AssetInfo>(`/assets/${assetId}`, (k: string) => api.get<AssetInfo>(k))
   const { data: members } = useSWR<Member[]>(`/projects/${projectId}/members`, (k: string) => api.get<Member[]>(k))
@@ -416,9 +418,6 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
       <PullsDialog open={pullsOpen} onOpenChange={setPullsOpen} assetId={assetId} shots={list?.shots ?? []} />
       <div className="mx-auto flex min-h-0 w-full max-w-[1600px] flex-1 flex-col px-3 py-3 sm:px-6 sm:py-5 print:block">
         <div className="mb-4 flex flex-wrap items-center gap-3 print:hidden">
-          <Link href={viewerHref} className="inline-flex items-center gap-1.5 text-sm text-text-secondary hover:text-text-primary">
-            <ArrowLeft className="h-4 w-4" /> Back to video
-          </Link>
           <div className="flex-1" />
           <PresenceBar people={people} />
           <CutPicker projectId={projectId} assetId={assetId} page="vfx" selected={cutId} canEdit={role === 'owner' || role === 'editor'} />
@@ -459,7 +458,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
 
         <h1 className="text-lg font-semibold text-text-primary">VFX shots</h1>
         <p className="mt-0.5 text-sm text-text-tertiary">
-          {asset?.name ?? ''}
+          {asset?.name && <Link href={viewerHref} title="Open the cut" className="text-text-secondary hover:text-accent hover:underline print:text-black">{asset.name}</Link>}
           {imp && ` · ${visibleShots.length} shot${visibleShots.length === 1 ? '' : 's'} · ${defaultHandles}-frame handles`}
         </p>
         {imp && (

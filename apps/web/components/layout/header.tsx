@@ -18,6 +18,14 @@ const LABEL_MAP: Record<string, string> = {
   settings: 'Settings',
   new: 'New',
   upload: 'Upload',
+  // Trackers (fork): Projects › {project} › VFX tracker
+  vfx: 'VFX tracker',
+  'cue-sheet': 'Music cue sheet',
+  continuity: 'Continuity',
+  adr: 'ADR list',
+  changes: 'Picture changes',
+  'script-map': 'Script map',
+  'tracker-links': 'Tracker links',
 }
 
 /** Looks like a UUID (8-4-4-4-12 hex) */
