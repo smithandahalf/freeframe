@@ -320,3 +320,13 @@
   .ff-cue-sheet select { appearance: none; }
   @page { size: landscape; margin: 12mm; }
 }
+
+/* Native controls (scrollbars, date pickers, dropdown menus) in the theme's
+ * own light or dark (fork): Safari and the Mac app draw them light otherwise. */
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+}
+[data-theme="light"] {
+  color-scheme: light;
+}
