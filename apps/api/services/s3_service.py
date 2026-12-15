@@ -3,6 +3,7 @@ import logging
 import os
 import re
 import time
+from contextvars import ContextVar
 from functools import lru_cache
 import boto3
 from botocore.config import Config
@@ -169,6 +170,49 @@ def _get_listing_client():
     keep the client they have always used.
     """
     return _build_s3_client(_LISTING_S3_CONFIG)
+
+# ── A storage address per page address (fork) ─────────────────────────────
+_presign_endpoint: ContextVar[str | None] = ContextVar("presign_endpoint", default=None)
+
+
+def public_endpoint_for_host(host: str | None) -> str | None:
+    """The storage address set for pages opened at `host`, if any."""
+    if not host:
+        return None
+    h = host.split(",")[0].strip().lower()
+    if ":" in h and not h.startswith("["):
+        h = h.rsplit(":", 1)[0]
+    for pair in (settings.s3_public_endpoints_by_host or "").split(","):
+        name, _, url = pair.partition("=")
+        if name.strip().lower() == h and url.strip():
+            return url.strip().rstrip("/")
+    return None
+
+
+def use_endpoint_for_request(host: str | None):
+    """Presigned URLs made while handling this request use the storage
+    address for its host. Returns a token for reset_endpoint."""
+    return _presign_endpoint.set(public_endpoint_for_host(host))
+
+
+def reset_endpoint(token) -> None:
+    _presign_endpoint.reset(token)
+
+
+@lru_cache(maxsize=8)
+def _presign_client_for(endpoint: str):
+    return boto3.client(
+        "s3", aws_access_key_id=settings.s3_access_key, aws_secret_access_key=settings.s3_secret_key,
+        region_name=settings.s3_region, endpoint_url=endpoint, config=_NON_AWS_COMPAT_CONFIG,
+    )
+
+
+def _presigner():
+    ep = _presign_endpoint.get()
+    if ep and not _is_aws_s3():
+        return _presign_client_for(ep)
+    return _get_presign_client()
+
 
 @lru_cache(maxsize=1)
 def _get_presign_client():
@@ -452,7 +496,7 @@ def create_multipart_upload(s3_key: str, content_type: str) -> str:
 
 def presign_upload_part(s3_key: str, upload_id: str, part_number: int, expires_in: int = 3600) -> str:
     """Return a presigned URL for uploading a single part."""
-    s3 = _get_presign_client()
+    s3 = _presigner()
     return s3.generate_presigned_url(
         "upload_part",
         Params={
@@ -699,7 +743,7 @@ def generate_presigned_put_url(s3_key: str, content_type: str | None = None, exp
     Uses s3_public_endpoint so the URL is reachable from the browser
     (e.g. https://public-host instead of http://localhost:9000).
     """
-    s3 = _get_presign_client()
+    s3 = _presigner()
     params: dict = {"Bucket": settings.s3_bucket, "Key": s3_key}
     if content_type:
         params["ContentType"] = content_type
@@ -724,7 +768,7 @@ def generate_presigned_get_url(
                           stored under. A store cannot drop or change a
                           signed override.
     """
-    s3 = _get_presign_client()
+    s3 = _presigner()
     params: dict = {"Bucket": settings.s3_bucket, "Key": s3_key}
     if download_filename:
         params["ResponseContentDisposition"] = build_content_disposition(download_filename)
