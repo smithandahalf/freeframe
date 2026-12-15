@@ -90,7 +90,14 @@ def _start_timecode_is_valid(start_tc: str, spec) -> bool:
     return hh <= 23 and mm < 60 and ss < 60 and ff < spec.timebase
 
 
-def _probe_source_timecode(media_file: Optional[MediaFile], spec) -> Optional[str]:
+def _probe_source_timecode(media_file: Optional[MediaFile], spec, status: Optional[dict] = None,
+                           timeout: float = 15) -> Optional[str]:
+    """`status`, when given, gets "failed": True when the file couldn't be
+    read (as opposed to read and found without a timecode)."""
+    def failed() -> None:
+        if status is not None:
+            status["failed"] = True
+
     raw_key = getattr(media_file, "s3_key_raw", None)
     if not isinstance(raw_key, str) or not raw_key:
         return None
@@ -110,7 +117,7 @@ def _probe_source_timecode(media_file: Optional[MediaFile], spec) -> Optional[st
             ],
             capture_output=True,
             text=True,
-            timeout=15,
+            timeout=timeout,
         )
     except Exception as exc:
         log.warning(
@@ -118,6 +125,7 @@ def _probe_source_timecode(media_file: Optional[MediaFile], spec) -> Optional[st
             getattr(media_file, "id", None),
             type(exc).__name__,
         )
+        failed()
         return None
 
     if result.returncode != 0:
@@ -126,6 +134,7 @@ def _probe_source_timecode(media_file: Optional[MediaFile], spec) -> Optional[st
             result.returncode,
             getattr(media_file, "id", None),
         )
+        failed()
         return None
 
     try:
