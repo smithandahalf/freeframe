@@ -28,6 +28,7 @@ from ..models.chat import ChatChannel
 from ..models.tracker_link import TrackerChange, TrackerCollaborator, TrackerLink
 from ..models.continuity import ContinuityDoc, ContinuityVersion
 from ..models.adr import AdrLine
+from ..models.conform import ConformCheck
 from ..models.editorial import EditImport, EditImportSnapshot, MusicCue, MusicSource, VfxSettings, VfxShotInfo
 from ..models.branding import ProjectBranding, WatermarkSettings
 from ..models.instance_branding import InstanceBranding
@@ -312,6 +313,7 @@ def _purge_asset(db, asset_id, counts: PurgeCounts) -> None:
     db.query(ContinuityDoc).filter(ContinuityDoc.asset_id == asset_id).delete(synchronize_session=False)
     db.query(ContinuityVersion).filter(ContinuityVersion.asset_id == asset_id).delete(synchronize_session=False)
     db.query(AdrLine).filter(AdrLine.asset_id == asset_id).delete(synchronize_session=False)
+    db.query(ConformCheck).filter(ConformCheck.asset_id == asset_id).delete(synchronize_session=False)
     # A tracker link pinned to this cut follows the newest cut instead.
     db.query(TrackerLink).filter(TrackerLink.asset_id == asset_id).update(
         {TrackerLink.asset_id: None}, synchronize_session=False,
@@ -391,6 +393,7 @@ def _purge_project(db, project_id, counts: PurgeCounts) -> None:
     db.query(ContinuityDoc).filter(ContinuityDoc.project_id == project_id).delete(synchronize_session=False)
     db.query(ContinuityVersion).filter(ContinuityVersion.project_id == project_id).delete(synchronize_session=False)
     db.query(AdrLine).filter(AdrLine.project_id == project_id).delete(synchronize_session=False)
+    db.query(ConformCheck).filter(ConformCheck.project_id == project_id).delete(synchronize_session=False)
     links = db.query(TrackerLink.id).filter(TrackerLink.project_id == project_id)
     db.query(TrackerChange).filter(TrackerChange.project_id == project_id).delete(synchronize_session=False)
     db.query(TrackerCollaborator).filter(TrackerCollaborator.link_id.in_(links.subquery())).delete(synchronize_session=False)

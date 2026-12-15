@@ -1,0 +1,158 @@
+"""The picture half of the conform check (fork): a render of the online
+against the cut, frame by frame at every shot. See services/conform.py."""
+from __future__ import annotations
+
+import logging
+import subprocess
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from typing import Optional
+
+from .celery_app import celery_app
+
+log = logging.getLogger(__name__)
+
+
+def _tc_frames(tc: Optional[str], fps: float) -> Optional[int]:
+    if not tc:
+        return None
+    parts = [int(x) for x in tc.replace(";", ":").split(":")]
+    if len(parts) != 4:
+        return None
+    base = int(round(fps or 24))
+    h, m, s, f = parts
+    return ((h * 60 + m) * 60 + s) * base + f
+
+
+def grab(url: str, t: float, count: int = 1) -> list[bytes]:
+    """`count` tiny grey frames from `t` seconds."""
+    from ..services.conform import TINY_H, TINY_W
+
+    size = TINY_W * TINY_H
+    try:
+        out = subprocess.run(
+            ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", f"{max(0.0, t):.3f}", "-i", url,
+             "-frames:v", str(count), "-vf", f"scale={TINY_W}:{TINY_H},format=gray", "-f", "rawvideo", "pipe:1"],
+            check=True, capture_output=True, timeout=90,
+        ).stdout
+    except (subprocess.SubprocessError, OSError) as exc:
+        log.info("Conform grab failed at %.2fs: %s", t, exc)
+        return []
+    return [out[i:i + size] for i in range(0, len(out) - size + 1, size)]
+
+
+def _media(db, version_id):
+    from ..models.asset import MediaFile
+
+    rows = db.query(MediaFile).filter(MediaFile.version_id == version_id).all()
+    return next((m for m in rows if (m.mime_type or "").startswith("video")), rows[0] if rows else None)
+
+
+@celery_app.task(name="conform.picture_check")
+def picture_check(check_id: str, offset_frames: int = 0) -> None:
+    from ..database import SessionLocal
+    from ..models.asset import Asset
+    from ..models.conform import ConformCheck
+    from ..models.editorial import EditImport
+    from ..routers.frames import source_timecode
+    from ..services import conform
+    from ..services.adr_follow import to_t
+    from ..services.s3_service import generate_internal_presigned_get_url
+
+    db = SessionLocal()
+    check = db.query(ConformCheck).filter(ConformCheck.id == uuid.UUID(check_id)).first()
+    if check is None:
+        db.close()
+        return
+    try:
+        check.status, check.progress = "running", 0.0
+        db.commit()
+        cut = db.query(Asset).filter(Asset.id == check.asset_id).first()
+        other = db.query(Asset).filter(Asset.id == check.other_asset_id).first()
+        mf_a = _media(db, check.version_id)
+        mf_b = _media(db, check.other_version_id)
+        if cut is None or other is None or mf_a is None or mf_b is None:
+            raise RuntimeError("The cut or the render isn't there any more")
+        imp = db.query(EditImport).filter(EditImport.asset_id == cut.id).first()
+        fps = float((imp.fps if imp else None) or mf_a.fps or 24)
+        notes: list[str] = []
+        # Where the render's frames sit on the cut's timeline: by its own
+        # start timecode, else assumed to start where the cut does.
+        tc_b = source_timecode(db, other, mf_b).get("start_tc")
+        start_b = _tc_frames(tc_b, mf_b.fps or fps)
+        start_a = int(imp.start_frame) if imp else (_tc_frames(source_timecode(db, cut, mf_a).get("start_tc"), fps) or 0)
+        if start_b is None:
+            start_b = start_a
+            notes.append("The render has no start timecode: it's taken to start where the cut does.")
+        if offset_frames:
+            notes.append(f"The render is taken to run {offset_frames:+d} frames against the cut.")
+        dur = float(mf_a.duration_seconds or 0)
+        end_a = start_a + int(dur * fps) if dur else start_a
+        samples = conform.picture_samples(imp.picture if imp else [], start_a, end_a)
+        if not imp or not imp.picture:
+            notes.append("No edit list with picture for this cut: checked every two seconds instead of every shot.")
+        if not samples:
+            raise RuntimeError("Nothing to check: the cut has no length")
+        url_a = generate_internal_presigned_get_url(mf_a.s3_key_download or mf_a.s3_key_raw, expires_in=6 * 3600)
+        url_b = generate_internal_presigned_get_url(mf_b.s3_key_download or mf_b.s3_key_raw, expires_in=6 * 3600)
+        fps_b = float(mf_b.fps or fps)
+        dur_b = float(mf_b.duration_seconds or 0)
+
+        def t_a(rec: int) -> float:
+            return to_t(imp, rec) if imp else (rec - start_a) / fps
+
+        def t_b(rec: int) -> float:
+            return (rec - start_b + offset_frames) / fps_b
+
+        def one(s: dict) -> Optional[dict]:
+            ta, tb = t_a(s["rec"]), t_b(s["rec"])
+            if tb < 0 or (dur_b and tb > dur_b - 0.05):
+                return {**s, "kind": "missing", "t": ta, "t_other": None}
+            a = grab(url_a, ta)
+            if not a:
+                return None
+            near = grab(url_b, tb - 3 / fps_b, 7)
+            if not near:
+                return {**s, "kind": "missing", "t": ta, "t_other": None}
+            mid = near[3] if len(near) > 3 else near[0]
+            if conform.matches(a[0], mid):
+                return {"ok": True}
+            for k, f in enumerate(near):
+                if k != 3 and conform.matches(a[0], f):
+                    return {**s, "kind": "slip", "frames": k - 3, "t": ta, "t_other": tb}
+            score, _mad = conform.similarity(a[0], mid)
+            return {**s, "kind": "picture", "score": round(score, 2), "t": ta, "t_other": tb}
+
+        found: list[dict] = []
+        done = 0
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            for r in pool.map(one, samples):
+                done += 1
+                if r and not r.get("ok"):
+                    found.append(r)
+                if done % 20 == 0:
+                    check.progress = round(done / len(samples), 3)
+                    db.commit()
+        # One line per shot.
+        issues: list[dict] = []
+        for r in found:
+            last = issues[-1] if issues else None
+            if last and last["in"] == r["in"] and last["kind"] == r["kind"]:
+                continue
+            issues.append({"kind": r["kind"], "in": r["in"], "out": r["out"], "rec": r["rec"], "clip": r.get("clip", ""),
+                           "t": r["t"], "t_other": r.get("t_other"), **({"frames": r["frames"]} if "frames" in r else {}),
+                           **({"score": r["score"]} if "score" in r else {})})
+        if len(issues) > len(samples) * 0.6 and len(samples) > 10:
+            notes.append("Most frames differ: the render may be lined up wrong. Try an offset, or check its start timecode.")
+        check.result = {"issues": issues, "checked": len(samples), "notes": notes, "fps": fps}
+        check.status, check.progress = "done", 1.0
+        db.commit()
+    except Exception as exc:  # noqa: BLE001
+        log.exception("Conform picture check failed")
+        db.rollback()
+        check = db.query(ConformCheck).filter(ConformCheck.id == uuid.UUID(check_id)).first()
+        if check is not None:
+            check.status, check.error = "failed", str(exc)[:500]
+            db.commit()
+    finally:
+        db.close()

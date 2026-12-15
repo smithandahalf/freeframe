@@ -43,6 +43,7 @@ celery_app = Celery(
         "apps.api.tasks.vfx_preview_tasks",
         "apps.api.tasks.script_ocr_tasks",
         "apps.api.tasks.sfx_tasks",
+        "apps.api.tasks.conform_tasks",
     ],
 )
 
@@ -105,6 +106,7 @@ celery_app.conf.update(
         # The sound effects library (fork): walking a NAS folder, on the NAS.
         "scan_sfx_library": {"queue": "maintenance"},
         "sfx.describe_sounds": {"queue": "maintenance"},
+        "conform.picture_check": {"queue": "maintenance"},
         "save_transcript": {"queue": "transcoding"},
         "append_transcript_segments": {"queue": "transcoding"},
         # Its own queue, consumed by the `webhook_worker` service alone, so a slow
