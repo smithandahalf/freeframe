@@ -1471,6 +1471,10 @@ export function AssetGrid({
                       <p className="text-xs font-medium text-text-primary">
                         Version {v.version_number}
                       </p>
+                      {/* Each version's own file, as it was uploaded (fork). */}
+                      <p className="text-[11px] text-text-secondary truncate" title={v.files?.[0]?.original_filename}>
+                        {v.files?.[0]?.original_filename ?? ""}
+                      </p>
                       <p className="text-[11px] text-text-tertiary truncate">
                         {v.processing_status ?? "ready"}
                       </p>

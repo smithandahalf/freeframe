@@ -371,8 +371,14 @@ export function VersionSwitcher({
                         isDisabled && 'opacity-50 cursor-not-allowed',
                       )}
                     >
-                      <span className="inline-flex items-center gap-1.5">
+                      <span className="inline-flex min-w-0 items-center gap-1.5">
                         v{version.version_number}
+                        {/* The file each version was uploaded as (fork). */}
+                        {'files' in version && version.files?.[0]?.original_filename && (
+                          <span className="max-w-[14rem] truncate text-[11px] font-normal text-text-tertiary" title={version.files[0].original_filename}>
+                            {version.files[0].original_filename}
+                          </span>
+                        )}
                         {isCurrent && (
                           <span className="rounded px-1 py-px text-[10px] font-medium leading-none bg-accent/15 text-accent">
                             Current
