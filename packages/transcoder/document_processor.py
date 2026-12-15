@@ -20,6 +20,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 
 from .image_processor import _extra_args
 
@@ -53,7 +54,7 @@ def _page_count(pdf_path: str) -> int:
 
 def process_document(
     s3_client, bucket: str, input_s3_key: str, output_prefix: str,
-    storage_class: str | None = None, max_pages: int = 500,
+    storage_class: str | None = None, max_pages: int = 500, progress_cb=None,
 ) -> dict:
     """Render pages + extract text. Returns page_count, thumbnail_key,
     pages_prefix and text_key."""
@@ -70,24 +71,42 @@ def process_document(
 
         render_dir = os.path.join(work_dir, "pages")
         os.makedirs(render_dir)
-        subprocess.run(
-            ["pdftoppm", "-jpeg", "-jpegopt", "quality=85", "-scale-to", str(PAGE_LONG_SIDE),
-             "-f", "1", "-l", str(pages), pdf_path, os.path.join(render_dir, "p")],
-            check=True, capture_output=True, timeout=RENDER_TIMEOUT_SECONDS,
-        )
-        # pdftoppm pads page numbers to the width of the last one (p-1.jpg or
-        # p-001.jpg); sort numerically and upload under fixed names.
-        rendered = sorted(
-            (f for f in os.listdir(render_dir) if f.endswith(".jpg")),
-            key=lambda f: int(re.search(r"(\d+)\.jpg$", f).group(1)),
-        )
-        if len(rendered) != pages:
-            raise RuntimeError(f"Rendered {len(rendered)} of {pages} pages")
-        for i, name in enumerate(rendered, start=1):
-            s3_client.upload_file(
-                os.path.join(render_dir, name), bucket, page_key(output_prefix, i),
-                ExtraArgs=_extra_args("image/jpeg", storage_class),
+
+        def report(pct: int) -> None:
+            if progress_cb is not None:
+                try:
+                    progress_cb(max(0, min(100, int(pct))))
+                except Exception:  # noqa: BLE001 - progress is cosmetic
+                    pass
+
+        # A batch of pages at a time, so the upload panel can show how far
+        # along it is (pages are most of the work).
+        batch = 10
+        done = 0
+        started = time.monotonic()
+        for first in range(1, pages + 1, batch):
+            last = min(pages, first + batch - 1)
+            left = RENDER_TIMEOUT_SECONDS - (time.monotonic() - started)
+            if left <= 0:
+                raise subprocess.TimeoutExpired("pdftoppm", RENDER_TIMEOUT_SECONDS)
+            subprocess.run(
+                ["pdftoppm", "-jpeg", "-jpegopt", "quality=85", "-scale-to", str(PAGE_LONG_SIDE),
+                 "-f", str(first), "-l", str(last), pdf_path, os.path.join(render_dir, "p")],
+                check=True, capture_output=True, timeout=left,
             )
+            # pdftoppm pads page numbers (p-1.jpg or p-001.jpg): read the number.
+            for name in sorted((f for f in os.listdir(render_dir) if f.endswith(".jpg")),
+                               key=lambda f: int(re.search(r"(\d+)\.jpg$", f).group(1))):
+                n = int(re.search(r"(\d+)\.jpg$", name).group(1))
+                s3_client.upload_file(
+                    os.path.join(render_dir, name), bucket, page_key(output_prefix, n),
+                    ExtraArgs=_extra_args("image/jpeg", storage_class),
+                )
+                os.remove(os.path.join(render_dir, name))
+                done += 1
+            report(done * 90 // pages)
+        if done != pages:
+            raise RuntimeError(f"Rendered {done} of {pages} pages")
 
         thumb_base = os.path.join(work_dir, "thumb")
         subprocess.run(
@@ -111,6 +130,7 @@ def process_document(
         except (subprocess.SubprocessError, OSError) as exc:
             log.warning("No text extracted from %s: %s", input_s3_key, exc)
         texts += [""] * (pages - len(texts))
+        report(98)
         tkey = text_key(output_prefix)
         s3_client.put_object(
             Bucket=bucket, Key=tkey, Body=json.dumps(texts).encode("utf-8"),

@@ -17,6 +17,7 @@ import {
   Loader2,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { useRemembered } from '@/lib/use-remembered'
 import { api } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { useReviewStore } from '@/stores/review-store'
@@ -144,6 +145,10 @@ interface ImageViewerProps {
 
 export function ImageViewer({ asset, version, className, annotationCanvas }: ImageViewerProps) {
   const { isDrawingMode, setFocusedCommentId, setActiveAnnotation } = useReviewStore()
+  const activeAnnotation = useReviewStore((s) => s.activeAnnotation)
+  // Documents read as one long scroll (fork), remembered per browser; a page
+  // at a time while drawing or showing a drawing, which sits on one page.
+  const [scrollPref, setScrollPref] = useRemembered('ff-doc-scroll', true)
   const setPlayheadTime = useReviewStore((s) => s.setPlayheadTime)
   const seekTarget = useReviewStore((s) => s.seekTarget)
 
@@ -275,6 +280,48 @@ export function ImageViewer({ asset, version, className, annotationCanvas }: Ima
     setCarouselIndex(Math.min(pageUrls.length - 1, Math.max(0, page - 1)))
   }, [isDocument, seekTarget, pageUrls.length])
 
+  const scrolling = isDocument && scrollPref && !isDrawingMode && !activeAnnotation
+  // Where the scroll is: the page most in view becomes the page (comments
+  // are left on it); a page asked for from outside scrolls into view.
+  const scrollBox = React.useRef<HTMLDivElement>(null)
+  const fromScroll = React.useRef(false)
+  React.useEffect(() => {
+    if (!scrolling) return
+    if (fromScroll.current) {
+      fromScroll.current = false
+      return
+    }
+    scrollBox.current?.querySelector(`[data-doc-page="${carouselIndex}"]`)?.scrollIntoView({ block: 'start' })
+  }, [scrolling, carouselIndex])
+  React.useEffect(() => {
+    const box = scrollBox.current
+    if (!scrolling || !box || typeof IntersectionObserver === 'undefined') return
+    const seen = new Map<number, number>()
+    const io = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) seen.set(Number((e.target as HTMLElement).dataset.docPage), e.intersectionRatio)
+        let best = -1
+        let top = 0
+        seen.forEach((r, i) => {
+          if (r > top) {
+            top = r
+            best = i
+          }
+        })
+        if (best >= 0) {
+          setCarouselIndex((cur) => {
+            if (cur !== best) fromScroll.current = true
+            return best
+          })
+        }
+      },
+      { root: box, threshold: [0, 0.25, 0.5, 0.75, 1] },
+    )
+    box.querySelectorAll('[data-doc-page]').forEach((el) => io.observe(el))
+    return () => io.disconnect()
+  }, [scrolling, pageUrls.length])
+  const [docZoom, setDocZoom] = React.useState(1)
+
   // Arrow keys / Page Up-Down turn pages, unless someone is typing.
   React.useEffect(() => {
     if (!isDocument) return
@@ -330,7 +377,41 @@ export function ImageViewer({ asset, version, className, annotationCanvas }: Ima
 
   return (
     <div className={cn('relative flex h-full w-full flex-col overflow-hidden bg-bg-primary', className)}>
-      {/* Zoom/pan area — click to deselect comment & hide annotation */}
+      {scrolling ? (
+        <div ref={scrollBox} className="relative flex-1 overflow-y-auto bg-bg-tertiary/40" onClick={handleImageClick}>
+          <div className="flex flex-col items-center gap-4 px-4 py-4">
+            {pageUrls.map((u, i) => (
+              <div
+                key={u}
+                data-doc-page={i}
+                className="relative w-full bg-white shadow-lg"
+                style={{ maxWidth: `${Math.round(900 * docZoom)}px`, aspectRatio: '8.5 / 11' }}
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={u}
+                  alt={`${asset.name} page ${i + 1}`}
+                  loading="lazy"
+                  // Its own shape once loaded (landscape pages, odd sizes).
+                  onLoad={(e) => {
+                    const im = e.currentTarget
+                    if (im.naturalWidth && im.parentElement) im.parentElement.style.aspectRatio = `${im.naturalWidth} / ${im.naturalHeight}`
+                  }}
+                  className="block h-full w-full object-contain"
+                />
+                <span className="absolute bottom-1 right-2 rounded bg-black/50 px-1.5 text-[10px] text-white/80">{i + 1}</span>
+              </div>
+            ))}
+          </div>
+          <div className="pointer-events-none sticky bottom-3 flex justify-end pr-3">
+            <div className="pointer-events-auto flex items-center gap-1 rounded-lg border border-border bg-bg-elevated/95 p-1 shadow-lg">
+              <Button variant="ghost" size="sm" className="h-7 w-7 p-0" onClick={(e) => { e.stopPropagation(); setDocZoom((z) => Math.max(0.5, z - 0.25)) }} aria-label="Smaller">−</Button>
+              <span className="w-10 text-center text-xs tabular-nums text-text-secondary">{Math.round(docZoom * 100)}%</span>
+              <Button variant="ghost" size="sm" className="h-7 w-7 p-0" onClick={(e) => { e.stopPropagation(); setDocZoom((z) => Math.min(3, z + 0.25)) }} aria-label="Larger">+</Button>
+            </div>
+          </div>
+        </div>
+      ) : (
       <div className="relative flex-1 overflow-hidden" onClick={handleImageClick}>
         <TransformWrapper
           key={currentUrl}
@@ -363,6 +444,7 @@ export function ImageViewer({ asset, version, className, annotationCanvas }: Ima
           )}
         </TransformWrapper>
       </div>
+      )}
 
       {/* Carousel navigation */}
       {(isCarousel || isDocument) && totalImages > 1 && (
@@ -380,6 +462,16 @@ export function ImageViewer({ asset, version, className, annotationCanvas }: Ima
           <span className="text-sm text-text-secondary tabular-nums">
             {isDocument ? 'Page ' : ''}{carouselIndex + 1} / {totalImages}
           </span>
+          {isDocument && (
+            <button
+              type="button"
+              onClick={() => setScrollPref(!scrollPref)}
+              title={scrollPref ? 'Show one page at a time' : 'Show all pages in one scroll'}
+              className="rounded-md px-2 py-1 text-xs text-text-secondary hover:bg-bg-hover hover:text-text-primary"
+            >
+              {scrollPref ? 'One page' : 'Scroll'}
+            </button>
+          )}
 
           <Button
             variant="ghost"
