@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (Mac app)
+
+- Get the Mac app, in the account menu: the newest Review for Mac build. With MAC_APP_GITHUB_TOKEN set (a GitHub token that can read this repository's Actions) the server downloads it once and hands out the .dmg; without it, the link opens the build's page on GitHub. Inside the app, the item shows only when a newer build is out (Update the Mac app).
+
 ### Fixed (storage)
 
 - Storage answers to a Tailscale name (….ts.net) as well as its public name and bare IP addresses, so video and uploads work in the Review app over Tailscale (S3_PUBLIC_ENDPOINTS_BY_HOST). It answered 404 before, and playback failed with "HLS error: NetworkError".
@@ -20,6 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - AAFs where Avid stacks all the video tracks into one (they showed as a single empty "V10" with 0 clips) are read layer by layer as V1, V2… with their clips and VFX labels, so the VFX tracker, pulls and the conform check see the picture.
 - The VFX label track is picked by its labels looking like shot IDs (DDD_001_010), so dialogue or scene captions laid on other video tracks don't turn those tracks into label tracks.
+
+### Changed (Mac app)
+
+- Dragging a sound out of Review shows the sound's row under the pointer, held where you grabbed it, as the browser does, instead of a file icon straight away (needs the new app build).
 
 ### Changed (sounds)
 

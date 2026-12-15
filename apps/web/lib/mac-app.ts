@@ -38,15 +38,30 @@ export function prepareDrag(item: SfxItem, region?: Region) {
 
 /** Pressing on a sound (Mac app): the app starts a real file drag as soon
  *  as the mouse moves, from the mouse event itself. */
-export function armDrag(item: SfxItem, region?: Region) {
-  bridge()?.postMessage({ kind: 'arm', ...payload(item, region) })
+export function armDrag(item: SfxItem, region?: Region, from?: Picture) {
+  bridge()?.postMessage({ kind: 'arm', ...payload(item, region), ...picture(from) })
+}
+
+/** What was pressed (the row) and where, so the app drags a picture of the
+ *  row as the browser does, rather than a bare file icon. */
+type Picture = { el: Element; x: number; y: number }
+
+function picture(from?: Picture) {
+  if (!from) return {}
+  const r = from.el.getBoundingClientRect()
+  return { rect: { x: r.left, y: r.top, w: r.width, h: r.height }, at: { x: from.x, y: from.y } }
+}
+
+/** For onPointerDown: the pressed element and the pointer. */
+export function pressed(e: { currentTarget: Element; clientX: number; clientY: number }): Picture {
+  return { el: e.currentTarget, x: e.clientX, y: e.clientY }
 }
 
 /** Several sounds at once: each its own file in one drag. Older app builds
  *  take the first. */
-export function armDragMany(items: SfxItem[]) {
+export function armDragMany(items: SfxItem[], from?: Picture) {
   if (!items.length) return
-  bridge()?.postMessage({ kind: 'arm', ...payload(items[0]), items: items.map((x) => payload(x)) })
+  bridge()?.postMessage({ kind: 'arm', ...payload(items[0]), items: items.map((x) => payload(x)), ...picture(from) })
 }
 
 /** Which Mac app: 2 and up start drags from the mouse (armDrag); the first

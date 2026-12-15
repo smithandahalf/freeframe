@@ -108,6 +108,11 @@ final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMes
     var lastMouse: NSEvent?
     /// The sound pressed on, waiting for the mouse to move.
     var armed: [DragFiles.Want] = []
+    /// A picture of the pressed row, and where in it the pointer was (CSS px),
+    /// so the drag shows the row as a browser does, not a bare file icon.
+    var armedImage: NSImage?
+    var armedGrab: NSPoint = .zero
+    var armedSize: NSSize = .zero
     var downAt: NSPoint = .zero
     var promise: PromiseDelegate?
     var promiseList: [PromiseDelegate] = []
@@ -130,7 +135,10 @@ final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMes
         ucc.add(self, name: "freeframe")
         // Tells the page this app starts sound drags from the mouse itself (2)
         // and shows Mac notifications (3).
-        ucc.addUserScript(WKUserScript(source: "window.__reviewApp = 3", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        let ver = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        // The app's version too, so the page can say when a newer build is out.
+        ucc.addUserScript(WKUserScript(source: "window.__reviewApp = 3; window.__reviewAppVersion = '\(ver)'",
+                                       injectionTime: .atDocumentStart, forMainFrameOnly: true))
         web.navigationDelegate = self
         web.uiDelegate = self
         window.title = "Review"
@@ -188,7 +196,10 @@ final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMes
                 if !many.isEmpty { all = many }
             }
             // Only while the button is still down (the message can arrive late).
-            if NSEvent.pressedMouseButtons & 1 == 1 { armed = all }
+            if NSEvent.pressedMouseButtons & 1 == 1 {
+                armed = all
+                snapRow(body)
+            }
             all.forEach { files.prepare($0) }
             return
         }
@@ -196,10 +207,37 @@ final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMes
         startDrag([w], event: event)
     }
 
+    /// Picture the pressed row for the drag (ready well before the mouse
+    /// has moved the few points that start one; if not, the icon is used).
+    func snapRow(_ body: [String: Any]) {
+        armedImage = nil
+        guard let r = body["rect"] as? [String: Any], let at = body["at"] as? [String: Any],
+              let x = (r["x"] as? NSNumber)?.doubleValue, let y = (r["y"] as? NSNumber)?.doubleValue,
+              let w = (r["w"] as? NSNumber)?.doubleValue, let h = (r["h"] as? NSNumber)?.doubleValue,
+              let px = (at["x"] as? NSNumber)?.doubleValue, let py = (at["y"] as? NSNumber)?.doubleValue,
+              w > 0, h > 0 else { return }
+        let z = Double(web.pageZoom)
+        let cfg = WKSnapshotConfiguration()
+        cfg.rect = CGRect(x: x * z, y: y * z, width: w * z, height: h * z)
+        armedGrab = NSPoint(x: (px - x) * z, y: (py - y) * z)
+        armedSize = NSSize(width: w * z, height: h * z)
+        web.takeSnapshot(with: cfg) { [weak self] img, _ in
+            guard let self, let img, !self.armed.isEmpty else { return }
+            // A little see-through, as a browser's drag picture is.
+            let faded = NSImage(size: img.size)
+            faded.lockFocus()
+            img.draw(in: NSRect(origin: .zero, size: img.size), from: .zero, operation: .sourceOver, fraction: 0.8)
+            faded.unlockFocus()
+            self.armedImage = faded
+        }
+    }
+
     func startDrag(_ ws: [DragFiles.Want], event: NSEvent) {
         let at = web.convert(event.locationInWindow, from: nil)
         let icon = NSWorkspace.shared.icon(for: .audio)
         icon.size = NSSize(width: 48, height: 48)
+        let rowImage = armedImage
+        armedImage = nil
         var promises: [PromiseDelegate] = []
         let items: [NSDraggingItem] = ws.enumerated().map { (i, w) in
             let writer: NSPasteboardWriting
@@ -212,7 +250,15 @@ final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMes
             }
             let item = NSDraggingItem(pasteboardWriter: writer)
             let o = CGFloat(i) * 6
-            item.setDraggingFrame(NSRect(x: at.x - 24 + o, y: at.y - 24 - o, width: 48, height: 48), contents: icon)
+            if i == 0, let row = rowImage {
+                // The row, held where it was grabbed. Over Finder or an Avid
+                // bin macOS turns it into the file's icon by itself.
+                let top = web.isFlipped ? at.y - armedGrab.y : at.y - (armedSize.height - armedGrab.y)
+                item.setDraggingFrame(NSRect(x: at.x - armedGrab.x, y: top, width: armedSize.width, height: armedSize.height),
+                                      contents: row)
+            } else {
+                item.setDraggingFrame(NSRect(x: at.x - 24 + o, y: at.y - 24 - o, width: 48, height: 48), contents: icon)
+            }
             return item
         }
         promiseList = promises

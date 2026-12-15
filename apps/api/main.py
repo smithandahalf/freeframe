@@ -11,7 +11,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from .config import settings
-from .routers import auth, users, projects, upload, events, assets, me, comments, approvals, share, share_verdicts, metadata, branding, instance_branding, notifications, admin, setup, folders, hls_proxy, instance_settings, transcripts, frames, live, views, upload_links, watch, review_copy, editorial, ai, titles, screenplays, tracker_links, self_update, continuity, exports, collab, music_library, script_breakdown, sfx, chat, adr, markers, conform, push
+from .routers import auth, users, projects, upload, events, assets, me, comments, approvals, share, share_verdicts, metadata, branding, instance_branding, notifications, admin, setup, folders, hls_proxy, instance_settings, transcripts, frames, live, views, upload_links, watch, review_copy, editorial, ai, titles, screenplays, tracker_links, self_update, continuity, exports, collab, music_library, script_breakdown, sfx, chat, adr, markers, conform, push, mac_app
 from .services.event_service import allow_streams, end_streams
 from .services.s3_service import run_startup_bucket_setup
 from .services.email_service import mail_is_configured
@@ -242,6 +242,7 @@ app.include_router(markers.router)
 app.include_router(adr.router)
 app.include_router(conform.router)
 app.include_router(push.router)
+app.include_router(mac_app.router)
 
 # Push every new notification (fork): services/push.py.
 from .services.push import hook as _push_hook  # noqa: E402
