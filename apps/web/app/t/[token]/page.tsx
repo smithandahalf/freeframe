@@ -22,6 +22,7 @@ import { CardPreview, LookEditor } from '@/components/titles/title-design'
 import { LinkError, linkFetch, setLinkSession } from '@/lib/tracker-links'
 import { API_URL } from '@/lib/auth-transport'
 import { cn } from '@/lib/utils'
+import { REASON_LABEL as ADR_REASON, STATUS_LABEL as ADR_STATUS, type AdrLine } from '@/lib/adr'
 
 /** Bumped when someone saves a change on this link's trackers (live). */
 const LiveTick = React.createContext(0)
@@ -30,7 +31,7 @@ const LiveTick = React.createContext(0)
 type Info = {
   title: string
   project_name: string
-  tabs: ('vfx' | 'music' | 'titles' | 'continuity')[]
+  tabs: ('vfx' | 'music' | 'titles' | 'continuity' | 'adr')[]
   requires_password: boolean
   edit_enabled: boolean
   allow_history: boolean
@@ -42,7 +43,7 @@ type Info = {
 }
 type Cut = { id: string; asset_name: string; file_name: string; created_at: string | null }
 
-const TAB_LABEL = { vfx: 'VFX', music: 'Music', titles: 'Titles & credits', continuity: 'Continuity' } as const
+const TAB_LABEL = { vfx: 'VFX', music: 'Music', titles: 'Titles & credits', continuity: 'Continuity', adr: 'ADR' } as const
 const cell = 'w-full rounded-md border border-transparent bg-transparent px-2 py-1 text-sm text-text-primary outline-none hover:border-border focus:border-accent focus:bg-bg-secondary'
 
 export default function TrackerLinkPage({ params }: { params: Promise<{ token: string }> }) {
@@ -162,6 +163,8 @@ export default function TrackerLinkPage({ params }: { params: Promise<{ token: s
           <TitlesTab key={`t${reload}`} token={token} canEdit={!!info.me?.can_edit} design={!!info.allow_design} joined={!!info.me} />
         ) : tab === 'continuity' ? (
           <ContinuityTab key={`c${reload}`} token={token} playable={!!info.allow_cut} />
+        ) : tab === 'adr' ? (
+          <AdrTab key={`a${reload}`} token={token} playable={!!info.allow_cut} />
         ) : null}
         {cut && <p className="mt-3 text-xs text-amber-300">An older cut: read only.</p>}
       </main>
@@ -928,6 +931,131 @@ function ContinuityTab({ token, playable }: { token: string; playable: boolean }
           simple
           note="Scene · 2 s either side"
           shot={{ key: look.key, title: `${look.number ? `${look.number} ` : ''}${look.heading}`, subtitle: look.edit.summary ?? look.summary ?? undefined, start: look.start, end: look.end ?? look.start + 5 }}
+          onClose={() => setLook(null)}
+        />
+      )}
+    </div>
+  )
+}
+
+
+/** The ADR list on a link (fork): read only, thumbnails, and the cut's
+ *  stretch for each line when the link plays the cut. */
+function AdrTab({ token, playable }: { token: string; playable: boolean }) {
+  const { data, error } = useLinkData<{ lines: AdrLine[] }>(token, '/adr')
+  const [look, setLook] = React.useState<AdrLine | null>(null)
+  const [picked, setPicked] = React.useState<string | null>(null)
+  const [stream, setStream] = React.useState<string | null>(null)
+  const [streamError, setStreamError] = React.useState<string | null>(null)
+  const lines = data?.lines ?? []
+  const open = async (x: AdrLine) => {
+    setStreamError(null)
+    if (!stream) {
+      try {
+        const res = await linkFetch<{ url: string }>(token, '/cut-stream')
+        setStream(res.url.startsWith('/') ? `${API_URL}${res.url}` : res.url)
+      } catch (e) {
+        setStreamError(e instanceof LinkError ? e.message : "Couldn't play the cut")
+        return
+      }
+    }
+    setLook(x)
+  }
+  React.useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (look || e.metaKey || e.ctrlKey || e.altKey) return
+      const t = e.target as HTMLElement
+      if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable || t.closest('[role="dialog"]')) return
+      const i = lines.findIndex((l) => l.id === picked)
+      if (i < 0) return
+      if (e.key === ' ' && playable) {
+        e.preventDefault()
+        void open(lines[i])
+      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault()
+        const j = Math.max(0, Math.min(lines.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))
+        setPicked(lines[j].id)
+      } else if (e.key === 'Escape') setPicked(null)
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  })
+  if (error) return <p className="text-sm text-status-error">{error}</p>
+  if (!data) return <p className="text-sm text-text-tertiary">Loading…</p>
+  if (!lines.length) return <p className="text-sm text-text-tertiary">No ADR lines yet.</p>
+  const clock = (t: number) => `${Math.floor(t / 3600)}:${String(Math.floor(t / 60) % 60).padStart(2, '0')}:${String(Math.floor(t % 60)).padStart(2, '0')}`
+  return (
+    <div className="flex flex-col">
+      {streamError && <p className="mb-2 text-sm text-status-error">{streamError}</p>}
+      <div className="overflow-x-auto rounded-xl border border-border">
+        <table className="w-full min-w-[900px] border-collapse text-left text-sm">
+          <thead className="bg-bg-secondary text-[11px] uppercase tracking-wide text-text-tertiary">
+            <tr>
+              <th className="w-[8.5rem] px-2 py-2" />
+              <th className="px-2 py-2">#</th>
+              <th className="px-2 py-2">In</th>
+              <th className="px-2 py-2">Dur</th>
+              <th className="px-2 py-2">Character</th>
+              <th className="px-2 py-2">Actor</th>
+              <th className="px-2 py-2">Line</th>
+              <th className="px-2 py-2">Reason</th>
+              <th className="px-2 py-2">Scene</th>
+              <th className="px-2 py-2">Status</th>
+              <th className="px-2 py-2">Notes</th>
+            </tr>
+          </thead>
+          <tbody>
+            {lines.map((x) => {
+              const st = ADR_STATUS[x.status] ?? ADR_STATUS.to_record
+              return (
+                <tr
+                  key={x.id}
+                  onClick={() => setPicked(x.id)}
+                  onDoubleClick={() => playable && void open(x)}
+                  className={cn('border-t border-border align-top hover:bg-white/[0.04]', picked === x.id && 'bg-white/[0.07] hover:bg-white/[0.07]')}
+                >
+                  <td className="px-2 py-1.5">
+                    <button
+                      type="button"
+                      disabled={!playable}
+                      onClick={() => { setPicked(x.id); void open(x) }}
+                      className="group relative block aspect-video w-[7.5rem] overflow-hidden rounded-md bg-black/40"
+                      aria-label={`Play ${x.number}`}
+                    >
+                      <LinkStill token={token} cut={null} seconds={x.thumb_t ?? Math.min(x.t_out, x.t_in + 0.5)} fill />
+                      {playable && (
+                        <span className="absolute inset-0 flex items-center justify-center bg-black/0 group-hover:bg-black/40">
+                          <Play className="h-4 w-4 text-white opacity-0 drop-shadow group-hover:opacity-100" />
+                        </span>
+                      )}
+                    </button>
+                  </td>
+                  <td className="px-2 py-2 font-mono text-xs">{x.number}</td>
+                  <td className="px-2 py-2 font-mono text-xs text-text-secondary">{clock(x.t_in)}</td>
+                  <td className="px-2 py-2 font-mono text-xs text-text-tertiary">{(x.t_out - x.t_in).toFixed(1)}s</td>
+                  <td className="px-2 py-2 font-medium">{x.character}</td>
+                  <td className="px-2 py-2 text-text-secondary">{x.actor}</td>
+                  <td className="max-w-[28rem] whitespace-pre-wrap px-2 py-2">{x.line}</td>
+                  <td className="px-2 py-2 text-text-secondary">{ADR_REASON[x.reason] ?? x.reason}</td>
+                  <td className="px-2 py-2 text-text-secondary">{x.scene}</td>
+                  <td className="px-2 py-2"><span className={cn('rounded-full px-2.5 py-1 text-xs', st.className)}>{st.label}</span></td>
+                  <td className="whitespace-pre-wrap px-2 py-2 text-text-secondary">{x.notes}</td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+      {look && stream && (
+        <ShotPreview
+          assetId=""
+          versionId={undefined}
+          src={stream}
+          fps={24}
+          pad={2}
+          simple
+          note="ADR line · 2 s either side"
+          shot={{ key: look.id, title: `${look.number}${look.character ? ` · ${look.character}` : ''}`, subtitle: look.line, start: look.t_in, end: look.t_out }}
           onClose={() => setLook(null)}
         />
       )}

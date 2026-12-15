@@ -1,0 +1,443 @@
+'use client'
+
+/**
+ * ADR list (fork): mark a line's stretch on the cut (I / O, or Shift-drag on
+ * the bar), add it, then fill in who says it and why. Rows pick, highlight
+ * and preview like the other trackers (click, ↑/↓, Space).
+ */
+import * as React from 'react'
+import Link from 'next/link'
+import useSWR from 'swr'
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
+import { ArrowLeft, Crosshair, Download, Mic, MoreHorizontal, Play, Plus, Trash2 } from 'lucide-react'
+import { api, ApiError } from '@/lib/api'
+import { downloadAuthed } from '@/lib/tracker-export'
+import { effectiveProjectRole } from '@/lib/project-role'
+import { useAuthStore } from '@/stores/auth-store'
+import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
+import { timecode } from '@/lib/cue-sheet'
+import { useSourceBase } from '@/lib/vfx'
+import { originOf, type ZoomOrigin } from '@/lib/zoom-origin'
+import { ShotPreview } from '@/components/editorial/shot-preview'
+import { VfxThumb } from '@/components/editorial/vfx-thumb'
+import { MarkPlayer, type MarkPlayerHandle, type Marks } from '@/components/editorial/mark-player'
+import {
+  PRIORITY_LABEL, REASON_LABEL, STATUS_LABEL, addAdrLine, deleteAdrLine, editAdrLine, useAdr,
+  type AdrEdit, type AdrLine,
+} from '@/lib/adr'
+
+type Member = { user_id: string; role: string }
+
+export default function AdrPage({ params }: { params: Promise<{ id: string; assetId: string }> }) {
+  const { id: projectId, assetId } = React.use(params)
+  const { user, isSuperAdmin } = useAuthStore()
+  const { data: asset } = useSWR<{ id: string; name: string; latest_version?: { id: string } | null }>(
+    `/assets/${assetId}`,
+    (k: string) => api.get<{ id: string; name: string; latest_version?: { id: string } | null }>(k),
+  )
+  const { data: members } = useSWR<Member[]>(`/projects/${projectId}/members`, (k: string) => api.get<Member[]>(k))
+  const role = effectiveProjectRole(members?.find((m) => m.user_id === user?.id)?.role, isSuperAdmin) ?? 'viewer'
+  const canEdit = role === 'owner' || role === 'editor'
+  const { list, mutate, isLoading } = useAdr(assetId)
+  const versionId = asset?.latest_version?.id
+  const base = useSourceBase(assetId, versionId, null)
+  const fps = base?.fps || 24
+  const tc = (t: number) => timecode((base?.startFrames ?? 0) + Math.round(t * fps), fps)
+
+  const player = React.useRef<MarkPlayerHandle>(null)
+  const [marks, setMarks] = React.useState<Marks>({ in: null, out: null })
+  const [picked, setPicked] = React.useState<string | null>(null)
+  const [preview, setPreview] = React.useState<number | null>(null)
+  const [origin, setOrigin] = React.useState<ZoomOrigin>(null)
+  const [error, setError] = React.useState<string | null>(null)
+  const [busy, setBusy] = React.useState(false)
+  const lines = list?.lines ?? []
+
+  const add = async () => {
+    if (marks.in === null || marks.out === null) return
+    setBusy(true)
+    setError(null)
+    try {
+      const x = await addAdrLine(assetId, { t_in: marks.in, t_out: marks.out })
+      await mutate()
+      setMarks({ in: null, out: null })
+      setPicked(x.id)
+      // Straight into typing who says it.
+      setTimeout(() => (document.querySelector(`[data-adr-row="${x.id}"] input`) as HTMLInputElement | null)?.focus(), 50)
+    } catch (err) {
+      setError(err instanceof ApiError ? err.detail : "Couldn't add the line")
+    } finally {
+      setBusy(false)
+    }
+  }
+  const save = async (x: AdrLine, change: AdrEdit) => {
+    void mutate((cur) => cur && { ...cur, lines: cur.lines.map((l) => (l.id === x.id ? { ...l, ...change } : l)) }, { revalidate: false })
+    try {
+      await editAdrLine(x.id, change)
+      if ('character' in change || 't_in' in change) void mutate()
+    } catch (err) {
+      setError(err instanceof ApiError ? err.detail : "Couldn't save that")
+      void mutate()
+    }
+  }
+  const remove = async (x: AdrLine) => {
+    if (!window.confirm(`Delete ${x.number}?`)) return
+    void mutate((cur) => cur && { ...cur, lines: cur.lines.filter((l) => l.id !== x.id) }, { revalidate: false })
+    try {
+      await deleteAdrLine(x.id)
+    } catch {
+      void mutate()
+    }
+  }
+  const pick = (id: string, seek = true) => {
+    setPicked(id)
+    const x = lines.find((l) => l.id === id)
+    if (x && seek) {
+      player.current?.seek(x.t_in)
+      setMarks({ in: x.t_in, out: x.t_out })
+    }
+    document.querySelector(`[data-adr-row="${id}"]`)?.scrollIntoView({ block: 'nearest' })
+  }
+  const open = (i: number, from?: Element | null) => {
+    setOrigin(originOf(from ?? document.querySelector(`[data-adr-row="${lines[i]?.id}"]`)))
+    setPreview(i)
+  }
+
+  // Keys, as in an NLE and the other trackers: Space plays (or previews the
+  // picked line), I / O mark, ←/→ step a frame, Enter adds the marked line,
+  // ↑/↓ move through the list, Escape lets go.
+  React.useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (preview !== null || e.metaKey || e.ctrlKey || e.altKey) return
+      const t = e.target as HTMLElement
+      if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable || t.closest('[role="dialog"], [role="menu"]')) return
+      const i = lines.findIndex((l) => l.id === picked)
+      const k = e.key.toLowerCase()
+      if (k === ' ') {
+        e.preventDefault()
+        if (i >= 0) open(i)
+        else player.current?.toggle()
+      } else if (k === 'i') player.current?.markIn()
+      else if (k === 'o') player.current?.markOut()
+      else if (e.key === 'ArrowLeft') {
+        e.preventDefault()
+        player.current?.step(e.shiftKey ? -10 : -1)
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault()
+        player.current?.step(e.shiftKey ? 10 : 1)
+      } else if (e.key === 'Enter' && canEdit && marks.in !== null && marks.out !== null) {
+        e.preventDefault()
+        void add()
+      } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && lines.length) {
+        e.preventDefault()
+        const j = Math.max(0, Math.min(lines.length - 1, i < 0 ? 0 : i + (e.key === 'ArrowDown' ? 1 : -1)))
+        pick(lines[j].id)
+      } else if (e.key === 'Escape') setPicked(null)
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  })
+
+  const previewLine = preview !== null ? lines[preview] : undefined
+  const csv = () => {
+    const q = new URLSearchParams({ start_tc_frames: String(base?.startFrames ?? 0), fps: String(fps) })
+    void downloadAuthed(`/assets/${assetId}/adr.csv?${q}`, 'ADR.csv')
+  }
+  const cell = 'px-1 py-1'
+  const sel = 'w-full rounded-md border border-transparent bg-transparent px-1.5 py-1 text-sm text-text-primary outline-none hover:border-border focus:border-border'
+
+  return (
+    <div className="absolute inset-0 overflow-auto bg-bg-primary">
+      <div className="mx-auto max-w-[1500px] px-4 py-4 sm:px-6">
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <Link href={`/projects/${projectId}`} className="inline-flex items-center gap-1.5 text-sm text-text-secondary hover:text-text-primary">
+            <ArrowLeft className="h-4 w-4" /> Project
+          </Link>
+          <h1 className="ml-2 inline-flex items-center gap-2 text-base font-semibold text-text-primary">
+            <Mic className="h-4 w-4 text-text-tertiary" /> ADR list
+          </h1>
+          <span className="truncate text-sm text-text-tertiary">{asset?.name ?? ''} · {lines.length} line{lines.length === 1 ? '' : 's'}</span>
+          <span className="flex-1" />
+          <Button variant="secondary" size="sm" onClick={csv} disabled={!lines.length}>
+            <Download className="mr-1.5 h-3.5 w-3.5" /> CSV
+          </Button>
+        </div>
+
+        <MarkPlayer
+          ref={player}
+          assetId={assetId}
+          versionId={versionId}
+          fps={fps}
+          tc={tc}
+          marks={marks}
+          onMarks={setMarks}
+          ranges={lines.map((l) => ({ id: l.id, t_in: l.t_in, t_out: l.t_out, label: `${l.number} ${l.character} ${l.line}`.trim() }))}
+          picked={picked}
+          onPick={(id) => pick(id)}
+          action={
+            canEdit ? (
+              <div className="flex items-center gap-1">
+                {picked && marks.in !== null && marks.out !== null && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    title="Move the picked line to the marks"
+                    onClick={() => {
+                      const x = lines.find((l) => l.id === picked)
+                      if (x) void save(x, { t_in: marks.in!, t_out: marks.out! })
+                    }}
+                  >
+                    <Crosshair className="mr-1 h-3.5 w-3.5" /> Set picked to marks
+                  </Button>
+                )}
+                <Button size="sm" onClick={() => void add()} disabled={busy || marks.in === null || marks.out === null} title="Add a line for the marked stretch (Enter)">
+                  <Plus className="mr-1 h-3.5 w-3.5" /> Add line
+                </Button>
+              </div>
+            ) : null
+          }
+        />
+        <p className="mt-1.5 text-[11px] text-text-tertiary">
+          Space plays · I / O mark In and Out · ←/→ a frame (Shift: ten) · Shift-drag on the bar marks a stretch · Enter adds the line
+        </p>
+        {error && <p className="mt-2 text-sm text-status-error">{error}</p>}
+
+        <datalist id="adr-characters">{(list?.characters ?? []).map((c) => <option key={c} value={c} />)}</datalist>
+        <datalist id="adr-actors">{(list?.actors ?? []).map((c) => <option key={c} value={c} />)}</datalist>
+
+        <div className="mt-4 overflow-x-auto rounded-xl border border-border">
+          <table className="w-full min-w-[1200px] border-collapse text-left">
+            <thead className="bg-bg-secondary text-[11px] uppercase tracking-wide text-text-tertiary">
+              <tr>
+                <th className="w-[8.5rem] px-2 py-2" />
+                <th className="w-20 px-2 py-2">#</th>
+                <th className="w-28 px-2 py-2">TC In</th>
+                <th className="w-28 px-2 py-2">TC Out</th>
+                <th className="w-14 px-2 py-2">Dur</th>
+                <th className="w-40 px-2 py-2">Character</th>
+                <th className="w-40 px-2 py-2">Actor</th>
+                <th className="px-2 py-2">Line</th>
+                <th className="w-32 px-2 py-2">Reason</th>
+                <th className="w-44 px-2 py-2">Scene</th>
+                <th className="w-28 px-2 py-2">Status</th>
+                <th className="w-24 px-2 py-2">Priority</th>
+                <th className="w-56 px-2 py-2">Notes</th>
+                <th className="w-9" />
+              </tr>
+            </thead>
+            <tbody>
+              {isLoading && (
+                <tr><td colSpan={14} className="px-3 py-6 text-sm text-text-tertiary">Loading…</td></tr>
+              )}
+              {!isLoading && !lines.length && (
+                <tr>
+                  <td colSpan={14} className="px-3 py-8 text-center text-sm text-text-tertiary">
+                    No lines yet. Mark a stretch of the cut above (I and O), then Add line.
+                  </td>
+                </tr>
+              )}
+              {lines.map((x, i) => {
+                const st = STATUS_LABEL[x.status] ?? STATUS_LABEL.to_record
+                return (
+                  <tr
+                    key={x.id}
+                    data-adr-row={x.id}
+                    data-collab-row={x.id}
+                    onClick={(e) => {
+                      const t = e.target as HTMLElement
+                      if (t.closest('button, a, input, textarea, select')) {
+                        setPicked(x.id)
+                        return
+                      }
+                      ;(document.activeElement as HTMLElement | null)?.blur?.()
+                      pick(x.id)
+                    }}
+                    onDoubleClick={(e) => {
+                      if (!(e.target as HTMLElement).closest('input, textarea, select, button, a')) open(i)
+                    }}
+                    className={cn(
+                      'border-t border-border align-top hover:bg-white/[0.04]',
+                      picked === x.id && 'bg-white/[0.07] shadow-[inset_2px_0_0_var(--accent,#6366f1)] hover:bg-white/[0.07]',
+                      x.status === 'omit' && 'text-text-tertiary',
+                    )}
+                  >
+                    <td className="px-2 py-1.5">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          setPicked(x.id)
+                          open(i, e.currentTarget)
+                        }}
+                        aria-label={`Preview ${x.number}`}
+                        title="Preview (or pick the row and press Space)"
+                        className="group relative block aspect-video w-[7.5rem] overflow-hidden rounded-md bg-black/40"
+                      >
+                        <VfxThumb assetId={assetId} versionId={versionId} seconds={x.thumb_t ?? Math.min(x.t_out, x.t_in + 0.5)} className="h-full w-full" />
+                        <span className="absolute inset-0 flex items-center justify-center bg-black/0 group-hover:bg-black/40">
+                          <Play className="h-4 w-4 text-white opacity-0 drop-shadow group-hover:opacity-100" />
+                        </span>
+                      </button>
+                    </td>
+                    <td className={cell}><Field value={x.number} disabled={!canEdit} mono onSave={(v) => save(x, { number: v })} /></td>
+                    <td className="px-2 py-2 font-mono text-xs text-text-secondary">{tc(x.t_in)}</td>
+                    <td className="px-2 py-2 font-mono text-xs text-text-secondary">{tc(x.t_out)}</td>
+                    <td className="px-2 py-2 font-mono text-xs text-text-tertiary">{(x.t_out - x.t_in).toFixed(1)}s</td>
+                    <td className={cell}><Field value={x.character} list="adr-characters" placeholder="CHARACTER" disabled={!canEdit} onSave={(v) => save(x, { character: v })} /></td>
+                    <td className={cell}><Field value={x.actor} list="adr-actors" placeholder={list?.cast[x.character] || 'Actor'} disabled={!canEdit} onSave={(v) => save(x, { actor: v })} /></td>
+                    <td className={cell}><Field value={x.line} placeholder="The line, as it should be said" disabled={!canEdit} long onSave={(v) => save(x, { line: v })} /></td>
+                    <td className={cell}>
+                      {canEdit ? (
+                        <select value={x.reason} onChange={(e) => save(x, { reason: e.target.value })} className={sel}>
+                          {['', ...(list?.reasons ?? [])].map((r) => <option key={r} value={r}>{REASON_LABEL[r] ?? r}</option>)}
+                        </select>
+                      ) : <span className="px-1.5 text-sm">{REASON_LABEL[x.reason] ?? x.reason}</span>}
+                    </td>
+                    <td className={cell}><Field value={x.scene} placeholder="Scene" disabled={!canEdit} onSave={(v) => save(x, { scene: v })} /></td>
+                    <td className={cell}>
+                      {canEdit ? (
+                        <select value={x.status} onChange={(e) => save(x, { status: e.target.value })} className={cn('w-full rounded-full border-0 px-2.5 py-1 text-xs outline-none', st.className)}>
+                          {(list?.statuses ?? Object.keys(STATUS_LABEL)).map((s) => <option key={s} value={s} className="bg-bg-elevated text-text-primary">{STATUS_LABEL[s]?.label ?? s}</option>)}
+                        </select>
+                      ) : <span className={cn('rounded-full px-2.5 py-1 text-xs', st.className)}>{st.label}</span>}
+                    </td>
+                    <td className={cell}>
+                      {canEdit ? (
+                        <select value={x.priority} onChange={(e) => save(x, { priority: e.target.value })} className={cn(sel, x.priority === 'high' && 'text-amber-300')}>
+                          {(list?.priorities ?? Object.keys(PRIORITY_LABEL)).map((p) => <option key={p} value={p}>{PRIORITY_LABEL[p] ?? p}</option>)}
+                        </select>
+                      ) : <span className="px-1.5 text-sm">{PRIORITY_LABEL[x.priority] ?? x.priority}</span>}
+                    </td>
+                    <td className={cell}><Field value={x.notes} placeholder="Notes" disabled={!canEdit} long onSave={(v) => save(x, { notes: v })} /></td>
+                    <td className="px-1 py-1.5">
+                      {canEdit && (
+                        <DropdownMenu.Root>
+                          <DropdownMenu.Trigger asChild>
+                            <button type="button" aria-label={`${x.number} menu`} className="inline-flex h-7 w-7 items-center justify-center rounded-md text-text-tertiary hover:bg-bg-hover hover:text-text-primary">
+                              <MoreHorizontal className="h-3.5 w-3.5" />
+                            </button>
+                          </DropdownMenu.Trigger>
+                          <DropdownMenu.Portal>
+                            <DropdownMenu.Content align="end" sideOffset={4} className="z-50 min-w-[200px] rounded-lg border border-border bg-bg-elevated p-1 shadow-xl">
+                              <DropdownMenu.Item
+                                disabled={marks.in === null || marks.out === null}
+                                onSelect={() => void save(x, { t_in: marks.in!, t_out: marks.out! })}
+                                className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 text-sm text-text-primary outline-none data-[disabled]:opacity-40 data-[highlighted]:bg-bg-hover"
+                              >
+                                <Crosshair className="h-3.5 w-3.5" /> Set to the marks
+                              </DropdownMenu.Item>
+                              <DropdownMenu.Item
+                                onSelect={() => void remove(x)}
+                                className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 text-sm text-status-error outline-none data-[highlighted]:bg-bg-hover"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" /> Delete
+                              </DropdownMenu.Item>
+                            </DropdownMenu.Content>
+                          </DropdownMenu.Portal>
+                        </DropdownMenu.Root>
+                      )}
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {previewLine && (
+        <ShotPreview
+          assetId={assetId}
+          versionId={versionId}
+          fps={fps}
+          simple
+          pad={2}
+          note={`${previewLine.character || 'ADR'} · ${tc(previewLine.t_in)} – ${tc(previewLine.t_out)}`}
+          origin={origin}
+          shot={{
+            key: previewLine.id,
+            title: `${previewLine.number}${previewLine.character ? ` · ${previewLine.character}` : ''}`,
+            subtitle: previewLine.line,
+            start: previewLine.t_in + 0.5 / fps,
+            end: previewLine.t_out,
+          }}
+          recordIn={(base?.startFrames ?? 0) + Math.round(previewLine.t_in * fps)}
+          onPickFrame={canEdit ? (t) => void save(previewLine, { thumb_t: Number(t.toFixed(3)) }) : undefined}
+          pickLabel="Use as the line’s thumbnail"
+          onPrev={preview! > 0 ? () => setPreview(preview! - 1) : undefined}
+          onNext={preview! < lines.length - 1 ? () => setPreview(preview! + 1) : undefined}
+          onClose={() => setPreview(null)}
+        />
+      )}
+    </div>
+  )
+}
+
+function Field({
+  value, list, placeholder, disabled, mono, long, onSave,
+}: {
+  value: string
+  list?: string
+  placeholder?: string
+  disabled?: boolean
+  mono?: boolean
+  long?: boolean
+  onSave: (v: string) => void
+}) {
+  const [draft, setDraft] = React.useState(value)
+  const [seen, setSeen] = React.useState(value)
+  if (value !== seen) {
+    setSeen(value)
+    setDraft(value)
+  }
+  if (disabled) {
+    return <div className={cn('px-1.5 py-1 text-sm text-text-primary', mono && 'font-mono text-xs', long && 'whitespace-pre-wrap')}>{value || <span className="text-text-tertiary">—</span>}</div>
+  }
+  const cls = cn(
+    'w-full rounded-md border border-transparent bg-transparent px-1.5 py-1 text-sm text-text-primary outline-none placeholder:text-text-tertiary/60 hover:border-border focus:border-border focus:bg-bg-secondary',
+    mono && 'font-mono text-xs',
+  )
+  const done = () => {
+    if (draft.trim() !== value) onSave(draft.trim())
+  }
+  if (long) {
+    return (
+      <textarea
+        value={draft}
+        rows={1}
+        placeholder={placeholder}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={done}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault()
+            ;(e.target as HTMLTextAreaElement).blur()
+          }
+          if (e.key === 'Escape') {
+            setDraft(value)
+            ;(e.target as HTMLTextAreaElement).blur()
+          }
+        }}
+        className={cn(cls, '[field-sizing:content] min-h-[1.9rem] resize-none')}
+      />
+    )
+  }
+  return (
+    <input
+      value={draft}
+      list={list}
+      placeholder={placeholder}
+      autoComplete="off"
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={done}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
+        if (e.key === 'Escape') {
+          setDraft(value)
+          ;(e.target as HTMLInputElement).blur()
+        }
+      }}
+      className={cls}
+    />
+  )
+}

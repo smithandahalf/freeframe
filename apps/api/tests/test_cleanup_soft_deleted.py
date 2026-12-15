@@ -473,6 +473,7 @@ def test_gc_covers_all_inbound_fks_to_purged_tables():
         ("chat_channels", "project_id"),
         ("continuity_docs", "asset_id"), ("continuity_docs", "project_id"), ("continuity_docs", "version_id"),
         ("continuity_versions", "asset_id"), ("continuity_versions", "project_id"), ("continuity_versions", "version_id"),
+        ("adr_lines", "asset_id"), ("adr_lines", "project_id"),
         ("tracker_links", "project_id"), ("tracker_links", "asset_id"), ("tracker_changes", "project_id"),
     }
 
