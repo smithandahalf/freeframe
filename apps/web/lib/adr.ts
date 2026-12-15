@@ -20,6 +20,8 @@ export interface AdrLine {
   priority: string
   notes: string
   thumb_t: number | null
+  /** Set when a recut couldn't place the line ("Not found in the new cut…"). */
+  check?: string
 }
 
 export interface AdrList {

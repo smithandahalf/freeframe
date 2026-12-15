@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Optional
 
 from sqlalchemy import DateTime, Float, ForeignKey, Integer, String, Text, func
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 try:
@@ -41,6 +41,11 @@ class AdrLine(Base):
     #: high / normal / low
     priority: Mapped[str] = mapped_column(String(10), nullable=False, default="normal")
     notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: The clip and source frame under its In and Out, from the cut's AAF:
+    #: how it's found again after a recut (services/adr_follow.py).
+    anchor: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
+    #: Set when a recut couldn't place it ("Not found in the new cut").
+    check: Mapped[str] = mapped_column(String(200), nullable=False, default="")
     #: The thumbnail's time when one was picked.
     thumb_t: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     created_by: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)

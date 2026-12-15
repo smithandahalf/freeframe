@@ -279,7 +279,19 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
                       </button>
                     </td>
                     <td className={cell}><Field value={x.number} disabled={!canEdit} mono onSave={(v) => save(x, { number: v })} /></td>
-                    <td className="px-2 py-2 font-mono text-xs text-text-secondary">{tc(x.t_in)}</td>
+                    <td className="px-2 py-2 font-mono text-xs text-text-secondary">
+                      {tc(x.t_in)}
+                      {x.check && (
+                        <span className="mt-1 flex items-start gap-1 font-sans text-[11px] text-amber-300">
+                          <span title={x.check}>⚠ {x.check}</span>
+                          {canEdit && (
+                            <button type="button" onClick={() => void save(x, { check: '' })} className="shrink-0 underline hover:text-amber-200" title="Mark it checked">
+                              OK
+                            </button>
+                          )}
+                        </span>
+                      )}
+                    </td>
                     <td className="px-2 py-2 font-mono text-xs text-text-secondary">{tc(x.t_out)}</td>
                     <td className="px-2 py-2 font-mono text-xs text-text-tertiary">{(x.t_out - x.t_in).toFixed(1)}s</td>
                     <td className={cell}><Field value={x.character} list="adr-characters" placeholder="CHARACTER" disabled={!canEdit} onSave={(v) => save(x, { character: v })} /></td>
