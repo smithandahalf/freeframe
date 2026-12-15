@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Picture sync can be set by hand on any cut, older ones included: Set by hand, then − / + frames and Save.
 - VFX quick look: First frame and Last frame buttons (I and O) to land on the shot's ends.
 
+### Changed (picture sync)
+
+- The picture sync check looks at real picture cuts read from the AAF (where the top clip changes), not at VFX label starts, which don't always sit on a cut and could read as frames late. It checks 12 cuts and looks up to 5 frames either side.
+
 ### Fixed (updates)
 
 - After Update now, the code folders an update created (new tools, pages) go back to the repo folder's owner along with the files, so running ./nas-update.sh by hand afterwards no longer stops with "Permission denied".

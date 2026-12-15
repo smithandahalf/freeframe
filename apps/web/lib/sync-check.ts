@@ -18,7 +18,7 @@ export interface SyncResult {
 
 const W = 48
 const H = 27
-const SPAN = 3
+const SPAN = 5
 
 function seek(v: HTMLVideoElement, t: number): Promise<void> {
   return new Promise((resolve) => {

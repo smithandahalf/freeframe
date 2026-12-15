@@ -478,7 +478,9 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
             <PictureSync
               assetId={mediaAsset}
               versionId={mediaVersion}
-              cuts={(list?.shots ?? []).map((x) => frameToSeconds(x.record_in, imp, sourceBase))}
+              // Real picture cuts from the AAF (fork); VFX labels don't always
+              // sit on a cut. Older imports without them use the shot starts.
+              cuts={(imp.cut_points?.length ? imp.cut_points : (list?.shots ?? []).map((x) => x.record_in)).map((f) => frameToSeconds(f, imp, sourceBase))}
               fps={sourceBase?.fps || fps}
               offset={imp.frame_offset ?? null}
               canEdit={cutId ? role === 'owner' || role === 'editor' : canEdit}
