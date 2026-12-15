@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - The Mac app is now called Review, with its own icon (Review.dmg; artifact Review-mac).
+- Quick looks (VFX, music, continuity, links, and the project quick look): hover the playbar to see that frame in a small preview above it (with its record timecode on shot previews); press and drag to scrub the picture.
+- Title designer: about 80 fonts (sans, condensed, serif, typewriter, script) instead of 15, and Shuffle picks from wider sizes, from understated to bold. Size sliders go larger.
 - Title designer: credits highlight on hover and stay highlighted (with an accent edge) when picked; ↑/↓ move between them, Escape lets go. The crawl button now says "Use for end crawl" / "End crawl uses this".
 - Title designer: "Adjust on frame" on the preview: drag the title to move it, its corner to size it, the knob to turn it (Shift: 15° steps; double-click to level). A Turn slider joins the look's settings. Also on tracker links with the title designer.
 - Chat and Sound effects: the same view buttons in the same place and order everywhere (corner pop-up, window, full page, hide), with the current one lit.
@@ -515,6 +517,7 @@ Thank you to @jdanna, @Lennart-Pingpong and @sb123sb123 for the pull requests in
 
 ### Fixed
 
+- Title fonts load one family at a time, so one font without some weights can't stop the others loading.
 - Title designer lag: the card redraws at most once per screen refresh, fonts are only waited for when they change, and a slider drag is one undo step.
 - Chat/Sounds window: a resize could jump back to the old size, and the title bar could stick to the pointer after a drag was let go outside the window.
 - Sound effects: no blue focus box on a sound after Space; lengths just under a minute show as 1:00, not 0:60.0.

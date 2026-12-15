@@ -435,7 +435,7 @@ export function LookEditor({
         <input type="color" value={look.color} onChange={(e) => onChange({ color: e.target.value })} className="h-7 w-9 rounded border border-border bg-transparent" />
       </div>
       <div className={row}>
-        Size <input type="range" min={16} max={160} value={look.size} onChange={(e) => onChange({ size: num(e.target.value, 16, 160) })} className="flex-1 accent-[var(--accent)]" />
+        Size <input type="range" min={16} max={240} value={look.size} onChange={(e) => onChange({ size: num(e.target.value, 16, 240) })} className="flex-1 accent-[var(--accent)]" />
         Spacing <input type="range" min={-5} max={40} value={Math.round(look.tracking * 100)} onChange={(e) => onChange({ tracking: Number(e.target.value) / 100 })} className="flex-1 accent-[var(--accent)]" />
         <label className="flex items-center gap-1"><input type="checkbox" checked={look.upper} onChange={(e) => onChange({ upper: e.target.checked })} className="accent-[var(--accent)]" /> CAPS</label>
       </div>
@@ -448,7 +448,7 @@ export function LookEditor({
         <label className="flex items-center gap-1"><input type="checkbox" checked={look.role_upper} onChange={(e) => onChange({ role_upper: e.target.checked })} className="accent-[var(--accent)]" /> CAPS</label>
       </div>
       <div className={row}>
-        Size <input type="range" min={10} max={80} value={look.role_size} onChange={(e) => onChange({ role_size: num(e.target.value, 10, 80) })} className="flex-1 accent-[var(--accent)]" />
+        Size <input type="range" min={10} max={100} value={look.role_size} onChange={(e) => onChange({ role_size: num(e.target.value, 10, 100) })} className="flex-1 accent-[var(--accent)]" />
         <select value={look.stack} onChange={(e) => onChange({ stack: e.target.value as Look['stack'] })} className="rounded-md border border-border bg-bg-tertiary px-1 py-1">
           <option value="role_above">Role above names</option>
           <option value="inline">Role and name on one line</option>
