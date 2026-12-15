@@ -115,3 +115,29 @@ def test_no_embedded_timecode_is_remembered_as_none():
          patch("apps.api.routers.comments._probe_source_timecode", return_value=None):
         out = fr.get_source_timecode(A, V, db=MagicMock(), current_user=MagicMock())
     assert out["start_tc"] is None and list(store.values()) == [""]
+
+
+def test_a_failed_read_is_tried_again_soon_not_remembered_for_a_month():
+    asset, mf = _ready()
+    mf.fps = 25
+    mf.s3_key_raw = "raw/x.mov"
+    store = {}
+    expiry = {}
+
+    class R:
+        def get(self, k):
+            return store.get(k)
+
+        def set(self, k, v, ex=None):
+            store[k] = v
+            expiry[k] = ex
+
+    def probe(media_file, spec, status=None, timeout=15):
+        status["failed"] = True
+        return None
+
+    with patch.object(fr, "_ready_media_file", return_value=(asset, mf)), \
+         patch("apps.api.services.redis_service.get_redis", return_value=R()), \
+         patch("apps.api.routers.comments._probe_source_timecode", side_effect=probe):
+        fr.get_source_timecode(A, V, db=MagicMock(), current_user=MagicMock())
+    assert list(expiry.values()) == [300]

@@ -1125,6 +1125,13 @@ def stack_assets(
 
         stack_onto(db, src.id, target.id)
         src.deleted_at = datetime.now(timezone.utc)
+    # The newest cut on top names the stack (fork).
+    db.flush()
+    from ..services.asset_names import name_from_file, newest_file_name
+
+    newest = newest_file_name(db, target.id)
+    if newest:
+        target.name = name_from_file(newest)
     db.commit()
     return {"status": "ok"}
 
@@ -1178,5 +1185,13 @@ def unstack_version(
 
     unstack_from(db, version.id, target.id, new_asset.id, was_newest)
 
+    # Each side is named after its own newest file (fork).
+    db.flush()
+    from ..services.asset_names import name_from_file, newest_file_name
+
+    for a in (new_asset, target):
+        newest = newest_file_name(db, a.id)
+        if newest:
+            a.name = name_from_file(newest)
     db.commit()
     return {"status": "ok", "new_asset_id": str(new_asset.id)}

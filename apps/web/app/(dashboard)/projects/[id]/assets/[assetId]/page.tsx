@@ -460,6 +460,21 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
   // name its version counts for whichever is processing).
   const transcodePct =
     transcode && (!transcode.versionId || transcode.versionId === currentVersion?.id) ? transcode.percent : null
+  // What stage the file is at, for the waiting screen (fork): sending it from
+  // this browser, the server making it playable, then finishing off.
+  const myUpload = uploadFiles.find(
+    (f) => (f.versionId && f.versionId === currentVersion?.id) || (!f.versionId && !!asset?.id && f.assetId === asset.id),
+  )
+  const stage: { label: string; pct: number | null; note?: string } =
+    currentVersion?.processing_status === 'uploading' || myUpload?.status === 'uploading' || myUpload?.status === 'starting'
+      ? myUpload && (myUpload.status === 'uploading' || myUpload.status === 'starting')
+        ? { label: 'Uploading asset', pct: Math.round(myUpload.progress) }
+        : { label: 'Uploading asset', pct: null, note: 'It’s being sent from another window or computer.' }
+      : transcode?.finalizing && transcodePct !== null
+        ? { label: 'Finalizing asset', pct: transcodePct }
+        : transcodePct !== null
+          ? { label: 'Processing asset', pct: transcodePct }
+          : { label: 'Processing asset', pct: null, note: 'This may take a few minutes depending on file size.' }
 
   const renderMediaViewer = () => {
     if (!currentVersion || !versionReady) {
@@ -473,21 +488,18 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
                 </div>
                 <div>
                   <p className="text-sm font-medium text-text-primary">
-                    {transcodePct !== null
-                      ? `${transcode?.finalizing ? 'Finishing' : 'Processing'} asset · ${transcodePct}%`
-                      : 'Processing asset'}
+                    {stage.label}
+                    {stage.pct !== null && <span className="ml-1.5 tabular-nums text-text-secondary">{stage.pct}%</span>}
                   </p>
-                  {transcodePct !== null ? (
+                  {stage.pct !== null ? (
                     <div className="mx-auto mt-3 h-1.5 w-56 overflow-hidden rounded-full bg-white/10">
                       <div
                         className="h-full rounded-full bg-accent transition-[width] duration-500"
-                        style={{ width: `${transcodePct}%` }}
+                        style={{ width: `${stage.pct}%` }}
                       />
                     </div>
                   ) : (
-                    <p className="text-xs text-text-tertiary mt-1">
-                      This may take a few minutes depending on file size.
-                    </p>
+                    <p className="text-xs text-text-tertiary mt-1">{stage.note}</p>
                   )}
                 </div>
               </>

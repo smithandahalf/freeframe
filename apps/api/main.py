@@ -17,6 +17,7 @@ from .services.s3_service import run_startup_bucket_setup
 from .services.email_service import mail_is_configured
 from .middleware.global_rate_limit import GlobalRateLimitMiddleware
 from .middleware.setup_guard import SetupGuardMiddleware
+from .middleware.presign_host import PresignHostMiddleware
 
 
 # Paths whose next segment is a credential: an invite token sets the account's
@@ -182,6 +183,7 @@ async def redis_unavailable(request: Request, exc: redis.exceptions.RedisError):
     )
 
 
+app.add_middleware(PresignHostMiddleware)
 app.add_middleware(collab.CollabMiddleware)
 app.add_middleware(GlobalRateLimitMiddleware)
 app.add_middleware(SetupGuardMiddleware)

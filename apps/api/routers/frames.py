@@ -83,7 +83,9 @@ def source_timecode(db, asset, media_file) -> dict:
     fps = media_file.fps
     if asset.asset_type != AssetType.video:
         return {"start_tc": None, "fps": fps, "drop_frame": False}
-    key = f"start_tc:{media_file.version_id}"
+    # v2: answers cached under the old key could be a failed read remembered
+    # as "no timecode" (fork); everything is read again once.
+    key = f"start_tc2:{media_file.version_id}"
     try:
         r = get_redis()
         cached = r.get(key)
@@ -93,10 +95,14 @@ def source_timecode(db, asset, media_file) -> dict:
         spec = comment_export.snap_fps(fps or 24) or comment_export.snap_fps(24)
         probe = SimpleNamespace(id=media_file.id, s3_key_raw=media_file.s3_key_raw)
         db.commit()  # don't hold the read transaction across the probe
-        tc = _probe_source_timecode(probe, spec) or ""
+        status: dict = {}
+        # A big master (an 8 GB longplay) can take a while to open over the
+        # network: give it a minute. A read that failed is tried again in five
+        # minutes rather than remembered as "no timecode" for a month.
+        tc = _probe_source_timecode(probe, spec, status, timeout=60) or ""
         if r is not None:
             try:
-                r.set(key, tc, ex=30 * 86400)
+                r.set(key, tc, ex=300 if status.get("failed") else 30 * 86400)
             except Exception:  # noqa: BLE001
                 pass
     else:

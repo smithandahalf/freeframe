@@ -53,6 +53,11 @@ class Settings(BaseSettings):
     s3_secret_key: str = "minioadmin"
     s3_region: str = "us-east-1"
     s3_public_endpoint: str | None = None  # External URL for presigned URLs (e.g. http://localhost:9000 when S3_ENDPOINT is http://minio:9000)
+    # Another storage address for pages opened at another address (fork), as
+    # "host=https://storage-url", comma-separated: e.g. a Tailscale address
+    # for the app gets uploads and downloads over Tailscale, while the public
+    # address keeps S3_PUBLIC_ENDPOINT.
+    s3_public_endpoints_by_host: str = ""
     # Storage class for media: uploaded originals and every transcoder output.
     # Sent when the object is created (CreateMultipartUpload for an original),
     # never by the browser. Unset sends no class, so the bucket default applies;

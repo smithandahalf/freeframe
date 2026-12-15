@@ -12,10 +12,11 @@
  */
 import * as React from 'react'
 import Link from 'next/link'
+import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
 import { useSearchParams } from 'next/navigation'
 import useSWR from 'swr'
 import * as Popover from '@radix-ui/react-popover'
-import { ArrowLeft, ChevronDown, History, Loader2, Printer, Sparkles } from 'lucide-react'
+import { ChevronDown, History, Loader2, Printer, Sparkles } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import { effectiveProjectRole } from '@/lib/project-role'
 import { useAuthStore } from '@/stores/auth-store'
@@ -33,6 +34,7 @@ type Member = { user_id: string; role: string }
 
 export default function ContinuityPage({ params }: { params: Promise<{ id: string; assetId: string }> }) {
   const { id: projectId, assetId } = React.use(params)
+  useTrackerCrumbs(projectId)
   const historyId = useSearchParams().get('history')
   const { user, isSuperAdmin } = useAuthStore()
   const { data: members } = useSWR<Member[]>(`/projects/${projectId}/members`, (k: string) => api.get<Member[]>(k))
@@ -94,9 +96,6 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
     <div className="absolute inset-0 flex flex-col bg-bg-primary print:static print:block">
       <div className="mx-auto flex min-h-0 w-full max-w-[1500px] flex-1 flex-col px-4 py-5 sm:px-6 print:block">
         <div className="mb-3 flex flex-wrap items-center gap-2 print:hidden">
-          <Link href={viewer} className="inline-flex items-center gap-1.5 text-sm text-text-secondary hover:text-text-primary">
-            <ArrowLeft className="h-4 w-4" /> Back to video
-          </Link>
           <div className="flex-1" />
           <PresenceBar people={people} />
           {history && history.length > 0 && (
@@ -157,7 +156,7 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
         </div>
 
         <h1 className="text-lg font-semibold text-text-primary print:text-black">Continuity</h1>
-        {doc && <ContinuitySummary doc={doc} name={asset?.name} />}
+        {doc && <ContinuitySummary doc={doc} name={asset?.name ? <Link href={viewer} title="Open the cut" className="text-text-secondary hover:text-accent hover:underline print:text-black">{asset.name}</Link> : undefined} />}
         {historyId && <p className="mt-2 text-sm text-amber-300 print:hidden">An earlier version&apos;s continuity: read only.</p>}
         {doc?.compared_to && !historyId && (
           <p className="mt-1 text-xs text-text-tertiary print:hidden">
