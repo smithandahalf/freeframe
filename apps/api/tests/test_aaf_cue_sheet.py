@@ -93,3 +93,22 @@ def test_vfx_shots_from_the_chosen_label_track_in_order():
         ("DDD_008_010", 2, 102000),
     ]
     assert rows[0]["label"] == "DDD_001_010\nsky replacement"
+
+
+def test_label_track_is_the_one_with_shot_ids():
+    """Captions on picture tracks (dialogue, scene notes) don't make them label
+    tracks when another track carries the VFX IDs (fork)."""
+    tracks = [{"name": f"V{i}", "kind": "picture", "muted": False, "clips": 10} for i in (1, 6, 7)]
+    shots = [
+        {"track": "V7", "text": "DDD_001_010", "in": 0, "out": 1},
+        {"track": "V7", "text": "DDD_004_010", "in": 2, "out": 3},
+        {"track": "V6", "text": "MERKE: Honey, it's just me", "in": 4, "out": 5},
+        {"track": "V1", "text": "EXT SCHOOL:\nLIGHTNING HITS", "in": 6, "out": 7},
+    ]
+    assert aaf.default_vfx_tracks(tracks, shots) == ["V7"]
+    assert aaf.VFX_ID.match("AB-012-020A") and aaf.VFX_ID.match("SH0420") and not aaf.VFX_ID.match("HOUSE GLOWS")
+
+
+def test_stacked_video_tracks_gaps():
+    """Avid's stacked video tracks: 'show the layer below' pieces are gaps."""
+    assert "ScopeReference" in aaf.GAPS and "Filler" in aaf.GAPS

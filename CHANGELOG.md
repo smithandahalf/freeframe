@@ -16,6 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The top bar is 48px, as the rail's logo block, so their bottom lines meet. With rounded panels on, the logo sits level with the top bar's card and loses its divider, and the first rail icon lines up with the page card below.
 - Tracks: when the only video track is the VFX label track, Picture for pulls says to export the AAF with the picture tracks too, instead of "None in this AAF".
 
+### Fixed (AAF import)
+
+- AAFs where Avid stacks all the video tracks into one (they showed as a single empty "V10" with 0 clips) are read layer by layer as V1, V2… with their clips and VFX labels, so the VFX tracker, pulls and the conform check see the picture.
+- The VFX label track is picked by its labels looking like shot IDs (DDD_001_010), so dialogue or scene captions laid on other video tracks don't turn those tracks into label tracks.
+
 ### Changed (sounds)
 
 - Describing sounds with Claude uses Claude Haiku (AI_SFX_MODEL; the main AI_MODEL is unchanged) and numbers the sounds in each request: the whole library costs about a dollar instead of about $25.
