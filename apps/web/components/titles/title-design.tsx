@@ -256,7 +256,7 @@ function FrameHandles({ look, box, onLook }: { look: Look; box: CardBox; onLook:
     const r = root.current!.getBoundingClientRect()
     return { ax: r.left + (look.x / 100) * r.width, ay: r.top + (look.y / 100) * r.height, r }
   }
-  const start = (kind: 'move' | 'size' | 'turn') => (e: React.PointerEvent) => {
+  const start = (kind: 'move' | 'size' | 'turn', e: React.PointerEvent) => {
     e.stopPropagation()
     e.preventDefault()
     ;(e.target as Element).setPointerCapture(e.pointerId)
@@ -295,7 +295,7 @@ function FrameHandles({ look, box, onLook }: { look: Look; box: CardBox; onLook:
   return (
     <div ref={root} className="absolute inset-0" onPointerMove={move} onPointerUp={end} onPointerCancel={end}>
       <div
-        onPointerDown={start('move')}
+        onPointerDown={(e) => start('move', e)}
         onDoubleClick={() => onLook({ rotate: 0 })}
         title="Drag to move · double-click to level"
         className="absolute cursor-move rounded-sm border border-dashed border-white/80 bg-white/[0.03] shadow-[0_0_0_1px_rgba(0,0,0,0.5)]"
@@ -306,13 +306,13 @@ function FrameHandles({ look, box, onLook }: { look: Look; box: CardBox; onLook:
         }}
       >
         <span
-          onPointerDown={start('size')}
+          onPointerDown={(e) => start('size', e)}
           title="Drag to size"
           className="absolute -bottom-1.5 -right-1.5 h-3 w-3 cursor-nwse-resize rounded-sm border border-black/50 bg-white"
         />
         <span className="absolute -top-6 left-1/2 h-5 w-px -translate-x-1/2 bg-white/70" />
         <span
-          onPointerDown={start('turn')}
+          onPointerDown={(e) => start('turn', e)}
           title="Drag to turn (Shift: 15° steps) · double-click the box to level"
           className="absolute -top-8 left-1/2 h-3.5 w-3.5 -translate-x-1/2 cursor-grab rounded-full border border-black/50 bg-white"
         />
