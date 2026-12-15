@@ -7,6 +7,7 @@
  */
 import * as React from "react";
 import { useParams, useSearchParams } from "next/navigation";
+import { useTrackerCrumbs } from "@/components/editorial/use-tracker-crumbs";
 import useSWR from "swr";
 import Link from "next/link";
 import * as Dialog from "@radix-ui/react-dialog";
@@ -257,6 +258,7 @@ function ViewEditor({
 export default function SavedViewsPage() {
   const params = useParams<{ id: string }>();
   const projectId = params.id;
+  useTrackerCrumbs(projectId); // Projects › {project} (fork)
   const { data: project } = useSWR<Project>(`/projects/${projectId}`, (k: string) => api.get<Project>(k));
   const { data: views, isLoading, mutate } = useSWR<Collection[]>(`/projects/${projectId}/collections`, (k: string) => api.get<Collection[]>(k));
   const { data: fields } = useSWR<MetadataField[]>(`/projects/${projectId}/metadata-fields`, (k: string) => api.get<MetadataField[]>(k));

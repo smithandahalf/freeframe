@@ -8,6 +8,7 @@
  */
 import * as React from "react";
 import { useParams } from "next/navigation";
+import { useTrackerCrumbs } from "@/components/editorial/use-tracker-crumbs";
 import useSWR from "swr";
 import * as Dialog from "@radix-ui/react-dialog";
 import { Check, Copy, Loader2, Settings2, UserPlus, X } from "lucide-react";
@@ -195,6 +196,7 @@ function GuestLinkDialog({ projectId }: { projectId: string }) {
 
 export default function LiveRoomPage() {
   const { id: projectId } = useParams<{ id: string }>();
+  useTrackerCrumbs(projectId); // Projects › {project} › Live (fork)
   const { data: project } = useSWR<Project>(`/projects/${projectId}`, (k: string) => api.get<Project>(k));
   // The token lasts 12 hours; no refetch on focus so a tab switch doesn't
   // tear down every connection for a fresh one.

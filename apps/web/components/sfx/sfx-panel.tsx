@@ -13,6 +13,7 @@ import {
   AudioLines, Download, FolderOpen, GripVertical, Pause, Play, RefreshCw, Repeat, Search, Star, X, Volume2, VolumeX, Scissors, Square, ListMusic, Plus, Sparkles,
 } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
+import { useBreadcrumbStore } from '@/stores/breadcrumb-store'
 import { apiHref, fileHref, fileName, format, length, macRoot, setMacRoot, type SfxCollection, type SfxItem, type SfxStatus } from '@/lib/sfx'
 import { cn } from '@/lib/utils'
 import { DockButton } from '@/components/dock/dock-button'
@@ -74,6 +75,24 @@ export function SfxPanel({ compact = false }: {
       ['running', 'queued', 'stopping'].includes(s?.scan?.state ?? '') || ['running', 'queued'].includes(s?.describe?.state ?? '') ? 2000 : 0,
   })
   const { data: collections, mutate: mutateCollections } = useSWR<SfxCollection[]>('/sfx/collections', (k: string) => api.get<SfxCollection[]>(k))
+
+  // The top bar's path on the full page (fork): Sound effects › where you are.
+  const setExtraCrumbs = useBreadcrumbStore((s) => s.setExtraCrumbs)
+  const here = like
+    ? `More like ${like.name}`
+    : collection
+      ? collections?.find((c) => c.id === collection)?.name ?? 'Collection'
+      : favorites
+        ? 'Favourites'
+        : library
+          ? [status?.libraries.find((l) => l.key === library)?.name ?? library, category].filter(Boolean).join(' › ')
+          : category
+  const crumbs = [here, query ? `“${query}”` : null].filter((x): x is string => !!x).join(' › ')
+  React.useEffect(() => {
+    if (compact) return
+    setExtraCrumbs(crumbs ? [{ label: crumbs }] : [])
+    return () => setExtraCrumbs([])
+  }, [compact, crumbs, setExtraCrumbs])
   const newCollection = async (fileIds: string[] = []) => {
     const name = window.prompt('Name the collection', 'New collection')
     if (!name?.trim()) return null

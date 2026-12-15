@@ -3,6 +3,7 @@
 /** A project's screenplays (fork): open, start a new one, import Fountain or
  *  Final Draft, delete. */
 import * as React from 'react'
+import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import useSWR from 'swr'
@@ -22,6 +23,7 @@ type Member = { user_id: string; role: string }
 
 export default function ScriptsPage({ params }: { params: Promise<{ id: string }> }) {
   const { id: projectId } = React.use(params)
+  useTrackerCrumbs(projectId) // Projects › {project} › … (fork)
   const router = useRouter()
   const { user, isSuperAdmin } = useAuthStore()
   const { data: members } = useSWR<Member[]>(`/projects/${projectId}/members`, (k: string) => api.get<Member[]>(k))
