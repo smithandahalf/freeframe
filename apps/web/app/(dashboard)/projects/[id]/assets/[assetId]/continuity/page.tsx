@@ -157,7 +157,7 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
         </div>
 
         <h1 className="text-lg font-semibold text-text-primary print:text-black">Continuity</h1>
-        <CutBadge className="mt-1.5" projectId={projectId} assetId={assetId} name={asset?.name} href={viewer} />
+        <CutBadge className="mt-1.5" projectId={projectId} assetId={assetId} name={asset?.name} href={viewer} from={`/projects/${projectId}/assets/${assetId}/continuity`} />
         {doc && <ContinuitySummary doc={doc} />}
         {historyId && <p className="mt-2 text-sm text-amber-300 print:hidden">An earlier version&apos;s continuity: read only.</p>}
         {doc?.compared_to && !historyId && (

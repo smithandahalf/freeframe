@@ -15,6 +15,8 @@ export function CutBadge({
   name,
   href,
   aaf,
+  older = false,
+  from,
   className,
 }: {
   projectId: string
@@ -23,6 +25,10 @@ export function CutBadge({
   href: string
   /** The imported sequence's name. */
   aaf?: string | null
+  /** An older cut from the history is on screen: its own name, no "Current cut". */
+  older?: boolean
+  /** This page's own address: the cut's back arrow returns here. */
+  from?: string
   className?: string
 }) {
   const { data: current } = useSWR<{ asset_id: string | null }>(
@@ -30,17 +36,20 @@ export function CutBadge({
     (k: string) => api.get<{ asset_id: string | null }>(k),
     { revalidateOnFocus: false, shouldRetryOnError: false },
   )
-  const isCurrent = current?.asset_id === assetId
+  const isCurrent = !older && current?.asset_id === assetId
   return (
     <span className={cn('inline-flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1', className)}>
       <Link
-        href={href}
+        href={from ? `${href}${href.includes('?') ? '&' : '?'}from=${encodeURIComponent(from)}` : href}
         title="Open the cut"
         className="inline-flex min-w-0 items-center gap-1.5 rounded-md border border-border bg-bg-tertiary px-2 py-0.5 text-sm font-medium text-text-primary hover:border-accent/60 print:border-0 print:bg-transparent print:px-0 print:text-black"
       >
         <Film className="h-3.5 w-3.5 shrink-0 text-text-tertiary print:hidden" />
         <span className="truncate">{name || 'This cut'}</span>
       </Link>
+      {older && (
+        <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-300 print:hidden">Older cut</span>
+      )}
       {isCurrent && (
         <span className="rounded-full bg-accent/15 px-2 py-0.5 text-[11px] font-medium text-accent print:hidden" title="The cut the project's tools open">
           Current cut

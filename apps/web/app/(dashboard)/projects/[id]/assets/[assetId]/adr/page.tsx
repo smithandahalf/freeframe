@@ -157,7 +157,7 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
           <h1 className="inline-flex items-center gap-2 text-base font-semibold text-text-primary">
             <Mic className="h-4 w-4 text-text-tertiary" /> ADR list
           </h1>
-          <CutBadge projectId={projectId} assetId={assetId} name={asset?.name} href={`/projects/${projectId}/assets/${assetId}`} />
+          <CutBadge projectId={projectId} assetId={assetId} name={asset?.name} href={`/projects/${projectId}/assets/${assetId}`} from={`/projects/${projectId}/assets/${assetId}/adr`} />
           <span className="truncate text-sm text-text-tertiary">{lines.length} line{lines.length === 1 ? '' : 's'}</span>
           <span className="flex-1" />
           <AvidMarkersButton assetId={assetId} name={asset?.name} />

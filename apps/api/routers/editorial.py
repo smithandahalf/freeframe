@@ -180,8 +180,33 @@ def _snap_cues(snap, hidden: set[str]) -> list[dict]:
     return aaf_import.build_cues(uses, snap.reels or [], [t["name"] for t in snap.tracks or [] if t.get("music")])
 
 
+def _version_label(snap: EditImportSnapshot) -> tuple[str, Optional[int]]:
+    """The cut's own name (fork): its version's file, without the extension,
+    and the version's number. A stack's name is its newest file's, so every
+    cut in a stack showed the same name."""
+    try:
+        from sqlalchemy.orm import object_session
+
+        from ..models.asset import MediaFile
+
+        db = object_session(snap)
+        if db is None or not snap.version_id:
+            return "", None
+        v = db.query(AssetVersion).filter(AssetVersion.id == snap.version_id).first()
+        f = db.query(MediaFile.original_filename).filter(MediaFile.version_id == snap.version_id).first()
+        name = (f[0] if f and isinstance(f[0], str) else "") or ""
+        if "." in name:
+            name = name.rsplit(".", 1)[0]
+        return name, (v.version_number if isinstance(v, AssetVersion) else None)
+    except Exception:  # noqa: BLE001 - the stack's name stands in
+        return "", None
+
+
 def _snap_info(snap: EditImportSnapshot, asset_name: str = "") -> dict:
+    version_name, version_number = _version_label(snap)
     return {
+        "version_name": version_name,
+        "version_number": version_number,
         "id": str(snap.id),
         "asset_id": str(snap.asset_id),
         "asset_name": asset_name,

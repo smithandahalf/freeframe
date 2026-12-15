@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (trackers)
+
+- Cut history and the trackers name each cut after its own file and version (v1 · DDD_LP_WIP_v261210…), not the stack's newest file. An older cut from the history says Older cut instead of Current cut, and its name opens that version.
+- The cut's name on a tracker opens it with a back arrow that returns to the tracker.
+- Picture sync can be set by hand on any cut, older ones included: Set by hand, then − / + frames and Save.
+- VFX quick look: First frame and Last frame buttons (I and O) to land on the shot's ends.
+
 ### Fixed (updates)
 
 - After Update now, the code folders an update created (new tools, pages) go back to the repo folder's owner along with the files, so running ./nas-update.sh by hand afterwards no longer stops with "Permission denied".

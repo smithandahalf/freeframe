@@ -460,7 +460,16 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
         </div>
 
         <h1 className="text-lg font-semibold text-text-primary">VFX shots</h1>
-        <CutBadge className="mt-1.5" projectId={projectId} assetId={assetId} name={asset?.name} href={viewerHref} aaf={imp?.sequence_name} />
+        <CutBadge
+          className="mt-1.5"
+          projectId={projectId}
+          assetId={assetId}
+          name={cutId ? list?.cut?.version_name || list?.cut?.asset_name || asset?.name : asset?.name}
+          href={cutId && list?.cut?.version_id ? `${viewerHref}${viewerHref.includes('?') ? '&' : '?'}version=${list.cut.version_id}` : viewerHref}
+          aaf={imp?.sequence_name}
+          older={!!cutId}
+          from={`/projects/${projectId}/assets/${assetId}/vfx${cutId ? `?cut=${cutId}` : ''}`}
+        />
         <p className="mt-1 text-sm text-text-tertiary">
           {imp && `${visibleShots.length} shot${visibleShots.length === 1 ? '' : 's'} · ${defaultHandles}-frame handles`}
         </p>
