@@ -68,9 +68,10 @@ def _fake_poppler(pages: int, text: bytes):
             return SimpleNamespace(stdout=b"")
         if tool == "pdftoppm":
             base = cmd[-1]
+            first = int(cmd[cmd.index("-f") + 1])
             last = int(cmd[cmd.index("-l") + 1])
             width = len(str(last))
-            for i in range(1, last + 1):
+            for i in range(first, last + 1):
                 open(f"{base}-{i:0{width}d}.jpg", "wb").close()
             return SimpleNamespace(stdout=b"")
         if tool == "pdftotext":
@@ -97,6 +98,16 @@ def test_processor_renders_every_page_and_the_text():
     assert len(text) == 12 and text[:3] == ["one", "two", "three"] and text[3] == ""
 
 
+def test_processor_reports_progress_as_pages_are_done():
+    s3 = MagicMock()
+    s3.download_file.side_effect = lambda b, k, path: open(path, "wb").close()
+    run, _calls = _fake_poppler(25, b"")
+    seen = []
+    with patch.object(dp.subprocess, "run", side_effect=run):
+        dp.process_document(s3, "bucket", "raw/x.pdf", "processed/x", progress_cb=seen.append)
+    assert seen[:3] == [36, 72, 90] and seen[-1] == 98
+
+
 def test_processor_caps_long_documents():
     s3 = MagicMock()
     s3.download_file.side_effect = lambda b, k, path: open(path, "wb").close()
@@ -104,8 +115,8 @@ def test_processor_caps_long_documents():
     with patch.object(dp.subprocess, "run", side_effect=run):
         out = dp.process_document(s3, "bucket", "raw/x.pdf", "processed/x", max_pages=50)
     assert out["page_count"] == 50 and out["total_pages"] == 900
-    render = next(c for c in calls if c[0] == "pdftoppm" and "-singlefile" not in c)
-    assert render[render.index("-l") + 1] == "50"
+    renders = [c for c in calls if c[0] == "pdftoppm" and "-singlefile" not in c]
+    assert renders[-1][renders[-1].index("-l") + 1] == "50"
 
 
 # ---------------------------------------------------------------- share page style (fork)

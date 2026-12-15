@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- PDFs read as one long scroll: every page in a column, the page counter following along (comments are left on the page in view), with a size control. "One page" switches back to page at a time, which is also used while drawing or showing a drawing.
+- PDF uploads show a progress bar while their pages are made (ten pages at a time), as videos do.
 - ADR list (fork; Tools › ADR list): the cut plays at the top; mark a line's stretch with I and O (or Shift-drag on the bar) and Add line (Enter). Each line has its number, TC in/out and length, character and actor (the actor fills in from the character's last line), the line, reason, scene (from the continuity), status, priority and notes, with a thumbnail you can pick and a quick look (Space). Lines show on the bar; click one to go to it, and "Set to the marks" moves a line. CSV export, and an ADR tab on tracker links (with Play the cut).
 - Scripts: "Read PDFs with Claude" (when the API key is set up). Claude reads each page's picture straight into Fountain, leaving out watermarks, page numbers, CONTINUEDs and revision marks; best for watermarked or scanned scripts. Opt-in, since the page images go to Anthropic (about a cent a page).
 - Continuity places scenes from the cut's clip names when its AAF is imported: every scene in the order it plays, silent ones included, and a scene cut into several places gets a row for each part. The clip naming is worked out per project (23A_4, Sc23A-T4, A001_S23A_T4, …); the transcript fills in what the names don't say. After a build it says how the scenes were placed.
@@ -525,6 +527,7 @@ Thank you to @jdanna, @Lennart-Pingpong and @sb123sb123 for the pull requests in
 ### Fixed
 
 - Renaming in place: dragging in the name box selects text instead of dragging the file or folder away.
+- The rail, top bar and project file browser no longer select like text (no blue wash on a drag or ⌘A); fields and real text (comments, chat, transcripts, scripts) still do. In the Mac app, ⌘A selects the files in the list, as in the browser.
 - Chat and Sounds windows resize from any edge as well as the corners, with bigger corner grips, wherever the window is.
 - Mac app: dragging a sound out now starts from the mouse itself (press on the sound, move), so it drops into Finder and Avid; and dropdowns, scrollbars and pickers follow the dark theme instead of macOS's light ones.
 - Rename in place: in the list view, click the name of a selected file or folder to rename it (as in the grid); in the grid, files can be renamed this way too, not just folders.

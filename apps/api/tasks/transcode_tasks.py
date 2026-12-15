@@ -374,10 +374,23 @@ def _process_image(db, asset, version, media_file, s3, output_prefix):
 
 def _process_document(db, asset, version, media_file, s3, output_prefix):
     from packages.transcoder.document_processor import process_document
+    # The upload panel's bar, as for a video (fork): pages rendered so far.
+    state = {"on": True, "last": -1}
+
+    def progress(percent: int) -> None:
+        if not state["on"] or percent <= state["last"]:
+            return
+        state["last"] = percent
+        if _publish_event(str(asset.project_id), "transcode_progress", {
+            "asset_id": str(asset.id), "version_id": str(version.id), "percent": percent,
+        }) is False:
+            state["on"] = False
+
     result = process_document(
         s3, settings.s3_bucket, media_file.s3_key_raw, output_prefix,
         storage_class=settings.s3_storage_class,
         max_pages=settings.document_max_pages,
+        progress_cb=progress,
     )
     media_file.s3_key_processed = result["pages_prefix"]
     media_file.s3_key_thumbnail = result["thumbnail_key"]
