@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Picture sync per cut: each cut in the history keeps its own nudge, so an older cut still lines up with its picture when you look at it again (and can be synced from its VFX page). A new AAF starts unsynced and is checked again, without affecting earlier cuts.
 - Charcoal colour scheme (Settings › Appearance › Dark palette): soft warm greys with a clay accent, like Claude's dark interface.
 - Chat and Sounds windows resize from any corner (the grip stays bottom-right; the others show a resize pointer on hover).
 - Chat and Sounds: drag the corner pop-up by its title bar to pull it out into a window, or drag a corner tab out to open it as a window where you let go.
