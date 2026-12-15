@@ -855,6 +855,13 @@ def complete_upload(
                 synchronize_session=False,
             )
         )
+        # A new version stacked on an asset names it after its own file (fork).
+        if claimed and (version.version_number or 1) > 1 and media_file.original_filename:
+            from ..services.asset_names import name_from_file
+
+            asset_row = db.query(Asset).filter(Asset.id == asset_id).first()
+            if isinstance(asset_row, Asset):
+                asset_row.name = name_from_file(media_file.original_filename)
         db.commit()
 
         if claimed:
