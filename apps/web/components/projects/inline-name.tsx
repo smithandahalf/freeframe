@@ -30,6 +30,24 @@ export function InlineName({
   const input = React.useRef<HTMLInputElement>(null)
   // Selected before this press? (A press can select it first.)
   const wasArmed = React.useRef(false)
+  // While typing, the file or folder around the name doesn't drag: a drag
+  // in the box selects text. Back to normal once the rename is done.
+  React.useEffect(() => {
+    if (!editing) return
+    const holder = input.current?.closest('[draggable]') as HTMLElement | null
+    if (!holder) return
+    const was = holder.getAttribute('draggable')
+    holder.setAttribute('draggable', 'false')
+    const stop = (e: DragEvent) => {
+      e.preventDefault()
+      e.stopPropagation()
+    }
+    holder.addEventListener('dragstart', stop, true)
+    return () => {
+      holder.removeEventListener('dragstart', stop, true)
+      if (was !== null) holder.setAttribute('draggable', was)
+    }
+  }, [editing])
   React.useEffect(() => {
     if (!editing) return
     const el = input.current
@@ -70,6 +88,11 @@ export function InlineName({
         onDoubleClick={(e) => e.stopPropagation()}
         onMouseDown={(e) => e.stopPropagation()}
         onPointerDown={(e) => e.stopPropagation()}
+        draggable={false}
+        onDragStart={(e) => {
+          e.preventDefault()
+          e.stopPropagation()
+        }}
         onKeyDown={(e) => {
           e.stopPropagation()
           if (e.key === 'Enter') {
