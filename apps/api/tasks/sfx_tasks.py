@@ -49,6 +49,7 @@ def _set(**kw) -> None:
         r = _redis()
         cur = json.loads(r.get(STATUS_KEY) or "{}")
         cur.update(kw)
+        cur["beat"] = time.time()  # when it last said anything: a dead scan goes quiet
         r.set(STATUS_KEY, json.dumps(cur), ex=7 * 86400)
     except Exception:  # noqa: BLE001
         pass
@@ -146,6 +147,7 @@ def scan_sfx_library() -> dict:
     deadline = time.time() + LOCK_TTL + 30
     while not r.set(LOCK_KEY, "1", nx=True, ex=LOCK_TTL):
         if time.time() > deadline:
+            _set(state="failed", error="Another scan is still running. Stop it, then rescan.")
             return {}
         time.sleep(2)
     r.delete(STOP_KEY)
@@ -179,3 +181,25 @@ def request_stop() -> None:
         _redis().set(STOP_KEY, "1", ex=LOCK_TTL + 60)
     except Exception:  # noqa: BLE001
         pass
+
+
+def clear_dead_scan() -> bool:
+    """A scan whose worker was stopped (an update restarts it) leaves its
+    lock behind: one from before locks were renewed lasts six hours, and a
+    scan that hasn't reported for three minutes isn't running. Clear it, so
+    a rescan can start. True when one was cleared."""
+    try:
+        r = _redis()
+        ttl = r.ttl(LOCK_KEY)
+        if ttl is None or ttl < 0:
+            return False
+        beat = float(scan_status().get("beat") or 0)
+        if ttl > LOCK_TTL or time.time() - beat > 180:
+            r.delete(LOCK_KEY)
+            r.delete(STOP_KEY)
+            if scan_status().get("state") in ("running", "queued", "stopping"):
+                _set(state="stopped", finished_at=time.time())
+            return True
+    except Exception:  # noqa: BLE001
+        pass
+    return False
