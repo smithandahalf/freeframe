@@ -381,6 +381,10 @@ async def import_aaf(
     # Places hidden in the last cut, by shot ID and which of its places
     # (1st, 2nd …), so they stay hidden where they moved to (fork).
     hidden_keys = hidden_places(imp.shots or [], getattr(imp, "hidden_shots", None) or [])
+    # ADR lines remember their picture in the cut being replaced (fork).
+    from ..services import adr_follow
+
+    adr_follow.anchor_missing(db, asset.id, imp)
     imp.file_name = (file.filename or "edit.aaf")[:500]
     imp.sequence_name = data.sequence_name[:500]
     imp.fps = data.fps
@@ -393,6 +397,8 @@ async def import_aaf(
     imp.hidden_shots = remap_hidden(data.shots or [], hidden_keys)
     # A new export may sit differently: check the picture again.
     imp.frame_offset = None
+    # …and they move to where that picture is in the new cut.
+    adr_follow.follow(db, asset.id, imp)
     # Same version as the last import of this video: a correction (wrong
     # In/Out, wrong export), so it replaces that history entry. A new
     # version makes a new cut in the history.

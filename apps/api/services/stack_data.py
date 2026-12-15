@@ -49,6 +49,13 @@ def stack_onto(db: Session, source_id: uuid.UUID, target_id: uuid.UUID) -> None:
         {EditImportSnapshot.asset_id: target_id}, synchronize_session=False)
     src_imp = db.query(EditImport).filter(EditImport.asset_id == source_id).first()
     if isinstance(src_imp, EditImport):
+        # The target's ADR lines remember their picture in its cut, to be
+        # found again in the newer one.
+        from . import adr_follow
+
+        old_imp = db.query(EditImport).filter(EditImport.asset_id == target_id).first()
+        if isinstance(old_imp, EditImport):
+            adr_follow.anchor_missing(db, target_id, old_imp)
         # The target's own import is already in its history; the newer one
         # takes its place, with its cue sheet.
         db.query(MusicCue).filter(MusicCue.asset_id == target_id).delete(synchronize_session=False)
@@ -76,6 +83,11 @@ def stack_onto(db: Session, source_id: uuid.UUID, target_id: uuid.UUID) -> None:
     db.query(TrackerLink).filter(TrackerLink.asset_id == source_id).update(
         {TrackerLink.asset_id: target_id}, synchronize_session=False)
     db.flush()
+    if isinstance(src_imp, EditImport):
+        from . import adr_follow
+
+        adr_follow.follow(db, target_id, src_imp)
+        db.flush()
 
 
 def unstack_from(db: Session, version_id: uuid.UUID, from_id: uuid.UUID, to_id: uuid.UUID, was_newest: bool) -> None:

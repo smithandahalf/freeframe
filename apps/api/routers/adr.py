@@ -55,6 +55,7 @@ def row(x: AdrLine, private: bool = True) -> dict:
         "character": x.character, "actor": x.actor, "line": x.line, "reason": x.reason, "scene": x.scene,
         "status": x.status, "priority": x.priority, "notes": x.notes if private else "",
         "thumb_t": x.thumb_t,
+        "check": getattr(x, "check", "") or "",
     }
 
 
@@ -120,6 +121,8 @@ class LineIn(BaseModel):
     notes: Optional[str] = Field(default=None, max_length=4000)
     #: Seconds; a negative number clears it.
     thumb_t: Optional[float] = None
+    #: "" clears a recut's note.
+    check: Optional[str] = Field(default=None, max_length=200)
 
 
 def apply(x: AdrLine, body: LineIn) -> None:
@@ -143,6 +146,8 @@ def apply(x: AdrLine, body: LineIn) -> None:
         x.t_in, x.t_out = x.t_out, x.t_in
     if body.thumb_t is not None:
         x.thumb_t = round(body.thumb_t, 3) if body.thumb_t >= 0 else None
+    if body.check is not None:
+        x.check = body.check.strip()
 
 
 @router.post("/assets/{asset_id}/adr", status_code=201)
@@ -150,7 +155,7 @@ def add_line(asset_id: uuid.UUID, body: LineIn, db: Session = Depends(get_db), c
     asset = _asset(db, asset_id, current_user, editor=True)
     x = AdrLine(project_id=asset.project_id, asset_id=asset.id, created_by=current_user.id,
                 status="to_record", priority="normal", t_in=0.0, t_out=0.0,
-                number="", character="", actor="", line="", reason="", scene="", notes="")
+                number="", character="", actor="", line="", reason="", scene="", notes="", check="")
     apply(x, body)
     if not x.number:
         x.number = next_number([n for (n,) in db.query(AdrLine.number).filter(AdrLine.asset_id == asset.id).all()])
@@ -158,10 +163,21 @@ def add_line(asset_id: uuid.UUID, body: LineIn, db: Session = Depends(get_db), c
         x.scene = scene_at(db, asset, x.t_in, x.t_out)
     if x.character and not x.actor:
         x.actor = _known(db, asset.project_id)["cast"].get(x.character, "")
+    _anchor(db, asset, x)
     db.add(x)
     db.commit()
     db.refresh(x)
     return row(x)
+
+
+def _anchor(db: Session, asset: Asset, x: AdrLine) -> None:
+    """Remember the picture under the line, to find it again after a recut."""
+    from ..models.editorial import EditImport
+    from ..services.adr_follow import anchors_for
+
+    imp = db.query(EditImport).filter(EditImport.asset_id == asset.id).first()
+    if isinstance(imp, EditImport):
+        x.anchor = anchors_for(imp, x.t_in, x.t_out)
 
 
 def _line(db: Session, line_id: uuid.UUID, user: User) -> tuple[AdrLine, Asset]:
@@ -175,7 +191,11 @@ def _line(db: Session, line_id: uuid.UUID, user: User) -> tuple[AdrLine, Asset]:
 def edit_line(line_id: uuid.UUID, body: LineIn, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     x, asset = _line(db, line_id, current_user)
     had_character = x.character
+    moved = body.t_in is not None or body.t_out is not None
     apply(x, body)
+    if moved:
+        x.check = ""
+        _anchor(db, asset, x)
     if body.character is not None and x.character != had_character and x.character and not x.actor:
         x.actor = _known(db, asset.project_id)["cast"].get(x.character, "")
     db.commit()
