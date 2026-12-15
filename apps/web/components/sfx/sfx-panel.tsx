@@ -16,7 +16,7 @@ import { api, ApiError } from '@/lib/api'
 import { apiHref, fileHref, fileName, format, length, macRoot, setMacRoot, type SfxCollection, type SfxItem, type SfxStatus } from '@/lib/sfx'
 import { cn } from '@/lib/utils'
 import { DockButton } from '@/components/dock/dock-button'
-import { armDrag, armDragMany, nativeDrag, prepareDrag } from '@/lib/mac-app'
+import { armDrag, armDragMany, nativeDrag, prepareDrag, pressed } from '@/lib/mac-app'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { downloadAuthed } from '@/lib/tracker-export'
 import { useRemembered } from '@/lib/use-remembered'
@@ -480,7 +480,7 @@ function Row({ item, active, picked, group, onPick, onFavorite, onRemove, compac
       tabIndex={0}
       draggable
       onDragStart={(e) => (group ? dragGroup(e, group) : dragOut(e, item))}
-      onPointerDown={(e) => e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && (group ? armDragMany(group) : armDrag(item))}
+      onPointerDown={(e) => e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && (group ? armDragMany(group, pressed(e)) : armDrag(item, undefined, pressed(e)))}
       onClick={onPick}
       onKeyDown={(e) => {
         if (e.key === 'Enter') onPick(e as unknown as React.MouseEvent)
@@ -858,7 +858,7 @@ function Player({ item, onNext, onPrev, onFavorite, compact, scope, extra }: {
         <div
           draggable
           onDragStart={(e) => dragOut(e, item, region)}
-          onPointerDown={(e) => e.button === 0 && armDrag(item, region)}
+          onPointerDown={(e) => e.button === 0 && armDrag(item, region, pressed(e))}
           title="Drag onto the desktop, a Finder window or an Avid bin"
           className="inline-flex cursor-grab select-none items-center gap-1.5 rounded-md border border-accent/40 bg-accent/10 px-2.5 py-1.5 font-medium text-accent active:cursor-grabbing"
         >

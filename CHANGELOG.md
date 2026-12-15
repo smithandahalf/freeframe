@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (Mac app)
+
+- Dragging a sound out of Review shows the sound's row under the pointer, held where you grabbed it, as the browser does, instead of a file icon straight away (needs the new app build).
+
 ### Changed (sounds)
 
 - Describing sounds with Claude uses Claude Haiku (AI_SFX_MODEL; the main AI_MODEL is unchanged) and numbers the sounds in each request: the whole library costs about a dollar instead of about $25.
