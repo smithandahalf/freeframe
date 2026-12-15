@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed (folders)
 
 - Letting go of a dragged folder on itself, or on a folder inside it, just leaves it where it was: no error message. Anything else dragged with it still moves.
+### Fixed (trackers)
+
+- The top bar with its path (Projects › FDD › VFX tracker) shows on every tool page of a cut: VFX tracker, music cue sheet, continuity, ADR list, picture changes, script map and conform check. It was hidden there along with the video viewer's.
 ### Added (push notifications)
 
 - Push notifications straight from your server (no outside service, no Apple developer account): the bell in Chat turns them on per device and picks what comes through: direct messages, @mentions, thread replies, comments, replies and approvals on your work, or every chat message. Works in Chrome, Edge, Firefox and Safari on computers, Chrome on Android, and on iPhone/iPad once FreeFrame is added to the Home Screen and opened from there. Includes a test button and your list of devices.

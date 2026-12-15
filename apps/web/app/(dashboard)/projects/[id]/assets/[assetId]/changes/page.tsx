@@ -6,6 +6,7 @@
  * Stacked tracks are flattened to the topmost clip, as the picture plays.
  */
 import * as React from 'react'
+import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
 import Link from 'next/link'
 import { AvidMarkersButton } from '@/components/editorial/avid-markers-button'
 import useSWR from 'swr'
@@ -21,6 +22,7 @@ type Filter = DiffKind | 'vfx' | 'music' | 'overlay' | 'picture' | null
 
 export default function ChangesPage({ params }: { params: Promise<{ id: string; assetId: string }> }) {
   const { id: projectId, assetId } = React.use(params)
+  useTrackerCrumbs(projectId)
   const [against, setAgainst] = React.useState<string>('')
   const [to, setTo] = React.useState<string>('')
   const [filter, setFilter] = React.useState<Filter>(null)
