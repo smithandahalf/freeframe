@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (merged together)
+
+- Chat and Sounds opened from the corner tabs can be resized straight away from any edge or corner (it becomes a window at that size), without moving it first.
+- Mac app: dragging a sound out works with the first builds of the app as well as the new one, and no longer highlights the page while you drag.
+- The asset's waiting screen says which stage it's at, with a percentage and bar: Uploading asset (from this browser), Processing asset, Finalizing asset.
+- Title designer: the Adjust on frame box sits around the title (it was drawn from the frame's top-left corner).
+- A second storage address for a second site address (S3_PUBLIC_ENDPOINTS_BY_HOST): pages opened at, say, a Tailscale address upload and download over Tailscale, while the public address carries on as before.
+- Trackers (VFX, music cue sheet, continuity, ADR): the top bar reads Projects › {project} › VFX tracker (and so on) in place of a Back to video link, and the cut's name under the title opens the cut.
+- Stacking a new cut on an old one (a new version, or Stack) names the asset after the new cut's file; unstacking names each side after its own newest file. Manage Stack and the version menu show each version's original file name.
+- A cut could show 00:00:00:00 instead of its own start timecode (01:00:00:00): reading a big master's timecode could run out of time, and the failure was remembered for a month as "no timecode". It now gets a minute, a failed read is retried after five minutes, and every cut's timecode is read again once.
+
 ### Added
 
 - PDFs read as one long scroll: every page in a column, the page counter following along (comments are left on the page in view), with a size control. "One page" switches back to page at a time, which is also used while drawing or showing a drawing.
