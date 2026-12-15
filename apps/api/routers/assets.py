@@ -1154,13 +1154,12 @@ def unstack_version(
         raise HTTPException(status_code=400, detail="Cannot unstack the only version of an asset")
 
     # Was it the newest cut (the one the trackers are showing)?
-    newest = (
-        db.query(AssetVersion)
+    top = (
+        db.query(func.max(AssetVersion.version_number))
         .filter(AssetVersion.asset_id == asset_id, AssetVersion.deleted_at.is_(None))
-        .order_by(AssetVersion.version_number.desc())
-        .first()
+        .scalar()
     )
-    was_newest = isinstance(newest, AssetVersion) and newest.id == version.id
+    was_newest = isinstance(top, int) and top == version.version_number
     new_asset = Asset(
         project_id=target.project_id,
         folder_id=target.folder_id,
