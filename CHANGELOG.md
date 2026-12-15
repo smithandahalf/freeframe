@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (versions)
+
+- Versions are numbered by their place in the stack, as in Frame.io: v1…vN with no gaps. Deleting, restoring, stacking or unstacking a version, or a new upload landing, numbers the stack again; anything in the trash comes after the live ones. Existing stacks are renumbered once on update (a stack showing v1 and v4 becomes v1 and v2). Comments, approvals, share links and tracker data follow their version, which they point at by id.
+
 ### Added (picture changes)
 
 - Picture changes plays both cuts side by side, the earlier one on the left. Click a change and both jump to it (two seconds before) and play together; Space plays or pauses both, ← → step a frame (Shift: ten). Each side shows its own timecode, and either side's sound can be switched on.

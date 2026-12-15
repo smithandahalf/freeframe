@@ -222,14 +222,17 @@ def test_stack_refuses_other_project_and_type(client, mock_db, auth_headers):
     mock_db.commit.assert_not_called()
 
 
-def test_unstack_keeps_remaining_numbers(client, mock_db, auth_headers):
+def test_unstack_renumbers_what_is_left(client, mock_db, auth_headers):
+    """The split-off version is v1 of its own asset, and the stack left behind
+    is numbered by place again, v1…vN (fork, as Frame.io)."""
     v = _version(number=2)
     mock_db.count.return_value = 2
     with patch.object(assets_router, "_editable_asset", return_value=_asset()), \
-         patch.object(assets_router, "_live_version", return_value=v):
+         patch.object(assets_router, "_live_version", return_value=v), \
+         patch.object(assets_router, "renumber") as renumber:
         resp = client.post(f"{BASE}/unstack", headers=auth_headers)
     assert resp.status_code == 200
     assert v.version_number == 1
     assert v.asset_id != A
-    # nothing re-sorted the versions left behind
-    mock_db.order_by.assert_not_called()
+    renumber.assert_called_once()
+    assert renumber.call_args.args[1] == A
