@@ -50,6 +50,29 @@ function useDock(n: Name) {
   return [state, update] as const
 }
 
+type Corner = 'se' | 'sw' | 'ne' | 'nw'
+type Kind = 'move' | Corner
+
+/** Sized from any corner: the opposite corner stays put (fork). */
+function resized(r: Rect, c: Corner, dx: number, dy: number): Rect {
+  const W = window.innerWidth
+  const H = window.innerHeight
+  const minW = 320
+  const minH = 300
+  let { x, y, w, h } = r
+  if (c === 'se' || c === 'ne') w = Math.min(W - x - 8, Math.max(minW, r.w + dx))
+  else {
+    w = Math.max(minW, Math.min(r.x + r.w - 8, r.w - dx))
+    x = r.x + r.w - w
+  }
+  if (c === 'se' || c === 'sw') h = Math.min(H - y - 8, Math.max(minH, r.h + dy))
+  else {
+    h = Math.max(minH, Math.min(r.y + r.h - 8, r.h - dy))
+    y = r.y + r.h - h
+  }
+  return { x, y, w, h }
+}
+
 /** Keep a window on screen. */
 function fit(r: Rect): Rect {
   const W = window.innerWidth
@@ -166,13 +189,13 @@ function Panel({
   const isWindow = state.mode === 'window'
   const [rect, setRect] = React.useState<Rect | null>(null)
   const live = rect ?? (isWindow ? fit(state.rect) : null)
-  const drag = React.useRef<{ kind: 'move' | 'size'; x: number; y: number; start: Rect } | null>(null)
+  const drag = React.useRef<{ kind: Kind; x: number; y: number; start: Rect } | null>(null)
   // The size/place being dragged to, read when the drag ends (state from the
   // last render could be a step behind, and the window would jump back).
   const latest = React.useRef<Rect | null>(null)
 
   const box = React.useRef<HTMLDivElement>(null)
-  const begin = (kind: 'move' | 'size', e: React.PointerEvent) => {
+  const begin = (kind: Kind, e: React.PointerEvent) => {
     if ((e.target as HTMLElement).closest('button')) return
     let start = live
     if (!isWindow) {
@@ -199,7 +222,7 @@ function Panel({
     }
     const dx = e.clientX - d.x
     const dy = e.clientY - d.y
-    const next = fit(d.kind === 'move' ? { ...d.start, x: d.start.x + dx, y: d.start.y + dy } : { ...d.start, w: d.start.w + dx, h: d.start.h + dy })
+    const next = d.kind === 'move' ? fit({ ...d.start, x: d.start.x + dx, y: d.start.y + dy }) : resized(d.start, d.kind, dx, dy)
     latest.current = next
     setRect(next)
   }
@@ -246,18 +269,27 @@ function Panel({
         />
       </div>
       <div className="relative min-h-0 flex-1">{children}</div>
-      {isWindow && (
-        <div
-          aria-hidden
-          onPointerDown={(e) => begin('size', e)}
-          onPointerMove={moving}
-          onPointerUp={end}
-          onPointerCancel={end}
-          onLostPointerCapture={end}
-          className="absolute bottom-0 right-0 h-4 w-4 cursor-nwse-resize"
-          style={{ background: 'linear-gradient(135deg, transparent 50%, rgba(255,255,255,0.25) 50%)' }}
-        />
-      )}
+      {isWindow &&
+        (['se', 'sw', 'ne', 'nw'] as const).map((c) => (
+          <div
+            key={c}
+            aria-hidden
+            onPointerDown={(e) => begin(c, e)}
+            onPointerMove={moving}
+            onPointerUp={end}
+            onPointerCancel={end}
+            onLostPointerCapture={end}
+            className={cn(
+              'absolute z-10 h-4 w-4',
+              c === 'se' && 'bottom-0 right-0 cursor-nwse-resize',
+              c === 'nw' && 'left-0 top-0 cursor-nwse-resize',
+              c === 'ne' && 'right-0 top-0 cursor-nesw-resize',
+              c === 'sw' && 'bottom-0 left-0 cursor-nesw-resize',
+            )}
+            // Only the bottom-right corner shows the grip.
+            style={c === 'se' ? { background: 'linear-gradient(135deg, transparent 50%, rgba(255,255,255,0.25) 50%)' } : undefined}
+          />
+        ))}
     </div>
   )
 }
