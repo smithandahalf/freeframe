@@ -374,7 +374,7 @@ export function VersionSwitcher({
                       <span className="inline-flex min-w-0 items-center gap-1.5">
                         v{version.version_number}
                         {/* The file each version was uploaded as (fork). */}
-                        {version.files?.[0]?.original_filename && (
+                        {'files' in version && version.files?.[0]?.original_filename && (
                           <span className="max-w-[14rem] truncate text-[11px] font-normal text-text-tertiary" title={version.files[0].original_filename}>
                             {version.files[0].original_filename}
                           </span>
