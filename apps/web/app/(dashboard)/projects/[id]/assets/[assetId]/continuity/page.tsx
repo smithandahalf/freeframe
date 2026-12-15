@@ -11,6 +11,7 @@
  * kept through rebuilds; earlier versions' continuities stay in History.
  */
 import * as React from 'react'
+import { CutBadge } from '@/components/editorial/cut-badge'
 import Link from 'next/link'
 import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
 import { useSearchParams } from 'next/navigation'
@@ -156,7 +157,8 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
         </div>
 
         <h1 className="text-lg font-semibold text-text-primary print:text-black">Continuity</h1>
-        {doc && <ContinuitySummary doc={doc} name={asset?.name ? <Link href={viewer} title="Open the cut" className="text-text-secondary hover:text-accent hover:underline print:text-black">{asset.name}</Link> : undefined} />}
+        <CutBadge className="mt-1.5" projectId={projectId} assetId={assetId} name={asset?.name} href={viewer} />
+        {doc && <ContinuitySummary doc={doc} />}
         {historyId && <p className="mt-2 text-sm text-amber-300 print:hidden">An earlier version&apos;s continuity: read only.</p>}
         {doc?.compared_to && !historyId && (
           <p className="mt-1 text-xs text-text-tertiary print:hidden">

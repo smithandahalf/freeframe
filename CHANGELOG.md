@@ -25,6 +25,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A page's own path no longer sticks to the top bar after you leave it (the cut's name showed on Chat after opening a cut).
 - Scripts, Titles, Tracker links, Collections and Live show the project's name in the path (Projects › FDD › Scripts).
 
+### Changed (trackers)
+
+- Each tracker (VFX, music cue sheet, continuity, ADR) heads its page with the cut it's about, as a button that opens it, a Current cut tag when it's the one the project's tools open, and the AAF sequence it was read from with an AAF label.
+
+### Fixed (Mac app)
+
+- Thumbnails in the VFX tracker, music cue sheet and on tracker links showed a frame zoomed right in inside the Review app (Safari's engine): the picture now fills its box the same way everywhere.
+
 ### Fixed (updates)
 
 - Settings › Upstream Version & Updates said "Up to date" when the original project had new commits: on a server its check (/api/version-check) went to the API, which didn't know it. The API now asks GitHub itself, and a check that gets no answer says so instead of "Up to date".
