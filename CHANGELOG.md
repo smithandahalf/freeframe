@@ -9,7 +9,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Stacking a new cut on an old one (a new version, or Stack) names the asset after the new cut's file; unstacking names each side after its own newest file. Manage Stack and the version menu show each version's original file name.
 - PDFs read as one long scroll: every page in a column, the page counter following along (comments are left on the page in view), with a size control. "One page" switches back to page at a time, which is also used while drawing or showing a drawing.
 - PDF uploads show a progress bar while their pages are made (ten pages at a time), as videos do.
 - ADR list (fork; Tools › ADR list): the cut plays at the top; mark a line's stretch with I and O (or Shift-drag on the bar) and Add line (Enter). Each line has its number, TC in/out and length, character and actor (the actor fills in from the character's last line), the line, reason, scene (from the continuity), status, priority and notes, with a thumbnail you can pick and a quick look (Space). Lines show on the bar; click one to go to it, and "Set to the marks" moves a line. CSV export, and an ADR tab on tracker links (with Play the cut).
