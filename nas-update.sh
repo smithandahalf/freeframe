@@ -123,13 +123,19 @@ fi
 say "Rebuilding"
 # Seven images share one base, and building them all at once on the NAS's
 # CPU and disks can run BuildKit past its deadline ("failed to solve:
-# DeadlineExceeded"). Build two at a time, and try once more on failure: the
-# layers that finished are cached, so the second pass is quick.
-export COMPOSE_PARALLEL_LIMIT="${COMPOSE_PARALLEL_LIMIT:-2}"
-if ! "${COMPOSE[@]}" build; then
-  echo "    The build stopped partway; trying once more (finished layers are cached)."
-  "${COMPOSE[@]}" build || fail "the build failed twice. Nothing was restarted: the running version is unchanged."
-fi
+# DeadlineExceeded"). COMPOSE_PARALLEL_LIMIT didn't help: sudo drops it, and
+# newer Compose builds everything together anyway. So build one service at a
+# time; after the first, the workers' images are mostly cached. Each gets
+# one more try: the layers that finished are kept, so it's quick.
+mapfile -t SERVICES < <("${COMPOSE[@]}" config --services)
+[ "${#SERVICES[@]}" -gt 0 ] || fail "couldn't read the list of services from the compose files"
+for s in "${SERVICES[@]}"; do
+  echo "    building $s"
+  if ! "${COMPOSE[@]}" build "$s"; then
+    echo "    $s stopped partway; trying once more (finished layers are cached)."
+    "${COMPOSE[@]}" build "$s" || fail "building $s failed twice. Nothing was restarted: the running version is unchanged."
+  fi
+done
 
 say "Restarting"
 "${COMPOSE[@]}" up -d
