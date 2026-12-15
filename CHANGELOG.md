@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (chat)
+
+- With a chat open, the notifications bell and the window buttons (corner, window, full page, close) sit at the right of its header, after Pinned, who's here and Invite outside, as on Sound effects. With none open they stay at the top of the list.
+
 ### Changed (versions)
 
 - Versions are numbered by their place in the stack, as in Frame.io: v1…vN with no gaps. Deleting, restoring, stacking or unstacking a version, or a new upload landing, numbers the stack again; anything in the trash comes after the live ones. Existing stacks are renumbered once on update (a stack showing v1 and v4 becomes v1 and v2). Comments, approvals, share links and tracker data follow their version, which they point at by id. A version keeps its place in the stack: restored from the trash it goes back where it was; a new upload or a stacked cut goes on top.
