@@ -554,6 +554,10 @@ def bulk_soft_delete(db: Session, targets: dict, actor: User) -> dict:
     # editor's delete does, so no restore brings it back. Also when the file
     # or project is ticked with it, where `check_gate` let it through.
     end_current_version(db, {v["asset_id"] for v in targets.get("versions", [])}, version_ids)
+    # The stacks they left close up, v1…vN (fork).
+    from .versions import renumber
+    for aid in sorted({v["asset_id"] for v in targets.get("versions", [])}, key=str):
+        renumber(db, aid)
 
     days = retention_days()
     payload = {
@@ -903,6 +907,15 @@ def restore(
         ("asset_deleted_at", "project_deleted_at"),
         restore_version_row,
     )
+    # Back to their places in their stacks, numbered again (fork), but after
+    # this commits (`renumber_after_restore`): renumbering a row this
+    # transaction just restored has Postgres check its asset key, a lock on the
+    # asset taken after its versions, which the lock order forbids.
+    if restored_version_ids:
+        db.info["ff_renumber_assets"] = sorted(
+            {aid for (aid,) in db.query(AssetVersion.asset_id).filter(AssetVersion.id.in_(restored_version_ids)).all()},
+            key=str,
+        )
 
     # Asked for, not in the trash, not blocked by a parent either: nothing to do
     # and nothing done. Reported so a caller can see that its id did not take
@@ -1312,3 +1325,16 @@ def reclaim_objects(db: Session, pending: dict) -> dict:
         db.rollback()
         log.warning("admin trash purge audit could not be amended", exc_info=True)
     return pending
+
+
+def renumber_after_restore(db: Session) -> None:
+    """The stacks a committed restore put versions back into, numbered by place
+    again (fork), each in its own short transaction."""
+    from .versions import renumber
+
+    for aid in db.info.pop("ff_renumber_assets", []):
+        try:
+            renumber(db, aid)
+            db.commit()
+        except Exception:  # noqa: BLE001 - numbers close up at the stack's next change
+            db.rollback()

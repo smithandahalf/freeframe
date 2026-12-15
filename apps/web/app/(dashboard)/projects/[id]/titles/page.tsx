@@ -9,6 +9,7 @@
  * it was for a cut. AI tidies pasted credits, suggests looks and proofreads.
  */
 import * as React from 'react'
+import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
 import Link from 'next/link'
 import { useSearchParams, useRouter } from 'next/navigation'
 import useSWR from 'swr'
@@ -51,6 +52,7 @@ function clockMs() {
 
 export default function TitlesPage({ params }: { params: Promise<{ id: string }> }) {
   const { id: projectId } = React.use(params)
+  useTrackerCrumbs(projectId) // Projects › {project} › … (fork)
   const router = useRouter()
   const versionId = useSearchParams().get('version')
   const { user, isSuperAdmin } = useAuthStore()

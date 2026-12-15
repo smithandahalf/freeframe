@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Optional
 
 from .celery_app import celery_app
+from packages.transcoder.input_policy import upload_input_args
 
 log = logging.getLogger(__name__)
 
@@ -31,7 +32,7 @@ def grab(url: str, t: float, count: int = 1) -> list[bytes]:
     size = TINY_W * TINY_H
     try:
         out = subprocess.run(
-            ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", f"{max(0.0, t):.3f}", "-i", url,
+            ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", f"{max(0.0, t):.3f}", *upload_input_args(), "-i", url,
              "-frames:v", str(count), "-vf", f"scale={TINY_W}:{TINY_H},format=gray", "-f", "rawvideo", "pipe:1"],
             check=True, capture_output=True, timeout=90,
         ).stdout

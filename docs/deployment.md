@@ -843,8 +843,46 @@ To go back to the CPU, leave `-f docker-compose.gpu.yml` out and run `up -d` aga
 
 1. Build the API image with `--build-arg ENABLE_HWACCEL=true` (see
    [Build from source](#build-from-source)).
-2. Pass `/dev/dri` through to the `worker` service.
+2. Pass `/dev/dri` through to the `worker` service, and give it the host's `render`
+   group. The image runs as a non-root user, which can open the device only as a
+   member of that group. Find the group's number on the host:
+
+   ```bash
+   getent group render     # e.g. render:x:992:
+   ```
+
+   and add it to the worker, in `docker-compose.prod.yml` or an override file:
+
+   ```yaml
+   worker:
+     devices:
+       - /dev/dri:/dev/dri
+     group_add:
+       - "992"   # the number getent printed
+   ```
+
 3. Set `TRANSCODER_PIPELINE` to `Intel`, or leave it as `Auto` to detect it.
+4. Check that the worker can open the device:
+
+   ```bash
+   docker compose --env-file .env.prod -f docker-compose.prod.yml \
+     exec worker vainfo --display drm --device /dev/dri/renderD128
+   ```
+
+   It should print `Intel iHD driver` and a list of `VAProfile...` entries. A
+   permission error means the `group_add` number does not match the host's
+   `render` group.
+
+The worker logs the backend it picked once, at its first transcode, for example
+`[transcoder] backend: vaapi (TRANSCODER_PIPELINE=Intel)`. When it cannot use the
+GPU it says why: `/dev/dri is missing`, or `ffmpeg has no hevc_vaapi encoder` for an
+image built without `ENABLE_HWACCEL=true`. A device the worker can see but not open
+(a missing `group_add`) still picks VAAPI; every job then logs that the hardware
+attempt failed and retries on the software pipeline.
+
+Measured on an Intel Core i3-13100 (UHD Graphics 730), with the default ladder and
+one transcode at a time, VAAPI processed three 2:15 clips (UHD H.264, UHD H.265 and
+HD H.264) about 3× faster than the CPU (#707).
 
 If you build the `2160p` rung, a GPU is worth it: a 4K encode takes about four times
 the CPU of a 1080p one. A master that is already H.264 8-bit 4:2:0 can skip the
@@ -1226,7 +1264,16 @@ An older API does not start on a database that a newer release has migrated: it 
 
 **Restore the backup you took before upgrading.** Follow [Database Backup](#database-backup): stop everything, recreate the database empty, restore, then set `FREEFRAME_VERSION` (or check out the older tag) and start. Anything written since the upgrade is lost.
 
-**Or migrate the database down while still on the new release.** This keeps what was written since the upgrade, minus what the older release cannot hold. For v1.23.x back to v1.22.x:
+**Or migrate the database down while still on the new release.** This keeps what was written since the upgrade, minus what the older release cannot hold. For v1.24.x back to v1.23.x:
+
+```bash
+docker compose --env-file .env.prod -f docker-compose.prod.yml run --rm --no-deps api \
+  sh -c "cd /workspace/apps/api && alembic downgrade 9d2e5b7c41a8-1 && alembic upgrade f236700f0707"
+```
+
+Then set `FREEFRAME_VERSION=1.23.1` (or check out `v1.23.1`) and `up -d`. Run both commands as written: `alembic downgrade f236700f0707` on its own leaves one of v1.24.0's migrations applied, and the v1.23.x API refuses to start on the database. If uploads of files that are not media were allowed, first hard-delete every `assets` row with `asset_type = 'file'` and every `media_files` row with `file_type = 'file'`; v1.23.x cannot read them. The downgrade forgets which version was set as an asset's current version, which thumbnails were chosen, and the share link defaults.
+
+For v1.23.x back to v1.22.x:
 
 ```bash
 docker compose --env-file .env.prod -f docker-compose.prod.yml run --rm --no-deps api \

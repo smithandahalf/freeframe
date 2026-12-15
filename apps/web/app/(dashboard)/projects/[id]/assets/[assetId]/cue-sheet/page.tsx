@@ -6,6 +6,7 @@
  * across the project, usage and notes per cue. Export as CSV, or print.
  */
 import * as React from 'react'
+import { CutBadge } from '@/components/editorial/cut-badge'
 import Link from 'next/link'
 import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
 import { useSearchParams } from 'next/navigation'
@@ -208,11 +209,11 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
         </div>
 
         <h1 className="text-lg font-semibold text-text-primary">Music cue sheet</h1>
-        <p className="mt-0.5 text-sm text-text-tertiary">
-          {asset?.name && <Link href={viewerHref} title="Open the cut" className="text-text-secondary hover:text-accent hover:underline print:text-black">{asset.name}</Link>}
+        <CutBadge className="mt-1.5" projectId={projectId} assetId={assetId} name={asset?.name} href={viewerHref} aaf={imp?.sequence_name} />
+        <p className="mt-1 text-sm text-text-tertiary">
           {imp && (
             <>
-              {' '}· {imp.sequence_name} · {sheet!.cues.filter((c) => !c.hidden).length} cues · total {duration(totalFrames, fps)}
+              {sheet!.cues.filter((c) => !c.hidden).length} cues · total {duration(totalFrames, fps)}
               {reel !== 'all' && ` (reel ${reel})`}
             </>
           )}

@@ -34,7 +34,7 @@ from ..schemas.upload import (
 )
 from ..services.storage import choose_part_size, get_allow_non_media_uploads, upload_guard_error
 from ..services.restore_rules import RESTORABLE_STATUSES, version_comes_back
-from ..services.versions import UNVIEWABLE_STATUSES, current_version, end_current_version, next_version_number
+from ..services.versions import UNVIEWABLE_STATUSES, current_version, end_current_version, next_version_number, renumber
 from ..services.s3_service import create_multipart_upload
 from .upload import commit_initiated_upload, storage_initiate_error
 
@@ -138,8 +138,8 @@ def _build_asset_response(asset: Asset, db: Session) -> AssetResponse:
         # Audio stores waveform JSON in s3_key_thumbnail — skip it, it's not an image.
         if asset.asset_type != AssetType.audio:
             for f in files:
-                if f.s3_key_thumbnail:
-                    thumbnail_url = generate_presigned_get_url(f.s3_key_thumbnail)
+                if f.thumbnail_key:
+                    thumbnail_url = generate_presigned_get_url(f.thumbnail_key)
                     break
 
     resp = AssetResponse.model_validate(asset)
@@ -235,8 +235,8 @@ def _build_asset_responses_bulk(
             # Audio stores waveform JSON in s3_key_thumbnail — skip it, it's not an image.
             if asset.asset_type != AssetType.audio:
                 for f in files:
-                    if f.s3_key_thumbnail:
-                        thumbnail_url = generate_presigned_get_url(f.s3_key_thumbnail)
+                    if f.thumbnail_key:
+                        thumbnail_url = generate_presigned_get_url(f.thumbnail_key)
                         break
 
         asset_resp = AssetResponse.model_validate(asset)
@@ -457,6 +457,7 @@ def delete_asset_version(
     version.deleted_at = datetime.now(timezone.utc)
     end_current_version(db, [asset_id], [version.id])
     db.flush()
+    renumber(db, asset_id)  # no gap where it was (fork)
     latest = _version_response(db, _display_version(db, asset_id))
     db.commit()
     return AssetVersionChangeResponse(latest_version=latest)
@@ -509,6 +510,7 @@ def restore_asset_version(
         db.rollback()
         raise HTTPException(status_code=404, detail="Deleted version not found")
     db.flush()
+    renumber(db, asset_id)
     latest = _version_response(db, _display_version(db, asset_id))
     db.commit()
     return AssetVersionChangeResponse(latest_version=latest)
@@ -1074,6 +1076,7 @@ def _move_version(db: Session, version: AssetVersion, to_asset_id: uuid.UUID, nu
     """
     version.asset_id = to_asset_id
     version.version_number = number
+    version.stack_position = None  # on top of where it lands (fork)
     db.query(Comment).filter(Comment.version_id == version.id).update(
         {Comment.asset_id: to_asset_id}, synchronize_session=False,
     )
@@ -1127,6 +1130,7 @@ def stack_assets(
         src.deleted_at = datetime.now(timezone.utc)
     # The newest cut on top names the stack (fork).
     db.flush()
+    renumber(db, target.id)
     from ..services.asset_names import name_from_file, newest_file_name
 
     newest = newest_file_name(db, target.id)
@@ -1145,9 +1149,9 @@ def unstack_version(
 ):
     """Split one version off into a new asset of its own, as its v1.
 
-    The versions left behind keep their numbers. Renumbering them would make a
-    "v3" in an exported marker list or a share URL name a different cut, and
-    could collide with a soft-deleted version under the unique constraint.
+    The versions left behind are numbered again by their place, v1…vN, as
+    Frame.io does (fork; `renumber`): everything that points at a version
+    does so by id.
     """
     target = _editable_asset(db, asset_id, current_user)
     version = _live_version(db, asset_id, version_id)
@@ -1187,6 +1191,7 @@ def unstack_version(
 
     # Each side is named after its own newest file (fork).
     db.flush()
+    renumber(db, target.id)
     from ..services.asset_names import name_from_file, newest_file_name
 
     for a in (new_asset, target):

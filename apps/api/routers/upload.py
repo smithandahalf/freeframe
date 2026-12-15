@@ -863,6 +863,10 @@ def complete_upload(
             asset_row = db.query(Asset).filter(Asset.id == asset_id).first()
             if isinstance(asset_row, Asset):
                 asset_row.name = name_from_file(media_file.original_filename)
+            # Past any version in the trash: close the gap (fork).
+            from ..services.versions import renumber
+
+            renumber(db, asset_id)
         db.commit()
 
         if claimed:

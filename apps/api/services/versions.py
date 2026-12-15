@@ -10,7 +10,7 @@ grid, the player, share links, comments and downloads all ask for:
 """
 import uuid
 
-from sqlalchemy import case, func, select, update
+from sqlalchemy import case, func, select, text, update
 from sqlalchemy.orm import Session
 
 from ..models.asset import Asset, AssetVersion, ProcessingStatus
@@ -171,3 +171,44 @@ def end_current_version(db: Session, asset_ids, version_ids) -> None:
         .where(Asset.id.in_(asset_ids), Asset.current_version_id.in_(version_ids))
         .values(current_version_id=None)
     )
+
+
+def renumber(db: Session, asset_id) -> None:
+    """Number an asset's versions by their place in the stack, as Frame.io
+    does (fork): the live ones v1…vN in stack order, oldest first, then any in
+    the trash after them, so a stack never shows gaps (v1, v4). The asset's
+    counter is left alone (its row isn't locked here): `next_version_number`
+    may hand an upload a higher number, and it's renumbered when it lands. The order is
+    kept apart from the numbers (`stack_position`), so a version restored from
+    the trash goes back to its place, not on top. Ids don't
+    change, so comments, approvals, share links and tracker data, which all
+    point at a version by id, follow it.
+
+    In two steps, through numbers no version can hold, because
+    `uq_asset_versions_asset_version` is checked row by row."""
+    params = {"a": str(asset_id)}
+    db.flush()
+    # The rows in id order first, as every other door takes versions, so this
+    # can't close a lock cycle with one of them.
+    db.execute(text("SELECT id FROM asset_versions WHERE asset_id = :a ORDER BY id FOR UPDATE"), params)
+    db.execute(text("UPDATE asset_versions SET version_number = -1000000 - version_number WHERE asset_id = :a"), params)
+    # Place: as kept, new arrivals (no place yet) on top in the order they came.
+    # Number: the live ones by place, then the ones in the trash.
+    db.execute(text("""
+        WITH o AS (
+            SELECT id, deleted_at,
+                   ROW_NUMBER() OVER (ORDER BY stack_position NULLS LAST, version_number DESC) AS place
+            FROM asset_versions WHERE asset_id = :a
+        ), r AS (
+            SELECT id, place,
+                   ROW_NUMBER() OVER (ORDER BY (deleted_at IS NOT NULL), place) AS n
+            FROM o
+        )
+        UPDATE asset_versions v SET version_number = r.n, stack_position = r.place FROM r WHERE v.id = r.id
+    """), params)
+    # The continuity archive keeps a copy of the number for its labels.
+    db.execute(text("""
+        UPDATE continuity_versions cv SET version_number = av.version_number
+        FROM asset_versions av WHERE cv.version_id = av.id AND av.asset_id = :a
+    """), params)
+    db.expire_all()

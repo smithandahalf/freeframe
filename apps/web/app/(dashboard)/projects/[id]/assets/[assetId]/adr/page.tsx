@@ -6,7 +6,7 @@
  * and preview like the other trackers (click, ↑/↓, Space).
  */
 import * as React from 'react'
-import Link from 'next/link'
+import { CutBadge } from '@/components/editorial/cut-badge'
 import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
 import useSWR from 'swr'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
@@ -157,7 +157,8 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
           <h1 className="inline-flex items-center gap-2 text-base font-semibold text-text-primary">
             <Mic className="h-4 w-4 text-text-tertiary" /> ADR list
           </h1>
-          <span className="truncate text-sm text-text-tertiary">{asset?.name && <Link href={`/projects/${projectId}/assets/${assetId}`} title="Open the cut" className="text-text-secondary hover:text-accent hover:underline print:text-black">{asset.name}</Link>} · {lines.length} line{lines.length === 1 ? '' : 's'}</span>
+          <CutBadge projectId={projectId} assetId={assetId} name={asset?.name} href={`/projects/${projectId}/assets/${assetId}`} />
+          <span className="truncate text-sm text-text-tertiary">{lines.length} line{lines.length === 1 ? '' : 's'}</span>
           <span className="flex-1" />
           <AvidMarkersButton assetId={assetId} name={asset?.name} />
           <Button variant="secondary" size="sm" onClick={csv} disabled={!lines.length}>

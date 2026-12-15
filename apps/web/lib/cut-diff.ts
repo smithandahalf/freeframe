@@ -42,8 +42,8 @@ export interface DiffChange {
 }
 
 export interface CutDiff {
-  from: CutInfo & { fps: number; start_frame: number }
-  to: CutInfo & { fps: number; start_frame: number }
+  from: CutInfo & { fps: number; start_frame: number; frame_offset?: number }
+  to: CutInfo & { fps: number; start_frame: number; frame_offset?: number }
   missing: ('from' | 'to')[]
   changes: DiffChange[]
   counts: Partial<Record<DiffKind | 'unchanged' | 'overlay', number>>

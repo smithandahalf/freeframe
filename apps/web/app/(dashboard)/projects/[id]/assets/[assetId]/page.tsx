@@ -24,6 +24,7 @@ import { SeenBy } from '@/components/review/seen-by'
 import { VERDICT_ROW_CLASS, VerdictControls } from '@/components/review/verdict-controls'
 import { ShareDialog } from '@/components/review/share-dialog'
 import { SendMomentButton } from '@/components/chat/send-moment'
+import { ThumbnailMenu, withThumbnailChoice } from '@/components/review/thumbnail-menu'
 import { CompareOverlay } from '@/components/review/compare/compare-overlay'
 import { useReviewStore } from '@/stores/review-store'
 import { useAuthStore } from '@/stores/auth-store'
@@ -72,7 +73,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
   const pathname = usePathname()
   const searchParams = useSearchParams()
   const { asset, versions, isLoading, refetchComments, refetchVersions, togglePlayback } = useReview()
-  const { currentVersion, isDrawingMode, focusedCommentId, playheadTime, seekTo, setFocusedCommentId, setActiveAnnotation } = useReviewStore()
+  const { currentVersion, isDrawingMode, focusedCommentId, playheadTime, seekTo, setFocusedCommentId, setActiveAnnotation, setCurrentVersion } = useReviewStore()
   const { user, isSuperAdmin } = useAuthStore()
   const startVersionUpload = useUploadStore((s) => s.startVersionUpload)
   const toast = useToast()
@@ -542,6 +543,35 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
             poster={(currentVersion as any)?.thumbnail_url ?? (asset as any).thumbnail_url}
             comments={comments}
             className="flex-1 min-h-0"
+            transportExtra={
+              // A chosen thumbnail (#703), in the transport bar beside the
+              // playhead "Use current frame" reads. Editors and owners, the
+              // people who can rename the asset, on a version that is ready.
+              canDeleteVersion && currentVersion && versionReady
+                ? ({ compact }) => (
+                    <ThumbnailMenu
+                      compact={compact}
+                      assetId={asset.id}
+                      versionId={currentVersion.id}
+                      currentTime={playheadTime}
+                      hasCustom={currentVersion.files?.[0]?.has_custom_thumbnail === true}
+                      onChanged={(result) => {
+                        // refetchVersions() refreshes the list but not the
+                        // version on screen, which the reset entry reads.
+                        const shown = useReviewStore.getState().currentVersion
+                        if (shown?.id === currentVersion.id) {
+                          setCurrentVersion(withThumbnailChoice(shown, result.custom))
+                        }
+                        refetchVersions()
+                        // The grid's thumbnails come from the folder listing.
+                        void globalMutate(
+                          (key) => typeof key === 'string' && key.startsWith(`/projects/${projectId}/assets`),
+                        )
+                      }}
+                    />
+                  )
+                : undefined
+            }
             overlay={
               <>
                 <AnnotationOverlay key={focusedCommentId ?? 'none'} />
@@ -1073,6 +1103,9 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
           <VersionSwitcher
             versions={versions}
             canDelete={canDeleteVersion}
+            // Every role, as Download on the project page: whoever can open the
+            // asset may download it, and the server decides about originals.
+            canDownload
             onVersionsChanged={() => {
               // Deleting, restoring or setting the current version produces no
               // event, so nothing else refetches.

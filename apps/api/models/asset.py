@@ -89,6 +89,10 @@ class AssetVersion(Base):
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     asset_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("assets.id"), nullable=False, index=True)
     version_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    #: Its place in the stack, oldest first (fork). Numbers follow it
+    #: (services/versions.renumber), so a version back from the trash returns
+    #: to its place. None: newly arrived (an upload, a stacked cut), on top.
+    stack_position: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     processing_status: Mapped[ProcessingStatus] = mapped_column(Enum(ProcessingStatus), default=ProcessingStatus.uploading)
     # The S3 multipart upload backing this version while it is being uploaded.
     # NULL for rows created before this was recorded -- treat NULL as "unknown",
@@ -153,6 +157,12 @@ class MediaFile(Base):
     # the raw master", never as "this version has no download".
     s3_key_download: Mapped[Optional[str]] = mapped_column(String(1000), nullable=True)
     s3_key_thumbnail: Mapped[Optional[str]] = mapped_column(String(1000), nullable=True)
+    # A thumbnail someone chose for this version (#703): a frame of the
+    # original or an uploaded image. Kept beside the generated one rather than
+    # over it, so "Reset to automatic" is instant and reprocessing the version,
+    # which rewrites `s3_key_thumbnail`, leaves the choice alone. Read the one
+    # to show through `thumbnail_key`, never this column or the generated one.
+    s3_key_thumbnail_custom: Mapped[Optional[str]] = mapped_column(String(1000), nullable=True)
     # Bytes of everything the transcode produced for this version: the HLS
     # renditions under `s3_key_processed`, the single-file MP4/MP3/WebP, the
     # poster thumbnail and the audio waveform. Measured once, by listing the
@@ -173,6 +183,19 @@ class MediaFile(Base):
     # the version's output prefix). NULL for every other kind of file.
     page_count: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    @property
+    def thumbnail_key(self) -> Optional[str]:
+        """The thumbnail to show: the one someone chose, else the generated one.
+
+        For audio, `s3_key_thumbnail` holds the waveform JSON and nothing sets a
+        chosen thumbnail, so this is the waveform there, as before.
+        """
+        return self.s3_key_thumbnail_custom or self.s3_key_thumbnail
+
+    @property
+    def has_custom_thumbnail(self) -> bool:
+        return bool(self.s3_key_thumbnail_custom)
 
 class CarouselItem(Base):
     __tablename__ = "carousel_items"

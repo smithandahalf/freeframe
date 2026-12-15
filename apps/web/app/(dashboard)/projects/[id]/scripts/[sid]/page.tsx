@@ -14,6 +14,7 @@
  * Fountain and Final Draft; import Fountain or Final Draft.
  */
 import * as React from 'react'
+import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
 import Link from 'next/link'
 import useSWR from 'swr'
 import * as Popover from '@radix-ui/react-popover'
@@ -89,6 +90,7 @@ const clockMs = () => Date.now()
 
 export default function ScreenplayPage({ params }: { params: Promise<{ id: string; sid: string }> }) {
   const { id: projectId, sid } = React.use(params)
+  useTrackerCrumbs(projectId) // Projects › {project} › … (fork)
   const { user, isSuperAdmin } = useAuthStore()
   const { data: members } = useSWR<Member[]>(`/projects/${projectId}/members`, (k: string) => api.get<Member[]>(k))
   const role = effectiveProjectRole(members?.find((m) => m.user_id === user?.id)?.role, isSuperAdmin) ?? 'viewer'

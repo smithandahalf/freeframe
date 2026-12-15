@@ -501,9 +501,9 @@ function LinkStill({ token, cut, seconds, fill = false }: { token: string; cut: 
     }
   }, [token, cut, seconds])
   return (
-    <div ref={ref} className={fill ? 'h-full w-full overflow-hidden bg-black/40' : 'aspect-video w-[108px] overflow-hidden rounded-md bg-black/40'}>
+    <div ref={ref} className={fill ? 'relative h-full w-full overflow-hidden bg-black/40' : 'relative aspect-video w-[108px] overflow-hidden rounded-md bg-black/40'}>
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      {url && <img src={url} alt="" className="h-full w-full object-cover" loading="lazy" />}
+      {url && <img src={url} alt="" className="absolute inset-0 h-full w-full object-cover" loading="lazy" />}
     </div>
   )
 }

@@ -35,6 +35,7 @@ from ..models.comment import (
 )
 from ..models.activity import Mention, Notification, NotificationType, ActivityLog, ActivityAction
 from ..models.user import User, GuestUser
+from packages.transcoder.input_policy import upload_input_args
 from ..models.share import ShareLink, ShareLinkActivity, ShareActivityAction, SharePermission
 from ..schemas.comment import (
     AnnotationResponse,
@@ -109,6 +110,7 @@ def _probe_source_timecode(media_file: Optional[MediaFile], spec, status: Option
                 "ffprobe",
                 "-v",
                 "error",
+                *upload_input_args(),
                 "-show_entries",
                 "stream=codec_type:stream_tags=timecode:format_tags=timecode",
                 "-of",

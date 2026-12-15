@@ -22,6 +22,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..database import get_db
@@ -874,8 +875,10 @@ def cut_diff_list(
     old_pic, old_tracks = _snap_picture(db, old_snap)
     names = {a.id: a.name for a in db.query(Asset).filter(Asset.id.in_([new_snap.asset_id, old_snap.asset_id])).all()}
     body = {
-        "from": {**_snap_info(old_snap, names.get(old_snap.asset_id, "")), "fps": old_snap.fps, "start_frame": old_snap.start_frame},
-        "to": {**_snap_info(new_snap, names.get(new_snap.asset_id, "")), "fps": new_snap.fps, "start_frame": new_snap.start_frame},
+        "from": {**_snap_info(old_snap, names.get(old_snap.asset_id, "")), "fps": old_snap.fps, "start_frame": old_snap.start_frame,
+                 "frame_offset": int(getattr(old_snap, "frame_offset", 0) or 0)},
+        "to": {**_snap_info(new_snap, names.get(new_snap.asset_id, "")), "fps": new_snap.fps, "start_frame": new_snap.start_frame,
+                 "frame_offset": int(getattr(new_snap, "frame_offset", 0) or 0)},
         "missing": [w for w, pic in (("from", old_pic), ("to", new_pic)) if not pic],
         "changes": [], "counts": {}, "events": {"old": 0, "new": 0},
     }
@@ -1252,3 +1255,74 @@ def vfx_pulls(
     return Response(content=tracker_export.to_xlsx(table, f"{len(events)} events · {len(shots)} shots"),
                     media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition": build_content_disposition(f"{tracker_export.safe_name(base)}.xlsx")})
+
+
+# ── the project's current cut (fork) ──────────────────────────────────────
+
+
+class CurrentCut(BaseModel):
+    asset_id: Optional[uuid.UUID] = None
+
+
+def _cuts(db: Session, project_id: uuid.UUID) -> list[dict]:
+    """The project's cuts with an AAF imported, newest version first."""
+    newest = (
+        db.query(AssetVersion.asset_id, func.max(AssetVersion.created_at).label("at"),
+                 func.max(AssetVersion.version_number).label("n"))
+        .filter(AssetVersion.deleted_at.is_(None))
+        .group_by(AssetVersion.asset_id)
+        .subquery()
+    )
+    rows = (
+        db.query(Asset.id, Asset.name, newest.c.at, newest.c.n)
+        .join(EditImport, EditImport.asset_id == Asset.id)
+        .join(newest, newest.c.asset_id == Asset.id)
+        .filter(Asset.project_id == project_id, Asset.deleted_at.is_(None))
+        .all()
+    )
+    cuts = [{"asset_id": str(i), "asset_name": n or "", "newest_version_at": at.isoformat() if at else None,
+             "version_number": v} for i, n, at, v in rows]
+    cuts.sort(key=lambda c: c["newest_version_at"] or "", reverse=True)
+    return cuts
+
+
+def current_cut_id(db: Session, project_id: uuid.UUID) -> Optional[str]:
+    """The current cut's asset id (as current_cut answers), or None."""
+    cuts = _cuts(db, project_id)
+    row = db.query(VfxSettings).filter(VfxSettings.project_id == project_id).first()
+    pin = str(row.current_cut_asset_id) if isinstance(row, VfxSettings) and row.current_cut_asset_id else None
+    chosen = next((c for c in cuts if c["asset_id"] == pin), None) or (cuts[0] if cuts else None)
+    return chosen["asset_id"] if chosen else None
+
+
+@router.get("/projects/{project_id}/current-cut")
+def current_cut(project_id: uuid.UUID, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """The cut the trackers open: the one set by hand, else the one whose
+    newest version is newest (a stack's top), so importing an AAF on an old
+    cut doesn't take over. {asset_id, asset_name, pinned, cuts}."""
+    require_project_role(db, project_id, current_user, ProjectRole.viewer)
+    cuts = _cuts(db, project_id)
+    row = db.query(VfxSettings).filter(VfxSettings.project_id == project_id).first()
+    pin = str(row.current_cut_asset_id) if isinstance(row, VfxSettings) and row.current_cut_asset_id else None
+    chosen = next((c for c in cuts if c["asset_id"] == pin), None) or (cuts[0] if cuts else None)
+    return {"asset_id": chosen["asset_id"] if chosen else None, "asset_name": chosen["asset_name"] if chosen else None,
+            "pinned": bool(pin and chosen and chosen["asset_id"] == pin), "cuts": cuts}
+
+
+@router.put("/projects/{project_id}/current-cut")
+def set_current_cut(project_id: uuid.UUID, body: CurrentCut, db: Session = Depends(get_db),
+                    current_user: User = Depends(get_current_user)):
+    """Set the cut by hand, or `null` to follow the newest one again."""
+    require_project_role(db, project_id, current_user, ProjectRole.editor)
+    if body.asset_id is not None:
+        a = db.query(Asset).filter(Asset.id == body.asset_id, Asset.project_id == project_id,
+                                   Asset.deleted_at.is_(None)).first()
+        if a is None:
+            raise HTTPException(status_code=404, detail="That cut isn't in this project")
+    row = db.query(VfxSettings).filter(VfxSettings.project_id == project_id).first()
+    if row is None:
+        row = VfxSettings(project_id=project_id, columns=[], handles=8)
+        db.add(row)
+    row.current_cut_asset_id = body.asset_id
+    db.commit()
+    return current_cut(project_id, db=db, current_user=current_user)
