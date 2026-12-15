@@ -29,6 +29,10 @@ export interface Row {
   replaces: string | null
   start: number | null
   end: number | null
+  /** A later part of a scene that plays in more than one place (2, 3 …). */
+  part?: number
+  /** How many places the scene plays in. */
+  parts?: number
   edit: { summary?: string; story_day?: string; notes?: string; status?: string; thumb_t?: string }
   was: { status: Status | null; start?: number | null } | null
 }
@@ -219,7 +223,14 @@ export function ContinuityTable({
                       )}
                       <td className={cn('px-3 py-2 font-mono text-xs', gone && 'line-through')}>{r.number || (r.script_index > 0 ? 'R' : r.seq)}</td>
                       <td className={cn('px-3 py-2', gone && 'line-through')}>
-                        <div className="text-[13px] font-medium text-text-primary print:text-black">{r.heading}</div>
+                        <div className="text-[13px] font-medium text-text-primary print:text-black">
+                          {r.heading}
+                          {(r.parts ?? 1) > 1 && (
+                            <span className="ml-1.5 rounded bg-white/10 px-1 py-px align-middle text-[10px] font-normal text-text-secondary print:bg-transparent">
+                              part {r.part ?? 1} of {r.parts}
+                            </span>
+                          )}
+                        </div>
                         <div className="text-[11px] text-text-tertiary">
                           {r.characters.slice(0, 6).join(', ')}
                           {r.script_index > 0 ? ` · ${r.script}` : ''}

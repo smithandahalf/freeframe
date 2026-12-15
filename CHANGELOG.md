@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Continuity places scenes from the cut's clip names when its AAF is imported: every scene in the order it plays, silent ones included, and a scene cut into several places gets a row for each part. The clip naming is worked out per project (23A_4, Sc23A-T4, A001_S23A_T4, …); the transcript fills in what the names don't say. After a build it says how the scenes were placed.
 - The Mac app is now called Review, with its own icon (Review.dmg; artifact Review-mac).
 - Quick looks (VFX, music, continuity, links, and the project quick look): hover the playbar to see that frame in a small preview above it (with its record timecode on shot previews); press and drag to scrub the picture.
 - Title designer: about 80 fonts (sans, condensed, serif, typewriter, script) instead of 15, and Shuffle picks from wider sizes, from understated to bold. Size sliders go larger.

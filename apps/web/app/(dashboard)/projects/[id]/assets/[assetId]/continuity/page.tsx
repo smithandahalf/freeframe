@@ -53,11 +53,21 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
   const [withAi, setWithAi] = React.useState(true)
   const viewer = `/projects/${projectId}/assets/${assetId}`
 
+  const [placedBy, setPlacedBy] = React.useState<string | null>(null)
   const build = async () => {
     setBusy(true)
     setError(null)
     try {
-      await mutate(await api.post<Doc>(`/assets/${assetId}/continuity/build`, { summaries: withAi }), { revalidate: false })
+      const res = await api.post<Doc & { placed_by?: { clip_naming?: string | null; clip_share?: number } }>(`/assets/${assetId}/continuity/build`, { summaries: withAi })
+      const pb = res.placed_by
+      setPlacedBy(
+        pb?.clip_naming
+          ? `Scenes placed from the cut's clip names (named like ${pb.clip_naming}, ${Math.round((pb.clip_share ?? 0) * 100)}% of the picture), the rest from the transcript.`
+          : pb && (pb.clip_share ?? 0) > 0
+            ? `The clip names only told the scene for ${Math.round((pb.clip_share ?? 0) * 100)}% of the picture, so scenes were placed from the transcript.`
+            : 'Scenes placed from the transcript (import the cut’s AAF to place them by clip name).',
+      )
+      await mutate(res, { revalidate: false })
     } catch (err) {
       setError(err instanceof ApiError ? err.detail : "Couldn't build the continuity")
     } finally {
@@ -155,6 +165,7 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
           </p>
         )}
         {error && <p className="mt-2 text-sm text-status-error">{error}</p>}
+        {placedBy && <p className="mt-2 text-xs text-text-tertiary">{placedBy}</p>}
 
         {!doc && <p className="mt-8 text-sm text-text-tertiary">Loading…</p>}
         {doc && doc.rows.length === 0 && (
