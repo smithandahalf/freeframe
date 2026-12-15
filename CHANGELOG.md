@@ -525,6 +525,7 @@ Thank you to @jdanna, @Lennart-Pingpong and @sb123sb123 for the pull requests in
 ### Fixed
 
 - The rail, top bar and project file browser no longer select like text (no blue wash on a drag or ⌘A); fields and real text (comments, chat, transcripts, scripts) still do. In the Mac app, ⌘A selects the files in the list, as in the browser.
+- Chat and Sounds windows resize from any edge as well as the corners, with bigger corner grips, wherever the window is.
 - Mac app: dragging a sound out now starts from the mouse itself (press on the sound, move), so it drops into Finder and Avid; and dropdowns, scrollbars and pickers follow the dark theme instead of macOS's light ones.
 - Rename in place: in the list view, click the name of a selected file or folder to rename it (as in the grid); in the grid, files can be renamed this way too, not just folders.
 - Scanned script PDFs stuck at 0%: the OCR job is sent to the Mac worker the way its older builds expect again.

@@ -50,23 +50,23 @@ function useDock(n: Name) {
   return [state, update] as const
 }
 
-type Corner = 'se' | 'sw' | 'ne' | 'nw'
+type Corner = 'se' | 'sw' | 'ne' | 'nw' | 'n' | 's' | 'e' | 'w'
 type Kind = 'move' | Corner
 
-/** Sized from any corner: the opposite corner stays put (fork). */
+/** Sized from any corner or edge: the opposite side stays put (fork). */
 function resized(r: Rect, c: Corner, dx: number, dy: number): Rect {
   const W = window.innerWidth
   const H = window.innerHeight
   const minW = 320
   const minH = 300
   let { x, y, w, h } = r
-  if (c === 'se' || c === 'ne') w = Math.min(W - x - 8, Math.max(minW, r.w + dx))
-  else {
+  if (c.includes('e')) w = Math.min(W - x - 8, Math.max(minW, r.w + dx))
+  else if (c.includes('w')) {
     w = Math.max(minW, Math.min(r.x + r.w - 8, r.w - dx))
     x = r.x + r.w - w
   }
-  if (c === 'se' || c === 'sw') h = Math.min(H - y - 8, Math.max(minH, r.h + dy))
-  else {
+  if (c.includes('s')) h = Math.min(H - y - 8, Math.max(minH, r.h + dy))
+  else if (c.includes('n')) {
     h = Math.max(minH, Math.min(r.y + r.h - 8, r.h - dy))
     y = r.y + r.h - h
   }
@@ -280,7 +280,9 @@ function Panel({
       </div>
       <div className="relative min-h-0 flex-1">{children}</div>
       {isWindow &&
-        (['se', 'sw', 'ne', 'nw'] as const).map((c) => (
+        // Grab any edge or corner (the window's rounded corners clip a
+        // little, so the corners reach in further than the edges).
+        (['n', 's', 'e', 'w', 'se', 'sw', 'ne', 'nw'] as const).map((c) => (
           <div
             key={c}
             aria-hidden
@@ -290,11 +292,16 @@ function Panel({
             onPointerCancel={end}
             onLostPointerCapture={end}
             className={cn(
-              'absolute z-10 h-4 w-4',
+              'absolute z-20',
+              c.length === 2 && 'h-5 w-5',
               c === 'se' && 'bottom-0 right-0 cursor-nwse-resize',
               c === 'nw' && 'left-0 top-0 cursor-nwse-resize',
               c === 'ne' && 'right-0 top-0 cursor-nesw-resize',
               c === 'sw' && 'bottom-0 left-0 cursor-nesw-resize',
+              c === 'n' && 'inset-x-5 top-0 h-1.5 cursor-ns-resize',
+              c === 's' && 'inset-x-5 bottom-0 h-1.5 cursor-ns-resize',
+              c === 'e' && 'inset-y-5 right-0 w-1.5 cursor-ew-resize',
+              c === 'w' && 'inset-y-5 left-0 w-1.5 cursor-ew-resize',
             )}
             // Only the bottom-right corner shows the grip.
             style={c === 'se' ? { background: 'linear-gradient(135deg, transparent 50%, rgba(255,255,255,0.25) 50%)' } : undefined}
