@@ -524,6 +524,7 @@ Thank you to @jdanna, @Lennart-Pingpong and @sb123sb123 for the pull requests in
 
 ### Fixed
 
+- Renaming in place: dragging in the name box selects text instead of dragging the file or folder away.
 - Chat and Sounds windows resize from any edge as well as the corners, with bigger corner grips, wherever the window is.
 - Mac app: dragging a sound out now starts from the mouse itself (press on the sound, move), so it drops into Finder and Avid; and dropdowns, scrollbars and pickers follow the dark theme instead of macOS's light ones.
 - Rename in place: in the list view, click the name of a selected file or folder to rename it (as in the grid); in the grid, files can be renamed this way too, not just folders.
