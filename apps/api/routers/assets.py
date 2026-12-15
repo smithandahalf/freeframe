@@ -1119,6 +1119,11 @@ def stack_assets(
         )
         for v in versions:
             _move_version(db, v, target.id, next_version_number(db, target.id))
+        # Its AAF import and history, cue sheet, continuity, ADR and pinned
+        # tracker links come too (fork).
+        from ..services.stack_data import stack_onto
+
+        stack_onto(db, src.id, target.id)
         src.deleted_at = datetime.now(timezone.utc)
     # The newest cut on top names the stack (fork).
     db.flush()
@@ -1155,6 +1160,13 @@ def unstack_version(
     if other_count == 0:
         raise HTTPException(status_code=400, detail="Cannot unstack the only version of an asset")
 
+    # Was it the newest cut (the one the trackers are showing)?
+    top = (
+        db.query(func.max(AssetVersion.version_number))
+        .filter(AssetVersion.asset_id == asset_id, AssetVersion.deleted_at.is_(None))
+        .scalar()
+    )
+    was_newest = isinstance(top, int) and top == version.version_number
     new_asset = Asset(
         project_id=target.project_id,
         folder_id=target.folder_id,
@@ -1167,6 +1179,11 @@ def unstack_version(
     db.flush()
 
     _move_version(db, version, new_asset.id, 1)
+    # Its own AAF imports go with it; its current trackers too if it was
+    # the newest cut (fork).
+    from ..services.stack_data import unstack_from
+
+    unstack_from(db, version.id, target.id, new_asset.id, was_newest)
 
     # Each side is named after its own newest file (fork).
     db.flush()

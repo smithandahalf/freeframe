@@ -215,6 +215,29 @@ def _changes_or_raise(db: Session, snap: Optional[EditImportSnapshot], kind: str
     return {"since": _snap_info(prev, getattr(prev_asset, "name", "") or ""), **out}
 
 
+def _shot_places(shots: list[dict]) -> list[tuple[int, str, int]]:
+    """(record_in, shot ID, nth place of that ID) for each VFX label."""
+    seen: dict[str, int] = {}
+    out = []
+    for s in sorted(shots, key=lambda s: int(s.get("in", 0) or 0)):
+        sid = ((s.get("text") or "").strip().split("\n", 1)[0] or "").upper()
+        n = seen.get(sid, 0)
+        seen[sid] = n + 1
+        out.append((int(s.get("in", 0) or 0), sid, n))
+    return out
+
+
+def hidden_places(shots: list[dict], hidden: list) -> set[tuple[str, int]]:
+    here = {int(x) for x in hidden}
+    return {(sid, n) for rin, sid, n in _shot_places(shots) if rin in here and sid}
+
+
+def remap_hidden(shots: list[dict], keys: set[tuple[str, int]]) -> list[int]:
+    """The new cut's places of the shots hidden before (same ID, same
+    nth place)."""
+    return [rin for rin, sid, n in _shot_places(shots) if (sid, n) in keys]
+
+
 def _summary(imp: Optional[EditImport]) -> Optional[dict]:
     if imp is None:
         return None
@@ -355,6 +378,9 @@ async def import_aaf(
     if imp is None:
         imp = EditImport(asset_id=asset.id, project_id=asset.project_id, created_by=current_user.id)
         db.add(imp)
+    # Places hidden in the last cut, by shot ID and which of its places
+    # (1st, 2nd …), so they stay hidden where they moved to (fork).
+    hidden_keys = hidden_places(imp.shots or [], getattr(imp, "hidden_shots", None) or [])
     imp.file_name = (file.filename or "edit.aaf")[:500]
     imp.sequence_name = data.sequence_name[:500]
     imp.fps = data.fps
@@ -364,6 +390,7 @@ async def import_aaf(
     imp.uses = data.uses
     imp.picture = data.picture
     imp.shots = data.shots
+    imp.hidden_shots = remap_hidden(data.shots or [], hidden_keys)
     # A new export may sit differently: check the picture again.
     imp.frame_offset = None
     # Same version as the last import of this video: a correction (wrong
