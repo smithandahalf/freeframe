@@ -80,6 +80,22 @@ def _sources(comp) -> list[str]:
     return []
 
 
+#: Pieces that show nothing of their own: an empty stretch, or (inside
+#: Avid's stacked video tracks) "show the layer below here".
+GAPS = ("Filler", "ScopeReference")
+
+
+def _layers(seg) -> list:
+    """Avid can export all the video tracks as one stack (a NestedScope on a
+    single track slot), bottom track first. Its layers, or [] if not."""
+    if _kind(seg) != "NestedScope":
+        return []
+    try:
+        return list(seg["Slots"].value)
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def _pieces(seq, start: int):
     """(record_in, length, component) for each non-filler piece of a track.
     A transition overlaps the pieces either side of it, so it steps back."""
@@ -89,7 +105,7 @@ def _pieces(seq, start: int):
         if k == "Transition":
             pos -= comp.length
             continue
-        if k != "Filler":
+        if k not in GAPS:
             yield pos, comp.length, comp
         pos += comp.length
 
@@ -166,7 +182,7 @@ def _primary(comp, offset: int, effects: list[str], speed: list[float]):
             if ck == "Transition":
                 pos -= c.length
                 continue
-            if pos <= offset < pos + c.length and ck != "Filler":
+            if pos <= offset < pos + c.length and ck not in GAPS:
                 return _primary(c, offset - pos, effects, speed)
             pos += c.length
         return None, 0
@@ -306,57 +322,69 @@ def read_aaf(path: str) -> EditData:
             name = slot.name or f"{'A' if kind == 'Sound' else 'V'}{slot.slot_id}"
             muted = _attrs(slot, "TimelineMobAttributeList").get("AudioMixerCompMute") == 1
             seq = _unwrap(slot.segment)
-            clips = 0
-            if seq is not None and hasattr(seq, "components"):
-                for pos, length, comp in _pieces(seq, start):
-                    if _attrs(comp, "ComponentAttributeList").get("_DISABLE_CLIP_FLAG") == 1:
-                        continue
-                    if _kind(comp) == "OperationGroup" and comp.operation is not None and comp.operation.name == "SubCap":
-                        text = _caption(comp) or _attrs(comp, "ComponentAttributeList").get("_COMMENT") or ""
-                        if not muted:
-                            data.shots.append({"track": name, "text": str(text), "in": pos, "out": pos + length})
-                            # A SubCap laid on a clip (not on an empty
-                            # track): the label isn't picture, but the clip
-                            # under it is.
-                            if kind == "Picture":
-                                fx: list[str] = []
-                                sp: list[float] = []
-                                sc, off = _primary(comp, 0, fx, sp)
-                                if sc is not None and sc.mob is not None:
-                                    src = resolve_source(sc, off)
-                                    data.picture.append({
-                                        "track": name, "in": pos, "out": pos + length,
-                                        "clip": src["clip"], "tape": src["tape"], "file": src["file"],
-                                        "src": src["src"], "src_fps": src["src_fps"],
-                                        "speed": sp[0] if sp else 1.0, "effects": fx[:6], "avail": src["avail"],
-                                    })
-                        clips += 1
-                        continue
-                    if kind != "Sound":
-                        effects: list[str] = []
-                        speed: list[float] = []
-                        sc, off = _primary(comp, 0, effects, speed)
-                        if sc is not None and sc.mob is not None and not muted:
+            layers = _layers(seq) if kind == "Picture" else []
+            if layers:
+                # Every video track in one stack: each layer is a track,
+                # V1 at the bottom (the stack carries no track names).
+                for i, layer in enumerate(layers):
+                    _read_track(data, f"V{i + 1}", kind, muted, _unwrap(layer), start)
+                continue
+            _read_track(data, name, kind, muted, seq, start)
+
+        data.reels = [{"reel": r, "frame": fr} for r, fr in sorted(reels.items(), key=lambda kv: kv[1])]
+        return data
+
+
+def _read_track(data: "EditData", name: str, kind: str, muted: bool, seq, start: int) -> None:
+    """One track's clips, labels and music uses, into `data`."""
+    clips = 0
+    if seq is not None and hasattr(seq, "components"):
+        for pos, length, comp in _pieces(seq, start):
+            if _attrs(comp, "ComponentAttributeList").get("_DISABLE_CLIP_FLAG") == 1:
+                continue
+            if _kind(comp) == "OperationGroup" and comp.operation is not None and comp.operation.name == "SubCap":
+                text = _caption(comp) or _attrs(comp, "ComponentAttributeList").get("_COMMENT") or ""
+                if not muted:
+                    data.shots.append({"track": name, "text": str(text), "in": pos, "out": pos + length})
+                    # A SubCap laid on a clip (not on an empty
+                    # track): the label isn't picture, but the clip
+                    # under it is.
+                    if kind == "Picture":
+                        fx: list[str] = []
+                        sp: list[float] = []
+                        sc, off = _primary(comp, 0, fx, sp)
+                        if sc is not None and sc.mob is not None:
                             src = resolve_source(sc, off)
                             data.picture.append({
                                 "track": name, "in": pos, "out": pos + length,
                                 "clip": src["clip"], "tape": src["tape"], "file": src["file"],
                                 "src": src["src"], "src_fps": src["src_fps"],
-                                "speed": speed[0] if speed else 1.0, "effects": effects[:6],
-                                "avail": src["avail"],
+                                "speed": sp[0] if sp else 1.0, "effects": fx[:6], "avail": src["avail"],
                             })
-                            clips += 1
-                        continue
-                    names = sorted(set(_sources(comp)))
-                    if not names:
-                        continue
+                clips += 1
+                continue
+            if kind != "Sound":
+                effects: list[str] = []
+                speed: list[float] = []
+                sc, off = _primary(comp, 0, effects, speed)
+                if sc is not None and sc.mob is not None and not muted:
+                    src = resolve_source(sc, off)
+                    data.picture.append({
+                        "track": name, "in": pos, "out": pos + length,
+                        "clip": src["clip"], "tape": src["tape"], "file": src["file"],
+                        "src": src["src"], "src_fps": src["src_fps"],
+                        "speed": speed[0] if speed else 1.0, "effects": effects[:6],
+                        "avail": src["avail"],
+                    })
                     clips += 1
-                    if not muted:
-                        data.uses.append({"track": name, "source": names[0], "in": pos, "out": pos + length})
-            data.tracks.append({"name": name, "kind": kind.lower(), "muted": muted, "clips": clips})
-
-        data.reels = [{"reel": r, "frame": fr} for r, fr in sorted(reels.items(), key=lambda kv: kv[1])]
-        return data
+                continue
+            names = sorted(set(_sources(comp)))
+            if not names:
+                continue
+            clips += 1
+            if not muted:
+                data.uses.append({"track": name, "source": names[0], "in": pos, "out": pos + length})
+    data.tracks.append({"name": name, "kind": kind.lower(), "muted": muted, "clips": clips})
 
 
 # ── building the cue sheet ──────────────────────────────────────────────────
@@ -369,9 +397,21 @@ def default_music_tracks(tracks: list[dict]) -> list[str]:
     return named or [t["name"] for t in sound]
 
 
+#: A VFX shot ID as editors write them: DDD_001_010, AB-012-020A, SH0420…
+VFX_ID = re.compile(r"^[A-Za-z]{0,6}[_-]?\d{2,5}(?:[_-]\d{2,5}){0,3}[A-Za-z]?$")
+
+
 def default_vfx_tracks(tracks: list[dict], shots: list[dict]) -> list[str]:
-    with_labels = {s["track"] for s in shots}
-    return [t["name"] for t in tracks if t["name"] in with_labels]
+    """The tracks whose labels are VFX shots (fork): mostly shot IDs. Captions
+    laid on picture (dialogue, scene notes) don't make a label track. With no
+    ID-like labels anywhere, every track with labels counts, as before."""
+    by_track: dict[str, list[str]] = {}
+    for s in shots:
+        by_track.setdefault(s["track"], []).append(str(s.get("text") or "").strip())
+    ids = [n for n, texts in by_track.items() if texts and sum(bool(VFX_ID.match(t)) for t in texts) * 2 >= len(texts)]
+    if ids:
+        return [t["name"] for t in tracks if t["name"] in ids]
+    return [t["name"] for t in tracks if t["name"] in by_track]
 
 
 def reel_of(frame: int, reels: list[dict]) -> int:

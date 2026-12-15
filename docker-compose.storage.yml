@@ -57,8 +57,10 @@ services:
       # By name (the browser, through the tunnel), or by a bare IP address:
       # workers on the LAN, like the Mac Studio's, reach storage as
       # http://<NAS IP>:9000, and a Host-only rule answered them 404 for
-      # every object.
-      - traefik.http.routers.minio.rule=Host(`${STORAGE_DOMAIN:-storage.invalid}`) || HostRegexp(`{ip:[0-9.]+}`)
+      # every object. Also by a Tailscale name (fork): `tailscale serve
+      # --https=8443 http://localhost:9000` hands storage to Macs on the
+      # tailnet (S3_PUBLIC_ENDPOINTS_BY_HOST); only tailnet devices reach it.
+      - traefik.http.routers.minio.rule=Host(`${STORAGE_DOMAIN:-storage.invalid}`) || HostRegexp(`{ip:[0-9.]+}`) || HostRegexp(`{ts:[a-z0-9-]+\.[a-z0-9-]+\.ts\.net}`)
       - traefik.http.routers.minio.entrypoints=s3
       - traefik.http.services.minio.loadbalancer.server.port=9000
 
