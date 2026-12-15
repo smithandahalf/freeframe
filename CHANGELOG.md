@@ -523,6 +523,8 @@ Thank you to @jdanna, @Lennart-Pingpong and @sb123sb123 for the pull requests in
 
 ### Fixed
 
+- Sound effects scan stuck after an update: a scan whose worker was restarted left its lock for hours, so Restart and Rescan quietly did nothing. A dead scan is now noticed and cleared, and a scan that can't start says why.
+- Dropdowns are flat with their own chevron (no glossy macOS button in Safari and the Mac app), and fields have no blue focus outline.
 - Script PDFs: the revision line across the top of revised pages ("Blue Rev. (07/29/26)   2.") is left out.
 - Watermarked script PDFs: text set at an angle (a name or CONFIDENTIAL across the page) is left out when reading the PDF's text, and a light grey watermark is whitened before OCR.
 - Title fonts load one family at a time, so one font without some weights can't stop the others loading.
