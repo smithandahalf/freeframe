@@ -358,6 +358,10 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
   // Version-compare overlay: driven entirely by the ?compare= URL param so it
   // survives refresh/deep-link (?right= names the right pane, see ReviewPage).
   // closeCompare strips all the compare params.
+  // Opened from a tracker (fork): the back arrow goes back there. Only a
+  // page of this app (a path), never another site.
+  const fromParam = searchParams.get('from')
+  const backFrom = fromParam && fromParam.startsWith('/') && !fromParam.startsWith('//') ? fromParam : null
   const compareOpen = Boolean(searchParams.get('compare'))
   const closeCompare = useCallback(() => {
     const p = new URLSearchParams(searchParams.toString())
@@ -1003,9 +1007,9 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
           {/* Back to the folder the asset is in, as a share link's back arrow
               does; it used to go to the project root from anywhere. */}
           <Link
-            href={projectFolderHref(asset.project_id, asset.folder_id)}
-            aria-label={asset.folder_id ? 'Back to folder' : 'Back to project'}
-            title={asset.folder_id ? 'Back to folder' : 'Back to project'}
+            href={backFrom ?? projectFolderHref(asset.project_id, asset.folder_id)}
+            aria-label={backFrom ? 'Back' : asset.folder_id ? 'Back to folder' : 'Back to project'}
+            title={backFrom ? 'Back to where you came from' : asset.folder_id ? 'Back to folder' : 'Back to project'}
             className="flex items-center justify-center h-7 w-7 rounded-md text-text-secondary hover:text-text-primary hover:bg-bg-hover transition-colors shrink-0"
           >
             <ArrowLeft className="h-4 w-4" />
@@ -1286,7 +1290,8 @@ export default function ReviewPage({
   // The right compare pane is the store's current version, which a reload does
   // not keep, so a compare URL names it and the provider opens on it (#299).
   const searchParams = useSearchParams()
-  const initialVersionId = searchParams.get('compare') ? searchParams.get('right') : null
+  // `?version=` (fork): open on that version, as a tracker's older cut asks.
+  const initialVersionId = searchParams.get('compare') ? searchParams.get('right') : searchParams.get('version')
 
   return (
     <ReviewProvider assetId={assetId} initialVersionId={initialVersionId}>

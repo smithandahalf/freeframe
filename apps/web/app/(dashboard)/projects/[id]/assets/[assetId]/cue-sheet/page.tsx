@@ -209,7 +209,16 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
         </div>
 
         <h1 className="text-lg font-semibold text-text-primary">Music cue sheet</h1>
-        <CutBadge className="mt-1.5" projectId={projectId} assetId={assetId} name={asset?.name} href={viewerHref} aaf={imp?.sequence_name} />
+        <CutBadge
+          className="mt-1.5"
+          projectId={projectId}
+          assetId={assetId}
+          name={cutId ? sheet?.cut?.version_name || sheet?.cut?.asset_name || asset?.name : asset?.name}
+          href={cutId && sheet?.cut?.version_id ? `${viewerHref}${viewerHref.includes('?') ? '&' : '?'}version=${sheet.cut.version_id}` : viewerHref}
+          aaf={imp?.sequence_name}
+          older={!!cutId}
+          from={`/projects/${projectId}/assets/${assetId}/cue-sheet${cutId ? `?cut=${cutId}` : ''}`}
+        />
         <p className="mt-1 text-sm text-text-tertiary">
           {imp && (
             <>
@@ -220,7 +229,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
         </p>
 
         {error && <p className="mt-3 text-sm text-status-error print:hidden">{error}</p>}
-        {cutId && sheet?.cut && <OlderCutBanner cut={sheet.cut} currentHref={`/projects/${projectId}/assets/${assetId}/cue-sheet`} />}
+        {cutId && sheet?.cut && <OlderCutBanner cut={sheet.cut} currentHref={`/projects/${projectId}/assets/${assetId}/cue-sheet`} canEdit={role === 'owner' || role === 'editor'} />}
         {imp && (
           <ChangesSummary changes={changes} fps={fps} noun={['piece of music', 'pieces of music']} filter={changeFilter} onFilter={setChangeFilter} listHref={`/projects/${projectId}/assets/${assetId}/changes`} />
         )}

@@ -180,8 +180,33 @@ def _snap_cues(snap, hidden: set[str]) -> list[dict]:
     return aaf_import.build_cues(uses, snap.reels or [], [t["name"] for t in snap.tracks or [] if t.get("music")])
 
 
+def _version_label(snap: EditImportSnapshot) -> tuple[str, Optional[int]]:
+    """The cut's own name (fork): its version's file, without the extension,
+    and the version's number. A stack's name is its newest file's, so every
+    cut in a stack showed the same name."""
+    try:
+        from sqlalchemy.orm import object_session
+
+        from ..models.asset import MediaFile
+
+        db = object_session(snap)
+        if db is None or not snap.version_id:
+            return "", None
+        v = db.query(AssetVersion).filter(AssetVersion.id == snap.version_id).first()
+        f = db.query(MediaFile.original_filename).filter(MediaFile.version_id == snap.version_id).first()
+        name = (f[0] if f and isinstance(f[0], str) else "") or ""
+        if "." in name:
+            name = name.rsplit(".", 1)[0]
+        return name, (v.version_number if isinstance(v, AssetVersion) else None)
+    except Exception:  # noqa: BLE001 - the stack's name stands in
+        return "", None
+
+
 def _snap_info(snap: EditImportSnapshot, asset_name: str = "") -> dict:
+    version_name, version_number = _version_label(snap)
     return {
+        "version_name": version_name,
+        "version_number": version_number,
         "id": str(snap.id),
         "asset_id": str(snap.asset_id),
         "asset_name": asset_name,
@@ -239,10 +264,31 @@ def remap_hidden(shots: list[dict], keys: set[tuple[str, int]]) -> list[int]:
     return [rin for rin, sid, n in _shot_places(shots) if (sid, n) in keys]
 
 
+def picture_cuts(picture: list, tracks: list, limit: int = 2000) -> list[int]:
+    """Where the picture really cuts (fork), record frames: each change of
+    the top clip on the picture tracks (labels left out). What picture sync
+    is measured against; VFX labels don't always sit on a cut."""
+    from ..services.conform import _identity, visible
+
+    chosen = {t["name"] for t in tracks or [] if t.get("kind") == "picture" and not t.get("vfx")
+              and t.get("pull", True) and not t.get("muted")}
+    pic = [p for p in picture or [] if (not chosen or p.get("track") in chosen) and p.get("src") is not None]
+    out: list[int] = []
+    prev = None
+    for seg in visible(pic):
+        clip = seg["clip"]
+        key = (_identity(clip), int(clip.get("src") or 0) - int(clip["in"])) if clip else None
+        if clip is not None and key != prev and seg["in"] > 0:
+            out.append(int(seg["in"]))
+        prev = key
+    return out[:limit]
+
+
 def _summary(imp: Optional[EditImport]) -> Optional[dict]:
     if imp is None:
         return None
     return {
+        "cut_points": picture_cuts(getattr(imp, "picture", None) or [], imp.tracks or []),
         "file_name": imp.file_name,
         "sequence_name": imp.sequence_name,
         "fps": imp.fps,
@@ -900,6 +946,7 @@ def _snapshot(db: Session, snapshot_id: uuid.UUID, user: User) -> tuple[EditImpo
 
 def _snap_import(snap: EditImportSnapshot) -> dict:
     return {
+        "cut_points": picture_cuts(getattr(snap, "picture", None) or [], snap.tracks or []),
         "file_name": snap.file_name, "sequence_name": snap.sequence_name, "fps": snap.fps,
         "start_frame": snap.start_frame, "reels": snap.reels or [], "tracks": snap.tracks or [],
         "shot_count": len(snap.shots or []),
@@ -1145,6 +1192,41 @@ def set_history_frame_offset(
         imp.frame_offset = body.frames
     db.commit()
     return {"frame_offset": snap.frame_offset}
+
+
+class SnapshotVersion(BaseModel):
+    version_id: uuid.UUID
+
+
+@router.put("/edit-history/{snapshot_id}/version")
+def set_history_version(
+    snapshot_id: uuid.UUID,
+    body: SnapshotVersion,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Which video in the cut's stack an older import goes with (fork).
+    Imports from before this was recorded have none, so they played the
+    newest video. Picking another video means picture sync has to be found
+    again, so the cut's saved offset is cleared."""
+    snap, asset = _snapshot(db, snapshot_id, current_user)
+    _asset(db, asset.id, current_user, editor=True)
+    v = (
+        db.query(AssetVersion)
+        .filter(AssetVersion.id == body.version_id, AssetVersion.asset_id == snap.asset_id, AssetVersion.deleted_at.is_(None))
+        .first()
+    )
+    if v is None:
+        raise HTTPException(status_code=400, detail="That version isn't in this cut's stack")
+    if snap.version_id != v.id:
+        snap.version_id = v.id
+        snap.frame_offset = None
+        latest = _latest_snapshot(db, snap.asset_id)
+        imp = db.query(EditImport).filter(EditImport.asset_id == snap.asset_id).first()
+        if isinstance(latest, EditImportSnapshot) and latest.id == snap.id and isinstance(imp, EditImport):
+            imp.frame_offset = None
+    db.commit()
+    return {"version_id": str(v.id), "version_number": v.version_number, "frame_offset": snap.frame_offset}
 
 
 @router.delete("/edit-history/{snapshot_id}", status_code=204)

@@ -8,7 +8,7 @@ import * as React from 'react'
 import Link from 'next/link'
 import * as Popover from '@radix-ui/react-popover'
 import { useRouter } from 'next/navigation'
-import { mutate as globalMutate } from 'swr'
+import useSWR, { mutate as globalMutate } from 'swr'
 import { Check, ChevronDown, History, Trash2 } from 'lucide-react'
 import { api } from '@/lib/api'
 import { Button } from '@/components/ui/button'
@@ -112,18 +112,90 @@ export function CutPicker({
 }
 
 /** A banner on an older cut, read-only. */
-export function OlderCutBanner({ cut, currentHref }: { cut: CutInfo; currentHref: string }) {
+export function OlderCutBanner({ cut, currentHref, canEdit = false }: { cut: CutInfo; currentHref: string; canEdit?: boolean }) {
   const l = cutLabel(cut)
+  const [picking, setPicking] = React.useState(false)
+  const missing = !cut.version_id
   return (
-    <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-sm text-amber-200 print:hidden">
-      <History className="h-4 w-4 shrink-0" />
-      <span className="min-w-0 flex-1">
-        Older cut: <b>{l.title}</b> <span className="text-amber-200/70">({l.detail})</span>. Read only; details are today&apos;s.
-      </span>
-      <Link href={currentHref} className="text-amber-100 underline-offset-2 hover:underline">
-        Back to the current cut
-      </Link>
+    <div className="mt-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-sm text-amber-200 print:hidden">
+      <div className="flex flex-wrap items-center gap-2">
+        <History className="h-4 w-4 shrink-0" />
+        <span className="min-w-0 flex-1">
+          Older cut: <b>{l.title}</b> <span className="text-amber-200/70">({l.detail})</span>. Read only; details are today&apos;s.
+        </span>
+        {canEdit && !missing && !picking && (
+          <button type="button" onClick={() => setPicking(true)} className="text-amber-100 underline-offset-2 hover:underline">
+            Change video
+          </button>
+        )}
+        <Link href={currentHref} className="text-amber-100 underline-offset-2 hover:underline">
+          Back to the current cut
+        </Link>
+      </div>
+      {(missing || picking) && (
+        <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-amber-500/20 pt-2 text-xs">
+          {missing && (
+            <span className="min-w-0 flex-1">
+              This cut doesn&apos;t record which video in the stack it goes with, so it plays the newest one, and its
+              picture sync may read wrong.{canEdit ? ' Pick the video that matches this AAF:' : ' An editor can pick the right video.'}
+            </span>
+          )}
+          {canEdit && <VersionChoice cut={cut} onDone={() => setPicking(false)} onCancel={picking ? () => setPicking(false) : undefined} />}
+        </div>
+      )}
     </div>
+  )
+}
+
+type StackVersion = { id: string; version_number: number; created_at: string; files?: { original_filename?: string | null }[] }
+
+/** The videos in the cut's stack, to say which one an older import goes with. */
+function VersionChoice({ cut, onDone, onCancel }: { cut: CutInfo; onDone: () => void; onCancel?: () => void }) {
+  const { data } = useSWR<StackVersion[]>(`/assets/${cut.asset_id}/versions`, (k: string) => api.get<StackVersion[]>(k))
+  const [busy, setBusy] = React.useState(false)
+  const [error, setError] = React.useState<string | null>(null)
+  const pick = async (id: string) => {
+    if (!id || id === cut.version_id) return
+    setBusy(true)
+    setError(null)
+    try {
+      await api.put(`/edit-history/${cut.id}/version`, { version_id: id })
+      await globalMutate((k) => typeof k === 'string' && k.includes('/edit-history'))
+      onDone()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't save that")
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <span className="inline-flex items-center gap-2">
+      <select
+        aria-label="Video for this cut"
+        disabled={busy || !data}
+        value={cut.version_id ?? ''}
+        onChange={(e) => void pick(e.target.value)}
+        className="rounded border border-amber-500/40 bg-bg-tertiary px-2 py-1 text-xs text-text-primary"
+      >
+        <option value="">{data ? 'Choose a version…' : 'Loading versions…'}</option>
+        {(data ?? []).map((v) => {
+          const f = v.files?.find((x) => x.original_filename)?.original_filename ?? ''
+          const when = v.created_at ? new Date(v.created_at).toLocaleDateString() : ''
+          return (
+            <option key={v.id} value={v.id}>
+              {[`v${v.version_number}`, f, when].filter(Boolean).join(' · ')}
+            </option>
+          )
+        })}
+      </select>
+      {busy && <span>Saving…</span>}
+      {error && <span className="text-status-error">{error}</span>}
+      {onCancel && !busy && (
+        <button type="button" onClick={onCancel} className="hover:text-amber-100">
+          Cancel
+        </button>
+      )}
+    </span>
   )
 }
 

@@ -460,16 +460,29 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
         </div>
 
         <h1 className="text-lg font-semibold text-text-primary">VFX shots</h1>
-        <CutBadge className="mt-1.5" projectId={projectId} assetId={assetId} name={asset?.name} href={viewerHref} aaf={imp?.sequence_name} />
+        <CutBadge
+          className="mt-1.5"
+          projectId={projectId}
+          assetId={assetId}
+          name={cutId ? list?.cut?.version_name || list?.cut?.asset_name || asset?.name : asset?.name}
+          href={cutId && list?.cut?.version_id ? `${viewerHref}${viewerHref.includes('?') ? '&' : '?'}version=${list.cut.version_id}` : viewerHref}
+          aaf={imp?.sequence_name}
+          older={!!cutId}
+          from={`/projects/${projectId}/assets/${assetId}/vfx${cutId ? `?cut=${cutId}` : ''}`}
+        />
         <p className="mt-1 text-sm text-text-tertiary">
           {imp && `${visibleShots.length} shot${visibleShots.length === 1 ? '' : 's'} · ${defaultHandles}-frame handles`}
         </p>
         {imp && (
           <div className="mt-1">
             <PictureSync
+              // A new video picked for an older cut starts the check over.
+              key={mediaVersion ?? 'newest'}
               assetId={mediaAsset}
               versionId={mediaVersion}
-              cuts={(list?.shots ?? []).map((x) => frameToSeconds(x.record_in, imp, sourceBase))}
+              // Real picture cuts from the AAF (fork); VFX labels don't always
+              // sit on a cut. Older imports without them use the shot starts.
+              cuts={(imp.cut_points?.length ? imp.cut_points : (list?.shots ?? []).map((x) => x.record_in)).map((f) => frameToSeconds(f, imp, sourceBase))}
               fps={sourceBase?.fps || fps}
               offset={imp.frame_offset ?? null}
               canEdit={cutId ? role === 'owner' || role === 'editor' : canEdit}
@@ -487,7 +500,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
           <PreviewProgress assetId={assetId} />
         )}
         {error && <p className="mt-3 text-sm text-status-error print:hidden">{error}</p>}
-        {cutId && list?.cut && <OlderCutBanner cut={list.cut} currentHref={`/projects/${projectId}/assets/${assetId}/vfx`} />}
+        {cutId && list?.cut && <OlderCutBanner cut={list.cut} currentHref={`/projects/${projectId}/assets/${assetId}/vfx`} canEdit={role === 'owner' || role === 'editor'} />}
         {imp && (
           <ChangesSummary changes={changes} fps={fps} noun={['shot', 'shots']} filter={changeFilter} onFilter={setChangeFilter} listHref={`/projects/${projectId}/assets/${assetId}/changes`} />
         )}

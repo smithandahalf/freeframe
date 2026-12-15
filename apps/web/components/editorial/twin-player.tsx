@@ -55,9 +55,21 @@ const Pane = React.forwardRef<PaneHandle, { side: TwinSide; muted: boolean; onTo
     }, [videoRef, muted, src])
     const rec = side.startFrame - side.frameOffset + Math.round(now * side.fps)
     return (
-      <div className="min-w-0 flex-1 overflow-hidden rounded-xl border border-border bg-black">
+      <div className={cn('min-w-0 flex-1 overflow-hidden rounded-xl border bg-black', muted ? 'border-border' : 'border-accent ring-1 ring-accent/50')}>
         <div className="relative mx-auto aspect-video max-h-[34vh] w-full bg-black">
           <video ref={videoRef} playsInline onClick={onClick} className="h-full w-full cursor-pointer object-contain" />
+          {/* Which side you're hearing (fork). */}
+          <button
+            type="button"
+            onClick={onToggleMute}
+            className={cn(
+              'absolute left-2 top-2 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium backdrop-blur',
+              muted ? 'bg-black/50 text-white/60 hover:text-white' : 'bg-accent text-white',
+            )}
+          >
+            {muted ? <VolumeX className="h-3 w-3" /> : <Volume2 className="h-3 w-3" />}
+            {muted ? 'Muted' : 'Sound'}
+          </button>
         </div>
         <div className="flex items-center gap-2 bg-bg-secondary px-2.5 py-1.5 text-xs">
           <span className="min-w-0 flex-1 truncate text-text-secondary" title={side.label}>
@@ -83,6 +95,12 @@ export const TwinPlayer = React.forwardRef<TwinHandle, { from: TwinSide; to: Twi
   // The new cut speaks; the old one is quiet until asked.
   const [muteA, setMuteA] = React.useState(true)
   const [muteB, setMuteB] = React.useState(false)
+  // Sound from one side at a time; its own button again silences it.
+  const hear = (side: 'a' | 'b') => {
+    const on = side === 'a' ? muteA : muteB
+    setMuteA(side === 'a' ? !on : true)
+    setMuteB(side === 'b' ? !on : true)
+  }
   const both = () => [a.current?.video(), b.current?.video()].filter((v): v is HTMLVideoElement => !!v)
 
   const play = (on: boolean) => {
@@ -128,8 +146,8 @@ export const TwinPlayer = React.forwardRef<TwinHandle, { from: TwinSide; to: Twi
   return (
     <div className="rounded-xl border border-border bg-bg-secondary p-2">
       <div className="flex flex-col gap-2 md:flex-row">
-        <Pane ref={a} side={from} muted={muteA} onToggleMute={() => setMuteA((m) => !m)} onClick={() => play(!playing)} />
-        <Pane ref={b} side={to} muted={muteB} onToggleMute={() => setMuteB((m) => !m)} onClick={() => play(!playing)} />
+        <Pane ref={a} side={from} muted={muteA} onToggleMute={() => hear('a')} onClick={() => play(!playing)} />
+        <Pane ref={b} side={to} muted={muteB} onToggleMute={() => hear('b')} onClick={() => play(!playing)} />
       </div>
       <div className="mt-2 flex items-center gap-2 px-1 text-xs text-text-tertiary">
         <button
@@ -140,7 +158,10 @@ export const TwinPlayer = React.forwardRef<TwinHandle, { from: TwinSide; to: Twi
           {playing ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
           {playing ? 'Pause both' : 'Play both'}
         </button>
-        <span>Click a change to see it in both cuts ({preroll} s before it). Space plays, ← → step a frame (Shift: 10).</span>
+        <span>
+          Sound: <b className="text-text-secondary">{!muteA ? from.label : !muteB ? to.label : 'off'}</b> · Click a change to see it in both cuts ({preroll} s
+          before it). Space plays, ← → step a frame (Shift: 10).
+        </span>
       </div>
     </div>
   )

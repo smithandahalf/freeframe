@@ -17,6 +17,10 @@ export interface CutInfo {
   created_at: string | null
   shot_count?: number
   music_count?: number
+  /** The cut's own file (fork), without extension, and its version number:
+   *  a stack's name is its newest file's, the same for every cut in it. */
+  version_name?: string
+  version_number?: number | null
 }
 
 export type ChangeKind = 'new' | 'longer' | 'shorter'
@@ -36,5 +40,6 @@ export function useEditHistory(projectId: string | undefined) {
 
 export function cutLabel(c: CutInfo) {
   const when = c.created_at ? new Date(c.created_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : ''
-  return { title: c.asset_name || c.sequence_name || c.file_name, detail: [c.file_name, when].filter(Boolean).join(' · ') }
+  const v = c.version_number ? `v${c.version_number} · ` : ''
+  return { title: c.version_name || c.asset_name || c.sequence_name || c.file_name, detail: v + [c.file_name, when].filter(Boolean).join(' · ') }
 }

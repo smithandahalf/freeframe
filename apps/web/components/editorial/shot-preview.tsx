@@ -5,13 +5,13 @@
  * its first frame to its last, then stops or loops. Replay, loop, previous /
  * next shot; Esc or a click outside closes it.
  * Keys: Space, K or a click play/pause; Esc or × closes; ←/→ a frame back /
- * forward; ↑/↓ previous / next shot; H handles; T timecode overlay; R replay;
+ * forward; ↑/↓ previous / next shot; H handles; T timecode overlay; R replay; I / O the first / last frame;
  * L loop; M sound.
  */
 import * as React from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import useSWR from 'swr'
-import { ChevronLeft, ChevronRight, Loader2, Pause, Play, Repeat, RotateCcw, Volume2, VolumeX, X } from 'lucide-react'
+import { ArrowLeftToLine, ArrowRightToLine, ChevronLeft, ChevronRight, Loader2, Pause, Play, Repeat, RotateCcw, Volume2, VolumeX, X } from 'lucide-react'
 import { api } from '@/lib/api'
 import { useVideoPlayer } from '@/hooks/use-video-player'
 import { cn } from '@/lib/utils'
@@ -276,6 +276,16 @@ export function ShotPreview({
     v.style.opacity = '1'
   }
 
+  // The shot's first or last frame, paused there (fork): I / O, or the buttons.
+  const jumpTo = (which: 'first' | 'last') => {
+    const v = videoRef.current
+    if (!v) return
+    v.pause()
+    const s = shotRef.current
+    v.currentTime = which === 'first' ? s.start + f1 / 2 : Math.max(s.start + f1 / 2, s.end - f1 / 2)
+    v.style.opacity = '1'
+  }
+
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === ' ' || e.key === 'k' || e.key === 'K') {
       e.preventDefault()
@@ -286,6 +296,13 @@ export function ShotPreview({
     else if (e.key === 'r' || e.key === 'R') replay()
     else if (e.key === 'l' || e.key === 'L') toggleLoop()
     else if (e.key === 'm' || e.key === 'M') toggleMuted()
+    else if (e.key === 'i' || e.key === 'I' || e.key === 'Home') {
+      e.preventDefault()
+      jumpTo('first')
+    } else if (e.key === 'o' || e.key === 'O' || e.key === 'End') {
+      e.preventDefault()
+      jumpTo('last')
+    }
     else if (e.key === 'ArrowUp' && onPrev) {
       e.preventDefault()
       onPrev()
@@ -453,6 +470,12 @@ export function ShotPreview({
             </button>
             <button type="button" className={iconBtn} onClick={replay} title="Replay (R)">
               <RotateCcw className="h-4 w-4" />
+            </button>
+            <button type="button" className={iconBtn} onClick={() => jumpTo('first')} title="First frame of the shot (I)">
+              <ArrowLeftToLine className="h-4 w-4" />
+            </button>
+            <button type="button" className={iconBtn} onClick={() => jumpTo('last')} title="Last frame of the shot (O)">
+              <ArrowRightToLine className="h-4 w-4" />
             </button>
             <button
               type="button"
