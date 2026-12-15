@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (push notifications)
+
+- Push notifications straight from your server (no outside service, no Apple developer account): the bell in Chat turns them on per device and picks what comes through: direct messages, @mentions, thread replies, comments, replies and approvals on your work, or every chat message. Works in Chrome, Edge, Firefox and Safari on computers, Chrome on Android, and on iPhone/iPad once FreeFrame is added to the Home Screen and opened from there. Includes a test button and your list of devices.
+- Review for Mac says when it can't reach the server (with Try again and Change server, and tries again by itself every 15 seconds) instead of showing a blank white window.
+- Review for Mac shows Mac notifications for direct messages and @mentions while it's open (needs the new app build); clicking one opens the message.
+
 ### Added (conform check)
 
 - Conform check (Tools): is the online the same as your locked cut? Bring the online editor's AAF and every frame is checked for the same source, source timecode and speed (slips, wrong takes, missing or extra shots); or compare a render of the online with the cut, two frames from every shot matched by eye, with a look either side for a slip. Each issue opens the cut there, and all of them go to Avid as green markers (Avid markers › Conform check issues).

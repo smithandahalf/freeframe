@@ -4,11 +4,13 @@
 // here straight away. What the app adds is what a browser can't do:
 //   * drag a sound effect out as a real file, so it drops into Avid (or any
 //     app) like a file from Finder;
-//   * downloads, file uploads, camera/microphone, notifications-free and quiet.
+//   * downloads, file uploads, camera/microphone;
+//   * Mac notifications for chat (direct messages, @mentions) while it's open.
 //
 // Build: apps/mac/build.sh (or the "Mac app" GitHub Action), no Xcode project.
 
 import AppKit
+import UserNotifications
 import UniformTypeIdentifiers
 import WebKit
 
@@ -126,8 +128,9 @@ final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMes
                           backing: .buffered, defer: false)
         super.init()
         ucc.add(self, name: "freeframe")
-        // Tells the page this app starts sound drags from the mouse itself.
-        ucc.addUserScript(WKUserScript(source: "window.__reviewApp = 2", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        // Tells the page this app starts sound drags from the mouse itself (2)
+        // and shows Mac notifications (3).
+        ucc.addUserScript(WKUserScript(source: "window.__reviewApp = 3", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         web.navigationDelegate = self
         web.uiDelegate = self
         window.title = "Review"
@@ -167,8 +170,15 @@ final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMes
 
     // The page posts {kind: "prepare" | "drag", id, url, name, local}.
     func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let body = message.body as? [String: Any], let kind = body["kind"] as? String,
-              let w = DragFiles.want(body) else { return }
+        guard let body = message.body as? [String: Any], let kind = body["kind"] as? String else { return }
+        if kind == "retry" { if let s = AppDelegate.server { web.load(URLRequest(url: s)) }; return }
+        if kind == "server" { (NSApp.delegate as? AppDelegate)?.askServer(); return }
+        if kind == "notify" {
+            AppDelegate.notify(title: body["title"] as? String ?? "Review", body: body["body"] as? String ?? "",
+                               path: body["url"] as? String ?? "/")
+            return
+        }
+        guard let w = DragFiles.want(body) else { return }
         if kind == "prepare" { files.prepare(w); return }
         if kind == "arm" {
             // Several sounds picked: each its own file in the one drag.
@@ -211,6 +221,35 @@ final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMes
 
     func draggingSession(_ s: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
         context == .outsideApplication ? .copy : []
+    }
+
+    // The server couldn't be reached: say so, instead of a blank white window.
+    func webView(_ w: WKWebView, didFailProvisionalNavigation n: WKNavigation!, withError e: Error) { showError(e) }
+    func webView(_ w: WKWebView, didFail n: WKNavigation!, withError e: Error) { showError(e) }
+    func webViewWebContentProcessDidTerminate(_ w: WKWebView) { w.reload() }
+
+    func showError(_ e: Error) {
+        let ns = e as NSError
+        if ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled { return }
+        if ns.domain == "WebKitErrorDomain" && ns.code == 102 { return }  // a download took over
+        let addr = AppDelegate.server?.absoluteString ?? "(none set)"
+        let esc = { (s: String) in s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;") }
+        let tailscale = (AppDelegate.server?.host ?? "").hasSuffix(".ts.net")
+            ? "<li>This is a Tailscale address: check Tailscale is on and signed in on this Mac.</li>" : ""
+        let html = """
+        <!doctype html><meta name=color-scheme content="dark light"><style>
+        body{font:14px -apple-system;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;color:#ddd;background:#0a0a0b}
+        div{max-width:460px}h1{font-size:18px}code{color:#aaa}li{margin:4px 0;color:#bbb}
+        button{font:13px -apple-system;padding:6px 14px;margin-right:8px;border-radius:6px;border:1px solid #444;background:#222;color:#eee}
+        </style><div><h1>Can’t reach your Review server</h1>
+        <p><code>\(esc(addr))</code><br><span style="color:#888">\(esc(ns.localizedDescription))</span></p>
+        <ul><li>If the server is updating, it’ll be back in a minute.</li>\(tailscale)
+        <li>Check the address opens in Safari.</li></ul>
+        <button onclick="webkit.messageHandlers.freeframe.postMessage({kind:'retry'})">Try again</button>
+        <button onclick="webkit.messageHandlers.freeframe.postMessage({kind:'server'})">Change server…</button></div>
+        <script>setTimeout(()=>webkit.messageHandlers.freeframe.postMessage({kind:'retry'}),15000)</script>
+        """
+        web.loadHTMLString(html, baseURL: nil)
     }
 
     // Links to other sites open in the browser; new windows open here.
@@ -286,7 +325,7 @@ final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMes
 
 // MARK: - App
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     static var server: URL? {
         get { UserDefaults.standard.string(forKey: serverKey).flatMap(URL.init(string:)) }
         set { UserDefaults.standard.set(newValue?.absoluteString, forKey: serverKey) }
@@ -296,12 +335,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ n: Notification) {
         buildMenu()
         DragFiles.tidy()
+        let nc = UNUserNotificationCenter.current()
+        nc.delegate = self
+        nc.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
         if AppDelegate.server == nil { askServer() }
         if let s = AppDelegate.server { main = WebWindow(url: s) } else { NSApp.terminate(nil) }
         NSApp.activate(ignoringOtherApps: true)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { false }
+
+    /// A Mac notification asked for by the page (a chat message for you).
+    static func notify(title: String, body: String, path: String) {
+        let c = UNMutableNotificationContent()
+        c.title = title
+        c.body = body
+        c.sound = .default
+        c.userInfo = ["path": path]
+        c.threadIdentifier = path
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: c, trigger: nil))
+    }
+
+    // Shown even while the app is in front: the page only asks when it isn't looked at.
+    func userNotificationCenter(_ c: UNUserNotificationCenter, willPresent n: UNNotification,
+                                withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
+        done([.banner, .sound])
+    }
+
+    // Clicked: open the message.
+    func userNotificationCenter(_ c: UNUserNotificationCenter, didReceive r: UNNotificationResponse,
+                                withCompletionHandler done: @escaping () -> Void) {
+        if let path = r.notification.request.content.userInfo["path"] as? String, let s = AppDelegate.server,
+           let u = URL(string: path, relativeTo: s) {
+            main?.web.load(URLRequest(url: u.absoluteURL))
+        }
+        main?.window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        done()
+    }
 
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows v: Bool) -> Bool {
         if !v { main?.window.makeKeyAndOrderFront(nil) }
