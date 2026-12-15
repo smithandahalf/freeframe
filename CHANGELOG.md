@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (look)
+
+- The top bar is 48px, as the rail's logo block, so their bottom lines meet. With rounded panels on, the logo sits level with the top bar's card and loses its divider, and the first rail icon lines up with the page card below.
+- Tracks: when the only video track is the VFX label track, Picture for pulls says to export the AAF with the picture tracks too, instead of "None in this AAF".
+
 ### Changed (sounds)
 
 - Describing sounds with Claude uses Claude Haiku (AI_SFX_MODEL; the main AI_MODEL is unchanged) and numbers the sounds in each request: the whole library costs about a dollar instead of about $25.
