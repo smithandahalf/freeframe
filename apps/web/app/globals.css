@@ -321,6 +321,35 @@
   @page { size: landscape; margin: 12mm; }
 }
 
+/* ── Form controls (fork) ──────────────────────────────────────────────────
+ * Dropdowns drawn flat, like the rest of the app, with our own chevron:
+ * Safari (and the Mac app) otherwise paints the glossy macOS button. And no
+ * blue focus outline on fields; the caret and border say where you are. */
+select:not([multiple]):not([size]) {
+  -webkit-appearance: none;
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%239a9aa5' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.45rem center;
+  background-size: 12px 12px;
+  padding-right: 1.6rem !important;
+}
+select option {
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
+}
+input:focus,
+input:focus-visible,
+select:focus,
+select:focus-visible,
+textarea:focus,
+textarea:focus-visible {
+  outline: none !important;
+  box-shadow: none !important;
+  --tw-ring-shadow: 0 0 #0000 !important;
+  --tw-ring-offset-shadow: 0 0 #0000 !important;
+}
+
 /* Native controls (scrollbars, date pickers, dropdown menus) in the theme's
  * own light or dark (fork): Safari and the Mac app draw them light otherwise. */
 :root,
