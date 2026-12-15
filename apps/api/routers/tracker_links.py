@@ -61,6 +61,7 @@ def _link_body(link: TrackerLink, asset_name: str | None = None) -> dict:
         "asset_id": str(link.asset_id) if link.asset_id else None, "asset_name": asset_name,
         "include_vfx": link.include_vfx, "include_music": link.include_music, "include_titles": link.include_titles,
         "include_continuity": bool(getattr(link, "include_continuity", False)),
+        "include_adr": bool(getattr(link, "include_adr", False)),
         "show_notes": link.show_notes, "allow_history": link.allow_history,
         "allow_previews": bool(getattr(link, "allow_previews", False)),
         "allow_cut": bool(getattr(link, "allow_cut", False)),
@@ -84,6 +85,7 @@ class LinkIn(BaseModel):
     include_music: Optional[bool] = None
     include_titles: Optional[bool] = None
     include_continuity: Optional[bool] = None
+    include_adr: Optional[bool] = None
     show_notes: Optional[bool] = None
     allow_history: Optional[bool] = None
     allow_previews: Optional[bool] = None
@@ -98,7 +100,7 @@ class LinkIn(BaseModel):
 
 
 def _apply(db: Session, link: TrackerLink, body: LinkIn) -> None:
-    for f in ("title", "include_vfx", "include_music", "include_titles", "include_continuity", "show_notes", "allow_history",
+    for f in ("title", "include_vfx", "include_music", "include_titles", "include_continuity", "include_adr", "show_notes", "allow_history",
               "allow_previews", "allow_cut", "allow_design", "edit_enabled", "enabled", "expires_at"):
         v = getattr(body, f)
         if v is not None:
@@ -158,7 +160,7 @@ def create_link(
     require_project_role(db, project_id, current_user, ProjectRole.editor)
     link = TrackerLink(
         project_id=project_id, token=secrets.token_urlsafe(24), title="Trackers",
-        include_vfx=True, include_music=True, include_titles=False, include_continuity=False, show_notes=False, allow_history=False, allow_previews=False,
+        include_vfx=True, include_music=True, include_titles=False, include_continuity=False, include_adr=False, show_notes=False, allow_history=False, allow_previews=False,
         edit_enabled=False, enabled=True, created_by=current_user.id,
     )
     _apply(db, link, body)
@@ -399,10 +401,12 @@ def link_info(token: str, db: Session = Depends(get_db), x_tracker_session: Opti
     return {
         "title": link.title, "project_name": getattr(project, "name", "") or "",
         "tabs": [t for t, on in (("vfx", link.include_vfx), ("music", link.include_music), ("titles", link.include_titles),
-                                         ("continuity", bool(getattr(link, "include_continuity", False)))) if on],
+                                         ("continuity", bool(getattr(link, "include_continuity", False))),
+                                         ("adr", bool(getattr(link, "include_adr", False)))) if on],
         "requires_password": locked, "edit_enabled": link.edit_enabled, "allow_history": link.allow_history,
         "allow_previews": bool(getattr(link, "allow_previews", False)) and link.include_vfx,
-        "allow_cut": bool(getattr(link, "allow_cut", False)) and (link.include_music or bool(getattr(link, "include_continuity", False))),
+        "allow_cut": bool(getattr(link, "allow_cut", False)) and (link.include_music or bool(getattr(link, "include_continuity", False))
+                                                                  or bool(getattr(link, "include_adr", False))),
         "allow_design": bool(getattr(link, "allow_design", False)) and link.include_titles,
         "cut": None if locked or asset is None else {"asset_id": str(asset.id), "name": asset.name},
         "me": None if me is None else {"name": me.name, "can_edit": me.can_edit and link.edit_enabled},
@@ -501,6 +505,23 @@ def link_continuity(token: str, db: Session = Depends(get_db), x_tracker_session
     if asset is None:
         return {"rows": [], "import": None, "scripts": [], "built_at": None}
     return link_continuity_body(db, asset, _private(link, me))
+
+
+@router.get("/tl/{token}/adr")
+def link_adr(token: str, db: Session = Depends(get_db), x_tracker_session: Optional[str] = Header(default=None)):
+    """The cut's ADR list as a link shows it: read only; notes only where
+    the link shows notes."""
+    from . import adr
+
+    link, me = _viewer(db, token, x_tracker_session)
+    if not getattr(link, "include_adr", False):
+        raise HTTPException(status_code=404, detail="Not on this link")
+    asset = _cut_asset(db, link)
+    if asset is None:
+        return {"lines": [], "cut": None}
+    private = _private(link, me)
+    return {"lines": [adr.row(x, private) for x in adr.lines_for(db, asset.id)],
+            "cut": {"asset_id": str(asset.id), "name": asset.name}}
 
 
 @router.get("/tl/{token}/titles")
@@ -659,7 +680,7 @@ def link_frame(
     from .frames import frame_url
 
     link, _me = _viewer(db, token, x_tracker_session)
-    if not (link.include_vfx or link.include_music or getattr(link, "include_continuity", False)):
+    if not (link.include_vfx or link.include_music or getattr(link, "include_continuity", False) or getattr(link, "include_adr", False)):
         raise HTTPException(status_code=404, detail="Not on this link")
     version_id = None
     if cut:
@@ -683,7 +704,8 @@ def link_cut_stream(token: str, db: Session = Depends(get_db), x_tracker_session
     from .hls_proxy import create_hls_token
 
     link, _me = _viewer(db, token, x_tracker_session)
-    if not ((link.include_music or getattr(link, "include_continuity", False)) and getattr(link, "allow_cut", False)):
+    if not ((link.include_music or getattr(link, "include_continuity", False) or getattr(link, "include_adr", False))
+            and getattr(link, "allow_cut", False)):
         raise HTTPException(status_code=403, detail="This link doesn't play the cut")
     asset = _cut_asset(db, link)
     media_file = _ready_media(db, asset) if asset is not None else None
