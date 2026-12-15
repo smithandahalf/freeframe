@@ -99,22 +99,30 @@ def scan(current_user: User = Depends(require_admin)):
     if _root() is None:
         raise HTTPException(status_code=409, detail="The sound library folder isn't mounted on the server. Set SFX_LIBRARY_HOST in .env.prod and update.")
     from ..tasks.celery_app import send_task_safe
-    from ..tasks.sfx_tasks import _set, clear_dead_scan, request_stop, scan_sfx_library, scan_status
+    from ..tasks.sfx_tasks import _set, clear_dead_scan, queue_token, request_stop, scan_sfx_library, scan_status
 
     # Rescan while one runs: stop it; the new one takes over from there
     # (files already read aren't read again). One that died is cleared.
     if not clear_dead_scan() and scan_status().get("state") in ("running", "queued", "stopping"):
         request_stop()
     _set(state="queued", error=None)
-    send_task_safe(scan_sfx_library)
+    send_task_safe(scan_sfx_library, queue_token())
     return {"queued": True}
 
 
 @router.post("/sfx/scan/stop")
 def stop_scan(current_user: User = Depends(require_admin)):
-    from ..tasks.sfx_tasks import _set, clear_dead_scan, request_stop
+    import time
 
+    from ..tasks.sfx_tasks import _set, cancel_queued, clear_dead_scan, request_stop, scan_holds_library
+
+    # A scan still waiting in the queue exits when it starts (fork).
+    cancel_queued()
     if clear_dead_scan():
+        return {"stopping": False, "stopped": True}
+    if not scan_holds_library():
+        # Nothing is reading the library: it's stopped now, not "stopping".
+        _set(state="stopped", finished_at=time.time())
         return {"stopping": False, "stopped": True}
     request_stop()
     _set(state="stopping")

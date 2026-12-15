@@ -33,7 +33,7 @@ export interface SfxStatus {
   categories: { name: string; count: number }[]
   scan: {
     state?: string; done?: number; total?: number; added?: number; changed?: number; removed?: number; error?: string | null
-    finished_at?: number; unreadable?: number; unreadable_example?: string | null
+    finished_at?: number; listed?: number; unreadable?: number; unreadable_example?: string | null
   }
   can_scan: boolean
   /** Claude describing untagged sounds. */

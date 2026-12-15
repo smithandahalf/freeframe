@@ -20,6 +20,11 @@ log = logging.getLogger(__name__)
 STATUS_KEY = "sfx:scan"
 LOCK_KEY = "sfx:scan:lock"
 STOP_KEY = "sfx:scan:stop"
+# The scan asked for last (a token): Stop clears it, so a scan still waiting
+# in the queue exits when it starts instead of running.
+QUEUED_KEY = "sfx:scan:queued"
+# How often the file listing checks for Stop and says how far it has got.
+LIST_EVERY = 500
 # A running scan renews these every few seconds, so one whose worker died
 # (an update restarts it) stops holding the library within two minutes.
 LOCK_TTL = 120
@@ -72,7 +77,21 @@ def run_scan(db, root: str, progress=_set, stop=lambda: False) -> dict:
     known = {rel: (size, mtime, fid) for rel, size, mtime, fid in
              db.query(SfxFile.rel_path, SfxFile.size, SfxFile.mtime, SfxFile.id).all()}
     unreadable: list[str] = []
-    files = list(sfx_library.walk(root, onerror=lambda e: unreadable.append(getattr(e, "filename", "") or str(e))))
+    # Listing a big library on the NAS takes a while: say how far it has got
+    # (which also keeps the scan's lock), and let Stop end it here too.
+    files = []
+    for f in sfx_library.walk(root, onerror=lambda e: unreadable.append(getattr(e, "filename", "") or str(e))):
+        files.append(f)
+        if len(files) % LIST_EVERY == 0:
+            if stop():
+                counts = {"total": 0, "done": 0, "added": 0, "changed": 0, "removed": 0, "listed": len(files)}
+                progress(state="stopped", finished_at=time.time(), **counts)
+                return counts
+            progress(listed=len(files))
+    if stop():
+        counts = {"total": 0, "done": 0, "added": 0, "changed": 0, "removed": 0, "listed": len(files)}
+        progress(state="stopped", finished_at=time.time(), **counts)
+        return counts
     progress(state="running", total=len(files), done=0, added=0, changed=0, removed=0)
     added = changed = 0
     seen: set[str] = set()
@@ -134,7 +153,7 @@ def run_scan(db, root: str, progress=_set, stop=lambda: False) -> dict:
 
 
 @celery_app.task(name="scan_sfx_library")
-def scan_sfx_library() -> dict:
+def scan_sfx_library(token: str | None = None) -> dict:
     from ..config import settings
     from ..database import SessionLocal
 
@@ -143,6 +162,28 @@ def scan_sfx_library() -> dict:
         _set(state="failed", error="The sound library folder isn't mounted on the server")
         return {}
     r = _redis()
+
+    def wanted() -> bool:
+        """False when Stop (or a newer rescan) came while this one waited."""
+        if not token:
+            return True  # the daily scan
+        try:
+            cur = r.get(QUEUED_KEY)
+        except Exception:  # noqa: BLE001
+            return True
+        return (cur.decode() if isinstance(cur, bytes) else cur) == token
+
+    def skip() -> dict:
+        try:
+            newer = r.exists(QUEUED_KEY)
+        except Exception:  # noqa: BLE001
+            newer = False
+        if not newer and scan_status().get("state") in ("queued", "stopping"):
+            _set(state="stopped", finished_at=time.time())
+        return {}
+
+    if not wanted():
+        return skip()
     # A rescan asked for while one runs: that one is told to stop, and this
     # one starts as soon as it has (or its lock runs out).
     deadline = time.time() + LOCK_TTL + 30
@@ -151,8 +192,15 @@ def scan_sfx_library() -> dict:
             _set(state="failed", error="Another scan is still running. Stop it, then rescan.")
             return {}
         time.sleep(2)
+        if not wanted():
+            return skip()
+    if not wanted():
+        r.delete(LOCK_KEY)
+        return skip()
+    if token:
+        r.delete(QUEUED_KEY)
     r.delete(STOP_KEY)
-    _set(state="running", started_at=time.time(), error=None, finished_at=None)
+    _set(state="running", started_at=time.time(), error=None, finished_at=None, total=None, done=0, listed=0)
 
     def progress(**kw):
         r.expire(LOCK_KEY, LOCK_TTL)
@@ -182,6 +230,33 @@ def request_stop() -> None:
         _redis().set(STOP_KEY, "1", ex=LOCK_TTL + 60)
     except Exception:  # noqa: BLE001
         pass
+
+
+def queue_token() -> str:
+    """Mark a new scan as the one wanted; it's passed to the task."""
+    import uuid
+
+    token = uuid.uuid4().hex
+    try:
+        _redis().set(QUEUED_KEY, token, ex=86400)
+    except Exception:  # noqa: BLE001
+        pass
+    return token
+
+
+def cancel_queued() -> None:
+    try:
+        _redis().delete(QUEUED_KEY)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def scan_holds_library() -> bool:
+    """True while a scan has the library (it's running, not just queued)."""
+    try:
+        return bool(_redis().exists(LOCK_KEY))
+    except Exception:  # noqa: BLE001
+        return True
 
 
 def clear_dead_scan() -> bool:

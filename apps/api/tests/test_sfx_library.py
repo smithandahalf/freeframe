@@ -109,11 +109,110 @@ def test_a_stopped_scan_keeps_what_it_read_and_forgets_nothing(tmp_path, monkeyp
     db = MagicMock()
     db.query.return_value.all.return_value = [("Lib/old.wav", 1, 1.0, "id-old")]
     seen = []
-    calls = iter([False, True])
+    calls = iter([False, False, True])  # after listing, first chunk, second chunk
     out = sfx_tasks.run_scan(db, str(tmp_path), progress=lambda **kw: seen.append(kw), stop=lambda: next(calls, True))
     assert seen[-1]["state"] == "stopped"
     assert out["done"] == 2 and out["removed"] == 0
     db.query.return_value.filter.return_value.delete.assert_not_called()
+
+
+def test_stop_works_while_the_files_are_still_being_listed(tmp_path, monkeypatch):
+    from apps.api.tasks import sfx_tasks
+
+    (tmp_path / "Lib").mkdir()
+    for i in range(5):
+        _wav(tmp_path / "Lib" / f"s{i}.wav")
+    monkeypatch.setattr(sfx_tasks, "LIST_EVERY", 2)
+    db = MagicMock()
+    db.query.return_value.all.return_value = []
+    seen = []
+    out = sfx_tasks.run_scan(db, str(tmp_path), progress=lambda **kw: seen.append(kw), stop=lambda: True)
+    assert seen[-1]["state"] == "stopped" and out["listed"] == 2
+    assert not any(kw.get("state") == "running" for kw in seen)
+    db.add.assert_not_called()
+
+
+class _R:
+    """Just enough Redis for the scan's keys."""
+
+    def __init__(self, keys=None, status='{"state": "queued"}'):
+        self.keys = dict(keys or {})
+        self.status = status
+
+    def get(self, k):
+        from apps.api.tasks import sfx_tasks
+
+        return self.status if k == sfx_tasks.STATUS_KEY else self.keys.get(k)
+
+    def set(self, k, v, ex=None, nx=False):
+        from apps.api.tasks import sfx_tasks
+
+        if k == sfx_tasks.STATUS_KEY:
+            self.status = v
+            return True
+        if nx and k in self.keys:
+            return False
+        self.keys[k] = v
+        return True
+
+    def exists(self, k):
+        return int(k in self.keys)
+
+    def delete(self, k):
+        self.keys.pop(k, None)
+
+    def ttl(self, k):
+        return 100 if k in self.keys else -2
+
+    def expire(self, k, t):
+        pass
+
+
+def test_a_scan_stopped_while_queued_never_runs(monkeypatch, tmp_path):
+    from apps.api.tasks import sfx_tasks
+    from apps.api.config import settings
+
+    r = _R(status='{"state": "stopping"}')  # Stop cleared the queued token
+    monkeypatch.setattr(sfx_tasks, "_redis", lambda: r)
+    monkeypatch.setattr(settings, "sfx_library_path", str(tmp_path), raising=False)
+    ran = []
+    monkeypatch.setattr(sfx_tasks, "run_scan", lambda *a, **k: ran.append(1) or {})
+    assert sfx_tasks.scan_sfx_library("old-token") == {}
+    assert not ran
+    assert '"stopped"' in r.status
+    assert sfx_tasks.LOCK_KEY not in r.keys
+
+
+def test_the_wanted_scan_runs_and_the_daily_one_always_does(monkeypatch, tmp_path):
+    from apps.api.tasks import sfx_tasks
+    from apps.api.config import settings
+
+    r = _R(keys={sfx_tasks.QUEUED_KEY: "tok"})
+    monkeypatch.setattr(sfx_tasks, "_redis", lambda: r)
+    monkeypatch.setattr(settings, "sfx_library_path", str(tmp_path), raising=False)
+    ran = []
+    monkeypatch.setattr(sfx_tasks, "run_scan", lambda *a, **k: ran.append(1) or {})
+    monkeypatch.setattr("apps.api.database.SessionLocal", lambda: MagicMock(), raising=False)
+    sfx_tasks.scan_sfx_library("tok")
+    assert ran == [1] and sfx_tasks.QUEUED_KEY not in r.keys
+    sfx_tasks.scan_sfx_library()
+    assert ran == [1, 1]
+
+
+def test_stop_with_nothing_reading_says_stopped_now(client, auth_headers, monkeypatch):
+    from apps.api.tasks import sfx_tasks
+    from apps.api.routers.users import require_admin
+    from apps.api.main import app
+
+    r = _R(keys={sfx_tasks.QUEUED_KEY: "tok"}, status='{"state": "queued"}')
+    monkeypatch.setattr(sfx_tasks, "_redis", lambda: r)
+    app.dependency_overrides[require_admin] = lambda: object()
+    try:
+        resp = client.post("/sfx/scan/stop", headers=auth_headers)
+    finally:
+        app.dependency_overrides.pop(require_admin, None)
+    assert resp.status_code == 200 and resp.json()["stopped"] is True
+    assert '"stopped"' in r.status and sfx_tasks.QUEUED_KEY not in r.keys
 
 
 def test_a_dead_scans_lock_is_cleared(monkeypatch):
