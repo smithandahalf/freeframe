@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (updates)
+
+- After Update now, the code folders an update created (new tools, pages) go back to the repo folder's owner along with the files, so running ./nas-update.sh by hand afterwards no longer stops with "Permission denied".
+
 ### Changed (chat)
 
 - With a chat open, the notifications bell and the window buttons (corner, window, full page, close) sit at the right of its header, after Pinned, who's here and Invite outside, as on Sound effects. With none open they stay at the top of the list.

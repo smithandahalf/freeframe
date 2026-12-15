@@ -14,8 +14,8 @@
 # Each run: notes that it looked (heartbeat.json). If the app left
 # update-requests/request.json, it runs ./nas-update.sh with the output in
 # update-requests/update.log and the state in status.json, which the app
-# shows. One update at a time. Files git changes go back to the folder's
-# owner, so running ./nas-update.sh by hand still works afterwards.
+# shows. One update at a time. Files git changes, and new code folders, go
+# back to the folder's owner, so running ./nas-update.sh by hand still works.
 # ============================================================
 set -uo pipefail
 
@@ -81,9 +81,16 @@ cd "$REPO"
 if ./nas-update.sh "$BRANCH" >> "$DIR/update.log" 2>&1; then STATE=done; else STATE=failed; fi
 COMMIT="$(git rev-parse --short HEAD 2>/dev/null || true)"
 
-# Give back what git wrote to the folder's owner.
+# Give back what git wrote to the folder's owner: the files, and the code
+# folders around them (fork), since a folder new in this update is root's
+# otherwise, and the next ./nas-update.sh by hand can't replace what's in it.
+# Only the top-level folders git tracks (apps, packages, deploy…): never
+# update-requests or anything else that isn't code.
 chown -R "$OWNER" .git 2>/dev/null || true
 git ls-files -z | xargs -0 -r chown -h "$OWNER" 2>/dev/null || true
+git ls-files | awk -F/ 'NF > 1 { print $1 }' | sort -u | while IFS= read -r top; do
+  [ -d "$top" ] && [ ! -L "$top" ] && chown -R "$OWNER" "$top" 2>/dev/null || true
+done
 
 status "$STATE" "\"$(now)\"" "$COMMIT" "$(wc -l < "$DIR/update.log" | tr -d ' ')"
 rm -f "$DIR/.request.running"
