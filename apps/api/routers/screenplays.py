@@ -122,7 +122,13 @@ def _start_read(data: bytes, project_id: uuid.UUID, current_user: User, reader: 
         put_object(key, data, content_type="application/pdf")
         set_job(job_id, status="queued", done=0, total=pages, user_id=str(current_user.id), project_id=str(project_id),
                 reader=reader)
-        ocr_screenplay.apply_async(args=[job_id, key, reader], queue="maintenance" if reader == "claude" else "transcoding")
+        # OCR goes to the Mac worker, which may still run an older build that
+        # takes two arguments: the reader is only sent when it's Claude
+        # (that runs on the server's own worker, always up to date).
+        if reader == "claude":
+            ocr_screenplay.apply_async(args=[job_id, key, reader], queue="maintenance")
+        else:
+            ocr_screenplay.apply_async(args=[job_id, key], queue="transcoding")
     except Exception:  # noqa: BLE001
         raise HTTPException(status_code=503, detail="Couldn't start reading the pages (is the worker up?)")
     return {"job_id": job_id, "pages": pages, "reader": reader}
