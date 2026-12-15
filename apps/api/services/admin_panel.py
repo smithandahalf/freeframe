@@ -556,7 +556,7 @@ def bulk_soft_delete(db: Session, targets: dict, actor: User) -> dict:
     end_current_version(db, {v["asset_id"] for v in targets.get("versions", [])}, version_ids)
     # The stacks they left close up, v1…vN (fork).
     from .versions import renumber
-    for aid in {v["asset_id"] for v in targets.get("versions", [])}:
+    for aid in sorted({v["asset_id"] for v in targets.get("versions", [])}, key=str):
         renumber(db, aid)
 
     days = retention_days()
@@ -910,7 +910,8 @@ def restore(
     # Back to their places in their stacks, numbered again (fork).
     if restored_version_ids:
         from .versions import renumber
-        for (aid,) in db.query(AssetVersion.asset_id).filter(AssetVersion.id.in_(restored_version_ids)).distinct().all():
+        aids = {aid for (aid,) in db.query(AssetVersion.asset_id).filter(AssetVersion.id.in_(restored_version_ids)).all()}
+        for aid in sorted(aids, key=str):
             renumber(db, aid)
 
     # Asked for, not in the trash, not blocked by a parent either: nothing to do

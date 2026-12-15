@@ -176,17 +176,21 @@ def end_current_version(db: Session, asset_ids, version_ids) -> None:
 def renumber(db: Session, asset_id) -> None:
     """Number an asset's versions by their place in the stack, as Frame.io
     does (fork): the live ones v1…vN in stack order, oldest first, then any in
-    the trash after them, so a stack never shows gaps (v1, v4). The order is
+    the trash after them, so a stack never shows gaps (v1, v4). The asset's
+    counter is left alone (its row isn't locked here): `next_version_number`
+    may hand an upload a higher number, and it's renumbered when it lands. The order is
     kept apart from the numbers (`stack_position`), so a version restored from
     the trash goes back to its place, not on top. Ids don't
     change, so comments, approvals, share links and tracker data, which all
-    point at a version by id, follow it. The counter is set to the total, so
-    the next upload is the next number.
+    point at a version by id, follow it.
 
     In two steps, through numbers no version can hold, because
     `uq_asset_versions_asset_version` is checked row by row."""
     params = {"a": str(asset_id)}
     db.flush()
+    # The rows in id order first, as every other door takes versions, so this
+    # can't close a lock cycle with one of them.
+    db.execute(text("SELECT id FROM asset_versions WHERE asset_id = :a ORDER BY id FOR UPDATE"), params)
     db.execute(text("UPDATE asset_versions SET version_number = -1000000 - version_number WHERE asset_id = :a"), params)
     # Place: as kept, new arrivals (no place yet) on top in the order they came.
     # Number: the live ones by place, then the ones in the trash.
@@ -201,10 +205,6 @@ def renumber(db: Session, asset_id) -> None:
             FROM o
         )
         UPDATE asset_versions v SET version_number = r.n, stack_position = r.place FROM r WHERE v.id = r.id
-    """), params)
-    db.execute(text("""
-        UPDATE assets SET last_version_number = (SELECT count(*) FROM asset_versions WHERE asset_id = :a)
-        WHERE id = :a
     """), params)
     # The continuity archive keeps a copy of the number for its labels.
     db.execute(text("""

@@ -1418,4 +1418,5 @@ def test_the_sweep_takes_its_assets_in_the_order_the_storage_page_does(ready_rac
         setter.close(); sweeper.close(); admin.close()
     assert outcome == {"storage page": 200, "sweep": "ready"}
     for asset in (lower, higher):
-        assert _race_state(ready_race, asset) == ("ready", False, [1, 3], None)
+        # v2 deleted, v3 closes up to v2: numbered by place (fork).
+        assert _race_state(ready_race, asset) == ("ready", False, [1, 2], None)
