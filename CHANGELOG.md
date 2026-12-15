@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (storage)
+
+- Storage answers to a Tailscale name (….ts.net) as well as its public name and bare IP addresses, so video and uploads work in the Review app over Tailscale (S3_PUBLIC_ENDPOINTS_BY_HOST). It answered 404 before, and playback failed with "HLS error: NetworkError".
+
 ### Changed (sounds)
 
 - Describing sounds with Claude uses Claude Haiku (AI_SFX_MODEL; the main AI_MODEL is unchanged) and numbers the sounds in each request: the whole library costs about a dollar instead of about $25.
