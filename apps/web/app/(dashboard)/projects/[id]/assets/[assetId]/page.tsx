@@ -463,7 +463,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
   // What stage the file is at, for the waiting screen (fork): sending it from
   // this browser, the server making it playable, then finishing off.
   const myUpload = uploadFiles.find(
-    (f) => (f.versionId && f.versionId === currentVersion?.id) || (!f.versionId && f.assetId === assetId),
+    (f) => (f.versionId && f.versionId === currentVersion?.id) || (!f.versionId && !!asset?.id && f.assetId === asset.id),
   )
   const stage: { label: string; pct: number | null; note?: string } =
     currentVersion?.processing_status === 'uploading' || myUpload?.status === 'uploading' || myUpload?.status === 'starting'
