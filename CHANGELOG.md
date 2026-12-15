@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The full Chat and Sound effects pages have a path in the top bar: Chat › FDD › #general (or the person, for a direct message), and Sound effects › the library, collection, favourites or search you're in.
 - A page's own path no longer sticks to the top bar after you leave it (the cut's name showed on Chat after opening a cut).
+- Scripts, Titles, Tracker links, Collections and Live show the project's name in the path (Projects › FDD › Scripts).
 
 ### Fixed (updates)
 

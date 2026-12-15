@@ -6,6 +6,7 @@
  * every change (from the app or a link).
  */
 import * as React from 'react'
+import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
 import Link from 'next/link'
 import useSWR from 'swr'
 import { ArrowLeft, Check, ChevronDown, Copy, Link2, Plus, Trash2 } from 'lucide-react'
@@ -23,6 +24,7 @@ const AREA = { vfx: 'VFX', music: 'Music', titles: 'Titles' } as const
 
 export default function TrackerLinksPage({ params }: { params: Promise<{ id: string }> }) {
   const { id: projectId } = React.use(params)
+  useTrackerCrumbs(projectId) // Projects › {project} › … (fork)
   const { data: project } = useSWR<{ name: string }>(`/projects/${projectId}`, (k: string) => api.get<{ name: string }>(k))
   const { data: links, mutate } = useSWR<TrackerLink[]>(`/projects/${projectId}/tracker-links`, (k: string) => api.get<TrackerLink[]>(k))
   const { data: people, mutate: mutatePeople } = useSWR<TrackerCollaborator[]>(
