@@ -4,6 +4,16 @@ import useSWR from 'swr'
 import { api } from '@/lib/api'
 import type { Folder, FolderTreeNode, TrashResponse } from '@/types'
 
+/** The folder `id` and every folder above it, from the tree. */
+export function pathTo(nodes: FolderTreeNode[], id: string, above: string[] = []): string[] {
+  for (const n of nodes) {
+    if (n.id === id) return [...above, n.id]
+    const hit = pathTo(n.children ?? [], id, [...above, n.id])
+    if (hit.length) return hit
+  }
+  return []
+}
+
 export function useFolders(projectId: string) {
   const { data: tree, mutate: mutateTree } = useSWR<FolderTreeNode[]>(
     projectId ? `/projects/${projectId}/folder-tree` : null,
@@ -45,9 +55,14 @@ export function useFolders(projectId: string) {
     folderIds: string[],
     targetFolderId: string | null,
   ): Promise<void> {
+    // A folder let go on itself, or on a folder inside it, just stays put
+    // (fork): no message, and the rest of the selection still moves.
+    const blocked = new Set(targetFolderId ? pathTo(tree ?? [], targetFolderId) : [])
+    const folders = folderIds.filter((id) => !blocked.has(id))
+    if (!assetIds.length && !folders.length) return
     await api.post(`/projects/${projectId}/bulk-move`, {
       asset_ids: assetIds,
-      folder_ids: folderIds,
+      folder_ids: folders,
       target_folder_id: targetFolderId,
     })
     await mutateTree()
