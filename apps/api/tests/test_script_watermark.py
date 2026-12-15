@@ -28,3 +28,16 @@ def test_reading_with_claude_needs_the_key(monkeypatch):
     with pytest.raises(HTTPException) as e:
         screenplays._pdf_to_fountain(b"%PDF-1.4 x", None, None, reader="claude")
     assert e.value.status_code == 409
+
+
+def test_the_revision_line_at_the_top_of_a_page_goes():
+    page = "\n".join([
+        "Blue Rev. (3/12/26)                                         45.",
+        "",
+        "INT. DINER - NIGHT",
+        "",
+        "Maya waits.",
+    ])
+    fountain, _ = script_pdf.to_fountain([page])
+    assert "Blue" not in fountain and "45." not in fountain
+    assert "INT. DINER - NIGHT" in fountain and "Maya waits." in fountain

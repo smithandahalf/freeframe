@@ -27,6 +27,17 @@ NOISE = re.compile(
 )
 
 
+#: The revision line at the top of a revised page: its colour and date,
+#: often with the page number ("Blue Rev. (3/12/26)      45.").
+REV_HEADER = re.compile(
+    r"\b(WHITE|BLUE|PINK|YELLOW|GREEN|GOLDENROD|GOLD|BUFF|SALMON|CHERRY|TAN|GR[AE]Y|IVORY|LAVENDER|ORANGE)\b"
+    r"(?:\s+\d)?\s*(REV(?:ISION|ISED|S)?\.?|PAGES?|DRAFT)\b"
+    r"|\b(?:DOUBLE|TRIPLE|2ND|3RD|SECOND|THIRD)\s+\w+\s+(?:REV|PAGES?|DRAFT)"
+    r"|\bREV(?:ISION|ISED|\.)?\s*\(?\d{1,2}[/.\-]\d{1,2}[/.\-]\d{2,4}",
+    re.I,
+)
+
+
 #: Two character cues on one line: dual dialogue.
 DUAL_CUES = re.compile(r"^( +)([A-Z][A-Z0-9 .'\-]*(?:\([^)]*\))?)( {4,})([A-Z][A-Z0-9 .'\-]*(?:\([^)]*\))?)\s*$")
 
@@ -289,6 +300,12 @@ def to_fountain(pages: list[str]) -> tuple[str, str]:
             edge = nonblank and (idx <= nonblank[0] + 1 or idx >= nonblank[-1] - 1)
             if NOISE.match(text) or (edge and re.match(r"^\d+\.?$", text)):
                 continue
+            # The revision line and page number across the top of the page.
+            top = nonblank and idx <= nonblank[0] + 1
+            if top and not HEADING.match(text) and (
+                REV_HEADER.search(text) or re.search(r"\s{4,}\d+[A-Z]{0,2}\.?$", raw.rstrip())
+            ):
+                continue
             if re.match(r"^\(?MORE\)?$", text, re.I) or re.match(r"^CONTINUED", text, re.I):
                 continue
             off = _indent(raw) - base
@@ -345,7 +362,8 @@ Type exactly what is printed, in reading order, as Fountain:
 - Action as plain paragraphs. A blank line between elements.
 Leave out: watermarks and anything stamped across or behind the page (a
 person's name, an email, "CONFIDENTIAL", "PROPERTY OF"), page numbers, the
-page header, revision asterisks, "(MORE)", "(CONTINUED)", "CONTINUED:" and
+page header (such as the revision colour and date, "Blue Rev. (3/12/26)",
+with the page number beside it), revision asterisks, "(MORE)", "(CONTINUED)", "CONTINUED:" and
 "(CONT'D)" on cues. Don't fix or add words.
 Answer JSON only: {"title": "<the title, only if this is a title page, else empty>",
 "fountain": "<the page in Fountain>"}"""

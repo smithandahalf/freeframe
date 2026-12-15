@@ -519,6 +519,7 @@ Thank you to @jdanna, @Lennart-Pingpong and @sb123sb123 for the pull requests in
 
 ### Fixed
 
+- Script PDFs: the revision line across the top of revised pages ("Blue Rev. (07/29/26)   2.") is left out.
 - Watermarked script PDFs: text set at an angle (a name or CONFIDENTIAL across the page) is left out when reading the PDF's text, and a light grey watermark is whitened before OCR.
 - Title fonts load one family at a time, so one font without some weights can't stop the others loading.
 - Title designer lag: the card redraws at most once per screen refresh, fonts are only waited for when they change, and a slider drag is one undo step.
