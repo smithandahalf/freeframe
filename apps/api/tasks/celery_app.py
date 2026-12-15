@@ -20,6 +20,12 @@ def _reset_db_pool_after_fork(**_kwargs):
     except ImportError:
         from database import engine
     engine.dispose(close=False)
+    # Notifications made by a task (due dates…) are pushed too (fork).
+    try:
+        from ..services.push import hook
+        hook()
+    except Exception:  # noqa: BLE001
+        pass
 
 try:
     from ..config import settings
@@ -44,6 +50,7 @@ celery_app = Celery(
         "apps.api.tasks.script_ocr_tasks",
         "apps.api.tasks.sfx_tasks",
         "apps.api.tasks.conform_tasks",
+        "apps.api.tasks.push_tasks",
     ],
 )
 
@@ -107,6 +114,8 @@ celery_app.conf.update(
         "scan_sfx_library": {"queue": "maintenance"},
         "sfx.describe_sounds": {"queue": "maintenance"},
         "conform.picture_check": {"queue": "maintenance"},
+        "push.send": {"queue": "email_high"},
+        "push.notifications": {"queue": "email_high"},
         "save_transcript": {"queue": "transcoding"},
         "append_transcript_segments": {"queue": "transcoding"},
         # Its own queue, consumed by the `webhook_worker` service alone, so a slow

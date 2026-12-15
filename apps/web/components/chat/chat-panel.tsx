@@ -5,13 +5,14 @@
 import * as React from 'react'
 import useSWR from 'swr'
 import * as Popover from '@radix-ui/react-popover'
-import { ArrowLeft, AtSign, Bell, Copy, Hash, Link2, MessageSquarePlus, Pin, Plus, Search, Trash2, Users, X } from 'lucide-react'
+import { ArrowLeft, AtSign, Copy, Hash, Link2, MessageSquarePlus, Pin, Plus, Search, Trash2, Users, X } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import { CHANNELS_KEY, initials, onChatEvent, openThreadSoon, uploadWithProgress, useChatChannels, when, type ChatChannelInfo, type ChatChannelRow, type ChatMessage } from '@/lib/chat'
 import { ensureAccessToken, getAccessToken } from '@/lib/auth'
 import { API_URL, webClientHeaders } from '@/lib/auth-transport'
 import { ChatView, type ChatTransport } from '@/components/chat/chat-view'
 import { DockButton } from '@/components/dock/dock-button'
+import { PushSettings } from '@/components/push/push-settings'
 import { useAuthStore } from '@/stores/auth-store'
 import { cn } from '@/lib/utils'
 import { mutate as globalMutate } from 'swr'
@@ -52,7 +53,7 @@ export function ChatPanel({
         <div className="flex items-center justify-between px-4 pb-2">
           <h1 className="text-base font-semibold text-text-primary">Chat</h1>
           <span className="flex items-center gap-1">
-            <NotifyButton />
+            <PushSettings />
             {!compact && <DockButton name="chat" chat={current} />}
           </span>
         </div>
@@ -351,23 +352,6 @@ function NewDm({ onMade }: { onMade: (id: string) => void }) {
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
-  )
-}
-
-function NotifyButton() {
-  const [state, setState] = React.useState<NotificationPermission | 'unsupported'>(() =>
-    typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'unsupported',
-  )
-  if (state !== 'default') return null
-  return (
-    <button
-      type="button"
-      onClick={async () => setState(await Notification.requestPermission())}
-      title="Get a desktop notification when someone @mentions you while FreeFrame is in the background"
-      className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-text-secondary hover:bg-bg-hover"
-    >
-      <Bell className="h-3.5 w-3.5" /> Notify me
-    </button>
   )
 }
 
