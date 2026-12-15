@@ -376,6 +376,7 @@ async def import_aaf(
         last.file_name, last.sequence_name, last.fps, last.start_frame = imp.file_name, imp.sequence_name, imp.fps, imp.start_frame
         last.reels, last.tracks, last.uses, last.shots = imp.reels, tracks, imp.uses, imp.shots
         last.picture = imp.picture
+        last.frame_offset = None  # checked again, as on the import
         last.created_by = current_user.id
     else:
         db.add(EditImportSnapshot(
@@ -867,6 +868,7 @@ def _snap_import(snap: EditImportSnapshot) -> dict:
         "start_frame": snap.start_frame, "reels": snap.reels or [], "tracks": snap.tracks or [],
         "shot_count": len(snap.shots or []),
         "updated_at": snap.created_at.isoformat() if snap.created_at else None,
+        "frame_offset": getattr(snap, "frame_offset", None),
     }
 
 
@@ -1075,6 +1077,10 @@ def set_frame_offset(
     if imp is None:
         raise HTTPException(status_code=404, detail="Import an AAF first")
     imp.frame_offset = body.frames
+    # The newest cut in the history is this one: it keeps the sync too.
+    last = _latest_snapshot(db, asset.id)
+    if isinstance(last, EditImportSnapshot):
+        last.frame_offset = body.frames
     db.commit()
     if body.confirm is not None:
         vfx_previews.request(asset.id, confirm=body.confirm)
@@ -1083,6 +1089,26 @@ def set_frame_offset(
         vfx_previews.auto(db, asset)
     return {"frame_offset": imp.frame_offset, "previews": vfx_previews.public_state(asset.id)}
 
+
+
+@router.put("/edit-history/{snapshot_id}/frame-offset")
+def set_history_frame_offset(
+    snapshot_id: uuid.UUID,
+    body: FrameOffset,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Picture sync for one cut in the history (fork). The newest cut's is
+    also the import's, so the VFX tab and previews follow it."""
+    snap, asset = _snapshot(db, snapshot_id, current_user)
+    _asset(db, asset.id, current_user, editor=True)
+    snap.frame_offset = body.frames
+    latest = _latest_snapshot(db, snap.asset_id)
+    imp = db.query(EditImport).filter(EditImport.asset_id == snap.asset_id).first()
+    if isinstance(latest, EditImportSnapshot) and latest.id == snap.id and isinstance(imp, EditImport):
+        imp.frame_offset = body.frames
+    db.commit()
+    return {"frame_offset": snap.frame_offset}
 
 
 @router.delete("/edit-history/{snapshot_id}", status_code=204)

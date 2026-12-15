@@ -74,7 +74,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
   const cutId = useSearchParams().get('cut')
   const canEdit = (role === 'owner' || role === 'editor') && !cutId
   const { list: currentList, mutate, isLoading: loadingCurrent } = useVfx(assetId)
-  const { data: older, isLoading: loadingOlder } = useSWR<VfxList>(cutId ? `/edit-history/${cutId}/vfx` : null, (k: string) => api.get<VfxList>(k))
+  const { data: older, isLoading: loadingOlder, mutate: mutateOlder } = useSWR<VfxList>(cutId ? `/edit-history/${cutId}/vfx` : null, (k: string) => api.get<VfxList>(k))
   const list = cutId ? older : currentList
   const isLoading = cutId ? loadingOlder : loadingCurrent
   // Stills and playback come from the cut's own video and version.
@@ -164,7 +164,17 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
   }
 
   // Picture sync for this cut (frames the picture runs late).
+  // An older cut keeps its own sync (it has its own picture).
   const saveOffset = async (frames: number) => {
+    if (cutId) {
+      void mutateOlder((cur) => (cur && cur.import ? { ...cur, import: { ...cur.import, frame_offset: frames } } : cur), { revalidate: false })
+      try {
+        await api.put(`/edit-history/${cutId}/frame-offset`, { frames })
+      } catch (err) {
+        setError(err instanceof ApiError ? err.message : "Couldn't save picture sync")
+      }
+      return
+    }
     void mutate((cur) => (cur && cur.import ? { ...cur, import: { ...cur.import, frame_offset: frames } } : cur), { revalidate: false })
     try {
       await api.put(`/assets/${assetId}/frame-offset`, { frames })
@@ -452,19 +462,23 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
           {asset?.name ?? ''}
           {imp && ` · ${visibleShots.length} shot${visibleShots.length === 1 ? '' : 's'} · ${defaultHandles}-frame handles`}
         </p>
-        {imp && !cutId && (
+        {imp && (
           <div className="mt-1">
             <PictureSync
-              assetId={assetId}
+              assetId={mediaAsset}
               versionId={mediaVersion}
               cuts={(list?.shots ?? []).map((x) => frameToSeconds(x.record_in, imp, sourceBase))}
               fps={sourceBase?.fps || fps}
               offset={imp.frame_offset ?? null}
-              canEdit={canEdit}
+              canEdit={cutId ? role === 'owner' || role === 'editor' : canEdit}
               onSave={saveOffset}
             />
-            <span className="mx-2 text-text-tertiary/50">·</span>
-            <PreviewPrep assetId={assetId} canEdit={canEdit} offsetKnown={imp.frame_offset !== null && imp.frame_offset !== undefined} />
+            {!cutId && (
+              <>
+                <span className="mx-2 text-text-tertiary/50">·</span>
+                <PreviewPrep assetId={assetId} canEdit={canEdit} offsetKnown={imp.frame_offset !== null && imp.frame_offset !== undefined} />
+              </>
+            )}
           </div>
         )}
         {imp && !cutId && (
