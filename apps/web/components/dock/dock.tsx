@@ -50,6 +50,29 @@ function useDock(n: Name) {
   return [state, update] as const
 }
 
+type Corner = 'se' | 'sw' | 'ne' | 'nw'
+type Kind = 'move' | Corner
+
+/** Sized from any corner: the opposite corner stays put (fork). */
+function resized(r: Rect, c: Corner, dx: number, dy: number): Rect {
+  const W = window.innerWidth
+  const H = window.innerHeight
+  const minW = 320
+  const minH = 300
+  let { x, y, w, h } = r
+  if (c === 'se' || c === 'ne') w = Math.min(W - x - 8, Math.max(minW, r.w + dx))
+  else {
+    w = Math.max(minW, Math.min(r.x + r.w - 8, r.w - dx))
+    x = r.x + r.w - w
+  }
+  if (c === 'se' || c === 'sw') h = Math.min(H - y - 8, Math.max(minH, r.h + dy))
+  else {
+    h = Math.max(minH, Math.min(r.y + r.h - 8, r.h - dy))
+    y = r.y + r.h - h
+  }
+  return { x, y, w, h }
+}
+
 /** Keep a window on screen. */
 function fit(r: Rect): Rect {
   const W = window.innerWidth
@@ -66,6 +89,7 @@ export function Dock() {
   const [chat, setChat] = useDock('chat')
   const [sfx, setSfx] = useDock('sfx')
   const { unread, mentions } = useChatChannels()
+  const tabDrag = React.useRef<{ x: number; y: number; moved: boolean } | null>(null)
   // Its own full page is open: no need for it here too.
   const onChatPage = pathname.startsWith('/chat')
   const onSfxPage = pathname.startsWith('/sfx')
@@ -90,7 +114,27 @@ export function Dock() {
             <button
               key={t.n}
               type="button"
-              onClick={() => (t.n === 'chat' ? setChat : setSfx)({ mode: 'mini' })}
+              title="Click to open in the corner, or drag it out into a window"
+              onPointerDown={(e) => {
+                tabDrag.current = { x: e.clientX, y: e.clientY, moved: false }
+              }}
+              onPointerMove={(e) => {
+                const d = tabDrag.current
+                if (d && e.buttons && Math.hypot(e.clientX - d.x, e.clientY - d.y) > 8) d.moved = true
+              }}
+              onPointerUp={(e) => {
+                const d = tabDrag.current
+                if (!d?.moved) return
+                const m = MINI[t.n]
+                const rect = fit({ x: e.clientX - m.w / 2, y: e.clientY - 16, w: m.w, h: m.h })
+                ;(t.n === 'chat' ? setChat : setSfx)({ mode: 'window', rect })
+              }}
+              onClick={() => {
+                // A drag already opened it as a window: the click that ends it does nothing.
+                const dragged = tabDrag.current?.moved
+                tabDrag.current = null
+                if (!dragged) (t.n === 'chat' ? setChat : setSfx)({ mode: 'mini' })
+              }}
               className="inline-flex items-center gap-1.5 rounded-full border border-border bg-bg-elevated/95 px-3 py-1.5 text-xs font-medium text-text-primary shadow-lg backdrop-blur hover:bg-bg-hover"
             >
               {t.icon} {t.label} {t.badge}
@@ -145,16 +189,28 @@ function Panel({
   const isWindow = state.mode === 'window'
   const [rect, setRect] = React.useState<Rect | null>(null)
   const live = rect ?? (isWindow ? fit(state.rect) : null)
-  const drag = React.useRef<{ kind: 'move' | 'size'; x: number; y: number; start: Rect } | null>(null)
+  const drag = React.useRef<{ kind: Kind; x: number; y: number; start: Rect } | null>(null)
   // The size/place being dragged to, read when the drag ends (state from the
   // last render could be a step behind, and the window would jump back).
   const latest = React.useRef<Rect | null>(null)
 
-  const begin = (kind: 'move' | 'size') => (e: React.PointerEvent) => {
-    if (!isWindow || !live) return
+  const box = React.useRef<HTMLDivElement>(null)
+  const begin = (kind: Kind, e: React.PointerEvent) => {
     if ((e.target as HTMLElement).closest('button')) return
+    let start = live
+    if (!isWindow) {
+      // Dragging the corner pop-up by its title pulls it out into a window,
+      // the same size, that follows the pointer.
+      if (kind !== 'move' || !box.current) return
+      const r = box.current.getBoundingClientRect()
+      start = { x: r.left, y: r.top, w: r.width, h: r.height }
+      latest.current = start
+      setRect(start)
+      onChange({ mode: 'window', rect: start })
+    }
+    if (!start) return
     e.currentTarget.setPointerCapture(e.pointerId)
-    drag.current = { kind, x: e.clientX, y: e.clientY, start: live }
+    drag.current = { kind, x: e.clientX, y: e.clientY, start }
   }
   const moving = (e: React.PointerEvent) => {
     const d = drag.current
@@ -166,7 +222,7 @@ function Panel({
     }
     const dx = e.clientX - d.x
     const dy = e.clientY - d.y
-    const next = fit(d.kind === 'move' ? { ...d.start, x: d.start.x + dx, y: d.start.y + dy } : { ...d.start, w: d.start.w + dx, h: d.start.h + dy })
+    const next = d.kind === 'move' ? fit({ ...d.start, x: d.start.x + dx, y: d.start.y + dy }) : resized(d.start, d.kind, dx, dy)
     latest.current = next
     setRect(next)
   }
@@ -184,19 +240,20 @@ function Panel({
 
   return (
     <div
+      ref={box}
       role="dialog"
       aria-label={title}
       style={style}
       className="pointer-events-auto absolute flex flex-col overflow-hidden rounded-xl border border-border bg-bg-primary shadow-2xl ring-1 ring-black/40"
     >
       <div
-        onPointerDown={begin('move')}
+        onPointerDown={(e) => begin('move', e)}
         onPointerMove={moving}
         onPointerUp={end}
         onPointerCancel={end}
         onLostPointerCapture={end}
         onDoubleClick={() => onChange({ mode: isWindow ? 'mini' : 'window' })}
-        className={cn('flex shrink-0 items-center gap-1.5 border-b border-border bg-bg-secondary px-2.5 py-1.5', isWindow && 'cursor-move select-none')}
+        className="flex shrink-0 cursor-move select-none items-center gap-1.5 border-b border-border bg-bg-secondary px-2.5 py-1.5"
       >
         <span className="text-text-tertiary">{icon}</span>
         <span className="flex-1 truncate text-xs font-semibold text-text-primary">{title}</span>
@@ -212,18 +269,27 @@ function Panel({
         />
       </div>
       <div className="relative min-h-0 flex-1">{children}</div>
-      {isWindow && (
-        <div
-          aria-hidden
-          onPointerDown={begin('size')}
-          onPointerMove={moving}
-          onPointerUp={end}
-          onPointerCancel={end}
-          onLostPointerCapture={end}
-          className="absolute bottom-0 right-0 h-4 w-4 cursor-nwse-resize"
-          style={{ background: 'linear-gradient(135deg, transparent 50%, rgba(255,255,255,0.25) 50%)' }}
-        />
-      )}
+      {isWindow &&
+        (['se', 'sw', 'ne', 'nw'] as const).map((c) => (
+          <div
+            key={c}
+            aria-hidden
+            onPointerDown={(e) => begin(c, e)}
+            onPointerMove={moving}
+            onPointerUp={end}
+            onPointerCancel={end}
+            onLostPointerCapture={end}
+            className={cn(
+              'absolute z-10 h-4 w-4',
+              c === 'se' && 'bottom-0 right-0 cursor-nwse-resize',
+              c === 'nw' && 'left-0 top-0 cursor-nwse-resize',
+              c === 'ne' && 'right-0 top-0 cursor-nesw-resize',
+              c === 'sw' && 'bottom-0 left-0 cursor-nesw-resize',
+            )}
+            // Only the bottom-right corner shows the grip.
+            style={c === 'se' ? { background: 'linear-gradient(135deg, transparent 50%, rgba(255,255,255,0.25) 50%)' } : undefined}
+          />
+        ))}
     </div>
   )
 }

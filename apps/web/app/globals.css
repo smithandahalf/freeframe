@@ -226,6 +226,33 @@
   --accent-foreground: #ffffff;
 }
 
+/* ── Charcoal palette (fork) ──────────────────────────────────────────────
+ * Soft, warm mid-greys (lighter than Graphite, never pure black) with a
+ * clay accent, like Claude's own dark interface. Dark only. */
+[data-theme="dark"][data-palette="charcoal"] {
+  --bg-primary: #262625;
+  --bg-secondary: #1f1f1e;
+  --bg-tertiary: #30302e;
+  --bg-elevated: #343432;
+  --bg-hover: #3a3a38;
+
+  --border-primary: #3d3d3a;
+  --border-secondary: #2f2f2d;
+  --border-focus: #d97757;
+  --list-rule: rgba(255, 255, 255, 0.06);
+  --bg-shell: #1a1a19;
+
+  --text-primary: #ecebe6;
+  --text-secondary: #b3b1a9;
+  --text-tertiary: #7d7b74;
+  --text-inverse: #1a1a19;
+
+  --accent: #d97757;
+  --accent-hover: #e38b6d;
+  --accent-muted: #4a2e24;
+  --accent-foreground: #ffffff;
+}
+
 /* ── Rounded panels (fork) ─────────────────────────────────────────────────
  * Frame.io's layout: the top bar, and the page below it, as separate cards
  * with softly rounded corners on a dark surround with the rail. On a project,
