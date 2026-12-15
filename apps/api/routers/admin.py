@@ -350,6 +350,7 @@ def admin_restore(
     except admin_panel.RestoreGate as gate:
         raise HTTPException(status_code=gate.status_code, detail=gate.detail)
     db.commit()
+    admin_panel.renumber_after_restore(db)
     log.info(
         "admin restore by %s: %s projects, %s assets, %s versions, %s blocked, %s skipped",
         current_user.id, result["restored_projects"], result["restored_assets"],
