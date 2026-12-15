@@ -1019,7 +1019,7 @@ describe('VersionSwitcher download a version (#671)', () => {
     document.querySelectorAll('iframe').forEach((f) => f.remove())
   })
 
-  it('puts Download first in an editor\'s ⋯, beside Set as current and Delete', async () => {
+  it('puts Download first in an editor\'s ⋯, beside Set as current, Unstack and Delete', async () => {
     const versions = five().map((v) => ({ ...v, is_current: v.version_number === 2 }))
     useReviewStore.getState().setCurrentVersion(versions[1])
     render(<VersionSwitcher versions={versions} canDelete canDownload />)
@@ -1027,14 +1027,15 @@ describe('VersionSwitcher download a version (#671)', () => {
 
     const actions = await openActions(1)
     expect(within(actions).getAllByRole('menuitem').map((i) => i.textContent)).toEqual([
-      'Download', 'Set as current version', 'Delete version'])
+      // Unstack (fork): a version of several can be split off as its own asset.
+      'Download', 'Set as current version', 'Unstack version', 'Delete version'])
     await user().keyboard('{Escape}')
 
     // A version that is not ready keeps Delete, and has no Download.
     for (const n of [3, 4]) {
       await openMenu()
       const menu = await openActions(n)
-      expect(within(menu).getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Delete version'])
+      expect(within(menu).getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Unstack version', 'Delete version'])
       await user().keyboard('{Escape}')
     }
   })

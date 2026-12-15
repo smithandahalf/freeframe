@@ -59,6 +59,10 @@ class ShareLinkDefaultsAppearance(BaseModel):
     aspect_ratio: Literal["landscape", "square", "portrait"] = "landscape"
     thumbnail_scale: Literal["fit", "fill"] = "fill"
     show_card_info: bool = True
+    # Fork: the page style and the editorial lists, as on a link.
+    page_style: Literal["review", "presentation", "reel"] = "review"
+    include_cue_sheet: bool = False
+    include_vfx: bool = False
 
 
 # The longest expiry a default can ask for, ten years: past that a number of
