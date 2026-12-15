@@ -161,6 +161,11 @@ export function TrackPicker({
             title="Picture for pulls"
             hint="The video tracks VFX pulls look under each label for (the topmost clip wins)."
             tracks={pictures.filter((t) => !t.vfx)}
+            empty={
+              pictures.length
+                ? 'Only the label track is in this AAF. To make pulls, export the AAF with your picture tracks (V1 and up) as well.'
+                : undefined
+            }
             chosen={pull}
             disabled={busy}
             onChange={(names) => save({ pull: names })}
@@ -180,6 +185,7 @@ export function TrackPicker({
 function TrackList({
   title,
   hint,
+  empty,
   tracks,
   chosen,
   disabled,
@@ -187,6 +193,8 @@ function TrackList({
 }: {
   title: string
   hint?: string
+  /** Said when there are no tracks to pick. */
+  empty?: string
   tracks: EditImportSummary['tracks']
   chosen: string[]
   disabled: boolean
@@ -234,7 +242,7 @@ function TrackList({
       </div>
       {hint && <p className="mb-1.5 text-[11px] text-text-tertiary">{hint}</p>}
       {tracks.length === 0 ? (
-        <p className="text-xs text-text-tertiary">None in this AAF.</p>
+        <p className="text-xs text-text-tertiary">{empty ?? 'None in this AAF.'}</p>
       ) : (
         <ul className="select-none space-y-0.5">
           {tracks.map((t) => (

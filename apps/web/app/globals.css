@@ -266,6 +266,12 @@
     background-color: var(--bg-shell);
     border-right-color: transparent;
   }
+  /* The logo sits level with the top bar's card (8px down, 48px tall) and
+     loses its divider, so the first rail icon lines up with the page card. */
+  [data-panels="rounded"] .ff-rail-logo {
+    margin-top: 8px;
+    border-bottom-color: transparent;
+  }
   [data-panels="rounded"] .ff-main {
     margin-top: 8px;
     margin-right: 8px;

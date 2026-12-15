@@ -135,7 +135,8 @@ export function Sidebar({ collapsed, onToggle, hideMobileBar = false }: SidebarP
         {/* Logo */}
         <div
           className={cn(
-            'flex h-12 items-center shrink-0 border-b border-border',
+            // 48px, as the top bar beside it, so their bottom lines meet.
+            'ff-rail-logo flex h-12 items-center shrink-0 border-b border-border',
             collapsed ? 'justify-center px-0' : 'px-4 gap-2.5',
           )}
         >
