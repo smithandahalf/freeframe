@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (sound effects)
+
+- Scrolling down to the end of the sound list loads the next page by itself, like pressing Show more; a scroll down on a list too short to scroll does too.
+
 ### Fixed (NAS)
 
 - nas-update.sh builds the images one service at a time, so the NAS no longer runs past BuildKit's deadline ("DeadlineExceeded") building them all at once. The old two-at-a-time setting never reached Docker through sudo.

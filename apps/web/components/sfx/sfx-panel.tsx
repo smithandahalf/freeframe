@@ -155,6 +155,26 @@ export function SfxPanel({ compact = false }: {
   const total = pages?.[0]?.total ?? 0
   const pickedItems = items.filter((x) => picked.includes(x.id))
 
+  // Scrolling down past the end loads more, like Show more (fork). The button
+  // stays for keyboards; a page already asked for isn't asked for again.
+  const listRef = React.useRef<HTMLDivElement>(null)
+  const moreRef = React.useRef<HTMLButtonElement>(null)
+  const hasMore = items.length < total
+  const fetching = size > (pages?.length ?? 0)
+  const loadMore = React.useCallback(() => {
+    if (hasMore && !fetching && !isLoading) void setSize(size + 1)
+  }, [hasMore, fetching, isLoading, setSize, size])
+  React.useEffect(() => {
+    const el = moreRef.current
+    if (!el || !listRef.current) return
+    const io = new IntersectionObserver((es) => es.some((e) => e.isIntersecting) && loadMore(), {
+      root: listRef.current,
+      rootMargin: '0px 0px 400px 0px',
+    })
+    io.observe(el)
+    return () => io.disconnect()
+  }, [loadMore])
+
   // Search as you type, a moment after the last key.
   const typing = React.useRef<ReturnType<typeof setTimeout> | null>(null)
   const onType = (v: string) => {
@@ -409,7 +429,16 @@ export function SfxPanel({ compact = false }: {
             <ScanState status={status} scanning={!!scanning} />
           )}
 
-          <div className="min-h-0 flex-1 overflow-y-auto" tabIndex={-1}>
+          <div
+            ref={listRef}
+            className="min-h-0 flex-1 overflow-y-auto"
+            tabIndex={-1}
+            // A short list can't scroll: a scroll down at the end still loads more.
+            onWheel={(e) => {
+              const el = e.currentTarget
+              if (e.deltaY > 0 && el.scrollTop + el.clientHeight >= el.scrollHeight - 4) loadMore()
+            }}
+          >
             {items.map((it) => (
               <Row
                 key={it.id}
@@ -424,9 +453,9 @@ export function SfxPanel({ compact = false }: {
               />
             ))}
             {isLoading && <p className="px-4 py-4 text-sm text-text-tertiary">Searching…</p>}
-            {items.length < total && !isLoading && (
-              <button type="button" onClick={() => void setSize(size + 1)} className="w-full py-3 text-sm text-accent hover:bg-bg-hover">
-                Show more
+            {hasMore && !isLoading && (
+              <button ref={moreRef} type="button" onClick={loadMore} disabled={fetching} className="w-full py-3 text-sm text-accent hover:bg-bg-hover disabled:text-text-tertiary">
+                {fetching ? 'Loading more…' : 'Show more'}
               </button>
             )}
           </div>
