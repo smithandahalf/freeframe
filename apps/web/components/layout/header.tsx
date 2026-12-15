@@ -7,6 +7,7 @@ import Link from 'next/link'
 import { cn } from '@/lib/utils'
 import { useViewStore } from '@/stores/view-store'
 import { useBreadcrumbStore } from '@/stores/breadcrumb-store'
+import { withBasePath } from '@/lib/base-path'
 
 interface HeaderProps {
   onSearchOpen: () => void
@@ -66,7 +67,9 @@ function buildBreadcrumbs(pathname: string, dynamicLabels: Record<string, string
 export function Header({ onSearchOpen }: HeaderProps) {
   const pathname = usePathname()
   const { rightPanelOpen, toggleRightPanel } = useViewStore()
-  const { labels, extraCrumbs } = useBreadcrumbStore()
+  const { labels, extraCrumbs: setCrumbs, extraFor } = useBreadcrumbStore()
+  // Only the crumbs the page on screen set (fork).
+  const extraCrumbs = extraFor === null || extraFor === withBasePath(pathname) ? setCrumbs : []
   const urlCrumbs = buildBreadcrumbs(pathname, labels)
   const breadcrumbs = [...urlCrumbs, ...extraCrumbs.map((c) => ({ label: c.label, href: c.href ?? '' }))]
 
