@@ -366,6 +366,8 @@ textarea:focus-visible {
 .ff-project-split :is(input, textarea, [contenteditable="true"]) {
   -webkit-user-select: text;
   user-select: text;
+}
+
 /* Native controls (scrollbars, date pickers, dropdown menus) in the theme's
  * own light or dark (fork): Safari and the Mac app draw them light otherwise. */
 :root,
