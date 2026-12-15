@@ -24,6 +24,8 @@ const LABEL_MAP: Record<string, string> = {
   continuity: 'Continuity',
   adr: 'ADR list',
   conform: 'Conform check',
+  sfx: 'Sound effects',
+  chat: 'Chat',
   changes: 'Picture changes',
   'script-map': 'Script map',
   'tracker-links': 'Tracker links',

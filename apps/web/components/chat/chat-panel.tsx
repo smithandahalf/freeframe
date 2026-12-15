@@ -14,6 +14,7 @@ import { ChatView, type ChatTransport } from '@/components/chat/chat-view'
 import { DockButton } from '@/components/dock/dock-button'
 import { PushSettings } from '@/components/push/push-settings'
 import { useAuthStore } from '@/stores/auth-store'
+import { useBreadcrumbStore } from '@/stores/breadcrumb-store'
 import { cn } from '@/lib/utils'
 import { mutate as globalMutate } from 'swr'
 
@@ -115,6 +116,19 @@ function ChannelRow({ c, on, onClick }: { c: ChatChannelRow; on: boolean; onClic
 
 function Conversation({ id, me, onBack, compact }: { id: string; me: string; onBack: () => void; compact: boolean }) {
   const { data: channel, error, mutate } = useSWR<ChatChannelInfo>(`/chat/channels/${id}`, (k: string) => api.get<ChatChannelInfo>(k))
+  // The top bar's path on the full page (fork): Chat › project › #channel.
+  const setExtraCrumbs = useBreadcrumbStore((s) => s.setExtraCrumbs)
+  const project = channel?.project_name ?? null
+  const projectId = channel?.project_id ?? null
+  const where = channel ? (channel.kind === 'project' ? `#${channel.name}` : channel.name) : null
+  React.useEffect(() => {
+    if (compact || !where) return
+    setExtraCrumbs([
+      ...(project && projectId ? [{ label: project, href: `/projects/${projectId}` }] : []),
+      { label: where },
+    ])
+    return () => setExtraCrumbs([])
+  }, [compact, where, project, projectId, setExtraCrumbs])
   const transport = React.useMemo<ChatTransport>(
     () => ({
       load: (before) => api.get(`/chat/channels/${id}/messages${before ? `?before=${before}` : ''}`),
