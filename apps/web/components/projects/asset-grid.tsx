@@ -13,6 +13,7 @@ import { Avatar } from '@/components/shared/avatar'
 import { EmptyState } from '@/components/shared/empty-state'
 import { startDragStack, type DragStackItem } from '@/lib/drag-stack'
 import { useCoarsePointer } from '@/lib/touch-drag'
+import { InlineName } from '@/components/projects/inline-name'
 import { UploadStateBadge } from '@/components/projects/upload-state-badge'
 import { FIELD_INFO, FieldsPopover } from '@/components/projects/fields-popover'
 import { ListScrollbar } from '@/components/projects/list-scrollbar'
@@ -925,6 +926,7 @@ export function AssetGrid({
                 thumbnailUrl={thumbnails[asset.id]}
                 fileSize={fileSizes[asset.id] ?? null}
                 selected={selectedAssetIds.has(asset.id)}
+                renameArmed={selectedAssetIds.has(asset.id) || selectedAssetId === asset.id}
                 onSelect={(e) => handleAssetCheckbox(asset.id, e)}
                 showInfo={showCardInfo}
                 showFileSize={showFileSize}
@@ -1128,12 +1130,17 @@ export function AssetGrid({
                   </div>
                   {/* Name, then the divider Frame.io draws after it */}
                   <div className="min-w-0 flex-1 self-stretch flex items-center pr-4 border-r border-[var(--list-rule)]">
-                    <p
-                      className="text-[13px] text-text-primary truncate"
+                    <span
+                      className="min-w-0"
                       title={`${folder.name} · ${folder.item_count ?? 0} item${(folder.item_count ?? 0) !== 1 ? 's' : ''}`}
                     >
-                      {folder.name}
-                    </p>
+                      <InlineName
+                        armed={isFolderSelected}
+                        name={folder.name}
+                        className="text-[13px] text-text-primary truncate"
+                        onRename={shareMode || !onFolderRename ? undefined : (n) => onFolderRename(folder.id, n)}
+                      />
+                    </span>
                   </div>
                 </div>
 
@@ -1282,7 +1289,15 @@ export function AssetGrid({
                   </div>
                   {/* Name, then the divider */}
                   <div className="min-w-0 flex-1 self-stretch flex items-center pr-4 border-r border-[var(--list-rule)]">
-                    <p className="text-[13px] text-text-primary truncate" title={assetDisplayName(asset)}>{assetDisplayName(asset)}</p>
+                    <span className="min-w-0" title={assetDisplayName(asset)}>
+                      <InlineName
+                        armed={selectedAssetIds.has(asset.id) || selectedAssetId === asset.id}
+                        name={asset.name}
+                        display={assetDisplayName(asset)}
+                        className="text-[13px] text-text-primary truncate"
+                        onRename={onAssetRenameInline && !shareMode ? (name: string) => onAssetRenameInline(asset, name) : undefined}
+                      />
+                    </span>
                     <UploadStateBadge
                       variant="inline"
                       className="ml-2"
