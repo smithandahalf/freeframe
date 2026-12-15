@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Chat and Sounds: drag the corner pop-up by its title bar to pull it out into a window, or drag a corner tab out to open it as a window where you let go.
 - Quick looks (VFX, music, continuity, links, and the project quick look): hover the playbar to see that frame in a small preview above it (with its record timecode on shot previews); press and drag to scrub the picture.
 - Title designer: about 80 fonts (sans, condensed, serif, typewriter, script) instead of 15, and Shuffle picks from wider sizes, from understated to bold. Size sliders go larger.
 - Title designer: credits highlight on hover and stay highlighted (with an accent edge) when picked; ↑/↓ move between them, Escape lets go. The crawl button now says "Use for end crawl" / "End crawl uses this".

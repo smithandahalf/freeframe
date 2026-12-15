@@ -66,6 +66,7 @@ export function Dock() {
   const [chat, setChat] = useDock('chat')
   const [sfx, setSfx] = useDock('sfx')
   const { unread, mentions } = useChatChannels()
+  const tabDrag = React.useRef<{ x: number; y: number; moved: boolean } | null>(null)
   // Its own full page is open: no need for it here too.
   const onChatPage = pathname.startsWith('/chat')
   const onSfxPage = pathname.startsWith('/sfx')
@@ -90,7 +91,27 @@ export function Dock() {
             <button
               key={t.n}
               type="button"
-              onClick={() => (t.n === 'chat' ? setChat : setSfx)({ mode: 'mini' })}
+              title="Click to open in the corner, or drag it out into a window"
+              onPointerDown={(e) => {
+                tabDrag.current = { x: e.clientX, y: e.clientY, moved: false }
+              }}
+              onPointerMove={(e) => {
+                const d = tabDrag.current
+                if (d && e.buttons && Math.hypot(e.clientX - d.x, e.clientY - d.y) > 8) d.moved = true
+              }}
+              onPointerUp={(e) => {
+                const d = tabDrag.current
+                if (!d?.moved) return
+                const m = MINI[t.n]
+                const rect = fit({ x: e.clientX - m.w / 2, y: e.clientY - 16, w: m.w, h: m.h })
+                ;(t.n === 'chat' ? setChat : setSfx)({ mode: 'window', rect })
+              }}
+              onClick={() => {
+                // A drag already opened it as a window: the click that ends it does nothing.
+                const dragged = tabDrag.current?.moved
+                tabDrag.current = null
+                if (!dragged) (t.n === 'chat' ? setChat : setSfx)({ mode: 'mini' })
+              }}
               className="inline-flex items-center gap-1.5 rounded-full border border-border bg-bg-elevated/95 px-3 py-1.5 text-xs font-medium text-text-primary shadow-lg backdrop-blur hover:bg-bg-hover"
             >
               {t.icon} {t.label} {t.badge}
@@ -150,11 +171,23 @@ function Panel({
   // last render could be a step behind, and the window would jump back).
   const latest = React.useRef<Rect | null>(null)
 
+  const box = React.useRef<HTMLDivElement>(null)
   const begin = (kind: 'move' | 'size') => (e: React.PointerEvent) => {
-    if (!isWindow || !live) return
     if ((e.target as HTMLElement).closest('button')) return
+    let start = live
+    if (!isWindow) {
+      // Dragging the corner pop-up by its title pulls it out into a window,
+      // the same size, that follows the pointer.
+      if (kind !== 'move' || !box.current) return
+      const r = box.current.getBoundingClientRect()
+      start = { x: r.left, y: r.top, w: r.width, h: r.height }
+      latest.current = start
+      setRect(start)
+      onChange({ mode: 'window', rect: start })
+    }
+    if (!start) return
     e.currentTarget.setPointerCapture(e.pointerId)
-    drag.current = { kind, x: e.clientX, y: e.clientY, start: live }
+    drag.current = { kind, x: e.clientX, y: e.clientY, start }
   }
   const moving = (e: React.PointerEvent) => {
     const d = drag.current
@@ -184,6 +217,7 @@ function Panel({
 
   return (
     <div
+      ref={box}
       role="dialog"
       aria-label={title}
       style={style}
@@ -196,7 +230,7 @@ function Panel({
         onPointerCancel={end}
         onLostPointerCapture={end}
         onDoubleClick={() => onChange({ mode: isWindow ? 'mini' : 'window' })}
-        className={cn('flex shrink-0 items-center gap-1.5 border-b border-border bg-bg-secondary px-2.5 py-1.5', isWindow && 'cursor-move select-none')}
+        className="flex shrink-0 cursor-move select-none items-center gap-1.5 border-b border-border bg-bg-secondary px-2.5 py-1.5"
       >
         <span className="text-text-tertiary">{icon}</span>
         <span className="flex-1 truncate text-xs font-semibold text-text-primary">{title}</span>
