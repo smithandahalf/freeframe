@@ -301,3 +301,41 @@ def send_project_added_email(
         return {"status": "sent", "to": to_email}
     except Exception as exc:
         self.retry(exc=exc)
+
+
+@shared_task(bind=True, queue="email_low", max_retries=2, default_retry_delay=120)
+def send_chat_mention_email(self, message_id: str, user_id: str):
+    """An @mention in chat, emailed only if it's still unread a few minutes
+    later (fork): someone who's in the chat already saw it."""
+    import uuid as _uuid
+
+    from ..config import settings
+    from ..database import SessionLocal
+    from ..models.chat import ChatChannel, ChatMember, ChatMessage
+    from ..models.project import Project
+    from ..models.user import User
+
+    db = SessionLocal()
+    try:
+        m = db.query(ChatMessage).filter(ChatMessage.id == _uuid.UUID(message_id)).first()
+        u = db.query(User).filter(User.id == _uuid.UUID(user_id)).first()
+        if m is None or u is None or m.deleted_at is not None or not u.email:
+            return {"status": "skipped"}
+        read = db.query(ChatMember.last_read_at).filter(ChatMember.channel_id == m.channel_id,
+                                                        ChatMember.user_id == u.id).scalar()
+        if read is not None and m.created_at is not None and read >= m.created_at:
+            return {"status": "read"}
+        ch = db.query(ChatChannel).filter(ChatChannel.id == m.channel_id).first()
+        project = db.query(Project).filter(Project.id == ch.project_id).first() if ch and ch.project_id else None
+        sender = db.query(User).filter(User.id == m.user_id).first() if m.user_id else None
+        where = f"#{ch.name}" + (f" in {project.name}" if project else "") if ch and ch.kind == "project" else "a message"
+        link = f"{settings.frontend_url.rstrip('/')}/chat?c={m.channel_id}" + (f"&m={m.thread_id or m.id}")
+        name = (sender.name or sender.email) if sender else "Someone"
+        preview = (m.body or "")[:300]
+        subject = f"{name} mentioned you in {where}"
+        html_body = render_template("email/mention.html", subject=subject, mentioner_name=name, asset_name=where,
+                                    comment_preview=preview, asset_link=link)
+        _send_email(u.email, subject, html_body, f"{subject}: {preview}\n\nOpen: {link}")
+        return {"status": "sent"}
+    finally:
+        db.close()

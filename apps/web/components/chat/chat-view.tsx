@@ -6,13 +6,16 @@
 import * as React from 'react'
 import * as Popover from '@radix-ui/react-popover'
 import Link from 'next/link'
-import { Check, FileText, Film, FolderOpen, Image as ImageIcon, Music, Paperclip, Pencil, SmilePlus, Trash2, Upload, X } from 'lucide-react'
-import { dayLabel, EMOJI, fileSize, initials, onChatEvent, when, type ChatAttachment, type ChatChannelInfo, type ChatEvent, type ChatMemberRow, type ChatMessage, type OutgoingAttachment } from '@/lib/chat'
+import { Check, Clapperboard, FileText, Film, FolderOpen, Image as ImageIcon, MessageSquare, Music, Paperclip, Pencil, Pin, PinOff, SmilePlus, Trash2, Upload, X } from 'lucide-react'
+import { dayLabel, EMOJI, fileSize, initials, onChatEvent, takeWantedThread, when, type ChatAttachment, type ChatChannelInfo, type ChatEvent, type ChatMemberRow, type ChatMessage, type OutgoingAttachment } from '@/lib/chat'
 import { cn } from '@/lib/utils'
 
 export interface ChatTransport {
   load: (before?: string) => Promise<{ messages: ChatMessage[]; more: boolean }>
-  send: (body: string, mentions: string[], attachments: OutgoingAttachment[]) => Promise<ChatMessage>
+  send: (body: string, mentions: string[], attachments: OutgoingAttachment[], threadId?: string) => Promise<ChatMessage>
+  /** A thread: the message that started it and its replies. */
+  thread?: (id: string) => Promise<{ parent: ChatMessage; replies: ChatMessage[] }>
+  pin?: (id: string, on: boolean) => Promise<unknown>
   /** Store a file for the next message. */
   upload: (file: File, onProgress: (fraction: number) => void) => Promise<OutgoingAttachment>
   /** Items of the project to attach (people with accounts only). */
@@ -44,6 +47,7 @@ export function ChatView({
   const [error, setError] = React.useState<string | null>(null)
   const [typers, setTypers] = React.useState<Record<string, { name: string; until: number }>>({})
   const [editing, setEditing] = React.useState<string | null>(null)
+  const [thread, setThread] = React.useState<string | null>(() => takeWantedThread(channel.id))
   const listRef = React.useRef<HTMLDivElement>(null)
   const atBottom = React.useRef(true)
   const transportRef = React.useRef(transport)
@@ -86,6 +90,12 @@ export function ChatView({
     () =>
       onChatEvent((e: ChatEvent) => {
         if (e.channel_id !== channel.id) return
+        if (e.kind === 'open-thread') {
+          takeWantedThread(channel.id)
+          setThread(e.message_id)
+          return
+        }
+        if ((e.kind === 'message' || e.kind === 'edit') && e.message.thread_id) return // shown in its thread
         if (e.kind === 'message' || e.kind === 'edit') {
           const m = e.message
           setMessages((cur) => {
@@ -142,7 +152,10 @@ export function ChatView({
   const typingNames = Object.values(typers).map((t) => t.name)
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div className="relative flex h-full min-h-0 flex-col">
+      {thread && transport.thread && (
+        <Thread key={thread} id={thread} channel={channel} me={me} transport={transport} onClose={() => setThread(null)} />
+      )}
       {header}
       <div
         ref={listRef}
@@ -196,6 +209,8 @@ export function ChatView({
                   if (window.confirm('Delete this message?')) void transport.remove(m.id)
                 }}
                 onReact={(emoji, on) => void transport.react(m.id, emoji, on)}
+                onThread={transport.thread ? () => setThread(m.id) : undefined}
+                onPin={transport.pin ? (on) => void transport.pin?.(m.id, on) : undefined}
               />
             </React.Fragment>
           )
@@ -254,7 +269,7 @@ function Rich({ text, mentions, members }: { text: string; mentions: string[]; m
 }
 
 function Message({
-  m, me, grouped, editing, members, onEdit, onCancel, onSave, onDelete, onReact,
+  m, me, grouped, editing, members, onEdit, onCancel, onSave, onDelete, onReact, onThread, onPin, inThread = false,
 }: {
   m: ChatMessage
   me: string
@@ -266,6 +281,9 @@ function Message({
   onSave: (body: string) => Promise<void>
   onDelete: () => void
   onReact: (emoji: string, on: boolean) => void
+  onThread?: () => void
+  onPin?: (on: boolean) => void
+  inThread?: boolean
 }) {
   const mine = m.author.who === me
   const [picker, setPicker] = React.useState(false)
@@ -286,6 +304,11 @@ function Message({
             <span className="text-sm font-semibold text-text-primary">{m.author.name}</span>
             {m.author.guest && <span className="rounded bg-white/10 px-1 text-[10px] text-text-tertiary">guest</span>}
             <span className="text-[11px] text-text-tertiary">{when(m.created_at)}</span>
+            {m.pinned && (
+              <span className="inline-flex items-center gap-0.5 text-[10px] text-text-tertiary">
+                <Pin className="h-3 w-3" /> pinned
+              </span>
+            )}
           </div>
         )}
         {m.deleted ? (
@@ -330,6 +353,13 @@ function Message({
             ))}
           </div>
         )}
+        {!inThread && !!m.replies && onThread && (
+          <button type="button" onClick={onThread} className="mt-1 inline-flex items-center gap-1.5 rounded px-1 py-0.5 text-xs font-medium text-accent hover:bg-accent/10">
+            <MessageSquare className="h-3.5 w-3.5" />
+            {m.replies} {m.replies === 1 ? 'reply' : 'replies'}
+            {m.last_reply_at && <span className="font-normal text-text-tertiary">· {when(m.last_reply_at)}</span>}
+          </button>
+        )}
         {m.reactions.length > 0 && (
           <div className="mt-1 flex flex-wrap gap-1">
             {m.reactions.map((r) => {
@@ -355,6 +385,16 @@ function Message({
           <button type="button" aria-label="React" onClick={() => setPicker((v) => !v)} className="rounded p-1 text-text-tertiary hover:bg-bg-hover hover:text-text-primary">
             <SmilePlus className="h-3.5 w-3.5" />
           </button>
+          {onThread && !inThread && (
+            <button type="button" aria-label="Reply in thread" title="Reply in thread" onClick={onThread} className="rounded p-1 text-text-tertiary hover:bg-bg-hover hover:text-text-primary">
+              <MessageSquare className="h-3.5 w-3.5" />
+            </button>
+          )}
+          {onPin && (
+            <button type="button" aria-label={m.pinned ? 'Unpin' : 'Pin'} title={m.pinned ? 'Unpin' : 'Pin to this chat'} onClick={() => onPin(!m.pinned)} className="rounded p-1 text-text-tertiary hover:bg-bg-hover hover:text-text-primary">
+              {m.pinned ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
+            </button>
+          )}
           {mine && (
             <>
               <button type="button" aria-label="Edit" onClick={() => { setDraft(m.body); onEdit() }} className="rounded p-1 text-text-tertiary hover:bg-bg-hover hover:text-text-primary">
@@ -646,6 +686,20 @@ function KindIcon({ kind }: { kind: string }) {
 }
 
 function Attachment({ a }: { a: ChatAttachment }) {
+  if (a.type === 'moment') {
+    return (
+      <Link href={`/projects/${a.project_id}/assets/${a.asset_id}?t=${a.t}`} className="inline-flex max-w-sm items-center gap-2 rounded-lg border border-border bg-bg-tertiary px-3 py-2 text-sm text-text-primary hover:border-accent/50">
+        <Clapperboard className="h-4 w-4 shrink-0 text-accent" />
+        <span className="min-w-0">
+          <span className="block truncate">{a.label || a.name}</span>
+          <span className="block truncate text-[11px] text-text-tertiary">
+            {a.tc && <span className="font-mono">{a.tc}</span>}
+            {a.label ? ` · ${a.name}` : ''}
+          </span>
+        </span>
+      </Link>
+    )
+  }
   if (a.type === 'asset') {
     return (
       <Link href={`/projects/${a.project_id}/assets/${a.asset_id}`} className="inline-flex max-w-xs items-center gap-2 rounded-lg border border-border bg-bg-tertiary px-3 py-2 text-sm text-text-primary hover:border-accent/50">
@@ -681,5 +735,110 @@ function Attachment({ a }: { a: ChatAttachment }) {
       <span className="min-w-0 flex-1 truncate">{a.name}</span>
       <span className="shrink-0 text-[11px] text-text-tertiary">{fileSize(a.size)}</span>
     </a>
+  )
+}
+
+/** A thread beside the chat: the message that started it, its replies, and a
+ *  box to reply in (fork). */
+function Thread({ id, channel, me, transport, onClose }: {
+  id: string
+  channel: ChatChannelInfo
+  me: string
+  transport: ChatTransport
+  onClose: () => void
+}) {
+  const [parent, setParent] = React.useState<ChatMessage | null>(null)
+  const [replies, setReplies] = React.useState<ChatMessage[]>([])
+  const [error, setError] = React.useState(false)
+  const [editing, setEditing] = React.useState<string | null>(null)
+  const listRef = React.useRef<HTMLDivElement>(null)
+  const down = () => requestAnimationFrame(() => {
+    const el = listRef.current
+    if (el) el.scrollTop = el.scrollHeight
+  })
+  React.useEffect(() => {
+    let live = true
+    transport.thread?.(id)
+      .then((r) => {
+        if (!live) return
+        setParent(r.parent)
+        setReplies(r.replies)
+        down()
+      })
+      .catch(() => live && setError(true))
+    return () => {
+      live = false
+    }
+  }, [id, transport])
+  const root = parent?.id ?? id
+  React.useEffect(
+    () =>
+      onChatEvent((e) => {
+        if (e.channel_id !== channel.id || (e.kind !== 'message' && e.kind !== 'edit')) return
+        const m = e.message
+        if (m.id === root) setParent(m)
+        else if (m.thread_id === root) {
+          setReplies((cur) => (cur.some((x) => x.id === m.id) ? cur.map((x) => (x.id === m.id ? m : x)) : e.kind === 'message' ? [...cur, m] : cur))
+          if (e.kind === 'message') down()
+        }
+      }),
+    [channel.id, root],
+  )
+  const row = (m: ChatMessage, inThread: boolean) => (
+    <Message
+      key={m.id}
+      m={m}
+      me={me}
+      grouped={false}
+      editing={editing === m.id}
+      members={channel.members}
+      inThread={inThread}
+      onEdit={() => setEditing(m.id)}
+      onCancel={() => setEditing(null)}
+      onSave={async (body) => {
+        await transport.edit(m.id, body)
+        setEditing(null)
+      }}
+      onDelete={() => {
+        if (window.confirm('Delete this message?')) void transport.remove(m.id)
+      }}
+      onReact={(emoji, on) => void transport.react(m.id, emoji, on)}
+      onPin={transport.pin ? (on) => void transport.pin?.(m.id, on) : undefined}
+    />
+  )
+  return (
+    <div className="absolute inset-y-0 right-0 z-20 flex w-full flex-col border-l border-border bg-bg-primary shadow-2xl sm:w-[min(26rem,70%)]">
+      <div className="flex items-center gap-2 border-b border-border px-3 py-2.5">
+        <MessageSquare className="h-4 w-4 text-text-tertiary" />
+        <p className="flex-1 text-sm font-semibold text-text-primary">Thread</p>
+        <button type="button" aria-label="Close thread" onClick={onClose} className="rounded p-1 text-text-tertiary hover:bg-bg-hover hover:text-text-primary">
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+      <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-3 py-2">
+        {error && <p className="py-6 text-center text-sm text-status-error">Couldn&apos;t open this thread</p>}
+        {!parent && !error && <p className="py-6 text-center text-sm text-text-tertiary">Loading…</p>}
+        {parent && row(parent, true)}
+        {parent && (
+          <div className="my-2 flex items-center gap-3 text-[11px] text-text-tertiary">
+            <span className="h-px flex-1 bg-border" />
+            {replies.length} {replies.length === 1 ? 'reply' : 'replies'}
+            <span className="h-px flex-1 bg-border" />
+          </div>
+        )}
+        {replies.map((m) => row(m, true))}
+      </div>
+      <Composer
+        placeholder="Reply…"
+        members={channel.members.filter((x) => x.who !== me && !x.guest)}
+        onSend={async (body, mentions, attachments) => {
+          const m = await transport.send(body, mentions, attachments, root)
+          setReplies((cur) => (cur.some((x) => x.id === m.id) ? cur : [...cur, m]))
+          down()
+        }}
+        onTyping={() => void transport.typing()}
+        upload={transport.upload}
+      />
+    </div>
   )
 }

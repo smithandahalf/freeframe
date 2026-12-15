@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (chat)
+
+- Chat threads: reply to any message in a thread beside the chat; the channel shows how many replies and when the last came.
+- Pinned messages: pin from a message's hover bar; the pin button in a chat's header lists them.
+- Search across all your chats, and an @ button that lists messages that mention you.
+- @mentions now email the person if they haven't read the message after three minutes; the email opens the message.
+- "To chat" in the viewer sends the moment under the playhead to one of the project's chats; it opens the cut at that frame.
+
 ### Changed (merged together)
 
 - Chat and Sounds opened from the corner tabs can be resized straight away from any edge or corner (it becomes a window at that size), without moving it first.

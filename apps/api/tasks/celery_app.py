@@ -114,6 +114,7 @@ celery_app.conf.update(
         "apps.api.tasks.email_tasks.send_magic_code_email": {"queue": "email_high"},
         "apps.api.tasks.email_tasks.send_invite_email": {"queue": "email_high"},
         "apps.api.tasks.email_tasks.send_mention_email": {"queue": "email_low"},
+        "apps.api.tasks.email_tasks.send_chat_mention_email": {"queue": "email_low"},
         "apps.api.tasks.email_tasks.send_comment_email": {"queue": "email_low"},
         "apps.api.tasks.email_tasks.send_assignment_email": {"queue": "email_low"},
         "apps.api.tasks.email_tasks.send_share_email": {"queue": "email_low"},

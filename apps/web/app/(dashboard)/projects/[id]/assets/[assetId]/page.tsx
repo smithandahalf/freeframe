@@ -23,6 +23,7 @@ import { AssetFieldsEditor } from '@/components/projects/asset-fields-editor'
 import { SeenBy } from '@/components/review/seen-by'
 import { VERDICT_ROW_CLASS, VerdictControls } from '@/components/review/verdict-controls'
 import { ShareDialog } from '@/components/review/share-dialog'
+import { SendMomentButton } from '@/components/chat/send-moment'
 import { CompareOverlay } from '@/components/review/compare/compare-overlay'
 import { useReviewStore } from '@/stores/review-store'
 import { useAuthStore } from '@/stores/auth-store'
@@ -1118,6 +1119,7 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
             <Upload className="h-3.5 w-3.5" />
             New Version
           </button>
+          {(asset.asset_type === 'video' || asset.asset_type === 'audio') && <SendMomentButton assetId={asset.id} projectId={projectId} />}
           <ShareDialog assetId={asset.id} assetName={asset.name} projectId={projectId} asset={asset} />
           <button
             // When the sheet is the comment surface, this button drives the
