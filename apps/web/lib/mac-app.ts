@@ -42,10 +42,19 @@ export function armDrag(item: SfxItem, region?: Region) {
   bridge()?.postMessage({ kind: 'arm', ...payload(item, region) })
 }
 
+/** Which Mac app: 2 and up start drags from the mouse (armDrag); the first
+ *  builds start one when the page asks, as the drag begins. */
+function appVersion(): number {
+  if (typeof window === 'undefined') return 0
+  return Number((window as unknown as { __reviewApp?: number }).__reviewApp ?? (bridge() ? 1 : 0))
+}
+
 /** In the Mac app the page's own drag never starts (the app's does): true.
  *  Elsewhere: false. */
-export function nativeDrag(e: { preventDefault: () => void }): boolean {
-  if (!bridge()) return false
+export function nativeDrag(e: { preventDefault: () => void }, item?: SfxItem, region?: Region): boolean {
+  const b = bridge()
+  if (!b) return false
   e.preventDefault()
+  if (appVersion() < 2 && item) b.postMessage({ kind: 'drag', ...payload(item, region) })
   return true
 }

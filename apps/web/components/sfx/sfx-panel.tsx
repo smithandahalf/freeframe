@@ -306,7 +306,7 @@ function Facet({ on, onClick, count, children }: { on: boolean; onClick: () => v
  *  (the desktop, a Finder window, an app that takes files). */
 function dragOut(e: React.DragEvent, item: SfxItem, region?: { start: number; end: number } | null) {
   // In the FreeFrame Mac app the app does the drag, with a real file.
-  if (nativeDrag(e)) return
+  if (nativeDrag(e, item, region)) return
   const url = fileHref(item, region)
   const type = region ? 'audio/wav' : item.ext === 'mp3' ? 'audio/mpeg' : item.ext.startsWith('aif') ? 'audio/aiff' : 'audio/wav'
   e.dataTransfer.effectAllowed = 'copy'
@@ -329,7 +329,7 @@ function Row({ item, active, onPick, onFavorite, compact }: { item: SfxItem; act
       }}
       className={cn(
         // No focus box: the highlight already shows which sound is picked.
-        'group flex cursor-default items-center gap-3 border-b border-border/60 px-3 py-2 outline-none focus:outline-none focus-visible:outline-none sm:px-4',
+        'group flex cursor-default select-none items-center gap-3 border-b border-border/60 px-3 py-2 outline-none focus:outline-none focus-visible:outline-none sm:px-4',
         active ? 'bg-white/[0.06]' : 'hover:bg-white/[0.03]',
       )}
     >
@@ -650,7 +650,7 @@ function Player({ item, onNext, onPrev, onFavorite, compact, scope }: {
           onDragStart={(e) => dragOut(e, item, region)}
           onPointerDown={(e) => e.button === 0 && armDrag(item, region)}
           title="Drag onto the desktop, a Finder window or an Avid bin"
-          className="inline-flex cursor-grab items-center gap-1.5 rounded-md border border-accent/40 bg-accent/10 px-2.5 py-1.5 font-medium text-accent active:cursor-grabbing"
+          className="inline-flex cursor-grab select-none items-center gap-1.5 rounded-md border border-accent/40 bg-accent/10 px-2.5 py-1.5 font-medium text-accent active:cursor-grabbing"
         >
           <GripVertical className="h-3.5 w-3.5" /> Drag {region ? 'selection' : 'sound'}
         </div>
