@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed (trackers)
 
 - The top bar with its path (Projects › FDD › VFX tracker) shows on every tool page of a cut: VFX tracker, music cue sheet, continuity, ADR list, picture changes, script map and conform check. It was hidden there along with the video viewer's.
+### Added (push notifications)
+
+- Push notifications straight from your server (no outside service, no Apple developer account): the bell in Chat turns them on per device and picks what comes through: direct messages, @mentions, thread replies, comments, replies and approvals on your work, or every chat message. Works in Chrome, Edge, Firefox and Safari on computers, Chrome on Android, and on iPhone/iPad once FreeFrame is added to the Home Screen and opened from there. Includes a test button and your list of devices.
+- Review for Mac says when it can't reach the server (with Try again and Change server, and tries again by itself every 15 seconds) instead of showing a blank white window.
+- Review for Mac shows Mac notifications for direct messages and @mentions while it's open (needs the new app build); clicking one opens the message.
 
 ### Added (conform check)
 
