@@ -123,7 +123,7 @@ export function continuityTotals(doc: Doc, hideOmitted: boolean) {
   return { reelAt, statusOf, shown, playing, total, omittedCount, reels, fps }
 }
 
-export function ContinuitySummary({ doc, name }: { doc: Doc; name?: string }) {
+export function ContinuitySummary({ doc, name }: { doc: Doc; name?: React.ReactNode }) {
   const { playing, total, omittedCount, reels } = continuityTotals(doc, false)
   return (
     <>
