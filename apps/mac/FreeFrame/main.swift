@@ -125,6 +125,8 @@ final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMes
                           backing: .buffered, defer: false)
         super.init()
         ucc.add(self, name: "freeframe")
+        // Tells the page this app starts sound drags from the mouse itself.
+        ucc.addUserScript(WKUserScript(source: "window.__reviewApp = 2", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         web.navigationDelegate = self
         web.uiDelegate = self
         window.title = "Review"
