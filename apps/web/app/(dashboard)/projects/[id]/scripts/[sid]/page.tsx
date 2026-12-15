@@ -39,6 +39,8 @@ import {
   type ElementType, type ScreenplayDoc, type ScreenplayFull, type ScreenplayVersion, type ScriptElement, type TitlePage,
 } from '@/lib/screenplay'
 import { cn } from '@/lib/utils'
+import { useRemembered } from '@/lib/use-remembered'
+import { useAiStatus } from '@/components/review/smart-cleanup'
 
 type Member = { user_id: string; role: string }
 
@@ -161,6 +163,9 @@ export default function ScreenplayPage({ params }: { params: Promise<{ id: strin
   const [saving, setSaving] = React.useState<'idle' | 'pending' | 'saving' | 'saved' | 'conflict' | 'error'>('idle')
   const [error, setError] = React.useState<string | null>(null)
   const [importNote, setImportNote] = React.useState<{ label: string; fraction: number | null } | null>(null)
+  // Replacing from a PDF reads it as the Scripts page is set to (Claude or not).
+  const { data: ai } = useAiStatus()
+  const [withClaude] = useRemembered('ff-script-read-claude', false)
   const latest = React.useRef({ elements: elements ?? [], titlePage, title, rev, revision, locked })
   React.useEffect(() => {
     latest.current = { elements: elements ?? [], titlePage, title, rev, revision, locked }
@@ -932,7 +937,7 @@ export default function ScreenplayPage({ params }: { params: Promise<{ id: strin
             if (!f) return
             if (!window.confirm(`Replace this screenplay with “${f.name}”? Save a draft first if you want to keep this version.`)) return
             try {
-              const d = await readScreenplayFile(projectId, f, (label, fraction) => setImportNote(label ? { label, fraction: fraction ?? null } : null))
+              const d = await readScreenplayFile(projectId, f, (label, fraction) => setImportNote(label ? { label, fraction: fraction ?? null } : null), withClaude && ai?.enabled ? 'claude' : 'auto')
               remember(null)
               setTitlePage(d.title_page)
               latest.current.titlePage = d.title_page
