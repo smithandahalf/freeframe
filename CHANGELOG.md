@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (conform check)
+
+- Conform check (Tools): is the online the same as your locked cut? Bring the online editor's AAF and every frame is checked for the same source, source timecode and speed (slips, wrong takes, missing or extra shots); or compare a render of the online with the cut, two frames from every shot matched by eye, with a look either side for a slip. Each issue opens the cut there, and all of them go to Avid as green markers (Avid markers › Conform check issues).
+
 ### Added (scripts)
 
 - Compare now takes any two of: the current text, a saved draft, or another script in the project (import the White and the Blue PDFs and compare them). Side by side or inline, changed words highlighted, and a list of changed scenes to jump to.
@@ -35,6 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Sound effects: More like this (sounds sharing a sound's words, ranked by how many); collections (playlists of sounds, yours or shared, with + in the sidebar and Add to collection on a sound); several sounds picked with ⌘ or Shift-click to add to a collection, download as a zip, or drag out together (as separate files in the Mac app, a zip from a browser); and Describe untagged sounds with Claude, which writes a description, keywords and category for sounds without any, from their names and folders.
 - ADR lines follow recuts: each line remembers the clip and source frames under its In and Out (from the cut's AAF), and when a new AAF comes in (a new version or a stack) it moves to where that picture is now. A line whose picture is gone, or partly gone, keeps its times and says "check this line" until marked OK.
+- Avid markers for a cut (VFX tracker, ADR list, picture changes): one Media Composer marker file with any of open comments (red), VFX shots (cyan), ADR lines (yellow) and the changes from the last cut (magenta), on the cut's own timecode and the track you choose. Import it with Tools › Markers › Import Markers.
 - PDFs read as one long scroll: every page in a column, the page counter following along (comments are left on the page in view), with a size control. "One page" switches back to page at a time, which is also used while drawing or showing a drawing.
 - PDF uploads show a progress bar while their pages are made (ten pages at a time), as videos do.
 - ADR list (fork; Tools › ADR list): the cut plays at the top; mark a line's stretch with I and O (or Shift-drag on the bar) and Add line (Enter). Each line has its number, TC in/out and length, character and actor (the actor fills in from the character's last line), the line, reason, scene (from the continuity), status, priority and notes, with a thumbnail you can pick and a quick look (Space). Lines show on the bar; click one to go to it, and "Set to the marks" moves a line. CSV export, and an ADR tab on tracker links (with Play the cut).

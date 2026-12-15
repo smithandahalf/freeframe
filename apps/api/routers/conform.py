@@ -122,6 +122,8 @@ async def check_list(
 
 
 class PictureCheck(BaseModel):
+    #: The cut's version to check against (default: its current one).
+    version_id: Optional[uuid.UUID] = None
     other_asset_id: uuid.UUID
     other_version_id: Optional[uuid.UUID] = None
     #: Frames the render runs late (+) or early (−) against the cut.
@@ -136,7 +138,11 @@ def check_picture(asset_id: uuid.UUID, body: PictureCheck, db: Session = Depends
     if other.project_id != asset.project_id:
         raise HTTPException(status_code=422, detail="Pick a render in this project")
     ready = (AssetVersion.processing_status == ProcessingStatus.ready,)
-    ver = current_version(db, asset.id, *ready)
+    if body.version_id:
+        ver = db.query(AssetVersion).filter(AssetVersion.id == body.version_id, AssetVersion.asset_id == asset.id,
+                                            AssetVersion.deleted_at.is_(None)).first()
+    else:
+        ver = current_version(db, asset.id, *ready)
     if body.other_version_id:
         over = db.query(AssetVersion).filter(AssetVersion.id == body.other_version_id, AssetVersion.asset_id == other.id,
                                              AssetVersion.deleted_at.is_(None)).first()
