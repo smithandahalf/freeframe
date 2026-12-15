@@ -48,7 +48,9 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
 
   // The asset viewer renders its own top bar, carrying both the header's role
   // and the attribution credit, so the shell supplies neither here.
-  const isAssetViewer = /\/projects\/[^/]+\/assets\/[^/]+/.test(pathname);
+  // The viewer itself only: its tools (VFX tracker, cue sheet, continuity,
+  // ADR, changes, conform…) keep the top bar and its Projects › project path.
+  const isAssetViewer = /\/projects\/[^/]+\/assets\/[^/]+\/?$/.test(pathname);
 
   // Settings is a full page of its own: it draws its own "Back to projects"
   // link and section tabs, so the rail and the header (whose breadcrumb would
