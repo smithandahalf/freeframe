@@ -248,8 +248,10 @@ function FrameHandles({ look, box, onLook }: { look: Look; box: CardBox; onLook:
   const W = 1280
   const H = 720
   const pad = 8
-  const left = ((box.left - pad) / W) * 100
-  const top = ((box.top - pad) / H) * 100
+  // The box is measured from the title's anchor (look.x / look.y, in % of
+  // the frame): place it there.
+  const left = look.x + ((box.left - pad) / W) * 100
+  const top = look.y + ((box.top - pad) / H) * 100
   const width = ((box.right - box.left + pad * 2) / W) * 100
   const height = ((box.bottom - box.top + pad * 2) / H) * 100
   const anchor = () => {
