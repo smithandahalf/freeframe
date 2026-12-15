@@ -523,6 +523,7 @@ Thank you to @jdanna, @Lennart-Pingpong and @sb123sb123 for the pull requests in
 
 ### Fixed
 
+- Rename in place: in the list view, click the name of a selected file or folder to rename it (as in the grid); in the grid, files can be renamed this way too, not just folders.
 - Script PDFs: the revision line across the top of revised pages ("Blue Rev. (07/29/26)   2.") is left out.
 - Watermarked script PDFs: text set at an angle (a name or CONFIDENTIAL across the page) is left out when reading the PDF's text, and a light grey watermark is whitened before OCR.
 - Title fonts load one family at a time, so one font without some weights can't stop the others loading.

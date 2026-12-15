@@ -35,6 +35,9 @@ interface AssetCardProps {
   verdictSummary?: VerdictSummary | null
   duration?: number | null
   selected?: boolean
+  /** Picked (checked, or the one open in the side panel): a click on the
+   *  name renames it. */
+  renameArmed?: boolean
   onSelect?: (e: React.MouseEvent) => void
   onDragStart?: (e: React.DragEvent) => void
   onDragOver?: (e: React.DragEvent) => void
@@ -77,6 +80,7 @@ export function AssetCard({
   verdictSummary,
   duration,
   selected = false,
+  renameArmed,
   onSelect,
   onDragStart,
   onDragOver,
@@ -217,7 +221,7 @@ export function AssetCard({
           {/* Title + context menu */}
           <div className="flex items-start justify-between gap-1">
             <InlineName
-              armed={!!selected}
+              armed={renameArmed ?? !!selected}
               name={asset.name}
               display={assetDisplayName(asset)}
               className={cn('text-sm font-medium text-text-primary leading-tight', lineClamp)}
