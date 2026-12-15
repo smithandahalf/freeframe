@@ -1,4 +1,4 @@
-// FreeFrame for Mac (fork): the FreeFrame site in a native window.
+// Review for Mac (fork): your FreeFrame server in a native window.
 //
 // Everything is the server's own pages, so every update you deploy shows up
 // here straight away. What the app adds is what a browser can't do:
@@ -26,7 +26,7 @@ final class DragFiles {
 
     static let cache: URL = {
         let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        let dir = base.appendingPathComponent("FreeFrame/Sounds", isDirectory: true)
+        let dir = base.appendingPathComponent("Review/Sounds", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }()
@@ -124,9 +124,9 @@ final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMes
         ucc.add(self, name: "freeframe")
         web.navigationDelegate = self
         web.uiDelegate = self
-        window.title = "FreeFrame"
+        window.title = "Review"
         window.contentView = web
-        window.setFrameAutosaveName("FreeFrameMain")
+        window.setFrameAutosaveName("ReviewMain")
         if window.frame.origin == .zero { window.center() }
         window.makeKeyAndOrderFront(nil)
         // Remember the mouse, so a drag the page asks for can start from it.
@@ -261,8 +261,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func askServer() {
         let a = NSAlert()
-        a.messageText = "Your FreeFrame address"
-        a.informativeText = "The address you open FreeFrame at in your browser, e.g. https://frame.example.com"
+        a.messageText = "Your Review server address"
+        a.informativeText = "The address you open it at in your browser, e.g. https://frame.example.com"
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 340, height: 24))
         field.stringValue = AppDelegate.server?.absoluteString ?? "https://"
         a.accessoryView = field
@@ -301,13 +301,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let i = NSMenuItem(title: t, action: a, keyEquivalent: k); i.keyEquivalentModifierMask = mods
             i.target = responder ? nil : (app ? NSApp : self); return i
         }
-        menu("FreeFrame", [
-            item("About FreeFrame", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), app: true),
+        menu("Review", [
+            item("About Review", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), app: true),
             .separator(),
-            item("FreeFrame Address…", #selector(askServer), ","),
+            item("Server Address…", #selector(askServer), ","),
             .separator(),
-            item("Hide FreeFrame", #selector(NSApplication.hide(_:)), "h", app: true),
-            item("Quit FreeFrame", #selector(NSApplication.terminate(_:)), "q", app: true),
+            item("Hide Review", #selector(NSApplication.hide(_:)), "h", app: true),
+            item("Quit Review", #selector(NSApplication.terminate(_:)), "q", app: true),
         ])
         // Standard editing keys go to the page (copy/paste/undo in text fields).
         menu("Edit", [
@@ -342,7 +342,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m", responder: true),
             item("Zoom", #selector(NSWindow.performZoom(_:)), "", responder: true),
             .separator(),
-            item("FreeFrame", #selector(showWindow), "1"),
+            item("Review", #selector(showWindow), "1"),
         ])
         NSApp.mainMenu = bar
     }
