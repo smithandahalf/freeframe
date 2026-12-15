@@ -201,7 +201,8 @@ function Panel({
     if (!isWindow) {
       // Dragging the corner pop-up by its title pulls it out into a window,
       // the same size, that follows the pointer.
-      if (kind !== 'move' || !box.current) return
+      // Moving or sizing the pop-up makes it a window, from where it is.
+      if (!box.current) return
       const r = box.current.getBoundingClientRect()
       start = { x: r.left, y: r.top, w: r.width, h: r.height }
       latest.current = start
@@ -279,7 +280,7 @@ function Panel({
         />
       </div>
       <div className="relative min-h-0 flex-1">{children}</div>
-      {isWindow &&
+      {
         // Grab any edge or corner (the window's rounded corners clip a
         // little, so the corners reach in further than the edges).
         (['n', 's', 'e', 'w', 'se', 'sw', 'ne', 'nw'] as const).map((c) => (
