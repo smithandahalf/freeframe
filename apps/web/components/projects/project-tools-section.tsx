@@ -8,7 +8,7 @@
 import * as React from 'react'
 import Link from 'next/link'
 import useSWR from 'swr'
-import { ChevronDown, Clapperboard, FileText, Link2, ListOrdered, Music, Sparkles } from 'lucide-react'
+import { ChevronDown, Clapperboard, FileText, Link2, ListOrdered, Mic, Music, Sparkles } from 'lucide-react'
 import { api } from '@/lib/api'
 import { useEditHistory } from '@/lib/edit-history'
 import { cn } from '@/lib/utils'
@@ -56,6 +56,12 @@ export function ProjectToolsSection({ projectId, canEdit, menu = false }: { proj
       label: 'Continuity',
       hint: latest ? latest.asset_name : 'Import an AAF on a cut first',
       icon: ListOrdered,
+    },
+    {
+      href: latest ? `${base}/assets/${latest.asset_id}/adr` : null,
+      label: 'ADR list',
+      hint: latest ? latest.asset_name : 'Import an AAF on a cut first',
+      icon: Mic,
     },
     { href: `${base}/titles`, label: 'Titles & credits', icon: Clapperboard },
     { href: `${base}/scripts`, label: scripts?.length ? `Scripts (${scripts.length})` : 'Scripts', icon: FileText },
