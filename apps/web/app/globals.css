@@ -349,3 +349,13 @@ textarea:focus-visible {
   --tw-ring-shadow: 0 0 #0000 !important;
   --tw-ring-offset-shadow: 0 0 #0000 !important;
 }
+
+/* Native controls (scrollbars, date pickers, dropdown menus) in the theme's
+ * own light or dark (fork): Safari and the Mac app draw them light otherwise. */
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+}
+[data-theme="light"] {
+  color-scheme: light;
+}

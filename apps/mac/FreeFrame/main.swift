@@ -104,6 +104,9 @@ final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMes
     let web: WKWebView
     let files = DragFiles()
     var lastMouse: NSEvent?
+    /// The sound pressed on, waiting for the mouse to move.
+    var armed: DragFiles.Want?
+    var downAt: NSPoint = .zero
     var promise: PromiseDelegate?
     var monitor: Any?
 
@@ -130,8 +133,29 @@ final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMes
         if window.frame.origin == .zero { window.center() }
         window.makeKeyAndOrderFront(nil)
         // Remember the mouse, so a drag the page asks for can start from it.
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged]) { [weak self] e in
-            self?.lastMouse = e
+        // A drag starts from the mouse itself: pressed on a sound (the page
+        // says which), then moved a few points. The page's own drag is held
+        // back, so the event goes to ours instead.
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]) { [weak self] e in
+            guard let self = self else { return e }
+            switch e.type {
+            case .leftMouseDown:
+                self.lastMouse = e
+                self.downAt = e.locationInWindow
+                self.armed = nil
+            case .leftMouseUp:
+                self.armed = nil
+            default:
+                self.lastMouse = e
+                if let w = self.armed, e.window === self.window {
+                    let p = e.locationInWindow
+                    if hypot(p.x - self.downAt.x, p.y - self.downAt.y) > 4 {
+                        self.armed = nil
+                        self.startDrag(w, event: e)
+                        return nil
+                    }
+                }
+            }
             return e
         }
         web.load(URLRequest(url: url))
@@ -142,7 +166,17 @@ final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMes
         guard let body = message.body as? [String: Any], let kind = body["kind"] as? String,
               let w = DragFiles.want(body) else { return }
         if kind == "prepare" { files.prepare(w); return }
+        if kind == "arm" {
+            // Only while the button is still down (the message can arrive late).
+            if NSEvent.pressedMouseButtons & 1 == 1 { armed = w }
+            files.prepare(w)
+            return
+        }
         guard kind == "drag", let event = lastMouse, NSEvent.pressedMouseButtons & 1 == 1 else { return }
+        startDrag(w, event: event)
+    }
+
+    func startDrag(_ w: DragFiles.Want, event: NSEvent) {
         let writer: NSPasteboardWriting
         if let f = files.file(for: w) {
             writer = f as NSURL

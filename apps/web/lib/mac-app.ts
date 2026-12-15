@@ -36,12 +36,16 @@ export function prepareDrag(item: SfxItem, region?: Region) {
   bridge()?.postMessage({ kind: 'prepare', ...payload(item, region) })
 }
 
-/** In the Mac app: start a native file drag and return true (the page's own
- *  drag is cancelled). Elsewhere: false. */
-export function nativeDrag(e: { preventDefault: () => void }, item: SfxItem, region?: Region): boolean {
-  const b = bridge()
-  if (!b) return false
+/** Pressing on a sound (Mac app): the app starts a real file drag as soon
+ *  as the mouse moves, from the mouse event itself. */
+export function armDrag(item: SfxItem, region?: Region) {
+  bridge()?.postMessage({ kind: 'arm', ...payload(item, region) })
+}
+
+/** In the Mac app the page's own drag never starts (the app's does): true.
+ *  Elsewhere: false. */
+export function nativeDrag(e: { preventDefault: () => void }): boolean {
+  if (!bridge()) return false
   e.preventDefault()
-  b.postMessage({ kind: 'drag', ...payload(item, region) })
   return true
 }
