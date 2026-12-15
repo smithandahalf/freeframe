@@ -3,8 +3,9 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 
 export type Theme = 'dark' | 'light' | 'system'
-/** The dark theme's colours: the original greys, or Frame.io-like midnight blue. */
-export type Palette = 'graphite' | 'midnight'
+/** The dark theme's colours: the original greys, Frame.io-like midnight
+ *  blue, or warm charcoal with a clay accent. */
+export type Palette = 'graphite' | 'midnight' | 'charcoal'
 
 interface ThemeState {
   theme: Theme

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Charcoal colour scheme (Settings › Appearance › Dark palette): soft warm greys with a clay accent, like Claude's dark interface.
 - Chat and Sounds windows resize from any corner (the grip stays bottom-right; the others show a resize pointer on hover).
 - Chat and Sounds: drag the corner pop-up by its title bar to pull it out into a window, or drag a corner tab out to open it as a window where you let go.
 - The Mac app is now called Review, with its own icon (Review.dmg; artifact Review-mac).

@@ -20,6 +20,12 @@ const palettes: { value: Palette; label: string; description: string; swatch: st
     description: 'Deep blue-black, like Frame.io',
     swatch: ['#000000', '#13151d', '#252838', '#5d5bff'],
   },
+  {
+    value: 'charcoal',
+    label: 'Charcoal',
+    description: 'Soft warm greys with a clay accent',
+    swatch: ['#1a1a19', '#262625', '#30302e', '#d97757'],
+  },
 ]
 
 const themes: { value: Theme; label: string; description: string; icon: React.ElementType }[] = [
@@ -138,7 +144,7 @@ export default function AppearancePage() {
           <h3 className="text-sm font-medium text-text-primary">Dark palette</h3>
           <p className="mt-0.5 text-xs text-text-tertiary">The colours used by the dark theme, in this browser.</p>
         </div>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
           {palettes.map((p) => {
             const isActive = palette === p.value
             return (
