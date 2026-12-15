@@ -171,6 +171,8 @@ final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMes
     // The page posts {kind: "prepare" | "drag", id, url, name, local}.
     func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let body = message.body as? [String: Any], let kind = body["kind"] as? String else { return }
+        if kind == "retry" { if let s = AppDelegate.server { web.load(URLRequest(url: s)) }; return }
+        if kind == "server" { (NSApp.delegate as? AppDelegate)?.askServer(); return }
         if kind == "notify" {
             AppDelegate.notify(title: body["title"] as? String ?? "Review", body: body["body"] as? String ?? "",
                                path: body["url"] as? String ?? "/")
@@ -219,6 +221,35 @@ final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMes
 
     func draggingSession(_ s: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
         context == .outsideApplication ? .copy : []
+    }
+
+    // The server couldn't be reached: say so, instead of a blank white window.
+    func webView(_ w: WKWebView, didFailProvisionalNavigation n: WKNavigation!, withError e: Error) { showError(e) }
+    func webView(_ w: WKWebView, didFail n: WKNavigation!, withError e: Error) { showError(e) }
+    func webViewWebContentProcessDidTerminate(_ w: WKWebView) { w.reload() }
+
+    func showError(_ e: Error) {
+        let ns = e as NSError
+        if ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled { return }
+        if ns.domain == "WebKitErrorDomain" && ns.code == 102 { return }  // a download took over
+        let addr = AppDelegate.server?.absoluteString ?? "(none set)"
+        let esc = { (s: String) in s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;") }
+        let tailscale = (AppDelegate.server?.host ?? "").hasSuffix(".ts.net")
+            ? "<li>This is a Tailscale address: check Tailscale is on and signed in on this Mac.</li>" : ""
+        let html = """
+        <!doctype html><meta name=color-scheme content="dark light"><style>
+        body{font:14px -apple-system;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;color:#ddd;background:#0a0a0b}
+        div{max-width:460px}h1{font-size:18px}code{color:#aaa}li{margin:4px 0;color:#bbb}
+        button{font:13px -apple-system;padding:6px 14px;margin-right:8px;border-radius:6px;border:1px solid #444;background:#222;color:#eee}
+        </style><div><h1>Can’t reach your Review server</h1>
+        <p><code>\(esc(addr))</code><br><span style="color:#888">\(esc(ns.localizedDescription))</span></p>
+        <ul><li>If the server is updating, it’ll be back in a minute.</li>\(tailscale)
+        <li>Check the address opens in Safari.</li></ul>
+        <button onclick="webkit.messageHandlers.freeframe.postMessage({kind:'retry'})">Try again</button>
+        <button onclick="webkit.messageHandlers.freeframe.postMessage({kind:'server'})">Change server…</button></div>
+        <script>setTimeout(()=>webkit.messageHandlers.freeframe.postMessage({kind:'retry'}),15000)</script>
+        """
+        web.loadHTMLString(html, baseURL: nil)
     }
 
     // Links to other sites open in the browser; new windows open here.
