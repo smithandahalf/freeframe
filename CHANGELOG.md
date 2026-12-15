@@ -526,6 +526,7 @@ Thank you to @jdanna, @Lennart-Pingpong and @sb123sb123 for the pull requests in
 
 ### Fixed
 
+- Title designer: the Adjust on frame box sits around the title (it was drawn from the frame's top-left corner).
 - Renaming in place: dragging in the name box selects text instead of dragging the file or folder away.
 - The rail, top bar and project file browser no longer select like text (no blue wash on a drag or ⌘A); fields and real text (comments, chat, transcripts, scripts) still do. In the Mac app, ⌘A selects the files in the list, as in the browser.
 - Chat and Sounds windows resize from any edge as well as the corners, with bigger corner grips, wherever the window is.
