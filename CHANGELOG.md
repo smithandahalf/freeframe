@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- PDFs read as one long scroll: every page in a column, the page counter following along (comments are left on the page in view), with a size control. "One page" switches back to page at a time, which is also used while drawing or showing a drawing.
+- PDF uploads show a progress bar while their pages are made (ten pages at a time), as videos do.
 - ADR list (fork; Tools › ADR list): the cut plays at the top; mark a line's stretch with I and O (or Shift-drag on the bar) and Add line (Enter). Each line has its number, TC in/out and length, character and actor (the actor fills in from the character's last line), the line, reason, scene (from the continuity), status, priority and notes, with a thumbnail you can pick and a quick look (Space). Lines show on the bar; click one to go to it, and "Set to the marks" moves a line. CSV export, and an ADR tab on tracker links (with Play the cut).
 - Scripts: "Read PDFs with Claude" (when the API key is set up). Claude reads each page's picture straight into Fountain, leaving out watermarks, page numbers, CONTINUEDs and revision marks; best for watermarked or scanned scripts. Opt-in, since the page images go to Anthropic (about a cent a page).
 - Continuity places scenes from the cut's clip names when its AAF is imported: every scene in the order it plays, silent ones included, and a scene cut into several places gets a row for each part. The clip naming is worked out per project (23A_4, Sc23A-T4, A001_S23A_T4, …); the transcript fills in what the names don't say. After a build it says how the scenes were placed.
