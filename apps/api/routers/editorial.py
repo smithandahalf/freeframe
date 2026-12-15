@@ -875,8 +875,10 @@ def cut_diff_list(
     old_pic, old_tracks = _snap_picture(db, old_snap)
     names = {a.id: a.name for a in db.query(Asset).filter(Asset.id.in_([new_snap.asset_id, old_snap.asset_id])).all()}
     body = {
-        "from": {**_snap_info(old_snap, names.get(old_snap.asset_id, "")), "fps": old_snap.fps, "start_frame": old_snap.start_frame},
-        "to": {**_snap_info(new_snap, names.get(new_snap.asset_id, "")), "fps": new_snap.fps, "start_frame": new_snap.start_frame},
+        "from": {**_snap_info(old_snap, names.get(old_snap.asset_id, "")), "fps": old_snap.fps, "start_frame": old_snap.start_frame,
+                 "frame_offset": int(getattr(old_snap, "frame_offset", 0) or 0)},
+        "to": {**_snap_info(new_snap, names.get(new_snap.asset_id, "")), "fps": new_snap.fps, "start_frame": new_snap.start_frame,
+                 "frame_offset": int(getattr(new_snap, "frame_offset", 0) or 0)},
         "missing": [w for w, pic in (("from", old_pic), ("to", new_pic)) if not pic],
         "changes": [], "counts": {}, "events": {"old": 0, "new": 0},
     }

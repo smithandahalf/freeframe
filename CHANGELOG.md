@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (picture changes)
+
+- Picture changes plays both cuts side by side, the earlier one on the left. Click a change and both jump to it (two seconds before) and play together; Space plays or pauses both, ← → step a frame (Shift: ten). Each side shows its own timecode, and either side's sound can be switched on.
+
 ### Changed (trackers)
 
 - The project's trackers (VFX, music cue sheet, continuity, ADR, conform) open the current cut: the cut whose newest version is newest, so the top of a stack, unless you pick one under Tools (Newest cut, or any cut with an AAF). Importing an AAF on an old cut no longer makes it the current one. Tracker links that follow the newest cut follow this too.

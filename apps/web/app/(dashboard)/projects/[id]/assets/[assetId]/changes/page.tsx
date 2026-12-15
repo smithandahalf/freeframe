@@ -17,6 +17,7 @@ import { timecode } from '@/lib/cue-sheet'
 import { cutLabel, type CutInfo } from '@/lib/edit-history'
 import { DIFF_KIND, diffCsv, eventName, srcText, trimText, type CutDiff, type DiffChange, type DiffKind } from '@/lib/cut-diff'
 import { cn } from '@/lib/utils'
+import { TwinPlayer, type TwinHandle, type TwinSide } from '@/components/editorial/twin-player'
 
 type Filter = DiffKind | 'vfx' | 'music' | 'overlay' | 'picture' | null
 
@@ -34,6 +35,19 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
   const { data: cuts } = useSWR<CutInfo[]>(`/projects/${projectId}/edit-history`, (k: string) => api.get<CutInfo[]>(k))
 
   const changes = Array.isArray(data?.changes) ? data!.changes : []
+  // Both cuts side by side (fork): a change shows in each, playing together.
+  const twin = React.useRef<TwinHandle>(null)
+  const [playingAt, setPlayingAt] = React.useState<number | null>(null)
+  const side = (c: CutDiff['from']): TwinSide => ({
+    assetId: c.asset_id, versionId: c.version_id, label: cutLabel(c).title,
+    fps: c.fps || 24, startFrame: c.start_frame || 0, frameOffset: c.frame_offset ?? 0,
+  })
+  const show = (c: DiffChange, n: number) => {
+    setPlayingAt(n)
+    const newRec = c.new?.rec_in ?? c.at
+    const oldRec = c.old?.rec_in ?? c.at - (c.shift || 0)
+    twin.current?.go(oldRec, newRec)
+  }
   const shown = changes.filter((c) =>
     !filter ? true : filter === 'vfx' ? c.vfx.length > 0 : filter === 'music' ? c.music.length > 0 : filter === 'overlay' ? !!c.overlay : filter === 'picture' ? !c.overlay : c.kind === filter,
   )
@@ -153,6 +167,12 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
               <span className="text-xs text-text-tertiary">· {data.counts.unchanged ?? 0} events the same</span>
             </div>
 
+            {data.from && data.to && (
+              <div className="sticky top-0 z-10 mt-3 bg-bg-primary pb-2 pt-1">
+                <TwinPlayer key={`${data.from.id}-${data.to.id}`} ref={twin} from={side(data.from)} to={side(data.to)} />
+              </div>
+            )}
+
             {changes.length === 0 ? (
               <p className="mt-6 text-sm text-text-tertiary">The picture is the same in both cuts.</p>
             ) : (
@@ -173,7 +193,14 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
                   </thead>
                   <tbody>
                     {shown.map((c) => (
-                      <Row key={`${c.kind}${c.at}${eventName(c.new)}${eventName(c.old)}`} n={changes.indexOf(c) + 1} c={c} d={data} />
+                      <Row
+                        key={`${c.kind}${c.at}${eventName(c.new)}${eventName(c.old)}`}
+                        n={changes.indexOf(c) + 1}
+                        c={c}
+                        d={data}
+                        on={playingAt === changes.indexOf(c) + 1}
+                        onShow={() => show(c, changes.indexOf(c) + 1)}
+                      />
                     ))}
                   </tbody>
                 </table>
@@ -198,11 +225,15 @@ function Chip({ on, onClick, className, children }: { on: boolean; onClick: () =
   )
 }
 
-function Row({ n, c, d }: { n: number; c: DiffChange; d: CutDiff }) {
+function Row({ n, c, d, on, onShow }: { n: number; c: DiffChange; d: CutDiff; on: boolean; onShow: () => void }) {
   const k = DIFF_KIND[c.kind]
   const tc = (f: number, fps: number) => timecode(f, fps)
   return (
-    <tr className="border-t border-border align-top hover:bg-white/[0.03]">
+    <tr
+      onClick={onShow}
+      title="Show this change in both cuts"
+      className={cn('cursor-pointer border-t border-border align-top hover:bg-white/[0.03]', on && 'bg-accent/10')}
+    >
       <td className="px-3 py-2 text-text-tertiary">{n}</td>
       <td className="px-3 py-2">
         <span className={cn('rounded-full px-2 py-0.5 text-[11px] font-medium', k.className)}>{k.label}</span>
