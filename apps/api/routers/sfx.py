@@ -414,8 +414,15 @@ def remove_from_collection(collection_id: uuid.UUID, file_id: uuid.UUID, db: Ses
 # ── Claude writes descriptions (fork) ───────────────────────────────────────
 
 
+class DescribeBody(BaseModel):
+    #: Just these sounds (picked in the list), described again if need be.
+    ids: Optional[list[uuid.UUID]] = None
+    #: Only this many untagged ones: to try it, and see the cost, first.
+    limit: Optional[int] = None
+
+
 @router.post("/sfx/describe", status_code=202)
-def describe(current_user: User = Depends(require_admin)):
+def describe(body: Optional[DescribeBody] = None, current_user: User = Depends(require_admin)):
     """Claude describes and tags the sounds that have none, from their names
     and folders (only text goes out, never the audio)."""
     from ..services import ai
@@ -423,8 +430,11 @@ def describe(current_user: User = Depends(require_admin)):
 
     if not ai.enabled():
         raise HTTPException(status_code=409, detail="Set up the API key on the server first")
-    set_describe(state="queued", done=0, error=None)
-    describe_sounds.apply_async(queue="maintenance")
+    body = body or DescribeBody()
+    ids = [str(i) for i in (body.ids or [])][:2000] or None
+    limit = max(1, min(int(body.limit), 100000)) if body.limit else None
+    set_describe(state="queued", done=0, total=len(ids) if ids else limit, error=None)
+    describe_sounds.apply_async(kwargs={"ids": ids, "limit": limit}, queue="maintenance")
     return {"queued": True}
 
 

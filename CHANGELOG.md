@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Write missing summaries (script breakdown) and continuity summaries could come back empty: Claude's answers were matched to scenes by a key that holds the scene heading, which it doesn't always copy back exactly. Scenes are now numbered. The breakdown says how many it wrote.
 - Continuity summaries are written from more than the script: what's said in the cut during the scene (the transcript wins where lines changed), its clip names from the AAF, and the editor's notes, and from up to 2,500 characters of the scene instead of 700. Claude is told not to carry events over from other scenes.
 - Rewrite summaries, on the breakdown and the continuity: Claude writes them again; summaries you typed stay.
+### Changed (sound effects)
+
+- Describe with Claude can be tried on 50 sounds first, or run on the sounds picked in the list (⌘/Shift-click, then Describe with Claude); Describe all asks first.
+- Categories: a file name's first word in capitals ("HK_G36_…", "FN_…") is no longer taken for a category. Sounds read that way are read again on the next scan, losing those categories and the name's other words, so Claude can describe them; Claude also fills in their category.
 
 ### Changed (projects)
 

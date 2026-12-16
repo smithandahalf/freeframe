@@ -150,7 +150,10 @@ def probe(path: str) -> dict:
     return out
 
 
-_UCS = re.compile(r"^([A-Z]{2,})([A-Z][a-z][A-Za-z]*|[A-Z]+)?$")
+# A UCS CatID is a category and a subcategory run together, "DOORWood",
+# "AMBForst", "UIBeep". An all-capitals first word on its own ("HK_G36_…",
+# "FN_P90_…", "AMB_…") is a maker's or library's prefix, not a category.
+_UCS = re.compile(r"^([A-Z]{2,})([A-Z][a-z][A-Za-z]*)$")
 
 
 def ucs(stem: str) -> dict:
