@@ -52,6 +52,22 @@ def day_night(heading: str) -> str:
     return ""
 
 
+#: Capitals that start action, not names.
+_NOT_NAMES = {"A", "AN", "THE", "IT", "HE", "SHE", "WE", "THEY", "YOU", "I", "THIS", "THAT", "BANG", "BOOM", "SILENCE",
+              "BLACK", "LATER", "CONTINUOUS", "MOMENTS LATER", "THE END", "TITLE", "SUPER", "INSERT", "BACK TO SCENE"}
+
+
+def _likely_name(line: str) -> bool:
+    """A character cue, not a line of action in capitals: no full stop or
+    exclamation at the end, more than one letter, not "A …"."""
+    s = re.sub(r"\s*\(.*?\)\s*$", "", line.strip())  # (V.O.), (CONT'D)
+    if not s or s[-1] in ".!?,:;" or len(re.sub(r"[^A-Z]", "", s)) < 2:
+        return False
+    if s in _NOT_NAMES or (s.split()[0] in ("A", "AN") and len(s.split()) > 1):
+        return False
+    return True
+
+
 def breakdown(pages: list[str], script_name: str, script_index: int) -> list[dict]:
     """The scenes of one script, in order."""
     scenes: list[dict] = []
@@ -96,10 +112,10 @@ def breakdown(pages: list[str], script_name: str, script_index: int) -> list[dic
                 cur["blocks"].append({"character": name, "text": mc.group(2).strip()})
                 character = None
                 continue
-            if _is_cue(line):
+            if _is_cue(line) and _likely_name(line):
+                # Listed once it has dialogue (below): a line in capitals
+                # in the action ("A CRACK OF THUNDER.") isn't a character.
                 character = _display(line)
-                if character not in cur["characters"]:
-                    cur["characters"].append(character)
                 cur["blocks"].append({"character": character, "text": ""})
                 continue
             if character is not None:
@@ -112,6 +128,11 @@ def breakdown(pages: list[str], script_name: str, script_index: int) -> list[dic
     out = []
     for s in scenes:
         s["blocks"] = [b for b in s["blocks"] if b["text"]]
+        named = list(s["characters"])  # NAME: lines
+        for b in s["blocks"]:
+            if b["character"] not in named:
+                named.append(b["character"])
+        s["characters"] = named
         s["eighths"] = max(1, round(s["lines"] / LINES_PER_PAGE * 8))
         s["text"] = " ".join(s["text"])[:1500]
         s["key"] = f"{script_index}|{s['number'] or s['seq']}|{s['heading']}"

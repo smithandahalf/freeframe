@@ -33,7 +33,11 @@ export interface Row {
   part?: number
   /** How many places the scene plays in. */
   parts?: number
-  edit: { summary?: string; story_day?: string; notes?: string; status?: string; thumb_t?: string }
+  edit: {
+    summary?: string; story_day?: string; notes?: string; status?: string; thumb_t?: string
+    /** Over what the script said (fork): everything shown is editable. */
+    number?: string; heading?: string; dn?: string; characters?: string
+  }
   was: { status: Status | null; start?: number | null } | null
   /** A scene of the cut's own, combined from these rows (fork). */
   group?: string
@@ -317,42 +321,66 @@ export function ContinuityTable({
                           )}
                         </td>
                       )}
-                      {r.group && canEdit && !historyId ? (
-                        <td className="w-20 px-1 py-1 font-mono text-xs">
-                          <Cell value={r.number} placeholder="No." onSave={(v) => save(r, { number: v })} />
-                        </td>
-                      ) : (
-                        <td className={cn('px-3 py-2 font-mono text-xs', gone && 'line-through')}>{r.number || (r.group ? '' : r.script_index > 0 ? 'R' : r.seq)}</td>
-                      )}
-                      <td className={cn('px-3 py-2', gone && 'line-through')}>
-                        <div className="text-[13px] font-medium text-text-primary print:text-black">
-                          {r.group && canEdit && !historyId ? (
-                            <Cell value={r.heading} placeholder="Heading" onSave={(v) => save(r, { heading: v })} />
-                          ) : (
-                            r.heading
-                          )}
-                          {(r.parts ?? 1) > 1 && (
-                            <span className="ml-1.5 rounded bg-white/10 px-1 py-px align-middle text-[10px] font-normal text-text-secondary print:bg-transparent">
-                              part {r.part ?? 1} of {r.parts}
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-[11px] text-text-tertiary">
-                          {r.characters.slice(0, 6).join(', ')}
-                          {r.script_index > 0 && !r.group ? ` · ${r.script}` : ''}
-                        </div>
-                        {r.members && (
-                          <div className="mt-1 text-[11px] text-text-tertiary">
-                            From {r.members.map((m) => `${m.number ? `${m.number} ` : ''}${m.heading}`).join(' · ')}
-                            {onUncombine && canEdit && !historyId && (
-                              <button type="button" onClick={() => onUncombine(r.group!)} className="ml-2 text-accent hover:underline print:hidden">
-                                Uncombine
-                              </button>
-                            )}
-                          </div>
-                        )}
-                      </td>
-                      <td className="px-3 py-2 text-xs">{r.dn}</td>
+                      {(() => {
+                        const live = canEdit && !historyId
+                        const number = r.edit.number ?? r.number
+                        const heading = r.edit.heading ?? r.heading
+                        const dn = r.edit.dn ?? r.dn
+                        const who = r.edit.characters ?? r.characters.slice(0, 8).join(', ')
+                        // A scene from a later script (a revision): say which, briefly.
+                        const rev = r.script_index > 0 && !r.group ? r.script.replace(/^.*?script\s*[-–]\s*/i, '') : ''
+                        return (
+                          <>
+                            <td className={cn('w-20 px-1 py-1 font-mono text-xs', gone && 'line-through')}>
+                              {live ? (
+                                <Cell value={number} placeholder={r.group ? 'No.' : String(r.seq)} onSave={(v) => save(r, { number: v })} />
+                              ) : (
+                                <div className="px-2 py-1">{number || (r.group ? '' : r.script_index > 0 ? 'R' : r.seq)}</div>
+                              )}
+                            </td>
+                            <td className={cn('min-w-[14rem] px-1 py-1', gone && 'line-through')}>
+                              <div className="flex items-start gap-1">
+                                <div className="min-w-0 flex-1 text-[13px] font-medium text-text-primary print:text-black">
+                                  {live ? <Cell value={heading} placeholder="Scene heading" onSave={(v) => save(r, { heading: v })} /> : <div className="px-2 py-1">{heading}</div>}
+                                </div>
+                                {(r.parts ?? 1) > 1 && (
+                                  <span className="mt-1.5 shrink-0 rounded bg-white/10 px-1 py-px text-[10px] font-normal text-text-secondary print:bg-transparent" title="The scene plays in more than one place in the cut">
+                                    part {r.part ?? 1} of {r.parts}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="flex items-start gap-1 text-[11px] text-text-tertiary">
+                                <span className="shrink-0 px-2 py-1">Cast</span>
+                                <div className="min-w-0 flex-1">
+                                  {live && !r.group ? (
+                                    <Cell value={who} placeholder="Characters in the scene" small onSave={(v) => save(r, { characters: v })} />
+                                  ) : (
+                                    <div className="py-1">{who}</div>
+                                  )}
+                                </div>
+                              </div>
+                              {rev && (
+                                <span className="ml-2 inline-block rounded bg-amber-500/10 px-1.5 py-px text-[10px] text-amber-200/80" title={`From ${r.script}`}>
+                                  {rev}
+                                </span>
+                              )}
+                              {r.members && (
+                                <div className="px-2 pt-1 text-[11px] text-text-tertiary">
+                                  From {r.members.map((m) => `${m.number ? `${m.number} ` : ''}${m.heading}`).join(' · ')}
+                                  {onUncombine && live && (
+                                    <button type="button" onClick={() => onUncombine(r.group!)} className="ml-2 text-accent hover:underline print:hidden">
+                                      Uncombine
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+                            </td>
+                            <td className="w-24 px-1 py-1 text-xs">
+                              {live && !r.group ? <Cell value={dn} placeholder="D/N" small onSave={(v) => save(r, { dn: v })} /> : <div className="px-2 py-1">{dn}</div>}
+                            </td>
+                          </>
+                        )
+                      })()}
                       <td className={cn('min-w-[18rem] px-1 py-1', gone && 'line-through')}>
                         <Cell
                           value={r.edit.summary ?? r.summary ?? ''}
@@ -402,7 +430,7 @@ export function ContinuityTable({
   )
 }
 
-function Cell({ value, placeholder, disabled, onSave }: { value: string; placeholder?: string; disabled?: boolean; onSave: (v: string) => void }) {
+function Cell({ value, placeholder, disabled, small, onSave }: { value: string; placeholder?: string; disabled?: boolean; small?: boolean; onSave: (v: string) => void }) {
   const [draft, setDraft] = React.useState(value)
   const [seen, setSeen] = React.useState(value)
   if (value !== seen) {
@@ -417,7 +445,7 @@ function Cell({ value, placeholder, disabled, onSave }: { value: string; placeho
       rows={Math.min(3, Math.max(1, Math.ceil((draft || placeholder || '').length / 60)))}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={() => draft.trim() !== value && onSave(draft.trim())}
-      className="w-full resize-none rounded-md border border-transparent bg-transparent px-2 py-1 text-sm text-text-primary outline-none placeholder:italic placeholder:text-text-tertiary/70 hover:border-border focus:border-accent focus:bg-bg-secondary print:text-black"
+      className={cn('w-full resize-none rounded-md border border-transparent bg-transparent px-2 py-1', small ? 'text-[11px] text-text-tertiary' : 'text-sm text-text-primary', 'outline-none placeholder:italic placeholder:text-text-tertiary/70 hover:border-border focus:border-accent focus:bg-bg-secondary print:text-black')}
     />
   )
 }

@@ -49,3 +49,20 @@ def test_rows_combine_into_a_scene_of_the_cuts_own():
     assert [m["number"] for m in s["members"]] == ["12", "80"]
     # No longer one after another (after a rebuild): shown as they are.
     assert [r["key"] for r in continuity.combine(rows, [{"id": "g2", "keys": ["a", "c"]}])] == ["a", "b", "c"]
+
+
+def test_only_people_who_speak_are_the_cast():
+    page = "\n".join([
+        "12 INT. MERKE'S BATHROOM - NIGHT",
+        "Rain on the window.",
+        "A CRACK OF THUNDER.",
+        "The lights flicker.",
+        "MERKE",
+        "Who's there?",
+        "COLE (V.O.)",
+        "Just me.",
+        "H",
+        "IT",
+    ])
+    sc = continuity.breakdown([page], "Script", 0)[0]
+    assert sc["characters"] == ["Merke", "Cole"]

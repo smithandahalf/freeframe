@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added (continuity)
 
+- Everything shown in a continuity row can be edited: scene number, heading, cast and day/night as well as summary, story day and notes (exports follow the edits).
+- The Scene column: the heading, then **Cast**: only characters who speak in the scene. A line of action in capitals ("A CRACK OF THUNDER.") or a stray letter is no longer taken for a character. A scene from a later script shows that revision as a small tag instead of the script's full name.
 - Combine rows into a scene of the cut's own: tick rows that play one after another (shots pulled from later scenes and cut together), Combine into one scene, then give it a number, heading, summary and story day in its row. It shows as one row listing where its parts came from, prints and exports that way, and survives Rebuild while its parts still play together. Uncombine splits it back.
 
 ### Fixed (continuity)
