@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (Mac worker)
+
+- The Mac Studio's worker can follow the NAS automatically: the server publishes which version it runs, and `workers/mac-transcoder/follow-nas.sh` (installed once with `--install`) checks every 5 minutes and switches the worker to the same version when it changes, after any transcode in progress. The worker image is now built for every update, so there is always one to match.
+
 ### Fixed (playback)
 
 - Videos play frame-accurately, matching Avid and Frame.io: the streaming copy is now fragmented MP4 that starts on its first shown frame. As MPEG-TS, a video with B-frames (an Avid H.264 export, or the server's own encode) played two frames late: a 2-pop at 01:00:06:00 showed at 01:00:06:02, and every cut needed a sync correction. Videos processed before this keep the old copy until uploaded again (or reprocessed).

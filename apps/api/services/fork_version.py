@@ -176,3 +176,36 @@ def upstream(refresh: bool = False) -> dict:
         if "error" not in body:
             _up_cache["v"] = (now, body)
     return body
+
+
+#: Redis key with the commit the NAS runs (fork). The Mac Studio's worker
+#: reads it (workers/mac-transcoder/follow-nas.sh) and switches to the image
+#: built from the same commit, so both run the same code.
+DEPLOYED_KEY = "deploy:commit"
+
+
+def publish_running() -> None:
+    """Say in Redis which commit this server runs. Never raises."""
+    try:
+        sha = (running() or {}).get("commit")
+        if not sha:
+            return
+        from .redis_service import get_redis
+
+        get_redis().set(DEPLOYED_KEY, str(sha))
+    except Exception:  # noqa: BLE001 - only a convenience for other workers
+        pass
+
+
+def keep_publishing(every: float = 60.0) -> None:
+    """publish_running every minute, for good (a daemon thread): nas-update.sh
+    writes version.json after the API has restarted, and Redis may restart."""
+    import threading
+    import time
+
+    def loop() -> None:
+        while True:
+            publish_running()
+            time.sleep(every)
+
+    threading.Thread(target=loop, name="publish-version", daemon=True).start()
