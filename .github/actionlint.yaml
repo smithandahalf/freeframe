@@ -1,0 +1,5 @@
+# GitHub's Intel Mac runner label (fork, mac-app.yml); actionlint's list of
+# hosted runners doesn't have it yet.
+self-hosted-runner:
+  labels:
+    - macos-15-intel
