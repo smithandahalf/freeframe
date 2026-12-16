@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (sound effects)
+
+- The ↑/↓ arrow keys keep the chosen sound in view, scrolling the list with it, and load more sounds as they near the end.
+
 ### Fixed (trackers)
 
 - Picking a cut in Cut history opens that cut's own tracker when it's its video's newest AAF, live and editable, instead of showing it read-only as an "Older cut" on the page you came from. Only an older AAF of the same video (a stack) opens read-only. Old links of that kind go to the live tracker.
