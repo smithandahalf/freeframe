@@ -420,8 +420,12 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
     <div className="ff-cue-sheet absolute inset-0 flex flex-col bg-bg-primary print:static print:block">
       <PullsDialog open={pullsOpen} onOpenChange={setPullsOpen} assetId={assetId} shots={list?.shots ?? []} />
       <div className="mx-auto flex min-h-0 w-full max-w-[1600px] flex-1 flex-col px-3 py-3 sm:px-6 sm:py-5 print:block">
-        <div className="mb-4 flex flex-wrap items-center gap-3 print:hidden">
-          <div className="flex-1" />
+        {/* The title on the left, the actions on the right; on a narrow
+            window the actions wrap onto lines of their own, right-aligned,
+            under the title rather than around it (fork). */}
+        <div className="mb-1.5 flex flex-wrap items-start gap-x-4 gap-y-2">
+          <h1 className="pt-1 text-lg font-semibold text-text-primary">VFX shots</h1>
+        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2 print:hidden">
           <PresenceBar people={people} />
           <CutPicker projectId={projectId} assetId={assetId} page="vfx" selected={cutId} canEdit={role === 'owner' || role === 'editor'} />
           {(role === 'owner' || role === 'editor') && (
@@ -459,8 +463,8 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
             </>
           )}
         </div>
+        </div>
 
-        <h1 className="text-lg font-semibold text-text-primary">VFX shots</h1>
         <CutBadge
           className="mt-1.5"
           projectId={projectId}
