@@ -17,9 +17,10 @@ import io
 import os
 import tempfile
 import uuid
+from datetime import datetime, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func
@@ -32,7 +33,7 @@ from ..models.asset import AssetVersion
 from ..models.editorial import EditImport, EditImportSnapshot, MusicCue, MusicSource, VfxSettings, VfxShotInfo
 from ..models.project import ProjectRole
 from ..models.user import User
-from ..services import vfx_previews
+from ..services import picture_sync, vfx_previews
 from ..services import aaf_import, cut_changes, cut_diff
 from ..services.tracker_log import Who, log_change
 from ..services.permissions import (
@@ -146,6 +147,18 @@ def _latest_version_id(db: Session, asset_id: uuid.UUID):
     return getattr(v, "id", None)
 
 
+def _snapshot_for(db: Session, asset_id: uuid.UUID, version_id) -> Optional[EditImportSnapshot]:
+    """The AAF for one video of the stack (fork): one per video."""
+    if version_id is None:
+        return None
+    return (
+        db.query(EditImportSnapshot)
+        .filter(EditImportSnapshot.asset_id == asset_id, EditImportSnapshot.version_id == version_id)
+        .order_by(EditImportSnapshot.created_at.desc())
+        .first()
+    )
+
+
 def _latest_snapshot(db: Session, asset_id: uuid.UUID) -> Optional[EditImportSnapshot]:
     return (
         db.query(EditImportSnapshot)
@@ -213,7 +226,8 @@ def _snap_info(snap: EditImportSnapshot, asset_name: str = "") -> dict:
         "version_id": str(snap.version_id) if snap.version_id else None,
         "file_name": snap.file_name,
         "sequence_name": snap.sequence_name,
-        "created_at": snap.created_at.isoformat() if snap.created_at else None,
+        # When its AAF was imported (last time, if imported again).
+        "created_at": (getattr(snap, "imported_at", None) or snap.created_at).isoformat() if (getattr(snap, "imported_at", None) or snap.created_at) else None,
     }
 
 
@@ -380,13 +394,30 @@ def _cue_rows(db: Session, asset: Asset) -> list[dict]:
 async def import_aaf(
     asset_id: uuid.UUID,
     file: UploadFile = File(...),
+    version_id: Optional[uuid.UUID] = Form(None),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """Read an AAF exported from Avid for this video. Replaces the last import;
     the music details typed so far stay, and so do the track choices for
-    tracks with the same names."""
+    tracks with the same names.
+
+    One AAF per video in the stack (fork): `version_id` says which video it
+    goes with (the newest when not given). Its AAF is replaced; an older
+    video's is kept as that cut in the history and the current cut is left
+    alone. Picture sync is then found in the background."""
     asset = _asset(db, asset_id, current_user, editor=True)
+    newest = _latest_version_id(db, asset.id)
+    target = newest
+    if version_id is not None and version_id != newest:
+        v = (
+            db.query(AssetVersion)
+            .filter(AssetVersion.id == version_id, AssetVersion.asset_id == asset.id, AssetVersion.deleted_at.is_(None))
+            .first()
+        )
+        if v is None:
+            raise HTTPException(status_code=400, detail="That version isn't in this cut's stack")
+        target = v.id
     fd, path = tempfile.mkstemp(suffix=".aaf")
     try:
         size = 0
@@ -422,6 +453,8 @@ async def import_aaf(
             "pull": prev.get("pull", t["kind"] == "picture" and t["name"] not in vfx_default) if prev
             else (t["kind"] == "picture" and t["name"] not in vfx_default),
         })
+    if target is not None and newest is not None and target != newest:
+        return _import_older(db, asset, imp, data, tracks, target, current_user, file.filename)
     if imp is None:
         imp = EditImport(asset_id=asset.id, project_id=asset.project_id, created_by=current_user.id)
         db.add(imp)
@@ -449,10 +482,12 @@ async def import_aaf(
     # Same version as the last import of this video: a correction (wrong
     # In/Out, wrong export), so it replaces that history entry. A new
     # version makes a new cut in the history.
-    version_id = _latest_version_id(db, asset.id)
-    last = _latest_snapshot(db, asset.id)
-    replaced = isinstance(last, EditImportSnapshot) and version_id is not None and last.version_id == version_id
+    version_id = target
+    last = _snapshot_for(db, asset.id, version_id)
+    replaced = isinstance(last, EditImportSnapshot)
+    now = datetime.now(timezone.utc)
     if replaced:
+        last.imported_at = now
         last.file_name, last.sequence_name, last.fps, last.start_frame = imp.file_name, imp.sequence_name, imp.fps, imp.start_frame
         last.reels, last.tracks, last.uses, last.shots = imp.reels, tracks, imp.uses, imp.shots
         last.picture = imp.picture
@@ -463,7 +498,7 @@ async def import_aaf(
             project_id=asset.project_id, asset_id=asset.id, version_id=version_id,
             file_name=imp.file_name, sequence_name=imp.sequence_name, fps=imp.fps, start_frame=imp.start_frame,
             reels=imp.reels, tracks=tracks, uses=imp.uses, shots=imp.shots, picture=imp.picture,
-            created_by=current_user.id,
+            created_by=current_user.id, imported_at=now,
         ))
     db.flush()
     _rebuild(db, asset, imp)
@@ -472,8 +507,46 @@ async def import_aaf(
     # A new export may sit differently: ready-made previews wait for the
     # sync to be confirmed again (their clips are cleared).
     vfx_previews.request(asset.id, confirm=False)
+    snap = _snapshot_for(db, asset.id, version_id)
+    if isinstance(snap, EditImportSnapshot):
+        picture_sync.queue(snap.id)
     return {"import": _summary(imp), "cues": _cue_rows(db, asset), "hidden": _hidden_in(db, asset, imp),
             "replaced": replaced}
+
+
+def _import_older(db: Session, asset: Asset, imp, data, tracks: list, version_id: uuid.UUID, user: User, file_name: Optional[str]) -> dict:
+    """An AAF for an older video in the stack (fork): it's that cut in the
+    history, replacing any AAF it had; the current cut stays as it is."""
+    now = datetime.now(timezone.utc)
+    snap = _snapshot_for(db, asset.id, version_id)
+    replaced = isinstance(snap, EditImportSnapshot)
+    fields = dict(
+        file_name=(file_name or "edit.aaf")[:500],
+        sequence_name=data.sequence_name[:500], fps=data.fps, start_frame=data.start_frame,
+        reels=data.reels, tracks=tracks, uses=data.uses, shots=data.shots, picture=data.picture,
+    )
+    if replaced:
+        for k, val in fields.items():
+            setattr(snap, k, val)
+        snap.frame_offset = None
+        snap.imported_at = now
+        snap.created_by = user.id
+    else:
+        v = db.query(AssetVersion).filter(AssetVersion.id == version_id).first()
+        # In the history where its video is, not after the current cut.
+        snap = EditImportSnapshot(
+            project_id=asset.project_id, asset_id=asset.id, version_id=version_id,
+            created_by=user.id, imported_at=now, created_at=getattr(v, "created_at", None) or now, **fields,
+        )
+        db.add(snap)
+    db.commit()
+    picture_sync.queue(snap.id)
+    v = db.query(AssetVersion).filter(AssetVersion.id == version_id).first()
+    return {
+        "import": _summary(imp), "cues": _cue_rows(db, asset) if imp else [],
+        "hidden": _hidden_in(db, asset, imp) if imp else [], "replaced": replaced,
+        "older": {"snapshot_id": str(snap.id), "version_id": str(version_id), "version_number": getattr(v, "version_number", None)},
+    }
 
 
 @router.get("/assets/{asset_id}/cue-sheet")
@@ -950,7 +1023,7 @@ def _snap_import(snap: EditImportSnapshot) -> dict:
         "file_name": snap.file_name, "sequence_name": snap.sequence_name, "fps": snap.fps,
         "start_frame": snap.start_frame, "reels": snap.reels or [], "tracks": snap.tracks or [],
         "shot_count": len(snap.shots or []),
-        "updated_at": snap.created_at.isoformat() if snap.created_at else None,
+        "updated_at": (getattr(snap, "imported_at", None) or snap.created_at).isoformat() if (getattr(snap, "imported_at", None) or snap.created_at) else None,
         "frame_offset": getattr(snap, "frame_offset", None),
     }
 
@@ -1194,6 +1267,44 @@ def set_history_frame_offset(
     return {"frame_offset": snap.frame_offset}
 
 
+def _sync_payload(snap: Optional[EditImportSnapshot]) -> dict:
+    if snap is None:
+        return {"state": "idle", "frame_offset": None}
+    return {**picture_sync.status(snap.id), "frame_offset": snap.frame_offset, "snapshot_id": str(snap.id)}
+
+
+@router.get("/assets/{asset_id}/picture-sync")
+def current_picture_sync(asset_id: uuid.UUID, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """How the background picture sync check is getting on for the current cut (fork)."""
+    asset = _asset(db, asset_id, current_user)
+    return _sync_payload(_latest_snapshot(db, asset.id))
+
+
+@router.post("/assets/{asset_id}/picture-sync")
+def check_current_picture_sync(asset_id: uuid.UUID, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """Check the current cut's picture sync again, on the worker (fork)."""
+    asset = _asset(db, asset_id, current_user, editor=True)
+    snap = _latest_snapshot(db, asset.id)
+    if snap is None:
+        raise HTTPException(status_code=404, detail="Import an AAF first")
+    picture_sync.queue(snap.id, force=True)
+    return _sync_payload(snap)
+
+
+@router.get("/edit-history/{snapshot_id}/picture-sync")
+def history_picture_sync(snapshot_id: uuid.UUID, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    snap, _asset_row = _snapshot(db, snapshot_id, current_user)
+    return _sync_payload(snap)
+
+
+@router.post("/edit-history/{snapshot_id}/picture-sync")
+def check_history_picture_sync(snapshot_id: uuid.UUID, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    snap, asset = _snapshot(db, snapshot_id, current_user)
+    _asset(db, asset.id, current_user, editor=True)
+    picture_sync.queue(snap.id, force=True)
+    return _sync_payload(snap)
+
+
 class SnapshotVersion(BaseModel):
     version_id: uuid.UUID
 
@@ -1218,6 +1329,9 @@ def set_history_version(
     )
     if v is None:
         raise HTTPException(status_code=400, detail="That version isn't in this cut's stack")
+    other = _snapshot_for(db, snap.asset_id, v.id)
+    if isinstance(other, EditImportSnapshot) and other.id != snap.id:
+        raise HTTPException(status_code=409, detail=f"v{v.version_number} already has an AAF. Import this one onto it to replace that.")
     if snap.version_id != v.id:
         snap.version_id = v.id
         snap.frame_offset = None
@@ -1226,6 +1340,8 @@ def set_history_version(
         if isinstance(latest, EditImportSnapshot) and latest.id == snap.id and isinstance(imp, EditImport):
             imp.frame_offset = None
     db.commit()
+    if snap.frame_offset is None:
+        picture_sync.queue(snap.id)
     return {"version_id": str(v.id), "version_number": v.version_number, "frame_offset": snap.frame_offset}
 
 
