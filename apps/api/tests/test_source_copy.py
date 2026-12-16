@@ -246,7 +246,9 @@ def test_the_copy_writes_the_master_playlist_both_routers_hand_out():
     assert cmd[cmd.index("-master_pl_name") + 1] == "master.m3u8"
     assert cmd[cmd.index("-f") + 1] == "hls"
     assert cmd[cmd.index("-hls_playlist_type") + 1] == "vod"
-    assert cmd[cmd.index("-hls_segment_type") + 1] == "mpegts"
+    # Fragmented MP4 that starts on its first shown frame (fork).
+    assert cmd[cmd.index("-hls_segment_type") + 1] == "fmp4"
+    assert "negative_cts_offsets" in cmd[cmd.index("-hls_segment_options") + 1]
 
 
 def test_nothing_is_copied_unless_the_deployment_asks():

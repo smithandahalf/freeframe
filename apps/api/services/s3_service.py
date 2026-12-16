@@ -66,6 +66,8 @@ _LISTING_S3_CONFIG = Config(connect_timeout=5, read_timeout=10, retries={"total_
 CONTENT_TYPE_MAP = {
     ".m3u8": ("application/vnd.apple.mpegurl", "no-cache"),
     ".ts": ("video/mp2t", "max-age=31536000"),
+    # The streaming copy's fragmented MP4 (fork): init.mp4 and its segments.
+    ".m4s": ("video/iso.segment", "max-age=31536000"),
     ".jpg": ("image/jpeg", "max-age=86400"),
     ".jpeg": ("image/jpeg", "max-age=86400"),
     ".webp": ("image/webp", "max-age=86400"),

@@ -1512,6 +1512,23 @@ class TranscodeTruncated(RuntimeError):
 # the largest drift measured.
 _TRUNCATION_SLACK_SECONDS = 3.0
 
+# The streaming copy as fragmented MP4 (fork), not MPEG-TS: a transport
+# stream can't say that a frame is shown at a different time than it's
+# decoded except by starting the picture's clock early, and players start
+# their timeline there. With B-frames (an Avid export's H.264, or our own
+# encode) every frame then plays two frames late: a 2-pop at 01:00:06:00 in
+# Avid and in Frame.io showed at 01:00:06:02. In fMP4 with negative
+# composition offsets the first frame shown is at decode time 0, and no edit
+# list asks a player to shift it, so a frame plays exactly where the file
+# has it.
+HLS_SEGMENT_EXT = ".m4s"
+HLS_TIMING_ARGS = [
+    "-hls_segment_type", "fmp4",
+    "-hls_fmp4_init_filename", "init.mp4",
+    "-hls_segment_options", "movflags=+negative_cts_offsets:use_editlist=0",
+]
+
+
 def hls_output_seconds(hls_dir: Path) -> Optional[float]:
     """How long the longest variant in a finished HLS directory actually is.
 
@@ -2467,14 +2484,14 @@ class FFmpegTranscoder(BaseTranscoder):
                     "-hls_time", "2",
                     "-hls_playlist_type", "vod",
                     "-hls_flags", "independent_segments",
-                    "-hls_segment_type", "mpegts",
+                    *HLS_TIMING_ARGS,
                     # ffmpeg writes the master playlist itself, with the CODECS
                     # and RESOLUTION it reads off the stream. Hand-writing it
                     # against a copied stream would be guessing, and hls.js
                     # refuses a manifest whose codec string does not match.
                     "-master_pl_name", "master.m3u8",
                     "-var_stream_map", "v:0,a:0" if has_audio else "v:0",
-                    "-hls_segment_filename", str(hls_dir / "%v" / "seg_%03d.ts"),
+                    "-hls_segment_filename", str(hls_dir / "%v" / f"seg_%03d{HLS_SEGMENT_EXT}"),
                     str(hls_dir / "%v" / "playlist.m3u8"),
                 ]
                 return cmd
@@ -2753,13 +2770,13 @@ class FFmpegTranscoder(BaseTranscoder):
                     "-hls_time", "2",
                     "-hls_playlist_type", "vod",
                     "-hls_flags", "independent_segments",
-                    "-hls_segment_type", "mpegts",
+                    *HLS_TIMING_ARGS,
                     "-master_pl_name", "master.m3u8",
                     "-var_stream_map", " ".join(
                         f"v:{i},a:{i}" if has_audio else f"v:{i}"
                         for i in range(len(qualities))
                     ),
-                    "-hls_segment_filename", str(hls_dir / "%v" / "seg_%03d.ts"),
+                    "-hls_segment_filename", str(hls_dir / "%v" / f"seg_%03d{HLS_SEGMENT_EXT}"),
                     str(hls_dir / "%v" / "playlist.m3u8"),
                 ]
 
@@ -2997,6 +3014,8 @@ class FFmpegTranscoder(BaseTranscoder):
         MAP = {
             ".m3u8": ("application/vnd.apple.mpegurl", "no-cache"),
             ".ts": ("video/mp2t", "max-age=31536000"),
+            ".m4s": ("video/iso.segment", "max-age=31536000"),
+            ".mp4": ("video/mp4", "max-age=31536000"),
             ".jpg": ("image/jpeg", "max-age=86400"),
         }
         return MAP.get(ext, ("application/octet-stream", "no-cache"))
