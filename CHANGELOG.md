@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (Mac app)
+
+- The Mac app is built on GitHub's Intel Macs, which are easier to get than its Apple-silicon ones. It's still one app for both kinds of Mac.
+
 ### Added (trackers)
 
 - Picture sync has its own page for any cut (Tools › Picture sync, the viewer's VFX panel, or the VFX tracker): its sync line with Check again and Set by hand, and every picture cut in the AAF, each opening in the quick look with the frames either side, to see whether it lands and nudge it.

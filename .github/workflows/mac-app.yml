@@ -16,7 +16,10 @@ permissions:
 jobs:
   build:
     name: Mac app
-    runs-on: macos-latest
+    # An Intel Mac (fork): GitHub's Apple-silicon Macs were often all busy
+    # and the build was cancelled. build.sh makes one app for Apple silicon
+    # and Intel either way (swiftc for each, then lipo).
+    runs-on: macos-15-intel
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
