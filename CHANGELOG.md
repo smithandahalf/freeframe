@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (download copy and picture sync)
+
+- The download copy of a video (and everything that reads frames from it) is no longer two frames late. Made from the new streaming format, it carried a two-frame delay that players honoured, and the sync checker, which measured from it, read "1 frame late" on cuts that were in sync. The checker now measures the uploaded file itself, and download copies already made are repaired in the background within the hour (their cuts' sync is checked again).
+
 ### Changed (VFX panel)
 
 - The viewer's VFX panel no longer links to Picture sync; it's under Tools and on the full VFX list.
