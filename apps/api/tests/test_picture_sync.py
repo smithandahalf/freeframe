@@ -40,3 +40,21 @@ def test_the_videos_own_start_when_near_the_aafs():
     # A review copy stamped 00:00:00:00 isn't the same timeline.
     assert ps.timeline_base("00:00:00:00", 24, 86400, 24) == (86400, 24.0)
     assert ps.timeline_base(None, None, 86400, 23.976) == (86400, 23.976)
+
+
+def test_unchecked_cuts_are_queued_a_few_at_a_time(monkeypatch):
+    import uuid
+    from unittest.mock import MagicMock
+
+    from apps.api.tasks import conform_tasks
+
+    ids = [uuid.uuid4() for _ in range(5)]
+    db = MagicMock()
+    db.query.return_value.join.return_value.filter.return_value.order_by.return_value.limit.return_value.all.return_value = [(i,) for i in ids]
+    monkeypatch.setattr("apps.api.database.SessionLocal", lambda: db)
+    tried = {ids[1]}  # couldn't be read this week
+    monkeypatch.setattr(ps, "status", lambda sid: {"state": "unsure" if sid in tried else "idle"})
+    queued = []
+    monkeypatch.setattr(ps, "queue", lambda sid, force=False: queued.append(sid))
+    assert conform_tasks.picture_sync_unchecked(limit=3) == 3
+    assert queued == [ids[0], ids[2], ids[3]]

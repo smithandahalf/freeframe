@@ -230,3 +230,36 @@ def picture_sync(snapshot_id: str, force: bool = False) -> None:
         ps.set_status(snapshot_id, state="failed", error=str(exc)[:300])
     finally:
         db.close()
+
+
+@celery_app.task(name="conform.picture_sync_unchecked")
+def picture_sync_unchecked(limit: int = 20) -> int:
+    """Cuts whose picture sync was never found (fork): older cuts from
+    before the worker did it, say. A few each hour, so a big history doesn't
+    tie the worker up; one that couldn't be read isn't tried again for a week."""
+    from ..database import SessionLocal
+    from ..models.asset import Asset
+    from ..models.editorial import EditImportSnapshot
+    from ..services import picture_sync as ps
+
+    db = SessionLocal()
+    queued = 0
+    try:
+        rows = (
+            db.query(EditImportSnapshot.id)
+            .join(Asset, Asset.id == EditImportSnapshot.asset_id)
+            .filter(EditImportSnapshot.frame_offset.is_(None), Asset.deleted_at.is_(None))
+            .order_by(EditImportSnapshot.created_at.desc())
+            .limit(500)
+            .all()
+        )
+        for (sid,) in rows:
+            if ps.status(sid).get("state") != "idle":
+                continue
+            ps.queue(sid)
+            queued += 1
+            if queued >= limit:
+                break
+    finally:
+        db.close()
+    return queued

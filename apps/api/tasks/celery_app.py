@@ -115,6 +115,7 @@ celery_app.conf.update(
         "sfx.describe_sounds": {"queue": "maintenance"},
         "conform.picture_check": {"queue": "maintenance"},
         "conform.picture_sync": {"queue": "maintenance"},
+        "conform.picture_sync_unchecked": {"queue": "maintenance"},
         "push.send": {"queue": "email_high"},
         "push.notifications": {"queue": "email_high"},
         "save_transcript": {"queue": "transcoding"},
@@ -140,6 +141,11 @@ celery_app.conf.update(
 )
 
 celery_app.conf.beat_schedule = {
+    # Older cuts' picture sync, found a few at a time (fork).
+    "picture-sync-unchecked": {
+        "task": "conform.picture_sync_unchecked",
+        "schedule": crontab(minute="40"),  # every hour
+    },
     "due-date-reminders": {
         "task": "send_due_date_reminders",
         "schedule": crontab(minute="0"),  # every hour
