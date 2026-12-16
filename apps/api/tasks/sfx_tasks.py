@@ -321,6 +321,9 @@ For each sound you get a number, its file name and its folder path (no audio). W
   TRANSPORTATION, USER INTERFACE, VEHICLES, VOICE, WATER, WEAPONS, WEATHER,
   WHOOSHES, MISC.
 Go only by what the name and folders say; if they say little, keep it short.
+Some sounds also have a description from the library's maker (a fourth column).
+Trust it over the name: use its facts for the keywords and category. For those
+you may leave "description" out, as the maker's is kept.
 Answer JSON only, one entry per number: {"sounds": [{"n": 1, "description": "...", "keywords": "...", "category": "..."}]}"""
 
 
@@ -336,9 +339,18 @@ def set_describe(**kw) -> None:
         r = _redis()
         cur = json.loads(r.get(DESCRIBE_KEY) or "{}")
         cur.update(kw)
+        cur["at"] = time.time()
         r.set(DESCRIBE_KEY, json.dumps(cur), ex=7 * 86400)
     except Exception:  # noqa: BLE001
         pass
+
+
+def _line(i: int, f) -> str:
+    line = f"{i}\t{f.name}.{f.ext}\t{f.library}/{f.folder}"
+    maker = " ".join(str(getattr(f, "description", "") or "").split())[:300]
+    if maker and getattr(f, "tagged_by", "") != "claude":
+        line += f"\t{maker}"
+    return line
 
 
 def describe_batch(files: list) -> dict[str, dict]:
@@ -347,9 +359,9 @@ def describe_batch(files: list) -> dict[str, dict]:
     from ..config import settings
 
     # Numbered 1…n rather than by id: shorter both ways, so cheaper.
-    lines = "\n".join(f"{i}\t{f.name}.{f.ext}\t{f.library}/{f.folder}" for i, f in enumerate(files, 1))
-    answer = ai.ask_json(DESCRIBE_SYSTEM, "", "Sounds (number, file, folder):\n" + lines, max_tokens=8000, timeout=180,
-                         model=settings.ai_sfx_model or None)
+    lines = "\n".join(_line(i, f) for i, f in enumerate(files, 1))
+    answer = ai.ask_json(DESCRIBE_SYSTEM, "", "Sounds (number, file, folder, maker's description if any):\n" + lines,
+                         max_tokens=8000, timeout=180, model=settings.ai_sfx_model or None)
     out: dict[str, dict] = {}
     for s in answer.get("sounds") or []:
         if not isinstance(s, dict):
@@ -363,11 +375,45 @@ def describe_batch(files: list) -> dict[str, dict]:
     return out
 
 
+#: A whole-library pass (fork): this many requests at once, and how long one
+#: task runs before handing over to the next (the task time limit is 6 hours).
+DESCRIBE_PARALLEL = 4
+DESCRIBE_HANDOVER = 5 * 3600
+
+
+def _merge_keywords(old: str, new: str) -> str:
+    seen: dict[str, None] = {}
+    for w in f"{old},{new}".split(","):
+        w = w.strip()
+        if w and w.lower() not in (k.lower() for k in seen):
+            seen[w] = None
+    return ", ".join(seen)[:1000]
+
+
+def _apply(f, t: dict, *, picked: bool) -> None:
+    """One answer onto one sound. A description from the library's maker is
+    kept, and Claude's keywords join its own (fork)."""
+    words = ", ".join(w.strip() for w in str(t.get("keywords") or "").split(",") if w.strip())
+    maker = bool(f.description) and f.tagged_by != "claude"
+    if maker and not picked:
+        f.keywords = _merge_keywords(f.keywords or "", words)
+    else:
+        f.description = str(t.get("description") or f.description or "")[:1000]
+        f.keywords = words[:1000]
+    if (not f.category or picked) and t.get("category") and not f.subcategory:
+        f.category = str(t["category"]).upper()[:100]
+    f.tagged_by = "claude"
+
+
 @celery_app.task(name="sfx.describe_sounds", soft_time_limit=6 * 3600)
-def describe_sounds(ids: list | None = None, limit: int | None = None) -> dict:
+def describe_sounds(ids: list | None = None, limit: int | None = None, everything: bool = False) -> dict:
     """Every sound without a description or keywords, a batch at a time.
     `ids`: just these (described again even if they have words); `limit`:
-    only that many untagged ones, to try it out first."""
+    only that many untagged ones, to try it out first. `everything` (fork):
+    every sound Claude hasn't been through yet, several requests at once; it
+    can be stopped, and picks up where it left off."""
+    from concurrent.futures import ThreadPoolExecutor
+
     from ..database import SessionLocal
     from ..models.sfx import SfxFile
 
@@ -376,6 +422,8 @@ def describe_sounds(ids: list | None = None, limit: int | None = None) -> dict:
         return {}
     db = SessionLocal()
     done = 0
+    began = time.time()
+    handed_over = False
     try:
         import uuid as _uuid
 
@@ -384,35 +432,77 @@ def describe_sounds(ids: list | None = None, limit: int | None = None) -> dict:
         def base():
             if want is not None:
                 return db.query(SfxFile).filter(SfxFile.id.in_(want))
+            if everything:
+                return db.query(SfxFile).filter(SfxFile.tagged_by != "claude")
             return db.query(SfxFile).filter(SfxFile.description == "", SfxFile.keywords == "")
 
         total = base().count()
         if limit:
             total = min(total, int(limit))
-        set_describe(state="running", done=0, total=total, error=None, started_at=time.time())
+        prior = describe_status()
+        if prior.get("state") == "stopping":  # stopped before it started
+            set_describe(state="stopped", finished_at=time.time())
+            return {}
+        if everything and prior.get("everything") and prior.get("state") == "running":
+            # The same pass, carried on by a new task.
+            done = int(prior.get("done") or 0)
+            total += done
+        else:
+            set_describe(state="running", done=0, total=total, error=None, started_at=time.time(),
+                         everything=bool(everything))
+        set_describe(total=total)
         last_id = None
-        while done < total:
-            r.expire("sfx:describe:lock", 600)
-            q = base()
-            if last_id is not None:
-                q = q.filter(SfxFile.id > last_id)
-            batch = q.order_by(SfxFile.id).limit(min(DESCRIBE_BATCH, total - done)).all()
-            if not batch:
-                break
-            last_id = batch[-1].id
-            tags = describe_batch(batch)
-            for f in batch:
-                t = tags.get(str(f.id))
-                if not t:
+        parallel = DESCRIBE_PARALLEL if everything else 1
+        failures = 0
+        last_error = [""]
+
+        def _try_batch(batch):
+            # One request failing (a timeout, a busy moment) loses only its
+            # sounds this time round; they stay for the next pass.
+            try:
+                return describe_batch(batch)
+            except Exception as err:  # noqa: BLE001
+                last_error[0] = str(err)[:300]
+                log.warning("sfx describe batch failed: %s", err)
+                return None
+        with ThreadPoolExecutor(max_workers=parallel) as pool:
+            while done < total:
+                if describe_status().get("state") == "stopping":
+                    set_describe(state="stopped", finished_at=time.time())
+                    return {"done": done}
+                if everything and time.time() - began > DESCRIBE_HANDOVER:
+                    handed_over = True
+                    break
+                r.expire("sfx:describe:lock", 600)
+                q = base()
+                if last_id is not None:
+                    q = q.filter(SfxFile.id > last_id)
+                rows = q.order_by(SfxFile.id).limit(min(DESCRIBE_BATCH * parallel, total - done)).all()
+                if not rows:
+                    break
+                prev_id, last_id = last_id, rows[-1].id
+                batches = [rows[i:i + DESCRIBE_BATCH] for i in range(0, len(rows), DESCRIBE_BATCH)]
+                answers = list(pool.map(_try_batch, batches))
+                if all(a is None for a in answers):
+                    failures += 1
+                    if failures >= 3:
+                        raise RuntimeError(last_error[0] or "Claude didn't answer")
+                    time.sleep(30)
+                    last_id = prev_id  # the same sounds again
                     continue
-                f.description = str(t.get("description") or "")[:1000]
-                f.keywords = ", ".join(w.strip() for w in str(t.get("keywords") or "").split(",") if w.strip())[:1000]
-                if (not f.category or want is not None) and t.get("category") and not f.subcategory:
-                    f.category = str(t["category"]).upper()[:100]
-                f.tagged_by = "claude"
-            db.commit()
-            done += len(batch)
-            set_describe(done=done)
+                failures = 0
+                answers = [a or {} for a in answers]
+                for batch, tags in zip(batches, answers):
+                    for f in batch:
+                        t = tags.get(str(f.id))
+                        if t:
+                            _apply(f, t, picked=want is not None)
+                db.commit()
+                done += len(rows)
+                set_describe(done=done)
+        if handed_over:
+            describe_sounds.apply_async(kwargs={"everything": True}, queue="maintenance", countdown=30)
+            return {"done": done}
         set_describe(state="done", done=done, finished_at=time.time())
         return {"done": done}
     except Exception as e:  # noqa: BLE001

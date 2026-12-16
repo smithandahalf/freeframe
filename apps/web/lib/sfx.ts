@@ -37,8 +37,10 @@ export interface SfxStatus {
   }
   can_scan: boolean
   /** Claude describing untagged sounds. */
-  describe?: { state?: string; done?: number; total?: number; error?: string | null }
+  describe?: { state?: string; done?: number; total?: number; error?: string | null; everything?: boolean; started_at?: number }
   untagged?: number
+  /** Not yet through Claude at all (fork): what "Describe everything" covers. */
+  not_by_claude?: number
 }
 
 export interface SfxCollection {

@@ -73,7 +73,9 @@ export function SfxPanel({ compact = false }: {
 
   const { data: status, mutate: mutateStatus } = useSWR<SfxStatus>('/sfx/status', (k: string) => api.get<SfxStatus>(k), {
     refreshInterval: (s) =>
-      ['running', 'queued', 'stopping'].includes(s?.scan?.state ?? '') || ['running', 'queued'].includes(s?.describe?.state ?? '') ? 2000 : 0,
+      ['running', 'queued', 'stopping'].includes(s?.scan?.state ?? '') || ['running', 'queued', 'stopping'].includes(s?.describe?.state ?? '')
+        ? 2000
+        : 0,
   })
   const { data: collections, mutate: mutateCollections } = useSWR<SfxCollection[]>('/sfx/collections', (k: string) => api.get<SfxCollection[]>(k))
 
@@ -159,11 +161,11 @@ export function SfxPanel({ compact = false }: {
   const describing = status?.describe?.state
   const wasDescribing = React.useRef(describing)
   React.useEffect(() => {
-    if (wasDescribing.current === 'running' && describing === 'done') void mutate()
+    if (wasDescribing.current === 'running' && (describing === 'done' || describing === 'stopped')) void mutate()
     wasDescribing.current = describing
   }, [describing, mutate])
   // Claude describes some or all of the untagged sounds (fork).
-  const describeSounds = async (body: { ids?: string[]; limit?: number }) => {
+  const describeSounds = async (body: { ids?: string[]; limit?: number; everything?: boolean }) => {
     try {
       await api.post('/sfx/describe', body)
     } catch (e) {
@@ -413,41 +415,14 @@ export function SfxPanel({ compact = false }: {
                 </p>
               ) : null}
               {status.scan.state === 'failed' && <p className="mt-1 px-2 text-[11px] text-status-error">{status.scan.error}</p>}
-              {status.mounted && ((status.untagged ?? 0) > 0 || ['running', 'queued'].includes(status.describe?.state ?? '')) && (
-                <div className="mt-2">
-                  {['running', 'queued'].includes(status.describe?.state ?? '') ? (
-                    <p className="inline-flex items-center gap-1.5 px-2 py-1 text-xs text-text-secondary">
-                      <Sparkles className="h-3.5 w-3.5 text-accent" />
-                      Describing… {status.describe?.done ?? 0} of {status.describe?.total ?? '…'}
-                    </p>
-                  ) : (
-                    <>
-                      <p className="flex items-center gap-1.5 px-2 pt-1 text-xs text-text-secondary">
-                        <Sparkles className="h-3.5 w-3.5 shrink-0 text-accent" />
-                        {(status.untagged ?? 0).toLocaleString()} sounds have no description
-                      </p>
-                      <div
-                        className="flex flex-wrap gap-1 px-1 pt-1"
-                        title="Claude writes a description, keywords and a category for each, from its file name and folders (only the names are sent, not the audio). Or pick sounds in the list (⌘/Shift-click) and describe just those."
-                      >
-                        <button type="button" onClick={() => void describeSounds({ limit: 50 })} className="rounded-md px-1.5 py-1 text-xs text-accent hover:bg-bg-hover">
-                          Try 50
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (window.confirm(`Describe all ${(status.untagged ?? 0).toLocaleString()} with Claude? Try 50 first to see the cost in the Claude Console.`))
-                              void describeSounds({})
-                          }}
-                          className="rounded-md px-1.5 py-1 text-xs text-text-secondary hover:bg-bg-hover"
-                        >
-                          Describe all
-                        </button>
-                      </div>
-                    </>
-                  )}
-                  {status.describe?.state === 'failed' && <p className="px-2 text-[11px] text-status-error">{status.describe.error}</p>}
-                </div>
+              {status.mounted && (
+                <DescribeBox status={status} onDescribe={(body) => void describeSounds(body)} onStop={async () => {
+                  try {
+                    await api.post('/sfx/describe/stop')
+                  } finally {
+                    void mutateStatus()
+                  }
+                }} />
               )}
               {status.scan.state === 'stopped' && (
                 <p className="mt-1 px-2 text-[11px] text-text-tertiary">
@@ -1296,6 +1271,113 @@ function ScanState({ status, scanning }: { status: SfxStatus; scanning: boolean 
           {sc.unreadable} folder{sc.unreadable === 1 ? '' : 's'} couldn&apos;t be opened{sc.unreadable_example ? ` (e.g. ${sc.unreadable_example})` : ''}: their
           permissions don&apos;t let FreeFrame read them. In DSM, give Everyone Read only on the shared folder.
         </p>
+      )}
+    </div>
+  )
+}
+
+
+/** Claude describing sounds (fork): the untagged ones, or the whole library
+ * once (a maker's description is kept; Claude adds keywords and a category). */
+function DescribeBox({
+  status,
+  onDescribe,
+  onStop,
+}: {
+  status: SfxStatus
+  onDescribe: (body: { limit?: number; everything?: boolean }) => void
+  onStop: () => void
+}) {
+  const d = status.describe
+  const busy = ['running', 'queued', 'stopping'].includes(d?.state ?? '')
+  const untagged = status.untagged ?? 0
+  const left = status.not_by_claude ?? 0
+  if (!busy && !untagged && !left) return null
+  // About $0.04 per thousand sounds on Haiku 5.5, read from the tokens it uses.
+  const cost = (n: number) => {
+    const usd = (n / 1000) * 0.04
+    return usd < 1 ? 'under $1' : `about $${Math.ceil(usd)}`
+  }
+  const hours = (n: number) => {
+    const h = n / 60 / 4 / 180 // 60 a request, 4 at once, ~180 requests an hour each
+    return h < 1 ? 'under an hour' : `about ${Math.ceil(h)} hours`
+  }
+  const pct = d?.total ? Math.min(100, Math.round(((d.done ?? 0) / d.total) * 100)) : 0
+  return (
+    <div className="mt-2">
+      {busy ? (
+        <div className="px-2 py-1 text-xs text-text-secondary">
+          <p className="flex items-center gap-1.5">
+            <Sparkles className="h-3.5 w-3.5 shrink-0 text-accent" />
+            <span className="min-w-0 flex-1">
+              {d?.state === 'stopping'
+                ? 'Stopping…'
+                : d?.state === 'queued'
+                  ? 'Waiting to start…'
+                  : `Describing… ${(d?.done ?? 0).toLocaleString()} of ${(d?.total ?? 0).toLocaleString()}`}
+            </span>
+            {d?.state !== 'stopping' && (
+              <button type="button" onClick={onStop} className="rounded px-1.5 py-0.5 hover:bg-bg-hover hover:text-text-primary">
+                Stop
+              </button>
+            )}
+          </p>
+          {d?.everything && d?.state === 'running' && (
+            <span className="mt-1 block h-1 overflow-hidden rounded-full bg-bg-tertiary">
+              <span className="block h-full bg-accent" style={{ width: `${pct}%` }} />
+            </span>
+          )}
+        </div>
+      ) : (
+        <>
+          {untagged > 0 && (
+            <>
+              <p className="flex items-center gap-1.5 px-2 pt-1 text-xs text-text-secondary">
+                <Sparkles className="h-3.5 w-3.5 shrink-0 text-accent" />
+                {untagged.toLocaleString()} sounds have no description
+              </p>
+              <div
+                className="flex flex-wrap gap-1 px-1 pt-1"
+                title="Claude writes a description, keywords and a category for each, from its file name and folders (only the names are sent, not the audio). Or pick sounds in the list (⌘/Shift-click) and describe just those."
+              >
+                <button type="button" onClick={() => onDescribe({ limit: 50 })} className="rounded-md px-1.5 py-1 text-xs text-accent hover:bg-bg-hover">
+                  Try 50
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (window.confirm(`Describe all ${untagged.toLocaleString()} with Claude? It costs ${cost(untagged)}.`)) onDescribe({})
+                  }}
+                  className="rounded-md px-1.5 py-1 text-xs text-text-secondary hover:bg-bg-hover"
+                >
+                  Describe all
+                </button>
+              </div>
+            </>
+          )}
+          {left > untagged && (
+            <button
+              type="button"
+              title="Every sound Claude hasn't been through. A description from the library's maker is kept and Claude adds keywords and a category from it; sounds without one get a description too. It can be stopped and carries on from where it got to."
+              onClick={() => {
+                if (
+                  window.confirm(
+                    `Have Claude go through ${left.toLocaleString()} sounds? Descriptions from the library makers are kept; Claude adds keywords and categories. It costs ${cost(left)} and takes ${hours(left)}. You can stop it and carry on later.`,
+                  )
+                )
+                  onDescribe({ everything: true })
+              }}
+              className="mx-1 mt-1 flex items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs text-text-secondary hover:bg-bg-hover"
+            >
+              <Sparkles className="h-3.5 w-3.5 shrink-0 text-accent" />
+              Describe everything ({left.toLocaleString()} not yet by Claude)
+            </button>
+          )}
+        </>
+      )}
+      {d?.state === 'failed' && <p className="px-2 text-[11px] text-status-error">{d.error}</p>}
+      {d?.state === 'stopped' && d?.everything && left > 0 && (
+        <p className="px-2 text-[11px] text-text-tertiary">Stopped. Describe everything carries on from here.</p>
       )}
     </div>
   )

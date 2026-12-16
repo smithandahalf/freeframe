@@ -275,12 +275,15 @@ def test_describe_can_be_tried_on_a_few_or_the_picked(client, auth_headers, monk
     try:
         with patch.object(sfx_tasks.describe_sounds, "apply_async") as run:
             assert client.post("/sfx/describe", headers=auth_headers, json={"limit": 50}).status_code == 202
-            assert run.call_args.kwargs["kwargs"] == {"ids": None, "limit": 50}
+            assert run.call_args.kwargs["kwargs"] == {"ids": None, "limit": 50, "everything": False}
             ids = ["6b2f1f1e-0000-4000-8000-000000000001"]
             client.post("/sfx/describe", headers=auth_headers, json={"ids": ids})
-            assert run.call_args.kwargs["kwargs"] == {"ids": ids, "limit": None}
+            assert run.call_args.kwargs["kwargs"] == {"ids": ids, "limit": None, "everything": False}
             client.post("/sfx/describe", headers=auth_headers)  # every untagged one, as before
-            assert run.call_args.kwargs["kwargs"] == {"ids": None, "limit": None}
+            assert run.call_args.kwargs["kwargs"] == {"ids": None, "limit": None, "everything": False}
+            # The whole library (fork).
+            client.post("/sfx/describe", headers=auth_headers, json={"everything": True})
+            assert run.call_args.kwargs["kwargs"] == {"ids": None, "limit": None, "everything": True}
     finally:
         app.dependency_overrides.pop(require_admin, None)
 
