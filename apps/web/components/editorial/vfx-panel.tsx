@@ -82,12 +82,6 @@ export function VfxPanel({
         >
           Full list <ExternalLink className="h-3 w-3" />
         </Link>
-        <Link
-          href={`/projects/${projectId}/assets/${assetId}/sync`}
-          className="inline-flex items-center gap-1 text-xs text-accent hover:underline"
-        >
-          Picture sync
-        </Link>
       </div>
       {canEdit && (
         <div className="flex flex-wrap items-center gap-2 px-4 pb-3">
