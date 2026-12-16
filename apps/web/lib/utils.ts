@@ -63,6 +63,9 @@ export interface TimecodeBase {
   fps: number
   startFrames: number
   dropFrame: boolean
+  /** Frames the picture runs late (+) against the cut's AAF (fork): taken off,
+   *  the timecode shown is the Avid sequence's. */
+  sync?: number
 }
 
 export function parseTimecode(tc: string, fps: number): { frames: number; dropFrame: boolean } | null {
@@ -85,7 +88,8 @@ export function formatSourceTimecode(seconds: number, base: TimecodeBase | null 
   const rate = base.fps > 0 ? base.fps : 24
   const tb = Math.round(rate) || 24
   const dayFrames = tb * 86400
-  let n = (base.startFrames + frameIndex(seconds, rate)) % dayFrames
+  let n = (base.startFrames + frameIndex(seconds, rate) - (base.sync ?? 0)) % dayFrames
+  if (n < 0) n += dayFrames
   let sep = ':'
   if (base.dropFrame && (tb === 30 || tb === 60)) {
     // Frame count to drop-frame timecode (SMPTE 12M).

@@ -90,7 +90,7 @@ export type VfxEdit = Partial<Pick<VfxShot, 'description' | 'status' | 'vendor' 
  * Where to put the playhead for a shot's first frame: half a frame in, so
  * rounding never lands on the frame before it.
  */
-export function shotSeconds(frame: number, imp: Pick<EditImportSummary, 'fps' | 'start_frame'>, tcBase?: { fps: number; startFrames: number } | null) {
+export function shotSeconds(frame: number, imp: Pick<EditImportSummary, 'fps' | 'start_frame'>, tcBase?: { fps: number; startFrames: number; sync?: number } | null) {
   const fps = tcBase?.fps || imp.fps || 24
   return frameToSeconds(frame, imp, tcBase) + 0.5 / fps
 }

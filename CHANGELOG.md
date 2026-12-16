@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (picture sync)
+
+- The cut's picture sync now applies outside the trackers too: the viewer's timecode reads the Avid sequence's timecode (the picture's frames late taken off), the viewer's VFX and music panels jump to the right frame, ADR timecodes and its CSV land on Avid's frames, and comments exported as Avid markers or EDL land where they were made. Before, these showed the exported file's own timecode, a couple of frames off Avid's when the export runs late.
+
 ### Fixed (trackers)
 
 - Picture sync is found on the stream browsers play (HLS), timed as players time it, instead of on the uploaded file. Players count from the stream's first sample, which can sit a frame or more before the first picture, so a correction found on the file could leave the picture still a couple of frames late. Press Check again on cuts checked before.

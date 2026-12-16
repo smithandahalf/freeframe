@@ -27,7 +27,7 @@ export function useSourceTimecode(
     setTcBase(null)
     if (!enabled || !assetId || !versionId) return
     let live = true
-    type Answer = { start_tc: string | null; fps: number | null; drop_frame: boolean }
+    type Answer = { start_tc: string | null; fps: number | null; drop_frame: boolean; sync_offset?: number }
     const ask = shareToken
       ? shareRequest<Answer>(shareToken, `/timecode/${assetId}?version_id=${encodeURIComponent(versionId)}`, {
           method: 'GET',
@@ -40,7 +40,7 @@ export function useSourceTimecode(
         const fps = res.fps && res.fps > 0 ? res.fps : null
         if (!fps) return
         const parsed = res.start_tc ? parseTimecode(res.start_tc, fps) : null
-        setTcBase({ fps, startFrames: parsed?.frames ?? 0, dropFrame: parsed?.dropFrame ?? false })
+        setTcBase({ fps, startFrames: parsed?.frames ?? 0, dropFrame: parsed?.dropFrame ?? false, sync: res.sync_offset ?? 0 })
       })
       .catch(() => {})
     return () => {

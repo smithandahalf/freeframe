@@ -1159,6 +1159,11 @@ def export_comments(
         content = "\ufeff" + comment_export.to_csv(rows, spec)  # BOM for Excel
     else:
         markers = comment_export.build_markers(rows, spec, include_resolved)
+        # Markers land on the Avid sequence's frames: a cut whose picture runs
+        # late against its AAF has that taken off (fork).
+        from .editorial import sync_offset_for
+
+        sync = sync_offset_for(db, asset.id, version.id) if media_file is not None else 0
         if not markers:
             # An empty marker file is the worst answer available here. The
             # download succeeds, the file opens, and the NLE reports nothing to
@@ -1177,12 +1182,12 @@ def export_comments(
                     len(markers) - comment_export.EDL_MAX_EVENTS,
                 )
             content = comment_export.to_edl(
-                markers, edl_spec, comment_export.tc_to_frames(start_tc, edl_spec), asset.name)
+                markers, edl_spec, comment_export.tc_to_frames(start_tc, edl_spec) - sync, asset.name)
         elif format == "avid":
             # The sequence's start timecode: what the upload carries (an Avid
             # export keeps it), else 01:00:00:00, Media Composer's default.
             content = comment_export.to_avid_markers(
-                markers, edl_spec, comment_export.tc_to_frames(start_tc, edl_spec), track)
+                markers, edl_spec, comment_export.tc_to_frames(start_tc, edl_spec) - sync, track)
         elif format == "fcpxml":
             branding = db.query(InstanceBranding).first()
             org_name = (branding.org_name if branding else None) or DEFAULT_ORG_NAME

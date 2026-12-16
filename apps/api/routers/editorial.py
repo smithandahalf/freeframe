@@ -147,6 +147,31 @@ def _latest_version_id(db: Session, asset_id: uuid.UUID):
     return getattr(v, "id", None)
 
 
+def sync_offset_for(db: Session, asset_id: uuid.UUID, version_id) -> int:
+    """Frames this video runs late (+) or early (-) against its AAF (fork):
+    0 when it has no AAF or no sync found. Its own AAF's, else the current
+    import's when that goes with this video."""
+    try:
+        snap = _snapshot_for(db, asset_id, version_id)
+        if isinstance(snap, EditImportSnapshot) and snap.frame_offset is not None:
+            latest = _latest_snapshot(db, asset_id)
+            if isinstance(latest, EditImportSnapshot) and latest.id == snap.id:
+                imp = db.query(EditImport).filter(EditImport.asset_id == asset_id).first()
+                if isinstance(imp, EditImport) and imp.frame_offset is not None:
+                    return int(imp.frame_offset)
+            return int(snap.frame_offset)
+        if snap is None:
+            latest = _latest_snapshot(db, asset_id)
+            newest = _latest_version_id(db, asset_id)
+            if isinstance(latest, EditImportSnapshot) and latest.version_id is None and newest == version_id:
+                imp = db.query(EditImport).filter(EditImport.asset_id == asset_id).first()
+                if isinstance(imp, EditImport) and imp.frame_offset is not None:
+                    return int(imp.frame_offset)
+    except Exception:  # noqa: BLE001 - timecode without the correction
+        return 0
+    return 0
+
+
 def _snapshot_for(db: Session, asset_id: uuid.UUID, version_id) -> Optional[EditImportSnapshot]:
     """The AAF for one video of the stack (fork): one per video."""
     if version_id is None:
