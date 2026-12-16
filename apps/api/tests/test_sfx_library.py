@@ -283,3 +283,27 @@ def test_describe_can_be_tried_on_a_few_or_the_picked(client, auth_headers, monk
             assert run.call_args.kwargs["kwargs"] == {"ids": None, "limit": None}
     finally:
         app.dependency_overrides.pop(require_admin, None)
+
+
+def test_a_category_can_be_taken_off(client, auth_headers, mock_db, monkeypatch):
+    import uuid as _uuid
+
+    from apps.api.main import app
+    from apps.api.routers.users import require_admin
+    from apps.api.tasks import sfx_tasks
+
+    added = []
+
+    class R:
+        def sadd(self, k, v):
+            added.append((k, v))
+
+    monkeypatch.setattr(sfx_tasks, "_redis", lambda: R())
+    mock_db.all.return_value = [(_uuid.uuid4(),), (_uuid.uuid4(),)]
+    app.dependency_overrides[require_admin] = lambda: object()
+    try:
+        r = client.post("/sfx/categories/remove", headers=auth_headers, json={"name": "HK"})
+    finally:
+        app.dependency_overrides.pop(require_admin, None)
+    assert r.status_code == 200 and r.json()["removed"] == 2
+    assert added == [(sfx_tasks.HIDDEN_KEY, "HK")]

@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added (sound effects)
 
+- Right-click a category in the sidebar to remove it from every sound that has it, or remove it and let Claude categorise those sounds. A removed category stays removed when the library is scanned again.
+
+### Added (sound effects)
+
 - A right-click menu on sounds: play, add to or remove from favourites, add to a collection (or a new one), remove from this collection, describe (again) with Claude, more like this, copy the file path. With several picked, it acts on all of them.
 - Sounds Claude has described show a small sparkle beside their name.
 - Drag sounds onto Favourites or a collection in the sidebar to put them there (in the Mac app too, from its next build).

@@ -60,8 +60,20 @@ def _set(**kw) -> None:
         pass
 
 
+HIDDEN_KEY = "sfx:hidden_categories"
+
+
+def hidden_categories() -> set[str]:
+    """Categories taken off by hand (fork): a scan doesn't bring them back."""
+    try:
+        return {x.decode() if isinstance(x, bytes) else x for x in (_redis().smembers(HIDDEN_KEY) or [])}
+    except Exception:  # noqa: BLE001
+        return set()
+
+
 def run_scan(db, root: str, progress=_set, stop=lambda: False) -> dict:
     """Bring the index in line with the folder. Returns counts."""
+    hidden = hidden_categories()
     from ..models.sfx import SfxFile
     from ..services import sfx_library
 
@@ -136,6 +148,8 @@ def run_scan(db, root: str, progress=_set, stop=lambda: False) -> dict:
             done = c + len(chunk) - len(todo)  # unchanged files count as read
             for (full, rel, st, old), fut in zip(todo, futures):
                 info = fut.result()
+                if info.get("category") in hidden:
+                    info["category"], info["subcategory"] = "", ""
                 if old:
                     row = db.get(SfxFile, old[2])
                     for k, v in info.items():

@@ -421,6 +421,38 @@ class DescribeBody(BaseModel):
     limit: Optional[int] = None
 
 
+class CategoryRemove(BaseModel):
+    name: str
+    #: Then have Claude give those sounds a category (fork).
+    redescribe: bool = False
+
+
+@router.post("/sfx/categories/remove")
+def remove_category(body: CategoryRemove, db: Session = Depends(get_db), current_user: User = Depends(require_admin)):
+    """Take a category off every sound that has it (fork), and keep later
+    scans from bringing it back (it came from file names or their metadata)."""
+    from ..services import ai
+    from ..tasks.sfx_tasks import HIDDEN_KEY, _redis
+
+    rows = db.query(SfxFile.id).filter(SfxFile.category == body.name).all()
+    ids = [str(r[0]) for r in rows]
+    db.query(SfxFile).filter(SfxFile.category == body.name).update(
+        {SfxFile.category: "", SfxFile.subcategory: ""}, synchronize_session=False)
+    db.commit()
+    try:
+        _redis().sadd(HIDDEN_KEY, body.name)
+    except Exception:  # noqa: BLE001
+        pass
+    queued = False
+    if body.redescribe and ids and ai.enabled():
+        try:
+            describe(DescribeBody(ids=[uuid.UUID(i) for i in ids[:2000]]), current_user)
+            queued = True
+        except HTTPException:  # describing already: they can be described later
+            pass
+    return {"removed": len(ids), "describing": queued}
+
+
 @router.post("/sfx/describe", status_code=202)
 def describe(body: Optional[DescribeBody] = None, current_user: User = Depends(require_admin)):
     """Claude describes and tags the sounds that have none, from their names
