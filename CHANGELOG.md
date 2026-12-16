@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed (trackers)
 
 - A newer video stacked before its AAF is imported: the VFX tracker and cue sheet show the newest cut that has an AAF, with that cut's own picture, under a banner saying so; the viewer still plays the newest video, and its VFX panel says the video has no AAF yet (with Import AAF) instead of placing shots on the wrong frames.
+### Fixed (updates)
+
+- The server's update list only counts what this server's branch gained. Commits from the original project that came in through a sync (already merged) no longer show as updates.
 
 ### Changed (trackers)
 

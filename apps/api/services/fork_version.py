@@ -73,6 +73,28 @@ def _commit(c: dict) -> dict:
     return describe(str(c.get("sha") or ""), title, date)
 
 
+def mainline(commits: list[dict], base: str) -> list[dict]:
+    """The commits on the branch's own line (first parents), oldest first,
+    from GitHub's compare list. Commits that came in through a merge (a
+    sync with the original project) are left out: they were already in."""
+    if not commits:
+        return []
+    by_sha = {str(c.get("sha") or ""): c for c in commits}
+    line: list[dict] = []
+    c = commits[-1]
+    while True:
+        line.append(c)
+        parents = c.get("parents") or []
+        nxt = str((parents[0] or {}).get("sha") or "") if parents else ""
+        if nxt and (nxt.startswith(base) or base.startswith(nxt)):
+            return list(reversed(line))
+        c = by_sha.get(nxt) if nxt else None
+        if c is None:
+            # The line didn't lead back to the running commit (no parents
+            # given, a list GitHub cut short): count them all, as before.
+            return list(commits)
+
+
 def check(refresh: bool = False) -> dict:
     """{current, latest, behind, changes (newest first), checked_at, error}.
     behind is None when it couldn't be told."""
@@ -89,8 +111,11 @@ def check(refresh: bool = False) -> dict:
     try:
         if cur:
             data = _get(f"compare/{cur['commit']}...{branch}")
-            commits = [_commit(c) for c in data.get("commits") or []]
-            body["behind"] = int(data.get("ahead_by") or 0)
+            raw = mainline(data.get("commits") or [], cur["commit"])
+            commits = [_commit(c) for c in raw]
+            # What the branch itself gained: commits a merge brought along
+            # (the original project's, when it's synced) aren't updates here.
+            body["behind"] = len(commits) if len(raw) != len(data.get("commits") or []) else int(data.get("ahead_by") or 0)
             body["changes"] = list(reversed(commits))[:30]
             body["latest"] = body["changes"][0] if commits else cur
             if data.get("status") == "diverged":
