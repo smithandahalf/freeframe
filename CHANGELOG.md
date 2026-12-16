@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (picture sync)
+
+- The cut's picture sync now applies outside the trackers too: the viewer's timecode reads the Avid sequence's timecode (the picture's frames late taken off), the viewer's VFX and music panels jump to the right frame, ADR timecodes and its CSV land on Avid's frames, and comments exported as Avid markers or EDL land where they were made. Before, these showed the exported file's own timecode, a couple of frames off Avid's when the export runs late.
+
 ### Fixed (trackers)
 
 - The quick look still stayed black in Safari and the Mac app: it hid frames outside the shot by fading the video out, and Safari stops reporting the frames of a video it can't see, so it never faded back in. Frames are now hidden under a black cover, and if frames stop being reported while playing, the quick look stops and loops by the clock instead.

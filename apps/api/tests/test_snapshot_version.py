@@ -1,7 +1,7 @@
 """Older cuts (fork): picking which video in the stack an import goes with."""
 import uuid
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from apps.api.models.asset import AssetVersion
 from apps.api.models.editorial import EditImportSnapshot
@@ -73,3 +73,20 @@ def test_a_newer_video_without_its_aaf_is_reported():
     with patch("sqlalchemy.orm.object_session", return_value=db), patch.object(ed, "_latest_snapshot", return_value=snap):
         assert ed._aaf_video(imp)["newer_video_without_aaf"] is False
     assert ed._aaf_video(imp) == {}  # not in a session: nothing extra
+
+
+def test_a_videos_sync_comes_from_its_own_aaf():
+    from apps.api.models.editorial import EditImport
+
+    v1 = uuid.uuid4()
+    snap = EditImportSnapshot(id=uuid.uuid4(), asset_id=A, version_id=v1, frame_offset=3)
+    imp = EditImport(asset_id=A, project_id=P, frame_offset=2)
+    db = MagicMock()
+    db.query.return_value.filter.return_value.first.return_value = imp
+    with patch.object(ed, "_snapshot_for", return_value=snap), patch.object(ed, "_latest_snapshot", return_value=snap):
+        assert ed.sync_offset_for(db, A, v1) == 2  # the current cut: the import's
+    other = EditImportSnapshot(id=uuid.uuid4(), asset_id=A, version_id=uuid.uuid4())
+    with patch.object(ed, "_snapshot_for", return_value=snap), patch.object(ed, "_latest_snapshot", return_value=other):
+        assert ed.sync_offset_for(db, A, v1) == 3  # an older cut: its own
+    with patch.object(ed, "_snapshot_for", return_value=None), patch.object(ed, "_latest_snapshot", return_value=None):
+        assert ed.sync_offset_for(db, A, v1) == 0  # no AAF

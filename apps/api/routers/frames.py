@@ -109,7 +109,12 @@ def source_timecode(db, asset, media_file) -> dict:
                 pass
     else:
         tc = cached.decode() if isinstance(cached, bytes) else cached
-    return {"start_tc": tc or None, "fps": fps, "drop_frame": ";" in (tc or "")}
+    from .editorial import sync_offset_for
+
+    # The AAF's picture sync for this video (fork): a player shows the Avid
+    # timeline's timecode by taking it off (the trackers apply it themselves).
+    return {"start_tc": tc or None, "fps": fps, "drop_frame": ";" in (tc or ""),
+            "sync_offset": sync_offset_for(db, asset.id, media_file.version_id)}
 
 
 @router.get(

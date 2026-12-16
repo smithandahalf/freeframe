@@ -150,11 +150,13 @@ export function duration(frames: number, fps: number): string {
 export function frameToSeconds(
   frame: number,
   imp: Pick<EditImportSummary, 'fps' | 'start_frame'>,
-  tcBase?: { fps: number; startFrames: number } | null,
+  tcBase?: { fps: number; startFrames: number; sync?: number } | null,
 ): number {
   const fps = tcBase?.fps || imp.fps || 24
   const start = tcBase ? tcBase.startFrames : imp.start_frame
-  return Math.max(0, (frame - start) / fps)
+  // The viewer's base carries the cut's picture sync (fork); the trackers'
+  // own base doesn't, and they add it themselves.
+  return Math.max(0, (frame - start + (tcBase?.sync ?? 0)) / fps)
 }
 
 export function downloadCueSheetCsv(name: string, sheet: CueSheet) {

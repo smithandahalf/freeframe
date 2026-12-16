@@ -44,7 +44,15 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
   const canEdit = role === 'owner' || role === 'editor'
   const { list, mutate, isLoading } = useAdr(assetId)
   const versionId = asset?.latest_version?.id
-  const base = useSourceBase(assetId, versionId, null)
+  const source = useSourceBase(assetId, versionId, null)
+  // The Avid sequence's timecode (fork): the picture's sync against its AAF
+  // taken off, as the viewer shows it (same request as useSourceBase).
+  const { data: tcInfo } = useSWR<{ sync_offset?: number }>(
+    versionId ? `/assets/${assetId}/versions/${versionId}/timecode` : null,
+    (k: string) => api.get<{ sync_offset?: number }>(k),
+    { revalidateOnFocus: false, shouldRetryOnError: false },
+  )
+  const base = source ? { ...source, startFrames: source.startFrames - (tcInfo?.sync_offset ?? 0) } : null
   const fps = base?.fps || 24
   const tc = (t: number) => timecode((base?.startFrames ?? 0) + Math.round(t * fps), fps)
 
