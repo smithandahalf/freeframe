@@ -36,7 +36,7 @@ import { PreviewPrep, PreviewProgress } from '@/components/editorial/vfx-preview
 import { PullsDialog } from '@/components/editorial/pulls-dialog'
 import { PresenceBar } from '@/components/shared/presence-bar'
 import { useCollab } from '@/lib/collab'
-import { ChangeBadge, ChangesSummary, CutPicker, OlderCutBanner, passesChange } from '@/components/editorial/cut-history'
+import { ChangeBadge, ChangesSummary, CutPicker, NewerVideoBanner, OlderCutBanner, passesChange } from '@/components/editorial/cut-history'
 import type { ChangeKind } from '@/lib/edit-history'
 import type { VfxList } from '@/lib/vfx'
 import { cn } from '@/lib/utils'
