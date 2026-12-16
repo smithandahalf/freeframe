@@ -110,12 +110,17 @@ export function useCueSheet(assetId: string | undefined) {
   return { sheet: data, mutate, isLoading, error }
 }
 
-export async function importAaf(assetId: string, file: File, versionId?: string): Promise<CueSheet> {
+export async function importAaf(
+  assetId: string,
+  file: File,
+  versionId?: string,
+  opts?: { onProgress?: (fraction: number) => void; signal?: AbortSignal },
+): Promise<CueSheet> {
   const form = new FormData()
   form.append('file', file)
   // Which video in the stack it goes with (fork); the newest when not said.
   if (versionId) form.append('version_id', versionId)
-  return api.upload<CueSheet>(`/assets/${assetId}/edit-import`, form)
+  return api.uploadWithProgress<CueSheet>(`/assets/${assetId}/edit-import`, form, opts)
 }
 
 export async function chooseTracks(assetId: string, music: string[], vfx: string[], pull?: string[]): Promise<CueSheet> {

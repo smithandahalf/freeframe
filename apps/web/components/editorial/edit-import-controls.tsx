@@ -65,6 +65,9 @@ export function ImportAafButton({
 }) {
   const input = React.useRef<HTMLInputElement>(null)
   const [busy, setBusy] = React.useState(false)
+  // How much of the AAF has gone up (0-1); at 1 the server is reading it.
+  const [progress, setProgress] = React.useState(0)
+  const abort = React.useRef<AbortController | null>(null)
   const [error, setError] = React.useState<string | null>(null)
   const [note, setNote] = React.useState<string | null>(null)
   // One AAF per video (fork): which one this goes with, asked when the
@@ -73,11 +76,17 @@ export function ImportAafButton({
 
   async function send(file: File, versionId?: string, versions: StackVersion[] = []) {
     setBusy(true)
+    setProgress(0)
     setError(null)
     setNote(null)
     setPending(null)
+    const ctrl = new AbortController()
+    abort.current = ctrl
     try {
-      const res = (await importAaf(assetId, file, versionId)) as CueSheet & {
+      const res = (await importAaf(assetId, file, versionId, {
+        onProgress: setProgress,
+        signal: ctrl.signal,
+      })) as CueSheet & {
         replaced?: boolean
         older?: { version_number: number | null } | null
       }
@@ -101,8 +110,14 @@ export function ImportAafButton({
       }
       setTimeout(() => setNote(null), 8000)
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Couldn't read that AAF")
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        setNote('Import cancelled.')
+        setTimeout(() => setNote(null), 5000)
+      } else {
+        setError(err instanceof ApiError ? err.message : "Couldn't read that AAF")
+      }
     } finally {
+      abort.current = null
       setBusy(false)
     }
   }
@@ -170,6 +185,34 @@ export function ImportAafButton({
             Import
           </Button>
           <button type="button" onClick={() => setPending(null)} className="hover:text-text-primary">
+            Cancel
+          </button>
+        </span>
+      ) : busy ? (
+        <span className="inline-flex items-center gap-2 text-xs text-text-secondary" aria-live="polite">
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          {progress < 1 ? (
+            <>
+              <span>Uploading AAF</span>
+              <span
+                className="h-1.5 w-28 overflow-hidden rounded-full bg-bg-tertiary"
+                role="progressbar"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={Math.round(progress * 100)}
+              >
+                <span className="block h-full bg-accent transition-[width]" style={{ width: `${Math.round(progress * 100)}%` }} />
+              </span>
+              <span className="tabular-nums">{Math.round(progress * 100)}%</span>
+            </>
+          ) : (
+            <span>Reading the AAF…</span>
+          )}
+          <button
+            type="button"
+            onClick={() => abort.current?.abort()}
+            className="rounded px-1.5 py-0.5 hover:bg-bg-hover hover:text-text-primary"
+          >
             Cancel
           </button>
         </span>

@@ -20,7 +20,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func
@@ -551,6 +551,7 @@ def _require_ready(db: Session, version_id: Optional[uuid.UUID]) -> None:
 @router.post("/assets/{asset_id}/edit-import")
 async def import_aaf(
     asset_id: uuid.UUID,
+    request: Request,
     file: UploadFile = File(...),
     version_id: Optional[uuid.UUID] = Form(None),
     db: Session = Depends(get_db),
@@ -596,6 +597,9 @@ async def import_aaf(
         except OSError:
             pass
 
+    # Cancelled in the browser while it was read (fork): nothing is saved.
+    if await request.is_disconnected():
+        raise HTTPException(status_code=499, detail="Import cancelled")
     imp = db.query(EditImport).filter(EditImport.asset_id == asset.id).first()
     previous = {t["name"]: t for t in (imp.tracks if imp else [])}
     music_default = set(aaf_import.default_music_tracks(data.tracks))

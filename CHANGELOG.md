@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed (AAF import)
 
 - An AAF can be imported, or matched to a video, only once that video has finished uploading and processing. Picture sync needs the whole file, and a check that failed on a half-uploaded video wasn't tried again for a week. Videos still processing are greyed out in the "Goes with" and version lists.
+- Importing an AAF shows a progress bar while it uploads, then "Reading the AAF…", with a Cancel button. A cancelled import saves nothing.
 
 ### Fixed (playback)
 
