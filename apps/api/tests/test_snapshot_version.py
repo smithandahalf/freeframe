@@ -90,3 +90,22 @@ def test_a_videos_sync_comes_from_its_own_aaf():
         assert ed.sync_offset_for(db, A, v1) == 3  # an older cut: its own
     with patch.object(ed, "_snapshot_for", return_value=None), patch.object(ed, "_latest_snapshot", return_value=None):
         assert ed.sync_offset_for(db, A, v1) == 0  # no AAF
+
+
+def test_an_unstacked_cut_takes_its_aaf_from_its_history():
+    from apps.api.models.editorial import EditImport
+
+    asset = SimpleNamespace(id=A, project_id=P)
+    snap = EditImportSnapshot(id=uuid.uuid4(), asset_id=A, version_id=uuid.uuid4(), file_name="cut.aaf",
+                              sequence_name="Cut", fps=24, start_frame=86400, reels=[], tracks=[], uses=[],
+                              shots=[{"record_in": 86500}], picture=[], frame_offset=2)
+    db = MagicMock()
+    db.query.return_value.filter.return_value.first.return_value = None  # no current import
+    db.query.return_value.join.return_value.filter.return_value.order_by.return_value.first.return_value = snap
+    with patch.object(ed, "_rebuild") as rebuild:
+        assert ed.current_from_history(db, asset) is True
+    imp = db.add.call_args.args[0]
+    assert isinstance(imp, EditImport) and imp.file_name == "cut.aaf" and imp.frame_offset == 2
+    rebuild.assert_called_once()
+    db.query.return_value.filter.return_value.first.return_value = EditImport(asset_id=A)
+    assert ed.current_from_history(db, asset) is False  # has one already

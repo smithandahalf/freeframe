@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (stacks)
+
+- Unstacking a version left it, or the stack it came from, with no current AAF, so its viewer and trackers asked for one again. Each now takes the AAF of its newest video that has one, from its own history (with its picture sync and cue sheet).
+- Cut history only shows a version number (v1, v2…) for cuts in a stack: two separate cuts both read "v1".
+
 ### Added (sound effects)
 
 - Right-click a category in the sidebar to remove it from every sound that has it, or remove it and let Claude categorise those sounds. A removed category stays removed when the library is scanned again.
