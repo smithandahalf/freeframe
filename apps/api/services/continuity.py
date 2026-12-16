@@ -252,17 +252,78 @@ def build(scripts: list[dict], segments: list[dict], duration: float, clips: lis
 
 
 SUMMARY_SYSTEM = """You write an editor's continuity: one line per scene.
-For each scene, a single plain sentence, present tense, at most 18 words,
-saying what happens (who does what), not how it's shot. Use character names
-as written. No quotes from the dialogue unless essential.
-Answer JSON only: {"summaries": {"<key>": "<line>", ...}}"""
+Each scene comes numbered, with its heading, characters and script text, and
+when there's footage, what is said in the cut during it (the transcript, which
+wins over the script where they differ: lines get changed and cut), its clip
+names and the editor's notes. For each, a single plain sentence, present
+tense, at most 18 words, saying what happens in it (who does what), not how
+it's shot. Use character names as written. No quotes unless essential. Write
+only from this scene's own material; never carry events over from another.
+Answer JSON only: {"summaries": {"<number>": "<line>", ...}}"""
 
 
-def summary_prompt(rows: list[dict]) -> str:
+def summary_prompt(rows: list[dict], context: dict | None = None) -> str:
+    """Numbered (1…n): a scene's key has its heading in it, and a key copied
+    back by the model doesn't always match character for character."""
     parts = []
-    for r in rows:
-        parts.append(f"[{r['key']}] {r['heading']} | {', '.join(r['characters'])}\n{r['text'][:700]}")
+    for n, r in enumerate(rows, 1):
+        head = f"#{n} {r.get('number') or ''} {r['heading']}".strip()
+        who = ", ".join(r.get("characters") or [])
+        block = [head + (f" | {who}" if who else ""), "Script: " + (r.get("text") or "")[:2500]]
+        extra = (context or {}).get(r["key"]) or {}
+        if extra.get("said"):
+            block.append("In the cut: " + extra["said"][:1500])
+        if extra.get("clips"):
+            block.append("Clips: " + ", ".join(extra["clips"][:12]))
+        if extra.get("notes"):
+            block.append("Editor's notes: " + extra["notes"][:400])
+        parts.append("\n".join(block))
     return "\n\n".join(parts)
+
+
+def write_summaries(rows: list[dict], context: dict | None = None, chunk: int = 40) -> dict[str, str]:
+    """{key: one line} for these scenes, from Claude, chunk by chunk."""
+    from . import ai
+
+    out: dict[str, str] = {}
+    for i in range(0, len(rows), chunk):
+        part = rows[i:i + chunk]
+        answer = ai.ask_json(SUMMARY_SYSTEM, "", summary_prompt(part, context), max_tokens=8000, timeout=240)
+        got = answer.get("summaries") or {}
+        if isinstance(got, list):  # [{"n": 1, "summary": "..."}] now and then
+            got = {str(x.get("n") or x.get("number")): x.get("summary") or x.get("line") for x in got if isinstance(x, dict)}
+        for n, r in enumerate(part, 1):
+            line = got.get(str(n)) if isinstance(got, dict) else None
+            if line is None and isinstance(got, dict):
+                line = got.get(r["key"])  # an answer keyed the old way
+            if isinstance(line, str) and line.strip():
+                out[r["key"]] = line.strip()[:300]
+    return out
+
+
+def cut_context(rows: list[dict], segments: list[dict], clips: list[dict], notes: dict | None = None) -> dict:
+    """What the cut itself says about each placed scene: the transcript said
+    during it, its clip names, and the editor's notes."""
+    out: dict[str, dict] = {}
+    for r in rows:
+        a, b = r.get("start"), r.get("end")
+        c: dict = {}
+        if a is not None and b is not None:
+            said = [str(s.get("text") or "").strip() for s in segments
+                    if s.get("start") is not None and a - 0.5 <= float(s["start"]) < b]
+            c["said"] = " ".join(x for x in said if x)
+            names: list[str] = []
+            for k in clips or []:
+                mid = (k["a"] + k["b"]) / 2
+                if a <= mid < b and k.get("clip") and k["clip"] not in names:
+                    names.append(k["clip"])
+            c["clips"] = names
+        n = (notes or {}).get(r["key"]) or {}
+        if n.get("notes"):
+            c["notes"] = n["notes"]
+        if c:
+            out[r["key"]] = c
+    return out
 
 
 # ── Scenes from clip names (fork) ──────────────────────────────────────────

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (continuity)
+
+- Write missing summaries (script breakdown) and continuity summaries could come back empty: Claude's answers were matched to scenes by a key that holds the scene heading, which it doesn't always copy back exactly. Scenes are now numbered. The breakdown says how many it wrote.
+- Continuity summaries are written from more than the script: what's said in the cut during the scene (the transcript wins where lines changed), its clip names from the AAF, and the editor's notes, and from up to 2,500 characters of the scene instead of 700. Claude is told not to carry events over from other scenes.
+- Rewrite summaries, on the breakdown and the continuity: Claude writes them again; summaries you typed stay.
+
 ### Changed (projects)
 
 - The project page's header no longer has its own Chat button. The corner chat, opened from inside a project, goes straight to that project's conversation instead.
