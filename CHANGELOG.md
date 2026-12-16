@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed (picture sync)
 
+- Picture sync is measured on the uploaded file again: ffmpeg's seeks inside the streaming copy land frames off, which made the stream a worse reference than the file it's made from. Tested on an Avid export with a 2-pop.
+
+### Fixed (picture sync)
+
 - The cut's picture sync now applies outside the trackers too: the viewer's timecode reads the Avid sequence's timecode (the picture's frames late taken off), the viewer's VFX and music panels jump to the right frame, ADR timecodes and its CSV land on Avid's frames, and comments exported as Avid markers or EDL land where they were made. Before, these showed the exported file's own timecode, a couple of frames off Avid's when the export runs late.
 
 ### Fixed (trackers)

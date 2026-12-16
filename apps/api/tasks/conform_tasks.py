@@ -248,9 +248,13 @@ def picture_sync(snapshot_id: str, force: bool = False) -> None:
         import tempfile
 
         with tempfile.TemporaryDirectory() as tmp:
-            # What browsers play (HLS), counted from where players count;
-            # else the uploaded file.
-            hls = hls_playlist(mf.s3_key_processed, tmp) if mf.s3_key_processed else None
+            # The uploaded file (fork). Reading the HLS stream instead was
+            # tried, but ffmpeg's seeks in an HLS playlist land several
+            # frames off, depending on how the segments are fetched: tested
+            # on an Avid export with a 2-pop, the file reads true and the
+            # stream doesn't. The stream only differs from the file by AAC's
+            # priming (half a frame), which this doesn't change.
+            hls = None
             if hls:
                 url, t0, args = hls[0], hls[1], HLS_INPUT
             else:
