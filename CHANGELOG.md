@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed (projects)
 
-- The project page's header no longer has its own Chat button; chat is in the sidebar and the dock.
+- The project page's header no longer has its own Chat button. The corner chat, opened from inside a project, goes straight to that project's conversation instead.
 
 ### Fixed (sound effects)
 

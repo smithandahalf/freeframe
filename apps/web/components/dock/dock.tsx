@@ -13,6 +13,7 @@ import { usePathname, useRouter } from 'next/navigation'
 import { AudioLines, MessagesSquare } from 'lucide-react'
 import { ChatPanel } from '@/components/chat/chat-panel'
 import { SfxPanel } from '@/components/sfx/sfx-panel'
+import { api } from '@/lib/api'
 import { useChatChannels } from '@/lib/chat'
 import { cn } from '@/lib/utils'
 import { ViewButtons } from '@/components/dock/view-buttons'
@@ -93,6 +94,17 @@ export function Dock() {
   // Its own full page is open: no need for it here too.
   const onChatPage = pathname.startsWith('/chat')
   const onSfxPage = pathname.startsWith('/sfx')
+  // Opened from inside a project, chat goes to that project's own
+  // conversation (fork); anywhere else, to the last one open.
+  const projectId = /^\/projects\/([^/]+)/.exec(pathname)?.[1]
+  const openChat = (patch: Partial<DockState>) => {
+    setChat(patch)
+    if (!projectId) return
+    api
+      .get<{ id: string }>(`/projects/${projectId}/chat`)
+      .then((r) => setChat({ chat: r.id }))
+      .catch(() => {})
+  }
   if (!chat || !sfx) return null
 
   const tabs: { n: Name; label: string; icon: React.ReactNode; badge?: React.ReactNode; state: DockState }[] = []
@@ -127,13 +139,13 @@ export function Dock() {
                 if (!d?.moved) return
                 const m = MINI[t.n]
                 const rect = fit({ x: e.clientX - m.w / 2, y: e.clientY - 16, w: m.w, h: m.h })
-                ;(t.n === 'chat' ? setChat : setSfx)({ mode: 'window', rect })
+                ;(t.n === 'chat' ? openChat : setSfx)({ mode: 'window', rect })
               }}
               onClick={() => {
                 // A drag already opened it as a window: the click that ends it does nothing.
                 const dragged = tabDrag.current?.moved
                 tabDrag.current = null
-                if (!dragged) (t.n === 'chat' ? setChat : setSfx)({ mode: 'mini' })
+                if (!dragged) (t.n === 'chat' ? openChat : setSfx)({ mode: 'mini' })
               }}
               className="inline-flex items-center gap-1.5 rounded-full border border-border bg-bg-elevated/95 px-3 py-1.5 text-xs font-medium text-text-primary shadow-lg backdrop-blur hover:bg-bg-hover"
             >
