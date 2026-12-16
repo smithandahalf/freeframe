@@ -109,7 +109,7 @@ def continuity_table(body: dict, title: str, ordered_rows: list[dict], reel_at=N
             label += f" (replaces {r['replaces']})"
         s0, s1 = r.get("start"), r.get("end")
         t.rows.append([
-            r.get("number") or "", r.get("heading") or "", r.get("dn") or "",
+            e.get("number") or r.get("number") or "", e.get("heading") or r.get("heading") or "", e.get("dn") or r.get("dn") or "",
             e.get("summary") or r.get("summary") or r.get("action") or "", e.get("story_day") or "",
             _eighths(r.get("eighths") or 0), (reel_at(s0) if reel_at and s0 is not None else "") or "",
             tc(start + round(s0 * fps), fps) if s0 is not None and imp else "",

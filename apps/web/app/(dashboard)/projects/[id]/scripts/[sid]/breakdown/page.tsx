@@ -65,24 +65,35 @@ export default function BreakdownPage({ params }: { params: Promise<{ id: string
           </Link>
           <div className="flex-1" />
           {canEdit && data?.ai && (
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={busy}
-              onClick={async () => {
-                setBusy(true)
-                setNote(null)
-                try {
-                  await mutate(await api.post<Breakdown>(`${key}/summaries`, {}), { revalidate: false })
-                } catch (err) {
-                  setNote(err instanceof ApiError ? err.detail : "Couldn't write the summaries")
-                } finally {
-                  setBusy(false)
-                }
-              }}
-            >
-              {busy ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Sparkles className="mr-1.5 h-3.5 w-3.5" />} Write missing summaries
-            </Button>
+            <>
+              {(['missing', 'rewrite'] as const).map((mode) => (
+                <Button
+                  key={mode}
+                  variant="secondary"
+                  size="sm"
+                  disabled={busy}
+                  title={mode === 'rewrite' ? "Claude writes its summaries again; ones you typed stay" : undefined}
+                  onClick={async () => {
+                    setBusy(true)
+                    setNote(null)
+                    try {
+                      const res = await api.post<Breakdown>(`${key}/summaries`, { rewrite: mode === 'rewrite' })
+                      const before = rows.filter((r) => r.edit.summary).length
+                      const after = res.rows.filter((r) => r.edit.summary).length
+                      await mutate(res, { revalidate: false })
+                      if (mode === 'missing') setNote(after > before ? `Wrote ${after - before} summaries.` : 'Claude wrote none: every scene with text has one already, or the script has no scene text.')
+                    } catch (err) {
+                      setNote(err instanceof ApiError ? err.detail : "Couldn't write the summaries")
+                    } finally {
+                      setBusy(false)
+                    }
+                  }}
+                >
+                  {busy ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Sparkles className="mr-1.5 h-3.5 w-3.5" />}
+                  {mode === 'missing' ? 'Write missing summaries' : 'Rewrite summaries'}
+                </Button>
+              ))}
+            </>
           )}
         </div>
         <h1 className="text-lg font-semibold text-text-primary">Breakdown</h1>

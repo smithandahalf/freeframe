@@ -57,11 +57,11 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
   const viewer = `/projects/${projectId}/assets/${assetId}`
 
   const [placedBy, setPlacedBy] = React.useState<string | null>(null)
-  const build = async () => {
+  const build = async (rewrite = false) => {
     setBusy(true)
     setError(null)
     try {
-      const res = await api.post<Doc & { placed_by?: { clip_naming?: string | null; clip_share?: number } }>(`/assets/${assetId}/continuity/build`, { summaries: withAi })
+      const res = await api.post<Doc & { placed_by?: { clip_naming?: string | null; clip_share?: number } }>(`/assets/${assetId}/continuity/build`, { summaries: withAi || rewrite, rewrite })
       const pb = res.placed_by
       setPlacedBy(
         pb?.clip_naming
@@ -79,7 +79,17 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
   }
   const [look, setLook] = React.useState<Row | null>(null)
   const playable = (doc?.rows ?? []).filter((r) => r.start !== null).sort((a, b) => (a.start ?? 0) - (b.start ?? 0))
-  const edit = async (row: Row, change: Partial<Row['edit']>) => {
+  const edit = async (row: Row, change: Partial<Row['edit']> & { number?: string; heading?: string }) => {
+    // A scene of the cut's own keeps its words on the group (fork).
+    if (row.group) {
+      try {
+        await api.patch(`/assets/${assetId}/continuity/groups/${row.group}`, change)
+      } catch (err) {
+        setError(err instanceof ApiError ? err.detail : "Couldn't save that")
+      }
+      void mutate()
+      return
+    }
     void mutate(
       (cur) => cur && { ...cur, rows: cur.rows.map((r) => (r.key === row.key ? { ...r, edit: { ...r.edit, ...change } } : r)) },
       { revalidate: false },
@@ -140,7 +150,18 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
                   AI summaries
                 </label>
               )}
-              <Button size="sm" onClick={build} disabled={busy}>
+              {doc.ai && doc.rows.length > 0 && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={busy}
+                  title="Claude writes every scene's summary again, from the script, what's said in the cut, its clip names and your notes. Summaries you typed stay."
+                  onClick={() => void build(true)}
+                >
+                  Rewrite summaries
+                </Button>
+              )}
+              <Button size="sm" onClick={() => void build()} disabled={busy}>
                 {busy ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Sparkles className="mr-1.5 h-3.5 w-3.5" />}
                 {busy ? 'Building…' : doc.rows.length ? 'Rebuild' : 'Build continuity'}
               </Button>
@@ -193,6 +214,22 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
             edit={edit}
             thumb={doc.version_id ? (t) => <VfxThumb assetId={assetId} versionId={doc.version_id ?? undefined} seconds={t} className="h-full w-full" /> : undefined}
             onPlay={doc.version_id ? (r) => setLook(r) : undefined}
+            onCombine={async (keys) => {
+              try {
+                await api.post(`/assets/${assetId}/continuity/groups`, { keys })
+              } catch (err) {
+                setError(err instanceof ApiError ? err.detail : "Couldn't combine those")
+              }
+              void mutate()
+            }}
+            onUncombine={async (id) => {
+              try {
+                await api.delete(`/assets/${assetId}/continuity/groups/${id}`)
+              } catch (err) {
+                setError(err instanceof ApiError ? err.detail : "Couldn't uncombine that")
+              }
+              void mutate()
+            }}
           />
         )}
         {look && look.start !== null && doc?.version_id && (

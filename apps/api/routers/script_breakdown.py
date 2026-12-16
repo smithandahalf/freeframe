@@ -91,32 +91,38 @@ def _save(db: Session, project_id: uuid.UUID, script_id: uuid.UUID, changes: dic
 def edit_scene(project_id: uuid.UUID, script_id: uuid.UUID, body: SceneEdit, db: Session = Depends(get_db),
                current_user: User = Depends(get_current_user)):
     require_project_role(db, project_id, current_user, ProjectRole.editor)
-    doc = _save(db, project_id, script_id, {body.key: {f: getattr(body, f) for f in EDIT_FIELDS}})
+    change = {f: getattr(body, f) for f in EDIT_FIELDS}
+    if body.summary is not None:
+        change["summary_by"] = ""  # typed: Rewrite leaves it alone
+    doc = _save(db, project_id, script_id, {body.key: change})
     return {"edit": (doc.edits or {}).get(body.key, {})}
 
 
+class SummariesRequest(BaseModel):
+    #: Write Claude's summaries again too (fork); typed ones stay.
+    rewrite: bool = False
+
+
 @router.post("/projects/{project_id}/scripts/{script_id}/breakdown/summaries")
-def write_summaries(project_id: uuid.UUID, script_id: uuid.UUID, db: Session = Depends(get_db),
-                    current_user: User = Depends(get_current_user)):
+def write_summaries(project_id: uuid.UUID, script_id: uuid.UUID, body: Optional[SummariesRequest] = None,
+                    db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     """One-line summaries for the scenes without one, written by Claude."""
     require_project_role(db, project_id, current_user, ProjectRole.editor)
+    body = body or SummariesRequest()
     if not ai.enabled():
         raise HTTPException(status_code=409, detail="The AI connection isn't set up on this server")
     name, scenes = _scenes(db, project_id, script_id)
     doc = _doc(db, project_id, script_id)
     have = (doc.edits or {}) if doc else {}
-    todo = [s for s in scenes if not have.get(s["key"], {}).get("summary") and s["text"]]
-    got: dict[str, dict] = {}
-    for i in range(0, len(todo), 80):
-        chunk = todo[i:i + 80]
-        try:
-            answer = ai.ask_json(continuity.SUMMARY_SYSTEM, "", continuity.summary_prompt(chunk), max_tokens=8000, timeout=180)
-        except ai.AiError as err:
-            raise HTTPException(status_code=502, detail=str(err))
-        for s in chunk:
-            line = (answer.get("summaries") or {}).get(s["key"])
-            if isinstance(line, str) and line.strip():
-                got[s["key"]] = {"summary": line.strip()[:300]}
+    todo = [s for s in scenes if (body.rewrite and have.get(s["key"], {}).get("summary_by") == "claude"
+                                  or not have.get(s["key"], {}).get("summary")) and s["text"]]
+    notes = {k: v for k, v in have.items() if isinstance(v, dict)}
+    try:
+        lines = continuity.write_summaries(todo, continuity.cut_context(todo, [], [], notes))
+    except ai.AiError as err:
+        raise HTTPException(status_code=502, detail=str(err))
+    # Marked as Claude's, so Rewrite can redo them and leave typed ones be.
+    got: dict[str, dict] = {k: {"summary": v, "summary_by": "claude"} for k, v in lines.items()}
     doc = _save(db, project_id, script_id, got) if got else doc
     return _body(name, scenes, doc)
 

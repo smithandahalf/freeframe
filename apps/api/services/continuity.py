@@ -52,6 +52,22 @@ def day_night(heading: str) -> str:
     return ""
 
 
+#: Capitals that start action, not names.
+_NOT_NAMES = {"A", "AN", "THE", "IT", "HE", "SHE", "WE", "THEY", "YOU", "I", "THIS", "THAT", "BANG", "BOOM", "SILENCE",
+              "BLACK", "LATER", "CONTINUOUS", "MOMENTS LATER", "THE END", "TITLE", "SUPER", "INSERT", "BACK TO SCENE"}
+
+
+def _likely_name(line: str) -> bool:
+    """A character cue, not a line of action in capitals: no full stop or
+    exclamation at the end, more than one letter, not "A …"."""
+    s = re.sub(r"\s*\(.*?\)\s*$", "", line.strip())  # (V.O.), (CONT'D)
+    if not s or s[-1] in ".!?,:;" or len(re.sub(r"[^A-Z]", "", s)) < 2:
+        return False
+    if s in _NOT_NAMES or (s.split()[0] in ("A", "AN") and len(s.split()) > 1):
+        return False
+    return True
+
+
 def breakdown(pages: list[str], script_name: str, script_index: int) -> list[dict]:
     """The scenes of one script, in order."""
     scenes: list[dict] = []
@@ -96,10 +112,10 @@ def breakdown(pages: list[str], script_name: str, script_index: int) -> list[dic
                 cur["blocks"].append({"character": name, "text": mc.group(2).strip()})
                 character = None
                 continue
-            if _is_cue(line):
+            if _is_cue(line) and _likely_name(line):
+                # Listed once it has dialogue (below): a line in capitals
+                # in the action ("A CRACK OF THUNDER.") isn't a character.
                 character = _display(line)
-                if character not in cur["characters"]:
-                    cur["characters"].append(character)
                 cur["blocks"].append({"character": character, "text": ""})
                 continue
             if character is not None:
@@ -112,6 +128,11 @@ def breakdown(pages: list[str], script_name: str, script_index: int) -> list[dic
     out = []
     for s in scenes:
         s["blocks"] = [b for b in s["blocks"] if b["text"]]
+        named = list(s["characters"])  # NAME: lines
+        for b in s["blocks"]:
+            if b["character"] not in named:
+                named.append(b["character"])
+        s["characters"] = named
         s["eighths"] = max(1, round(s["lines"] / LINES_PER_PAGE * 8))
         s["text"] = " ".join(s["text"])[:1500]
         s["key"] = f"{script_index}|{s['number'] or s['seq']}|{s['heading']}"
@@ -252,17 +273,78 @@ def build(scripts: list[dict], segments: list[dict], duration: float, clips: lis
 
 
 SUMMARY_SYSTEM = """You write an editor's continuity: one line per scene.
-For each scene, a single plain sentence, present tense, at most 18 words,
-saying what happens (who does what), not how it's shot. Use character names
-as written. No quotes from the dialogue unless essential.
-Answer JSON only: {"summaries": {"<key>": "<line>", ...}}"""
+Each scene comes numbered, with its heading, characters and script text, and
+when there's footage, what is said in the cut during it (the transcript, which
+wins over the script where they differ: lines get changed and cut), its clip
+names and the editor's notes. For each, a single plain sentence, present
+tense, at most 18 words, saying what happens in it (who does what), not how
+it's shot. Use character names as written. No quotes unless essential. Write
+only from this scene's own material; never carry events over from another.
+Answer JSON only: {"summaries": {"<number>": "<line>", ...}}"""
 
 
-def summary_prompt(rows: list[dict]) -> str:
+def summary_prompt(rows: list[dict], context: dict | None = None) -> str:
+    """Numbered (1…n): a scene's key has its heading in it, and a key copied
+    back by the model doesn't always match character for character."""
     parts = []
-    for r in rows:
-        parts.append(f"[{r['key']}] {r['heading']} | {', '.join(r['characters'])}\n{r['text'][:700]}")
+    for n, r in enumerate(rows, 1):
+        head = f"#{n} {r.get('number') or ''} {r['heading']}".strip()
+        who = ", ".join(r.get("characters") or [])
+        block = [head + (f" | {who}" if who else ""), "Script: " + (r.get("text") or "")[:2500]]
+        extra = (context or {}).get(r["key"]) or {}
+        if extra.get("said"):
+            block.append("In the cut: " + extra["said"][:1500])
+        if extra.get("clips"):
+            block.append("Clips: " + ", ".join(extra["clips"][:12]))
+        if extra.get("notes"):
+            block.append("Editor's notes: " + extra["notes"][:400])
+        parts.append("\n".join(block))
     return "\n\n".join(parts)
+
+
+def write_summaries(rows: list[dict], context: dict | None = None, chunk: int = 40) -> dict[str, str]:
+    """{key: one line} for these scenes, from Claude, chunk by chunk."""
+    from . import ai
+
+    out: dict[str, str] = {}
+    for i in range(0, len(rows), chunk):
+        part = rows[i:i + chunk]
+        answer = ai.ask_json(SUMMARY_SYSTEM, "", summary_prompt(part, context), max_tokens=8000, timeout=240)
+        got = answer.get("summaries") or {}
+        if isinstance(got, list):  # [{"n": 1, "summary": "..."}] now and then
+            got = {str(x.get("n") or x.get("number")): x.get("summary") or x.get("line") for x in got if isinstance(x, dict)}
+        for n, r in enumerate(part, 1):
+            line = got.get(str(n)) if isinstance(got, dict) else None
+            if line is None and isinstance(got, dict):
+                line = got.get(r["key"])  # an answer keyed the old way
+            if isinstance(line, str) and line.strip():
+                out[r["key"]] = line.strip()[:300]
+    return out
+
+
+def cut_context(rows: list[dict], segments: list[dict], clips: list[dict], notes: dict | None = None) -> dict:
+    """What the cut itself says about each placed scene: the transcript said
+    during it, its clip names, and the editor's notes."""
+    out: dict[str, dict] = {}
+    for r in rows:
+        a, b = r.get("start"), r.get("end")
+        c: dict = {}
+        if a is not None and b is not None:
+            said = [str(s.get("text") or "").strip() for s in segments
+                    if s.get("start") is not None and a - 0.5 <= float(s["start"]) < b]
+            c["said"] = " ".join(x for x in said if x)
+            names: list[str] = []
+            for k in clips or []:
+                mid = (k["a"] + k["b"]) / 2
+                if a <= mid < b and k.get("clip") and k["clip"] not in names:
+                    names.append(k["clip"])
+            c["clips"] = names
+        n = (notes or {}).get(r["key"]) or {}
+        if n.get("notes"):
+            c["notes"] = n["notes"]
+        if c:
+            out[r["key"]] = c
+    return out
 
 
 # ── Scenes from clip names (fork) ──────────────────────────────────────────
@@ -353,3 +435,39 @@ def place_by_clips(events: list[dict], scenes: list[dict], pattern: str) -> dict
         keep = [p for p in parts[si] if p["end"] - p["start"] >= 1.0] or parts[si][:1]
         parts[si] = keep
     return parts
+
+
+# ── Scenes of the cut's own (fork) ─────────────────────────────────────────
+
+#: Where a continuity keeps rows combined into scenes, in its edits.
+GROUPS_KEY = "@groups"
+
+
+def combine(ordered_rows: list[dict], groups: list[dict]) -> list[dict]:
+    """Rows in cut order, each group of rows combined into one scene where
+    they still play one after another (a rebuild can split them up: then
+    they show as they are)."""
+    out = list(ordered_rows)
+    for g in groups or []:
+        keys = list(g.get("keys") or [])
+        at = [i for i, r in enumerate(out) if r.get("key") in keys]
+        if len(at) < 2 or len(at) != len(keys) or at != list(range(at[0], at[0] + len(at))):
+            continue
+        members = out[at[0]:at[-1] + 1]
+        starts = [m["start"] for m in members if m.get("start") is not None]
+        ends = [m["end"] for m in members if m.get("end") is not None]
+        dns = list(dict.fromkeys(m.get("dn") or "" for m in members if m.get("dn")))
+        chars = list(dict.fromkeys(c for m in members for c in (m.get("characters") or [])))
+        row = {
+            "key": f"grp:{g['id']}", "group": g["id"], "script": members[0].get("script"), "script_index": 0,
+            "seq": members[0].get("seq"), "number": g.get("number") or "",
+            "heading": g.get("heading") or " / ".join(dict.fromkeys(m.get("heading") or "" for m in members)),
+            "dn": "/".join(dns), "page": members[0].get("page"),
+            "eighths": sum(int(m.get("eighths") or 0) for m in members), "characters": chars, "action": "",
+            "summary": "", "status": "in_cut", "replaces": None,
+            "start": min(starts) if starts else None, "end": max(ends) if ends else None,
+            "edit": {k: g[k] for k in ("summary", "story_day", "notes") if g.get(k)},
+            "members": [{"key": m["key"], "number": m.get("number") or "", "heading": m.get("heading") or ""} for m in members],
+        }
+        out[at[0]:at[-1] + 1] = [row]
+    return out
