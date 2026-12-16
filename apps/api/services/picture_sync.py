@@ -115,3 +115,14 @@ def timeline_base(start_tc: Optional[str], file_fps: Optional[float], aaf_start:
         if f is not None and abs(f - aaf_start) <= (aaf_fps or 24) * 10:
             return f, float(file_fps)
     return int(aaf_start or 0), float(aaf_fps or 24)
+
+
+def stream_frames(shift: float | None, fps: float) -> int:
+    """Frames the stream puts the picture later than the file, as a player
+    sampling half a frame in sees it: a frame starting after that half
+    shows the one before."""
+    import math
+
+    if not shift or shift <= 0:
+        return 0
+    return max(0, math.ceil(shift * (fps or 24) - 0.5 - 1e-6))

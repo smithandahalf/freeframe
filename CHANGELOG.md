@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (picture sync)
+
+- Picture sync counts what the browser shows: the uploaded file's own sync, plus how far the playing stream puts the picture after its start (read from the stream's first segment). An encoder's picture delay or sound that starts first made the picture play late although the file was in sync, so the check read "in sync" while the picture played 2 frames late. Hovering the sync line shows both parts.
+
 ### Added (sound effects)
 
 - Right-click a category in the sidebar to remove it from every sound that has it, or remove it and let Claude categorise those sounds. A removed category stays removed when the library is scanned again.
