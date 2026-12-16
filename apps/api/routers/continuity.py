@@ -128,6 +128,8 @@ def _cut_clips(db: Session, asset) -> list[dict]:
 
 class BuildRequest(BaseModel):
     summaries: bool = True
+    #: Write every scene's summary again (fork): ones typed by hand stay.
+    rewrite: bool = False
 
 
 @router.post("/assets/{asset_id}/continuity/build")
@@ -160,21 +162,19 @@ def build_continuity(
     if not isinstance(doc, ContinuityDoc):
         doc = None
     before = {r["key"]: r for r in (doc.rows if doc else [])}
-    for r in rows:
-        if before.get(r["key"], {}).get("summary"):
-            r["summary"] = before[r["key"]]["summary"]
+    if not body.rewrite:
+        for r in rows:
+            if before.get(r["key"], {}).get("summary"):
+                r["summary"] = before[r["key"]]["summary"]
     if body.summaries and ai.enabled():
         todo = [r for r in rows if not r.get("summary") and r["text"] and not r.get("of")]
-        for i in range(0, len(todo), 80):
-            chunk = todo[i:i + 80]
-            try:
-                answer = ai.ask_json(continuity.SUMMARY_SYSTEM, "", continuity.summary_prompt(chunk), max_tokens=8000, timeout=180)
-            except ai.AiError as err:
-                raise HTTPException(status_code=502, detail=str(err))
-            got = answer.get("summaries") or {}
-            for r in chunk:
-                if isinstance(got.get(r["key"]), str):
-                    r["summary"] = got[r["key"]].strip()[:300]
+        # The cut's own words, clips and notes for each scene, with the script.
+        context = continuity.cut_context(rows, segments, _cut_clips(db, asset), (doc.edits or {}) if doc else {})
+        try:
+            for k, line in continuity.write_summaries(todo, context).items():
+                next(r for r in rows if r["key"] == k)["summary"] = line
+        except ai.AiError as err:
+            raise HTTPException(status_code=502, detail=str(err))
     # A scene's later parts say what its first does.
     firsts = {r["key"]: r for r in rows if not r.get("of")}
     for r in rows:

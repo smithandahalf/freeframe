@@ -57,11 +57,11 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
   const viewer = `/projects/${projectId}/assets/${assetId}`
 
   const [placedBy, setPlacedBy] = React.useState<string | null>(null)
-  const build = async () => {
+  const build = async (rewrite = false) => {
     setBusy(true)
     setError(null)
     try {
-      const res = await api.post<Doc & { placed_by?: { clip_naming?: string | null; clip_share?: number } }>(`/assets/${assetId}/continuity/build`, { summaries: withAi })
+      const res = await api.post<Doc & { placed_by?: { clip_naming?: string | null; clip_share?: number } }>(`/assets/${assetId}/continuity/build`, { summaries: withAi || rewrite, rewrite })
       const pb = res.placed_by
       setPlacedBy(
         pb?.clip_naming
@@ -150,7 +150,18 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
                   AI summaries
                 </label>
               )}
-              <Button size="sm" onClick={build} disabled={busy}>
+              {doc.ai && doc.rows.length > 0 && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={busy}
+                  title="Claude writes every scene's summary again, from the script, what's said in the cut, its clip names and your notes. Summaries you typed stay."
+                  onClick={() => void build(true)}
+                >
+                  Rewrite summaries
+                </Button>
+              )}
+              <Button size="sm" onClick={() => void build()} disabled={busy}>
                 {busy ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Sparkles className="mr-1.5 h-3.5 w-3.5" />}
                 {busy ? 'Building…' : doc.rows.length ? 'Rebuild' : 'Build continuity'}
               </Button>
