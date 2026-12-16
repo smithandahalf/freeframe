@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (trackers)
+
+- Picture sync has its own page for any cut (Tools › Picture sync, the viewer's VFX panel, or the VFX tracker): its sync line with Check again and Set by hand, and every picture cut in the AAF, each opening in the quick look with the frames either side, to see whether it lands and nudge it.
+- Compare with…: each cut's changes and picture change list compare it with the version below it in its stack by default; any other cut of the project can be chosen instead, or nothing. Separate cuts are no longer compared with whatever was imported before them (needs the database update).
+
+### Fixed (AAF import)
+
+- Tracks the AAF doesn't name read as V1, A1, A2 (Avid's track numbers, or their order), not V9, A10, A11.
+
 ### Changed (trackers)
 
 - The VFX tracker's and cue sheet's buttons sit on the title's line, to its right, and wrap onto right-aligned lines of their own on a narrow window, instead of leaving one button alone on a line above the title.

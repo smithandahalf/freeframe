@@ -222,19 +222,68 @@ def _latest_snapshot(db: Session, asset_id: uuid.UUID) -> Optional[EditImportSna
 
 
 def _snapshot_before(db: Session, snap: EditImportSnapshot) -> Optional[EditImportSnapshot]:
-    """The cut imported before this one in the project (its video still there)."""
+    """The cut this one is compared with (fork): the one chosen for it, or
+    "none"; else the version below it in its own stack that has an AAF.
+    A separate cut isn't compared with anything unless one is chosen."""
+    choice = getattr(snap, "compare_to", None)
+    if choice == "none":
+        return None
+    if choice:
+        try:
+            other = (
+                db.query(EditImportSnapshot)
+                .join(Asset, Asset.id == EditImportSnapshot.asset_id)
+                .filter(EditImportSnapshot.id == uuid.UUID(str(choice)), Asset.deleted_at.is_(None))
+                .first()
+            )
+        except ValueError:
+            other = None
+        if isinstance(other, EditImportSnapshot) and other.id != snap.id:
+            return other
+    if snap.version_id is not None:
+        mine = db.query(AssetVersion).filter(AssetVersion.id == snap.version_id).first()
+        if isinstance(mine, AssetVersion):
+            return (
+                db.query(EditImportSnapshot)
+                .join(AssetVersion, AssetVersion.id == EditImportSnapshot.version_id)
+                .filter(
+                    EditImportSnapshot.asset_id == snap.asset_id,
+                    EditImportSnapshot.id != snap.id,
+                    AssetVersion.deleted_at.is_(None),
+                    AssetVersion.version_number < mine.version_number,
+                )
+                .order_by(AssetVersion.version_number.desc(), EditImportSnapshot.created_at.desc())
+                .first()
+            )
+    # An import from before versions were recorded: the one before it on
+    # the same cut.
     return (
         db.query(EditImportSnapshot)
-        .join(Asset, Asset.id == EditImportSnapshot.asset_id)
         .filter(
-            EditImportSnapshot.project_id == snap.project_id,
+            EditImportSnapshot.asset_id == snap.asset_id,
             EditImportSnapshot.id != snap.id,
             EditImportSnapshot.created_at < snap.created_at,
-            Asset.deleted_at.is_(None),
         )
         .order_by(EditImportSnapshot.created_at.desc())
         .first()
     )
+
+
+def _compare_info(db: Session, snap: Optional[EditImportSnapshot]) -> Optional[dict]:
+    """For the Compare with… picker (fork): this cut, what it's compared
+    with now, and whether that was chosen."""
+    if not isinstance(snap, EditImportSnapshot):
+        return None
+    try:
+        prev = _snapshot_before(db, snap)
+    except Exception:  # noqa: BLE001
+        prev = None
+    choice = getattr(snap, "compare_to", None) or ""
+    return {
+        "snapshot_id": str(snap.id),
+        "to": str(prev.id) if isinstance(prev, EditImportSnapshot) else None,
+        "mode": "none" if choice == "none" else ("chosen" if choice else "auto"),
+    }
 
 
 def _snap_shots(snap) -> list[dict]:
@@ -658,6 +707,7 @@ def cue_payload(db: Session, asset: Asset) -> dict:
         "cues": _cue_rows(db, asset) if imp else [],
         "hidden": _hidden_in(db, asset, imp) if imp else [],
         "changes": _changes(db, _latest_snapshot(db, asset.id), "music") if imp else None,
+        "compare": _compare_info(db, _latest_snapshot(db, asset.id)) if imp else None,
     }
 
 
@@ -898,6 +948,7 @@ def vfx_payload(db: Session, asset: Asset) -> dict:
             pass
     return {"import": _summary(imp), "shots": rows, "columns": columns, "handles": handles,
             "changes": _changes(db, _latest_snapshot(db, asset.id), "vfx"),
+            "compare": _compare_info(db, _latest_snapshot(db, asset.id)),
             "previews": vfx_previews.public_state(asset.id), "has_picture": has_picture}
 
 
@@ -1163,6 +1214,7 @@ def history_vfx_payload(db: Session, snap: EditImportSnapshot, asset: Asset) -> 
         "columns": list(settings_row.columns or []) if settings_row else [],
         "handles": settings_row.handles if settings_row else 8,
         "changes": _changes(db, snap, "vfx"),
+        "compare": _compare_info(db, snap),
     }
 
 
@@ -1195,6 +1247,7 @@ def history_cue_payload(db: Session, snap: EditImportSnapshot, asset: Asset) -> 
         "cues": rows,
         "hidden": [],
         "changes": _changes(db, snap, "music"),
+        "compare": _compare_info(db, snap),
     }
 
 
@@ -1396,6 +1449,37 @@ def check_history_picture_sync(snapshot_id: uuid.UUID, db: Session = Depends(get
     _asset(db, asset.id, current_user, editor=True)
     picture_sync.queue(snap.id, force=True)
     return _sync_payload(snap)
+
+
+class SnapshotCompare(BaseModel):
+    #: Another cut's snapshot id; "none" for no comparison; null for the
+    #: default (the version below in its stack).
+    to: Optional[str] = None
+
+
+@router.put("/edit-history/{snapshot_id}/compare")
+def set_history_compare(
+    snapshot_id: uuid.UUID,
+    body: SnapshotCompare,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """What this cut is compared with (fork), for its changes and picture
+    change list."""
+    snap, asset = _snapshot(db, snapshot_id, current_user)
+    _asset(db, asset.id, current_user, editor=True)
+    to = (body.to or "").strip()
+    if to and to != "none":
+        try:
+            other_id = uuid.UUID(to)
+        except ValueError:
+            raise HTTPException(status_code=422, detail="Not a cut")
+        other = db.query(EditImportSnapshot).filter(EditImportSnapshot.id == other_id).first()
+        if not isinstance(other, EditImportSnapshot) or other.project_id != snap.project_id or other.id == snap.id:
+            raise HTTPException(status_code=400, detail="Pick another cut of this project")
+    snap.compare_to = to or None
+    db.commit()
+    return _compare_info(db, snap)
 
 
 class SnapshotVersion(BaseModel):

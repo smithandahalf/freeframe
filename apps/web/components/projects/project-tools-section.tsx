@@ -8,7 +8,7 @@
 import * as React from 'react'
 import Link from 'next/link'
 import useSWR from 'swr'
-import { Check, ChevronDown, Clapperboard, Film, FileText, Link2, ListOrdered, Mic, Music, Sparkles, ScanEye } from 'lucide-react'
+import { Check, ChevronDown, Clapperboard, Film, FileText, Link2, ListOrdered, Mic, Music, Sparkles, ScanEye, ScanLine } from 'lucide-react'
 import { api } from '@/lib/api'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { cn } from '@/lib/utils'
@@ -78,6 +78,12 @@ export function ProjectToolsSection({ projectId, canEdit, menu = false }: { proj
       label: 'Conform check',
       hint: latest ? undefined : 'Import an AAF on a cut first',
       icon: ScanEye,
+    },
+    {
+      href: latest ? `${base}/assets/${latest.asset_id}/sync` : null,
+      label: 'Picture sync',
+      hint: latest ? undefined : 'Import an AAF on a cut first',
+      icon: ScanLine,
     },
     { href: `${base}/titles`, label: 'Titles & credits', icon: Clapperboard },
     { href: `${base}/scripts`, label: scripts?.length ? `Scripts (${scripts.length})` : 'Scripts', icon: FileText },
