@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (trackers)
+
+- The VFX tracker's and cue sheet's buttons sit on the title's line, to its right, and wrap onto right-aligned lines of their own on a narrow window, instead of leaving one button alone on a line above the title.
+
+### Fixed (picture sync)
+
+- Picture sync counts what the browser shows: the uploaded file's own sync, plus how far the playing stream puts the picture after its start (read from the stream's first segment). An encoder's picture delay or sound that starts first made the picture play late although the file was in sync, so the check read "in sync" while the picture played 2 frames late. Hovering the sync line shows both parts.
 ### Fixed (stacks)
 
 - Unstacking a version left it, or the stack it came from, with no current AAF, so its viewer and trackers asked for one again. Each now takes the AAF of its newest video that has one, from its own history (with its picture sync and cue sheet).

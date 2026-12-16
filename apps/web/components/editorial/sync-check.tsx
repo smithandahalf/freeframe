@@ -21,6 +21,9 @@ type SyncStatus = {
   agreed?: number
   error?: string
   frame_offset?: number | null
+  /** The uploaded file's own sync, and what the playing stream adds (fork). */
+  file_frames?: number
+  stream_frames?: number
 }
 
 export function PictureSync({
@@ -91,7 +94,10 @@ export function PictureSync({
       <span
         title={
           data?.checked
-            ? `${data.agreed} of ${data.checked} picture cuts agreed`
+            ? `${data.agreed} of ${data.checked} picture cuts agreed` +
+              (data.file_frames !== undefined
+                ? `. The uploaded file: ${data.file_frames} frame${Math.abs(data.file_frames) === 1 ? '' : 's'}; the stream that plays adds ${data.stream_frames ?? 0}.`
+                : '')
             : data?.error || 'Found by looking where the picture cuts at each cut in the AAF'
         }
       >

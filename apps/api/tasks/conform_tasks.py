@@ -206,6 +206,52 @@ def hls_playlist(prefix: str, folder: str) -> tuple[str, float] | None:
         return None
 
 
+def stream_shift(prefix: str) -> float | None:
+    """How far the picture starts after the start of the stream browsers
+    play (seconds), from its first segment (fork). Players count time from
+    the stream's first sample, audio or picture; an encoder that delays the
+    picture (B-frames) or sound that starts first puts every frame that much
+    later on screen than in the uploaded file."""
+    import posixpath
+
+    from ..config import settings
+    from ..services.s3_service import generate_internal_presigned_get_url, get_s3_client
+
+    s3 = get_s3_client()
+
+    def text(key: str) -> str:
+        return s3.get_object(Bucket=settings.s3_bucket, Key=key)["Body"].read().decode("utf-8")
+
+    try:
+        master = text(f"{prefix}/master.m3u8")
+        variants = [ln.strip() for ln in master.splitlines() if ln.strip() and not ln.startswith("#")]
+        if not variants:
+            return None
+        vkey = posixpath.normpath(f"{prefix}/{variants[0]}")
+        segs = [ln.strip() for ln in text(vkey).splitlines() if ln.strip() and not ln.startswith("#")]
+        if not segs:
+            return None
+        url = generate_internal_presigned_get_url(posixpath.normpath(f"{posixpath.dirname(vkey)}/{segs[0]}"), expires_in=600)
+        out = subprocess.run(
+            ["ffprobe", "-v", "error", *upload_input_args(), "-show_entries", "stream=codec_type,start_time",
+             "-of", "csv=p=0", url],
+            check=True, capture_output=True, timeout=60, text=True,
+        ).stdout
+        starts: dict[str, float] = {}
+        for line in out.splitlines():
+            kind, _, t = line.partition(",")
+            try:
+                starts.setdefault(kind.strip(), float(t))
+            except ValueError:
+                continue
+        if "video" not in starts:
+            return None
+        return max(0.0, starts["video"] - min(starts.values()))
+    except Exception as exc:  # noqa: BLE001 - the file alone, then
+        log.info("Picture sync: couldn't read the stream's start (%s)", exc)
+        return None
+
+
 @celery_app.task(name="conform.picture_sync")
 def picture_sync(snapshot_id: str, force: bool = False) -> None:
     """Find one cut's picture sync from its video (fork, services/picture_sync)
@@ -270,6 +316,12 @@ def picture_sync(snapshot_id: str, force: bool = False) -> None:
                 if x is not None:
                     votes.append(x)
         frames, checked, agreed = ps.decide(votes)
+        # What the browser shows: the file's sync, plus how late the stream
+        # puts the picture (the trackers look half a frame into a frame).
+        shift = stream_shift(mf.s3_key_processed) if mf.s3_key_processed else None
+        stream = ps.stream_frames(shift, vfps)
+        if frames is not None:
+            frames += stream
         db.refresh(snap)
         if frames is None:
             ps.set_status(snapshot_id, state="unsure", checked=checked, agreed=agreed)
@@ -283,7 +335,8 @@ def picture_sync(snapshot_id: str, force: bool = False) -> None:
             if isinstance(latest, EditImportSnapshot) and latest.id == snap.id and isinstance(imp, EditImport):
                 imp.frame_offset = frames
             db.commit()
-        ps.set_status(snapshot_id, state="done", frames=frames, checked=checked, agreed=agreed)
+        ps.set_status(snapshot_id, state="done", frames=frames, checked=checked, agreed=agreed,
+                      file_frames=frames - stream, stream_frames=stream)
     except Exception as exc:  # noqa: BLE001
         log.exception("Picture sync check failed")
         db.rollback()

@@ -58,3 +58,11 @@ def test_unchecked_cuts_are_queued_a_few_at_a_time(monkeypatch):
     monkeypatch.setattr(ps, "queue", lambda sid, force=False: queued.append(sid))
     assert conform_tasks.picture_sync_unchecked(limit=3) == 3
     assert queued == [ids[0], ids[2], ids[3]]
+
+
+def test_the_streams_own_delay_counts_as_the_browser_sees_it():
+    assert ps.stream_frames(None, 24) == 0
+    assert ps.stream_frames(0.0, 24) == 0
+    assert ps.stream_frames(0.0213, 24) == 1  # AAC priming, half a frame: the frame before shows
+    assert ps.stream_frames(0.0833, 24) == 2  # two B-frames of delay
+    assert ps.stream_frames(0.01, 24) == 0
