@@ -36,7 +36,7 @@ import { PreviewPrep, PreviewProgress } from '@/components/editorial/vfx-preview
 import { PullsDialog } from '@/components/editorial/pulls-dialog'
 import { PresenceBar } from '@/components/shared/presence-bar'
 import { useCollab } from '@/lib/collab'
-import { ChangeBadge, ChangesSummary, CutPicker, OlderCutBanner, passesChange } from '@/components/editorial/cut-history'
+import { ChangeBadge, ChangesSummary, CutPicker, NewerVideoBanner, OlderCutBanner, passesChange, useLiveCutRedirect } from '@/components/editorial/cut-history'
 import type { ChangeKind } from '@/lib/edit-history'
 import type { VfxList } from '@/lib/vfx'
 import { cn } from '@/lib/utils'
@@ -76,6 +76,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
   const { data: members } = useSWR<Member[]>(`/projects/${projectId}/members`, (k: string) => api.get<Member[]>(k))
   const role = effectiveProjectRole(members?.find((m) => m.user_id === user?.id)?.role, isSuperAdmin) ?? 'viewer'
   const cutId = useSearchParams().get('cut')
+  useLiveCutRedirect(projectId, cutId, 'vfx')
   const canEdit = (role === 'owner' || role === 'editor') && !cutId
   const { list: currentList, mutate, isLoading: loadingCurrent } = useVfx(assetId)
   const { data: older, isLoading: loadingOlder, mutate: mutateOlder } = useSWR<VfxList>(cutId ? `/edit-history/${cutId}/vfx` : null, (k: string) => api.get<VfxList>(k))
@@ -83,7 +84,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
   const isLoading = cutId ? loadingOlder : loadingCurrent
   // Stills and playback come from the cut's own video and version.
   const mediaAsset = cutId ? older?.cut?.asset_id ?? assetId : assetId
-  const mediaVersion = cutId ? older?.cut?.version_id ?? undefined : asset?.latest_version?.id
+  const mediaVersion = cutId ? older?.cut?.version_id ?? undefined : list?.import?.newer_video_without_aaf ? list.import.version_id : asset?.latest_version?.id
   const [changeFilter, setChangeFilter] = React.useState<ChangeKind | 'changed' | null>(null)
   const changes = list?.changes
   const [reel, setReel] = React.useState<number | 'all'>('all')
@@ -497,6 +498,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
         )}
         {error && <p className="mt-3 text-sm text-status-error print:hidden">{error}</p>}
         {cutId && list?.cut && <OlderCutBanner cut={list.cut} currentHref={`/projects/${projectId}/assets/${assetId}/vfx`} canEdit={role === 'owner' || role === 'editor'} />}
+        {!cutId && <NewerVideoBanner imp={list?.import} />}
         {imp && (
           <ChangesSummary changes={changes} fps={fps} noun={['shot', 'shots']} filter={changeFilter} onFilter={setChangeFilter} listHref={`/projects/${projectId}/assets/${assetId}/changes`} />
         )}

@@ -51,3 +51,25 @@ def test_a_version_from_another_stack_is_refused(client, mock_db, auth_headers):
         resp = client.put(f"/edit-history/{snap.id}/version", headers=auth_headers, json={"version_id": str(uuid.uuid4())})
     assert resp.status_code == 400
     assert snap.version_id is None and snap.frame_offset == 3
+
+
+def test_a_newer_video_without_its_aaf_is_reported():
+    from unittest.mock import MagicMock
+
+    from apps.api.models.editorial import EditImport
+
+    imp = EditImport(asset_id=A, project_id=P)
+    v2 = AssetVersion(id=uuid.uuid4(), asset_id=A, version_number=2)
+    v3 = AssetVersion(id=uuid.uuid4(), asset_id=A, version_number=3)
+    snap = EditImportSnapshot(id=uuid.uuid4(), asset_id=A, version_id=v2.id)
+    db = MagicMock()
+    db.query.return_value.filter.return_value.order_by.return_value.first.return_value = v3
+    db.query.return_value.filter.return_value.first.return_value = v2
+    with patch("sqlalchemy.orm.object_session", return_value=db), patch.object(ed, "_latest_snapshot", return_value=snap):
+        out = ed._aaf_video(imp)
+    assert out["newer_video_without_aaf"] is True
+    assert out["version_number"] == 2 and out["newest_version_number"] == 3
+    db.query.return_value.filter.return_value.order_by.return_value.first.return_value = v2
+    with patch("sqlalchemy.orm.object_session", return_value=db), patch.object(ed, "_latest_snapshot", return_value=snap):
+        assert ed._aaf_video(imp)["newer_video_without_aaf"] is False
+    assert ed._aaf_video(imp) == {}  # not in a session: nothing extra

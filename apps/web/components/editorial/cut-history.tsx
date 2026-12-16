@@ -17,6 +17,22 @@ import { duration } from '@/lib/cue-sheet'
 import { cn } from '@/lib/utils'
 
 /** Which cut the tracker shows: this video's latest import, or an older one. */
+/**
+ * A link to a cut that is its video's newest AAF (fork) opens that video's
+ * own tracker, live, rather than a read-only copy on another video's page.
+ */
+export function useLiveCutRedirect(projectId: string, cutId: string | null, page: string) {
+  const cuts = useEditHistory(projectId)
+  const router = useRouter()
+  React.useEffect(() => {
+    if (!cutId || !cuts) return
+    const c = cuts.find((x) => x.id === cutId)
+    if (!c) return
+    const newest = cuts.find((x) => x.asset_id === c.asset_id)
+    if (newest?.id === c.id) router.replace(`/projects/${projectId}/assets/${c.asset_id}/${page}`)
+  }, [cutId, cuts, page, projectId, router])
+}
+
 export function CutPicker({
   projectId,
   assetId,
@@ -46,8 +62,14 @@ export function CutPicker({
   // The newest import of this video is "current"; everything else is history.
   const current = cuts.find((c) => c.asset_id === assetId)
   const chosen = selected ? cuts.find((c) => c.id === selected) : current
+  // Each video's newest AAF is that video's own, live tracker: go there.
+  // Only an older AAF of the same video (a stack) opens read-only.
+  const newestOf = new Map<string, string>()
+  for (const c of cuts) if (!newestOf.has(c.asset_id)) newestOf.set(c.asset_id, c.id)
   const href = (c: CutInfo) =>
-    c.id === current?.id ? `/projects/${projectId}/assets/${assetId}/${page}` : `/projects/${projectId}/assets/${assetId}/${page}?cut=${c.id}`
+    newestOf.get(c.asset_id) === c.id
+      ? `/projects/${projectId}/assets/${c.asset_id}/${page}`
+      : `/projects/${projectId}/assets/${c.asset_id}/${page}?cut=${c.id}`
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
@@ -112,6 +134,21 @@ export function CutPicker({
 }
 
 /** A banner on an older cut, read-only. */
+/** A newer video was stacked without its AAF (fork): the tracker shows the
+ *  newest cut that has one, and says so. */
+export function NewerVideoBanner({ imp, action }: { imp: { newer_video_without_aaf?: boolean; version_number?: number; newest_version_number?: number } | null | undefined; action?: React.ReactNode }) {
+  if (!imp?.newer_video_without_aaf) return null
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-sky-500/30 bg-sky-500/10 px-4 py-2.5 text-sm text-sky-100 print:hidden">
+      <History className="h-4 w-4 shrink-0" />
+      <span className="min-w-0 flex-1">
+        <b>v{imp.newest_version_number}</b> has no AAF yet. Showing <b>v{imp.version_number}</b>, the newest cut with an AAF, with its own picture. Import v{imp.newest_version_number}&apos;s AAF to make it current.
+      </span>
+      {action}
+    </div>
+  )
+}
+
 export function OlderCutBanner({ cut, currentHref, canEdit = false }: { cut: CutInfo; currentHref: string; canEdit?: boolean }) {
   const l = cutLabel(cut)
   const [picking, setPicking] = React.useState(false)

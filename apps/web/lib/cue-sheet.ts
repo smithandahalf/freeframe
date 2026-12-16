@@ -33,6 +33,13 @@ export interface EditImportSummary {
   frame_offset?: number | null
   shot_count: number
   updated_at: string | null
+  /** The video in the stack this AAF goes with, and the newest (fork). */
+  version_id?: string
+  version_number?: number
+  newest_version_id?: string
+  newest_version_number?: number
+  /** A newer video was stacked and its AAF isn't imported yet. */
+  newer_video_without_aaf?: boolean
 }
 
 export interface Cue {

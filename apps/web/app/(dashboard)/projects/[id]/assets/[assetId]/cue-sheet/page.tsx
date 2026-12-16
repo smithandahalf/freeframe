@@ -10,7 +10,7 @@ import { CutBadge } from '@/components/editorial/cut-badge'
 import Link from 'next/link'
 import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
 import { useSearchParams } from 'next/navigation'
-import { ChangeBadge, ChangesSummary, CutPicker, OlderCutBanner, passesChange } from '@/components/editorial/cut-history'
+import { ChangeBadge, ChangesSummary, CutPicker, NewerVideoBanner, OlderCutBanner, passesChange, useLiveCutRedirect } from '@/components/editorial/cut-history'
 import type { ChangeKind } from '@/lib/edit-history'
 import useSWR from 'swr'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
@@ -74,6 +74,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
   const { data: members } = useSWR<Member[]>(`/projects/${projectId}/members`, (k: string) => api.get<Member[]>(k))
   const role = effectiveProjectRole(members?.find((m) => m.user_id === user?.id)?.role, isSuperAdmin) ?? 'viewer'
   const cutId = useSearchParams().get('cut')
+  useLiveCutRedirect(projectId, cutId, 'cue-sheet')
   const canEdit = (role === 'owner' || role === 'editor') && !cutId
   const { sheet: currentSheet, mutate, isLoading: loadingCurrent } = useCueSheet(assetId)
   // Live: who else is here, and fetch again when anyone saves.
@@ -119,7 +120,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
   const viewerHref = `/projects/${projectId}/assets/${cutId ? sheet?.cut?.asset_id ?? assetId : assetId}`
   // Previews over the page (fork), with 5 s either side of the cue.
   const mediaAsset = cutId ? sheet?.cut?.asset_id ?? assetId : assetId
-  const mediaVersion = cutId ? sheet?.cut?.version_id ?? undefined : asset?.latest_version?.id
+  const mediaVersion = cutId ? sheet?.cut?.version_id ?? undefined : sheet?.import?.newer_video_without_aaf ? sheet.import.version_id : asset?.latest_version?.id
   const [preview, setPreview] = React.useState<number | null>(null)
   const [previewOrigin, setPreviewOrigin] = React.useState<ZoomOrigin>(null)
   const [picked, setPicked] = React.useState<string | null>(null)
@@ -230,6 +231,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
 
         {error && <p className="mt-3 text-sm text-status-error print:hidden">{error}</p>}
         {cutId && sheet?.cut && <OlderCutBanner cut={sheet.cut} currentHref={`/projects/${projectId}/assets/${assetId}/cue-sheet`} canEdit={role === 'owner' || role === 'editor'} />}
+        {!cutId && <NewerVideoBanner imp={sheet?.import} />}
         {imp && (
           <ChangesSummary changes={changes} fps={fps} noun={['piece of music', 'pieces of music']} filter={changeFilter} onFilter={setChangeFilter} listHref={`/projects/${projectId}/assets/${assetId}/changes`} />
         )}
