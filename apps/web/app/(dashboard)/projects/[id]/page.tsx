@@ -24,7 +24,6 @@ import {
   Radio,
   FolderHeart,
   Wrench,
-  MessagesSquare,
 } from "lucide-react";
 import * as Popover from "@radix-ui/react-popover";
 import { cn, formatRelativeTime, formatBytes } from "@/lib/utils";
@@ -1161,23 +1160,6 @@ export default function ProjectDetailPage() {
               }}
               actions={
                 <>
-                  {/* The project's chat (fork). */}
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    aria-label="Project chat"
-                    onClick={async () => {
-                      try {
-                        const r = await api.get<{ id: string }>(`/projects/${projectId}/chat`);
-                        router.push(`/chat?c=${r.id}`);
-                      } catch {
-                        router.push("/chat");
-                      }
-                    }}
-                  >
-                    <MessagesSquare className="h-4 w-4" />
-                    <span className="hidden sm:inline">Chat</span>
-                  </Button>
                   {/* Phones and tablets: the sidebar's Tools, in a menu (fork). */}
                   <Popover.Root>
                     <Popover.Trigger asChild>

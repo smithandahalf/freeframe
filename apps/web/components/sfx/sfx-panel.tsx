@@ -187,7 +187,15 @@ export function SfxPanel({ compact = false }: {
     if (!items.length) return
     const i = current ? items.findIndex((x) => x.id === current.id) : -1
     const next = items[Math.max(0, Math.min(items.length - 1, i + by))]
-    if (next) setCurrent(next)
+    if (!next) return
+    setCurrent(next)
+    // Keep the chosen sound in view as the arrows move through the list,
+    // and load the next page when they reach the end of what's loaded.
+    requestAnimationFrame(() => {
+      const row = listRef.current?.querySelector<HTMLElement>(`[data-sfx-row="${next.id}"]`)
+      row?.scrollIntoView({ block: 'nearest' })
+    })
+    if (by > 0 && items.length - 1 - items.indexOf(next) < 5) loadMore()
   }
 
   const toggleFavorite = async (item: SfxItem) => {
@@ -530,6 +538,7 @@ function Row({ item, active, picked, group, onPick, onFavorite, onRemove, compac
 }) {
   return (
     <div
+      data-sfx-row={item.id}
       role="button"
       tabIndex={0}
       draggable
