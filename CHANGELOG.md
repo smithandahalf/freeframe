@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (projects)
+
+- The project page's header no longer has its own Chat button; chat is in the sidebar and the dock.
+
 ### Fixed (sound effects)
 
 - The ↑/↓ arrow keys keep the chosen sound in view, scrolling the list with it, and load more sounds as they near the end.
