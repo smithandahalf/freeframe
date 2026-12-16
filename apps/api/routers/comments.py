@@ -1160,10 +1160,12 @@ def export_comments(
     else:
         markers = comment_export.build_markers(rows, spec, include_resolved)
         # Markers land on the Avid sequence's frames: a cut whose picture runs
-        # late against its AAF has that taken off (fork).
-        from .editorial import sync_offset_for
+        # late against its AAF has that taken off (fork). Timecoded formats only.
+        sync = 0
+        if format in ("edl", "avid") and media_file is not None:
+            from .editorial import sync_offset_for
 
-        sync = sync_offset_for(db, asset.id, version.id) if media_file is not None else 0
+            sync = sync_offset_for(db, asset.id, version.id)
         if not markers:
             # An empty marker file is the worst answer available here. The
             # download succeeds, the file opens, and the NLE reports nothing to
