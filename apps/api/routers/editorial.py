@@ -532,6 +532,22 @@ def _cue_rows(db: Session, asset: Asset) -> list[dict]:
     return out
 
 
+def _require_ready(db: Session, version_id: Optional[uuid.UUID]) -> None:
+    """An AAF waits for its video (fork): until the upload and processing are
+    done there's no whole file to check picture sync against, and a check
+    that fails then isn't tried again on its own."""
+    if version_id is None:
+        return
+    v = db.query(AssetVersion).filter(AssetVersion.id == version_id).first()
+    status = getattr(v, "processing_status", None)
+    status = getattr(status, "value", status)
+    if status in ("uploading", "processing"):
+        raise HTTPException(
+            status_code=409,
+            detail="This video is still uploading or processing. Import its AAF once it's ready.",
+        )
+
+
 @router.post("/assets/{asset_id}/edit-import")
 async def import_aaf(
     asset_id: uuid.UUID,
@@ -560,6 +576,7 @@ async def import_aaf(
         if v is None:
             raise HTTPException(status_code=400, detail="That version isn't in this cut's stack")
         target = v.id
+    _require_ready(db, target)
     fd, path = tempfile.mkstemp(suffix=".aaf")
     try:
         size = 0
@@ -1506,6 +1523,7 @@ def set_history_version(
     )
     if v is None:
         raise HTTPException(status_code=400, detail="That version isn't in this cut's stack")
+    _require_ready(db, v.id)
     other = _snapshot_for(db, snap.asset_id, v.id)
     if isinstance(other, EditImportSnapshot) and other.id != snap.id:
         raise HTTPException(status_code=409, detail=f"v{v.version_number} already has an AAF. Import this one onto it to replace that.")

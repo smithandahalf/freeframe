@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (AAF import)
+
+- An AAF can be imported, or matched to a video, only once that video has finished uploading and processing. Picture sync needs the whole file, and a check that failed on a half-uploaded video wasn't tried again for a week. Videos still processing are greyed out in the "Goes with" and version lists.
+
 ### Fixed (playback)
 
 - Videos play frame-accurately, matching Avid and Frame.io: the streaming copy is now fragmented MP4 that starts on its first shown frame. As MPEG-TS, a video with B-frames (an Avid H.264 export, or the server's own encode) played two frames late: a 2-pop at 01:00:06:00 showed at 01:00:06:02, and every cut needed a sync correction. Videos processed before this keep the old copy until uploaded again (or reprocessed).

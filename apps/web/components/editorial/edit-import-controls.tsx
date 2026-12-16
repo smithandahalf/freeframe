@@ -20,7 +20,16 @@ function refreshEditorial(assetId: string) {
   void globalMutate(`/assets/${assetId}/vfx`)
 }
 
-type StackVersion = { id: string; version_number: number; files?: { original_filename?: string | null }[] }
+type StackVersion = {
+  id: string
+  version_number: number
+  processing_status?: string
+  files?: { original_filename?: string | null }[]
+}
+
+// An AAF waits for its video (fork): picture sync needs the whole file.
+const NOT_READY = "This video is still uploading or processing. Import its AAF once it's ready."
+const notReady = (v?: StackVersion) => v?.processing_status === 'uploading' || v?.processing_status === 'processing'
 
 function stem(name: string) {
   return name
@@ -116,7 +125,18 @@ export function ImportAafButton({
             versions = []
           }
           if (versions.length > 1) {
-            setPending({ file, versions, pick: guessVersion(file.name, versions) ?? versions[0].id })
+            const ready = versions.filter((v) => !notReady(v))
+            if (!ready.length) {
+              setError(NOT_READY)
+              return
+            }
+            const guess = guessVersion(file.name, versions)
+            const pick = guess && ready.some((v) => v.id === guess) ? guess : ready[0].id
+            setPending({ file, versions, pick })
+            return
+          }
+          if (notReady(versions[0])) {
+            setError(NOT_READY)
             return
           }
           await send(file, undefined, versions)
@@ -134,8 +154,15 @@ export function ImportAafButton({
             {[...pending.versions]
               .sort((a, b) => b.version_number - a.version_number)
               .map((v, i) => (
-                <option key={v.id} value={v.id}>
-                  {[`v${v.version_number}`, versionName(v), i === 0 ? '(newest, current cut)' : ''].filter(Boolean).join(' · ')}
+                <option key={v.id} value={v.id} disabled={notReady(v)}>
+                  {[
+                    `v${v.version_number}`,
+                    versionName(v),
+                    i === 0 ? '(newest, current cut)' : '',
+                    notReady(v) ? '(still processing)' : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
                 </option>
               ))}
           </select>
