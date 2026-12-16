@@ -99,6 +99,7 @@ def unstack_from(db: Session, version_id: uuid.UUID, from_id: uuid.UUID, to_id: 
     ).update({EditImportSnapshot.asset_id: to_id}, synchronize_session=False)
     if not was_newest:
         db.flush()
+        _current_from_history(db, to_id)
         return
     imp = db.query(EditImport).filter(EditImport.asset_id == from_id).first()
     if isinstance(imp, EditImport):
@@ -113,3 +114,18 @@ def unstack_from(db: Session, version_id: uuid.UUID, from_id: uuid.UUID, to_id: 
     db.query(AdrLine).filter(AdrLine.asset_id == from_id).update(
         {AdrLine.asset_id: to_id}, synchronize_session=False)
     db.flush()
+    # The stack it left takes the AAF of its newest video that has one.
+    _current_from_history(db, from_id)
+    _current_from_history(db, to_id)
+
+
+def _current_from_history(db: Session, asset_id: uuid.UUID) -> None:
+    """A cut left without a current import gets one from its own history
+    (fork), so its trackers and viewer don't ask for an AAF again."""
+    from ..models.asset import Asset
+    from ..routers.editorial import current_from_history
+
+    asset = db.get(Asset, asset_id)
+    if isinstance(asset, Asset):
+        current_from_history(db, asset)
+        db.flush()
