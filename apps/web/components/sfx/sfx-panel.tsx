@@ -322,11 +322,51 @@ export function SfxPanel({ compact = false }: {
             </Facet>
           ))}
           {!!status?.categories.length && <p className="mb-1 mt-4 px-2 text-[11px] uppercase tracking-wide text-text-tertiary">Categories</p>}
-          {status?.categories.map((c) => (
-            <Facet key={c.name} on={category === c.name} onClick={() => setCategory(category === c.name ? null : c.name)} count={c.count}>
-              {c.name}
-            </Facet>
-          ))}
+          {status?.categories.map((c) =>
+            status.can_scan ? (
+              // Right-click: take a category off (fork), say one a file name
+              // or its metadata gave that isn't one.
+              <ContextMenu.Root key={c.name}>
+                <ContextMenu.Trigger asChild>
+                  <div>
+                    <Facet on={category === c.name} onClick={() => setCategory(category === c.name ? null : c.name)} count={c.count}>
+                      {c.name}
+                    </Facet>
+                  </div>
+                </ContextMenu.Trigger>
+                <ContextMenu.Portal>
+                  <ContextMenu.Content className="z-50 min-w-[15rem] rounded-lg border border-border bg-bg-elevated p-1 shadow-xl">
+                    <ContextMenu.Label className="px-2.5 py-1 text-[11px] text-text-tertiary">
+                      {c.name} · {c.count.toLocaleString()} sounds
+                    </ContextMenu.Label>
+                    {[false, true].map((redescribe) => (
+                      <ContextMenu.Item
+                        key={String(redescribe)}
+                        className="flex cursor-default items-center gap-2 rounded px-2.5 py-1.5 text-[13px] text-text-secondary outline-none data-[highlighted]:bg-bg-hover data-[highlighted]:text-text-primary"
+                        onSelect={async () => {
+                          try {
+                            await api.post('/sfx/categories/remove', { name: c.name, redescribe })
+                          } catch (e) {
+                            window.alert(e instanceof ApiError ? e.detail : "Couldn't remove it")
+                          }
+                          if (category === c.name) setCategory(null)
+                          void mutateStatus()
+                          void mutate()
+                        }}
+                      >
+                        {redescribe ? <Sparkles className="h-3.5 w-3.5" /> : <X className="h-3.5 w-3.5" />}
+                        {redescribe ? 'Remove, and let Claude categorise them' : 'Remove this category'}
+                      </ContextMenu.Item>
+                    ))}
+                  </ContextMenu.Content>
+                </ContextMenu.Portal>
+              </ContextMenu.Root>
+            ) : (
+              <Facet key={c.name} on={category === c.name} onClick={() => setCategory(category === c.name ? null : c.name)} count={c.count}>
+                {c.name}
+              </Facet>
+            ),
+          )}
           {status?.can_scan && (
             <div className="mt-5 border-t border-border px-1 pt-3">
               <div className="flex items-center gap-1">
