@@ -76,7 +76,7 @@ def tsquery(q: str) -> Optional[str]:
 
 @router.get("/sfx/status")
 def status(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    from ..tasks.sfx_tasks import describe_status, scan_status
+    from ..tasks.sfx_tasks import scan_status
 
     libs = (db.query(SfxFile.library, func.count(SfxFile.id)).group_by(SfxFile.library)
             .order_by(SfxFile.library).all())
@@ -88,8 +88,10 @@ def status(db: Session = Depends(get_db), current_user: User = Depends(get_curre
         "libraries": [{"name": l or "(top level)", "key": l, "count": int(n)} for l, n in libs],
         "categories": [{"name": c, "count": int(n)} for c, n in cats],
         "scan": scan_status(),
-        "describe": describe_status(),
+        "describe": describe_status_now(),
         "untagged": int(db.query(func.count(SfxFile.id)).filter(SfxFile.description == "", SfxFile.keywords == "").scalar() or 0),
+        # Not yet through Claude at all (fork): what "Describe everything" covers.
+        "not_by_claude": int(db.query(func.count(SfxFile.id)).filter(SfxFile.tagged_by != "claude").scalar() or 0),
         "can_scan": bool(getattr(current_user, "is_superadmin", False)),
     }
 
@@ -419,6 +421,9 @@ class DescribeBody(BaseModel):
     ids: Optional[list[uuid.UUID]] = None
     #: Only this many untagged ones: to try it, and see the cost, first.
     limit: Optional[int] = None
+    #: Every sound Claude hasn't been through (fork). A description from the
+    #: library's maker is kept; Claude adds keywords and a category.
+    everything: bool = False
 
 
 class CategoryRemove(BaseModel):
@@ -465,9 +470,49 @@ def describe(body: Optional[DescribeBody] = None, current_user: User = Depends(r
     body = body or DescribeBody()
     ids = [str(i) for i in (body.ids or [])][:2000] or None
     limit = max(1, min(int(body.limit), 100000)) if body.limit else None
-    set_describe(state="queued", done=0, total=len(ids) if ids else limit, error=None)
-    describe_sounds.apply_async(kwargs={"ids": ids, "limit": limit}, queue="maintenance")
+    from ..tasks.sfx_tasks import _redis
+
+    try:
+        busy = bool(_redis().exists("sfx:describe:lock"))
+    except Exception:  # noqa: BLE001
+        busy = False
+    if busy:
+        raise HTTPException(status_code=409, detail="Claude is already describing sounds")
+    everything = bool(body.everything) and not ids
+    set_describe(state="queued", done=0, total=len(ids) if ids else limit, error=None, everything=everything)
+    describe_sounds.apply_async(kwargs={"ids": ids, "limit": limit, "everything": everything}, queue="maintenance")
     return {"queued": True}
+
+
+def describe_status_now() -> dict:
+    """The describe status, except that a run whose worker went away (no
+    lock for a while) reads as stopped rather than running for days."""
+    import time as _time
+
+    from ..tasks.sfx_tasks import _redis, describe_status
+
+    st = describe_status()
+    if st.get("state") in ("running", "stopping"):
+        try:
+            alive = bool(_redis().exists("sfx:describe:lock"))
+        except Exception:  # noqa: BLE001
+            alive = True
+        # A whole-library pass hands over to a new task every few hours,
+        # without the lock for half a minute.
+        if not alive and _time.time() - float(st.get("at") or 0) > 300:
+            st = {**st, "state": "stopped"}
+    return st
+
+
+@router.post("/sfx/describe/stop")
+def stop_describe(current_user: User = Depends(require_admin)):
+    """Stop describing after the requests already out (fork). What's done
+    stays; a whole-library pass carries on from there next time."""
+    from ..tasks.sfx_tasks import set_describe
+
+    if describe_status_now().get("state") in ("queued", "running"):
+        set_describe(state="stopping")
+    return {"state": describe_status_now().get("state")}
 
 
 # ── Several at once (fork) ───────────────────────────────────────────────────

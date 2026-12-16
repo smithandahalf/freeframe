@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (Sound effects)
+
+- **Describe everything**: Claude goes through every sound it hasn't seen yet, not only those with no description. A description written by the library's maker is kept and sent to Claude with the name and folder, so its keywords and category come from it; Claude's keywords are added to the maker's. Four requests run at once (about 5 hours and $7 for 178,000 sounds); a Stop button stops it, and it carries on from where it got to next time. A request that fails is skipped and tried on the next pass.
+
 ### Added (Mac worker)
 
 - The Mac Studio's worker can follow the NAS automatically: the server publishes which version it runs, and `workers/mac-transcoder/follow-nas.sh` (installed once with `--install`) checks every 5 minutes and switches the worker to the same version when it changes, after any transcode in progress. The worker image is now built for every update, so there is always one to match.
