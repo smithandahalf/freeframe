@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed (trackers)
 
+- The quick look still stayed black in Safari and the Mac app: it hid frames outside the shot by fading the video out, and Safari stops reporting the frames of a video it can't see, so it never faded back in. Frames are now hidden under a black cover, and if frames stop being reported while playing, the quick look stops and loops by the clock instead.
+
+### Fixed (trackers)
+
 - Picture sync is found on the stream browsers play (HLS), timed as players time it, instead of on the uploaded file. Players count from the stream's first sample, which can sit a frame or more before the first picture, so a correction found on the file could leave the picture still a couple of frames late. Press Check again on cuts checked before.
 - The quick look stayed black and never stopped at the end of the shot in Safari and the Mac app: they report frame times on the stream's own clock. The player's timecode there used the same clock and is fixed too.
 
