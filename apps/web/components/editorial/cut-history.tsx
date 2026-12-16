@@ -12,7 +12,7 @@ import useSWR, { mutate as globalMutate } from 'swr'
 import { Check, ChevronDown, History, Trash2 } from 'lucide-react'
 import { api } from '@/lib/api'
 import { Button } from '@/components/ui/button'
-import { cutLabel, useEditHistory, type ChangeKind, type CutChanges, type CutInfo } from '@/lib/edit-history'
+import { cutLabel, useEditHistory, type ChangeKind, type CompareInfo, type CutChanges, type CutInfo } from '@/lib/edit-history'
 import { duration } from '@/lib/cue-sheet'
 import { cn } from '@/lib/utils'
 
@@ -243,6 +243,55 @@ const KIND: Record<ChangeKind, { label: string; className: string }> = {
 }
 
 /** What changed since the cut before: counts, and what's gone. */
+/** Compare with… (fork): the version below in a stack by default, any
+ *  other cut of the project, or nothing. */
+export function ComparePicker({ projectId, compare, canEdit }: { projectId: string; compare?: CompareInfo | null; canEdit: boolean }) {
+  const cuts = useEditHistory(projectId)
+  const [busy, setBusy] = React.useState(false)
+  if (!compare) return null
+  const others = (cuts ?? []).filter((c) => c.id !== compare.snapshot_id)
+  const shown = compare.to ? others.find((c) => c.id === compare.to) : undefined
+  const value = compare.mode === 'auto' ? '' : compare.mode === 'none' ? 'none' : compare.to ?? ''
+  const label = (c: CutInfo) => {
+    const l = cutLabel(c)
+    return `${l.title} · ${l.detail}`
+  }
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-text-tertiary print:hidden">
+      <span>Compared with</span>
+      {canEdit ? (
+        <select
+          aria-label="Compare this cut with"
+          disabled={busy}
+          value={value}
+          onChange={async (e) => {
+            setBusy(true)
+            try {
+              await api.put(`/edit-history/${compare.snapshot_id}/compare`, { to: e.target.value || null })
+              await globalMutate(() => true)
+            } finally {
+              setBusy(false)
+            }
+          }}
+          className="max-w-[28rem] rounded border border-border bg-bg-tertiary px-2 py-1 text-xs text-text-primary"
+        >
+          <option value="">
+            {compare.mode === 'auto' && shown ? `The version below in this stack: ${label(shown)}` : 'The version below in this stack (none here)'}
+          </option>
+          <option value="none">Nothing: don&apos;t compare</option>
+          {others.map((c) => (
+            <option key={c.id} value={c.id}>
+              {label(c)}
+            </option>
+          ))}
+        </select>
+      ) : (
+        <span className="text-text-secondary">{shown ? label(shown) : 'nothing'}</span>
+      )}
+    </div>
+  )
+}
+
 export function ChangesSummary({
   changes,
   fps,

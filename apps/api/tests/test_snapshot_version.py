@@ -109,3 +109,34 @@ def test_an_unstacked_cut_takes_its_aaf_from_its_history():
     rebuild.assert_called_once()
     db.query.return_value.filter.return_value.first.return_value = EditImport(asset_id=A)
     assert ed.current_from_history(db, asset) is False  # has one already
+
+
+def test_a_separate_cut_is_compared_with_nothing_unless_chosen():
+    from types import SimpleNamespace as NS
+
+    snap = EditImportSnapshot(id=uuid.uuid4(), asset_id=A, project_id=P, version_id=uuid.uuid4())
+    v1 = AssetVersion(id=snap.version_id, asset_id=A, version_number=1)
+    db = MagicMock()
+    db.query.return_value.filter.return_value.first.return_value = v1
+    # The version below it in its stack: none (it's v1).
+    db.query.return_value.join.return_value.filter.return_value.order_by.return_value.first.return_value = None
+    assert ed._snapshot_before(db, snap) is None
+    assert ed._compare_info(db, snap)["mode"] == "auto"
+    snap.compare_to = "none"
+    assert ed._snapshot_before(db, snap) is None and ed._compare_info(db, snap)["mode"] == "none"
+    other = EditImportSnapshot(id=uuid.uuid4(), asset_id=uuid.uuid4(), project_id=P)
+    snap.compare_to = str(other.id)
+    db.query.return_value.join.return_value.filter.return_value.first.return_value = other
+    assert ed._snapshot_before(db, snap) is other
+    info = ed._compare_info(db, snap)
+    assert info["mode"] == "chosen" and info["to"] == str(other.id)
+
+
+def test_a_stacked_cut_is_compared_with_the_version_below():
+    snap = EditImportSnapshot(id=uuid.uuid4(), asset_id=A, project_id=P, version_id=uuid.uuid4())
+    v2 = AssetVersion(id=snap.version_id, asset_id=A, version_number=2)
+    below = EditImportSnapshot(id=uuid.uuid4(), asset_id=A, project_id=P, version_id=uuid.uuid4())
+    db = MagicMock()
+    db.query.return_value.filter.return_value.first.return_value = v2
+    db.query.return_value.join.return_value.filter.return_value.order_by.return_value.first.return_value = below
+    assert ed._snapshot_before(db, snap) is below

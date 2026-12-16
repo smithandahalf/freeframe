@@ -10,7 +10,7 @@ import { CutBadge } from '@/components/editorial/cut-badge'
 import Link from 'next/link'
 import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
 import { useSearchParams } from 'next/navigation'
-import { ChangeBadge, ChangesSummary, CutPicker, NewerVideoBanner, OlderCutBanner, passesChange, useLiveCutRedirect } from '@/components/editorial/cut-history'
+import { ChangeBadge, ChangesSummary, ComparePicker, CutPicker, NewerVideoBanner, OlderCutBanner, passesChange, useLiveCutRedirect } from '@/components/editorial/cut-history'
 import type { ChangeKind } from '@/lib/edit-history'
 import useSWR from 'swr'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
@@ -233,6 +233,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
         {error && <p className="mt-3 text-sm text-status-error print:hidden">{error}</p>}
         {cutId && sheet?.cut && <OlderCutBanner cut={sheet.cut} currentHref={`/projects/${projectId}/assets/${assetId}/cue-sheet`} canEdit={role === 'owner' || role === 'editor'} />}
         {!cutId && <NewerVideoBanner imp={sheet?.import} />}
+        {imp && <ComparePicker projectId={projectId} compare={sheet?.compare} canEdit={role === 'owner' || role === 'editor'} />}
         {imp && (
           <ChangesSummary changes={changes} fps={fps} noun={['piece of music', 'pieces of music']} filter={changeFilter} onFilter={setChangeFilter} listHref={`/projects/${projectId}/assets/${assetId}/changes`} />
         )}

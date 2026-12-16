@@ -36,7 +36,7 @@ import { PreviewPrep, PreviewProgress } from '@/components/editorial/vfx-preview
 import { PullsDialog } from '@/components/editorial/pulls-dialog'
 import { PresenceBar } from '@/components/shared/presence-bar'
 import { useCollab } from '@/lib/collab'
-import { ChangeBadge, ChangesSummary, CutPicker, NewerVideoBanner, OlderCutBanner, passesChange, useLiveCutRedirect } from '@/components/editorial/cut-history'
+import { ChangeBadge, ChangesSummary, ComparePicker, CutPicker, NewerVideoBanner, OlderCutBanner, passesChange, useLiveCutRedirect } from '@/components/editorial/cut-history'
 import type { ChangeKind } from '@/lib/edit-history'
 import type { VfxList } from '@/lib/vfx'
 import { cn } from '@/lib/utils'
@@ -489,6 +489,9 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
               onSave={saveOffset}
               onFound={() => void (cutId ? mutateOlder() : mutate())}
             />
+            <Link href={`/projects/${projectId}/assets/${assetId}/sync${cutId ? `?cut=${cutId}` : ''}`} className="text-xs text-accent hover:underline print:hidden">
+              Open the sync checker
+            </Link>
             {!cutId && (
               <>
                 <span className="mx-2 text-text-tertiary/50">·</span>
@@ -503,6 +506,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
         {error && <p className="mt-3 text-sm text-status-error print:hidden">{error}</p>}
         {cutId && list?.cut && <OlderCutBanner cut={list.cut} currentHref={`/projects/${projectId}/assets/${assetId}/vfx`} canEdit={role === 'owner' || role === 'editor'} />}
         {!cutId && <NewerVideoBanner imp={list?.import} />}
+        {imp && <ComparePicker projectId={projectId} compare={list?.compare} canEdit={role === 'owner' || role === 'editor'} />}
         {imp && (
           <ChangesSummary changes={changes} fps={fps} noun={['shot', 'shots']} filter={changeFilter} onFilter={setChangeFilter} listHref={`/projects/${projectId}/assets/${assetId}/changes`} />
         )}

@@ -95,6 +95,10 @@ class EditImportSnapshot(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
     #: When its AAF was last imported (fork); created_at keeps its place.
     imported_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: What this cut is compared with (fork): another cut's snapshot id, or
+    #: "none"; empty means the version below it in its stack, if any. A plain
+    #: id, not a foreign key: a cut deleted later just stops being compared.
+    compare_to: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)
 
 
 class MusicSource(Base):

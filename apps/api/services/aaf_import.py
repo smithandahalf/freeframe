@@ -306,6 +306,7 @@ def read_aaf(path: str) -> EditData:
 
         start = data.start_frame
         reels: dict[int, int] = {}
+        count: dict[str, int] = {}
         for slot in mob.slots:
             if _kind(slot) == "EventMobSlot":
                 comps = list(slot.segment.components) if hasattr(slot.segment, "components") else [slot.segment]
@@ -319,7 +320,15 @@ def read_aaf(path: str) -> EditData:
             kind = str(getattr(slot, "media_kind", ""))
             if kind not in ("Sound", "Picture"):
                 continue
-            name = slot.name or f"{'A' if kind == 'Sound' else 'V'}{slot.slot_id}"
+            # Unnamed tracks: Avid's own number for the track (V1, A2) when
+            # the slot carries it, else counted in order (fork); the slot's
+            # id is a file-internal number (A10 for the first sound track).
+            count[kind] = count.get(kind, 0) + 1
+            try:
+                num = int(slot["PhysicalTrackNumber"].value) if "PhysicalTrackNumber" in slot.keys() else 0
+            except Exception:  # noqa: BLE001
+                num = 0
+            name = slot.name or f"{'A' if kind == 'Sound' else 'V'}{num or count[kind]}"
             muted = _attrs(slot, "TimelineMobAttributeList").get("AudioMixerCompMute") == 1
             seq = _unwrap(slot.segment)
             layers = _layers(seq) if kind == "Picture" else []

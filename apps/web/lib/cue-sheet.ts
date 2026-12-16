@@ -6,7 +6,7 @@
  * what each field means.
  */
 import useSWR from 'swr'
-import type { CutChanges, CutInfo } from '@/lib/edit-history'
+import type { CompareInfo, CutChanges, CutInfo } from '@/lib/edit-history'
 import { api } from '@/lib/api'
 
 export interface EditTrack {
@@ -78,6 +78,8 @@ export interface CueSheet {
   hidden?: string[]
   /** What changed since the cut imported before this one. */
   changes?: CutChanges | null
+  /** What this cut is compared with (fork). */
+  compare?: CompareInfo | null
   /** Set when this is an older cut, from the history. */
   cut?: CutInfo
 }

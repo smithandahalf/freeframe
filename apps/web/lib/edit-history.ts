@@ -25,6 +25,14 @@ export interface CutInfo {
 
 export type ChangeKind = 'new' | 'longer' | 'shorter'
 
+/** What a cut is compared with (fork): `to` the other cut's snapshot;
+ *  `mode` auto (the version below in its stack), chosen, or none. */
+export interface CompareInfo {
+  snapshot_id: string
+  to: string | null
+  mode: 'auto' | 'chosen' | 'none'
+}
+
 export interface CutChanges {
   since: CutInfo
   /** By shot ID (VFX) or source name (music). */
