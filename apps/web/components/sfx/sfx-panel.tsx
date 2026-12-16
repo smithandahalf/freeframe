@@ -10,7 +10,7 @@ import * as React from 'react'
 import useSWR from 'swr'
 import useSWRInfinite from 'swr/infinite'
 import {
-  AudioLines, Download, FolderOpen, GripVertical, Pause, Play, RefreshCw, Repeat, Search, Star, X, Volume2, VolumeX, Scissors, Square, ListMusic, Plus, Sparkles,
+  AudioLines, Copy, Download, FolderOpen, GripVertical, Pause, Play, RefreshCw, Repeat, Search, Star, X, Volume2, VolumeX, Scissors, Square, ListMusic, Plus, Sparkles,
 } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import { useBreadcrumbStore } from '@/stores/breadcrumb-store'
@@ -19,6 +19,7 @@ import { cn } from '@/lib/utils'
 import { DockButton } from '@/components/dock/dock-button'
 import { armDrag, armDragMany, nativeDrag, prepareDrag, pressed } from '@/lib/mac-app'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
+import * as ContextMenu from '@radix-ui/react-context-menu'
 import { downloadAuthed } from '@/lib/tracker-export'
 import { useRemembered } from '@/lib/use-remembered'
 
@@ -222,6 +223,55 @@ export function SfxPanel({ compact = false }: {
     void mutate()
   }
 
+  // Sounds into favourites or a collection (fork): from the list's own
+  // right-click menu, or dropped on them in the sidebar.
+  const favoriteIds = async (ids: string[], on = true) => {
+    await Promise.all(ids.map((id) => (on ? api.post(`/sfx/files/${id}/favorite`, {}) : api.delete(`/sfx/files/${id}/favorite`))))
+    if (current && ids.includes(current.id)) setCurrent({ ...current, favorite: on })
+    void mutate()
+  }
+  const dropInto = (target: string, ids: string[]) => {
+    if (!ids.length) return
+    if (target === 'fav') void favoriteIds(ids)
+    else void addTo(target, ids)
+  }
+  /** The sounds a right-click or a drag acts on: the picked ones when this
+   *  is among them, else just this. */
+  const actOn = (it: SfxItem) => (picked.length > 1 && picked.includes(it.id) ? pickedItems : [it])
+  // The Mac app asks the page what's under the mouse the moment it's pressed
+  // (so a drag catches at once, even from a window that wasn't in front),
+  // and where a sound dragged inside the window was let go.
+  const latest = React.useRef({ items, picked, pickedItems, dropInto })
+  React.useEffect(() => {
+    latest.current = { items, picked, pickedItems, dropInto }
+  })
+  React.useEffect(() => {
+    const w = window as unknown as {
+      __ffArmAt?: (x: number, y: number) => boolean
+      __ffDropAt?: (x: number, y: number, ids: string[]) => boolean
+    }
+    w.__ffArmAt = (x, y) => {
+      const el = document.elementFromPoint(x, y)?.closest('[data-sfx-row]')
+      const it = el && latest.current.items.find((i) => i.id === el.getAttribute('data-sfx-row'))
+      if (!el || !it) return false
+      const { picked: p, pickedItems: many } = latest.current
+      if (p.length > 1 && p.includes(it.id)) armDragMany(many, { el, x, y })
+      else armDrag(it, undefined, { el, x, y })
+      return true
+    }
+    w.__ffDropAt = (x, y, ids) => {
+      const el = document.elementFromPoint(x, y)?.closest('[data-sfx-drop]')
+      const target = el?.getAttribute('data-sfx-drop')
+      if (!target) return false
+      latest.current.dropInto(target, ids)
+      return true
+    }
+    return () => {
+      delete w.__ffArmAt
+      delete w.__ffDropAt
+    }
+  }, [])
+
   const scanning = status?.scan?.state === 'running' || status?.scan?.state === 'queued'
   // New sounds show up in the list as the library is read.
   const count = status?.count ?? 0
@@ -241,7 +291,7 @@ export function SfxPanel({ compact = false }: {
           <Facet on={library === null && !favorites && !collection && !like} onClick={showAll} count={status?.count}>
             All sounds
           </Facet>
-          <Facet on={favorites} onClick={() => { setCollection(null); setFavorites((v) => !v) }}>
+          <Facet on={favorites} drop="fav" onDropIds={dropInto} onClick={() => { setCollection(null); setFavorites((v) => !v) }}>
             <Star className="mr-1.5 inline h-3.5 w-3.5 text-amber-300" />Favourites
           </Facet>
           <div className="mb-1 mt-4 flex items-center px-2">
@@ -254,6 +304,8 @@ export function SfxPanel({ compact = false }: {
             <Facet
               key={c.id}
               on={collection === c.id}
+              drop={c.id}
+              onDropIds={dropInto}
               onClick={() => { setFavorites(false); setLike(null); setCollection(collection === c.id ? null : c.id) }}
               count={c.count}
             >
@@ -484,8 +536,19 @@ export function SfxPanel({ compact = false }: {
             }}
           >
             {items.map((it) => (
-              <Row
+              <SoundMenu
                 key={it.id}
+                targets={actOn(it)}
+                collections={collections ?? []}
+                onPlay={() => setCurrent(it)}
+                onFavorite={(ids, on) => void favoriteIds(ids, on)}
+                onAdd={(id, ids) => void addTo(id, ids)}
+                onNew={(ids) => void newCollection(ids)}
+                onDescribe={(ids) => void describeSounds({ ids })}
+                onLike={() => { setCollection(null); setFavorites(false); setLike(it) }}
+                onRemove={collection ? (ids) => ids.forEach((id) => void removeFrom(id)) : undefined}
+              >
+              <Row
                 compact={compact}
                 item={it}
                 active={current?.id === it.id}
@@ -495,6 +558,7 @@ export function SfxPanel({ compact = false }: {
                 onFavorite={() => void toggleFavorite(it)}
                 onRemove={collection ? () => void removeFrom(it.id) : undefined}
               />
+              </SoundMenu>
             ))}
             {isLoading && <p className="px-4 py-4 text-sm text-text-tertiary">Searching…</p>}
             {hasMore && !isLoading && (
@@ -534,18 +598,53 @@ export function SfxPanel({ compact = false }: {
   )
 }
 
-function Facet({ on, onClick, count, children }: { on: boolean; onClick: () => void; count?: number; children: React.ReactNode }) {
+function Facet({ on, onClick, count, drop, onDropIds, children }: {
+  on: boolean
+  onClick: () => void
+  count?: number
+  /** Sounds dropped here go in ("fav", or a collection's id). */
+  drop?: string
+  onDropIds?: (target: string, ids: string[]) => void
+  children: React.ReactNode
+}) {
+  const [over, setOver] = React.useState(false)
+  const ours = (e: React.DragEvent) => !!drop && e.dataTransfer.types.includes(SFX_IDS)
   return (
     <button
       type="button"
       onClick={onClick}
-      className={cn('flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px]', on ? 'bg-bg-hover text-text-primary' : 'text-text-secondary hover:bg-bg-hover/60')}
+      data-sfx-drop={drop}
+      onDragOver={(e) => {
+        if (!ours(e)) return
+        e.preventDefault()
+        e.dataTransfer.dropEffect = 'copy'
+        setOver(true)
+      }}
+      onDragLeave={() => setOver(false)}
+      onDrop={(e) => {
+        setOver(false)
+        if (!ours(e)) return
+        e.preventDefault()
+        try {
+          onDropIds?.(drop!, JSON.parse(e.dataTransfer.getData(SFX_IDS)) as string[])
+        } catch {
+          /* not ours after all */
+        }
+      }}
+      className={cn(
+        'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px]',
+        on ? 'bg-bg-hover text-text-primary' : 'text-text-secondary hover:bg-bg-hover/60',
+        over && 'bg-accent-muted text-text-primary ring-1 ring-accent',
+      )}
     >
       <span className="min-w-0 flex-1 truncate">{children}</span>
       {count !== undefined && <span className="text-[11px] text-text-tertiary">{count.toLocaleString()}</span>}
     </button>
   )
 }
+
+/** The sounds in a drag, for the sidebar's favourites and collections. */
+const SFX_IDS = 'application/x-ff-sfx'
 
 /** Dragging a sound out of Chrome: Chrome writes the file where it's dropped
  *  (the desktop, a Finder window, an app that takes files). */
@@ -558,6 +657,7 @@ function dragOut(e: React.DragEvent, item: SfxItem, region?: { start: number; en
   e.dataTransfer.setData('DownloadURL', `${type}:${fileName(item, region)}:${url}`)
   e.dataTransfer.setData('text/uri-list', url)
   e.dataTransfer.setData('text/plain', fileName(item, region))
+  e.dataTransfer.setData(SFX_IDS, JSON.stringify([item.id]))
 }
 
 function Row({ item, active, picked, group, onPick, onFavorite, onRemove, compact }: {
@@ -588,7 +688,8 @@ function Row({ item, active, picked, group, onPick, onFavorite, onRemove, compac
         // No focus box: the highlight already shows which sound is picked.
         'group flex cursor-default select-none items-center gap-3 border-b border-border/60 px-3 py-2 outline-none focus:outline-none focus-visible:outline-none sm:px-4',
         active ? 'bg-white/[0.06]' : 'hover:bg-white/[0.03]',
-        picked && 'bg-accent/10 hover:bg-accent/15',
+        // A solid colour: an opacity on the accent (a CSS variable) does nothing.
+        picked && 'bg-accent-muted hover:bg-accent-muted',
       )}
     >
       <GripVertical className="h-4 w-4 shrink-0 text-text-tertiary opacity-0 group-hover:opacity-100" aria-hidden />
@@ -596,7 +697,14 @@ function Row({ item, active, picked, group, onPick, onFavorite, onRemove, compac
         <Play className="h-3.5 w-3.5" />
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm text-text-primary">{item.description || item.name}</span>
+        <span className="flex min-w-0 items-center gap-1 text-sm text-text-primary">
+          <span className="truncate">{item.description || item.name}</span>
+          {item.tagged_by === 'claude' && (
+            <span title="Described by Claude" className="shrink-0">
+              <Sparkles className="h-3 w-3 text-accent" aria-label="Described by Claude" />
+            </span>
+          )}
+        </span>
         <span className="block truncate text-[11px] text-text-tertiary">
           {item.name}
           {item.library ? ` · ${item.library}` : ''}
@@ -641,6 +749,87 @@ function dragGroup(e: React.DragEvent, items: SfxItem[]) {
   const url = apiHref(`/sfx/zip?ids=${items.map((x) => x.id).join(',')}`)
   e.dataTransfer.effectAllowed = 'copy'
   e.dataTransfer.setData('DownloadURL', `application/zip:Sounds.zip:${url}`)
+  e.dataTransfer.setData(SFX_IDS, JSON.stringify(items.map((x) => x.id)))
+}
+
+/** A sound's right-click menu (fork): for the picked sounds when it's among them. */
+function SoundMenu({ targets, collections, onPlay, onFavorite, onAdd, onNew, onDescribe, onLike, onRemove, children }: {
+  targets: SfxItem[]
+  collections: SfxCollection[]
+  onPlay: () => void
+  onFavorite: (ids: string[], on: boolean) => void
+  onAdd: (collectionId: string, ids: string[]) => void
+  onNew: (ids: string[]) => void
+  onDescribe: (ids: string[]) => void
+  onLike: () => void
+  onRemove?: (ids: string[]) => void
+  children: React.ReactNode
+}) {
+  const ids = targets.map((t) => t.id)
+  const one = targets.length === 1
+  const allFav = targets.every((t) => t.favorite)
+  const item = 'flex cursor-default items-center gap-2 rounded px-2.5 py-1.5 text-[13px] text-text-secondary outline-none data-[highlighted]:bg-bg-hover data-[highlighted]:text-text-primary'
+  const copyPath = () => {
+    const root = macRoot()
+    const text = targets.map((t) => (root ? `${root}/${t.rel_path}` : t.rel_path)).join('\n')
+    void navigator.clipboard?.writeText(text)
+  }
+  return (
+    <ContextMenu.Root>
+      <ContextMenu.Trigger asChild>
+        <div>{children}</div>
+      </ContextMenu.Trigger>
+      <ContextMenu.Portal>
+        <ContextMenu.Content className="z-50 min-w-[13rem] rounded-lg border border-border bg-bg-elevated p-1 shadow-xl">
+          {!one && <ContextMenu.Label className="px-2.5 py-1 text-[11px] text-text-tertiary">{targets.length} sounds</ContextMenu.Label>}
+          {one && (
+            <ContextMenu.Item className={item} onSelect={onPlay}>
+              <Play className="h-3.5 w-3.5" /> Play
+            </ContextMenu.Item>
+          )}
+          <ContextMenu.Item className={item} onSelect={() => onFavorite(ids, !allFav)}>
+            <Star className="h-3.5 w-3.5" /> {allFav ? 'Remove from favourites' : 'Add to favourites'}
+          </ContextMenu.Item>
+          <ContextMenu.Sub>
+            <ContextMenu.SubTrigger className={item}>
+              <ListMusic className="h-3.5 w-3.5" /> Add to collection
+            </ContextMenu.SubTrigger>
+            <ContextMenu.Portal>
+              <ContextMenu.SubContent className="z-50 max-h-72 min-w-[12rem] overflow-y-auto rounded-lg border border-border bg-bg-elevated p-1 shadow-xl">
+                {collections.map((c) => (
+                  <ContextMenu.Item key={c.id} className={item} onSelect={() => onAdd(c.id, ids)}>
+                    {c.name}
+                  </ContextMenu.Item>
+                ))}
+                {collections.length > 0 && <ContextMenu.Separator className="my-1 h-px bg-border" />}
+                <ContextMenu.Item className={item} onSelect={() => onNew(ids)}>
+                  <Plus className="h-3.5 w-3.5" /> New collection…
+                </ContextMenu.Item>
+              </ContextMenu.SubContent>
+            </ContextMenu.Portal>
+          </ContextMenu.Sub>
+          {onRemove && (
+            <ContextMenu.Item className={item} onSelect={() => onRemove(ids)}>
+              <X className="h-3.5 w-3.5" /> Remove from this collection
+            </ContextMenu.Item>
+          )}
+          <ContextMenu.Separator className="my-1 h-px bg-border" />
+          <ContextMenu.Item className={item} onSelect={() => onDescribe(ids)}>
+            <Sparkles className="h-3.5 w-3.5" /> {targets.some((t) => t.tagged_by === 'claude') ? 'Describe again with Claude' : 'Describe with Claude'}
+          </ContextMenu.Item>
+          {one && (
+            <ContextMenu.Item className={item} onSelect={onLike}>
+              <Search className="h-3.5 w-3.5" /> More like this
+            </ContextMenu.Item>
+          )}
+          <ContextMenu.Separator className="my-1 h-px bg-border" />
+          <ContextMenu.Item className={item} onSelect={copyPath}>
+            <Copy className="h-3.5 w-3.5" /> {one ? 'Copy file path' : 'Copy file paths'}
+          </ContextMenu.Item>
+        </ContextMenu.Content>
+      </ContextMenu.Portal>
+    </ContextMenu.Root>
+  )
 }
 
 /** Add to a collection, or start a new one with it. */

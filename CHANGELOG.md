@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (sound effects)
+
+- A right-click menu on sounds: play, add to or remove from favourites, add to a collection (or a new one), remove from this collection, describe (again) with Claude, more like this, copy the file path. With several picked, it acts on all of them.
+- Sounds Claude has described show a small sparkle beside their name.
+- Drag sounds onto Favourites or a collection in the sidebar to put them there (in the Mac app too, from its next build).
+
+### Fixed (sound effects)
+
+- Picked sounds (⌘/Shift-click) are all highlighted, not just the playing one: the highlight colour didn't apply.
+- Mac app (next build): a sound drag catches the moment it's pressed, including the click that brings the window to the front.
+
 ### Fixed (picture sync)
 
 - Picture sync is measured on the uploaded file again: ffmpeg's seeks inside the streaming copy land frames off, which made the stream a worse reference than the file it's made from. Tested on an Avid export with a 2-pop.
