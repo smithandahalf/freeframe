@@ -45,7 +45,6 @@ interface VideoPlayerProps {
   className?: string;
   /** Pre-fetched stream URL (for share mode — skips authenticated API call) */
   initialStreamUrl?: string | null;
-  poster?: string | null;
   /**
    * Extra controls for the transport bar, left of the quality selector: the
    * review page puts the Thumbnail menu here (#703), next to the playhead it
@@ -155,7 +154,6 @@ export function VideoPlayer({
   overlay,
   className,
   initialStreamUrl,
-  poster,
   transportExtra,
   poster,
 }: VideoPlayerProps) {
