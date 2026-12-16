@@ -253,3 +253,33 @@ def test_more_like_this_uses_the_sounds_own_words():
     q = like_query(f)
     assert q.startswith("door:* | wood:* | creak:* | open:*")
     assert "01" not in q and "hinge:*" in q
+
+
+def test_a_makers_prefix_is_not_a_category():
+    assert s.ucs("HK_G36_Shot Close_01") == {}
+    assert s.ucs("FN_P90_Burst") == {} and s.ucs("AMB_City_Night") == {}
+    assert s.ucs("UIBeep_Short_ABC_Lib")["category"] == "UI"
+
+
+def test_describe_can_be_tried_on_a_few_or_the_picked(client, auth_headers, monkeypatch):
+    from unittest.mock import patch
+
+    from apps.api.main import app
+    from apps.api.routers.users import require_admin
+    from apps.api.services import ai
+    from apps.api.tasks import sfx_tasks
+
+    monkeypatch.setattr(ai, "enabled", lambda: True)
+    monkeypatch.setattr(sfx_tasks, "set_describe", lambda **kw: None)
+    app.dependency_overrides[require_admin] = lambda: object()
+    try:
+        with patch.object(sfx_tasks.describe_sounds, "apply_async") as run:
+            assert client.post("/sfx/describe", headers=auth_headers, json={"limit": 50}).status_code == 202
+            assert run.call_args.kwargs["kwargs"] == {"ids": None, "limit": 50}
+            ids = ["6b2f1f1e-0000-4000-8000-000000000001"]
+            client.post("/sfx/describe", headers=auth_headers, json={"ids": ids})
+            assert run.call_args.kwargs["kwargs"] == {"ids": ids, "limit": None}
+            client.post("/sfx/describe", headers=auth_headers)  # every untagged one, as before
+            assert run.call_args.kwargs["kwargs"] == {"ids": None, "limit": None}
+    finally:
+        app.dependency_overrides.pop(require_admin, None)

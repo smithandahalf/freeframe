@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed (trackers)
 
 - The cut the trackers open lists each cut once: picking the newest follows each new cut by itself, picking another keeps it. With only one cut there's nothing to choose, so no menu.
+### Changed (sound effects)
+
+- Describe with Claude can be tried on 50 sounds first, or run on the sounds picked in the list (⌘/Shift-click, then Describe with Claude); Describe all asks first.
+- Categories: a file name's first word in capitals ("HK_G36_…", "FN_…") is no longer taken for a category. Sounds read that way are read again on the next scan, losing those categories and the name's other words, so Claude can describe them; Claude also fills in their category.
 
 ### Changed (projects)
 
