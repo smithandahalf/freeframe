@@ -549,12 +549,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
             assetId={asset.id}
             comments={comments}
             className="flex-1 min-h-0"
-            // Upstream's poster for the current version (#714); an older
-            // version shows its own thumbnail, when it has one (fork).
-            poster={
-              videoPoster(currentVersion, asset.thumbnail_url, posterAfterChange) ??
-              ((currentVersion as { thumbnail_url?: string | null } | null)?.thumbnail_url || undefined)
-            }
+            poster={videoPoster(currentVersion, asset.thumbnail_url, posterAfterChange)}
             transportExtra={
               // A chosen thumbnail (#703), in the transport bar beside the
               // playhead "Use current frame" reads. Editors and owners, the
