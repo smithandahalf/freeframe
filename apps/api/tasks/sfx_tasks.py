@@ -74,6 +74,16 @@ def run_scan(db, root: str, progress=_set, stop=lambda: False) -> dict:
             "In DSM, Control Panel › Shared Folder › (the folder) › Edit › Permissions, give Everyone "
             "(or the system internal user group) Read only."
         )
+    # Sounds an older reading took a name's first word for a category ("HK"
+    # from "HK_G36_Shot"): read them again (fork), so they lose it and the
+    # name's other words, and Claude can describe them.
+    from sqlalchemy import func
+
+    db.query(SfxFile).filter(
+        SfxFile.category != "", SfxFile.subcategory == "", SfxFile.tagged_by != "claude",
+        func.left(SfxFile.name, func.length(SfxFile.category) + 1) == SfxFile.category + "_",
+    ).update({SfxFile.mtime: 0}, synchronize_session=False)
+    db.commit()
     known = {rel: (size, mtime, fid) for rel, size, mtime, fid in
              db.query(SfxFile.rel_path, SfxFile.size, SfxFile.mtime, SfxFile.id).all()}
     unreadable: list[str] = []
@@ -340,8 +350,10 @@ def describe_batch(files: list) -> dict[str, dict]:
 
 
 @celery_app.task(name="sfx.describe_sounds", soft_time_limit=6 * 3600)
-def describe_sounds() -> dict:
-    """Every sound without a description or keywords, a batch at a time."""
+def describe_sounds(ids: list | None = None, limit: int | None = None) -> dict:
+    """Every sound without a description or keywords, a batch at a time.
+    `ids`: just these (described again even if they have words); `limit`:
+    only that many untagged ones, to try it out first."""
     from ..database import SessionLocal
     from ..models.sfx import SfxFile
 
@@ -351,15 +363,26 @@ def describe_sounds() -> dict:
     db = SessionLocal()
     done = 0
     try:
-        total = db.query(SfxFile).filter(SfxFile.description == "", SfxFile.keywords == "").count()
+        import uuid as _uuid
+
+        want = [_uuid.UUID(str(i)) for i in ids] if ids else None
+
+        def base():
+            if want is not None:
+                return db.query(SfxFile).filter(SfxFile.id.in_(want))
+            return db.query(SfxFile).filter(SfxFile.description == "", SfxFile.keywords == "")
+
+        total = base().count()
+        if limit:
+            total = min(total, int(limit))
         set_describe(state="running", done=0, total=total, error=None, started_at=time.time())
         last_id = None
-        while True:
+        while done < total:
             r.expire("sfx:describe:lock", 600)
-            q = db.query(SfxFile).filter(SfxFile.description == "", SfxFile.keywords == "")
+            q = base()
             if last_id is not None:
                 q = q.filter(SfxFile.id > last_id)
-            batch = q.order_by(SfxFile.id).limit(DESCRIBE_BATCH).all()
+            batch = q.order_by(SfxFile.id).limit(min(DESCRIBE_BATCH, total - done)).all()
             if not batch:
                 break
             last_id = batch[-1].id
@@ -370,7 +393,7 @@ def describe_sounds() -> dict:
                     continue
                 f.description = str(t.get("description") or "")[:1000]
                 f.keywords = ", ".join(w.strip() for w in str(t.get("keywords") or "").split(",") if w.strip())[:1000]
-                if not f.category and t.get("category"):
+                if (not f.category or want is not None) and t.get("category") and not f.subcategory:
                     f.category = str(t["category"]).upper()[:100]
                 f.tagged_by = "claude"
             db.commit()
