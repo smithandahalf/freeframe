@@ -162,13 +162,23 @@ export function ShotPreview({
 
   // Plays from the shot's first frame (hidden until a frame of the shot is
   // on screen, so the frame before it never flashes) and stops on its last.
+  // Frames outside the shot are hidden under a black cover, not by fading
+  // the video: Safari (and so the Mac app) stops reporting frames of a video
+  // that can't be seen, so a hidden video never showed again (fork).
+  const coverRef = React.useRef<HTMLDivElement>(null)
+  // When the last frame was reported (or play began): see the clock fallback.
+  const lastFrameRef = React.useRef(0)
+  const cover = React.useCallback((on: boolean) => {
+    if (coverRef.current) coverRef.current.style.opacity = on ? '1' : '0'
+  }, [])
   const begin = React.useCallback(() => {
     const v = videoRef.current
     if (!v) return
-    v.style.opacity = '0'
+    cover(true)
+    lastFrameRef.current = performance.now()
     v.currentTime = Math.max(0, shotRef.current.start - padRef.current)
     void v.play().catch(() => {})
-  }, [videoRef])
+  }, [videoRef, cover])
   const replay = begin
 
   React.useEffect(() => {
@@ -189,12 +199,13 @@ export function ShotPreview({
     }
     const clock = frameClock(v)
     const onFrame = (_now: number, meta: { mediaTime: number }) => {
+      lastFrameRef.current = performance.now()
       const { first, last, f } = bounds()
       const t = clock(meta.mediaTime)
       const ex = extraRef.current * f
       const before = t < first - ex - f / 4
       const after = t > last + ex + f / 4
-      v.style.opacity = before || after ? '0' : '1'
+      cover(before || after)
       if (!v.paused && t >= last - f / 4) {
         v.pause()
         if (t > last + f / 4) v.currentTime = last + f / 2
@@ -209,9 +220,12 @@ export function ShotPreview({
       vfc = (v as HTMLVideoElement & { requestVideoFrameCallback: (cb: typeof onFrame) => number }).requestVideoFrameCallback(onFrame)
     }
     const tick = () => {
-      if (!frameAccurate) {
+      // Frames stopped being reported while playing (a browser that skips
+      // them): stop and loop by the clock instead.
+      const stale = frameAccurate && !v.paused && performance.now() - lastFrameRef.current > 400
+      if (!frameAccurate || stale) {
         // Older browsers: stop or loop by the clock.
-        v.style.opacity = '1'
+        cover(false)
         const s = shotRef.current
         const stop = s.end + padRef.current
         if (v.currentTime >= stop - 0.01) {
@@ -234,7 +248,7 @@ export function ShotPreview({
       if (loopTimer) clearTimeout(loopTimer)
       v.removeEventListener('loadedmetadata', begin)
     }
-  }, [videoRef, src, shot.key, begin])
+  }, [videoRef, src, shot.key, begin, cover])
 
   const toggle = () => {
     const v = videoRef.current
@@ -275,7 +289,7 @@ export function ShotPreview({
     // Land mid-frame so rounding never shows the neighbour.
     const cur = Math.round((v.currentTime - f / 2) / f) * f + f / 2
     v.currentTime = Math.min(last + f / 2, Math.max(first + f / 2, cur + by * f))
-    v.style.opacity = '1'
+    cover(false)
   }
 
   // The shot's first or last frame, paused there (fork): I / O, or the buttons.
@@ -285,7 +299,7 @@ export function ShotPreview({
     v.pause()
     const s = shotRef.current
     v.currentTime = which === 'first' ? s.start + f1 / 2 : Math.max(s.start + f1 / 2, s.end - f1 / 2)
-    v.style.opacity = '1'
+    cover(false)
   }
 
   const onKey = (e: React.KeyboardEvent) => {
@@ -338,7 +352,7 @@ export function ShotPreview({
     const v = videoRef.current
     if (!v) return
     v.currentTime = t
-    v.style.opacity = '1'
+    cover(false)
   }
   const exSec = extraFrames * f1
   // The bar starts on a frame edge: `start` is half a frame into the first
@@ -387,6 +401,7 @@ export function ShotPreview({
           </div>
           <div className="relative aspect-video w-full bg-black" onClick={toggle}>
             <video ref={videoRef} playsInline muted={muted} className="h-full w-full object-contain" />
+            <div ref={coverRef} aria-hidden className="pointer-events-none absolute inset-0 bg-black" style={{ opacity: 0 }} />
             {overlay && (
               <div className="pointer-events-none absolute left-3 top-3 rounded-md bg-black/65 px-2 py-1 font-mono text-[13px] leading-tight text-white">
                 {recordIn !== undefined && <div>{timecode(recordIn + rel, Math.round(fps || 24))}</div>}
