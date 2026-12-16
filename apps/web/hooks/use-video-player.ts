@@ -4,6 +4,7 @@ import Hls, { type Level } from 'hls.js'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useReviewStore } from '@/stores/review-store'
 import { hlsStartConfig, saveBandwidth } from '@/lib/hls-bandwidth'
+import { frameClock } from '@/lib/frame-time'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -141,10 +142,11 @@ export function useVideoPlayer(
     let stopped = false
     if (typeof video.requestVideoFrameCallback === 'function') {
       let handle = 0
+      const clock = frameClock(video)
       const onFrame = (_now: number, meta: { mediaTime: number }) => {
         if (stopped) return
         lastFrameRef.current = performance.now()
-        setCurrentTime(meta.mediaTime)
+        setCurrentTime(clock(meta.mediaTime))
         handle = video.requestVideoFrameCallback!(onFrame)
       }
       handle = video.requestVideoFrameCallback(onFrame)

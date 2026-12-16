@@ -9,6 +9,7 @@
  * L loop; M sound.
  */
 import * as React from 'react'
+import { frameClock } from '@/lib/frame-time'
 import * as Dialog from '@radix-ui/react-dialog'
 import useSWR from 'swr'
 import { ArrowLeftToLine, ArrowRightToLine, ChevronLeft, ChevronRight, Loader2, Pause, Play, Repeat, RotateCcw, Volume2, VolumeX, X } from 'lucide-react'
@@ -186,9 +187,10 @@ export function ShotPreview({
       const p = padRef.current
       return { first: Math.max(0, s.start - f / 2 - p), last: s.end - f + p, f }
     }
+    const clock = frameClock(v)
     const onFrame = (_now: number, meta: { mediaTime: number }) => {
       const { first, last, f } = bounds()
-      const t = meta.mediaTime
+      const t = clock(meta.mediaTime)
       const ex = extraRef.current * f
       const before = t < first - ex - f / 4
       const after = t > last + ex + f / 4

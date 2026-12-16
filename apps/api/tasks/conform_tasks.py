@@ -3,6 +3,7 @@ against the cut, frame by frame at every shot. See services/conform.py."""
 from __future__ import annotations
 
 import logging
+import os
 import subprocess
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -25,14 +26,15 @@ def _tc_frames(tc: Optional[str], fps: float) -> Optional[int]:
     return ((h * 60 + m) * 60 + s) * base + f
 
 
-def grab(url: str, t: float, count: int = 1) -> list[bytes]:
-    """`count` tiny grey frames from `t` seconds."""
+def grab(url: str, t: float, count: int = 1, input_args: list[str] | None = None) -> list[bytes]:
+    """`count` tiny grey frames from `t` seconds (the frame on screen then)."""
     from ..services.conform import TINY_H, TINY_W
 
     size = TINY_W * TINY_H
     try:
         out = subprocess.run(
-            ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", f"{max(0.0, t):.3f}", *upload_input_args(), "-i", url,
+            ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", *(input_args or []), "-ss", f"{max(0.0, t):.4f}",
+             *upload_input_args(), "-i", url,
              "-frames:v", str(count), "-vf", f"scale={TINY_W}:{TINY_H},format=gray", "-f", "rawvideo", "pipe:1"],
             check=True, capture_output=True, timeout=90,
         ).stdout
@@ -159,6 +161,51 @@ def picture_check(check_id: str, offset_frames: int = 0) -> None:
         db.close()
 
 
+HLS_INPUT = ["-protocol_whitelist", "file,http,https,tcp,tls,crypto", "-allowed_extensions", "ALL"]
+
+
+def hls_playlist(prefix: str, folder: str) -> tuple[str, float] | None:
+    """The stream browsers play, as a playlist file the worker can read (its
+    segments signed), and where its timeline starts: (path, start seconds).
+    Players count time from the stream's first sample, audio or picture, so
+    picture sync is found on this, not on the uploaded file (fork)."""
+    import posixpath
+
+    from ..config import settings
+    from ..services.s3_service import generate_internal_presigned_get_url, get_s3_client
+
+    s3 = get_s3_client()
+
+    def text(key: str) -> str:
+        return s3.get_object(Bucket=settings.s3_bucket, Key=key)["Body"].read().decode("utf-8")
+
+    try:
+        master = text(f"{prefix}/master.m3u8")
+        variants = [ln.strip() for ln in master.splitlines() if ln.strip() and not ln.startswith("#")]
+        if not variants:
+            return None
+        # Any rung has the same timing: the first is fine.
+        vkey = posixpath.normpath(f"{prefix}/{variants[0]}")
+        vdir = posixpath.dirname(vkey)
+        lines = []
+        for ln in text(vkey).splitlines():
+            t = ln.strip()
+            if t and not t.startswith("#"):
+                ln = generate_internal_presigned_get_url(posixpath.normpath(f"{vdir}/{t}"), expires_in=3600)
+            lines.append(ln)
+        path = os.path.join(folder, "stream.m3u8")
+        with open(path, "w") as fh:
+            fh.write("\n".join(lines))
+        out = subprocess.run(
+            ["ffprobe", "-v", "error", *HLS_INPUT, "-show_entries", "format=start_time", "-of", "csv=p=0", path],
+            check=True, capture_output=True, timeout=60, text=True,
+        ).stdout.strip()
+        return path, float(out or 0)
+    except Exception as exc:  # noqa: BLE001 - fall back to the uploaded file
+        log.info("Picture sync: no HLS stream to read (%s)", exc)
+        return None
+
+
 @celery_app.task(name="conform.picture_sync")
 def picture_sync(snapshot_id: str, force: bool = False) -> None:
     """Find one cut's picture sync from its video (fork, services/picture_sync)
@@ -195,20 +242,29 @@ def picture_sync(snapshot_id: str, force: bool = False) -> None:
         start_tc = source_timecode(db, asset, mf).get("start_tc")
         base, vfps = ps.timeline_base(start_tc, mf.fps, int(snap.start_frame or 0), fps)
         cuts = picture_cuts(snap.picture or [], snap.tracks or []) or [int(s.get("record_in") or 0) for s in (snap.shots or [])]
-        url = generate_internal_presigned_get_url(mf.s3_key_download or mf.s3_key_raw, expires_in=3600)
         dur = float(mf.duration_seconds or 0)
         f = 1.0 / vfps
         votes: list[int] = []
-        for rec in ps.pick([c for c in cuts if c - base > ps.SPAN]):
-            n = rec - base
-            if dur and (n + ps.SPAN) * f >= dur:
-                continue
-            # The first of the frames wanted, a quarter frame early so its
-            # own time isn't rounded past.
-            lumas = grab(url, (n - ps.SPAN) * f - f / 4, 2 * ps.SPAN + 1)
-            x = ps.vote(lumas)
-            if x is not None:
-                votes.append(x)
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # What browsers play (HLS), counted from where players count;
+            # else the uploaded file.
+            hls = hls_playlist(mf.s3_key_processed, tmp) if mf.s3_key_processed else None
+            if hls:
+                url, t0, args = hls[0], hls[1], HLS_INPUT
+            else:
+                url, t0, args = generate_internal_presigned_get_url(mf.s3_key_download or mf.s3_key_raw, expires_in=3600), 0.0, []
+            for rec in ps.pick([c for c in cuts if c - base > ps.SPAN]):
+                n = rec - base
+                if dur and (n + ps.SPAN) * f >= dur:
+                    continue
+                # Half a frame in, as the quick look shows a frame (I, the
+                # arrows): the frame on screen at that moment.
+                lumas = grab(url, t0 + (n - ps.SPAN) * f + f / 2, 2 * ps.SPAN + 1, args)
+                x = ps.vote(lumas)
+                if x is not None:
+                    votes.append(x)
         frames, checked, agreed = ps.decide(votes)
         db.refresh(snap)
         if frames is None:

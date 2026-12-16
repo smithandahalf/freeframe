@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (trackers)
+
+- Picture sync is found on the stream browsers play (HLS), timed as players time it, instead of on the uploaded file. Players count from the stream's first sample, which can sit a frame or more before the first picture, so a correction found on the file could leave the picture still a couple of frames late. Press Check again on cuts checked before.
+- The quick look stayed black and never stopped at the end of the shot in Safari and the Mac app: they report frame times on the stream's own clock. The player's timecode there used the same clock and is fixed too.
+
 ### Added (continuity)
 
 - Everything shown in a continuity row can be edited: scene number, heading, cast and day/night as well as summary, story day and notes (exports follow the edits).
