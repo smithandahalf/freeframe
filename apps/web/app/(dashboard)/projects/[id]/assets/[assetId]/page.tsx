@@ -1088,7 +1088,10 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
         </div>
 
         {/* Right: version, share, sidebar toggle */}
-        <div className="flex items-center gap-2 shrink-0 flex-1 justify-end">
+        {/* min-w-max (fork): at least as wide as what's in it, so on a narrow
+            window it takes room from the breadcrumb (which truncates) instead
+            of spilling left over "2 of 3". */}
+        <div className="flex items-center gap-2 shrink-0 flex-1 justify-end min-w-max">
           {/* Hidden file input for new version upload */}
           <input
             ref={versionFileInputRef}

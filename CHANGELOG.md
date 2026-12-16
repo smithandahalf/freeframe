@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (viewer)
+
+- On a narrow window the viewer's version and share controls no longer spill over the "2 of 3" asset arrows; the breadcrumb gives way instead, and the "Version:" label shows only when there's room.
+- The cut the trackers open lists a version number only for cuts in a stack.
+
 ### Changed (Mac app)
 
 - The Mac app is built on GitHub's Intel Macs, which are easier to get than its Apple-silicon ones. It's still one app for both kinds of Mac.
