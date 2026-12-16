@@ -116,6 +116,7 @@ celery_app.conf.update(
         "conform.picture_check": {"queue": "maintenance"},
         "conform.picture_sync": {"queue": "maintenance"},
         "conform.picture_sync_unchecked": {"queue": "maintenance"},
+        "conform.repair_downloads": {"queue": "maintenance"},
         "push.send": {"queue": "email_high"},
         "push.notifications": {"queue": "email_high"},
         "save_transcript": {"queue": "transcoding"},
@@ -141,6 +142,11 @@ celery_app.conf.update(
 )
 
 celery_app.conf.beat_schedule = {
+    # Download copies made while their timing was off (fork); a no-op once done.
+    "repair-downloads": {
+        "task": "conform.repair_downloads",
+        "schedule": crontab(minute="*/10"),
+    },
     # Older cuts' picture sync, found a few at a time (fork).
     "picture-sync-unchecked": {
         "task": "conform.picture_sync_unchecked",

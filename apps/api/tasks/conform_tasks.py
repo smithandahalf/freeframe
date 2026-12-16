@@ -321,7 +321,10 @@ def picture_sync(snapshot_id: str, force: bool = False) -> None:
             if hls:
                 url, t0, args = hls[0], hls[1], HLS_INPUT
             else:
-                url, t0, args = generate_internal_presigned_get_url(mf.s3_key_download or mf.s3_key_raw, expires_in=3600), 0.0, []
+                # The upload itself (fork): it's what the AAF was exported
+                # with. The download copy is the server's own remux, and was
+                # two frames late for a while (see repair_downloads).
+                url, t0, args = generate_internal_presigned_get_url(mf.s3_key_raw or mf.s3_key_download, expires_in=3600), 0.0, []
             for rec in ps.pick([c for c in cuts if c - base > ps.SPAN]):
                 n = rec - base
                 if dur and (n + ps.SPAN) * f >= dur:
@@ -393,3 +396,71 @@ def picture_sync_unchecked(limit: int = 20) -> int:
     finally:
         db.close()
     return queued
+
+
+@celery_app.task(name="conform.repair_downloads", soft_time_limit=3 * 3600)
+def repair_downloads(limit: int = 20) -> int:
+    """Download copies made from the fMP4 ladder before its timing fix (fork):
+    their picture started two frames late (an edit list). Remux each in place
+    with its first shown frame at 0, then check its cuts' picture sync again.
+    Each video is looked at once (Redis), so this is cheap once done."""
+    import tempfile
+
+    from ..config import settings
+    from ..database import SessionLocal
+    from ..models.asset import MediaFile
+    from ..models.editorial import EditImportSnapshot
+    from ..services import picture_sync as ps
+    from ..services.redis_service import get_redis
+    from ..services.s3_service import generate_internal_presigned_get_url, get_s3_client
+    from packages.transcoder.ffmpeg_transcoder import DOWNLOAD_TIMING_ARGS
+
+    r = get_redis()
+    if not r.set("dlfix:lock", "1", nx=True, ex=3 * 3600):
+        return 0
+    db = SessionLocal()
+    fixed = 0
+    try:
+        rows = (
+            db.query(MediaFile)
+            .filter(MediaFile.s3_key_download.isnot(None), MediaFile.mime_type.like("video%"))
+            .limit(5000)
+            .all()
+        )
+        s3 = get_s3_client()
+        for mf in rows:
+            if fixed >= limit:
+                break
+            mark = f"dlfix:{mf.id}"
+            if r.get(mark):
+                continue
+            try:
+                url = generate_internal_presigned_get_url(mf.s3_key_download, expires_in=3600)
+                out = subprocess.run(
+                    ["ffprobe", "-v", "error", "-select_streams", "v:0", "-read_intervals", "%+#1",
+                     "-show_entries", "frame=pts_time", "-of", "csv=p=0", url],
+                    capture_output=True, text=True, timeout=120,
+                ).stdout
+                first = float((out.strip().splitlines() or ["0"])[0].strip(",") or 0)
+                if first <= 0.01:
+                    r.set(mark, "ok", ex=180 * 86400)
+                    continue
+                with tempfile.TemporaryDirectory() as tmp:
+                    src, dst = os.path.join(tmp, "in.mp4"), os.path.join(tmp, "out.mp4")
+                    s3.download_file(settings.s3_bucket, mf.s3_key_download, src)
+                    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", src, "-map", "0", "-c", "copy",
+                                    *DOWNLOAD_TIMING_ARGS, dst], check=True, timeout=3600)
+                    s3.upload_file(dst, settings.s3_bucket, mf.s3_key_download,
+                                   ExtraArgs={"ContentType": "video/mp4", "CacheControl": "max-age=86400"})
+                r.set(mark, "fixed", ex=180 * 86400)
+                fixed += 1
+                log.info("Download copy %s started %.3fs late; fixed", mf.s3_key_download, first)
+                for (sid,) in db.query(EditImportSnapshot.id).filter(EditImportSnapshot.version_id == mf.version_id).all():
+                    ps.queue(str(sid), force=True)
+            except Exception:  # noqa: BLE001 - one bad file mustn't stop the rest
+                log.warning("Couldn't repair download copy %s", mf.s3_key_download, exc_info=True)
+                r.set(mark, "failed", ex=7 * 86400)
+    finally:
+        r.delete("dlfix:lock")
+        db.close()
+    return fixed

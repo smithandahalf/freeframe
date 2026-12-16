@@ -1522,6 +1522,7 @@ _TRUNCATION_SLACK_SECONDS = 3.0
 # list asks a player to shift it, so a frame plays exactly where the file
 # has it.
 HLS_SEGMENT_EXT = ".m4s"
+DOWNLOAD_TIMING_ARGS = ["-movflags", "+faststart+negative_cts_offsets", "-use_editlist", "0"]
 HLS_TIMING_ARGS = [
     "-hls_segment_type", "fmp4",
     "-hls_fmp4_init_filename", "init.mp4",
@@ -2214,7 +2215,12 @@ class FFmpegTranscoder(BaseTranscoder):
                     # that carries no audio at all, so saying it costs nothing
                     # and keeps the requirement visible.
                     "-bsf:a", "aac_adtstoasc",
-                    "-movflags", "+faststart",
+                    # The ladder is fragmented MP4 now (fork). ffmpeg reads it
+                    # with the picture two frames late and would keep that as
+                    # an edit list, so the download played late in every
+                    # player. Negative composition offsets and no edit list
+                    # keep its first shown frame at 0, as in the upload.
+                    *DOWNLOAD_TIMING_ARGS,
                     str(mp4_path),
                 ],
                 timeout=3600,

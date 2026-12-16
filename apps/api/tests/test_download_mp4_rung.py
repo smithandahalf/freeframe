@@ -79,7 +79,10 @@ def test_the_download_rung_is_a_stream_copy_of_a_rendition():
 
     # A copy, not an encode: this must never cost a second pass over the video.
     assert cmd[cmd.index("-c") + 1] == "copy"
-    assert "-movflags" in cmd and cmd[cmd.index("-movflags") + 1] == "+faststart"
+    # Faststart, and (fork) the first shown frame at 0: negative composition
+    # offsets, no edit list, so the download isn't two frames late.
+    assert "-movflags" in cmd and cmd[cmd.index("-movflags") + 1] == "+faststart+negative_cts_offsets"
+    assert cmd[cmd.index("-use_editlist") + 1] == "0"
     # AAC in MPEG-TS is ADTS-framed; MP4 wants the bare stream.
     assert cmd[cmd.index("-bsf:a") + 1] == "aac_adtstoasc"
     # Its input is a rendition we just wrote, not the source.
