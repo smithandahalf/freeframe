@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (picture sync)
+
+- The sync checker can measure in this browser: it plays the same stream the viewer plays and finds where its picture cuts around the AAF's cuts, with "Use" to save that number. Where it and the server's check disagree, it's the one that matches what you see.
+
+### Fixed (picture sync)
+
+- The quick look's I (first frame) landed on the boundary between two frames, where a player can show either; it lands half a frame in, as stepping does.
+- On the VFX tracker the sync line and "Sync checker" sit on one line, separated.
+
 ### Fixed (viewer)
 
 - On a narrow window the viewer's version and share controls no longer spill over the "2 of 3" asset arrows; the breadcrumb gives way instead, and the "Version:" label shows only when there's room.

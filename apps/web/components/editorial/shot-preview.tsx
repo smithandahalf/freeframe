@@ -298,7 +298,9 @@ export function ShotPreview({
     if (!v) return
     v.pause()
     const s = shotRef.current
-    v.currentTime = which === 'first' ? s.start + f1 / 2 : Math.max(s.start + f1 / 2, s.end - f1 / 2)
+    // Half a frame into the frame (start already is), as the stepping keys
+    // land: on a boundary a player may show either frame (fork).
+    v.currentTime = which === 'first' ? s.start : Math.max(s.start, s.end - f1 / 2)
     cover(false)
   }
 

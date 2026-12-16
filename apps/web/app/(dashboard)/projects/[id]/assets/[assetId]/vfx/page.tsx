@@ -479,7 +479,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
           {imp && `${visibleShots.length} shot${visibleShots.length === 1 ? '' : 's'} · ${defaultHandles}-frame handles`}
         </p>
         {imp && (
-          <div className="mt-1">
+          <div className="mt-1 flex flex-wrap items-center">
             <PictureSync
               // Found on the worker as soon as the AAF is matched with its video.
               key={mediaVersion ?? 'newest'}
@@ -489,8 +489,9 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
               onSave={saveOffset}
               onFound={() => void (cutId ? mutateOlder() : mutate())}
             />
+            <span className="mx-1.5 text-xs text-text-tertiary print:hidden">·</span>
             <Link href={`/projects/${projectId}/assets/${assetId}/sync${cutId ? `?cut=${cutId}` : ''}`} className="text-xs text-accent hover:underline print:hidden">
-              Open the sync checker
+              Sync checker
             </Link>
             {!cutId && (
               <>

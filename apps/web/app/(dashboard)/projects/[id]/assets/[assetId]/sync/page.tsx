@@ -18,6 +18,7 @@ import { useAuthStore } from '@/stores/auth-store'
 import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
 import { CutBadge } from '@/components/editorial/cut-badge'
 import { PictureSync } from '@/components/editorial/sync-check'
+import { BrowserSyncCheck } from '@/components/editorial/browser-sync-check'
 import { ShotPreview } from '@/components/editorial/shot-preview'
 import { ImportAafButton } from '@/components/editorial/edit-import-controls'
 import { frameToSeconds, timecode } from '@/lib/cue-sheet'
@@ -123,6 +124,16 @@ export default function SyncPage({ params }: { params: Promise<{ id: string; ass
                 onSave={saveOffset}
                 onFound={() => void (cutId ? mutateOlder() : mutate())}
               />
+              <div className="mt-2 border-t border-border/60 pt-2">
+                <BrowserSyncCheck
+                  assetId={mediaAsset}
+                  versionId={mediaVersion}
+                  cuts={cuts.map((c) => frameToSeconds(c, imp, sourceBase))}
+                  fps={fps}
+                  canEdit={canEdit}
+                  onUse={(n) => void saveOffset(n)}
+                />
+              </div>
             </div>
             {error && <p className="mt-2 text-xs text-status-error">{error}</p>}
 
