@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (updates)
+
+- The server's update list only counts what this server's branch gained. Commits from the original project that came in through a sync (already merged) no longer show as updates.
+
 ### Changed (trackers)
 
 - One AAF per video in a cut's stack. Importing an AAF onto a stack with more than one video asks which video it goes with (picked by matching names, else the newest). An AAF for an older video becomes that cut in the history and leaves the current cut alone; one for a video that has an AAF replaces it. Moving an older cut to a video that already has an AAF is refused.

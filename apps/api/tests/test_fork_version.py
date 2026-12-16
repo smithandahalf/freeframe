@@ -65,3 +65,18 @@ def test_check_without_a_running_version_still_names_the_latest(updir):
     with patch.object(fork_version, "_get", return_value={"sha": "d" * 40, "commit": {"message": "New (#153)"}}):
         out = fork_version.check()
     assert out["current"] is None and out["behind"] is None and out["latest"]["pr"] == 153
+
+
+def test_commits_a_merge_brought_in_are_not_updates():
+    from apps.api.services import fork_version
+
+    def c(sha, *parents):
+        return {"sha": sha, "parents": [{"sha": p} for p in parents]}
+
+    base = "aaa111"
+    # GitHub's compare order: upstream's commits, the sync merge's branch,
+    # then main's own commits.
+    commits = [c("up1", "old"), c("up2", "up1"), c("sync", base, "up2"), c("pr232", base), c("m233", "pr232", "sync"), c("pr234", "m233")]
+    assert [x["sha"] for x in fork_version.mainline(commits, base)] == ["pr232", "m233", "pr234"]
+    assert fork_version.mainline([], base) == []
+    assert [x["sha"] for x in fork_version.mainline([c("one", base)], base)] == ["one"]
