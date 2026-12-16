@@ -14,6 +14,13 @@ import UserNotifications
 import UniformTypeIdentifiers
 import WebKit
 
+/// The page takes the first click even when the app isn't in front, so a
+/// sound can be dragged straight out of a window in the background, as from
+/// Finder (fork).
+final class ReviewWebView: WKWebView {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 let serverKey = "server"
 
 // MARK: - Sound effects drag
@@ -117,6 +124,8 @@ final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMes
     var promise: PromiseDelegate?
     var promiseList: [PromiseDelegate] = []
     var monitor: Any?
+    /// The sounds in the drag under way (their ids), for a drop inside the window.
+    var dragIds: [String] = []
 
     init(url: URL) {
         let config = WKWebViewConfiguration()
@@ -125,7 +134,7 @@ final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMes
         config.preferences.setValue(true, forKey: "developerExtrasEnabled")
         let ucc = WKUserContentController()
         config.userContentController = ucc
-        web = WKWebView(frame: .zero, configuration: config)
+        web = ReviewWebView(frame: .zero, configuration: config)
         web.allowsBackForwardNavigationGestures = true
         web.customUserAgent = nil
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1400, height: 900),
@@ -157,6 +166,12 @@ final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMes
                 self.lastMouse = e
                 self.downAt = e.locationInWindow
                 self.armed = []
+                // Ask the page what's under the mouse right away, rather than
+                // waiting for it to say: quicker, and it works on the click
+                // that brings the window to the front too.
+                if e.window === self.window, let pt = self.cssPoint(e.locationInWindow) {
+                    self.web.evaluateJavaScript("window.__ffArmAt && window.__ffArmAt(\(pt.0), \(pt.1))", completionHandler: nil)
+                }
             case .leftMouseUp:
                 self.armed = []
             default:
@@ -199,12 +214,28 @@ final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMes
             if NSEvent.pressedMouseButtons & 1 == 1 {
                 armed = all
                 snapRow(body)
+                // The mouse already moved far enough before this arrived (a
+                // quick flick): start the drag now, not on the next move.
+                if let e = lastMouse, e.type == .leftMouseDragged, e.window === window,
+                   hypot(e.locationInWindow.x - downAt.x, e.locationInWindow.y - downAt.y) > 4 {
+                    armed = []
+                    startDrag(all, event: e)
+                }
             }
             all.forEach { files.prepare($0) }
             return
         }
         guard kind == "drag", let event = lastMouse, NSEvent.pressedMouseButtons & 1 == 1 else { return }
         startDrag([w], event: event)
+    }
+
+    /// A point in the window as the page's CSS pixels (nil outside the page).
+    func cssPoint(_ inWindow: NSPoint) -> (Double, Double)? {
+        let p = web.convert(inWindow, from: nil)
+        guard web.bounds.contains(p) else { return nil }
+        let z = Double(web.pageZoom)
+        let y = web.isFlipped ? p.y : web.bounds.height - p.y
+        return (Double(p.x) / z, Double(y) / z)
     }
 
     /// Picture the pressed row for the drag (ready well before the mouse
@@ -262,7 +293,21 @@ final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMes
             return item
         }
         promiseList = promises
+        dragIds = ws.map { $0.id }
         web.beginDraggingSession(with: items, event: event, source: self)
+    }
+
+    /// Let go inside the window: on Favourites or a collection in the
+    /// sidebar, the page puts the sounds there.
+    func draggingSession(_ s: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        let ids = dragIds
+        dragIds = []
+        guard operation == [], !ids.isEmpty, window.frame.contains(screenPoint) else { return }
+        let inWindow = window.convertPoint(fromScreen: screenPoint)
+        guard let pt = cssPoint(inWindow),
+              let json = try? JSONSerialization.data(withJSONObject: ids),
+              let list = String(data: json, encoding: .utf8) else { return }
+        web.evaluateJavaScript("window.__ffDropAt && window.__ffDropAt(\(pt.0), \(pt.1), \(list))", completionHandler: nil)
     }
 
     func draggingSession(_ s: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
