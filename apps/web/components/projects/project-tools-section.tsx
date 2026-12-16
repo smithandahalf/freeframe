@@ -152,12 +152,14 @@ function CutPicker({ cut, canEdit, onPick }: { cut: CurrentCut; canEdit: boolean
       <Film className="h-3.5 w-3.5 shrink-0" />
       <span className="min-w-0 flex-1 truncate text-left">{cut.asset_name || 'No cut'}</span>
       <span className="shrink-0 text-[10px] text-text-tertiary">{cut.pinned ? 'set' : 'newest'}</span>
-      {canEdit && <ChevronDown className="h-3 w-3 shrink-0" />}
+      {canEdit && cut.cuts.length > 1 && <ChevronDown className="h-3 w-3 shrink-0" />}
     </>
   )
   const cls = 'flex w-full items-center gap-2 rounded px-2 py-1 text-xs text-text-tertiary'
-  if (!canEdit) return <div className={cls} title="The cut the trackers open">{label}</div>
+  // One cut: nothing to choose between.
+  if (!canEdit || cut.cuts.length < 2) return <div className={cls} title="The cut the trackers open">{label}</div>
   const item = 'flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px] text-text-secondary outline-none hover:bg-bg-hover hover:text-text-primary'
+  const newest = cut.cuts[0]?.asset_id
   return (
     <DropdownMenu.Root>
       <DropdownMenu.Trigger className={cn(cls, 'hover:bg-bg-hover hover:text-text-primary')} title="The cut the trackers open">
@@ -165,19 +167,23 @@ function CutPicker({ cut, canEdit, onPick }: { cut: CurrentCut; canEdit: boolean
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content align="start" sideOffset={4} className="z-50 max-h-80 min-w-[16rem] overflow-y-auto rounded-lg border border-border bg-bg-elevated p-1 shadow-xl">
-          <DropdownMenu.Item onSelect={() => void onPick(null)} className={item}>
-            <span className="w-3.5">{!cut.pinned && <Check className="h-3.5 w-3.5" />}</span>
-            <span className="flex-1">Newest cut</span>
-            <span className="text-[11px] text-text-tertiary">{cut.cuts[0]?.asset_name}</span>
-          </DropdownMenu.Item>
-          <DropdownMenu.Separator className="my-1 h-px bg-border" />
-          {cut.cuts.map((c) => (
-            <DropdownMenu.Item key={c.asset_id} onSelect={() => void onPick(c.asset_id)} className={item}>
-              <span className="w-3.5">{cut.pinned && cut.asset_id === c.asset_id && <Check className="h-3.5 w-3.5" />}</span>
-              <span className="min-w-0 flex-1 truncate">{c.asset_name}</span>
-              {c.version_number != null && <span className="text-[11px] text-text-tertiary">v{c.version_number}</span>}
-            </DropdownMenu.Item>
-          ))}
+          <p className="px-2.5 pb-1 pt-1 text-[11px] text-text-tertiary">
+            The newest follows each new cut by itself; any other stays until you change it.
+          </p>
+          {cut.cuts.map((c) => {
+            const isNewest = c.asset_id === newest
+            const on = cut.pinned ? cut.asset_id === c.asset_id : isNewest
+            return (
+              // Picking the newest means "follow the newest", not "keep this one".
+              <DropdownMenu.Item key={c.asset_id} onSelect={() => void onPick(isNewest ? null : c.asset_id)} className={item}>
+                <span className="w-3.5">{on && <Check className="h-3.5 w-3.5" />}</span>
+                <span className="min-w-0 flex-1 truncate">{c.asset_name}</span>
+                <span className="text-[11px] text-text-tertiary">
+                  {isNewest ? 'newest' : c.version_number != null ? `v${c.version_number}` : ''}
+                </span>
+              </DropdownMenu.Item>
+            )
+          })}
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>
