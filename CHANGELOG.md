@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed (picture sync)
 
+- The stream's own delay is counted from the picture's first decode time, which players start their clock at: with B-frames that's two frames before its first picture. Checked against an Avid export with a 2-pop at 01:00:06:00 that the viewer showed at 01:00:06:02.
 - The quick look's I (first frame) landed on the boundary between two frames, where a player can show either; it lands half a frame in, as stepping does.
 - On the VFX tracker the sync line and "Sync checker" sit on one line, separated.
 
