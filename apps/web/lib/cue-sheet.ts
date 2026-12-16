@@ -101,9 +101,11 @@ export function useCueSheet(assetId: string | undefined) {
   return { sheet: data, mutate, isLoading, error }
 }
 
-export async function importAaf(assetId: string, file: File): Promise<CueSheet> {
+export async function importAaf(assetId: string, file: File, versionId?: string): Promise<CueSheet> {
   const form = new FormData()
   form.append('file', file)
+  // Which video in the stack it goes with (fork); the newest when not said.
+  if (versionId) form.append('version_id', versionId)
   return api.upload<CueSheet>(`/assets/${assetId}/edit-import`, form)
 }
 

@@ -10,7 +10,7 @@ import * as Popover from '@radix-ui/react-popover'
 import { FileUp, Loader2, SlidersHorizontal } from 'lucide-react'
 import { mutate as globalMutate } from 'swr'
 import { Button } from '@/components/ui/button'
-import { ApiError } from '@/lib/api'
+import { api, ApiError } from '@/lib/api'
 import { chooseTracks, importAaf, type CueSheet, type EditImportSummary } from '@/lib/cue-sheet'
 import { cn } from '@/lib/utils'
 
@@ -18,6 +18,29 @@ import { cn } from '@/lib/utils'
 function refreshEditorial(assetId: string) {
   void globalMutate(`/assets/${assetId}/cue-sheet`)
   void globalMutate(`/assets/${assetId}/vfx`)
+}
+
+type StackVersion = { id: string; version_number: number; files?: { original_filename?: string | null }[] }
+
+function stem(name: string) {
+  return name
+    .replace(/\.aaf$/i, '')
+    .replace(/(\.exported)?(\.\d+)?$/i, '')
+    .replace(/\.[a-z0-9]{2,4}$/i, '')
+    .toLowerCase()
+}
+
+function versionName(v: StackVersion) {
+  return v.files?.find((f) => f.original_filename)?.original_filename ?? ''
+}
+
+/** The video an AAF most likely goes with: same name, else the newest. */
+export function guessVersion(fileName: string, versions: StackVersion[]): string | undefined {
+  if (!versions.length) return undefined
+  const s = stem(fileName)
+  const same = versions.find((v) => versionName(v) && stem(versionName(v)) === s)
+  if (same) return same.id
+  return [...versions].sort((a, b) => b.version_number - a.version_number)[0].id
 }
 
 export function ImportAafButton({
@@ -35,6 +58,46 @@ export function ImportAafButton({
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
   const [note, setNote] = React.useState<string | null>(null)
+  // One AAF per video (fork): which one this goes with, asked when the
+  // stack has more than one.
+  const [pending, setPending] = React.useState<{ file: File; versions: StackVersion[]; pick: string } | null>(null)
+
+  async function send(file: File, versionId?: string, versions: StackVersion[] = []) {
+    setBusy(true)
+    setError(null)
+    setNote(null)
+    setPending(null)
+    try {
+      const res = (await importAaf(assetId, file, versionId)) as CueSheet & {
+        replaced?: boolean
+        older?: { version_number: number | null } | null
+      }
+      onDone(res)
+      refreshEditorial(assetId)
+      void globalMutate((k) => typeof k === 'string' && k.includes('/edit-history'))
+      void globalMutate(`/assets/${assetId}/picture-sync`)
+      if (res.older) {
+        setNote(`Saved as v${res.older.version_number ?? '?'}'s AAF, an older cut. The current cut is unchanged.`)
+      } else {
+        // Let the Tracks picker open, to check which tracks are read.
+        setTimeout(() => window.dispatchEvent(new CustomEvent('ff:aaf-imported', { detail: assetId })), 300)
+        const newest = [...versions].sort((a, b) => b.version_number - a.version_number)[0]
+        if (hasImport) {
+          setNote(
+            res.replaced
+              ? `Replaced the AAF for ${newest ? `v${newest.version_number}` : 'this version'}. Picture sync is being checked.`
+              : 'Added as a new cut in the history. Picture sync is being checked.',
+          )
+        }
+      }
+      setTimeout(() => setNote(null), 8000)
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Couldn't read that AAF")
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
     <>
       <input
@@ -46,45 +109,59 @@ export function ImportAafButton({
           const file = e.target.files?.[0]
           e.target.value = ''
           if (!file) return
-          setBusy(true)
-          setError(null)
-          setNote(null)
+          let versions: StackVersion[] = []
           try {
-            const res = await importAaf(assetId, file)
-            onDone(res)
-            refreshEditorial(assetId)
-            // Let the Tracks picker open, to check which tracks are read.
-            setTimeout(() => window.dispatchEvent(new CustomEvent('ff:aaf-imported', { detail: assetId })), 300)
-            void globalMutate((k) => typeof k === 'string' && k.includes('/edit-history'))
-            if (hasImport) {
-              setNote(
-                (res as CueSheet & { replaced?: boolean }).replaced
-                  ? 'Replaced the AAF for this version (no new cut in the history).'
-                  : 'Added as a new cut in the history.',
-              )
-              setTimeout(() => setNote(null), 6000)
-            }
-          } catch (err) {
-            setError(err instanceof ApiError ? err.message : "Couldn't read that AAF")
-          } finally {
-            setBusy(false)
+            versions = await api.get<StackVersion[]>(`/assets/${assetId}/versions`)
+          } catch {
+            versions = []
           }
+          if (versions.length > 1) {
+            setPending({ file, versions, pick: guessVersion(file.name, versions) ?? versions[0].id })
+            return
+          }
+          await send(file, undefined, versions)
         }}
       />
-      <Button
-        variant={hasImport ? 'secondary' : 'primary'}
-        size={size}
-        disabled={busy}
-        onClick={() => input.current?.click()}
-        title={
-          hasImport
-            ? 'A corrected AAF for this version replaces the current one; after uploading a new version, it becomes a new cut in the history'
-            : 'An AAF exported from Avid for this cut (File › Export › AAF, link to media)'
-        }
-      >
-        {busy ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <FileUp className="mr-1.5 h-3.5 w-3.5" />}
-        {busy ? 'Reading…' : hasImport ? 'Import new AAF' : 'Import AAF'}
-      </Button>
+      {pending ? (
+        <span className="inline-flex flex-wrap items-center gap-1.5 text-xs text-text-secondary">
+          <span>Goes with</span>
+          <select
+            aria-label="Video this AAF goes with"
+            value={pending.pick}
+            onChange={(e) => setPending({ ...pending, pick: e.target.value })}
+            className="max-w-[18rem] rounded border border-border bg-bg-tertiary px-2 py-1 text-xs text-text-primary"
+          >
+            {[...pending.versions]
+              .sort((a, b) => b.version_number - a.version_number)
+              .map((v, i) => (
+                <option key={v.id} value={v.id}>
+                  {[`v${v.version_number}`, versionName(v), i === 0 ? '(newest, current cut)' : ''].filter(Boolean).join(' · ')}
+                </option>
+              ))}
+          </select>
+          <Button size="sm" onClick={() => void send(pending.file, pending.pick, pending.versions)}>
+            Import
+          </Button>
+          <button type="button" onClick={() => setPending(null)} className="hover:text-text-primary">
+            Cancel
+          </button>
+        </span>
+      ) : (
+        <Button
+          variant={hasImport ? 'secondary' : 'primary'}
+          size={size}
+          disabled={busy}
+          onClick={() => input.current?.click()}
+          title={
+            hasImport
+              ? 'One AAF per video: you choose which video in the stack it goes with, and it replaces that video\'s AAF'
+              : 'An AAF exported from Avid for this cut (File › Export › AAF, link to media)'
+          }
+        >
+          {busy ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <FileUp className="mr-1.5 h-3.5 w-3.5" />}
+          {busy ? 'Reading…' : hasImport ? 'Import new AAF' : 'Import AAF'}
+        </Button>
+      )}
       {error && <span className="text-xs text-status-error">{error}</span>}
       {note && <span className="text-xs text-text-tertiary">{note}</span>}
     </>

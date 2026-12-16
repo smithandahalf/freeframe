@@ -157,3 +157,76 @@ def picture_check(check_id: str, offset_frames: int = 0) -> None:
             db.commit()
     finally:
         db.close()
+
+
+@celery_app.task(name="conform.picture_sync")
+def picture_sync(snapshot_id: str, force: bool = False) -> None:
+    """Find one cut's picture sync from its video (fork, services/picture_sync)
+    and keep it on the cut, so nobody waits in the browser for it."""
+    from ..database import SessionLocal
+    from ..models.asset import Asset, AssetVersion
+    from ..models.editorial import EditImport, EditImportSnapshot
+    from ..routers.editorial import _latest_snapshot, picture_cuts
+    from ..routers.frames import source_timecode
+    from ..services import picture_sync as ps
+    from ..services.s3_service import generate_internal_presigned_get_url
+
+    db = SessionLocal()
+    try:
+        snap = db.query(EditImportSnapshot).filter(EditImportSnapshot.id == uuid.UUID(snapshot_id)).first()
+        if snap is None:
+            return
+        asset = db.query(Asset).filter(Asset.id == snap.asset_id).first()
+        version_id = snap.version_id
+        if version_id is None:
+            v = (
+                db.query(AssetVersion)
+                .filter(AssetVersion.asset_id == snap.asset_id, AssetVersion.deleted_at.is_(None))
+                .order_by(AssetVersion.version_number.desc())
+                .first()
+            )
+            version_id = getattr(v, "id", None)
+        mf = _media(db, version_id) if version_id else None
+        if asset is None or mf is None:
+            ps.set_status(snapshot_id, state="failed", error="The cut's video isn't there")
+            return
+        ps.set_status(snapshot_id, state="checking")
+        fps = float(snap.fps or mf.fps or 24)
+        start_tc = source_timecode(db, asset, mf).get("start_tc")
+        base, vfps = ps.timeline_base(start_tc, mf.fps, int(snap.start_frame or 0), fps)
+        cuts = picture_cuts(snap.picture or [], snap.tracks or []) or [int(s.get("record_in") or 0) for s in (snap.shots or [])]
+        url = generate_internal_presigned_get_url(mf.s3_key_download or mf.s3_key_raw, expires_in=3600)
+        dur = float(mf.duration_seconds or 0)
+        f = 1.0 / vfps
+        votes: list[int] = []
+        for rec in ps.pick([c for c in cuts if c - base > ps.SPAN]):
+            n = rec - base
+            if dur and (n + ps.SPAN) * f >= dur:
+                continue
+            # The first of the frames wanted, a quarter frame early so its
+            # own time isn't rounded past.
+            lumas = grab(url, (n - ps.SPAN) * f - f / 4, 2 * ps.SPAN + 1)
+            x = ps.vote(lumas)
+            if x is not None:
+                votes.append(x)
+        frames, checked, agreed = ps.decide(votes)
+        db.refresh(snap)
+        if frames is None:
+            ps.set_status(snapshot_id, state="unsure", checked=checked, agreed=agreed)
+            return
+        if force or snap.frame_offset is None:
+            snap.frame_offset = frames
+            # The current cut's sync is the import's too: the VFX tab and
+            # the previews follow it.
+            latest = _latest_snapshot(db, snap.asset_id)
+            imp = db.query(EditImport).filter(EditImport.asset_id == snap.asset_id).first()
+            if isinstance(latest, EditImportSnapshot) and latest.id == snap.id and isinstance(imp, EditImport):
+                imp.frame_offset = frames
+            db.commit()
+        ps.set_status(snapshot_id, state="done", frames=frames, checked=checked, agreed=agreed)
+    except Exception as exc:  # noqa: BLE001
+        log.exception("Picture sync check failed")
+        db.rollback()
+        ps.set_status(snapshot_id, state="failed", error=str(exc)[:300])
+    finally:
+        db.close()

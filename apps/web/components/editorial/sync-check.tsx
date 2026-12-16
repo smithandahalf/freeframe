@@ -1,120 +1,105 @@
 'use client'
 
 /**
- * Picture sync for a cut (fork): finds where the AAF's shot starts fall in
- * the picture (lib/sync-check) and keeps the answer on the cut, so every
- * preview, the VFX tab and the music previews land on the right frame.
- * Runs by itself the first time an editor opens the VFX list of a cut, and
- * again on request.
+ * Picture sync for a cut (fork). The worker finds where the AAF's picture
+ * cuts fall in the video (services/picture_sync) as soon as an AAF is
+ * matched with a video, and keeps the answer on the cut, so every preview,
+ * the VFX tab and the music previews land on the right frame. Nobody waits
+ * on the page for it: this shows how it's getting on, asks for it again,
+ * and lets an editor set it by hand.
  */
 import * as React from 'react'
 import useSWR from 'swr'
 import { Check, Loader2, Minus, Plus, ScanLine } from 'lucide-react'
 import { api } from '@/lib/api'
-import { useVideoPlayer } from '@/hooks/use-video-player'
-import { checkSync, type SyncResult } from '@/lib/sync-check'
 import { cn } from '@/lib/utils'
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
+type SyncStatus = {
+  state: 'idle' | 'queued' | 'checking' | 'done' | 'unsure' | 'failed'
+  frames?: number
+  checked?: number
+  agreed?: number
+  error?: string
+  frame_offset?: number | null
+}
 
 export function PictureSync({
-  assetId,
-  versionId,
-  cuts,
-  fps,
+  syncUrl,
   offset,
   canEdit,
   onSave,
+  onFound,
 }: {
-  assetId: string
-  versionId: string | undefined
-  /** Where shots start, seconds into the video (before any offset). */
-  cuts: number[]
-  fps: number
-  /** The saved offset; null: never checked. */
+  /** /assets/{id}/picture-sync (the current cut) or /edit-history/{id}/picture-sync. */
+  syncUrl: string
+  /** The saved offset; null: never found. */
   offset: number | null | undefined
   canEdit: boolean
   onSave: (frames: number) => Promise<void> | void
+  /** The worker found it: refresh what shows the offset. */
+  onFound?: () => void
 }) {
-  const [want, setWant] = React.useState(false)
   // Set by hand (fork): when the check reads it wrong, or to commit it.
   const [adjust, setAdjust] = React.useState<number | null>(null)
-  const [state, setState] = React.useState<'idle' | 'checking' | 'done' | 'unsure'>('idle')
-  const [result, setResult] = React.useState<SyncResult | null>(null)
-  // First time an editor opens this cut's list: check by itself.
-  const auto = canEdit && offset === null && cuts.length >= 3
-  const running = want || auto
-  const { data } = useSWR<{ url: string }>(
-    running && versionId && state !== 'done' && state !== 'unsure' ? `/assets/${assetId}/stream?version_id=${versionId}` : null,
-    (k: string) => api.get<{ url: string }>(k),
-    { revalidateOnFocus: false },
-  )
-  const src = data?.url ? (data.url.startsWith('/') ? `${API_URL}${data.url}` : data.url) : null
-  const player = useVideoPlayer(src, { detached: true })
-  const { videoRef } = player
-  const cutsRef = React.useRef(cuts)
-  const saveRef = React.useRef(onSave)
-  React.useEffect(() => {
-    cutsRef.current = cuts
-    saveRef.current = onSave
+  const { data, mutate } = useSWR<SyncStatus>(syncUrl, (k: string) => api.get<SyncStatus>(k), {
+    revalidateOnFocus: false,
+    refreshInterval: (d) => (d && (d.state === 'queued' || d.state === 'checking') ? 3000 : 0),
   })
-
+  const status = data?.state ?? 'idle'
+  const busy = status === 'queued' || status === 'checking'
+  const check = React.useCallback(async () => {
+    try {
+      await mutate(await api.post<SyncStatus>(syncUrl, {}), { revalidate: false })
+    } catch {
+      /* shown as not checked */
+    }
+  }, [mutate, syncUrl])
+  // A cut from before this ran on the worker, never checked: ask once.
+  const asked = React.useRef(false)
   React.useEffect(() => {
-    const v = videoRef.current
-    if (!v || !src) return
-    let cancelled = false
-    const run = async () => {
-      setState('checking')
-      const r = await checkSync(v, cutsRef.current, fps, 12, () => cancelled)
-      if (cancelled) return
-      setResult(r)
-      setWant(false)
-      if (r.frames === null) {
-        setState('unsure')
-        return
-      }
-      setState('done')
-      await saveRef.current(r.frames)
-    }
-    if (v.readyState >= 1) void run()
-    else v.addEventListener('loadedmetadata', () => void run(), { once: true })
-    return () => {
-      cancelled = true
-    }
-  }, [videoRef, src, fps])
+    if (asked.current || !canEdit || !data || data.state !== 'idle' || (offset !== null && offset !== undefined)) return
+    asked.current = true
+    void check()
+  }, [canEdit, data, offset, check])
+  // When the worker finishes, the page picks up the new offset.
+  const seen = React.useRef<string | null>(null)
+  React.useEffect(() => {
+    if (!data || busy) return
+    const key = `${data.state}:${data.frames ?? ''}`
+    if (seen.current !== null && seen.current !== key && data.state === 'done') onFound?.()
+    seen.current = key
+  }, [data, busy, onFound])
 
-  const label =
-    state === 'checking'
-      ? 'Checking picture sync…'
-      : state === 'unsure'
-        ? "Couldn't tell picture sync from the cuts"
-        : offset === null || offset === undefined
-          ? 'Picture sync not checked'
-          : offset === 0
-            ? 'Picture in sync with the AAF'
-            : `Picture ${Math.abs(offset)} frame${Math.abs(offset) === 1 ? '' : 's'} ${offset > 0 ? 'late' : 'early'}: corrected`
+  const unknown = offset === null || offset === undefined
+  let label: string
+  if (status === 'queued') label = 'Picture sync: waiting for the worker…'
+  else if (status === 'checking') label = 'Checking picture sync…'
+  else if (status === 'unsure' && unknown) label = "Couldn't tell picture sync from the cuts"
+  else if (status === 'failed' && unknown) label = "Couldn't check picture sync"
+  else if (unknown) label = 'Picture sync not checked'
+  else if (offset === 0) label = 'Picture in sync with the AAF'
+  else label = `Picture ${Math.abs(offset)} frame${Math.abs(offset) === 1 ? '' : 's'} ${offset > 0 ? 'late' : 'early'}: corrected`
   return (
     <span className="inline-flex flex-wrap items-center gap-1.5 text-xs text-text-tertiary print:hidden">
-      {state === 'checking' ? (
+      {busy ? (
         <Loader2 className="h-3.5 w-3.5 animate-spin" />
       ) : offset === 0 ? (
         <Check className="h-3.5 w-3.5 text-emerald-400" />
       ) : (
         <ScanLine className={cn('h-3.5 w-3.5', offset ? 'text-amber-300' : '')} />
       )}
-      <span title={result ? `${result.agreed} of ${result.checked} cuts agreed` : 'Found by looking where the picture cuts at each shot start'}>
+      <span
+        title={
+          data?.checked
+            ? `${data.agreed} of ${data.checked} picture cuts agreed`
+            : data?.error || 'Found by looking where the picture cuts at each cut in the AAF'
+        }
+      >
         {label}
       </span>
-      {canEdit && state !== 'checking' && adjust === null && (
+      {canEdit && !busy && adjust === null && (
         <>
-          <button
-            type="button"
-            onClick={() => {
-              setState('idle')
-              setWant(true)
-            }}
-            className="text-accent hover:underline"
-          >
+          <button type="button" onClick={() => void check()} className="text-accent hover:underline">
             {offset === null || offset === undefined ? 'Check' : 'Check again'}
           </button>
           <span className="text-text-tertiary/50">·</span>
@@ -144,8 +129,6 @@ export function PictureSync({
             onClick={() => {
               const v = adjust
               setAdjust(null)
-              setResult(null)
-              setState('done')
               void onSave(v)
             }}
             className="rounded bg-accent px-2 py-0.5 font-medium text-white"
@@ -164,7 +147,6 @@ export function PictureSync({
           the shot, step back with ←: that many early. The quick look&apos;s −1f / +1f saves the same number.
         </span>
       )}
-      {src && <video ref={videoRef} muted playsInline preload="auto" className="hidden" aria-hidden />}
     </span>
   )
 }

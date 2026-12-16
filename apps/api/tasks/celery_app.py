@@ -114,6 +114,7 @@ celery_app.conf.update(
         "scan_sfx_library": {"queue": "maintenance"},
         "sfx.describe_sounds": {"queue": "maintenance"},
         "conform.picture_check": {"queue": "maintenance"},
+        "conform.picture_sync": {"queue": "maintenance"},
         "push.send": {"queue": "email_high"},
         "push.notifications": {"queue": "email_high"},
         "save_transcript": {"queue": "transcoding"},

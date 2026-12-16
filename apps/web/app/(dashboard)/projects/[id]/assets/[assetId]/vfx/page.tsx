@@ -476,17 +476,13 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
         {imp && (
           <div className="mt-1">
             <PictureSync
-              // A new video picked for an older cut starts the check over.
+              // Found on the worker as soon as the AAF is matched with its video.
               key={mediaVersion ?? 'newest'}
-              assetId={mediaAsset}
-              versionId={mediaVersion}
-              // Real picture cuts from the AAF (fork); VFX labels don't always
-              // sit on a cut. Older imports without them use the shot starts.
-              cuts={(imp.cut_points?.length ? imp.cut_points : (list?.shots ?? []).map((x) => x.record_in)).map((f) => frameToSeconds(f, imp, sourceBase))}
-              fps={sourceBase?.fps || fps}
+              syncUrl={cutId ? `/edit-history/${cutId}/picture-sync` : `/assets/${assetId}/picture-sync`}
               offset={imp.frame_offset ?? null}
               canEdit={cutId ? role === 'owner' || role === 'editor' : canEdit}
               onSave={saveOffset}
+              onFound={() => void (cutId ? mutateOlder() : mutate())}
             />
             {!cutId && (
               <>

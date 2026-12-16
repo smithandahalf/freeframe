@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (trackers)
+
+- One AAF per video in a cut's stack. Importing an AAF onto a stack with more than one video asks which video it goes with (picked by matching names, else the newest). An AAF for an older video becomes that cut in the history and leaves the current cut alone; one for a video that has an AAF replaces it. Moving an older cut to a video that already has an AAF is refused.
+- Picture sync is found on the worker as soon as an AAF is matched with its video (and when an older cut's video changes), instead of in the browser of whoever opens the VFX list. The page shows how it's getting on; Check again queues it again.
+- Each cut shows the date its AAF was last imported, not when the cut first appeared in the history (needs the database update).
+
 ### Changed (sound effects)
 
 - Scrolling down to the end of the sound list loads the next page by itself, like pressing Show more; a scroll down on a list too short to scroll does too.
