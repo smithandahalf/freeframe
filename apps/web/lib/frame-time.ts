@@ -9,6 +9,9 @@
  * the first frame and taken off.
  */
 export function frameClock(video: HTMLVideoElement): (mediaTime: number) => number {
+  // Only the browser's own HLS player (Safari) does it: with hls.js the
+  // element plays a blob of the stream, on the element's clock.
+  if (!/\.m3u8/i.test(video.currentSrc || video.src || '')) return (t) => t
   let shift: number | null = null
   return (mediaTime: number) => {
     if (shift === null) {
