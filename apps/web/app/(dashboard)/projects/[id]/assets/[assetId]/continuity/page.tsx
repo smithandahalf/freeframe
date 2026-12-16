@@ -79,7 +79,17 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
   }
   const [look, setLook] = React.useState<Row | null>(null)
   const playable = (doc?.rows ?? []).filter((r) => r.start !== null).sort((a, b) => (a.start ?? 0) - (b.start ?? 0))
-  const edit = async (row: Row, change: Partial<Row['edit']>) => {
+  const edit = async (row: Row, change: Partial<Row['edit']> & { number?: string; heading?: string }) => {
+    // A scene of the cut's own keeps its words on the group (fork).
+    if (row.group) {
+      try {
+        await api.patch(`/assets/${assetId}/continuity/groups/${row.group}`, change)
+      } catch (err) {
+        setError(err instanceof ApiError ? err.detail : "Couldn't save that")
+      }
+      void mutate()
+      return
+    }
     void mutate(
       (cur) => cur && { ...cur, rows: cur.rows.map((r) => (r.key === row.key ? { ...r, edit: { ...r.edit, ...change } } : r)) },
       { revalidate: false },
@@ -193,6 +203,22 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
             edit={edit}
             thumb={doc.version_id ? (t) => <VfxThumb assetId={assetId} versionId={doc.version_id ?? undefined} seconds={t} className="h-full w-full" /> : undefined}
             onPlay={doc.version_id ? (r) => setLook(r) : undefined}
+            onCombine={async (keys) => {
+              try {
+                await api.post(`/assets/${assetId}/continuity/groups`, { keys })
+              } catch (err) {
+                setError(err instanceof ApiError ? err.detail : "Couldn't combine those")
+              }
+              void mutate()
+            }}
+            onUncombine={async (id) => {
+              try {
+                await api.delete(`/assets/${assetId}/continuity/groups/${id}`)
+              } catch (err) {
+                setError(err instanceof ApiError ? err.detail : "Couldn't uncombine that")
+              }
+              void mutate()
+            }}
           />
         )}
         {look && look.start !== null && doc?.version_id && (

@@ -35,6 +35,19 @@ export interface Row {
   parts?: number
   edit: { summary?: string; story_day?: string; notes?: string; status?: string; thumb_t?: string }
   was: { status: Status | null; start?: number | null } | null
+  /** A scene of the cut's own, combined from these rows (fork). */
+  group?: string
+  members?: { key: string; number: string; heading: string }[]
+}
+/** Rows next to each other in the cut, combined into one scene (fork). */
+export interface Group {
+  id: string
+  keys: string[]
+  number?: string
+  heading?: string
+  summary?: string
+  story_day?: string
+  notes?: string
 }
 export interface Doc {
   rows: Row[]
@@ -47,6 +60,7 @@ export interface Doc {
   import: { fps: number; start_frame: number; reels: { reel: number; frame: number }[]; frame_offset?: number | null } | null
   ai: boolean
   compared_to: { id: string; version_number: number | null; built_at: string | null } | null
+  groups?: Group[]
 }
 
 export const STATUS: Record<Status, { label: string; className: string }> = {
@@ -97,6 +111,43 @@ export function ordered(rows: Row[]): { row: Row; moved: boolean }[] {
 }
 
 
+/** Each group's rows, still one after another in the cut, as one scene
+ *  (as services/continuity.combine does for the exports). */
+export function combineRows(list: { row: Row; moved: boolean }[], groups: Group[]): { row: Row; moved: boolean }[] {
+  let out = [...list]
+  for (const g of groups) {
+    const at = out.map((o, i) => (g.keys.includes(o.row.key) ? i : -1)).filter((i) => i >= 0)
+    if (at.length < 2 || at.length !== g.keys.length || at[at.length - 1] - at[0] !== at.length - 1) continue
+    const members = out.slice(at[0], at[at.length - 1] + 1).map((o) => o.row)
+    const starts = members.map((m) => m.start).filter((x): x is number => x !== null)
+    const ends = members.map((m) => m.end).filter((x): x is number => x !== null)
+    const uniq = (xs: string[]) => [...new Set(xs.filter(Boolean))]
+    const row: Row = {
+      ...members[0],
+      key: `grp:${g.id}`,
+      group: g.id,
+      number: g.number ?? '',
+      heading: g.heading || uniq(members.map((m) => m.heading)).join(' / '),
+      dn: uniq(members.map((m) => m.dn)).join('/'),
+      eighths: members.reduce((a, m) => a + (m.eighths || 0), 0),
+      characters: uniq(members.flatMap((m) => m.characters)),
+      action: '',
+      summary: '',
+      status: 'in_cut',
+      replaces: null,
+      start: starts.length ? Math.min(...starts) : null,
+      end: ends.length ? Math.max(...ends) : null,
+      part: undefined,
+      parts: undefined,
+      edit: { summary: g.summary, story_day: g.story_day, notes: g.notes },
+      was: null,
+      members: members.map((m) => ({ key: m.key, number: m.number, heading: m.heading })),
+    }
+    out = [...out.slice(0, at[0]), { row, moved: false }, ...out.slice(at[at.length - 1] + 1)]
+  }
+  return out
+}
+
 /** Totals for the header line: scenes playing, running time, omitted, reels. */
 export function continuityTotals(doc: Doc, hideOmitted: boolean) {
   const imp = doc.import
@@ -108,7 +159,7 @@ export function continuityTotals(doc: Doc, hideOmitted: boolean) {
     for (const r of [...imp.reels].sort((a, b) => a.frame - b.frame)) if (frame >= r.frame) reel = r.reel
     return reel
   }
-  const all = ordered(doc.rows)
+  const all = combineRows(ordered(doc.rows), doc.groups ?? [])
   const statusOf = (o: { row: Row; moved: boolean }): Status =>
     ((o.row.edit.status as Status) || (o.moved ? 'moved' : o.row.status)) as Status
   const shown = all.filter((o) => !(hideOmitted && ['omitted', 'not_in_cut', 'unplaced'].includes(statusOf(o))))
@@ -154,7 +205,7 @@ export function thumbAt(r: Row): number | null {
 }
 
 export function ContinuityTable({
-  doc, canEdit, hideOmitted, viewer, historyView, edit, thumb, onPlay,
+  doc, canEdit, hideOmitted, viewer, historyView, edit, thumb, onPlay, onCombine, onUncombine,
 }: {
   doc: Doc
   canEdit: boolean
@@ -167,19 +218,51 @@ export function ContinuityTable({
   thumb?: (seconds: number) => React.ReactNode
   /** Quick look at the scene in the cut. */
   onPlay?: (row: Row) => void
+  /** Combine rows next to each other into a scene of the cut's own (fork). */
+  onCombine?: (keys: string[]) => Promise<void> | void
+  onUncombine?: (groupId: string) => void
 }) {
   const { reelAt, statusOf, shown } = continuityTotals(doc, hideOmitted)
   const imp = doc.import
   const fps = imp?.fps || 24
   const tcOf = (t: number) => (imp ? timecode(imp.start_frame + Math.round(t * fps), Math.round(fps)) : mmss(t))
   const historyId = historyView
-  const save = (row: Row, change: Partial<Row['edit']>) => edit?.(row, change)
+  const save = (row: Row, change: Partial<Row['edit']> & { number?: string; heading?: string }) => edit?.(row, change)
+  // Rows picked to combine: they must play one after another.
+  const [sel, setSel] = React.useState<string[]>([])
+  const picking = !!onCombine && canEdit && !historyId
+  const at = sel.map((k) => shown.findIndex((o) => o.row.key === k)).filter((i) => i >= 0).sort((a, b) => a - b)
+  const together = at.length >= 2 && at[at.length - 1] - at[0] === at.length - 1
   return (
+    <>
+      {picking && sel.length > 0 && (
+        <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-bg-secondary px-3 py-2 text-xs text-text-secondary print:hidden">
+          <span className="font-medium text-text-primary">{sel.length} picked</span>
+          {together ? (
+            <button
+              type="button"
+              onClick={async () => {
+                const keys = at.map((i) => shown[i].row.key)
+                await onCombine?.(keys)
+                setSel([])
+              }}
+              className="rounded-md bg-accent px-2.5 py-1 font-medium text-white hover:bg-accent/90"
+            >
+              Combine into one scene
+            </button>
+          ) : (
+            <span>{sel.length < 2 ? 'Pick the rows next to it that belong to the same scene.' : 'Pick rows that play one after another.'}</span>
+          )}
+          <span className="text-text-tertiary">Then give it its number and heading in its row.</span>
+          <span className="flex-1" />
+          <button type="button" onClick={() => setSel([])} className="rounded px-1.5 py-0.5 hover:bg-bg-hover">Clear</button>
+        </div>
+      )
           <div className="mt-4 min-h-[12rem] flex-1 overflow-auto rounded-xl border border-border print:overflow-visible print:border-0">
             <table className="w-full min-w-[1100px] border-collapse text-sm print:min-w-0 print:text-[10pt]">
               <thead className="sticky top-0 z-10 print:static">
                 <tr className="bg-bg-secondary text-left text-[11px] uppercase tracking-wider text-text-tertiary print:bg-white print:text-black">
-                  {[...(thumb || onPlay ? [''] : []), '#', 'Scene', 'D/N', 'Summary', 'Story day', 'Pgs', 'Reel', 'In', 'Dur', 'Status', 'Notes'].map((h) => (
+                  {[...(picking ? [' '] : []), ...(thumb || onPlay ? [''] : []), '#', 'Scene', 'D/N', 'Summary', 'Story day', 'Pgs', 'Reel', 'In', 'Dur', 'Status', 'Notes'].map((h) => (
                     <th key={h} className="px-3 py-2 font-medium">{h}</th>
                   ))}
                 </tr>
@@ -197,7 +280,20 @@ export function ContinuityTable({
                         : null
                     : null
                   return (
-                    <tr key={r.key} data-collab-row={r.key} className={cn('border-t border-border align-top print:border-black/20', gone && 'text-text-tertiary')}>
+                    <tr key={r.key} data-collab-row={r.key} className={cn('border-t border-border align-top print:border-black/20', gone && 'text-text-tertiary', r.group && 'bg-accent/[0.04]')}>
+                      {picking && (
+                        <td className="w-8 px-2 py-2.5 print:hidden">
+                          {!r.group && r.start !== null && (
+                            <input
+                              type="checkbox"
+                              aria-label={`Pick ${r.heading} to combine`}
+                              className="accent-[var(--accent)]"
+                              checked={sel.includes(r.key)}
+                              onChange={(e) => setSel((p) => (e.target.checked ? [...p, r.key] : p.filter((k) => k !== r.key)))}
+                            />
+                          )}
+                        </td>
+                      )}
                       {(thumb || onPlay) && (
                         <td className="w-[7.5rem] px-2 py-1.5">
                           {thumbAt(r) !== null ? (
@@ -221,10 +317,20 @@ export function ContinuityTable({
                           )}
                         </td>
                       )}
-                      <td className={cn('px-3 py-2 font-mono text-xs', gone && 'line-through')}>{r.number || (r.script_index > 0 ? 'R' : r.seq)}</td>
+                      {r.group && canEdit && !historyId ? (
+                        <td className="w-20 px-1 py-1 font-mono text-xs">
+                          <Cell value={r.number} placeholder="No." onSave={(v) => save(r, { number: v })} />
+                        </td>
+                      ) : (
+                        <td className={cn('px-3 py-2 font-mono text-xs', gone && 'line-through')}>{r.number || (r.group ? '' : r.script_index > 0 ? 'R' : r.seq)}</td>
+                      )}
                       <td className={cn('px-3 py-2', gone && 'line-through')}>
                         <div className="text-[13px] font-medium text-text-primary print:text-black">
-                          {r.heading}
+                          {r.group && canEdit && !historyId ? (
+                            <Cell value={r.heading} placeholder="Heading" onSave={(v) => save(r, { heading: v })} />
+                          ) : (
+                            r.heading
+                          )}
                           {(r.parts ?? 1) > 1 && (
                             <span className="ml-1.5 rounded bg-white/10 px-1 py-px align-middle text-[10px] font-normal text-text-secondary print:bg-transparent">
                               part {r.part ?? 1} of {r.parts}
@@ -233,8 +339,18 @@ export function ContinuityTable({
                         </div>
                         <div className="text-[11px] text-text-tertiary">
                           {r.characters.slice(0, 6).join(', ')}
-                          {r.script_index > 0 ? ` · ${r.script}` : ''}
+                          {r.script_index > 0 && !r.group ? ` · ${r.script}` : ''}
                         </div>
+                        {r.members && (
+                          <div className="mt-1 text-[11px] text-text-tertiary">
+                            From {r.members.map((m) => `${m.number ? `${m.number} ` : ''}${m.heading}`).join(' · ')}
+                            {onUncombine && canEdit && !historyId && (
+                              <button type="button" onClick={() => onUncombine(r.group!)} className="ml-2 text-accent hover:underline print:hidden">
+                                Uncombine
+                              </button>
+                            )}
+                          </div>
+                        )}
                       </td>
                       <td className="px-3 py-2 text-xs">{r.dn}</td>
                       <td className={cn('min-w-[18rem] px-1 py-1', gone && 'line-through')}>
@@ -255,7 +371,9 @@ export function ContinuityTable({
                       </td>
                       <td className="px-3 py-2 font-mono text-xs">{r.start !== null && r.end !== null ? mmss(r.end - r.start) : ''}</td>
                       <td className="px-2 py-2">
-                        {canEdit ? (
+                        {r.group ? (
+                          <span className={cn('rounded-full px-2 py-0.5 text-[11px]', STATUS.in_cut.className)}>Cut scene</span>
+                        ) : canEdit ? (
                           <select
                             value={r.edit.status ?? ''}
                             onChange={(e) => save(r, { status: e.target.value })}
@@ -280,6 +398,7 @@ export function ContinuityTable({
               </tbody>
             </table>
           </div>
+    </>
   )
 }
 

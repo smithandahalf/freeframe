@@ -93,6 +93,8 @@ def _body(db: Session, asset: Asset, doc: Optional[ContinuityDoc]) -> dict:
         "missing": None if transcript and ids else ("transcript" if not transcript else "scripts"),
         "import": _import_info(db, asset),
         "ai": ai.enabled(),
+        # Rows combined into scenes of the cut's own (fork).
+        "groups": list(edits.get(continuity.GROUPS_KEY) or []),
         "compared_to": ({"id": str(prev.id), "version_number": prev.version_number,
                          "built_at": prev.built_at.isoformat() if prev.built_at else None} if prev else None),
     }
@@ -222,6 +224,8 @@ def edit_row(
     doc = db.query(ContinuityDoc).filter(ContinuityDoc.asset_id == asset.id).first()
     if not isinstance(doc, ContinuityDoc):
         raise HTTPException(status_code=404, detail="Build the continuity first")
+    if body.key.startswith(continuity.GROUPS_KEY[0]):
+        raise HTTPException(status_code=422, detail="Not a scene")
     if body.status is not None and body.status not in STATUSES + ("",):
         raise HTTPException(status_code=422, detail="Unknown status")
     if body.thumb_t:
@@ -271,3 +275,84 @@ def continuity_history_entry(history_id: uuid.UUID, db: Session = Depends(get_db
         "version_number": v.version_number, "can_build": False, "missing": None,
         "import": _import_info(db, asset), "ai": False, "compared_to": None,
     }
+
+
+# ── Scenes of the cut's own (fork) ───────────────────────────────────────────
+# Rows next to each other in the cut, combined into one scene with its own
+# number: shots pulled from later scenes and cut together into a scene the
+# script never had.
+
+
+class GroupFields(BaseModel):
+    number: Optional[str] = Field(default=None, max_length=40)
+    heading: Optional[str] = Field(default=None, max_length=300)
+    summary: Optional[str] = Field(default=None, max_length=500)
+    story_day: Optional[str] = Field(default=None, max_length=40)
+    notes: Optional[str] = Field(default=None, max_length=2000)
+
+
+class GroupNew(GroupFields):
+    keys: list[str] = Field(min_length=2, max_length=200)
+
+
+def _groups_doc(db: Session, asset_id: uuid.UUID, current_user: User) -> ContinuityDoc:
+    asset = _asset(db, asset_id, current_user, editor=True)
+    doc = db.query(ContinuityDoc).filter(ContinuityDoc.asset_id == asset.id).first()
+    if not isinstance(doc, ContinuityDoc):
+        raise HTTPException(status_code=404, detail="Build the continuity first")
+    return doc
+
+
+def _set(g: dict, body: GroupFields) -> None:
+    for f in ("number", "heading", "summary", "story_day", "notes"):
+        v = getattr(body, f)
+        if v is not None:
+            if v.strip():
+                g[f] = v.strip()
+            else:
+                g.pop(f, None)
+
+
+@router.post("/assets/{asset_id}/continuity/groups", status_code=201)
+def combine_rows(asset_id: uuid.UUID, body: GroupNew, db: Session = Depends(get_db),
+                 current_user: User = Depends(get_current_user)):
+    doc = _groups_doc(db, asset_id, current_user)
+    known = {r["key"] for r in (doc.rows or [])}
+    keys = list(dict.fromkeys(body.keys))
+    if len(keys) < 2 or any(k not in known for k in keys):
+        raise HTTPException(status_code=422, detail="Pick two or more scenes of this continuity")
+    edits = dict(doc.edits or {})
+    groups = [g for g in (edits.get(continuity.GROUPS_KEY) or []) if not set(g.get("keys") or []) & set(keys)]
+    g: dict = {"id": uuid.uuid4().hex[:12], "keys": keys}
+    _set(g, body)
+    groups.append(g)
+    edits[continuity.GROUPS_KEY] = groups
+    doc.edits = edits
+    db.commit()
+    return g
+
+
+@router.patch("/assets/{asset_id}/continuity/groups/{group_id}")
+def edit_group(asset_id: uuid.UUID, group_id: str, body: GroupFields, db: Session = Depends(get_db),
+               current_user: User = Depends(get_current_user)):
+    doc = _groups_doc(db, asset_id, current_user)
+    edits = dict(doc.edits or {})
+    groups = [dict(g) for g in (edits.get(continuity.GROUPS_KEY) or [])]
+    g = next((x for x in groups if x.get("id") == group_id), None)
+    if g is None:
+        raise HTTPException(status_code=404, detail="That scene was uncombined")
+    _set(g, body)
+    edits[continuity.GROUPS_KEY] = groups
+    doc.edits = edits
+    db.commit()
+    return g
+
+
+@router.delete("/assets/{asset_id}/continuity/groups/{group_id}", status_code=204)
+def uncombine(asset_id: uuid.UUID, group_id: str, db: Session = Depends(get_db),
+              current_user: User = Depends(get_current_user)):
+    doc = _groups_doc(db, asset_id, current_user)
+    edits = dict(doc.edits or {})
+    edits[continuity.GROUPS_KEY] = [g for g in (edits.get(continuity.GROUPS_KEY) or []) if g.get("id") != group_id]
+    doc.edits = edits
+    db.commit()

@@ -91,7 +91,9 @@ def build_table(db: Session, asset: Asset, kind: str, *, vfx=None, cues=None, co
     if cont is None:
         doc = db.query(ContinuityDoc).filter(ContinuityDoc.asset_id == asset.id).first()
         cont = continuity_router._body(db, asset, doc if isinstance(doc, ContinuityDoc) else None)
-    rows = tx.order_continuity(cont.get("rows") or [])
+    from ..services import continuity as _cont
+
+    rows = _cont.combine(tx.order_continuity(cont.get("rows") or []), cont.get("groups") or [])
     return tx.continuity_table(cont, title, rows, _reel_at(cont)), media_file
 
 

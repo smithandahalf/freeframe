@@ -353,3 +353,39 @@ def place_by_clips(events: list[dict], scenes: list[dict], pattern: str) -> dict
         keep = [p for p in parts[si] if p["end"] - p["start"] >= 1.0] or parts[si][:1]
         parts[si] = keep
     return parts
+
+
+# ── Scenes of the cut's own (fork) ─────────────────────────────────────────
+
+#: Where a continuity keeps rows combined into scenes, in its edits.
+GROUPS_KEY = "@groups"
+
+
+def combine(ordered_rows: list[dict], groups: list[dict]) -> list[dict]:
+    """Rows in cut order, each group of rows combined into one scene where
+    they still play one after another (a rebuild can split them up: then
+    they show as they are)."""
+    out = list(ordered_rows)
+    for g in groups or []:
+        keys = list(g.get("keys") or [])
+        at = [i for i, r in enumerate(out) if r.get("key") in keys]
+        if len(at) < 2 or len(at) != len(keys) or at != list(range(at[0], at[0] + len(at))):
+            continue
+        members = out[at[0]:at[-1] + 1]
+        starts = [m["start"] for m in members if m.get("start") is not None]
+        ends = [m["end"] for m in members if m.get("end") is not None]
+        dns = list(dict.fromkeys(m.get("dn") or "" for m in members if m.get("dn")))
+        chars = list(dict.fromkeys(c for m in members for c in (m.get("characters") or [])))
+        row = {
+            "key": f"grp:{g['id']}", "group": g["id"], "script": members[0].get("script"), "script_index": 0,
+            "seq": members[0].get("seq"), "number": g.get("number") or "",
+            "heading": g.get("heading") or " / ".join(dict.fromkeys(m.get("heading") or "" for m in members)),
+            "dn": "/".join(dns), "page": members[0].get("page"),
+            "eighths": sum(int(m.get("eighths") or 0) for m in members), "characters": chars, "action": "",
+            "summary": "", "status": "in_cut", "replaces": None,
+            "start": min(starts) if starts else None, "end": max(ends) if ends else None,
+            "edit": {k: g[k] for k in ("summary", "story_day", "notes") if g.get(k)},
+            "members": [{"key": m["key"], "number": m.get("number") or "", "heading": m.get("heading") or ""} for m in members],
+        }
+        out[at[0]:at[-1] + 1] = [row]
+    return out
