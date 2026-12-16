@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (trackers)
+
+- The cut the trackers open lists each cut once: picking the newest follows each new cut by itself, picking another keeps it. With only one cut there's nothing to choose, so no menu.
+
 ### Changed (projects)
 
 - The project page's header no longer has its own Chat button. The corner chat, opened from inside a project, goes straight to that project's conversation instead.
