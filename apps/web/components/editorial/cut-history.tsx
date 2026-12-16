@@ -184,7 +184,7 @@ export function OlderCutBanner({ cut, currentHref, canEdit = false }: { cut: Cut
   )
 }
 
-type StackVersion = { id: string; version_number: number; created_at: string; files?: { original_filename?: string | null }[] }
+type StackVersion = { id: string; version_number: number; created_at: string; processing_status?: string; files?: { original_filename?: string | null }[] }
 
 /** The videos in the cut's stack, to say which one an older import goes with. */
 function VersionChoice({ cut, onDone, onCancel }: { cut: CutInfo; onDone: () => void; onCancel?: () => void }) {
@@ -218,9 +218,11 @@ function VersionChoice({ cut, onDone, onCancel }: { cut: CutInfo; onDone: () => 
         {(data ?? []).map((v) => {
           const f = v.files?.find((x) => x.original_filename)?.original_filename ?? ''
           const when = v.created_at ? new Date(v.created_at).toLocaleDateString() : ''
+          // Not until its video is ready (fork): picture sync needs the file.
+          const waiting = v.processing_status === 'uploading' || v.processing_status === 'processing'
           return (
-            <option key={v.id} value={v.id}>
-              {[`v${v.version_number}`, f, when].filter(Boolean).join(' · ')}
+            <option key={v.id} value={v.id} disabled={waiting}>
+              {[`v${v.version_number}`, f, when, waiting ? '(still processing)' : ''].filter(Boolean).join(' · ')}
             </option>
           )
         })}

@@ -256,6 +256,49 @@ async function uploadRequest<T>(
   return text ? (JSON.parse(text) as T) : (undefined as unknown as T)
 }
 
+/** A form upload that reports progress and can be cancelled (fork): fetch
+ * can't say how much of a request body has gone, XMLHttpRequest can. Same
+ * sign-in handling as `upload`. Cancelling rejects with an AbortError. */
+async function uploadWithProgress<T>(
+  path: string,
+  formData: FormData,
+  opts: { onProgress?: (fraction: number) => void; signal?: AbortSignal } = {},
+): Promise<T> {
+  const execute = (token: string | null): Promise<Response> =>
+    new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest()
+      xhr.open('POST', `${API_URL}${path}`)
+      for (const [k, v] of Object.entries(webClientHeaders())) xhr.setRequestHeader(k, v)
+      if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`)
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable && e.total) opts.onProgress?.(e.loaded / e.total)
+      }
+      xhr.upload.onload = () => opts.onProgress?.(1)
+      xhr.onload = () => {
+        const headers = new Headers()
+        const type = xhr.getResponseHeader('content-type')
+        if (type) headers.set('content-type', type)
+        resolve(new Response(xhr.status === 204 ? null : xhr.responseText, { status: xhr.status, headers }))
+      }
+      xhr.onerror = () => reject(new TypeError('Network error'))
+      const abort = () => {
+        xhr.abort()
+        reject(new DOMException('Cancelled', 'AbortError'))
+      }
+      if (opts.signal?.aborted) return abort()
+      opts.signal?.addEventListener('abort', abort, { once: true })
+      xhr.send(formData)
+    })
+
+  const response = await sendWithAuth(execute, undefined)
+  if (!response.ok) {
+    throw await toApiError(response, { joinValidationMessages: false })
+  }
+  if (response.status === 204) return undefined as unknown as T
+  const text = await response.text()
+  return text ? (JSON.parse(text) as T) : (undefined as unknown as T)
+}
+
 export const api = {
   get: <T>(path: string, options?: RequestOptions) =>
     request<T>('GET', path, undefined, options),
@@ -274,6 +317,12 @@ export const api = {
 
   upload: <T>(path: string, formData: FormData, options?: Pick<RequestOptions, 'pinSubject'>) =>
     uploadRequest<T>(path, formData, options),
+
+  uploadWithProgress: <T>(
+    path: string,
+    formData: FormData,
+    opts?: { onProgress?: (fraction: number) => void; signal?: AbortSignal },
+  ) => uploadWithProgress<T>(path, formData, opts),
 }
 
 export type { ApiError as ApiErrorType }
