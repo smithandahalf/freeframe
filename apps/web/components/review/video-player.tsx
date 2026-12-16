@@ -53,6 +53,12 @@ interface VideoPlayerProps {
    * body would open behind the fullscreen element.
    */
   transportExtra?: (opts: { compact: boolean }) => React.ReactNode;
+  /**
+   * The picture shown before playback starts: the version's thumbnail, chosen
+   * or automatic (#703). Without it the browser shows the first frame, which
+   * is often black or a slate.
+   */
+  poster?: string | null;
 }
 
 // Frame rate the , and . keys step by; the timecode display assumes the same.
@@ -151,6 +157,7 @@ export function VideoPlayer({
   initialStreamUrl,
   poster,
   transportExtra,
+  poster,
 }: VideoPlayerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [streamUrl, setStreamUrl] = useState<string | null>(null);
@@ -324,6 +331,33 @@ export function VideoPlayer({
     toggleMute,
     toggleFullscreen,
   } = player;
+
+  // The poster is for a first look only. A <video> keeps showing it until it
+  // plays or seeks, not until it loads, so a reviewer who comments, draws or
+  // takes "Use current frame" before playing would see the thumbnail while
+  // the timecode says 00:00 and the work lands on the frame actually there.
+  // The first interaction anywhere on the page (a click, a key, focus moving
+  // to the comment box) or turning on drawing mode drops it; a seek to where
+  // the playhead is then paints the real frame.
+  const [posterTouched, setPosterTouched] = useState(false);
+  if (poster && isDrawingMode && !posterTouched) setPosterTouched(true);
+  const showPoster = !!poster && !posterTouched;
+  useEffect(() => {
+    if (!showPoster) return;
+    const touch = () => setPosterTouched(true);
+    const events = ["pointerdown", "keydown", "focusin"] as const;
+    for (const e of events) document.addEventListener(e, touch, true);
+    return () => {
+      for (const e of events) document.removeEventListener(e, touch, true);
+    };
+  }, [showPoster]);
+  useEffect(() => {
+    if (!posterTouched) return;
+    const video = videoRef.current;
+    // Without a seek the browser keeps the poster up even once the attribute
+    // is gone. HAVE_METADATA is enough for a seek.
+    if (video && video.readyState >= 1) video.currentTime = video.currentTime;
+  }, [posterTouched, videoRef]);
 
   // J/K/L shuttle. Its togglePlay and pause also stop reverse playback, so
   // every play control goes through it rather than the player's own.
@@ -569,7 +603,6 @@ export function VideoPlayer({
         } : undefined}
       >
         <video
-            poster={poster || undefined}
           ref={videoRef}
           className={cn(
             "absolute inset-0 w-full h-full object-contain transition-transform duration-150",
@@ -578,6 +611,7 @@ export function VideoPlayer({
           style={zoom > 1 ? { transform: `scale(${zoom})`, transformOrigin: zoomOrigin } : undefined}
           playsInline
           preload="metadata"
+          poster={showPoster ? poster : undefined}
         />
 
         {/* Framing guides sit on the picture's own box; hidden while zoomed,
