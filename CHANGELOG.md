@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (picture sync)
+
+- The sync checker can measure in this browser: it plays the same stream the viewer plays and finds where its picture cuts around the AAF's cuts, with "Use" to save that number. Where it and the server's check disagree, it's the one that matches what you see.
+
+### Fixed (picture sync)
+
+- The stream's own delay is counted from the picture's first decode time, which players start their clock at: with B-frames that's two frames before its first picture. Checked against an Avid export with a 2-pop at 01:00:06:00 that the viewer showed at 01:00:06:02.
+- The quick look's I (first frame) landed on the boundary between two frames, where a player can show either; it lands half a frame in, as stepping does.
+- On the VFX tracker the sync line and "Sync checker" sit on one line, separated.
+
+### Fixed (viewer)
+
+- On a narrow window the viewer's version and share controls no longer spill over the "2 of 3" asset arrows; the breadcrumb gives way instead, and the "Version:" label shows only when there's room.
+- The cut the trackers open lists a version number only for cuts in a stack.
+
 ### Changed (Mac app)
 
 - The Mac app is built on GitHub's Intel Macs, which are easier to get than its Apple-silicon ones. It's still one app for both kinds of Mac.

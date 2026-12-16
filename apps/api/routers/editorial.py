@@ -1656,7 +1656,8 @@ def _cuts(db: Session, project_id: uuid.UUID) -> list[dict]:
         .all()
     )
     cuts = [{"asset_id": str(i), "asset_name": n or "", "newest_version_at": at.isoformat() if at else None,
-             "version_number": v} for i, n, at, v in rows]
+             # "v2" says the stack has more than one; a cut on its own has no number.
+             "version_number": v if v and v > 1 else None} for i, n, at, v in rows]
     cuts.sort(key=lambda c: c["newest_version_at"] or "", reverse=True)
     return cuts
 

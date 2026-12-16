@@ -293,7 +293,7 @@ export function VersionSwitcher({
 
   return (
     <div className={cn('flex items-center gap-1.5', className)}>
-      <span className="text-xs text-text-tertiary shrink-0">Version:</span>
+      <span className="hidden text-xs text-text-tertiary shrink-0 xl:inline">Version:</span>
       <DropdownMenu.Root
         open={menuOpen}
         onOpenChange={(open) => {

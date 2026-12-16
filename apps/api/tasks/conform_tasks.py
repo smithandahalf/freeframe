@@ -246,7 +246,19 @@ def stream_shift(prefix: str) -> float | None:
                 continue
         if "video" not in starts:
             return None
-        return max(0.0, starts["video"] - min(starts.values()))
+        # The player's clock starts at the earliest timestamp it's given, and
+        # for the picture that's its first *decode* time: with B-frames that
+        # is two frames before the first frame shown (fork). Seen on an Avid
+        # export with a 2-pop: shown two frames late, while its first picture
+        # and its sound start within half a frame of each other.
+        out = subprocess.run(
+            ["ffprobe", "-v", "error", *upload_input_args(), "-select_streams", "v:0", "-read_intervals", "%+#4",
+             "-show_entries", "packet=dts_time", "-of", "csv=p=0", url],
+            check=True, capture_output=True, timeout=60, text=True,
+        ).stdout
+        dts = [float(x.strip().rstrip(",")) for x in out.splitlines() if x.strip().rstrip(",") not in ("", "N/A")]
+        earliest = min([*starts.values(), *dts[:1]])
+        return max(0.0, starts["video"] - earliest)
     except Exception as exc:  # noqa: BLE001 - the file alone, then
         log.info("Picture sync: couldn't read the stream's start (%s)", exc)
         return None
