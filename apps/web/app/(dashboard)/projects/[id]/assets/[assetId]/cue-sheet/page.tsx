@@ -10,7 +10,7 @@ import { CutBadge } from '@/components/editorial/cut-badge'
 import Link from 'next/link'
 import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
 import { useSearchParams } from 'next/navigation'
-import { ChangeBadge, ChangesSummary, CutPicker, OlderCutBanner, passesChange } from '@/components/editorial/cut-history'
+import { ChangeBadge, ChangesSummary, CutPicker, OlderCutBanner, passesChange, useLiveCutRedirect } from '@/components/editorial/cut-history'
 import type { ChangeKind } from '@/lib/edit-history'
 import useSWR from 'swr'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
@@ -74,6 +74,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
   const { data: members } = useSWR<Member[]>(`/projects/${projectId}/members`, (k: string) => api.get<Member[]>(k))
   const role = effectiveProjectRole(members?.find((m) => m.user_id === user?.id)?.role, isSuperAdmin) ?? 'viewer'
   const cutId = useSearchParams().get('cut')
+  useLiveCutRedirect(projectId, cutId, 'cue-sheet')
   const canEdit = (role === 'owner' || role === 'editor') && !cutId
   const { sheet: currentSheet, mutate, isLoading: loadingCurrent } = useCueSheet(assetId)
   // Live: who else is here, and fetch again when anyone saves.

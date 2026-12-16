@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (trackers)
+
+- Picking a cut in Cut history opens that cut's own tracker when it's its video's newest AAF, live and editable, instead of showing it read-only as an "Older cut" on the page you came from. Only an older AAF of the same video (a stack) opens read-only. Old links of that kind go to the live tracker.
+
 ### Changed (trackers)
 
 - One AAF per video in a cut's stack. Importing an AAF onto a stack with more than one video asks which video it goes with (picked by matching names, else the newest). An AAF for an older video becomes that cut in the history and leaves the current cut alone; one for a video that has an AAF replaces it. Moving an older cut to a video that already has an AAF is refused.
