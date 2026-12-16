@@ -313,7 +313,39 @@ def _summary(imp: Optional[EditImport]) -> Optional[dict]:
         "updated_at": imp.updated_at.isoformat() if imp.updated_at else None,
         "frame_offset": getattr(imp, "frame_offset", None),
         "picture_clips": len(getattr(imp, "picture", None) or []),
+        **_aaf_video(imp),
     }
+
+
+def _aaf_video(imp: EditImport) -> dict:
+    """Which video in the stack the current AAF goes with, and the newest
+    video (fork). When a newer video was stacked and its AAF isn't imported
+    yet, the trackers show the AAF's own video and say so."""
+    from sqlalchemy.orm import object_session
+
+    db = object_session(imp)
+    if db is None:
+        return {}
+    try:
+        newest = (
+            db.query(AssetVersion)
+            .filter(AssetVersion.asset_id == imp.asset_id, AssetVersion.deleted_at.is_(None))
+            .order_by(AssetVersion.version_number.desc())
+            .first()
+        )
+        snap = _latest_snapshot(db, imp.asset_id)
+        vid = getattr(snap, "version_id", None) if isinstance(snap, EditImportSnapshot) else None
+        mine = db.query(AssetVersion).filter(AssetVersion.id == vid).first() if vid else None
+    except Exception:  # noqa: BLE001 - extra detail only
+        return {}
+    if not isinstance(newest, AssetVersion):
+        return {}
+    out = {"newest_version_id": str(newest.id), "newest_version_number": newest.version_number}
+    if isinstance(mine, AssetVersion) and mine.deleted_at is None:
+        out["version_id"] = str(mine.id)
+        out["version_number"] = mine.version_number
+        out["newer_video_without_aaf"] = mine.id != newest.id and mine.version_number < newest.version_number
+    return out
 
 
 def scene_hints(rows: list[dict], edits: dict, a: float, b: float) -> list[dict]:

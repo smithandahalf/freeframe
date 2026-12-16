@@ -112,6 +112,21 @@ export function CutPicker({
 }
 
 /** A banner on an older cut, read-only. */
+/** A newer video was stacked without its AAF (fork): the tracker shows the
+ *  newest cut that has one, and says so. */
+export function NewerVideoBanner({ imp, action }: { imp: { newer_video_without_aaf?: boolean; version_number?: number; newest_version_number?: number } | null | undefined; action?: React.ReactNode }) {
+  if (!imp?.newer_video_without_aaf) return null
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-sky-500/30 bg-sky-500/10 px-4 py-2.5 text-sm text-sky-100 print:hidden">
+      <History className="h-4 w-4 shrink-0" />
+      <span className="min-w-0 flex-1">
+        <b>v{imp.newest_version_number}</b> has no AAF yet. Showing <b>v{imp.version_number}</b>, the newest cut with an AAF, with its own picture. Import v{imp.newest_version_number}&apos;s AAF to make it current.
+      </span>
+      {action}
+    </div>
+  )
+}
+
 export function OlderCutBanner({ cut, currentHref, canEdit = false }: { cut: CutInfo; currentHref: string; canEdit?: boolean }) {
   const l = cutLabel(cut)
   const [picking, setPicking] = React.useState(false)

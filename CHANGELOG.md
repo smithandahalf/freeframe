@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed (trackers)
 
+- A newer video stacked before its AAF is imported: the VFX tracker and cue sheet show the newest cut that has an AAF, with that cut's own picture, under a banner saying so; the viewer still plays the newest video, and its VFX panel says the video has no AAF yet (with Import AAF) instead of placing shots on the wrong frames.
+
+### Changed (trackers)
+
 - One AAF per video in a cut's stack. Importing an AAF onto a stack with more than one video asks which video it goes with (picked by matching names, else the newest). An AAF for an older video becomes that cut in the history and leaves the current cut alone; one for a video that has an AAF replaces it. Moving an older cut to a video that already has an AAF is refused.
 - Picture sync is found on the worker as soon as an AAF is matched with its video (and when an older cut's video changes), instead of in the browser of whoever opens the VFX list. The page shows how it's getting on; Check again queues it again.
 - Older cuts whose picture sync was never found are checked on the worker too, a few each hour, so the picture change comparison lines them up.

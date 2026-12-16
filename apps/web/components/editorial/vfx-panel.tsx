@@ -48,6 +48,26 @@ export function VfxPanel({
     )
   }
 
+  // The shots are placed on the AAF's own video (fork): on a newer video
+  // stacked without its AAF, they'd point at the wrong frames.
+  if (imp.version_id && versionId && versionId !== imp.version_id) {
+    const newer = imp.newer_video_without_aaf && versionId === imp.newest_version_id
+    return (
+      <div className="flex flex-col items-center gap-3 px-6 py-10 text-center">
+        <Sparkles className="h-6 w-6 text-text-tertiary" />
+        <p className="text-sm text-text-secondary">
+          {newer ? `v${imp.newest_version_number} has no AAF yet.` : `The VFX list goes with v${imp.version_number}.`}
+        </p>
+        <p className="text-xs text-text-tertiary">
+          {newer
+            ? `Import its AAF to see its shots. Until then, the VFX tracker shows v${imp.version_number}, the newest cut with an AAF.`
+            : `Switch to v${imp.version_number} to see its shots on its picture.`}
+        </p>
+        {newer && canEdit && <ImportAafButton assetId={assetId} hasImport onDone={refresh} />}
+      </div>
+    )
+  }
+
   const fps = imp.fps || 24
   const shots = list!.shots.filter((s) => !s.hidden)
   return (
