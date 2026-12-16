@@ -82,14 +82,17 @@ def mainline(commits: list[dict], base: str) -> list[dict]:
     by_sha = {str(c.get("sha") or ""): c for c in commits}
     line: list[dict] = []
     c = commits[-1]
-    while c is not None:
+    while True:
         line.append(c)
         parents = c.get("parents") or []
         nxt = str((parents[0] or {}).get("sha") or "") if parents else ""
-        if not nxt or nxt.startswith(base) or base.startswith(nxt):
-            break
-        c = by_sha.get(nxt)
-    return list(reversed(line))
+        if nxt and (nxt.startswith(base) or base.startswith(nxt)):
+            return list(reversed(line))
+        c = by_sha.get(nxt) if nxt else None
+        if c is None:
+            # The line didn't lead back to the running commit (no parents
+            # given, a list GitHub cut short): count them all, as before.
+            return list(commits)
 
 
 def check(refresh: bool = False) -> dict:
