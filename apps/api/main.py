@@ -84,6 +84,10 @@ async def lifespan(app: FastAPI):
     # Run bucket setup off the request path (daemon thread) so a slow or unreachable
     # object store can't block app startup (deploy-test finding #6).
     threading.Thread(target=run_startup_bucket_setup, name="s3-bucket-setup", daemon=True).start()
+    # Which commit runs here, for the Mac Studio's worker to follow (fork).
+    from .services import fork_version as _fork_version
+
+    _fork_version.keep_publishing()
     if not mail_is_configured():
         logging.getLogger("apps.api.startup").warning(
             "Email is not configured (MAIL_PROVIDER=%s) — magic-code login and invites "

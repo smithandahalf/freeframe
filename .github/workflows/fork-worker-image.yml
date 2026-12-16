@@ -10,13 +10,12 @@
 # The NAS builds its own images; this is only for the worker elsewhere.
 name: Fork worker image
 
+# Every push to main (fork): the Mac follows the commit the NAS runs
+# (workers/mac-transcoder/follow-nas.sh) and needs an image tagged with it.
+# A commit that doesn't touch the API rebuilds from cache in a minute or two.
 on:
   push:
     branches: [main]
-    paths:
-      - "apps/api/**"
-      - "packages/**"
-      - ".github/workflows/fork-worker-image.yml"
   workflow_dispatch:
 
 permissions:
@@ -24,7 +23,7 @@ permissions:
 
 concurrency:
   group: fork-worker-image
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:

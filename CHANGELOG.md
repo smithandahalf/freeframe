@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (Mac worker)
+
+- The Mac Studio's worker can follow the NAS automatically: the server publishes which version it runs, and `workers/mac-transcoder/follow-nas.sh` (installed once with `--install`) checks every 5 minutes and switches the worker to the same version when it changes, after any transcode in progress. The worker image is now built for every update, so there is always one to match.
 ### Changed (AAF import)
 
 - An AAF can be imported, or matched to a video, only once that video has finished uploading and processing. Picture sync needs the whole file, and a check that failed on a half-uploaded video wasn't tried again for a week. Videos still processing are greyed out in the "Goes with" and version lists.
