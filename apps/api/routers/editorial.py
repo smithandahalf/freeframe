@@ -147,6 +147,34 @@ def _latest_version_id(db: Session, asset_id: uuid.UUID):
     return getattr(v, "id", None)
 
 
+def current_from_history(db: Session, asset: Asset) -> bool:
+    """Give a cut a current import from its own history (fork): after a
+    version is unstacked, the cut it became, and the stack it left, each
+    take the AAF of their newest video that has one, rather than asking for
+    an AAF again. Nothing happens when the cut has a current import."""
+    if db.query(EditImport).filter(EditImport.asset_id == asset.id).first() is not None:
+        return False
+    snap = (
+        db.query(EditImportSnapshot)
+        .join(AssetVersion, AssetVersion.id == EditImportSnapshot.version_id)
+        .filter(EditImportSnapshot.asset_id == asset.id, AssetVersion.deleted_at.is_(None))
+        .order_by(AssetVersion.version_number.desc(), EditImportSnapshot.created_at.desc())
+        .first()
+    )
+    if not isinstance(snap, EditImportSnapshot):
+        return False
+    imp = EditImport(
+        asset_id=asset.id, project_id=asset.project_id, created_by=snap.created_by,
+        file_name=snap.file_name, sequence_name=snap.sequence_name, fps=snap.fps, start_frame=snap.start_frame,
+        reels=snap.reels or [], tracks=snap.tracks or [], uses=snap.uses or [], shots=snap.shots or [],
+        picture=snap.picture or [], hidden_shots=[], frame_offset=snap.frame_offset,
+    )
+    db.add(imp)
+    db.flush()
+    _rebuild(db, asset, imp)
+    return True
+
+
 def sync_offset_for(db: Session, asset_id: uuid.UUID, version_id) -> int:
     """Frames this video runs late (+) or early (-) against its AAF (fork):
     0 when it has no AAF or no sync found. Its own AAF's, else the current
@@ -235,7 +263,15 @@ def _version_label(snap: EditImportSnapshot) -> tuple[str, Optional[int]]:
         name = (f[0] if f and isinstance(f[0], str) else "") or ""
         if "." in name:
             name = name.rsplit(".", 1)[0]
-        return name, (v.version_number if isinstance(v, AssetVersion) else None)
+        # "v1" only says something in a stack: a cut on its own is just its
+        # name (two separate cuts both read "v1").
+        stacked = (
+            db.query(AssetVersion)
+            .filter(AssetVersion.asset_id == snap.asset_id, AssetVersion.deleted_at.is_(None))
+            .count()
+        )
+        number = v.version_number if isinstance(v, AssetVersion) else None
+        return name, (number if isinstance(stacked, int) and stacked > 1 else None)
     except Exception:  # noqa: BLE001 - the stack's name stands in
         return "", None
 
