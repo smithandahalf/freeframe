@@ -228,7 +228,12 @@ def stream_shift(prefix: str) -> float | None:
         if not variants:
             return None
         vkey = posixpath.normpath(f"{prefix}/{variants[0]}")
-        segs = [ln.strip() for ln in text(vkey).splitlines() if ln.strip() and not ln.startswith("#")]
+        playlist = text(vkey)
+        if "#EXT-X-MAP:" in playlist:
+            # Fragmented MP4 (since the fork's fMP4 streams): it starts on
+            # its first shown frame, so it adds nothing.
+            return 0.0
+        segs = [ln.strip() for ln in playlist.splitlines() if ln.strip() and not ln.startswith("#")]
         if not segs:
             return None
         url = generate_internal_presigned_get_url(posixpath.normpath(f"{posixpath.dirname(vkey)}/{segs[0]}"), expires_in=600)

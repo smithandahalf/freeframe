@@ -66,6 +66,19 @@ class TestRewriteManifest:
         mock_presign.assert_called_once_with("hls/proj/ver/720p/segment0.ts", expires_in=86400)
 
     @patch("apps.api.routers.hls_proxy.generate_presigned_get_url")
+    def test_signs_fmp4_init_and_segments(self, mock_presign):
+        """Fragmented MP4 (fork): the init segment in EXT-X-MAP and .m4s segments."""
+        mock_presign.side_effect = lambda key, expires_in: f"https://s3/{key}?sig"
+
+        from apps.api.routers.hls_proxy import _rewrite_manifest
+
+        content = '#EXTM3U\n#EXT-X-MAP:URI="init.mp4"\n#EXTINF:2.000,\nseg_000.m4s\n#EXT-X-ENDLIST'
+        result = _rewrite_manifest(content, "hls/proj/ver", "0/playlist.m3u8", "tok")
+
+        assert '#EXT-X-MAP:URI="https://s3/hls/proj/ver/0/init.mp4?sig"' in result
+        assert "https://s3/hls/proj/ver/0/seg_000.m4s?sig" in result
+
+    @patch("apps.api.routers.hls_proxy.generate_presigned_get_url")
     def test_rewrites_m3u8_to_proxy_url(self, mock_presign):
         from apps.api.routers.hls_proxy import _rewrite_manifest
 

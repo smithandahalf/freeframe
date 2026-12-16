@@ -9,6 +9,7 @@ This eliminates the need for a public bucket policy on processed/*.
 
 import logging
 import posixpath
+import re
 from datetime import datetime, timedelta, timezone
 
 import jwt
@@ -73,7 +74,7 @@ def _rewrite_manifest(
     """Rewrite URLs in an m3u8 manifest.
 
     - .m3u8 references -> proxy URLs with token (appended as query param)
-    - .ts references -> presigned S3 URLs
+    - .ts / .m4s references, and an fMP4 init segment (EXT-X-MAP) -> presigned S3 URLs
     """
     manifest_dir = posixpath.dirname(manifest_path)
     lines = content.split("\n")
@@ -81,6 +82,17 @@ def _rewrite_manifest(
 
     for line in lines:
         stripped = line.strip()
+
+        # fMP4 (fork): the init segment is named in a tag, not on a line
+        # of its own; it's signed like a segment.
+        if stripped.startswith("#EXT-X-MAP:"):
+            m = re.search(r'URI="([^"]+)"', stripped)
+            if m and not m.group(1).startswith(("http://", "https://")):
+                uri = m.group(1)
+                key = f"{manifest_dir}/{uri}" if manifest_dir else uri
+                signed = generate_presigned_get_url(f"{s3_prefix}/{key}", expires_in=segment_expires_in)
+                result.append(stripped.replace(f'URI="{uri}"', f'URI="{signed}"'))
+                continue
 
         # Pass through comments/tags and empty lines
         if not stripped or stripped.startswith("#"):
@@ -96,7 +108,7 @@ def _rewrite_manifest(
         if stripped.endswith(".m3u8"):
             # Variant playlist -> proxy URL with token
             result.append(f"{relative_key}?token={token}")
-        elif stripped.endswith(".ts"):
+        elif stripped.endswith((".ts", ".m4s")):
             # Segment -> presigned S3 URL (direct to S3), signed for what is
             # left of the token, so pause-and-resume works for as long as the
             # token does and no longer
