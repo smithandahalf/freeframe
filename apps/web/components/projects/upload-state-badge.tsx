@@ -5,12 +5,15 @@
  * The asset is on the server from the moment its upload starts, so it shows
  * in its folder right away, like Frame.io, and can be moved or shared before
  * it lands. The percent comes from this browser's own upload when there is
- * one; someone else's upload just reads "Uploading…".
+ * one, else from what the sending window reported to the server (another
+ * computer, the Mac app): "Uploading 42% · Anna", or "stalled" when that
+ * window stopped reporting.
  */
 import * as React from 'react'
 import { Loader2 } from 'lucide-react'
 import { useUploadStore } from '@/stores/upload-store'
 import { cn } from '@/lib/utils'
+import { useProjectUploads, useRouteProjectId } from '@/lib/shared-uploads'
 
 export function useUploadState(assetId: string, status: string | null | undefined) {
   const pct = useUploadStore((s) => {
@@ -21,8 +24,18 @@ export function useUploadState(assetId: string, status: string | null | undefine
   const mine = useUploadStore((s) =>
     s.files.find((x) => x.assetId === assetId && (x.status === 'uploading' || x.status === 'processing'))?.status ?? null,
   )
-  const phase = mine ?? (status === 'uploading' || status === 'processing' ? status : null)
-  return phase ? { phase, pct } : null
+  const shared = useProjectUploads(useRouteProjectId()).find((u) => u.asset_id === assetId)
+  if (mine) return { phase: mine, pct, by: null as string | null, stalled: false }
+  if (shared) {
+    return {
+      phase: shared.phase,
+      pct: shared.percent === null ? null : Math.round(shared.percent),
+      by: shared.by_name,
+      stalled: shared.stalled,
+    }
+  }
+  const phase = status === 'uploading' || status === 'processing' ? status : null
+  return phase ? { phase, pct, by: null as string | null, stalled: false } : null
 }
 
 export function UploadStateBadge({
@@ -39,8 +52,8 @@ export function UploadStateBadge({
 }) {
   const state = useUploadState(assetId, status)
   if (!state) return null
-  const label = state.phase === 'uploading' ? 'Uploading' : 'Processing'
-  const text = state.pct !== null ? `${label} ${state.pct}%` : `${label}…`
+  const label = state.phase === 'uploading' ? (state.stalled ? 'Upload stalled' : 'Uploading') : 'Processing'
+  const text = (state.pct !== null ? `${label} ${state.pct}%` : `${label}…`) + (state.by ? ` · ${state.by.split(' ')[0]}` : '')
   if (variant === 'inline') {
     return (
       <span className={cn('inline-flex shrink-0 items-center gap-1 rounded-full bg-accent/15 px-2 py-0.5 text-[11px] text-accent', className)}>

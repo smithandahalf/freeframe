@@ -4,6 +4,7 @@ import { useEffect } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useUploadStore, visibleFiles, type UploadFile } from '@/stores/upload-store'
 import { useSSE } from '@/hooks/use-sse'
+import { useReportUploads } from '@/lib/shared-uploads'
 
 /**
  * Bridges SSE transcode events to the upload store.
@@ -56,6 +57,8 @@ export function UploadSSEBridge() {
   const processingProjectIds = useUploadStore(useShallow((s) => processingProjectIdsOf(visibleFiles(s))))
   const pollInterval = useUploadStore((s) => pollIntervalFor(visibleFiles(s)))
   const refreshProcessingItems = useUploadStore((s) => s.refreshProcessingItems)
+  // Tell the server how this tab's uploads are going, for other windows (fork).
+  useReportUploads()
 
   useEffect(() => {
     if (!pollInterval) return

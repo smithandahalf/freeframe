@@ -270,6 +270,10 @@ def _process_video(
         if percent <= progress_ok["high_water"]:
             return
         progress_ok["high_water"] = percent
+        # Kept for windows that open later (fork): routers/upload_activity.
+        from ..routers.upload_activity import record_processing
+
+        record_processing(version.id, percent)
         # The version as well as the asset: two versions of one asset can be
         # transcoding at once, and the uploads panel shows a row for each.
         delivered = _publish_event(str(asset.project_id), "transcode_progress", {
@@ -286,6 +290,9 @@ def _process_video(
         if not finalize_ok["enabled"] or percent <= finalize_ok["high_water"]:
             return
         finalize_ok["high_water"] = percent
+        from ..routers.upload_activity import record_processing
+
+        record_processing(version.id, 100, "finalizing")
         delivered = _publish_event(str(asset.project_id), "transcode_progress", {
             "asset_id": str(asset.id),
             "version_id": str(version.id),
