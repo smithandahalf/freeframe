@@ -1203,6 +1203,18 @@ def cut_diff_list(
     out = cut_diff.compare_cuts(old_pic, old_tracks, new_pic, new_tracks)
     hidden = _hidden_sources(db, new_snap.project_id)
     cut_diff.affected(out["changes"], _snap_shots(new_snap), _snap_shots(old_snap), _snap_cues(new_snap, hidden))
+
+    def span(pic: list) -> list[int]:
+        ins = [int(p["in"]) for p in pic if p.get("in") is not None]
+        outs = [int(p["out"]) for p in pic if p.get("out") is not None]
+        return [min(ins), max(outs)] if ins and outs else [0, 0]
+
+    # Each cut's length and where its picture cuts (fork): the change map
+    # draws both cuts full width with their shots, and the changes on them.
+    out["map"] = {
+        "old": {"span": span(old_pic), "cuts": picture_cuts(old_pic, old_tracks, limit=4000)},
+        "new": {"span": span(new_pic), "cuts": picture_cuts(new_pic, new_tracks, limit=4000)},
+    }
     return {**body, **out}
 
 
