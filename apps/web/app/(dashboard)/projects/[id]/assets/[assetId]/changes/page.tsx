@@ -17,6 +17,7 @@ import { timecode } from '@/lib/cue-sheet'
 import { cutLabel, type CutInfo } from '@/lib/edit-history'
 import { DIFF_KIND, diffCsv, eventName, srcText, trimText, type CutDiff, type DiffChange, type DiffKind } from '@/lib/cut-diff'
 import { cn } from '@/lib/utils'
+import { reorderProps, useColumnOrder } from '@/lib/table-columns'
 import { TwinPlayer, type TwinHandle, type TwinSide } from '@/components/editorial/twin-player'
 
 type Filter = DiffKind | 'vfx' | 'music' | 'overlay' | 'picture' | null
@@ -34,6 +35,11 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
   const { data, error, isLoading } = useSWR<CutDiff>(key, (k: string) => api.get<CutDiff>(k), { revalidateOnFocus: false })
   const { data: cuts } = useSWR<CutInfo[]>(`/projects/${projectId}/edit-history`, (k: string) => api.get<CutInfo[]>(k))
 
+  // Columns in the order they were dragged into (fork).
+  const CHANGE_COLS = ['change', 'new', 'clip', 'was', 'trim', 'shift', 'vfx', 'music']
+  const colOrder = useColumnOrder('ff:changes-columns')
+  const cols = colOrder.ordered(CHANGE_COLS)
+  const colDrag = (k: string) => reorderProps(k, (from, to) => colOrder.move(CHANGE_COLS, from, to))
   const changes = Array.isArray(data?.changes) ? data!.changes : []
   // Both cuts side by side (fork): a change shows in each, playing together.
   const twin = React.useRef<TwinHandle>(null)
@@ -220,14 +226,16 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
                   <thead className="bg-bg-secondary text-left text-[11px] uppercase tracking-wide text-text-tertiary">
                     <tr>
                       <th className="px-3 py-2">#</th>
-                      <th className="px-3 py-2">Change</th>
-                      <th className="px-3 py-2">New cut</th>
-                      <th className="px-3 py-2">Clip</th>
-                      <th className="px-3 py-2">Was</th>
-                      <th className="px-3 py-2">Trim</th>
-                      <th className="px-3 py-2">Shift</th>
-                      <th className="px-3 py-2">VFX</th>
-                      <th className="px-3 py-2">Music</th>
+                      {cols.map((k) => ({
+                        change: <th key="change" {...colDrag('change')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] px-3 py-2">Change</th>,
+                        new: <th key="new" {...colDrag('new')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] px-3 py-2">New cut</th>,
+                        clip: <th key="clip" {...colDrag('clip')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] px-3 py-2">Clip</th>,
+                        was: <th key="was" {...colDrag('was')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] px-3 py-2">Was</th>,
+                        trim: <th key="trim" {...colDrag('trim')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] px-3 py-2">Trim</th>,
+                        shift: <th key="shift" {...colDrag('shift')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] px-3 py-2">Shift</th>,
+                        vfx: <th key="vfx" {...colDrag('vfx')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] px-3 py-2">VFX</th>,
+                        music: <th key="music" {...colDrag('music')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] px-3 py-2">Music</th>,
+                      } as Record<string, React.ReactNode>)[k])}
                     </tr>
                   </thead>
                   <tbody>
@@ -239,6 +247,7 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
                         d={data}
                         on={playingAt === changes.indexOf(c) + 1}
                         onShow={() => show(c, changes.indexOf(c) + 1)}
+                        cols={cols}
                       />
                     ))}
                   </tbody>
@@ -264,7 +273,7 @@ function Chip({ on, onClick, className, children }: { on: boolean; onClick: () =
   )
 }
 
-function Row({ n, c, d, on, onShow }: { n: number; c: DiffChange; d: CutDiff; on: boolean; onShow: () => void }) {
+function Row({ n, c, d, on, onShow, cols }: { n: number; c: DiffChange; d: CutDiff; on: boolean; onShow: () => void; cols: string[] }) {
   const k = DIFF_KIND[c.kind]
   const tc = (f: number, fps: number) => timecode(f, fps)
   return (
@@ -275,60 +284,78 @@ function Row({ n, c, d, on, onShow }: { n: number; c: DiffChange; d: CutDiff; on
       className={cn('cursor-pointer border-t border-border align-top hover:bg-white/[0.03]', on && 'bg-accent-muted')}
     >
       <td className="px-3 py-2 text-text-tertiary">{n}</td>
-      <td className="px-3 py-2">
-        <span className={cn('rounded-full px-2 py-0.5 text-[11px] font-medium', k.className)}>{k.label}</span>
-        {c.overlay && <div className="mt-1 text-[11px] text-text-tertiary">overlay</div>}
-        {c.over && <div className="mt-1 text-[11px] text-text-tertiary">over {c.over}</div>}
-      </td>
-      <td className="px-3 py-2 font-mono text-xs text-text-secondary">
-        {c.new ? (
-          <>
-            {tc(c.new.rec_in, d.to.fps)}
-            <div className="text-text-tertiary">{tc(c.new.rec_out, d.to.fps)}</div>
-          </>
-        ) : (
-          <span className="text-text-tertiary">at {tc(c.at, d.to.fps)}</span>
-        )}
-      </td>
-      <td className="px-3 py-2">
-        {c.new ? (
-          <>
-            <div className="max-w-[18rem] truncate text-text-primary" title={eventName(c.new)}>
-              {eventName(c.new)}
-            </div>
-            <div className="font-mono text-[11px] text-text-tertiary">
-              {srcText(c.new)}
-              {c.new.tape ? ` · ${c.new.tape}` : ''}
-              {c.new.track ? ` · ${c.new.track}` : ''}
-            </div>
-            {c.overlay && (
-              <div className="mt-0.5 inline-flex items-center gap-1 text-[11px] text-sky-300" title={c.new.effects.join(', ')}>
-                <Layers className="h-3 w-3" /> Over the picture ({c.new.effects[0] ?? 'see-through'})
+      {cols.map((col) => ({
+        change: (
+          <td key="change" className="px-3 py-2">
+          <span className={cn('rounded-full px-2 py-0.5 text-[11px] font-medium', k.className)}>{k.label}</span>
+          {c.overlay && <div className="mt-1 text-[11px] text-text-tertiary">overlay</div>}
+          {c.over && <div className="mt-1 text-[11px] text-text-tertiary">over {c.over}</div>}
+        </td>
+        ),
+        new: (
+          <td key="new" className="px-3 py-2 font-mono text-xs text-text-secondary">
+          {c.new ? (
+            <>
+              {tc(c.new.rec_in, d.to.fps)}
+              <div className="text-text-tertiary">{tc(c.new.rec_out, d.to.fps)}</div>
+            </>
+          ) : (
+            <span className="text-text-tertiary">at {tc(c.at, d.to.fps)}</span>
+          )}
+        </td>
+        ),
+        clip: (
+          <td key="clip" className="px-3 py-2">
+          {c.new ? (
+            <>
+              <div className="max-w-[18rem] truncate text-text-primary" title={eventName(c.new)}>
+                {eventName(c.new)}
               </div>
-            )}
-          </>
-        ) : (
-          <span className="text-text-tertiary">—</span>
-        )}
-      </td>
-      <td className="px-3 py-2">
-        {c.old ? (
-          <>
-            <div className={cn('max-w-[16rem] truncate', c.kind === 'removed' || c.kind === 'replaced' ? 'text-text-secondary line-through decoration-red-400/60' : 'text-text-secondary')} title={eventName(c.old)}>
-              {eventName(c.old)}
-            </div>
-            <div className="font-mono text-[11px] text-text-tertiary">
-              {tc(c.old.rec_in, d.from.fps)}–{tc(c.old.rec_out, d.from.fps)}
-            </div>
-          </>
-        ) : (
-          <span className="text-text-tertiary">—</span>
-        )}
-      </td>
-      <td className="whitespace-nowrap px-3 py-2 font-mono text-xs text-text-secondary">{trimText(c)}</td>
-      <td className="whitespace-nowrap px-3 py-2 font-mono text-xs text-text-tertiary">{c.shift ? `${c.shift > 0 ? '+' : ''}${c.shift}` : ''}</td>
-      <td className="px-3 py-2 font-mono text-xs text-accent">{c.vfx.join(' ')}</td>
-      <td className="px-3 py-2 font-mono text-xs text-text-secondary">{c.music.join(' ')}</td>
+              <div className="font-mono text-[11px] text-text-tertiary">
+                {srcText(c.new)}
+                {c.new.tape ? ` · ${c.new.tape}` : ''}
+                {c.new.track ? ` · ${c.new.track}` : ''}
+              </div>
+              {c.overlay && (
+                <div className="mt-0.5 inline-flex items-center gap-1 text-[11px] text-sky-300" title={c.new.effects.join(', ')}>
+                  <Layers className="h-3 w-3" /> Over the picture ({c.new.effects[0] ?? 'see-through'})
+                </div>
+              )}
+            </>
+          ) : (
+            <span className="text-text-tertiary">—</span>
+          )}
+        </td>
+        ),
+        was: (
+          <td key="was" className="px-3 py-2">
+          {c.old ? (
+            <>
+              <div className={cn('max-w-[16rem] truncate', c.kind === 'removed' || c.kind === 'replaced' ? 'text-text-secondary line-through decoration-red-400/60' : 'text-text-secondary')} title={eventName(c.old)}>
+                {eventName(c.old)}
+              </div>
+              <div className="font-mono text-[11px] text-text-tertiary">
+                {tc(c.old.rec_in, d.from.fps)}–{tc(c.old.rec_out, d.from.fps)}
+              </div>
+            </>
+          ) : (
+            <span className="text-text-tertiary">—</span>
+          )}
+        </td>
+        ),
+        trim: (
+          <td key="trim" className="whitespace-nowrap px-3 py-2 font-mono text-xs text-text-secondary">{trimText(c)}</td>
+        ),
+        shift: (
+          <td key="shift" className="whitespace-nowrap px-3 py-2 font-mono text-xs text-text-tertiary">{c.shift ? `${c.shift > 0 ? '+' : ''}${c.shift}` : ''}</td>
+        ),
+        vfx: (
+          <td key="vfx" className="px-3 py-2 font-mono text-xs text-accent">{c.vfx.join(' ')}</td>
+        ),
+        music: (
+          <td key="music" className="px-3 py-2 font-mono text-xs text-text-secondary">{c.music.join(' ')}</td>
+        ),
+      } as Record<string, React.ReactNode>)[col])}
     </tr>
   )
 }

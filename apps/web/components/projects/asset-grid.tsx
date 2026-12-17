@@ -32,7 +32,8 @@ import { AppearancePopover } from './appearance-popover'
 import { SortPopover } from './sort-popover'
 import { MoveToDialog } from './move-to-dialog'
 import { useViewStore } from '@/stores/view-store'
-import { visibleListFields, type ListField } from '@/lib/list-fields'
+import { LIST_FIELDS, visibleListFields, type ListField } from '@/lib/list-fields'
+import { reorderProps } from '@/lib/table-columns'
 import { sortAssets } from '@/lib/sort-assets'
 import type { AssetStatus, Asset, AssetResponse, DownloadOption, User, Folder, FolderTreeNode } from '@/types'
 import type { Collected } from '@/lib/upload-folder-walk'
@@ -491,6 +492,16 @@ export function AssetGrid({
   } = useViewStore()
   // The list's columns after Name, as the Fields menu orders and shows them.
   const fields = visibleListFields(listFieldOrder, listFieldsHidden, showUploader, showFileSize)
+  const setListFieldOrder = useViewStore((st) => st.setListFieldOrder)
+  const moveField = (from: string, to: string) => {
+    const known = (listFieldOrder ?? []).filter((f) => LIST_FIELDS.includes(f))
+    const order = [...known, ...LIST_FIELDS.filter((f) => !known.includes(f))]
+    if (from === to || !order.includes(from as ListField) || !order.includes(to as ListField)) return
+    const next = order.filter((f) => f !== from)
+    const at = next.indexOf(to as ListField)
+    next.splice(order.indexOf(from as ListField) < order.indexOf(to as ListField) ? at + 1 : at, 0, from as ListField)
+    setListFieldOrder(next)
+  }
 
   // Where a shift-click range starts: the last item clicked or toggled, as an
   // `itemKey`, since folders and assets share one range.
@@ -1019,7 +1030,11 @@ export function AssetGrid({
               return (
                 <div
                   key={f}
+                  // Drag a header onto another to move the column (fork).
+                  {...reorderProps(f, moveField)}
+                  title="Drag to move this column"
                   className={cn(
+                    'cursor-grab active:cursor-grabbing data-[col-over]:shadow-[inset_2px_0_0_var(--accent)]',
                     LIST_FIELD_CELL[f],
                     // Frame.io's header: an icon, the name, a lift on hover,
                     // and a divider at the right edge to drag.

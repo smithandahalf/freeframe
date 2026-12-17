@@ -8,7 +8,7 @@
 import * as React from 'react'
 import Link from 'next/link'
 import useSWR from 'swr'
-import { Check, ChevronDown, Clapperboard, Film, FileText, Link2, ListOrdered, Mic, Music, Sparkles, ScanEye, ScanLine } from 'lucide-react'
+import { Check, ChevronDown, Clapperboard, Film, FileText, Link2, ListOrdered, Mic, Music, Sparkles, ScanEye, ScanLine, GitCompareArrows } from 'lucide-react'
 import { api } from '@/lib/api'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { cn } from '@/lib/utils'
@@ -72,6 +72,12 @@ export function ProjectToolsSection({ projectId, canEdit, menu = false }: { proj
       label: 'ADR list',
       hint: latest ? undefined : 'Import an AAF on a cut first',
       icon: Mic,
+    },
+    {
+      href: latest ? `${base}/assets/${latest.asset_id}/changes` : null,
+      label: 'Picture changes',
+      hint: latest ? undefined : 'Import an AAF on a cut first',
+      icon: GitCompareArrows,
     },
     {
       href: latest ? `${base}/assets/${latest.asset_id}/conform` : null,
