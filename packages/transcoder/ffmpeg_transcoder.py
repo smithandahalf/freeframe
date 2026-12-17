@@ -1136,6 +1136,24 @@ _BROWSER_SAFE_CODECS = {"h264"}
 _BROWSER_SAFE_PIX_FMTS = {"yuv420p", "yuvj420p"}
 
 
+# Streams without B-frames (fork). With B-frames a frame is decoded before it
+# is shown, and getting the first frame shown at 0 needs negative composition
+# offsets in the fMP4 segments. Chrome plays those right; Safari, and so the
+# Mac app, did not: the picture played but its time stayed at the start and a
+# click on the playbar didn't stick, and the quick look stayed black. Without
+# B-frames every frame is shown when it's decoded, there's nothing to offset,
+# and every player puts each frame where it belongs. About 10-15 % larger.
+NO_B_FRAMES = True
+
+
+def has_b_frames(stream: dict) -> bool:
+    """Whether a video stream reorders frames (ffprobe's has_b_frames)."""
+    try:
+        return int(stream.get("has_b_frames") or 0) > 0
+    except (TypeError, ValueError):
+        return True  # unreadable: encode rather than risk it
+
+
 def is_browser_safe(stream: dict) -> bool:
     """Whether this video stream is already what every browser can play."""
     return (
@@ -2419,6 +2437,9 @@ class FFmpegTranscoder(BaseTranscoder):
                 and dovi_profile is None
                 and not display_rotation(_vid_stream)
                 and not rotation_unreadable(_vid_stream)
+                # No B-frames (fork): see NO_B_FRAMES. A source with them is
+                # encoded instead, so the stream needs no composition offsets.
+                and not has_b_frames(_vid_stream)
             )
 
             if copy_source:
@@ -2668,6 +2689,8 @@ class FFmpegTranscoder(BaseTranscoder):
                 for i, quality in enumerate(qualities):
                     _, crf = QUALITY_MAP[quality]
                     ffmpeg_cmd += ["-map", f"[{quality}]"]
+                    # No B-frames (fork): see NO_B_FRAMES.
+                    ffmpeg_cmd += [f"-bf:v:{i}", "0"]
                     if has_audio:
                         ffmpeg_cmd += ["-map", "a:0"]
                         if audio_bitrate:

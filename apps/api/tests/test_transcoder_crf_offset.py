@@ -27,15 +27,15 @@ LADDER = ["1080p", "720p", "360p"]
 # nothing still gets exactly this, so the whole run of options is pinned and
 # not only `-crf`, which is how an added `-aq-mode` slipped past.
 MAIN_DEFAULT_ENCODER_OPTIONS = [
-    "-map", "[1080p]",
+    "-map", "[1080p]", "-bf:v:0", "0",  # no B-frames (fork)
     "-c:v:0", "libx264", "-preset", "fast",
     "-force_key_frames:v:0", "expr:gte(t,n_forced*2)",
     "-pix_fmt:v:0", "yuv420p", "-crf:v:0", "24",
-    "-map", "[720p]",
+    "-map", "[720p]", "-bf:v:1", "0",  # no B-frames (fork)
     "-c:v:1", "libx264", "-preset", "fast",
     "-force_key_frames:v:1", "expr:gte(t,n_forced*2)",
     "-pix_fmt:v:1", "yuv420p", "-crf:v:1", "26",
-    "-map", "[360p]",
+    "-map", "[360p]", "-bf:v:2", "0",  # no B-frames (fork)
     "-c:v:2", "libx264", "-preset", "fast",
     "-force_key_frames:v:2", "expr:gte(t,n_forced*2)",
     "-pix_fmt:v:2", "yuv420p", "-crf:v:2", "30",

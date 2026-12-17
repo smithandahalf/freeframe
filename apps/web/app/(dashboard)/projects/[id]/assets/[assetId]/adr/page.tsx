@@ -18,6 +18,7 @@ import { useAuthStore } from '@/stores/auth-store'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { MenuAction, ToolbarMenu } from '@/components/editorial/tracker-toolbar'
+import { reorderProps, useColumnOrder } from '@/lib/table-columns'
 import { timecode } from '@/lib/cue-sheet'
 import { useSourceBase } from '@/lib/vfx'
 import { originOf, type ZoomOrigin } from '@/lib/zoom-origin'
@@ -43,6 +44,11 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
   const { data: members } = useSWR<Member[]>(`/projects/${projectId}/members`, (k: string) => api.get<Member[]>(k))
   const role = effectiveProjectRole(members?.find((m) => m.user_id === user?.id)?.role, isSuperAdmin) ?? 'viewer'
   const canEdit = role === 'owner' || role === 'editor'
+  // Columns in the order they were dragged into (fork).
+  const ADR_COLS = ['number', 'in', 'out', 'dur', 'character', 'actor', 'line', 'reason', 'scene', 'status', 'priority', 'notes']
+  const colOrder = useColumnOrder('ff:adr-columns')
+  const adrCols = colOrder.ordered(ADR_COLS)
+  const colDrag = (k: string) => reorderProps(k, (from, to) => colOrder.move(ADR_COLS, from, to))
   const { list, mutate, isLoading } = useAdr(assetId)
   const versionId = asset?.latest_version?.id
   const source = useSourceBase(assetId, versionId, null)
@@ -222,18 +228,20 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
             <thead className="bg-bg-secondary text-[11px] uppercase tracking-wide text-text-tertiary">
               <tr>
                 <th className="w-[8.5rem] px-2 py-2" />
-                <th className="w-20 px-2 py-2">#</th>
-                <th className="w-28 px-2 py-2">TC In</th>
-                <th className="w-28 px-2 py-2">TC Out</th>
-                <th className="w-14 px-2 py-2">Dur</th>
-                <th className="w-40 px-2 py-2">Character</th>
-                <th className="w-40 px-2 py-2">Actor</th>
-                <th className="px-2 py-2">Line</th>
-                <th className="w-32 px-2 py-2">Reason</th>
-                <th className="w-44 px-2 py-2">Scene</th>
-                <th className="w-28 px-2 py-2">Status</th>
-                <th className="w-24 px-2 py-2">Priority</th>
-                <th className="w-56 px-2 py-2">Notes</th>
+                {adrCols.map((k) => ({
+                  number: <th key="number" {...colDrag('number')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] w-20 px-2 py-2">#</th>,
+                  in: <th key="in" {...colDrag('in')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] w-28 px-2 py-2">TC In</th>,
+                  out: <th key="out" {...colDrag('out')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] w-28 px-2 py-2">TC Out</th>,
+                  dur: <th key="dur" {...colDrag('dur')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] w-14 px-2 py-2">Dur</th>,
+                  character: <th key="character" {...colDrag('character')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] w-40 px-2 py-2">Character</th>,
+                  actor: <th key="actor" {...colDrag('actor')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] w-40 px-2 py-2">Actor</th>,
+                  line: <th key="line" {...colDrag('line')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] px-2 py-2">Line</th>,
+                  reason: <th key="reason" {...colDrag('reason')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] w-32 px-2 py-2">Reason</th>,
+                  scene: <th key="scene" {...colDrag('scene')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] w-44 px-2 py-2">Scene</th>,
+                  status: <th key="status" {...colDrag('status')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] w-28 px-2 py-2">Status</th>,
+                  priority: <th key="priority" {...colDrag('priority')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] w-24 px-2 py-2">Priority</th>,
+                  notes: <th key="notes" {...colDrag('notes')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] w-56 px-2 py-2">Notes</th>,
+                } as Record<string, React.ReactNode>)[k])}
                 <th className="w-9" />
               </tr>
             </thead>
@@ -290,48 +298,74 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
                         </span>
                       </button>
                     </td>
-                    <td className={cell}><Field value={x.number} disabled={!canEdit} mono onSave={(v) => save(x, { number: v })} /></td>
-                    <td className="px-2 py-2 font-mono text-xs text-text-secondary">
-                      {tc(x.t_in)}
-                      {x.check && (
-                        <span className="mt-1 flex items-start gap-1 font-sans text-[11px] text-amber-300">
-                          <span title={x.check}>⚠ {x.check}</span>
-                          {canEdit && (
-                            <button type="button" onClick={() => void save(x, { check: '' })} className="shrink-0 underline hover:text-amber-200" title="Mark it checked">
-                              OK
-                            </button>
-                          )}
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-2 py-2 font-mono text-xs text-text-secondary">{tc(x.t_out)}</td>
-                    <td className="px-2 py-2 font-mono text-xs text-text-tertiary">{(x.t_out - x.t_in).toFixed(1)}s</td>
-                    <td className={cell}><Field value={x.character} list="adr-characters" placeholder="CHARACTER" disabled={!canEdit} onSave={(v) => save(x, { character: v })} /></td>
-                    <td className={cell}><Field value={x.actor} list="adr-actors" placeholder={list?.cast[x.character] || 'Actor'} disabled={!canEdit} onSave={(v) => save(x, { actor: v })} /></td>
-                    <td className={cell}><Field value={x.line} placeholder="The line, as it should be said" disabled={!canEdit} long onSave={(v) => save(x, { line: v })} /></td>
-                    <td className={cell}>
-                      {canEdit ? (
-                        <select value={x.reason} onChange={(e) => save(x, { reason: e.target.value })} className={sel}>
-                          {['', ...(list?.reasons ?? [])].map((r) => <option key={r} value={r}>{REASON_LABEL[r] ?? r}</option>)}
-                        </select>
-                      ) : <span className="px-1.5 text-sm">{REASON_LABEL[x.reason] ?? x.reason}</span>}
-                    </td>
-                    <td className={cell}><Field value={x.scene} placeholder="Scene" disabled={!canEdit} onSave={(v) => save(x, { scene: v })} /></td>
-                    <td className={cell}>
-                      {canEdit ? (
-                        <select value={x.status} onChange={(e) => save(x, { status: e.target.value })} className={cn('w-full rounded-full border-0 px-2.5 py-1 text-xs outline-none', st.className)}>
-                          {(list?.statuses ?? Object.keys(STATUS_LABEL)).map((s) => <option key={s} value={s} className="bg-bg-elevated text-text-primary">{STATUS_LABEL[s]?.label ?? s}</option>)}
-                        </select>
-                      ) : <span className={cn('rounded-full px-2.5 py-1 text-xs', st.className)}>{st.label}</span>}
-                    </td>
-                    <td className={cell}>
-                      {canEdit ? (
-                        <select value={x.priority} onChange={(e) => save(x, { priority: e.target.value })} className={cn(sel, x.priority === 'high' && 'text-amber-300')}>
-                          {(list?.priorities ?? Object.keys(PRIORITY_LABEL)).map((p) => <option key={p} value={p}>{PRIORITY_LABEL[p] ?? p}</option>)}
-                        </select>
-                      ) : <span className="px-1.5 text-sm">{PRIORITY_LABEL[x.priority] ?? x.priority}</span>}
-                    </td>
-                    <td className={cell}><Field value={x.notes} placeholder="Notes" disabled={!canEdit} long onSave={(v) => save(x, { notes: v })} /></td>
+                    {adrCols.map((k) => ({
+                      number: (
+                        <td key="number" className={cell}><Field value={x.number} disabled={!canEdit} mono onSave={(v) => save(x, { number: v })} /></td>
+                      ),
+                      in: (
+                        <td key="in" className="px-2 py-2 font-mono text-xs text-text-secondary">
+                        {tc(x.t_in)}
+                        {x.check && (
+                          <span className="mt-1 flex items-start gap-1 font-sans text-[11px] text-amber-300">
+                            <span title={x.check}>⚠ {x.check}</span>
+                            {canEdit && (
+                              <button type="button" onClick={() => void save(x, { check: '' })} className="shrink-0 underline hover:text-amber-200" title="Mark it checked">
+                                OK
+                              </button>
+                            )}
+                          </span>
+                        )}
+                      </td>
+                      ),
+                      out: (
+                        <td key="out" className="px-2 py-2 font-mono text-xs text-text-secondary">{tc(x.t_out)}</td>
+                      ),
+                      dur: (
+                        <td key="dur" className="px-2 py-2 font-mono text-xs text-text-tertiary">{(x.t_out - x.t_in).toFixed(1)}s</td>
+                      ),
+                      character: (
+                        <td key="character" className={cell}><Field value={x.character} list="adr-characters" placeholder="CHARACTER" disabled={!canEdit} onSave={(v) => save(x, { character: v })} /></td>
+                      ),
+                      actor: (
+                        <td key="actor" className={cell}><Field value={x.actor} list="adr-actors" placeholder={list?.cast[x.character] || 'Actor'} disabled={!canEdit} onSave={(v) => save(x, { actor: v })} /></td>
+                      ),
+                      line: (
+                        <td key="line" className={cell}><Field value={x.line} placeholder="The line, as it should be said" disabled={!canEdit} long onSave={(v) => save(x, { line: v })} /></td>
+                      ),
+                      reason: (
+                        <td key="reason" className={cell}>
+                        {canEdit ? (
+                          <select value={x.reason} onChange={(e) => save(x, { reason: e.target.value })} className={sel}>
+                            {['', ...(list?.reasons ?? [])].map((r) => <option key={r} value={r}>{REASON_LABEL[r] ?? r}</option>)}
+                          </select>
+                        ) : <span className="px-1.5 text-sm">{REASON_LABEL[x.reason] ?? x.reason}</span>}
+                      </td>
+                      ),
+                      scene: (
+                        <td key="scene" className={cell}><Field value={x.scene} placeholder="Scene" disabled={!canEdit} onSave={(v) => save(x, { scene: v })} /></td>
+                      ),
+                      status: (
+                        <td key="status" className={cell}>
+                        {canEdit ? (
+                          <select value={x.status} onChange={(e) => save(x, { status: e.target.value })} className={cn('w-full rounded-full border-0 px-2.5 py-1 text-xs outline-none', st.className)}>
+                            {(list?.statuses ?? Object.keys(STATUS_LABEL)).map((s) => <option key={s} value={s} className="bg-bg-elevated text-text-primary">{STATUS_LABEL[s]?.label ?? s}</option>)}
+                          </select>
+                        ) : <span className={cn('rounded-full px-2.5 py-1 text-xs', st.className)}>{st.label}</span>}
+                      </td>
+                      ),
+                      priority: (
+                        <td key="priority" className={cell}>
+                        {canEdit ? (
+                          <select value={x.priority} onChange={(e) => save(x, { priority: e.target.value })} className={cn(sel, x.priority === 'high' && 'text-amber-300')}>
+                            {(list?.priorities ?? Object.keys(PRIORITY_LABEL)).map((p) => <option key={p} value={p}>{PRIORITY_LABEL[p] ?? p}</option>)}
+                          </select>
+                        ) : <span className="px-1.5 text-sm">{PRIORITY_LABEL[x.priority] ?? x.priority}</span>}
+                      </td>
+                      ),
+                      notes: (
+                        <td key="notes" className={cell}><Field value={x.notes} placeholder="Notes" disabled={!canEdit} long onSave={(v) => save(x, { notes: v })} /></td>
+                      ),
+                    } as Record<string, React.ReactNode>)[k])}
                     <td className="px-1 py-1.5">
                       {canEdit && (
                         <DropdownMenu.Root>

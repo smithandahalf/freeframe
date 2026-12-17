@@ -228,10 +228,12 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
   const vendors = Array.from(new Set(all.map((s) => s.vendor.trim()).filter(Boolean))).sort()
   const counts = VFX_STATUSES.map((st) => ({ ...st, n: visibleShots.filter((s) => s.status === st.value).length }))
 
-  const shown: string[] = [
+  const allCols: string[] = [
     ...(Object.keys(VFX_COLUMNS) as VfxColumn[]).filter((k) => !hiddenCols.includes(k)),
     ...custom.map((c) => `x_${c.key}`).filter((k) => !hiddenCols.includes(k)),
   ]
+  // In the order they were dragged into (fork).
+  const shown: string[] = cols.ordered(allCols)
   const tableWidth = PLAY_W + shown.reduce((a, k) => a + (cols.widths[k] ?? CUSTOM_WIDTH), 0)
   const label = (k: string) =>
     k.startsWith('x_') ? custom.find((c) => `x_${c.key}` === k)?.label ?? k : VFX_LABELS[k as VfxColumn]
@@ -611,6 +613,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
                       width={cols.widths[k] ?? CUSTOM_WIDTH}
                       onResize={(px, done) => cols.setWidth(k, px, done)}
                       onReset={() => cols.reset(k)}
+                      reorder={{ id: k, onMove: (from, to) => cols.move(allCols, from, to) }}
                     >
                       {k === 'still' ? '' : label(k)}
                     </ResizableTh>

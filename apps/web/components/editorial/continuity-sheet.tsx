@@ -22,6 +22,7 @@ import { VfxThumb } from '@/components/editorial/vfx-thumb'
 import { MarkPlayer, type MarkPlayerHandle } from '@/components/editorial/mark-player'
 import { useCollab } from '@/lib/collab'
 import { cn } from '@/lib/utils'
+import { reorderProps, useColumnOrder } from '@/lib/table-columns'
 
 type Field = 'number' | 'int_ext' | 'location' | 'dn' | 'characters' | 'description' | 'notes'
 
@@ -117,6 +118,11 @@ export function ContinuitySheet({
   const [open, setOpen] = React.useState<string | null>(null)
   // The row a plain click or ↑/↓ last landed on, for Shift-click ranges.
   const anchor = React.useRef<string | null>(null)
+  // Columns in the order they were dragged into (fork).
+  const SHEET_COLS = ['picture', 'scene', 'ie', 'location', 'dn', 'characters', 'description', 'notes', 'tcin', 'tcout', 'length']
+  const colOrder = useColumnOrder('ff:continuity-columns')
+  const sheetCols = colOrder.ordered(SHEET_COLS)
+  const colDrag = (k: string) => reorderProps(k, (from, to) => colOrder.move(SHEET_COLS, from, to))
   const playerRef = React.useRef<MarkPlayerHandle>(null)
   const [dragId, setDragId] = React.useState<string | null>(null)
   const timer = React.useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -437,17 +443,19 @@ export function ContinuitySheet({
               <tr>
                 <th className="w-6 px-1 py-2 print:hidden" />
                 <th className="w-8 px-1 py-2">#</th>
-                <th className="w-28 px-1 py-2">Picture</th>
-                <th className="w-16 px-1 py-2">Scene</th>
-                <th className="w-20 px-1 py-2">I/E</th>
-                <th className="w-40 px-1 py-2">Location</th>
-                <th className="w-24 px-1 py-2">D/N</th>
-                <th className="w-48 px-1 py-2">Characters</th>
-                <th className="px-1 py-2">Description</th>
-                <th className="w-48 px-1 py-2">Notes</th>
-                <th className="w-24 px-1 py-2">TC in</th>
-                <th className="w-24 px-1 py-2">TC out</th>
-                <th className="w-16 px-1 py-2">Length</th>
+                {sheetCols.map((k) => ({
+                  picture: <th key="picture" {...colDrag('picture')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] w-28 px-1 py-2">Picture</th>,
+                  scene: <th key="scene" {...colDrag('scene')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] w-16 px-1 py-2">Scene</th>,
+                  ie: <th key="ie" {...colDrag('ie')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] w-20 px-1 py-2">I/E</th>,
+                  location: <th key="location" {...colDrag('location')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] w-40 px-1 py-2">Location</th>,
+                  dn: <th key="dn" {...colDrag('dn')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] w-24 px-1 py-2">D/N</th>,
+                  characters: <th key="characters" {...colDrag('characters')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] w-48 px-1 py-2">Characters</th>,
+                  description: <th key="description" {...colDrag('description')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] px-1 py-2">Description</th>,
+                  notes: <th key="notes" {...colDrag('notes')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] w-48 px-1 py-2">Notes</th>,
+                  tcin: <th key="tcin" {...colDrag('tcin')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] w-24 px-1 py-2">TC in</th>,
+                  tcout: <th key="tcout" {...colDrag('tcout')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] w-24 px-1 py-2">TC out</th>,
+                  length: <th key="length" {...colDrag('length')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] w-16 px-1 py-2">Length</th>,
+                } as Record<string, React.ReactNode>)[k])}
                 <th className="w-8 px-1 py-2 print:hidden" />
               </tr>
             </thead>
@@ -502,56 +510,78 @@ export function ContinuitySheet({
                           </span>
                         )}
                       </td>
-                      <td className="px-1 py-2 text-xs text-text-tertiary">
-{i + 1}
-                      </td>
-                      <td className="px-1 py-2">
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            pick(r.id)
-                            setTimeout(() => playerRef.current?.toggle(), 50)
-                          }}
-                          className="group relative block h-14 w-24"
-                          title="Play the scene in the player above"
-                        >
-                          {sheet.version_id && (
-                            <VfxThumb assetId={assetId} versionId={sheet.version_id} seconds={r.start + Math.min(1.5, (r.end - r.start) / 2)} className="h-full w-full" />
-                          )}
-                          <Play className="absolute inset-0 m-auto h-5 w-5 text-white opacity-0 drop-shadow group-hover:opacity-100" />
-                        </button>
-                        {shots.length > 0 && (
-                          <button type="button" onClick={() => setOpen(isOpen ? null : r.id)} className="mt-1 inline-flex items-center text-[11px] text-text-tertiary hover:text-text-primary print:hidden">
-                            {isOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-                            {shots.length} shot{shots.length === 1 ? '' : 's'}
+                      <td className="px-1 py-2 text-xs text-text-tertiary">{i + 1}</td>
+                      {sheetCols.map((k) => ({
+                        picture: (
+                          <td key="picture" className="px-1 py-2">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              pick(r.id)
+                              setTimeout(() => playerRef.current?.toggle(), 50)
+                            }}
+                            className="group relative block h-14 w-24"
+                            title="Play the scene in the player above"
+                          >
+                            {sheet.version_id && (
+                              <VfxThumb assetId={assetId} versionId={sheet.version_id} seconds={r.start + Math.min(1.5, (r.end - r.start) / 2)} className="h-full w-full" />
+                            )}
+                            <Play className="absolute inset-0 m-auto h-5 w-5 text-white opacity-0 drop-shadow group-hover:opacity-100" />
                           </button>
-                        )}
-                      </td>
-                      <td className="px-1 py-2">
-                        <Cell value={r.number} by={r.by.number} edit={canEdit} onSave={(v) => setCell(r.id, 'number', v)} className="w-14" />
-                        {(() => {
-                          const sc = r.script_key ? scenesByKey.get(r.script_key) : undefined
-                          if (!sc || (sc.status !== 'reshoot' && sc.status !== 'new')) return null
-                          return (
-                            <span
-                              className={cn('mt-1 inline-block rounded px-1 py-0.5 text-[10px]', sc.status === 'reshoot' ? 'bg-amber-500/20 text-amber-200' : 'bg-emerald-500/20 text-emerald-200')}
-                              title={sc.script}
-                            >
-                              {sc.status === 'reshoot' ? `Reshoot${sc.replaces ? ` of ${sc.replaces}` : ''}` : 'New scene'}
-                            </span>
-                          )
-                        })()}
-                      </td>
-                      <td className="px-1 py-2"><Choice value={r.int_ext} options={IE} by={r.by.int_ext} edit={canEdit} onSave={(v) => setCell(r.id, 'int_ext', v)} /></td>
-                      <td className="px-1 py-2"><Cell value={r.location} by={r.by.location} edit={canEdit} onSave={(v) => setCell(r.id, 'location', v)} multiline /></td>
-                      <td className="px-1 py-2"><Choice value={r.dn} options={DN} by={r.by.dn} edit={canEdit} onSave={(v) => setCell(r.id, 'dn', v)} /></td>
-                      <td className="px-1 py-2"><People value={r.characters} cast={castAll} by={r.by.characters} edit={canEdit} onSave={(v) => setCell(r.id, 'characters', v)} /></td>
-                      <td className="px-1 py-2"><Cell value={r.description} by={r.by.description} edit={canEdit} onSave={(v) => setCell(r.id, 'description', v)} multiline placeholder={working ? 'Claude is writing…' : ''} /></td>
-                      <td className="px-1 py-2"><Cell value={r.notes} by={r.by.notes} edit={canEdit} onSave={(v) => setCell(r.id, 'notes', v)} multiline /></td>
-                      <td className="px-1 py-2 font-mono text-xs tabular-nums text-text-secondary">{tc(r.start, sheet)}</td>
-                      <td className="px-1 py-2 font-mono text-xs tabular-nums text-text-secondary">{tc(r.end, sheet)}</td>
-                      <td className="px-1 py-2 text-xs tabular-nums text-text-secondary">{length(r.end - r.start)}</td>
+                          {shots.length > 0 && (
+                            <button type="button" onClick={() => setOpen(isOpen ? null : r.id)} className="mt-1 inline-flex items-center text-[11px] text-text-tertiary hover:text-text-primary print:hidden">
+                              {isOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+                              {shots.length} shot{shots.length === 1 ? '' : 's'}
+                            </button>
+                          )}
+                        </td>
+                        ),
+                        scene: (
+                          <td key="scene" className="px-1 py-2">
+                          <Cell value={r.number} by={r.by.number} edit={canEdit} onSave={(v) => setCell(r.id, 'number', v)} className="w-14" />
+                          {(() => {
+                            const sc = r.script_key ? scenesByKey.get(r.script_key) : undefined
+                            if (!sc || (sc.status !== 'reshoot' && sc.status !== 'new')) return null
+                            return (
+                              <span
+                                className={cn('mt-1 inline-block rounded px-1 py-0.5 text-[10px]', sc.status === 'reshoot' ? 'bg-amber-500/20 text-amber-200' : 'bg-emerald-500/20 text-emerald-200')}
+                                title={sc.script}
+                              >
+                                {sc.status === 'reshoot' ? `Reshoot${sc.replaces ? ` of ${sc.replaces}` : ''}` : 'New scene'}
+                              </span>
+                            )
+                          })()}
+                        </td>
+                        ),
+                        ie: (
+                          <td key="ie" className="px-1 py-2"><Choice value={r.int_ext} options={IE} by={r.by.int_ext} edit={canEdit} onSave={(v) => setCell(r.id, 'int_ext', v)} /></td>
+                        ),
+                        location: (
+                          <td key="location" className="px-1 py-2"><Cell value={r.location} by={r.by.location} edit={canEdit} onSave={(v) => setCell(r.id, 'location', v)} multiline /></td>
+                        ),
+                        dn: (
+                          <td key="dn" className="px-1 py-2"><Choice value={r.dn} options={DN} by={r.by.dn} edit={canEdit} onSave={(v) => setCell(r.id, 'dn', v)} /></td>
+                        ),
+                        characters: (
+                          <td key="characters" className="px-1 py-2"><People value={r.characters} cast={castAll} by={r.by.characters} edit={canEdit} onSave={(v) => setCell(r.id, 'characters', v)} /></td>
+                        ),
+                        description: (
+                          <td key="description" className="px-1 py-2"><Cell value={r.description} by={r.by.description} edit={canEdit} onSave={(v) => setCell(r.id, 'description', v)} multiline placeholder={working ? 'Claude is writing…' : ''} /></td>
+                        ),
+                        notes: (
+                          <td key="notes" className="px-1 py-2"><Cell value={r.notes} by={r.by.notes} edit={canEdit} onSave={(v) => setCell(r.id, 'notes', v)} multiline /></td>
+                        ),
+                        tcin: (
+                          <td key="tcin" className="px-1 py-2 font-mono text-xs tabular-nums text-text-secondary">{tc(r.start, sheet)}</td>
+                        ),
+                        tcout: (
+                          <td key="tcout" className="px-1 py-2 font-mono text-xs tabular-nums text-text-secondary">{tc(r.end, sheet)}</td>
+                        ),
+                        length: (
+                          <td key="length" className="px-1 py-2 text-xs tabular-nums text-text-secondary">{length(r.end - r.start)}</td>
+                        ),
+                      } as Record<string, React.ReactNode>)[k])}
                       <td className="px-1 py-2 print:hidden">
                         {canEdit && (
                           <DropdownMenu.Root>

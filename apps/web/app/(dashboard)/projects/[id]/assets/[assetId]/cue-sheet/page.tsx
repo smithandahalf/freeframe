@@ -87,6 +87,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
   const changes = sheet?.changes
   const [reel, setReel] = React.useState<number | 'all'>('all')
   const cols = useTableColumns('ff:cue-sheet-columns', CUE_COLUMNS as Record<CueColumn, number>)
+  const cueCols = cols.ordered(Object.keys(CUE_COLUMNS) as CueColumn[])
   const [error, setError] = React.useState<string | null>(null)
   const imp = sheet?.import ?? null
   const fps = imp?.fps || 24
@@ -285,19 +286,20 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
             <table className="table-fixed border-collapse text-sm" style={{ width: cols.total + 80 }}>
               <colgroup>
                 <col style={{ width: 172 }} />
-                {(Object.keys(CUE_COLUMNS) as CueColumn[]).map((k) => (
+                {cueCols.map((k) => (
                   <col key={k} style={{ width: cols.widths[k] }} />
                 ))}
               </colgroup>
               <thead className="sticky top-0 z-10 print:static">
                 <tr className="bg-bg-secondary text-left text-[11px] uppercase tracking-wider text-text-tertiary">
                   <th className="print:hidden" />
-                  {(Object.keys(CUE_COLUMNS) as CueColumn[]).map((k) => (
+                  {cueCols.map((k) => (
                     <ResizableTh
                       key={k}
                       width={cols.widths[k]}
                       onResize={(px, done) => cols.setWidth(k, px, done)}
                       onReset={() => cols.reset(k)}
+                      reorder={{ id: k, onMove: (from, to) => cols.move(Object.keys(CUE_COLUMNS), from, to) }}
                     >
                       <span title={CUE_TIPS[k]}>{CUE_LABELS[k]}</span>
                     </ResizableTh>
@@ -385,36 +387,66 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
                         )}
                       </div>
                     </td>
-                    <td className="px-3 py-2 font-mono text-xs text-text-secondary">{c.cue_number}</td>
-                    <td className="px-1 py-1" data-collab-col="title">
-                      <Cell value={c.title} disabled={!canEdit} onSave={(v) => save(c, { title: v })} />
-                      <div className="flex items-center gap-1 px-2 text-[11px] text-text-tertiary" title={c.source_name}>
-                        {c.needs_review && <AlertTriangle className="h-3 w-3 shrink-0 text-status-warning" aria-label="Needs a real name" />}
-                        <span className="truncate">{c.source_name}</span>
-                        <ChangeBadge change={changes?.items[c.source_name]} />
-                      </div>
-                    </td>
-                    <td className="px-1 py-1" data-collab-col="composer"><Cell value={c.composer} list="ff-cue-composer" disabled={!canEdit} onSave={(v) => save(c, { composer: v })} /></td>
-                    <td className="px-1 py-1" data-collab-col="publisher"><Cell value={c.publisher} list="ff-cue-publisher" disabled={!canEdit} onSave={(v) => save(c, { publisher: v })} /></td>
-                    <td className="px-1 py-1" data-collab-col="pro"><Cell value={c.pro} list="ff-cue-pro" placeholder="e.g. ASCAP" disabled={!canEdit} onSave={(v) => save(c, { pro: v })} /></td>
-                    <td className="px-1 py-1" data-collab-col="usage">
-                      <Pick value={c.usage} options={USAGES.map(([v, l]) => [v, v || l, l])} disabled={!canEdit} onSave={(v) => save(c, { usage: v })} />
-                    </td>
-                    <td className="px-1 py-1" data-collab-col="scene">
-                      <Cell value={c.scene} placeholder={c.scene_hint || 'Scene description'} disabled={!canEdit} onSave={(v) => save(c, { scene: v })} />
-                      {canEdit && !c.scene && c.scene_hint && (
-                        <button type="button" onClick={() => save(c, { scene: c.scene_hint })} className="px-2 text-[10px] text-accent hover:underline print:hidden">
-                          Use this
-                        </button>
-                      )}
-                    </td>
-                    <td className="px-3 py-2 font-mono text-xs text-text-secondary">{timecode(c.record_in, fps)}</td>
-                    <td className="px-3 py-2 font-mono text-xs text-text-secondary">{timecode(c.record_out, fps)}</td>
-                    <td className="px-3 py-2 font-mono text-xs text-text-secondary">{duration(c.record_out - c.record_in, fps)}</td>
-                    <td className="px-1 py-1" data-collab-col="license">
-                      <Pick value={c.license_status} options={LICENCES.map((v) => [v, v || '—', v || '—'])} disabled={!canEdit} onSave={(v) => save(c, { license_status: v })} />
-                    </td>
-                    <td className="px-1 py-1" data-collab-col="notes"><Cell value={c.notes} disabled={!canEdit} onSave={(v) => save(c, { notes: v })} /></td>
+                    {(() => {
+                      // By column, then in the order they were dragged into (fork).
+                      const cells: Record<CueColumn, React.ReactNode> = {
+                        cue: (
+                      <td key="cue" className="px-3 py-2 font-mono text-xs text-text-secondary">{c.cue_number}</td>
+                      ),
+                        title: (
+                      <td key="title" className="px-1 py-1" data-collab-col="title">
+                        <Cell value={c.title} disabled={!canEdit} onSave={(v) => save(c, { title: v })} />
+                        <div className="flex items-center gap-1 px-2 text-[11px] text-text-tertiary" title={c.source_name}>
+                          {c.needs_review && <AlertTriangle className="h-3 w-3 shrink-0 text-status-warning" aria-label="Needs a real name" />}
+                          <span className="truncate">{c.source_name}</span>
+                          <ChangeBadge change={changes?.items[c.source_name]} />
+                        </div>
+                      </td>
+                      ),
+                        composer: (
+                      <td key="composer" className="px-1 py-1" data-collab-col="composer"><Cell value={c.composer} list="ff-cue-composer" disabled={!canEdit} onSave={(v) => save(c, { composer: v })} /></td>
+                      ),
+                        publisher: (
+                      <td key="publisher" className="px-1 py-1" data-collab-col="publisher"><Cell value={c.publisher} list="ff-cue-publisher" disabled={!canEdit} onSave={(v) => save(c, { publisher: v })} /></td>
+                      ),
+                        pro: (
+                      <td key="pro" className="px-1 py-1" data-collab-col="pro"><Cell value={c.pro} list="ff-cue-pro" placeholder="e.g. ASCAP" disabled={!canEdit} onSave={(v) => save(c, { pro: v })} /></td>
+                      ),
+                        usage: (
+                      <td key="usage" className="px-1 py-1" data-collab-col="usage">
+                        <Pick value={c.usage} options={USAGES.map(([v, l]) => [v, v || l, l])} disabled={!canEdit} onSave={(v) => save(c, { usage: v })} />
+                      </td>
+                      ),
+                        scene: (
+                      <td key="scene" className="px-1 py-1" data-collab-col="scene">
+                        <Cell wrap value={c.scene} placeholder={c.scene_hint || 'Scene description'} disabled={!canEdit} onSave={(v) => save(c, { scene: v })} />
+                        {canEdit && !c.scene && c.scene_hint && (
+                          <button type="button" onClick={() => save(c, { scene: c.scene_hint })} className="px-2 text-[10px] text-accent hover:underline print:hidden">
+                            Use this
+                          </button>
+                        )}
+                      </td>
+                      ),
+                        in: (
+                      <td key="in" className="px-3 py-2 font-mono text-xs text-text-secondary">{timecode(c.record_in, fps)}</td>
+                      ),
+                        out: (
+                      <td key="out" className="px-3 py-2 font-mono text-xs text-text-secondary">{timecode(c.record_out, fps)}</td>
+                      ),
+                        dur: (
+                      <td key="dur" className="px-3 py-2 font-mono text-xs text-text-secondary">{duration(c.record_out - c.record_in, fps)}</td>
+                      ),
+                        licence: (
+                      <td key="licence" className="px-1 py-1" data-collab-col="license">
+                        <Pick value={c.license_status} options={LICENCES.map((v) => [v, v || '—', v || '—'])} disabled={!canEdit} onSave={(v) => save(c, { license_status: v })} />
+                      </td>
+                      ),
+                        notes: (
+                      <td key="notes" className="px-1 py-1" data-collab-col="notes"><Cell value={c.notes} disabled={!canEdit} onSave={(v) => save(c, { notes: v })} /></td>
+                      ),
+                      }
+                      return cueCols.map((k) => cells[k])
+                    })()}
                   </tr>
                 ))}
               </tbody>
@@ -497,6 +529,7 @@ function Cell({
   list,
   disabled,
   onSave,
+  wrap = false,
 }: {
   value: string
   placeholder?: string
@@ -504,6 +537,8 @@ function Cell({
   list?: string
   disabled?: boolean
   onSave: (v: string) => void
+  /** Long text that wraps onto more lines (fork): the scene. */
+  wrap?: boolean
 }) {
   const [draft, setDraft] = React.useState(value)
   const [seen, setSeen] = React.useState(value)
@@ -511,7 +546,32 @@ function Cell({
     setSeen(value)
     setDraft(value)
   }
-  if (disabled) return <div className="px-2 py-1 text-sm text-text-primary">{value || <span className="text-text-tertiary">—</span>}</div>
+  if (disabled) return <div className="whitespace-pre-wrap break-words px-2 py-1 text-sm text-text-primary">{value || <span className="text-text-tertiary">—</span>}</div>
+  if (wrap) {
+    return (
+      <textarea
+        value={draft}
+        placeholder={placeholder}
+        rows={Math.min(8, Math.max(1, Math.ceil(draft.length / 38)))}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={() => {
+          if (draft.trim() !== value) onSave(draft.trim())
+        }}
+        onKeyDown={(e) => {
+          // Enter saves; Shift-Enter starts a new line.
+          if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault()
+            ;(e.target as HTMLTextAreaElement).blur()
+          }
+          if (e.key === 'Escape') {
+            setDraft(value)
+            ;(e.target as HTMLTextAreaElement).blur()
+          }
+        }}
+        className="block w-full resize-none rounded-md border border-transparent bg-transparent px-2 py-1 text-sm leading-snug text-text-primary outline-none placeholder:text-text-tertiary/60 hover:border-border focus:border-accent focus:bg-bg-secondary"
+      />
+    )
+  }
   return (
     <input
       value={draft}
