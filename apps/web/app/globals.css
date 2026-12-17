@@ -383,3 +383,23 @@ textarea:focus-visible {
 [data-theme="light"] {
   color-scheme: light;
 }
+
+/* Phones and tablets (fork). Nothing hovers there, so controls that appear
+   on hover (a row's ⋯, a play badge on a thumbnail, a star) stay shown
+   instead of being invisible-but-tappable. Full-cover hover overlays
+   (`inset-0`) are left alone, as they would hide the picture under them. */
+@media (hover: none) {
+  [class*="group-hover:opacity-100"]:not([class*="inset-0"]) {
+    opacity: 1;
+  }
+}
+
+/* iPhone zooms the page into any text field under 16px when it is tapped,
+   and leaves it zoomed. */
+@media (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+  select,
+  textarea {
+    font-size: max(16px, 1em);
+  }
+}

@@ -88,8 +88,14 @@ export function SearchEverywhere() {
         setOpen((v) => !v)
       }
     }
+    // The header's Search button opens it too: a phone has no ⌘K.
+    const onAsk = () => setOpen(true)
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    window.addEventListener('ff:search-everywhere', onAsk)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('ff:search-everywhere', onAsk)
+    }
   }, [projectId])
 
   // Search as you type, a moment after the last key.

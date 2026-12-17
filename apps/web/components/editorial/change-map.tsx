@@ -73,7 +73,7 @@ export function ChangeMap({
 
   return (
     <div className="mt-2 rounded-xl border border-border bg-bg-secondary px-3 pb-2 pt-1.5 print:hidden">
-      <div className="mb-1 flex items-center gap-3 text-[11px] text-text-tertiary">
+      <div className="mb-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-text-tertiary">
         <span className="font-medium text-text-secondary">Change map</span>
         {(Object.keys(COLOR) as DiffKind[]).map((k) => (
           <span key={k} className="inline-flex items-center gap-1">

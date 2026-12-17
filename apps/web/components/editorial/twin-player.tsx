@@ -8,7 +8,7 @@
  */
 import * as React from 'react'
 import useSWR from 'swr'
-import { Pause, Play, Volume2, VolumeX } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Pause, Play, Volume2, VolumeX } from 'lucide-react'
 import { api } from '@/lib/api'
 import { API_URL } from '@/lib/auth-transport'
 import { timecode } from '@/lib/cue-sheet'
@@ -236,7 +236,15 @@ export const TwinPlayer = React.forwardRef<
           {playing ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
           {playing ? 'Pause both' : 'Play both'}
         </button>
-        <span>
+        {/* A frame back and on, for a phone with no arrow keys. */}
+        <button type="button" onClick={() => step(-1)} aria-label="Back a frame" className="rounded-md border border-border p-1 text-text-secondary hover:text-text-primary">
+          <ChevronLeft className="h-4 w-4" />
+        </button>
+        <button type="button" onClick={() => step(1)} aria-label="On a frame" className="rounded-md border border-border p-1 text-text-secondary hover:text-text-primary">
+          <ChevronRight className="h-4 w-4" />
+        </button>
+        <span className="sm:hidden">Sound: <b className="text-text-secondary">{!muteA ? from.label : !muteB ? to.label : 'off'}</b> · Tap a change to see it.</span>
+        <span className="max-sm:hidden">
           Sound: <b className="text-text-secondary">{!muteA ? from.label : !muteB ? to.label : 'off'}</b> · Click a change to see it in both cuts ({preroll} s
           before it). Space plays, ← → step a frame (Shift: 10), ↑ ↓ the changes. The change&apos;s stretch is lit on each cut&apos;s bar.
         </span>

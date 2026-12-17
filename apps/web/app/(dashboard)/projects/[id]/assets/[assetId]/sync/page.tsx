@@ -148,7 +148,7 @@ export default function SyncPage({ params }: { params: Promise<{ id: string; ass
   const until = look === null ? null : cuts[look + 1] ?? (at ?? 0) + fps * 4
   return (
     <div className="absolute inset-0 flex flex-col bg-bg-primary">
-      <div className="mx-auto flex min-h-0 w-full max-w-[1700px] flex-1 flex-col px-3 py-4 sm:px-6">
+      <div className="mx-auto flex min-h-0 w-full max-w-[1700px] flex-1 flex-col px-3 py-4 sm:px-6 max-lg:overflow-y-auto">
         <div className="shrink-0">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
             <Link href={`/projects/${projectId}/assets/${assetId}`} className="inline-flex items-center gap-1 text-xs text-text-tertiary hover:text-text-primary">
@@ -213,7 +213,7 @@ export default function SyncPage({ params }: { params: Promise<{ id: string; ass
                   picked={current === null ? null : String(current)}
                   onPick={(id) => goTo(Number(id))}
                   action={
-                    <span className="text-[11px] text-text-tertiary">
+                    <span className="text-[11px] text-text-tertiary max-sm:hidden">
                       ↑/↓ cut to cut · ←/→ a frame (into the next or previous shot) · Space play. On a cut, the new shot should be on screen.
                     </span>
                   }
@@ -227,7 +227,7 @@ export default function SyncPage({ params }: { params: Promise<{ id: string; ass
           <p className="mt-2 text-sm text-text-tertiary">The AAF has no picture cuts to check against (one clip, or only titles).</p>
         )}
         {cuts.length > 0 && (
-          <div ref={listRef} className="mt-2 min-h-[8rem] flex-1 overflow-y-auto rounded-xl border border-border">
+          <div ref={listRef} className="mt-2 min-h-[8rem] flex-1 overflow-y-auto rounded-xl border border-border max-lg:min-h-[60dvh]">
             {cuts.slice(0, shown).map((frame, i) => (
               <div
                 key={frame}
