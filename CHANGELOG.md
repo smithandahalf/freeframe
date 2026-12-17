@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (viewer versions)
+
+- Re-running one version and then another no longer mixes them up. While anything was processing the viewer re-picked "the" version every few seconds (the newest ready one), so the version pill said v2 while v3 was still playing, and the next Re-run could land on the wrong version. The viewer now keeps the version you picked, with its live status, and Re-run no longer reloads the page.
 ### Changed (Picture changes)
 
 - A **replaced** change says what happened in words ("Same clip, a different part of it: 3.2 s later in the source", or "A different shot in the same place"), and the Was column shows the old source timecode and track beside the new one, so a replace of the same clip can be told apart at a glance.
