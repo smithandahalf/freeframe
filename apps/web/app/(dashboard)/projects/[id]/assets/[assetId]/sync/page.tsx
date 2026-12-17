@@ -154,7 +154,7 @@ export default function SyncPage({ params }: { params: Promise<{ id: string; ass
             <Link href={`/projects/${projectId}/assets/${assetId}`} className="inline-flex items-center gap-1 text-xs text-text-tertiary hover:text-text-primary">
               <ArrowLeft className="h-3.5 w-3.5" /> Back to the cut
             </Link>
-            <h1 className="text-lg font-semibold text-text-primary">Picture sync</h1>
+            <h1 className="text-lg font-semibold text-text-primary">Cut list</h1>
             <CutBadge
               projectId={projectId}
               assetId={assetId}
@@ -209,6 +209,20 @@ export default function SyncPage({ params }: { params: Promise<{ id: string; ass
                   noMarks
                   ticks
                   maxHeight="max-h-[38vh] lg:max-h-[calc(100vh-15rem)]"
+                  info={(t) => {
+                    // The clip on screen and its source timecode (fork).
+                    let i = -1
+                    for (let k = 0; k < cutSeconds.length && cutSeconds[k] <= t + 1e-4; k++) i = k
+                    if (i < 0) return null
+                    const src = imp.cut_src?.[i]
+                    const into = Math.floor((t - cutSeconds[i]) * fps + 1e-6)
+                    return (
+                      <span className="rounded bg-black/65 px-2 py-0.5 text-[12px] text-white">
+                        {names[i] || 'Clip'}
+                        {src ? <span className="ml-2 font-mono text-white/70">{timecode(src[0] + Math.round((into * (src[1] || fps)) / fps), Math.round(src[1] || fps))}</span> : null}
+                      </span>
+                    )
+                  }}
                   ranges={cutSeconds.map((t, i) => ({ id: String(i), t_in: t, t_out: t, label: `Cut ${i + 1}${names[i] ? ` · ${names[i]}` : ''}` }))}
                   picked={current === null ? null : String(current)}
                   onPick={(id) => goTo(Number(id))}

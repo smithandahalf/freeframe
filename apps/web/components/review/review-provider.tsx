@@ -177,6 +177,17 @@ export function ReviewProvider({
         if (!mountedRef.current) return;
         setVersions(allVersions ?? []);
 
+        // Already showing a version that's still here (fork): keep it, with
+        // its fresh status. This runs again every few seconds while anything
+        // is processing, and choosing afresh each time pulled the viewer off
+        // the version someone picked (re-running one version moved it to
+        // another, and the version menu and the pill disagreed).
+        const shown = useReviewStore.getState().currentVersion;
+        const stillHere = shown ? (allVersions ?? []).find((v) => v.id === shown.id) : undefined;
+        if (stillHere) {
+          setCurrentVersion({ ...shown, ...stillHere });
+          return;
+        }
         const ready = (allVersions ?? [])
           .sort((a, b) => b.version_number - a.version_number)
           .filter((v) => v.processing_status === "ready");
@@ -279,10 +290,16 @@ export function ReviewProvider({
       const allVersions = await api.get<AssetVersion[]>(`/assets/${assetId}/versions`);
       if (!mountedRef.current) return;
       setVersions(allVersions ?? []);
+      // The version on screen, with its fresh status (fork).
+      const shown = useReviewStore.getState().currentVersion;
+      const fresh = shown ? (allVersions ?? []).find((v) => v.id === shown.id) : undefined;
+      if (shown && fresh && fresh.processing_status !== shown.processing_status) {
+        setCurrentVersion({ ...shown, ...fresh });
+      }
     } catch {
       // ignore
     }
-  }, [assetId, shareToken]);
+  }, [assetId, shareToken, setCurrentVersion]);
 
   useEffect(() => {
     const isProcessing =

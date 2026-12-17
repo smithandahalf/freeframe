@@ -110,6 +110,25 @@ def _pieces(seq, start: int):
         pos += comp.length
 
 
+def _fades(seq) -> dict[int, tuple[int, int]]:
+    """Audio fades from dissolves (fork): a transition between a clip and an
+    empty stretch fades the clip in or out; between two clips it's a
+    crossfade, not a fade. {id(component): (fade_in, fade_out)} in frames."""
+    comps = list(getattr(seq, "components", []) or [])
+    out: dict[int, tuple[int, int]] = {}
+    for i, c in enumerate(comps):
+        if _kind(c) == "Transition" or _kind(c) in GAPS:
+            continue
+        fi = fo = 0
+        if i >= 1 and _kind(comps[i - 1]) == "Transition" and (i < 2 or _kind(comps[i - 2]) in GAPS):
+            fi = int(comps[i - 1].length or 0)
+        if i + 1 < len(comps) and _kind(comps[i + 1]) == "Transition" and (i + 2 >= len(comps) or _kind(comps[i + 2]) in GAPS):
+            fo = int(comps[i + 1].length or 0)
+        if fi or fo:
+            out[id(c)] = (fi, fo)
+    return out
+
+
 def _caption(op) -> str | None:
     """A SubCap's text. Avid keeps it in a binary 'Caption' parameter: a
     header, then a 32-bit length (counting the closing NUL), then the text."""
@@ -348,6 +367,7 @@ def _read_track(data: "EditData", name: str, kind: str, muted: bool, seq, start:
     """One track's clips, labels and music uses, into `data`."""
     clips = 0
     if seq is not None and hasattr(seq, "components"):
+        fades = _fades(seq) if kind == "Sound" else {}
         for pos, length, comp in _pieces(seq, start):
             if _attrs(comp, "ComponentAttributeList").get("_DISABLE_CLIP_FLAG") == 1:
                 continue
@@ -392,7 +412,9 @@ def _read_track(data: "EditData", name: str, kind: str, muted: bool, seq, start:
                 continue
             clips += 1
             if not muted:
-                data.uses.append({"track": name, "source": names[0], "in": pos, "out": pos + length})
+                fi, fo = fades.get(id(comp), (0, 0))
+                data.uses.append({"track": name, "source": names[0], "in": pos, "out": pos + length,
+                                  "fade_in": fi, "fade_out": fo})
     data.tracks.append({"name": name, "kind": kind.lower(), "muted": muted, "clips": clips})
 
 
@@ -442,28 +464,34 @@ def build_cues(uses: list[dict], reels: list[dict], music_tracks: list[str]) -> 
     """
     chosen = set(music_tracks)
     picked = sorted(
-        ((u["source"], int(u["in"]), int(u["out"])) for u in uses if u["track"] in chosen and u["out"] > u["in"]),
+        ((u["source"], int(u["in"]), int(u["out"]), int(u.get("fade_in") or 0), int(u.get("fade_out") or 0))
+         for u in uses if u["track"] in chosen and u["out"] > u["in"]),
         key=lambda u: (u[0], u[1]),
     )
+    # [source, in, out, fade in, fade out]: the cue's fades are those of the
+    # use it starts with and the one it ends with (fork).
     merged: list[list] = []
-    for source, a, b in picked:
+    for source, a, b, fi, fo in picked:
         if merged and merged[-1][0] == source and a <= merged[-1][2] + 1:
-            merged[-1][2] = max(merged[-1][2], b)
+            if b > merged[-1][2]:
+                merged[-1][2], merged[-1][4] = b, fo
+            elif b == merged[-1][2]:
+                merged[-1][4] = max(merged[-1][4], fo)
         else:
-            merged.append([source, a, b])
+            merged.append([source, a, b, fi, fo])
 
     breaks = sorted(r["frame"] for r in reels)
-    pieces: list[tuple[int, int, str]] = []
-    for source, a, b in merged:
+    pieces: list[tuple[int, int, str, int, int]] = []
+    for source, a, b, fi, fo in merged:
         edges = [a] + [x for x in breaks if a < x < b] + [b]
         for i in range(len(edges) - 1):
-            pieces.append((edges[i], edges[i + 1], source))
+            pieces.append((edges[i], edges[i + 1], source, fi if i == 0 else 0, fo if i == len(edges) - 2 else 0))
     pieces.sort()
 
     numbered = bool(reels)
     counts: dict[int, int] = {}
     cues = []
-    for i, (a, b, source) in enumerate(pieces):
+    for i, (a, b, source, fi, fo) in enumerate(pieces):
         reel = reel_of(a, reels)
         counts[reel] = counts.get(reel, 0) + 1
         cues.append({
@@ -474,6 +502,8 @@ def build_cues(uses: list[dict], reels: list[dict], music_tracks: list[str]) -> 
             "record_in": a,
             "record_out": b,
             "needs_review": bool(GENERATED_SOURCE.search(source)),
+            "fade_in": fi,
+            "fade_out": fo,
         })
     return cues
 

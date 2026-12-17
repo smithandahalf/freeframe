@@ -16,6 +16,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Search** in the header opens Search everywhere inside a project, the way ⌘K does, so a phone can reach it. ⌘K in a project no longer opens the command palette on top of it.
 - Controls that only appeared on hover (row menus, stars, play badges, delete buttons) are shown on touch screens, where they were there but invisible.
 - Tapping a text field on an iPhone no longer zooms the page in.
+### Added (Cut list, picture changes, cue sheet)
+
+- **Picture sync is now Cut list.** Its player shows the clip on screen and its source timecode under the record timecode, as you step or play.
+- Each player in **Picture changes** shows the clip on screen and its source timecode.
+- **Music cue fades** are read from the AAF: an audio dissolve into or out of an empty stretch is the cue's fade in or out. The cue sheet's quick look draws the cue under the picture as a section, with its fades as ramps and their lengths ("fade out 30.8 s"). Import the AAF again to pick up fades for cuts already imported.
+### Fixed (viewer versions)
+
+- Re-running one version and then another no longer mixes them up. While anything was processing the viewer re-picked "the" version every few seconds (the newest ready one), so the version pill said v2 while v3 was still playing, and the next Re-run could land on the wrong version. The viewer now keeps the version you picked, with its live status, and Re-run no longer reloads the page.
+### Changed (Picture changes)
+
+- A **replaced** change says what happened in words ("Same clip, a different part of it: 3.2 s later in the source", or "A different shot in the same place"), and the Was column shows the old source timecode and track beside the new one, so a replace of the same clip can be told apart at a glance.
 
 ### Added (Picture changes)
 

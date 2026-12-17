@@ -50,8 +50,10 @@ export const MarkPlayer = React.forwardRef<
     tall?: boolean
     /** The picture's height limit, as Tailwind classes, over `tall` (fork). */
     maxHeight?: string
+    /** More about the frame on screen, under its timecode (fork): its clip and source timecode. */
+    info?: (t: number) => React.ReactNode
   }
->(function MarkPlayer({ assetId, versionId, fps, tc, marks, onMarks, ranges, picked, onPick, action, noMarks = false, ticks = false, tall = false, maxHeight }, ref) {
+>(function MarkPlayer({ assetId, versionId, fps, tc, marks, onMarks, ranges, picked, onPick, action, noMarks = false, ticks = false, tall = false, maxHeight, info }, ref) {
   const path = versionId ? `/assets/${assetId}/stream?version_id=${versionId}` : `/assets/${assetId}/stream`
   const { data } = useSWR<{ url: string }>(path, (k: string) => api.get<{ url: string }>(k), { revalidateOnFocus: false })
   const src = data?.url ? (data.url.startsWith('/') ? `${API_URL}${data.url}` : data.url) : null
@@ -137,7 +139,10 @@ export const MarkPlayer = React.forwardRef<
         {(!src || player.isLoading) && (
           <Loader2 className="absolute left-1/2 top-1/2 h-6 w-6 -translate-x-1/2 -translate-y-1/2 animate-spin text-white/60" />
         )}
-        <span className="pointer-events-none absolute left-3 top-3 rounded bg-black/65 px-2 py-0.5 font-mono text-[13px] text-white">{tc(now)}</span>
+        <div className="pointer-events-none absolute left-3 top-3 flex flex-col items-start gap-1">
+          <span className="rounded bg-black/65 px-2 py-0.5 font-mono text-[13px] text-white">{tc(now)}</span>
+          {info?.(now)}
+        </div>
       </div>
       <div
         className="relative h-3 cursor-pointer touch-none select-none bg-white/10 before:absolute before:-inset-y-2 before:inset-x-0 before:content-['']"

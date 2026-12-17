@@ -23,6 +23,9 @@ export interface TwinSide {
   fps: number
   startFrame: number
   frameOffset: number
+  /** Each picture cut: [record in, clip, source frame, source fps] (fork),
+   *  to show the clip and source timecode on screen. */
+  shots?: [number, string, number | null, number | null][]
 }
 
 /** A stretch of a cut in record frames [in, out); in == out: just a place. */
@@ -108,6 +111,22 @@ const Pane = React.forwardRef<
             {muted ? <VolumeX className="h-3 w-3" /> : <Volume2 className="h-3 w-3" />}
             {muted ? 'Muted' : 'Sound'}
           </button>
+          {/* The clip on screen and its source timecode (fork). */}
+          {(() => {
+            const shots = side.shots
+            if (!shots?.length) return null
+            let i = -1
+            for (let k = 0; k < shots.length && shots[k][0] <= rec; k++) i = k
+            if (i < 0) return null
+            const [at, clip, src, srcFps] = shots[i]
+            const sf = srcFps || side.fps
+            return (
+              <span className="pointer-events-none absolute bottom-2 left-2 max-w-[90%] truncate rounded bg-black/65 px-2 py-0.5 text-[12px] text-white">
+                {clip || 'Clip'}
+                {src !== null && <span className="ml-2 font-mono text-white/70">{timecode(src + Math.round(((rec - at) * sf) / side.fps), Math.round(sf))}</span>}
+              </span>
+            )
+          })()}
         </div>
         {/* The cut's own bar (fork): the change's stretch highlighted, every
             change faint, click or drag to go there. */}

@@ -27,6 +27,8 @@ export interface EditImportSummary {
   cut_points?: number[]
   /** The clip each picture cut goes to (fork), beside cut_points. */
   cut_clips?: string[]
+  /** Each picture cut's source frame and rate (fork): [src, fps] or null. */
+  cut_src?: ([number, number | null] | null)[]
   fps: number
   start_frame: number
   reels: { reel: number; frame: number }[]
@@ -51,6 +53,9 @@ export interface Cue {
   source_name: string
   record_in: number
   record_out: number
+  /** Fades at its start and end, frames, from the AAF (fork): 0 when none. */
+  fade_in?: number
+  fade_out?: number
   usage: string
   /** What's on screen while it plays (typed). */
   scene: string

@@ -792,7 +792,10 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
       await api.post(`/assets/${asset.id}/versions/${currentVersion.id}/requeue`, {
         queue: selectedWorker,
       })
-      window.location.reload()
+      // Stay on this version (fork): a reload chose the default version again,
+      // so re-running one version and then another hit the wrong one.
+      setCurrentVersion({ ...currentVersion, processing_status: 'processing' })
+      void refetchVersions()
     } finally {
       setWorkerBusy(false)
     }
