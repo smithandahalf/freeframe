@@ -3,33 +3,37 @@
 /**
  * Picture sync for one cut, on its own (fork). Where the AAF says the picture
  * cuts, the video should cut too. The server checks that on its own; this
- * page shows it: every picture cut in the AAF, each opening in the quick look
- * with the frames either side, so anyone can see whether a cut lands on its
- * frame, nudge the sync a frame either way, and save it for every tracker.
+ * page shows it: the whole cut on top with every AAF cut marked on its bar,
+ * and the cuts listed below (thumbnail, clip name) in their own scrolling
+ * list. Click one, or ↑/↓, to land on its first frame and see whether the
+ * picture cuts there; the quick look (⤢) shows the frames either side and
+ * nudges the sync a frame either way for every tracker.
  */
 import * as React from 'react'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import useSWR from 'swr'
-import { ArrowLeft, Play } from 'lucide-react'
+import { ArrowLeft, Maximize2 } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import { effectiveProjectRole } from '@/lib/project-role'
 import { useAuthStore } from '@/stores/auth-store'
 import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
 import { CutBadge } from '@/components/editorial/cut-badge'
 import { PictureSync } from '@/components/editorial/sync-check'
-import { BrowserSyncCheck } from '@/components/editorial/browser-sync-check'
+import { VfxThumb } from '@/components/editorial/vfx-thumb'
+import { MarkPlayer, type MarkPlayerHandle } from '@/components/editorial/mark-player'
 import { ShotPreview } from '@/components/editorial/shot-preview'
 import { ImportAafButton } from '@/components/editorial/edit-import-controls'
 import { frameToSeconds, timecode } from '@/lib/cue-sheet'
 import { shotSeconds, useSourceBase, useVfx, type VfxList } from '@/lib/vfx'
 import { originOf, type ZoomOrigin } from '@/lib/zoom-origin'
+import { cn } from '@/lib/utils'
 
 type Member = { user_id: string; role: string }
 type AssetInfo = { id: string; name: string; latest_version?: { id: string } | null }
 
-/** Cuts shown at a time: a feature has a thousand or more. */
-const PAGE = 60
+/** Cuts listed at a time: a feature has a thousand or more. */
+const PAGE = 150
 
 export default function SyncPage({ params }: { params: Promise<{ id: string; assetId: string }> }) {
   const { id: projectId, assetId } = React.use(params)
@@ -57,6 +61,9 @@ export default function SyncPage({ params }: { params: Promise<{ id: string; ass
   const sourceBase = useSourceBase(mediaAsset, mediaVersion, imp)
   const fps = imp?.fps || 24
   const [shown, setShown] = React.useState(PAGE)
+  const [current, setCurrent] = React.useState<number | null>(null)
+  const playerRef = React.useRef<MarkPlayerHandle>(null)
+  const listRef = React.useRef<HTMLDivElement>(null)
   const [look, setLook] = React.useState<number | null>(null)
   const [origin, setOrigin] = React.useState<ZoomOrigin>(null)
   const [error, setError] = React.useState<string | null>(null)
@@ -64,6 +71,51 @@ export default function SyncPage({ params }: { params: Promise<{ id: string; ass
   // Each stretch between two picture cuts, as the quick look plays it.
   const cuts = React.useMemo(() => imp?.cut_points ?? [], [imp?.cut_points])
   const offset = imp?.frame_offset ?? 0
+
+  const names = imp?.cut_clips ?? []
+  const startFrames = sourceBase?.startFrames ?? imp?.start_frame ?? 0
+  // Where each AAF cut plays in the video: its record frame, plus the frames
+  // the picture runs late.
+  const cutSeconds = React.useMemo(
+    () => (imp ? cuts.map((c) => frameToSeconds(c + offset, imp, sourceBase)) : []),
+    [cuts, imp, sourceBase, offset],
+  )
+  const tcOf = (t: number) => timecode(startFrames + Math.floor(t * fps + 1e-6) - offset, fps)
+  const goTo = (i: number) => {
+    if (i < 0 || i >= cuts.length) return
+    setCurrent(i)
+    if (i >= shown) setShown(Math.ceil((i + 1) / PAGE) * PAGE)
+    // Half a frame in: the cut's first frame on screen.
+    playerRef.current?.seek(cutSeconds[i] + 0.5 / fps)
+    requestAnimationFrame(() => listRef.current?.querySelector(`[data-cut-row="${i}"]`)?.scrollIntoView({ block: 'nearest' }))
+  }
+  // ↑/↓ the cuts, ←/→ a frame, Space play: unless typing.
+  React.useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return
+      if (look !== null || e.metaKey || e.ctrlKey || e.altKey) return
+      if (e.key === 'ArrowDown') { e.preventDefault(); goToRef.current?.(1) }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); goToRef.current?.(-1) }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); playerRef.current?.step(1) }
+      else if (e.key === 'ArrowLeft') { e.preventDefault(); playerRef.current?.step(-1) }
+      else if (e.key === ' ') { e.preventDefault(); playerRef.current?.toggle() }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [look])
+  const goToRef = React.useRef<((by: number) => void) | null>(null)
+  React.useEffect(() => {
+    goToRef.current = (by: number) => {
+      if (!cutSeconds.length) return
+      if (current === null) {
+        // From where the player is: the next cut after it, or the one before.
+        const t = playerRef.current?.time() ?? 0
+        const next = cutSeconds.findIndex((c) => c > t + 0.01)
+        goTo(by > 0 ? (next < 0 ? cutSeconds.length - 1 : next) : Math.max(0, (next < 0 ? cutSeconds.length : next) - 1))
+      } else goTo(current + by)
+    }
+  })
 
   const saveOffset = async (frames: number) => {
     const url = cutId ? `/edit-history/${cutId}/frame-offset` : `/assets/${assetId}/frame-offset`
@@ -80,98 +132,128 @@ export default function SyncPage({ params }: { params: Promise<{ id: string; ass
   const at = look === null ? null : cuts[look]
   const until = look === null ? null : cuts[look + 1] ?? (at ?? 0) + fps * 4
   return (
-    <div className="absolute inset-0 overflow-y-auto bg-bg-primary">
-      <div className="mx-auto w-full max-w-[1100px] px-3 py-5 sm:px-6">
-        <Link href={`/projects/${projectId}/assets/${assetId}`} className="mb-3 inline-flex items-center gap-1 text-xs text-text-tertiary hover:text-text-primary">
-          <ArrowLeft className="h-3.5 w-3.5" /> Back to the cut
-        </Link>
-        <h1 className="text-lg font-semibold text-text-primary">Picture sync</h1>
-        <CutBadge
-          className="mt-1.5"
-          projectId={projectId}
-          assetId={assetId}
-          name={cutId ? older?.cut?.version_name || older?.cut?.asset_name || asset?.name : asset?.name}
-          href={`/projects/${projectId}/assets/${assetId}`}
-          aaf={imp?.sequence_name}
-          older={!!cutId}
-        />
-        <p className="mt-3 max-w-3xl text-sm text-text-secondary">
-          Where the AAF cuts, the picture should cut on the same frame. Open any cut below: with <b>TC</b> on, press{' '}
-          <b>I</b> to go to the cut&apos;s first frame. If you still see the shot before, the picture runs late; if
-          you&apos;re already a frame or more into the next shot, it runs early. The quick look&apos;s −1f / +1f saves
-          the correction for every tracker, the viewer and exports.
-        </p>
-
-        {!imp && !isLoading && (
-          <div className="mt-6 rounded-xl border border-dashed border-border p-8 text-center text-sm text-text-tertiary">
-            <p>No AAF for this cut yet. Import the AAF it was exported with to check its picture sync.</p>
-            {canEdit && (
-              <div className="mt-4 flex justify-center">
-                <ImportAafButton assetId={assetId} hasImport={false} onDone={() => void mutate()} />
-              </div>
-            )}
+    <div className="absolute inset-0 flex flex-col bg-bg-primary">
+      <div className="mx-auto flex min-h-0 w-full max-w-[1200px] flex-1 flex-col px-3 py-4 sm:px-6">
+        <div className="shrink-0">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <Link href={`/projects/${projectId}/assets/${assetId}`} className="inline-flex items-center gap-1 text-xs text-text-tertiary hover:text-text-primary">
+              <ArrowLeft className="h-3.5 w-3.5" /> Back to the cut
+            </Link>
+            <h1 className="text-lg font-semibold text-text-primary">Picture sync</h1>
+            <CutBadge
+              projectId={projectId}
+              assetId={assetId}
+              name={cutId ? older?.cut?.version_name || older?.cut?.asset_name || asset?.name : asset?.name}
+              href={`/projects/${projectId}/assets/${assetId}`}
+              aaf={imp?.sequence_name}
+              older={!!cutId}
+            />
           </div>
-        )}
 
-        {imp && (
-          <>
-            <div className="mt-4 rounded-xl border border-border bg-bg-secondary px-4 py-3">
-              <PictureSync
-                key={mediaVersion ?? 'newest'}
-                syncUrl={cutId ? `/edit-history/${cutId}/picture-sync` : `/assets/${assetId}/picture-sync`}
-                offset={imp.frame_offset ?? null}
-                canEdit={canEdit}
-                onSave={saveOffset}
-                onFound={() => void (cutId ? mutateOlder() : mutate())}
-              />
-              <div className="mt-2 border-t border-border/60 pt-2">
-                <BrowserSyncCheck
-                  assetId={mediaAsset}
-                  versionId={mediaVersion}
-                  cuts={cuts.map((c) => frameToSeconds(c, imp, sourceBase))}
-                  fps={fps}
+          {!imp && !isLoading && (
+            <div className="mt-6 rounded-xl border border-dashed border-border p-8 text-center text-sm text-text-tertiary">
+              <p>No AAF for this cut yet. Import the AAF it was exported with to check its picture sync.</p>
+              {canEdit && (
+                <div className="mt-4 flex justify-center">
+                  <ImportAafButton assetId={assetId} hasImport={false} onDone={() => void mutate()} />
+                </div>
+              )}
+            </div>
+          )}
+
+          {imp && (
+            <>
+              <div className="mt-3 rounded-lg border border-border bg-bg-secondary px-3 py-2">
+                <PictureSync
+                  key={mediaVersion ?? 'newest'}
+                  syncUrl={cutId ? `/edit-history/${cutId}/picture-sync` : `/assets/${assetId}/picture-sync`}
+                  offset={imp.frame_offset ?? null}
                   canEdit={canEdit}
-                  onUse={(n) => void saveOffset(n)}
+                  onSave={saveOffset}
+                  onFound={() => void (cutId ? mutateOlder() : mutate())}
                 />
               </div>
-            </div>
-            {error && <p className="mt-2 text-xs text-status-error">{error}</p>}
-
-            <h2 className="mt-6 text-sm font-semibold text-text-primary">
-              Picture cuts <span className="font-normal text-text-tertiary">· {cuts.length.toLocaleString()} in the AAF</span>
-            </h2>
-            {cuts.length === 0 ? (
-              <p className="mt-2 text-sm text-text-tertiary">The AAF has no picture cuts to check against (one clip, or only titles).</p>
-            ) : (
-              <div className="mt-2 overflow-hidden rounded-xl border border-border">
-                {cuts.slice(0, shown).map((frame, i) => (
-                  <button
-                    key={frame}
-                    type="button"
-                    data-cut-row={i}
-                    onClick={(e) => {
-                      setOrigin(originOf(e.currentTarget))
-                      setLook(i)
-                    }}
-                    className="flex w-full items-center gap-3 border-b border-border/60 px-4 py-2 text-left text-sm last:border-b-0 hover:bg-bg-hover"
-                  >
-                    <Play className="h-3.5 w-3.5 shrink-0 text-accent" />
-                    <span className="w-10 shrink-0 text-xs text-text-tertiary">{i + 1}</span>
-                    <span className="font-mono text-xs text-text-primary">{timecode(frame, fps)}</span>
-                    <span className="flex-1" />
-                    <span className="text-xs text-text-tertiary">
-                      {cuts[i + 1] ? `${cuts[i + 1] - frame} frames to the next cut` : 'last cut'}
+              {error && <p className="mt-2 text-xs text-status-error">{error}</p>}
+              <div className="mt-3">
+                <MarkPlayer
+                  ref={playerRef}
+                  assetId={mediaAsset}
+                  versionId={mediaVersion}
+                  fps={fps}
+                  tc={tcOf}
+                  marks={{ in: null, out: null }}
+                  onMarks={() => {}}
+                  noMarks
+                  ticks
+                  tall
+                  ranges={cutSeconds.map((t, i) => ({ id: String(i), t_in: t, t_out: t, label: `Cut ${i + 1}${names[i] ? ` · ${names[i]}` : ''}` }))}
+                  picked={current === null ? null : String(current)}
+                  onPick={(id) => goTo(Number(id))}
+                  action={
+                    <span className="text-[11px] text-text-tertiary">
+                      ↑/↓ cut to cut · ←/→ a frame · Space play. On a cut, the new shot should be on screen.
                     </span>
-                  </button>
-                ))}
-                {shown < cuts.length && (
-                  <button type="button" onClick={() => setShown((n) => n + PAGE)} className="w-full py-2.5 text-sm text-accent hover:bg-bg-hover">
-                    Show more ({(cuts.length - shown).toLocaleString()} left)
-                  </button>
-                )}
+                  }
+                />
               </div>
+              <h2 className="mt-3 text-sm font-semibold text-text-primary">
+                Picture cuts <span className="font-normal text-text-tertiary">· {cuts.length.toLocaleString()} in the AAF</span>
+              </h2>
+            </>
+          )}
+        </div>
+
+        {imp && cuts.length === 0 && (
+          <p className="mt-2 text-sm text-text-tertiary">The AAF has no picture cuts to check against (one clip, or only titles).</p>
+        )}
+        {imp && cuts.length > 0 && (
+          <div ref={listRef} className="mt-2 min-h-[8rem] flex-1 overflow-y-auto rounded-xl border border-border">
+            {cuts.slice(0, shown).map((frame, i) => (
+              <div
+                key={frame}
+                data-cut-row={i}
+                role="button"
+                tabIndex={-1}
+                onClick={() => goTo(i)}
+                className={cn(
+                  'flex w-full cursor-pointer items-center gap-3 border-b border-border px-3 py-1.5 text-left text-sm last:border-b-0',
+                  current === i ? 'bg-accent-muted' : 'hover:bg-bg-hover',
+                )}
+              >
+                <span className="w-10 shrink-0 text-right text-xs text-text-tertiary">{i + 1}</span>
+                {mediaVersion && (
+                  <VfxThumb
+                    assetId={mediaAsset}
+                    versionId={mediaVersion}
+                    seconds={cutSeconds[i] + Math.min(0.5, Math.max(0.15, ((cutSeconds[i + 1] ?? cutSeconds[i] + 1) - cutSeconds[i]) / 2))}
+                    className="h-10 w-[71px] shrink-0"
+                  />
+                )}
+                <span className="font-mono text-xs text-text-primary">{timecode(frame, fps)}</span>
+                <span className="min-w-0 flex-1 truncate text-xs text-text-secondary" title={names[i]}>{names[i] || ''}</span>
+                <span className="hidden text-xs text-text-tertiary sm:inline">
+                  {cuts[i + 1] ? `${cuts[i + 1] - frame}f` : 'last'}
+                </span>
+                <button
+                  type="button"
+                  title="Quick look: the frames either side, and nudge the sync"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    setOrigin(originOf(e.currentTarget))
+                    setLook(i)
+                  }}
+                  className="rounded p-1 text-text-tertiary hover:bg-bg-hover hover:text-text-primary"
+                >
+                  <Maximize2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ))}
+            {shown < cuts.length && (
+              <button type="button" onClick={() => setShown((n) => n + PAGE)} className="w-full py-2.5 text-sm text-accent hover:bg-bg-hover">
+                Show more ({(cuts.length - shown).toLocaleString()} left)
+              </button>
             )}
-          </>
+          </div>
         )}
       </div>
 

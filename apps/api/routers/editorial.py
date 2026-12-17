@@ -411,20 +411,32 @@ def picture_cuts(picture: list, tracks: list, limit: int = 2000) -> list[int]:
     """Where the picture really cuts (fork), record frames: each change of
     the top clip on the picture tracks (labels left out). What picture sync
     is measured against; VFX labels don't always sit on a cut."""
-    from ..services.conform import _identity, visible
-
     chosen = {t["name"] for t in tracks or [] if t.get("kind") == "picture" and not t.get("vfx")
               and t.get("pull", True) and not t.get("muted")}
     pic = [p for p in picture or [] if (not chosen or p.get("track") in chosen) and p.get("src") is not None]
-    out: list[int] = []
+    return [c["frame"] for c in _picture_cut_list(pic)][:limit]
+
+
+def picture_cut_names(picture: list, tracks: list, limit: int = 2000) -> list[str]:
+    """The clip each picture cut goes to (fork), beside picture_cuts."""
+    chosen = {t["name"] for t in tracks or [] if t.get("kind") == "picture" and not t.get("vfx")
+              and t.get("pull", True) and not t.get("muted")}
+    pic = [p for p in picture or [] if (not chosen or p.get("track") in chosen) and p.get("src") is not None]
+    return [c["clip"] for c in _picture_cut_list(pic)][:limit]
+
+
+def _picture_cut_list(pic: list) -> list[dict]:
+    from ..services.conform import _identity, visible
+
+    out: list[dict] = []
     prev = None
     for seg in visible(pic):
         clip = seg["clip"]
         key = (_identity(clip), int(clip.get("src") or 0) - int(clip["in"])) if clip else None
         if clip is not None and key != prev and seg["in"] > 0:
-            out.append(int(seg["in"]))
+            out.append({"frame": int(seg["in"]), "clip": str(clip.get("clip") or clip.get("name") or "")})
         prev = key
-    return out[:limit]
+    return out
 
 
 def _summary(imp: Optional[EditImport]) -> Optional[dict]:
@@ -432,6 +444,7 @@ def _summary(imp: Optional[EditImport]) -> Optional[dict]:
         return None
     return {
         "cut_points": picture_cuts(getattr(imp, "picture", None) or [], imp.tracks or []),
+        "cut_clips": picture_cut_names(getattr(imp, "picture", None) or [], imp.tracks or []),
         "file_name": imp.file_name,
         "sequence_name": imp.sequence_name,
         "fps": imp.fps,
@@ -1204,6 +1217,7 @@ def _snapshot(db: Session, snapshot_id: uuid.UUID, user: User) -> tuple[EditImpo
 def _snap_import(snap: EditImportSnapshot) -> dict:
     return {
         "cut_points": picture_cuts(getattr(snap, "picture", None) or [], snap.tracks or []),
+        "cut_clips": picture_cut_names(getattr(snap, "picture", None) or [], snap.tracks or []),
         "file_name": snap.file_name, "sequence_name": snap.sequence_name, "fps": snap.fps,
         "start_frame": snap.start_frame, "reels": snap.reels or [], "tracks": snap.tracks or [],
         "shot_count": len(snap.shots or []),
