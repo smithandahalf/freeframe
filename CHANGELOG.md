@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (tracker links)
+
+- **Picture changes and Cut list on a tracker link.** Two new tabs to tick on a link.
+  - **Picture changes** shows the link's cut against the one before it: both cuts playing side by side, the change map to scrub, and the change list. It is read only.
+  - **Cut list** shows every picture cut with its clip and source timecode, and plays the cut with a zoomable bar.
+- **Link titles name what they share,** such as "VFX, Picture changes & Cut list", with the cut's name first when a link is for one cut. They update as you tick tabs, until you type a title of your own.
+
+### Changed (picture changes list)
+
+- The change list's header row stays put under the players while the rows scroll. On a phone, where the table scrolls sideways, it scrolls with the rows.
+
+### Changed (change map)
+
+- **Scrubbing the change map is smoother.** The players seek one step at a time and catch up with where you are, instead of falling behind a queue of seeks. The lines on the map follow your pointer straight away and move every frame while playing. Moving the players no longer redraws the whole change list.
+
 ### Added (cut history)
 
 - **Put the cut history in order:** editors get up and down arrows beside each cut in the Cut history menu, for cuts imported out of order. The order is kept for everyone, and cuts imported later still go on top. "Current" still means the cut each video's trackers show (its newest video's AAF), however the list is ordered. Importing an AAF again doesn't move a cut in the list.

@@ -13,10 +13,7 @@ import { ArrowLeft, Check, ChevronDown, Copy, Link2, Plus, Trash2 } from 'lucide
 import { api, ApiError } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { useEditHistory, cutLabel } from '@/lib/edit-history'
-import {
-  createTrackerLink, deleteTrackerLink, trackerLinkUrl, updateCollaborator, updateTrackerLink,
-  type TrackerChange, type TrackerCollaborator, type TrackerLink, type TrackerLinkChange,
-} from '@/lib/tracker-links'
+import { createTrackerLink, deleteTrackerLink, trackerLinkUrl, updateCollaborator, updateTrackerLink, type TrackerChange, type TrackerCollaborator, type TrackerLink, type TrackerLinkChange, autoLinkTitle } from '@/lib/tracker-links'
 import { cn } from '@/lib/utils'
 import { useRemembered } from '@/lib/use-remembered'
 
@@ -62,11 +59,11 @@ export default function TrackerLinksPage({ params }: { params: Promise<{ id: str
           <div className="flex-1">
             <h1 className="text-lg font-semibold text-text-primary">Tracker links</h1>
             <p className="text-sm text-text-tertiary">
-              The VFX list, music cue sheet and titles on one link, in tabs. People can ask to edit with their name and
+              The trackers you pick on one link, in tabs. Its title follows what it shares until you rename it. People can ask to edit with their name and
               the edit password; every change is logged below.
             </p>
           </div>
-          <Button size="sm" onClick={() => run(() => createTrackerLink(projectId, { title: `${project?.name ?? 'Project'} trackers` }))}>
+          <Button size="sm" onClick={() => run(() => createTrackerLink(projectId, { title: autoLinkTitle({ include_vfx: true, include_music: true }) }))}>
             <Plus className="mr-1.5 h-3.5 w-3.5" /> New link
           </Button>
         </div>
@@ -75,9 +72,11 @@ export default function TrackerLinksPage({ params }: { params: Promise<{ id: str
         <div className="mt-5 space-y-4">
           {(links ?? []).map((l) => (
             <LinkCard
-              key={l.id}
+              // A new title (named for its tabs) starts the field afresh.
+              key={`${l.id}:${l.title}`}
               link={l}
               videos={videos}
+              projectName={project?.name ?? ''}
               onChange={(c) => run(() => updateTrackerLink(l.id, c))}
               onDelete={() => window.confirm(`Delete “${l.title}”? The link stops working for everyone.`) && run(() => deleteTrackerLink(l.id))}
             />
@@ -157,9 +156,10 @@ export default function TrackerLinksPage({ params }: { params: Promise<{ id: str
 }
 
 function LinkCard({
-  link, videos, onChange, onDelete,
+  link, videos, projectName, onChange: save, onDelete,
 }: {
   link: TrackerLink
+  projectName: string
   videos: { asset_id: string; asset_name: string; file_name: string; created_at: string | null; id: string; version_id: string | null; sequence_name: string }[]
   onChange: (c: TrackerLinkChange) => void
   onDelete: () => void
@@ -169,6 +169,20 @@ function LinkCard({
   const [pw, setPw] = React.useState('')
   const [editPw, setEditPw] = React.useState('')
   const url = trackerLinkUrl(link.token)
+  // The title follows what the link shares (fork), until it's typed by hand:
+  // a title is its own once it's none of the ones made for it.
+  const cutName = (id: string | null | undefined) => {
+    const v = id ? videos.find((x) => x.asset_id === id) : undefined
+    return v ? cutLabel(v).title : null
+  }
+  const madeTitle = (l: Partial<TrackerLink>) => autoLinkTitle(l, cutName(l.asset_id))
+  const isMade = [madeTitle(link), 'Trackers', `${projectName} trackers`, `${projectName || 'Project'} trackers`].includes(link.title)
+  const onChange = (c: TrackerLinkChange) => {
+    if (!isMade || 'title' in c) return save(c)
+    const next: Partial<TrackerLink> = { ...link, ...c, asset_id: c.latest_cut ? null : c.asset_id !== undefined ? c.asset_id : link.asset_id }
+    const t = madeTitle(next)
+    save(t !== link.title ? { ...c, title: t } : c)
+  }
   const toggle = (k: keyof TrackerLinkChange, label: string, value: boolean, hint?: string) => (
     <label className="flex items-start gap-2 text-sm text-text-primary" title={hint}>
       <input type="checkbox" className="mt-0.5 accent-[var(--accent)]" checked={value} onChange={(e) => onChange({ [k]: e.target.checked })} />
@@ -228,6 +242,8 @@ function LinkCard({
             {toggle('include_titles', 'Titles & credits', link.include_titles)}
             {toggle('include_continuity', 'Continuity', !!link.include_continuity)}
             {toggle('include_adr', 'ADR list', !!link.include_adr)}
+            {toggle('include_changes', 'Picture changes', !!link.include_changes, 'This cut against the one before it, with both cuts playing side by side')}
+            {toggle('include_cutlist', 'Cut list', !!link.include_cutlist, 'Every picture cut with its clip and source timecode, and the cut to play')}
             <select value={link.asset_id ?? ''} onChange={(e) => onChange(e.target.value ? { asset_id: e.target.value } : { latest_cut: true })}
               className="mt-1 w-full rounded-md border border-border bg-bg-tertiary px-2 py-1.5 text-xs text-text-primary">
               <option value="">Cut: always the newest AAF import</option>
