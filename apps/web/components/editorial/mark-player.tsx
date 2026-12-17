@@ -112,7 +112,10 @@ export const MarkPlayer = React.forwardRef<
     const v = videoRef.current
     if (!v) return
     v.pause()
-    seek(onFrame(v.currentTime) + frames * f1 + f1 / 2)
+    // The frame on screen is the one the time is in (fork): rounding took a
+    // time half a frame in to the next frame, and a step skipped one.
+    const shown = Math.floor(v.currentTime / f1 + 1e-6) * f1
+    seek(shown + frames * f1 + f1 / 2)
   }
   React.useImperativeHandle(ref, () => ({ seek, toggle, time: () => videoRef.current?.currentTime ?? 0, step, markIn, markOut }))
 

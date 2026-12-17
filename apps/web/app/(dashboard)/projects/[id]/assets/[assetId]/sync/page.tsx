@@ -97,15 +97,30 @@ export default function SyncPage({ params }: { params: Promise<{ id: string; ass
       if (look !== null || e.metaKey || e.ctrlKey || e.altKey) return
       if (e.key === 'ArrowDown') { e.preventDefault(); goToRef.current?.(1) }
       else if (e.key === 'ArrowUp') { e.preventDefault(); goToRef.current?.(-1) }
-      else if (e.key === 'ArrowRight') { e.preventDefault(); playerRef.current?.step(1) }
-      else if (e.key === 'ArrowLeft') { e.preventDefault(); playerRef.current?.step(-1) }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); playerRef.current?.step(1); followRef.current?.() }
+      else if (e.key === 'ArrowLeft') { e.preventDefault(); playerRef.current?.step(-1); followRef.current?.() }
       else if (e.key === ' ') { e.preventDefault(); playerRef.current?.toggle() }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [look])
   const goToRef = React.useRef<((by: number) => void) | null>(null)
+  // After a frame step: the row of the shot now on screen (fork), so ← on a
+  // cut's first frame lands on the shot before's last frame, highlighted.
+  const followRef = React.useRef<(() => void) | null>(null)
   React.useEffect(() => {
+    followRef.current = () => {
+      const t = playerRef.current?.time() ?? 0
+      let i = -1
+      for (let k = 0; k < cutSeconds.length && cutSeconds[k] <= t + 1e-4; k++) i = k
+      const next = i < 0 ? null : i
+      if (next === current) return
+      setCurrent(next)
+      if (next !== null) {
+        if (next >= shown) setShown(Math.ceil((next + 1) / PAGE) * PAGE)
+        requestAnimationFrame(() => listRef.current?.querySelector(`[data-cut-row="${next}"]`)?.scrollIntoView({ block: 'nearest' }))
+      }
+    }
     goToRef.current = (by: number) => {
       if (!cutSeconds.length) return
       if (current === null) {
@@ -191,7 +206,7 @@ export default function SyncPage({ params }: { params: Promise<{ id: string; ass
                   onPick={(id) => goTo(Number(id))}
                   action={
                     <span className="text-[11px] text-text-tertiary">
-                      ↑/↓ cut to cut · ←/→ a frame · Space play. On a cut, the new shot should be on screen.
+                      ↑/↓ cut to cut · ←/→ a frame (into the next or previous shot) · Space play. On a cut, the new shot should be on screen.
                     </span>
                   }
                 />

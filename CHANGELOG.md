@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (Picture sync)
+
+- In the sync checker, ←/→ step a frame and carry on past the shot: from a cut's first frame, ← shows the shot before's last frame and highlights its row. Stepping no longer skips a frame after landing on a cut.
+
 ### Fixed (Mac app)
 
 - The quick look in the Mac app (and Safari) no longer plays black. A frame reported from before its jump to the shot set its clock minutes off, so every frame after looked outside the shot and stayed under the cover; the clock is now relearned when it stops fitting, and frames reported mid-jump are skipped.
