@@ -200,6 +200,11 @@ export function ShotPreview({
     const clock = frameClock(v)
     const onFrame = (_now: number, meta: { mediaTime: number }) => {
       lastFrameRef.current = performance.now()
+      if (v.seeking) {
+        // A frame from before the jump to the shot (fork): wait for the real ones.
+        vfc = (v as HTMLVideoElement & { requestVideoFrameCallback: (cb: typeof onFrame) => number }).requestVideoFrameCallback(onFrame)
+        return
+      }
       const { first, last, f } = bounds()
       const t = clock(meta.mediaTime)
       const ex = extraRef.current * f
