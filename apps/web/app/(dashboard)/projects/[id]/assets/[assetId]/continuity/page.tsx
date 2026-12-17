@@ -17,13 +17,14 @@ import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
 import { useSearchParams } from 'next/navigation'
 import useSWR from 'swr'
 import * as Popover from '@radix-ui/react-popover'
-import { ChevronDown, History, Loader2, Printer, Sparkles } from 'lucide-react'
+import { ChevronDown, History, Loader2, Printer, Share2, Sparkles } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import { effectiveProjectRole } from '@/lib/project-role'
 import { useAuthStore } from '@/stores/auth-store'
 import { Button } from '@/components/ui/button'
 import { ContinuitySummary, ContinuityTable, type Doc, type Row } from '@/components/editorial/continuity-table'
 import { ContinuitySheet } from '@/components/editorial/continuity-sheet'
+import { MenuAction, MenuLabel, MenuLink, ToolbarMenu } from '@/components/editorial/tracker-toolbar'
 import { VfxThumb } from '@/components/editorial/vfx-thumb'
 import { ShotPreview } from '@/components/editorial/shot-preview'
 import { ExportMenu } from '@/components/editorial/export-menu'
@@ -118,31 +119,19 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
             <h1 className="text-lg font-semibold text-text-primary print:text-black">Continuity</h1>
             <div className="flex-1" />
             <PresenceBar people={people} />
-            {history && history.length > 0 && (
-              <Popover.Root>
-                <Popover.Trigger asChild>
-                  <Button variant="secondary" size="sm" className="print:hidden">
-                    <History className="mr-1.5 h-3.5 w-3.5" /> Earlier versions
-                    <ChevronDown className="ml-1 h-3.5 w-3.5 opacity-60" />
-                  </Button>
-                </Popover.Trigger>
-                <Popover.Portal>
-                  <Popover.Content align="end" sideOffset={6} className="z-50 w-64 rounded-xl border border-white/10 bg-[#1a1a1f] p-1.5 shadow-2xl">
-                    {history.map((h) => (
-                      <Link key={h.id} href={`${base}?history=${h.id}`} className="block rounded-lg px-2.5 py-2 text-sm text-text-primary hover:bg-white/5">
-                        Version {h.version_number ?? '?'}
-                        <span className="block text-[11px] text-text-tertiary">
-                          {h.scenes} scenes{h.built_at ? ` · ${new Date(h.built_at).toLocaleDateString()}` : ''}
-                        </span>
-                      </Link>
-                    ))}
-                  </Popover.Content>
-                </Popover.Portal>
-              </Popover.Root>
-            )}
-            <Button variant="secondary" size="sm" onClick={() => window.print()} className="print:hidden">
-              <Printer className="mr-1.5 h-3.5 w-3.5" /> Print / PDF
-            </Button>
+            <ToolbarMenu label="Share & export" icon={<Share2 className="h-3.5 w-3.5" />}>
+              <MenuAction icon={<Printer className="h-4 w-4" />} onClick={() => window.print()}>Print / PDF</MenuAction>
+              {history && history.length > 0 && (
+                <>
+                  <MenuLabel>Earlier versions</MenuLabel>
+                  {history.map((h) => (
+                    <MenuLink key={h.id} href={`${base}?history=${h.id}`} icon={<History className="h-4 w-4" />} hint={`${h.scenes} scenes${h.built_at ? ` · ${new Date(h.built_at).toLocaleDateString()}` : ''}`}>
+                      Version {h.version_number ?? '?'}
+                    </MenuLink>
+                  ))}
+                </>
+              )}
+            </ToolbarMenu>
           </div>
           <CutBadge className="mt-1.5" projectId={projectId} assetId={assetId} name={asset?.name} href={viewer} from={base} />
           <ContinuitySheet projectId={projectId} assetId={assetId} canEdit={canEdit} />

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (tracker toolbars)
+
+- The trackers share one tidy toolbar: the title and the cut on the left; at most two of the tool's own actions (VFX: Pulls and Picture changes; cue sheet: Fill scenes and Music library); then an **AAF ▾** menu (import a new AAF, tracks, picture sync) and a **Share & export ▾** menu (share trackers, CSV, Excel/FileMaker, Avid markers, print). It stays on one line: on a narrow window the tool's own actions fold into **More ▾** instead of wrapping. The ADR list, picture changes and continuity put their exports in the same Share & export menu.
+
 ### Added (Search everywhere)
 
 - **⌘K** (Ctrl-K) anywhere in a project opens one search box across its cuts: their names, clip names in their AAFs, VFX labels, music cues, words said (transcripts), continuity scenes and comments, plus the sound effects library. Results are grouped, and ↑/↓ with Enter or a click goes straight to the moment: the viewer at that time, the comment, the cue sheet, the continuity, or the sound in the sound tool.

@@ -13,12 +13,15 @@ import { cn } from '@/lib/utils'
 export function ExportMenu({
   run,
   compact,
+  inline,
   thumbnails = true,
   className,
 }: {
   run: (format: ExportFormat, thumbs: boolean) => Promise<void>
   /** A small text link (tracker links) instead of a button. */
   compact?: boolean
+  /** Just the list, for a toolbar's Share & export menu (fork). */
+  inline?: boolean
   /** Offer the thumbnail options (off where there's no picture). */
   thumbnails?: boolean
   className?: string
@@ -45,6 +48,27 @@ export function ExportMenu({
     { label: thumbnails ? 'Excel, no thumbnails' : 'Excel', hint: 'Opens in Excel, Numbers or Google Sheets', icon: Sheet, format: 'xlsx', thumbs: false },
     { label: 'FileMaker', hint: 'XML, the stills and import steps, in a zip', icon: Database, format: 'filemaker', thumbs: thumbnails },
   ]
+  const list = (
+    <>
+      {items.map((i) => (
+        <button
+          key={i.label}
+          type="button"
+          disabled={!!busy}
+          onClick={() => go(i.label, i.format, i.thumbs)}
+          className="flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-white/5 disabled:opacity-60"
+        >
+          {busy === i.label ? <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-accent" /> : <i.icon className="mt-0.5 h-4 w-4 shrink-0 text-text-tertiary" />}
+          <span>
+            <span className="block text-sm text-text-primary">{busy === i.label ? 'Preparing…' : i.label}</span>
+            <span className="block text-[11px] text-text-tertiary">{i.hint}</span>
+          </span>
+        </button>
+      ))}
+      {error && <p className="px-2.5 pb-1.5 pt-1 text-xs text-status-error">{error}</p>}
+    </>
+  )
+  if (inline) return list
   return (
     <Popover.Root open={open} onOpenChange={(o) => !busy && setOpen(o)}>
       <Popover.Trigger asChild>
