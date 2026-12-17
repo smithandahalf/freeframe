@@ -10,6 +10,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added (sharing from the tools)
 
 - **Share as a link** in each tool's Share & export menu: VFX, Music cue sheet, Continuity, ADR, Picture changes, Cut list and Transcript. It makes a read-only tracker link with just that tool for this cut, named for it ("DDD_LP_WIP_v261216 · Cut list"), and copies it. Asking again reuses the same link. Cue sheet, continuity and ADR links play the cut. **Tracker links** beside it opens the page for passwords, editing and more tabs.
+### Changed (change map)
+
+- **Zoom anywhere.** "Around the change" is now a Zoom with steps from ±2 min to ±10 s, around whatever is in focus:
+  - where you ⌘-scroll or pinch on the map, which zooms right there;
+  - a stretch you marked, framed to fit;
+  - the picked change;
+  - or, otherwise, where the players are, a page at a time as they play.
+- The zoomed map looks and clicks the same as before: changes drawn large and joined between the cuts, ready to pick. A strip under it shows where you are in the whole cut; drag it to move along. With Gang on, both lanes zoom around the same picture.
+### Added (Transcript tool)
+
+- **Keys:** Space plays and stops, ↑/↓ move from line to line (the line lights and the cut goes there), Shift-↑/↓ lights a run of lines, and ←/→ step a frame.
+- **Lit rows instead of checkboxes:** clicking a line lights it and goes there. Shift-click lights the run from the last line, and ⌘/Ctrl-click adds or drops one. Lit lines can be deleted or given a speaker from the bar above. The round select marks are gone, in the viewer's transcript tab too, where ⌘/Shift-click and Select still pick lines.
+
+### Fixed (transcript)
+
+- The line playing and the selected lines are actually lit. Their tint was written in a way the styles can't draw on the accent colour, so only the thin bar showed.
 
 ### Added (picture changes)
 

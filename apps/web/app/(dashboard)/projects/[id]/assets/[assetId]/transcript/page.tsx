@@ -51,12 +51,29 @@ export default function TranscriptPage({ params }: { params: Promise<{ id: strin
       last = target.id
       player.current?.seek(target.time + 0.01, !target.pause)
     })
+    // Space plays and stops (fork), unless typing; ←/→ a frame.
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)) return
+      if (e.metaKey || e.ctrlKey || e.altKey) return
+      if (e.key === ' ') {
+        e.preventDefault()
+        // A line just clicked keeps focus: Space mustn't press it again.
+        if (el && el.tagName === 'BUTTON') el.blur()
+        player.current?.toggle()
+      } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        e.preventDefault()
+        player.current?.step(e.key === 'ArrowLeft' ? -1 : 1)
+      }
+    }
+    window.addEventListener('keydown', onKey)
     const id = window.setInterval(() => {
       const t = player.current?.time()
       if (t !== undefined) useReviewStore.getState().setPlayheadTime(t)
     }, 200)
     return () => {
       off()
+      window.removeEventListener('keydown', onKey)
       window.clearInterval(id)
     }
   }, [])
@@ -97,7 +114,7 @@ export default function TranscriptPage({ params }: { params: Promise<{ id: strin
           </div>
           <div className="flex min-h-[60dvh] flex-col overflow-hidden rounded-xl border border-border bg-bg-secondary lg:min-h-0 lg:w-[480px] lg:flex-none">
             {versionId ? (
-              <TranscriptPanel key={versionId} assetId={assetId} versionId={versionId} canRequest={canEdit} />
+              <TranscriptPanel key={versionId} assetId={assetId} versionId={versionId} canRequest={canEdit} keyboard />
             ) : (
               <p className="p-4 text-sm text-text-tertiary">Loading…</p>
             )}
