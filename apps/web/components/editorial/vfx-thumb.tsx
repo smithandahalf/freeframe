@@ -34,7 +34,9 @@ export function VfxThumb({
     return () => io.disconnect()
   }, [])
   const key = visible && versionId ? `/assets/${assetId}/versions/${versionId}/frame?t=${seconds.toFixed(1)}` : null
-  const { data } = useSWR<{ url: string }>(key, (k: string) => api.get<{ url: string }>(k), { revalidateOnFocus: false })
+  const { data, mutate } = useSWR<{ url: string }>(key, (k: string) => api.get<{ url: string }>(k), { revalidateOnFocus: false })
+  // A frame the server has since cleared away (fork): ask for it again, once.
+  const [retried, setRetried] = React.useState(false)
   return (
     <div ref={ref} className={cn('relative overflow-hidden rounded-md bg-black/40', className)}>
       {data?.url ? (
@@ -42,7 +44,17 @@ export function VfxThumb({
         // Pinned to the box (fork): Safari (the Mac app) sizes a "full height"
         // image in an aspect-ratio box by the picture itself, and cropped a
         // tall sliver of it: a frame zoomed right in.
-        <img src={data.url} alt="" className="absolute inset-0 h-full w-full object-cover" loading="lazy" />
+        <img
+          src={data.url}
+          alt=""
+          className="absolute inset-0 h-full w-full object-cover"
+          loading="lazy"
+          onError={() => {
+            if (retried) return
+            setRetried(true)
+            void mutate()
+          }}
+        />
       ) : null}
     </div>
   )

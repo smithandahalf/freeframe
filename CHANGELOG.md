@@ -10,6 +10,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed (Picture changes)
 
 - Each cut in Picture changes has its own playbar: the selected change's stretch is lit on both (where it was in the earlier cut, where it is in the later one, or a mark where a shot was added or taken out), every change shows faintly, and the bar can be clicked or dragged, with the picture under the pointer. ↑/↓ move from change to change (landing paused, ready to step with ←/→ or play), and the picked row is now actually highlighted.
+### Changed (Continuity)
+
+- The cut plays at the top of the continuity sheet, each scene marked on its bar (the coloured scene bar stays under it). Click a row, its thumbnail or a scene on either bar to go there; ↑/↓ move scene to scene, ←/→ step a frame (the highlighted row follows), Space plays.
+- Rows are picked like files: click, Shift-click for a run, ⌘/Ctrl-click to add or take one off (no more checkboxes). Right-click a row to combine it with the previous or next scene, combine all the picked rows into one, split the scene where the player is, or have Claude describe it again.
+
+### Added (uploads)
+
+- Uploads show their progress in every open window, on any computer and in the Mac app, not just the one sending them. The sending window reports its progress every few seconds; other windows show "Uploading 42% · Anna" on the card, then the processing percent, and the uploads panel lists what's uploading or processing elsewhere in the project with who sent it and the time left. An upload whose window stopped reporting (closed, asleep) shows as stalled.
+### Changed (Picture sync)
+
+- In the sync checker, ←/→ step a frame and carry on past the shot: from a cut's first frame, ← shows the shot before's last frame and highlights its row. Stepping no longer skips a frame after landing on a cut.
+- The playbar's hover preview no longer shrinks and freezes near the end of a cut: a seek to the very end that never finished held up every later one.
+- On a wide window the sync checker puts the cut list beside the picture, full height; on a narrow one the picture is smaller so the list has room.
+- Thumbnails in long lists no longer break: a version kept only its 300 newest frame grabs, so a list of 1,000+ cuts deleted the first ones while they were still shown. It keeps 4,000 now, and a thumbnail that's gone is grabbed again.
 
 ### Fixed (Mac app)
 
