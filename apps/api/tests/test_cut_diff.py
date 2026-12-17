@@ -89,3 +89,18 @@ def test_a_cue_s_scene_comes_from_the_continuity_it_runs_through():
     assert scene_text(hints) == "Sc 12 INT. DINER - NIGHT: Maya waits for Jack."
     assert scene_text(scene_hints(rows, edits, 30, 120)) == (
         "Sc 11 EXT. PIER - DAY: Jack arrives. / Sc 12 INT. DINER - NIGHT: Maya waits for Jack. / Sc 13 EXT. STREET - NIGHT")
+
+
+def test_a_reversed_or_frozen_clip_in_both_cuts_is_unchanged():
+    """A clip played backwards runs from its source in down to its out; held
+    on one frame it covers none. Both still match themselves (fork)."""
+    from services.cut_diff import compare
+
+    def ev(clip, ri, ro, si, so, speed):
+        return {"rec_in": ri, "rec_out": ro, "clip": clip, "tape": clip, "file": "", "src_in": si, "src_out": so,
+                "track": "V1", "speed": speed, "effects": [], "layered": False, "key": f"{clip.lower()}|{clip.lower()}",
+                "src_fps": 24}
+
+    cut = [ev("A", 0, 100, 1000, 1100, 1.0), ev("B", 100, 404, 188725, 188421, -1.0), ev("C", 404, 410, 500, 500, 0.0),
+           ev("D", 410, 500, 9000, 9090, 1.0)]
+    assert compare(cut, [dict(e) for e in cut])["changes"] == []

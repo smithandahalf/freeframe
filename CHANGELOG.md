@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (picture changes)
+
+- A clip played backwards (Motion Control at -100%), or held on one frame, no longer shows as **Replaced** when nothing about it changed. Its source runs from its in down to its out, and the matching only looked for source frames running forwards, so it found no overlap with itself.
+
 ### Fixed (on a phone)
 
 - **Tracker toolbars** (VFX, music cue sheet) no longer run off the side: the title takes its own line, and the AAF, Share & export and More menus show as icons.
