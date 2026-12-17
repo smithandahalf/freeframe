@@ -28,6 +28,8 @@ interface CleanupState {
   segment_count?: number
   suggestions: Suggestion[]
   error?: string | null
+  /** Lines left out because Claude's answer for them couldn't be read (fork). */
+  note?: string | null
 }
 
 export interface AiStatus {
@@ -165,6 +167,7 @@ export function SmartCleanup({
         )}
       </div>
       {error && <p className="mt-1.5 text-[11px] text-status-error">{error}</p>}
+      {!running && job?.status === 'ready' && job.note && <p className="mt-1.5 text-[11px] text-text-tertiary">{job.note}</p>}
       {open && suggestions.length > 0 && (
         <div className="mt-2 space-y-2">
           {stale && (

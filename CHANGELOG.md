@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (Smart cleanup)
+
+- Smart cleanup no longer fails with "Claude's answer wasn't readable" on long or busy transcripts. An answer that runs too long is asked again about half as many lines at a time, and if a few lines still can't be read they're left as they are (it says how many) instead of the whole run failing.
+
 ### Fixed (download copy and picture sync)
 
 - The download copy of a video (and everything that reads frames from it) is no longer two frames late. Made from the new streaming format, it carried a two-frame delay that players honoured, and the sync checker, which measured from it, read "1 frame late" on cuts that were in sync. The checker now measures the uploaded file itself, and download copies already made are repaired in the background within the hour (their cuts' sync is checked again).

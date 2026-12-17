@@ -18,6 +18,8 @@ import uuid
 from . import ai
 
 CHUNK = 220
+#: The fewest lines a chunk is split down to when an answer can't be read (fork).
+MIN_CHUNK = 25
 STATE_TTL = 60 * 60 * 24
 
 SYSTEM = """You help a film editor clean up a machine transcript of a cut.
@@ -142,13 +144,30 @@ def run(version_id, segments: list[dict], script_blocks: list[dict], music: list
              "job": str(uuid.uuid4())}
     write_state(version_id, state)
     try:
+        skipped = 0
+
+        def ask(lo: int, hi: int) -> list[dict]:
+            # A busy stretch (many fixes, many speakers) can outrun one
+            # answer (fork): ask about half as much at a time, down to a few
+            # lines; only then is that stretch left out.
+            nonlocal skipped
+            try:
+                answer = ai.ask_json(SYSTEM, context, chunk_prompt(segments, lo, hi), max_tokens=16000, timeout=420)
+                return clean_suggestions(answer.get("lines") or [], segments, cast)
+            except ai.AiUnreadable:
+                if hi - lo <= MIN_CHUNK:
+                    skipped += hi - lo
+                    return []
+                mid = (lo + hi) // 2
+                return ask(lo, mid) + ask(mid, hi)
+
         for lo in range(0, total, CHUNK):
             hi = min(total, lo + CHUNK)
-            answer = ai.ask_json(SYSTEM, context, chunk_prompt(segments, lo, hi))
-            suggestions.extend(clean_suggestions(answer.get("lines") or [], segments, cast))
+            suggestions.extend(ask(lo, hi))
             state["progress"] = round(hi / total * 100) if total else 100
             write_state(version_id, state)
-        state.update(status="ready", progress=100, suggestions=suggestions)
+        state.update(status="ready", progress=100, suggestions=suggestions,
+                     note=f"{skipped} lines couldn't be read and were left as they are." if skipped else None)
     except ai.AiError as err:
         state.update(status="failed", error=str(err))
     except Exception:  # noqa: BLE001
