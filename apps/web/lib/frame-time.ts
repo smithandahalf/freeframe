@@ -14,8 +14,13 @@ export function frameClock(video: HTMLVideoElement): (mediaTime: number) => numb
   if (!/\.m3u8/i.test(video.currentSrc || video.src || '')) return (t) => t
   let shift: number | null = null
   return (mediaTime: number) => {
-    if (shift === null) {
-      const d = mediaTime - video.currentTime
+    const d = mediaTime - video.currentTime
+    // Learned again whenever it stops fitting (fork): the first frame can be
+    // one from before a seek (the quick look jumps to its shot as it opens),
+    // which taught it a shift of minutes and kept every later frame "outside
+    // the shot", under the black cover. And streams made since the fMP4
+    // change start at 0, so there's often nothing to take off at all.
+    if (shift === null || Math.abs(d - shift) > 0.25) {
       // More than a few frames apart: two clocks, not a frame in flight.
       shift = Math.abs(d) > 0.25 ? d : 0
     }

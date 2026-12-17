@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (Mac app)
+
+- The quick look in the Mac app (and Safari) no longer plays black. A frame reported from before its jump to the shot set its clock minutes off, so every frame after looked outside the shot and stayed under the cover; the clock is now relearned when it stops fitting, and frames reported mid-jump are skipped.
+
 ### Changed (Picture sync)
 
 - The sync checker plays the whole cut at the top of the page, with every AAF cut marked on its bar, and lists the cuts below in their own scrolling list, each with a thumbnail and its clip name. Click a cut (on the bar or in the list) or use ↑/↓ to land on its first frame: if the picture is in sync, the new shot is on screen. ←/→ step a frame, Space plays. The quick look (⤢ on a row) still shows the frames either side and nudges the sync. "Measure in this browser" is gone.
