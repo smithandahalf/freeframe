@@ -11,6 +11,7 @@ import { CommandPalette } from "@/components/layout/command-palette";
 import { KeyboardShortcuts } from "@/components/layout/keyboard-shortcuts";
 import { UploadsPanel } from "@/components/layout/uploads-panel";
 import { UploadSSEBridge } from "@/components/layout/upload-sse-bridge";
+import { SearchEverywhere } from "@/components/layout/search-everywhere";
 import { PoweredByBadge } from "@/components/shared/powered-by-badge";
 import { UpdateBanner } from "@/components/shared/update-banner";
 import { ChatLive } from "@/components/chat/chat-live";
@@ -134,6 +135,7 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
 
       <UploadsPanel railCollapsed={sidebarCollapsed} />
       <UploadSSEBridge />
+      <SearchEverywhere />
       <CommandPalette open={commandOpen} onOpenChange={setCommandOpen} />
       <KeyboardShortcuts standalone />
     </div>
