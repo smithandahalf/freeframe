@@ -38,6 +38,8 @@ export function ChangeMap({
   shown,
   picked,
   onPick,
+  heads,
+  onScrub,
 }: {
   data: CutDiff
   shown: DiffChange[]
