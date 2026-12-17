@@ -18,6 +18,7 @@ import { ArrowLeft, ChevronDown, Download, Loader2, PanelRightClose, PanelRightO
 import { useReview, type CreateCommentPayload } from '@/components/review/review-provider'
 import { useReviewStore } from '@/stores/review-store'
 import { ShareEditorialPanel, type ShareEditorial } from './share-editorial-panel'
+import { TranscriptReader } from '@/components/review/transcript-reader'
 import { MobileCommentSheet, PEEK_PX, type SheetState } from '@/components/review/mobile-comment-sheet'
 import { useMediaQuery } from '@/hooks/use-media-query'
 import { useLandscapeLayout } from '@/hooks/use-landscape-layout'
@@ -190,17 +191,21 @@ function ShareReviewInner({
     // layout (it waits on the version), so it is measured again.
   }, [useSheet, sheetHeight, showsVerdictRow])
 
-  const [activeTab, setActiveTab] = React.useState<'comments' | 'fields' | 'cues' | 'vfx'>('comments')
+  const [activeTab, setActiveTab] = React.useState<'comments' | 'fields' | 'cues' | 'vfx' | 'transcript'>('comments')
   // The cue sheet / VFX list, if the link includes them (fork).
   const { data: editorial } = useSWR<ShareEditorial>(
     asset?.id && asset.asset_type === 'video'
-      ? `/share/${token}/editorial/${asset.id}${shareSession ? `?share_session=${encodeURIComponent(shareSession)}` : ''}`
+      ? `/share/${token}/editorial/${asset.id}?${new URLSearchParams({
+          ...(shareSession ? { share_session: shareSession } : {}),
+          ...(currentVersion?.id ? { version_id: currentVersion.id } : {}),
+        })}`
       : null,
     (k: string) => api.get<ShareEditorial>(k),
     { revalidateOnFocus: false },
   )
   const hasCues = !!editorial?.import && !!editorial.cues?.length
   const hasVfx = !!editorial?.import && !!editorial.shots?.length
+  const hasTranscript = !!editorial?.transcript?.length
   const [AnnotationOverlay, setAnnotationOverlay] = React.useState<any>(null)
   const [AnnotationCanvas, setAnnotationCanvas] = React.useState<any>(null)
 
@@ -342,6 +347,11 @@ function ShareReviewInner({
             Music
           </button>
         )}
+        {hasTranscript && (
+          <button onClick={() => setActiveTab('transcript')} className={`flex-1 py-1.5 text-[13px] font-medium rounded-md transition-all ${activeTab === 'transcript' ? 'bg-bg-hover text-text-primary shadow-sm' : 'text-text-tertiary'}`}>
+            Transcript
+          </button>
+        )}
         {hasVfx && (
           <button onClick={() => setActiveTab('vfx')} className={`flex-1 py-1.5 text-[13px] font-medium rounded-md transition-all ${activeTab === 'vfx' ? 'bg-bg-hover text-text-primary shadow-sm' : 'text-text-tertiary'}`}>
             VFX
@@ -385,7 +395,16 @@ function ShareReviewInner({
   ) : null
 
   const editorialNode =
-    editorial && (activeTab === 'cues' || activeTab === 'vfx') ? (
+    editorial && activeTab === 'transcript' ? (
+      <div className="flex min-h-0 flex-1 flex-col px-3 pb-3 pt-1">
+        <TranscriptReader
+          className="flex-1"
+          lines={editorial.transcript ?? []}
+          now={playheadTime ?? 0}
+          onSeek={(t) => useReviewStore.getState().seekTo(t)}
+        />
+      </div>
+    ) : editorial && (activeTab === 'cues' || activeTab === 'vfx') ? (
       <div className="flex min-h-0 flex-1 flex-col pt-1">
         <ShareEditorialPanel kind={activeTab} data={editorial} assetName={asset.name} />
       </div>

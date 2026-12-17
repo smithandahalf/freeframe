@@ -525,19 +525,24 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
                       Pick every script this cut draws on: the first script, reshoots, pickups.
                     </p>
                     {scripts.map((sc) => (
-                      <label key={sc.id} className="flex cursor-pointer items-center gap-2 rounded px-1.5 py-1.5 text-xs text-text-primary hover:bg-white/5">
-                        <input
-                          type="checkbox"
-                          className="accent-[var(--accent)]"
-                          checked={chosenScripts.includes(sc.id)}
-                          onChange={() =>
-                            setScriptIds(
-                              chosenScripts.includes(sc.id)
-                                ? chosenScripts.filter((x) => x !== sc.id)
-                                : [...chosenScripts, sc.id],
-                            )
-                          }
-                        />
+                      // A lit row is picked (fork): click to pick or unpick.
+                      <div
+                        key={sc.id}
+                        role="option"
+                        aria-selected={chosenScripts.includes(sc.id)}
+                        onClick={() =>
+                          setScriptIds(
+                            chosenScripts.includes(sc.id)
+                              ? chosenScripts.filter((x) => x !== sc.id)
+                              : [...chosenScripts, sc.id],
+                          )
+                        }
+                        className={cn(
+                          'flex cursor-pointer select-none items-center gap-2 rounded px-1.5 py-1.5 text-xs',
+                          chosenScripts.includes(sc.id) ? 'bg-accent-muted text-text-primary' : 'text-text-secondary hover:bg-white/5',
+                        )}
+                      >
+                        <Check className={cn('h-3 w-3 shrink-0 text-accent', !chosenScripts.includes(sc.id) && 'invisible')} />
                         <span className="min-w-0 flex-1 truncate">{sc.name}</span>
                         <button
                           type="button"
@@ -552,7 +557,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
                         >
                           <Trash2 className="h-3 w-3" />
                         </button>
-                      </label>
+                      </div>
                     ))}
                   </Popover.Content>
                 </Popover.Portal>
@@ -945,15 +950,18 @@ function SpeakerList({
               <>
                 <p className="mt-3 border-t border-border px-2 pb-1 pt-2 text-[11px] uppercase tracking-wide text-text-tertiary">Removed</p>
                 {removed.map((n) => (
-                  <label key={n} className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-sm text-text-tertiary hover:bg-bg-hover">
-                    <input
-                      type="checkbox"
-                      className="accent-[var(--accent)]"
-                      checked={pickedGone.includes(n)}
-                      onChange={(e) => setPickedGone((p) => (e.target.checked ? [...p, n] : p.filter((x) => x !== n)))}
-                    />
+                  <div
+                    key={n}
+                    role="option"
+                    aria-selected={pickedGone.includes(n)}
+                    onClick={() => setPickedGone((p) => (p.includes(n) ? p.filter((x) => x !== n) : [...p, n]))}
+                    className={cn(
+                      'flex cursor-default select-none items-center gap-2 rounded px-2 py-1 text-sm',
+                      pickedGone.includes(n) ? 'bg-accent-muted text-text-secondary' : 'text-text-tertiary hover:bg-bg-hover',
+                    )}
+                  >
                     <span className="min-w-0 flex-1 truncate line-through">{n}</span>
-                  </label>
+                  </div>
                 ))}
               </>
             )}

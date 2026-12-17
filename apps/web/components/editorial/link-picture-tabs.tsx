@@ -16,7 +16,8 @@ import { ChangeMap } from '@/components/editorial/change-map'
 import { CHANGE_COLS, ChangeRow, Chip } from '@/components/editorial/change-rows'
 import { TwinPlayer, type TwinHandle, type TwinSide } from '@/components/editorial/twin-player'
 import { MarkPlayer, type MarkPlayerHandle } from '@/components/editorial/mark-player'
-import { cn } from '@/lib/utils'
+import { cn, formatTimecode } from '@/lib/utils'
+import { TranscriptReader, type ReaderLine } from '@/components/review/transcript-reader'
 
 const abs = (url: string) => (url.startsWith('/') ? `${API_URL}${url}` : url)
 
@@ -241,6 +242,50 @@ export function LinkCutListTab({ token }: { token: string }) {
           ))}
         </div>
       </div>
+    </div>
+  )
+}
+
+
+/** The cut's transcript to read along with it (fork): read only. */
+export function LinkTranscriptTab({ token }: { token: string }) {
+  const { data, error } = useLink<{ cut: { asset_id: string; name: string } | null; segments: ReaderLine[] }>(token, '/transcript')
+  const { data: stream, error: streamError } = useLink<{ url: string }>(token, '/cut-stream')
+  const player = React.useRef<MarkPlayerHandle>(null)
+  const [now, setNow] = React.useState(0)
+  React.useEffect(() => {
+    const id = window.setInterval(() => setNow(player.current?.time() ?? 0), 250)
+    return () => window.clearInterval(id)
+  }, [])
+  if (error) return <p className="text-sm text-status-error">{error}</p>
+  if (!data) return <p className="flex items-center gap-2 text-sm text-text-tertiary"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>
+  if (!data.cut) return <p className="text-sm text-text-tertiary">No cut to show yet.</p>
+  return (
+    <div className="flex flex-col gap-3 lg:flex-row">
+      <div className="min-w-0 lg:flex-1">
+        {streamError && <p className="mb-2 text-sm text-status-error">{streamError}</p>}
+        <MarkPlayer
+          ref={player}
+          assetId=""
+          versionId={undefined}
+          src={stream?.url ? abs(stream.url) : null}
+          fps={24}
+          tc={(t) => formatTimecode(t)}
+          marks={{ in: null, out: null }}
+          onMarks={() => {}}
+          noMarks
+          ranges={[]}
+          picked={null}
+          onPick={() => {}}
+          maxHeight="max-h-[40vh] lg:max-h-[calc(100vh-16rem)]"
+        />
+      </div>
+      <TranscriptReader
+        className="h-[55dvh] lg:h-[calc(100vh-12rem)] lg:w-[460px] lg:flex-none"
+        lines={data.segments}
+        now={now}
+        onSeek={(t) => player.current?.seek(t + 0.01, true)}
+      />
     </div>
   )
 }

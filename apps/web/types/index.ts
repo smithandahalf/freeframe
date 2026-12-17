@@ -492,6 +492,7 @@ export interface ShareLinkAppearance {
   /** Fork: a read-only cue sheet / VFX list with each video that has an AAF. */
   include_cue_sheet?: boolean
   include_vfx?: boolean
+  include_transcript?: boolean
 }
 
 /**

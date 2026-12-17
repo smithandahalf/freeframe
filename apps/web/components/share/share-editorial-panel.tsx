@@ -16,6 +16,8 @@ export interface ShareEditorial {
   import: { fps: number; start_frame: number; reels: { reel: number; frame: number }[]; sequence_name: string } | null
   cues: { cue_number: string; reel: number; title: string; composer: string; publisher: string; pro: string; usage: string; record_in: number; record_out: number }[] | null
   shots: { shot_id: string; reel: number; record_in: number; record_out: number; description: string; status: string }[] | null
+  /** The video's transcript, when the link shares it (fork). */
+  transcript?: { start: number; end: number; text: string; speaker?: string }[] | null
 }
 
 function csv(rows: string[][], name: string) {

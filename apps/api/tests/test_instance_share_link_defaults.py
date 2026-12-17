@@ -53,7 +53,7 @@ def test_built_in_defaults_match_what_a_link_starts_on_without_them():
     link_look = create.appearance.model_dump()
     link_look.pop("accent_color")
     # Fork: the page style and editorial lists are chosen per link, not preset.
-    for k in ("page_style", "include_cue_sheet", "include_vfx"):
+    for k in ("page_style", "include_cue_sheet", "include_vfx", "include_transcript"):
         link_look.pop(k)
     assert built_in.appearance.model_dump() == link_look
 
