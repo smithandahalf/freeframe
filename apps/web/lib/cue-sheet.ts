@@ -25,6 +25,8 @@ export interface EditImportSummary {
   sequence_name: string
   /** Where the picture really cuts (record frames), for picture sync (fork). */
   cut_points?: number[]
+  /** The clip each picture cut goes to (fork), beside cut_points. */
+  cut_clips?: string[]
   fps: number
   start_frame: number
   reels: { reel: number; frame: number }[]

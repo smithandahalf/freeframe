@@ -42,8 +42,14 @@ export const MarkPlayer = React.forwardRef<
     onPick: (id: string) => void
     /** Shown beside the marks when both are set (Add line). */
     action?: React.ReactNode
+    /** Without In and Out (fork): just play, scrub and step (picture sync). */
+    noMarks?: boolean
+    /** Ranges as thin lines at their start (fork): cut points. */
+    ticks?: boolean
+    /** A taller picture (fork). */
+    tall?: boolean
   }
->(function MarkPlayer({ assetId, versionId, fps, tc, marks, onMarks, ranges, picked, onPick, action }, ref) {
+>(function MarkPlayer({ assetId, versionId, fps, tc, marks, onMarks, ranges, picked, onPick, action, noMarks = false, ticks = false, tall = false }, ref) {
   const path = versionId ? `/assets/${assetId}/stream?version_id=${versionId}` : `/assets/${assetId}/stream`
   const { data } = useSWR<{ url: string }>(path, (k: string) => api.get<{ url: string }>(k), { revalidateOnFocus: false })
   const src = data?.url ? (data.url.startsWith('/') ? `${API_URL}${data.url}` : data.url) : null
@@ -121,7 +127,7 @@ export const MarkPlayer = React.forwardRef<
 
   return (
     <div className="overflow-hidden rounded-xl border border-border bg-black">
-      <div className="relative aspect-video max-h-[46vh] w-full bg-black">
+      <div className={cn('relative aspect-video w-full bg-black', tall ? 'max-h-[56vh]' : 'max-h-[46vh]')}>
         <video ref={videoRef} playsInline onClick={toggle} className="h-full w-full cursor-pointer object-contain" />
         {(!src || player.isLoading) && (
           <Loader2 className="absolute left-1/2 top-1/2 h-6 w-6 -translate-x-1/2 -translate-y-1/2 animate-spin text-white/60" />
@@ -145,7 +151,7 @@ export const MarkPlayer = React.forwardRef<
           e.preventDefault()
           e.currentTarget.setPointerCapture(e.pointerId)
           const { t } = at(e)
-          drag.current = { from: t, marking: e.shiftKey }
+          drag.current = { from: t, marking: e.shiftKey && !noMarks }
           videoRef.current?.pause()
           seek(t)
         }}
@@ -165,8 +171,13 @@ export const MarkPlayer = React.forwardRef<
             title={r.label}
             onPointerDown={(e) => e.stopPropagation()}
             onClick={() => onPick(r.id)}
-            className={cn('absolute inset-y-0 min-w-[3px] rounded-[1px]', picked === r.id ? 'bg-amber-300' : 'bg-amber-300/45 hover:bg-amber-300/70')}
-            style={{ left: `${pct(r.t_in)}%`, width: `${Math.max(0.2, pct(r.t_out) - pct(r.t_in))}%` }}
+            className={cn(
+              ticks
+                ? 'absolute -inset-y-0.5 w-[2px] -translate-x-1/2'
+                : 'absolute inset-y-0 min-w-[3px] rounded-[1px]',
+              picked === r.id ? 'bg-amber-300' : ticks ? 'bg-amber-300/60 hover:bg-amber-300' : 'bg-amber-300/45 hover:bg-amber-300/70',
+            )}
+            style={ticks ? { left: `${pct(r.t_in)}%` } : { left: `${pct(r.t_in)}%`, width: `${Math.max(0.2, pct(r.t_out) - pct(r.t_in))}%` }}
           />
         ))}
         {/* The marked stretch */}
@@ -190,6 +201,8 @@ export const MarkPlayer = React.forwardRef<
         <button type="button" className={btn} onClick={() => step(1)} title="Forward a frame (→)">
           <ChevronRight className="h-4 w-4" />
         </button>
+        {!noMarks && (
+        <>
         <span className="mx-1 h-5 w-px bg-border" />
         <button type="button" className={cn(btn, marks.in !== null && 'text-accent')} onClick={markIn} title="Mark In here (I)">
           In <kbd className="rounded bg-white/10 px-1 font-mono text-[10px]">I</kbd>
@@ -205,6 +218,8 @@ export const MarkPlayer = React.forwardRef<
           <button type="button" className={btn} onClick={() => onMarks({ in: null, out: null })} title="Clear the marks">
             <X className="h-3.5 w-3.5" />
           </button>
+        )}
+        </>
         )}
         <span className="flex-1" />
         {action}

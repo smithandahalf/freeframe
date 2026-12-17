@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (Picture sync)
+
+- The sync checker plays the whole cut at the top of the page, with every AAF cut marked on its bar, and lists the cuts below in their own scrolling list, each with a thumbnail and its clip name. Click a cut (on the bar or in the list) or use ↑/↓ to land on its first frame: if the picture is in sync, the new shot is on screen. ←/→ step a frame, Space plays. The quick look (⤢ on a row) still shows the frames either side and nudges the sync. "Measure in this browser" is gone.
+
 ### Added (Continuity)
 
 - **Continuity as a scene sheet.** The continuity page now opens on an editable spreadsheet: one row per scene of the cut with a thumbnail, scene number, INT/EXT, location, day/night, characters (picked from the scripts' and transcript's names, or typed), a description, notes, TC in/out and length. **Propose rows** groups the cut's shots into scenes, using the AAF's cuts and clip names (or cuts found in the picture when there's no AAF), the scripts and the dialogue; then Claude describes each scene from three of its frames, what's said and the script. Every cell can be typed over and what you type is never overwritten; cells Claude filled are marked. Rows can be split at a shot, merged, have their edge moved to another shot, be dragged into any order, described again, played, exported as CSV and printed. The script-order list is still there under **Script order**.
