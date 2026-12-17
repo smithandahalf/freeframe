@@ -123,7 +123,7 @@ const LIST_ROW_LAST = 'border-transparent'
 // Checkbox, picture and Name: one block that stays at the left edge while the
 // fields scroll sideways. It is as wide as Name plus the 62 px before it.
 const LIST_LEAD =
-  'sticky left-0 z-[1] -ml-2 pl-2 flex items-center gap-3 self-stretch [flex:var(--ff-lead-flex)] min-w-[var(--ff-lead-min)]'
+  'ff-list-lead sticky left-0 z-[1] -ml-2 pl-2 flex items-center gap-3 self-stretch [flex:var(--ff-lead-flex)] min-w-[var(--ff-lead-min)]'
 // Its own background, so fields scroll under it; it follows the row's hover.
 const LIST_LEAD_BG =
   'bg-bg-primary transition-colors group-hover:bg-bg-hover group-data-[sel=on]:!bg-[var(--list-sel)] group-data-[drop=on]:!bg-[var(--list-drop)]'
@@ -493,13 +493,13 @@ export function AssetGrid({
   // The list's columns after Name, as the Fields menu orders and shows them.
   const fields = visibleListFields(listFieldOrder, listFieldsHidden, showUploader, showFileSize)
   const setListFieldOrder = useViewStore((st) => st.setListFieldOrder)
-  const moveField = (from: string, to: string) => {
+  const moveField = (from: string, to: string, side: 'before' | 'after') => {
     const known = (listFieldOrder ?? []).filter((f) => LIST_FIELDS.includes(f))
     const order = [...known, ...LIST_FIELDS.filter((f) => !known.includes(f))]
     if (from === to || !order.includes(from as ListField) || !order.includes(to as ListField)) return
     const next = order.filter((f) => f !== from)
     const at = next.indexOf(to as ListField)
-    next.splice(order.indexOf(from as ListField) < order.indexOf(to as ListField) ? at + 1 : at, 0, from as ListField)
+    next.splice(side === 'after' ? at + 1 : at, 0, from as ListField)
     setListFieldOrder(next)
   }
 
@@ -1034,7 +1034,12 @@ export function AssetGrid({
                   {...reorderProps(f, moveField)}
                   title="Drag to move this column"
                   className={cn(
-                    'cursor-grab active:cursor-grabbing data-[col-over]:shadow-[inset_2px_0_0_var(--accent)]',
+                    'cursor-grab active:cursor-grabbing',
+                    // Where it lands: on the divider before this column (the
+                    // previous one's right edge, across the 12 px gap) or on
+                    // this column's own divider.
+                    'after:pointer-events-none after:absolute after:inset-y-1 after:z-20 after:hidden after:w-0.5 after:rounded-full after:bg-accent',
+                    'data-[col-over=before]:after:block data-[col-over=before]:after:-left-[13px] data-[col-over=after]:after:block data-[col-over=after]:after:-right-px',
                     LIST_FIELD_CELL[f],
                     // Frame.io's header: an icon, the name, a lift on hover,
                     // and a divider at the right edge to drag.
@@ -1100,6 +1105,7 @@ export function AssetGrid({
                 )}
                 data-drop={dragOverTargetId === folder.id ? 'on' : undefined}
                 data-sel={isFolderSelected ? 'on' : undefined}
+                data-join={[joinUp && 'up', joinDown && 'down'].filter(Boolean).join(' ') || undefined}
                 onDragEnd={endCarry}
                 onClick={(e) => clickFolder(folder, e)}
                 onMouseDown={suppressShiftTextSelection}
@@ -1286,6 +1292,7 @@ export function AssetGrid({
                 )}
                 data-drop={dragOverTargetId === asset.id ? 'on' : undefined}
                 data-sel={selectedAssetId === asset.id || selectedAssetIds.has(asset.id) ? 'on' : undefined}
+                data-join={[joinUp && 'up', joinDown && 'down'].filter(Boolean).join(' ') || undefined}
                 onDragEnd={endCarry}
               >
                 <div className={cn(LIST_LEAD, LIST_LEAD_BG)}>
