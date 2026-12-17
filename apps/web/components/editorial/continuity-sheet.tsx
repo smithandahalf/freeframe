@@ -1,0 +1,640 @@
+'use client'
+
+/**
+ * The continuity sheet (fork): one row per scene of the cut, as an editable
+ * spreadsheet. Claude proposes the rows from the cut's AAF (its shots and
+ * clip names), the scripts and the dialogue, and describes each scene from a
+ * few of its frames. Every cell can be typed over (typed cells are never
+ * overwritten), rows can be split at a shot, merged, and dragged into any
+ * order. Saved as you type.
+ */
+import * as React from 'react'
+import useSWR from 'swr'
+import * as Popover from '@radix-ui/react-popover'
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
+import {
+  ChevronDown, ChevronRight, Download, GripVertical, Loader2, MoreHorizontal, Play, Plus, Sparkles, Square, X,
+} from 'lucide-react'
+import { api, ApiError } from '@/lib/api'
+import { Button } from '@/components/ui/button'
+import { VfxThumb } from '@/components/editorial/vfx-thumb'
+import { ShotPreview } from '@/components/editorial/shot-preview'
+import { useCollab } from '@/lib/collab'
+import { cn } from '@/lib/utils'
+
+type Field = 'number' | 'int_ext' | 'location' | 'dn' | 'characters' | 'description' | 'notes'
+
+export interface SheetRow {
+  id: string
+  start: number
+  end: number
+  number: string
+  int_ext: string
+  location: string
+  dn: string
+  characters: string[]
+  description: string
+  notes: string
+  script_key: string | null
+  /** Who filled each cell: "you", "claude", "script" or "clips". */
+  by: Partial<Record<Field, string>>
+}
+
+interface Shot { a: number; b: number; clip: string }
+
+interface Sheet {
+  rows: SheetRow[]
+  shots: Shot[]
+  shots_from: 'aaf' | 'picture' | null
+  cast: string[]
+  proposed_at: string | null
+  version_id: string | null
+  duration: number | null
+  timeline: { fps: number; start_frame: number; offset: number } | null
+  has: { aaf: boolean; transcript: boolean; scripts: boolean }
+  job: { state?: string; step?: string | null; done?: number; total?: number; error?: string | null }
+  ai: boolean
+}
+
+const DN = ['DAY', 'NIGHT', 'DAWN', 'DUSK', 'MORNING', 'EVENING', 'CONTINUOUS']
+const IE = ['INT', 'EXT', 'INT/EXT']
+
+function tc(seconds: number, sheet: Sheet): string {
+  const fps = Math.round(sheet.timeline?.fps || 24)
+  let f = Math.round(seconds * (sheet.timeline?.fps || 24))
+  if (sheet.timeline) f += sheet.timeline.start_frame - sheet.timeline.offset
+  f = Math.max(0, f)
+  const ff = f % fps
+  const s = Math.floor(f / fps)
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${p(Math.floor(s / 3600))}:${p(Math.floor(s / 60) % 60)}:${p(s % 60)}:${p(ff)}`
+}
+
+function length(seconds: number): string {
+  const s = Math.max(0, Math.round(seconds))
+  return s >= 60 ? `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s` : `${s}s`
+}
+
+const byTime = (rows: SheetRow[]) => [...rows].sort((a, b) => a.start - b.start)
+
+export function ContinuitySheet({
+  projectId,
+  assetId,
+  canEdit,
+}: {
+  projectId: string
+  assetId: string
+  canEdit: boolean
+}) {
+  const key = `/assets/${assetId}/continuity/sheet`
+  const { data: sheet, mutate } = useSWR<Sheet>(key, (k: string) => api.get<Sheet>(k), {
+    refreshInterval: (s) => (['running', 'queued', 'stopping'].includes(s?.job?.state ?? '') ? 2500 : 0),
+  })
+  useCollab({ kind: 'continuity', projectId, assetId, enabled: true, onChanged: () => void mutate() })
+  // What's on screen while it's being typed and saved; the server's otherwise.
+  const [draft, setDraft] = React.useState<SheetRow[] | null>(null)
+  const [error, setError] = React.useState<string | null>(null)
+  const [picked, setPicked] = React.useState<string[]>([])
+  const [open, setOpen] = React.useState<string | null>(null)
+  const [look, setLook] = React.useState<SheetRow | null>(null)
+  const [dragId, setDragId] = React.useState<string | null>(null)
+  const timer = React.useRef<ReturnType<typeof setTimeout> | null>(null)
+  const rows = draft ?? sheet?.rows ?? []
+  const job = sheet?.job ?? {}
+  const working = ['running', 'queued', 'stopping'].includes(job.state ?? '')
+
+  const save = React.useCallback(
+    (next: SheetRow[]) => {
+      setDraft(next)
+      if (timer.current) clearTimeout(timer.current)
+      timer.current = setTimeout(async () => {
+        try {
+          const res = await api.put<Sheet>(key, { rows: next })
+          await mutate(res, { revalidate: false })
+          setDraft((cur) => (cur === next ? null : cur))
+          setError(null)
+        } catch (err) {
+          setError(err instanceof ApiError ? err.detail : "Couldn't save")
+        }
+      }, 700)
+    },
+    [key, mutate],
+  )
+
+  const setCell = (id: string, field: Field, value: string | string[]) =>
+    save(rows.map((r) => (r.id === id ? { ...r, [field]: value, by: { ...r.by, [field]: 'you' } } : r)))
+
+  const run = async (path: string, body: object = {}) => {
+    setError(null)
+    try {
+      const res = await api.post<Sheet>(`${key}/${path}`, body)
+      await mutate(res, { revalidate: false })
+    } catch (err) {
+      setError(err instanceof ApiError ? err.detail : "Couldn't start that")
+    }
+  }
+
+  // Row edits that change where scenes start and end, in time order.
+  const mergeNext = (id: string) => {
+    const t = byTime(rows)
+    const i = t.findIndex((r) => r.id === id)
+    if (i < 0 || i >= t.length - 1) return
+    const a = t[i]
+    const b = t[i + 1]
+    const chars = [...a.characters, ...b.characters.filter((c) => !a.characters.includes(c))]
+    const joined: SheetRow = {
+      ...a,
+      end: b.end,
+      characters: chars,
+      notes: [a.notes, b.notes].filter(Boolean).join('\n'),
+      description: a.description || b.description,
+    }
+    save(rows.filter((r) => r.id !== b.id).map((r) => (r.id === a.id ? joined : r)))
+  }
+  const splitAt = (id: string, at: number) => {
+    const r = rows.find((x) => x.id === id)
+    if (!r || at <= r.start + 0.05 || at >= r.end - 0.05) return
+    const second: SheetRow = {
+      ...r,
+      id: Math.random().toString(16).slice(2, 12),
+      start: at,
+      description: '',
+      notes: '',
+      by: { ...r.by, description: undefined, notes: undefined },
+    }
+    const i = rows.findIndex((x) => x.id === id)
+    const next = [...rows]
+    next.splice(i, 1, { ...r, end: at }, second)
+    save(next)
+  }
+  // Move the edge between a row and the one after it in time.
+  const moveEdge = (id: string, to: number) => {
+    const t = byTime(rows)
+    const i = t.findIndex((r) => r.id === id)
+    const next = t[i + 1]
+    if (i < 0 || !next || to <= t[i].start + 0.05 || to >= next.end - 0.05) return
+    save(rows.map((r) => (r.id === id ? { ...r, end: to } : r.id === next.id ? { ...r, start: to } : r)))
+  }
+  const reorder = (from: string, to: string) => {
+    if (from === to) return
+    const next = [...rows]
+    const i = next.findIndex((r) => r.id === from)
+    const [moved] = next.splice(i, 1)
+    next.splice(next.findIndex((r) => r.id === to), 0, moved)
+    save(next)
+  }
+
+  const exportCsv = () => {
+    if (!sheet) return
+    const q = (v: string) => `"${v.replace(/"/g, '""')}"`
+    const lines = [
+      ['#', 'Scene', 'INT/EXT', 'Location', 'D/N', 'Characters', 'Description', 'Notes', 'TC in', 'TC out', 'Length'].join(','),
+      ...rows.map((r, i) =>
+        [String(i + 1), r.number, r.int_ext, r.location, r.dn, r.characters.join(', '), r.description, r.notes,
+          tc(r.start, sheet), tc(r.end, sheet), length(r.end - r.start)].map((v) => q(String(v ?? ''))).join(','),
+      ),
+    ]
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv' })
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(blob)
+    a.download = 'continuity.csv'
+    a.click()
+    URL.revokeObjectURL(a.href)
+  }
+
+  if (!sheet) return <p className="mt-8 text-sm text-text-tertiary">Loading…</p>
+
+  const castAll = Array.from(new Set([...sheet.cast, ...rows.flatMap((r) => r.characters)]))
+  const timeOrder = byTime(rows)
+  const total = sheet.duration || (timeOrder.length ? timeOrder[timeOrder.length - 1].end : 0)
+
+  return (
+    <div className="mt-3 flex min-h-0 flex-1 flex-col">
+      {/* What it's made from, and what Claude is doing. */}
+      <div className="flex flex-wrap items-center gap-2 print:hidden">
+        <p className="min-w-0 flex-1 text-xs text-text-tertiary">
+          {rows.length} row{rows.length === 1 ? '' : 's'}
+          {sheet.shots.length > 0 &&
+            ` · ${sheet.shots.length} shots from ${sheet.shots_from === 'picture' ? 'the picture' : 'the AAF'}`}
+          {!sheet.has.aaf && ' · no AAF (cuts are found in the picture)'}
+          {!sheet.has.scripts && ' · no scripts picked (Transcript tab)'}
+        </p>
+        {working ? (
+          <span className="inline-flex items-center gap-2 text-xs text-text-secondary">
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
+            {job.state === 'queued' ? 'Waiting to start…' : job.state === 'stopping' ? 'Stopping…' : job.step || 'Working…'}
+            {job.total ? ` ${job.done ?? 0} of ${job.total}` : ''}
+            {canEdit && job.state !== 'stopping' && (
+              <button type="button" onClick={() => void run('stop')} className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-bg-hover">
+                <Square className="h-3 w-3" /> Stop
+              </button>
+            )}
+          </span>
+        ) : (
+          canEdit && (
+            <>
+              {sheet.ai && picked.length > 0 && (
+                <Button size="sm" variant="secondary" onClick={() => void run('describe', { ids: picked, force: true })}>
+                  <Sparkles className="mr-1.5 h-3.5 w-3.5" /> Describe {picked.length} again
+                </Button>
+              )}
+              {sheet.ai && rows.some((r) => !r.description) && rows.length > 0 && (
+                <Button size="sm" variant="secondary" onClick={() => void run('describe', {})}
+                  title="Claude looks at three frames of each scene with no description, its dialogue and script, and fills in what nobody typed.">
+                  <Sparkles className="mr-1.5 h-3.5 w-3.5" /> Describe empty rows
+                </Button>
+              )}
+              <Button
+                size="sm"
+                variant={rows.length ? 'secondary' : 'primary'}
+                onClick={() => {
+                  if (rows.length && !window.confirm('Start over with new rows from Claude? The rows here, and what was typed in them, are replaced.')) return
+                  void run('propose')
+                }}
+                title="Rows from the cut's shots (AAF, or found in the picture), clip names, the scripts and the dialogue; then Claude describes each from its frames."
+              >
+                <Sparkles className="mr-1.5 h-3.5 w-3.5" /> {rows.length ? 'Start over' : 'Propose rows'}
+              </Button>
+            </>
+          )
+        )}
+        {rows.length > 0 && (
+          <Button size="sm" variant="secondary" onClick={exportCsv}>
+            <Download className="mr-1.5 h-3.5 w-3.5" /> CSV
+          </Button>
+        )}
+      </div>
+      {(error || job.error) && <p className="mt-1.5 text-xs text-status-error">{error || job.error}</p>}
+
+      {/* The cut as a bar: each row's stretch. Click to go to it. */}
+      {rows.length > 0 && total > 0 && (
+        <div className="mt-3 flex h-5 w-full overflow-hidden rounded bg-bg-tertiary print:hidden" aria-label="Rows along the cut">
+          {timeOrder.map((r, i) => (
+            <button
+              key={r.id}
+              type="button"
+              title={`${r.number ? `Sc. ${r.number} · ` : ''}${r.location || 'Row'} · ${length(r.end - r.start)}`}
+              onClick={() => document.getElementById(`crow-${r.id}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' })}
+              style={{ width: `${((r.end - r.start) / total) * 100}%` }}
+              className={cn('h-full border-r border-bg-primary text-[9px] text-white hover:brightness-125',
+                picked.includes(r.id) ? 'bg-amber-500' : i % 2 ? 'bg-accent' : 'bg-accent-hover')}
+            >
+              <span className="block truncate px-0.5">{r.number}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {rows.length === 0 && !working && (
+        <div className="mt-6 rounded-xl border border-dashed border-border p-8 text-sm text-text-tertiary">
+          {canEdit
+            ? 'Propose rows: Claude groups the cut’s shots into scenes, from the AAF’s cuts and clip names, the scripts and the dialogue, then describes each from a few frames. You can change everything after.'
+            : 'No continuity rows yet.'}
+        </div>
+      )}
+
+      {rows.length > 0 && (
+        <div className="mt-3 min-h-0 flex-1 overflow-auto rounded-lg border border-border print:overflow-visible">
+          <table className="w-full min-w-[1250px] border-collapse text-sm">
+            <thead className="sticky top-0 z-10 bg-bg-secondary text-left text-[11px] uppercase tracking-wide text-text-tertiary">
+              <tr>
+                <th className="w-6 px-1 py-2 print:hidden" />
+                <th className="w-8 px-1 py-2">#</th>
+                <th className="w-28 px-1 py-2">Picture</th>
+                <th className="w-16 px-1 py-2">Scene</th>
+                <th className="w-20 px-1 py-2">I/E</th>
+                <th className="w-40 px-1 py-2">Location</th>
+                <th className="w-24 px-1 py-2">D/N</th>
+                <th className="w-48 px-1 py-2">Characters</th>
+                <th className="px-1 py-2">Description</th>
+                <th className="w-48 px-1 py-2">Notes</th>
+                <th className="w-24 px-1 py-2">TC in</th>
+                <th className="w-24 px-1 py-2">TC out</th>
+                <th className="w-16 px-1 py-2">Length</th>
+                <th className="w-8 px-1 py-2 print:hidden" />
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r, i) => {
+                const shots = sheet.shots.filter((s) => (s.a + s.b) / 2 >= r.start && (s.a + s.b) / 2 < r.end)
+                const isOpen = open === r.id
+                const after = timeOrder[timeOrder.findIndex((x) => x.id === r.id) + 1]
+                return (
+                  <React.Fragment key={r.id}>
+                    <tr
+                      id={`crow-${r.id}`}
+                      onDragOver={(e) => dragId && e.preventDefault()}
+                      onDrop={(e) => {
+                        e.preventDefault()
+                        if (dragId) reorder(dragId, r.id)
+                        setDragId(null)
+                      }}
+                      className={cn('border-t border-border align-top', picked.includes(r.id) && 'bg-accent-muted', dragId === r.id && 'opacity-50')}
+                    >
+                      <td className="px-1 py-2 print:hidden">
+                        {canEdit && (
+                          <span
+                            draggable
+                            onDragStart={() => setDragId(r.id)}
+                            onDragEnd={() => setDragId(null)}
+                            className="cursor-grab text-text-tertiary hover:text-text-primary"
+                            title="Drag to reorder"
+                          >
+                            <GripVertical className="h-4 w-4" />
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-1 py-2 text-xs text-text-tertiary">
+                        <label className="flex flex-col items-center gap-1">
+                          <input
+                            type="checkbox"
+                            className="accent-[var(--accent)] print:hidden"
+                            checked={picked.includes(r.id)}
+                            onChange={(e) => setPicked((p) => (e.target.checked ? [...p, r.id] : p.filter((x) => x !== r.id)))}
+                          />
+                          {i + 1}
+                        </label>
+                      </td>
+                      <td className="px-1 py-2">
+                        <button type="button" onClick={() => setLook(r)} className="group relative block h-14 w-24" title="Play the scene">
+                          {sheet.version_id && (
+                            <VfxThumb assetId={assetId} versionId={sheet.version_id} seconds={r.start + Math.min(1.5, (r.end - r.start) / 2)} className="h-full w-full" />
+                          )}
+                          <Play className="absolute inset-0 m-auto h-5 w-5 text-white opacity-0 drop-shadow group-hover:opacity-100" />
+                        </button>
+                        {shots.length > 0 && (
+                          <button type="button" onClick={() => setOpen(isOpen ? null : r.id)} className="mt-1 inline-flex items-center text-[11px] text-text-tertiary hover:text-text-primary print:hidden">
+                            {isOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+                            {shots.length} shot{shots.length === 1 ? '' : 's'}
+                          </button>
+                        )}
+                      </td>
+                      <td className="px-1 py-2"><Cell value={r.number} by={r.by.number} edit={canEdit} onSave={(v) => setCell(r.id, 'number', v)} className="w-14" /></td>
+                      <td className="px-1 py-2"><Choice value={r.int_ext} options={IE} by={r.by.int_ext} edit={canEdit} onSave={(v) => setCell(r.id, 'int_ext', v)} /></td>
+                      <td className="px-1 py-2"><Cell value={r.location} by={r.by.location} edit={canEdit} onSave={(v) => setCell(r.id, 'location', v)} multiline /></td>
+                      <td className="px-1 py-2"><Choice value={r.dn} options={DN} by={r.by.dn} edit={canEdit} onSave={(v) => setCell(r.id, 'dn', v)} /></td>
+                      <td className="px-1 py-2"><People value={r.characters} cast={castAll} by={r.by.characters} edit={canEdit} onSave={(v) => setCell(r.id, 'characters', v)} /></td>
+                      <td className="px-1 py-2"><Cell value={r.description} by={r.by.description} edit={canEdit} onSave={(v) => setCell(r.id, 'description', v)} multiline placeholder={working ? 'Claude is writing…' : ''} /></td>
+                      <td className="px-1 py-2"><Cell value={r.notes} by={r.by.notes} edit={canEdit} onSave={(v) => setCell(r.id, 'notes', v)} multiline /></td>
+                      <td className="px-1 py-2 font-mono text-xs tabular-nums text-text-secondary">{tc(r.start, sheet)}</td>
+                      <td className="px-1 py-2 font-mono text-xs tabular-nums text-text-secondary">{tc(r.end, sheet)}</td>
+                      <td className="px-1 py-2 text-xs tabular-nums text-text-secondary">{length(r.end - r.start)}</td>
+                      <td className="px-1 py-2 print:hidden">
+                        {canEdit && (
+                          <DropdownMenu.Root>
+                            <DropdownMenu.Trigger className="rounded p-1 text-text-tertiary hover:bg-bg-hover hover:text-text-primary" aria-label="Row actions">
+                              <MoreHorizontal className="h-4 w-4" />
+                            </DropdownMenu.Trigger>
+                            <DropdownMenu.Portal>
+                              <DropdownMenu.Content align="end" className="z-50 min-w-[220px] rounded-lg border border-border bg-bg-elevated p-1 text-sm shadow-xl">
+                                {sheet.ai && (
+                                  <DropdownMenu.Item onSelect={() => void run('describe', { ids: [r.id], force: true })} className="cursor-pointer rounded px-2 py-1.5 outline-none hover:bg-bg-hover">
+                                    Describe again with Claude
+                                  </DropdownMenu.Item>
+                                )}
+                                {shots.length > 1 && (
+                                  <DropdownMenu.Item onSelect={() => setOpen(r.id)} className="cursor-pointer rounded px-2 py-1.5 outline-none hover:bg-bg-hover">
+                                    Split at a shot…
+                                  </DropdownMenu.Item>
+                                )}
+                                {after && (
+                                  <DropdownMenu.Item onSelect={() => mergeNext(r.id)} className="cursor-pointer rounded px-2 py-1.5 outline-none hover:bg-bg-hover">
+                                    Merge with the next scene in the cut
+                                  </DropdownMenu.Item>
+                                )}
+                                {timeOrder[0]?.id !== r.id && (
+                                  <DropdownMenu.Item
+                                    onSelect={() => mergeNext(timeOrder[timeOrder.findIndex((x) => x.id === r.id) - 1].id)}
+                                    className="cursor-pointer rounded px-2 py-1.5 outline-none hover:bg-bg-hover"
+                                  >
+                                    Merge into the scene before
+                                  </DropdownMenu.Item>
+                                )}
+                                <DropdownMenu.Item onSelect={() => save(byTime(rows))} className="cursor-pointer rounded px-2 py-1.5 outline-none hover:bg-bg-hover">
+                                  Put all rows back in cut order
+                                </DropdownMenu.Item>
+                              </DropdownMenu.Content>
+                            </DropdownMenu.Portal>
+                          </DropdownMenu.Root>
+                        )}
+                      </td>
+                    </tr>
+                    {isOpen && (
+                      <tr className="bg-bg-secondary print:hidden">
+                        <td />
+                        <td colSpan={13} className="px-2 py-2">
+                          <p className="mb-1.5 text-[11px] text-text-tertiary">
+                            This scene&apos;s shots. {canEdit && 'Start a new row at a shot, or move this scene’s end to a shot (the next scene starts there).'}
+                          </p>
+                          <div className="flex flex-wrap gap-2">
+                            {shots.map((s, k) => (
+                              <div key={`${s.a}`} className="w-28">
+                                {sheet.version_id && (
+                                  <VfxThumb assetId={assetId} versionId={sheet.version_id} seconds={s.a + Math.min(0.5, (s.b - s.a) / 2)} className="h-16 w-28" />
+                                )}
+                                <p className="mt-0.5 truncate text-[10px] text-text-tertiary" title={s.clip}>{s.clip || tc(s.a, sheet)}</p>
+                                {canEdit && k > 0 && (
+                                  <div className="flex flex-wrap gap-x-1.5 text-[10px]">
+                                    <button type="button" onClick={() => splitAt(r.id, s.a)} className="text-accent hover:underline">New row here</button>
+                                    {after && (
+                                      <button type="button" onClick={() => moveEdge(r.id, s.a)} className="text-text-secondary hover:underline" title="This shot and the rest go to the next scene">
+                                        Next scene from here
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            ))}
+                            {canEdit && after && (() => {
+                              // The next scene's first shots, to take into this one.
+                              const more = sheet.shots.filter((s) => (s.a + s.b) / 2 >= after.start && (s.a + s.b) / 2 < after.end).slice(0, 4)
+                              return more.length > 1 ? (
+                                <div className="flex items-center gap-2 border-l border-border pl-2">
+                                  {more.slice(1).map((s) => (
+                                    <button key={`${s.a}`} type="button" onClick={() => moveEdge(r.id, s.a)} className="w-24 text-left opacity-60 hover:opacity-100" title="Bring the next scene's shots up to here into this one">
+                                      {sheet.version_id && <VfxThumb assetId={assetId} versionId={sheet.version_id} seconds={s.a - 0.5} className="h-12 w-24" />}
+                                      <span className="inline-flex items-center gap-0.5 text-[10px] text-text-secondary"><Plus className="h-2.5 w-2.5" /> take up to here</span>
+                                    </button>
+                                  ))}
+                                </div>
+                              ) : null
+                            })()}
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </React.Fragment>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <p className="mt-2 text-xs text-text-tertiary print:hidden">
+        Everything can be typed over; what you type is kept when Claude describes again. Cells filled by Claude are marked
+        <Sparkles className="mx-1 inline h-3 w-3 text-accent" />. Drag rows by their handle to reorder.
+      </p>
+      {look && sheet.version_id && (
+        <ShotPreview
+          assetId={assetId}
+          versionId={sheet.version_id}
+          fps={sheet.timeline?.fps || 24}
+          simple
+          note="Scene"
+          shot={{ key: look.id, title: `${look.number ? `${look.number} ` : ''}${look.location}`, subtitle: look.description || undefined, start: look.start, end: look.end }}
+          onPrev={() => { const i = rows.findIndex((x) => x.id === look.id); if (i > 0) setLook(rows[i - 1]) }}
+          onNext={() => { const i = rows.findIndex((x) => x.id === look.id); if (i >= 0 && i < rows.length - 1) setLook(rows[i + 1]) }}
+          onClose={() => setLook(null)}
+        />
+      )}
+    </div>
+  )
+}
+
+/** A cell typed into in place; saves when it loses focus. */
+function Cell({
+  value, by, edit, onSave, multiline = false, className, placeholder,
+}: {
+  value: string
+  by?: string
+  edit: boolean
+  onSave: (v: string) => void
+  multiline?: boolean
+  className?: string
+  placeholder?: string
+}) {
+  const [text, setText] = React.useState<string | null>(null)
+  const shown = text ?? value
+  const done = () => {
+    if (text !== null && text !== value) onSave(text)
+    setText(null)
+  }
+  const mark = by === 'claude' && <Sparkles className="absolute right-0.5 top-0.5 h-2.5 w-2.5 text-accent opacity-70" aria-label="Filled by Claude" />
+  if (!edit) return <p className={cn('whitespace-pre-wrap text-text-primary', className)}>{value}</p>
+  return (
+    <div className={cn('relative', className)}>
+      {multiline ? (
+        <textarea
+          value={shown}
+          placeholder={placeholder}
+          onChange={(e) => setText(e.target.value)}
+          onBlur={done}
+          rows={Math.min(8, Math.max(2, Math.ceil(shown.length / 42)))}
+          className="w-full resize-y rounded border border-transparent bg-transparent px-1 py-0.5 text-sm text-text-primary hover:border-border focus:border-accent focus:outline-none"
+        />
+      ) : (
+        <input
+          value={shown}
+          onChange={(e) => setText(e.target.value)}
+          onBlur={done}
+          onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+          className="w-full rounded border border-transparent bg-transparent px-1 py-0.5 text-sm text-text-primary hover:border-border focus:border-accent focus:outline-none"
+        />
+      )}
+      {mark}
+    </div>
+  )
+}
+
+/** A short list to pick from, or anything typed. */
+function Choice({ value, options, by, edit, onSave }: { value: string; options: string[]; by?: string; edit: boolean; onSave: (v: string) => void }) {
+  if (!edit) return <span className="text-text-primary">{value}</span>
+  const list = value && !options.includes(value) ? [value, ...options] : options
+  return (
+    <div className="relative">
+      <select
+        value={value}
+        onChange={(e) => onSave(e.target.value)}
+        className="w-full rounded border border-transparent bg-transparent px-0.5 py-0.5 text-sm text-text-primary hover:border-border focus:border-accent focus:outline-none"
+      >
+        <option value="">—</option>
+        {list.map((o) => (
+          <option key={o} value={o}>{o}</option>
+        ))}
+      </select>
+      {by === 'claude' && <Sparkles className="absolute -right-0.5 top-0.5 h-2.5 w-2.5 text-accent opacity-70" aria-label="Filled by Claude" />}
+    </div>
+  )
+}
+
+/** Who's in the scene: names from the scripts and transcript, or typed. */
+function People({ value, cast, by, edit, onSave }: { value: string[]; cast: string[]; by?: string; edit: boolean; onSave: (v: string[]) => void }) {
+  const [typed, setTyped] = React.useState('')
+  const [filter, setFilter] = React.useState('')
+  const chips = (
+    <div className="flex flex-wrap gap-1">
+      {value.map((c) => (
+        <span key={c} className="inline-flex items-center gap-0.5 rounded bg-bg-tertiary px-1.5 py-0.5 text-xs text-text-primary">
+          {c}
+          {edit && (
+            <span
+              role="button"
+              tabIndex={-1}
+              aria-label={`Take ${c} off`}
+              onClick={(e) => {
+                e.stopPropagation()
+                onSave(value.filter((x) => x !== c))
+              }}
+              className="text-text-tertiary hover:text-text-primary"
+            >
+              <X className="h-3 w-3" />
+            </span>
+          )}
+        </span>
+      ))}
+      {!value.length && <span className="text-xs text-text-tertiary">{edit ? 'Add…' : ''}</span>}
+      {by === 'claude' && <Sparkles className="h-2.5 w-2.5 text-accent opacity-70" aria-label="Filled by Claude" />}
+    </div>
+  )
+  if (!edit) return chips
+  const shown = cast.filter((c) => !filter || c.toLowerCase().includes(filter.toLowerCase()))
+  return (
+    <Popover.Root>
+      <Popover.Trigger asChild>
+        <button type="button" className="w-full rounded border border-transparent px-1 py-0.5 text-left hover:border-border">{chips}</button>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content align="start" sideOffset={4} className="z-50 w-60 rounded-lg border border-border bg-bg-elevated p-2 shadow-xl">
+          <input
+            autoFocus
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            placeholder="Find a character"
+            className="mb-1.5 w-full rounded border border-border bg-bg-tertiary px-2 py-1 text-xs text-text-primary"
+          />
+          <div className="max-h-56 overflow-y-auto">
+            {shown.map((c) => (
+              <label key={c} className="flex cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-xs text-text-primary hover:bg-bg-hover">
+                <input
+                  type="checkbox"
+                  className="accent-[var(--accent)]"
+                  checked={value.includes(c)}
+                  onChange={(e) => onSave(e.target.checked ? [...value, c] : value.filter((x) => x !== c))}
+                />
+                {c}
+              </label>
+            ))}
+            {!shown.length && <p className="px-1.5 py-1 text-xs text-text-tertiary">No one by that name in the scripts.</p>}
+          </div>
+          <form
+            className="mt-1.5 flex gap-1 border-t border-border pt-1.5"
+            onSubmit={(e) => {
+              e.preventDefault()
+              const name = typed.trim()
+              if (name && !value.includes(name)) onSave([...value, name])
+              setTyped('')
+            }}
+          >
+            <input
+              value={typed}
+              onChange={(e) => setTyped(e.target.value)}
+              placeholder="Someone else"
+              className="min-w-0 flex-1 rounded border border-border bg-bg-tertiary px-2 py-1 text-xs text-text-primary"
+            />
+            <Button size="sm" type="submit">Add</Button>
+          </form>
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
+  )
+}

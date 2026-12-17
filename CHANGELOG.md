@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (Continuity)
+
+- **Continuity as a scene sheet.** The continuity page now opens on an editable spreadsheet: one row per scene of the cut with a thumbnail, scene number, INT/EXT, location, day/night, characters (picked from the scripts' and transcript's names, or typed), a description, notes, TC in/out and length. **Propose rows** groups the cut's shots into scenes, using the AAF's cuts and clip names (or cuts found in the picture when there's no AAF), the scripts and the dialogue; then Claude describes each scene from three of its frames, what's said and the script. Every cell can be typed over and what you type is never overwritten; cells Claude filled are marked. Rows can be split at a shot, merged, have their edge moved to another shot, be dragged into any order, described again, played, exported as CSV and printed. The script-order list is still there under **Script order**.
+
 ### Fixed (download copy and picture sync)
 
 - The download copy of a video (and everything that reads frames from it) is no longer two frames late. Made from the new streaming format, it carried a two-frame delay that players honoured, and the sync checker, which measured from it, read "1 frame late" on cuts that were in sync. The checker now measures the uploaded file itself, and download copies already made are repaired in the background within the hour (their cuts' sync is checked again).

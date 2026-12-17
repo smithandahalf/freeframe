@@ -362,3 +362,130 @@ def uncombine(asset_id: uuid.UUID, group_id: str, db: Session = Depends(get_db),
     edits[continuity.GROUPS_KEY] = [g for g in (edits.get(continuity.GROUPS_KEY) or []) if g.get("id") != group_id]
     doc.edits = edits
     db.commit()
+
+
+# ── The continuity sheet (fork) ─────────────────────────────────────────────
+# GET  /assets/{id}/continuity/sheet           rows, shots, cast, progress
+# POST /assets/{id}/continuity/sheet/propose   Claude proposes the rows (and describes them)
+# POST /assets/{id}/continuity/sheet/describe  Claude describes these rows (or every empty one)
+# POST /assets/{id}/continuity/sheet/stop      stop describing
+# PUT  /assets/{id}/continuity/sheet           save the rows as the page has them
+
+
+def _sheet_doc(db: Session, asset: Asset) -> Optional[ContinuityDoc]:
+    doc = db.query(ContinuityDoc).filter(ContinuityDoc.asset_id == asset.id).first()
+    return doc if isinstance(doc, ContinuityDoc) else None
+
+
+def _sheet_body(db: Session, asset: Asset, doc: Optional[ContinuityDoc]) -> dict:
+    from ..services import continuity_sheet as cs
+    from ..tasks.conform_tasks import sheet_status
+
+    sheet = ((doc.edits or {}).get(cs.SHEET_KEY) if doc else None) or {}
+    imp = db.query(EditImport).filter(EditImport.asset_id == asset.id).first()
+    imp = imp if isinstance(imp, EditImport) else None
+    newest = (db.query(AssetVersion).filter(AssetVersion.asset_id == asset.id, AssetVersion.deleted_at.is_(None))
+              .order_by(AssetVersion.version_number.desc()).first())
+    mf = db.query(MediaFile).filter(MediaFile.version_id == newest.id).first() if newest else None
+    st = sheet_status(asset.id)
+    import time as _time
+
+    if st.get("state") in ("running", "queued", "stopping") and _time.time() - float(st.get("at") or 0) > 1800:
+        st = {**st, "state": "stopped"}  # its worker went away
+    version, transcript = _transcribed(db, asset)
+    return {
+        "rows": sheet.get("rows") or [],
+        "shots": sheet.get("shots") or [],
+        "shots_from": sheet.get("shots_from"),
+        "cast": sheet.get("cast") or [],
+        "proposed_at": sheet.get("proposed_at"),
+        "version_id": str(newest.id) if newest else None,
+        "duration": float(getattr(mf, "duration_seconds", None) or 0) or None,
+        "timeline": ({"fps": imp.fps or 24, "start_frame": imp.start_frame or 0,
+                      "offset": getattr(imp, "frame_offset", None) or 0} if imp else None),
+        "has": {"aaf": imp is not None, "transcript": transcript is not None,
+                "scripts": bool(transcript and (transcript.script_asset_ids or transcript.script_asset_id))},
+        "job": st,
+        "ai": ai.enabled(),
+    }
+
+
+@router.get("/assets/{asset_id}/continuity/sheet")
+def get_sheet(asset_id: uuid.UUID, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    asset = _asset(db, asset_id, current_user)
+    return _sheet_body(db, asset, _sheet_doc(db, asset))
+
+
+class SheetJob(BaseModel):
+    ids: Optional[list[str]] = None
+    #: Describe again even cells Claude or the script already filled (not ones typed).
+    force: bool = False
+
+
+def _queue_sheet(db: Session, asset: Asset, mode: str, body: SheetJob) -> dict:
+    from ..tasks.conform_tasks import continuity_sheet, set_sheet_status, sheet_status
+
+    import time as _time
+
+    st = sheet_status(asset.id)
+    if st.get("state") in ("running", "queued") and _time.time() - float(st.get("at") or 0) < 1800:
+        raise HTTPException(status_code=409, detail="Claude is already working on this continuity")
+    set_sheet_status(asset.id, state="queued", step=None, done=0, total=0, error=None)
+    continuity_sheet.apply_async(
+        kwargs={"asset_id": str(asset.id), "mode": mode, "ids": [str(i)[:20] for i in (body.ids or [])][:500] or None,
+                "force": bool(body.force)},
+        queue="maintenance",
+    )
+    return _sheet_body(db, asset, _sheet_doc(db, asset))
+
+
+@router.post("/assets/{asset_id}/continuity/sheet/propose", status_code=202)
+def propose_sheet(asset_id: uuid.UUID, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    asset = _asset(db, asset_id, current_user, editor=True)
+    return _queue_sheet(db, asset, "propose", SheetJob())
+
+
+@router.post("/assets/{asset_id}/continuity/sheet/describe", status_code=202)
+def describe_sheet(asset_id: uuid.UUID, body: SheetJob, db: Session = Depends(get_db),
+                   current_user: User = Depends(get_current_user)):
+    asset = _asset(db, asset_id, current_user, editor=True)
+    if not ai.enabled():
+        raise HTTPException(status_code=409, detail="Set up the API key on the server first")
+    return _queue_sheet(db, asset, "describe", body)
+
+
+@router.post("/assets/{asset_id}/continuity/sheet/stop")
+def stop_sheet(asset_id: uuid.UUID, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    from ..tasks.conform_tasks import set_sheet_status, sheet_status
+
+    asset = _asset(db, asset_id, current_user, editor=True)
+    if sheet_status(asset.id).get("state") in ("running", "queued"):
+        set_sheet_status(asset.id, state="stopping")
+    return _sheet_body(db, asset, _sheet_doc(db, asset))
+
+
+class SheetSave(BaseModel):
+    rows: list[dict] = Field(default_factory=list, max_length=3000)
+
+
+@router.put("/assets/{asset_id}/continuity/sheet")
+def save_sheet(asset_id: uuid.UUID, body: SheetSave, db: Session = Depends(get_db),
+               current_user: User = Depends(get_current_user)):
+    import copy
+
+    from sqlalchemy.orm.attributes import flag_modified
+
+    from ..services import continuity_sheet as cs
+
+    asset = _asset(db, asset_id, current_user, editor=True)
+    doc = _sheet_doc(db, asset)
+    if doc is None:
+        doc = ContinuityDoc(asset_id=asset.id, project_id=asset.project_id, edits={}, rows=[], scripts=[])
+        db.add(doc)
+    sheet = copy.deepcopy((doc.edits or {}).get(cs.SHEET_KEY) or {})
+    body_ = _sheet_body(db, asset, doc)
+    sheet["rows"] = cs.clean_rows(body.rows, sheet.get("rows") or [], body_.get("duration"))
+    doc.edits = {**(doc.edits or {}), cs.SHEET_KEY: sheet}
+    flag_modified(doc, "edits")
+    db.commit()  # open pages hear of it through the collab middleware
+    return _sheet_body(db, asset, doc)

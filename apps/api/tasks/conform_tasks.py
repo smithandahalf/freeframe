@@ -464,3 +464,213 @@ def repair_downloads(limit: int = 20) -> int:
         r.delete("dlfix:lock")
         db.close()
     return fixed
+
+
+# ── The continuity sheet (fork) ─────────────────────────────────────────────
+
+def sheet_status(asset_id) -> dict:
+    import json as _json
+
+    from ..services.redis_service import get_redis
+
+    try:
+        return _json.loads(get_redis().get(f"csheet:{asset_id}") or "{}")
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def set_sheet_status(asset_id, **kw) -> None:
+    import json as _json
+    import time as _time
+
+    from ..services.redis_service import get_redis
+
+    try:
+        r = get_redis()
+        cur = _json.loads(r.get(f"csheet:{asset_id}") or "{}")
+        cur.update(kw, at=_time.time())
+        r.set(f"csheet:{asset_id}", _json.dumps(cur), ex=7 * 86400)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def detect_cuts(url: str, duration: float) -> list[dict]:
+    """Shots found in the picture itself, for a cut without an AAF: where
+    one frame differs a lot from the one before."""
+    import re as _re
+
+    out = subprocess.run(
+        ["ffmpeg", "-nostdin", "-hide_banner", *upload_input_args(), "-i", url, "-an", "-sn",
+         "-vf", "scale=192:-2,select='gt(scene,0.32)',showinfo", "-f", "null", "-"],
+        capture_output=True, text=True, timeout=4 * 3600,
+    ).stderr
+    times = sorted({round(float(m.group(1)), 3) for m in _re.finditer(r"pts_time:([0-9.]+)", out)})
+    pts = [0.0] + [t for t in times if 0.2 < t < duration - 0.2] + [duration]
+    return [{"a": a, "b": b, "clip": ""} for a, b in zip(pts, pts[1:]) if b - a > 0.04]
+
+
+@celery_app.task(name="continuity.sheet", soft_time_limit=4 * 3600)
+def continuity_sheet(asset_id: str, mode: str = "propose", ids: list | None = None, force: bool = False) -> None:
+    """Propose the sheet's rows and describe them, or describe some rows
+    again (fork). Progress in Redis (csheet:<asset>)."""
+    import base64
+    import copy
+    import time as _time
+    from datetime import datetime, timezone
+
+    from sqlalchemy.orm.attributes import flag_modified
+
+    from ..config import settings
+    from ..database import SessionLocal
+    from ..models.asset import Asset, AssetVersion
+    from ..models.continuity import ContinuityDoc
+    from ..routers.continuity import _cut_clips, _transcribed
+    from ..routers.frames import frame_key
+    from ..routers.transcripts import _script_pages
+    from ..services import ai, continuity
+    from ..services import continuity_sheet as cs
+    from ..services.project_scripts import load_script
+    from ..services.s3_service import generate_internal_presigned_get_url, get_s3_client
+
+    db = SessionLocal()
+    try:
+        asset = db.query(Asset).filter(Asset.id == uuid.UUID(asset_id)).first()
+        if asset is None:
+            return
+        set_sheet_status(asset_id, state="running", step="Reading the cut", done=0, total=0, error=None,
+                         started_at=_time.time())
+        newest = (db.query(AssetVersion).filter(AssetVersion.asset_id == asset.id, AssetVersion.deleted_at.is_(None))
+                  .order_by(AssetVersion.version_number.desc()).first())
+        mf = _media(db, newest.id) if newest else None
+        if mf is None:
+            raise RuntimeError("The cut's video isn't there")
+        tv, transcript = _transcribed(db, asset)
+        segments = list(transcript.segments or []) if transcript else []
+        sids = (list(transcript.script_asset_ids or []) or ([str(transcript.script_asset_id)] if transcript.script_asset_id else [])) if transcript else []
+        scripts = []
+        for sid in sids[:6]:
+            try:
+                name, pages = load_script(db, asset.project_id, uuid.UUID(str(sid)), _script_pages)
+                scripts.append({"id": str(sid), "name": name, "pages": pages})
+            except Exception:  # noqa: BLE001 - a missing script is left out
+                continue
+        scenes = {}
+        for si, sc in enumerate(scripts):
+            for s in continuity.breakdown(sc["pages"], sc["name"], si):
+                scenes[s["key"]] = s
+        cast: list[str] = []
+        for s in scenes.values():
+            for c in s["characters"]:
+                if c not in cast:
+                    cast.append(c)
+        for sp in cs._speakers(segments, 0, 1e9):
+            if sp.upper() not in (c.upper() for c in cast):
+                cast.append(sp)
+        duration = float(mf.duration_seconds or max((float(s.get("end") or 0) for s in segments), default=0.0))
+
+        doc = db.query(ContinuityDoc).filter(ContinuityDoc.asset_id == asset.id).first()
+        if doc is None:
+            doc = ContinuityDoc(asset_id=asset.id, project_id=asset.project_id, edits={}, rows=[], scripts=[])
+            db.add(doc)
+            db.commit()
+        sheet = dict((doc.edits or {}).get(cs.SHEET_KEY) or {})
+
+        def save(rows=None, **extra):
+            db.refresh(doc)
+            cur = copy.deepcopy((doc.edits or {}).get(cs.SHEET_KEY) or {})
+            if rows is not None:
+                cur["rows"] = rows
+            cur.update(extra)
+            doc.edits = {**(doc.edits or {}), cs.SHEET_KEY: cur}
+            flag_modified(doc, "edits")
+            db.commit()
+            return cur
+
+        if mode == "propose":
+            shots = _cut_clips(db, asset)
+            source = "aaf"
+            if not shots and duration:
+                set_sheet_status(asset_id, step="Finding the cuts in the picture")
+                url = generate_internal_presigned_get_url(mf.s3_key_download or mf.s3_key_raw, expires_in=6 * 3600)
+                shots = detect_cuts(url, duration)
+                source = "picture"
+            set_sheet_status(asset_id, step="Grouping shots into scenes")
+            placed = continuity.build(scripts, segments, duration, clips=shots) if scripts else []
+            rows = cs.propose(placed, shots, segments, duration)
+            sheet = save(rows, shots=[{"a": round(s["a"], 3), "b": round(s["b"], 3), "clip": s.get("clip") or ""} for s in shots],
+                         shots_from=source, cast=cast, version_id=str(newest.id),
+                         proposed_at=datetime.now(timezone.utc).isoformat())
+            ids, force = None, False
+        else:
+            sheet = save(cast=cast) if cast else sheet
+
+        if not ai.enabled():
+            set_sheet_status(asset_id, state="done", step=None)
+            return
+        rows = list(sheet.get("rows") or [])
+        todo = [r for r in rows if (ids and r["id"] in ids) or (not ids and not r.get("description"))]
+        set_sheet_status(asset_id, step="Claude is describing the scenes", done=0, total=len(todo))
+        s3 = get_s3_client()
+        shots = list(sheet.get("shots") or [])
+
+        def one(r: dict):
+            images = []
+            for t in cs.frame_times(r["start"], r["end"]):
+                try:
+                    key = frame_key(asset, mf, t)
+                    data = s3.get_object(Bucket=settings.s3_bucket, Key=key)["Body"].read()
+                    images.append(("image/jpeg", base64.b64encode(data).decode()))
+                except Exception:  # noqa: BLE001 - fewer frames, still described
+                    continue
+            said = []
+            for s in segments:
+                st = s.get("start")
+                if st is not None and r["start"] - 0.3 <= float(st) < r["end"]:
+                    sp = str(s.get("speaker") or "").strip()
+                    said.append(f"{sp + ': ' if sp else ''}{str(s.get('text') or '').strip()}")
+            clips = []
+            for k in shots:
+                if r["start"] <= (k["a"] + k["b"]) / 2 < r["end"] and k.get("clip") and k["clip"] not in clips:
+                    clips.append(k["clip"])
+            prompt = cs.describe_prompt(r, scenes.get(r.get("script_key") or ""), said, clips, cast)
+            return ai.ask_json(cs.DESCRIBE_SYSTEM, "", prompt, images=images, max_tokens=1200, timeout=180,
+                               model=settings.ai_model or None)
+
+        done = 0
+        errors = 0
+        last_error = ""
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            for i in range(0, len(todo), 4):
+                if sheet_status(asset_id).get("state") == "stopping":
+                    set_sheet_status(asset_id, state="stopped", step=None)
+                    return
+                part = todo[i:i + 4]
+                futures = [pool.submit(one, r) for r in part]
+                answers = []
+                for f in futures:
+                    try:
+                        answers.append(f.result())
+                    except Exception as err:  # noqa: BLE001
+                        errors += 1
+                        last_error = str(err)[:200]
+                        answers.append(None)
+                db.refresh(doc)
+                cur = copy.deepcopy((doc.edits or {}).get(cs.SHEET_KEY) or {})
+                stored = {x["id"]: x for x in cur.get("rows") or []}
+                for r, ans in zip(part, answers):
+                    if ans and r["id"] in stored:
+                        cs.apply_description(stored[r["id"]], ans, force=force)
+                cur["rows"] = [stored.get(x["id"], x) for x in cur.get("rows") or []]
+                doc.edits = {**(doc.edits or {}), cs.SHEET_KEY: cur}
+                flag_modified(doc, "edits")
+                db.commit()
+                done += len(part)
+                set_sheet_status(asset_id, done=done)
+        set_sheet_status(asset_id, state="done", step=None,
+                         error=(f"{errors} scene{'s' if errors != 1 else ''} couldn't be described: {last_error}" if errors else None))
+    except Exception as exc:  # noqa: BLE001
+        log.exception("Continuity sheet failed")
+        db.rollback()
+        set_sheet_status(asset_id, state="failed", step=None, error=str(exc)[:300])
+    finally:
+        db.close()
