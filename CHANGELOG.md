@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (Mac app playback)
+
+- New streams play right in the Mac app and Safari: they're made without B-frames, so no frame needs a "shown before it's decoded" offset. With those offsets Safari played the picture but kept its time at the start, ignored clicks on the playbar, and the quick look stayed black (Chrome was fine). A source that has B-frames is now encoded rather than copied. Streams are about 10-15 % larger. Videos processed since the fMP4 change need uploading again for the Mac app.
 ### Changed (columns)
 
 - Columns can be dragged into any order: drag a column's header onto another. In the VFX list, the music cue sheet, the ADR list, the continuity sheet, the picture change list and the project page's list view. Remembered per browser; the resize line at a header's edge still resizes.
