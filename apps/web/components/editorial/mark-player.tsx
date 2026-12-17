@@ -57,8 +57,10 @@ export const MarkPlayer = React.forwardRef<
     zoomable?: boolean
     /** A stream to play instead of the asset's (fork): a tracker link's. */
     src?: string | null
+    /** Where it is now, as it plays or is moved (fork). */
+    onTime?: (t: number) => void
   }
->(function MarkPlayer({ assetId, versionId, fps, tc, marks, onMarks, ranges, picked, onPick, action, noMarks = false, ticks = false, tall = false, maxHeight, info, zoomable = false, src: given }, ref) {
+>(function MarkPlayer({ assetId, versionId, fps, tc, marks, onMarks, ranges, picked, onPick, action, noMarks = false, ticks = false, tall = false, maxHeight, info, zoomable = false, src: given, onTime }, ref) {
   const path = versionId ? `/assets/${assetId}/stream?version_id=${versionId}` : `/assets/${assetId}/stream`
   const { data } = useSWR<{ url: string }>(given === undefined ? path : null, (k: string) => api.get<{ url: string }>(k), { revalidateOnFocus: false })
   const src = given !== undefined ? given : data?.url ? (data.url.startsWith('/') ? `${API_URL}${data.url}` : data.url) : null
@@ -68,7 +70,11 @@ export const MarkPlayer = React.forwardRef<
   const [dur, setDur] = React.useState(0)
   const [paused, setPaused] = React.useState(true)
   const [hover, setHover] = React.useState<{ t: number; pct: number } | null>(null)
-  const drag = React.useRef<{ from: number; marking: boolean } | null>(null)
+  const drag = React.useRef<{ from: number; marking: boolean; wasPlaying: boolean } | null>(null)
+  const latestOnTime = React.useRef(onTime)
+  React.useEffect(() => {
+    latestOnTime.current = onTime
+  })
   const f1 = 1 / (fps || 24)
   const [showInfo, toggleInfo] = useClipInfo()
   // The bar's zoom (fork): 1 is the whole cut; above it the bar shows a
@@ -80,7 +86,10 @@ export const MarkPlayer = React.forwardRef<
   React.useEffect(() => {
     const v = videoRef.current
     if (!v) return
-    const tick = () => setNow(v.currentTime)
+    const tick = () => {
+      setNow(v.currentTime)
+      latestOnTime.current?.(v.currentTime)
+    }
     const meta = () => setDur(Number.isFinite(v.duration) ? v.duration : 0)
     const play = () => setPaused(false)
     const pause = () => setPaused(true)
@@ -173,11 +182,14 @@ export const MarkPlayer = React.forwardRef<
           e.preventDefault()
           e.currentTarget.setPointerCapture(e.pointerId)
           const { t } = at(e)
-          drag.current = { from: t, marking: e.shiftKey && !noMarks }
-          videoRef.current?.pause()
+          // Playing carries on from where you let go (fork); paused stays paused.
+          const v = videoRef.current
+          drag.current = { from: t, marking: e.shiftKey && !noMarks, wasPlaying: !!v && !v.paused }
+          v?.pause()
           seek(t)
         }}
         onPointerUp={() => {
+          if (drag.current?.wasPlaying) void videoRef.current?.play().catch(() => {})
           drag.current = null
         }}
         onPointerCancel={() => {

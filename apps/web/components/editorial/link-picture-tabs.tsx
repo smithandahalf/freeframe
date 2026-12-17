@@ -201,6 +201,12 @@ export function LinkCutListTab({ token }: { token: string }) {
           noMarks
           ticks
           zoomable
+          onTime={(t) => {
+            const i = at(t)
+            if (i < 0 || i === current) return
+            setCurrent(i)
+            listRef.current?.querySelector(`[data-cut-row="${i}"]`)?.scrollIntoView({ block: 'nearest' })
+          }}
           maxHeight="max-h-[38vh] lg:max-h-[calc(100vh-16rem)]"
           ranges={cuts.map((c, i) => ({ id: String(i), t_in: c.t, t_out: cuts[i + 1]?.t ?? c.t + 4, label: `Cut ${i + 1}${c.clip ? ` · ${c.clip}` : ''}` }))}
           picked={current === null ? null : String(current)}

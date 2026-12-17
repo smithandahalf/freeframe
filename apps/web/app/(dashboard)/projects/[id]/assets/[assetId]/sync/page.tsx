@@ -109,10 +109,10 @@ export default function SyncPage({ params }: { params: Promise<{ id: string; ass
   const goToRef = React.useRef<((by: number) => void) | null>(null)
   // After a frame step: the row of the shot now on screen (fork), so ← on a
   // cut's first frame lands on the shot before's last frame, highlighted.
-  const followRef = React.useRef<(() => void) | null>(null)
+  const followRef = React.useRef<((t?: number) => void) | null>(null)
   React.useEffect(() => {
-    followRef.current = () => {
-      const t = playerRef.current?.time() ?? 0
+    followRef.current = (at?: number) => {
+      const t = at ?? playerRef.current?.time() ?? 0
       let i = -1
       for (let k = 0; k < cutSeconds.length && cutSeconds[k] <= t + 1e-4; k++) i = k
       const next = i < 0 ? null : i
@@ -218,6 +218,9 @@ export default function SyncPage({ params }: { params: Promise<{ id: string; ass
                   noMarks
                   ticks
                   zoomable
+                  // Wherever it goes (played, clicked or dragged on the bar), the
+                  // cut it's in is the one lit, on the bar and in the list (fork).
+                  onTime={(t) => followRef.current?.(t)}
                   maxHeight="max-h-[38vh] lg:max-h-[calc(100vh-15rem)]"
                   info={(t) => {
                     // The clip on screen and its source timecode (fork).
