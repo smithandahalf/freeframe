@@ -845,9 +845,9 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
           </div>
         )}
         {currentVersion && (() => {
-          const uploadRow = uploadFiles.find(
-            (f) => f.assetId === asset?.id || f.versionId === currentVersion.id
-          )
+          // This version's own upload (fork): any upload of the asset matched
+          // before, so an earlier version's finished one read "100%".
+          const uploadRow = myUpload
           const st = currentVersion.processing_status
           let label: string = st
           let pct: number | undefined
@@ -864,8 +864,11 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
               label = 'Finalizing'
               pct = uploadRow.finalizeProgress
             } else {
-              label = 'Processing'
-              if (uploadRow && uploadRow.processingProgress > 0) {
+              label = transcode?.finalizing && transcodePct !== null ? 'Finalizing' : 'Processing'
+              // The worker's live percent, as the picture shows it (fork).
+              if (transcodePct !== null) {
+                pct = transcodePct
+              } else if (uploadRow && uploadRow.processingProgress > 0 && uploadRow.processingProgress < 100) {
                 pct = uploadRow.processingProgress
               }
             }

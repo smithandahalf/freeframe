@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (viewer)
+
+- The info panel's **Status** shows the same processing percent as the picture. It took the percent from any upload of the asset, so while a version re-ran it could show an earlier upload's finished "100%".
+
 ### Fixed (on a phone)
 
 - **Tracker toolbars** (VFX, music cue sheet) no longer run off the side: the title takes its own line, and the AAF, Share & export and More menus show as icons.
