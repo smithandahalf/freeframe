@@ -62,6 +62,8 @@ def _link_body(link: TrackerLink, asset_name: str | None = None) -> dict:
         "include_vfx": link.include_vfx, "include_music": link.include_music, "include_titles": link.include_titles,
         "include_continuity": bool(getattr(link, "include_continuity", False)),
         "include_adr": bool(getattr(link, "include_adr", False)),
+        "include_changes": bool(getattr(link, "include_changes", False)),
+        "include_cutlist": bool(getattr(link, "include_cutlist", False)),
         "show_notes": link.show_notes, "allow_history": link.allow_history,
         "allow_previews": bool(getattr(link, "allow_previews", False)),
         "allow_cut": bool(getattr(link, "allow_cut", False)),
@@ -86,6 +88,8 @@ class LinkIn(BaseModel):
     include_titles: Optional[bool] = None
     include_continuity: Optional[bool] = None
     include_adr: Optional[bool] = None
+    include_changes: Optional[bool] = None
+    include_cutlist: Optional[bool] = None
     show_notes: Optional[bool] = None
     allow_history: Optional[bool] = None
     allow_previews: Optional[bool] = None
@@ -100,7 +104,8 @@ class LinkIn(BaseModel):
 
 
 def _apply(db: Session, link: TrackerLink, body: LinkIn) -> None:
-    for f in ("title", "include_vfx", "include_music", "include_titles", "include_continuity", "include_adr", "show_notes", "allow_history",
+    for f in ("title", "include_vfx", "include_music", "include_titles", "include_continuity", "include_adr", "include_changes",
+              "include_cutlist", "show_notes", "allow_history",
               "allow_previews", "allow_cut", "allow_design", "edit_enabled", "enabled", "expires_at"):
         v = getattr(body, f)
         if v is not None:
@@ -411,7 +416,9 @@ def link_info(token: str, db: Session = Depends(get_db), x_tracker_session: Opti
         "title": link.title, "project_name": getattr(project, "name", "") or "",
         "tabs": [t for t, on in (("vfx", link.include_vfx), ("music", link.include_music), ("titles", link.include_titles),
                                          ("continuity", bool(getattr(link, "include_continuity", False))),
-                                         ("adr", bool(getattr(link, "include_adr", False)))) if on],
+                                         ("adr", bool(getattr(link, "include_adr", False))),
+                                         ("changes", bool(getattr(link, "include_changes", False))),
+                                         ("cutlist", bool(getattr(link, "include_cutlist", False)))) if on],
         "requires_password": locked, "edit_enabled": link.edit_enabled, "allow_history": link.allow_history,
         "allow_previews": bool(getattr(link, "allow_previews", False)) and link.include_vfx,
         "allow_cut": bool(getattr(link, "allow_cut", False)) and (link.include_music or bool(getattr(link, "include_continuity", False))
@@ -713,14 +720,88 @@ def link_cut_stream(token: str, db: Session = Depends(get_db), x_tracker_session
     from .hls_proxy import create_hls_token
 
     link, _me = _viewer(db, token, x_tracker_session)
-    if not ((link.include_music or getattr(link, "include_continuity", False) or getattr(link, "include_adr", False))
-            and getattr(link, "allow_cut", False)):
+    # The cut list plays the cut by its nature (fork).
+    if not (getattr(link, "include_cutlist", False)
+            or ((link.include_music or getattr(link, "include_continuity", False) or getattr(link, "include_adr", False))
+                and getattr(link, "allow_cut", False))):
         raise HTTPException(status_code=403, detail="This link doesn't play the cut")
     asset = _cut_asset(db, link)
     media_file = _ready_media(db, asset) if asset is not None else None
     if media_file is None or not media_file.s3_key_processed:
         raise HTTPException(status_code=404, detail="The cut isn't ready to play yet")
     return {"url": f"/stream/hls/master.m3u8?token={create_hls_token(media_file.s3_key_processed)}"}
+
+
+def _link_cuts(db: Session, link: TrackerLink):
+    """The link's cut and the one before it (fork), for its picture changes."""
+    asset = _cut_asset(db, link)
+    new = editorial._latest_snapshot(db, asset.id) if asset is not None else None
+    if not isinstance(new, EditImportSnapshot):
+        raise HTTPException(status_code=404, detail="No cut with an AAF yet")
+    old = editorial._snapshot_before(db, new)
+    if not isinstance(old, EditImportSnapshot):
+        raise HTTPException(status_code=404, detail="There's no earlier cut to compare with")
+    return old, new
+
+
+@router.get("/tl/{token}/changes")
+def link_changes(token: str, db: Session = Depends(get_db), x_tracker_session: Optional[str] = Header(default=None)):
+    """The picture change list on a link (fork): the link's cut against the
+    one before it, read only."""
+    link, _me = _viewer(db, token, x_tracker_session)
+    if not getattr(link, "include_changes", False):
+        raise HTTPException(status_code=404, detail="Not on this link")
+    old, new = _link_cuts(db, link)
+    return editorial.cut_diff_body(db, old, new)
+
+
+@router.get("/tl/{token}/changes-stream", dependencies=[Depends(rate_limit("tracker_link_cut", 60, 60))])
+def link_changes_stream(token: str, side: str = "new", db: Session = Depends(get_db),
+                        x_tracker_session: Optional[str] = Header(default=None)):
+    """Either cut of the link's picture changes, to play side by side (fork)."""
+    from .hls_proxy import create_hls_token
+
+    link, _me = _viewer(db, token, x_tracker_session)
+    if not getattr(link, "include_changes", False):
+        raise HTTPException(status_code=403, detail="This link doesn't show picture changes")
+    old, new = _link_cuts(db, link)
+    snap = old if side == "old" else new
+    asset = db.query(Asset).filter(Asset.id == snap.asset_id, Asset.deleted_at.is_(None)).first()
+    media_file = (_ready_media(db, asset, snap.version_id) or _ready_media(db, asset)) if asset is not None else None
+    if media_file is None or not media_file.s3_key_processed:
+        raise HTTPException(status_code=404, detail="That cut isn't ready to play yet")
+    return {"url": f"/stream/hls/master.m3u8?token={create_hls_token(media_file.s3_key_processed)}"}
+
+
+@router.get("/tl/{token}/cutlist")
+def link_cutlist(token: str, db: Session = Depends(get_db), x_tracker_session: Optional[str] = Header(default=None)):
+    """The cut list on a link (fork): every picture cut in the AAF, its clip,
+    source timecode and where it plays in the video."""
+    link, _me = _viewer(db, token, x_tracker_session)
+    if not getattr(link, "include_cutlist", False):
+        raise HTTPException(status_code=404, detail="Not on this link")
+    asset = _cut_asset(db, link)
+    if asset is None:
+        return {"import": None, "cuts": []}
+    imp = editorial.vfx_payload(db, asset).get("import")
+    if not imp:
+        return {"import": None, "cuts": []}
+    vid = imp.get("version_id") if imp.get("newer_video_without_aaf") else None
+    media_file = _ready_media(db, asset, vid) if vid else _ready_media(db, asset)
+    clock = shot_clock(db, asset, media_file, imp)
+    f = 1 / clock["fps"]
+    names = imp.get("cut_clips") or []
+    srcs = imp.get("cut_src") or []
+    cuts = []
+    for i, frame in enumerate(imp.get("cut_points") or []):
+        t = max(0.0, (frame - clock["start"]) / clock["fps"]) + clock["offset"] * f
+        src = srcs[i] if i < len(srcs) else None
+        cuts.append({"frame": frame, "t": round(t, 4), "clip": names[i] if i < len(names) else "",
+                     "src": src[0] if src else None, "src_fps": src[1] if src else None})
+    return {"import": {"fps": imp.get("fps") or 24, "start_frame": imp.get("start_frame") or 0,
+                       "sequence_name": imp.get("sequence_name") or "", "clock_start": clock["start"],
+                       "clock_fps": clock["fps"], "offset": clock["offset"]},
+            "cut": {"asset_id": str(asset.id), "name": asset.name}, "cuts": cuts}
 
 
 @router.get("/tl/{token}/clip", dependencies=[Depends(rate_limit("tracker_link_clip", 60, 60))])

@@ -15,6 +15,7 @@
 import * as React from 'react'
 import type { CutDiff, DiffChange, DiffKind } from '@/lib/cut-diff'
 import { cn } from '@/lib/utils'
+import type { HeadsStore } from '@/lib/play-heads'
 
 const COLOR: Record<DiffKind, string> = {
   added: '#34d399',
@@ -46,7 +47,7 @@ export function ChangeMap({
   picked: DiffChange | null
   onPick: (c: DiffChange) => void
   /** Each player's record frame, drawn on its lane (fork). */
-  heads?: { old: number | null; new: number | null }
+  heads?: HeadsStore
   /** Dragging along the map (fork): the record frame under the pointer in
    *  each cut it moves (null: leave that one). */
   onScrub?: (oldRec: number | null, newRec: number | null) => void
@@ -54,6 +55,11 @@ export function ChangeMap({
   const [zoom, setZoom] = React.useState(false)
   // A press that moves is a scrub; one that doesn't is a click (pick).
   const press = React.useRef<{ x: number; y: number; moved: boolean } | null>(null)
+  const noHeads = React.useCallback(() => () => {}, [])
+  const live = React.useSyncExternalStore(heads?.subscribe ?? noHeads, () => heads?.get() ?? null, () => null)
+  // While dragging, the lines follow the pointer at once; the players catch up.
+  const [dragHead, setDragHead] = React.useState<{ old: number | null; new: number | null } | null>(null)
+  const shownHeads = dragHead ? { old: dragHead.old ?? live?.old ?? null, new: dragHead.new ?? live?.new ?? null } : live
   const map = data.map
   if (!map) return null
   const fpsOld = data.from.fps || 24
@@ -91,7 +97,10 @@ export function ChangeMap({
     const fy = ((e.clientY - r.top) / r.height) * H
     const lane = fy < LANE + GAP * 0.25 ? 'old' : fy > LANE + GAP * 0.75 ? 'new' : 'both'
     const at = (l: Lane) => Math.round(l.lo + fx * (l.hi - l.lo))
-    onScrub(lane === 'new' ? null : at(laneOld), lane === 'old' ? null : at(laneNew))
+    const o = lane === 'new' ? null : at(laneOld)
+    const n = lane === 'old' ? null : at(laneNew)
+    setDragHead({ old: o, new: n })
+    onScrub(o, n)
   }
   const head = (f: number | null | undefined, l: Lane, y: number) =>
     f == null || f < l.lo || f > l.hi ? null : (
@@ -145,9 +154,11 @@ export function ChangeMap({
           press.current = null
           // A click off any change puts the players there too.
           if (p && !p.moved && !(e.target as Element).closest('[data-change]')) scrubAt(e)
+          setDragHead(null)
         }}
         onPointerCancel={() => {
           press.current = null
+          setDragHead(null)
         }}
       >
         <div className="flex w-14 shrink-0 flex-col justify-between py-1 text-[10px] text-text-tertiary" style={{ height: H }}>
@@ -191,8 +202,8 @@ export function ChangeMap({
               </g>
             )
           })}
-          {head(heads?.old, laneOld, yOld)}
-          {head(heads?.new, laneNew, yNew)}
+          {head(shownHeads?.old, laneOld, yOld)}
+          {head(shownHeads?.new, laneNew, yNew)}
         </svg>
       </div>
     </div>

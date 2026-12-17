@@ -55,11 +55,13 @@ export const MarkPlayer = React.forwardRef<
     info?: (t: number) => React.ReactNode
     /** Zoom buttons for the bar (fork): it shows a stretch around the playhead. */
     zoomable?: boolean
+    /** A stream to play instead of the asset's (fork): a tracker link's. */
+    src?: string | null
   }
->(function MarkPlayer({ assetId, versionId, fps, tc, marks, onMarks, ranges, picked, onPick, action, noMarks = false, ticks = false, tall = false, maxHeight, info, zoomable = false }, ref) {
+>(function MarkPlayer({ assetId, versionId, fps, tc, marks, onMarks, ranges, picked, onPick, action, noMarks = false, ticks = false, tall = false, maxHeight, info, zoomable = false, src: given }, ref) {
   const path = versionId ? `/assets/${assetId}/stream?version_id=${versionId}` : `/assets/${assetId}/stream`
-  const { data } = useSWR<{ url: string }>(path, (k: string) => api.get<{ url: string }>(k), { revalidateOnFocus: false })
-  const src = data?.url ? (data.url.startsWith('/') ? `${API_URL}${data.url}` : data.url) : null
+  const { data } = useSWR<{ url: string }>(given === undefined ? path : null, (k: string) => api.get<{ url: string }>(k), { revalidateOnFocus: false })
+  const src = given !== undefined ? given : data?.url ? (data.url.startsWith('/') ? `${API_URL}${data.url}` : data.url) : null
   const player = useVideoPlayer(src, { detached: true })
   const { videoRef } = player
   const [now, setNow] = React.useState(0)

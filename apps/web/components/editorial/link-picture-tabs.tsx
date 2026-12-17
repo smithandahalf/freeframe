@@ -1,0 +1,246 @@
+'use client'
+
+/**
+ * A tracker link's Picture changes and Cut list tabs (fork): read only, the
+ * same players and list as the project's own pages, fed from the link.
+ */
+import * as React from 'react'
+import { Loader2 } from 'lucide-react'
+import { API_URL } from '@/lib/auth-transport'
+import { timecode } from '@/lib/cue-sheet'
+import { cutLabel, type CutInfo } from '@/lib/edit-history'
+import { DIFF_KIND, type CutDiff, type DiffChange, type DiffKind } from '@/lib/cut-diff'
+import { LinkError, linkFetch } from '@/lib/tracker-links'
+import { makeHeads } from '@/lib/play-heads'
+import { ChangeMap } from '@/components/editorial/change-map'
+import { CHANGE_COLS, ChangeRow, Chip } from '@/components/editorial/change-rows'
+import { TwinPlayer, type TwinHandle, type TwinSide } from '@/components/editorial/twin-player'
+import { MarkPlayer, type MarkPlayerHandle } from '@/components/editorial/mark-player'
+import { cn } from '@/lib/utils'
+
+const abs = (url: string) => (url.startsWith('/') ? `${API_URL}${url}` : url)
+
+function useLink<T>(token: string, path: string) {
+  const [data, setData] = React.useState<T | null>(null)
+  const [error, setError] = React.useState<string | null>(null)
+  React.useEffect(() => {
+    let alive = true
+    linkFetch<T>(token, path)
+      .then((d) => alive && setData(d))
+      .catch((e) => alive && setError(e instanceof LinkError ? e.message : "Couldn't load"))
+    return () => {
+      alive = false
+    }
+  }, [token, path])
+  return { data, error }
+}
+
+/** This cut against the one before it, both playing side by side. */
+export function LinkChangesTab({ token }: { token: string }) {
+  const { data, error } = useLink<CutDiff>(token, '/changes')
+  const { data: oldStream } = useLink<{ url: string }>(token, '/changes-stream?side=old')
+  const { data: newStream } = useLink<{ url: string }>(token, '/changes-stream?side=new')
+  const [filter, setFilter] = React.useState<DiffKind | null>(null)
+  const [playingAt, setPlayingAt] = React.useState<number | null>(null)
+  const [heads] = React.useState(makeHeads)
+  const twin = React.useRef<TwinHandle>(null)
+
+  if (error) return <p className="text-sm text-status-error">{error}</p>
+  if (!data) return <p className="flex items-center gap-2 text-sm text-text-tertiary"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>
+  if (data.missing?.length) return <p className="text-sm text-text-tertiary">One of the cuts has no picture in its AAF to compare.</p>
+
+  const changes = Array.isArray(data.changes) ? data.changes : []
+  const shown = changes.filter((c) => (filter ? c.kind === filter : true))
+  const side = (c: CutDiff['from'], shots: TwinSide['shots'], url: string | undefined): TwinSide => ({
+    assetId: c.asset_id, versionId: c.version_id, label: cutLabel(c as unknown as CutInfo).title,
+    fps: c.fps || 24, startFrame: c.start_frame || 0, frameOffset: c.frame_offset ?? 0, shots,
+    src: url ? abs(url) : null,
+  })
+  const show = (c: DiffChange, n: number) => {
+    setPlayingAt(n)
+    const newRec = c.new?.rec_in ?? c.at
+    const oldRec = c.old?.rec_in ?? c.at - (c.shift || 0)
+    twin.current?.go(oldRec, newRec, true, {
+      old: c.old ? { in: c.old.rec_in, out: c.old.rec_out } : { in: oldRec, out: oldRec },
+      new: c.new ? { in: c.new.rec_in, out: c.new.rec_out } : { in: newRec, out: newRec },
+    })
+  }
+  return (
+    <div>
+      <p className="text-sm text-text-secondary">
+        <span className="text-text-primary">{cutLabel(data.to as unknown as CutInfo).title}</span> against{' '}
+        <span className="text-text-primary">{cutLabel(data.from as unknown as CutInfo).title}</span>
+      </p>
+      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+        {(Object.keys(DIFF_KIND) as DiffKind[])
+          .filter((k) => data.counts[k])
+          .map((k) => (
+            <Chip key={k} on={filter === k} className={DIFF_KIND[k].className} onClick={() => setFilter(filter === k ? null : k)}>
+              {data.counts[k]} {DIFF_KIND[k].label.toLowerCase()}
+            </Chip>
+          ))}
+        <span className="text-xs text-text-tertiary">· {data.counts.unchanged ?? 0} events the same</span>
+      </div>
+      <div className="mt-3 pb-2 pt-1">
+        <TwinPlayer
+          ref={twin}
+          from={side(data.from, data.map?.old.shots, oldStream?.url)}
+          to={side(data.to, data.map?.new.shots, newStream?.url)}
+          marks={{ old: shown.map((c) => c.old?.rec_in ?? c.at - (c.shift || 0)), new: shown.map((c) => c.new?.rec_in ?? c.at) }}
+          onRecs={heads.set}
+        />
+        <ChangeMap
+          data={data}
+          shown={shown}
+          picked={playingAt ? changes[playingAt - 1] ?? null : null}
+          onPick={(c) => show(c, changes.indexOf(c) + 1)}
+          heads={heads}
+          onScrub={(o, n) => twin.current?.scrub(o, n)}
+        />
+      </div>
+      {changes.length === 0 ? (
+        <p className="mt-6 text-sm text-text-tertiary">The picture is the same in both cuts.</p>
+      ) : (
+        <div className="mt-3 overflow-x-auto rounded-lg border border-border">
+          <table className="w-full min-w-[900px] text-sm">
+            <thead className="bg-bg-secondary text-left text-[11px] uppercase tracking-wide text-text-tertiary">
+              <tr>
+                <th className="px-3 py-2">#</th>
+                {CHANGE_COLS.map((k) => (
+                  <th key={k} className="px-3 py-2">
+                    {({ change: 'Change', new: 'New cut', clip: 'Clip', was: 'Was', trim: 'Trim', shift: 'Shift', vfx: 'VFX', music: 'Music' } as Record<string, string>)[k]}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((c) => {
+                const n = changes.indexOf(c) + 1
+                return <ChangeRow key={n} n={n} c={c} d={data} on={playingAt === n} onShow={() => show(c, n)} cols={CHANGE_COLS} />
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  )
+}
+
+type CutList = {
+  import: { fps: number; start_frame: number; sequence_name: string; clock_start: number; clock_fps: number; offset: number } | null
+  cut?: { asset_id: string; name: string }
+  cuts: { frame: number; t: number; clip: string; src: number | null; src_fps: number | null }[]
+}
+
+/** Every picture cut in the AAF, with the cut to play. */
+export function LinkCutListTab({ token }: { token: string }) {
+  const { data, error } = useLink<CutList>(token, '/cutlist')
+  const { data: stream, error: streamError } = useLink<{ url: string }>(token, '/cut-stream')
+  const [current, setCurrent] = React.useState<number | null>(null)
+  const player = React.useRef<MarkPlayerHandle>(null)
+  const listRef = React.useRef<HTMLDivElement>(null)
+  const imp = data?.import ?? null
+  const cuts = React.useMemo(() => data?.cuts ?? [], [data])
+  const fps = imp?.fps || 24
+  const goTo = React.useCallback(
+    (i: number) => {
+      if (i < 0 || i >= cuts.length) return
+      setCurrent(i)
+      player.current?.seek(cuts[i].t + 0.5 / fps)
+      requestAnimationFrame(() => listRef.current?.querySelector(`[data-cut-row="${i}"]`)?.scrollIntoView({ block: 'nearest' }))
+    },
+    [cuts, fps],
+  )
+  const at = (t: number) => {
+    let i = -1
+    for (let k = 0; k < cuts.length && cuts[k].t <= t + 1e-4; k++) i = k
+    return i
+  }
+  React.useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)) return
+      if (e.metaKey || e.ctrlKey || e.altKey) return
+      if (e.key === 'ArrowDown') { e.preventDefault(); goTo(current === null ? 0 : current + 1) }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); goTo(current === null ? 0 : current - 1) }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); player.current?.step(1) }
+      else if (e.key === 'ArrowLeft') { e.preventDefault(); player.current?.step(-1) }
+      else if (e.key === ' ') { e.preventDefault(); player.current?.toggle() }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [current, goTo])
+
+  if (error) return <p className="text-sm text-status-error">{error}</p>
+  if (!data) return <p className="flex items-center gap-2 text-sm text-text-tertiary"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>
+  if (!imp) return <p className="text-sm text-text-tertiary">No AAF for this cut yet.</p>
+
+  const recTc = (t: number) => timecode(imp.clock_start + Math.floor(t * imp.clock_fps + 1e-6) - imp.offset, fps)
+  const srcTc = (i: number, t: number) => {
+    const c = cuts[i]
+    if (c.src === null) return null
+    const sf = c.src_fps || fps
+    const into = Math.floor((t - c.t) * fps + 1e-6)
+    return timecode(c.src + Math.round((into * sf) / fps), Math.round(sf))
+  }
+  return (
+    <div className="flex flex-col gap-3 lg:flex-row">
+      <div className="min-w-0 lg:flex-1">
+        {streamError && <p className="mb-2 text-sm text-status-error">{streamError}</p>}
+        <MarkPlayer
+          ref={player}
+          assetId=""
+          versionId={undefined}
+          src={stream?.url ? abs(stream.url) : null}
+          fps={fps}
+          tc={recTc}
+          marks={{ in: null, out: null }}
+          onMarks={() => {}}
+          noMarks
+          ticks
+          zoomable
+          maxHeight="max-h-[38vh] lg:max-h-[calc(100vh-16rem)]"
+          ranges={cuts.map((c, i) => ({ id: String(i), t_in: c.t, t_out: cuts[i + 1]?.t ?? c.t + 4, label: `Cut ${i + 1}${c.clip ? ` · ${c.clip}` : ''}` }))}
+          picked={current === null ? null : String(current)}
+          onPick={(id) => goTo(Number(id))}
+          info={(t) => {
+            const i = at(t)
+            if (i < 0) return null
+            const s = srcTc(i, t)
+            return (
+              <span className="rounded bg-black/65 px-2 py-0.5 text-[12px] text-white">
+                {cuts[i].clip || 'Clip'}
+                {s && <span className="ml-2 font-mono text-white/70">{s}</span>}
+              </span>
+            )
+          }}
+          action={<span className="text-[11px] text-text-tertiary max-sm:hidden">↑/↓ cut to cut · ←/→ a frame · Space play</span>}
+        />
+      </div>
+      <div className="flex min-h-0 flex-col lg:w-[440px] lg:flex-none">
+        <h2 className="text-sm font-semibold text-text-primary">
+          Picture cuts <span className="font-normal text-text-tertiary">· {cuts.length.toLocaleString()}</span>
+        </h2>
+        <div ref={listRef} className="mt-2 max-h-[60dvh] overflow-y-auto rounded-xl border border-border lg:max-h-[calc(100vh-14rem)]">
+          {cuts.map((c, i) => (
+            <button
+              key={`${c.frame}-${i}`}
+              type="button"
+              data-cut-row={i}
+              onClick={() => goTo(i)}
+              className={cn(
+                'flex w-full items-center gap-3 border-b border-border px-3 py-1.5 text-left text-sm last:border-b-0',
+                current === i ? 'bg-accent-muted' : 'hover:bg-bg-hover',
+              )}
+            >
+              <span className="w-10 shrink-0 text-xs text-text-tertiary">{i + 1}</span>
+              <span className="shrink-0 font-mono text-xs text-text-secondary">{timecode(c.frame, fps)}</span>
+              <span className="min-w-0 flex-1 truncate text-text-primary">{c.clip || '—'}</span>
+              {c.src !== null && <span className="shrink-0 font-mono text-[11px] text-text-tertiary">{timecode(c.src, Math.round(c.src_fps || fps))}</span>}
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  )
+}
