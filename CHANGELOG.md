@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Each cut in Picture changes has its own playbar: the selected change's stretch is lit on both (where it was in the earlier cut, where it is in the later one, or a mark where a shot was added or taken out), every change shows faintly, and the bar can be clicked or dragged, with the picture under the pointer. ↑/↓ move from change to change (landing paused, ready to step with ←/→ or play), and the picked row is now actually highlighted.
 ### Changed (Continuity)
 
+- One continuity view: the Script order tab is gone, folded into the scene sheet. A row that's a reshoot or a new scene says so under its number, and **Against the scripts** (under the sheet) counts the script's scenes in the cut, omitted, reshot and new, and lists the ones not found in the cut. **Check again** works it out afresh without touching the rows. Earlier versions' continuities are still under **Earlier versions**.
+
+### Changed (Continuity)
+
 - The cut plays at the top of the continuity sheet, each scene marked on its bar (the coloured scene bar stays under it). Click a row, its thumbnail or a scene on either bar to go there; ↑/↓ move scene to scene, ←/→ step a frame (the highlighted row follows), Space plays.
 - Rows are picked like files: click, Shift-click for a run, ⌘/Ctrl-click to add or take one off (no more checkboxes). Right-click a row to combine it with the previous or next scene, combine all the picked rows into one, split the scene where the player is, or have Claude describe it again.
 

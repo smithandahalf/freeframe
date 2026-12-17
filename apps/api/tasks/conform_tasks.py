@@ -599,8 +599,16 @@ def continuity_sheet(asset_id: str, mode: str = "propose", ids: list | None = No
             rows = cs.propose(placed, shots, segments, duration)
             sheet = save(rows, shots=[{"a": round(s["a"], 3), "b": round(s["b"], 3), "clip": s.get("clip") or ""} for s in shots],
                          shots_from=source, cast=cast, version_id=str(newest.id),
-                         proposed_at=datetime.now(timezone.utc).isoformat())
+                         proposed_at=datetime.now(timezone.utc).isoformat(),
+                         script_scenes=cs.script_scenes(placed))
             ids, force = None, False
+        elif mode == "script":
+            # The scripts' scenes against the cut (fork), without touching the rows.
+            shots = list(sheet.get("shots") or []) or _cut_clips(db, asset)
+            placed = continuity.build(scripts, segments, duration, clips=shots) if scripts else []
+            save(cast=cast, script_scenes=cs.script_scenes(placed))
+            set_sheet_status(asset_id, state="done", step=None)
+            return
         else:
             sheet = save(cast=cast) if cast else sheet
 

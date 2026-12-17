@@ -149,6 +149,22 @@ def _from_clips(shots: list[dict], a: float, b: float, segments: list[dict]) -> 
             for sc, x, y in runs]
 
 
+def script_scenes(placed: list[dict]) -> list[dict]:
+    """Every scene of the scripts with where it stands in the cut (fork):
+    in it, omitted, a reshoot (of which), new, or not in it. What the old
+    script-order list showed, kept beside the sheet."""
+    out = []
+    for r in placed:
+        if r.get("of"):
+            continue  # a later part of a scene already listed
+        out.append({
+            "key": r["key"], "script": r.get("script") or "", "script_index": r.get("script_index", 0),
+            "number": str(r.get("number") or ""), "heading": r.get("heading") or "", "page": r.get("page"),
+            "status": r.get("status") or "", "replaces": r.get("replaces"),
+        })
+    return out
+
+
 # ── Saving what people send ────────────────────────────────────────────────
 
 def clean_rows(incoming: list, current: list[dict], duration: float | None = None) -> list[dict]:

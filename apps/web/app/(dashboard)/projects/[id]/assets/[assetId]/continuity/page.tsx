@@ -39,8 +39,9 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
   useTrackerCrumbs(projectId)
   const search = useSearchParams()
   const historyId = search.get('history')
-  // The scene sheet (fork) is the continuity; the script-order list stays a view.
-  const scriptView = search.get('view') === 'script' || !!historyId
+  // The scene sheet (fork) is the continuity; the script-order list is only
+  // for an earlier version's continuity, from History.
+  const scriptView = !!historyId
   const { user, isSuperAdmin } = useAuthStore()
   const { data: members } = useSWR<Member[]>(`/projects/${projectId}/members`, (k: string) => api.get<Member[]>(k))
   const { data: asset } = useSWR<{ name: string }>(`/assets/${assetId}`, (k: string) => api.get<{ name: string }>(k))
@@ -108,16 +109,6 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
 
 
   const base = `/projects/${projectId}/assets/${assetId}/continuity`
-  const views = (
-    <div className="inline-flex rounded-lg border border-border p-0.5 text-xs print:hidden">
-      <Link href={base} className={cn('rounded-md px-2.5 py-1', !scriptView ? 'bg-bg-hover text-text-primary' : 'text-text-secondary hover:text-text-primary')}>
-        Scenes
-      </Link>
-      <Link href={`${base}?view=script`} className={cn('rounded-md px-2.5 py-1', scriptView ? 'bg-bg-hover text-text-primary' : 'text-text-secondary hover:text-text-primary')}>
-        Script order
-      </Link>
-    </div>
-  )
 
   if (!scriptView) {
     return (
@@ -125,9 +116,30 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
         <div className="mx-auto flex min-h-0 w-full max-w-[1700px] flex-1 flex-col px-4 py-5 sm:px-6 print:block">
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="text-lg font-semibold text-text-primary print:text-black">Continuity</h1>
-            {views}
             <div className="flex-1" />
             <PresenceBar people={people} />
+            {history && history.length > 0 && (
+              <Popover.Root>
+                <Popover.Trigger asChild>
+                  <Button variant="secondary" size="sm" className="print:hidden">
+                    <History className="mr-1.5 h-3.5 w-3.5" /> Earlier versions
+                    <ChevronDown className="ml-1 h-3.5 w-3.5 opacity-60" />
+                  </Button>
+                </Popover.Trigger>
+                <Popover.Portal>
+                  <Popover.Content align="end" sideOffset={6} className="z-50 w-64 rounded-xl border border-white/10 bg-[#1a1a1f] p-1.5 shadow-2xl">
+                    {history.map((h) => (
+                      <Link key={h.id} href={`${base}?history=${h.id}`} className="block rounded-lg px-2.5 py-2 text-sm text-text-primary hover:bg-white/5">
+                        Version {h.version_number ?? '?'}
+                        <span className="block text-[11px] text-text-tertiary">
+                          {h.scenes} scenes{h.built_at ? ` · ${new Date(h.built_at).toLocaleDateString()}` : ''}
+                        </span>
+                      </Link>
+                    ))}
+                  </Popover.Content>
+                </Popover.Portal>
+              </Popover.Root>
+            )}
             <Button variant="secondary" size="sm" onClick={() => window.print()} className="print:hidden">
               <Printer className="mr-1.5 h-3.5 w-3.5" /> Print / PDF
             </Button>
@@ -215,7 +227,6 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
 
         <div className="flex flex-wrap items-center gap-2">
           <h1 className="text-lg font-semibold text-text-primary print:text-black">Continuity</h1>
-          {views}
         </div>
         <CutBadge className="mt-1.5" projectId={projectId} assetId={assetId} name={asset?.name} href={viewer} from={`/projects/${projectId}/assets/${assetId}/continuity`} />
         {doc && <ContinuitySummary doc={doc} />}
