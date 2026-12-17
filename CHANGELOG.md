@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (picture changes)
+
+- A clip with Avid's **Resize** (PaintResize) is compared as picture again, not as an overlay. A resize reframes or blows up a clip that still fills the frame, but it was counted as see-through like a picture-in-picture, so resized shots showed up as overlay changes "over the picture".
+- An overlay that moves along with the picture under it, because something earlier in the cut got longer or shorter, is no longer listed as moved.
+
 ### Added (cut history)
 
 - **Put the cut history in order:** editors get up and down arrows beside each cut in the Cut history menu, for cuts imported out of order. The order is kept for everyone, and cuts imported later still go on top. "Current" still means the cut each video's trackers show (its newest video's AAF), however the list is ordered. Importing an AAF again doesn't move a cut in the list.
