@@ -366,6 +366,7 @@ export function ContinuitySheet({
             marks={{ in: null, out: null }}
             onMarks={() => {}}
             noMarks
+            maxHeight="max-h-[34vh]"
             ranges={timeOrder.map((r) => ({ id: r.id, t_in: r.start, t_out: r.end, label: `${r.number ? `Sc. ${r.number} · ` : ''}${r.location || 'Row'}` }))}
             picked={picked.length === 1 ? picked[0] : null}
             onPick={(id) => {
