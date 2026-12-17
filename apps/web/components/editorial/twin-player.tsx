@@ -16,6 +16,7 @@ import { useVideoPlayer } from '@/hooks/use-video-player'
 import { HoverFrame } from '@/components/editorial/hover-frame'
 import { cn } from '@/lib/utils'
 import { useClipInfo } from '@/lib/clip-info'
+import { seekSmooth } from '@/lib/play-heads'
 
 export interface TwinSide {
   assetId: string
@@ -27,6 +28,8 @@ export interface TwinSide {
   /** Each picture cut: [record in, clip, source frame, source fps] (fork),
    *  to show the clip and source timecode on screen. */
   shots?: [number, string, number | null, number | null][]
+  /** A stream to play instead of the asset's (fork): a tracker link's. */
+  src?: string | null
 }
 
 /** A stretch of a cut in record frames [in, out); in == out: just a place. */
@@ -62,8 +65,8 @@ const Pane = React.forwardRef<
 >(
   function Pane({ side, muted, onToggleMute, onClick, range, marks, showInfo, onRec }, ref) {
     const path = side.versionId ? `/assets/${side.assetId}/stream?version_id=${side.versionId}` : `/assets/${side.assetId}/stream`
-    const { data } = useSWR<{ url: string }>(path, (k: string) => api.get<{ url: string }>(k), { revalidateOnFocus: false })
-    const src = data?.url ? (data.url.startsWith('/') ? `${API_URL}${data.url}` : data.url) : null
+    const { data } = useSWR<{ url: string }>(side.src === undefined ? path : null, (k: string) => api.get<{ url: string }>(k), { revalidateOnFocus: false })
+    const src = side.src !== undefined ? side.src : data?.url ? (data.url.startsWith('/') ? `${API_URL}${data.url}` : data.url) : null
     const { videoRef } = useVideoPlayer(src, { detached: true })
     const [now, setNow] = React.useState(0)
     const [dur, setDur] = React.useState(0)
@@ -83,12 +86,31 @@ const Pane = React.forwardRef<
         const { side: s, onRec: report } = latest.current
         report?.(s.startFrame - s.frameOffset + Math.round(v.currentTime * s.fps))
       }
+      // While playing, the map's line moves every frame, not four times a second.
+      let raf = 0
+      const frame = () => {
+        const { side: s, onRec: report } = latest.current
+        report?.(s.startFrame - s.frameOffset + Math.round(v.currentTime * s.fps))
+        raf = requestAnimationFrame(frame)
+      }
+      const onPlay = () => {
+        cancelAnimationFrame(raf)
+        raf = requestAnimationFrame(frame)
+      }
+      const onStop = () => cancelAnimationFrame(raf)
+      v.addEventListener('play', onPlay)
+      v.addEventListener('pause', onStop)
+      v.addEventListener('ended', onStop)
       const meta = () => setDur(Number.isFinite(v.duration) ? v.duration : 0)
       v.addEventListener('timeupdate', tick)
       v.addEventListener('seeked', tick)
       v.addEventListener('loadedmetadata', meta)
       v.addEventListener('durationchange', meta)
       return () => {
+        cancelAnimationFrame(raf)
+        v.removeEventListener('play', onPlay)
+        v.removeEventListener('pause', onStop)
+        v.removeEventListener('ended', onStop)
         v.removeEventListener('timeupdate', tick)
         v.removeEventListener('seeked', tick)
         v.removeEventListener('loadedmetadata', meta)
@@ -251,8 +273,8 @@ export const TwinPlayer = React.forwardRef<
       play(false)
       const [va, vb] = [a.current?.video(), b.current?.video()]
       const at = (s: TwinSide, rec: number) => Math.max(0, (rec - s.startFrame + s.frameOffset) / (s.fps || 24) + 0.5 / (s.fps || 24))
-      if (va && oldRec != null) va.currentTime = at(from, oldRec)
-      if (vb && newRec != null) vb.currentTime = at(to, newRec)
+      if (va && oldRec != null) seekSmooth(va, at(from, oldRec))
+      if (vb && newRec != null) seekSmooth(vb, at(to, newRec))
     },
   }))
 

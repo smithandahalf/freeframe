@@ -1213,6 +1213,12 @@ def cut_diff_list(
         raise HTTPException(status_code=404, detail="There's no earlier cut to compare with")
     if old_snap.project_id != new_snap.project_id:
         raise HTTPException(status_code=400, detail="Those cuts are in different projects")
+    return cut_diff_body(db, old_snap, new_snap)
+
+
+def cut_diff_body(db: Session, old_snap: EditImportSnapshot, new_snap: EditImportSnapshot) -> dict:
+    """The change list between two cuts (fork): for the page and for a
+    tracker link."""
     new_pic, new_tracks = _snap_picture(db, new_snap)
     old_pic, old_tracks = _snap_picture(db, old_snap)
     names = {a.id: a.name for a in db.query(Asset).filter(Asset.id.in_([new_snap.asset_id, old_snap.asset_id])).all()}
