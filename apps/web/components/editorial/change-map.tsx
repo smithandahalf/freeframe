@@ -42,6 +42,9 @@ type MapProps = {
   shown: DiffChange[]
   picked: DiffChange | null
   onPick: (c: DiffChange) => void
+  /** A single click on a change (fork): it's picked, and the players play
+   *  from the frame clicked in each cut. Without it, a click is onPick. */
+  onPickAt?: (c: DiffChange, at: { old: number | null; new: number | null }) => void
   /** Each player's record frame, drawn on its lane (fork). */
   heads?: HeadsStore
   /** Dragging along the map (fork): the record frame under the pointer in
@@ -63,6 +66,7 @@ function ChangeMapBody({
   shown,
   picked,
   onPick,
+  onPickAt,
   heads,
   onScrub,
   onMark,
@@ -204,6 +208,19 @@ function ChangeMapBody({
   }
   React.useEffect(() => {
     wheelRef.current = (e: WheelEvent) => {
+      // Scrolling sideways moves a zoomed map along the cut (fork), as the
+      // strip under it does.
+      const side = e.shiftKey ? e.deltaY : e.deltaX
+      if (!(e.metaKey || e.ctrlKey) && zoomed && Math.abs(side) > Math.abs(e.shiftKey ? 0 : e.deltaY)) {
+        e.preventDefault()
+        const r = svgRef.current?.getBoundingClientRect()
+        if (!r) return
+        const perPx = (laneNew.hi - laneNew.lo) / r.width
+        const c = (laneNew.lo + laneNew.hi) / 2 + side * perPx
+        const n = Math.max(map.new.span[0], Math.min(map.new.span[1], Math.round(c)))
+        setCustom({ new: n, old: ganged ? newToOld(sync, n) : null })
+        return
+      }
       if (!(e.metaKey || e.ctrlKey)) return
       e.preventDefault()
       wheelAcc.current += e.deltaY
@@ -351,7 +368,28 @@ function ChangeMapBody({
             const nx0 = x(n[0], laneNew)
             const nx1 = Math.max(nx0 + minW, x(n[1], laneNew))
             return (
-              <g key={i} data-change="" onClick={() => { setMarked(null); setCustom(null); onPick(c) }} className="cursor-pointer" opacity={picked && !on ? 0.55 : 1}>
+              <g
+                key={i}
+                data-change=""
+                // One click: play from the frame clicked (fork), the view
+                // staying put. Two: from the change's start, with its lead-in,
+                // and the view centred on it.
+                onClick={(e) => {
+                  setMarked(null)
+                  if (onPickAt) {
+                    if (zoomed && !custom) setCustom({ new: (laneNew.lo + laneNew.hi) / 2, old: (laneOld.lo + laneOld.hi) / 2 })
+                    onPickAt(c, framesAt(e))
+                  } else {
+                    setCustom(null)
+                    onPick(c)
+                  }
+                }}
+                onDoubleClick={() => {
+                  if (!onPickAt) return
+                  setCustom(null)
+                  onPick(c)
+                }}
+                className="cursor-pointer" opacity={picked && !on ? 0.55 : 1}>
                 <title>{`${c.kind}${c.new?.clip ? ` · ${c.new.clip}` : c.old?.clip ? ` · ${c.old.clip}` : ''}`}</title>
                 <polygon
                   points={`${ox0},${yOld + LANE} ${ox1},${yOld + LANE} ${nx1},${yNew} ${nx0},${yNew}`}

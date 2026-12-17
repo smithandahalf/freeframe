@@ -57,14 +57,14 @@ export function LinkChangesTab({ token }: { token: string }) {
     fps: c.fps || 24, startFrame: c.start_frame || 0, frameOffset: c.frame_offset ?? 0, shots,
     src: url ? abs(url) : null,
   })
-  const show = (c: DiffChange, n: number) => {
+  const show = (c: DiffChange, n: number, at?: { old: number | null; new: number | null }) => {
     setPlayingAt(n)
     const newRec = c.new?.rec_in ?? c.at
     const oldRec = c.old?.rec_in ?? c.at - (c.shift || 0)
-    twin.current?.go(oldRec, newRec, true, {
+    twin.current?.go(at?.old ?? oldRec, at?.new ?? newRec, true, {
       old: c.old ? { in: c.old.rec_in, out: c.old.rec_out } : { in: oldRec, out: oldRec },
       new: c.new ? { in: c.new.rec_in, out: c.new.rec_out } : { in: newRec, out: newRec },
-    })
+    }, !!at)
   }
   return (
     <div>
@@ -94,6 +94,7 @@ export function LinkChangesTab({ token }: { token: string }) {
           data={data}
           shown={shown}
           picked={playingAt ? changes[playingAt - 1] ?? null : null}
+          onPickAt={(c, at) => show(c, changes.indexOf(c) + 1, at)}
           onPick={(c) => show(c, changes.indexOf(c) + 1)}
           heads={heads}
           onScrub={(o, n) => twin.current?.scrub(o, n)}
