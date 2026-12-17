@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (playbars)
+
+- The picture that follows the pointer over a playbar no longer freezes on one frame after leaving the bar mid-seek, or shrinks at the end of the cut.
+
 ### Fixed (Mac app)
 
 - The quick look in the Mac app (and Safari) no longer plays black. A frame reported from before its jump to the shot set its clock minutes off, so every frame after looked outside the shot and stayed under the cover; the clock is now relearned when it stops fitting, and frames reported mid-jump are skipped.
