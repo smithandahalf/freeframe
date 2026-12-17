@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed (Picture sync)
 
 - In the sync checker, ←/→ step a frame and carry on past the shot: from a cut's first frame, ← shows the shot before's last frame and highlights its row. Stepping no longer skips a frame after landing on a cut.
+- The playbar's hover preview no longer shrinks and freezes near the end of a cut: a seek to the very end that never finished held up every later one.
 
 ### Fixed (Mac app)
 
