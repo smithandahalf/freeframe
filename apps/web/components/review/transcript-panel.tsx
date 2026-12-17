@@ -23,6 +23,9 @@ interface TranscriptPanelProps {
   assetId: string
   versionId: string
   canRequest: boolean
+  /** ↑/↓ move between lines, Shift to take a run (fork): on the Transcript
+   *  tool's page, where the arrows aren't the viewer's. */
+  keyboard?: boolean
 }
 
 function highlight(text: string, query: string): React.ReactNode {
@@ -38,7 +41,7 @@ function highlight(text: string, query: string): React.ReactNode {
   )
 }
 
-export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPanelProps) {
+export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = false }: TranscriptPanelProps) {
   const key = transcriptKey(assetId, versionId)
   const { data, mutate, isLoading } = useSWR<Transcript>(key, () => api.get<Transcript>(key), {
     // Poll only while the worker has the job.
@@ -165,6 +168,40 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
     for (const s of segments) if (s.speaker) n.set(s.speaker, (n.get(s.speaker) ?? 0) + 1)
     return n
   }, [segments])
+
+  // ↑/↓ from line to line (fork): the line lights up and the picture goes
+  // there; with Shift the lit run grows. The latest state through a ref.
+  const keyRef = React.useRef<(e: KeyboardEvent) => void>(() => {})
+  React.useEffect(() => {
+    keyRef.current = (e: KeyboardEvent) => {
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+      if (e.metaKey || e.ctrlKey || e.altKey) return
+      const el = e.target as HTMLElement | null
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)) return
+      const order = shown.map((s) => s.i)
+      if (!order.length) return
+      e.preventDefault()
+      const from = anchor ?? (active >= 0 ? active : null)
+      const at = from === null ? -1 : order.indexOf(from)
+      const k = at < 0 ? (e.key === 'ArrowDown' ? 0 : order.length - 1) : Math.max(0, Math.min(order.length - 1, at + (e.key === 'ArrowDown' ? 1 : -1)))
+      const next = order[k]
+      if (e.shiftKey && canRequest) {
+        setSelected((prev) => new Set(prev).add(next).add(from ?? next))
+      } else if (canRequest) {
+        setSelected(new Set([next]))
+      }
+      setAnchor(next)
+      const line = segments[next]
+      if (line) seekTo(line.start)
+      listRef.current?.querySelector<HTMLElement>(`[data-seg="${next}"]`)?.scrollIntoView({ block: 'nearest' })
+    }
+  })
+  React.useEffect(() => {
+    if (!keyboard) return
+    const on = (e: KeyboardEvent) => keyRef.current(e)
+    window.addEventListener('keydown', on)
+    return () => window.removeEventListener('keydown', on)
+  }, [keyboard])
 
   // Keep the line being spoken in view, unless the reader is searching.
   React.useEffect(() => {
@@ -464,7 +501,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
               title="Select lines to delete or change their speaker"
               className={cn(
                 'inline-flex items-center gap-1 h-7 px-2 rounded text-xs font-medium border',
-                selectMode ? 'bg-accent/15 border-accent/40 text-text-primary' : 'border-border text-text-secondary hover:bg-bg-hover',
+                selectMode ? 'bg-accent-muted border-accent text-text-primary' : 'border-border text-text-secondary hover:bg-bg-hover',
               )}
             >
               <ListChecks className="h-3.5 w-3.5" /> Select
@@ -679,11 +716,13 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
             data-seg={s.i}
             className={cn(
               'group/line relative rounded-md transition-colors',
-              s.i === active ? 'bg-accent/15 text-text-primary' : 'text-text-secondary hover:bg-bg-hover',
-              // Selected: a tint and a slim bar at the left edge, Finder-style,
-              // in place of a column of checkboxes.
+              // The line playing: a light lift. (bg-accent/15 drew nothing: the
+              // accent is a CSS variable, which Tailwind 3 can't fade.)
+              s.i === active ? 'bg-white/[0.07] text-text-primary' : 'text-text-secondary hover:bg-bg-hover',
+              // Selected: the row lit, with a slim bar at the left edge,
+              // Finder-style, in place of a column of checkboxes.
               selected.has(s.i) &&
-                'bg-accent/20 text-text-primary before:absolute before:left-0 before:top-1 before:bottom-1 before:w-[3px] before:rounded-full before:bg-accent',
+                '!bg-accent-muted text-text-primary before:absolute before:left-0 before:top-1 before:bottom-1 before:w-[3px] before:rounded-full before:bg-accent',
               'overflow-hidden',
             )}
             onTouchStart={(e) => onLineTouchStart(s.i, e)}
@@ -764,34 +803,19 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
               </div>
             ) : (
               <div className="flex items-start">
-                {canRequest && !partial && (
-                  // A round select mark at the line's edge: out of the way until
-                  // the pointer is over the line, always shown once something is
-                  // selected. Clicking it selects; Shift-click takes the range.
-                  <button
-                    type="button"
-                    aria-label={selected.has(s.i) ? 'Deselect line' : 'Select line'}
-                    aria-pressed={selected.has(s.i)}
-                    onMouseDown={(e) => { if (e.shiftKey) e.preventDefault() }}
-                    onClick={(e) => toggleSelect(s.i, e.shiftKey)}
-                    className={cn(
-                      'mt-[7px] ml-1 h-4 w-4 shrink-0 inline-flex items-center justify-center rounded-full border transition-opacity',
-                      selected.has(s.i)
-                        ? 'border-accent bg-accent text-white opacity-100'
-                        : 'border-text-tertiary/60 hover:border-accent',
-                      !selected.has(s.i) && (selected.size > 0 || selectMode ? 'opacity-100' : 'opacity-0 group-hover/line:opacity-100 focus-visible:opacity-100'),
-                    )}
-                  >
-                    {selected.has(s.i) && <Check className="h-2.5 w-2.5" strokeWidth={3} />}
-                  </button>
-                )}
                 <button
                   type="button"
                   onClick={(e) => {
+                    // A click goes there, and on the Transcript tool lights the
+                    // line too (fork); Shift-click
+                    // takes the run from the last line, ⌘/Ctrl-click adds or
+                    // drops one. In Select mode a tap adds or drops one.
                     if (canRequest && !partial && (selectMode || e.metaKey || e.ctrlKey || e.shiftKey)) {
                       toggleSelect(s.i, e.shiftKey)
                       return
                     }
+                    if (keyboard && canRequest && !partial) setSelected(new Set([s.i]))
+                    setAnchor(s.i)
                     seekTo(s.start)
                     // Hand the keyboard back to the player: a focused line kept
                     // a focus ring after Space started playback.
