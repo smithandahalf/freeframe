@@ -18,6 +18,9 @@ export interface TrackerLink {
   include_titles: boolean
   include_continuity?: boolean
   include_adr?: boolean
+  /** The picture change list and the cut list (fork). */
+  include_changes?: boolean
+  include_cutlist?: boolean
   show_notes: boolean
   allow_history: boolean
   allow_previews: boolean
@@ -42,6 +45,8 @@ export type TrackerLinkChange = Partial<{
   include_titles: boolean
   include_continuity: boolean
   include_adr: boolean
+  include_changes: boolean
+  include_cutlist: boolean
   show_notes: boolean
   allow_history: boolean
   allow_previews: boolean
@@ -139,4 +144,23 @@ export async function linkFetch<T>(token: string, path: string, init?: { method?
     throw new LinkError(res.status, detail)
   }
   return (res.status === 204 ? undefined : await res.json()) as T
+}
+
+
+const TAB_NAMES: [keyof TrackerLink, string][] = [
+  ['include_vfx', 'VFX'],
+  ['include_music', 'Music cues'],
+  ['include_titles', 'Titles'],
+  ['include_continuity', 'Continuity'],
+  ['include_adr', 'ADR'],
+  ['include_changes', 'Picture changes'],
+  ['include_cutlist', 'Cut list'],
+]
+
+/** A link's title from what it shares (fork): "VFX, Music cues & Cut list",
+ *  after the cut's name when it's one cut. */
+export function autoLinkTitle(link: Partial<TrackerLink>, cutName?: string | null): string {
+  const on = TAB_NAMES.filter(([k]) => !!link[k]).map(([, n]) => n)
+  const what = on.length === 0 ? 'Trackers' : on.length === 1 ? on[0] : `${on.slice(0, -1).join(', ')} & ${on[on.length - 1]}`
+  return cutName ? `${cutName} · ${what}` : what
 }
