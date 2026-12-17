@@ -10,7 +10,6 @@
  * processing percent once it's up.
  */
 import * as React from 'react'
-import useSWR from 'swr'
 import { useParams } from 'next/navigation'
 import { api } from '@/lib/api'
 import { currentTabId, useUploadStore, visibleFiles } from '@/stores/upload-store'
@@ -71,20 +70,55 @@ export function useRouteProjectId(): string | null {
   return typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id) ? id : null
 }
 
-/** What's uploading or processing in a project now, from any window. */
-export function useProjectUploads(projectId: string | null | undefined) {
-  const { data } = useSWR<SharedUpload[]>(
-    projectId ? `/projects/${projectId}/uploads/active` : null,
-    (k: string) => api.get<SharedUpload[]>(k),
-    {
-      // Every few seconds while something is moving; now and then otherwise,
-      // to notice someone else starting one.
-      refreshInterval: (d) => (d && d.length ? 3000 : 20000),
-      revalidateOnFocus: true,
-      shouldRetryOnError: false,
-    },
+/**
+ * What's uploading or processing in a project now, from any window. One
+ * poll per project however many cards ask (every few seconds while something
+ * is moving, now and then otherwise, to notice someone starting one). Its own
+ * small store rather than SWR: the uploads panel's tests stand SWR in.
+ */
+type Feed = { data: SharedUpload[]; listeners: Set<() => void>; timer: ReturnType<typeof setTimeout> | null }
+const feeds = new Map<string, Feed>()
+const EMPTY: SharedUpload[] = []
+
+function poll(projectId: string) {
+  const feed = feeds.get(projectId)
+  if (!feed || !feed.listeners.size) return
+  api
+    .get<SharedUpload[]>(`/projects/${projectId}/uploads/active`)
+    .then((data) => {
+      feed.data = Array.isArray(data) ? data : EMPTY
+      feed.listeners.forEach((l) => l())
+    })
+    .catch(() => {})
+    .finally(() => {
+      if (!feed.listeners.size) return
+      feed.timer = setTimeout(() => poll(projectId), feed.data.length ? 3000 : 20000)
+    })
+}
+
+function subscribe(projectId: string, listener: () => void) {
+  let feed = feeds.get(projectId)
+  if (!feed) {
+    feed = { data: EMPTY, listeners: new Set(), timer: null }
+    feeds.set(projectId, feed)
+  }
+  feed.listeners.add(listener)
+  if (feed.listeners.size === 1) poll(projectId)
+  return () => {
+    feed!.listeners.delete(listener)
+    if (!feed!.listeners.size && feed!.timer) {
+      clearTimeout(feed!.timer)
+      feed!.timer = null
+    }
+  }
+}
+
+export function useProjectUploads(projectId: string | null | undefined): SharedUpload[] {
+  return React.useSyncExternalStore(
+    React.useCallback((l: () => void) => (projectId ? subscribe(projectId, l) : () => {}), [projectId]),
+    () => (projectId ? feeds.get(projectId)?.data ?? EMPTY : EMPTY),
+    () => EMPTY,
   )
-  return data ?? []
 }
 
 export function secondsLeft(u: SharedUpload): number | null {
