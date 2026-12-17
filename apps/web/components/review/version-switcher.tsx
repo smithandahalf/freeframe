@@ -263,13 +263,16 @@ export function VersionSwitcher({
       const remaining = sorted
         .filter((v) => v.id !== target.id)
         .sort((a, b) => a.version_number - b.version_number)
-      const updatedCurrent = remaining.find((v) => v.id === currentVersion?.id) ?? remaining[0] ?? null
+      // The stack's current version now (fork): the one set as current, else
+      // its newest. The viewer moves to it, whichever version was showing.
+      const newest = remaining[remaining.length - 1] ?? null
+      const updatedCurrent = versionSetAsCurrent(remaining) ?? newest
       if (updatedCurrent) {
         useReviewStore.getState().setCurrentVersion(updatedCurrent)
       }
-      onVersionsChanged?.(remaining[0] ?? null)
-      if (target.id === currentVersion?.id && remaining.length > 0) {
-        onShownVersionDeleted?.(target, remaining[0])
+      onVersionsChanged?.(newest)
+      if (target.id === currentVersion?.id && updatedCurrent) {
+        onShownVersionDeleted?.(target, updatedCurrent)
       }
     } catch (err) {
       setMenuError(err instanceof ApiError ? err.detail : "Could not unstack this version.")

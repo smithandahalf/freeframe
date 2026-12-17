@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (stacking)
+
+- A newer cut stacked onto an older one keeps its AAF as the stack's current one. The stack went by which AAF was imported last, so when the older cut's AAF was the more recent import, the trackers said the newest video had no AAF (and it came back on unstacking).
+- Unstacking from the viewer's version menu moves the viewer to the stack's current version (the one set as current, else the newest), instead of staying put or jumping to the oldest.
 ### Changed (Sound effects)
 
 - Double-click a sound to play it, with autoplay on or off; a single click only picks it when autoplay is off. Play in the right-click menu plays it too.
