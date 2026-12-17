@@ -200,7 +200,7 @@ export function LinkCutListTab({ token }: { token: string }) {
           ticks
           zoomable
           maxHeight="max-h-[38vh] lg:max-h-[calc(100vh-16rem)]"
-          ranges={cuts.map((c, i) => ({ id: String(i), t_in: c.t, t_out: c.t, label: `Cut ${i + 1}${c.clip ? ` · ${c.clip}` : ''}` }))}
+          ranges={cuts.map((c, i) => ({ id: String(i), t_in: c.t, t_out: cuts[i + 1]?.t ?? c.t + 4, label: `Cut ${i + 1}${c.clip ? ` · ${c.clip}` : ''}` }))}
           picked={current === null ? null : String(current)}
           onPick={(id) => goTo(Number(id))}
           info={(t) => {
