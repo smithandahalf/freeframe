@@ -13,6 +13,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Share the transcript.** A **Transcript** tab on tracker links shows the cut's transcript, read only, with the cut playing beside it. Share links have a **Transcript** option under "Include with videos", next to the music cue sheet and VFX list, which adds a Transcript tab beside the video for any video that has one (no AAF needed). On both, the line playing is lit and followed, a line can be clicked to go there, and the words and speakers can be searched.
 - Picking scripts to match against, and removed speakers in the Speakers window, now show what's picked as lit rows rather than checkboxes.
 
+### Added (Cut list)
+
+- Picking a cut in the **Cut list** lights up its clip's stretch on the player's bar, from that cut to the next, as well as putting the playhead on the cut.
+### Fixed (picture changes)
+
+- A clip with Avid's **Resize** (PaintResize) is compared as picture again, not as an overlay. A resize reframes or blows up a clip that still fills the frame, but it was counted as see-through like a picture-in-picture, so resized shots showed up as overlay changes "over the picture".
+- An overlay that moves along with the picture under it, because something earlier in the cut got longer or shorter, is no longer listed as moved.
 ### Added (tracker links)
 
 - **Picture changes and Cut list on a tracker link.** Two new tabs to tick on a link.

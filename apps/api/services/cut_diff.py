@@ -25,8 +25,10 @@ from __future__ import annotations
 from .vfx_pulls import under
 
 #: Effects that let a lower track show through the top clip: a title or a
-#: graphic (they come in as keys), a PIP, a resize, less than full opacity.
-SEE_THROUGH = ("key", "pip", "picture-in-picture", "opacity", "matte", "superimpose", "blend", "3d warp", "resize",
+#: graphic (they come in as keys), a PIP, less than full opacity. Not a
+#: resize (fork): Avid's Resize (PaintResize) is a blow-up or reframe that
+#: still fills the frame, so the clip is the picture.
+SEE_THROUGH = ("key", "pip", "picture-in-picture", "opacity", "matte", "superimpose", "blend", "3d warp",
                "title", "graphic")
 
 
@@ -88,6 +90,22 @@ def compare_cuts(old_pic: list[dict], old_tracks: list[dict], new_pic: list[dict
     """The change list for two cuts: what's seen, then the overlays on it."""
     base = compare(visible(old_pic, old_tracks), visible(new_pic, new_tracks))
     over = compare(overlays(old_pic), overlays(new_pic))
+    # An overlay that moved with the picture under it (fork): everything
+    # before it got longer or shorter, and it rode along. That's no change.
+    rides = base.pop("_pairs", [])
+    over.pop("_pairs", None)
+    kept = []
+    for ch in over["changes"]:
+        if ch["kind"] == "moved" and ch["new"] and ch["old"]:
+            x = ch["new"]["rec_in"]
+            under_it = next((n["rec_in"] - o["rec_in"] for o, n in rides if n["rec_in"] <= x < n["rec_out"]), None)
+            if under_it is not None and under_it == ch["shift"]:
+                over["counts"]["moved"] = over["counts"].get("moved", 1) - 1
+                over["counts"]["unchanged"] = over["counts"].get("unchanged", 0) + 1
+                continue
+        kept.append(ch)
+    over["changes"] = kept
+    over["counts"] = {k: v for k, v in over["counts"].items() if v or k == "unchanged"}
     for ch in over["changes"]:
         ch["overlay"] = True
     changes = sorted(base["changes"] + over["changes"], key=lambda c: (c["at"], bool(c.get("overlay"))))
@@ -255,7 +273,10 @@ def compare(old: list[dict], new: list[dict]) -> dict:
         counts[c["kind"]] = counts.get(c["kind"], 0) + 1
     unchanged = len(new_to_old) - sum(1 for c in changes if c["kind"] in ("trimmed", "moved"))
     return {"changes": changes, "counts": {**counts, "unchanged": unchanged},
-            "events": {"old": len(old), "new": len(new)}}
+            "events": {"old": len(old), "new": len(new)},
+            # Each matched pair (old event, new event): compare_cuts checks
+            # overlays against the picture under them.
+            "_pairs": [(old[i], new[j]) for j, i in new_to_old.items()]}
 
 
 def affected(changes: list[dict], shots_new: list[dict], shots_old: list[dict], cues_new: list[dict]) -> None:
