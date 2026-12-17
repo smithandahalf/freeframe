@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (sharing from the tools)
+
+- **Share as a link** in each tool's Share & export menu: VFX, Music cue sheet, Continuity, ADR, Picture changes, Cut list and Transcript. It makes a read-only tracker link with just that tool for this cut, named for it ("DDD_LP_WIP_v261216 · Cut list"), and copies it. Asking again reuses the same link. Cue sheet, continuity and ADR links play the cut. **Tracker links** beside it opens the page for passwords, editing and more tabs.
+
 ### Added (picture changes)
 
 - **Loop** loops the picked change, with a little lead-in and run-out, in both cuts.

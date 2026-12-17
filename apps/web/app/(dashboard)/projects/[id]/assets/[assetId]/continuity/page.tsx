@@ -10,6 +10,7 @@
  * dialogue; Claude writes the summaries if AI is on. What people type is
  * kept through rebuilds; earlier versions' continuities stay in History.
  */
+import { ShareAsLink } from '@/components/editorial/share-as-link'
 import * as React from 'react'
 import { CutBadge } from '@/components/editorial/cut-badge'
 import Link from 'next/link'
@@ -120,6 +121,7 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
             <div className="flex-1" />
             <PresenceBar people={people} />
             <ToolbarMenu label="Share & export" icon={<Share2 className="h-3.5 w-3.5" />}>
+              {canEdit && <ShareAsLink projectId={projectId} assetId={assetId} cutName={asset?.name} tab="include_continuity" extra={{ allow_cut: true }} />}
               <MenuAction icon={<Printer className="h-4 w-4" />} onClick={() => window.print()}>Print / PDF</MenuAction>
               {history && history.length > 0 && (
                 <>

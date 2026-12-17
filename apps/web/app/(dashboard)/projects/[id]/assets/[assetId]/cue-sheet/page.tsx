@@ -5,6 +5,7 @@
  * it; title, composer, publisher, PRO and licence are kept per piece of music
  * across the project, usage and notes per cue. Export as CSV, or print.
  */
+import { ShareAsLink } from '@/components/editorial/share-as-link'
 import * as React from 'react'
 import { CutBadge } from '@/components/editorial/cut-badge'
 import Link from 'next/link'
@@ -14,7 +15,7 @@ import { ChangeBadge, ChangesSummary, ComparePicker, CutPicker, NewerVideoBanner
 import type { ChangeKind } from '@/lib/edit-history'
 import useSWR from 'swr'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
-import { AlertTriangle, Download, Eye, EyeOff, FileUp, Link2, MoreHorizontal, Play, Printer, ScanLine, Share2 } from 'lucide-react'
+import { AlertTriangle, Download, Eye, EyeOff, FileUp, MoreHorizontal, Play, Printer, ScanLine, Share2 } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import { effectiveProjectRole } from '@/lib/project-role'
 import { useAuthStore } from '@/stores/auth-store'
@@ -206,9 +207,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
           {imp && (
             <ToolbarMenu label="Share & export" icon={<Share2 className="h-3.5 w-3.5" />}>
               {(role === 'owner' || role === 'editor') && (
-                <MenuLink href={`/projects/${projectId}/tracker-links`} icon={<Link2 className="h-4 w-4" />} hint="A link for the music supervisor, live or read-only">
-                  Share trackers
-                </MenuLink>
+                <ShareAsLink projectId={projectId} assetId={assetId} cutName={asset?.name} tab="include_music" extra={{ allow_cut: true }} />
               )}
               <MenuAction icon={<Download className="h-4 w-4" />} onClick={() => downloadCueSheetCsv(asset?.name ?? 'cue-sheet', { import: imp, cues })}>CSV</MenuAction>
               {!cutId && <ExportMenu inline run={(format, thumbs) => exportAsset(assetId, 'music', format, thumbs)} />}

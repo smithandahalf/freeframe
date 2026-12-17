@@ -9,11 +9,13 @@
  * picture cuts there; the quick look (⤢) shows the frames either side and
  * nudges the sync a frame either way for every tracker.
  */
+import { ShareAsLink } from '@/components/editorial/share-as-link'
 import * as React from 'react'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import useSWR from 'swr'
-import { ArrowLeft, Maximize2 } from 'lucide-react'
+import { ArrowLeft, Maximize2, Share2 } from 'lucide-react'
+import { ToolbarMenu } from '@/components/editorial/tracker-toolbar'
 import { api, ApiError } from '@/lib/api'
 import { effectiveProjectRole } from '@/lib/project-role'
 import { useAuthStore } from '@/stores/auth-store'
@@ -163,6 +165,13 @@ export default function SyncPage({ params }: { params: Promise<{ id: string; ass
               aaf={imp?.sequence_name}
               older={!!cutId}
             />
+            {canEdit && !cutId && (
+              <div className="ml-auto">
+                <ToolbarMenu label="Share & export" icon={<Share2 className="h-3.5 w-3.5" />}>
+                  <ShareAsLink projectId={projectId} assetId={assetId} cutName={asset?.name} tab="include_cutlist" />
+                </ToolbarMenu>
+              </div>
+            )}
           </div>
 
           {!imp && !isLoading && (

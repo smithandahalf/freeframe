@@ -6,11 +6,13 @@
  * (search, speakers, editing, scripts, captions). Clicking a line plays the
  * cut there; the line playing follows along.
  */
+import { ShareAsLink } from '@/components/editorial/share-as-link'
 import * as React from 'react'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import useSWR from 'swr'
-import { ArrowLeft } from 'lucide-react'
+import { ArrowLeft, Share2 } from 'lucide-react'
+import { ToolbarMenu } from '@/components/editorial/tracker-toolbar'
 import { api } from '@/lib/api'
 import { effectiveProjectRole } from '@/lib/project-role'
 import { useAuthStore } from '@/stores/auth-store'
@@ -68,6 +70,13 @@ export default function TranscriptPage({ params }: { params: Promise<{ id: strin
           </Link>
           <h1 className="text-lg font-semibold text-text-primary">Transcript</h1>
           <CutBadge projectId={projectId} assetId={assetId} name={asset?.name} href={`/projects/${projectId}/assets/${assetId}`} />
+          {canEdit && (
+            <div className="ml-auto">
+              <ToolbarMenu label="Share & export" icon={<Share2 className="h-3.5 w-3.5" />}>
+                <ShareAsLink projectId={projectId} assetId={assetId} cutName={asset?.name} tab="include_transcript" />
+              </ToolbarMenu>
+            </div>
+          )}
         </div>
         <div className="mt-3 flex min-h-0 flex-1 flex-col gap-3 lg:flex-row">
           <div className="min-w-0 lg:flex-1">
