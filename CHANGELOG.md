@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (Cut list and the quick look)
+
+- **Cut list follows the playhead.** Wherever the player goes, played, clicked or dragged on the bar, the cut it's in is lit on the bar and in the list, and the list scrolls to it. Clicking on the bar plays from the point you clicked, not the cut's first frame.
+- Clicking or dragging on the bar under a player keeps it **playing if it was playing**, from where you let go, and leaves it paused if it was paused. This applies to the Cut list, ADR and the other players with marks.
+- **Music cue sheet quick look:** the cue bar under the picture can be clicked and dragged to scrub, like the bar above it, and now lines up with it exactly.
+
 ### Added (sharing from the tools)
 
 - **Share as a link** in each tool's Share & export menu: VFX, Music cue sheet, Continuity, ADR, Picture changes, Cut list and Transcript. It makes a read-only tracker link with just that tool for this cut, named for it ("DDD_LP_WIP_v261216 · Cut list"), and copies it. Asking again reuses the same link. Cue sheet, continuity and ADR links play the cut. **Tracker links** beside it opens the page for passwords, editing and more tabs.

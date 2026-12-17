@@ -497,8 +497,36 @@ export function ShotPreview({
             const fo = Math.min(b - a - fi, ((section.fadeOut ?? 0) / viewLength) * 100)
             const s1 = (x: number) => Math.max(0, Math.min(100, x))
             return (
-              <div className="px-3 pt-2">
-                <svg viewBox="0 0 100 20" preserveAspectRatio="none" className="block h-6 w-full" aria-label={section.label}>
+              <div className="pt-2">
+                {/* Lined up with the bar above, and scrubs the same way (fork):
+                    click to go there, drag to scrub. */}
+                <svg
+                  viewBox="0 0 100 20"
+                  preserveAspectRatio="none"
+                  className="block h-6 w-full cursor-pointer touch-none"
+                  aria-label={section.label}
+                  onPointerDown={(e) => {
+                    e.currentTarget.setPointerCapture(e.pointerId)
+                    scrubbing.current = true
+                    const r = e.currentTarget.getBoundingClientRect()
+                    const p = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width))
+                    videoRef.current?.pause()
+                    setHover(null)
+                    seekBar(Math.max(0, frameStartAt(viewStart + p * viewLength) + f1 / 2))
+                  }}
+                  onPointerMove={(e) => {
+                    if (!scrubbing.current || !e.buttons) return
+                    const r = e.currentTarget.getBoundingClientRect()
+                    const p = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width))
+                    seekBar(Math.max(0, frameStartAt(viewStart + p * viewLength) + f1 / 2))
+                  }}
+                  onPointerUp={() => {
+                    scrubbing.current = false
+                  }}
+                  onPointerCancel={() => {
+                    scrubbing.current = false
+                  }}
+                >
                   <rect x={0} y={0} width={100} height={20} fill="rgba(255,255,255,0.05)" />
                   <polygon
                     points={`${s1(a)},20 ${s1(a + fi)},2 ${s1(b - fo)},2 ${s1(b)},20`}
@@ -509,7 +537,7 @@ export function ShotPreview({
                   />
                   <line x1={s1(pct(nowFrame))} x2={s1(pct(nowFrame))} y1={0} y2={20} stroke="#fff" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
                 </svg>
-                <p className="mt-0.5 flex flex-wrap gap-x-3 text-[11px] text-text-tertiary">
+                <p className="mt-0.5 flex flex-wrap gap-x-3 px-3 text-[11px] text-text-tertiary">
                   <span>{section.label}</span>
                   {section.fadeIn ? <span>fade in {section.fadeIn.toFixed(1)} s</span> : <span>no fade in</span>}
                   {section.fadeOut ? <span>fade out {section.fadeOut.toFixed(1)} s</span> : <span>no fade out</span>}
