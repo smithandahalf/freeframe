@@ -5,6 +5,7 @@
  * the bar), add it, then fill in who says it and why. Rows pick, highlight
  * and preview like the other trackers (click, ↑/↓, Space).
  */
+import { ShareAsLink } from '@/components/editorial/share-as-link'
 import * as React from 'react'
 import { CutBadge } from '@/components/editorial/cut-badge'
 import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
@@ -176,6 +177,7 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
           <span className="truncate text-sm text-text-tertiary">{lines.length} line{lines.length === 1 ? '' : 's'}</span>
           <span className="flex-1" />
           <ToolbarMenu label="Share & export" icon={<Share2 className="h-3.5 w-3.5" />}>
+            {canEdit && <ShareAsLink projectId={projectId} assetId={assetId} cutName={asset?.name} tab="include_adr" extra={{ allow_cut: true }} />}
             <MenuAction icon={<Download className="h-4 w-4" />} onClick={csv} disabled={!lines.length}>CSV</MenuAction>
             <AvidMarkersButton assetId={assetId} name={asset?.name} />
           </ToolbarMenu>

@@ -6,6 +6,7 @@
  * kept per shot ID for the whole project, so a shot recut in two places, or
  * carried into the next cut, keeps them.
  */
+import { ShareAsLink } from '@/components/editorial/share-as-link'
 import * as React from 'react'
 import { CutBadge } from '@/components/editorial/cut-badge'
 import Link from 'next/link'
@@ -13,7 +14,7 @@ import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
 import { useSearchParams } from 'next/navigation'
 import useSWR from 'swr'
 import * as Popover from '@radix-ui/react-popover'
-import { Columns3, Download, Eye, EyeOff, FileUp, GitCompareArrows, Link2, Play, Plus, Printer, ScanLine, Scissors, Share2, Trash2 } from 'lucide-react'
+import { Columns3, Download, Eye, EyeOff, FileUp, GitCompareArrows, Play, Plus, Printer, ScanLine, Scissors, Share2, Trash2 } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import { effectiveProjectRole } from '@/lib/project-role'
 import { useAuthStore } from '@/stores/auth-store'
@@ -462,9 +463,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
           {imp && (
             <ToolbarMenu label="Share & export" icon={<Share2 className="h-3.5 w-3.5" />}>
               {(role === 'owner' || role === 'editor') && (
-                <MenuLink href={`/projects/${projectId}/tracker-links`} icon={<Link2 className="h-4 w-4" />} hint="A link for vendors, live or read-only">
-                  Share trackers
-                </MenuLink>
+                <ShareAsLink projectId={projectId} assetId={assetId} cutName={asset?.name} tab="include_vfx" />
               )}
               <MenuAction icon={<Download className="h-4 w-4" />} onClick={() => downloadVfxCsv(asset?.name ?? 'vfx', { ...list!, shots })}>CSV</MenuAction>
               {!cutId && <ExportMenu inline run={(format, thumbs) => exportAsset(assetId, 'vfx', format, thumbs)} />}
