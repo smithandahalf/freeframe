@@ -10,7 +10,7 @@ import * as React from 'react'
 import useSWR from 'swr'
 import useSWRInfinite from 'swr/infinite'
 import {
-  AudioLines, Copy, Download, FolderOpen, GripVertical, Pause, Play, RefreshCw, Repeat, Search, Star, X, Volume2, VolumeX, Scissors, Square, ListMusic, Plus, Sparkles,
+  AudioLines, ChevronDown, ChevronRight, Copy, Download, FolderOpen, GripVertical, Pause, Play, RefreshCw, Repeat, Search, Star, X, Volume2, VolumeX, Scissors, Square, ListMusic, Plus, Sparkles,
 } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import { useBreadcrumbStore } from '@/stores/breadcrumb-store'
@@ -70,6 +70,11 @@ export function SfxPanel({ compact = false }: {
   const [picked, setPicked] = React.useState<string[]>([])
   const [sort, setSort] = React.useState<'best' | 'name' | 'length' | 'newest'>('best')
   const [current, setCurrent] = React.useState<SfxItem | null>(null)
+  // The sound a double-click asked to play, and how many times (fork).
+  const [playFor, setPlayFor] = React.useState<{ id: string; n: number } | null>(null)
+  // Sidebar lists folded away (fork), remembered per browser.
+  const [libsOpen, setLibsOpen] = useRemembered('ff-sfx-libraries-open', true)
+  const [catsOpen, setCatsOpen] = useRemembered('ff-sfx-categories-open', true)
 
   const { data: status, mutate: mutateStatus } = useSWR<SfxStatus>('/sfx/status', (k: string) => api.get<SfxStatus>(k), {
     refreshInterval: (s) =>
@@ -317,14 +322,28 @@ export function SfxPanel({ compact = false }: {
             </Facet>
           ))}
           {!collections?.length && <p className="px-2 text-[11px] text-text-tertiary">Playlists of sounds for a scene or a reel. + makes one.</p>}
-          {!!status?.libraries.length && <p className="mb-1 mt-4 px-2 text-[11px] uppercase tracking-wide text-text-tertiary">Libraries</p>}
-          {status?.libraries.map((l) => (
+          {!!status?.libraries.length && (
+            <button type="button" onClick={() => setLibsOpen(!libsOpen)} aria-expanded={libsOpen}
+              className="mb-1 mt-4 flex w-full items-center gap-1 px-2 text-left text-[11px] uppercase tracking-wide text-text-tertiary hover:text-text-primary">
+              {libsOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+              <span className="flex-1">Libraries</span>
+              {!libsOpen && <span className="normal-case">{status.libraries.length}</span>}
+            </button>
+          )}
+          {(libsOpen || !!library) && status?.libraries.filter((l) => libsOpen || l.key === library).map((l) => (
             <Facet key={l.key} on={library === l.key} onClick={() => setLibrary(library === l.key ? null : l.key)} count={l.count}>
               {l.name}
             </Facet>
           ))}
-          {!!status?.categories.length && <p className="mb-1 mt-4 px-2 text-[11px] uppercase tracking-wide text-text-tertiary">Categories</p>}
-          {status?.categories.map((c) =>
+          {!!status?.categories.length && (
+            <button type="button" onClick={() => setCatsOpen(!catsOpen)} aria-expanded={catsOpen}
+              className="mb-1 mt-4 flex w-full items-center gap-1 px-2 text-left text-[11px] uppercase tracking-wide text-text-tertiary hover:text-text-primary">
+              {catsOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+              <span className="flex-1">Categories</span>
+              {!catsOpen && <span className="normal-case">{status.categories.length}</span>}
+            </button>
+          )}
+          {status?.categories.filter((c) => catsOpen || c.name === category).map((c) =>
             status.can_scan ? (
               // Right-click: take a category off (fork), say one a file name
               // or its metadata gave that isn't one.
@@ -555,7 +574,10 @@ export function SfxPanel({ compact = false }: {
                 key={it.id}
                 targets={actOn(it)}
                 collections={collections ?? []}
-                onPlay={() => setCurrent(it)}
+                onPlay={() => {
+                  setCurrent(it)
+                  setPlayFor((p) => ({ id: it.id, n: (p?.n ?? 0) + 1 }))
+                }}
                 onFavorite={(ids, on) => void favoriteIds(ids, on)}
                 onAdd={(id, ids) => void addTo(id, ids)}
                 onNew={(ids) => void newCollection(ids)}
@@ -570,6 +592,10 @@ export function SfxPanel({ compact = false }: {
                 picked={picked.includes(it.id)}
                 group={picked.length > 1 && picked.includes(it.id) ? pickedItems : null}
                 onPick={(e) => pickRow(it, e)}
+                onPlay={() => {
+                  setCurrent(it)
+                  setPlayFor((p) => ({ id: it.id, n: (p?.n ?? 0) + 1 }))
+                }}
                 onFavorite={() => void toggleFavorite(it)}
                 onRemove={collection ? () => void removeFrom(it.id) : undefined}
               />
@@ -589,6 +615,7 @@ export function SfxPanel({ compact = false }: {
         <Player
           key={current.id}
           item={current}
+          playFor={playFor}
           compact={compact}
           scope={compact ? rootRef : null}
           onNext={() => move(1)}
@@ -675,13 +702,15 @@ function dragOut(e: React.DragEvent, item: SfxItem, region?: { start: number; en
   e.dataTransfer.setData(SFX_IDS, JSON.stringify([item.id]))
 }
 
-function Row({ item, active, picked, group, onPick, onFavorite, onRemove, compact }: {
+function Row({ item, active, picked, group, onPick, onPlay, onFavorite, onRemove, compact }: {
   item: SfxItem
   active: boolean
   picked: boolean
   /** Several picked, this among them: a drag takes them all. */
   group: SfxItem[] | null
   onPick: (e: React.MouseEvent) => void
+  /** Double-click (fork): play it, autoplay or not. */
+  onPlay: () => void
   onFavorite: () => void
   /** In a collection: take it out. */
   onRemove?: () => void
@@ -696,6 +725,7 @@ function Row({ item, active, picked, group, onPick, onFavorite, onRemove, compac
       onDragStart={(e) => (group ? dragGroup(e, group) : dragOut(e, item))}
       onPointerDown={(e) => e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && (group ? armDragMany(group, pressed(e)) : armDrag(item, undefined, pressed(e)))}
       onClick={onPick}
+      onDoubleClick={onPlay}
       onKeyDown={(e) => {
         if (e.key === 'Enter') onPick(e as unknown as React.MouseEvent)
       }}
@@ -890,8 +920,10 @@ function NotSetUp() {
 }
 
 /** The sound at the bottom: waveform, play, a selection, pitch, drag out. */
-function Player({ item, onNext, onPrev, onFavorite, compact, scope, extra }: {
+function Player({ item, playFor, onNext, onPrev, onFavorite, compact, scope, extra }: {
   item: SfxItem
+  /** A double-click asked for this sound to play (fork), autoplay or not. */
+  playFor?: { id: string; n: number } | null
   /** More buttons beside Favourite (More like this, Add to collection). */
   extra?: React.ReactNode
   onNext: () => void
@@ -986,6 +1018,14 @@ function Player({ item, onNext, onPrev, onFavorite, compact, scope, extra }: {
       a.pause()
     }
   }, [audioUrl, ext, size])
+
+  // Double-clicked (fork): play from the top, even with autoplay off.
+  const playWanted = playFor && playFor.id === item.id ? playFor.n : 0
+  React.useEffect(() => {
+    const a = audioRef.current
+    if (!a || !playWanted) return
+    void a.play().catch(() => {})
+  }, [playWanted])
 
   React.useEffect(() => {
     const a = audioRef.current
