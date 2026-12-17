@@ -117,6 +117,7 @@ celery_app.conf.update(
         "conform.picture_sync": {"queue": "maintenance"},
         "conform.picture_sync_unchecked": {"queue": "maintenance"},
         "conform.repair_downloads": {"queue": "maintenance"},
+        "continuity.sheet": {"queue": "maintenance"},
         "push.send": {"queue": "email_high"},
         "push.notifications": {"queue": "email_high"},
         "save_transcript": {"queue": "transcoding"},

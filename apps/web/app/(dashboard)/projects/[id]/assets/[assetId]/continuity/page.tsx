@@ -23,6 +23,7 @@ import { effectiveProjectRole } from '@/lib/project-role'
 import { useAuthStore } from '@/stores/auth-store'
 import { Button } from '@/components/ui/button'
 import { ContinuitySummary, ContinuityTable, type Doc, type Row } from '@/components/editorial/continuity-table'
+import { ContinuitySheet } from '@/components/editorial/continuity-sheet'
 import { VfxThumb } from '@/components/editorial/vfx-thumb'
 import { ShotPreview } from '@/components/editorial/shot-preview'
 import { ExportMenu } from '@/components/editorial/export-menu'
@@ -36,7 +37,10 @@ type Member = { user_id: string; role: string }
 export default function ContinuityPage({ params }: { params: Promise<{ id: string; assetId: string }> }) {
   const { id: projectId, assetId } = React.use(params)
   useTrackerCrumbs(projectId)
-  const historyId = useSearchParams().get('history')
+  const search = useSearchParams()
+  const historyId = search.get('history')
+  // The scene sheet (fork) is the continuity; the script-order list stays a view.
+  const scriptView = search.get('view') === 'script' || !!historyId
   const { user, isSuperAdmin } = useAuthStore()
   const { data: members } = useSWR<Member[]>(`/projects/${projectId}/members`, (k: string) => api.get<Member[]>(k))
   const { data: asset } = useSWR<{ name: string }>(`/assets/${assetId}`, (k: string) => api.get<{ name: string }>(k))
@@ -102,6 +106,38 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
     }
   }
 
+
+  const base = `/projects/${projectId}/assets/${assetId}/continuity`
+  const views = (
+    <div className="inline-flex rounded-lg border border-border p-0.5 text-xs print:hidden">
+      <Link href={base} className={cn('rounded-md px-2.5 py-1', !scriptView ? 'bg-bg-hover text-text-primary' : 'text-text-secondary hover:text-text-primary')}>
+        Scenes
+      </Link>
+      <Link href={`${base}?view=script`} className={cn('rounded-md px-2.5 py-1', scriptView ? 'bg-bg-hover text-text-primary' : 'text-text-secondary hover:text-text-primary')}>
+        Script order
+      </Link>
+    </div>
+  )
+
+  if (!scriptView) {
+    return (
+      <div className="absolute inset-0 flex flex-col bg-bg-primary print:static print:block">
+        <div className="mx-auto flex min-h-0 w-full max-w-[1700px] flex-1 flex-col px-4 py-5 sm:px-6 print:block">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-lg font-semibold text-text-primary print:text-black">Continuity</h1>
+            {views}
+            <div className="flex-1" />
+            <PresenceBar people={people} />
+            <Button variant="secondary" size="sm" onClick={() => window.print()} className="print:hidden">
+              <Printer className="mr-1.5 h-3.5 w-3.5" /> Print / PDF
+            </Button>
+          </div>
+          <CutBadge className="mt-1.5" projectId={projectId} assetId={assetId} name={asset?.name} href={viewer} from={base} />
+          <ContinuitySheet projectId={projectId} assetId={assetId} canEdit={canEdit} />
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div className="absolute inset-0 flex flex-col bg-bg-primary print:static print:block">
@@ -177,7 +213,10 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
           )}
         </div>
 
-        <h1 className="text-lg font-semibold text-text-primary print:text-black">Continuity</h1>
+        <div className="flex flex-wrap items-center gap-2">
+          <h1 className="text-lg font-semibold text-text-primary print:text-black">Continuity</h1>
+          {views}
+        </div>
         <CutBadge className="mt-1.5" projectId={projectId} assetId={assetId} name={asset?.name} href={viewer} from={`/projects/${projectId}/assets/${assetId}/continuity`} />
         {doc && <ContinuitySummary doc={doc} />}
         {historyId && <p className="mt-2 text-sm text-amber-300 print:hidden">An earlier version&apos;s continuity: read only.</p>}
