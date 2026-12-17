@@ -13,6 +13,7 @@ import { api } from '@/lib/api'
 import { API_URL } from '@/lib/auth-transport'
 import { timecode } from '@/lib/cue-sheet'
 import { useVideoPlayer } from '@/hooks/use-video-player'
+import { HoverFrame } from '@/components/editorial/hover-frame'
 import { cn } from '@/lib/utils'
 
 export interface TwinSide {
@@ -24,32 +25,69 @@ export interface TwinSide {
   frameOffset: number
 }
 
+/** A stretch of a cut in record frames [in, out); in == out: just a place. */
+export type RecRange = { in: number; out: number } | null
+
 export interface TwinHandle {
-  /** Jump each side to its record frame (null: leave that side), pre-rolled. */
-  go: (oldRec: number | null, newRec: number | null, play?: boolean) => void
+  /** Jump each side to its record frame (null: leave that side), pre-rolled,
+   *  and mark the change's stretch on each side's bar (fork). */
+  go: (oldRec: number | null, newRec: number | null, play?: boolean, ranges?: { old: RecRange; new: RecRange }) => void
 }
 
 type PaneHandle = { video: () => HTMLVideoElement | null }
 
-const Pane = React.forwardRef<PaneHandle, { side: TwinSide; muted: boolean; onToggleMute: () => void; onClick: () => void }>(
-  function Pane({ side, muted, onToggleMute, onClick }, ref) {
+const Pane = React.forwardRef<
+  PaneHandle,
+  {
+    side: TwinSide
+    muted: boolean
+    onToggleMute: () => void
+    onClick: () => void
+    /** The change's stretch in this cut, highlighted on the bar (fork). */
+    range: RecRange
+    /** Every change's place in this cut, faint on the bar. */
+    marks: number[]
+  }
+>(
+  function Pane({ side, muted, onToggleMute, onClick, range, marks }, ref) {
     const path = side.versionId ? `/assets/${side.assetId}/stream?version_id=${side.versionId}` : `/assets/${side.assetId}/stream`
     const { data } = useSWR<{ url: string }>(path, (k: string) => api.get<{ url: string }>(k), { revalidateOnFocus: false })
     const src = data?.url ? (data.url.startsWith('/') ? `${API_URL}${data.url}` : data.url) : null
     const { videoRef } = useVideoPlayer(src, { detached: true })
     const [now, setNow] = React.useState(0)
+    const [dur, setDur] = React.useState(0)
+    const [hover, setHover] = React.useState<{ t: number; pct: number } | null>(null)
+    const dragging = React.useRef(false)
     React.useImperativeHandle(ref, () => ({ video: () => videoRef.current }))
     React.useEffect(() => {
       const v = videoRef.current
       if (!v) return
       const tick = () => setNow(v.currentTime)
+      const meta = () => setDur(Number.isFinite(v.duration) ? v.duration : 0)
       v.addEventListener('timeupdate', tick)
       v.addEventListener('seeked', tick)
+      v.addEventListener('loadedmetadata', meta)
+      v.addEventListener('durationchange', meta)
       return () => {
         v.removeEventListener('timeupdate', tick)
         v.removeEventListener('seeked', tick)
+        v.removeEventListener('loadedmetadata', meta)
+        v.removeEventListener('durationchange', meta)
       }
     }, [videoRef, src])
+    const sec = (rec: number) => (rec - side.startFrame + side.frameOffset) / (side.fps || 24)
+    const pct = (t: number) => (dur ? Math.max(0, Math.min(100, (t / dur) * 100)) : 0)
+    const at = (e: React.PointerEvent<HTMLDivElement>) => {
+      const r = e.currentTarget.getBoundingClientRect()
+      const p = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width))
+      return { p, t: p * dur }
+    }
+    const seek = (t: number) => {
+      const v = videoRef.current
+      if (!v) return
+      v.currentTime = Math.max(0, Math.min(dur || t, t))
+      setNow(v.currentTime)
+    }
     React.useEffect(() => {
       if (videoRef.current) videoRef.current.muted = muted
     }, [videoRef, muted, src])
@@ -71,6 +109,44 @@ const Pane = React.forwardRef<PaneHandle, { side: TwinSide; muted: boolean; onTo
             {muted ? 'Muted' : 'Sound'}
           </button>
         </div>
+        {/* The cut's own bar (fork): the change's stretch highlighted, every
+            change faint, click or drag to go there. */}
+        <div
+          className="relative h-3 cursor-pointer touch-none select-none bg-white/10 before:absolute before:-inset-y-2 before:inset-x-0 before:content-['']"
+          onPointerMove={(e) => {
+            const { p, t } = at(e)
+            if (dragging.current && e.buttons) {
+              seek(t)
+              setHover(null)
+            } else setHover({ t, pct: p * 100 })
+          }}
+          onPointerLeave={() => setHover(null)}
+          onPointerDown={(e) => {
+            e.preventDefault()
+            e.currentTarget.setPointerCapture(e.pointerId)
+            dragging.current = true
+            videoRef.current?.pause()
+            seek(at(e).t)
+          }}
+          onPointerUp={() => { dragging.current = false }}
+          onPointerCancel={() => { dragging.current = false }}
+        >
+          <HoverFrame src={src} time={hover?.t ?? null} pct={hover?.pct ?? 0} fps={side.fps} />
+          {marks.map((m) => (
+            <span key={m} className="pointer-events-none absolute inset-y-0 w-px bg-white/30" style={{ left: `${pct(sec(m))}%` }} />
+          ))}
+          {range && (
+            range.out > range.in ? (
+              <span
+                className="pointer-events-none absolute -inset-y-0.5 rounded-sm bg-amber-400/70 ring-1 ring-amber-300"
+                style={{ left: `${pct(sec(range.in))}%`, width: `${Math.max(0.4, pct(sec(range.out)) - pct(sec(range.in)))}%` }}
+              />
+            ) : (
+              <span className="pointer-events-none absolute -inset-y-1 w-[3px] -translate-x-1/2 bg-amber-400" style={{ left: `${pct(sec(range.in))}%` }} />
+            )
+          )}
+          <span className="pointer-events-none absolute -inset-y-1 w-px bg-white" style={{ left: `${pct(now)}%` }} />
+        </div>
         <div className="flex items-center gap-2 bg-bg-secondary px-2.5 py-1.5 text-xs">
           <span className="min-w-0 flex-1 truncate text-text-secondary" title={side.label}>
             {side.label}
@@ -85,10 +161,11 @@ const Pane = React.forwardRef<PaneHandle, { side: TwinSide; muted: boolean; onTo
   },
 )
 
-export const TwinPlayer = React.forwardRef<TwinHandle, { from: TwinSide; to: TwinSide; preroll?: number }>(function TwinPlayer(
-  { from, to, preroll = 2 },
-  ref,
-) {
+export const TwinPlayer = React.forwardRef<
+  TwinHandle,
+  { from: TwinSide; to: TwinSide; preroll?: number; marks?: { old: number[]; new: number[] } }
+>(function TwinPlayer({ from, to, preroll = 2, marks }, ref) {
+  const [ranges, setRanges] = React.useState<{ old: RecRange; new: RecRange }>({ old: null, new: null })
   const a = React.useRef<PaneHandle>(null)
   const b = React.useRef<PaneHandle>(null)
   const [playing, setPlaying] = React.useState(false)
@@ -119,7 +196,8 @@ export const TwinPlayer = React.forwardRef<TwinHandle, { from: TwinSide; to: Twi
   const toT = (s: TwinSide, rec: number) => Math.max(0, (rec - s.startFrame + s.frameOffset) / (s.fps || 24) - preroll)
 
   React.useImperativeHandle(ref, () => ({
-    go: (oldRec, newRec, start = true) => {
+    go: (oldRec, newRec, start = true, r) => {
+      if (r) setRanges(r)
       const [va, vb] = [a.current?.video(), b.current?.video()]
       if (va && oldRec != null) va.currentTime = toT(from, oldRec)
       if (vb && newRec != null) vb.currentTime = toT(to, newRec)
@@ -146,8 +224,8 @@ export const TwinPlayer = React.forwardRef<TwinHandle, { from: TwinSide; to: Twi
   return (
     <div className="rounded-xl border border-border bg-bg-secondary p-2">
       <div className="flex flex-col gap-2 md:flex-row">
-        <Pane ref={a} side={from} muted={muteA} onToggleMute={() => hear('a')} onClick={() => play(!playing)} />
-        <Pane ref={b} side={to} muted={muteB} onToggleMute={() => hear('b')} onClick={() => play(!playing)} />
+        <Pane ref={a} side={from} muted={muteA} onToggleMute={() => hear('a')} onClick={() => play(!playing)} range={ranges.old} marks={marks?.old ?? []} />
+        <Pane ref={b} side={to} muted={muteB} onToggleMute={() => hear('b')} onClick={() => play(!playing)} range={ranges.new} marks={marks?.new ?? []} />
       </div>
       <div className="mt-2 flex items-center gap-2 px-1 text-xs text-text-tertiary">
         <button
@@ -160,7 +238,7 @@ export const TwinPlayer = React.forwardRef<TwinHandle, { from: TwinSide; to: Twi
         </button>
         <span>
           Sound: <b className="text-text-secondary">{!muteA ? from.label : !muteB ? to.label : 'off'}</b> · Click a change to see it in both cuts ({preroll} s
-          before it). Space plays, ← → step a frame (Shift: 10).
+          before it). Space plays, ← → step a frame (Shift: 10), ↑ ↓ the changes. The change's stretch is lit on each cut's bar.
         </span>
       </div>
     </div>

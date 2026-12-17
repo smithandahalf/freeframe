@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (Picture changes)
+
+- Each cut in Picture changes has its own playbar: the selected change's stretch is lit on both (where it was in the earlier cut, where it is in the later one, or a mark where a shot was added or taken out), every change shows faintly, and the bar can be clicked or dragged, with the picture under the pointer. ↑/↓ move from change to change (landing paused, ready to step with ←/→ or play), and the picked row is now actually highlighted.
+
 ### Fixed (Mac app)
 
 - The quick look in the Mac app (and Safari) no longer plays black. A frame reported from before its jump to the shot set its clock minutes off, so every frame after looked outside the shot and stayed under the cover; the clock is now relearned when it stops fitting, and frames reported mid-jump are skipped.
