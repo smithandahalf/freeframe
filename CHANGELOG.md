@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (Picture changes)
+
+- **Change map** under the two players: both cuts drawn across the whole page, the earlier above the later, with their shots and every change marked on each and joined between them, coloured by what happened (added, removed, replaced, trimmed, moved). Click one to go to it. **Around the change** zooms both to half a minute either side of the picked change, so its stretch is drawn large.
+
 ### Changed (tracker toolbars)
 
 - The trackers share one tidy toolbar: the title and the cut on the left; at most two of the tool's own actions (VFX: Pulls and Picture changes; cue sheet: Fill scenes and Music library); then an **AAF ▾** menu (import a new AAF, tracks, picture sync) and a **Share & export ▾** menu (share trackers, CSV, Excel/FileMaker, Avid markers, print). It stays on one line: on a narrow window the tool's own actions fold into **More ▾** instead of wrapping. The ADR list, picture changes and continuity put their exports in the same Share & export menu.

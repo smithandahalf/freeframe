@@ -19,6 +19,7 @@ import { DIFF_KIND, diffCsv, eventName, srcText, trimText, type CutDiff, type Di
 import { cn } from '@/lib/utils'
 import { MenuAction, ToolbarMenu } from '@/components/editorial/tracker-toolbar'
 import { reorderProps, useColumnOrder } from '@/lib/table-columns'
+import { ChangeMap } from '@/components/editorial/change-map'
 import { TwinPlayer, type TwinHandle, type TwinSide } from '@/components/editorial/twin-player'
 
 type Filter = DiffKind | 'vfx' | 'music' | 'overlay' | 'picture' | null
@@ -212,6 +213,16 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
                   marks={{
                     old: shown.map((c) => c.old?.rec_in ?? c.at - (c.shift || 0)),
                     new: shown.map((c) => c.new?.rec_in ?? c.at),
+                  }}
+                />
+                <ChangeMap
+                  data={data}
+                  shown={shown}
+                  picked={playingAt ? changes[playingAt - 1] ?? null : null}
+                  onPick={(c) => {
+                    const n = changes.indexOf(c) + 1
+                    show(c, n)
+                    document.querySelector(`[data-change-row="${n}"]`)?.scrollIntoView({ block: 'nearest' })
                   }}
                 />
               </div>
