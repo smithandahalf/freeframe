@@ -8,7 +8,7 @@
  */
 import * as React from 'react'
 import useSWR from 'swr'
-import { ChevronLeft, ChevronRight, Info, Pause, Play, Volume2, VolumeX } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Info, Pause, Play, Repeat, Volume2, VolumeX } from 'lucide-react'
 import { api } from '@/lib/api'
 import { API_URL } from '@/lib/auth-transport'
 import { timecode } from '@/lib/cue-sheet'
@@ -42,6 +42,9 @@ export interface TwinHandle {
   /** Put each side on its record frame, paused, with no pre-roll (fork):
    *  scrubbing the change map. */
   scrub: (oldRec: number | null, newRec: number | null) => void
+  /** A stretch marked by hand on each cut (fork), to loop or play old then
+   *  new: no pre-roll. Lands paused at its start. */
+  mark: (ranges: { old: RecRange; new: RecRange }) => void
 }
 
 type PaneHandle = { video: () => HTMLVideoElement | null }
@@ -232,6 +235,11 @@ export const TwinPlayer = React.forwardRef<
 >(function TwinPlayer({ from, to, preroll = 2, marks, onRecs }, ref) {
   const [showInfo, toggleInfo] = useClipInfo()
   const [ranges, setRanges] = React.useState<{ old: RecRange; new: RecRange }>({ old: null, new: null })
+  // A picked change plays with a little either side; a marked stretch, exactly.
+  const [padded, setPadded] = React.useState(true)
+  const [loop, setLoop] = React.useState(false)
+  // Old, then new (fork): the earlier cut with its sound, then the later one.
+  const [ab, setAb] = React.useState<null | 'old' | 'new'>(null)
   const a = React.useRef<PaneHandle>(null)
   const b = React.useRef<PaneHandle>(null)
   const [playing, setPlaying] = React.useState(false)
@@ -247,12 +255,79 @@ export const TwinPlayer = React.forwardRef<
   const both = () => [a.current?.video(), b.current?.video()].filter((v): v is HTMLVideoElement => !!v)
 
   const play = (on: boolean) => {
+    if (!on) setAb(null)
     for (const v of both()) {
       if (on) void v.play().catch(() => {})
       else v.pause()
     }
     setPlaying(on)
   }
+  // Where a side's stretch runs, in seconds of its video.
+  const secOf = (s: TwinSide, rec: number) => Math.max(0, (rec - s.startFrame + s.frameOffset) / (s.fps || 24))
+  const region = (s: TwinSide, r: RecRange): [number, number] | null => {
+    if (!r) return null
+    const before = padded ? preroll : 0
+    const after = padded ? Math.min(preroll, 1) : 0
+    return [Math.max(0, secOf(s, r.in) - before), secOf(s, Math.max(r.out, r.in + 1)) + after]
+  }
+  const hasRange = !!(ranges.old || ranges.new)
+  const startAb = () => {
+    const [va, vb] = [a.current?.video(), b.current?.video()]
+    const ra = region(from, ranges.old)
+    const rb = region(to, ranges.new)
+    if (!va || !vb || !ra || !rb) return
+    va.pause()
+    vb.pause()
+    vb.currentTime = rb[0]
+    va.currentTime = ra[0]
+    setMuteA(false)
+    setMuteB(true)
+    setAb('old')
+    setPlaying(true)
+    void va.play().catch(() => {})
+  }
+  // Loop, and old-then-new, watched every frame while playing (fork). The
+  // latest state is read from a ref, so the loop isn't restarted each render.
+  const watch = React.useRef({ loop, ab, ra: region(from, ranges.old), rb: region(to, ranges.new) })
+  React.useEffect(() => {
+    watch.current = { loop, ab, ra: region(from, ranges.old), rb: region(to, ranges.new) }
+  })
+  React.useEffect(() => {
+    if (!playing) return
+    let raf = 0
+    const tick = () => {
+      const { loop: looping, ab: phase, ra, rb } = watch.current
+      const [va, vb] = [a.current?.video(), b.current?.video()]
+      if (phase && va && vb && ra && rb) {
+        if (phase === 'old' && va.currentTime >= ra[1]) {
+          va.pause()
+          vb.currentTime = rb[0]
+          setMuteA(true)
+          setMuteB(false)
+          setAb('new')
+          void vb.play().catch(() => {})
+        } else if (phase === 'new' && vb.currentTime >= rb[1]) {
+          vb.pause()
+          if (looping) {
+            va.currentTime = ra[0]
+            setMuteA(false)
+            setMuteB(true)
+            setAb('old')
+            void va.play().catch(() => {})
+          } else {
+            setAb(null)
+            setPlaying(false)
+          }
+        }
+      } else if (looping) {
+        if (va && ra && va.currentTime >= ra[1]) va.currentTime = ra[0]
+        if (vb && rb && vb.currentTime >= rb[1]) vb.currentTime = rb[0]
+      }
+      raf = requestAnimationFrame(tick)
+    }
+    raf = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(raf)
+  }, [playing])
   const step = (frames: number) => {
     play(false)
     const [va, vb] = [a.current?.video(), b.current?.video()]
@@ -263,11 +338,23 @@ export const TwinPlayer = React.forwardRef<
 
   React.useImperativeHandle(ref, () => ({
     go: (oldRec, newRec, start = true, r) => {
-      if (r) setRanges(r)
+      setAb(null)
+      if (r) {
+        setRanges(r)
+        setPadded(true)
+      }
       const [va, vb] = [a.current?.video(), b.current?.video()]
       if (va && oldRec != null) va.currentTime = toT(from, oldRec)
       if (vb && newRec != null) vb.currentTime = toT(to, newRec)
       play(start)
+    },
+    mark: (r) => {
+      play(false)
+      setRanges(r)
+      setPadded(false)
+      const [va, vb] = [a.current?.video(), b.current?.video()]
+      if (va && r.old) va.currentTime = secOf(from, r.old.in) + 0.5 / (from.fps || 24)
+      if (vb && r.new) vb.currentTime = secOf(to, r.new.in) + 0.5 / (to.fps || 24)
     },
     scrub: (oldRec, newRec) => {
       play(false)
@@ -308,6 +395,28 @@ export const TwinPlayer = React.forwardRef<
         >
           {playing ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
           {playing ? 'Pause both' : 'Play both'}
+        </button>
+        {/* Loop the change (or the marked stretch), and play the old cut then
+            the new, each with its own sound (fork). */}
+        <button
+          type="button"
+          onClick={() => setLoop((l) => !l)}
+          disabled={!hasRange}
+          aria-pressed={loop}
+          title={hasRange ? 'Loop the change, or the stretch you marked' : 'Pick a change, or mark a stretch on the change map'}
+          className={cn('inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 disabled:opacity-40', loop ? 'bg-accent-muted text-accent' : 'text-text-secondary hover:text-text-primary')}
+        >
+          <Repeat className="h-3.5 w-3.5" /> Loop
+        </button>
+        <button
+          type="button"
+          onClick={() => (ab ? play(false) : startAb())}
+          disabled={!(ranges.old && ranges.new)}
+          title="Play the old cut's stretch with its sound, then the new cut's (over and over with Loop on)"
+          className={cn('inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 disabled:opacity-40', ab ? 'bg-accent-muted text-accent' : 'text-text-secondary hover:text-text-primary')}
+        >
+          {ab ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+          {ab === 'old' ? 'Playing old…' : ab === 'new' ? 'Playing new…' : 'Old, then new'}
         </button>
         {/* A frame back and on, for a phone with no arrow keys. */}
         <button type="button" onClick={() => step(-1)} aria-label="Back a frame" className="rounded-md border border-border p-1 text-text-secondary hover:text-text-primary">

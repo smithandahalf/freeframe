@@ -97,6 +97,7 @@ export function LinkChangesTab({ token }: { token: string }) {
           onPick={(c) => show(c, changes.indexOf(c) + 1)}
           heads={heads}
           onScrub={(o, n) => twin.current?.scrub(o, n)}
+                  onMark={(o, n) => twin.current?.mark({ old: o && { in: o[0], out: o[1] }, new: n && { in: n[0], out: n[1] } })}
         />
       </div>
       {changes.length === 0 ? (

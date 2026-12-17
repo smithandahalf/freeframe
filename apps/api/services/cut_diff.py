@@ -112,7 +112,15 @@ def compare_cuts(old_pic: list[dict], old_tracks: list[dict], new_pic: list[dict
     counts = dict(base["counts"])
     if over["changes"]:
         counts["overlay"] = len(over["changes"])
-    return {"changes": changes, "counts": counts,
+    # Where the same picture is in each cut (fork), to gang the two players:
+    # [new record in, new record out, the old cut's frame showing what the
+    # new cut shows at its record in], one per matched event, in record order.
+    def old_at(o: dict, n: dict) -> int:
+        if o["src_in"] is not None and n["src_in"] is not None and o["speed"] == n["speed"] == 1.0:
+            return o["rec_in"] + (n["src_in"] - o["src_in"])
+        return o["rec_in"]
+    sync = sorted([n["rec_in"], n["rec_out"], old_at(o, n)] for o, n in rides)
+    return {"changes": changes, "counts": counts, "sync": sync,
             "events": {"old": base["events"]["old"], "new": base["events"]["new"],
                        "overlays_old": over["events"]["old"], "overlays_new": over["events"]["new"]}}
 

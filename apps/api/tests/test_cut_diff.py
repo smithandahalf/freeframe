@@ -120,3 +120,16 @@ def test_a_resize_is_the_picture_not_an_overlay():
     out = cd.compare_cuts(pic, tracks, later, tracks)
     assert [c["kind"] for c in out["changes"]] == ["added"]
     assert not any(c.get("overlay") for c in out["changes"])
+
+
+
+def test_sync_says_where_the_same_picture_is_in_each_cut():
+    """Ganging the players (fork): a shot that moved later by 268 frames
+    shows the same picture 268 frames earlier in the old cut."""
+    tracks = [{"name": "V1", "kind": "picture"}]
+    pic = [{"in": 0, "out": 100, "clip": "A", "tape": "A", "src": 1000, "track": "V1", "effects": []},
+           {"in": 100, "out": 200, "clip": "B", "tape": "B", "src": 5000, "track": "V1", "effects": []}]
+    later = [dict(p, **{"in": p["in"] + 268, "out": p["out"] + 268}) for p in pic]
+    later.insert(0, {"in": 0, "out": 268, "clip": "New", "tape": "New", "src": 1, "track": "V1", "effects": []})
+    out = cd.compare_cuts(pic, tracks, later, tracks)
+    assert out["sync"] == [[268, 368, 0], [368, 468, 100]]

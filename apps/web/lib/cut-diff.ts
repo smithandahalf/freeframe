@@ -53,6 +53,9 @@ export interface CutDiff {
     old: { span: number[]; cuts: number[]; shots?: [number, string, number | null, number | null][] }
     new: { span: number[]; cuts: number[]; shots?: [number, string, number | null, number | null][] }
   }
+  /** [new in, new out, old frame at new in] per matched event (fork): where
+   *  the same picture is in each cut, to gang the players. */
+  sync?: [number, number, number][]
 }
 
 export const DIFF_KIND: Record<DiffKind, { label: string; className: string }> = {

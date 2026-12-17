@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (picture changes)
+
+- **Loop** loops the picked change, with a little lead-in and run-out, in both cuts.
+- **Old, then new** plays the earlier cut's stretch with its sound, then the later cut's with its own sound. With Loop on, it goes back and forth until you stop it.
+- **Mark a stretch** of your own on the change map: Shift-drag, or drag with **Mark** on (for touch). It marks the same picture in both cuts, ready to loop or play old then new, exactly as marked.
+- **Gang** on the change map (on by default): scrubbing one cut moves the other to the same picture, matched by the shots both cuts share, so they stay together across the whole cut and not only around a change. Turn it off to move each cut on its own lane. Where the new cut has material the old one doesn't, the old cut holds on the last shot they share.
+
+### Fixed (change map)
+
+- Scrubbing landed a little off where you pointed: the position was measured across the "Earlier/Later" labels as well as the map.
+
 ### Added (transcript)
 
 - **Transcript is a tool of its own** (Tools › Transcript): the cut on one side, its transcript on the other, with everything the viewer's transcript tab does. Clicking a line plays the cut there. The viewer's tab stays as it was.
