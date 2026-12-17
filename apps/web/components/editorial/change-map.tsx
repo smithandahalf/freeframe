@@ -4,9 +4,9 @@
  * The change map (fork): both cuts drawn across the whole page, the earlier
  * one above, the later one below, each with its shots, every change marked on
  * each and joined between them, coloured by what happened (added, removed,
- * replaced, trimmed, moved). Click a change to go to it. "Around the change"
- * zooms both lanes to half a minute either side of the one picked, so its
- * stretch is drawn large.
+ * replaced, trimmed, moved). Click a change to go to it. Zoom draws both
+ * lanes close up (±2 min to ±10 s) around what's in focus: where you
+ * pointed, a marked stretch, the picked change, or the players.
  *
  * Drag along it to scrub (fork): along the earlier cut's lane to move that
  * player, along the later one's to move that one, in the space between to
@@ -30,20 +30,14 @@ const LANE = 26
 const GAP = 46
 const H = LANE * 2 + GAP
 const W = 1000
-/** Seconds either side of the picked change when zoomed. */
-const AROUND = 30
+/** Zoom steps (fork): seconds either side of what's in focus; 0 is the
+ *  whole cut. */
+const HALVES = [0, 120, 60, 30, 10]
+const HALF_LABEL = ['Whole cut', '±2 min', '±1 min', '±30 s', '±10 s']
 
 type Lane = { lo: number; hi: number }
 
-export function ChangeMap({
-  data,
-  shown,
-  picked,
-  onPick,
-  heads,
-  onScrub,
-  onMark,
-}: {
+type MapProps = {
   data: CutDiff
   shown: DiffChange[]
   picked: DiffChange | null
@@ -56,8 +50,39 @@ export function ChangeMap({
   /** A stretch marked on the map (fork): Shift-drag, or drag with Mark on.
    *  [in, out) record frames in each cut it covers. */
   onMark?: (old: [number, number] | null, nu: [number, number] | null) => void
-}) {
-  const [zoom, setZoom] = React.useState(false)
+}
+
+/** Nothing to draw without the cuts' spans (an older server). */
+export function ChangeMap(props: MapProps) {
+  if (!props.data.map) return null
+  return <ChangeMapBody {...props} />
+}
+
+function ChangeMapBody({
+  data,
+  shown,
+  picked,
+  onPick,
+  heads,
+  onScrub,
+  onMark,
+}: MapProps) {
+  // Zoom (fork): a step of HALVES, around (first that applies) where you
+  // pointed (⌘-scroll, pinch, the strip), the stretch you marked, the picked
+  // change, or where the players are.
+  const [level, setLevel] = React.useState(0)
+  const [custom, setCustom] = React.useState<{ old: number | null; new: number } | null>(null)
+  const pinch = React.useRef<{ pts: Map<number, { x: number; y: number }>; d0: number | null }>({ pts: new Map(), d0: null })
+  const wheelAcc = React.useRef(0)
+  const wrapRef = React.useRef<HTMLDivElement>(null)
+  const wheelRef = React.useRef<(e: WheelEvent) => void>(() => {})
+  React.useEffect(() => {
+    const el = wrapRef.current
+    if (!el) return
+    const on = (e: WheelEvent) => wheelRef.current(e)
+    el.addEventListener('wheel', on, { passive: false })
+    return () => el.removeEventListener('wheel', on)
+  }, [])
   // Ganged (fork): moving one cut moves the other to the same picture, by
   // the shots the two share. Off: each lane moves its own cut.
   const [gang, setGang] = React.useState(true)
@@ -71,22 +96,50 @@ export function ChangeMap({
   // While dragging, the lines follow the pointer at once; the players catch up.
   const [dragHead, setDragHead] = React.useState<{ old: number | null; new: number | null } | null>(null)
   const shownHeads = dragHead ? { old: dragHead.old ?? live?.old ?? null, new: dragHead.new ?? live?.new ?? null } : live
-  const map = data.map
-  if (!map) return null
+  const map = data.map!
   const fpsOld = data.from.fps || 24
   const fpsNew = data.to.fps || 24
   const oldAt = (c: DiffChange) => (c.old ? [c.old.rec_in, c.old.rec_out] : [c.at - (c.shift || 0), c.at - (c.shift || 0)])
   const newAt = (c: DiffChange) => (c.new ? [c.new.rec_in, c.new.rec_out] : [c.at, c.at])
 
   const whole = (span: number[]): Lane => ({ lo: span[0], hi: Math.max(span[0] + 1, span[1]) })
-  const around = (range: number[], fps: number, span: number[]): Lane => {
-    const mid = (range[0] + range[1]) / 2
-    const half = Math.max(AROUND * fps, (range[1] - range[0]) * 0.75)
-    return { lo: Math.max(span[0], mid - half), hi: Math.min(span[1], mid + half) }
+  const sync = data.sync
+  const canGang = !!sync?.length
+  const ganged = gang && canGang
+  const mid = (r: number[]) => (r[0] + r[1]) / 2
+  const zoomed = level > 0
+  let laneOld = whole(map.old.span)
+  let laneNew = whole(map.new.span)
+  if (zoomed) {
+    const hOld = HALVES[level] * fpsOld
+    const hNew = HALVES[level] * fpsNew
+    let cNew: number
+    let cOld: number
+    let fitOld = 0
+    let fitNew = 0
+    if (custom) {
+      cNew = custom.new
+      cOld = custom.old ?? (ganged ? newToOld(sync, cNew) ?? cNew : map.old.span[0] + ((cNew - map.new.span[0]) / Math.max(1, map.new.span[1] - map.new.span[0])) * (map.old.span[1] - map.old.span[0]))
+    } else if (marked && (marked.new || marked.old)) {
+      cNew = marked.new ? mid(marked.new) : ganged ? oldToNew(sync, mid(marked.old!)) ?? map.new.span[0] : map.new.span[0]
+      cOld = marked.old ? mid(marked.old) : ganged ? newToOld(sync, cNew) ?? map.old.span[0] : map.old.span[0]
+      fitNew = marked.new ? (marked.new[1] - marked.new[0]) * 0.6 : 0
+      fitOld = marked.old ? (marked.old[1] - marked.old[0]) * 0.6 : 0
+    } else if (picked) {
+      cNew = mid(newAt(picked))
+      cOld = mid(oldAt(picked))
+      fitNew = (newAt(picked)[1] - newAt(picked)[0]) * 0.75
+      fitOld = (oldAt(picked)[1] - oldAt(picked)[0]) * 0.75
+    } else {
+      // Where the players are, a page at a time so the map isn't always moving.
+      const page = (f: number, span: number[], h: number) => span[0] + Math.floor((f - span[0]) / (2 * h)) * 2 * h + h
+      cNew = page(live?.new ?? map.new.span[0], map.new.span, hNew)
+      cOld = ganged ? newToOld(sync, cNew) ?? map.old.span[0] : page(live?.old ?? map.old.span[0], map.old.span, hOld)
+    }
+    const lane = (c: number, h: number, span: number[]): Lane => ({ lo: Math.max(span[0], c - h), hi: Math.min(span[1], c + h) })
+    laneOld = lane(cOld, Math.max(hOld, fitOld), map.old.span)
+    laneNew = lane(cNew, Math.max(hNew, fitNew), map.new.span)
   }
-  const zoomed = zoom && picked
-  const laneOld = zoomed ? around(oldAt(picked), fpsOld, map.old.span) : whole(map.old.span)
-  const laneNew = zoomed ? around(newAt(picked), fpsNew, map.new.span) : whole(map.new.span)
   const x = (f: number, l: Lane) => ((f - l.lo) / (l.hi - l.lo)) * W
   const inView = (r: number[], l: Lane) => r[1] >= l.lo && r[0] <= l.hi
 
@@ -101,12 +154,9 @@ export function ChangeMap({
   const yNew = LANE + GAP
   const minW = zoomed ? 2 : 1.5
 
-  const sync = data.sync
-  const canGang = !!sync?.length
-  const ganged = gang && canGang
   // The frame under the pointer in each cut it reaches (the picture itself:
   // the labels beside it don't count).
-  const framesAt = (e: React.PointerEvent) => {
+  const framesAt = (e: { clientX: number; clientY: number }) => {
     const r = svgRef.current?.getBoundingClientRect()
     if (!r) return { old: null, new: null }
     const fx = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width))
@@ -132,8 +182,36 @@ export function ChangeMap({
       a === null || b === null ? null : [Math.min(a, b), Math.max(a, b) + 1]
     const next = { old: span(from.old, f.old), new: span(from.new, f.new) }
     setMarked(next)
+    setCustom(null)
     return next
   }
+  // Zoom in or out at a point on the map (fork): ⌘-scroll, a pinch.
+  const zoomAt = (clientX: number, dir: 1 | -1) => {
+    const r = svgRef.current?.getBoundingClientRect()
+    if (!r) return
+    const fx = Math.max(0, Math.min(1, (clientX - r.left) / r.width))
+    const n = Math.round(laneNew.lo + fx * (laneNew.hi - laneNew.lo))
+    const o = ganged ? newToOld(sync, n) : Math.round(laneOld.lo + fx * (laneOld.hi - laneOld.lo))
+    setCustom({ new: n, old: o })
+    setLevel((l) => (dir > 0 ? (l === 0 ? 2 : Math.min(HALVES.length - 1, l + 1)) : Math.max(0, l - 1)))
+  }
+  // Pan with the strip under a zoomed map.
+  const panTo = (e: React.PointerEvent<HTMLDivElement>) => {
+    const r = e.currentTarget.getBoundingClientRect()
+    const fx = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width))
+    const n = Math.round(map.new.span[0] + fx * (map.new.span[1] - map.new.span[0]))
+    setCustom({ new: n, old: ganged ? newToOld(sync, n) : null })
+  }
+  React.useEffect(() => {
+    wheelRef.current = (e: WheelEvent) => {
+      if (!(e.metaKey || e.ctrlKey)) return
+      e.preventDefault()
+      wheelAcc.current += e.deltaY
+      if (Math.abs(wheelAcc.current) < 40) return
+      zoomAt(e.clientX, wheelAcc.current < 0 ? 1 : -1)
+      wheelAcc.current = 0
+    }
+  })
   const head = (f: number | null | undefined, l: Lane, y: number) =>
     f == null || f < l.lo || f > l.hi ? null : (
       <line x1={x(f, l)} x2={x(f, l)} y1={y - 3} y2={y + LANE + 3} stroke="#fff" strokeWidth={2} vectorEffect="non-scaling-stroke" pointerEvents="none" />
@@ -173,28 +251,54 @@ export function ChangeMap({
             Mark
           </button>
         )}
-        <div className="inline-flex rounded-md border border-border p-0.5">
-          <button type="button" onClick={() => setZoom(false)} className={cn('rounded px-2 py-0.5', !zoom ? 'bg-bg-hover text-text-primary' : 'hover:text-text-primary')}>
+        <div className="inline-flex items-center rounded-md border border-border p-0.5">
+          <button type="button" onClick={() => { setLevel(0); setCustom(null) }} className={cn('rounded px-2 py-0.5', !zoomed ? 'bg-bg-hover text-text-primary' : 'hover:text-text-primary')}>
             Whole cut
           </button>
-          <button
-            type="button"
-            disabled={!picked}
-            onClick={() => setZoom(true)}
-            title={picked ? `${AROUND} s either side of the picked change` : 'Pick a change first'}
-            className={cn('rounded px-2 py-0.5 disabled:opacity-40', zoom ? 'bg-bg-hover text-text-primary' : 'hover:text-text-primary')}
+          <button type="button" onClick={() => setLevel((l) => Math.max(0, l - 1))} disabled={!zoomed} aria-label="Zoom out" className="rounded px-1.5 py-0.5 hover:text-text-primary disabled:opacity-40">
+            −
+          </button>
+          <span
+            className={cn('min-w-[3.5rem] px-1 text-center', zoomed && 'text-text-primary')}
+            title="Zoomed around where you pointed, the stretch you marked, the picked change, or where the players are. ⌘-scroll or pinch on the map to zoom there."
           >
-            Around the change
+            {zoomed ? HALF_LABEL[level] : 'Zoom'}
+          </span>
+          <button type="button" onClick={() => setLevel((l) => (l === 0 ? 3 : Math.min(HALVES.length - 1, l + 1)))} disabled={level >= HALVES.length - 1} aria-label="Zoom in" className="rounded px-1.5 py-0.5 hover:text-text-primary disabled:opacity-40">
+            +
           </button>
         </div>
       </div>
       <div
+        ref={wrapRef}
         className={cn('flex gap-2', onScrub && 'touch-none select-none')}
         onPointerDown={(e) => {
+          // Two fingers: a pinch, not a scrub.
+          if (e.pointerType === 'touch') {
+            pinch.current.pts.set(e.pointerId, { x: e.clientX, y: e.clientY })
+            if (pinch.current.pts.size === 2) {
+              const [a, b] = [...pinch.current.pts.values()]
+              pinch.current.d0 = Math.hypot(a.x - b.x, a.y - b.y)
+              press.current = null
+              setDragHead(null)
+              return
+            }
+          }
           const marking = !!onMark && (markMode || e.shiftKey)
           press.current = { x: e.clientX, y: e.clientY, moved: false, marking, from: marking ? framesAt(e) : null }
         }}
         onPointerMove={(e) => {
+          if (pinch.current.pts.has(e.pointerId)) pinch.current.pts.set(e.pointerId, { x: e.clientX, y: e.clientY })
+          if (pinch.current.pts.size >= 2 && pinch.current.d0) {
+            const [a, b] = [...pinch.current.pts.values()]
+            const d = Math.hypot(a.x - b.x, a.y - b.y)
+            const ratio = d / pinch.current.d0
+            if (ratio > 1.3 || ratio < 0.77) {
+              zoomAt((a.x + b.x) / 2, ratio > 1 ? 1 : -1)
+              pinch.current.d0 = d
+            }
+            return
+          }
           const p = press.current
           if (!p || !e.buttons || !(onScrub || p.marking)) return
           if (!p.moved && Math.hypot(e.clientX - p.x, e.clientY - p.y) < 4) return
@@ -206,6 +310,8 @@ export function ChangeMap({
           else scrubAt(e)
         }}
         onPointerUp={(e) => {
+          pinch.current.pts.delete(e.pointerId)
+          if (pinch.current.pts.size < 2) pinch.current.d0 = null
           const p = press.current
           press.current = null
           if (p?.marking && p.moved && p.from) {
@@ -217,7 +323,9 @@ export function ChangeMap({
           }
           setDragHead(null)
         }}
-        onPointerCancel={() => {
+        onPointerCancel={(e) => {
+          pinch.current.pts.delete(e.pointerId)
+          if (pinch.current.pts.size < 2) pinch.current.d0 = null
           press.current = null
           setDragHead(null)
         }}
@@ -243,7 +351,7 @@ export function ChangeMap({
             const nx0 = x(n[0], laneNew)
             const nx1 = Math.max(nx0 + minW, x(n[1], laneNew))
             return (
-              <g key={i} data-change="" onClick={() => { setMarked(null); onPick(c) }} className="cursor-pointer" opacity={picked && !on ? 0.55 : 1}>
+              <g key={i} data-change="" onClick={() => { setMarked(null); setCustom(null); onPick(c) }} className="cursor-pointer" opacity={picked && !on ? 0.55 : 1}>
                 <title>{`${c.kind}${c.new?.clip ? ` · ${c.new.clip}` : c.old?.clip ? ` · ${c.old.clip}` : ''}`}</title>
                 <polygon
                   points={`${ox0},${yOld + LANE} ${ox1},${yOld + LANE} ${nx1},${yNew} ${nx0},${yNew}`}
@@ -276,6 +384,31 @@ export function ChangeMap({
           {head(shownHeads?.new, laneNew, yNew)}
         </svg>
       </div>
+      {/* Where the zoomed map is in the whole cut: drag to pan. */}
+      {zoomed && (
+        <div className="mt-1.5 flex gap-2">
+          <div className="w-14 shrink-0" />
+          <div
+            className="relative h-2 flex-1 cursor-pointer touch-none rounded-full bg-white/5"
+            title="Drag to move along the cut"
+            onPointerDown={(e) => {
+              e.currentTarget.setPointerCapture(e.pointerId)
+              panTo(e)
+            }}
+            onPointerMove={(e) => {
+              if (e.buttons) panTo(e)
+            }}
+          >
+            <div
+              className="pointer-events-none absolute inset-y-0 rounded-full bg-white/30"
+              style={{
+                left: `${((laneNew.lo - map.new.span[0]) / Math.max(1, map.new.span[1] - map.new.span[0])) * 100}%`,
+                width: `${Math.max(1, ((laneNew.hi - laneNew.lo) / Math.max(1, map.new.span[1] - map.new.span[0])) * 100)}%`,
+              }}
+            />
+          </div>
+        </div>
+      )}
     </div>
   )
 }
