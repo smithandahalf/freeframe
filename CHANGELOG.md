@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (Continuity)
+
+- The scene sheet has the cut playing on top, each row's start marked on its bar. Click a row (or a mark) to go to it; ↑/↓ move row to row, ←/→ step a frame, Space plays. Rows are picked like files (click, ⌘/Ctrl-click, Shift-click) instead of with checkboxes, and right-click offers Combine with the previous or next scene, Combine the picked rows, Split at a shot, Describe again and Quick look.
+
 ### Fixed (Mac app)
 
 - The quick look in the Mac app (and Safari) no longer plays black. A frame reported from before its jump to the shot set its clock minutes off, so every frame after looked outside the shot and stayed under the cover; the clock is now relearned when it stops fitting, and frames reported mid-jump are skipped.

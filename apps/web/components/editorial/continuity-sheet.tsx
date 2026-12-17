@@ -12,6 +12,8 @@ import * as React from 'react'
 import useSWR from 'swr'
 import * as Popover from '@radix-ui/react-popover'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
+import * as ContextMenu from '@radix-ui/react-context-menu'
+import { MarkPlayer, type MarkPlayerHandle } from '@/components/editorial/mark-player'
 import {
   ChevronDown, ChevronRight, Download, GripVertical, Loader2, MoreHorizontal, Play, Plus, Sparkles, Square, X,
 } from 'lucide-react'
@@ -99,7 +101,10 @@ export function ContinuitySheet({
   // What's on screen while it's being typed and saved; the server's otherwise.
   const [draft, setDraft] = React.useState<SheetRow[] | null>(null)
   const [error, setError] = React.useState<string | null>(null)
+  // Rows picked like files in a list (fork): click, ⌘/Ctrl-click, Shift-click.
   const [picked, setPicked] = React.useState<string[]>([])
+  const anchor = React.useRef<string | null>(null)
+  const playerRef = React.useRef<MarkPlayerHandle>(null)
   const [open, setOpen] = React.useState<string | null>(null)
   const [look, setLook] = React.useState<SheetRow | null>(null)
   const [dragId, setDragId] = React.useState<string | null>(null)
@@ -189,6 +194,82 @@ export function ContinuitySheet({
     save(next)
   }
 
+  // Several rows into one (fork): the picked rows, when they follow each
+  // other in the cut; the first keeps its cells, the rest add theirs.
+  const mergeRows = (ids: string[]) => {
+    const t = byTime(rows)
+    const idx = ids.map((id) => t.findIndex((r) => r.id === id)).filter((i) => i >= 0).sort((a, b) => a - b)
+    if (idx.length < 2) return
+    if (idx[idx.length - 1] - idx[0] !== idx.length - 1) {
+      setError('Only rows that follow each other in the cut can be combined.')
+      return
+    }
+    const group = idx.map((i) => t[i])
+    const first = group[0]
+    const joined: SheetRow = {
+      ...first,
+      end: group[group.length - 1].end,
+      characters: Array.from(new Set(group.flatMap((r) => r.characters))),
+      notes: group.map((r) => r.notes).filter(Boolean).join('\n'),
+      description: first.description || group.find((r) => r.description)?.description || '',
+    }
+    const gone = new Set(group.slice(1).map((r) => r.id))
+    save(rows.filter((r) => !gone.has(r.id)).map((r) => (r.id === first.id ? joined : r)))
+    setPicked([first.id])
+  }
+  const goToRow = (r: SheetRow) => playerRef.current?.seek(r.start + 0.5 / (sheet?.timeline?.fps || 24))
+  const pick = (r: SheetRow, e: React.MouseEvent) => {
+    if (e.metaKey || e.ctrlKey) {
+      setPicked((p) => (p.includes(r.id) ? p.filter((x) => x !== r.id) : [...p, r.id]))
+      anchor.current = r.id
+      return
+    }
+    if (e.shiftKey && anchor.current) {
+      const a = rows.findIndex((x) => x.id === anchor.current)
+      const b = rows.findIndex((x) => x.id === r.id)
+      if (a >= 0 && b >= 0) {
+        setPicked(rows.slice(Math.min(a, b), Math.max(a, b) + 1).map((x) => x.id))
+        return
+      }
+    }
+    setPicked([r.id])
+    anchor.current = r.id
+    goToRow(r)
+  }
+  // ↑/↓ from row to row, as in the sync checker: unless typing in a cell.
+  const moveRef = React.useRef<(by: number) => void>(() => {})
+  React.useEffect(() => {
+    moveRef.current = (by: number) => {
+      if (!rows.length) return
+      const i = picked.length ? rows.findIndex((r) => r.id === picked[picked.length - 1]) : -1
+      const j = i < 0 ? 0 : Math.max(0, Math.min(rows.length - 1, i + by))
+      const r = rows[j]
+      setPicked([r.id])
+      anchor.current = r.id
+      goToRow(r)
+      requestAnimationFrame(() => document.getElementById(`crow-${r.id}`)?.scrollIntoView({ block: 'nearest' }))
+    }
+  })
+  React.useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return
+      if (e.metaKey || e.ctrlKey || e.altKey) return
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault()
+        moveRef.current(e.key === 'ArrowDown' ? 1 : -1)
+      } else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+        e.preventDefault()
+        playerRef.current?.step(e.key === 'ArrowRight' ? 1 : -1)
+      } else if (e.key === ' ') {
+        e.preventDefault()
+        playerRef.current?.toggle()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
   const exportCsv = () => {
     if (!sheet) return
     const q = (v: string) => `"${v.replace(/"/g, '""')}"`
@@ -271,22 +352,37 @@ export function ContinuitySheet({
       </div>
       {(error || job.error) && <p className="mt-1.5 text-xs text-status-error">{error || job.error}</p>}
 
-      {/* The cut as a bar: each row's stretch. Click to go to it. */}
-      {rows.length > 0 && total > 0 && (
-        <div className="mt-3 flex h-5 w-full overflow-hidden rounded bg-bg-tertiary print:hidden" aria-label="Rows along the cut">
-          {timeOrder.map((r, i) => (
-            <button
-              key={r.id}
-              type="button"
-              title={`${r.number ? `Sc. ${r.number} · ` : ''}${r.location || 'Row'} · ${length(r.end - r.start)}`}
-              onClick={() => document.getElementById(`crow-${r.id}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' })}
-              style={{ width: `${((r.end - r.start) / total) * 100}%` }}
-              className={cn('h-full border-r border-bg-primary text-[9px] text-white hover:brightness-125',
-                picked.includes(r.id) ? 'bg-amber-500' : i % 2 ? 'bg-accent' : 'bg-accent-hover')}
-            >
-              <span className="block truncate px-0.5">{r.number}</span>
-            </button>
-          ))}
+      {/* The cut, live (fork): each row's start marked on its bar; click a
+          mark or a row to go there. */}
+      {sheet.version_id && (
+        <div className="mt-3 print:hidden">
+          <MarkPlayer
+            ref={playerRef}
+            assetId={assetId}
+            versionId={sheet.version_id}
+            fps={sheet.timeline?.fps || 24}
+            tc={(t) => tc(t, sheet)}
+            marks={{ in: null, out: null }}
+            onMarks={() => {}}
+            noMarks
+            ticks
+            ranges={timeOrder.map((r) => ({
+              id: r.id,
+              t_in: r.start,
+              t_out: r.start,
+              label: `${r.number ? `Sc. ${r.number} · ` : ''}${r.location || 'Row'} · ${length(r.end - r.start)}`,
+            }))}
+            picked={picked[picked.length - 1] ?? null}
+            onPick={(id) => {
+              const r = rows.find((x) => x.id === id)
+              if (!r) return
+              setPicked([id])
+              anchor.current = id
+              goToRow(r)
+              document.getElementById(`crow-${id}`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+            }}
+            action={<span className="text-[11px] text-text-tertiary">↑/↓ row to row · ←/→ a frame · Space play · right-click a row to combine</span>}
+          />
         </div>
       )}
 
@@ -326,7 +422,22 @@ export function ContinuitySheet({
                 const after = timeOrder[timeOrder.findIndex((x) => x.id === r.id) + 1]
                 return (
                   <React.Fragment key={r.id}>
+                    <ContextMenu.Root
+                      onOpenChange={(o) => {
+                        // Right-click a row that isn't picked: it alone is.
+                        if (o && !picked.includes(r.id)) {
+                          setPicked([r.id])
+                          anchor.current = r.id
+                        }
+                      }}
+                    >
+                    <ContextMenu.Trigger asChild>
                     <tr
+                      onClick={(e) => {
+                        const t = e.target as HTMLElement
+                        if (t.closest('input, textarea, select, button, [role="button"], a')) return
+                        pick(r, e)
+                      }}
                       id={`crow-${r.id}`}
                       onDragOver={(e) => dragId && e.preventDefault()}
                       onDrop={(e) => {
@@ -334,7 +445,7 @@ export function ContinuitySheet({
                         if (dragId) reorder(dragId, r.id)
                         setDragId(null)
                       }}
-                      className={cn('border-t border-border align-top', picked.includes(r.id) && 'bg-accent-muted', dragId === r.id && 'opacity-50')}
+                      className={cn('cursor-default border-t border-border align-top', picked.includes(r.id) && 'bg-accent-muted', dragId === r.id && 'opacity-50')}
                     >
                       <td className="px-1 py-2 print:hidden">
                         {canEdit && (
@@ -350,15 +461,7 @@ export function ContinuitySheet({
                         )}
                       </td>
                       <td className="px-1 py-2 text-xs text-text-tertiary">
-                        <label className="flex flex-col items-center gap-1">
-                          <input
-                            type="checkbox"
-                            className="accent-[var(--accent)] print:hidden"
-                            checked={picked.includes(r.id)}
-                            onChange={(e) => setPicked((p) => (e.target.checked ? [...p, r.id] : p.filter((x) => x !== r.id)))}
-                          />
-                          {i + 1}
-                        </label>
+                        {i + 1}
                       </td>
                       <td className="px-1 py-2">
                         <button type="button" onClick={() => setLook(r)} className="group relative block h-14 w-24" title="Play the scene">
@@ -424,6 +527,48 @@ export function ContinuitySheet({
                         )}
                       </td>
                     </tr>
+                    </ContextMenu.Trigger>
+                    {canEdit && (
+                      <ContextMenu.Portal>
+                        <ContextMenu.Content className="z-50 min-w-[230px] rounded-lg border border-border bg-bg-elevated p-1 text-sm shadow-xl">
+                          {picked.length > 1 && picked.includes(r.id) && (
+                            <ContextMenu.Item onSelect={() => mergeRows(picked)} className="cursor-pointer rounded px-2 py-1.5 outline-none data-[highlighted]:bg-bg-hover">
+                              Combine the {picked.length} picked rows
+                            </ContextMenu.Item>
+                          )}
+                          {timeOrder[0]?.id !== r.id && (
+                            <ContextMenu.Item
+                              onSelect={() => mergeNext(timeOrder[timeOrder.findIndex((x) => x.id === r.id) - 1].id)}
+                              className="cursor-pointer rounded px-2 py-1.5 outline-none data-[highlighted]:bg-bg-hover"
+                            >
+                              Combine with the previous scene
+                            </ContextMenu.Item>
+                          )}
+                          {after && (
+                            <ContextMenu.Item onSelect={() => mergeNext(r.id)} className="cursor-pointer rounded px-2 py-1.5 outline-none data-[highlighted]:bg-bg-hover">
+                              Combine with the next scene
+                            </ContextMenu.Item>
+                          )}
+                          {shots.length > 1 && (
+                            <ContextMenu.Item onSelect={() => setOpen(r.id)} className="cursor-pointer rounded px-2 py-1.5 outline-none data-[highlighted]:bg-bg-hover">
+                              Split at a shot…
+                            </ContextMenu.Item>
+                          )}
+                          {sheet.ai && (
+                            <ContextMenu.Item
+                              onSelect={() => void run('describe', { ids: picked.includes(r.id) ? picked : [r.id], force: true })}
+                              className="cursor-pointer rounded px-2 py-1.5 outline-none data-[highlighted]:bg-bg-hover"
+                            >
+                              Describe {picked.length > 1 && picked.includes(r.id) ? `${picked.length} rows` : 'this row'} again with Claude
+                            </ContextMenu.Item>
+                          )}
+                          <ContextMenu.Item onSelect={() => setLook(r)} className="cursor-pointer rounded px-2 py-1.5 outline-none data-[highlighted]:bg-bg-hover">
+                            Quick look
+                          </ContextMenu.Item>
+                        </ContextMenu.Content>
+                      </ContextMenu.Portal>
+                    )}
+                    </ContextMenu.Root>
                     {isOpen && (
                       <tr className="bg-bg-secondary print:hidden">
                         <td />
@@ -477,7 +622,7 @@ export function ContinuitySheet({
       )}
       <p className="mt-2 text-xs text-text-tertiary print:hidden">
         Everything can be typed over; what you type is kept when Claude describes again. Cells filled by Claude are marked
-        <Sparkles className="mx-1 inline h-3 w-3 text-accent" />. Drag rows by their handle to reorder.
+        <Sparkles className="mx-1 inline h-3 w-3 text-accent" />. Click a row to go to it; ⌘/Ctrl- or Shift-click to pick several; right-click to combine. Drag rows by their handle to reorder.
       </p>
       {look && sheet.version_id && (
         <ShotPreview
