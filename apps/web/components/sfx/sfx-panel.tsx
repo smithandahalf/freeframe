@@ -491,8 +491,9 @@ export function SfxPanel({ compact = false, initialQuery = '' }: {
             </select>
             <span className="text-xs text-text-tertiary">{total.toLocaleString()} sounds</span>
             {!compact && <DockButton name="sfx" />}
-            {compact && (
-              <div className="flex w-full items-center gap-1.5">
+            {/* Docked, or on a phone where the side list is hidden. */}
+            {(
+              <div className={cn('flex w-full items-center gap-1.5', !compact && 'md:hidden')}>
                 <select
                   aria-label="Library"
                   value={favorites ? '__fav__' : library ?? ''}
@@ -525,7 +526,7 @@ export function SfxPanel({ compact = false, initialQuery = '' }: {
           </div>
 
           {like && (
-            <div className="flex items-center gap-2 border-b border-border bg-accent/10 px-4 py-1.5 text-xs text-text-secondary">
+            <div className="flex items-center gap-2 border-b border-border bg-accent-muted px-4 py-1.5 text-xs text-text-secondary">
               <Sparkles className="h-3.5 w-3.5 text-accent" />
               More like <span className="truncate font-medium text-text-primary">{like.description || like.name}</span>
               <span className="flex-1" />

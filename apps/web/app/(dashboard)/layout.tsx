@@ -66,7 +66,8 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
   // Global keyboard shortcut for command palette
   React.useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
-      if ((e.metaKey || e.ctrlKey) && e.key === "k") {
+      // In a project ⌘K is Search everywhere's (components/layout/search-everywhere).
+      if ((e.metaKey || e.ctrlKey) && e.key === "k" && !/^\/projects\/[^/]+/.test(window.location.pathname)) {
         e.preventDefault();
         setCommandOpen((prev) => !prev);
       }
@@ -105,7 +106,13 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
           !isSettings && !isAssetViewer && "max-md:pb-[calc(3.5rem+env(safe-area-inset-bottom))]",
         )}
       >
-        {!isAssetViewer && !isSettings && <Header onSearchOpen={() => setCommandOpen(true)} />}
+        {!isAssetViewer && !isSettings && <Header
+            onSearchOpen={() =>
+              /^\/projects\/[^/]+/.test(pathname)
+                ? window.dispatchEvent(new Event("ff:search-everywhere"))
+                : setCommandOpen(true)
+            }
+          />}
         {!isAssetViewer && <UpdateBanner />}
         <ChatLive />
         <Dock />

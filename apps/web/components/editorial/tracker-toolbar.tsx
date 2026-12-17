@@ -36,12 +36,13 @@ export function TrackerToolbar({
   className?: string
 }) {
   return (
-    <div className={cn('mb-1.5 flex min-w-0 flex-nowrap items-center gap-2 print:hidden', className)}>
-      <h1 className="inline-flex min-w-0 shrink items-center gap-2 truncate text-lg font-semibold text-text-primary">
+    // On a phone the title takes its own line, and the rest fits the second.
+    <div className={cn('mb-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5 sm:flex-nowrap print:hidden', className)}>
+      <h1 className="inline-flex min-w-0 shrink items-center gap-2 truncate text-lg font-semibold text-text-primary max-sm:basis-full">
         {icon}
         <span className="truncate">{title}</span>
       </h1>
-      {cut && <div className="min-w-0 shrink-0">{cut}</div>}
+      {cut && <div className="min-w-0 max-sm:shrink sm:shrink-0">{cut}</div>}
       {people}
       <div className="flex-1" />
       {primary && (
@@ -79,10 +80,12 @@ export function ToolbarMenu({
       <Popover.Trigger asChild>
         <button
           type="button"
-          className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-bg-secondary px-3 text-sm text-text-primary hover:bg-bg-hover data-[state=open]:bg-bg-hover"
+          aria-label={label}
+          className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-bg-secondary px-3 text-sm max-sm:px-2.5 text-text-primary hover:bg-bg-hover data-[state=open]:bg-bg-hover"
         >
           {icon}
-          {label}
+          {/* Just the icon on a phone, when there is one. */}
+          <span className={icon ? 'max-sm:sr-only' : undefined}>{label}</span>
           <ChevronDown className="h-3.5 w-3.5 opacity-60" />
         </button>
       </Popover.Trigger>
@@ -91,7 +94,7 @@ export function ToolbarMenu({
           align={align}
           sideOffset={6}
           className={cn(
-            'z-50 flex max-h-[70vh] flex-col gap-1 overflow-y-auto rounded-xl border border-border bg-bg-elevated p-1.5 shadow-2xl',
+            'z-50 flex max-h-[70vh] max-w-[calc(100vw-1rem)] flex-col gap-1 overflow-y-auto rounded-xl border border-border bg-bg-elevated p-1.5 shadow-2xl',
             // Controls dropped in (an import button, a picker) line up as rows.
             '[&>*]:w-full [&>button]:justify-start [&>span>button]:w-full [&>span>button]:justify-start',
             width,

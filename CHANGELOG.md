@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (on a phone)
+
+- **Tracker toolbars** (VFX, music cue sheet) no longer run off the side: the title takes its own line, and the AAF, Share & export and More menus show as icons.
+- **Picture changes** has buttons to step a frame back and on, since a phone has no arrow keys, and a short hint in place of the keyboard help. The change map's legend wraps.
+- **Cut list**: the page scrolls on a phone, so the list of cuts gets room under the player.
+- **Sound effects**: the library and category pickers show on a phone, where the side list is hidden.
+- **Search** in the header opens Search everywhere inside a project, the way ⌘K does, so a phone can reach it. ⌘K in a project no longer opens the command palette on top of it.
+- Controls that only appeared on hover (row menus, stars, play badges, delete buttons) are shown on touch screens, where they were there but invisible.
+- Tapping a text field on an iPhone no longer zooms the page in.
 ### Added (Cut list, picture changes, cue sheet)
 
 - **Picture sync is now Cut list.** Its player shows the clip on screen and its source timecode under the record timecode, as you step or play.
