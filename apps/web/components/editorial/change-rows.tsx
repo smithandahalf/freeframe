@@ -52,7 +52,7 @@ export function ChangeRow({ n, c, d, on, onShow, cols }: { n: number; c: DiffCha
       data-change-row={n}
       onClick={onShow}
       title="Show this change in both cuts"
-      className={cn('cursor-pointer border-t border-border align-top hover:bg-white/[0.03]', on && 'bg-accent-muted')}
+      className={cn('cursor-pointer scroll-mt-[calc(var(--ff-players-h,0px)+2.5rem)] border-t border-border align-top hover:bg-white/[0.03]', on && 'bg-accent-muted')}
     >
       <td className="px-3 py-2 text-text-tertiary">{n}</td>
       {cols.map((col) => ({

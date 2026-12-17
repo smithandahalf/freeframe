@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Cut list** shows every picture cut with its clip and source timecode, and plays the cut with a zoomable bar.
 - **Link titles name what they share,** such as "VFX, Picture changes & Cut list", with the cut's name first when a link is for one cut. They update as you tick tabs, until you type a title of your own.
 
+### Changed (picture changes list)
+
+- The change list's header row stays put under the players while the rows scroll. On a phone, where the table scrolls sideways, it scrolls with the rows.
+
 ### Changed (change map)
 
 - **Scrubbing the change map is smoother.** The players seek one step at a time and catch up with where you are, instead of falling behind a queue of seeks. The lines on the map follow your pointer straight away and move every frame while playing. Moving the players no longer redraws the whole change list.

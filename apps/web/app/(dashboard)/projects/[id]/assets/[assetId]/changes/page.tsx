@@ -63,6 +63,19 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
     })
     requestAnimationFrame(() => document.querySelector(`[data-change-row="${n}"]`)?.scrollIntoView({ block: 'nearest' }))
   }
+  // How tall the sticky players are, for the table's header to sit under.
+  const pageRef = React.useRef<HTMLDivElement>(null)
+  const playersRef = React.useRef<HTMLDivElement>(null)
+  React.useEffect(() => {
+    const el = playersRef.current
+    const page = pageRef.current
+    if (!el || !page) return
+    const set = () => page.style.setProperty('--ff-players-h', `${el.offsetHeight}px`)
+    set()
+    const ro = new ResizeObserver(set)
+    ro.observe(el)
+    return () => ro.disconnect()
+  })
   const shown = changes.filter((c) =>
     !filter ? true : filter === 'vfx' ? c.vfx.length > 0 : filter === 'music' ? c.music.length > 0 : filter === 'overlay' ? !!c.overlay : filter === 'picture' ? !c.overlay : c.kind === filter,
   )
@@ -110,7 +123,7 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
   ))
 
   return (
-    <div className="absolute inset-0 overflow-y-auto bg-bg-primary">
+    <div ref={pageRef} className="absolute inset-0 overflow-y-auto bg-bg-primary">
       <div className="mx-auto w-full max-w-[1600px] px-3 py-3 sm:px-6 sm:py-5">
         <div className="mb-4 flex flex-wrap items-center gap-3">
           <Link href={`/projects/${projectId}/assets/${assetId}/vfx`} className="inline-flex items-center gap-1.5 text-sm text-text-secondary hover:text-text-primary">
@@ -205,7 +218,7 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
             </div>
 
             {data.from && data.to && (
-              <div className="sticky top-0 z-10 mt-3 bg-bg-primary pb-2 pt-1">
+              <div ref={playersRef} className="sticky top-0 z-10 mt-3 bg-bg-primary pb-2 pt-1">
                 <TwinPlayer
                   key={`${data.from.id}-${data.to.id}`}
                   ref={twin}
@@ -235,8 +248,12 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
             {changes.length === 0 ? (
               <p className="mt-6 text-sm text-text-tertiary">The picture is the same in both cuts.</p>
             ) : (
-              <div className="mt-3 overflow-x-auto rounded-lg border border-border">
-                <table className="w-full min-w-[900px] text-sm">
+              // The header row stays under the players while the rows scroll
+              // (fork). The page scrolls, not the table: on a wide window the
+              // table doesn't scroll sideways, so its header can stick; on a
+              // phone it scrolls sideways and the header scrolls away.
+              <div className="mt-3 rounded-lg border border-border max-md:overflow-x-auto md:overflow-x-clip">
+                <table className="w-full min-w-[900px] text-sm md:[&_th]:sticky md:[&_th]:top-[var(--ff-players-h,0px)] md:[&_th]:z-[9] [&_th]:bg-bg-secondary">
                   <thead className="bg-bg-secondary text-left text-[11px] uppercase tracking-wide text-text-tertiary">
                     <tr>
                       <th className="px-3 py-2">#</th>
