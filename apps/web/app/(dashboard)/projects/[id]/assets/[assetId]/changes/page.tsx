@@ -42,15 +42,45 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
     assetId: c.asset_id, versionId: c.version_id, label: cutLabel(c).title,
     fps: c.fps || 24, startFrame: c.start_frame || 0, frameOffset: c.frame_offset ?? 0,
   })
-  const show = (c: DiffChange, n: number) => {
+  const show = (c: DiffChange, n: number, start = true) => {
     setPlayingAt(n)
     const newRec = c.new?.rec_in ?? c.at
     const oldRec = c.old?.rec_in ?? c.at - (c.shift || 0)
-    twin.current?.go(oldRec, newRec)
+    // What changed, in each cut (fork): the event's own stretch where it is
+    // in that cut, else the place it was added or taken out.
+    twin.current?.go(oldRec, newRec, start, {
+      old: c.old ? { in: c.old.rec_in, out: c.old.rec_out } : { in: oldRec, out: oldRec },
+      new: c.new ? { in: c.new.rec_in, out: c.new.rec_out } : { in: newRec, out: newRec },
+    })
+    requestAnimationFrame(() => document.querySelector(`[data-change-row="${n}"]`)?.scrollIntoView({ block: 'nearest' }))
   }
   const shown = changes.filter((c) =>
     !filter ? true : filter === 'vfx' ? c.vfx.length > 0 : filter === 'music' ? c.music.length > 0 : filter === 'overlay' ? !!c.overlay : filter === 'picture' ? !c.overlay : c.kind === filter,
   )
+  // ↑/↓ from change to change, as in the sync checker (fork); it lands paused
+  // on the change, ready to step or play.
+  const moveRef = React.useRef<(by: number) => void>(() => {})
+  React.useEffect(() => {
+    moveRef.current = (by: number) => {
+      if (!shown.length) return
+      const i = shown.findIndex((c) => changes.indexOf(c) + 1 === playingAt)
+      const j = i < 0 ? (by > 0 ? 0 : shown.length - 1) : Math.max(0, Math.min(shown.length - 1, i + by))
+      show(shown[j], changes.indexOf(shown[j]) + 1, false)
+    }
+  })
+  React.useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return
+      if (e.metaKey || e.ctrlKey || e.altKey) return
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault()
+        moveRef.current(e.key === 'ArrowDown' ? 1 : -1)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
   const vfxTouched = new Set(changes.flatMap((c) => c.vfx))
   const musicTouched = new Set(changes.flatMap((c) => c.music))
 
@@ -169,7 +199,16 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
 
             {data.from && data.to && (
               <div className="sticky top-0 z-10 mt-3 bg-bg-primary pb-2 pt-1">
-                <TwinPlayer key={`${data.from.id}-${data.to.id}`} ref={twin} from={side(data.from)} to={side(data.to)} />
+                <TwinPlayer
+                  key={`${data.from.id}-${data.to.id}`}
+                  ref={twin}
+                  from={side(data.from)}
+                  to={side(data.to)}
+                  marks={{
+                    old: shown.map((c) => c.old?.rec_in ?? c.at - (c.shift || 0)),
+                    new: shown.map((c) => c.new?.rec_in ?? c.at),
+                  }}
+                />
               </div>
             )}
 
@@ -230,9 +269,10 @@ function Row({ n, c, d, on, onShow }: { n: number; c: DiffChange; d: CutDiff; on
   const tc = (f: number, fps: number) => timecode(f, fps)
   return (
     <tr
+      data-change-row={n}
       onClick={onShow}
       title="Show this change in both cuts"
-      className={cn('cursor-pointer border-t border-border align-top hover:bg-white/[0.03]', on && 'bg-accent/10')}
+      className={cn('cursor-pointer border-t border-border align-top hover:bg-white/[0.03]', on && 'bg-accent-muted')}
     >
       <td className="px-3 py-2 text-text-tertiary">{n}</td>
       <td className="px-3 py-2">
