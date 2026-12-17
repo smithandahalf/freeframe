@@ -122,7 +122,7 @@ export function ContinuitySheet({
   const SHEET_COLS = ['picture', 'scene', 'ie', 'location', 'dn', 'characters', 'description', 'notes', 'tcin', 'tcout', 'length']
   const colOrder = useColumnOrder('ff:continuity-columns')
   const sheetCols = colOrder.ordered(SHEET_COLS)
-  const colDrag = (k: string) => reorderProps(k, (from, to) => colOrder.move(SHEET_COLS, from, to))
+  const colDrag = (k: string) => reorderProps(k, (from, to, side) => colOrder.move(SHEET_COLS, from, to, side))
   const playerRef = React.useRef<MarkPlayerHandle>(null)
   const [dragId, setDragId] = React.useState<string | null>(null)
   const timer = React.useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -444,17 +444,17 @@ export function ContinuitySheet({
                 <th className="w-6 px-1 py-2 print:hidden" />
                 <th className="w-8 px-1 py-2">#</th>
                 {sheetCols.map((k) => ({
-                  picture: <th key="picture" {...colDrag('picture')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] w-28 px-1 py-2">Picture</th>,
-                  scene: <th key="scene" {...colDrag('scene')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] w-16 px-1 py-2">Scene</th>,
-                  ie: <th key="ie" {...colDrag('ie')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] w-20 px-1 py-2">I/E</th>,
-                  location: <th key="location" {...colDrag('location')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] w-40 px-1 py-2">Location</th>,
-                  dn: <th key="dn" {...colDrag('dn')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] w-24 px-1 py-2">D/N</th>,
-                  characters: <th key="characters" {...colDrag('characters')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] w-48 px-1 py-2">Characters</th>,
-                  description: <th key="description" {...colDrag('description')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] px-1 py-2">Description</th>,
-                  notes: <th key="notes" {...colDrag('notes')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] w-48 px-1 py-2">Notes</th>,
-                  tcin: <th key="tcin" {...colDrag('tcin')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] w-24 px-1 py-2">TC in</th>,
-                  tcout: <th key="tcout" {...colDrag('tcout')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] w-24 px-1 py-2">TC out</th>,
-                  length: <th key="length" {...colDrag('length')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] w-16 px-1 py-2">Length</th>,
+                  picture: <th key="picture" {...colDrag('picture')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-28 px-1 py-2">Picture</th>,
+                  scene: <th key="scene" {...colDrag('scene')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-16 px-1 py-2">Scene</th>,
+                  ie: <th key="ie" {...colDrag('ie')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-20 px-1 py-2">I/E</th>,
+                  location: <th key="location" {...colDrag('location')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-40 px-1 py-2">Location</th>,
+                  dn: <th key="dn" {...colDrag('dn')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-24 px-1 py-2">D/N</th>,
+                  characters: <th key="characters" {...colDrag('characters')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-48 px-1 py-2">Characters</th>,
+                  description: <th key="description" {...colDrag('description')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] px-1 py-2">Description</th>,
+                  notes: <th key="notes" {...colDrag('notes')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-48 px-1 py-2">Notes</th>,
+                  tcin: <th key="tcin" {...colDrag('tcin')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-24 px-1 py-2">TC in</th>,
+                  tcout: <th key="tcout" {...colDrag('tcout')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-24 px-1 py-2">TC out</th>,
+                  length: <th key="length" {...colDrag('length')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-16 px-1 py-2">Length</th>,
                 } as Record<string, React.ReactNode>)[k])}
                 <th className="w-8 px-1 py-2 print:hidden" />
               </tr>
