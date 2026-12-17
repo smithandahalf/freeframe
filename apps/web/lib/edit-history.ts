@@ -21,6 +21,8 @@ export interface CutInfo {
    *  a stack's name is its newest file's, the same for every cut in it. */
   version_name?: string
   version_number?: number | null
+  /** The cut its video's trackers show (fork): its newest video's AAF. */
+  current?: boolean
 }
 
 export type ChangeKind = 'new' | 'longer' | 'shorter'
