@@ -102,12 +102,12 @@ export function useColumnOrder(storageKey: string) {
     [order],
   )
   const move = React.useCallback(
-    (keys: readonly string[], from: string, to: string) => {
+    (keys: readonly string[], from: string, to: string, side?: DropSide) => {
       if (from === to) return
       const cur = ordered(keys)
       const next = cur.filter((k) => k !== from)
       const at = next.indexOf(to)
-      next.splice(cur.indexOf(from) < cur.indexOf(to) ? at + 1 : at, 0, from)
+      next.splice(side ? (side === 'after' ? at + 1 : at) : cur.indexOf(from) < cur.indexOf(to) ? at + 1 : at, 0, from)
       setOrder(next)
       try {
         localStorage.setItem(storageKey, JSON.stringify(next))
@@ -122,8 +122,13 @@ export function useColumnOrder(storageKey: string) {
 
 const COL_MIME = 'application/x-ff-column'
 
-/** A header's drag-to-reorder handlers (fork): drag it onto another header. */
-export function reorderProps(id: string, onMove: (from: string, to: string) => void) {
+/** Which side of the header under the pointer the column goes (fork). */
+export type DropSide = 'before' | 'after'
+
+/** A header's drag-to-reorder handlers (fork): drag it onto another header.
+ *  The near half of the header says the side, shown as `data-col-over`
+ *  ("before" or "after"), so the line drawn is where the column lands. */
+export function reorderProps(id: string, onMove: (from: string, to: string, side: DropSide) => void) {
   return {
     draggable: true,
     // Pressing a resize grip inside the header resizes; it doesn't move the column.
@@ -142,16 +147,18 @@ export function reorderProps(id: string, onMove: (from: string, to: string) => v
     onDragOver: (e: React.DragEvent) => {
       if (e.dataTransfer.types.includes(COL_MIME)) {
         e.preventDefault()
-        e.currentTarget.setAttribute('data-col-over', '')
+        const r = e.currentTarget.getBoundingClientRect()
+        e.currentTarget.setAttribute('data-col-over', e.clientX > r.left + r.width / 2 ? 'after' : 'before')
       }
     },
     onDragLeave: (e: React.DragEvent) => e.currentTarget.removeAttribute('data-col-over'),
     onDrop: (e: React.DragEvent) => {
+      const side: DropSide = e.currentTarget.getAttribute('data-col-over') === 'after' ? 'after' : 'before'
       e.currentTarget.removeAttribute('data-col-over')
       const from = e.dataTransfer.getData(COL_MIME)
       if (from) {
         e.preventDefault()
-        onMove(from, id)
+        onMove(from, id, side)
       }
     },
   }
@@ -172,7 +179,7 @@ export function ResizableTh({
   className?: string
   children?: React.ReactNode
   /** Drag the header onto another to move the column there (fork). */
-  reorder?: { id: string; onMove: (from: string, to: string) => void }
+  reorder?: { id: string; onMove: (from: string, to: string, side: DropSide) => void }
 }) {
   const [dragging, setDragging] = React.useState(false)
   const stopRef = React.useRef<(() => void) | null>(null)
@@ -221,7 +228,7 @@ export function ResizableTh({
       title={reorder ? 'Drag to move this column' : undefined}
       className={cn(
         'group/th relative px-3 py-2 font-medium',
-        reorder && 'cursor-grab active:cursor-grabbing data-[col-over]:shadow-[inset_2px_0_0_var(--accent)]',
+        reorder && 'cursor-grab active:cursor-grabbing data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)]',
         dragging && 'bg-white/[0.04]',
         className,
       )}

@@ -41,11 +41,13 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
   const CHANGE_COLS = ['change', 'new', 'clip', 'was', 'trim', 'shift', 'vfx', 'music']
   const colOrder = useColumnOrder('ff:changes-columns')
   const cols = colOrder.ordered(CHANGE_COLS)
-  const colDrag = (k: string) => reorderProps(k, (from, to) => colOrder.move(CHANGE_COLS, from, to))
+  const colDrag = (k: string) => reorderProps(k, (from, to, side) => colOrder.move(CHANGE_COLS, from, to, side))
   const changes = Array.isArray(data?.changes) ? data!.changes : []
   // Both cuts side by side (fork): a change shows in each, playing together.
   const twin = React.useRef<TwinHandle>(null)
   const [playingAt, setPlayingAt] = React.useState<number | null>(null)
+  // Where each player is, for the change map (fork).
+  const [heads, setHeads] = React.useState<{ old: number | null; new: number | null }>({ old: null, new: null })
   const side = (c: CutDiff['from']): TwinSide => ({
     assetId: c.asset_id, versionId: c.version_id, label: cutLabel(c).title,
     fps: c.fps || 24, startFrame: c.start_frame || 0, frameOffset: c.frame_offset ?? 0,
@@ -214,6 +216,7 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
                     old: shown.map((c) => c.old?.rec_in ?? c.at - (c.shift || 0)),
                     new: shown.map((c) => c.new?.rec_in ?? c.at),
                   }}
+                  onRecs={(s, rec) => setHeads((h) => (h[s] === rec ? h : { ...h, [s]: rec }))}
                 />
                 <ChangeMap
                   data={data}
@@ -224,6 +227,8 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
                     show(c, n)
                     document.querySelector(`[data-change-row="${n}"]`)?.scrollIntoView({ block: 'nearest' })
                   }}
+                  heads={heads}
+                  onScrub={(o, n) => twin.current?.scrub(o, n)}
                 />
               </div>
             )}
@@ -237,14 +242,14 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
                     <tr>
                       <th className="px-3 py-2">#</th>
                       {cols.map((k) => ({
-                        change: <th key="change" {...colDrag('change')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] px-3 py-2">Change</th>,
-                        new: <th key="new" {...colDrag('new')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] px-3 py-2">New cut</th>,
-                        clip: <th key="clip" {...colDrag('clip')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] px-3 py-2">Clip</th>,
-                        was: <th key="was" {...colDrag('was')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] px-3 py-2">Was</th>,
-                        trim: <th key="trim" {...colDrag('trim')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] px-3 py-2">Trim</th>,
-                        shift: <th key="shift" {...colDrag('shift')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] px-3 py-2">Shift</th>,
-                        vfx: <th key="vfx" {...colDrag('vfx')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] px-3 py-2">VFX</th>,
-                        music: <th key="music" {...colDrag('music')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] px-3 py-2">Music</th>,
+                        change: <th key="change" {...colDrag('change')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] px-3 py-2">Change</th>,
+                        new: <th key="new" {...colDrag('new')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] px-3 py-2">New cut</th>,
+                        clip: <th key="clip" {...colDrag('clip')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] px-3 py-2">Clip</th>,
+                        was: <th key="was" {...colDrag('was')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] px-3 py-2">Was</th>,
+                        trim: <th key="trim" {...colDrag('trim')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] px-3 py-2">Trim</th>,
+                        shift: <th key="shift" {...colDrag('shift')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] px-3 py-2">Shift</th>,
+                        vfx: <th key="vfx" {...colDrag('vfx')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] px-3 py-2">VFX</th>,
+                        music: <th key="music" {...colDrag('music')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] px-3 py-2">Music</th>,
                       } as Record<string, React.ReactNode>)[k])}
                     </tr>
                   </thead>

@@ -8,12 +8,13 @@
  */
 import * as React from 'react'
 import useSWR from 'swr'
-import { ChevronLeft, ChevronRight, Loader2, Pause, Play, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Info, Loader2, Pause, Play, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { api } from '@/lib/api'
 import { API_URL } from '@/lib/auth-transport'
 import { useVideoPlayer } from '@/hooks/use-video-player'
 import { HoverFrame } from '@/components/editorial/hover-frame'
 import { cn } from '@/lib/utils'
+import { useClipInfo } from '@/lib/clip-info'
 
 export type Marks = { in: number | null; out: number | null }
 
@@ -52,8 +53,10 @@ export const MarkPlayer = React.forwardRef<
     maxHeight?: string
     /** More about the frame on screen, under its timecode (fork): its clip and source timecode. */
     info?: (t: number) => React.ReactNode
+    /** Zoom buttons for the bar (fork): it shows a stretch around the playhead. */
+    zoomable?: boolean
   }
->(function MarkPlayer({ assetId, versionId, fps, tc, marks, onMarks, ranges, picked, onPick, action, noMarks = false, ticks = false, tall = false, maxHeight, info }, ref) {
+>(function MarkPlayer({ assetId, versionId, fps, tc, marks, onMarks, ranges, picked, onPick, action, noMarks = false, ticks = false, tall = false, maxHeight, info, zoomable = false }, ref) {
   const path = versionId ? `/assets/${assetId}/stream?version_id=${versionId}` : `/assets/${assetId}/stream`
   const { data } = useSWR<{ url: string }>(path, (k: string) => api.get<{ url: string }>(k), { revalidateOnFocus: false })
   const src = data?.url ? (data.url.startsWith('/') ? `${API_URL}${data.url}` : data.url) : null
@@ -65,6 +68,12 @@ export const MarkPlayer = React.forwardRef<
   const [hover, setHover] = React.useState<{ t: number; pct: number } | null>(null)
   const drag = React.useRef<{ from: number; marking: boolean } | null>(null)
   const f1 = 1 / (fps || 24)
+  const [showInfo, toggleInfo] = useClipInfo()
+  // The bar's zoom (fork): 1 is the whole cut; above it the bar shows a
+  // window that long, paged to hold the playhead.
+  const [zoom, setZoom] = React.useState(1)
+  const viewLen = dur / zoom
+  const viewStart = zoom > 1 && viewLen > 0 ? Math.min(Math.max(0, dur - viewLen), Math.floor(now / viewLen) * viewLen) : 0
 
   React.useEffect(() => {
     const v = videoRef.current
@@ -126,9 +135,10 @@ export const MarkPlayer = React.forwardRef<
   const at = (e: React.PointerEvent<HTMLDivElement>) => {
     const r = e.currentTarget.getBoundingClientRect()
     const p = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width))
-    return { p, t: p * dur }
+    return { p, t: viewStart + p * viewLen }
   }
-  const pct = (t: number) => (dur ? (t / dur) * 100 : 0)
+  const pct = (t: number) => (viewLen ? ((t - viewStart) / viewLen) * 100 : 0)
+  const inView = (a: number, b: number) => b >= viewStart && a <= viewStart + viewLen
   const btn = 'inline-flex h-8 items-center gap-1 rounded-md px-2 text-xs font-medium text-text-secondary hover:bg-white/10 hover:text-text-primary disabled:opacity-40'
   const both = marks.in !== null && marks.out !== null
 
@@ -141,7 +151,7 @@ export const MarkPlayer = React.forwardRef<
         )}
         <div className="pointer-events-none absolute left-3 top-3 flex flex-col items-start gap-1">
           <span className="rounded bg-black/65 px-2 py-0.5 font-mono text-[13px] text-white">{tc(now)}</span>
-          {info?.(now)}
+          {showInfo && info?.(now)}
         </div>
       </div>
       <div
@@ -173,8 +183,10 @@ export const MarkPlayer = React.forwardRef<
         }}
       >
         <HoverFrame src={src} time={hover?.t ?? null} pct={hover?.pct ?? 0} label={hover ? tc(hover.t) : undefined} />
+        {/* Clipped to the bar, so a zoomed bar hides what's outside it. */}
+        <div className="pointer-events-none absolute -inset-y-1 inset-x-0 overflow-hidden">
         {/* The list's lines */}
-        {ranges.map((r) => (
+        {ranges.filter((r) => inView(r.t_in, r.t_out)).map((r) => (
           <button
             key={r.id}
             type="button"
@@ -182,9 +194,10 @@ export const MarkPlayer = React.forwardRef<
             onPointerDown={(e) => e.stopPropagation()}
             onClick={() => onPick(r.id)}
             className={cn(
+              'pointer-events-auto',
               ticks
-                ? 'absolute -inset-y-0.5 w-[2px] -translate-x-1/2'
-                : 'absolute inset-y-0 min-w-[3px] rounded-[1px]',
+                ? 'absolute inset-y-0.5 w-[2px] -translate-x-1/2'
+                : 'absolute inset-y-1 min-w-[3px] rounded-[1px]',
               picked === r.id ? 'bg-amber-300' : ticks ? 'bg-amber-300/60 hover:bg-amber-300' : 'bg-amber-300/45 hover:bg-amber-300/70',
             )}
             style={ticks ? { left: `${pct(r.t_in)}%` } : { left: `${pct(r.t_in)}%`, width: `${Math.max(0.2, pct(r.t_out) - pct(r.t_in))}%` }}
@@ -193,14 +206,21 @@ export const MarkPlayer = React.forwardRef<
         {/* The marked stretch */}
         {marks.in !== null && (
           <div
-            className="pointer-events-none absolute inset-y-0 bg-accent/45"
+            className="pointer-events-none absolute inset-y-1 bg-accent/45"
             style={{ left: `${pct(marks.in)}%`, width: `${Math.max(0, pct(marks.out ?? now) - pct(marks.in))}%` }}
           />
         )}
-        {marks.in !== null && <div className="pointer-events-none absolute -inset-y-1 w-0.5 bg-accent" style={{ left: `${pct(marks.in)}%` }} />}
-        {marks.out !== null && <div className="pointer-events-none absolute -inset-y-1 w-0.5 -translate-x-full bg-accent" style={{ left: `${pct(marks.out)}%` }} />}
-        <div className="pointer-events-none absolute -inset-y-1 w-px bg-white" style={{ left: `${pct(now)}%` }} />
+        {marks.in !== null && <div className="pointer-events-none absolute inset-y-0 w-0.5 bg-accent" style={{ left: `${pct(marks.in)}%` }} />}
+        {marks.out !== null && <div className="pointer-events-none absolute inset-y-0 w-0.5 -translate-x-full bg-accent" style={{ left: `${pct(marks.out)}%` }} />}
+        <div className="pointer-events-none absolute inset-y-0 w-px bg-white" style={{ left: `${pct(now)}%` }} />
+        </div>
       </div>
+      {/* Where the zoomed bar is in the whole cut. */}
+      {zoom > 1 && dur > 0 && (
+        <div className="relative h-1 bg-white/5">
+          <div className="absolute inset-y-0 rounded-full bg-white/30" style={{ left: `${(viewStart / dur) * 100}%`, width: `${(viewLen / dur) * 100}%` }} />
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-1 bg-bg-secondary px-2 py-1.5">
         <button type="button" className={btn} onClick={() => step(-1)} title="Back a frame (←)">
           <ChevronLeft className="h-4 w-4" />
@@ -230,6 +250,25 @@ export const MarkPlayer = React.forwardRef<
           </button>
         )}
         </>
+        )}
+        {zoomable && (
+          <>
+            <span className="mx-1 h-5 w-px bg-border" />
+            <button type="button" className={btn} onClick={() => setZoom((z) => Math.max(1, z / 2))} disabled={zoom <= 1} title="Zoom the bar out" aria-label="Zoom the bar out">
+              <ZoomOut className="h-4 w-4" />
+            </button>
+            <button type="button" className={cn(btn, 'min-w-[2.5rem] justify-center font-mono')} onClick={() => setZoom(1)} title="The whole cut">
+              {zoom}×
+            </button>
+            <button type="button" className={btn} onClick={() => setZoom((z) => Math.min(128, z * 2))} disabled={zoom >= 128} title="Zoom the bar in, around the playhead" aria-label="Zoom the bar in">
+              <ZoomIn className="h-4 w-4" />
+            </button>
+          </>
+        )}
+        {info && (
+          <button type="button" className={cn(btn, showInfo && 'text-accent')} onClick={toggleInfo} aria-pressed={showInfo} title="Show the clip and its source timecode on the picture">
+            <Info className="h-4 w-4" /> Clip info
+          </button>
         )}
         <span className="flex-1" />
         {action}

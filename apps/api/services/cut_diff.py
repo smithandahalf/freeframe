@@ -106,7 +106,20 @@ def _overlap(o: dict, n: dict) -> int:
         # No source timecode: the same clip, by how close in length.
         lo, ln = o["rec_out"] - o["rec_in"], n["rec_out"] - n["rec_in"]
         return max(1, min(lo, ln) - abs(lo - ln))
-    return max(0, min(o["src_out"], n["src_out"]) - max(o["src_in"], n["src_in"]))
+    (lo_o, hi_o), (lo_n, hi_n) = _src_span(o), _src_span(n)
+    over = min(hi_o, hi_n) - max(lo_o, lo_n)
+    if over > 0:
+        return over
+    # A freeze frame covers no source span: the same frame held is a match.
+    if (lo_o == hi_o or lo_n == hi_n) and max(lo_o, lo_n) <= min(hi_o, hi_n):
+        return 1
+    return 0
+
+
+def _src_span(e: dict) -> tuple[int, int]:
+    """The source frames an event covers, low to high (fork): a clip played
+    backwards runs from its in down to its out, so in > out."""
+    return min(e["src_in"], e["src_out"]), max(e["src_in"], e["src_out"])
 
 
 def _lcs(seq: list[int]) -> set[int]:
@@ -178,8 +191,8 @@ def compare(old: list[dict], new: list[dict]) -> dict:
         parts = [new[k] for k in sorted(pieces[i])]
         seen = sum(p["rec_out"] - p["rec_in"] for p in parts)
         if o["src_in"] is not None and n["src_in"] is not None:
-            head = o["src_in"] - min(p["src_in"] for p in parts)
-            tail = max(p["src_out"] for p in parts) - o["src_out"]
+            head = _src_span(o)[0] - min(_src_span(p)[0] for p in parts)
+            tail = max(_src_span(p)[1] for p in parts) - _src_span(o)[1]
         else:
             head, tail = 0, seen - (o["rec_out"] - o["rec_in"])
         length = seen - (o["rec_out"] - o["rec_in"])
