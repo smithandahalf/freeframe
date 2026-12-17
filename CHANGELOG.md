@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (Picture changes)
+
+- A **replaced** change says what happened in words ("Same clip, a different part of it: 3.2 s later in the source", or "A different shot in the same place"), and the Was column shows the old source timecode and track beside the new one, so a replace of the same clip can be told apart at a glance.
+
 ### Added (Picture changes)
 
 - **Change map** under the two players: both cuts drawn across the whole page, the earlier above the later, with their shots and every change marked on each and joined between them, coloured by what happened (added, removed, replaced, trimmed, moved). Click one to go to it. **Around the change** zooms both to half a minute either side of the picked change, so its stretch is drawn large.
