@@ -238,7 +238,7 @@ export const TwinPlayer = React.forwardRef<
         </button>
         <span>
           Sound: <b className="text-text-secondary">{!muteA ? from.label : !muteB ? to.label : 'off'}</b> · Click a change to see it in both cuts ({preroll} s
-          before it). Space plays, ← → step a frame (Shift: 10), ↑ ↓ the changes. The change's stretch is lit on each cut's bar.
+          before it). Space plays, ← → step a frame (Shift: 10), ↑ ↓ the changes. The change&apos;s stretch is lit on each cut&apos;s bar.
         </span>
       </div>
     </div>
