@@ -29,6 +29,7 @@ import {
 import { useUploadSpeedStore } from '@/stores/upload-speed-store'
 import { carriesFiles } from '@/lib/drag'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
+import { secondsLeft, useProjectUploads, useRouteProjectId } from '@/lib/shared-uploads'
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -958,6 +959,7 @@ export function UploadsPanel({
 
         {/* Content */}
         <div ref={scrollRef} className="flex-1 overflow-y-auto">
+          {filter === 'active' && <OthersUploads />}
           {listing.length === 0 && !historyLoading ? (
             <div className="flex flex-col items-center justify-center h-full text-center px-6">
               <div className="h-12 w-12 rounded-full bg-bg-tertiary flex items-center justify-center mb-3">
@@ -1002,5 +1004,54 @@ export function UploadsPanel({
         </div>
       </div>
     </>
+  )
+}
+
+
+/**
+ * Uploads in this project that this browser isn't sending (fork): someone
+ * else's, or this person's from another computer or the Mac app, as the
+ * sending window last reported them, then their processing.
+ */
+function OthersUploads() {
+  const projectId = useRouteProjectId()
+  const shared = useProjectUploads(projectId)
+  const mine = useUploadStore(useShallow((s) => visibleFiles(s).map((f) => f.versionId ?? '')))
+  const others = shared.filter((u) => !mine.includes(u.version_id))
+  if (!others.length) return null
+  return (
+    <div className="border-b border-border px-3 py-2">
+      <p className="mb-1.5 text-[11px] uppercase tracking-wide text-text-tertiary">Elsewhere in this project</p>
+      {others.map((u) => {
+        const left = secondsLeft(u)
+        const pct = u.percent === null ? null : Math.round(u.percent)
+        return (
+          <div key={u.version_id} className="py-1.5">
+            <div className="flex items-center gap-2 text-xs">
+              {u.phase === 'uploading' ? (
+                u.stalled ? <PauseCircle className="h-3.5 w-3.5 shrink-0 text-amber-400" /> : <MonitorUp className="h-3.5 w-3.5 shrink-0 text-accent" />
+              ) : (
+                <Cog className="h-3.5 w-3.5 shrink-0 animate-spin text-accent" />
+              )}
+              <span className="min-w-0 flex-1 truncate text-text-primary" title={u.name}>{u.name}</span>
+              <span className="shrink-0 tabular-nums text-text-secondary">{pct === null ? '' : `${pct}%`}</span>
+            </div>
+            <div className="mt-1 h-1 overflow-hidden rounded-full bg-bg-tertiary">
+              <div
+                className={cn('h-full rounded-full transition-[width] duration-700', u.stalled ? 'bg-amber-400' : 'bg-accent')}
+                style={{ width: `${pct ?? 0}%` }}
+              />
+            </div>
+            <p className="mt-0.5 text-[11px] text-text-tertiary">
+              {u.phase === 'uploading'
+                ? u.stalled
+                  ? `Stalled: the window sending it${u.by_name ? ` (${u.by_name})` : ''} stopped reporting`
+                  : `Uploading${u.by_name ? ` · ${u.by_name}` : ''}${left !== null ? ` · ${formatTimeLeft(left)}` : ''}`
+                : `Processing${u.stage === 'finalizing' ? ' (finishing)' : ''}${u.by_name ? ` · from ${u.by_name}` : ''}`}
+            </p>
+          </div>
+        )
+      })}
+    </div>
   )
 }

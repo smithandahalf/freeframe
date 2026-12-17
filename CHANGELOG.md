@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (uploads)
+
+- Uploads show their progress in every open window, on any computer and in the Mac app, not just the one sending them. The sending window reports its progress every few seconds; other windows show "Uploading 42% · Anna" on the card, then the processing percent, and the uploads panel lists what's uploading or processing elsewhere in the project with who sent it and the time left. An upload whose window stopped reporting (closed, asleep) shows as stalled.
+
 ### Fixed (Mac app)
 
 - The quick look in the Mac app (and Safari) no longer plays black. A frame reported from before its jump to the shot set its clock minutes off, so every frame after looked outside the shot and stayed under the cover; the clock is now relearned when it stops fitting, and frames reported mid-jump are skipped.
