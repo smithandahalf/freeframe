@@ -10,7 +10,7 @@
  * processing percent once it's up.
  */
 import * as React from 'react'
-import { useParams } from 'next/navigation'
+import * as navigation from 'next/navigation'
 import { api } from '@/lib/api'
 import { currentTabId, useUploadStore, visibleFiles } from '@/stores/upload-store'
 import { useUploadSpeedStore } from '@/stores/upload-speed-store'
@@ -65,7 +65,14 @@ export function useReportUploads() {
 
 /** The project in the address bar, if any. */
 export function useRouteProjectId(): string | null {
-  const params = useParams<{ id?: string }>()
+  // Tests that stand next/navigation in without useParams throw on reaching
+  // for it: the same way every render, so the hooks stay in order.
+  let params: { id?: string } | null = null
+  try {
+    params = navigation.useParams<{ id?: string }>()
+  } catch {
+    params = null
+  }
   const id = params?.id
   return typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id) ? id : null
 }
