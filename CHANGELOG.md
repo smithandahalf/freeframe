@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (Search everywhere)
+
+- **⌘K** (Ctrl-K) anywhere in a project opens one search box across its cuts: their names, clip names in their AAFs, VFX labels, music cues, words said (transcripts), continuity scenes and comments, plus the sound effects library. Results are grouped, and ↑/↓ with Enter or a click goes straight to the moment: the viewer at that time, the comment, the cue sheet, the continuity, or the sound in the sound tool.
+
 ### Changed (Transcript)
 
 - Speakers opens its own window: pick several speakers (click, Shift-click a run, ⌘/Ctrl-click to add one) and remove them all at once, or merge them under one name ("Speaker 3" and "Speaker 7" into ANNA). Removed speakers can be put back several at a time.

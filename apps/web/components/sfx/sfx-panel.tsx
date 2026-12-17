@@ -54,13 +54,15 @@ function playUrl(audio: string, ext: string, a: HTMLAudioElement): string {
   return mime && a.canPlayType(mime) ? `${audio}&raw=1` : audio
 }
 
-export function SfxPanel({ compact = false }: {
+export function SfxPanel({ compact = false, initialQuery = '' }: {
   /** A small floating window: filters in a row, keys only while it has focus. */
   compact?: boolean
+  /** Start with this search (fork): from Search everywhere's ?q=. */
+  initialQuery?: string
 }) {
   const rootRef = React.useRef<HTMLDivElement>(null)
-  const [q, setQ] = React.useState('')
-  const [query, setQuery] = React.useState('')
+  const [q, setQ] = React.useState(initialQuery)
+  const [query, setQuery] = React.useState(initialQuery)
   const [library, setLibrary] = React.useState<string | null>(null)
   const [category, setCategory] = React.useState<string | null>(null)
   const [favorites, setFavorites] = React.useState(false)
