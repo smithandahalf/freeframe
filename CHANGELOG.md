@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (Transcript)
+
+- Speakers opens its own window: pick several speakers (click, Shift-click a run, ⌘/Ctrl-click to add one) and remove them all at once, or merge them under one name ("Speaker 3" and "Speaker 7" into ANNA). Removed speakers can be put back several at a time.
+
 ### Changed (Continuity)
 
 - The cut plays at the top of the continuity sheet, each scene marked on its bar (the coloured scene bar stays under it). Click a row, its thumbnail or a scene on either bar to go there; ↑/↓ move scene to scene, ←/→ step a frame (the highlighted row follows), Space plays.

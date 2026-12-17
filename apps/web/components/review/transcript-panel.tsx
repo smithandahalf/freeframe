@@ -2,6 +2,7 @@
 
 import * as React from 'react'
 import * as Popover from '@radix-ui/react-popover'
+import * as Dialog from '@radix-ui/react-dialog'
 import useSWR from 'swr'
 import { Captions, Check, Download, FileText, FileUp, ListChecks, Loader2, Pencil, RefreshCw, Search, Sparkles, Trash2, Users, X } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
@@ -604,10 +605,10 @@ export function TranscriptPanel({ assetId, versionId, canRequest }: TranscriptPa
             speakers={speakers}
             counts={speakerCounts}
             removed={data?.excluded_speakers ?? []}
-            onRemove={(name, restore) =>
+            onBatch={(change) =>
               edit(
-                () => api.post<Transcript>(`${key}/speakers/remove`, { name, restore, expect_count: segments.length }),
-                restore ? `Could not put ${name} back.` : `Could not remove ${name}.`,
+                () => api.post<Transcript>(`${key}/speakers/batch`, { ...change, expect_count: segments.length }),
+                'Could not change the speakers.',
               )
             }
           />
@@ -854,62 +855,160 @@ export function CaptionsOverlay({ assetId, versionId }: { assetId: string; versi
 }
 
 
-/** The speakers in this transcript, most lines first (fork): take one off the
- *  list (its lines lose the name; matching won't use it again, here or on the
- *  next transcript), or put a removed one back. */
+/** The speakers in this transcript, most lines first (fork), in their own
+ *  window: pick several (click, Shift-click a run, ⌘/Ctrl-click one more)
+ *  and remove them (their lines lose the name; matching won't use them
+ *  again, here or on the next transcript) or merge them under one name.
+ *  Removed ones can be put back. */
 function SpeakerList({
   speakers,
   counts,
   removed,
-  onRemove,
+  onBatch,
 }: {
   speakers: string[]
   counts: Map<string, number>
   removed: string[]
-  onRemove: (name: string, restore: boolean) => Promise<boolean | void> | void
+  onBatch: (change: { remove?: string[]; restore?: string[]; merge?: string[]; into?: string }) => Promise<boolean | void> | void
 }) {
+  const [open, setOpen] = React.useState(false)
+  const [picked, setPicked] = React.useState<string[]>([])
+  const [anchor, setAnchor] = React.useState<string | null>(null)
+  const [into, setInto] = React.useState('')
+  const [busy, setBusy] = React.useState(false)
+  const [pickedGone, setPickedGone] = React.useState<string[]>([])
+  const pick = (n: string, e: React.MouseEvent) => {
+    if (e.shiftKey && anchor) {
+      const a = speakers.indexOf(anchor)
+      const b = speakers.indexOf(n)
+      if (a >= 0 && b >= 0) {
+        setPicked(speakers.slice(Math.min(a, b), Math.max(a, b) + 1))
+        return
+      }
+    }
+    if (e.metaKey || e.ctrlKey) setPicked((p) => (p.includes(n) ? p.filter((x) => x !== n) : [...p, n]))
+    else setPicked((p) => (p.length === 1 && p[0] === n ? [] : [n]))
+    setAnchor(n)
+  }
+  const lines = picked.reduce((sum, n) => sum + (counts.get(n) ?? 0), 0)
+  const run = async (change: { remove?: string[]; restore?: string[]; merge?: string[]; into?: string }) => {
+    setBusy(true)
+    try {
+      const ok = await onBatch(change)
+      if (ok !== false) {
+        setPicked([])
+        setPickedGone([])
+        setInto('')
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
   return (
-    <Popover.Root>
-      <Popover.Trigger asChild>
+    <Dialog.Root open={open} onOpenChange={setOpen}>
+      <Dialog.Trigger asChild>
         <button type="button" className="inline-flex h-7 items-center gap-1 self-start rounded border border-border px-2 text-xs text-text-secondary hover:bg-bg-hover">
           <Users className="h-3 w-3" /> Speakers ({speakers.length})
         </button>
-      </Popover.Trigger>
-      <Popover.Portal>
-        <Popover.Content align="start" sideOffset={4} className="z-50 max-h-80 w-64 overflow-y-auto rounded-xl border border-white/10 bg-[#1a1a1f] p-2 shadow-2xl">
-          <p className="px-1 pb-1.5 text-[11px] text-text-tertiary">Most lines first. Removing one clears it from its lines and keeps it out of matching.</p>
-          {speakers.map((n) => (
-            <div key={n} className="group flex items-center gap-2 rounded px-1.5 py-1 text-xs hover:bg-white/5">
-              <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: speakerColor(n) }} />
-              <span className="min-w-0 flex-1 truncate text-text-primary">{n}</span>
-              <span className="text-[11px] text-text-tertiary">{counts.get(n) ?? 0}</span>
-              <button
-                type="button"
-                onClick={() => {
-                  const c = counts.get(n) ?? 0
-                  if (window.confirm(`Remove ${n}? ${c} line${c === 1 ? '' : 's'} lose the name, and matching won't use ${n} again.`)) void onRemove(n, false)
-                }}
-                className="rounded p-0.5 text-text-tertiary opacity-0 hover:bg-white/10 hover:text-status-error group-hover:opacity-100"
-                aria-label={`Remove ${n}`}
-                title="Remove from the list"
+      </Dialog.Trigger>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/60" />
+        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 flex max-h-[80vh] w-[min(520px,92vw)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-xl border border-border bg-bg-elevated shadow-2xl">
+          <div className="flex items-center gap-2 border-b border-border px-4 py-3">
+            <Dialog.Title className="flex-1 text-sm font-semibold text-text-primary">Speakers ({speakers.length})</Dialog.Title>
+            <Dialog.Close className="rounded p-1 text-text-tertiary hover:bg-bg-hover hover:text-text-primary" aria-label="Close">
+              <X className="h-4 w-4" />
+            </Dialog.Close>
+          </div>
+          <Dialog.Description className="px-4 pt-2 text-[11px] text-text-tertiary">
+            Most lines first. Click to pick, Shift-click for a run, ⌘/Ctrl-click to add one. Removing clears the name from their
+            lines and keeps it out of matching; merging gives their lines one name.
+          </Dialog.Description>
+          <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
+            {speakers.map((n) => (
+              <div
+                key={n}
+                role="option"
+                aria-selected={picked.includes(n)}
+                onClick={(e) => pick(n, e)}
+                className={cn(
+                  'flex cursor-default select-none items-center gap-2 rounded px-2 py-1.5 text-sm',
+                  picked.includes(n) ? 'bg-accent-muted text-text-primary' : 'text-text-secondary hover:bg-bg-hover',
+                )}
               >
-                <X className="h-3 w-3" />
-              </button>
-            </div>
-          ))}
-          {removed.length > 0 && (
-            <>
-              <p className="mt-2 border-t border-white/10 px-1 pb-1 pt-2 text-[11px] text-text-tertiary">Removed</p>
-              {removed.map((n) => (
-                <div key={n} className="flex items-center gap-2 px-1.5 py-1 text-xs">
-                  <span className="min-w-0 flex-1 truncate text-text-tertiary line-through">{n}</span>
-                  <button type="button" onClick={() => void onRemove(n, true)} className="text-[11px] text-accent hover:underline">Put back</button>
-                </div>
-              ))}
-            </>
-          )}
-        </Popover.Content>
-      </Popover.Portal>
-    </Popover.Root>
+                <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: speakerColor(n) }} />
+                <span className="min-w-0 flex-1 truncate">{n}</span>
+                <span className="text-xs tabular-nums text-text-tertiary">{counts.get(n) ?? 0}</span>
+              </div>
+            ))}
+            {removed.length > 0 && (
+              <>
+                <p className="mt-3 border-t border-border px-2 pb-1 pt-2 text-[11px] uppercase tracking-wide text-text-tertiary">Removed</p>
+                {removed.map((n) => (
+                  <label key={n} className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-sm text-text-tertiary hover:bg-bg-hover">
+                    <input
+                      type="checkbox"
+                      className="accent-[var(--accent)]"
+                      checked={pickedGone.includes(n)}
+                      onChange={(e) => setPickedGone((p) => (e.target.checked ? [...p, n] : p.filter((x) => x !== n)))}
+                    />
+                    <span className="min-w-0 flex-1 truncate line-through">{n}</span>
+                  </label>
+                ))}
+              </>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2 border-t border-border px-4 py-3">
+            {picked.length > 0 ? (
+              <>
+                <span className="text-xs text-text-secondary">
+                  {picked.length} picked · {lines} line{lines === 1 ? '' : 's'}
+                </span>
+                <span className="flex-1" />
+                <input
+                  value={into}
+                  onChange={(e) => setInto(e.target.value)}
+                  list="ff-speaker-names"
+                  placeholder="Merge into…"
+                  className="w-36 rounded border border-border bg-bg-tertiary px-2 py-1 text-xs text-text-primary"
+                />
+                <datalist id="ff-speaker-names">
+                  {speakers.map((n) => <option key={n} value={n} />)}
+                </datalist>
+                <button
+                  type="button"
+                  disabled={busy || !into.trim()}
+                  onClick={() => void run({ merge: picked.filter((n) => n !== into.trim()), into: into.trim() })}
+                  className="rounded bg-bg-tertiary px-2.5 py-1 text-xs text-text-primary hover:bg-bg-hover disabled:opacity-40"
+                >
+                  Merge
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    if (window.confirm(`Remove ${picked.length === 1 ? picked[0] : `${picked.length} speakers`}? ${lines} line${lines === 1 ? '' : 's'} lose the name, and matching won't use ${picked.length === 1 ? 'it' : 'them'} again.`)) {
+                      void run({ remove: picked })
+                    }
+                  }}
+                  className="rounded bg-status-error px-2.5 py-1 text-xs font-medium text-white hover:opacity-90 disabled:opacity-40"
+                >
+                  Remove {picked.length}
+                </button>
+              </>
+            ) : pickedGone.length > 0 ? (
+              <>
+                <span className="flex-1 text-xs text-text-secondary">{pickedGone.length} removed picked</span>
+                <button type="button" disabled={busy} onClick={() => void run({ restore: pickedGone })} className="rounded bg-accent px-2.5 py-1 text-xs font-medium text-white disabled:opacity-40">
+                  Put back {pickedGone.length}
+                </button>
+              </>
+            ) : (
+              <span className="text-xs text-text-tertiary">Pick speakers to remove or merge them.</span>
+            )}
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   )
 }

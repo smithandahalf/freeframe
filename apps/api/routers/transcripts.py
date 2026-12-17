@@ -402,3 +402,49 @@ def remove_speaker(
                 seg.pop("speaker_manual", None)
     transcript.memory = tm.exclude_speaker(memory, body.name.strip(), on=not body.restore)
     return _save(db, transcript, segments)
+
+
+class SpeakersBatch(BaseModel):
+    """Several speakers at once (fork), from the Speakers window."""
+    remove: list[str] = Field(default_factory=list, max_length=500)
+    restore: list[str] = Field(default_factory=list, max_length=500)
+    #: Give these speakers' lines one name: merging "Speaker 3" into ANNA.
+    merge: list[str] = Field(default_factory=list, max_length=500)
+    into: str | None = Field(default=None, max_length=80)
+    expect_count: int | None = None
+
+
+@router.post("/assets/{asset_id}/versions/{version_id}/transcript/speakers/batch")
+def speakers_batch(
+    asset_id: uuid.UUID,
+    version_id: uuid.UUID,
+    body: SpeakersBatch,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Remove, put back or merge several speakers in one save (fork)."""
+    transcript, segments = _editable(db, asset_id, version_id, current_user, body.expect_count)
+    memory = transcript.memory if isinstance(transcript.memory, dict) else {}
+    gone = {n.strip().lower() for n in body.remove if n.strip()}
+    merged = {n.strip().lower() for n in body.merge if n.strip()}
+    into = (body.into or "").strip()
+    if merged and not into:
+        raise HTTPException(status_code=422, detail="Say which name to merge them into")
+    for seg in segments:
+        who = (seg.get("speaker") or "").lower()
+        if who in gone:
+            seg.pop("speaker", None)
+            seg.pop("speaker_confidence", None)
+            seg.pop("speaker_manual", None)
+        elif who in merged:
+            seg["speaker"] = into
+            seg["speaker_manual"] = True
+            seg.pop("speaker_confidence", None)
+    for n in body.remove:
+        if n.strip():
+            memory = tm.exclude_speaker(memory, n.strip(), on=True)
+    for n in body.restore:
+        if n.strip():
+            memory = tm.exclude_speaker(memory, n.strip(), on=False)
+    transcript.memory = memory
+    return _save(db, transcript, segments)
