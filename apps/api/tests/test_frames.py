@@ -60,7 +60,7 @@ def test_a_versions_frames_are_capped_oldest_first():
     from datetime import datetime, timedelta
 
     base = datetime(2026, 1, 1)
-    keys = [(f"p/frames/{i:08d}.jpg", base + timedelta(minutes=i), 30_000) for i in range(305)]
+    keys = [(f"p/frames/{i:08d}.jpg", base + timedelta(minutes=i), 30_000) for i in range(fr.MAX_FRAMES_PER_VERSION + 5)]
     with patch.object(fr, "_get_listing_client"), \
          patch.object(fr, "list_keys", return_value=iter(reversed(keys))), \
          patch.object(fr, "delete_object") as delete:
