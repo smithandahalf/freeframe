@@ -7,6 +7,10 @@
  * replaced, trimmed, moved). Click a change to go to it. "Around the change"
  * zooms both lanes to half a minute either side of the one picked, so its
  * stretch is drawn large.
+ *
+ * Drag along it to scrub (fork): along the earlier cut's lane to move that
+ * player, along the later one's to move that one, in the space between to
+ * move both. Each player's place is drawn on its lane.
  */
 import * as React from 'react'
 import type { CutDiff, DiffChange, DiffKind } from '@/lib/cut-diff'
@@ -39,8 +43,15 @@ export function ChangeMap({
   shown: DiffChange[]
   picked: DiffChange | null
   onPick: (c: DiffChange) => void
+  /** Each player's record frame, drawn on its lane (fork). */
+  heads?: { old: number | null; new: number | null }
+  /** Dragging along the map (fork): the record frame under the pointer in
+   *  each cut it moves (null: leave that one). */
+  onScrub?: (oldRec: number | null, newRec: number | null) => void
 }) {
   const [zoom, setZoom] = React.useState(false)
+  // A press that moves is a scrub; one that doesn't is a click (pick).
+  const press = React.useRef<{ x: number; y: number; moved: boolean } | null>(null)
   const map = data.map
   if (!map) return null
   const fpsOld = data.from.fps || 24
@@ -71,10 +82,25 @@ export function ChangeMap({
   const yNew = LANE + GAP
   const minW = zoomed ? 2 : 1.5
 
+  const scrubAt = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!onScrub) return
+    const r = e.currentTarget.getBoundingClientRect()
+    const fx = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width))
+    const fy = ((e.clientY - r.top) / r.height) * H
+    const lane = fy < LANE + GAP * 0.25 ? 'old' : fy > LANE + GAP * 0.75 ? 'new' : 'both'
+    const at = (l: Lane) => Math.round(l.lo + fx * (l.hi - l.lo))
+    onScrub(lane === 'new' ? null : at(laneOld), lane === 'old' ? null : at(laneNew))
+  }
+  const head = (f: number | null | undefined, l: Lane, y: number) =>
+    f == null || f < l.lo || f > l.hi ? null : (
+      <line x1={x(f, l)} x2={x(f, l)} y1={y - 3} y2={y + LANE + 3} stroke="#fff" strokeWidth={2} vectorEffect="non-scaling-stroke" pointerEvents="none" />
+    )
+
   return (
     <div className="mt-2 rounded-xl border border-border bg-bg-secondary px-3 pb-2 pt-1.5 print:hidden">
       <div className="mb-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-text-tertiary">
         <span className="font-medium text-text-secondary">Change map</span>
+        {onScrub && <span className="max-sm:hidden">drag along it to scrub</span>}
         {(Object.keys(COLOR) as DiffKind[]).map((k) => (
           <span key={k} className="inline-flex items-center gap-1">
             <span className="h-2 w-2 rounded-sm" style={{ background: COLOR[k] }} />
@@ -97,7 +123,31 @@ export function ChangeMap({
           </button>
         </div>
       </div>
-      <div className="flex gap-2">
+      <div
+        className={cn('flex gap-2', onScrub && 'touch-none select-none')}
+        onPointerDown={(e) => {
+          press.current = { x: e.clientX, y: e.clientY, moved: false }
+        }}
+        onPointerMove={(e) => {
+          const p = press.current
+          if (!p || !e.buttons || !onScrub) return
+          if (!p.moved && Math.hypot(e.clientX - p.x, e.clientY - p.y) < 4) return
+          if (!p.moved) {
+            p.moved = true
+            e.currentTarget.setPointerCapture(e.pointerId)
+          }
+          scrubAt(e)
+        }}
+        onPointerUp={(e) => {
+          const p = press.current
+          press.current = null
+          // A click off any change puts the players there too.
+          if (p && !p.moved && !(e.target as Element).closest('[data-change]')) scrubAt(e)
+        }}
+        onPointerCancel={() => {
+          press.current = null
+        }}
+      >
         <div className="flex w-14 shrink-0 flex-col justify-between py-1 text-[10px] text-text-tertiary" style={{ height: H }}>
           <span>Earlier</span>
           <span>Later</span>
@@ -119,7 +169,7 @@ export function ChangeMap({
             const nx0 = x(n[0], laneNew)
             const nx1 = Math.max(nx0 + minW, x(n[1], laneNew))
             return (
-              <g key={i} onClick={() => onPick(c)} className="cursor-pointer" opacity={picked && !on ? 0.55 : 1}>
+              <g key={i} data-change="" onClick={() => onPick(c)} className="cursor-pointer" opacity={picked && !on ? 0.55 : 1}>
                 <title>{`${c.kind}${c.new?.clip ? ` · ${c.new.clip}` : c.old?.clip ? ` · ${c.old.clip}` : ''}`}</title>
                 <polygon
                   points={`${ox0},${yOld + LANE} ${ox1},${yOld + LANE} ${nx1},${yNew} ${nx0},${yNew}`}
@@ -139,6 +189,8 @@ export function ChangeMap({
               </g>
             )
           })}
+          {head(heads?.old, laneOld, yOld)}
+          {head(heads?.new, laneNew, yNew)}
         </svg>
       </div>
     </div>

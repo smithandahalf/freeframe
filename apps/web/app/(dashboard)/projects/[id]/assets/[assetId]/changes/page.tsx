@@ -46,6 +46,8 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
   // Both cuts side by side (fork): a change shows in each, playing together.
   const twin = React.useRef<TwinHandle>(null)
   const [playingAt, setPlayingAt] = React.useState<number | null>(null)
+  // Where each player is, for the change map (fork).
+  const [heads, setHeads] = React.useState<{ old: number | null; new: number | null }>({ old: null, new: null })
   const side = (c: CutDiff['from']): TwinSide => ({
     assetId: c.asset_id, versionId: c.version_id, label: cutLabel(c).title,
     fps: c.fps || 24, startFrame: c.start_frame || 0, frameOffset: c.frame_offset ?? 0,
@@ -214,6 +216,7 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
                     old: shown.map((c) => c.old?.rec_in ?? c.at - (c.shift || 0)),
                     new: shown.map((c) => c.new?.rec_in ?? c.at),
                   }}
+                  onRecs={(s, rec) => setHeads((h) => (h[s] === rec ? h : { ...h, [s]: rec }))}
                 />
                 <ChangeMap
                   data={data}
@@ -224,6 +227,8 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
                     show(c, n)
                     document.querySelector(`[data-change-row="${n}"]`)?.scrollIntoView({ block: 'nearest' })
                   }}
+                  heads={heads}
+                  onScrub={(o, n) => twin.current?.scrub(o, n)}
                 />
               </div>
             )}
