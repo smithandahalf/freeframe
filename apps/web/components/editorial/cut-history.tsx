@@ -9,7 +9,7 @@ import Link from 'next/link'
 import * as Popover from '@radix-ui/react-popover'
 import { useRouter } from 'next/navigation'
 import useSWR, { mutate as globalMutate } from 'swr'
-import { Check, ChevronDown, History, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, Check, ChevronDown, History, Trash2 } from 'lucide-react'
 import { api } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { cutLabel, useEditHistory, type ChangeKind, type CompareInfo, type CutChanges, type CutInfo } from '@/lib/edit-history'
@@ -28,7 +28,7 @@ export function useLiveCutRedirect(projectId: string, cutId: string | null, page
     if (!cutId || !cuts) return
     const c = cuts.find((x) => x.id === cutId)
     if (!c) return
-    const newest = cuts.find((x) => x.asset_id === c.asset_id)
+    const newest = cuts.find((x) => x.asset_id === c.asset_id && x.current) ?? cuts.find((x) => x.asset_id === c.asset_id)
     if (newest?.id === c.id) router.replace(`/projects/${projectId}/assets/${c.asset_id}/${page}`)
   }, [cutId, cuts, page, projectId, router])
 }
@@ -59,13 +59,26 @@ export function CutPicker({
     void globalMutate(`/projects/${projectId}/edit-history`)
     if (selected === c.id) router.push(`/projects/${projectId}/assets/${assetId}/${page}`)
   }
-  // The newest import of this video is "current"; everything else is history.
-  const current = cuts.find((c) => c.asset_id === assetId)
+  // The cut this video's trackers show is "current"; everything else is
+  // history. The server says which (fork): the list's order can be set by hand.
+  const current = cuts.find((c) => c.asset_id === assetId && c.current) ?? cuts.find((c) => c.asset_id === assetId)
   const chosen = selected ? cuts.find((c) => c.id === selected) : current
   // Each video's newest AAF is that video's own, live tracker: go there.
   // Only an older AAF of the same video (a stack) opens read-only.
   const newestOf = new Map<string, string>()
+  for (const c of cuts) if (c.current) newestOf.set(c.asset_id, c.id)
   for (const c of cuts) if (!newestOf.has(c.asset_id)) newestOf.set(c.asset_id, c.id)
+  // Put the history in order by hand (fork): cuts imported out of order.
+  const key = `/projects/${projectId}/edit-history`
+  const shift = async (i: number, by: -1 | 1) => {
+    const j = i + by
+    if (j < 0 || j >= cuts.length) return
+    const next = [...cuts]
+    ;[next[i], next[j]] = [next[j], next[i]]
+    await globalMutate(key, next, { revalidate: false })
+    await api.put(`${key}/order`, { ids: next.map((c) => c.id) }).catch(() => {})
+    void globalMutate(key)
+  }
   const href = (c: CutInfo) =>
     newestOf.get(c.asset_id) === c.id
       ? `/projects/${projectId}/assets/${c.asset_id}/${page}`
@@ -85,8 +98,8 @@ export function CutPicker({
           sideOffset={6}
           className="z-50 max-h-[60vh] w-80 overflow-y-auto rounded-xl border border-white/10 bg-[#1a1a1f] p-1.5 shadow-2xl"
         >
-          <p className="px-2 pb-1 pt-1 text-[11px] uppercase tracking-wider text-text-tertiary">Every AAF imported, newest first</p>
-          {cuts.map((c) => {
+          <p className="px-2 pb-1 pt-1 text-[11px] uppercase tracking-wider text-text-tertiary">{canEdit ? 'Every AAF imported, newest first · arrows reorder' : 'Every AAF imported, newest first'}</p>
+          {cuts.map((c, i) => {
             const l = cutLabel(c)
             const on = chosen?.id === c.id
             return (
@@ -108,6 +121,38 @@ export function CutPicker({
                   <span className="shrink-0 text-[11px] text-text-tertiary">{c.shot_count ?? 0} shots</span>
                 ) : (
                   <span className="shrink-0 text-[11px] text-text-tertiary">{c.music_count ?? 0} pieces</span>
+                )}
+                {canEdit && (
+                  <span className="flex shrink-0 flex-col">
+                    <button
+                      type="button"
+                      title="Move up the history"
+                      aria-label="Move up"
+                      disabled={i === 0}
+                      onClick={(e) => {
+                        e.preventDefault()
+                        e.stopPropagation()
+                        void shift(i, -1)
+                      }}
+                      className="rounded p-0.5 text-text-tertiary hover:bg-white/10 hover:text-text-primary disabled:opacity-25"
+                    >
+                      <ArrowUp className="h-3 w-3" />
+                    </button>
+                    <button
+                      type="button"
+                      title="Move down the history"
+                      aria-label="Move down"
+                      disabled={i === cuts.length - 1}
+                      onClick={(e) => {
+                        e.preventDefault()
+                        e.stopPropagation()
+                        void shift(i, 1)
+                      }}
+                      className="rounded p-0.5 text-text-tertiary hover:bg-white/10 hover:text-text-primary disabled:opacity-25"
+                    >
+                      <ArrowDown className="h-3 w-3" />
+                    </button>
+                  </span>
                 )}
                 {canEdit && c.id !== current?.id && (
                   <button

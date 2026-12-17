@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (cut history)
+
+- **Put the cut history in order:** editors get up and down arrows beside each cut in the Cut history menu, for cuts imported out of order. The order is kept for everyone, and cuts imported later still go on top. "Current" still means the cut each video's trackers show (its newest video's AAF), however the list is ordered. Importing an AAF again doesn't move a cut in the list.
+
 ### Fixed (on a phone)
 
 - **Tracker toolbars** (VFX, music cue sheet) no longer run off the side: the title takes its own line, and the AAF, Share & export and More menus show as icons.

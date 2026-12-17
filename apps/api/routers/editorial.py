@@ -17,7 +17,7 @@ import io
 import os
 import tempfile
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status, Request
@@ -1148,20 +1148,30 @@ def edit_history(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Every AAF imported in the project, newest first."""
+    """Every AAF imported in the project, newest first, or in the order put
+    by hand (fork). `current`: the cut its video's trackers show."""
     require_project_role(db, project_id, current_user, ProjectRole.viewer)
     rows = (
         db.query(EditImportSnapshot, Asset.name)
         .join(Asset, Asset.id == EditImportSnapshot.asset_id)
         .filter(EditImportSnapshot.project_id == project_id, Asset.deleted_at.is_(None))
-        .order_by(EditImportSnapshot.created_at.desc())
+        .order_by(func.coalesce(EditImportSnapshot.sort_at, EditImportSnapshot.created_at).desc())
         .limit(200)
         .all()
     )
+    currents: dict = {}
+    for snap, _ in rows:
+        if snap.asset_id not in currents:
+            try:
+                latest = _latest_snapshot(db, snap.asset_id)
+                currents[snap.asset_id] = latest.id if isinstance(latest, EditImportSnapshot) else None
+            except Exception:  # noqa: BLE001 - the list still shows
+                currents[snap.asset_id] = None
     out = []
     for snap, name in rows:
         out.append({
             **_snap_info(snap, name or ""),
+            "current": currents.get(snap.asset_id) == snap.id,
             "shot_count": len(_snap_shots(snap)),
             "music_count": len({u["source"] for u in (snap.uses or []) if u["track"] in {t["name"] for t in snap.tracks or [] if t.get("music")}}),
         })
@@ -1610,6 +1620,33 @@ def set_history_version(
     if snap.frame_offset is None:
         picture_sync.queue(snap.id)
     return {"version_id": str(v.id), "version_number": v.version_number, "frame_offset": snap.frame_offset}
+
+
+class HistoryOrder(BaseModel):
+    #: Every cut in the history, as it should read, top (newest) first.
+    ids: list[uuid.UUID]
+
+
+@router.put("/projects/{project_id}/edit-history/order", status_code=204)
+def order_edit_history(
+    project_id: uuid.UUID,
+    body: HistoryOrder,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Put the cut history in order by hand (fork): when cuts were imported
+    out of order. Each gets a place a second apart, so cuts imported from
+    now on still go on top. Which cut a video's trackers show doesn't
+    change: that's its newest video's AAF."""
+    require_project_role(db, project_id, current_user, ProjectRole.editor)
+    snaps = {s.id: s for s in db.query(EditImportSnapshot).filter(EditImportSnapshot.project_id == project_id,
+                                                                    EditImportSnapshot.id.in_(body.ids)).all()}
+    now = datetime.now(timezone.utc)
+    for i, sid in enumerate(body.ids):
+        s = snaps.get(sid)
+        if isinstance(s, EditImportSnapshot):
+            s.sort_at = now - timedelta(seconds=i)
+    db.commit()
 
 
 @router.delete("/edit-history/{snapshot_id}", status_code=204)
