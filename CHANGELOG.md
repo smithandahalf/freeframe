@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (Cut list)
+
+- Picking a cut in the **Cut list** lights up its clip's stretch on the player's bar, from that cut to the next, as well as putting the playhead on the cut.
 ### Fixed (picture changes)
 
 - A clip with Avid's **Resize** (PaintResize) is compared as picture again, not as an overlay. A resize reframes or blows up a clip that still fills the frame, but it was counted as see-through like a picture-in-picture, so resized shots showed up as overlay changes "over the picture".

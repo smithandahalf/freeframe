@@ -224,7 +224,9 @@ export default function SyncPage({ params }: { params: Promise<{ id: string; ass
                       </span>
                     )
                   }}
-                  ranges={cutSeconds.map((t, i) => ({ id: String(i), t_in: t, t_out: t, label: `Cut ${i + 1}${names[i] ? ` · ${names[i]}` : ''}` }))}
+                  // Each cut runs to the next one (fork): the picked one's
+                  // stretch lights up on the bar.
+                  ranges={cutSeconds.map((t, i) => ({ id: String(i), t_in: t, t_out: cutSeconds[i + 1] ?? t + 4, label: `Cut ${i + 1}${names[i] ? ` · ${names[i]}` : ''}` }))}
                   picked={current === null ? null : String(current)}
                   onPick={(id) => goTo(Number(id))}
                   action={

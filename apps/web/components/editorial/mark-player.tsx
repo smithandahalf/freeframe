@@ -187,6 +187,17 @@ export const MarkPlayer = React.forwardRef<
         <HoverFrame src={src} time={hover?.t ?? null} pct={hover?.pct ?? 0} label={hover ? tc(hover.t) : undefined} />
         {/* Clipped to the bar, so a zoomed bar hides what's outside it. */}
         <div className="pointer-events-none absolute -inset-y-1 inset-x-0 overflow-hidden">
+        {/* The picked cut's stretch (fork): with ticks, from its cut to the next. */}
+        {ticks && (() => {
+          const r = ranges.find((x) => x.id === picked)
+          if (!r || r.t_out <= r.t_in || !inView(r.t_in, r.t_out)) return null
+          return (
+            <div
+              className="pointer-events-none absolute inset-y-1 bg-amber-300/30 ring-1 ring-inset ring-amber-300/60"
+              style={{ left: `${pct(r.t_in)}%`, width: `${Math.max(0.2, pct(r.t_out) - pct(r.t_in))}%` }}
+            />
+          )
+        })()}
         {/* The list's lines */}
         {ranges.filter((r) => inView(r.t_in, r.t_out)).map((r) => (
           <button
