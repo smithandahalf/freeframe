@@ -97,15 +97,30 @@ export default function SyncPage({ params }: { params: Promise<{ id: string; ass
       if (look !== null || e.metaKey || e.ctrlKey || e.altKey) return
       if (e.key === 'ArrowDown') { e.preventDefault(); goToRef.current?.(1) }
       else if (e.key === 'ArrowUp') { e.preventDefault(); goToRef.current?.(-1) }
-      else if (e.key === 'ArrowRight') { e.preventDefault(); playerRef.current?.step(1) }
-      else if (e.key === 'ArrowLeft') { e.preventDefault(); playerRef.current?.step(-1) }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); playerRef.current?.step(1); followRef.current?.() }
+      else if (e.key === 'ArrowLeft') { e.preventDefault(); playerRef.current?.step(-1); followRef.current?.() }
       else if (e.key === ' ') { e.preventDefault(); playerRef.current?.toggle() }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [look])
   const goToRef = React.useRef<((by: number) => void) | null>(null)
+  // After a frame step: the row of the shot now on screen (fork), so ← on a
+  // cut's first frame lands on the shot before's last frame, highlighted.
+  const followRef = React.useRef<(() => void) | null>(null)
   React.useEffect(() => {
+    followRef.current = () => {
+      const t = playerRef.current?.time() ?? 0
+      let i = -1
+      for (let k = 0; k < cutSeconds.length && cutSeconds[k] <= t + 1e-4; k++) i = k
+      const next = i < 0 ? null : i
+      if (next === current) return
+      setCurrent(next)
+      if (next !== null) {
+        if (next >= shown) setShown(Math.ceil((next + 1) / PAGE) * PAGE)
+        requestAnimationFrame(() => listRef.current?.querySelector(`[data-cut-row="${next}"]`)?.scrollIntoView({ block: 'nearest' }))
+      }
+    }
     goToRef.current = (by: number) => {
       if (!cutSeconds.length) return
       if (current === null) {
@@ -133,7 +148,7 @@ export default function SyncPage({ params }: { params: Promise<{ id: string; ass
   const until = look === null ? null : cuts[look + 1] ?? (at ?? 0) + fps * 4
   return (
     <div className="absolute inset-0 flex flex-col bg-bg-primary">
-      <div className="mx-auto flex min-h-0 w-full max-w-[1200px] flex-1 flex-col px-3 py-4 sm:px-6">
+      <div className="mx-auto flex min-h-0 w-full max-w-[1700px] flex-1 flex-col px-3 py-4 sm:px-6">
         <div className="shrink-0">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
             <Link href={`/projects/${projectId}/assets/${assetId}`} className="inline-flex items-center gap-1 text-xs text-text-tertiary hover:text-text-primary">
@@ -174,7 +189,15 @@ export default function SyncPage({ params }: { params: Promise<{ id: string; ass
                 />
               </div>
               {error && <p className="mt-2 text-xs text-status-error">{error}</p>}
-              <div className="mt-3">
+            </>
+          )}
+        </div>
+
+        {imp && (
+          // The picture and the cut list side by side on a wide window (fork),
+          // one above the other on a narrow one, so the list always has room.
+          <div className="mt-3 flex min-h-0 flex-1 flex-col gap-3 lg:flex-row">
+              <div className="min-w-0 lg:flex-1">
                 <MarkPlayer
                   ref={playerRef}
                   assetId={mediaAsset}
@@ -185,28 +208,25 @@ export default function SyncPage({ params }: { params: Promise<{ id: string; ass
                   onMarks={() => {}}
                   noMarks
                   ticks
-                  tall
+                  maxHeight="max-h-[38vh] lg:max-h-[calc(100vh-15rem)]"
                   ranges={cutSeconds.map((t, i) => ({ id: String(i), t_in: t, t_out: t, label: `Cut ${i + 1}${names[i] ? ` · ${names[i]}` : ''}` }))}
                   picked={current === null ? null : String(current)}
                   onPick={(id) => goTo(Number(id))}
                   action={
                     <span className="text-[11px] text-text-tertiary">
-                      ↑/↓ cut to cut · ←/→ a frame · Space play. On a cut, the new shot should be on screen.
+                      ↑/↓ cut to cut · ←/→ a frame (into the next or previous shot) · Space play. On a cut, the new shot should be on screen.
                     </span>
                   }
                 />
               </div>
-              <h2 className="mt-3 text-sm font-semibold text-text-primary">
+            <div className="flex min-h-0 flex-1 flex-col lg:w-[440px] lg:flex-none">
+              <h2 className="text-sm font-semibold text-text-primary">
                 Picture cuts <span className="font-normal text-text-tertiary">· {cuts.length.toLocaleString()} in the AAF</span>
               </h2>
-            </>
-          )}
-        </div>
-
-        {imp && cuts.length === 0 && (
+        {cuts.length === 0 && (
           <p className="mt-2 text-sm text-text-tertiary">The AAF has no picture cuts to check against (one clip, or only titles).</p>
         )}
-        {imp && cuts.length > 0 && (
+        {cuts.length > 0 && (
           <div ref={listRef} className="mt-2 min-h-[8rem] flex-1 overflow-y-auto rounded-xl border border-border">
             {cuts.slice(0, shown).map((frame, i) => (
               <div
@@ -253,6 +273,9 @@ export default function SyncPage({ params }: { params: Promise<{ id: string; ass
                 Show more ({(cuts.length - shown).toLocaleString()} left)
               </button>
             )}
+          </div>
+        )}
+            </div>
           </div>
         )}
       </div>

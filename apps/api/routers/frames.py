@@ -37,7 +37,10 @@ log = logging.getLogger(__name__)
 router = APIRouter(tags=["frames"])
 
 FRAME_WIDTH = 480
-MAX_FRAMES_PER_VERSION = 300
+# Enough for a feature's cut list and continuity thumbnails at once (fork):
+# at 300 the oldest were deleted while a long list still showed them, and
+# its thumbnails broke. About 30 KB each.
+MAX_FRAMES_PER_VERSION = 4000
 
 
 def _trim_frames(prefix: str, keep: int = MAX_FRAMES_PER_VERSION) -> int:
