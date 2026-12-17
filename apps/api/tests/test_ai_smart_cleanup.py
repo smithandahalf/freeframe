@@ -82,3 +82,28 @@ def test_script_map_answers_cover_every_scene():
         ("A2", "unknown", None, None, "original", None),
         ("B1", "in_cut", 50.0, 80.0, "replaces", "A2"),
     ]
+
+
+def test_an_unreadable_answer_splits_the_chunk(monkeypatch):
+    """A chunk whose answer is cut off is asked about in halves (fork); a few
+    lines that still can't be read are left out, not the whole job."""
+    from apps.api.services import ai, smart_cleanup
+
+    states = []
+    monkeypatch.setattr(smart_cleanup, "write_state", lambda v, s: states.append(dict(s)))
+    asked = []
+
+    def fake(system, ctx, prompt, **kw):
+        n = sum(1 for ln in prompt.splitlines() if "|" in ln)
+        asked.append(n)
+        if n > 60:
+            raise ai.AiUnreadable("cut off")
+        return {"lines": []}
+
+    monkeypatch.setattr(ai, "ask_json", fake)
+    segments = [{"text": f"line {i}", "start": i, "end": i + 1, "speaker": "A"} for i in range(220)]
+    smart_cleanup.run("v1", segments, [], [])
+    assert states[-1]["status"] == "ready"
+    # 220 -> 110 -> 55: every line is answered in a stretch Claude could read.
+    assert asked == [220, 110, 55, 55, 110, 55, 55]
+    assert not states[-1].get("note")

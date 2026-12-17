@@ -32,6 +32,11 @@ class AiError(RuntimeError):
     """Plain-language reason an AI call failed."""
 
 
+class AiUnreadable(AiError):
+    """The answer couldn't be read as JSON (fork): cut off at max_tokens, or
+    malformed. Asking about less at once usually fixes it."""
+
+
 def enabled() -> bool:
     return bool(settings.anthropic_api_key.strip())
 
@@ -114,6 +119,12 @@ def ask_json(system: str, cached_context: str, prompt: str, *, max_tokens: int =
     data = res.json()
     _record_usage(data.get("model") or settings.ai_model, data.get("usage") or {})
     text = "".join(b.get("text", "") for b in data.get("content", []) if b.get("type") == "text")
+    if data.get("stop_reason") == "max_tokens":
+        # Cut off mid-answer (fork): the JSON can't be whole.
+        try:
+            return parse_json(text)
+        except AiError:
+            raise AiUnreadable("Claude's answer was too long and got cut off.") from None
     return parse_json(text)
 
 
@@ -125,8 +136,8 @@ def parse_json(text: str) -> dict:
         t = m.group(1).strip()
     start, end = t.find("{"), t.rfind("}")
     if start < 0 or end < start:
-        raise AiError("Claude's answer wasn't readable.")
+        raise AiUnreadable("Claude's answer wasn't readable.")
     try:
         return json.loads(t[start:end + 1])
     except json.JSONDecodeError as err:
-        raise AiError("Claude's answer wasn't readable.") from err
+        raise AiUnreadable("Claude's answer wasn't readable.") from err
