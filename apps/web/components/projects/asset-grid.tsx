@@ -123,7 +123,7 @@ const LIST_ROW_LAST = 'border-transparent'
 // Checkbox, picture and Name: one block that stays at the left edge while the
 // fields scroll sideways. It is as wide as Name plus the 62 px before it.
 const LIST_LEAD =
-  'sticky left-0 z-[1] -ml-2 pl-2 flex items-center gap-3 self-stretch [flex:var(--ff-lead-flex)] min-w-[var(--ff-lead-min)]'
+  'ff-list-lead sticky left-0 z-[1] -ml-2 pl-2 flex items-center gap-3 self-stretch [flex:var(--ff-lead-flex)] min-w-[var(--ff-lead-min)]'
 // Its own background, so fields scroll under it; it follows the row's hover.
 const LIST_LEAD_BG =
   'bg-bg-primary transition-colors group-hover:bg-bg-hover group-data-[sel=on]:!bg-[var(--list-sel)] group-data-[drop=on]:!bg-[var(--list-drop)]'
@@ -1105,6 +1105,7 @@ export function AssetGrid({
                 )}
                 data-drop={dragOverTargetId === folder.id ? 'on' : undefined}
                 data-sel={isFolderSelected ? 'on' : undefined}
+                data-join={[joinUp && 'up', joinDown && 'down'].filter(Boolean).join(' ') || undefined}
                 onDragEnd={endCarry}
                 onClick={(e) => clickFolder(folder, e)}
                 onMouseDown={suppressShiftTextSelection}
@@ -1291,6 +1292,7 @@ export function AssetGrid({
                 )}
                 data-drop={dragOverTargetId === asset.id ? 'on' : undefined}
                 data-sel={selectedAssetId === asset.id || selectedAssetIds.has(asset.id) ? 'on' : undefined}
+                data-join={[joinUp && 'up', joinDown && 'down'].filter(Boolean).join(' ') || undefined}
                 onDragEnd={endCarry}
               >
                 <div className={cn(LIST_LEAD, LIST_LEAD_BG)}>
