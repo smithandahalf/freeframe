@@ -284,7 +284,7 @@ function Row({ n, c, d, on, onShow, cols }: { n: number; c: DiffChange; d: CutDi
       className={cn('cursor-pointer border-t border-border align-top hover:bg-white/[0.03]', on && 'bg-accent-muted')}
     >
       <td className="px-3 py-2 text-text-tertiary">{n}</td>
-      {cols.map((k) => ({
+      {cols.map((col) => ({
         change: (
           <td key="change" className="px-3 py-2">
           <span className={cn('rounded-full px-2 py-0.5 text-[11px] font-medium', k.className)}>{k.label}</span>
@@ -355,7 +355,7 @@ function Row({ n, c, d, on, onShow, cols }: { n: number; c: DiffChange; d: CutDi
         music: (
           <td key="music" className="px-3 py-2 font-mono text-xs text-text-secondary">{c.music.join(' ')}</td>
         ),
-      } as Record<string, React.ReactNode>)[k])}
+      } as Record<string, React.ReactNode>)[col])}
     </tr>
   )
 }
