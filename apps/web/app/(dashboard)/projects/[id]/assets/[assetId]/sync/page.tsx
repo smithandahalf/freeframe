@@ -208,6 +208,7 @@ export default function SyncPage({ params }: { params: Promise<{ id: string; ass
                   onMarks={() => {}}
                   noMarks
                   ticks
+                  zoomable
                   maxHeight="max-h-[38vh] lg:max-h-[calc(100vh-15rem)]"
                   info={(t) => {
                     // The clip on screen and its source timecode (fork).

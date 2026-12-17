@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (Cut list and Picture changes)
+
+- **Cut list zoom:** zoom buttons under the player zoom its bar from the whole cut up to 128×, so close cuts are easy to tell apart. The zoomed bar follows the playhead, and a thin strip under it shows where you are in the whole cut. Click the zoom figure to go back to the whole cut.
+- **Clip info switch:** a Clip info button on the Cut list player and on Picture changes turns the clip name and source timecode on the picture on or off. One switch for both tools, remembered in this browser.
+- **Scrub the change map:** drag along it to move the players, whether it shows the whole cut or zooms around a change. Drag along the top lane to move the earlier cut, the bottom lane to move the later one, or between them to move both. Each player's place shows as a white line on its lane. Clicking a change still picks it, and clicking empty space moves the players there.
 ### Fixed (picture changes)
 
 - A clip played backwards (Motion Control at -100%), or held on one frame, no longer shows as **Replaced** when nothing about it changed. Its source runs from its in down to its out, and the matching only looked for source frames running forwards, so it found no overlap with itself.
