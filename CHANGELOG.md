@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (viewer versions)
+
+- Re-running one version and then another no longer mixes them up. While anything was processing the viewer re-picked "the" version every few seconds (the newest ready one), so the version pill said v2 while v3 was still playing, and the next Re-run could land on the wrong version. The viewer now keeps the version you picked, with its live status, and Re-run no longer reloads the page.
+
 ### Added (Picture changes)
 
 - **Change map** under the two players: both cuts drawn across the whole page, the earlier above the later, with their shots and every change marked on each and joined between them, coloured by what happened (added, removed, replaced, trimmed, moved). Click one to go to it. **Around the change** zooms both to half a minute either side of the picked change, so its stretch is drawn large.
