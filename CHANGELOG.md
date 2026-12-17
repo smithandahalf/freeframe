@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (change map)
+
+- **Zoom anywhere.** "Around the change" is now a Zoom with steps from ±2 min to ±10 s, around whatever is in focus:
+  - where you ⌘-scroll or pinch on the map, which zooms right there;
+  - a stretch you marked, framed to fit;
+  - the picked change;
+  - or, otherwise, where the players are, a page at a time as they play.
+- The zoomed map looks and clicks the same as before: changes drawn large and joined between the cuts, ready to pick. A strip under it shows where you are in the whole cut; drag it to move along. With Gang on, both lanes zoom around the same picture.
+
 ### Added (picture changes)
 
 - **Loop** loops the picked change, with a little lead-in and run-out, in both cuts.
