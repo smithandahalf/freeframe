@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (list view in Safari and the Mac app)
+
+- A selected row's outline now goes all the way round, Name included. Once the list had scrolled, Safari and the Mac app drew the pinned Name block over the outline, so it started after Name and the row looked split in two.
+
 ### Fixed (on a phone)
 
 - **Tracker toolbars** (VFX, music cue sheet) no longer run off the side: the title takes its own line, and the AAF, Share & export and More menus show as icons.
