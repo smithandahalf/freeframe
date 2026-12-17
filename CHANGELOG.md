@@ -10,6 +10,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed (Picture sync)
 
 - The sync checker plays the whole cut at the top of the page, with every AAF cut marked on its bar, and lists the cuts below in their own scrolling list, each with a thumbnail and its clip name. Click a cut (on the bar or in the list) or use ↑/↓ to land on its first frame: if the picture is in sync, the new shot is on screen. ←/→ step a frame, Space plays. The quick look (⤢ on a row) still shows the frames either side and nudges the sync. "Measure in this browser" is gone.
+### Fixed (stacking)
+
+- A newer cut stacked onto an older one keeps its AAF as the stack's current one. The stack went by which AAF was imported last, so when the older cut's AAF was the more recent import, the trackers said the newest video had no AAF (and it came back on unstacking).
+- Unstacking from the viewer's version menu moves the viewer to the stack's current version (the one set as current, else the newest), instead of staying put or jumping to the oldest.
+### Changed (Sound effects)
+
+- Double-click a sound to play it, with autoplay on or off; a single click only picks it when autoplay is off. Play in the right-click menu plays it too.
+- Libraries and Categories in the sidebar fold away (click their heading); a picked one stays in view. Remembered per browser.
 
 ### Added (Continuity)
 

@@ -213,12 +213,31 @@ def _snapshot_for(db: Session, asset_id: uuid.UUID, version_id) -> Optional[Edit
 
 
 def _latest_snapshot(db: Session, asset_id: uuid.UUID) -> Optional[EditImportSnapshot]:
-    return (
+    """The current cut's AAF: the newest video's in the stack that has one
+    (fork), not the one imported last. A newer cut stacked onto an older one
+    brings an AAF imported earlier than the older cut's; going by import
+    time, the stack said its newest video had no AAF."""
+    rows = list(
         db.query(EditImportSnapshot)
         .filter(EditImportSnapshot.asset_id == asset_id)
         .order_by(EditImportSnapshot.created_at.desc())
-        .first()
+        .all()
+        or []
     )
+    if not rows:
+        return None
+    ids = [r.version_id for r in rows if r.version_id is not None]
+    numbers: dict = {}
+    if ids:
+        for vid, n, gone in (db.query(AssetVersion.id, AssetVersion.version_number, AssetVersion.deleted_at)
+                             .filter(AssetVersion.id.in_(ids)).all()):
+            if gone is None:
+                numbers[vid] = n
+    placed = [r for r in rows if r.version_id in numbers]
+    if not placed:
+        return rows[0]
+    # Newest video first; for one video, its newest import.
+    return max(placed, key=lambda r: (numbers[r.version_id], r.created_at))
 
 
 def _snapshot_before(db: Session, snap: EditImportSnapshot) -> Optional[EditImportSnapshot]:

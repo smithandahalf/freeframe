@@ -140,3 +140,21 @@ def test_a_stacked_cut_is_compared_with_the_version_below():
     db.query.return_value.filter.return_value.first.return_value = v2
     db.query.return_value.join.return_value.filter.return_value.order_by.return_value.first.return_value = below
     assert ed._snapshot_before(db, snap) is below
+
+
+def test_the_current_aaf_is_the_newest_videos_not_the_last_imported():
+    """A newer cut stacked onto an older one brings an AAF imported before the
+    older cut's (fork): the stack's current AAF is still the newer video's."""
+    from datetime import datetime, timedelta
+
+    v1, v2 = uuid.uuid4(), uuid.uuid4()
+    now = datetime(2026, 12, 16)
+    older_cut = EditImportSnapshot(id=uuid.uuid4(), asset_id=A, version_id=v1, created_at=now)  # imported today
+    newer_cut = EditImportSnapshot(id=uuid.uuid4(), asset_id=A, version_id=v2, created_at=now - timedelta(days=2))
+    db = MagicMock()
+    db.query.return_value.filter.return_value.order_by.return_value.all.return_value = [older_cut, newer_cut]
+    db.query.return_value.filter.return_value.all.return_value = [(v1, 1, None), (v2, 2, None)]
+    assert ed._latest_snapshot(db, A) is newer_cut
+    # The newer video deleted: back to the older one's.
+    db.query.return_value.filter.return_value.all.return_value = [(v1, 1, None), (v2, 2, now)]
+    assert ed._latest_snapshot(db, A) is older_cut
