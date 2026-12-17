@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (moving columns)
+
+- Dragging a column in the project list now draws the drop line on the column divider, not beside the next column's icon.
+- In every table, the line shows which side the column lands on: the near half of the header you're over puts it before that column, the far half after it. Before, a column dragged to the right landed after the column whose left edge was lit.
 ### Fixed (list view in Safari and the Mac app)
 
 - A selected row's outline now goes all the way round, Name included. Once the list had scrolled, Safari and the Mac app drew the pinned Name block over the outline, so it started after Name and the row looked split in two.

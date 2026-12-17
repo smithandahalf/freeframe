@@ -613,7 +613,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
                       width={cols.widths[k] ?? CUSTOM_WIDTH}
                       onResize={(px, done) => cols.setWidth(k, px, done)}
                       onReset={() => cols.reset(k)}
-                      reorder={{ id: k, onMove: (from, to) => cols.move(allCols, from, to) }}
+                      reorder={{ id: k, onMove: (from, to, side) => cols.move(allCols, from, to, side) }}
                     >
                       {k === 'still' ? '' : label(k)}
                     </ResizableTh>
