@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (moving columns)
+
+- Dragging a column in the project list now draws the drop line on the column divider, not beside the next column's icon.
+- In every table, the line shows which side the column lands on: the near half of the header you're over puts it before that column, the far half after it. Before, a column dragged to the right landed after the column whose left edge was lit.
+
 ### Fixed (on a phone)
 
 - **Tracker toolbars** (VFX, music cue sheet) no longer run off the side: the title takes its own line, and the AAF, Share & export and More menus show as icons.

@@ -299,7 +299,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
                       width={cols.widths[k]}
                       onResize={(px, done) => cols.setWidth(k, px, done)}
                       onReset={() => cols.reset(k)}
-                      reorder={{ id: k, onMove: (from, to) => cols.move(Object.keys(CUE_COLUMNS), from, to) }}
+                      reorder={{ id: k, onMove: (from, to, side) => cols.move(Object.keys(CUE_COLUMNS), from, to, side) }}
                     >
                       <span title={CUE_TIPS[k]}>{CUE_LABELS[k]}</span>
                     </ResizableTh>
