@@ -14,12 +14,13 @@ import { ChangeBadge, ChangesSummary, ComparePicker, CutPicker, NewerVideoBanner
 import type { ChangeKind } from '@/lib/edit-history'
 import useSWR from 'swr'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
-import { AlertTriangle, Download, Eye, EyeOff, MoreHorizontal, Play, Printer } from 'lucide-react'
+import { AlertTriangle, Download, Eye, EyeOff, FileUp, Link2, MoreHorizontal, Play, Printer, ScanLine, Share2 } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import { effectiveProjectRole } from '@/lib/project-role'
 import { useAuthStore } from '@/stores/auth-store'
 import { Button } from '@/components/ui/button'
 import { ExportMenu } from '@/components/editorial/export-menu'
+import { MenuAction, MenuLink, ToolbarMenu, TrackerToolbar } from '@/components/editorial/tracker-toolbar'
 import { MusicLibraryMenu } from '@/components/editorial/music-library-menu'
 import { exportAsset } from '@/lib/tracker-export'
 import { ImportAafButton, TrackPicker } from '@/components/editorial/edit-import-controls'
@@ -170,48 +171,52 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
   return (
     <div className="ff-cue-sheet absolute inset-0 flex flex-col bg-bg-primary print:static print:block">
       <div className="mx-auto flex min-h-0 w-full max-w-[1600px] flex-1 flex-col px-3 py-3 sm:px-6 sm:py-5 print:block">
-        {/* Title left, actions right, wrapping under it (fork). */}
-        <div className="mb-1.5 flex flex-wrap items-start gap-x-4 gap-y-2">
-          <h1 className="pt-1 text-lg font-semibold text-text-primary">Music cue sheet</h1>
-        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2 print:hidden">
-          <PresenceBar people={people} />
-          <CutPicker projectId={projectId} assetId={assetId} page="cue-sheet" selected={cutId} canEdit={role === 'owner' || role === 'editor'} />
-          {(role === 'owner' || role === 'editor') && (
-            <Link href={`/projects/${projectId}/tracker-links`} className="text-sm text-accent hover:underline">
-              Share trackers
-            </Link>
-          )}
+        <TrackerToolbar
+          title="Music cue sheet"
+          cut={<CutPicker projectId={projectId} assetId={assetId} page="cue-sheet" selected={cutId} canEdit={role === 'owner' || role === 'editor'} />}
+          people={<PresenceBar people={people} />}
+          primary={
+            imp && !cutId ? (
+              <>
+                {canEdit && cues.some((c) => !c.hidden && !c.scene && c.scene_hint) && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    title="Fill each empty scene description from the cut’s continuity (what you’ve typed stays)"
+                    onClick={async () => {
+                      await api.post(`/assets/${assetId}/cues/fill-scenes`, {})
+                      void mutate()
+                    }}
+                  >
+                    Fill scenes
+                  </Button>
+                )}
+                <MusicLibraryMenu assetId={assetId} canEdit={canEdit} onFilled={() => void mutate()} />
+              </>
+            ) : undefined
+          }
+        >
           {canEdit && (
-            <ImportAafButton assetId={assetId} hasImport={!!imp} onDone={(s) => void mutate(s, { revalidate: false })} />
+            <ToolbarMenu label="AAF" icon={<FileUp className="h-3.5 w-3.5" />}>
+              <ImportAafButton assetId={assetId} hasImport={!!imp} onDone={(s) => void mutate(s, { revalidate: false })} />
+              {imp && <TrackPicker assetId={assetId} imp={imp} onDone={(s) => void mutate(s, { revalidate: false })} />}
+              {imp && <MenuLink href={`/projects/${projectId}/assets/${assetId}/sync`} icon={<ScanLine className="h-4 w-4" />}>Picture sync</MenuLink>}
+            </ToolbarMenu>
           )}
-          {canEdit && imp && <TrackPicker assetId={assetId} imp={imp} onDone={(s) => void mutate(s, { revalidate: false })} />}
           {imp && (
-            <>
-              {!cutId && canEdit && cues.some((c) => !c.hidden && !c.scene && c.scene_hint) && (
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  title="Fill each empty scene description from the cut’s continuity (what you’ve typed stays)"
-                  onClick={async () => {
-                    await api.post(`/assets/${assetId}/cues/fill-scenes`, {})
-                    void mutate()
-                  }}
-                >
-                  Fill scenes
-                </Button>
+            <ToolbarMenu label="Share & export" icon={<Share2 className="h-3.5 w-3.5" />}>
+              {(role === 'owner' || role === 'editor') && (
+                <MenuLink href={`/projects/${projectId}/tracker-links`} icon={<Link2 className="h-4 w-4" />} hint="A link for the music supervisor, live or read-only">
+                  Share trackers
+                </MenuLink>
               )}
-              {!cutId && <MusicLibraryMenu assetId={assetId} canEdit={canEdit} onFilled={() => void mutate()} />}
-              <Button variant="secondary" size="sm" onClick={() => downloadCueSheetCsv(asset?.name ?? 'cue-sheet', { import: imp, cues })}>
-                <Download className="mr-1.5 h-3.5 w-3.5" /> CSV
-              </Button>
-              {!cutId && <ExportMenu run={(format, thumbs) => exportAsset(assetId, 'music', format, thumbs)} />}
-              <Button variant="secondary" size="sm" onClick={() => window.print()}>
-                <Printer className="mr-1.5 h-3.5 w-3.5" /> Print / PDF
-              </Button>
-            </>
+              <MenuAction icon={<Download className="h-4 w-4" />} onClick={() => downloadCueSheetCsv(asset?.name ?? 'cue-sheet', { import: imp, cues })}>CSV</MenuAction>
+              {!cutId && <ExportMenu inline run={(format, thumbs) => exportAsset(assetId, 'music', format, thumbs)} />}
+              <MenuAction icon={<Printer className="h-4 w-4" />} onClick={() => window.print()}>Print / PDF</MenuAction>
+            </ToolbarMenu>
           )}
-        </div>
-        </div>
+        </TrackerToolbar>
+        <h1 className="hidden text-lg font-semibold text-black print:block">Music cue sheet</h1>
         <CutBadge
           className="mt-1.5"
           projectId={projectId}

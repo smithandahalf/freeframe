@@ -13,12 +13,13 @@ import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
 import { useSearchParams } from 'next/navigation'
 import useSWR from 'swr'
 import * as Popover from '@radix-ui/react-popover'
-import { Columns3, Download, Eye, EyeOff, Play, Plus, Printer, Scissors, Trash2 } from 'lucide-react'
+import { Columns3, Download, Eye, EyeOff, FileUp, GitCompareArrows, Link2, Play, Plus, Printer, ScanLine, Scissors, Share2, Trash2 } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import { effectiveProjectRole } from '@/lib/project-role'
 import { useAuthStore } from '@/stores/auth-store'
 import { Button } from '@/components/ui/button'
 import { ExportMenu } from '@/components/editorial/export-menu'
+import { MenuAction, MenuLink, ToolbarMenu, TrackerToolbar } from '@/components/editorial/tracker-toolbar'
 import { AvidMarkersButton } from '@/components/editorial/avid-markers-button'
 import { exportAsset } from '@/lib/tracker-export'
 import { ImportAafButton, TrackPicker } from '@/components/editorial/edit-import-controls'
@@ -422,50 +423,57 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
     <div className="ff-cue-sheet absolute inset-0 flex flex-col bg-bg-primary print:static print:block">
       <PullsDialog open={pullsOpen} onOpenChange={setPullsOpen} assetId={assetId} shots={list?.shots ?? []} />
       <div className="mx-auto flex min-h-0 w-full max-w-[1600px] flex-1 flex-col px-3 py-3 sm:px-6 sm:py-5 print:block">
-        {/* The title on the left, the actions on the right; on a narrow
-            window the actions wrap onto lines of their own, right-aligned,
-            under the title rather than around it (fork). */}
-        <div className="mb-1.5 flex flex-wrap items-start gap-x-4 gap-y-2">
-          <h1 className="pt-1 text-lg font-semibold text-text-primary">VFX shots</h1>
-        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2 print:hidden">
-          <PresenceBar people={people} />
-          <CutPicker projectId={projectId} assetId={assetId} page="vfx" selected={cutId} canEdit={role === 'owner' || role === 'editor'} />
-          {(role === 'owner' || role === 'editor') && (
-            <Link href={`/projects/${projectId}/tracker-links`} className="text-sm text-accent hover:underline">
-              Share trackers
-            </Link>
-          )}
-          {canEdit && <ImportAafButton assetId={assetId} hasImport={!!imp} onDone={() => void mutate()} />}
-          {canEdit && imp && <TrackPicker assetId={assetId} imp={imp} onDone={() => void mutate()} />}
-          {imp && (
-            <>
-              <ColumnsMenu
-                builtIn={(Object.keys(VFX_COLUMNS) as VfxColumn[]).map((k) => ({ key: k, label: VFX_LABELS[k] }))}
-                custom={custom}
-                hidden={hiddenCols}
-                canEdit={canEdit}
-                handles={defaultHandles}
-                onToggle={toggleColumn}
-                onColumns={(columns) => void saveSettings({ columns })}
-                onHandles={(handles) => void saveSettings({ handles })}
-              />
-              <Button variant="secondary" size="sm" onClick={() => downloadVfxCsv(asset?.name ?? 'vfx', { ...list!, shots })}>
-                <Download className="mr-1.5 h-3.5 w-3.5" /> CSV
-              </Button>
-              {!cutId && <AvidMarkersButton assetId={assetId} name={asset?.name} />}
-              {!cutId && <ExportMenu run={(format, thumbs) => exportAsset(assetId, 'vfx', format, thumbs)} />}
-              {!cutId && (
+        <TrackerToolbar
+          title="VFX shots"
+          cut={<CutPicker projectId={projectId} assetId={assetId} page="vfx" selected={cutId} canEdit={role === 'owner' || role === 'editor'} />}
+          people={<PresenceBar people={people} />}
+          primary={
+            imp && !cutId ? (
+              <>
                 <Button variant="secondary" size="sm" onClick={() => setPullsOpen(true)} title="Source frames for each shot, as an EDL or pull list">
                   <Scissors className="mr-1.5 h-3.5 w-3.5" /> Pulls
                 </Button>
-              )}
-              <Button variant="secondary" size="sm" onClick={() => window.print()}>
-                <Printer className="mr-1.5 h-3.5 w-3.5" /> Print / PDF
-              </Button>
-            </>
+                <Link href={`/projects/${projectId}/assets/${assetId}/changes`} className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-bg-secondary px-3 text-sm text-text-primary hover:bg-bg-hover">
+                  <GitCompareArrows className="h-3.5 w-3.5" /> Picture changes
+                </Link>
+              </>
+            ) : undefined
+          }
+        >
+          {imp && (
+            <ColumnsMenu
+              builtIn={(Object.keys(VFX_COLUMNS) as VfxColumn[]).map((k) => ({ key: k, label: VFX_LABELS[k] }))}
+              custom={custom}
+              hidden={hiddenCols}
+              canEdit={canEdit}
+              handles={defaultHandles}
+              onToggle={toggleColumn}
+              onColumns={(columns) => void saveSettings({ columns })}
+              onHandles={(handles) => void saveSettings({ handles })}
+            />
           )}
-        </div>
-        </div>
+          {canEdit && (
+            <ToolbarMenu label="AAF" icon={<FileUp className="h-3.5 w-3.5" />}>
+              <ImportAafButton assetId={assetId} hasImport={!!imp} onDone={() => void mutate()} />
+              {imp && <TrackPicker assetId={assetId} imp={imp} onDone={() => void mutate()} />}
+              {imp && <MenuLink href={`/projects/${projectId}/assets/${assetId}/sync`} icon={<ScanLine className="h-4 w-4" />}>Picture sync</MenuLink>}
+            </ToolbarMenu>
+          )}
+          {imp && (
+            <ToolbarMenu label="Share & export" icon={<Share2 className="h-3.5 w-3.5" />}>
+              {(role === 'owner' || role === 'editor') && (
+                <MenuLink href={`/projects/${projectId}/tracker-links`} icon={<Link2 className="h-4 w-4" />} hint="A link for vendors, live or read-only">
+                  Share trackers
+                </MenuLink>
+              )}
+              <MenuAction icon={<Download className="h-4 w-4" />} onClick={() => downloadVfxCsv(asset?.name ?? 'vfx', { ...list!, shots })}>CSV</MenuAction>
+              {!cutId && <ExportMenu inline run={(format, thumbs) => exportAsset(assetId, 'vfx', format, thumbs)} />}
+              {!cutId && <AvidMarkersButton assetId={assetId} name={asset?.name} />}
+              <MenuAction icon={<Printer className="h-4 w-4" />} onClick={() => window.print()}>Print / PDF</MenuAction>
+            </ToolbarMenu>
+          )}
+        </TrackerToolbar>
+        <h1 className="hidden text-lg font-semibold text-black print:block">VFX shots</h1>
 
         <CutBadge
           className="mt-1.5"

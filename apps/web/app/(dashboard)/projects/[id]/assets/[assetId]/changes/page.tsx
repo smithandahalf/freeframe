@@ -10,13 +10,14 @@ import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
 import Link from 'next/link'
 import { AvidMarkersButton } from '@/components/editorial/avid-markers-button'
 import useSWR from 'swr'
-import { AlertTriangle, ArrowLeft, ArrowRight, Download, Layers } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, ArrowRight, Download, Layers, Share2 } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { timecode } from '@/lib/cue-sheet'
 import { cutLabel, type CutInfo } from '@/lib/edit-history'
 import { DIFF_KIND, diffCsv, eventName, srcText, trimText, type CutDiff, type DiffChange, type DiffKind } from '@/lib/cut-diff'
 import { cn } from '@/lib/utils'
+import { MenuAction, ToolbarMenu } from '@/components/editorial/tracker-toolbar'
 import { reorderProps, useColumnOrder } from '@/lib/table-columns'
 import { TwinPlayer, type TwinHandle, type TwinSide } from '@/components/editorial/twin-player'
 
@@ -117,12 +118,10 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
             Music cue sheet
           </Link>
           <div className="flex-1" />
-          <AvidMarkersButton assetId={assetId} />
-          {data && changes.length > 0 && (
-            <Button variant="secondary" size="sm" onClick={download}>
-              <Download className="mr-1.5 h-3.5 w-3.5" /> CSV
-            </Button>
-          )}
+          <ToolbarMenu label="Share & export" icon={<Share2 className="h-3.5 w-3.5" />}>
+            {data && changes.length > 0 && <MenuAction icon={<Download className="h-4 w-4" />} onClick={download}>CSV change list</MenuAction>}
+            <AvidMarkersButton assetId={assetId} />
+          </ToolbarMenu>
         </div>
 
         <h1 className="text-lg font-semibold text-text-primary">Picture changes</h1>

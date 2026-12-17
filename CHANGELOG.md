@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (tracker toolbars)
+
+- The trackers share one tidy toolbar: the title and the cut on the left; at most two of the tool's own actions (VFX: Pulls and Picture changes; cue sheet: Fill scenes and Music library); then an **AAF ▾** menu (import a new AAF, tracks, picture sync) and a **Share & export ▾** menu (share trackers, CSV, Excel/FileMaker, Avid markers, print). It stays on one line: on a narrow window the tool's own actions fold into **More ▾** instead of wrapping. The ADR list, picture changes and continuity put their exports in the same Share & export menu.
 ### Fixed (Mac app playback)
 
 - New streams play right in the Mac app and Safari: they're made without B-frames, so no frame needs a "shown before it's decoded" offset. With those offsets Safari played the picture but kept its time at the start, ignored clicks on the playbar, and the quick look stayed black (Chrome was fine). A source that has B-frames is now encoded rather than copied. Streams are about 10-15 % larger. Videos processed since the fMP4 change need uploading again for the Mac app.

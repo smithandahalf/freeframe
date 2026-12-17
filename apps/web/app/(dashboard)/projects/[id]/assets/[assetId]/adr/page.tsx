@@ -10,13 +10,14 @@ import { CutBadge } from '@/components/editorial/cut-badge'
 import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
 import useSWR from 'swr'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
-import { Crosshair, Download, Mic, MoreHorizontal, Play, Plus, Trash2 } from 'lucide-react'
+import { Crosshair, Download, Mic, MoreHorizontal, Play, Plus, Share2, Trash2 } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import { downloadAuthed } from '@/lib/tracker-export'
 import { effectiveProjectRole } from '@/lib/project-role'
 import { useAuthStore } from '@/stores/auth-store'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
+import { MenuAction, ToolbarMenu } from '@/components/editorial/tracker-toolbar'
 import { reorderProps, useColumnOrder } from '@/lib/table-columns'
 import { timecode } from '@/lib/cue-sheet'
 import { useSourceBase } from '@/lib/vfx'
@@ -174,10 +175,10 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
           <CutBadge projectId={projectId} assetId={assetId} name={asset?.name} href={`/projects/${projectId}/assets/${assetId}`} from={`/projects/${projectId}/assets/${assetId}/adr`} />
           <span className="truncate text-sm text-text-tertiary">{lines.length} line{lines.length === 1 ? '' : 's'}</span>
           <span className="flex-1" />
-          <AvidMarkersButton assetId={assetId} name={asset?.name} />
-          <Button variant="secondary" size="sm" onClick={csv} disabled={!lines.length}>
-            <Download className="mr-1.5 h-3.5 w-3.5" /> CSV
-          </Button>
+          <ToolbarMenu label="Share & export" icon={<Share2 className="h-3.5 w-3.5" />}>
+            <MenuAction icon={<Download className="h-4 w-4" />} onClick={csv} disabled={!lines.length}>CSV</MenuAction>
+            <AvidMarkersButton assetId={assetId} name={asset?.name} />
+          </ToolbarMenu>
         </div>
 
         <MarkPlayer
