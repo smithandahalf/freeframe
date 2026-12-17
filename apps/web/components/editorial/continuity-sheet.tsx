@@ -43,11 +43,24 @@ export interface SheetRow {
 
 interface Shot { a: number; b: number; clip: string }
 
+/** A script's scene and where it stands in the cut (fork). */
+interface ScriptScene {
+  key: string
+  script: string
+  script_index: number
+  number: string
+  heading: string
+  page: number | null
+  status: 'in_cut' | 'omitted' | 'reshoot' | 'new' | 'not_in_cut' | 'unplaced' | string
+  replaces: string | null
+}
+
 interface Sheet {
   rows: SheetRow[]
   shots: Shot[]
   shots_from: 'aaf' | 'picture' | null
   cast: string[]
+  script_scenes?: ScriptScene[] | null
   proposed_at: string | null
   version_id: string | null
   duration: number | null
@@ -293,6 +306,11 @@ export function ContinuitySheet({
   if (!sheet) return <p className="mt-8 text-sm text-text-tertiary">Loading…</p>
 
   const castAll = Array.from(new Set([...sheet.cast, ...rows.flatMap((r) => r.characters)]))
+  // The scripts against the cut (fork): what the old Script order tab showed.
+  const scriptScenes = sheet.script_scenes ?? []
+  const scenesByKey = new Map(scriptScenes.map((sc) => [sc.key, sc]))
+  const notIn = scriptScenes.filter((sc) => ['omitted', 'unplaced', 'not_in_cut'].includes(sc.status))
+  const tally = (st: string) => scriptScenes.filter((sc) => sc.status === st).length
   const timeOrder = byTime(rows)
   const total = sheet.duration || (timeOrder.length ? timeOrder[timeOrder.length - 1].end : 0)
 
@@ -510,7 +528,21 @@ export function ContinuitySheet({
                           </button>
                         )}
                       </td>
-                      <td className="px-1 py-2"><Cell value={r.number} by={r.by.number} edit={canEdit} onSave={(v) => setCell(r.id, 'number', v)} className="w-14" /></td>
+                      <td className="px-1 py-2">
+                        <Cell value={r.number} by={r.by.number} edit={canEdit} onSave={(v) => setCell(r.id, 'number', v)} className="w-14" />
+                        {(() => {
+                          const sc = r.script_key ? scenesByKey.get(r.script_key) : undefined
+                          if (!sc || (sc.status !== 'reshoot' && sc.status !== 'new')) return null
+                          return (
+                            <span
+                              className={cn('mt-1 inline-block rounded px-1 py-0.5 text-[10px]', sc.status === 'reshoot' ? 'bg-amber-500/20 text-amber-200' : 'bg-emerald-500/20 text-emerald-200')}
+                              title={sc.script}
+                            >
+                              {sc.status === 'reshoot' ? `Reshoot${sc.replaces ? ` of ${sc.replaces}` : ''}` : 'New scene'}
+                            </span>
+                          )
+                        })()}
+                      </td>
                       <td className="px-1 py-2"><Choice value={r.int_ext} options={IE} by={r.by.int_ext} edit={canEdit} onSave={(v) => setCell(r.id, 'int_ext', v)} /></td>
                       <td className="px-1 py-2"><Cell value={r.location} by={r.by.location} edit={canEdit} onSave={(v) => setCell(r.id, 'location', v)} multiline /></td>
                       <td className="px-1 py-2"><Choice value={r.dn} options={DN} by={r.by.dn} edit={canEdit} onSave={(v) => setCell(r.id, 'dn', v)} /></td>
@@ -653,6 +685,57 @@ export function ContinuitySheet({
             </tbody>
           </table>
         </div>
+      )}
+      {sheet.has.scripts && (
+        <details className="mt-3 rounded-lg border border-border bg-bg-secondary px-3 py-2 text-sm print:hidden">
+          <summary className="cursor-pointer select-none text-text-secondary">
+            Against the scripts
+            {scriptScenes.length > 0 ? (
+              <span className="text-text-tertiary">
+                {' '}· {tally('in_cut')} in the cut · {tally('omitted') + tally('unplaced')} not in it
+                {tally('reshoot') ? ` · ${tally('reshoot')} reshot` : ''}
+                {tally('new') ? ` · ${tally('new')} new` : ''}
+              </span>
+            ) : (
+              <span className="text-text-tertiary"> · not checked yet</span>
+            )}
+            {canEdit && !working && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.preventDefault()
+                  void run('check-scripts')
+                }}
+                className="ml-2 text-xs text-accent hover:underline"
+              >
+                Check again
+              </button>
+            )}
+          </summary>
+          {notIn.length === 0 ? (
+            <p className="mt-2 text-xs text-text-tertiary">
+              {scriptScenes.length ? 'Every scene of the script is in the cut.' : 'Check to see which script scenes are in the cut.'}
+            </p>
+          ) : (
+            <>
+              <p className="mt-2 text-xs text-text-tertiary">
+                Script scenes not found in the cut (scenes without dialogue can&apos;t always be placed, so check those by eye):
+              </p>
+              <ul className="mt-1 columns-1 gap-6 text-xs md:columns-2">
+                {notIn.map((sc) => (
+                  <li key={sc.key} className="break-inside-avoid py-0.5 text-text-secondary">
+                    <span className="font-mono text-text-primary">{sc.number || '—'}</span> {sc.heading}
+                    <span className="text-text-tertiary">
+                      {sc.page ? ` · p.${sc.page}` : ''}
+                      {sc.script_index > 0 ? ` · ${sc.script}` : ''}
+                      {sc.status === 'not_in_cut' ? ' · not used' : sc.status === 'unplaced' ? ' · couldn’t place' : ''}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </details>
       )}
       <p className="mt-2 text-xs text-text-tertiary print:hidden">
         Everything can be typed over; what you type is kept when Claude describes again. Cells filled by Claude are marked

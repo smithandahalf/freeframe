@@ -398,6 +398,7 @@ def _sheet_body(db: Session, asset: Asset, doc: Optional[ContinuityDoc]) -> dict
         "shots": sheet.get("shots") or [],
         "shots_from": sheet.get("shots_from"),
         "cast": sheet.get("cast") or [],
+        "script_scenes": sheet.get("script_scenes"),
         "proposed_at": sheet.get("proposed_at"),
         "version_id": str(newest.id) if newest else None,
         "duration": float(getattr(mf, "duration_seconds", None) or 0) or None,
@@ -443,6 +444,14 @@ def _queue_sheet(db: Session, asset: Asset, mode: str, body: SheetJob) -> dict:
 def propose_sheet(asset_id: uuid.UUID, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     asset = _asset(db, asset_id, current_user, editor=True)
     return _queue_sheet(db, asset, "propose", SheetJob())
+
+
+@router.post("/assets/{asset_id}/continuity/sheet/check-scripts", status_code=202)
+def check_sheet_scripts(asset_id: uuid.UUID, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """Which script scenes are in the cut, omitted, reshot or new (fork),
+    worked out again without touching the rows."""
+    asset = _asset(db, asset_id, current_user, editor=True)
+    return _queue_sheet(db, asset, "script", SheetJob())
 
 
 @router.post("/assets/{asset_id}/continuity/sheet/describe", status_code=202)
