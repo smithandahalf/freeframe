@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (columns)
+
+- Columns can be dragged into any order: drag a column's header onto another. In the VFX list, the music cue sheet, the ADR list, the continuity sheet, the picture change list and the project page's list view. Remembered per browser; the resize line at a header's edge still resizes.
+- **Picture changes** is in the project's Tools menu.
+
 ### Added (Search everywhere)
 
 - **⌘K** (Ctrl-K) anywhere in a project opens one search box across its cuts: their names, clip names in their AAFs, VFX labels, music cues, words said (transcripts), continuity scenes and comments, plus the sound effects library. Results are grouped, and ↑/↓ with Enter or a click goes straight to the moment: the viewer at that time, the comment, the cue sheet, the continuity, or the sound in the sound tool.
