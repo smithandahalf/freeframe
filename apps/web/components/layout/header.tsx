@@ -63,6 +63,9 @@ function buildBreadcrumbs(pathname: string, dynamicLabels: Record<string, string
     crumbs.push({ label, href: path })
   }
 
+  // The path starts at the project (fork): "Projects" only on the projects
+  // page itself. The Home button in the rail is the way back to them.
+  if (crumbs.length > 1 && segments[0] === 'projects') crumbs.shift()
   return crumbs
 }
 

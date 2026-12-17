@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (path bar)
+
+- The path in the top-left corner starts with the project's name, without "Projects ›" in front. **Home** in the rail is the way back to the projects. The projects page itself is still titled Projects.
+
 ### Changed (Cut list and the quick look)
 
 - **Cut list follows the playhead.** Wherever the player goes, played, clicked or dragged on the bar, the cut it's in is lit on the bar and in the list, and the list scrolls to it. Clicking on the bar plays from the point you clicked, not the cut's first frame.
