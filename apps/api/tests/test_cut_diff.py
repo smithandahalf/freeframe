@@ -102,3 +102,21 @@ def test_a_reversed_or_frozen_clip_in_both_cuts_is_unchanged():
     cut = [ev("A", 0, 100, 1000, 1100, 1.0), ev("B", 100, 404, 188725, 188421, -1.0), ev("C", 404, 410, 500, 500, 0.0),
            ev("D", 410, 500, 9000, 9090, 1.0)]
     assert cd.compare(cut, [dict(e) for e in cut])["changes"] == []
+
+
+def test_a_resize_is_the_picture_not_an_overlay():
+    """Avid's Resize (PaintResize) reframes a clip that still fills the frame
+    (fork): it's compared as picture, so an unchanged cut has no changes."""
+    assert not cd.see_through({"effects": ["PaintResize_v2", "SpatialAdapter"]})
+    assert cd.see_through({"effects": ["Title"]})
+    tracks = [{"name": "V1", "kind": "picture"}]
+    pic = [
+        {"in": 0, "out": 100, "clip": "A", "tape": "A", "src": 1000, "track": "V1", "effects": []},
+        {"in": 100, "out": 200, "clip": "126_03", "tape": "126_03", "src": 5000, "track": "V1", "effects": ["PaintResize_v2"]},
+        {"in": 200, "out": 300, "clip": "C", "tape": "C", "src": 9000, "track": "V1", "effects": []},
+    ]
+    later = [dict(p, **{"in": p["in"] + 268, "out": p["out"] + 268}) for p in pic]
+    later.insert(0, {"in": 0, "out": 268, "clip": "New", "tape": "New", "src": 1, "track": "V1", "effects": []})
+    out = cd.compare_cuts(pic, tracks, later, tracks)
+    assert [c["kind"] for c in out["changes"]] == ["added"]
+    assert not any(c.get("overlay") for c in out["changes"])
