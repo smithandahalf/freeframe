@@ -403,3 +403,23 @@ textarea:focus-visible {
     font-size: max(16px, 1em);
   }
 }
+
+/* A selected list row's outline on its pinned Name block too (fork). The row
+   draws its outline above that block, but Safari and the Mac app paint a
+   sticky block over it once the list has scrolled, so the outline started
+   after Name. The block now draws its own share: left, top and bottom. */
+[data-sel="on"] > .ff-list-lead {
+  border-radius: 6px 0 0 6px;
+  box-shadow: inset 1px 0 0 var(--accent), inset 0 1px 0 var(--accent), inset 0 -1px 0 var(--accent);
+}
+[data-sel="on"][data-join~="up"] > .ff-list-lead {
+  border-top-left-radius: 0;
+  box-shadow: inset 1px 0 0 var(--accent), inset 0 -1px 0 var(--accent);
+}
+[data-sel="on"][data-join~="down"] > .ff-list-lead {
+  border-bottom-left-radius: 0;
+  box-shadow: inset 1px 0 0 var(--accent), inset 0 1px 0 var(--accent);
+}
+[data-sel="on"][data-join~="up"][data-join~="down"] > .ff-list-lead {
+  box-shadow: inset 1px 0 0 var(--accent);
+}

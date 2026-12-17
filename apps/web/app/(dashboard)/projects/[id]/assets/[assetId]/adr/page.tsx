@@ -48,7 +48,7 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
   const ADR_COLS = ['number', 'in', 'out', 'dur', 'character', 'actor', 'line', 'reason', 'scene', 'status', 'priority', 'notes']
   const colOrder = useColumnOrder('ff:adr-columns')
   const adrCols = colOrder.ordered(ADR_COLS)
-  const colDrag = (k: string) => reorderProps(k, (from, to) => colOrder.move(ADR_COLS, from, to))
+  const colDrag = (k: string) => reorderProps(k, (from, to, side) => colOrder.move(ADR_COLS, from, to, side))
   const { list, mutate, isLoading } = useAdr(assetId)
   const versionId = asset?.latest_version?.id
   const source = useSourceBase(assetId, versionId, null)
@@ -229,18 +229,18 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
               <tr>
                 <th className="w-[8.5rem] px-2 py-2" />
                 {adrCols.map((k) => ({
-                  number: <th key="number" {...colDrag('number')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] w-20 px-2 py-2">#</th>,
-                  in: <th key="in" {...colDrag('in')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] w-28 px-2 py-2">TC In</th>,
-                  out: <th key="out" {...colDrag('out')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] w-28 px-2 py-2">TC Out</th>,
-                  dur: <th key="dur" {...colDrag('dur')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] w-14 px-2 py-2">Dur</th>,
-                  character: <th key="character" {...colDrag('character')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] w-40 px-2 py-2">Character</th>,
-                  actor: <th key="actor" {...colDrag('actor')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] w-40 px-2 py-2">Actor</th>,
-                  line: <th key="line" {...colDrag('line')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] px-2 py-2">Line</th>,
-                  reason: <th key="reason" {...colDrag('reason')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] w-32 px-2 py-2">Reason</th>,
-                  scene: <th key="scene" {...colDrag('scene')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] w-44 px-2 py-2">Scene</th>,
-                  status: <th key="status" {...colDrag('status')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] w-28 px-2 py-2">Status</th>,
-                  priority: <th key="priority" {...colDrag('priority')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] w-24 px-2 py-2">Priority</th>,
-                  notes: <th key="notes" {...colDrag('notes')} className="cursor-grab data-[col-over]:shadow-[inset_2px_0_0_var(--accent)] w-56 px-2 py-2">Notes</th>,
+                  number: <th key="number" {...colDrag('number')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-20 px-2 py-2">#</th>,
+                  in: <th key="in" {...colDrag('in')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-28 px-2 py-2">TC In</th>,
+                  out: <th key="out" {...colDrag('out')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-28 px-2 py-2">TC Out</th>,
+                  dur: <th key="dur" {...colDrag('dur')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-14 px-2 py-2">Dur</th>,
+                  character: <th key="character" {...colDrag('character')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-40 px-2 py-2">Character</th>,
+                  actor: <th key="actor" {...colDrag('actor')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-40 px-2 py-2">Actor</th>,
+                  line: <th key="line" {...colDrag('line')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] px-2 py-2">Line</th>,
+                  reason: <th key="reason" {...colDrag('reason')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-32 px-2 py-2">Reason</th>,
+                  scene: <th key="scene" {...colDrag('scene')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-44 px-2 py-2">Scene</th>,
+                  status: <th key="status" {...colDrag('status')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-28 px-2 py-2">Status</th>,
+                  priority: <th key="priority" {...colDrag('priority')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-24 px-2 py-2">Priority</th>,
+                  notes: <th key="notes" {...colDrag('notes')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-56 px-2 py-2">Notes</th>,
                 } as Record<string, React.ReactNode>)[k])}
                 <th className="w-9" />
               </tr>
