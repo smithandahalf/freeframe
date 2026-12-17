@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (Transcript)
+
+- Speakers opens its own window: pick several speakers (click, Shift-click a run, ⌘/Ctrl-click to add one) and remove them all at once, or merge them under one name ("Speaker 3" and "Speaker 7" into ANNA). Removed speakers can be put back several at a time.
+
 ### Changed (Picture changes)
 
 - Each cut in Picture changes has its own playbar: the selected change's stretch is lit on both (where it was in the earlier cut, where it is in the later one, or a mark where a shot was added or taken out), every change shows faintly, and the bar can be clicked or dragged, with the picture under the pointer. ↑/↓ move from change to change (landing paused, ready to step with ←/→ or play), and the picked row is now actually highlighted.
