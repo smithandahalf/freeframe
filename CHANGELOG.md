@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Columns can be dragged into any order: drag a column's header onto another. In the VFX list, the music cue sheet, the ADR list, the continuity sheet, the picture change list and the project page's list view. Remembered per browser; the resize line at a header's edge still resizes.
 - **Picture changes** is in the project's Tools menu.
+- The music cue sheet's Scene wraps onto more lines instead of one long line (Shift-Enter for a new line).
 
 ### Added (Search everywhere)
 

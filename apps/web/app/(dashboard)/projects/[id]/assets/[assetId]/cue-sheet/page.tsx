@@ -414,7 +414,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
                       ),
                         scene: (
                       <td key="scene" className="px-1 py-1" data-collab-col="scene">
-                        <Cell value={c.scene} placeholder={c.scene_hint || 'Scene description'} disabled={!canEdit} onSave={(v) => save(c, { scene: v })} />
+                        <Cell wrap value={c.scene} placeholder={c.scene_hint || 'Scene description'} disabled={!canEdit} onSave={(v) => save(c, { scene: v })} />
                         {canEdit && !c.scene && c.scene_hint && (
                           <button type="button" onClick={() => save(c, { scene: c.scene_hint })} className="px-2 text-[10px] text-accent hover:underline print:hidden">
                             Use this
@@ -524,6 +524,7 @@ function Cell({
   list,
   disabled,
   onSave,
+  wrap = false,
 }: {
   value: string
   placeholder?: string
@@ -531,6 +532,8 @@ function Cell({
   list?: string
   disabled?: boolean
   onSave: (v: string) => void
+  /** Long text that wraps onto more lines (fork): the scene. */
+  wrap?: boolean
 }) {
   const [draft, setDraft] = React.useState(value)
   const [seen, setSeen] = React.useState(value)
@@ -538,7 +541,32 @@ function Cell({
     setSeen(value)
     setDraft(value)
   }
-  if (disabled) return <div className="px-2 py-1 text-sm text-text-primary">{value || <span className="text-text-tertiary">—</span>}</div>
+  if (disabled) return <div className="whitespace-pre-wrap break-words px-2 py-1 text-sm text-text-primary">{value || <span className="text-text-tertiary">—</span>}</div>
+  if (wrap) {
+    return (
+      <textarea
+        value={draft}
+        placeholder={placeholder}
+        rows={Math.min(8, Math.max(1, Math.ceil(draft.length / 38)))}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={() => {
+          if (draft.trim() !== value) onSave(draft.trim())
+        }}
+        onKeyDown={(e) => {
+          // Enter saves; Shift-Enter starts a new line.
+          if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault()
+            ;(e.target as HTMLTextAreaElement).blur()
+          }
+          if (e.key === 'Escape') {
+            setDraft(value)
+            ;(e.target as HTMLTextAreaElement).blur()
+          }
+        }}
+        className="block w-full resize-none rounded-md border border-transparent bg-transparent px-2 py-1 text-sm leading-snug text-text-primary outline-none placeholder:text-text-tertiary/60 hover:border-border focus:border-accent focus:bg-bg-secondary"
+      />
+    )
+  }
   return (
     <input
       value={draft}
