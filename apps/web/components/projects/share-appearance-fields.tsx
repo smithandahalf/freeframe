@@ -250,9 +250,18 @@ export function ShareAppearanceFields({
           />
           VFX list
         </label>
+        <label className="flex items-center gap-2 text-sm text-text-primary">
+          <input
+            type="checkbox"
+            className="accent-[var(--accent)]"
+            checked={!!appearance.include_transcript}
+            onChange={(e) => onChange({ include_transcript: e.target.checked })}
+          />
+          Transcript
+        </label>
         <p className="text-xs text-text-tertiary">
-          For videos with an AAF imported: a read-only tab with a CSV download. Notes, licence status and hidden
-          items stay internal.
+          Read-only tabs beside the video. The cue sheet and VFX list need an AAF imported (with a CSV download;
+          notes, licence status and hidden items stay internal); the transcript, one made for the video.
         </p>
       </div>
 

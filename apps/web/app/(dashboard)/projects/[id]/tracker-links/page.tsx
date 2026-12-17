@@ -244,6 +244,7 @@ function LinkCard({
             {toggle('include_adr', 'ADR list', !!link.include_adr)}
             {toggle('include_changes', 'Picture changes', !!link.include_changes, 'This cut against the one before it, with both cuts playing side by side')}
             {toggle('include_cutlist', 'Cut list', !!link.include_cutlist, 'Every picture cut with its clip and source timecode, and the cut to play')}
+            {toggle('include_transcript', 'Transcript', !!link.include_transcript, 'The cut’s transcript to read along with it, read only, and the cut to play')}
             <select value={link.asset_id ?? ''} onChange={(e) => onChange(e.target.value ? { asset_id: e.target.value } : { latest_cut: true })}
               className="mt-1 w-full rounded-md border border-border bg-bg-tertiary px-2 py-1.5 text-xs text-text-primary">
               <option value="">Cut: always the newest AAF import</option>

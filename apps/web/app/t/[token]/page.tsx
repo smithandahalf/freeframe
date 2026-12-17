@@ -22,7 +22,7 @@ import { CardPreview, LookEditor } from '@/components/titles/title-design'
 import { LinkError, linkFetch, setLinkSession } from '@/lib/tracker-links'
 import { API_URL } from '@/lib/auth-transport'
 import { cn } from '@/lib/utils'
-import { LinkChangesTab, LinkCutListTab } from '@/components/editorial/link-picture-tabs'
+import { LinkChangesTab, LinkCutListTab, LinkTranscriptTab } from '@/components/editorial/link-picture-tabs'
 import { REASON_LABEL as ADR_REASON, STATUS_LABEL as ADR_STATUS, type AdrLine } from '@/lib/adr'
 
 /** Bumped when someone saves a change on this link's trackers (live). */
@@ -32,7 +32,7 @@ const LiveTick = React.createContext(0)
 type Info = {
   title: string
   project_name: string
-  tabs: ('vfx' | 'music' | 'titles' | 'continuity' | 'adr' | 'changes' | 'cutlist')[]
+  tabs: ('vfx' | 'music' | 'titles' | 'continuity' | 'adr' | 'changes' | 'cutlist' | 'transcript')[]
   requires_password: boolean
   edit_enabled: boolean
   allow_history: boolean
@@ -44,7 +44,7 @@ type Info = {
 }
 type Cut = { id: string; asset_name: string; file_name: string; created_at: string | null }
 
-const TAB_LABEL = { vfx: 'VFX', music: 'Music', titles: 'Titles & credits', continuity: 'Continuity', adr: 'ADR', changes: 'Picture changes', cutlist: 'Cut list' } as const
+const TAB_LABEL = { vfx: 'VFX', music: 'Music', titles: 'Titles & credits', continuity: 'Continuity', adr: 'ADR', changes: 'Picture changes', cutlist: 'Cut list', transcript: 'Transcript' } as const
 const cell = 'w-full rounded-md border border-transparent bg-transparent px-2 py-1 text-sm text-text-primary outline-none hover:border-border focus:border-accent focus:bg-bg-secondary'
 
 export default function TrackerLinkPage({ params }: { params: Promise<{ token: string }> }) {
@@ -63,7 +63,7 @@ export default function TrackerLinkPage({ params }: { params: Promise<{ token: s
     kind: (tab ?? 'vfx') as CollabKind,
     guest: token,
     // Read-only views (fork) have no one editing to show.
-    enabled: !!info && !!tab && tab !== 'changes' && tab !== 'cutlist' && !cut && !info.requires_password,
+    enabled: !!info && !!tab && tab !== 'changes' && tab !== 'cutlist' && tab !== 'transcript' && !cut && !info.requires_password,
     onChanged: () => setLive((n) => n + 1),
   })
 
@@ -171,6 +171,8 @@ export default function TrackerLinkPage({ params }: { params: Promise<{ token: s
           <LinkChangesTab key={`p${reload}`} token={token} />
         ) : tab === 'cutlist' ? (
           <LinkCutListTab key={`l${reload}`} token={token} />
+        ) : tab === 'transcript' ? (
+          <LinkTranscriptTab key={`x${reload}`} token={token} />
         ) : null}
         {cut && <p className="mt-3 text-xs text-amber-300">An older cut: read only.</p>}
       </main>

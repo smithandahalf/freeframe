@@ -41,6 +41,8 @@ class ShareLinkAppearance(BaseModel):
     # have an AAF imported. Notes and licence status stay internal.
     include_cue_sheet: bool = False
     include_vfx: bool = False
+    #: The video's transcript, read only, beside the picture (fork).
+    include_transcript: bool = False
 
 
 class ShareLinkDefaultsAppearance(BaseModel):

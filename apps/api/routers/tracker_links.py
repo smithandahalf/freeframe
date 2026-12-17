@@ -64,6 +64,7 @@ def _link_body(link: TrackerLink, asset_name: str | None = None) -> dict:
         "include_adr": bool(getattr(link, "include_adr", False)),
         "include_changes": bool(getattr(link, "include_changes", False)),
         "include_cutlist": bool(getattr(link, "include_cutlist", False)),
+        "include_transcript": bool(getattr(link, "include_transcript", False)),
         "show_notes": link.show_notes, "allow_history": link.allow_history,
         "allow_previews": bool(getattr(link, "allow_previews", False)),
         "allow_cut": bool(getattr(link, "allow_cut", False)),
@@ -90,6 +91,7 @@ class LinkIn(BaseModel):
     include_adr: Optional[bool] = None
     include_changes: Optional[bool] = None
     include_cutlist: Optional[bool] = None
+    include_transcript: Optional[bool] = None
     show_notes: Optional[bool] = None
     allow_history: Optional[bool] = None
     allow_previews: Optional[bool] = None
@@ -105,7 +107,7 @@ class LinkIn(BaseModel):
 
 def _apply(db: Session, link: TrackerLink, body: LinkIn) -> None:
     for f in ("title", "include_vfx", "include_music", "include_titles", "include_continuity", "include_adr", "include_changes",
-              "include_cutlist", "show_notes", "allow_history",
+              "include_cutlist", "include_transcript", "show_notes", "allow_history",
               "allow_previews", "allow_cut", "allow_design", "edit_enabled", "enabled", "expires_at"):
         v = getattr(body, f)
         if v is not None:
@@ -418,7 +420,8 @@ def link_info(token: str, db: Session = Depends(get_db), x_tracker_session: Opti
                                          ("continuity", bool(getattr(link, "include_continuity", False))),
                                          ("adr", bool(getattr(link, "include_adr", False))),
                                          ("changes", bool(getattr(link, "include_changes", False))),
-                                         ("cutlist", bool(getattr(link, "include_cutlist", False)))) if on],
+                                         ("cutlist", bool(getattr(link, "include_cutlist", False))),
+                                         ("transcript", bool(getattr(link, "include_transcript", False)))) if on],
         "requires_password": locked, "edit_enabled": link.edit_enabled, "allow_history": link.allow_history,
         "allow_previews": bool(getattr(link, "allow_previews", False)) and link.include_vfx,
         "allow_cut": bool(getattr(link, "allow_cut", False)) and (link.include_music or bool(getattr(link, "include_continuity", False))
@@ -721,7 +724,7 @@ def link_cut_stream(token: str, db: Session = Depends(get_db), x_tracker_session
 
     link, _me = _viewer(db, token, x_tracker_session)
     # The cut list plays the cut by its nature (fork).
-    if not (getattr(link, "include_cutlist", False)
+    if not (getattr(link, "include_cutlist", False) or getattr(link, "include_transcript", False)
             or ((link.include_music or getattr(link, "include_continuity", False) or getattr(link, "include_adr", False))
                 and getattr(link, "allow_cut", False))):
         raise HTTPException(status_code=403, detail="This link doesn't play the cut")
@@ -771,6 +774,22 @@ def link_changes_stream(token: str, side: str = "new", db: Session = Depends(get
     if media_file is None or not media_file.s3_key_processed:
         raise HTTPException(status_code=404, detail="That cut isn't ready to play yet")
     return {"url": f"/stream/hls/master.m3u8?token={create_hls_token(media_file.s3_key_processed)}"}
+
+
+@router.get("/tl/{token}/transcript")
+def link_transcript(token: str, db: Session = Depends(get_db), x_tracker_session: Optional[str] = Header(default=None)):
+    """The cut's transcript on a link (fork): the lines of the version that
+    plays, read only."""
+    from .transcripts import shared_segments
+
+    link, _me = _viewer(db, token, x_tracker_session)
+    if not getattr(link, "include_transcript", False):
+        raise HTTPException(status_code=404, detail="Not on this link")
+    asset = _cut_asset(db, link)
+    media_file = _ready_media(db, asset) if asset is not None else None
+    if media_file is None:
+        return {"cut": None, "segments": []}
+    return {"cut": {"asset_id": str(asset.id), "name": asset.name}, "segments": shared_segments(db, media_file.version_id)}
 
 
 @router.get("/tl/{token}/cutlist")

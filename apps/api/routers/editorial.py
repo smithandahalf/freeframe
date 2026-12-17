@@ -1401,25 +1401,40 @@ def share_editorial(
     token: str,
     asset_id: uuid.UUID,
     share_session: Optional[str] = Query(None, alias="share_session"),
+    version_id: Optional[uuid.UUID] = None,
     db: Session = Depends(get_db),
     current_user: Optional[User] = Depends(get_optional_user),
 ):
-    """The cue sheet and VFX list a share link includes for one video, if
-    the link's owner turned them on (appearance.include_cue_sheet /
-    include_vfx) and the video has an AAF imported."""
+    """The cue sheet, VFX list and transcript a share link includes for one
+    video, if the link's owner turned them on (appearance.include_cue_sheet /
+    include_vfx / include_transcript). The lists need an AAF imported; the
+    transcript, one made for the version shown (else the newest)."""
     link = validate_share_link_with_session(db, token, share_session=share_session, current_user=current_user)
     appearance = link.appearance or {}
     want_cues, want_vfx = bool(appearance.get("include_cue_sheet")), bool(appearance.get("include_vfx"))
-    if not (want_cues or want_vfx):
-        return {"import": None, "cues": None, "shots": None}
+    want_tx = bool(appearance.get("include_transcript"))
+    if not (want_cues or want_vfx or want_tx):
+        return {"import": None, "cues": None, "shots": None, "transcript": None}
     asset = db.query(Asset).filter(Asset.id == asset_id, Asset.deleted_at.is_(None)).first()
     if asset is None:
         raise HTTPException(status_code=404, detail="Asset not found")
     validate_asset_in_share(db, link, asset)
+    transcript = None
+    if want_tx:
+        from .transcripts import shared_segments
+        vid = version_id
+        if vid is not None:
+            ok = db.query(AssetVersion).filter(AssetVersion.id == vid, AssetVersion.asset_id == asset.id,
+                                               AssetVersion.deleted_at.is_(None)).first()
+            vid = ok.id if isinstance(ok, AssetVersion) else None
+        if vid is None:
+            vid = _latest_version_id(db, asset.id)
+        transcript = shared_segments(db, vid) or None
     imp = db.query(EditImport).filter(EditImport.asset_id == asset.id).first()
-    if imp is None:
-        return {"import": None, "cues": None, "shots": None}
+    if imp is None or not (want_cues or want_vfx):
+        return {"import": None, "cues": None, "shots": None, "transcript": transcript}
     return {
+        "transcript": transcript,
         "import": {"fps": imp.fps, "start_frame": imp.start_frame, "reels": imp.reels or [],
                    "sequence_name": imp.sequence_name},
         "cues": shared_cue_rows(db, asset) if want_cues else None,

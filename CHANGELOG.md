@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (transcript)
+
+- **Transcript is a tool of its own** (Tools › Transcript): the cut on one side, its transcript on the other, with everything the viewer's transcript tab does. Clicking a line plays the cut there. The viewer's tab stays as it was.
+- **Share the transcript.** A **Transcript** tab on tracker links shows the cut's transcript, read only, with the cut playing beside it. Share links have a **Transcript** option under "Include with videos", next to the music cue sheet and VFX list, which adds a Transcript tab beside the video for any video that has one (no AAF needed). On both, the line playing is lit and followed, a line can be clicked to go there, and the words and speakers can be searched.
+- Picking scripts to match against, and removed speakers in the Speakers window, now show what's picked as lit rows rather than checkboxes.
+
 ### Added (tracker links)
 
 - **Picture changes and Cut list on a tracker link.** Two new tabs to tick on a link.

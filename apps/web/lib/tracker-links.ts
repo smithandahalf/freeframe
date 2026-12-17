@@ -21,6 +21,7 @@ export interface TrackerLink {
   /** The picture change list and the cut list (fork). */
   include_changes?: boolean
   include_cutlist?: boolean
+  include_transcript?: boolean
   show_notes: boolean
   allow_history: boolean
   allow_previews: boolean
@@ -47,6 +48,7 @@ export type TrackerLinkChange = Partial<{
   include_adr: boolean
   include_changes: boolean
   include_cutlist: boolean
+  include_transcript: boolean
   show_notes: boolean
   allow_history: boolean
   allow_previews: boolean
@@ -155,6 +157,7 @@ const TAB_NAMES: [keyof TrackerLink, string][] = [
   ['include_adr', 'ADR'],
   ['include_changes', 'Picture changes'],
   ['include_cutlist', 'Cut list'],
+  ['include_transcript', 'Transcript'],
 ]
 
 /** A link's title from what it shares (fork): "VFX, Music cues & Cut list",

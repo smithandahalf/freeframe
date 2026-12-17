@@ -29,6 +29,7 @@ const LABEL_MAP: Record<string, string> = {
   sfx: 'Sound effects',
   chat: 'Chat',
   changes: 'Picture changes',
+  transcript: 'Transcript',
   'script-map': 'Script map',
   'tracker-links': 'Tracker links',
 }

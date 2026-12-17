@@ -38,6 +38,8 @@ class TrackerLink(Base):
     #: The picture change list and the cut list (fork); both play the cut.
     include_changes: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     include_cutlist: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    #: The cut's transcript, read only, with the cut to play (fork).
+    include_transcript: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     #: Notes, licence status and the project's own columns, for everyone.
     #: (Editors always see them.)
     show_notes: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)

@@ -71,6 +71,18 @@ def _body(transcript: Transcript | None) -> dict:
     }
 
 
+def shared_segments(db: Session, version_id) -> list[dict]:
+    """A transcript's lines for a share or tracker link (fork): read only,
+    just the time, speaker and words, once it's ready."""
+    if version_id is None:
+        return []
+    t = db.query(Transcript).filter(Transcript.version_id == version_id).first()
+    if not isinstance(t, Transcript) or getattr(t.status, "value", t.status) != "ready":
+        return []
+    return [{"start": seg.get("start"), "end": seg.get("end"), "text": seg.get("text") or "",
+             "speaker": seg.get("speaker") or ""} for seg in (t.segments or []) if seg.get("text")]
+
+
 @router.get("/assets/{asset_id}/versions/{version_id}/transcript")
 def get_transcript(
     asset_id: uuid.UUID,
