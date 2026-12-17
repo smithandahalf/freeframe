@@ -509,7 +509,7 @@ export function ShotPreview({
                   />
                   <line x1={s1(pct(nowFrame))} x2={s1(pct(nowFrame))} y1={0} y2={20} stroke="#fff" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
                 </svg>
-                <p className="mt-0.5 flex gap-3 text-[11px] text-text-tertiary">
+                <p className="mt-0.5 flex flex-wrap gap-x-3 text-[11px] text-text-tertiary">
                   <span>{section.label}</span>
                   {section.fadeIn ? <span>fade in {section.fadeIn.toFixed(1)} s</span> : <span>no fade in</span>}
                   {section.fadeOut ? <span>fade out {section.fadeOut.toFixed(1)} s</span> : <span>no fade out</span>}
