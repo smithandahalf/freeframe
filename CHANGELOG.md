@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (stacking)
+
+- A newer cut stacked onto an older one keeps its AAF as the stack's current one. The stack went by which AAF was imported last, so when the older cut's AAF was the more recent import, the trackers said the newest video had no AAF (and it came back on unstacking).
+- Unstacking from the viewer's version menu moves the viewer to the stack's current version (the one set as current, else the newest), instead of staying put or jumping to the oldest.
+
 ### Added (Continuity)
 
 - **Continuity as a scene sheet.** The continuity page now opens on an editable spreadsheet: one row per scene of the cut with a thumbnail, scene number, INT/EXT, location, day/night, characters (picked from the scripts' and transcript's names, or typed), a description, notes, TC in/out and length. **Propose rows** groups the cut's shots into scenes, using the AAF's cuts and clip names (or cuts found in the picture when there's no AAF), the scripts and the dialogue; then Claude describes each scene from three of its frames, what's said and the script. Every cell can be typed over and what you type is never overwritten; cells Claude filled are marked. Rows can be split at a shot, merged, have their edge moved to another shot, be dragged into any order, described again, played, exported as CSV and printed. The script-order list is still there under **Script order**.
