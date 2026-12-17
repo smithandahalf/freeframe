@@ -44,6 +44,7 @@ export function ShotPreview({
   origin = null,
   simple = false,
   pad = 0,
+  section,
   note = 'Cut length · no handles',
   offset = 0,
   onOffset,
@@ -65,6 +66,9 @@ export function ShotPreview({
   simple?: boolean
   /** Seconds of the cut to play before and after (music previews). */
   pad?: number
+  /** A section drawn under the bar (fork): the cue's stretch under the
+   *  picture, its fades as ramps (seconds). */
+  section?: { label: string; fadeIn?: number; fadeOut?: number }
   /** The line under the time. */
   note?: string
   /** Frames the picture runs late against the AAF (picture sync). */
@@ -484,6 +488,35 @@ export function ShotPreview({
               </>
             )}
           </div>
+          {section && (() => {
+            // The cue across the same stretch as the bar above: its body, and
+            // a ramp for each fade.
+            const a = pct(grid0)
+            const b = pct(shot.end)
+            const fi = Math.min(b - a, ((section.fadeIn ?? 0) / viewLength) * 100)
+            const fo = Math.min(b - a - fi, ((section.fadeOut ?? 0) / viewLength) * 100)
+            const s1 = (x: number) => Math.max(0, Math.min(100, x))
+            return (
+              <div className="px-3 pt-2">
+                <svg viewBox="0 0 100 20" preserveAspectRatio="none" className="block h-6 w-full" aria-label={section.label}>
+                  <rect x={0} y={0} width={100} height={20} fill="rgba(255,255,255,0.05)" />
+                  <polygon
+                    points={`${s1(a)},20 ${s1(a + fi)},2 ${s1(b - fo)},2 ${s1(b)},20`}
+                    fill="rgba(52,211,153,0.35)"
+                    stroke="rgb(52,211,153)"
+                    strokeWidth={1}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                  <line x1={s1(pct(nowFrame))} x2={s1(pct(nowFrame))} y1={0} y2={20} stroke="#fff" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
+                </svg>
+                <p className="mt-0.5 flex gap-3 text-[11px] text-text-tertiary">
+                  <span>{section.label}</span>
+                  {section.fadeIn ? <span>fade in {section.fadeIn.toFixed(1)} s</span> : <span>no fade in</span>}
+                  {section.fadeOut ? <span>fade out {section.fadeOut.toFixed(1)} s</span> : <span>no fade out</span>}
+                </p>
+              </div>
+            )
+          })()}
           {/* No focus boxes on these: the keys drive the player, not the buttons. */}
           <div className="flex flex-wrap items-center gap-1 px-3 py-2 [&_button]:outline-none [&_button:focus-visible]:outline-none">
             <button type="button" className={iconBtn} onClick={onPrev} disabled={!onPrev} title="Previous shot (↑)">

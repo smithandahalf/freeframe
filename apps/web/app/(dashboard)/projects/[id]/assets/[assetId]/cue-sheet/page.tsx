@@ -200,7 +200,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
             <ToolbarMenu label="AAF" icon={<FileUp className="h-3.5 w-3.5" />}>
               <ImportAafButton assetId={assetId} hasImport={!!imp} onDone={(s) => void mutate(s, { revalidate: false })} />
               {imp && <TrackPicker assetId={assetId} imp={imp} onDone={(s) => void mutate(s, { revalidate: false })} />}
-              {imp && <MenuLink href={`/projects/${projectId}/assets/${assetId}/sync`} icon={<ScanLine className="h-4 w-4" />}>Picture sync</MenuLink>}
+              {imp && <MenuLink href={`/projects/${projectId}/assets/${assetId}/sync`} icon={<ScanLine className="h-4 w-4" />} hint="Every cut, and picture sync">Cut list</MenuLink>}
             </ToolbarMenu>
           )}
           {imp && (
@@ -500,6 +500,11 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
           offset={imp.frame_offset ?? 0}
           simple
           note="Cue · 5 s either side"
+          section={{
+            label: `${previewCue.cue_number} · ${((previewCue.record_out - previewCue.record_in) / (fps || 24)).toFixed(1)} s under picture`,
+            fadeIn: (previewCue.fade_in ?? 0) / (fps || 24),
+            fadeOut: (previewCue.fade_out ?? 0) / (fps || 24),
+          }}
           origin={previewOrigin}
           shot={{
             key: previewCue.id,

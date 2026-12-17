@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (Cut list, picture changes, cue sheet)
+
+- **Picture sync is now Cut list.** Its player shows the clip on screen and its source timecode under the record timecode, as you step or play.
+- Each player in **Picture changes** shows the clip on screen and its source timecode.
+- **Music cue fades** are read from the AAF: an audio dissolve into or out of an empty stretch is the cue's fade in or out. The cue sheet's quick look draws the cue under the picture as a section, with its fades as ramps and their lengths ("fade out 30.8 s"). Import the AAF again to pick up fades for cuts already imported.
+
 ### Added (Picture changes)
 
 - **Change map** under the two players: both cuts drawn across the whole page, the earlier above the later, with their shots and every change marked on each and joined between them, coloured by what happened (added, removed, replaced, trimmed, moved). Click one to go to it. **Around the change** zooms both to half a minute either side of the picked change, so its stretch is drawn large.

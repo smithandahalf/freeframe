@@ -208,8 +208,8 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
                 <TwinPlayer
                   key={`${data.from.id}-${data.to.id}`}
                   ref={twin}
-                  from={side(data.from)}
-                  to={side(data.to)}
+                  from={{ ...side(data.from), shots: data.map?.old.shots }}
+                  to={{ ...side(data.to), shots: data.map?.new.shots }}
                   marks={{
                     old: shown.map((c) => c.old?.rec_in ?? c.at - (c.shift || 0)),
                     new: shown.map((c) => c.new?.rec_in ?? c.at),

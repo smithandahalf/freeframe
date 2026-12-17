@@ -456,7 +456,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
             <ToolbarMenu label="AAF" icon={<FileUp className="h-3.5 w-3.5" />}>
               <ImportAafButton assetId={assetId} hasImport={!!imp} onDone={() => void mutate()} />
               {imp && <TrackPicker assetId={assetId} imp={imp} onDone={() => void mutate()} />}
-              {imp && <MenuLink href={`/projects/${projectId}/assets/${assetId}/sync`} icon={<ScanLine className="h-4 w-4" />}>Picture sync</MenuLink>}
+              {imp && <MenuLink href={`/projects/${projectId}/assets/${assetId}/sync`} icon={<ScanLine className="h-4 w-4" />} hint="Every cut, and picture sync">Cut list</MenuLink>}
             </ToolbarMenu>
           )}
           {imp && (
@@ -501,7 +501,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
             />
             <span className="mx-1.5 text-xs text-text-tertiary print:hidden">·</span>
             <Link href={`/projects/${projectId}/assets/${assetId}/sync${cutId ? `?cut=${cutId}` : ''}`} className="text-xs text-accent hover:underline print:hidden">
-              Sync checker
+              Cut list
             </Link>
             {!cutId && (
               <>
