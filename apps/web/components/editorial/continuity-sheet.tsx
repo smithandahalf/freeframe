@@ -75,6 +75,11 @@ function length(seconds: number): string {
   return s >= 60 ? `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s` : `${s}s`
 }
 
+/** A new row's id (called from event handlers only). */
+function newRowId(): string {
+  return globalThis.crypto?.randomUUID?.().replace(/-/g, '').slice(0, 10) ?? String(Date.now() % 1e10)
+}
+
 const byTime = (rows: SheetRow[]) => [...rows].sort((a, b) => a.start - b.start)
 
 export function ContinuitySheet({
@@ -156,7 +161,7 @@ export function ContinuitySheet({
     if (!r || at <= r.start + 0.05 || at >= r.end - 0.05) return
     const second: SheetRow = {
       ...r,
-      id: Math.random().toString(16).slice(2, 12),
+      id: newRowId(),
       start: at,
       description: '',
       notes: '',
