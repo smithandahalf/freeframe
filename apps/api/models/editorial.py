@@ -148,6 +148,9 @@ class MusicCue(Base):
     #: Taken off the sheet by hand (fork). Kept, so it can be put back, and
     #: carried to the same use in the next import; gets no cue number.
     hidden: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # Fades at its start and end from the AAF's dissolves, frames (fork).
+    fade_in: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    fade_out: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
 
 
 class VfxShotInfo(Base):

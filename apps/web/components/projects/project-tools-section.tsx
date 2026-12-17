@@ -87,7 +87,7 @@ export function ProjectToolsSection({ projectId, canEdit, menu = false }: { proj
     },
     {
       href: latest ? `${base}/assets/${latest.asset_id}/sync` : null,
-      label: 'Picture sync',
+      label: 'Cut list',
       hint: latest ? undefined : 'Import an AAF on a cut first',
       icon: ScanLine,
     },

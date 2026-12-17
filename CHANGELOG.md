@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (Cut list, picture changes, cue sheet)
+
+- **Picture sync is now Cut list.** Its player shows the clip on screen and its source timecode under the record timecode, as you step or play.
+- Each player in **Picture changes** shows the clip on screen and its source timecode.
+- **Music cue fades** are read from the AAF: an audio dissolve into or out of an empty stretch is the cue's fade in or out. The cue sheet's quick look draws the cue under the picture as a section, with its fades as ramps and their lengths ("fade out 30.8 s"). Import the AAF again to pick up fades for cuts already imported.
 ### Fixed (viewer versions)
 
 - Re-running one version and then another no longer mixes them up. While anything was processing the viewer re-picked "the" version every few seconds (the newest ready one), so the version pill said v2 while v3 was still playing, and the next Re-run could land on the wrong version. The viewer now keeps the version you picked, with its live status, and Re-run no longer reloads the page.

@@ -49,7 +49,10 @@ export interface CutDiff {
   counts: Partial<Record<DiffKind | 'unchanged' | 'overlay', number>>
   events: { old: number; new: number }
   /** Each cut's span and picture cuts, record frames (fork): the change map. */
-  map?: { old: { span: number[]; cuts: number[] }; new: { span: number[]; cuts: number[] } }
+  map?: {
+    old: { span: number[]; cuts: number[]; shots?: [number, string, number | null, number | null][] }
+    new: { span: number[]; cuts: number[]; shots?: [number, string, number | null, number | null][] }
+  }
 }
 
 export const DIFF_KIND: Record<DiffKind, { label: string; className: string }> = {
