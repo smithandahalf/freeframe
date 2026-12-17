@@ -283,6 +283,25 @@ function Chip({ on, onClick, className, children }: { on: boolean; onClick: () =
   )
 }
 
+/** A replaced change in plain words (fork): what the same place in the cut
+ *  shows now instead. */
+function replacedSays(c: DiffChange): string {
+  const o = c.old
+  const n = c.new
+  if (!o || !n) return ''
+  const same = eventName(o).toLowerCase() === eventName(n).toLowerCase()
+  const len = n.rec_out - n.rec_in
+  const frames = `${len} frame${len === 1 ? '' : 's'}`
+  if (same && o.src_in !== null && n.src_in !== null) {
+    const by = n.src_in - o.src_in
+    const fps = n.src_fps || 24
+    const amount = Math.abs(by) >= fps ? `${(Math.abs(by) / fps).toFixed(1)} s` : `${Math.abs(by)} frame${Math.abs(by) === 1 ? '' : 's'}`
+    return `Same clip, a different part of it: ${amount} ${by > 0 ? 'later' : 'earlier'} in the source (${frames} here).`
+  }
+  if (same) return `Same clip name, but its source doesn't line up with before (${frames} here).`
+  return `A different shot in the same place (${frames} here).`
+}
+
 function Row({ n, c, d, on, onShow, cols }: { n: number; c: DiffChange; d: CutDiff; on: boolean; onShow: () => void; cols: string[] }) {
   const k = DIFF_KIND[c.kind]
   const tc = (f: number, fps: number) => timecode(f, fps)
@@ -347,6 +366,12 @@ function Row({ n, c, d, on, onShow, cols }: { n: number; c: DiffChange; d: CutDi
               <div className="font-mono text-[11px] text-text-tertiary">
                 {tc(c.old.rec_in, d.from.fps)}–{tc(c.old.rec_out, d.from.fps)}
               </div>
+              {/* What it used to show (fork): its source timecode and track, as the Clip column has. */}
+              <div className="font-mono text-[11px] text-text-tertiary">
+                {srcText(c.old)}
+                {c.old.track ? ` · ${c.old.track}` : ''}
+              </div>
+              {c.kind === 'replaced' && c.new && <div className="mt-0.5 text-[11px] text-amber-200">{replacedSays(c)}</div>}
             </>
           ) : (
             <span className="text-text-tertiary">—</span>
