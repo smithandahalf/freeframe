@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (viewer)
+
+- The info panel's **Status** shows the same processing percent as the picture. It took the percent from any upload of the asset, so while a version re-ran it could show an earlier upload's finished "100%".
 ### Added (Cut list and Picture changes)
 
 - **Cut list zoom:** zoom buttons under the player zoom its bar from the whole cut up to 128×, so close cuts are easy to tell apart. The zoomed bar follows the playhead, and a thin strip under it shows where you are in the whole cut. Click the zoom figure to go back to the whole cut.
