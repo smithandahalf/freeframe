@@ -42,6 +42,7 @@ import {
   appearanceFromView,
 } from '@/components/projects/share-appearance-fields'
 import type { AssetResponse, Folder, ShareLink, ShareLinkAppearance, ShareLinkDefaults, SharePermission } from '@/types'
+import { publicOrigin } from '@/lib/public-url'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -104,7 +105,7 @@ function AssetTypeIcon({ type, className }: { type: string; className?: string }
 
 function buildShareUrl(token: string, shortCode?: string | null): string {
   const path = withBasePath(shortCode ? `/s/${shortCode}` : `/share/${token}`)
-  return typeof window !== 'undefined' ? `${window.location.origin}${path}` : path
+  return typeof window !== 'undefined' ? `${publicOrigin()}${path}` : path
 }
 
 // ─── Copy button ─────────────────────────────────────────────────────────────

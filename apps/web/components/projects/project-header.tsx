@@ -12,6 +12,7 @@ import { DotsMenu, MenuAction, MenuSeparator } from "@/components/shared/item-me
 import { copyToClipboard } from "@/lib/utils";
 import { withBasePath } from "@/lib/base-path";
 import type { Project } from "@/types";
+import { publicOrigin } from '@/lib/public-url'
 
 function ProjectPicture({ project, size }: { project: Project | undefined; size: number }) {
   const initials = (project?.name ?? "")
@@ -73,7 +74,7 @@ export function ProjectHeader({
         icon={LinkIcon}
         immediate
         onSelect={() => {
-          if (id) void copyToClipboard(`${window.location.origin}${withBasePath(`/projects/${id}`)}`);
+          if (id) void copyToClipboard(`${publicOrigin()}${withBasePath(`/projects/${id}`)}`);
         }}
       >
         Copy Project URL

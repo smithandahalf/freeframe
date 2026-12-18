@@ -9,6 +9,7 @@
  * picture cuts there; the quick look (⤢) shows the frames either side and
  * nudges the sync a frame either way for every tracker.
  */
+import { OlderCutBanner } from '@/components/editorial/cut-history'
 import { revealIn, useHandsOn } from '@/lib/scroll-follow'
 import { InfoTip } from '@/components/ui/info-tip'
 import { ShareAsLink } from '@/components/editorial/share-as-link'
@@ -257,12 +258,19 @@ function CutListView({ projectId, assetId, switcher }: { projectId: string; asse
                   >
                     <Download className="h-4 w-4" /> The AAF it was imported from
                   </button>
+                  <div className="border-t border-border px-2 py-2">
+                    <ImportAafButton assetId={assetId} hasImport label="Import the AAF again" onDone={() => void mutate()} />
+                    <p className="mt-1 text-[11px] text-text-tertiary">For effects with their settings, titles and comps, Fluid Morphs by name, and the collapsed AAF.</p>
+                  </div>
                   <TurnoverExport assetId={assetId} />
                 </ToolbarMenu>
               </div>
             )}
           </div>
 
+          {cutId && older?.cut && (
+            <OlderCutBanner cut={older.cut} currentHref={`/projects/${projectId}/assets/${assetId}/sync`} canEdit={canEdit} />
+          )}
           {!imp && !isLoading && (
             <div className="mt-6 rounded-xl border border-dashed border-border p-8 text-center text-sm text-text-tertiary">
               <p>No AAF for this cut yet. Import the AAF it was exported with to check its picture sync.</p>

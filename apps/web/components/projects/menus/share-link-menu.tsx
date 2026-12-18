@@ -5,9 +5,10 @@ import { ExternalLink, Link as LinkIcon, MinusCircle, Trash2 } from 'lucide-reac
 import { copyToClipboard } from '@/lib/utils'
 import { withBasePath } from '@/lib/base-path'
 import { MenuAction, MenuSeparator } from '@/components/shared/item-menu'
+import { publicOrigin } from '@/lib/public-url'
 
 function shareUrl(link: { token: string; short_code?: string | null }) {
-  return `${window.location.origin}${withBasePath(
+  return `${publicOrigin()}${withBasePath(
     link.short_code ? `/s/${link.short_code}` : `/share/${link.token}`,
   )}`
 }

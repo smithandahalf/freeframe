@@ -9,6 +9,7 @@ import { MenuAction, MenuLabel, MenuSeparator } from '@/components/shared/item-m
 import { effectiveProjectRole } from '@/lib/project-role'
 import { useAuthStore } from '@/stores/auth-store'
 import type { Project } from '@/types'
+import { publicOrigin } from '@/lib/public-url'
 
 /**
  * A project's menu, for the card's ⋯ button and right-click on a card or a
@@ -27,7 +28,7 @@ export function useProjectMenu(project: Project, { isOwner }: { isOwner?: boolea
   const canManage = isOwner || effectiveProjectRole(project.role, isSuperAdmin) === 'owner'
   const settingsPath = `/settings/projects/${project.id}`
 
-  const projectUrl = () => `${window.location.origin}${withBasePath(`/projects/${project.id}`)}`
+  const projectUrl = () => `${publicOrigin()}${withBasePath(`/projects/${project.id}`)}`
 
   const items = canManage ? (
     <>

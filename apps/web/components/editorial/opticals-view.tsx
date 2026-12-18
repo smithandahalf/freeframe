@@ -8,6 +8,7 @@
  * clips, is left out and said once. Click a row, or ↑/↓, to see it; the
  * quick look (⤢) plays it with handles.
  */
+import { OlderCutBanner } from '@/components/editorial/cut-history'
 import * as React from 'react'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
@@ -232,6 +233,9 @@ export function OpticalsView({ projectId, assetId, switcher }: { projectId: stri
             )}
           </div>
 
+          {cutId && older?.cut && (
+            <OlderCutBanner cut={older.cut} currentHref={`/projects/${projectId}/assets/${assetId}/sync?view=opticals`} canEdit={canEdit} />
+          )}
           {!imp && !isLoading && (
             <div className="mt-6 rounded-xl border border-dashed border-border p-8 text-center text-sm text-text-tertiary">
               <p>No AAF for this cut yet. Import the AAF it was exported with to list its opticals.</p>
@@ -347,7 +351,18 @@ export function OpticalsView({ projectId, assetId, switcher }: { projectId: stri
               )}
               {imp.opticals?.names_only && (
                 <p className="mt-1.5 text-[11px] text-amber-300">
-                  This cut was imported before opticals were read: these are the effects its clips name, without settings, and effects with no clip under them (keys, AniMattes, Fluid Morphs) are missing. Import its AAF again for all of them.
+                  This cut was imported before opticals were read: these are the effects its clips name, without settings; transitions all read as dissolves, and effects with no clip under them (keys, AniMattes) are missing. Import its AAF again for all of them.
+                  {canEdit && (
+                    <span className="mt-1 block">
+                      <ImportAafButton
+                        assetId={cutId ? older?.cut?.asset_id ?? assetId : assetId}
+                        hasImport
+                        versionId={cutId ? older?.cut?.version_id ?? undefined : undefined}
+                        label="Import the AAF again"
+                        onDone={() => void mutate()}
+                      />
+                    </span>
+                  )}
                 </p>
               )}
               {noOpticalsYet && (

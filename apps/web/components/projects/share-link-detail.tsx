@@ -44,6 +44,7 @@ import {
   SHARE_PASSWORD_TOO_LONG,
   sharePasswordTooLong,
 } from "@/lib/share-password";
+import { publicOrigin } from '@/lib/public-url'
 
 // ─── Shared hook for share link data + mutations ────────────────────────────
 
@@ -942,7 +943,7 @@ export function ShareLinkSettingsPanel({ token }: ShareLinkSettingsPanelProps) {
 
   const shareUrl =
     typeof window !== "undefined"
-      ? `${window.location.origin}${withBasePath(
+      ? `${publicOrigin()}${withBasePath(
           shareLink?.short_code ? `/s/${shareLink.short_code}` : `/share/${token}`,
         )}`
       : withBasePath(shareLink?.short_code ? `/s/${shareLink.short_code}` : `/share/${token}`);

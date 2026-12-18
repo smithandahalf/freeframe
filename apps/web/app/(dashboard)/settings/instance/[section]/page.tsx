@@ -25,6 +25,7 @@ import { InstanceSettingsTab } from "@/components/settings/instance-settings-tab
 import { BrandingTab } from "@/components/settings/branding-tab";
 import { StorageTab } from "@/components/settings/storage-tab";
 import { ServerHealth } from "@/components/settings/server-health";
+import { publicOrigin } from '@/lib/public-url'
 
 // The API requires a name and the dialog doesn't ask for one, so each invitee
 // is listed under the local part of their address until they accept the invite
@@ -294,7 +295,7 @@ export default function InstancePage() {
 
   const handleCopyInviteLink = async (u: User) => {
     if (!u.invite_token) return;
-    const link = `${window.location.origin}${withBasePath(`/invite/${u.invite_token}`)}`;
+    const link = `${publicOrigin()}${withBasePath(`/invite/${u.invite_token}`)}`;
     // copyToClipboard falls back to execCommand in insecure contexts (e.g. plain
     // HTTP on a LAN IP), where navigator.clipboard is undefined and would throw.
     if (await copyToClipboard(link)) {
