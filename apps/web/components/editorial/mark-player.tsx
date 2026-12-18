@@ -22,6 +22,8 @@ export interface MarkPlayerHandle {
   seek: (t: number, play?: boolean) => void
   toggle: () => void
   time: () => number
+  /** The video's length, seconds (0 until known). */
+  duration: () => number
   step: (frames: number) => void
   markIn: () => void
   markOut: () => void
@@ -141,7 +143,10 @@ export const MarkPlayer = React.forwardRef<
     const shown = Math.floor(v.currentTime / f1 + 1e-6) * f1
     seek(shown + frames * f1 + f1 / 2)
   }
-  React.useImperativeHandle(ref, () => ({ seek, toggle, time: () => videoRef.current?.currentTime ?? 0, step, markIn, markOut }))
+  React.useImperativeHandle(ref, () => ({ seek, toggle, time: () => videoRef.current?.currentTime ?? 0, duration: () => {
+    const d = videoRef.current?.duration
+    return d && Number.isFinite(d) ? d : 0
+  }, step, markIn, markOut }))
 
   const at = (e: React.PointerEvent<HTMLDivElement>) => {
     const r = e.currentTarget.getBoundingClientRect()

@@ -24,6 +24,7 @@ import { CutBadge } from '@/components/editorial/cut-badge'
 import { PictureSync } from '@/components/editorial/sync-check'
 import { VfxThumb } from '@/components/editorial/vfx-thumb'
 import { MarkPlayer, type MarkPlayerHandle } from '@/components/editorial/mark-player'
+import { CutTimeline, type TimelineFx } from '@/components/editorial/cut-timeline'
 import { ShotPreview } from '@/components/editorial/shot-preview'
 import { ImportAafButton } from '@/components/editorial/edit-import-controls'
 import { frameToSeconds, timecode } from '@/lib/cue-sheet'
@@ -82,6 +83,18 @@ export default function SyncPage({ params }: { params: Promise<{ id: string; ass
     () => (imp ? cuts.map((c) => frameToSeconds(c + offset, imp, sourceBase)) : []),
     [cuts, imp, sourceBase, offset],
   )
+  // Dissolves and fades on the picture, in seconds of the video (fork).
+  const fx = React.useMemo<TimelineFx | undefined>(() => {
+    const pf = imp?.picture_fx
+    if (!imp || !pf) return undefined
+    const s = (f: number) => frameToSeconds(f + offset, imp, sourceBase)
+    return {
+      dissolves: pf.dissolves.map(([a, b]) => [s(a), s(b)] as [number, number]),
+      fades: pf.fades.map(([a, b, k]) => [s(a), s(b), k] as [number, number, 'in' | 'out']),
+    }
+  }, [imp, offset, sourceBase])
+  const playerTime = React.useCallback(() => playerRef.current?.time() ?? 0, [])
+  const playerDuration = React.useCallback(() => playerRef.current?.duration() ?? 0, [])
   const tcOf = (t: number) => timecode(startFrames + Math.floor(t * fps + 1e-6) - offset, fps)
   const goTo = (i: number) => {
     if (i < 0 || i >= cuts.length) return
@@ -221,7 +234,7 @@ export default function SyncPage({ params }: { params: Promise<{ id: string; ass
                   // Wherever it goes (played, clicked or dragged on the bar), the
                   // cut it's in is the one lit, on the bar and in the list (fork).
                   onTime={(t) => followRef.current?.(t)}
-                  maxHeight="max-h-[38vh] lg:max-h-[calc(100vh-15rem)]"
+                  maxHeight="max-h-[34vh] lg:max-h-[calc(100vh-22rem)]"
                   info={(t) => {
                     // The clip on screen and its source timecode (fork).
                     let i = -1
@@ -247,6 +260,16 @@ export default function SyncPage({ params }: { params: Promise<{ id: string; ass
                     </span>
                   }
                 />
+                <CutTimeline
+                  cuts={cutSeconds}
+                  names={names}
+                  picked={current}
+                  onPick={(i) => goTo(i)}
+                  onSeek={(t) => playerRef.current?.seek(t)}
+                  time={playerTime}
+                  duration={playerDuration}
+                  fx={fx}
+                />
               </div>
             <div className="flex min-h-0 flex-1 flex-col lg:w-[440px] lg:flex-none">
               <h2 className="text-sm font-semibold text-text-primary">
@@ -256,7 +279,15 @@ export default function SyncPage({ params }: { params: Promise<{ id: string; ass
           <p className="mt-2 text-sm text-text-tertiary">The AAF has no picture cuts to check against (one clip, or only titles).</p>
         )}
         {cuts.length > 0 && (
-          <div ref={listRef} className="mt-2 min-h-[8rem] flex-1 overflow-y-auto rounded-xl border border-border max-lg:min-h-[60dvh]">
+          <div
+            ref={listRef}
+            // More cuts as you near the end of the list (fork), no button to press.
+            onScroll={(e) => {
+              const el = e.currentTarget
+              if (shown < cuts.length && el.scrollTop + el.clientHeight > el.scrollHeight - 400) setShown((n) => n + PAGE)
+            }}
+            className="mt-2 min-h-[8rem] flex-1 overflow-y-auto rounded-xl border border-border max-lg:min-h-[60dvh]"
+          >
             {cuts.slice(0, shown).map((frame, i) => (
               <div
                 key={frame}

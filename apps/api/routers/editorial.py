@@ -425,6 +425,31 @@ def picture_cut_names(picture: list, tracks: list, limit: int = 2000) -> list[st
     return [c["clip"] for c in _picture_cut_list(pic)][:limit]
 
 
+def picture_fx(picture: list, tracks: list) -> dict:
+    """Dissolves and fades on the picture (fork), in record frames, for the
+    Cut list's timeline: a dissolve where two clips on a track overlap
+    (the AAF's transition steps the second clip back over the first); a
+    fade from or to black where a clip has one."""
+    chosen = {t["name"] for t in tracks or [] if t.get("kind") == "picture" and not t.get("vfx")
+              and t.get("pull", True) and not t.get("muted")}
+    pic = [p for p in picture or [] if (not chosen or p.get("track") in chosen)]
+    dissolves: list = []
+    fades: list = []
+    by_track: dict = {}
+    for p in pic:
+        by_track.setdefault(p.get("track"), []).append(p)
+        if p.get("fade_in"):
+            fades.append([int(p["in"]), int(p["in"]) + int(p["fade_in"]), "in"])
+        if p.get("fade_out"):
+            fades.append([int(p["out"]) - int(p["fade_out"]), int(p["out"]), "out"])
+    for clips in by_track.values():
+        clips.sort(key=lambda p: (int(p["in"]), int(p["out"])))
+        for a, b in zip(clips, clips[1:]):
+            if int(a["out"]) > int(b["in"]) and int(b["in"]) > int(a["in"]):
+                dissolves.append([int(b["in"]), int(a["out"])])
+    return {"dissolves": sorted(dissolves)[:2000], "fades": sorted(fades)[:2000]}
+
+
 def picture_cut_sources(picture: list, tracks: list, limit: int = 2000) -> list:
     """Each picture cut's source frame and rate (fork), beside picture_cuts:
     [src, src_fps] or None."""
@@ -459,6 +484,7 @@ def _summary(imp: Optional[EditImport]) -> Optional[dict]:
         "cut_points": picture_cuts(getattr(imp, "picture", None) or [], imp.tracks or []),
         "cut_clips": picture_cut_names(getattr(imp, "picture", None) or [], imp.tracks or []),
         "cut_src": picture_cut_sources(getattr(imp, "picture", None) or [], imp.tracks or []),
+        "picture_fx": picture_fx(getattr(imp, "picture", None) or [], imp.tracks or []),
         "file_name": imp.file_name,
         "sequence_name": imp.sequence_name,
         "fps": imp.fps,
@@ -1269,6 +1295,7 @@ def _snap_import(snap: EditImportSnapshot) -> dict:
         "cut_points": picture_cuts(getattr(snap, "picture", None) or [], snap.tracks or []),
         "cut_clips": picture_cut_names(getattr(snap, "picture", None) or [], snap.tracks or []),
         "cut_src": picture_cut_sources(getattr(snap, "picture", None) or [], snap.tracks or []),
+        "picture_fx": picture_fx(getattr(snap, "picture", None) or [], snap.tracks or []),
         "file_name": snap.file_name, "sequence_name": snap.sequence_name, "fps": snap.fps,
         "start_frame": snap.start_frame, "reels": snap.reels or [], "tracks": snap.tracks or [],
         "shot_count": len(snap.shots or []),

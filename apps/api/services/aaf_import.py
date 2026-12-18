@@ -363,11 +363,19 @@ def read_aaf(path: str) -> EditData:
         return data
 
 
+def _fade_fields(fades: dict, comp) -> dict:
+    """A picture clip's fade from or to black, in frames, when it has one (fork)."""
+    fi, fo = fades.get(id(comp), (0, 0))
+    return {k: v for k, v in (("fade_in", fi), ("fade_out", fo)) if v}
+
+
 def _read_track(data: "EditData", name: str, kind: str, muted: bool, seq, start: int) -> None:
     """One track's clips, labels and music uses, into `data`."""
     clips = 0
     if seq is not None and hasattr(seq, "components"):
-        fades = _fades(seq) if kind == "Sound" else {}
+        # Fades from dissolves into or out of an empty stretch: a music cue's
+        # fades, or a picture fade from or to black (fork).
+        fades = _fades(seq)
         for pos, length, comp in _pieces(seq, start):
             if _attrs(comp, "ComponentAttributeList").get("_DISABLE_CLIP_FLAG") == 1:
                 continue
@@ -389,6 +397,7 @@ def _read_track(data: "EditData", name: str, kind: str, muted: bool, seq, start:
                                 "clip": src["clip"], "tape": src["tape"], "file": src["file"],
                                 "src": src["src"], "src_fps": src["src_fps"],
                                 "speed": sp[0] if sp else 1.0, "effects": fx[:6], "avail": src["avail"],
+                                **_fade_fields(fades, comp),
                             })
                 clips += 1
                 continue
@@ -403,7 +412,7 @@ def _read_track(data: "EditData", name: str, kind: str, muted: bool, seq, start:
                         "clip": src["clip"], "tape": src["tape"], "file": src["file"],
                         "src": src["src"], "src_fps": src["src_fps"],
                         "speed": speed[0] if speed else 1.0, "effects": effects[:6],
-                        "avail": src["avail"],
+                        "avail": src["avail"], **_fade_fields(fades, comp),
                     })
                     clips += 1
                 continue
