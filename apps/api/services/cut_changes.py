@@ -30,3 +30,32 @@ def compare(previous: list[dict], current: list[dict], key: str) -> dict:
     removed = [{"name": n, "frames": f} for n, f in before.items() if n not in now]
     removed.sort(key=lambda r: r["name"])
     return {"items": items, "removed": removed, "unchanged": unchanged}
+
+
+def compare_uses(previous: list[dict], current: list[dict], key: str) -> dict:
+    """Like compare, one row per use (fork): a piece of music used three
+    times is three cues, each compared with the same use in the cut before
+    (its 1st, 2nd, 3rd use, in record order). Keys are "name#n"."""
+    def uses(rows: list[dict]) -> dict[str, list[int]]:
+        out: dict[str, list[int]] = {}
+        for r in sorted(rows, key=lambda r: int(r["record_in"])):
+            out.setdefault(r[key], []).append(max(0, int(r["record_out"]) - int(r["record_in"])))
+        return out
+    before, now = uses(previous), uses(current)
+    items: dict[str, dict] = {}
+    removed = []
+    unchanged = 0
+    for name in sorted(set(before) | set(now)):
+        b, n = before.get(name, []), now.get(name, [])
+        for i in range(max(len(b), len(n))):
+            k = f"{name}#{i}"
+            if i >= len(b):
+                items[k] = {"kind": "new", "delta": n[i]}
+            elif i >= len(n):
+                removed.append({"name": name, "frames": b[i]})
+            elif n[i] != b[i]:
+                d = n[i] - b[i]
+                items[k] = {"kind": "longer" if d > 0 else "shorter", "delta": d}
+            else:
+                unchanged += 1
+    return {"items": items, "removed": removed, "unchanged": unchanged, "per_use": True}

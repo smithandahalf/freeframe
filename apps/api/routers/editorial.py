@@ -380,7 +380,9 @@ def _changes_or_raise(db: Session, snap: Optional[EditImportSnapshot], kind: str
         out = cut_changes.compare(_snap_shots(prev), _snap_shots(snap), "shot_id")
     else:
         hidden = _hidden_sources(db, snap.project_id)
-        out = cut_changes.compare(_snap_cues(prev, hidden), _snap_cues(snap, hidden), "source_name")
+        # Each use of a piece of music on its own (fork): one cue shorter
+        # isn't every use of that music shorter.
+        out = cut_changes.compare_uses(_snap_cues(prev, hidden), _snap_cues(snap, hidden), "source_name")
     prev_asset = db.query(Asset).filter(Asset.id == prev.asset_id).first()
     return {"since": _snap_info(prev, getattr(prev_asset, "name", "") or ""), **out}
 

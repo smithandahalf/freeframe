@@ -26,3 +26,17 @@ def test_removed_music_is_listed():
         "source_name",
     )
     assert out == {"items": {}, "removed": [{"name": "Song.wav", "frames": 240}], "unchanged": 0}
+
+
+def test_each_use_of_a_piece_of_music_is_compared_on_its_own():
+    """Fork: three uses of one song, one cut shorter: only that cue says so."""
+    from apps.api.services.cut_changes import compare_uses
+
+    def cue(rin, rout):
+        return {"source_name": "Song", "record_in": rin, "record_out": rout}
+
+    before = [cue(0, 100), cue(500, 600), cue(900, 1000)]
+    after = [cue(0, 100), cue(500, 511), cue(900, 1000)]
+    out = compare_uses(before, after, "source_name")
+    assert out["items"] == {"Song#1": {"kind": "shorter", "delta": -89}}
+    assert out["unchanged"] == 2

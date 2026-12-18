@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Music cue sheet changes per cue:** a piece of music used more than once has each use compared on its own, with the same use in the cut before (its first, second, third use). One cue cut shorter no longer marks every use of that music shorter. The summary counts cues.
+- **Change map zoom slider is back:** merging the transcript changes had undone it, along with the swipe guard on the change map.
+- **Cut list rows** no longer show a blue focus box after you press Space.
+
 ### Changed (transcript)
 
 - **Click anywhere on a line,** not just its words, in the viewer's transcript tab and the Transcript tool. One click lights that line alone (letting go of any others) and holds the picture on it, paused. A **double-click** plays from it. Shift-click still takes a run, and ⌘-click adds or drops one.

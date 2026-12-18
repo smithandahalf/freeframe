@@ -115,8 +115,23 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
   }
 
   const reels = imp ? Array.from(new Set(sheet!.cues.map((c) => c.reel))).sort((a, b) => a - b) : []
+  // Each use of a piece of music has its own change (fork): its nth use, in
+  // record order, against the same use in the cut before.
+  const useOf = new Map<unknown, number>()
+  {
+    const seen = new Map<string, number>()
+    for (const c of [...(sheet?.cues ?? [])].filter((c) => !c.hidden).sort((a, b) => a.record_in - b.record_in)) {
+      const n = seen.get(c.source_name) ?? 0
+      seen.set(c.source_name, n + 1)
+      useOf.set(c, n)
+    }
+  }
+  const changeOf = (c: Cue) =>
+    (changes as { per_use?: boolean } | undefined)?.per_use
+      ? changes?.items[`${c.source_name}#${useOf.get(c) ?? 0}`]
+      : changes?.items[c.source_name]
   const cues = (sheet?.cues ?? []).filter(
-    (c) => !c.hidden && (reel === 'all' || c.reel === reel) && passesChange(changes?.items[c.source_name], changeFilter),
+    (c) => !c.hidden && (reel === 'all' || c.reel === reel) && passesChange(changeOf(c), changeFilter),
   )
   const hiddenCues = (sheet?.cues ?? []).filter((c) => c.hidden)
   const hiddenMusic = sheet?.hidden ?? []
@@ -242,7 +257,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
         {!cutId && <NewerVideoBanner imp={sheet?.import} />}
         {imp && <ComparePicker projectId={projectId} compare={sheet?.compare} canEdit={role === 'owner' || role === 'editor'} />}
         {imp && (
-          <ChangesSummary changes={changes} fps={fps} noun={['piece of music', 'pieces of music']} filter={changeFilter} onFilter={setChangeFilter} listHref={`/projects/${projectId}/assets/${assetId}/changes`} />
+          <ChangesSummary changes={changes} fps={fps} noun={['cue', 'cues']} filter={changeFilter} onFilter={setChangeFilter} listHref={`/projects/${projectId}/assets/${assetId}/changes`} />
         )}
 
         {!imp && !isLoading && (
@@ -400,7 +415,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
                         <div className="flex items-center gap-1 px-2 text-[11px] text-text-tertiary" title={c.source_name}>
                           {c.needs_review && <AlertTriangle className="h-3 w-3 shrink-0 text-status-warning" aria-label="Needs a real name" />}
                           <span className="truncate">{c.source_name}</span>
-                          <ChangeBadge change={changes?.items[c.source_name]} />
+                          <ChangeBadge change={changeOf(c)} />
                         </div>
                       </td>
                       ),
