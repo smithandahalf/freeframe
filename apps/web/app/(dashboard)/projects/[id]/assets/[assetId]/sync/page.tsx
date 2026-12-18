@@ -22,6 +22,7 @@ import { api, ApiError } from '@/lib/api'
 import { effectiveProjectRole } from '@/lib/project-role'
 import { useAuthStore } from '@/stores/auth-store'
 import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
+import { TurnoverExport } from '@/components/editorial/turnover-export'
 import { OpticalsView } from '@/components/editorial/opticals-view'
 import { CutBadge } from '@/components/editorial/cut-badge'
 import { PictureSync } from '@/components/editorial/sync-check'
@@ -256,6 +257,7 @@ function CutListView({ projectId, assetId, switcher }: { projectId: string; asse
                   >
                     <Download className="h-4 w-4" /> The AAF it was imported from
                   </button>
+                  <TurnoverExport assetId={assetId} />
                 </ToolbarMenu>
               </div>
             )}
