@@ -18,6 +18,8 @@ import { cn } from '@/lib/utils'
 import type { HeadsStore } from '@/lib/play-heads'
 import { newToOld, oldToNew } from '@/lib/gang'
 import { useToolKeys } from '@/hooks/use-tool-keys'
+import { isSideways, useNoBackSwipe } from '@/lib/no-back-swipe'
+import { ZoomSlider } from '@/components/editorial/zoom-slider'
 
 const COLOR: Record<DiffKind, string> = {
   added: '#34d399',
@@ -35,6 +37,18 @@ const W = 1000
  *  whole cut. */
 const HALVES = [0, 120, 60, 30, 10]
 const HALF_LABEL = ['Whole cut', '±2 min', '±1 min', '±30 s', '±10 s']
+/** Seconds either side at zoom `z` (fork): 0 the whole cut, the whole
+ *  numbers the notches, smooth in between (on a log scale). */
+function halfAt(z: number, wholeHalf: number) {
+  const pts = [wholeHalf, ...HALVES.slice(1)]
+  const zz = Math.max(0, Math.min(pts.length - 1, z))
+  const i = Math.min(pts.length - 2, Math.floor(zz))
+  const t = zz - i
+  const a = Math.max(0.5, pts[i])
+  const b = Math.max(0.5, pts[i + 1])
+  return Math.exp(Math.log(a) + (Math.log(b) - Math.log(a)) * t)
+}
+const secs = (s: number) => (s >= 90 ? `±${(s / 60).toFixed(1)} min` : `±${Math.round(s)} s`)
 
 type Lane = { lo: number; hi: number }
 
@@ -135,12 +149,14 @@ function ChangeMapBody({
   const canGang = !!sync?.length
   const ganged = gang && canGang
   const mid = (r: number[]) => (r[0] + r[1]) / 2
-  const zoomed = level > 0
+  const zoomed = level > 0.001
+  const wholeHalfOld = (map.old.span[1] - map.old.span[0]) / fpsOld / 2
+  const wholeHalfNew = (map.new.span[1] - map.new.span[0]) / fpsNew / 2
   let laneOld = whole(map.old.span)
   let laneNew = whole(map.new.span)
   if (zoomed) {
-    const hOld = HALVES[level] * fpsOld
-    const hNew = HALVES[level] * fpsNew
+    const hOld = halfAt(level, wholeHalfOld) * fpsOld
+    const hNew = halfAt(level, wholeHalfNew) * fpsNew
     let cNew: number
     let cOld: number
     let fitOld = 0
@@ -198,10 +214,11 @@ function ChangeMapBody({
     const n = at(laneNew)
     return { old: ganged ? newToOld(sync, n) : lane === 'both' ? at(laneOld) : null, new: n }
   }
+  useNoBackSwipe()
   // = − 0 zoom the map, as every tool's bar (hooks/use-tool-keys).
   useToolKeys({
-    zoomIn: () => setLevel((l) => (l === 0 ? 3 : Math.min(HALVES.length - 1, l + 1))),
-    zoomOut: () => setLevel((l) => Math.max(0, l - 1)),
+    zoomIn: () => setLevel((l) => (l < 0.001 ? 3 : Math.min(HALVES.length - 1, Math.floor(l + 1e-6) + 1))),
+    zoomOut: () => setLevel((l) => Math.max(0, Math.ceil(l - 1e-6) - 1)),
     zoomWhole: () => {
       setLevel(0)
       setCustom(null)
@@ -230,7 +247,7 @@ function ChangeMapBody({
     const n = Math.round(laneNew.lo + fx * (laneNew.hi - laneNew.lo))
     const o = ganged ? newToOld(sync, n) : Math.round(laneOld.lo + fx * (laneOld.hi - laneOld.lo))
     setCustom({ new: n, old: o })
-    setLevel((l) => (dir > 0 ? (l === 0 ? 2 : Math.min(HALVES.length - 1, l + 1)) : Math.max(0, l - 1)))
+    setLevel((l) => (dir > 0 ? (l < 0.001 ? 2 : Math.min(HALVES.length - 1, Math.floor(l + 1e-6) + 1)) : Math.max(0, Math.ceil(l - 1e-6) - 1)))
   }
   // Pan with the strip under a zoomed map.
   const panTo = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -244,8 +261,10 @@ function ChangeMapBody({
       // Scrolling sideways moves a zoomed map along the cut (fork), as the
       // strip under it does.
       const side = e.shiftKey ? e.deltaY : e.deltaX
-      if (!(e.metaKey || e.ctrlKey) && zoomed && Math.abs(side) > Math.abs(e.shiftKey ? 0 : e.deltaY)) {
+      if (!(e.metaKey || e.ctrlKey) && isSideways(e)) {
+        // Never "back" a page (Mac swipe), zoomed or not.
         e.preventDefault()
+        if (!zoomed) return
         const r = svgRef.current?.getBoundingClientRect()
         if (!r) return
         const perPx = (laneNew.hi - laneNew.lo) / r.width
@@ -305,19 +324,20 @@ function ChangeMapBody({
           <button type="button" onClick={() => { setLevel(0); setCustom(null) }} className={cn('rounded px-2 py-0.5', !zoomed ? 'bg-bg-hover text-text-primary' : 'hover:text-text-primary')}>
             Whole cut
           </button>
-          <button type="button" onClick={() => setLevel((l) => Math.max(0, l - 1))} disabled={!zoomed} aria-label="Zoom out" className="rounded px-1.5 py-0.5 hover:text-text-primary disabled:opacity-40">
+          <button type="button" onClick={() => setLevel((l) => Math.max(0, Math.ceil(l - 1e-6) - 1))} disabled={!zoomed} aria-label="Zoom out" className="rounded px-1.5 py-0.5 hover:text-text-primary disabled:opacity-40">
             −
           </button>
           <span
             className={cn('min-w-[3.5rem] px-1 text-center', zoomed && 'text-text-primary')}
             title="Zoomed around where you pointed, the stretch you marked, the picked change, or where the players are. ⌘-scroll or pinch on the map to zoom there."
           >
-            {zoomed ? HALF_LABEL[level] : 'Zoom'}
+            {!zoomed ? 'Zoom' : Math.abs(level - Math.round(level)) < 0.02 ? HALF_LABEL[Math.round(level)] : secs(halfAt(level, wholeHalfNew))}
           </span>
-          <button type="button" onClick={() => setLevel((l) => (l === 0 ? 3 : Math.min(HALVES.length - 1, l + 1)))} disabled={level >= HALVES.length - 1} aria-label="Zoom in" className="rounded px-1.5 py-0.5 hover:text-text-primary disabled:opacity-40">
+          <button type="button" onClick={() => setLevel((l) => (l < 0.001 ? 3 : Math.min(HALVES.length - 1, Math.floor(l + 1e-6) + 1)))} disabled={level >= HALVES.length - 1 - 0.001} aria-label="Zoom in" className="rounded px-1.5 py-0.5 hover:text-text-primary disabled:opacity-40">
             +
           </button>
         </div>
+        <ZoomSlider value={level} max={HALVES.length - 1} onChange={setLevel} label="Zoom the change map" />
       </div>
       <div
         ref={wrapRef}
