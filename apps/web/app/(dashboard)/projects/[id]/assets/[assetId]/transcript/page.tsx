@@ -6,6 +6,7 @@
  * (search, speakers, editing, scripts, captions). Clicking a line plays the
  * cut there; the line playing follows along.
  */
+import { InfoTip } from '@/components/ui/info-tip'
 import { ShareAsLink } from '@/components/editorial/share-as-link'
 import * as React from 'react'
 import Link from 'next/link'
@@ -83,6 +84,7 @@ export default function TranscriptPage({ params }: { params: Promise<{ id: strin
           <CutBadge projectId={projectId} assetId={assetId} name={asset?.name} href={`/projects/${projectId}/assets/${assetId}`} />
           {canEdit && (
             <div className="ml-auto">
+              <InfoTip label="About this tool">What&apos;s said in the cut, line by line, with speakers matched from the scripts you pick. Click a line to play it; ↑/↓ move between lines (Shift for a run); edit, delete or give a speaker to the lit lines from the bar above.</InfoTip>
               <ToolbarMenu label="Share & export" icon={<Share2 className="h-3.5 w-3.5" />}>
                 <ShareAsLink projectId={projectId} assetId={assetId} cutName={asset?.name} tab="include_transcript" />
               </ToolbarMenu>

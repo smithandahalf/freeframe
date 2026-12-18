@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (explanations)
+
+- The explanations at the top of the tools moved into an **ⓘ** beside Share & export. It opens on hover, or on a tap on a phone, and gives the room back to the tool. This covers Picture changes, VFX, Music cue sheet, Continuity, ADR, Cut list and Transcript; the ones that had no explanation now have one.
 ### Changed (zooming the Cut list timeline and the change map)
 
 - **A zoom slider with notches** beside the − / + buttons on the Cut list timeline and the change map. Drag it to zoom live and smoothly; it settles on a notch when you let go near one. The − / + buttons and keys step from notch to notch.
