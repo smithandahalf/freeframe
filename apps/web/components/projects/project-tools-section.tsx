@@ -92,7 +92,7 @@ export function ProjectToolsSection({ projectId, canEdit, menu = false }: { proj
       icon: ScanLine,
     },
     {
-      href: latest ? `${base}/assets/${latest.asset_id}/opticals` : null,
+      href: latest ? `${base}/assets/${latest.asset_id}/sync?view=opticals` : null,
       label: 'Opticals',
       hint: latest ? undefined : 'Import an AAF on a cut first',
       icon: Layers,

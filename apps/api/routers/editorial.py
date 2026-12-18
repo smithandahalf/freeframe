@@ -634,12 +634,52 @@ def vfx_plates(picture: list, shots: list, tracks: list, hidden: list | None = N
     return out
 
 
-def opticals_view(opticals: list, tracks: list, limit: int = 3000) -> dict:
+def opticals_from_picture(picture: list) -> list[dict]:
+    """Opticals for a cut imported before they were read (fork): from the
+    effect names, speeds, fades and overlaps its picture clips already
+    carry. No settings: importing the AAF again adds them."""
+    out: list[dict] = []
+    by_track: dict = {}
+    for p in picture or []:
+        by_track.setdefault(p.get("track"), []).append(p)
+        names = [e for e in (p.get("effects") or []) if e not in ("SpatialAdapter", "SubCap")]
+        if names:
+            speed = p.get("speed")
+            fx = []
+            for n in names:
+                label = aaf_import.fx_label(n)
+                settings = ""
+                if label in ("Speed", "Timewarp", "Fit to Fill") and speed not in (None, 1, 1.0):
+                    settings = "Freeze" if speed == 0 else f"{round(float(speed) * 100, 1):g}%"
+                fx.append({"name": n, "label": label, "settings": settings, "keyframed": False})
+            out.append({"track": p.get("track"), "in": int(p["in"]), "out": int(p["out"]), "kind": "clip",
+                        "clip": p.get("clip") or "", "fx": fx})
+        for side in ("fade_in", "fade_out"):
+            n = int(p.get(side) or 0)
+            if n:
+                a = int(p["in"]) if side == "fade_in" else int(p["out"]) - n
+                out.append({"track": p.get("track"), "in": a, "out": a + n, "kind": "transition", "clip": p.get("clip") or "",
+                            "fx": [{"name": "VideoDissolve", "label": "Fade in" if side == "fade_in" else "Fade out",
+                                    "settings": f"{n}f", "keyframed": False}]})
+    for clips in by_track.values():
+        clips.sort(key=lambda p: (int(p["in"]), int(p["out"])))
+        for a, b in zip(clips, clips[1:]):
+            if int(a["out"]) > int(b["in"]) > int(a["in"]):
+                out.append({"track": b.get("track"), "in": int(b["in"]), "out": int(a["out"]), "kind": "transition",
+                            "clip": b.get("clip") or "", "fx": [{"name": "Transition", "label": "Dissolve",
+                                                                 "settings": f"{int(a['out']) - int(b['in'])}f", "keyframed": False}]})
+    return out
+
+
+def opticals_view(opticals: list, tracks: list, limit: int = 3000, picture: Optional[list] = None) -> dict:
     """The opticals list (fork): effects and transitions on the picture
     tracks that are seen (not muted, not VFX labels), in record order. A
     reframe most clips share (the show's standard extraction) isn't an
     optical: it's left out and said once."""
     shown = {t["name"] for t in tracks or [] if t.get("kind") == "picture" and not t.get("vfx") and not t.get("muted")}
+    names_only = not opticals and bool(picture)
+    if names_only:
+        opticals = opticals_from_picture(picture or [])
     rows = [o for o in opticals or [] if not shown or o.get("track") in shown]
     clips = sum(1 for o in rows if o.get("kind") == "clip") or 1
     framings: dict = {}
@@ -656,7 +696,8 @@ def opticals_view(opticals: list, tracks: list, limit: int = 3000) -> dict:
         if fx:
             out.append({**o, "fx": fx})
     out.sort(key=lambda o: (int(o["in"]), str(o.get("track"))))
-    return {"rows": out[:limit], "standard_framing": standard or None, "standard_count": count}
+    return {"rows": out[:limit], "standard_framing": standard or None, "standard_count": count,
+            "names_only": names_only and bool(out)}
 
 
 def _picture_cut_list(pic: list) -> list[dict]:
@@ -702,7 +743,8 @@ def _summary(imp: Optional[EditImport]) -> Optional[dict]:
         "cut_clips": picture_cut_names(getattr(imp, "picture", None) or [], imp.tracks or []),
         "cut_src": picture_cut_sources(getattr(imp, "picture", None) or [], imp.tracks or []),
         "picture_fx": picture_fx(getattr(imp, "picture", None) or [], imp.tracks or []),
-        "opticals": opticals_view(getattr(imp, "opticals", None) or [], imp.tracks or []),
+        "opticals": opticals_view(getattr(imp, "opticals", None) or [], imp.tracks or [],
+                                  picture=getattr(imp, "picture", None) or []),
         "vfx_plates": vfx_plates(getattr(imp, "picture", None) or [], imp.shots or [], imp.tracks or [],
                                  getattr(imp, "hidden_shots", None) or [], int(imp.fps or 24)),
         "file_name": imp.file_name,
@@ -1629,7 +1671,8 @@ def _snap_import(snap: EditImportSnapshot) -> dict:
         "cut_clips": picture_cut_names(getattr(snap, "picture", None) or [], snap.tracks or []),
         "cut_src": picture_cut_sources(getattr(snap, "picture", None) or [], snap.tracks or []),
         "picture_fx": picture_fx(getattr(snap, "picture", None) or [], snap.tracks or []),
-        "opticals": opticals_view(getattr(snap, "opticals", None) or [], snap.tracks or []),
+        "opticals": opticals_view(getattr(snap, "opticals", None) or [], snap.tracks or [],
+                                  picture=getattr(snap, "picture", None) or []),
         "vfx_plates": vfx_plates(getattr(snap, "picture", None) or [], snap.shots or [], snap.tracks or [],
                                  [], int(snap.fps or 24)),
         "file_name": snap.file_name, "sequence_name": snap.sequence_name, "fps": snap.fps,
