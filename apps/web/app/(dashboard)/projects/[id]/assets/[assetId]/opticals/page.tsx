@@ -38,6 +38,7 @@ const KIND_COLOR: Record<Optical['kind'], string> = {
   clip: 'bg-sky-500/15 text-sky-300',
   transition: 'bg-violet-500/15 text-violet-300',
   effect: 'bg-amber-500/15 text-amber-300',
+  vfx: 'bg-fuchsia-500/15 text-fuchsia-300',
 }
 
 function csvCell(v: string | number) {
@@ -73,6 +74,32 @@ export default function OpticalsPage({ params }: { params: Promise<{ id: string;
   const startFrames = sourceBase?.startFrames ?? imp?.start_frame ?? 0
 
   const all = React.useMemo(() => imp?.opticals?.rows ?? [], [imp?.opticals?.rows])
+  // Each VFX shot with the clips under it (fork), as rows of their own, so
+  // the plates a shot is made from stay in view beside the effects.
+  const [plates, setPlates] = React.useState(true)
+  const vfxRows = React.useMemo<Optical[]>(
+    () =>
+      (imp?.vfx_plates ?? []).map((v) => ({
+        track: 'VFX',
+        in: v.in,
+        out: v.out,
+        kind: 'vfx' as const,
+        clip: v.shot_id,
+        fx: v.clips.map((c) => ({
+          name: c.clip,
+          label: `${c.track} · ${c.clip || 'Clip'}`,
+          settings: [
+            c.src !== null && c.src_fps ? `${timecode(c.src, Math.round(c.src_fps))}–${timecode(c.src_out ?? c.src, Math.round(c.src_fps))}` : '',
+            c.speed ? `${Math.round(c.speed * 100)}%` : '',
+            ...c.effects.map((e) => e.replace(/_v?\d+$/, '')),
+          ]
+            .filter(Boolean)
+            .join(' · '),
+          keyframed: false,
+        })),
+      })),
+    [imp?.vfx_plates],
+  )
   const [label, setLabel] = React.useState<string | null>(null)
   const [keyframedOnly, setKeyframedOnly] = React.useState(false)
   const [track, setTrack] = React.useState<string>('all')
@@ -82,16 +109,17 @@ export default function OpticalsPage({ params }: { params: Promise<{ id: string;
     for (const o of all) for (const f of o.fx) c.set(f.label, (c.get(f.label) ?? 0) + 1)
     return [...c.entries()].sort((a, b) => b[1] - a[1])
   }, [all])
-  const rows = React.useMemo(
-    () =>
-      all.filter(
-        (o) =>
-          (track === 'all' || o.track === track) &&
-          (!label || o.fx.some((f) => f.label === label)) &&
-          (!keyframedOnly || o.fx.some((f) => f.keyframed)),
-      ),
-    [all, track, label, keyframedOnly],
-  )
+  const rows = React.useMemo(() => {
+    const fx = all.filter(
+      (o) =>
+        (track === 'all' || o.track === track) &&
+        (!label || o.fx.some((f) => f.label === label)) &&
+        (!keyframedOnly || o.fx.some((f) => f.keyframed)),
+    )
+    if (!plates || label || keyframedOnly) return fx
+    const shots = vfxRows.filter((v) => track === 'all' || v.fx.some((f) => f.label.startsWith(`${track} · `)))
+    return [...fx, ...shots].sort((a, b) => a.in - b.in || (a.kind === 'vfx' ? -1 : 1))
+  }, [all, vfxRows, plates, track, label, keyframedOnly])
 
   const secOf = React.useCallback((f: number) => (imp ? frameToSeconds(f + offset, imp, sourceBase) : 0), [imp, offset, sourceBase])
   const [current, setCurrent] = React.useState<number | null>(null)
@@ -267,6 +295,22 @@ export default function OpticalsPage({ params }: { params: Promise<{ id: string;
                 >
                   <KeyRound className="h-3 w-3" /> Keyframed
                 </button>
+                {vfxRows.length > 0 && (
+                  <button
+                    type="button"
+                    title="Each VFX shot with the clips under it: the plates it's made from, with their source timecode"
+                    onClick={() => {
+                      setPlates((p) => !p)
+                      setCurrent(null)
+                    }}
+                    className={cn(
+                      'rounded-full px-2.5 py-0.5 text-xs',
+                      plates ? 'bg-fuchsia-500/20 text-fuchsia-200' : 'bg-bg-tertiary text-text-secondary hover:text-text-primary',
+                    )}
+                  >
+                    VFX shots &amp; plates · {vfxRows.length}
+                  </button>
+                )}
                 {tracks.length > 1 && (
                   <select
                     aria-label="Track"
@@ -326,13 +370,13 @@ export default function OpticalsPage({ params }: { params: Promise<{ id: string;
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
                           <span className="font-mono text-xs text-text-primary">{timecode(o.in, fps)}</span>
-                          <span className="text-[11px] text-text-tertiary">{o.track}</span>
+                          {o.kind !== 'vfx' && <span className="text-[11px] text-text-tertiary">{o.track}</span>}
                           <span className="text-[11px] text-text-tertiary">{o.out - o.in}f</span>
-                          <span className="min-w-0 flex-1 truncate text-xs text-text-secondary" title={o.clip}>
+                          <span className={cn('min-w-0 flex-1 truncate text-xs', o.kind === 'vfx' ? 'font-semibold text-fuchsia-200' : 'text-text-secondary')} title={o.clip}>
                             {o.clip || (o.kind === 'effect' ? 'On the tracks below' : '')}
                           </span>
                         </div>
-                        <div className="mt-1 flex flex-wrap gap-1">
+                        <div className={cn('mt-1 flex gap-1', o.kind === 'vfx' ? 'flex-col items-start' : 'flex-wrap')}>
                           {o.fx.map((f, k) => (
                             <span key={k} className={cn('inline-flex items-center gap-1 rounded px-1.5 py-px text-[11px]', KIND_COLOR[o.kind])} title={f.name}>
                               <span className="font-medium">{f.label}</span>

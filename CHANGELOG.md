@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Opticals: VFX shots and their plates:** each VFX shot (from the VFX label track) is listed with the clips under it, top track first, cut to the shot, with their source timecode, speed and effects, so the pieces a shot is made from stay in view. Shown by default; the "VFX shots & plates" chip turns them off. They go into the CSV too.
+
+### Added
+
 - **AAFs are kept:** each AAF you import is now kept on the server with its cut, ready for a turnover export that reuses its clips and effects. Download it again from the Cut list's Share & export menu. Cuts imported before this need their AAF imported again to keep it.
 
 ### Added
