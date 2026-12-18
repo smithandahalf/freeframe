@@ -2,7 +2,7 @@
 
 /**
  * The tools of one cut as tabs across the top (fork): VFX · Music ·
- * Continuity · ADR · Changes · Cut list · Transcript · Conform. Switching
+ * Continuity · ADR · Changes · Cut list · Opticals · Transcript · Conform. Switching
  * keeps the cut, and an older cut picked from the history where the tool
  * can show one.
  */
@@ -18,6 +18,7 @@ export const TOOL_TABS = [
   { seg: 'adr', label: 'ADR', history: false },
   { seg: 'changes', label: 'Changes', history: false },
   { seg: 'sync', label: 'Cut list', history: true },
+  { seg: 'opticals', label: 'Opticals', history: true },
   { seg: 'transcript', label: 'Transcript', history: false },
   { seg: 'conform', label: 'Conform', history: false },
 ] as const
@@ -28,7 +29,7 @@ export function ToolTabs({ projectId, assetId }: { projectId: string; assetId: s
   const here = pathname.split('/').pop() ?? ''
   const router = useRouter()
   const hrefOf = (t: (typeof TOOL_TABS)[number]) => `/projects/${projectId}/assets/${assetId}/${t.seg}${cut && t.history ? `?cut=${cut}` : ''}`
-  // ⌥1–8 (fork): the tabs in order. By the key's place (Digit1…), since ⌥
+  // ⌥1–9 (fork): the tabs in order. By the key's place (Digit1…), since ⌥
   // changes the character it types on a Mac.
   const go = React.useRef<(i: number) => void>(() => {})
   React.useEffect(() => {
@@ -40,7 +41,7 @@ export function ToolTabs({ projectId, assetId }: { projectId: string; assetId: s
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!e.altKey || e.metaKey || e.ctrlKey) return
-      const m = /^Digit([1-8])$/.exec(e.code)
+      const m = /^Digit([1-9])$/.exec(e.code)
       if (!m) return
       e.preventDefault()
       go.current(Number(m[1]) - 1)

@@ -31,6 +31,8 @@ export interface EditImportSummary {
   cut_src?: ([number, number | null] | null)[]
   /** Dissolves and fades on the picture, record frames (fork). */
   picture_fx?: { dissolves: [number, number][]; fades: [number, number, 'in' | 'out'][] }
+  /** Effects and transitions on the picture (fork): the Opticals tool. */
+  opticals?: OpticalsList
   fps: number
   start_frame: number
   reels: { reel: number; frame: number }[]
@@ -197,4 +199,30 @@ export function downloadCueSheetCsv(name: string, sheet: CueSheet) {
     a.remove()
     URL.revokeObjectURL(url)
   }, 0)
+}
+
+
+/** One optical (fork): an effect on a clip, a transition, or an effect with
+ *  no clip under it (on the tracks below, a title, a submaster). */
+export interface OpticalFx {
+  name: string
+  label: string
+  settings: string
+  keyframed: boolean
+}
+
+export interface Optical {
+  track: string
+  in: number
+  out: number
+  kind: 'clip' | 'transition' | 'effect'
+  clip: string
+  fx: OpticalFx[]
+}
+
+export interface OpticalsList {
+  rows: Optical[]
+  /** The reframe most clips share, left out of the list. */
+  standard_framing: string | null
+  standard_count: number
 }

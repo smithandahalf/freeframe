@@ -15,7 +15,7 @@ import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
 import { useSearchParams } from 'next/navigation'
 import useSWR from 'swr'
 import * as Popover from '@radix-ui/react-popover'
-import { Columns3, Download, Eye, EyeOff, FileUp, GitCompareArrows, Play, Plus, Printer, ScanLine, Scissors, Share2, Trash2 } from 'lucide-react'
+import { Columns3, Download, Eye, EyeOff, FileUp, GitCompareArrows, Play, Plus, Printer, ScanLine, Scissors, Share2, Trash2, Layers } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import { effectiveProjectRole } from '@/lib/project-role'
 import { useAuthStore } from '@/stores/auth-store'
@@ -460,6 +460,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
               <ImportAafButton assetId={assetId} hasImport={!!imp} onDone={() => void mutate()} />
               {imp && <TrackPicker assetId={assetId} imp={imp} onDone={() => void mutate()} />}
               {imp && <MenuLink href={`/projects/${projectId}/assets/${assetId}/sync`} icon={<ScanLine className="h-4 w-4" />} hint="Every cut, and picture sync">Cut list</MenuLink>}
+              {imp && <MenuLink href={`/projects/${projectId}/assets/${assetId}/opticals`} icon={<Layers className="h-4 w-4" />} hint="Resizes, 3D warps, speed changes, transitions">Opticals</MenuLink>}
             </ToolbarMenu>
           )}
           <InfoTip label="About this tool">Every VFX ID (SubCap) on the tracks you pick, where it&apos;s cut in, with its handles. Details belong to the shot ID: every place it&apos;s cut in shows them, and so will the next cut&apos;s import. Hidden shots stay out of the viewer&apos;s VFX tab and the CSV.</InfoTip>
