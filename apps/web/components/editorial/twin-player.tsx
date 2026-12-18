@@ -17,6 +17,7 @@ import { HoverFrame } from '@/components/editorial/hover-frame'
 import { cn } from '@/lib/utils'
 import { useClipInfo } from '@/lib/clip-info'
 import { seekSmooth } from '@/lib/play-heads'
+import { newToOld, oldToNew, type Sync } from '@/lib/gang'
 
 export interface TwinSide {
   assetId: string
@@ -45,6 +46,9 @@ export interface TwinHandle {
   /** A stretch marked by hand on each cut (fork), to loop or play old then
    *  new: no pre-roll. Lands paused at its start. */
   mark: (ranges: { old: RecRange; new: RecRange }) => void
+  /** The end of a scrub (fork): playing again if it was playing before. */
+  scrubEnd: () => void
+  isPlaying: () => boolean
 }
 
 type PaneHandle = { video: () => HTMLVideoElement | null }
@@ -64,9 +68,12 @@ const Pane = React.forwardRef<
     showInfo: boolean
     /** The record frame on screen, as it plays or is moved (fork). */
     onRec?: (rec: number) => void
+    /** Its own bar pressed, dragged and let go (fork): the player moves the
+     *  other cut along when ganged, and plays on if it was playing. */
+    onBar?: (phase: 'start' | 'move' | 'end', rec: number) => void
   }
 >(
-  function Pane({ side, muted, onToggleMute, onClick, range, marks, showInfo, onRec }, ref) {
+  function Pane({ side, muted, onToggleMute, onClick, range, marks, showInfo, onRec, onBar }, ref) {
     const path = side.versionId ? `/assets/${side.assetId}/stream?version_id=${side.versionId}` : `/assets/${side.assetId}/stream`
     const { data } = useSWR<{ url: string }>(side.src === undefined ? path : null, (k: string) => api.get<{ url: string }>(k), { revalidateOnFocus: false })
     const src = side.src !== undefined ? side.src : data?.url ? (data.url.startsWith('/') ? `${API_URL}${data.url}` : data.url) : null
@@ -75,6 +82,7 @@ const Pane = React.forwardRef<
     const [dur, setDur] = React.useState(0)
     const [hover, setHover] = React.useState<{ t: number; pct: number } | null>(null)
     const dragging = React.useRef(false)
+    const wasPlaying = React.useRef(false)
     React.useImperativeHandle(ref, () => ({ video: () => videoRef.current }))
     // The latest side and listener, for the video's own events.
     const latest = React.useRef({ side, onRec })
@@ -133,6 +141,7 @@ const Pane = React.forwardRef<
       v.currentTime = Math.max(0, Math.min(dur || t, t))
       setNow(v.currentTime)
     }
+    const recAt = (t: number) => side.startFrame - side.frameOffset + Math.floor(t * side.fps + 1e-6)
     React.useEffect(() => {
       if (videoRef.current) videoRef.current.muted = muted
     }, [videoRef, muted, src])
@@ -178,6 +187,7 @@ const Pane = React.forwardRef<
             const { p, t } = at(e)
             if (dragging.current && e.buttons) {
               seek(t)
+              onBar?.('move', recAt(t))
               setHover(null)
             } else setHover({ t, pct: p * 100 })
           }}
@@ -186,11 +196,30 @@ const Pane = React.forwardRef<
             e.preventDefault()
             e.currentTarget.setPointerCapture(e.pointerId)
             dragging.current = true
-            videoRef.current?.pause()
-            seek(at(e).t)
+            const t = at(e).t
+            if (onBar) {
+              // The player pauses both cuts while you drag and plays on after.
+              onBar('start', recAt(t))
+              seek(t)
+              onBar('move', recAt(t))
+              return
+            }
+            // Playing carries on from where you let go (fork).
+            const v = videoRef.current
+            wasPlaying.current = !!v && !v.paused
+            v?.pause()
+            seek(t)
           }}
-          onPointerUp={() => { dragging.current = false }}
-          onPointerCancel={() => { dragging.current = false }}
+          onPointerUp={() => {
+            dragging.current = false
+            if (onBar) onBar('end', 0)
+            else if (wasPlaying.current) void videoRef.current?.play().catch(() => {})
+            wasPlaying.current = false
+          }}
+          onPointerCancel={() => {
+            dragging.current = false
+            if (onBar) onBar('end', 0)
+          }}
         >
           <HoverFrame src={src} time={hover?.t ?? null} pct={hover?.pct ?? 0} fps={side.fps} />
           {marks.map((m) => (
@@ -231,8 +260,11 @@ export const TwinPlayer = React.forwardRef<
     marks?: { old: number[]; new: number[] }
     /** Each side's record frame on screen, as it changes (fork). */
     onRecs?: (side: 'old' | 'new', rec: number) => void
+    /** Ganged (fork): where the same picture is in each cut. Moving one
+     *  cut's bar then moves the other to the same picture. */
+    gang?: Sync | null
   }
->(function TwinPlayer({ from, to, preroll = 2, marks, onRecs }, ref) {
+>(function TwinPlayer({ from, to, preroll = 2, marks, onRecs, gang }, ref) {
   const [showInfo, toggleInfo] = useClipInfo()
   const [ranges, setRanges] = React.useState<{ old: RecRange; new: RecRange }>({ old: null, new: null })
   // A picked change plays with a little either side; a marked stretch, exactly.
@@ -243,6 +275,28 @@ export const TwinPlayer = React.forwardRef<
   const a = React.useRef<PaneHandle>(null)
   const b = React.useRef<PaneHandle>(null)
   const [playing, setPlaying] = React.useState(false)
+  const scrubResume = React.useRef<boolean | null>(null)
+  // One cut's own bar (fork): both pause while it's dragged; ganged, the
+  // other cut follows to the same picture; both play on if they were playing.
+  const bar = (side: 'old' | 'new') => (phase: 'start' | 'move' | 'end', rec: number) => {
+    const [va, vb] = [a.current?.video(), b.current?.video()]
+    if (phase === 'start') {
+      if (scrubResume.current === null) scrubResume.current = playing
+      for (const v of [va, vb]) v?.pause()
+      return
+    }
+    if (phase === 'end') {
+      const resume = scrubResume.current
+      scrubResume.current = null
+      if (resume) for (const v of [va, vb]) void v?.play().catch(() => {})
+      return
+    }
+    if (!gang?.length) return
+    const other = side === 'old' ? oldToNew(gang, rec) : newToOld(gang, rec)
+    const s = side === 'old' ? to : from
+    const v = side === 'old' ? vb : va
+    if (other !== null && v) seekSmooth(v, Math.max(0, (other - s.startFrame + s.frameOffset) / (s.fps || 24) + 0.5 / (s.fps || 24)))
+  }
   // The new cut speaks; the old one is quiet until asked.
   const [muteA, setMuteA] = React.useState(true)
   const [muteB, setMuteB] = React.useState(false)
@@ -359,12 +413,23 @@ export const TwinPlayer = React.forwardRef<
       if (vb && r.new) vb.currentTime = secOf(to, r.new.in) + 0.5 / (to.fps || 24)
     },
     scrub: (oldRec, newRec) => {
-      play(false)
+      // Paused while scrubbing; scrubEnd plays again if it was playing.
+      if (scrubResume.current === null) scrubResume.current = playing
+      if (playing) {
+        for (const v of both()) v.pause()
+      }
       const [va, vb] = [a.current?.video(), b.current?.video()]
       const at = (s: TwinSide, rec: number) => Math.max(0, (rec - s.startFrame + s.frameOffset) / (s.fps || 24) + 0.5 / (s.fps || 24))
       if (va && oldRec != null) seekSmooth(va, at(from, oldRec))
       if (vb && newRec != null) seekSmooth(vb, at(to, newRec))
     },
+    scrubEnd: () => {
+      const resume = scrubResume.current
+      scrubResume.current = null
+      if (resume) for (const v of both()) void v.play().catch(() => {})
+      else if (resume === false) setPlaying(false)
+    },
+    isPlaying: () => playing,
   }))
 
   React.useEffect(() => {
@@ -386,8 +451,8 @@ export const TwinPlayer = React.forwardRef<
   return (
     <div className="rounded-xl border border-border bg-bg-secondary p-2">
       <div className="flex flex-col gap-2 md:flex-row">
-        <Pane ref={a} side={from} muted={muteA} onToggleMute={() => hear('a')} onClick={() => play(!playing)} range={ranges.old} marks={marks?.old ?? []} showInfo={showInfo} onRec={onRecs && ((r) => onRecs('old', r))} />
-        <Pane ref={b} side={to} muted={muteB} onToggleMute={() => hear('b')} onClick={() => play(!playing)} range={ranges.new} marks={marks?.new ?? []} showInfo={showInfo} onRec={onRecs && ((r) => onRecs('new', r))} />
+        <Pane ref={a} side={from} muted={muteA} onToggleMute={() => hear('a')} onClick={() => play(!playing)} range={ranges.old} marks={marks?.old ?? []} showInfo={showInfo} onRec={onRecs && ((r) => onRecs('old', r))} onBar={bar('old')} />
+        <Pane ref={b} side={to} muted={muteB} onToggleMute={() => hear('b')} onClick={() => play(!playing)} range={ranges.new} marks={marks?.new ?? []} showInfo={showInfo} onRec={onRecs && ((r) => onRecs('new', r))} onBar={bar('new')} />
       </div>
       <div className="mt-2 flex items-center gap-2 px-1 text-xs text-text-tertiary">
         <button
