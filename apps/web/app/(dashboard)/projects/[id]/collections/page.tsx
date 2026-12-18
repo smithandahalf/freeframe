@@ -291,8 +291,6 @@ export default function SavedViewsPage() {
   return (
     <div className="p-6 space-y-6">
       <nav className="flex items-center gap-1.5 text-xs text-text-tertiary">
-        <Link href="/projects" className="hover:text-text-primary transition-colors">Projects</Link>
-        <ChevronRight className="h-3 w-3" />
         <Link href={`/projects/${projectId}`} className="hover:text-text-primary transition-colors">{project?.name ?? "..."}</Link>
         <ChevronRight className="h-3 w-3" />
         <span className="text-text-secondary">Collections</span>
