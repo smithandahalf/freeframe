@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Tracker link Cut list, like the cut's own:** the chunky timeline under the player (zoom with the slider or −/=, dissolves and fades shown, click a shot to go to it), and a "Cut list | Opticals" switch: the opticals with their settings, each VFX shot with its comp and the clips seen under it.
+- **Opticals has the Cut list's timeline:** the same chunky, zoomable timeline of every shot under the player, with dissolves and fades.
+- **Picture changes: the shot playing is lit:** on the change map, the shot each cut is on (clicked, or as it plays from shot to shot) is softly lit, unchanged ones included; the changes stay the boldest thing on the map.
 
 ### Added
 

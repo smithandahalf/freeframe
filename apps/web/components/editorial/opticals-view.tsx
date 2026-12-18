@@ -8,6 +8,7 @@
  * clips, is left out and said once. Click a row, or ↑/↓, to see it; the
  * quick look (⤢) plays it with handles.
  */
+import { CutTimeline, type TimelineFx } from '@/components/editorial/cut-timeline'
 import { KIND_COLOR, vfxRowsOf } from '@/lib/opticals'
 import * as React from 'react'
 import Link from 'next/link'
@@ -119,8 +120,23 @@ export function OpticalsView({ projectId, assetId, switcher }: { projectId: stri
     }
   })
   const [, toggleInfo] = useClipInfo()
+  const timelineCtl = React.useRef<{ zoom: (dir: 1 | -1) => void; whole: () => void } | null>(null)
+  const playerTime = React.useCallback(() => playerRef.current?.time() ?? 0, [])
+  const playerDuration = React.useCallback(() => playerRef.current?.duration() ?? 0, [])
+  const cutSeconds = React.useMemo(() => (imp?.cut_points ?? []).map((c) => secOf(c)), [imp?.cut_points, secOf])
+  const timelineFx = React.useMemo<TimelineFx | undefined>(() => {
+    const pf = imp?.picture_fx
+    if (!pf) return undefined
+    return {
+      dissolves: pf.dissolves.map(([a, b]) => [secOf(a), secOf(b)] as [number, number]),
+      fades: pf.fades.map(([a, b, k]) => [secOf(a), secOf(b), k] as [number, number, 'in' | 'out']),
+    }
+  }, [imp?.picture_fx, secOf])
   useToolKeys({
     enabled: look === null,
+    zoomIn: () => timelineCtl.current?.zoom(1),
+    zoomOut: () => timelineCtl.current?.zoom(-1),
+    zoomWhole: () => timelineCtl.current?.whole(),
     videos: () => [playerRef.current?.video()],
     toggle: () => playerRef.current?.toggle(),
     step: (n) => playerRef.current?.step(n),
@@ -230,6 +246,19 @@ export function OpticalsView({ projectId, assetId, switcher }: { projectId: stri
                 picked={current === null ? null : String(current)}
                 onPick={(id) => goTo(Number(id))}
                 action={<span className="text-[11px] text-text-tertiary max-sm:hidden">↑/↓ optical to optical · ←/→ a frame · Space play · Enter quick look</span>}
+              />
+              {/* The same chunky timeline as the Cut list (fork): every shot,
+                  zoomable, with dissolves and fades. */}
+              <CutTimeline
+                cuts={cutSeconds}
+                names={imp.cut_clips ?? []}
+                picked={null}
+                onPick={(i) => playerRef.current?.seek(cutSeconds[i] + 0.5 / fps)}
+                onSeek={(t) => playerRef.current?.seek(t)}
+                time={playerTime}
+                duration={playerDuration}
+                fx={timelineFx}
+                controls={timelineCtl}
               />
             </div>
             <div className="flex min-h-0 flex-1 flex-col lg:w-[520px] lg:flex-none">
