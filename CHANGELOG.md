@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (testing in Safari)
+
+- **Players tested in Safari automatically:** every PR now also runs the players in WebKit, Safari's engine and the one the Mac app runs on, on a Mac, against a test video made like the server's.
+  - The quick look must show the shot rather than a black screen, and play.
+  - A click on a player's bar must keep it playing if it was playing, and paused if it was paused.
+  - More checks get added as players move onto the shared player.
+
 ### Added (Cut list)
 
 - **Timeline:** a tall bar under the Cut list's player.

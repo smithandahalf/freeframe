@@ -291,6 +291,66 @@ jobs:
       - name: Type check
         run: pnpm typecheck
 
+  # ─── Players in Safari (fork) ─────────────────────────────────────────────────
+  # The Mac app runs on Safari's engine, WebKit. The players are tested in it
+  # on a Mac, against a test video, with the app built to include the
+  # /harness/players page (off in every other build). No backend needed.
+  webkit-players:
+    name: Players in Safari (WebKit)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Install ffmpeg
+        run: brew install ffmpeg
+
+      - name: Make the test video (fMP4 HLS, no B-frames, like the server's)
+        run: |
+          mkdir -p apps/web/public/harness
+          ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=640x360:rate=24 -f lavfi -i sine=frequency=440 -t 20 \
+            -c:v libx264 -bf 0 -g 24 -pix_fmt yuv420p -c:a aac -f hls -hls_time 4 -hls_segment_type fmp4 \
+            -hls_playlist_type vod apps/web/public/harness/clip.m3u8
+
+      - name: Build the app with the harness
+        working-directory: apps/web
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+        env:
+          NEXT_PUBLIC_API_URL: http://localhost:8000
+          NEXT_PUBLIC_PLAYER_HARNESS: "1"
+
+      - name: Start it
+        working-directory: apps/web
+        run: |
+          (pnpm start -p 3000 > "$RUNNER_TEMP/next.log" 2>&1 &)
+          for i in $(seq 1 60); do curl -fs http://localhost:3000/harness/players >/dev/null && exit 0; sleep 2; done
+          cat "$RUNNER_TEMP/next.log"; exit 1
+
+      - name: Test the players in WebKit
+        working-directory: e2e
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install webkit
+          pnpm exec playwright test -c playwright.players.config.ts
+
+      - name: Keep the traces
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: webkit-players
+          path: e2e/test-results
+          retention-days: 7
+
   # ─── Docker Build ─────────────────────────────────────────────────────────────
   docker-build:
     name: Docker Build
