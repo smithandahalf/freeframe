@@ -185,6 +185,9 @@ export function useVideoPlayer(
         cancelPlayRetry()
         video.pause()
         setIsPlaying(false)
+      } else if (seekTarget.play) {
+        // Land and play (fork): a transcript line double-clicked.
+        void video.play().then(() => setIsPlaying(true)).catch(() => {})
       }
     } else {
       // Queue seek for after metadata loads
@@ -198,6 +201,8 @@ export function useVideoPlayer(
             cancelPlayRetry()
             video.pause()
             setIsPlaying(false)
+          } else if (seekTarget.play) {
+            void video.play().then(() => setIsPlaying(true)).catch(() => {})
           }
         }
         video.removeEventListener('loadedmetadata', onLoaded)

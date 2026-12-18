@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (transcript)
+
+- **Click anywhere on a line,** not just its words, in the viewer's transcript tab and the Transcript tool. One click lights that line alone (letting go of any others) and holds the picture on it, paused. A **double-click** plays from it. Shift-click still takes a run, and ⌘-click adds or drops one.
+- The speaker's arrow sits right beside the name, with the "?" for a best guess beside it, instead of far off to the right.
 ### Changed (explanations)
 
 - The explanations at the top of the tools moved into an **ⓘ** beside Share & export. It opens on hover, or on a tap on a phone, and gives the room back to the tool. This covers Picture changes, VFX, Music cue sheet, Continuity, ADR, Cut list and Transcript; the ones that had no explanation now have one.
