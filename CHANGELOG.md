@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (running times)
+
+- **Tools › Running times:** every cut with an AAF, oldest first in the cut history's order, with:
+  - its total length and each reel's;
+  - what changed since the cut before (green shorter, amber longer);
+  - a line of the total across the cuts;
+  - an "Aiming for" length (remembered in this browser), drawn on the line, with how far each cut is over or under it.
+
 ### Added (Cut list)
 
 - **Timeline:** a tall bar under the Cut list's player.

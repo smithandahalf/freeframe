@@ -30,6 +30,7 @@ const LABEL_MAP: Record<string, string> = {
   chat: 'Chat',
   changes: 'Picture changes',
   transcript: 'Transcript',
+  'running-times': 'Running times',
   'script-map': 'Script map',
   'tracker-links': 'Tracker links',
 }

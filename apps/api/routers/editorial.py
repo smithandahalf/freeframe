@@ -1204,6 +1204,44 @@ def edit_history(
     return out
 
 
+@router.get("/projects/{project_id}/running-times")
+def running_times(
+    project_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Every cut's running time, whole and by reel (fork), oldest first, in
+    the cut history's order. A reel runs from its break to the next; the cut
+    from its first picture to its last."""
+    require_project_role(db, project_id, current_user, ProjectRole.viewer)
+    rows = (
+        db.query(EditImportSnapshot, Asset.name)
+        .join(Asset, Asset.id == EditImportSnapshot.asset_id)
+        .filter(EditImportSnapshot.project_id == project_id, Asset.deleted_at.is_(None))
+        .order_by(func.coalesce(EditImportSnapshot.sort_at, EditImportSnapshot.created_at).asc())
+        .limit(200)
+        .all()
+    )
+    out = []
+    for snap, name in rows:
+        pic, _tracks = _snap_picture(db, snap)
+        ins = [int(p["in"]) for p in pic if p.get("in") is not None]
+        outs = [int(p["out"]) for p in pic if p.get("out") is not None]
+        if not ins:
+            continue
+        a, b = min(ins), max(outs)
+        breaks = sorted((int(r["reel"]), int(r["frame"])) for r in (snap.reels or []))
+        reels = []
+        for i, (reel, f) in enumerate(breaks):
+            nxt = breaks[i + 1][1] if i + 1 < len(breaks) else b
+            lo, hi = max(a, f), min(b, nxt)
+            if hi > lo:
+                reels.append({"reel": reel, "frames": hi - lo})
+        out.append({**_snap_info(snap, name or ""), "fps": snap.fps or 24, "start": a, "end": b,
+                    "total": b - a, "reels": reels or [{"reel": 1, "frames": b - a}]})
+    return out
+
+
 def _snap_picture(db: Session, snap: EditImportSnapshot) -> tuple[list, list]:
     """(picture clips on the pull tracks, tracks) of a cut. Cuts imported
     before snapshots kept their picture fall back to the video's import when
