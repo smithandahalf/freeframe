@@ -12,7 +12,7 @@ import useSWR, { mutate as globalMutate } from 'swr'
 import { ArrowDown, ArrowUp, Check, ChevronDown, History, Trash2 } from 'lucide-react'
 import { api } from '@/lib/api'
 import { Button } from '@/components/ui/button'
-import { cutLabel, pairUse, useEditHistory, useKey, type ChangeKind, type CompareInfo, type CutChanges, type CutInfo, type UseChange } from '@/lib/edit-history'
+import { cutLabel, pairUse, useEditHistory, placeKey, type ChangeKind, type CompareInfo, type CutChanges, type CutInfo, type UseChange } from '@/lib/edit-history'
 import { duration } from '@/lib/cue-sheet'
 import { cn } from '@/lib/utils'
 
@@ -489,7 +489,7 @@ export function UsePairPicker({
   onSaved: () => void
 }) {
   const [busy, setBusy] = React.useState(false)
-  const key = useKey(name, recordIn)
+  const key = placeKey(name, recordIn)
   if (!changes?.cut || !changes.matched || !(key in changes.matched)) return null
   const olds = changes.olds?.[name] ?? []
   const now = changes.matched[key]

@@ -67,13 +67,13 @@ export interface CutChanges {
 
 /** The change on one use (fork): each use of a piece of music (or a VFX
  *  shot ID) has its own. */
-export function useKey(name: string, recordIn: number) {
+export function placeKey(name: string, recordIn: number) {
   return `${name}@${recordIn}`
 }
 
 export function changeFor(changes: CutChanges | null | undefined, name: string, recordIn: number): UseChange | undefined {
   if (!changes) return undefined
-  return changes.per_use ? changes.items[useKey(name, recordIn)] : changes.items[name]
+  return changes.per_use ? changes.items[placeKey(name, recordIn)] : changes.items[name]
 }
 
 /** Pair a use with its old self by hand: an old use's key, 'new', or null
