@@ -70,6 +70,8 @@ type MapProps = {
   /** A stretch marked on the map (fork): Shift-drag, or drag with Mark on.
    *  [in, out) record frames in each cut it covers. */
   onMark?: (old: [number, number] | null, nu: [number, number] | null) => void
+  /** The marked stretch let go (fork): Mark turned off. */
+  onUnmark?: () => void
   /** Changes when the page wants the picked change zoomed in on (fork): a
    *  row clicked in the list, ↑/↓. */
   zoomTick?: number
@@ -94,6 +96,7 @@ function ChangeMapBody({
   onScrub,
   onScrubEnd,
   onMark,
+  onUnmark,
   zoomTick = 0,
   gang: gangProp,
   onGang,
@@ -332,7 +335,14 @@ function ChangeMapBody({
         {onMark && (
           <button
             type="button"
-            onClick={() => setMarkMode((m) => !m)}
+            onClick={() => {
+              // Off again: the stretch marked goes too (fork).
+              if (markMode && marked) {
+                setMarked(null)
+                onUnmark?.()
+              }
+              setMarkMode((m) => !m)
+            }}
             aria-pressed={markMode}
             title="Drag to mark a stretch to loop, or to play old then new (Shift-drag does it too)"
             className={cn('rounded-md border border-border px-2 py-0.5', markMode ? 'bg-accent-muted text-accent' : 'hover:text-text-primary')}

@@ -7,6 +7,7 @@ import { withBasePath } from '@/lib/base-path'
 import { DownloadSubmenu } from '@/components/shared/download-menu'
 import { MenuAction, MenuSeparator } from '@/components/shared/item-menu'
 import type { Asset, DownloadOption } from '@/types'
+import { publicOrigin } from '@/lib/public-url'
 
 export interface AssetMenuHandlers {
   onShare?: () => void
@@ -77,7 +78,7 @@ export function AssetMenuItems({
         immediate
         onSelect={() => {
           void copyToClipboard(
-            `${window.location.origin}${withBasePath(`/projects/${asset.project_id}/assets/${asset.id}`)}`,
+            `${publicOrigin()}${withBasePath(`/projects/${asset.project_id}/assets/${asset.id}`)}`,
           )
         }}
       >

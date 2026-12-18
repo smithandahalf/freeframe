@@ -8,6 +8,7 @@ import { MenuAction, MenuSeparator } from '@/components/shared/item-menu'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { NameDialog } from '../name-dialog'
 import type { Folder } from '@/types'
+import { publicOrigin } from '@/lib/public-url'
 
 export interface FolderMenuHandlers {
   /** With this, Open in New Tab and Copy Folder URL (and, for those who can
@@ -28,7 +29,7 @@ function hasAny(handlers: { [K in keyof FolderMenuHandlers]?: unknown }) {
 /** The folder's address in this project: /projects/<id>?folder=<folder>. */
 export function folderUrl(folderId: string): string {
   const project = window.location.pathname.match(/\/projects\/([^/?#]+)/)?.[1] ?? ''
-  return `${window.location.origin}${withBasePath(`/projects/${project}?folder=${folderId}`)}`
+  return `${publicOrigin()}${withBasePath(`/projects/${project}?folder=${folderId}`)}`
 }
 
 /** Asks the project sidebar's Upload Links section to open its New dialog

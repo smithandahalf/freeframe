@@ -12,6 +12,7 @@ import { Input } from '@/components/ui/input'
 import { ContextMenuArea, DotsMenu, MenuAction, MenuSeparator } from '@/components/shared/item-menu'
 import type { FolderTreeNode } from '@/types'
 import { NEW_UPLOAD_LINK_EVENT } from './menus/folder-menu'
+import { publicOrigin } from '@/lib/public-url'
 
 export interface UploadLink {
   id: string
@@ -30,7 +31,7 @@ export interface UploadLink {
 }
 
 export function uploadLinkUrl(token: string): string {
-  return `${window.location.origin}${withBasePath(`/u/${token}`)}`
+  return `${publicOrigin()}${withBasePath(`/u/${token}`)}`
 }
 
 function flatten(nodes: FolderTreeNode[], depth = 0): { id: string; label: string }[] {
