@@ -209,7 +209,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
               <ImportAafButton assetId={assetId} hasImport={!!imp} onDone={(s) => void mutate(s, { revalidate: false })} />
               {imp && <TrackPicker assetId={assetId} imp={imp} onDone={(s) => void mutate(s, { revalidate: false })} />}
               {imp && <MenuLink href={`/projects/${projectId}/assets/${assetId}/sync`} icon={<ScanLine className="h-4 w-4" />} hint="Every cut, and picture sync">Cut list</MenuLink>}
-              {imp && <MenuLink href={`/projects/${projectId}/assets/${assetId}/opticals`} icon={<Layers className="h-4 w-4" />} hint="Resizes, 3D warps, speed changes, transitions">Opticals</MenuLink>}
+              {imp && <MenuLink href={`/projects/${projectId}/assets/${assetId}/sync?view=opticals`} icon={<Layers className="h-4 w-4" />} hint="Resizes, 3D warps, speed changes, transitions">Opticals</MenuLink>}
             </ToolbarMenu>
           )}
           <InfoTip label="About this tool">Every piece of music on the tracks you pick, as a cue under the picture, split at reel breaks. Title, composer, publisher, PRO and licence apply to every use of that music in this project. Usage and notes are for the one cue. Fades come from the AAF&apos;s dissolves.</InfoTip>

@@ -22,6 +22,7 @@ import { api, ApiError } from '@/lib/api'
 import { effectiveProjectRole } from '@/lib/project-role'
 import { useAuthStore } from '@/stores/auth-store'
 import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
+import { OpticalsView } from '@/components/editorial/opticals-view'
 import { CutBadge } from '@/components/editorial/cut-badge'
 import { PictureSync } from '@/components/editorial/sync-check'
 import { VfxThumb } from '@/components/editorial/vfx-thumb'
@@ -42,9 +43,49 @@ type AssetInfo = { id: string; name: string; latest_version?: { id: string } | n
 /** Cuts listed at a time: a feature has a thousand or more. */
 const PAGE = 150
 
+/** Cut list | Opticals (fork): the two views of the Cut list tool. */
+function CutListSwitch({ projectId, assetId, view }: { projectId: string; assetId: string; view: 'cuts' | 'opticals' }) {
+  const cut = useSearchParams().get('cut')
+  const href = (v: 'cuts' | 'opticals') => {
+    const q = new URLSearchParams()
+    if (v === 'opticals') q.set('view', 'opticals')
+    if (cut) q.set('cut', cut)
+    const s = q.toString()
+    return `/projects/${projectId}/assets/${assetId}/sync${s ? `?${s}` : ''}`
+  }
+  return (
+    <div className="inline-flex rounded-lg border border-border bg-bg-secondary p-0.5" role="tablist" aria-label="Cut list view">
+      {(['cuts', 'opticals'] as const).map((v) => (
+        <Link
+          key={v}
+          href={href(v)}
+          role="tab"
+          aria-selected={view === v}
+          className={cn(
+            'rounded-md px-3 py-1 text-sm font-semibold',
+            view === v ? 'bg-bg-tertiary text-text-primary' : 'text-text-tertiary hover:text-text-secondary',
+          )}
+        >
+          {v === 'cuts' ? 'Cut list' : 'Opticals'}
+        </Link>
+      ))}
+    </div>
+  )
+}
+
 export default function SyncPage({ params }: { params: Promise<{ id: string; assetId: string }> }) {
   const { id: projectId, assetId } = React.use(params)
   useTrackerCrumbs(projectId)
+  const view = useSearchParams().get('view') === 'opticals' ? 'opticals' : 'cuts'
+  const switcher = <CutListSwitch projectId={projectId} assetId={assetId} view={view} />
+  return view === 'opticals' ? (
+    <OpticalsView projectId={projectId} assetId={assetId} switcher={switcher} />
+  ) : (
+    <CutListView projectId={projectId} assetId={assetId} switcher={switcher} />
+  )
+}
+
+function CutListView({ projectId, assetId, switcher }: { projectId: string; assetId: string; switcher: React.ReactNode }) {
   const { user, isSuperAdmin } = useAuthStore()
   const { data: asset } = useSWR<AssetInfo>(`/assets/${assetId}`, (k: string) => api.get<AssetInfo>(k))
   const { data: members } = useSWR<Member[]>(`/projects/${projectId}/members`, (k: string) => api.get<Member[]>(k))
@@ -186,7 +227,7 @@ export default function SyncPage({ params }: { params: Promise<{ id: string; ass
             <Link href={`/projects/${projectId}/assets/${assetId}`} className="inline-flex items-center gap-1 text-xs text-text-tertiary hover:text-text-primary">
               <ArrowLeft className="h-3.5 w-3.5" /> Back to the cut
             </Link>
-            <h1 className="text-lg font-semibold text-text-primary">Cut list</h1>
+            {switcher}
             <CutBadge
               projectId={projectId}
               assetId={assetId}

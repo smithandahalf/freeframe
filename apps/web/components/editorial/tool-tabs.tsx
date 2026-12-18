@@ -2,7 +2,7 @@
 
 /**
  * The tools of one cut as tabs across the top (fork): VFX · Music ·
- * Continuity · ADR · Changes · Cut list · Opticals · Transcript · Conform. Switching
+ * Continuity · ADR · Changes · Cut list (and its Opticals) · Transcript · Conform. Switching
  * keeps the cut, and an older cut picked from the history where the tool
  * can show one.
  */
@@ -18,7 +18,6 @@ export const TOOL_TABS = [
   { seg: 'adr', label: 'ADR', history: false },
   { seg: 'changes', label: 'Changes', history: false },
   { seg: 'sync', label: 'Cut list', history: true },
-  { seg: 'opticals', label: 'Opticals', history: true },
   { seg: 'transcript', label: 'Transcript', history: false },
   { seg: 'conform', label: 'Conform', history: false },
 ] as const

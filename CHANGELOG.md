@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Opticals is part of the Cut list:** a "Cut list | Opticals" switch at the top of the Cut list tool, instead of a tab of its own (old links go there; tool tabs are ⌥1–8 again).
+
+### Fixed
+
+- **Opticals empty for a cut imported before they were read:** it showed only the VFX shots. It now lists the effects the clips name (resizes, stabilizes, speed changes, colour corrections, flops…), their fades and dissolves, without settings, and says to import the AAF again for every effect with its settings, including keys, AniMattes, 3D warps and Fluid Morphs.
+
 ### Fixed
 
 - **"Couldn't reach GitHub (403)" in Settings:** the server's update and upstream checks asked GitHub without a token, which allows only 60 calls an hour for the whole network, and a failed upstream check was asked again on every look, keeping it used up. They now use the server's GitHub token (GITHUB_TOKEN, else the Mac app's token already set): 5,000 an hour. When GitHub does say to wait, nothing is asked until it resets, and Settings says how long and that updating still works.

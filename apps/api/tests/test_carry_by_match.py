@@ -95,3 +95,20 @@ def test_the_plates_under_a_vfx_shot():
     assert [(c["track"], c["clip"], c["in"], c["out"], c["src"]) for c in clips] == [
         ("V2", "B002", 40, 60, 500), ("V1", "A001", 30, 70, 1030)]
     assert clips[0]["effects"] == ["PaintResize_v2"]
+
+
+def test_opticals_for_a_cut_imported_before_they_were_read():
+    """Fork: from the clips' effect names, speeds, fades and overlaps,
+    marked names_only."""
+    tracks = [{"name": "V1", "kind": "picture"}]
+    picture = [
+        {"track": "V1", "in": 0, "out": 50, "clip": "A", "effects": ["PaintResize_v2", "SpatialAdapter"], "speed": 1.0},
+        {"track": "V1", "in": 40, "out": 90, "clip": "B", "effects": ["Motion Control"], "speed": 0.5, "fade_out": 6},
+    ]
+    out = ed.opticals_view([], tracks, picture=picture)
+    assert out["names_only"] is True
+    got = [(r["in"], r["kind"], [f["label"] + (" " + f["settings"] if f["settings"] else "") for f in r["fx"]]) for r in out["rows"]]
+    assert (0, "clip", ["Resize"]) in got
+    assert (40, "clip", ["Speed 50%"]) in got
+    assert (40, "transition", ["Dissolve 10f"]) in got
+    assert (84, "transition", ["Fade out 6f"]) in got

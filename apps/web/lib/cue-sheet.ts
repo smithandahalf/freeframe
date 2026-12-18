@@ -248,4 +248,6 @@ export interface OpticalsList {
   /** The reframe most clips share, left out of the list. */
   standard_framing: string | null
   standard_count: number
+  /** Read from the clips' effect names: a cut imported before opticals were. */
+  names_only?: boolean
 }
