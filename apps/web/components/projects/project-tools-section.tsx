@@ -8,7 +8,7 @@
 import * as React from 'react'
 import Link from 'next/link'
 import useSWR from 'swr'
-import { Captions, Check, ChevronDown, Clapperboard, FileText, Film, GitCompareArrows, Link2, ListOrdered, Mic, Music, ScanEye, ScanLine, Sparkles, Timer, Layers } from 'lucide-react'
+import { Captions, Check, ChevronDown, Clapperboard, FileText, Film, GitCompareArrows, Link2, ListOrdered, Mic, Music, ScanEye, ScanLine, Sparkles, Timer } from 'lucide-react'
 import { api } from '@/lib/api'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { cn } from '@/lib/utils'
@@ -90,12 +90,6 @@ export function ProjectToolsSection({ projectId, canEdit, menu = false }: { proj
       label: 'Cut list',
       hint: latest ? undefined : 'Import an AAF on a cut first',
       icon: ScanLine,
-    },
-    {
-      href: latest ? `${base}/assets/${latest.asset_id}/sync?view=opticals` : null,
-      label: 'Opticals',
-      hint: latest ? undefined : 'Import an AAF on a cut first',
-      icon: Layers,
     },
     {
       href: latest ? `${base}/assets/${latest.asset_id}/transcript` : null,

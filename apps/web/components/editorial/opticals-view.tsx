@@ -74,29 +74,38 @@ export function OpticalsView({ projectId, assetId, switcher }: { projectId: stri
   // Each VFX shot with the clips under it (fork), as rows of their own, so
   // the plates a shot is made from stay in view beside the effects.
   const [plates, setPlates] = React.useState(true)
-  const vfxRows = React.useMemo<Optical[]>(
-    () =>
-      (imp?.vfx_plates ?? []).map((v) => ({
-        track: 'VFX',
-        in: v.in,
-        out: v.out,
-        kind: 'vfx' as const,
-        clip: v.shot_id,
-        fx: v.clips.map((c) => ({
+  // Each plate's own optical (fork): its effects and settings are shown on
+  // the plate, and the optical isn't listed again on its own.
+  const { vfxRows, folded } = React.useMemo(() => {
+    const folded = new Set<Optical>()
+    const vfxRows: Optical[] = (imp?.vfx_plates ?? []).map((v) => ({
+      track: 'VFX',
+      in: v.in,
+      out: v.out,
+      kind: 'vfx' as const,
+      clip: v.shot_id,
+      fx: v.clips.map((c) => {
+        const own = all.find((o) => o.kind === 'clip' && o.track === c.track && o.clip === c.clip && o.in < c.out && o.out > c.in)
+        if (own) folded.add(own)
+        const effects = own
+          ? own.fx.map((f) => [f.label, f.settings].filter(Boolean).join(' '))
+          : c.effects.map((e) => e.replace(/_v?\d+$/, ''))
+        return {
           name: c.clip,
           label: `${c.track} · ${c.clip || 'Clip'}`,
           settings: [
             c.src !== null && c.src_fps ? `${timecode(c.src, Math.round(c.src_fps))}–${timecode(c.src_out ?? c.src, Math.round(c.src_fps))}` : '',
             c.speed ? `${Math.round(c.speed * 100)}%` : '',
-            ...c.effects.map((e) => e.replace(/_v?\d+$/, '')),
+            ...effects,
           ]
             .filter(Boolean)
             .join(' · '),
-          keyframed: false,
-        })),
-      })),
-    [imp?.vfx_plates],
-  )
+          keyframed: !!own?.fx.some((f) => f.keyframed),
+        }
+      }),
+    }))
+    return { vfxRows, folded }
+  }, [imp?.vfx_plates, all])
   const [label, setLabel] = React.useState<string | null>(null)
   const [keyframedOnly, setKeyframedOnly] = React.useState(false)
   const [track, setTrack] = React.useState<string>('all')
@@ -115,8 +124,8 @@ export function OpticalsView({ projectId, assetId, switcher }: { projectId: stri
     )
     if (!plates || label || keyframedOnly) return fx
     const shots = vfxRows.filter((v) => track === 'all' || v.fx.some((f) => f.label.startsWith(`${track} · `)))
-    return [...fx, ...shots].sort((a, b) => a.in - b.in || (a.kind === 'vfx' ? -1 : 1))
-  }, [all, vfxRows, plates, track, label, keyframedOnly])
+    return [...fx.filter((o) => !folded.has(o)), ...shots].sort((a, b) => a.in - b.in || (a.kind === 'vfx' ? -1 : 1))
+  }, [all, vfxRows, folded, plates, track, label, keyframedOnly])
 
   const secOf = React.useCallback((f: number) => (imp ? frameToSeconds(f + offset, imp, sourceBase) : 0), [imp, offset, sourceBase])
   const [current, setCurrent] = React.useState<number | null>(null)

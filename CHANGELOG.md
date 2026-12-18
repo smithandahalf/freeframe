@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Opticals: a VFX shot's plates:** listed every clip under the shot's label. Now only what the shot is made of: the comp itself is left out, and under it a clip that fills the frame hides the clips below it. A see-through clip (a key, an AniMatte, a resize that leaves room, an effect over the tracks below) lets the ones under it count too. A plate's own effects and settings show on it (Resize Scale 113%), and it isn't listed a second time as an optical of its own.
+- **Opticals is only in the Cut list:** taken out of the Tools menus; it's the Opticals switch at the top of the Cut list.
+
 ### Changed
 
 - **Dissolves in the collapsed AAF:** dissolves, Fluid Morphs and fades up from and down to black are now kept, copied from the original AAF, with the outgoing clip running on under them as cut. Only where collapsing puts the two clips on different tracks does one become a cut, and the menu says how many. On one cut: 19 kept, 2 made cuts.
