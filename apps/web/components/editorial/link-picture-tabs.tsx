@@ -47,6 +47,8 @@ export function LinkChangesTab({ token }: { token: string }) {
   const twin = React.useRef<TwinHandle>(null)
   // Bumped to zoom the map in on a change picked from the list (fork).
   const [zoomTick, setZoomTick] = React.useState(0)
+  // Gang (fork): the change map's switch, which the players' own bars follow too.
+  const [gang, setGang] = React.useState(true)
 
   if (error) return <p className="text-sm text-status-error">{error}</p>
   if (!data) return <p className="flex items-center gap-2 text-sm text-text-tertiary"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>
@@ -59,12 +61,12 @@ export function LinkChangesTab({ token }: { token: string }) {
     fps: c.fps || 24, startFrame: c.start_frame || 0, frameOffset: c.frame_offset ?? 0, shots,
     src: url ? abs(url) : null,
   })
-  const show = (c: DiffChange, n: number, at?: { old: number | null; new: number | null }) => {
+  const show = (c: DiffChange, n: number, at?: { old: number | null; new: number | null }, start = true) => {
     setPlayingAt(n)
     if (!at) setZoomTick((t) => t + 1)
     const newRec = c.new?.rec_in ?? c.at
     const oldRec = c.old?.rec_in ?? c.at - (c.shift || 0)
-    twin.current?.go(at?.old ?? oldRec, at?.new ?? newRec, true, {
+    twin.current?.go(at?.old ?? oldRec, at?.new ?? newRec, start, {
       old: c.old ? { in: c.old.rec_in, out: c.old.rec_out } : { in: oldRec, out: oldRec },
       new: c.new ? { in: c.new.rec_in, out: c.new.rec_out } : { in: newRec, out: newRec },
     }, !!at)
@@ -92,16 +94,20 @@ export function LinkChangesTab({ token }: { token: string }) {
           to={side(data.to, data.map?.new.shots, newStream?.url)}
           marks={{ old: shown.map((c) => c.old?.rec_in ?? c.at - (c.shift || 0)), new: shown.map((c) => c.new?.rec_in ?? c.at) }}
           onRecs={heads.set}
+                  gang={gang ? data.sync ?? null : null}
         />
         <ChangeMap
           data={data}
           shown={shown}
           picked={playingAt ? changes[playingAt - 1] ?? null : null}
-          onPickAt={(c, at) => show(c, changes.indexOf(c) + 1, at)}
+          onPickAt={(c, at) => show(c, changes.indexOf(c) + 1, at, twin.current?.isPlaying() ?? false)}
+          onScrubEnd={() => twin.current?.scrubEnd()}
           onPick={(c) => show(c, changes.indexOf(c) + 1)}
           heads={heads}
           onScrub={(o, n) => twin.current?.scrub(o, n)}
                   zoomTick={zoomTick}
+                  gang={gang}
+                  onGang={setGang}
                   onMark={(o, n) => twin.current?.mark({ old: o && { in: o[0], out: o[1] }, new: n && { in: n[0], out: n[1] } })}
         />
       </div>
