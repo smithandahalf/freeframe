@@ -10,6 +10,9 @@ const PUBLIC_ROUTES = ['/login', '/setup', '/manifest.webmanifest', '/app-icon.p
 // share page — visitors following one are anonymous by design.
 // `/live/` holds Live Room guest links (app/live/[invite]): no account by design.
 const PUBLIC_PREFIXES = ['/invite/', '/share/', '/s/', '/live/', '/u/', '/t/', '/c/']
+// The players' test page and its test video (fork, CI only): open when the
+// app was built with NEXT_PUBLIC_PLAYER_HARNESS=1, which no release is.
+if (process.env.NEXT_PUBLIC_PLAYER_HARNESS === '1') PUBLIC_PREFIXES.push('/harness/')
 
 // Server-to-server address, shared with the branding fetch and the
 // short-share-link lookup so the fallback order lives in one place

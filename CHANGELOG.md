@@ -27,6 +27,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added (tool tabs)
 
 - **Tabs across the top of every tool:** VFX · Music · Continuity · ADR · Changes · Cut list · Transcript · Conform, for the cut you're in. Switching keeps the cut, and an older cut from the history where the tool can show one, without going back through the Tools menu.
+### Fixed (Mac app quick look, found by the new Safari test)
+
+- **The quick look could stay black for good:** it opens in a dialog whose picture appears a moment after the rest. When the cut's stream was already known (every quick look after the first), the stream was hooked up before the picture existed, so nothing played. It now waits for the picture.
+- **The real cause of the black quick look in the Mac app:** in Safari's engine, the quick look's jump to the shot could be undone as the stream finished loading, which started the video from the very beginning of the cut. The picture then sat before the shot, under the black cover that hides frames outside it. The quick look now jumps to the shot again once the video can play, if it's still short of it.
+
+### Added (testing in Safari)
+
+- **Players tested in Safari automatically:** every PR now also runs the players in WebKit, Safari's engine and the one the Mac app runs on, on a Mac, against a test video made like the server's.
+  - The quick look must show the shot rather than a black screen, and play.
+  - A click on a player's bar must keep it playing if it was playing, and paused if it was paused.
+  - More checks get added as players move onto the shared player.
+### Added (running times)
+
+- **Tools › Running times:** every cut with an AAF, oldest first in the cut history's order, with:
+  - its total length and each reel's;
+  - what changed since the cut before (green shorter, amber longer);
+  - a line of the total across the cuts;
+  - an "Aiming for" length (remembered in this browser), drawn on the line, with how far each cut is over or under it.
+### Added (comments and Avid)
+
+- **Avid markers come back as comments.** In the comments panel, Export › Notes back from Avid / Resolve (it was "Mark done from Avid / Resolve") still ticks off the notes the editor marked green. It also lists the markers the editor added in the edit that aren't notes here yet, and adds them as new comments at their timecode, so notes go both ways. Comments already went out to Avid as markers (Export › Avid Media Composer).
+### Added (change lists for sound)
+
+- **Picture changes › Share & export › Change lists for sound** downloads a zip for sound and music editors:
+  - a change list for each reel and one for the whole cut, with every insert, delete, replace, trim and move;
+  - for each change, its new and old timecode, its length, head and tail trims, and the running shift (how far everything after it has moved);
+  - **old and new EDLs for each reel** (CMX 3600), for conform tools that compare two EDLs, such as Conformalizer, EdiLoad and Matchbox.
+### Added (Server health)
+
+- **Settings › Server health** (instance admins) puts everything on one screen, checked every 15 seconds:
+  - **Workers and queues:** which machine is listening on each queue (Mac Studio processing, NAS processing, background jobs, email, webhooks) and how many jobs are waiting.
+  - **Processing:** what's processing now, and any version that failed to process in the last week, each linked so you can re-run it.
+  - **Disk:** free space, turning amber at 85% full and red at 95%.
+  - **Database, Redis and updates:** whether they're answering, the commit running, and whether the update task is checking in.
+### Added (tool tabs)
+
+- **Tabs across the top of every tool:** VFX · Music · Continuity · ADR · Changes · Cut list · Transcript · Conform, for the cut you're in. Switching keeps the cut, and an older cut from the history where the tool can show one, without going back through the Tools menu.
+### Changed (quick look)
+
+- The quick look's bars follow the same rule as every other player: click or drag while it's playing and it plays on from where you let go; paused, it stays paused there. It used to always stop. This is the first part of one shared player for every tool (hooks/use-scrub).
 
 ### Added (Cut list)
 

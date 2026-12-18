@@ -15,6 +15,7 @@ import useSWR from 'swr'
 import { ArrowLeftToLine, ArrowRightToLine, ChevronLeft, ChevronRight, Loader2, Pause, Play, Repeat, RotateCcw, Volume2, VolumeX, X } from 'lucide-react'
 import { api } from '@/lib/api'
 import { useVideoPlayer } from '@/hooks/use-video-player'
+import { useScrub } from '@/hooks/use-scrub'
 import { cn } from '@/lib/utils'
 import { timecode } from '@/lib/cue-sheet'
 import { HoverFrame } from '@/components/editorial/hover-frame'
@@ -92,8 +93,23 @@ export function ShotPreview({
   const path = srcOverride ? null : versionId ? `/assets/${assetId}/stream?version_id=${versionId}` : `/assets/${assetId}/stream`
   const { data } = useSWR<{ url: string }>(path, (k: string) => api.get<{ url: string }>(k), { revalidateOnFocus: false })
   const src = srcOverride ?? (data?.url ? (data.url.startsWith('/') ? `${API_URL}${data.url}` : data.url) : null)
-  const player = useVideoPlayer(src, { detached: true })
+  // The quick look opens in a dialog, whose picture is put on the page a
+  // moment after the first render (fork). The player hooks the stream to the
+  // video when the stream's address arrives; when that address was already
+  // known (the second quick look of a cut, or a clip), it arrived before the
+  // video existed, nothing was hooked up, and the picture stayed black for
+  // good (the Mac app, found by the Safari test). So the address goes to the
+  // player once the video is there.
+  const [videoEl, setVideoEl] = React.useState<HTMLVideoElement | null>(null)
+  const player = useVideoPlayer(videoEl ? src : null, { detached: true })
   const { videoRef } = player
+  const setVideo = React.useCallback(
+    (el: HTMLVideoElement | null) => {
+      ;(videoRef as React.MutableRefObject<HTMLVideoElement | null>).current = el
+      setVideoEl(el)
+    },
+    [videoRef],
+  )
   const [loop, setLoop] = React.useState(() => {
     try {
       return localStorage.getItem('ff:vfx-preview-loop') === '1'
@@ -184,7 +200,19 @@ export function ShotPreview({
     if (!v) return
     cover(true)
     lastFrameRef.current = performance.now()
-    v.currentTime = Math.max(0, shotRef.current.start - padRef.current)
+    const target = Math.max(0, shotRef.current.start - padRef.current)
+    v.currentTime = target
+    // Safari's engine (the Mac app) can drop that first seek: the stream
+    // player starts the video at 0 once it has loaded, after we jumped to the
+    // shot. Left there, the picture sat before the shot under the black cover
+    // for good. Jump again once it can play, while it's still short of the shot.
+    const again = () => {
+      if (v.currentTime < target - 0.25 && performance.now() - lastFrameRef.current < 4000) v.currentTime = target
+    }
+    v.addEventListener('canplay', again, { once: true })
+    v.addEventListener('playing', again, { once: true })
+    setTimeout(again, 500)
+    setTimeout(again, 1500)
     // The Mac app (fork) won't start a video with sound that wasn't started
     // by a click: the quick look opens, seeks, and play is refused. It was
     // then left paused under the black cover, which only lifts on a frame
@@ -279,7 +307,7 @@ export function ShotPreview({
       if (loopTimer) clearTimeout(loopTimer)
       v.removeEventListener('loadedmetadata', begin)
     }
-  }, [videoRef, src, shot.key, begin, cover])
+  }, [videoRef, videoEl, src, shot.key, begin, cover])
 
   const toggle = () => {
     const v = videoRef.current
@@ -380,7 +408,6 @@ export function ShotPreview({
     })
   }
   const [hover, setHover] = React.useState<{ t: number; pct: number } | null>(null)
-  const scrubbing = React.useRef(false)
   const seekBar = (t: number) => {
     const v = videoRef.current
     if (!v) return
@@ -393,6 +420,14 @@ export function ShotPreview({
   const barStart = Math.max(0, start - f1 / 2)
   const viewStart = Math.max(0, barStart - exSec)
   const viewLength = Math.max(0.001, end + exSec - viewStart)
+  // The bars: one press-drag-release rule with every player (hooks/use-scrub).
+  const scrub = useScrub({
+    video: () => videoRef.current,
+    // Onto the middle of the frame under the pointer, like stepping does.
+    timeAt: (p) => Math.max(0, frameStartAt(viewStart + p * viewLength) + f1 / 2),
+    seek: seekBar,
+    onHover: (h) => setHover(h),
+  })
   // Frames are blocks on the bar, as in an NLE: the shot's first frame starts
   // at the In mark and its last ends at the Out mark. `grid0` is a frame
   // boundary (the shot's own start; shot.start is half a frame in).
@@ -433,7 +468,7 @@ export function ShotPreview({
             </Dialog.Close>
           </div>
           <div className="relative aspect-video w-full bg-black" onClick={toggle}>
-            <video ref={videoRef} playsInline muted={muted} className="h-full w-full object-contain" />
+            <video ref={setVideo} playsInline muted={muted} className="h-full w-full object-contain" />
             <div ref={coverRef} aria-hidden className="pointer-events-none absolute inset-0 bg-black" style={{ opacity: 0 }} />
             {overlay && (
               <div className="pointer-events-none absolute left-3 top-3 rounded-md bg-black/65 px-2 py-1 font-mono text-[13px] leading-tight text-white">
@@ -455,31 +490,9 @@ export function ShotPreview({
           <div
             className="group/bar relative h-1.5 cursor-pointer touch-none bg-white/10 before:absolute before:-inset-y-2 before:inset-x-0 before:content-['']"
             // Hover: the frame under the pointer, small, above the bar.
-            // Press and drag: scrub the picture itself, frame by frame.
-            onPointerMove={(e) => {
-              const r = e.currentTarget.getBoundingClientRect()
-              const p = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width))
-              const t = Math.max(0, frameStartAt(viewStart + p * viewLength) + f1 / 2)
-              setHover(scrubbing.current ? null : { t, pct: p * 100 })
-              if (scrubbing.current && e.buttons) seekBar(t)
-            }}
-            onPointerLeave={() => setHover(null)}
-            onPointerDown={(e) => {
-              e.currentTarget.setPointerCapture(e.pointerId)
-              scrubbing.current = true
-              const r = e.currentTarget.getBoundingClientRect()
-              const p = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width))
-              videoRef.current?.pause()
-              setHover(null)
-              // Onto the middle of the frame clicked, like stepping does.
-              seekBar(Math.max(0, frameStartAt(viewStart + p * viewLength) + f1 / 2))
-            }}
-            onPointerUp={() => {
-              scrubbing.current = false
-            }}
-            onPointerCancel={() => {
-              scrubbing.current = false
-            }}
+            // Press and drag: scrub the picture itself, frame by frame; it
+            // plays on afterwards if it was playing (the shared bar rule).
+            {...scrub.handlers}
           >
             <HoverFrame
               src={src}
@@ -527,27 +540,7 @@ export function ShotPreview({
                   preserveAspectRatio="none"
                   className="block h-6 w-full cursor-pointer touch-none"
                   aria-label={section.label}
-                  onPointerDown={(e) => {
-                    e.currentTarget.setPointerCapture(e.pointerId)
-                    scrubbing.current = true
-                    const r = e.currentTarget.getBoundingClientRect()
-                    const p = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width))
-                    videoRef.current?.pause()
-                    setHover(null)
-                    seekBar(Math.max(0, frameStartAt(viewStart + p * viewLength) + f1 / 2))
-                  }}
-                  onPointerMove={(e) => {
-                    if (!scrubbing.current || !e.buttons) return
-                    const r = e.currentTarget.getBoundingClientRect()
-                    const p = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width))
-                    seekBar(Math.max(0, frameStartAt(viewStart + p * viewLength) + f1 / 2))
-                  }}
-                  onPointerUp={() => {
-                    scrubbing.current = false
-                  }}
-                  onPointerCancel={() => {
-                    scrubbing.current = false
-                  }}
+                  {...scrub.handlers}
                 >
                   <rect x={0} y={0} width={100} height={20} fill="rgba(255,255,255,0.05)" />
                   <polygon
