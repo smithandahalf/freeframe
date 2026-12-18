@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Scrolling on phones:** the transcript (in the viewer's panel, the Transcript tool and shared links), the Cut list and a link's cut list no longer pull the list (and the page or sheet around it) back to the line playing while you scroll; following waits a few seconds after you touch the list, and only the list itself moves. The music, VFX and continuity lists get a taller box on phones instead of a 12rem strip. Wide screens and the Mac app are unchanged.
+
 ### Changed
 
 - **Cue notes follow their cue to a new cut:** usage, scene and notes typed on a cue carry over to the cue it became, matched like the change badges (where it sits, traced through the picture edit, and which part of the music it plays), not by counting uses. A cut that drops one use of a song no longer moves the notes along onto the wrong cues. Hidden VFX labels follow the same way.

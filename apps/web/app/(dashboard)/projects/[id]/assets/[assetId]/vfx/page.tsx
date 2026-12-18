@@ -598,7 +598,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
         </datalist>
 
         {imp && (
-          <div className="mt-4 min-h-[12rem] flex-1 overflow-auto rounded-xl border border-border print:overflow-visible">
+          <div className="mt-4 min-h-[12rem] flex-1 overflow-auto overscroll-contain rounded-xl border border-border max-lg:min-h-[70dvh] print:overflow-visible">
             <table className="table-fixed border-collapse text-sm" style={{ width: tableWidth }}>
               <colgroup>
                 <col style={{ width: PLAY_W }} />

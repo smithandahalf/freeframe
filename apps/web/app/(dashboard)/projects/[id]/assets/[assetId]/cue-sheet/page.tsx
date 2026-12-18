@@ -286,7 +286,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
         )}
 
         {imp && (
-          <div className="mt-4 min-h-[12rem] flex-1 overflow-auto rounded-xl border border-border print:overflow-visible">
+          <div className="mt-4 min-h-[12rem] flex-1 overflow-auto overscroll-contain rounded-xl border border-border max-lg:min-h-[70dvh] print:overflow-visible">
             <table className="table-fixed border-collapse text-sm" style={{ width: cols.total + 80 }}>
               <colgroup>
                 <col style={{ width: 172 }} />

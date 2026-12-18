@@ -1,5 +1,6 @@
 'use client'
 
+import { revealIn, useHandsOn } from '@/lib/scroll-follow'
 import * as React from 'react'
 import * as Popover from '@radix-ui/react-popover'
 import * as Dialog from '@radix-ui/react-dialog'
@@ -193,7 +194,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
       setAnchor(next)
       const line = segments[next]
       if (line) seekTo(line.start)
-      listRef.current?.querySelector<HTMLElement>(`[data-seg="${next}"]`)?.scrollIntoView({ block: 'nearest' })
+      revealIn(listRef.current, listRef.current?.querySelector<HTMLElement>(`[data-seg="${next}"]`))
     }
   })
   React.useEffect(() => {
@@ -203,12 +204,14 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
     return () => window.removeEventListener('keydown', on)
   }, [keyboard])
 
-  // Keep the line being spoken in view, unless the reader is searching.
+  // Keep the line being spoken in view, unless the reader is searching or
+  // has a finger on the list (fork): scrolling the list alone, so on a
+  // phone the page or sheet around it isn't pulled back as it plays.
+  const handsOn = useHandsOn(listRef)
   React.useEffect(() => {
-    if (query || active < 0) return
-    const el = listRef.current?.querySelector<HTMLElement>(`[data-seg="${active}"]`)
-    el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
-  }, [active, query])
+    if (query || active < 0 || handsOn()) return
+    revealIn(listRef.current, listRef.current?.querySelector<HTMLElement>(`[data-seg="${active}"]`), { smooth: true })
+  }, [active, query, handsOn])
 
   async function request(fresh = false) {
     if (fresh && !window.confirm('Start from scratch? Speakers you set, words you corrected, lines you deleted and speakers you removed are forgotten for this file.')) return
@@ -709,7 +712,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
           </button>
         </div>
       )}
-      <div ref={listRef} className="flex-1 overflow-y-auto px-2 pb-4">
+      <div ref={listRef} className="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain px-2 pb-4">
         {shown.map((s) => (
           <div
             key={s.i}

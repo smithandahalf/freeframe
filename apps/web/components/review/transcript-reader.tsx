@@ -5,6 +5,7 @@
  * tracker links, read only. The line playing is lit and kept in view; click
  * a line to go there; search the words or pick a speaker.
  */
+import { revealIn, useHandsOn } from '@/lib/scroll-follow'
 import * as React from 'react'
 import { Search } from 'lucide-react'
 import { speakerColor } from '@/lib/transcripts'
@@ -40,11 +41,14 @@ export function TranscriptReader({
   let playing = -1
   for (let i = 0; i < lines.length && lines[i].start <= now + 1e-3; i++) if (now < lines[i].end + 0.25) playing = i
 
-  // Keep the line playing in view, unless the reader has scrolled away.
+  // Keep the line playing in view, unless the reader has scrolled away (the
+  // list alone, fork: not the page around it on a phone).
+  const handsOn = useHandsOn(listRef)
   React.useEffect(() => {
     if (!follow || playing < 0) return
-    listRef.current?.querySelector(`[data-line="${playing}"]`)?.scrollIntoView({ block: 'nearest' })
-  }, [follow, playing])
+    if (handsOn()) return
+    revealIn(listRef.current, listRef.current?.querySelector(`[data-line="${playing}"]`))
+  }, [follow, playing, handsOn])
 
   return (
     <div className={cn('flex min-h-0 flex-col', className)}>
@@ -81,7 +85,7 @@ export function TranscriptReader({
           Follow
         </button>
       </div>
-      <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-border" onWheel={() => setFollow(false)} onTouchMove={() => setFollow(false)}>
+      <div ref={listRef} className="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain rounded-lg border border-border" onWheel={() => setFollow(false)} onTouchMove={() => setFollow(false)}>
         {lines.length === 0 && <p className="p-4 text-sm text-text-tertiary">No transcript for this video.</p>}
         {lines.length > 0 && shown.length === 0 && <p className="p-4 text-sm text-text-tertiary">Nothing matches.</p>}
         {shown.map(({ l, i }) => (
