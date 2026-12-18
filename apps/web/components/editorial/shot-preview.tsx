@@ -181,7 +181,16 @@ export function ShotPreview({
     cover(true)
     lastFrameRef.current = performance.now()
     v.currentTime = Math.max(0, shotRef.current.start - padRef.current)
-    void v.play().catch(() => {})
+    // The Mac app (fork) won't start a video with sound that wasn't started
+    // by a click: the quick look opens, seeks, and play is refused. It was
+    // then left paused under the black cover, which only lifts on a frame
+    // played. Refused: lift the cover on the shot's first frame, ready for
+    // Play (a click, which it allows).
+    void v.play().catch(() => {
+      const lift = () => cover(false)
+      if (v.seeking) v.addEventListener('seeked', lift, { once: true })
+      else lift()
+    })
   }, [videoRef, cover])
   const replay = begin
 

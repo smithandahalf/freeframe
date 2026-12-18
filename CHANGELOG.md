@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (Mac app)
+
+- **Quick look black in the Mac app** (VFX tracker, music cue sheet): the Mac app won't start a video with sound on its own, only from a click, so the quick look's automatic start was refused. That left it paused under the black cover it uses to hide frames outside the shot, and the cover only lifts once frames play. When play is refused, it now shows the shot's first frame, and Play (or Space) starts it. The other players were fine because they don't start by themselves.
+
 ### Changed (picture changes)
 
 - Clicking a row in the change list (or moving to one with ↑/↓) **zooms the change map in on that change**, ±30 s unless you've picked another step, so it's right there to look at and click.
