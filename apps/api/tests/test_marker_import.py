@@ -90,3 +90,33 @@ def test_endpoint_previews_then_resolves():
         )
     assert done["applied"] and note.resolved is True and other.resolved is False
     pub.assert_called_once()
+
+
+def test_markers_from_the_edit_can_come_in_as_new_comments():
+    """Fork: the editor's own markers (not done marks, not notes already here)
+    become comments at their timecode when asked."""
+    import uuid
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock, patch
+
+    from apps.api.routers import comments as cr
+
+    aid, vid = uuid.uuid4(), uuid.uuid4()
+    asset = SimpleNamespace(id=aid, project_id=uuid.uuid4())
+    other = SimpleNamespace(id=uuid.uuid4(), body="Music too loud", timecode_start=5.5, resolved=False)
+    db = MagicMock()
+    version = SimpleNamespace(id=vid)
+    media = SimpleNamespace(fps=24.0)
+    q = db.query.return_value.filter.return_value
+    q.first.side_effect = [version, media, version, media]
+    q.all.return_value = [other]
+    text = "Mike\t01:00:05:12\tV1\tRed\tMike: Music too loud\t1\t\nEd\t01:00:20:00\tV1\tBlue\tNeeds a sound effect\t1\t\n"
+    with patch.object(cr, "_get_asset", return_value=asset), patch.object(cr, "require_asset_access"), \
+         patch("apps.api.services.redis_service.get_redis", side_effect=RuntimeError), \
+         patch.object(cr.event_service, "publish_sync"):
+        preview = cr.import_done_markers(aid, cr.MarkerImportRequest(version_id=vid, content=text), db=db, current_user=MagicMock())
+        assert [n["body"] for n in preview["new"]] == ["Needs a sound effect"]
+        assert preview["new"][0]["timecode_start"] == 20.0
+        done = cr.import_done_markers(aid, cr.MarkerImportRequest(version_id=vid, content=text, apply=True, add_new=True),
+                                      db=db, current_user=MagicMock())
+    assert done["added"] == 1 and done["applied"]

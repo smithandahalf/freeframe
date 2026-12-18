@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (comments and Avid)
+
+- **Avid markers come back as comments.** In the comments panel, Export › Notes back from Avid / Resolve (it was "Mark done from Avid / Resolve") still ticks off the notes the editor marked green. It also lists the markers the editor added in the edit that aren't notes here yet, and adds them as new comments at their timecode, so notes go both ways. Comments already went out to Avid as markers (Export › Avid Media Composer).
 ### Added (change lists for sound)
 
 - **Picture changes › Share & export › Change lists for sound** downloads a zip for sound and music editors:
