@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (zooming the Cut list timeline and the change map)
+
+- **A zoom slider with notches** beside the − / + buttons on the Cut list timeline and the change map. Drag it to zoom live and smoothly; it settles on a notch when you let go near one. The − / + buttons and keys step from notch to notch.
+- **No more "Back" on a two-finger swipe:** scrolling sideways over the timeline or the change map moves along the cut, and the Mac no longer takes the swipe as going back a page. This works zoomed in or not.
+
 ### Added (the same keys in every tool)
 
 - **One set of keys across the tools**, modelled on Avid: VFX, Music, Continuity, ADR, Changes, Cut list and Transcript.
