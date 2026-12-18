@@ -249,6 +249,7 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
 
         {doc && doc.rows.length > 0 && (
           <ContinuityTable
+            lookup={{ projectId, assetId }}
             doc={doc}
             canEdit={canEdit}
             hideOmitted={hideOmitted}

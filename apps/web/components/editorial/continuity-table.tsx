@@ -5,6 +5,7 @@
  * tracker links: scenes in cut order, omitted ones struck through where the
  * script had them, reshoots and new scenes marked, reel subtotals.
  */
+import { SceneLookup } from '@/components/editorial/scene-lookup'
 import * as React from 'react'
 import { Play } from 'lucide-react'
 import Link from 'next/link'
@@ -209,8 +210,10 @@ export function thumbAt(r: Row): number | null {
 }
 
 export function ContinuityTable({
-  doc, canEdit, hideOmitted, viewer, historyView, edit, thumb, onPlay, onCombine, onUncombine,
+  doc, canEdit, hideOmitted, viewer, historyView, edit, thumb, onPlay, onCombine, onUncombine, lookup,
 }: {
+  /** Find a scene in the scripts to fill a summary (fork); none on links. */
+  lookup?: { projectId: string; assetId: string }
   doc: Doc
   canEdit: boolean
   hideOmitted: boolean
@@ -382,12 +385,25 @@ export function ContinuityTable({
                         )
                       })()}
                       <td className={cn('min-w-[18rem] px-1 py-1', gone && 'line-through')}>
-                        <Cell
-                          value={r.edit.summary ?? r.summary ?? ''}
-                          placeholder={r.action}
-                          disabled={!canEdit}
-                          onSave={(v) => save(r, { summary: v })}
-                        />
+                        <div className="flex items-start gap-0.5">
+                          <div className="min-w-0 flex-1">
+                            <Cell
+                              value={r.edit.summary ?? r.summary ?? ''}
+                              placeholder={r.action}
+                              disabled={!canEdit}
+                              onSave={(v) => save(r, { summary: v })}
+                            />
+                          </div>
+                          {canEdit && lookup && (
+                            <SceneLookup
+                              projectId={lookup.projectId}
+                              assetId={lookup.assetId}
+                              initial={r.heading}
+                              onPick={(v) => save(r, { summary: v })}
+                              className="mt-0.5 shrink-0"
+                            />
+                          )}
+                        </div>
                       </td>
                       <td className="w-24 px-1 py-1"><Cell value={r.edit.story_day ?? ''} placeholder="Day 1" disabled={!canEdit} onSave={(v) => save(r, { story_day: v })} /></td>
                       <td className="px-3 py-2 font-mono text-xs">{eighthsLabel(r.eighths)}</td>
