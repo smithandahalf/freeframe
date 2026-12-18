@@ -57,11 +57,17 @@ export function ImportAafButton({
   hasImport,
   onDone,
   size = 'sm',
+  versionId,
+  label,
 }: {
   assetId: string
   hasImport: boolean
   onDone: (sheet: CueSheet) => void
   size?: 'sm' | 'md'
+  /** The video in the stack the AAF goes with (fork): an older cut's,
+   *  importing its AAF again, asks nothing. */
+  versionId?: string
+  label?: string
 }) {
   const input = React.useRef<HTMLInputElement>(null)
   const [busy, setBusy] = React.useState(false)
@@ -133,6 +139,10 @@ export function ImportAafButton({
           const file = e.target.files?.[0]
           e.target.value = ''
           if (!file) return
+          if (versionId) {
+            await send(file, versionId, [])
+            return
+          }
           let versions: StackVersion[] = []
           try {
             versions = await api.get<StackVersion[]>(`/assets/${assetId}/versions`)
@@ -229,7 +239,7 @@ export function ImportAafButton({
           }
         >
           {busy ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <FileUp className="mr-1.5 h-3.5 w-3.5" />}
-          {busy ? 'Reading…' : hasImport ? 'Import new AAF' : 'Import AAF'}
+          {busy ? 'Reading…' : label ?? (hasImport ? 'Import new AAF' : 'Import AAF')}
         </Button>
       )}
       {error && <span className="text-xs text-status-error">{error}</span>}

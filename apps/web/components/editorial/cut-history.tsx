@@ -4,6 +4,7 @@
  * Cut history for the VFX and music trackers (fork): pick an older cut to
  * look at, see what changed since the cut before, and a badge on each row.
  */
+import { ImportAafButton } from '@/components/editorial/edit-import-controls'
 import * as React from 'react'
 import Link from 'next/link'
 import * as Popover from '@radix-ui/react-popover'
@@ -209,6 +210,11 @@ export function OlderCutBanner({ cut, currentHref, canEdit = false }: { cut: Cut
           <button type="button" onClick={() => setPicking(true)} className="text-amber-100 underline-offset-2 hover:underline">
             Change video
           </button>
+        )}
+        {canEdit && cut.version_id && (
+          // Import this cut's AAF again (fork): straight to its video in the
+          // stack, for what newer imports read (effects, titles, the AAF kept).
+          <ImportAafButton assetId={cut.asset_id} hasImport versionId={cut.version_id} label="Import this cut's AAF again" onDone={() => {}} />
         )}
         <Link href={currentHref} className="text-amber-100 underline-offset-2 hover:underline">
           Back to the current cut

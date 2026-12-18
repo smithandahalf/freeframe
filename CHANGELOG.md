@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Import a cut's AAF again, where you are:** looking at an older cut from the history, its banner has "Import this cut's AAF again", which goes straight to that video in the stack (no asking which). The Cut list's Share & export menu has "Import the AAF again" for the current cut, and the Opticals note for cuts imported before opticals were read has the button too. The older-cut banner now shows in the Cut list and Opticals as well.
+
+### Added
+
 - **Opticals: the comp on its VFX shot's row:** the comp cut in for a VFX shot is listed first on the shot's row, marked "(comp)", with its own effects and settings (a 3D warp, a resize), then the clips seen under it. It isn't listed again as an optical of its own.
 
 ### Fixed
