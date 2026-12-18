@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Scene list (fork).** A script's breakdown is now its scene list: numbers and headings can be set over the script's, and **Add scene** puts in a pickup or insert the script doesn't have. Continuity has a **Scene list** button for the cut's scripts, shows the list's numbers, headings, summaries and story days live in every cut built from the script, and each row can be matched by hand to a scene on the list. Summaries and story days typed in Continuity now go to the scene list; notes stay with the cut.
+- **Scene list columns resize (fork).** Drag the edge of the Scene, Summary or Notes column header to make it wider or narrower; double-click to reset. Remembered in this browser.
 
 ### Added
 
