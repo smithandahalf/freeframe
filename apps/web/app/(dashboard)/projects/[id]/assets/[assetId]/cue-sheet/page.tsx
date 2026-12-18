@@ -47,6 +47,7 @@ import { ShotPreview } from '@/components/editorial/shot-preview'
 import { VfxThumb } from '@/components/editorial/vfx-thumb'
 import { shotSeconds, useSourceBase } from '@/lib/vfx'
 import { originOf, type ZoomOrigin } from '@/lib/zoom-origin'
+import { SceneLookup } from '@/components/editorial/scene-lookup'
 import { MusicFilesCell } from '@/components/editorial/music-files'
 import { ResizableTh, useTableColumns } from '@/lib/table-columns'
 
@@ -432,7 +433,14 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
                       ),
                         scene: (
                       <td key="scene" className="px-1 py-1" data-collab-col="scene">
-                        <Cell wrap value={c.scene} placeholder={c.scene_hint || 'Scene description'} disabled={!canEdit} onSave={(v) => save(c, { scene: v })} />
+                        <div className="flex items-start gap-0.5">
+                          <div className="min-w-0 flex-1">
+                            <Cell wrap value={c.scene} placeholder={c.scene_hint || 'Scene description'} disabled={!canEdit} onSave={(v) => save(c, { scene: v })} />
+                          </div>
+                          {canEdit && (
+                            <SceneLookup projectId={projectId} assetId={assetId} initial={c.scene || c.scene_hint} onPick={(v) => save(c, { scene: v })} className="mt-0.5 shrink-0" />
+                          )}
+                        </div>
                         {canEdit && !c.scene && c.scene_hint && (
                           <button type="button" onClick={() => save(c, { scene: c.scene_hint })} className="px-2 text-[10px] text-accent hover:underline print:hidden">
                             Use this
