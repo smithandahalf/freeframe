@@ -50,12 +50,17 @@ type MapProps = {
   /** Dragging along the map (fork): the record frame under the pointer in
    *  each cut it moves (null: leave that one). */
   onScrub?: (oldRec: number | null, newRec: number | null) => void
+  /** The scrub is over (fork): the players play on if they were playing. */
+  onScrubEnd?: () => void
   /** A stretch marked on the map (fork): Shift-drag, or drag with Mark on.
    *  [in, out) record frames in each cut it covers. */
   onMark?: (old: [number, number] | null, nu: [number, number] | null) => void
   /** Changes when the page wants the picked change zoomed in on (fork): a
    *  row clicked in the list, ↑/↓. */
   zoomTick?: number
+  /** Gang, when the page holds it (fork): the players' own bars follow it. */
+  gang?: boolean
+  onGang?: (on: boolean) => void
 }
 
 /** Nothing to draw without the cuts' spans (an older server). */
@@ -72,8 +77,11 @@ function ChangeMapBody({
   onPickAt,
   heads,
   onScrub,
+  onScrubEnd,
   onMark,
   zoomTick = 0,
+  gang: gangProp,
+  onGang,
 }: MapProps) {
   // Zoom (fork): a step of HALVES, around (first that applies) where you
   // pointed (⌘-scroll, pinch, the strip), the stretch you marked, the picked
@@ -93,7 +101,9 @@ function ChangeMapBody({
   }, [])
   // Ganged (fork): moving one cut moves the other to the same picture, by
   // the shots the two share. Off: each lane moves its own cut.
-  const [gang, setGang] = React.useState(true)
+  const [gangOwn, setGangOwn] = React.useState(true)
+  const gang = gangProp ?? gangOwn
+  const setGang = (f: (g: boolean) => boolean) => (onGang ? onGang(f(gang)) : setGangOwn(f))
   const [markMode, setMarkMode] = React.useState(false)
   const [marked, setMarked] = React.useState<{ old: [number, number] | null; new: [number, number] | null } | null>(null)
   // A change picked in the list: zoom in on it (adjusting state while
@@ -351,12 +361,14 @@ function ChangeMapBody({
             // A click off any change puts the players there too.
             scrubAt(e)
           }
+          if (p && !p.marking) onScrubEnd?.()
           setDragHead(null)
         }}
         onPointerCancel={(e) => {
           pinch.current.pts.delete(e.pointerId)
           if (pinch.current.pts.size < 2) pinch.current.d0 = null
           press.current = null
+          onScrubEnd?.()
           setDragHead(null)
         }}
       >

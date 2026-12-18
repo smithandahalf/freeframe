@@ -15,6 +15,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Click or drag to go there; if it was playing, it keeps playing. Double-click a shot for its first frame.
 - **Dissolves and fades on the timeline:** dissolves are drawn across their cuts, and fades from or to black as ramps. Dissolves show for cuts already imported. Fades show once the AAF is imported again.
 - The cut list loads more cuts as you scroll near the end, without pressing Show more.
+### Fixed (Mac app)
+
+- **Quick look black in the Mac app** (VFX tracker, music cue sheet): the Mac app won't start a video with sound on its own, only from a click, so the quick look's automatic start was refused. That left it paused under the black cover it uses to hide frames outside the shot, and the cover only lifts once frames play. When play is refused, it now shows the shot's first frame, and Play (or Space) starts it. The black cover also can't stay up any more: if it's still showing after a second, with the video on the shot or stopped, it comes off.
+
+### Changed (picture changes)
+
+- Clicking or dragging on the change map, or on either cut's own bar, **keeps both cuts playing** if they were playing, from where you let go, and leaves them stopped if they were stopped. This applies on the whole cut and zoomed in, and to clicking a change.
+- **Gang reaches the players' own bars:** with Gang on, clicking or dragging either cut's bar moves the other cut to the same picture.
 
 ### Changed (picture changes)
 

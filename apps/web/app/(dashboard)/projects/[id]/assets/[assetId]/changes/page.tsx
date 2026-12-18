@@ -47,6 +47,8 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
   const twin = React.useRef<TwinHandle>(null)
   // Bumped to zoom the map in on a change picked from the list (fork).
   const [zoomTick, setZoomTick] = React.useState(0)
+  // Gang (fork): the change map's switch, which the players' own bars follow too.
+  const [gang, setGang] = React.useState(true)
   const [playingAt, setPlayingAt] = React.useState<number | null>(null)
   // Where each player is, for the change map (fork): outside React state.
   const [heads] = React.useState(makeHeads)
@@ -234,12 +236,14 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
                     new: shown.map((c) => c.new?.rec_in ?? c.at),
                   }}
                   onRecs={heads.set}
+                  gang={gang ? data.sync ?? null : null}
                 />
                 <ChangeMap
                   data={data}
                   shown={shown}
                   picked={playingAt ? changes[playingAt - 1] ?? null : null}
-                  onPickAt={(c, at) => show(c, changes.indexOf(c) + 1, true, at)}
+                  onPickAt={(c, at) => show(c, changes.indexOf(c) + 1, twin.current?.isPlaying() ?? false, at)}
+                  onScrubEnd={() => twin.current?.scrubEnd()}
                   onPick={(c) => {
                     const n = changes.indexOf(c) + 1
                     show(c, n)
@@ -248,6 +252,8 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
                   heads={heads}
                   onScrub={(o, n) => twin.current?.scrub(o, n)}
                   zoomTick={zoomTick}
+                  gang={gang}
+                  onGang={setGang}
                   onMark={(o, n) => twin.current?.mark({ old: o && { in: o[0], out: o[1] }, new: n && { in: n[0], out: n[1] } })}
                 />
               </div>
