@@ -5,6 +5,7 @@
  * one, event by event, with the VFX shots and music cues each change touches.
  * Stacked tracks are flattened to the topmost clip, as the picture plays.
  */
+import { InfoTip } from '@/components/ui/info-tip'
 import { ShareAsLink } from '@/components/editorial/share-as-link'
 import * as React from 'react'
 import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
@@ -13,6 +14,7 @@ import { AvidMarkersButton } from '@/components/editorial/avid-markers-button'
 import useSWR from 'swr'
 import { AlertTriangle, ArrowLeft, ArrowRight, Download, Share2 } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
+import { downloadAuthed } from '@/lib/tracker-export'
 import { Button } from '@/components/ui/button'
 import { cutLabel, type CutInfo } from '@/lib/edit-history'
 import { DIFF_KIND, diffCsv, eventName, type CutDiff, type DiffChange, type DiffKind } from '@/lib/cut-diff'
@@ -139,19 +141,29 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
             Music cue sheet
           </Link>
           <div className="flex-1" />
+          <InfoTip label="About this tool">What&apos;s seen in each cut, event by event: on stacked video tracks only the top clip counts, the way it plays, and a clip covered by a cutaway still counts as one shot. VFX IDs and other SubCaps aren&apos;t picture, and titles, keyed graphics and PIPs are listed as overlays, so they don&apos;t hide the shot under them. Click a change to see it in both cuts; Loop, Old then new, and Mark work on it or a stretch you mark on the map.</InfoTip>
           <ToolbarMenu label="Share & export" icon={<Share2 className="h-3.5 w-3.5" />}>
             <ShareAsLink projectId={projectId} assetId={assetId} cutName={data?.to ? cutLabel(data.to as unknown as CutInfo).title : null} tab="include_changes" />
             {data && changes.length > 0 && <MenuAction icon={<Download className="h-4 w-4" />} onClick={download}>CSV change list</MenuAction>}
+            {data && changes.length > 0 && (
+              <MenuAction
+                icon={<Download className="h-4 w-4" />}
+                hint="A change list per reel, with the running shift, and old and new EDLs for conform tools"
+                onClick={() => {
+                  const q = new URLSearchParams()
+                  if (against) q.set('against', against)
+                  if (to) q.set('to', to)
+                  void downloadAuthed(`/assets/${assetId}/cut-diff/sound${q.toString() ? `?${q}` : ''}`, 'sound change lists.zip')
+                }}
+              >
+                Change lists for sound
+              </MenuAction>
+            )}
             <AvidMarkersButton assetId={assetId} />
           </ToolbarMenu>
         </div>
 
         <h1 className="text-lg font-semibold text-text-primary">Picture changes</h1>
-        <p className="mt-0.5 max-w-3xl text-sm text-text-tertiary">
-          What&apos;s seen in each cut, event by event: on stacked video tracks only the top clip counts, the way it plays, and a
-          clip covered by a cutaway still counts as one shot. VFX IDs and other SubCaps aren&apos;t picture, and titles, keyed
-          graphics and PIPs are listed as overlays, so they don&apos;t hide the shot under them.
-        </p>
 
         <div className="mt-4 flex flex-wrap items-center gap-2 text-sm">
           <select

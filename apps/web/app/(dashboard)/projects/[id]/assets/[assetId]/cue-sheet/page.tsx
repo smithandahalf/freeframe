@@ -5,6 +5,7 @@
  * it; title, composer, publisher, PRO and licence are kept per piece of music
  * across the project, usage and notes per cue. Export as CSV, or print.
  */
+import { InfoTip } from '@/components/ui/info-tip'
 import { ShareAsLink } from '@/components/editorial/share-as-link'
 import * as React from 'react'
 import { CutBadge } from '@/components/editorial/cut-badge'
@@ -204,6 +205,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
               {imp && <MenuLink href={`/projects/${projectId}/assets/${assetId}/sync`} icon={<ScanLine className="h-4 w-4" />} hint="Every cut, and picture sync">Cut list</MenuLink>}
             </ToolbarMenu>
           )}
+          <InfoTip label="About this tool">Every piece of music on the tracks you pick, as a cue under the picture, split at reel breaks. Title, composer, publisher, PRO and licence apply to every use of that music in this project. Usage and notes are for the one cue. Fades come from the AAF&apos;s dissolves.</InfoTip>
           {imp && (
             <ToolbarMenu label="Share & export" icon={<Share2 className="h-3.5 w-3.5" />}>
               {(role === 'owner' || role === 'editor') && (
@@ -480,12 +482,6 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
           </details>
         )}
 
-        {imp && (
-          <p className="mt-3 text-xs text-text-tertiary print:hidden">
-            Title, composer, publisher, PRO and licence apply to every use of that music in this project. Usage and notes
-            are for the one cue.
-          </p>
-        )}
       </div>
       {previewCue && imp && (
         <ShotPreview

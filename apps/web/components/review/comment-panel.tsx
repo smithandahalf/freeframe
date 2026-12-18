@@ -1367,7 +1367,7 @@ export function CommentPanel({
                     }}
                     title="Tick off the notes the editor marked green in Media Composer or Resolve"
                   >
-                    Mark done from Avid / Resolve…
+                    Notes back from Avid / Resolve…
                   </button>
                 )}
                 {currentAsset?.asset_type === "video" && (
