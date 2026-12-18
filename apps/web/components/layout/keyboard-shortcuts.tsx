@@ -56,7 +56,7 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: ['↑', '↓'], label: 'Previous / next item (cut, change, line, shot); with Shift, a run' },
       { keys: ['Enter'], label: 'Open the item (its quick look); in ADR, add the marked line' },
       { keys: ['Esc'], label: 'Close, or let go of the item' },
-      { keys: ['I', 'O'], label: 'Mark In / Out (also E / R), where there are marks; in a quick look, its first / last frame' },
+      { keys: ['I', 'O'], label: 'Mark In / Out (also E / R), where there are marks; in a quick look, and in Picture changes, the first / last frame of the change' },
       { keys: ['Q', 'W'], label: 'Go to In / Out' },
       { keys: ['G'], label: 'Clear the marks' },
       { keys: ['6'], label: 'Play In to Out (Changes: old, then new)' },

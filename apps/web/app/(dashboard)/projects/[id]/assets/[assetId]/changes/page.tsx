@@ -267,6 +267,20 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
                   gang={gang}
                   onGang={setGang}
                   onMark={(o, n) => twin.current?.mark({ old: o && { in: o[0], out: o[1] }, new: n && { in: n[0], out: n[1] } })}
+                  onUnmark={() => {
+                    // Back to the picked change's stretch, if there is one.
+                    const c = playingAt !== null ? changes[playingAt - 1] ?? null : null
+                    if (!c) {
+                      twin.current?.setRange({ old: null, new: null })
+                      return
+                    }
+                    const newRec = c.new?.rec_in ?? c.at
+                    const oldRec = c.old?.rec_in ?? c.at - (c.shift || 0)
+                    twin.current?.setRange({
+                      old: c.old ? { in: c.old.rec_in, out: c.old.rec_out } : { in: oldRec, out: oldRec },
+                      new: c.new ? { in: c.new.rec_in, out: c.new.rec_out } : { in: newRec, out: newRec },
+                    })
+                  }}
                 />
               </div>
             )}
