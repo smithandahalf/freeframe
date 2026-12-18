@@ -39,8 +39,8 @@ import { PreviewPrep, PreviewProgress } from '@/components/editorial/vfx-preview
 import { PullsDialog } from '@/components/editorial/pulls-dialog'
 import { PresenceBar } from '@/components/shared/presence-bar'
 import { useCollab } from '@/lib/collab'
-import { ChangeBadge, ChangesSummary, ComparePicker, CutPicker, NewerVideoBanner, OlderCutBanner, passesChange, useLiveCutRedirect } from '@/components/editorial/cut-history'
-import type { ChangeKind } from '@/lib/edit-history'
+import { ChangeBadge, ChangesSummary, ComparePicker, CutPicker, NewerVideoBanner, OlderCutBanner, passesChange, useLiveCutRedirect, UsePairPicker, type ChangeFilter } from '@/components/editorial/cut-history'
+import { changeFor } from '@/lib/edit-history'
 import type { VfxList } from '@/lib/vfx'
 import { cn } from '@/lib/utils'
 import { ResizableTh, useTableColumns } from '@/lib/table-columns'
@@ -88,7 +88,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
   // Stills and playback come from the cut's own video and version.
   const mediaAsset = cutId ? older?.cut?.asset_id ?? assetId : assetId
   const mediaVersion = cutId ? older?.cut?.version_id ?? undefined : list?.import?.newer_video_without_aaf ? list.import.version_id : asset?.latest_version?.id
-  const [changeFilter, setChangeFilter] = React.useState<ChangeKind | 'changed' | null>(null)
+  const [changeFilter, setChangeFilter] = React.useState<ChangeFilter>(null)
   const changes = list?.changes
   const [reel, setReel] = React.useState<number | 'all'>('all')
   const custom = React.useMemo(() => list?.columns ?? [], [list?.columns])
@@ -224,7 +224,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
     (s) =>
       (reel === 'all' || s.reel === reel) &&
       (status === 'all' || s.status === status) &&
-      passesChange(changes?.items[s.shot_id], changeFilter),
+      passesChange(changeFor(changes, s.shot_id, s.record_in), changeFilter),
   )
   const reels = Array.from(new Set(all.map((s) => s.reel))).sort((a, b) => a - b)
   const vendors = Array.from(new Set(all.map((s) => s.vendor.trim()).filter(Boolean))).sort()
@@ -294,7 +294,8 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
           <td key={k} className="px-3 py-2">
             <div className="font-mono text-[13px] text-text-primary">{s.shot_id}</div>
             <div className="flex items-center gap-1.5 text-[11px] text-text-tertiary">
-              Reel {s.reel} <ChangeBadge change={changes?.items[s.shot_id]} />
+              Reel {s.reel} <ChangeBadge change={changeFor(changes, s.shot_id, s.record_in)} />
+              {canEdit && <UsePairPicker changes={changes} name={s.shot_id} recordIn={s.record_in} fps={fps} onSaved={() => void mutate()} />}
             </div>
           </td>
         )

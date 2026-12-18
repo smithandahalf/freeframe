@@ -25,7 +25,19 @@ export interface CutInfo {
   current?: boolean
 }
 
-export type ChangeKind = 'new' | 'longer' | 'shorter'
+/** 're-edited': cut differently inside at the same length; 'same': no
+ *  change, listed only when the pairing is flagged to check. */
+export type ChangeKind = 'new' | 'longer' | 'shorter' | 're-edited' | 'same'
+
+export interface UseChange {
+  kind: ChangeKind
+  delta: number
+  /** The old use's record in, and its cue number, when matched. */
+  from?: number
+  from_cue?: string
+  /** Paired about as well with another: worth a look. */
+  unsure?: boolean
+}
 
 /** What a cut is compared with (fork): `to` the other cut's snapshot;
  *  `mode` auto (the version below in its stack), chosen, or none. */
@@ -37,10 +49,37 @@ export interface CompareInfo {
 
 export interface CutChanges {
   since: CutInfo
-  /** By shot ID (VFX) or source name (music). */
-  items: Record<string, { kind: ChangeKind; delta: number }>
-  removed: { name: string; frames: number }[]
+  /** By use ("name@record in", per_use) or, from older servers, by shot ID
+   *  or source name. */
+  items: Record<string, UseChange>
+  removed: { name: string; frames: number; record_in?: number; cue?: string }[]
   unchanged: number
+  per_use?: boolean
+  /** This cut's snapshot. */
+  cut?: string
+  /** For a name used more than once: each use's old self ("name@record in"), or null when new. */
+  matched?: Record<string, string | null>
+  /** Those names' uses in the cut before. */
+  olds?: Record<string, { key: string; record_in: number; frames: number; cue?: string }[]>
+  /** Uses paired by hand. */
+  hand?: string[]
+}
+
+/** The change on one use (fork): each use of a piece of music (or a VFX
+ *  shot ID) has its own. */
+export function placeKey(name: string, recordIn: number) {
+  return `${name}@${recordIn}`
+}
+
+export function changeFor(changes: CutChanges | null | undefined, name: string, recordIn: number): UseChange | undefined {
+  if (!changes) return undefined
+  return changes.per_use ? changes.items[placeKey(name, recordIn)] : changes.items[name]
+}
+
+/** Pair a use with its old self by hand: an old use's key, 'new', or null
+ *  to let it be matched on its own again. */
+export function pairUse(cut: string, use: string, match: string | null) {
+  return api.put<{ pairs: Record<string, string> }>(`/edit-history/${cut}/pair`, { use, match })
 }
 
 export function useEditHistory(projectId: string | undefined) {

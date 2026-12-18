@@ -12,8 +12,8 @@ import { CutBadge } from '@/components/editorial/cut-badge'
 import Link from 'next/link'
 import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
 import { useSearchParams } from 'next/navigation'
-import { ChangeBadge, ChangesSummary, ComparePicker, CutPicker, NewerVideoBanner, OlderCutBanner, passesChange, useLiveCutRedirect } from '@/components/editorial/cut-history'
-import type { ChangeKind } from '@/lib/edit-history'
+import { ChangeBadge, ChangesSummary, ComparePicker, CutPicker, NewerVideoBanner, OlderCutBanner, passesChange, useLiveCutRedirect, UsePairPicker, type ChangeFilter } from '@/components/editorial/cut-history'
+import { changeFor } from '@/lib/edit-history'
 import useSWR from 'swr'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { AlertTriangle, Download, Eye, EyeOff, FileUp, MoreHorizontal, Play, Printer, ScanLine, Share2 } from 'lucide-react'
@@ -85,7 +85,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
   const { data: older, isLoading: loadingOlder } = useSWR<CueSheet>(cutId ? `/edit-history/${cutId}/cues` : null, (k: string) => api.get<CueSheet>(k))
   const sheet = cutId ? older : currentSheet
   const isLoading = cutId ? loadingOlder : loadingCurrent
-  const [changeFilter, setChangeFilter] = React.useState<ChangeKind | 'changed' | null>(null)
+  const [changeFilter, setChangeFilter] = React.useState<ChangeFilter>(null)
   const changes = sheet?.changes
   const [reel, setReel] = React.useState<number | 'all'>('all')
   const cols = useTableColumns('ff:cue-sheet-columns', CUE_COLUMNS as Record<CueColumn, number>)
@@ -115,8 +115,11 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
   }
 
   const reels = imp ? Array.from(new Set(sheet!.cues.map((c) => c.reel))).sort((a, b) => a - b) : []
+  // Each use of a piece of music has its own change (fork), paired with
+  // the use it came from in the cut before.
+  const changeOf = (c: Cue) => changeFor(changes, c.source_name, c.record_in)
   const cues = (sheet?.cues ?? []).filter(
-    (c) => !c.hidden && (reel === 'all' || c.reel === reel) && passesChange(changes?.items[c.source_name], changeFilter),
+    (c) => !c.hidden && (reel === 'all' || c.reel === reel) && passesChange(changeOf(c), changeFilter),
   )
   const hiddenCues = (sheet?.cues ?? []).filter((c) => c.hidden)
   const hiddenMusic = sheet?.hidden ?? []
@@ -242,7 +245,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
         {!cutId && <NewerVideoBanner imp={sheet?.import} />}
         {imp && <ComparePicker projectId={projectId} compare={sheet?.compare} canEdit={role === 'owner' || role === 'editor'} />}
         {imp && (
-          <ChangesSummary changes={changes} fps={fps} noun={['piece of music', 'pieces of music']} filter={changeFilter} onFilter={setChangeFilter} listHref={`/projects/${projectId}/assets/${assetId}/changes`} />
+          <ChangesSummary changes={changes} fps={fps} noun={['cue', 'cues']} filter={changeFilter} onFilter={setChangeFilter} listHref={`/projects/${projectId}/assets/${assetId}/changes`} />
         )}
 
         {!imp && !isLoading && (
@@ -400,7 +403,8 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
                         <div className="flex items-center gap-1 px-2 text-[11px] text-text-tertiary" title={c.source_name}>
                           {c.needs_review && <AlertTriangle className="h-3 w-3 shrink-0 text-status-warning" aria-label="Needs a real name" />}
                           <span className="truncate">{c.source_name}</span>
-                          <ChangeBadge change={changes?.items[c.source_name]} />
+                          <ChangeBadge change={changeOf(c)} />
+                          {canEdit && <UsePairPicker changes={changes} name={c.source_name} recordIn={c.record_in} fps={fps} onSaved={() => void mutate()} />}
                         </div>
                       </td>
                       ),

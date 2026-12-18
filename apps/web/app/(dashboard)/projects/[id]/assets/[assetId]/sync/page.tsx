@@ -310,7 +310,7 @@ export default function SyncPage({ params }: { params: Promise<{ id: string; ass
                 tabIndex={-1}
                 onClick={() => goTo(i)}
                 className={cn(
-                  'flex w-full cursor-pointer items-center gap-3 border-b border-border px-3 py-1.5 text-left text-sm last:border-b-0',
+                  'flex w-full cursor-pointer items-center gap-3 border-b border-border px-3 py-1.5 text-left text-sm outline-none last:border-b-0 focus:outline-none focus-visible:outline-none',
                   current === i ? 'bg-accent-muted' : 'hover:bg-bg-hover',
                 )}
               >
