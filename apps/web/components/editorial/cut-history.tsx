@@ -12,7 +12,7 @@ import useSWR, { mutate as globalMutate } from 'swr'
 import { ArrowDown, ArrowUp, Check, ChevronDown, History, Trash2 } from 'lucide-react'
 import { api } from '@/lib/api'
 import { Button } from '@/components/ui/button'
-import { cutLabel, useEditHistory, type ChangeKind, type CompareInfo, type CutChanges, type CutInfo } from '@/lib/edit-history'
+import { cutLabel, pairUse, useEditHistory, useKey, type ChangeKind, type CompareInfo, type CutChanges, type CutInfo, type UseChange } from '@/lib/edit-history'
 import { duration } from '@/lib/cue-sheet'
 import { cn } from '@/lib/utils'
 
@@ -287,6 +287,8 @@ const KIND: Record<ChangeKind, { label: string; className: string }> = {
   new: { label: 'New', className: 'bg-emerald-500/15 text-emerald-300' },
   longer: { label: 'Longer', className: 'bg-sky-500/15 text-sky-300' },
   shorter: { label: 'Shorter', className: 'bg-amber-500/15 text-amber-300' },
+  're-edited': { label: 'Re-edited', className: 'bg-violet-500/15 text-violet-300' },
+  same: { label: 'Same', className: 'bg-bg-tertiary text-text-secondary' },
 }
 
 /** What changed since the cut before: counts, and what's gone. */
@@ -353,13 +355,17 @@ export function ChangesSummary({
   listHref?: string
   /** ['shot', 'shots'] */
   noun: [string, string]
-  filter: ChangeKind | 'changed' | null
-  onFilter: (f: ChangeKind | 'changed' | null) => void
+  filter: ChangeFilter
+  onFilter: (f: ChangeFilter) => void
 }) {
   if (!changes) return null
-  const counts = { new: 0, longer: 0, shorter: 0 }
-  for (const v of Object.values(changes.items)) counts[v.kind] += 1
-  const total = counts.new + counts.longer + counts.shorter
+  const counts: Partial<Record<ChangeKind, number>> = { new: 0, longer: 0, shorter: 0, 're-edited': 0 }
+  let unsure = 0
+  for (const v of Object.values(changes.items)) {
+    if (v.kind !== 'same') counts[v.kind] = (counts[v.kind] ?? 0) + 1
+    if (v.unsure) unsure += 1
+  }
+  const total = (counts.new ?? 0) + (counts.longer ?? 0) + (counts.shorter ?? 0) + (counts['re-edited'] ?? 0)
   const l = cutLabel(changes.since)
   const n = (k: number) => `${k} ${k === 1 ? noun[0] : noun[1]}`
   return (
@@ -379,7 +385,7 @@ export function ChangesSummary({
           </button>
         )}
         {(Object.keys(counts) as ChangeKind[])
-          .filter((k) => counts[k] > 0)
+          .filter((k) => (counts[k] ?? 0) > 0)
           .map((k) => (
             <button
               key={k}
@@ -390,6 +396,16 @@ export function ChangesSummary({
               {counts[k]} {KIND[k].label.toLowerCase()}
             </button>
           ))}
+        {unsure > 0 && (
+          <button
+            type="button"
+            onClick={() => onFilter(filter === 'check' ? null : 'check')}
+            title="Matched with a use in the cut before that fit about as well as another. Check them, and pair by hand if wrong."
+            className={cn('rounded-full bg-bg-tertiary px-2.5 py-0.5 text-xs text-text-secondary', filter === 'check' && 'ring-1 ring-white/60')}
+          >
+            {unsure} to check
+          </button>
+        )}
         <span className="text-xs text-text-tertiary">· {changes.unchanged} the same</span>
         {listHref && (
           <Link href={listHref} className="ml-auto text-xs text-accent hover:underline">
@@ -404,7 +420,8 @@ export function ChangesSummary({
           </summary>
           <ul className="mt-1.5 grid gap-x-6 gap-y-0.5 sm:grid-cols-2">
             {changes.removed.map((r) => (
-              <li key={r.name} className="flex items-center gap-2 text-xs">
+              <li key={`${r.name}@${r.record_in ?? ''}`} className="flex items-center gap-2 text-xs">
+                {r.cue && <span className="font-mono text-text-tertiary">{r.cue}</span>}
                 <span className="min-w-0 flex-1 truncate font-mono text-text-secondary line-through decoration-red-400/60" title={r.name}>
                   {r.name}
                 </span>
@@ -419,20 +436,90 @@ export function ChangesSummary({
 }
 
 /** The change on one row. */
-export function ChangeBadge({ change }: { change?: { kind: ChangeKind; delta: number } }) {
+export function ChangeBadge({ change }: { change?: UseChange }) {
   if (!change) return null
   const k = KIND[change.kind]
-  const text = change.kind === 'new' ? 'New' : `${change.delta > 0 ? '+' : ''}${change.delta}f`
+  const text =
+    change.kind === 'new' || change.kind === 're-edited' || change.kind === 'same'
+      ? k.label
+      : `${change.delta > 0 ? '+' : ''}${change.delta}f`
+  const was = change.from_cue ? ` (it was ${change.from_cue})` : ''
+  const what =
+    change.kind === 'new'
+      ? 'New since the cut before'
+      : change.kind === 're-edited'
+        ? `Cut differently inside, same length${was}`
+        : change.kind === 'same'
+          ? `No change${was}`
+          : `${k.label} by ${Math.abs(change.delta)} frames than in the cut before${was}`
+  const title = change.unsure ? `${what}. Another use fit about as well: worth a check.` : what
   return (
-    <span className={cn('inline-block rounded-full px-1.5 py-px text-[10px] font-medium', k.className)} title={change.kind === 'new' ? 'New since the cut before' : `${k.label} by ${Math.abs(change.delta)} frames than in the cut before`}>
+    <span className={cn('inline-block rounded-full px-1.5 py-px text-[10px] font-medium', k.className)} title={title}>
       {text}
+      {change.unsure && '?'}
     </span>
   )
 }
 
+/** The change filter: a kind, any change, or the pairings to check. */
+export type ChangeFilter = ChangeKind | 'changed' | 'check' | null
+
 /** Does a row pass the change filter? */
-export function passesChange(change: { kind: ChangeKind } | undefined, filter: ChangeKind | 'changed' | null) {
+export function passesChange(change: UseChange | undefined, filter: ChangeFilter) {
   if (!filter) return true
   if (!change) return false
-  return filter === 'changed' || change.kind === filter
+  if (filter === 'check') return !!change.unsure
+  if (filter === 'changed') return change.kind !== 'same'
+  return change.kind === filter
+}
+
+/** Which old use a use came from (fork), for a name used more than once:
+ *  matched on its own, or picked by hand. */
+export function UsePairPicker({
+  changes,
+  name,
+  recordIn,
+  fps,
+  onSaved,
+}: {
+  changes: CutChanges | null | undefined
+  name: string
+  recordIn: number
+  fps: number
+  onSaved: () => void
+}) {
+  const [busy, setBusy] = React.useState(false)
+  const key = useKey(name, recordIn)
+  if (!changes?.cut || !changes.matched || !(key in changes.matched)) return null
+  const olds = changes.olds?.[name] ?? []
+  const now = changes.matched[key]
+  const byHand = changes.hand?.includes(key)
+  const label = (o: { cue?: string; frames: number }) => `${o.cue ?? 'Use'} · ${duration(o.frames, fps)}`
+  const auto = now ? olds.find((o) => o.key === now) : null
+  return (
+    <select
+      aria-label="Which use in the cut before this came from"
+      title="Which use in the cut before this came from"
+      disabled={busy}
+      value={byHand ? (now ?? 'new') : ''}
+      onChange={async (e) => {
+        setBusy(true)
+        try {
+          await pairUse(changes.cut!, key, e.target.value || null)
+          onSaved()
+        } finally {
+          setBusy(false)
+        }
+      }}
+      className="max-w-[9rem] shrink-0 cursor-pointer rounded bg-transparent text-[10px] text-text-tertiary hover:text-text-secondary focus:outline-none"
+    >
+      <option value="">{byHand ? 'Match on its own' : `${auto ? `was ${label(auto)}` : 'new'} (auto)`}</option>
+      {olds.map((o) => (
+        <option key={o.key} value={o.key}>
+          was {label(o)}
+        </option>
+      ))}
+      <option value="new">new in this cut</option>
+    </select>
+  )
 }

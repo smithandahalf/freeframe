@@ -376,15 +376,42 @@ def _changes_or_raise(db: Session, snap: Optional[EditImportSnapshot], kind: str
     prev = _snapshot_before(db, snap)
     if not isinstance(prev, EditImportSnapshot):
         return None
+    # Each use on its own (fork), paired with the use it came from: traced
+    # back through the picture edit, and by the part of the music it plays.
+    sync = _sync_between(db, prev, snap)
+    pairs = (getattr(snap, "use_pairs", None) or {}).get(str(prev.id)) or {}
+    fps = int(getattr(snap, "fps", 24) or 24)
     if kind == "vfx":
-        out = cut_changes.compare(_snap_shots(prev), _snap_shots(snap), "shot_id")
+        out = cut_changes.match(_snap_shots(prev), _snap_shots(snap), "shot_id", sync=sync, fps=fps, pairs=pairs)
     else:
         hidden = _hidden_sources(db, snap.project_id)
-        # Each use of a piece of music on its own (fork): one cue shorter
-        # isn't every use of that music shorter.
-        out = cut_changes.compare_uses(_snap_cues(prev, hidden), _snap_cues(snap, hidden), "source_name")
+        out = cut_changes.match(_snap_cues(prev, hidden), _snap_cues(snap, hidden), "source_name",
+                                sync=sync, fps=fps, pairs=pairs)
     prev_asset = db.query(Asset).filter(Asset.id == prev.asset_id).first()
-    return {"since": _snap_info(prev, getattr(prev_asset, "name", "") or ""), **out}
+    return {"since": _snap_info(prev, getattr(prev_asset, "name", "") or ""), "cut": str(snap.id), **out}
+
+
+_SYNC: dict = {}
+
+
+def _sync_between(db: Session, prev: EditImportSnapshot, snap: EditImportSnapshot) -> Optional[list]:
+    """The picture edit between two cuts (fork): [[new in, new out, old frame
+    at new in]], or None without picture in both. Kept a while: both trackers
+    ask on every load, and a cut only changes when imported again."""
+    key = tuple(str(x) for x in (prev.id, snap.id, getattr(prev, "imported_at", None) or prev.created_at,
+                                 getattr(snap, "imported_at", None) or snap.created_at))
+    if key in _SYNC:
+        return _SYNC[key]
+    try:
+        new_pic, new_tracks = _snap_picture(db, snap)
+        old_pic, old_tracks = _snap_picture(db, prev)
+        sync = cut_diff.compare_cuts(old_pic, old_tracks, new_pic, new_tracks)["sync"] if new_pic and old_pic else None
+    except Exception:  # noqa: BLE001 - matched without the picture
+        sync = None
+    if len(_SYNC) > 32:
+        _SYNC.clear()
+    _SYNC[key] = sync
+    return sync
 
 
 def _shot_places(shots: list[dict]) -> list[tuple[int, str, int]]:
@@ -1703,6 +1730,44 @@ def set_history_compare(
     snap.compare_to = to or None
     db.commit()
     return _compare_info(db, snap)
+
+
+class UsePair(BaseModel):
+    #: The use in this cut ("name@record in"), as the changes list it.
+    use: str = Field(..., max_length=600)
+    #: The old use it came from ("name@record in"), "new", or null to let
+    #: it be matched on its own again.
+    match: Optional[str] = Field(None, max_length=600)
+
+
+@router.put("/edit-history/{snapshot_id}/pair")
+def set_history_pair(
+    snapshot_id: uuid.UUID,
+    body: UsePair,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Pair a music cue or VFX shot with the one it came from in the cut it's
+    compared with, by hand (fork), when the matching got it wrong."""
+    snap, asset = _snapshot(db, snapshot_id, current_user)
+    _asset(db, asset.id, current_user, editor=True)
+    prev = _snapshot_before(db, snap)
+    if not isinstance(prev, EditImportSnapshot):
+        raise HTTPException(status_code=400, detail="This cut isn't compared with another")
+    every = dict(getattr(snap, "use_pairs", None) or {})
+    mine = dict(every.get(str(prev.id)) or {})
+    if body.match:
+        mine[body.use] = body.match
+        # One old use pairs with one new use.
+        for k, v in list(mine.items()):
+            if k != body.use and v == body.match and v != "new":
+                del mine[k]
+    else:
+        mine.pop(body.use, None)
+    every[str(prev.id)] = mine
+    snap.use_pairs = every
+    db.commit()
+    return {"pairs": mine}
 
 
 class SnapshotVersion(BaseModel):

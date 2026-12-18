@@ -102,6 +102,9 @@ class EditImportSnapshot(Base):
     #: "none"; empty means the version below it in its stack, if any. A plain
     #: id, not a foreign key: a cut deleted later just stops being compared.
     compare_to: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)
+    #: Uses paired by hand with their old selves (fork), per cut compared
+    #: with: {other cut's id: {"name@record in": old "name@record in" or "new"}}.
+    use_pairs: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict, server_default="{}")
 
 
 class MusicSource(Base):

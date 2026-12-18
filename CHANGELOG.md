@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Music cue sheet changes per cue:** a piece of music used more than once has each use compared on its own, with the same use in the cut before (its first, second, third use). One cue cut shorter no longer marks every use of that music shorter. The summary counts cues.
+- **Music cue sheet changes per cue:** each use of a piece of music is paired with the use it came from in the cut before, not counted in order. Where it sits is traced back through the picture edit, and which part of the song it plays is compared (newly imported cuts record it). A cue removed from the middle no longer pushes the rest out of line. A cue cut differently inside at the same length shows **Re-edited**; a pairing that fit about as well another way is marked **?** and counted as "to check"; and editors can pick which old use a cue came from by hand, next to its badge. VFX shot IDs used more than once are matched the same way.
 - **Change map zoom slider is back:** merging the transcript changes had undone it, along with the swipe guard on the change map.
 - **Cut list rows** no longer show a blue focus box after you press Space.
 

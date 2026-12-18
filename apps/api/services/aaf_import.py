@@ -14,6 +14,7 @@ from __future__ import annotations
 import re
 import struct
 from dataclasses import dataclass, field
+from typing import Optional
 
 REEL_LOCATOR = re.compile(r"\s*R(?:eel)?\s*0*(\d{1,2})\s*", re.I)
 #: A source name that isn't a piece of music but something Avid made: an
@@ -423,8 +424,24 @@ def _read_track(data: "EditData", name: str, kind: str, muted: bool, seq, start:
             if not muted:
                 fi, fo = fades.get(id(comp), (0, 0))
                 data.uses.append({"track": name, "source": names[0], "in": pos, "out": pos + length,
-                                  "fade_in": fi, "fade_out": fo})
+                                  "fade_in": fi, "fade_out": fo, "src_in": _music_src(comp, names[0], data.fps)})
     data.tracks.append({"name": name, "kind": kind.lower(), "muted": muted, "clips": clips})
+
+
+def _music_src(comp, source: str, fps: int) -> Optional[int]:
+    """Where in its music a piece starts (fork), in frames of the cut: which
+    part of the song it plays, so two uses of one song can be told apart."""
+    try:
+        sc, off = _primary(comp, 0, [], [])
+        if sc is None or sc.mob is None:
+            return None
+        src = resolve_source(sc, off)
+        if src.get("src") is None:
+            return None
+        rate = float(src.get("src_fps") or 0) or float(fps or 24)
+        return int(round(int(src["src"]) * float(fps or 24) / rate))
+    except Exception:  # noqa: BLE001 - matched on position alone
+        return None
 
 
 # ── building the cue sheet ──────────────────────────────────────────────────
@@ -473,34 +490,43 @@ def build_cues(uses: list[dict], reels: list[dict], music_tracks: list[str]) -> 
     """
     chosen = set(music_tracks)
     picked = sorted(
-        ((u["source"], int(u["in"]), int(u["out"]), int(u.get("fade_in") or 0), int(u.get("fade_out") or 0))
+        ((u["source"], int(u["in"]), int(u["out"]), int(u.get("fade_in") or 0), int(u.get("fade_out") or 0),
+          u.get("src_in"))
          for u in uses if u["track"] in chosen and u["out"] > u["in"]),
         key=lambda u: (u[0], u[1]),
     )
-    # [source, in, out, fade in, fade out]: the cue's fades are those of the
-    # use it starts with and the one it ends with (fork).
+    # [source, in, out, fade in, fade out, pieces]: the cue's fades are those
+    # of the use it starts with and the one it ends with (fork). Pieces are
+    # [record in, record out, music in] of each use in it, when the import
+    # knew which part of the music each plays.
     merged: list[list] = []
-    for source, a, b, fi, fo in picked:
+    for source, a, b, fi, fo, si in picked:
         if merged and merged[-1][0] == source and a <= merged[-1][2] + 1:
             if b > merged[-1][2]:
                 merged[-1][2], merged[-1][4] = b, fo
             elif b == merged[-1][2]:
                 merged[-1][4] = max(merged[-1][4], fo)
         else:
-            merged.append([source, a, b, fi, fo])
+            merged.append([source, a, b, fi, fo, []])
+        merged[-1][5].append((a, b, si))
 
     breaks = sorted(r["frame"] for r in reels)
-    pieces: list[tuple[int, int, str, int, int]] = []
-    for source, a, b, fi, fo in merged:
+    pieces: list[tuple[int, int, str, int, int, list]] = []
+    for source, a, b, fi, fo, parts in merged:
         edges = [a] + [x for x in breaks if a < x < b] + [b]
         for i in range(len(edges) - 1):
-            pieces.append((edges[i], edges[i + 1], source, fi if i == 0 else 0, fo if i == len(edges) - 2 else 0))
-    pieces.sort()
+            ea, eb = edges[i], edges[i + 1]
+            segs = None
+            if all(si is not None for _a, _b, si in parts):
+                segs = [[max(pa, ea), min(pb, eb), int(si) + max(pa, ea) - pa]
+                        for pa, pb, si in parts if min(pb, eb) > max(pa, ea)]
+            pieces.append((ea, eb, source, fi if i == 0 else 0, fo if i == len(edges) - 2 else 0, segs))
+    pieces.sort(key=lambda p: (p[0], p[1], p[2]))
 
     numbered = bool(reels)
     counts: dict[int, int] = {}
     cues = []
-    for i, (a, b, source, fi, fo) in enumerate(pieces):
+    for i, (a, b, source, fi, fo, segs) in enumerate(pieces):
         reel = reel_of(a, reels)
         counts[reel] = counts.get(reel, 0) + 1
         cues.append({
@@ -513,6 +539,9 @@ def build_cues(uses: list[dict], reels: list[dict], music_tracks: list[str]) -> 
             "needs_review": bool(GENERATED_SOURCE.search(source)),
             "fade_in": fi,
             "fade_out": fo,
+            # The pieces it's cut from (fork): for matching it with itself in
+            # the cut before. Not shown.
+            **({"segs": segs} if segs else {}),
         })
     return cues
 

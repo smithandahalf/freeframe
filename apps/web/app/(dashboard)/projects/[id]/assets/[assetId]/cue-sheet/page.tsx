@@ -12,8 +12,8 @@ import { CutBadge } from '@/components/editorial/cut-badge'
 import Link from 'next/link'
 import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
 import { useSearchParams } from 'next/navigation'
-import { ChangeBadge, ChangesSummary, ComparePicker, CutPicker, NewerVideoBanner, OlderCutBanner, passesChange, useLiveCutRedirect } from '@/components/editorial/cut-history'
-import type { ChangeKind } from '@/lib/edit-history'
+import { ChangeBadge, ChangesSummary, ComparePicker, CutPicker, NewerVideoBanner, OlderCutBanner, passesChange, useLiveCutRedirect, UsePairPicker, type ChangeFilter } from '@/components/editorial/cut-history'
+import { changeFor } from '@/lib/edit-history'
 import useSWR from 'swr'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { AlertTriangle, Download, Eye, EyeOff, FileUp, MoreHorizontal, Play, Printer, ScanLine, Share2 } from 'lucide-react'
@@ -85,7 +85,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
   const { data: older, isLoading: loadingOlder } = useSWR<CueSheet>(cutId ? `/edit-history/${cutId}/cues` : null, (k: string) => api.get<CueSheet>(k))
   const sheet = cutId ? older : currentSheet
   const isLoading = cutId ? loadingOlder : loadingCurrent
-  const [changeFilter, setChangeFilter] = React.useState<ChangeKind | 'changed' | null>(null)
+  const [changeFilter, setChangeFilter] = React.useState<ChangeFilter>(null)
   const changes = sheet?.changes
   const [reel, setReel] = React.useState<number | 'all'>('all')
   const cols = useTableColumns('ff:cue-sheet-columns', CUE_COLUMNS as Record<CueColumn, number>)
@@ -115,21 +115,9 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
   }
 
   const reels = imp ? Array.from(new Set(sheet!.cues.map((c) => c.reel))).sort((a, b) => a - b) : []
-  // Each use of a piece of music has its own change (fork): its nth use, in
-  // record order, against the same use in the cut before.
-  const useOf = new Map<unknown, number>()
-  {
-    const seen = new Map<string, number>()
-    for (const c of [...(sheet?.cues ?? [])].filter((c) => !c.hidden).sort((a, b) => a.record_in - b.record_in)) {
-      const n = seen.get(c.source_name) ?? 0
-      seen.set(c.source_name, n + 1)
-      useOf.set(c, n)
-    }
-  }
-  const changeOf = (c: Cue) =>
-    (changes as { per_use?: boolean } | undefined)?.per_use
-      ? changes?.items[`${c.source_name}#${useOf.get(c) ?? 0}`]
-      : changes?.items[c.source_name]
+  // Each use of a piece of music has its own change (fork), paired with
+  // the use it came from in the cut before.
+  const changeOf = (c: Cue) => changeFor(changes, c.source_name, c.record_in)
   const cues = (sheet?.cues ?? []).filter(
     (c) => !c.hidden && (reel === 'all' || c.reel === reel) && passesChange(changeOf(c), changeFilter),
   )
@@ -416,6 +404,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
                           {c.needs_review && <AlertTriangle className="h-3 w-3 shrink-0 text-status-warning" aria-label="Needs a real name" />}
                           <span className="truncate">{c.source_name}</span>
                           <ChangeBadge change={changeOf(c)} />
+                          {canEdit && <UsePairPicker changes={changes} name={c.source_name} recordIn={c.record_in} fps={fps} onSaved={() => void mutate()} />}
                         </div>
                       </td>
                       ),
