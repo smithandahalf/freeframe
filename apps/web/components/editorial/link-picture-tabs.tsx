@@ -4,6 +4,7 @@
  * A tracker link's Picture changes and Cut list tabs (fork): read only, the
  * same players and list as the project's own pages, fed from the link.
  */
+import { revealIn, useHandsOn } from '@/lib/scroll-follow'
 import * as React from 'react'
 import { Loader2 } from 'lucide-react'
 import { API_URL } from '@/lib/auth-transport'
@@ -152,6 +153,8 @@ export function LinkCutListTab({ token }: { token: string }) {
   const [current, setCurrent] = React.useState<number | null>(null)
   const player = React.useRef<MarkPlayerHandle>(null)
   const listRef = React.useRef<HTMLDivElement>(null)
+  // Following the playhead waits while a finger is on the list (fork).
+  const handsOn = useHandsOn(listRef)
   const imp = data?.import ?? null
   const cuts = React.useMemo(() => data?.cuts ?? [], [data])
   const fps = imp?.fps || 24
@@ -160,7 +163,7 @@ export function LinkCutListTab({ token }: { token: string }) {
       if (i < 0 || i >= cuts.length) return
       setCurrent(i)
       player.current?.seek(cuts[i].t + 0.5 / fps)
-      requestAnimationFrame(() => listRef.current?.querySelector(`[data-cut-row="${i}"]`)?.scrollIntoView({ block: 'nearest' }))
+      requestAnimationFrame(() => revealIn(listRef.current, listRef.current?.querySelector(`[data-cut-row="${i}"]`)))
     },
     [cuts, fps],
   )
@@ -216,7 +219,7 @@ export function LinkCutListTab({ token }: { token: string }) {
             const i = at(t)
             if (i < 0 || i === current) return
             setCurrent(i)
-            listRef.current?.querySelector(`[data-cut-row="${i}"]`)?.scrollIntoView({ block: 'nearest' })
+            if (!handsOn()) revealIn(listRef.current, listRef.current?.querySelector(`[data-cut-row="${i}"]`))
           }}
           maxHeight="max-h-[38vh] lg:max-h-[calc(100vh-16rem)]"
           ranges={cuts.map((c, i) => ({ id: String(i), t_in: c.t, t_out: cuts[i + 1]?.t ?? c.t + 4, label: `Cut ${i + 1}${c.clip ? ` · ${c.clip}` : ''}` }))}

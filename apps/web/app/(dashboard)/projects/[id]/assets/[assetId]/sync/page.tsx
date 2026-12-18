@@ -9,6 +9,7 @@
  * picture cuts there; the quick look (⤢) shows the frames either side and
  * nudges the sync a frame either way for every tracker.
  */
+import { revealIn, useHandsOn } from '@/lib/scroll-follow'
 import { InfoTip } from '@/components/ui/info-tip'
 import { ShareAsLink } from '@/components/editorial/share-as-link'
 import * as React from 'react'
@@ -70,6 +71,8 @@ export default function SyncPage({ params }: { params: Promise<{ id: string; ass
   const [current, setCurrent] = React.useState<number | null>(null)
   const playerRef = React.useRef<MarkPlayerHandle>(null)
   const listRef = React.useRef<HTMLDivElement>(null)
+  // Following the playhead waits while a finger is on the list (fork).
+  const handsOn = useHandsOn(listRef)
   const [look, setLook] = React.useState<number | null>(null)
   const [origin, setOrigin] = React.useState<ZoomOrigin>(null)
   const [error, setError] = React.useState<string | null>(null)
@@ -105,7 +108,7 @@ export default function SyncPage({ params }: { params: Promise<{ id: string; ass
     if (i >= shown) setShown(Math.ceil((i + 1) / PAGE) * PAGE)
     // Half a frame in: the cut's first frame on screen.
     playerRef.current?.seek(cutSeconds[i] + 0.5 / fps)
-    requestAnimationFrame(() => listRef.current?.querySelector(`[data-cut-row="${i}"]`)?.scrollIntoView({ block: 'nearest' }))
+    requestAnimationFrame(() => revealIn(listRef.current, listRef.current?.querySelector(`[data-cut-row="${i}"]`)))
   }
   // The same keys as every tool (hooks/use-tool-keys).
   const timelineCtl = React.useRef<{ zoom: (dir: 1 | -1) => void; whole: () => void } | null>(null)
@@ -145,7 +148,9 @@ export default function SyncPage({ params }: { params: Promise<{ id: string; ass
       setCurrent(next)
       if (next !== null) {
         if (next >= shown) setShown(Math.ceil((next + 1) / PAGE) * PAGE)
-        requestAnimationFrame(() => listRef.current?.querySelector(`[data-cut-row="${next}"]`)?.scrollIntoView({ block: 'nearest' }))
+        requestAnimationFrame(() => {
+          if (!handsOn()) revealIn(listRef.current, listRef.current?.querySelector(`[data-cut-row="${next}"]`))
+        })
       }
     }
     goToRef.current = (by: number) => {
@@ -300,7 +305,7 @@ export default function SyncPage({ params }: { params: Promise<{ id: string; ass
               const el = e.currentTarget
               if (shown < cuts.length && el.scrollTop + el.clientHeight > el.scrollHeight - 400) setShown((n) => n + PAGE)
             }}
-            className="mt-2 min-h-[8rem] flex-1 overflow-y-auto rounded-xl border border-border max-lg:min-h-[60dvh]"
+            className="mt-2 min-h-[8rem] flex-1 touch-pan-y overflow-y-auto overscroll-contain rounded-xl border border-border max-lg:min-h-[60dvh]"
           >
             {cuts.slice(0, shown).map((frame, i) => (
               <div
