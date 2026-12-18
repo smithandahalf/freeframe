@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (Server health)
+
+- **Settings › Server health** (instance admins) puts everything on one screen, checked every 15 seconds:
+  - **Workers and queues:** which machine is listening on each queue (Mac Studio processing, NAS processing, background jobs, email, webhooks) and how many jobs are waiting.
+  - **Processing:** what's processing now, and any version that failed to process in the last week, each linked so you can re-run it.
+  - **Disk:** free space, turning amber at 85% full and red at 95%.
+  - **Database, Redis and updates:** whether they're answering, the commit running, and whether the update task is checking in.
+
 ### Added (Cut list)
 
 - **Timeline:** a tall bar under the Cut list's player.

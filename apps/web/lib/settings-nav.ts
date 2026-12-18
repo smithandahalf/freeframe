@@ -1,4 +1,4 @@
-import { Bell, HardDrive, Palette, Settings, User, Users } from 'lucide-react'
+import { Activity, Bell, HardDrive, Palette, Settings, User, Users } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 
 export type SettingsSection = 'account' | 'instance' | 'projects'
@@ -16,13 +16,14 @@ export const ACCOUNT_ITEMS: readonly SettingsNavItem[] = [
 ]
 
 /** The Instance pages, one per `/settings/instance/<key>`. */
-export const INSTANCE_SECTIONS = ['users', 'storage', 'settings', 'branding'] as const
+export const INSTANCE_SECTIONS = ['users', 'storage', 'health', 'settings', 'branding'] as const
 
 export type InstanceSection = (typeof INSTANCE_SECTIONS)[number]
 
 export const INSTANCE_ITEMS: readonly (SettingsNavItem & { key: InstanceSection })[] = [
   { key: 'users', href: '/settings/instance/users', label: 'Users', icon: Users },
   { key: 'storage', href: '/settings/instance/storage', label: 'Storage', icon: HardDrive },
+  { key: 'health', href: '/settings/instance/health', label: 'Server health', icon: Activity },
   { key: 'settings', href: '/settings/instance/settings', label: 'Instance settings', icon: Settings },
   { key: 'branding', href: '/settings/instance/branding', label: 'Branding', icon: Palette },
 ]

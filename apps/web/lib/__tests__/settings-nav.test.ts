@@ -59,6 +59,7 @@ describe('nav tables', () => {
     expect(INSTANCE_ITEMS.map((i) => i.label)).toEqual([
       'Users',
       'Storage',
+      'Server health',
       'Instance settings',
       'Branding',
     ])
