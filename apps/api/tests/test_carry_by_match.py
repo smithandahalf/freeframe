@@ -140,3 +140,22 @@ def test_a_crawl_keyed_over_the_last_shot_is_its_own_row():
     assert ed.picture_cut_names(picture, tracks, graphics=True) == ["Temp Rolling Credits"]
     assert ed.picture_cuts(picture, tracks, graphics=True) == [180]
     assert ed.picture_cuts(picture, tracks) == []
+
+
+def test_plates_are_what_the_comp_is_made_of_not_everything_below():
+    """Fork: a clip that fills the frame under the shot hides the clips
+    below it; a keyed one lets them count."""
+    tracks = [{"name": "V1", "kind": "picture"}, {"name": "V2", "kind": "picture"},
+              {"name": "V3", "kind": "picture"}, {"name": "V4", "kind": "picture", "vfx": True}]
+    picture = [
+        {"track": "V1", "in": 0, "out": 100, "clip": "UNDER", "src": 1000, "src_fps": 24},
+        {"track": "V2", "in": 0, "out": 100, "clip": "PLATE", "src": 2000, "src_fps": 24},
+        {"track": "V3", "in": 0, "out": 100, "clip": "SH_010_comp_v001", "src": 0, "src_fps": 24},
+    ]
+    shots = [{"track": "V4", "text": "SH_010", "in": 0, "out": 100}]
+    got = ed.vfx_plates(picture, shots, tracks)
+    assert [c["clip"] for c in got[0]["clips"]] == ["PLATE"]
+    keyed = [{"track": "V2", "in": 0, "out": 100, "kind": "clip", "clip": "PLATE",
+              "fx": [{"label": "AniMatte", "settings": "", "keyframed": False}]}]
+    got = ed.vfx_plates(picture, shots, tracks, opticals=keyed)
+    assert [c["clip"] for c in got[0]["clips"]] == ["PLATE", "UNDER"]

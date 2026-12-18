@@ -598,16 +598,31 @@ def picture_cut_sources(picture: list, tracks: list, limit: int = 2000, graphics
 
 
 def vfx_plates(picture: list, shots: list, tracks: list, hidden: list | None = None, fps: int = 24,
-               limit: int = 1500) -> list[dict]:
+               limit: int = 1500, opticals: Optional[list] = None) -> list[dict]:
     """What each VFX shot is made from (fork): for every VFX label, the clips
-    on the picture tracks under it, cut to the shot's length, with their
-    source timecode, top track first. For the Opticals list, so the plates
-    stay in view beside the effects."""
+    seen under it, cut to the shot's length, with their source timecode,
+    top track first. Comps already cut in are left out (they're the shot);
+    under them, a clip that fills the frame hides what's below it, so only a
+    see-through one (a key, an AniMatte, a resize that leaves room, an
+    effect over the tracks below) lets the clips under it count too."""
     from ..services.conform import _layer, _src_at
+    from ..services.turnover import _is_comp, _layers_through, comp_shots
 
     vfx_tracks = {t["name"] for t in tracks or [] if t.get("vfx")}
     seen = {t["name"] for t in tracks or [] if t.get("kind") == "picture" and not t.get("vfx") and not t.get("muted")}
     gone = {int(x) for x in hidden or []}
+    ids = comp_shots(shots, vfx_tracks)
+    fx_of: dict = {}
+    effects: list[dict] = []
+    for o in opticals or []:
+        if o.get("kind") == "clip":
+            fx_of[(o.get("track"), int(o["in"]))] = o.get("fx") or []
+        elif o.get("kind") == "effect" and (not seen or o.get("track") in seen):
+            effects.append(o)
+    rows = [p for p in picture or [] if (not seen or p.get("track") in seen) and int(p["out"]) > int(p["in"])]
+    comp_keys = {(p["track"], int(p["in"])) for p in rows if _is_comp(p, ids)}
+    clips_in = [p for p in rows if (p["track"], int(p["in"])) not in comp_keys]
+    effects = [o for o in effects if (o["track"], int(o["in"])) not in comp_keys]
     out = []
     for s in sorted(shots or [], key=lambda s: int(s.get("in", 0) or 0)):
         if s.get("track") not in vfx_tracks:  # no VFX track chosen: none
@@ -616,13 +631,29 @@ def vfx_plates(picture: list, shots: list, tracks: list, hidden: list | None = N
         sid = ((s.get("text") or "").strip().split("\n", 1)[0] or "").upper()
         if not sid or b <= a or a in gone:
             continue
+        here = [("clip", p) for p in clips_in if int(p["in"]) < b and int(p["out"]) > a]
+        here += [("effect", o) for o in effects if int(o["in"]) < b and int(o["out"]) > a]
+        edges = sorted({a, b} | {max(a, min(b, int(x["in"]))) for _k, x in here} | {max(a, min(b, int(x["out"]))) for _k, x in here})
+        used: dict[int, list] = {}
+        for sa, sb in zip(edges, edges[1:]):
+            on: dict[int, tuple] = {}
+            for kind, x in here:
+                if int(x["in"]) <= sa < int(x["out"]):
+                    n = _layer(x["track"])
+                    # Per track the one that started last (a dissolve's
+                    # incoming clip); a clip over an effect piece's place.
+                    if n not in on or int(x["in"]) > int(on[n][1]["in"]) or (kind == "clip" and on[n][0] == "effect"):
+                        on[n] = (kind, x)
+            for n in sorted(on, reverse=True):
+                kind, x = on[n]
+                if kind == "effect":
+                    continue  # it lays something over the tracks below: look on
+                r = used.setdefault(id(x), [x, sa, sb])
+                r[1], r[2] = min(r[1], sa), max(r[2], sb)
+                if not (x.get("over") or _layers_through(fx_of.get((x["track"], int(x["in"]))) or [])):
+                    break  # fills the frame: nothing under it is seen
         clips = []
-        for p in picture or []:
-            if seen and p.get("track") not in seen:
-                continue
-            pa, pb = max(a, int(p["in"])), min(b, int(p["out"]))
-            if pb <= pa:
-                continue
+        for p, pa, pb in used.values():
             src = _src_at(p, pa, fps)
             src_end = _src_at(p, pb, fps)
             clips.append({"track": p.get("track") or "", "clip": p.get("clip") or p.get("file") or p.get("tape") or "",
@@ -750,7 +781,8 @@ def _summary(imp: Optional[EditImport]) -> Optional[dict]:
         "opticals": opticals_view(getattr(imp, "opticals", None) or [], imp.tracks or [],
                                   picture=getattr(imp, "picture", None) or []),
         "vfx_plates": vfx_plates(getattr(imp, "picture", None) or [], imp.shots or [], imp.tracks or [],
-                                 getattr(imp, "hidden_shots", None) or [], int(imp.fps or 24)),
+                                 getattr(imp, "hidden_shots", None) or [], int(imp.fps or 24),
+                                 opticals=getattr(imp, "opticals", None) or []),
         "file_name": imp.file_name,
         "sequence_name": imp.sequence_name,
         "fps": imp.fps,
@@ -1678,7 +1710,7 @@ def _snap_import(snap: EditImportSnapshot) -> dict:
         "opticals": opticals_view(getattr(snap, "opticals", None) or [], snap.tracks or [],
                                   picture=getattr(snap, "picture", None) or []),
         "vfx_plates": vfx_plates(getattr(snap, "picture", None) or [], snap.shots or [], snap.tracks or [],
-                                 [], int(snap.fps or 24)),
+                                 [], int(snap.fps or 24), opticals=getattr(snap, "opticals", None) or []),
         "file_name": snap.file_name, "sequence_name": snap.sequence_name, "fps": snap.fps,
         "start_frame": snap.start_frame, "reels": snap.reels or [], "tracks": snap.tracks or [],
         "shot_count": len(snap.shots or []),
