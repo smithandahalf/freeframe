@@ -13,6 +13,7 @@ import { AvidMarkersButton } from '@/components/editorial/avid-markers-button'
 import useSWR from 'swr'
 import { AlertTriangle, ArrowLeft, ArrowRight, Download, Share2 } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
+import { downloadAuthed } from '@/lib/tracker-export'
 import { Button } from '@/components/ui/button'
 import { cutLabel, type CutInfo } from '@/lib/edit-history'
 import { DIFF_KIND, diffCsv, eventName, type CutDiff, type DiffChange, type DiffKind } from '@/lib/cut-diff'
@@ -142,6 +143,20 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
           <ToolbarMenu label="Share & export" icon={<Share2 className="h-3.5 w-3.5" />}>
             <ShareAsLink projectId={projectId} assetId={assetId} cutName={data?.to ? cutLabel(data.to as unknown as CutInfo).title : null} tab="include_changes" />
             {data && changes.length > 0 && <MenuAction icon={<Download className="h-4 w-4" />} onClick={download}>CSV change list</MenuAction>}
+            {data && changes.length > 0 && (
+              <MenuAction
+                icon={<Download className="h-4 w-4" />}
+                hint="A change list per reel, with the running shift, and old and new EDLs for conform tools"
+                onClick={() => {
+                  const q = new URLSearchParams()
+                  if (against) q.set('against', against)
+                  if (to) q.set('to', to)
+                  void downloadAuthed(`/assets/${assetId}/cut-diff/sound${q.toString() ? `?${q}` : ''}`, 'sound change lists.zip')
+                }}
+              >
+                Change lists for sound
+              </MenuAction>
+            )}
             <AvidMarkersButton assetId={assetId} />
           </ToolbarMenu>
         </div>

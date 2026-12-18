@@ -15,6 +15,7 @@ import useSWR from 'swr'
 import { ArrowLeftToLine, ArrowRightToLine, ChevronLeft, ChevronRight, Loader2, Pause, Play, Repeat, RotateCcw, Volume2, VolumeX, X } from 'lucide-react'
 import { api } from '@/lib/api'
 import { useVideoPlayer } from '@/hooks/use-video-player'
+import { useScrub } from '@/hooks/use-scrub'
 import { cn } from '@/lib/utils'
 import { timecode } from '@/lib/cue-sheet'
 import { HoverFrame } from '@/components/editorial/hover-frame'
@@ -407,7 +408,6 @@ export function ShotPreview({
     })
   }
   const [hover, setHover] = React.useState<{ t: number; pct: number } | null>(null)
-  const scrubbing = React.useRef(false)
   const seekBar = (t: number) => {
     const v = videoRef.current
     if (!v) return
@@ -420,6 +420,14 @@ export function ShotPreview({
   const barStart = Math.max(0, start - f1 / 2)
   const viewStart = Math.max(0, barStart - exSec)
   const viewLength = Math.max(0.001, end + exSec - viewStart)
+  // The bars: one press-drag-release rule with every player (hooks/use-scrub).
+  const scrub = useScrub({
+    video: () => videoRef.current,
+    // Onto the middle of the frame under the pointer, like stepping does.
+    timeAt: (p) => Math.max(0, frameStartAt(viewStart + p * viewLength) + f1 / 2),
+    seek: seekBar,
+    onHover: (h) => setHover(h),
+  })
   // Frames are blocks on the bar, as in an NLE: the shot's first frame starts
   // at the In mark and its last ends at the Out mark. `grid0` is a frame
   // boundary (the shot's own start; shot.start is half a frame in).
@@ -482,31 +490,9 @@ export function ShotPreview({
           <div
             className="group/bar relative h-1.5 cursor-pointer touch-none bg-white/10 before:absolute before:-inset-y-2 before:inset-x-0 before:content-['']"
             // Hover: the frame under the pointer, small, above the bar.
-            // Press and drag: scrub the picture itself, frame by frame.
-            onPointerMove={(e) => {
-              const r = e.currentTarget.getBoundingClientRect()
-              const p = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width))
-              const t = Math.max(0, frameStartAt(viewStart + p * viewLength) + f1 / 2)
-              setHover(scrubbing.current ? null : { t, pct: p * 100 })
-              if (scrubbing.current && e.buttons) seekBar(t)
-            }}
-            onPointerLeave={() => setHover(null)}
-            onPointerDown={(e) => {
-              e.currentTarget.setPointerCapture(e.pointerId)
-              scrubbing.current = true
-              const r = e.currentTarget.getBoundingClientRect()
-              const p = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width))
-              videoRef.current?.pause()
-              setHover(null)
-              // Onto the middle of the frame clicked, like stepping does.
-              seekBar(Math.max(0, frameStartAt(viewStart + p * viewLength) + f1 / 2))
-            }}
-            onPointerUp={() => {
-              scrubbing.current = false
-            }}
-            onPointerCancel={() => {
-              scrubbing.current = false
-            }}
+            // Press and drag: scrub the picture itself, frame by frame; it
+            // plays on afterwards if it was playing (the shared bar rule).
+            {...scrub.handlers}
           >
             <HoverFrame
               src={src}
@@ -554,27 +540,7 @@ export function ShotPreview({
                   preserveAspectRatio="none"
                   className="block h-6 w-full cursor-pointer touch-none"
                   aria-label={section.label}
-                  onPointerDown={(e) => {
-                    e.currentTarget.setPointerCapture(e.pointerId)
-                    scrubbing.current = true
-                    const r = e.currentTarget.getBoundingClientRect()
-                    const p = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width))
-                    videoRef.current?.pause()
-                    setHover(null)
-                    seekBar(Math.max(0, frameStartAt(viewStart + p * viewLength) + f1 / 2))
-                  }}
-                  onPointerMove={(e) => {
-                    if (!scrubbing.current || !e.buttons) return
-                    const r = e.currentTarget.getBoundingClientRect()
-                    const p = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width))
-                    seekBar(Math.max(0, frameStartAt(viewStart + p * viewLength) + f1 / 2))
-                  }}
-                  onPointerUp={() => {
-                    scrubbing.current = false
-                  }}
-                  onPointerCancel={() => {
-                    scrubbing.current = false
-                  }}
+                  {...scrub.handlers}
                 >
                   <rect x={0} y={0} width={100} height={20} fill="rgba(255,255,255,0.05)" />
                   <polygon

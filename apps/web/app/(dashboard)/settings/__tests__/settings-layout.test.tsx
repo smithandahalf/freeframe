@@ -83,13 +83,14 @@ describe('the screen title', () => {
 })
 
 describe('the rail', () => {
-  it('lists the four Instance pages for an Admin, the open one current', () => {
+  it('lists the five Instance pages for an Admin, the open one current', () => {
     useAuthStore.setState({ isSuperAdmin: true })
     const { container } = renderAt('/settings/instance/storage')
     const rail = within(container.querySelector('aside') as HTMLElement)
     expect(rail.getAllByRole('link').map((l) => l.textContent)).toEqual([
       'Users',
       'Storage',
+      'Server health',
       'Instance settings',
       'Branding',
     ])

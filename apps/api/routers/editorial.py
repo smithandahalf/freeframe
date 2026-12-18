@@ -16,6 +16,7 @@ import csv
 import io
 import os
 import tempfile
+import re
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -1204,6 +1205,44 @@ def edit_history(
     return out
 
 
+@router.get("/projects/{project_id}/running-times")
+def running_times(
+    project_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Every cut's running time, whole and by reel (fork), oldest first, in
+    the cut history's order. A reel runs from its break to the next; the cut
+    from its first picture to its last."""
+    require_project_role(db, project_id, current_user, ProjectRole.viewer)
+    rows = (
+        db.query(EditImportSnapshot, Asset.name)
+        .join(Asset, Asset.id == EditImportSnapshot.asset_id)
+        .filter(EditImportSnapshot.project_id == project_id, Asset.deleted_at.is_(None))
+        .order_by(func.coalesce(EditImportSnapshot.sort_at, EditImportSnapshot.created_at).asc())
+        .limit(200)
+        .all()
+    )
+    out = []
+    for snap, name in rows:
+        pic, _tracks = _snap_picture(db, snap)
+        ins = [int(p["in"]) for p in pic if p.get("in") is not None]
+        outs = [int(p["out"]) for p in pic if p.get("out") is not None]
+        if not ins:
+            continue
+        a, b = min(ins), max(outs)
+        breaks = sorted((int(r["reel"]), int(r["frame"])) for r in (snap.reels or []))
+        reels = []
+        for i, (reel, f) in enumerate(breaks):
+            nxt = breaks[i + 1][1] if i + 1 < len(breaks) else b
+            lo, hi = max(a, f), min(b, nxt)
+            if hi > lo:
+                reels.append({"reel": reel, "frames": hi - lo})
+        out.append({**_snap_info(snap, name or ""), "fps": snap.fps or 24, "start": a, "end": b,
+                    "total": b - a, "reels": reels or [{"reel": 1, "frames": b - a}]})
+    return out
+
+
 def _snap_picture(db: Session, snap: EditImportSnapshot) -> tuple[list, list]:
     """(picture clips on the pull tracks, tracks) of a cut. Cuts imported
     before snapshots kept their picture fall back to the video's import when
@@ -1240,6 +1279,41 @@ def cut_diff_list(
     if old_snap.project_id != new_snap.project_id:
         raise HTTPException(status_code=400, detail="Those cuts are in different projects")
     return cut_diff_body(db, old_snap, new_snap)
+
+
+@router.get("/assets/{asset_id}/cut-diff/sound")
+def cut_diff_sound(
+    asset_id: uuid.UUID,
+    against: Optional[uuid.UUID] = None,
+    to: Optional[uuid.UUID] = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Change lists for sound (fork): a zip of per-reel change lists and the
+    old and new EDLs, for the same two cuts as the change list."""
+    from fastapi.responses import Response
+
+    from ..services import sound_changes
+
+    asset = _asset(db, asset_id, current_user)
+    new_snap = _snapshot(db, to, current_user)[0] if to else _latest_snapshot(db, asset.id)
+    if not isinstance(new_snap, EditImportSnapshot):
+        raise HTTPException(status_code=404, detail="Import this cut's AAF first")
+    old_snap = _snapshot(db, against, current_user)[0] if against else _snapshot_before(db, new_snap)
+    if not isinstance(old_snap, EditImportSnapshot) or old_snap.project_id != new_snap.project_id:
+        raise HTTPException(status_code=404, detail="There's no earlier cut to compare with")
+    new_pic, new_tracks = _snap_picture(db, new_snap)
+    old_pic, old_tracks = _snap_picture(db, old_snap)
+    if not new_pic or not old_pic:
+        raise HTTPException(status_code=404, detail="One of the cuts has no picture in its AAF")
+    diff = cut_diff.compare_cuts(old_pic, old_tracks, new_pic, new_tracks)
+    name = re.sub(r"[^A-Za-z0-9 _.-]", "", (new_snap.sequence_name or asset.name or "Cut"))[:60] or "Cut"
+    data = sound_changes.package(
+        name=name, diff=diff, old_pic=old_pic, old_tracks=old_tracks, new_pic=new_pic, new_tracks=new_tracks,
+        fps_old=old_snap.fps or 24, fps_new=new_snap.fps or 24, reels_old=old_snap.reels or [], reels_new=new_snap.reels or [],
+    )
+    return Response(data, media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="{name} sound change lists.zip"'})
 
 
 def cut_diff_body(db: Session, old_snap: EditImportSnapshot, new_snap: EditImportSnapshot) -> dict:
