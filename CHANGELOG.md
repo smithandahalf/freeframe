@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Processing:** what's processing now, and any version that failed to process in the last week, each linked so you can re-run it.
   - **Disk:** free space, turning amber at 85% full and red at 95%.
   - **Database, Redis and updates:** whether they're answering, the commit running, and whether the update task is checking in.
+### Added (tool tabs)
+
+- **Tabs across the top of every tool:** VFX · Music · Continuity · ADR · Changes · Cut list · Transcript · Conform, for the cut you're in. Switching keeps the cut, and an older cut from the history where the tool can show one, without going back through the Tools menu.
+### Changed (quick look)
+
+- The quick look's bars follow the same rule as every other player: click or drag while it's playing and it plays on from where you let go; paused, it stays paused there. It used to always stop. This is the first part of one shared player for every tool (hooks/use-scrub).
 
 ### Added (Cut list)
 
