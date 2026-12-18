@@ -40,6 +40,11 @@ class EditData:
     #: "speed", "effects"}]. `src` is the source timecode (in frames) at
     #: record `in`. Empty when the AAF was exported without picture tracks.
     picture: list = field(default_factory=list)
+    #: Opticals (fork): every effect on a picture clip, every transition,
+    #: and effects with no clip under them (a title, a submaster), with
+    #: their settings: [{"track", "in", "out", "kind": "clip"|"transition"|
+    #: "effect", "clip", "fx": [{"name", "label", "settings", "keyframed"}]}].
+    opticals: list = field(default_factory=list)
 
 
 # ── reading the file ────────────────────────────────────────────────────────
@@ -373,6 +378,11 @@ def _fade_fields(fades: dict, comp) -> dict:
 def _read_track(data: "EditData", name: str, kind: str, muted: bool, seq, start: int) -> None:
     """One track's clips, labels and music uses, into `data`."""
     clips = 0
+    if seq is not None and hasattr(seq, "components") and kind == "Picture" and not muted:
+        try:
+            _transitions(data, name, seq, start)
+        except Exception:  # noqa: BLE001 - the clips still come in
+            pass
     if seq is not None and hasattr(seq, "components"):
         # Fades from dissolves into or out of an empty stretch: a music cue's
         # fades, or a picture fade from or to black (fork).
@@ -391,6 +401,10 @@ def _read_track(data: "EditData", name: str, kind: str, muted: bool, seq, start:
                         fx: list[str] = []
                         sp: list[float] = []
                         sc, off = _primary(comp, 0, fx, sp)
+                        chain = _fx_chain(comp) if not muted else []
+                        if chain and sc is not None and sc.mob is not None:
+                            data.opticals.append({"track": name, "in": pos, "out": pos + length, "kind": "clip",
+                                                  "clip": str(getattr(sc.mob, "name", "") or ""), "fx": chain[:8]})
                         if sc is not None and sc.mob is not None:
                             src = resolve_source(sc, off)
                             data.picture.append({
@@ -406,6 +420,16 @@ def _read_track(data: "EditData", name: str, kind: str, muted: bool, seq, start:
                 effects: list[str] = []
                 speed: list[float] = []
                 sc, off = _primary(comp, 0, effects, speed)
+                if not muted and effects:
+                    chain = _fx_chain(comp)
+                    if chain:
+                        has_clip = sc is not None and sc.mob is not None
+                        data.opticals.append({
+                            "track": name, "in": pos, "out": pos + length,
+                            "kind": "clip" if has_clip else "effect",
+                            "clip": str(getattr(sc.mob, "name", "") or "") if has_clip else "",
+                            "fx": chain[:8],
+                        })
                 if sc is not None and sc.mob is not None and not muted:
                     src = resolve_source(sc, off)
                     data.picture.append({
@@ -442,6 +466,213 @@ def _music_src(comp, source: str, fps: int) -> Optional[int]:
         return int(round(int(src["src"]) * float(fps or 24) / rate))
     except Exception:  # noqa: BLE001 - matched on position alone
         return None
+
+
+# ── opticals ──
+
+#: Avid's effect names, as an editor knows them (fork). Version suffixes
+#: (_2, _v2) are dropped first.
+FX_LABELS = {
+    "PaintResize": "Resize", "Resize": "Resize", "SBlend": "3D Warp", "3D Warp": "3D Warp",
+    "2DMatteKey": "Matte Key", "MatteKey": "Matte Key", "3DMatte": "Matte Key (3D)",
+    "Motion Control": "Speed", "Motion Effect": "Speed", "Timewarp": "Timewarp", "FitToFill": "Fit to Fill",
+    "Paint": "Paint", "PaintBlur": "Blur", "FluidMorph": "Fluid Morph", "Stabilize": "Stabilize",
+    "Region Stabilize": "Region Stabilize", "Animatte": "AniMatte", "LumaKey": "Luma Key",
+    "ColorCorrect": "Color Correction", "RGBColorCorrect": "RGB Color Correction",
+    "Superimpose": "Superimpose", "FlipHoriz": "Flop", "FlipVert": "Flip", "FlipFlop": "Flip-Flop",
+    "Film Grain": "Film Grain", "Submaster": "Submaster", "VideoDissolve": "Dissolve",
+    "Dip to Color": "Dip to Color", "Mask": "Mask", "PIP": "Picture-in-Picture", "Blur": "Blur",
+    "SpatialAdapter": "Reframe", "Freeze": "Freeze Frame", "Title": "Title", "Matte": "Color Matte",
+}
+
+#: Avid's bookkeeping, not settings anyone set.
+_FX_NOISE = re.compile(r"^(Avid|MC AVX|AFX_TRANS_LEN|AFX_GRID|AFX_FG_KEY2|AFX_FG_KEY_SS|AFX_FG_ALPHA)", re.I)
+
+
+def fx_label(name: str) -> str:
+    base = re.sub(r"_v?\d+$", "", name or "").strip()
+    return FX_LABELS.get(base, base or "Effect")
+
+
+def _num(v) -> Optional[float]:
+    if isinstance(v, bool):
+        return None
+    try:
+        return float(v)
+    except Exception:  # noqa: BLE001 - AAFRational and the like
+        try:
+            return float(v.numerator) / float(v.denominator)
+        except Exception:  # noqa: BLE001
+            return None
+
+
+def _fx_params(op) -> tuple[dict, set]:
+    """{name: value} of an effect's settings (the first keyframe's, for a
+    keyframed one), and the names that change over the effect."""
+    vals: dict = {}
+    moving: set = set()
+    for p in getattr(op, "parameters", []) or []:
+        name = getattr(p, "name", "") or ""
+        if _FX_NOISE.match(name):
+            continue
+        try:
+            if _kind(p) == "VaryingValue":
+                pts = [cp.value for cp in p.pointlist]
+                if not pts:
+                    continue
+                vals[name] = pts[0]
+                if len({repr(x) for x in pts}) > 1:
+                    moving.add(name)
+            else:
+                vals[name] = p.value
+        except Exception:  # noqa: BLE001 - a setting it can't read
+            continue
+    return vals, moving
+
+
+def _fmt(x: float) -> str:
+    return f"{x:.0f}" if abs(x - round(x)) < 0.05 else f"{x:.1f}"
+
+
+def _fx_settings(name: str, vals: dict, moving: set) -> Optional[str]:
+    """The settings that matter for an online, in a few words: scale,
+    position, rotation, crop, corner pin, speed, framing. None: an effect
+    that changes nothing (a reframe that leaves the picture as it is)."""
+    def get(suffix: str) -> Optional[float]:
+        for k, v in vals.items():
+            if k.upper().endswith(suffix):
+                n = _num(v)
+                if n is not None:
+                    return n
+        return None
+
+    def on(prefix: str) -> bool:
+        for k, v in vals.items():
+            if k.upper().endswith(prefix + "_ENABLED_U") and v is False:
+                return False
+        return True
+
+    parts: list[str] = []
+    label = fx_label(name)
+    if label == "Reframe":
+        sw = _ratio(vals, "AFX_SPATIAL_SOURCE_WID")
+        fw = _ratio(vals, "AFX_SPATIAL_FRAMING_WID")
+        sx, fx_ = _ratio(vals, "AFX_SPATIAL_SOURCE_POSX"), _ratio(vals, "AFX_SPATIAL_FRAMING_POSX")
+        sy, fy = _ratio(vals, "AFX_SPATIAL_SOURCE_POSY"), _ratio(vals, "AFX_SPATIAL_FRAMING_POSY")
+        sh, fh = _ratio(vals, "AFX_SPATIAL_SOURCE_HEI"), _ratio(vals, "AFX_SPATIAL_FRAMING_HEI")
+        if sw and fw and abs(sw / fw - 1) > 0.005:
+            parts.append(f"Zoom {_fmt(sw / fw * 100)}%")
+        if None not in (sx, fx_, sy, fy, sw, fw, sh, fh):
+            dx, dy = (fx_ + fw / 2) - (sx + sw / 2), (fy + fh / 2) - (sy + sh / 2)
+            if abs(dx) >= 1 or abs(dy) >= 1:
+                parts.append(f"Moved {_fmt(dx)}, {_fmt(dy)} px")
+        sc = get("SCALE_X_U")
+        if sc is not None and abs(sc - 100) > 0.05:
+            parts.append(f"Scale {_fmt(sc)}%")
+        return " · ".join(parts) or None
+    if label in ("Speed", "Timewarp", "Fit to Fill", "Freeze Frame"):
+        r = get("SPEEDRATIO")
+        if any("SPEED" in k.upper() for k in moving):
+            parts.append("Timewarp")
+            moving = {k for k in moving if "SPEED" not in k.upper()}
+        if r is not None:
+            parts.append("Freeze" if r == 0 else f"Reverse {_fmt(-r * 100)}%" if r < 0 else f"{_fmt(r * 100)}%")
+    sx, sy = get("SCALE_X_U"), get("SCALE_Y_U")
+    if (sx is not None or sy is not None) and on("SCALE"):
+        sx = 100.0 if sx is None else sx
+        sy = sx if sy is None else sy
+        if abs(sx - 100) > 0.05 or abs(sy - 100) > 0.05:
+            parts.append(f"Scale {_fmt(sx)}%" if abs(sx - sy) < 0.05 else f"Scale {_fmt(sx)} × {_fmt(sy)}%")
+    px, py = get("POS_X_U"), get("POS_Y_U")
+    if (px or py) and on("POS"):
+        parts.append(f"Position {_fmt(px or 0)}, {_fmt(py or 0)}")
+    rot = [(a, get(f"ROT_{a}_U")) for a in "XYZ"]
+    rot = [(a, r) for a, r in rot if r]
+    if rot and on("ROT"):
+        parts.append("Rotation " + ", ".join(f"{a} {_fmt(r)}°" for a, r in rot))
+    if any(get(f"CROP_{s}_U") for s in ("LEFT", "RIGHT", "TOP", "BOTTOM")):
+        parts.append("Crop")
+    if any(k.upper().endswith("CORNER_PIN_ENABLED_U") and v is True for k, v in vals.items()):
+        parts.append("Corner pin")
+    if moving:
+        parts.append("Keyframed")
+    return " · ".join(parts)
+
+
+def _ratio(vals: dict, stem: str) -> Optional[float]:
+    n, d = _num(vals.get(stem + "_NUM")), _num(vals.get(stem + "_DEN"))
+    if n is None or not d:
+        return None
+    return n / d
+
+
+def _fx_chain(comp) -> list[dict]:
+    """The effects on a piece of a picture track, outermost first, down
+    their first input (as _primary goes): [{"name", "label", "settings",
+    "keyframed"}]. Labels and reframes that leave the picture as it is are
+    left out."""
+    out: list[dict] = []
+    seen = 0
+    while comp is not None and seen < 12:
+        seen += 1
+        k = _kind(comp)
+        if k == "OperationGroup":
+            name = comp.operation.name if comp.operation is not None else "Effect"
+            if name != "SubCap":
+                vals, moving = _fx_params(comp)
+                settings = _fx_settings(name, vals, moving)
+                if not (fx_label(name) == "Reframe" and not settings):
+                    out.append({"name": name, "label": fx_label(name), "settings": settings or "",
+                                "keyframed": bool(moving)})
+            segs = list(comp.segments)
+            comp = segs[0] if segs else None
+        elif k == "Selector":
+            try:
+                comp = comp["Selected"].value
+            except Exception:  # noqa: BLE001
+                comp = None
+        elif k == "Sequence":
+            parts = [c for c in comp.components if _kind(c) not in GAPS and _kind(c) != "Transition"]
+            comp = parts[0] if len(parts) == 1 else None
+        else:
+            comp = None
+    return out
+
+
+def _transitions(data: "EditData", name: str, seq, start: int) -> None:
+    """The transitions on a picture track, as opticals (fork): a dissolve,
+    a Fluid Morph, a fade from or to black where one side is empty."""
+    comps = list(getattr(seq, "components", []) or [])
+    pos = start
+    for i, c in enumerate(comps):
+        k = _kind(c)
+        if k == "Transition":
+            length = int(c.length or 0)
+            try:
+                op = c["OperationGroup"].value
+                opname = op.operation.name if op.operation is not None else "Dissolve"
+            except Exception:  # noqa: BLE001
+                op, opname = None, "Dissolve"
+            before = _kind(comps[i - 1]) if i > 0 else "Filler"
+            after = _kind(comps[i + 1]) if i + 1 < len(comps) else "Filler"
+            label = fx_label(opname)
+            if label == "Dissolve" and before in GAPS:
+                label = "Fade in"
+            elif label == "Dissolve" and after in GAPS:
+                label = "Fade out"
+            clip = ""
+            for nb in (comps[i + 1] if i + 1 < len(comps) else None, comps[i - 1] if i > 0 else None):
+                if nb is not None and _kind(nb) not in GAPS:
+                    sc, _off = _primary(nb, 0, [], [])
+                    if sc is not None and sc.mob is not None:
+                        clip = str(getattr(sc.mob, "name", "") or "")
+                        break
+            data.opticals.append({"track": name, "in": pos - length, "out": pos, "kind": "transition", "clip": clip,
+                                  "fx": [{"name": opname, "label": label, "settings": f"{length}f",
+                                          "keyframed": False}]})
+            pos -= length
+            continue
+        pos += int(c.length or 0)
 
 
 # ── building the cue sheet ──────────────────────────────────────────────────

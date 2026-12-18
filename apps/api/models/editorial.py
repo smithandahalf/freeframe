@@ -44,6 +44,8 @@ class EditImport(Base):
     #: Picture clips with their sources (master clip, tape, source TC), for
     #: VFX pulls. Empty when the AAF had no picture tracks exported.
     picture: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
+    #: Opticals (fork, services/aaf_import EditData.opticals).
+    opticals: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
     #: [{"track": "VFX ID", "text": "DDD_001_010", "in": …, "out": …}]
     shots: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
     #: VFX labels hidden one by one in this cut (fork), by where they start
@@ -86,6 +88,8 @@ class EditImportSnapshot(Base):
     shots: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
     #: The picture clips, as edit_imports.picture: for the picture change list.
     picture: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
+    #: Opticals, as edit_imports.opticals (fork).
+    opticals: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
     #: Frames this cut's picture runs late against its AAF (fork): each cut
     #: keeps its own, so an older one still lines up when looked at again.
     frame_offset: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)

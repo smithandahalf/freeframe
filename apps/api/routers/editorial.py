@@ -241,7 +241,8 @@ def current_from_history(db: Session, asset: Asset) -> bool:
         asset_id=asset.id, project_id=asset.project_id, created_by=snap.created_by,
         file_name=snap.file_name, sequence_name=snap.sequence_name, fps=snap.fps, start_frame=snap.start_frame,
         reels=snap.reels or [], tracks=snap.tracks or [], uses=snap.uses or [], shots=snap.shots or [],
-        picture=snap.picture or [], hidden_shots=[], frame_offset=snap.frame_offset,
+        picture=snap.picture or [], opticals=getattr(snap, "opticals", None) or [],
+        hidden_shots=[], frame_offset=snap.frame_offset,
     )
     db.add(imp)
     db.flush()
@@ -591,6 +592,31 @@ def picture_cut_sources(picture: list, tracks: list, limit: int = 2000) -> list:
     return [[c["src"], c["src_fps"]] if c["src"] is not None else None for c in _picture_cut_list(pic)][:limit]
 
 
+def opticals_view(opticals: list, tracks: list, limit: int = 3000) -> dict:
+    """The opticals list (fork): effects and transitions on the picture
+    tracks that are seen (not muted, not VFX labels), in record order. A
+    reframe most clips share (the show's standard extraction) isn't an
+    optical: it's left out and said once."""
+    shown = {t["name"] for t in tracks or [] if t.get("kind") == "picture" and not t.get("vfx") and not t.get("muted")}
+    rows = [o for o in opticals or [] if not shown or o.get("track") in shown]
+    clips = sum(1 for o in rows if o.get("kind") == "clip") or 1
+    framings: dict = {}
+    for o in rows:
+        for f in o.get("fx") or []:
+            if f.get("label") == "Reframe":
+                framings[f.get("settings") or ""] = framings.get(f.get("settings") or "", 0) + 1
+    standard, count = max(framings.items(), key=lambda kv: kv[1]) if framings else ("", 0)
+    if count < max(20, clips // 4):
+        standard, count = "", 0
+    out = []
+    for o in rows:
+        fx = [f for f in o.get("fx") or [] if not (standard and f.get("label") == "Reframe" and (f.get("settings") or "") == standard)]
+        if fx:
+            out.append({**o, "fx": fx})
+    out.sort(key=lambda o: (int(o["in"]), str(o.get("track"))))
+    return {"rows": out[:limit], "standard_framing": standard or None, "standard_count": count}
+
+
 def _picture_cut_list(pic: list) -> list[dict]:
     from ..services.conform import _identity, visible
 
@@ -617,6 +643,7 @@ def _summary(imp: Optional[EditImport]) -> Optional[dict]:
         "cut_clips": picture_cut_names(getattr(imp, "picture", None) or [], imp.tracks or []),
         "cut_src": picture_cut_sources(getattr(imp, "picture", None) or [], imp.tracks or []),
         "picture_fx": picture_fx(getattr(imp, "picture", None) or [], imp.tracks or []),
+        "opticals": opticals_view(getattr(imp, "opticals", None) or [], imp.tracks or []),
         "file_name": imp.file_name,
         "sequence_name": imp.sequence_name,
         "fps": imp.fps,
@@ -850,6 +877,7 @@ async def import_aaf(
     imp.tracks = tracks
     imp.uses = data.uses
     imp.picture = data.picture
+    imp.opticals = getattr(data, "opticals", None) or []
     imp.shots = data.shots
     imp.hidden_shots = carry_hidden(old_shots, old_hidden, data.shots or [], edit, int(data.fps or 24))
     # A new export may sit differently: check the picture again.
@@ -868,6 +896,7 @@ async def import_aaf(
         last.file_name, last.sequence_name, last.fps, last.start_frame = imp.file_name, imp.sequence_name, imp.fps, imp.start_frame
         last.reels, last.tracks, last.uses, last.shots = imp.reels, tracks, imp.uses, imp.shots
         last.picture = imp.picture
+        last.opticals = imp.opticals
         last.frame_offset = None  # checked again, as on the import
         last.created_by = current_user.id
     else:
@@ -875,6 +904,7 @@ async def import_aaf(
             project_id=asset.project_id, asset_id=asset.id, version_id=version_id,
             file_name=imp.file_name, sequence_name=imp.sequence_name, fps=imp.fps, start_frame=imp.start_frame,
             reels=imp.reels, tracks=tracks, uses=imp.uses, shots=imp.shots, picture=imp.picture,
+            opticals=imp.opticals,
             created_by=current_user.id, imported_at=now,
         ))
     db.flush()
@@ -902,6 +932,7 @@ def _import_older(db: Session, asset: Asset, imp, data, tracks: list, version_id
         file_name=(file_name or "edit.aaf")[:500],
         sequence_name=data.sequence_name[:500], fps=data.fps, start_frame=data.start_frame,
         reels=data.reels, tracks=tracks, uses=data.uses, shots=data.shots, picture=data.picture,
+        opticals=getattr(data, "opticals", None) or [],
     )
     if replaced:
         for k, val in fields.items():
@@ -1511,6 +1542,7 @@ def _snap_import(snap: EditImportSnapshot) -> dict:
         "cut_clips": picture_cut_names(getattr(snap, "picture", None) or [], snap.tracks or []),
         "cut_src": picture_cut_sources(getattr(snap, "picture", None) or [], snap.tracks or []),
         "picture_fx": picture_fx(getattr(snap, "picture", None) or [], snap.tracks or []),
+        "opticals": opticals_view(getattr(snap, "opticals", None) or [], snap.tracks or []),
         "file_name": snap.file_name, "sequence_name": snap.sequence_name, "fps": snap.fps,
         "start_frame": snap.start_frame, "reels": snap.reels or [], "tracks": snap.tracks or [],
         "shot_count": len(snap.shots or []),
