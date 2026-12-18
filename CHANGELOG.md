@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (change map)
+
+- **Click a change** on the map to pick it and play from the frame you clicked, in both cuts. The zoomed view stays where it is. **Double-click** plays from the change's start with its lead-in and centres the view on it, which is what a single click used to do. A row in the change list still plays from the change's start.
+- **Scrolling sideways** on a zoomed map (trackpad, or Shift-scroll) moves it along the cut, like dragging the strip under it.
+
 ### Changed (Cut list and the quick look)
 
 - **Cut list follows the playhead.** Wherever the player goes, played, clicked or dragged on the bar, the cut it's in is lit on the bar and in the list, and the list scrolls to it. Clicking on the bar plays from the point you clicked, not the cut's first frame.

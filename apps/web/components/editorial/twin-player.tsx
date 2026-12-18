@@ -38,7 +38,7 @@ export type RecRange = { in: number; out: number } | null
 export interface TwinHandle {
   /** Jump each side to its record frame (null: leave that side), pre-rolled,
    *  and mark the change's stretch on each side's bar (fork). */
-  go: (oldRec: number | null, newRec: number | null, play?: boolean, ranges?: { old: RecRange; new: RecRange }) => void
+  go: (oldRec: number | null, newRec: number | null, play?: boolean, ranges?: { old: RecRange; new: RecRange }, exact?: boolean) => void
   /** Put each side on its record frame, paused, with no pre-roll (fork):
    *  scrubbing the change map. */
   scrub: (oldRec: number | null, newRec: number | null) => void
@@ -337,15 +337,17 @@ export const TwinPlayer = React.forwardRef<
   const toT = (s: TwinSide, rec: number) => Math.max(0, (rec - s.startFrame + s.frameOffset) / (s.fps || 24) - preroll)
 
   React.useImperativeHandle(ref, () => ({
-    go: (oldRec, newRec, start = true, r) => {
+    go: (oldRec, newRec, start = true, r, exact = false) => {
       setAb(null)
       if (r) {
         setRanges(r)
         setPadded(true)
       }
       const [va, vb] = [a.current?.video(), b.current?.video()]
-      if (va && oldRec != null) va.currentTime = toT(from, oldRec)
-      if (vb && newRec != null) vb.currentTime = toT(to, newRec)
+      // Exact (fork): the frame clicked, with no lead-in.
+      const at = (s: TwinSide, rec: number) => (exact ? secOf(s, rec) + 0.5 / (s.fps || 24) : toT(s, rec))
+      if (va && oldRec != null) va.currentTime = at(from, oldRec)
+      if (vb && newRec != null) vb.currentTime = at(to, newRec)
       play(start)
     },
     mark: (r) => {
