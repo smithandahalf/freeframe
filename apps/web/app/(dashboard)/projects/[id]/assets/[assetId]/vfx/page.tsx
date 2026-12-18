@@ -6,6 +6,7 @@
  * kept per shot ID for the whole project, so a shot recut in two places, or
  * carried into the next cut, keeps them.
  */
+import { InfoTip } from '@/components/ui/info-tip'
 import { ShareAsLink } from '@/components/editorial/share-as-link'
 import * as React from 'react'
 import { CutBadge } from '@/components/editorial/cut-badge'
@@ -461,6 +462,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
             </ToolbarMenu>
           )}
           {imp && (
+            <InfoTip label="About this tool">Every VFX ID (SubCap) on the tracks you pick, where it&apos;s cut in, with its handles. Details belong to the shot ID: every place it&apos;s cut in shows them, and so will the next cut&apos;s import. Hidden shots stay out of the viewer&apos;s VFX tab and the CSV.</InfoTip>
             <ToolbarMenu label="Share & export" icon={<Share2 className="h-3.5 w-3.5" />}>
               {(role === 'owner' || role === 'editor') && (
                 <ShareAsLink projectId={projectId} assetId={assetId} cutName={asset?.name} tab="include_vfx" />
@@ -671,12 +673,6 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
               </tbody>
             </table>
           </div>
-        )}
-        {imp && (
-          <p className="mt-3 text-xs text-text-tertiary print:hidden">
-            Details belong to the shot ID: every place it&apos;s cut in shows them, and so will the next cut&apos;s import.
-            Hidden shots stay out of the viewer&apos;s VFX tab and the CSV.
-          </p>
         )}
       </div>
       {previewShot && imp && (

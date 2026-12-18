@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (explanations)
+
+- The explanations at the top of the tools moved into an **ⓘ** beside Share & export. It opens on hover, or on a tap on a phone, and gives the room back to the tool. This covers Picture changes, VFX, Music cue sheet, Continuity, ADR, Cut list and Transcript; the ones that had no explanation now have one.
+
 ### Added (Cut list)
 
 - **Timeline:** a tall bar under the Cut list's player.

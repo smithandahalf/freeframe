@@ -9,6 +9,7 @@
  * picture cuts there; the quick look (⤢) shows the frames either side and
  * nudges the sync a frame either way for every tracker.
  */
+import { InfoTip } from '@/components/ui/info-tip'
 import { ShareAsLink } from '@/components/editorial/share-as-link'
 import * as React from 'react'
 import Link from 'next/link'
@@ -180,6 +181,7 @@ export default function SyncPage({ params }: { params: Promise<{ id: string; ass
             />
             {canEdit && !cutId && (
               <div className="ml-auto">
+                <InfoTip label="About this tool">Every picture cut in the AAF, where it plays in the video. On a cut, the new shot should be on screen: if it&apos;s a frame early or late, the picture sync is off, which the check above finds and fixes for every tool. Dissolves and fades show on the timeline.</InfoTip>
                 <ToolbarMenu label="Share & export" icon={<Share2 className="h-3.5 w-3.5" />}>
                   <ShareAsLink projectId={projectId} assetId={assetId} cutName={asset?.name} tab="include_cutlist" />
                 </ToolbarMenu>
