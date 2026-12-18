@@ -20,6 +20,8 @@ type AafStatus = {
   stale?: boolean
   events?: number
   tracks?: number
+  dissolves?: number
+  dissolves_cut?: number
 }
 
 const REELS = [
@@ -116,10 +118,15 @@ export function TurnoverExport({ assetId }: { assetId: string }) {
             Make it again
           </button>
         )}
+        {aaf.state === 'done' && !aaf.stale && !!aaf.dissolves_cut && (
+          <p className="px-2 text-[11px] text-amber-300">
+            {aaf.dissolves_cut} {aaf.dissolves_cut === 1 ? 'dissolve became a cut' : 'dissolves became cuts'}: collapsing put the two clips on different tracks.
+          </p>
+        )}
         {(error || (aaf.state === 'error' && aaf.error)) && <p className="px-2 text-[11px] text-status-error">{error || aaf.error}</p>}
         <p className="px-2 text-[11px] leading-snug text-text-tertiary">
           V1 is the picture wherever one shot fills the frame. Keys, AniMattes, split screens and effects over the tracks below keep their tracks
-          as cut. VFX comps go on the top track, with their plates underneath. Dissolves become cuts in the AAF; the EDLs keep them.
+          as cut. VFX comps go on the top track, with their plates underneath. Dissolves, Fluid Morphs and fades are kept.
         </p>
       </div>
     </div>

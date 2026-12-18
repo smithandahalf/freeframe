@@ -318,7 +318,8 @@ def readme(lay: dict, title: str, reel: Optional[str] = None) -> str:
         f"Stretches where layers make the picture ({lay['layered']} of them: keys, AniMattes, split screens,\n"
         "superimposes, effects over the tracks below) keep their tracks as cut, V1 up.\n"
         + (f"{vfx} has the VFX comps already cut in ({lay['comps']}), above the plates they were made from.\n" if vfx else "")
-        + "Picture only. Dissolves become cuts in the AAF (the EDLs keep them); a timewarp cut into is worth a look.\n"
+        + "Picture only. Dissolves, Fluid Morphs and fades are kept, except where collapsing put the two clips on\n"
+          "different tracks: those become cuts. A timewarp cut into is worth a look.\n"
         + (f"\nOne CMX3600 EDL per track. Reel names: {reel} names.\n"
            "Effects, clip names and source files are in the comments (* lines); speed changes are M2 lines.\n" if reel else "")
     )
