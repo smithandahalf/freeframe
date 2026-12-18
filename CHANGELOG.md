@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (transcript)
+
+- **Click anywhere on a line,** not just its words, in the viewer's transcript tab and the Transcript tool. One click lights that line alone (letting go of any others) and holds the picture on it, paused. A **double-click** plays from it. Shift-click still takes a run, and ⌘-click adds or drops one.
+- The speaker's arrow sits right beside the name, with the "?" for a best guess beside it, instead of far off to the right.
+
 ### Added (the same keys in every tool)
 
 - **One set of keys across the tools**, modelled on Avid: VFX, Music, Continuity, ADR, Changes, Cut list and Transcript.
