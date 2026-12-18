@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed (path bar)
 
 - The path in the top-left corner starts with the project's name, without "Projects ›" in front. **Home** in the rail is the way back to the projects. The projects page itself is still titled Projects.
+### Changed (change map)
+
+- **Click a change** on the map to pick it and play from the frame you clicked, in both cuts. The zoomed view stays where it is. **Double-click** plays from the change's start with its lead-in and centres the view on it, which is what a single click used to do. A row in the change list still plays from the change's start.
+- **Scrolling sideways** on a zoomed map (trackpad, or Shift-scroll) moves it along the cut, like dragging the strip under it.
 
 ### Changed (Cut list and the quick look)
 

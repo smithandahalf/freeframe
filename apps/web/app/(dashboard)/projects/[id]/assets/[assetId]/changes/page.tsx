@@ -52,16 +52,16 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
     assetId: c.asset_id, versionId: c.version_id, label: cutLabel(c).title,
     fps: c.fps || 24, startFrame: c.start_frame || 0, frameOffset: c.frame_offset ?? 0,
   })
-  const show = (c: DiffChange, n: number, start = true) => {
+  const show = (c: DiffChange, n: number, start = true, at?: { old: number | null; new: number | null }) => {
     setPlayingAt(n)
     const newRec = c.new?.rec_in ?? c.at
     const oldRec = c.old?.rec_in ?? c.at - (c.shift || 0)
     // What changed, in each cut (fork): the event's own stretch where it is
     // in that cut, else the place it was added or taken out.
-    twin.current?.go(oldRec, newRec, start, {
+    twin.current?.go(at?.old ?? oldRec, at?.new ?? newRec, start, {
       old: c.old ? { in: c.old.rec_in, out: c.old.rec_out } : { in: oldRec, out: oldRec },
       new: c.new ? { in: c.new.rec_in, out: c.new.rec_out } : { in: newRec, out: newRec },
-    })
+    }, !!at)
     requestAnimationFrame(() => document.querySelector(`[data-change-row="${n}"]`)?.scrollIntoView({ block: 'nearest' }))
   }
   // How tall the sticky players are, for the table's header to sit under.
@@ -236,6 +236,7 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
                   data={data}
                   shown={shown}
                   picked={playingAt ? changes[playingAt - 1] ?? null : null}
+                  onPickAt={(c, at) => show(c, changes.indexOf(c) + 1, true, at)}
                   onPick={(c) => {
                     const n = changes.indexOf(c) + 1
                     show(c, n)
