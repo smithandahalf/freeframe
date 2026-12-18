@@ -112,3 +112,17 @@ def test_label_track_is_the_one_with_shot_ids():
 def test_stacked_video_tracks_gaps():
     """Avid's stacked video tracks: 'show the layer below' pieces are gaps."""
     assert "ScopeReference" in aaf.GAPS and "Filler" in aaf.GAPS
+
+
+def test_cues_carry_their_pieces_only_when_the_music_offset_is_known():
+    """Fork: newly imported music knows which part of the song each piece
+    plays; the cue keeps its pieces for matching (the cue sheet rebuild
+    leaves them out of the stored row)."""
+    uses = [
+        {"track": "MX", "source": "A.wav", "in": 0, "out": 50, "src_in": 100},
+        {"track": "MX", "source": "A.wav", "in": 50, "out": 80, "src_in": 400},
+    ]
+    cues = aaf.build_cues(uses, [], ["MX"])
+    assert cues[0]["segs"] == [[0, 50, 100], [50, 80, 400]]
+    uses[1].pop("src_in")
+    assert "segs" not in aaf.build_cues(uses, [], ["MX"])[0]

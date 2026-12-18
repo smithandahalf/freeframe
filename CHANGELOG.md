@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Cue notes follow their cue to a new cut:** usage, scene and notes typed on a cue carry over to the cue it became, matched like the change badges (where it sits, traced through the picture edit, and which part of the music it plays), not by counting uses. A cut that drops one use of a song no longer moves the notes along onto the wrong cues. Hidden VFX labels follow the same way.
+- **Picture edit worked out at import:** the edit between a cut and the one it's compared with is worked out in the background after an import (or a change of Compare with…) and kept on the cut, so the music and VFX trackers open without waiting for it.
+
+### Fixed
+
+- **AAF import after #317:** importing a cut failed while making its cue sheet (a field kept for matching cuts was passed to the database).
+
 ### Fixed
 
 - **Music cue sheet changes per cue:** each use of a piece of music is paired with the use it came from in the cut before, not counted in order. Where it sits is traced back through the picture edit, and which part of the song it plays is compared (newly imported cuts record it). A cue removed from the middle no longer pushes the rest out of line. A cue cut differently inside at the same length shows **Re-edited**; a pairing that fit about as well another way is marked **?** and counted as "to check"; and editors can pick which old use a cue came from by hand, next to its badge. VFX shot IDs used more than once are matched the same way.

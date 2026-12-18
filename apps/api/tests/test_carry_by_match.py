@@ -1,0 +1,46 @@
+"""A new cut (fork): what was typed on a cue, and hidden VFX labels, follow
+each to what it became, matched as the changes are, not by counting uses."""
+from types import SimpleNamespace
+
+import apps.api.routers.editorial as ed
+
+
+def _row(rin, rout, note, name="Song"):
+    return SimpleNamespace(source_name=name, record_in=rin, record_out=rout, cue_number="", notes=note)
+
+
+def _cue(rin, rout, name="Song"):
+    return {"source_name": name, "record_in": rin, "record_out": rout}
+
+
+def test_notes_stay_with_their_cue_when_a_use_in_the_middle_goes():
+    olds = [_row(0, 100, "main title"), _row(500, 600, "bar scene"), _row(900, 1000, "end credits")]
+    # The bar scene cut out: everything after it pulled up 300 frames.
+    cues = [_cue(0, 100), _cue(600, 700)]
+    sync = [[0, 400, 0], [400, 1000, 700]]
+    got = ed._cues_came_from(olds, cues, {"cues": [], "sync": sync}, 24)
+    assert [g.notes if g else None for g in got] == ["main title", "end credits"]
+
+
+def test_the_same_cut_again_keeps_every_note_in_place():
+    olds = [_row(0, 100, "a"), _row(500, 600, "b")]
+    got = ed._cues_came_from(olds, [_cue(0, 100), _cue(500, 600)], None, 24)
+    assert [g.notes for g in got] == ["a", "b"]
+
+
+def test_a_new_use_starts_empty():
+    olds = [_row(0, 100, "a")]
+    got = ed._cues_came_from(olds, [_cue(0, 100), _cue(5000, 5100)], None, 24)
+    assert got[0].notes == "a" and got[1] is None
+
+
+def _label(sid, a, b):
+    return {"track": "VFX", "text": sid, "in": a, "out": b}
+
+
+def test_a_hidden_vfx_label_stays_hidden_where_it_moved():
+    old = [_label("DDD_010", 0, 50), _label("DDD_010", 500, 550), _label("DDD_010", 900, 950)]
+    new = [_label("DDD_010", 0, 50), _label("DDD_010", 600, 650)]
+    sync = [[0, 400, 0], [400, 1000, 700]]
+    # The third place was hidden; the second was cut out.
+    assert ed.carry_hidden(old, [900], new, sync, 24) == [600]

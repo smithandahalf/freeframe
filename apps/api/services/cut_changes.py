@@ -129,7 +129,7 @@ def _score(n: dict, o: dict, back: _Back, fps: int) -> tuple[float, bool]:
 
 
 def match(previous: list[dict], current: list[dict], key: str, sync: list | None = None,
-          fps: int = 24, pairs: dict | None = None) -> dict:
+          fps: int = 24, pairs: dict | None = None, everything: bool = False) -> dict:
     """{"items": {"name@record_in": {"kind", "delta", "from"?, "unsure"?}},
         "removed": [{"name", "frames", "record_in"}], "unchanged": n,
         "per_use": True, "matched": {"name@record_in": old "name@record_in" | None}}
@@ -195,7 +195,7 @@ def match(previous: list[dict], current: list[dict], key: str, sync: list | None
                         unsure.add(ni)
                     elif oj == oi and nj != ni and _len(news[nj]) != _len(news[ni]):
                         unsure.add(ni)
-        repeated = len(olds) > 1 or len(news) > 1
+        repeated = len(olds) > 1 or len(news) > 1 or everything
         if repeated and olds:
             olds_out[name] = [{"key": use_key(o, key), "record_in": int(o["record_in"]), "frames": _len(o),
                                **({"cue": o["cue_number"]} if o.get("cue_number") else {})} for o in olds]
@@ -230,3 +230,11 @@ def match(previous: list[dict], current: list[dict], key: str, sync: list | None
                                 **({"cue": o["cue_number"]} if o.get("cue_number") else {})})
     return {"items": items, "removed": removed, "unchanged": unchanged, "per_use": True,
             "matched": matched, "olds": olds_out, "hand": hand}
+
+
+def pair_uses(previous: list[dict], current: list[dict], key: str, sync: list | None = None,
+              fps: int = 24) -> dict[str, str | None]:
+    """Each use in the new cut ("name@record in") and the old use it came
+    from, or None when it's new (fork): for carrying what was typed on a
+    cue, or a hidden mark, over to a new cut."""
+    return match(previous, current, key, sync=sync, fps=fps, everything=True)["matched"]
