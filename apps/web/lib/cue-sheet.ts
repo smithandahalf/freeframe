@@ -230,6 +230,8 @@ export interface VfxPlates {
     tape: string
     speed: number | null
     effects: string[]
+    /** The comp itself, cut in for the shot (fork). */
+    comp?: boolean
   }[]
 }
 
