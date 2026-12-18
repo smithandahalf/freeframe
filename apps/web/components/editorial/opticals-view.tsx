@@ -85,14 +85,18 @@ export function OpticalsView({ projectId, assetId, switcher }: { projectId: stri
       kind: 'vfx' as const,
       clip: v.shot_id,
       fx: v.clips.map((c) => {
-        const own = all.find((o) => o.kind === 'clip' && o.track === c.track && o.clip === c.clip && o.in < c.out && o.out > c.in)
+        // A comp warped over the picture below is an effect piece named
+        // after it; a plain one, a clip.
+        const own = all.find(
+          (o) => (o.kind === 'clip' || (c.comp && o.kind === 'effect')) && o.track === c.track && o.clip === c.clip && o.in < c.out && o.out > c.in,
+        )
         if (own) folded.add(own)
         const effects = own
           ? own.fx.map((f) => [f.label, f.settings].filter(Boolean).join(' '))
           : c.effects.map((e) => e.replace(/_v?\d+$/, ''))
         return {
           name: c.clip,
-          label: `${c.track} · ${c.clip || 'Clip'}`,
+          label: `${c.track} · ${c.clip || 'Clip'}${c.comp ? ' (comp)' : ''}`,
           settings: [
             c.src !== null && c.src_fps ? `${timecode(c.src, Math.round(c.src_fps))}–${timecode(c.src_out ?? c.src, Math.round(c.src_fps))}` : '',
             c.speed ? `${Math.round(c.speed * 100)}%` : '',

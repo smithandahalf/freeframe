@@ -652,6 +652,11 @@ def vfx_plates(picture: list, shots: list, tracks: list, hidden: list | None = N
                 r[1], r[2] = min(r[1], sa), max(r[2], sb)
                 if not (x.get("over") or _layers_through(fx_of.get((x["track"], int(x["in"]))) or [])):
                     break  # fills the frame: nothing under it is seen
+        # The comps cut in for the shot, first (fork): with their own
+        # effects, a resize or a warp on the comp is an optical too.
+        for p in rows:
+            if (p["track"], int(p["in"])) in comp_keys and int(p["in"]) < b and int(p["out"]) > a:
+                used.setdefault(id(p), [p, max(a, int(p["in"])), min(b, int(p["out"]))])
         clips = []
         for p, pa, pb in used.values():
             src = _src_at(p, pa, fps)
@@ -661,8 +666,9 @@ def vfx_plates(picture: list, shots: list, tracks: list, hidden: list | None = N
                           "src_out": round(src_end) if src_end is not None else None,
                           "src_fps": p.get("src_fps") or None, "tape": p.get("tape") or "",
                           "speed": p.get("speed") if p.get("speed") not in (None, 1, 1.0) else None,
-                          "effects": [e for e in (p.get("effects") or []) if e != "SpatialAdapter"][:4]})
-        clips.sort(key=lambda c: (-_layer(c["track"]), c["in"]))
+                          "effects": [e for e in (p.get("effects") or []) if e != "SpatialAdapter"][:4],
+                          **({"comp": True} if (p["track"], int(p["in"])) in comp_keys else {})})
+        clips.sort(key=lambda c: (not c.get("comp"), -_layer(c["track"]), c["in"]))
         out.append({"shot_id": sid, "in": a, "out": b, "clips": clips[:24]})
         if len(out) >= limit:
             break

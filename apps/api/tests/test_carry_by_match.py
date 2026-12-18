@@ -154,8 +154,9 @@ def test_plates_are_what_the_comp_is_made_of_not_everything_below():
     ]
     shots = [{"track": "V4", "text": "SH_010", "in": 0, "out": 100}]
     got = ed.vfx_plates(picture, shots, tracks)
-    assert [c["clip"] for c in got[0]["clips"]] == ["PLATE"]
+    assert [c["clip"] for c in got[0]["clips"]] == ["SH_010_comp_v001", "PLATE"]
+    assert got[0]["clips"][0]["comp"] is True
     keyed = [{"track": "V2", "in": 0, "out": 100, "kind": "clip", "clip": "PLATE",
               "fx": [{"label": "AniMatte", "settings": "", "keyframed": False}]}]
     got = ed.vfx_plates(picture, shots, tracks, opticals=keyed)
-    assert [c["clip"] for c in got[0]["clips"]] == ["PLATE", "UNDER"]
+    assert [c["clip"] for c in got[0]["clips"]] == ["SH_010_comp_v001", "PLATE", "UNDER"]
