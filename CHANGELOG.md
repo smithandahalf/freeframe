@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Turnover exports from the Cut list:** in Share & export, the cut's picture collapsed the way it goes out with a turnover. V1 is the picture wherever one shot fills the frame; stretches where layers make the picture (keys, AniMattes, split screens, superimposes, effects over the tracks below) keep their tracks as cut; VFX comps go on the top track with their plates underneath. Picture only.
+  - **Multitrack EDL:** one CMX3600 EDL per track, zipped, with dissolves, fades and speed changes; clip names, source files and each clip's effects and settings as comments. Pick the reel names on export (tape or camera roll, clip name or source file), and cut them to 8 characters if you need strict CMX3600.
+  - **Collapsed AAF for Avid:** a new sequence made from the AAF the cut was imported from, so the clips relink to the same master clips and keep their effects, titles and keys. Made in the background (a few minutes for a feature), then downloaded from the same menu. Dissolves become cuts in the AAF. Needs the cut's AAF to have been kept (imported again since that update).
+
 ### Fixed
 
 - **Titles, credits and keyed clips in the Cut list:** a title cut in over a shot ("Three Months Later"), the end crawl, credit cards and comps laid over the tracks below by a key or a 3D warp were taken as part of the shot under them, because the import only looked at an effect's first input (the picture below). It now finds the clip in the effect's other input, so each is its own row, named as in the bin; on one cut that's 64 clips that weren't seen before, VFX comps among them. VFX pulls, the conform check, picture sync and the picture change list still go by the shots underneath. Import the AAF again to see them.

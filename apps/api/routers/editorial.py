@@ -2465,3 +2465,83 @@ def download_current_aaf(
     from ..services import s3_service
 
     return {"url": s3_service.generate_presigned_get_url(key, expires_in=900, download_filename=imp.file_name or "edit.aaf")}
+
+
+
+# ── turnover: the picture collapsed, as EDLs or an AAF (fork) ───────────────
+
+def _turnover_layout(imp: EditImport) -> dict:
+    from ..services import turnover
+
+    return turnover.layout(imp.picture or [], getattr(imp, "opticals", None) or [], imp.tracks or [],
+                           imp.shots or [], int(imp.fps or 24))
+
+
+@router.get("/assets/{asset_id}/turnover/edl")
+def turnover_edl(
+    asset_id: uuid.UUID,
+    reel: str = "tape",
+    short: bool = False,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """The cut's picture collapsed for a turnover, one CMX3600 EDL per video
+    track, zipped (fork). `reel`: tape (tape or camera roll), clip or file
+    names; `short`: reel names cut to 8 characters."""
+    from fastapi.responses import Response
+
+    from ..services import turnover
+
+    if reel not in ("tape", "clip", "file"):
+        raise HTTPException(status_code=400, detail="Reel names: tape, clip or file")
+    asset = _asset(db, asset_id, current_user)
+    imp = db.query(EditImport).filter(EditImport.asset_id == asset.id).first()
+    if imp is None or not imp.picture:
+        raise HTTPException(status_code=404, detail="Import an AAF with picture tracks first")
+    title = imp.sequence_name or asset.name or "Turnover"
+    body = turnover.edl_zip(_turnover_layout(imp), title, reel, short)
+    safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", title).strip("_") or "Turnover"
+    return Response(body, media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="{safe}_turnover_EDLs.zip"'})
+
+
+@router.post("/assets/{asset_id}/turnover/aaf")
+def start_turnover_aaf(
+    asset_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Make the turnover AAF in the background (fork): reading and writing a
+    feature's AAF takes a few minutes."""
+    from ..services import turnover
+    from ..tasks.celery_app import send_task_safe
+    from ..tasks.conform_tasks import turnover_aaf
+
+    asset = _asset(db, asset_id, current_user)
+    imp = db.query(EditImport).filter(EditImport.asset_id == asset.id).first()
+    if imp is None or not getattr(imp, "aaf_key", None):
+        raise HTTPException(status_code=400, detail="This cut's AAF wasn't kept: import it again to make the turnover AAF")
+    turnover.set_aaf_status(asset.id, state="queued")
+    send_task_safe(turnover_aaf, str(asset.id))
+    return turnover.aaf_status(asset.id)
+
+
+@router.get("/assets/{asset_id}/turnover/aaf")
+def turnover_aaf_status(
+    asset_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Where the turnover AAF is (fork): {state, url when done}. A turnover
+    made from an AAF that has since been replaced is said to be out of date."""
+    from ..services import s3_service, turnover
+
+    asset = _asset(db, asset_id, current_user)
+    st = turnover.aaf_status(asset.id)
+    if st.get("state") == "done" and st.get("key"):
+        imp = db.query(EditImport).filter(EditImport.asset_id == asset.id).first()
+        st["stale"] = getattr(imp, "aaf_key", None) != st.get("aaf_key")
+        st["url"] = s3_service.generate_presigned_get_url(st["key"], expires_in=900, download_filename=st.get("file") or "Turnover.aaf")
+    st.pop("key", None)
+    st.pop("aaf_key", None)
+    return st

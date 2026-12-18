@@ -116,6 +116,7 @@ celery_app.conf.update(
         "conform.picture_check": {"queue": "maintenance"},
         "conform.picture_sync": {"queue": "maintenance"},
         "conform.picture_edit": {"queue": "maintenance"},
+        "conform.turnover_aaf": {"queue": "maintenance"},
         "conform.picture_sync_unchecked": {"queue": "maintenance"},
         "conform.repair_downloads": {"queue": "maintenance"},
         "continuity.sheet": {"queue": "maintenance"},

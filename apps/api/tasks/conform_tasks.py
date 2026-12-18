@@ -705,3 +705,50 @@ def picture_edit(snapshot_id: str) -> None:
         log.info("Picture edit for %s: %s", snapshot_id, exc)
     finally:
         db.close()
+
+
+@celery_app.task(name="conform.turnover_aaf")
+def turnover_aaf(asset_id: str) -> None:
+    """The turnover AAF of a cut (fork, services/turnover_aaf), from the AAF
+    it was imported from, kept in storage for a day's download."""
+    import tempfile
+
+    from ..config import settings
+    from ..database import SessionLocal
+    from ..models.editorial import EditImport
+    from ..services import turnover, turnover_aaf as ta
+    from ..services.s3_service import get_s3_client
+
+    db = SessionLocal()
+    src = out = None
+    try:
+        imp = db.query(EditImport).filter(EditImport.asset_id == uuid.UUID(asset_id)).first()
+        if imp is None or not getattr(imp, "aaf_key", None):
+            turnover.set_aaf_status(asset_id, state="error", error="This cut's AAF wasn't kept: import it again")
+            return
+        turnover.set_aaf_status(asset_id, state="running")
+        s3 = get_s3_client()
+        fd, src = tempfile.mkstemp(suffix=".aaf")
+        os.close(fd)
+        s3.download_file(settings.s3_bucket, imp.aaf_key, src)
+        lay = turnover.layout(imp.picture or [], getattr(imp, "opticals", None) or [], imp.tracks or [],
+                              imp.shots or [], int(imp.fps or 24))
+        fd, out = tempfile.mkstemp(suffix=".aaf")
+        os.close(fd)
+        os.unlink(out)
+        info = ta.export(src, out, lay)
+        name = (imp.sequence_name or "Turnover").replace("/", "_")[:120]
+        key = f"turnover/{asset_id}/{uuid.uuid4()}/{name}_TURNOVER.aaf"
+        s3.upload_file(out, settings.s3_bucket, key, ExtraArgs={"ContentType": "application/octet-stream"})
+        turnover.set_aaf_status(asset_id, state="done", key=key, file=f"{name} TURNOVER.aaf", aaf_key=imp.aaf_key, **info)
+    except Exception as exc:  # noqa: BLE001
+        log.exception("Turnover AAF for %s", asset_id)
+        turnover.set_aaf_status(asset_id, state="error", error=f"Couldn't make the AAF: {exc}"[:300])
+    finally:
+        for p in (src, out):
+            if p:
+                try:
+                    os.unlink(p)
+                except OSError:
+                    pass
+        db.close()
