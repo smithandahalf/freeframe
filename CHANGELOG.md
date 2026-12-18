@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added (tool tabs)
 
 - **Tabs across the top of every tool:** VFX · Music · Continuity · ADR · Changes · Cut list · Transcript · Conform, for the cut you're in. Switching keeps the cut, and an older cut from the history where the tool can show one, without going back through the Tools menu.
+### Changed (quick look)
+
+- The quick look's bars follow the same rule as every other player: click or drag while it's playing and it plays on from where you let go; paused, it stays paused there. It used to always stop. This is the first part of one shared player for every tool (hooks/use-scrub).
 
 ### Added (Cut list)
 
