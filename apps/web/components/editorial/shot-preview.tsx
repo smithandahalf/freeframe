@@ -172,8 +172,12 @@ export function ShotPreview({
   const coverRef = React.useRef<HTMLDivElement>(null)
   // When the last frame was reported (or play began): see the clock fallback.
   const lastFrameRef = React.useRef(0)
+  // When the cover went on (0: off), for the watchdog below.
+  const coveredSince = React.useRef(0)
   const cover = React.useCallback((on: boolean) => {
     if (coverRef.current) coverRef.current.style.opacity = on ? '1' : '0'
+    if (!on) coveredSince.current = 0
+    else if (!coveredSince.current) coveredSince.current = performance.now()
   }, [])
   const begin = React.useCallback(() => {
     const v = videoRef.current
@@ -255,6 +259,15 @@ export function ShotPreview({
             v.currentTime = Math.max(0, stop - 0.04)
           }
         }
+      }
+      // Never stuck black (fork): the cover only hides a frame or two either
+      // side of the shot. Up for over a second with the video showing the
+      // shot (or not moving at all), it comes off, whatever the frame
+      // reports say. The Mac app's WebKit could leave it up for good.
+      if (coveredSince.current && performance.now() - coveredSince.current > 1000 && !v.seeking && v.readyState >= 2) {
+        const s = shotRef.current
+        const inside = v.currentTime >= s.start - padRef.current - 0.1 && v.currentTime <= s.end + padRef.current + 0.1
+        if (inside || v.paused) cover(false)
       }
       setTime(v.currentTime)
       raf = requestAnimationFrame(tick)
