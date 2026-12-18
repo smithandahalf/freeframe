@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (quick look)
+
+- The quick look's bars follow the same rule as every other player: click or drag while it's playing and it plays on from where you let go; paused, it stays paused there. It used to always stop. This is the first part of one shared player for every tool (hooks/use-scrub).
+
 ### Added (Cut list)
 
 - **Timeline:** a tall bar under the Cut list's player.
