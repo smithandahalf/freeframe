@@ -8,7 +8,7 @@
  */
 import * as React from 'react'
 import Link from 'next/link'
-import { usePathname, useSearchParams } from 'next/navigation'
+import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { cn } from '@/lib/utils'
 
 export const TOOL_TABS = [
@@ -26,6 +26,28 @@ export function ToolTabs({ projectId, assetId }: { projectId: string; assetId: s
   const pathname = usePathname()
   const cut = useSearchParams().get('cut')
   const here = pathname.split('/').pop() ?? ''
+  const router = useRouter()
+  const hrefOf = (t: (typeof TOOL_TABS)[number]) => `/projects/${projectId}/assets/${assetId}/${t.seg}${cut && t.history ? `?cut=${cut}` : ''}`
+  // ⌥1–8 (fork): the tabs in order. By the key's place (Digit1…), since ⌥
+  // changes the character it types on a Mac.
+  const go = React.useRef<(i: number) => void>(() => {})
+  React.useEffect(() => {
+    go.current = (i) => {
+      const t = TOOL_TABS[i]
+      if (t) router.push(hrefOf(t))
+    }
+  })
+  React.useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.altKey || e.metaKey || e.ctrlKey) return
+      const m = /^Digit([1-8])$/.exec(e.code)
+      if (!m) return
+      e.preventDefault()
+      go.current(Number(m[1]) - 1)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
   return (
     <nav
       aria-label="Tools for this cut"
@@ -34,7 +56,7 @@ export function ToolTabs({ projectId, assetId }: { projectId: string; assetId: s
       {TOOL_TABS.map((t, i) => (
         <Link
           key={t.seg}
-          href={`/projects/${projectId}/assets/${assetId}/${t.seg}${cut && t.history ? `?cut=${cut}` : ''}`}
+          href={hrefOf(t)}
           title={`${t.label} (⌥${i + 1})`}
           className={cn(
             '-mb-px shrink-0 rounded-t-md border-b-2 px-3 pb-2 pt-1 text-sm',
