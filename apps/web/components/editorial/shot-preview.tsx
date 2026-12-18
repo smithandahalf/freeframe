@@ -92,8 +92,23 @@ export function ShotPreview({
   const path = srcOverride ? null : versionId ? `/assets/${assetId}/stream?version_id=${versionId}` : `/assets/${assetId}/stream`
   const { data } = useSWR<{ url: string }>(path, (k: string) => api.get<{ url: string }>(k), { revalidateOnFocus: false })
   const src = srcOverride ?? (data?.url ? (data.url.startsWith('/') ? `${API_URL}${data.url}` : data.url) : null)
-  const player = useVideoPlayer(src, { detached: true })
+  // The quick look opens in a dialog, whose picture is put on the page a
+  // moment after the first render (fork). The player hooks the stream to the
+  // video when the stream's address arrives; when that address was already
+  // known (the second quick look of a cut, or a clip), it arrived before the
+  // video existed, nothing was hooked up, and the picture stayed black for
+  // good (the Mac app, found by the Safari test). So the address goes to the
+  // player once the video is there.
+  const [videoEl, setVideoEl] = React.useState<HTMLVideoElement | null>(null)
+  const player = useVideoPlayer(videoEl ? src : null, { detached: true })
   const { videoRef } = player
+  const setVideo = React.useCallback(
+    (el: HTMLVideoElement | null) => {
+      ;(videoRef as React.MutableRefObject<HTMLVideoElement | null>).current = el
+      setVideoEl(el)
+    },
+    [videoRef],
+  )
   const [loop, setLoop] = React.useState(() => {
     try {
       return localStorage.getItem('ff:vfx-preview-loop') === '1'
@@ -291,7 +306,7 @@ export function ShotPreview({
       if (loopTimer) clearTimeout(loopTimer)
       v.removeEventListener('loadedmetadata', begin)
     }
-  }, [videoRef, src, shot.key, begin, cover])
+  }, [videoRef, videoEl, src, shot.key, begin, cover])
 
   const toggle = () => {
     const v = videoRef.current
@@ -445,7 +460,7 @@ export function ShotPreview({
             </Dialog.Close>
           </div>
           <div className="relative aspect-video w-full bg-black" onClick={toggle}>
-            <video ref={videoRef} playsInline muted={muted} className="h-full w-full object-contain" />
+            <video ref={setVideo} playsInline muted={muted} className="h-full w-full object-contain" />
             <div ref={coverRef} aria-hidden className="pointer-events-none absolute inset-0 bg-black" style={{ opacity: 0 }} />
             {overlay && (
               <div className="pointer-events-none absolute left-3 top-3 rounded-md bg-black/65 px-2 py-1 font-mono text-[13px] leading-tight text-white">
