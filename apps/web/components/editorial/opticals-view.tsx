@@ -8,6 +8,8 @@
  * clips, is left out and said once. Click a row, or ↑/↓, to see it; the
  * quick look (⤢) plays it with handles.
  */
+import { CutTimeline, type TimelineFx } from '@/components/editorial/cut-timeline'
+import { KIND_COLOR, vfxRowsOf } from '@/lib/opticals'
 import { OlderCutBanner } from '@/components/editorial/cut-history'
 import * as React from 'react'
 import Link from 'next/link'
@@ -34,12 +36,6 @@ import { cn } from '@/lib/utils'
 type Member = { user_id: string; role: string }
 type AssetInfo = { id: string; name: string; latest_version?: { id: string } | null }
 
-const KIND_COLOR: Record<Optical['kind'], string> = {
-  clip: 'bg-sky-500/15 text-sky-300',
-  transition: 'bg-violet-500/15 text-violet-300',
-  effect: 'bg-amber-500/15 text-amber-300',
-  vfx: 'bg-fuchsia-500/15 text-fuchsia-300',
-}
 
 function csvCell(v: string | number) {
   const s = String(v)
@@ -77,40 +73,7 @@ export function OpticalsView({ projectId, assetId, switcher }: { projectId: stri
   const [plates, setPlates] = React.useState(true)
   // Each plate's own optical (fork): its effects and settings are shown on
   // the plate, and the optical isn't listed again on its own.
-  const { vfxRows, folded } = React.useMemo(() => {
-    const folded = new Set<Optical>()
-    const vfxRows: Optical[] = (imp?.vfx_plates ?? []).map((v) => ({
-      track: 'VFX',
-      in: v.in,
-      out: v.out,
-      kind: 'vfx' as const,
-      clip: v.shot_id,
-      fx: v.clips.map((c) => {
-        // A comp warped over the picture below is an effect piece named
-        // after it; a plain one, a clip.
-        const own = all.find(
-          (o) => (o.kind === 'clip' || (c.comp && o.kind === 'effect')) && o.track === c.track && o.clip === c.clip && o.in < c.out && o.out > c.in,
-        )
-        if (own) folded.add(own)
-        const effects = own
-          ? own.fx.map((f) => [f.label, f.settings].filter(Boolean).join(' '))
-          : c.effects.map((e) => e.replace(/_v?\d+$/, ''))
-        return {
-          name: c.clip,
-          label: `${c.track} · ${c.clip || 'Clip'}${c.comp ? ' (comp)' : ''}`,
-          settings: [
-            c.src !== null && c.src_fps ? `${timecode(c.src, Math.round(c.src_fps))}–${timecode(c.src_out ?? c.src, Math.round(c.src_fps))}` : '',
-            c.speed ? `${Math.round(c.speed * 100)}%` : '',
-            ...effects,
-          ]
-            .filter(Boolean)
-            .join(' · '),
-          keyframed: !!own?.fx.some((f) => f.keyframed),
-        }
-      }),
-    }))
-    return { vfxRows, folded }
-  }, [imp?.vfx_plates, all])
+  const { vfxRows, folded } = React.useMemo(() => vfxRowsOf(all, imp?.vfx_plates ?? []), [imp?.vfx_plates, all])
   const [label, setLabel] = React.useState<string | null>(null)
   const [keyframedOnly, setKeyframedOnly] = React.useState(false)
   const [track, setTrack] = React.useState<string>('all')
@@ -158,8 +121,23 @@ export function OpticalsView({ projectId, assetId, switcher }: { projectId: stri
     }
   })
   const [, toggleInfo] = useClipInfo()
+  const timelineCtl = React.useRef<{ zoom: (dir: 1 | -1) => void; whole: () => void } | null>(null)
+  const playerTime = React.useCallback(() => playerRef.current?.time() ?? 0, [])
+  const playerDuration = React.useCallback(() => playerRef.current?.duration() ?? 0, [])
+  const cutSeconds = React.useMemo(() => (imp?.cut_points ?? []).map((c) => secOf(c)), [imp?.cut_points, secOf])
+  const timelineFx = React.useMemo<TimelineFx | undefined>(() => {
+    const pf = imp?.picture_fx
+    if (!pf) return undefined
+    return {
+      dissolves: pf.dissolves.map(([a, b]) => [secOf(a), secOf(b)] as [number, number]),
+      fades: pf.fades.map(([a, b, k]) => [secOf(a), secOf(b), k] as [number, number, 'in' | 'out']),
+    }
+  }, [imp?.picture_fx, secOf])
   useToolKeys({
     enabled: look === null,
+    zoomIn: () => timelineCtl.current?.zoom(1),
+    zoomOut: () => timelineCtl.current?.zoom(-1),
+    zoomWhole: () => timelineCtl.current?.whole(),
     videos: () => [playerRef.current?.video()],
     toggle: () => playerRef.current?.toggle(),
     step: (n) => playerRef.current?.step(n),
@@ -272,6 +250,19 @@ export function OpticalsView({ projectId, assetId, switcher }: { projectId: stri
                 picked={current === null ? null : String(current)}
                 onPick={(id) => goTo(Number(id))}
                 action={<span className="text-[11px] text-text-tertiary max-sm:hidden">↑/↓ optical to optical · ←/→ a frame · Space play · Enter quick look</span>}
+              />
+              {/* The same chunky timeline as the Cut list (fork): every shot,
+                  zoomable, with dissolves and fades. */}
+              <CutTimeline
+                cuts={cutSeconds}
+                names={imp.cut_clips ?? []}
+                picked={null}
+                onPick={(i) => playerRef.current?.seek(cutSeconds[i] + 0.5 / fps)}
+                onSeek={(t) => playerRef.current?.seek(t)}
+                time={playerTime}
+                duration={playerDuration}
+                fx={timelineFx}
+                controls={timelineCtl}
               />
             </div>
             <div className="flex min-h-0 flex-1 flex-col lg:w-[520px] lg:flex-none">

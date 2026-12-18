@@ -289,6 +289,26 @@ function ChangeMapBody({
       <line x1={x(f, l)} x2={x(f, l)} y1={y - 3} y2={y + LANE + 3} stroke="#fff" strokeWidth={2} vectorEffect="non-scaling-stroke" pointerEvents="none" />
     )
 
+  // The shot a head is in: from the cut before it to the cut after.
+  const shotLit = (cuts: number[], span: number[], at: number | null | undefined, lane: Lane, y: number) => {
+    if (at == null) return null
+    let lo = span[0]
+    let hi = span[1]
+    for (const c of cuts) {
+      if (c <= at) lo = c
+      else {
+        hi = c
+        break
+      }
+    }
+    if (!inView([lo, hi], lane)) return null
+    const x0 = x(lo, lane)
+    const x1 = Math.max(x0 + 2, x(hi, lane))
+    return (
+      <rect x={x0} y={y} width={x1 - x0} height={LANE} fill="rgba(255,255,255,0.13)" stroke="rgba(255,255,255,0.35)"
+        strokeWidth={1} vectorEffect="non-scaling-stroke" pointerEvents="none" />
+    )
+  }
   return (
     <div className="mt-2 rounded-xl border border-border bg-bg-secondary px-3 pb-2 pt-1.5 print:hidden">
       <div className="mb-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-text-tertiary">
@@ -421,6 +441,10 @@ function ChangeMapBody({
           <rect x={0} y={yNew} width={W} height={LANE} rx={3} fill="rgba(255,255,255,0.06)" />
           <path d={ticks(map.old.cuts, laneOld, yOld)} stroke="rgba(255,255,255,0.18)" strokeWidth={1} vectorEffect="non-scaling-stroke" />
           <path d={ticks(map.new.cuts, laneNew, yNew)} stroke="rgba(255,255,255,0.18)" strokeWidth={1} vectorEffect="non-scaling-stroke" />
+          {/* The shot playing, or clicked, in each cut (fork): lit softly, so
+              the changes drawn over it stay the boldest thing on the map. */}
+          {shotLit(map.old.cuts, map.old.span, shownHeads?.old, laneOld, yOld)}
+          {shotLit(map.new.cuts, map.new.span, shownHeads?.new, laneNew, yNew)}
           {shown.map((c, i) => {
             const o = oldAt(c)
             const n = newAt(c)
