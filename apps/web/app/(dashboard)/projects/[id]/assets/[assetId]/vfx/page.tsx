@@ -461,8 +461,8 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
               {imp && <MenuLink href={`/projects/${projectId}/assets/${assetId}/sync`} icon={<ScanLine className="h-4 w-4" />} hint="Every cut, and picture sync">Cut list</MenuLink>}
             </ToolbarMenu>
           )}
+          <InfoTip label="About this tool">Every VFX ID (SubCap) on the tracks you pick, where it&apos;s cut in, with its handles. Details belong to the shot ID: every place it&apos;s cut in shows them, and so will the next cut&apos;s import. Hidden shots stay out of the viewer&apos;s VFX tab and the CSV.</InfoTip>
           {imp && (
-            <InfoTip label="About this tool">Every VFX ID (SubCap) on the tracks you pick, where it&apos;s cut in, with its handles. Details belong to the shot ID: every place it&apos;s cut in shows them, and so will the next cut&apos;s import. Hidden shots stay out of the viewer&apos;s VFX tab and the CSV.</InfoTip>
             <ToolbarMenu label="Share & export" icon={<Share2 className="h-3.5 w-3.5" />}>
               {(role === 'owner' || role === 'editor') && (
                 <ShareAsLink projectId={projectId} assetId={assetId} cutName={asset?.name} tab="include_vfx" />
