@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Links made on a Tailscale or local address:** share, tracker, upload, invite and chat links, and copied project, folder and asset links, used the address you were on (e.g. the NAS's Tailscale name), which people outside can't open. They now always use the server's public address (FRONTEND_URL), and only fall back to the page's own address when that isn't set.
+
 ### Added
 
 - **Opticals: the comp on its VFX shot's row:** the comp cut in for a VFX shot is listed first on the shot's row, marked "(comp)", with its own effects and settings (a 3D warp, a resize), then the clips seen under it. It isn't listed again as an optical of its own.

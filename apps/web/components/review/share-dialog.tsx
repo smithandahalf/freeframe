@@ -17,6 +17,7 @@ import { api } from "@/lib/api";
 import { useShareLinks } from "@/hooks/use-share-links";
 import { ShareCreateDialog } from "@/components/projects/share-create-dialog";
 import type { ShareLinkListItem, AssetResponse } from "@/types";
+import { publicOrigin } from '@/lib/public-url'
 
 // ─── Share Dialog (Dropdown) ─────────────────────────────────────────────────
 
@@ -25,7 +26,7 @@ type AddResult =
   | { token: string; kind: "error"; message: string };
 
 function shareUrl(token: string) {
-  return `${window.location.origin}${withBasePath(`/share/${token}`)}`;
+  return `${publicOrigin()}${withBasePath(`/share/${token}`)}`;
 }
 
 interface ShareDialogProps {

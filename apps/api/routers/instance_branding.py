@@ -100,6 +100,20 @@ def get_instance_branding(
     return _enrich_branding_response(branding)
 
 
+@router.get("/instance/public-url")
+def get_public_url():
+    """The address people outside reach this server at (fork): FRONTEND_URL,
+    as an origin. Links made to send (share, tracker, upload and invite
+    links) use it, not whatever address the person making them came in by (a
+    Tailscale or local one). None when it isn't set to a real address."""
+    from ..config import settings
+
+    origin = (settings.frontend_origin or "").rstrip("/")
+    if not origin or "localhost" in origin or "127.0.0.1" in origin:
+        return {"origin": None}
+    return {"origin": origin}
+
+
 LOGO_RAW_MAX_BYTES = 8 * 1024 * 1024
 
 

@@ -72,6 +72,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { usePageTitle } from "@/hooks/use-page-title";
 import { useRefetchOnUploadStatus } from "@/hooks/use-upload-refetch";
 import type {
+import { publicOrigin } from '@/lib/public-url'
   Project,
   AssetResponse,
   ProjectMember,
@@ -883,7 +884,7 @@ export default function ProjectDetailPage() {
               onDelete={handleDeleteShareLink}
               onViewActivity={(token) => setSelectedShareLink(token)}
               frontendUrl={
-                typeof window !== "undefined" ? window.location.origin : ""
+                publicOrigin()
               }
             />
           ) : showShareLinks && selectedShareLink ? (
@@ -892,7 +893,7 @@ export default function ProjectDetailPage() {
               projectId={projectId}
               onBack={() => setSelectedShareLink(null)}
               frontendUrl={
-                typeof window !== "undefined" ? window.location.origin : ""
+                publicOrigin()
               }
               onUpdate={mutateShareLinks}
             />
