@@ -159,6 +159,11 @@ class Settings(BaseSettings):
     #: server fetch the newest Review for Mac build and offer it for download.
     #: Without it, "Get the Mac app" opens the build's page on GitHub.
     mac_app_github_token: str = ""
+    #: A GitHub token for the server's own checks (fork): the update and
+    #: upstream checks and the Mac app build. Without one GitHub allows 60
+    #: calls an hour for the whole network; with one, 5,000. Any read-only
+    #: token works; MAC_APP_GITHUB_TOKEN is used when this isn't set.
+    github_token: str = ""
     # The sound effects library (fork): a folder of sound files, mounted
     # read-only (docker-compose.sfx.yml, from SFX_LIBRARY_HOST on the NAS).
     sfx_library_path: str = "/sfx"

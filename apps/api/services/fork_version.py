@@ -58,12 +58,56 @@ def running() -> dict | None:
     return out
 
 
-def _get(path: str) -> dict:
-    r = httpx.get(f"https://api.github.com/repos/{settings.update_repo}/{path}",
-                  headers={"Accept": "application/vnd.github+json", "User-Agent": "freeframe-update-check"},
-                  timeout=8.0)
+class RateLimited(Exception):
+    """GitHub's hourly allowance for this network is used up (fork)."""
+
+    def __init__(self, until: float):
+        super().__init__("rate limited")
+        self.until = until
+
+
+#: When GitHub said to wait until (fork): no call is made before then, so a
+#: page left open doesn't keep the network's allowance used up.
+_blocked_until = 0.0
+
+
+def github_headers(agent: str = "freeframe-update-check") -> dict:
+    """Headers for GitHub's API (fork): with the server's token when it has
+    one (5,000 calls an hour instead of 60 for the whole network)."""
+    h = {"Accept": "application/vnd.github+json", "User-Agent": agent}
+    token = (getattr(settings, "github_token", "") or settings.mac_app_github_token or "").strip()
+    if token:
+        h["Authorization"] = f"Bearer {token}"
+    return h
+
+
+def github_get(url: str, agent: str = "freeframe-update-check", timeout: float = 8.0, **kw) -> httpx.Response:
+    """GET from GitHub's API, minding its rate limit (fork): after a
+    rate-limit answer, RateLimited until GitHub's reset, without asking."""
+    global _blocked_until
+    now = time.time()
+    if now < _blocked_until:
+        raise RateLimited(_blocked_until)
+    r = httpx.get(url, headers=github_headers(agent), timeout=timeout, **kw)
+    if r.status_code in (403, 429) and (r.headers.get("x-ratelimit-remaining") == "0" or "rate limit" in r.text.lower()):
+        try:
+            reset = float(r.headers.get("x-ratelimit-reset") or 0)
+        except ValueError:
+            reset = 0
+        _blocked_until = reset if reset > now else now + 15 * 60
+        raise RateLimited(_blocked_until)
     r.raise_for_status()
-    return r.json()
+    return r
+
+
+def limit_message(e: RateLimited) -> str:
+    mins = max(1, round((e.until - time.time()) / 60))
+    return (f"GitHub's hourly limit for this network is used up; checking again in about {mins} min. "
+            "Updating still works. A GitHub token (GITHUB_TOKEN) lifts the limit.")
+
+
+def _get(path: str) -> dict:
+    return github_get(f"https://api.github.com/repos/{settings.update_repo}/{path}").json()
 
 
 def _commit(c: dict) -> dict:
@@ -122,6 +166,8 @@ def check(refresh: bool = False) -> dict:
                 body["diverged"] = True
         else:
             body["latest"] = _commit(_get(f"commits/{branch}"))
+    except RateLimited as e:
+        body["error"] = limit_message(e)
     except (httpx.HTTPError, ValueError) as e:
         status = getattr(getattr(e, "response", None), "status_code", None)
         body["error"] = ("GitHub doesn't know the running commit (a branch that was deleted?)" if status == 404
@@ -161,7 +207,7 @@ def upstream(refresh: bool = False) -> dict:
                 theirs = {str(f.get("filename")) for f in data.get("files") or []}
                 overlap = sorted(str(f.get("filename")) for f in ours.get("files") or [] if str(f.get("filename")) in theirs)
                 known = True
-            except (httpx.HTTPError, ValueError):
+            except (httpx.HTTPError, ValueError, RateLimited):
                 pass
         body = {
             "status": data.get("status"), "aheadBy": data["ahead_by"], "behindBy": data.get("behind_by") or 0,
@@ -170,11 +216,14 @@ def upstream(refresh: bool = False) -> dict:
                          "message": str((c.get("commit") or {}).get("message") or "").split("\n", 1)[0]}
                         for c in list(reversed(data.get("commits") or []))[:5]],
         }
+    except RateLimited as e:
+        body = {"error": limit_message(e)}
     except (httpx.HTTPError, ValueError) as e:
-        body = {"error": f"Couldn't ask GitHub: {e}"}
+        status = getattr(getattr(e, "response", None), "status_code", None)
+        body = {"error": f"Couldn't ask GitHub ({status})" if status else "Couldn't reach GitHub"}
     with _lock:
-        if "error" not in body:
-            _up_cache["v"] = (now, body)
+        # A failed check is tried again after a minute, not on every look.
+        _up_cache["v"] = (now if "error" not in body else now - CHECK_EVERY_S + 60, body)
     return body
 
 
