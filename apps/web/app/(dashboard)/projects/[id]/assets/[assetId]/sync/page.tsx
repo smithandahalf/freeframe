@@ -15,7 +15,7 @@ import * as React from 'react'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import useSWR from 'swr'
-import { ArrowLeft, Maximize2, Share2 } from 'lucide-react'
+import { ArrowLeft, Download, Maximize2, Share2 } from 'lucide-react'
 import { ToolbarMenu } from '@/components/editorial/tracker-toolbar'
 import { api, ApiError } from '@/lib/api'
 import { effectiveProjectRole } from '@/lib/project-role'
@@ -195,6 +195,21 @@ export default function SyncPage({ params }: { params: Promise<{ id: string; ass
                 <InfoTip label="About this tool">Every picture cut in the AAF, where it plays in the video. On a cut, the new shot should be on screen: if it&apos;s a frame early or late, the picture sync is off, which the check above finds and fixes for every tool. Dissolves and fades show on the timeline.</InfoTip>
                 <ToolbarMenu label="Share & export" icon={<Share2 className="h-3.5 w-3.5" />}>
                   <ShareAsLink projectId={projectId} assetId={assetId} cutName={asset?.name} tab="include_cutlist" />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setError(null)
+                      try {
+                        const r = await api.get<{ url: string }>(`/assets/${assetId}/edit-import/aaf`)
+                        window.open(r.url, '_blank', 'noopener')
+                      } catch (err) {
+                        setError(err instanceof ApiError ? err.message : "Couldn't get the AAF")
+                      }
+                    }}
+                    className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm text-text-secondary hover:bg-bg-hover hover:text-text-primary"
+                  >
+                    <Download className="h-4 w-4" /> The AAF it was imported from
+                  </button>
                 </ToolbarMenu>
               </div>
             )}

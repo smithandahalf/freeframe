@@ -242,6 +242,7 @@ def current_from_history(db: Session, asset: Asset) -> bool:
         file_name=snap.file_name, sequence_name=snap.sequence_name, fps=snap.fps, start_frame=snap.start_frame,
         reels=snap.reels or [], tracks=snap.tracks or [], uses=snap.uses or [], shots=snap.shots or [],
         picture=snap.picture or [], opticals=getattr(snap, "opticals", None) or [],
+        aaf_key=getattr(snap, "aaf_key", None),
         hidden_shots=[], frame_offset=snap.frame_offset,
     )
     db.add(imp)
@@ -635,6 +636,23 @@ def _picture_cut_list(pic: list) -> list[dict]:
     return out
 
 
+def keep_aaf(path: str, asset: Asset, file_name: Optional[str]) -> Optional[str]:
+    """Put an imported AAF on the server's storage (fork); its key, or None
+    when it couldn't be kept."""
+    import re as _re
+
+    try:
+        from ..config import settings
+        from ..services.s3_service import get_s3_client
+
+        safe = _re.sub(r"[^A-Za-z0-9._-]+", "_", file_name or "edit.aaf").strip("._") or "edit.aaf"
+        key = f"edit-aafs/{asset.project_id}/{asset.id}/{uuid.uuid4()}/{safe}"
+        get_s3_client().upload_file(path, settings.s3_bucket, key, ExtraArgs={"ContentType": "application/octet-stream"})
+        return key
+    except Exception:  # noqa: BLE001 - the import goes on without it
+        return None
+
+
 def _summary(imp: Optional[EditImport]) -> Optional[dict]:
     if imp is None:
         return None
@@ -844,6 +862,9 @@ async def import_aaf(
             data = aaf_import.read_aaf(path)
         except aaf_import.AafError as err:
             raise HTTPException(status_code=422, detail=str(err))
+        # The AAF itself is kept (fork): a turnover export reuses its clips
+        # and effects. Not keeping it never stops the import.
+        aaf_key = keep_aaf(path, asset, file.filename)
     finally:
         try:
             os.unlink(path)
@@ -870,7 +891,7 @@ async def import_aaf(
             else (t["kind"] == "picture" and t["name"] not in vfx_default),
         })
     if target is not None and newest is not None and target != newest:
-        return _import_older(db, asset, imp, data, tracks, target, current_user, file.filename)
+        return _import_older(db, asset, imp, data, tracks, target, current_user, file.filename, aaf_key)
     if imp is None:
         imp = EditImport(asset_id=asset.id, project_id=asset.project_id, created_by=current_user.id)
         db.add(imp)
@@ -898,6 +919,7 @@ async def import_aaf(
     imp.uses = data.uses
     imp.picture = data.picture
     imp.opticals = getattr(data, "opticals", None) or []
+    imp.aaf_key = aaf_key
     imp.shots = data.shots
     imp.hidden_shots = carry_hidden(old_shots, old_hidden, data.shots or [], edit, int(data.fps or 24))
     # A new export may sit differently: check the picture again.
@@ -917,6 +939,7 @@ async def import_aaf(
         last.reels, last.tracks, last.uses, last.shots = imp.reels, tracks, imp.uses, imp.shots
         last.picture = imp.picture
         last.opticals = imp.opticals
+        last.aaf_key = aaf_key
         last.frame_offset = None  # checked again, as on the import
         last.created_by = current_user.id
     else:
@@ -924,7 +947,7 @@ async def import_aaf(
             project_id=asset.project_id, asset_id=asset.id, version_id=version_id,
             file_name=imp.file_name, sequence_name=imp.sequence_name, fps=imp.fps, start_frame=imp.start_frame,
             reels=imp.reels, tracks=tracks, uses=imp.uses, shots=imp.shots, picture=imp.picture,
-            opticals=imp.opticals,
+            opticals=imp.opticals, aaf_key=aaf_key,
             created_by=current_user.id, imported_at=now,
         ))
     db.flush()
@@ -942,7 +965,8 @@ async def import_aaf(
             "replaced": replaced}
 
 
-def _import_older(db: Session, asset: Asset, imp, data, tracks: list, version_id: uuid.UUID, user: User, file_name: Optional[str]) -> dict:
+def _import_older(db: Session, asset: Asset, imp, data, tracks: list, version_id: uuid.UUID, user: User, file_name: Optional[str],
+                  aaf_key: Optional[str] = None) -> dict:
     """An AAF for an older video in the stack (fork): it's that cut in the
     history, replacing any AAF it had; the current cut stays as it is."""
     now = datetime.now(timezone.utc)
@@ -952,7 +976,7 @@ def _import_older(db: Session, asset: Asset, imp, data, tracks: list, version_id
         file_name=(file_name or "edit.aaf")[:500],
         sequence_name=data.sequence_name[:500], fps=data.fps, start_frame=data.start_frame,
         reels=data.reels, tracks=tracks, uses=data.uses, shots=data.shots, picture=data.picture,
-        opticals=getattr(data, "opticals", None) or [],
+        opticals=getattr(data, "opticals", None) or [], aaf_key=aaf_key,
     )
     if replaced:
         for k, val in fields.items():
@@ -2315,3 +2339,37 @@ def get_music_file(
     return {"url": s3_service.generate_presigned_get_url(
         f["key"], expires_in=3600, download_filename=(f.get("name") or None) if download else None,
         response_content_type=(f.get("type") or None)), "link": False}
+
+
+
+@router.get("/edit-history/{snapshot_id}/aaf")
+def download_cut_aaf(
+    snapshot_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Download the AAF a cut was imported from (fork), when it was kept."""
+    snap, _asset_row = _snapshot(db, snapshot_id, current_user)
+    key = getattr(snap, "aaf_key", None)
+    if not key:
+        raise HTTPException(status_code=404, detail="This cut's AAF wasn't kept: import it again to keep it")
+    from ..services import s3_service
+
+    return {"url": s3_service.generate_presigned_get_url(key, expires_in=900, download_filename=snap.file_name or "edit.aaf")}
+
+
+@router.get("/assets/{asset_id}/edit-import/aaf")
+def download_current_aaf(
+    asset_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Download the current cut's AAF (fork), when it was kept."""
+    asset = _asset(db, asset_id, current_user)
+    imp = db.query(EditImport).filter(EditImport.asset_id == asset.id).first()
+    key = getattr(imp, "aaf_key", None) if imp is not None else None
+    if not key:
+        raise HTTPException(status_code=404, detail="This cut's AAF wasn't kept: import it again to keep it")
+    from ..services import s3_service
+
+    return {"url": s3_service.generate_presigned_get_url(key, expires_in=900, download_filename=imp.file_name or "edit.aaf")}
