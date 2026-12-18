@@ -10,10 +10,15 @@
  */
 import * as React from 'react'
 import { cn } from '@/lib/utils'
+import { isSideways, useNoBackSwipe } from '@/lib/no-back-swipe'
+import { ZoomSlider } from '@/components/editorial/zoom-slider'
 
 export type TimelineFx = { dissolves: [number, number][]; fades: [number, number, 'in' | 'out'][] }
 
-const ZOOMS = [1, 2, 4, 8, 16, 32, 64, 128, 256]
+/** Zoom: 2 to the power z, from 1× (z 0) to 256× (z 8); whole numbers are
+ *  the slider's notches, and it zooms smoothly between them. */
+const ZMAX = 8
+const factor = (z: number) => Math.pow(2, z)
 
 export function CutTimeline({
   cuts,
@@ -24,6 +29,7 @@ export function CutTimeline({
   time,
   duration,
   fx,
+  controls,
 }: {
   /** Where each cut is, seconds into the video. */
   cuts: number[]
@@ -37,8 +43,11 @@ export function CutTimeline({
   duration: () => number
   /** Dissolves and fades, in seconds. */
   fx?: TimelineFx
+  /** Filled with zoom controls, for the tool's keys (= − 0). */
+  controls?: React.MutableRefObject<{ zoom: (dir: 1 | -1) => void; whole: () => void } | null>
 }) {
   const [zi, setZi] = React.useState(0)
+  useNoBackSwipe()
   const [start, setStart] = React.useState(0)
   const [now, setNow] = React.useState(0)
   const [dur, setDur] = React.useState(0)
@@ -51,9 +60,9 @@ export function CutTimeline({
   })
 
   const end = dur || (cuts.length ? cuts[cuts.length - 1] + 4 : 1)
-  const len = end / ZOOMS[zi]
+  const len = end / factor(zi)
   const clampStart = (s: number, l = len) => Math.max(0, Math.min(Math.max(0, end - l), s))
-  const v0 = zi === 0 ? 0 : clampStart(start)
+  const v0 = zi < 0.001 ? 0 : clampStart(start)
 
   // The playhead, every frame; a zoomed view turns the page as it passes.
   React.useEffect(() => {
@@ -64,9 +73,9 @@ export function CutTimeline({
       setNow(t)
       if (d && Math.abs(d - view.current.dur) > 0.01) setDur(d)
       const { zi: z, start: s, dur: dd } = view.current
-      if (z > 0 && !drag.current) {
+      if (z > 0.001 && !drag.current) {
         const e = dd || d || 1
-        const l = e / ZOOMS[z]
+        const l = e / factor(z)
         if (t < s || t > s + l) setStart(Math.max(0, Math.min(Math.max(0, e - l), t - l * 0.1)))
       }
       raf = requestAnimationFrame(tick)
@@ -79,7 +88,7 @@ export function CutTimeline({
   const [seenPicked, setSeenPicked] = React.useState(picked)
   if (picked !== seenPicked) {
     setSeenPicked(picked)
-    if (picked !== null && zi > 0) {
+    if (picked !== null && zi > 0.001) {
       const a = cuts[picked] ?? 0
       const b = cuts[picked + 1] ?? end
       if (a < v0 || b > v0 + len) setStart(clampStart((a + b) / 2 - len / 2))
@@ -92,19 +101,24 @@ export function CutTimeline({
     return v0 + Math.max(0, Math.min(1, (clientX - r.left) / r.width)) * len
   }
   const zoomAt = (clientX: number, dir: 1 | -1) => {
-    const next = Math.max(0, Math.min(ZOOMS.length - 1, zi + dir))
+    const next = Math.max(0, Math.min(ZMAX, dir > 0 ? Math.floor(zi + 1e-6) + 1 : Math.ceil(zi - 1e-6) - 1))
     if (next === zi) return
     const tp = tAt(clientX)
-    const l2 = end / ZOOMS[next]
+    const l2 = end / factor(next)
     setZi(next)
     setStart(Math.max(0, Math.min(Math.max(0, end - l2), tp - (tp - v0) * (l2 / len))))
   }
   const zoomButton = (dir: 1 | -1) => {
-    const next = Math.max(0, Math.min(ZOOMS.length - 1, zi + dir))
-    const l2 = end / ZOOMS[next]
+    const next = Math.max(0, Math.min(ZMAX, dir > 0 ? Math.floor(zi + 1e-6) + 1 : Math.ceil(zi - 1e-6) - 1))
+    const l2 = end / factor(next)
     setZi(next)
     setStart(Math.max(0, Math.min(Math.max(0, end - l2), now - l2 / 2)))
   }
+
+  React.useEffect(() => {
+    if (!controls) return
+    controls.current = { zoom: (d) => zoomButton(d), whole: () => { setZi(0); setStart(0) } }
+  })
 
   // ⌘-scroll zooms, sideways scroll moves along: a listener that can stop
   // the page scrolling (React's wheel can't).
@@ -117,8 +131,10 @@ export function CutTimeline({
         return
       }
       const side = e.shiftKey ? e.deltaY : e.deltaX
-      if (zi > 0 && Math.abs(side) > Math.abs(e.shiftKey ? 0 : e.deltaY)) {
+      if (isSideways(e)) {
+        // Never "back" a page (Mac swipe), zoomed or not.
         e.preventDefault()
+        if (zi < 0.001) return
         const w = barRef.current?.getBoundingClientRect().width || 1
         setStart(clampStart(v0 + side * (len / w)))
       }
@@ -149,13 +165,25 @@ export function CutTimeline({
         )}
         <span className="flex-1" />
         <div className="inline-flex items-center rounded-md border border-border p-0.5">
-          <button type="button" onClick={() => { setZi(0); setStart(0) }} className={cn('rounded px-2 py-0.5', zi === 0 ? 'bg-bg-hover text-text-primary' : 'hover:text-text-primary')}>
+          <button type="button" onClick={() => { setZi(0); setStart(0) }} className={cn('rounded px-2 py-0.5', zi < 0.001 ? 'bg-bg-hover text-text-primary' : 'hover:text-text-primary')}>
             Whole cut
           </button>
-          <button type="button" aria-label="Zoom out" disabled={zi === 0} onClick={() => zoomButton(-1)} className="rounded px-1.5 py-0.5 hover:text-text-primary disabled:opacity-40">−</button>
-          <span className={cn('min-w-[2.5rem] text-center font-mono', zi > 0 && 'text-text-primary')}>{ZOOMS[zi]}×</span>
-          <button type="button" aria-label="Zoom in" disabled={zi === ZOOMS.length - 1} onClick={() => zoomButton(1)} className="rounded px-1.5 py-0.5 hover:text-text-primary disabled:opacity-40">+</button>
+          <button type="button" aria-label="Zoom out" disabled={zi < 0.001} onClick={() => zoomButton(-1)} className="rounded px-1.5 py-0.5 hover:text-text-primary disabled:opacity-40">−</button>
+          <span className={cn('min-w-[2.5rem] text-center font-mono', zi > 0.001 && 'text-text-primary')}>{factor(zi) < 10 ? factor(zi).toFixed(factor(zi) % 1 ? 1 : 0) : Math.round(factor(zi))}×</span>
+          <button type="button" aria-label="Zoom in" disabled={zi >= ZMAX - 0.001} onClick={() => zoomButton(1)} className="rounded px-1.5 py-0.5 hover:text-text-primary disabled:opacity-40">+</button>
         </div>
+        <ZoomSlider
+          value={zi}
+          max={ZMAX}
+          label="Zoom the timeline"
+          onChange={(z) => {
+            // Zoom around the playhead (or the middle of the view).
+            const l2 = end / factor(z)
+            const c = now >= v0 && now <= v0 + len ? now : v0 + len / 2
+            setZi(z)
+            setStart(Math.max(0, Math.min(Math.max(0, end - l2), c - l2 / 2)))
+          }}
+        />
       </div>
       <div
         ref={barRef}
@@ -246,7 +274,7 @@ export function CutTimeline({
         )}
       </div>
       {/* Where the zoomed view is in the whole cut: drag to move along. */}
-      {zi > 0 && (
+      {zi > 0.001 && (
         <div
           className="relative mt-1.5 h-2 cursor-pointer touch-none rounded-full bg-white/5"
           onPointerDown={(e) => {

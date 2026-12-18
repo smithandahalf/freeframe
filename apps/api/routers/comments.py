@@ -1459,6 +1459,9 @@ class MarkerImportRequest(BaseModel):
     version_id: uuid.UUID
     content: str = Field(..., max_length=2_000_000)
     apply: bool = False
+    #: Bring the editor's own markers in as new comments too (fork): every
+    #: marker that isn't a done mark and isn't already a note here.
+    add_new: bool = False
 
 
 @router.post("/assets/{asset_id}/comments/import-markers")
@@ -1529,6 +1532,44 @@ def import_done_markers(
     by_id = {str(c.id): c for c in open_comments}
     matched = [by_id[i] for i in ids if i in by_id]
 
+    # Markers the editor added in the edit (fork): not a done mark, and no
+    # note of this version (open or resolved) at that frame says the same.
+    every = db.query(Comment).filter(
+        Comment.asset_id == asset.id,
+        Comment.version_id == version.id,
+        Comment.parent_id.is_(None),
+        Comment.deleted_at.is_(None),
+    ).all()
+    at_frames = [
+        (start_frames + comment_export.seconds_to_frames(c.timecode_start, spec), (c.body or "").strip().lower())
+        for c in every if c.timecode_start is not None
+    ]
+    fresh: list[tuple[float, str]] = []
+    for m in markers:
+        text = (m.text or "").strip()
+        if m.done or not text:
+            continue
+        try:
+            f = comment_export.tc_to_frames(m.tc, spec)
+        except Exception:  # noqa: BLE001 - a line that isn't a marker
+            continue
+        low = text.lower()
+        if any(abs(f - cf) <= 1 and (body and (body in low or low in body)) for cf, body in at_frames):
+            continue
+        secs = (f - start_frames) / spec.fps
+        if secs < 0:
+            continue
+        fresh.append((round(secs, 3), text))
+
+    added = 0
+    if body.apply and body.add_new and fresh:
+        for secs, text in fresh:
+            db.add(Comment(asset_id=asset.id, version_id=version.id, author_id=current_user.id,
+                           timecode_start=secs, body=text[:5000]))
+            added += 1
+        db.commit()
+        event_service.publish_sync(asset.project_id, "new_comment", {"asset_id": str(asset.id), "count": added})
+
     if body.apply and matched:
         for c in matched:
             c.resolved = True
@@ -1542,7 +1583,9 @@ def import_done_markers(
     return {
         "markers": len(markers),
         "done_markers": sum(1 for m in markers if m.done),
-        "applied": bool(body.apply and matched),
+        "applied": bool(body.apply and (matched or added)),
+        "new": [{"timecode_start": s, "body": t} for s, t in fresh],
+        "added": added,
         "matched": [
             {"comment_id": str(c.id), "body": c.body, "timecode_start": c.timecode_start}
             for c in matched

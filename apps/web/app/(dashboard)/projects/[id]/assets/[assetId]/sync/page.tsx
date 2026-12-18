@@ -26,6 +26,8 @@ import { PictureSync } from '@/components/editorial/sync-check'
 import { VfxThumb } from '@/components/editorial/vfx-thumb'
 import { MarkPlayer, type MarkPlayerHandle } from '@/components/editorial/mark-player'
 import { CutTimeline, type TimelineFx } from '@/components/editorial/cut-timeline'
+import { useToolKeys } from '@/hooks/use-tool-keys'
+import { useClipInfo } from '@/lib/clip-info'
 import { ShotPreview } from '@/components/editorial/shot-preview'
 import { ImportAafButton } from '@/components/editorial/edit-import-controls'
 import { frameToSeconds, timecode } from '@/lib/cue-sheet'
@@ -105,21 +107,30 @@ export default function SyncPage({ params }: { params: Promise<{ id: string; ass
     playerRef.current?.seek(cutSeconds[i] + 0.5 / fps)
     requestAnimationFrame(() => listRef.current?.querySelector(`[data-cut-row="${i}"]`)?.scrollIntoView({ block: 'nearest' }))
   }
-  // ↑/↓ the cuts, ←/→ a frame, Space play: unless typing.
-  React.useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const el = e.target as HTMLElement | null
-      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return
-      if (look !== null || e.metaKey || e.ctrlKey || e.altKey) return
-      if (e.key === 'ArrowDown') { e.preventDefault(); goToRef.current?.(1) }
-      else if (e.key === 'ArrowUp') { e.preventDefault(); goToRef.current?.(-1) }
-      else if (e.key === 'ArrowRight') { e.preventDefault(); playerRef.current?.step(1); followRef.current?.() }
-      else if (e.key === 'ArrowLeft') { e.preventDefault(); playerRef.current?.step(-1); followRef.current?.() }
-      else if (e.key === ' ') { e.preventDefault(); playerRef.current?.toggle() }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [look])
+  // The same keys as every tool (hooks/use-tool-keys).
+  const timelineCtl = React.useRef<{ zoom: (dir: 1 | -1) => void; whole: () => void } | null>(null)
+  const [, toggleInfo] = useClipInfo()
+  useToolKeys({
+    enabled: look === null,
+    videos: () => [playerRef.current?.video()],
+    toggle: () => playerRef.current?.toggle(),
+    step: (n) => {
+      playerRef.current?.step(n)
+      followRef.current?.()
+    },
+    home: () => playerRef.current?.seek(0),
+    end: () => playerRef.current?.seek(Math.max(0, (playerRef.current?.duration() ?? 0) - 0.01)),
+    prev: () => goToRef.current?.(-1),
+    next: () => goToRef.current?.(1),
+    open: () => {
+      if (current !== null) setLook(current)
+    },
+    escape: () => setCurrent(null),
+    zoomIn: () => timelineCtl.current?.zoom(1),
+    zoomOut: () => timelineCtl.current?.zoom(-1),
+    zoomWhole: () => timelineCtl.current?.whole(),
+    info: toggleInfo,
+  })
   const goToRef = React.useRef<((by: number) => void) | null>(null)
   // After a frame step: the row of the shot now on screen (fork), so ← on a
   // cut's first frame lands on the shot before's last frame, highlighted.
@@ -271,6 +282,7 @@ export default function SyncPage({ params }: { params: Promise<{ id: string; ass
                   time={playerTime}
                   duration={playerDuration}
                   fx={fx}
+                  controls={timelineCtl}
                 />
               </div>
             <div className="flex min-h-0 flex-1 flex-col lg:w-[440px] lg:flex-none">

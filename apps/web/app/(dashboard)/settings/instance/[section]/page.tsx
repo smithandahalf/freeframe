@@ -24,6 +24,7 @@ import type { User, UserStatus } from "@/types";
 import { InstanceSettingsTab } from "@/components/settings/instance-settings-tab";
 import { BrandingTab } from "@/components/settings/branding-tab";
 import { StorageTab } from "@/components/settings/storage-tab";
+import { ServerHealth } from "@/components/settings/server-health";
 
 // The API requires a name and the dialog doesn't ask for one, so each invitee
 // is listed under the local part of their address until they accept the invite
@@ -219,6 +220,7 @@ function userStatusBadge(status: UserStatus) {
 const SUBTITLE: Record<InstanceSection, string> = {
   users: "Manage platform users",
   storage: "See what takes up space, and clear it out",
+  health: "Workers, queues, failed processing, disk and updates",
   settings: "Configure this instance",
   branding: "Make this instance look like yours",
 };
@@ -364,6 +366,7 @@ export default function InstancePage() {
       {tab === "settings" && <InstanceSettingsTab />}
       {tab === "branding" && <BrandingTab />}
       {tab === "storage" && <StorageTab />}
+      {tab === "health" && <ServerHealth />}
       {tab === "users" && <ServerVersionCard />}
       {tab === "users" && <VersionUpdatesCard />}
 

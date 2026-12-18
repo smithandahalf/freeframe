@@ -8,7 +8,7 @@
 import * as React from 'react'
 import Link from 'next/link'
 import useSWR from 'swr'
-import { Captions, Check, ChevronDown, Clapperboard, FileText, Film, GitCompareArrows, Link2, ListOrdered, Mic, Music, ScanEye, ScanLine, Sparkles } from 'lucide-react'
+import { Captions, Check, ChevronDown, Clapperboard, FileText, Film, GitCompareArrows, Link2, ListOrdered, Mic, Music, ScanEye, ScanLine, Sparkles, Timer } from 'lucide-react'
 import { api } from '@/lib/api'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { cn } from '@/lib/utils'
@@ -97,6 +97,7 @@ export function ProjectToolsSection({ projectId, canEdit, menu = false }: { proj
       hint: latest ? undefined : 'Import an AAF on a cut first',
       icon: Captions,
     },
+    { href: `${base}/running-times`, label: 'Running times', icon: Timer },
     { href: `${base}/titles`, label: 'Titles & credits', icon: Clapperboard },
     { href: `${base}/scripts`, label: scripts?.length ? `Scripts (${scripts.length})` : 'Scripts', icon: FileText },
     { href: `${base}/tracker-links`, label: 'Tracker links & history', icon: Link2, show: canEdit },
