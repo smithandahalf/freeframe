@@ -46,6 +46,27 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
     ],
   },
   {
+    // The same in every tool (hooks/use-tool-keys), where the tool has it.
+    title: 'Tools (VFX, Music, Continuity, ADR, Changes, Cut list, Transcript)',
+    items: [
+      { keys: ['Space'], label: 'Play / pause' },
+      { keys: ['J', 'K', 'L'], label: 'Back · stop · forward; J or L again for 2, 4, 8×' },
+      { keys: ['←', '→'], label: 'A frame back / on (also , and .); with Shift, 10 frames' },
+      { keys: ['Home', 'End'], label: 'Start / end' },
+      { keys: ['↑', '↓'], label: 'Previous / next item (cut, change, line, shot); with Shift, a run' },
+      { keys: ['Enter'], label: 'Open the item (its quick look); in ADR, add the marked line' },
+      { keys: ['Esc'], label: 'Close, or let go of the item' },
+      { keys: ['I', 'O'], label: 'Mark In / Out (also E / R), where there are marks; in a quick look, its first / last frame' },
+      { keys: ['Q', 'W'], label: 'Go to In / Out' },
+      { keys: ['G'], label: 'Clear the marks' },
+      { keys: ['6'], label: 'Play In to Out (Changes: old, then new)' },
+      { keys: ['\\'], label: 'Loop on / off' },
+      { keys: ['=', '−', '0'], label: 'Zoom the bar or map in / out / whole cut' },
+      { keys: ['T'], label: 'Clip info on / off (quick look: timecode)' },
+      { keys: ['⌥', '1–8'], label: 'Switch tool tab' },
+    ],
+  },
+  {
     title: 'Project',
     items: [
       { keys: ['⌘', 'A'], label: 'Select all' },

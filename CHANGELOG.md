@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (the same keys in every tool)
+
+- **One set of keys across the tools**, modelled on Avid: VFX, Music, Continuity, ADR, Changes, Cut list and Transcript.
+  - **Playing:** Space play/pause. J · K · L back · stop · forward, with J or L again for 2, 4, 8×. ← → (or , .) a frame, with Shift 10 frames. Home / End.
+  - **Moving through items:** ↑/↓ previous / next item. Enter opens it, Esc lets go.
+  - **Marks:** I / O (or E / R) mark In / Out where there are marks (ADR). Q / W go to In / Out, G clears, 6 plays In to Out. In Picture changes, 6 plays old then new.
+  - **Views:** \\ loop. = − 0 zoom the Cut list timeline or the change map. T clip info.
+  - **⌥1–8** switches between the tool tabs.
+  - **? lists them all.**
+- Nothing fires while you type in a field. The viewer keeps its own: M mutes, Shift-arrows jump 5 seconds. The quick look's I / O still go to the shot's first / last frame.
+- **ADR:** Space now plays and pauses (it used to open the picked line's quick look). Enter opens the line, or adds the marked one as before.
+
+### Added (tool tabs)
+
+- **Tabs across the top of every tool:** VFX · Music · Continuity · ADR · Changes · Cut list · Transcript · Conform, for the cut you're in. Switching keeps the cut, and an older cut from the history where the tool can show one, without going back through the Tools menu.
+
 ### Added (Cut list)
 
 - **Timeline:** a tall bar under the Cut list's player.

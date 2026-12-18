@@ -24,6 +24,7 @@ export function CutTimeline({
   time,
   duration,
   fx,
+  controls,
 }: {
   /** Where each cut is, seconds into the video. */
   cuts: number[]
@@ -37,6 +38,8 @@ export function CutTimeline({
   duration: () => number
   /** Dissolves and fades, in seconds. */
   fx?: TimelineFx
+  /** Filled with zoom controls, for the tool's keys (= − 0). */
+  controls?: React.MutableRefObject<{ zoom: (dir: 1 | -1) => void; whole: () => void } | null>
 }) {
   const [zi, setZi] = React.useState(0)
   const [start, setStart] = React.useState(0)
@@ -105,6 +108,11 @@ export function CutTimeline({
     setZi(next)
     setStart(Math.max(0, Math.min(Math.max(0, end - l2), now - l2 / 2)))
   }
+
+  React.useEffect(() => {
+    if (!controls) return
+    controls.current = { zoom: (d) => zoomButton(d), whole: () => { setZi(0); setStart(0) } }
+  })
 
   // ⌘-scroll zooms, sideways scroll moves along: a listener that can stop
   // the page scrolling (React's wheel can't).
