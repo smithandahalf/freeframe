@@ -47,18 +47,20 @@ import { ShotPreview } from '@/components/editorial/shot-preview'
 import { VfxThumb } from '@/components/editorial/vfx-thumb'
 import { shotSeconds, useSourceBase } from '@/lib/vfx'
 import { originOf, type ZoomOrigin } from '@/lib/zoom-origin'
+import { MusicFilesCell } from '@/components/editorial/music-files'
 import { ResizableTh, useTableColumns } from '@/lib/table-columns'
 
 const CUE_COLUMNS = {
-  cue: 72, title: 280, composer: 200, publisher: 200, pro: 120, usage: 110, scene: 300,
+  cue: 72, title: 280, music: 220, composer: 200, publisher: 200, pro: 120, usage: 110, scene: 300,
   in: 120, out: 120, dur: 72, licence: 140, notes: 260,
 } as const
 type CueColumn = keyof typeof CUE_COLUMNS
 const CUE_LABELS: Record<CueColumn, string> = {
-  cue: 'Cue', title: 'Title', composer: 'Composer', publisher: 'Publisher', pro: 'PRO', usage: 'Usage', scene: 'Scene',
+  cue: 'Cue', title: 'Title', music: 'Temp / Master', composer: 'Composer', publisher: 'Publisher', pro: 'PRO', usage: 'Usage', scene: 'Scene',
   in: 'In', out: 'Out', dur: 'Dur.', licence: 'Licence', notes: 'Notes',
 }
 const CUE_TIPS: Partial<Record<CueColumn, string>> = {
+  music: 'The music itself: the temp or WIP file in the cut, and the final master once it arrives. Uploaded here or linked; every use of this music shares them.',
   pro: 'Performing rights organisation that collects the royalties: ASCAP, BMI, SESAC, GMR, PRS, SOCAN…',
   usage: 'How the music is used: BI background instrumental, VV visual vocal, MT main title…',
   scene: 'What’s on screen while it plays. Grey text is from the cut’s continuity: click to keep it, or type your own.',
@@ -407,6 +409,11 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
                           <ChangeBadge change={changeOf(c)} />
                           {canEdit && <UsePairPicker changes={changes} name={c.source_name} recordIn={c.record_in} fps={fps} onSaved={() => void mutate()} />}
                         </div>
+                      </td>
+                      ),
+                        music: (
+                      <td key="music" className="py-1">
+                        <MusicFilesCell assetId={assetId} source={c.source_name} files={c.files} canEdit={canEdit} onChanged={() => void mutate()} />
                       </td>
                       ),
                         composer: (

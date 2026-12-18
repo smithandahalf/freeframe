@@ -761,7 +761,27 @@ def _cue_rows(db: Session, asset: Asset) -> list[dict]:
             "needs_review": c.needs_review,
             "hidden": c.hidden,
             **{f: (getattr(s, f) if s else "") for f in SOURCE_FIELDS},
+            "files": music_files_out(getattr(s, "files", None) if s else None),
         })
+    return out
+
+
+MUSIC_SLOTS = ("temp", "master")
+
+
+def music_files_out(files: Optional[dict]) -> dict:
+    """A piece of music's temp and master (fork), as the cue sheet shows
+    them: no storage keys, just whether each is a file here or a link."""
+    out: dict = {}
+    for slot in MUSIC_SLOTS:
+        f = (files or {}).get(slot)
+        if isinstance(f, dict) and (f.get("key") or f.get("url")):
+            out[slot] = {"name": f.get("name") or "", "size": f.get("size"), "type": f.get("type") or "",
+                         "at": f.get("at"), "by": f.get("by") or "", "link": f.get("url") or None}
+    hist = [h for h in (files or {}).get("history") or [] if isinstance(h, dict)]
+    if hist:
+        out["history"] = [{"slot": h.get("slot"), "name": h.get("name") or "", "at": h.get("at"),
+                           "link": h.get("url") or None} for h in hist[-20:]]
     return out
 
 
@@ -2163,3 +2183,135 @@ def set_current_cut(project_id: uuid.UUID, body: CurrentCut, db: Session = Depen
     row.current_cut_asset_id = body.asset_id
     db.commit()
     return current_cut(project_id, db=db, current_user=current_user)
+
+
+
+# ── the music itself: temp and master (fork) ────────────────────────────────
+
+class MusicFileStart(BaseModel):
+    source_name: str = Field(..., max_length=500)
+    slot: str = Field(..., pattern="^(temp|master)$")
+    file_name: str = Field(..., max_length=300)
+    content_type: str = Field("application/octet-stream", max_length=200)
+    file_size: int = Field(0, ge=0)
+
+
+class MusicFileSet(BaseModel):
+    source_name: str = Field(..., max_length=500)
+    slot: str = Field(..., pattern="^(temp|master)$")
+    #: The key the upload went to (from music-file/upload), or a link.
+    key: Optional[str] = Field(None, max_length=1000)
+    url: Optional[str] = Field(None, max_length=2000)
+    name: str = Field("", max_length=300)
+    size: Optional[int] = None
+    type: str = Field("", max_length=200)
+
+
+def _music_source(db: Session, asset: Asset, source_name: str) -> MusicSource:
+    src = _sources_for(db, asset.project_id, {source_name}).get(source_name)
+    if src is None:
+        src = MusicSource(project_id=asset.project_id, source_name=source_name, title=aaf_import.clean_title(source_name))
+        db.add(src)
+        db.flush()
+    return src
+
+
+@router.post("/assets/{asset_id}/cue-sheet/music-file/upload")
+def start_music_file(
+    asset_id: uuid.UUID,
+    body: MusicFileStart,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Somewhere to upload a piece of music's temp or master (fork): the
+    browser puts the file there, then sets it with PUT music-file."""
+    asset = _asset(db, asset_id, current_user, editor=True)
+    import re as _re
+
+    from ..services import s3_service
+
+    safe = _re.sub(r"[^A-Za-z0-9._-]+", "_", body.file_name or "music").strip("._") or "music"
+    key = f"music-files/{asset.project_id}/{uuid.uuid4()}/{safe}"
+    return {"upload_url": s3_service.generate_presigned_put_url(key, content_type=body.content_type, expires_in=3600),
+            "key": key}
+
+
+@router.put("/assets/{asset_id}/cue-sheet/music-file")
+def set_music_file(
+    asset_id: uuid.UUID,
+    body: MusicFileSet,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Set a piece of music's temp or master (fork): a file uploaded here, or
+    a link. The one it replaces stays in the music's history."""
+    asset = _asset(db, asset_id, current_user, editor=True)
+    if bool(body.key) == bool(body.url):
+        raise HTTPException(status_code=400, detail="Give a file or a link")
+    if body.key and not body.key.startswith(f"music-files/{asset.project_id}/"):
+        raise HTTPException(status_code=400, detail="That file wasn't uploaded for this project")
+    if body.url and not body.url.lower().startswith(("https://", "http://")):
+        raise HTTPException(status_code=400, detail="Links start with https://")
+    src = _music_source(db, asset, body.source_name)
+    files = dict(getattr(src, "files", None) or {})
+    old = files.get(body.slot)
+    history = list(files.get("history") or [])
+    if isinstance(old, dict):
+        history.append({**old, "slot": body.slot})
+    name = body.name or (body.key or body.url or "").rstrip("/").rsplit("/", 1)[-1]
+    files[body.slot] = {"slot": body.slot, "name": name[:300], "key": body.key, "url": body.url,
+                        "size": body.size, "type": body.type, "at": datetime.now(timezone.utc).isoformat(),
+                        "by": getattr(current_user, "name", "") or getattr(current_user, "email", "") or ""}
+    files["history"] = history[-50:]
+    src.files = files
+    db.commit()
+    return music_files_out(files)
+
+
+@router.delete("/assets/{asset_id}/cue-sheet/music-file")
+def clear_music_file(
+    asset_id: uuid.UUID,
+    source_name: str,
+    slot: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Take a piece of music's temp or master off (fork); it stays in the
+    history, and its file stays on the server."""
+    if slot not in MUSIC_SLOTS:
+        raise HTTPException(status_code=400, detail="Temp or master")
+    asset = _asset(db, asset_id, current_user, editor=True)
+    src = _music_source(db, asset, source_name)
+    files = dict(getattr(src, "files", None) or {})
+    old = files.pop(slot, None)
+    if isinstance(old, dict):
+        files["history"] = (list(files.get("history") or []) + [{**old, "slot": slot}])[-50:]
+    src.files = files
+    db.commit()
+    return music_files_out(files)
+
+
+@router.get("/assets/{asset_id}/cue-sheet/music-file")
+def get_music_file(
+    asset_id: uuid.UUID,
+    source_name: str,
+    slot: str,
+    download: bool = False,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Where to play or download a piece of music's temp or master (fork)."""
+    if slot not in MUSIC_SLOTS:
+        raise HTTPException(status_code=400, detail="Temp or master")
+    asset = _asset(db, asset_id, current_user)
+    src = _sources_for(db, asset.project_id, {source_name}).get(source_name)
+    f = ((getattr(src, "files", None) or {}) if src is not None else {}).get(slot)
+    if not isinstance(f, dict):
+        raise HTTPException(status_code=404, detail="No file")
+    if f.get("url"):
+        return {"url": f["url"], "link": True}
+    from ..services import s3_service
+
+    return {"url": s3_service.generate_presigned_get_url(
+        f["key"], expires_in=3600, download_filename=(f.get("name") or None) if download else None,
+        response_content_type=(f.get("type") or None)), "link": False}

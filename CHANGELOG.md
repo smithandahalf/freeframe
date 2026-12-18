@@ -7,10 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
-
-- **Scrolling on phones:** the transcript (in the viewer's panel, the Transcript tool and shared links), the Cut list and a link's cut list no longer pull the list (and the page or sheet around it) back to the line playing while you scroll; following waits a few seconds after you touch the list, and only the list itself moves. The music, VFX and continuity lists get a taller box on phones instead of a 12rem strip. Wide screens and the Mac app are unchanged.
 ### Added
+
+- **Temp and master music on the cue sheet:** a Temp / Master column. Each piece of music can have its temp (the compressed or WIP file in the cut) and its final master, uploaded to the server or linked (Dropbox, Drive…). Play it right in the row, download it, replace or remove it; what it replaces is kept in the music's history. Every use of the music, in every cut, shares them.
+
+### Added
+
+### Fixed
+- **Scrolling on phones:** the transcript (in the viewer's panel, the Transcript tool and shared links), the Cut list and a link's cut list no longer pull the list (and the page or sheet around it) back to the line playing while you scroll; following waits a few seconds after you touch the list, and only the list itself moves. The music, VFX and continuity lists get a taller box on phones instead of a 12rem strip. Wide screens and the Mac app are unchanged.
 - **Opticals:** a new tool tab beside the Cut list listing every effect on the video tracks that are seen (resizes, 3D warps, speed changes and timewarps, keys, stabilizes, flops and more) with the settings that matter for the online (scale, position, rotation, crop, corner pin, speed, keyframed), plus dissolves, Fluid Morphs and fades, and effects with no clip under them. The show's standard reframe, shared by most clips, is left out and said once. Filter by effect, by track or to keyframed ones; quick look plays each with handles; export as CSV. Cuts imported before this need their AAF imported again. Tool tabs now go to ⌥9.
 
 ### Changed

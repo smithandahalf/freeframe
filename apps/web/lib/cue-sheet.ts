@@ -75,6 +75,8 @@ export interface Cue {
   needs_review: boolean
   /** Taken off the sheet by hand: no cue number, left out of exports. */
   hidden: boolean
+  /** The music itself (fork): its temp and master, shared by every use. */
+  files?: import('@/components/editorial/music-files').MusicFiles
   title: string
   composer: string
   publisher: string
