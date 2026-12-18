@@ -1,0 +1,65 @@
+'use client'
+
+/**
+ * The players, on their own, for the WebKit tests in CI (fork): Safari's
+ * engine, which the Mac app runs on, against a test video. Off unless the
+ * app was built with NEXT_PUBLIC_PLAYER_HARNESS=1, so it never ships live.
+ */
+import * as React from 'react'
+import { notFound } from 'next/navigation'
+import { ShotPreview } from '@/components/editorial/shot-preview'
+import { MarkPlayer, type MarkPlayerHandle } from '@/components/editorial/mark-player'
+
+const SRC = '/harness/clip.m3u8'
+
+export default function PlayerHarness() {
+  if (process.env.NEXT_PUBLIC_PLAYER_HARNESS !== '1') notFound()
+  return <Harness />
+}
+
+function Harness() {
+  const [look, setLook] = React.useState(false)
+  const mark = React.useRef<MarkPlayerHandle>(null)
+  const [state, setState] = React.useState({ t: 0, paused: true })
+  React.useEffect(() => {
+    const id = window.setInterval(() => {
+      const v = document.querySelector<HTMLVideoElement>('[data-testid="mark"] video')
+      if (v) setState({ t: v.currentTime, paused: v.paused })
+    }, 100)
+    return () => window.clearInterval(id)
+  }, [])
+  return (
+    <div className="min-h-screen bg-bg-primary p-6 text-text-primary">
+      <button type="button" data-testid="open-quick-look" onClick={() => setLook(true)} className="rounded bg-accent px-3 py-1.5 text-white">
+        Quick look
+      </button>
+      <div data-testid="mark" className="mt-4 max-w-xl">
+        <MarkPlayer
+          ref={mark}
+          assetId=""
+          versionId={undefined}
+          src={SRC}
+          fps={24}
+          tc={(t) => t.toFixed(2)}
+          marks={{ in: null, out: null }}
+          onMarks={() => {}}
+          noMarks
+          ranges={[]}
+          picked={null}
+          onPick={() => {}}
+        />
+        <p data-testid="mark-state">{state.paused ? 'paused' : 'playing'} {state.t.toFixed(2)}</p>
+      </div>
+      {look && (
+        <ShotPreview
+          assetId=""
+          versionId={undefined}
+          src={SRC}
+          fps={24}
+          shot={{ key: 'a', title: 'Shot A', start: 4, end: 8 }}
+          onClose={() => setLook(false)}
+        />
+      )}
+    </div>
+  )
+}

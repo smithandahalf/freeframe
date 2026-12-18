@@ -93,8 +93,23 @@ export function ShotPreview({
   const path = srcOverride ? null : versionId ? `/assets/${assetId}/stream?version_id=${versionId}` : `/assets/${assetId}/stream`
   const { data } = useSWR<{ url: string }>(path, (k: string) => api.get<{ url: string }>(k), { revalidateOnFocus: false })
   const src = srcOverride ?? (data?.url ? (data.url.startsWith('/') ? `${API_URL}${data.url}` : data.url) : null)
-  const player = useVideoPlayer(src, { detached: true })
+  // The quick look opens in a dialog, whose picture is put on the page a
+  // moment after the first render (fork). The player hooks the stream to the
+  // video when the stream's address arrives; when that address was already
+  // known (the second quick look of a cut, or a clip), it arrived before the
+  // video existed, nothing was hooked up, and the picture stayed black for
+  // good (the Mac app, found by the Safari test). So the address goes to the
+  // player once the video is there.
+  const [videoEl, setVideoEl] = React.useState<HTMLVideoElement | null>(null)
+  const player = useVideoPlayer(videoEl ? src : null, { detached: true })
   const { videoRef } = player
+  const setVideo = React.useCallback(
+    (el: HTMLVideoElement | null) => {
+      ;(videoRef as React.MutableRefObject<HTMLVideoElement | null>).current = el
+      setVideoEl(el)
+    },
+    [videoRef],
+  )
   const [loop, setLoop] = React.useState(() => {
     try {
       return localStorage.getItem('ff:vfx-preview-loop') === '1'
@@ -185,7 +200,19 @@ export function ShotPreview({
     if (!v) return
     cover(true)
     lastFrameRef.current = performance.now()
-    v.currentTime = Math.max(0, shotRef.current.start - padRef.current)
+    const target = Math.max(0, shotRef.current.start - padRef.current)
+    v.currentTime = target
+    // Safari's engine (the Mac app) can drop that first seek: the stream
+    // player starts the video at 0 once it has loaded, after we jumped to the
+    // shot. Left there, the picture sat before the shot under the black cover
+    // for good. Jump again once it can play, while it's still short of the shot.
+    const again = () => {
+      if (v.currentTime < target - 0.25 && performance.now() - lastFrameRef.current < 4000) v.currentTime = target
+    }
+    v.addEventListener('canplay', again, { once: true })
+    v.addEventListener('playing', again, { once: true })
+    setTimeout(again, 500)
+    setTimeout(again, 1500)
     // The Mac app (fork) won't start a video with sound that wasn't started
     // by a click: the quick look opens, seeks, and play is refused. It was
     // then left paused under the black cover, which only lifts on a frame
@@ -280,7 +307,7 @@ export function ShotPreview({
       if (loopTimer) clearTimeout(loopTimer)
       v.removeEventListener('loadedmetadata', begin)
     }
-  }, [videoRef, src, shot.key, begin, cover])
+  }, [videoRef, videoEl, src, shot.key, begin, cover])
 
   const toggle = () => {
     const v = videoRef.current
@@ -441,7 +468,7 @@ export function ShotPreview({
             </Dialog.Close>
           </div>
           <div className="relative aspect-video w-full bg-black" onClick={toggle}>
-            <video ref={videoRef} playsInline muted={muted} className="h-full w-full object-contain" />
+            <video ref={setVideo} playsInline muted={muted} className="h-full w-full object-contain" />
             <div ref={coverRef} aria-hidden className="pointer-events-none absolute inset-0 bg-black" style={{ opacity: 0 }} />
             {overlay && (
               <div className="pointer-events-none absolute left-3 top-3 rounded-md bg-black/65 px-2 py-1 font-mono text-[13px] leading-tight text-white">

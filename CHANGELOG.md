@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (Mac app quick look, found by the new Safari test)
+
+- **The quick look could stay black for good:** it opens in a dialog whose picture appears a moment after the rest. When the cut's stream was already known (every quick look after the first), the stream was hooked up before the picture existed, so nothing played. It now waits for the picture.
+- **The real cause of the black quick look in the Mac app:** in Safari's engine, the quick look's jump to the shot could be undone as the stream finished loading, which started the video from the very beginning of the cut. The picture then sat before the shot, under the black cover that hides frames outside it. The quick look now jumps to the shot again once the video can play, if it's still short of it.
+
+### Added (testing in Safari)
+
+- **Players tested in Safari automatically:** every PR now also runs the players in WebKit, Safari's engine and the one the Mac app runs on, on a Mac, against a test video made like the server's.
+  - The quick look must show the shot rather than a black screen, and play.
+  - A click on a player's bar must keep it playing if it was playing, and paused if it was paused.
+  - More checks get added as players move onto the shared player.
 ### Added (running times)
 
 - **Tools › Running times:** every cut with an AAF, oldest first in the cut history's order, with:
