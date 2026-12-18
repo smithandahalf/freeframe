@@ -541,22 +541,28 @@ def remap_hidden(shots: list[dict], keys: set[tuple[str, int]]) -> list[int]:
     return [rin for rin, sid, n in _shot_places(shots) if (sid, n) in keys]
 
 
-def picture_cuts(picture: list, tracks: list, limit: int = 2000) -> list[int]:
+def _cut_rows(picture: list, tracks: list, graphics: bool) -> list:
+    """The picture clips a cut list is made of: those with a source, and
+    with `graphics` (fork) titles and stills with no timecode too, so a
+    title cut in over a shot is its own row, not part of the shot."""
+    chosen = {t["name"] for t in tracks or [] if t.get("kind") == "picture" and not t.get("vfx")
+              and t.get("pull", True) and not t.get("muted")}
+    return [p for p in picture or [] if (not chosen or p.get("track") in chosen)
+            and (p.get("src") is not None or (graphics and (p.get("clip") or p.get("file"))))]
+
+
+def picture_cuts(picture: list, tracks: list, limit: int = 2000, graphics: bool = False) -> list[int]:
     """Where the picture really cuts (fork), record frames: each change of
     the top clip on the picture tracks (labels left out). What picture sync
     is measured against; VFX labels don't always sit on a cut."""
-    chosen = {t["name"] for t in tracks or [] if t.get("kind") == "picture" and not t.get("vfx")
-              and t.get("pull", True) and not t.get("muted")}
-    pic = [p for p in picture or [] if (not chosen or p.get("track") in chosen) and p.get("src") is not None]
-    return [c["frame"] for c in _picture_cut_list(pic)][:limit]
+    pic = _cut_rows(picture, tracks, graphics)
+    return [c["frame"] for c in _picture_cut_list(pic, over=graphics)][:limit]
 
 
-def picture_cut_names(picture: list, tracks: list, limit: int = 2000) -> list[str]:
+def picture_cut_names(picture: list, tracks: list, limit: int = 2000, graphics: bool = False) -> list[str]:
     """The clip each picture cut goes to (fork), beside picture_cuts."""
-    chosen = {t["name"] for t in tracks or [] if t.get("kind") == "picture" and not t.get("vfx")
-              and t.get("pull", True) and not t.get("muted")}
-    pic = [p for p in picture or [] if (not chosen or p.get("track") in chosen) and p.get("src") is not None]
-    return [c["clip"] for c in _picture_cut_list(pic)][:limit]
+    pic = _cut_rows(picture, tracks, graphics)
+    return [c["clip"] for c in _picture_cut_list(pic, over=graphics)][:limit]
 
 
 def picture_fx(picture: list, tracks: list) -> dict:
@@ -584,13 +590,11 @@ def picture_fx(picture: list, tracks: list) -> dict:
     return {"dissolves": sorted(dissolves)[:2000], "fades": sorted(fades)[:2000]}
 
 
-def picture_cut_sources(picture: list, tracks: list, limit: int = 2000) -> list:
+def picture_cut_sources(picture: list, tracks: list, limit: int = 2000, graphics: bool = False) -> list:
     """Each picture cut's source frame and rate (fork), beside picture_cuts:
     [src, src_fps] or None."""
-    chosen = {t["name"] for t in tracks or [] if t.get("kind") == "picture" and not t.get("vfx")
-              and t.get("pull", True) and not t.get("muted")}
-    pic = [p for p in picture or [] if (not chosen or p.get("track") in chosen) and p.get("src") is not None]
-    return [[c["src"], c["src_fps"]] if c["src"] is not None else None for c in _picture_cut_list(pic)][:limit]
+    pic = _cut_rows(picture, tracks, graphics)
+    return [[c["src"], c["src_fps"]] if c["src"] is not None else None for c in _picture_cut_list(pic, over=graphics)][:limit]
 
 
 def vfx_plates(picture: list, shots: list, tracks: list, hidden: list | None = None, fps: int = 24,
@@ -700,12 +704,12 @@ def opticals_view(opticals: list, tracks: list, limit: int = 3000, picture: Opti
             "names_only": names_only and bool(out)}
 
 
-def _picture_cut_list(pic: list) -> list[dict]:
+def _picture_cut_list(pic: list, over: bool = False) -> list[dict]:
     from ..services.conform import _identity, visible
 
     out: list[dict] = []
     prev = None
-    for seg in visible(pic):
+    for seg in visible(pic, over=over):
         clip = seg["clip"]
         key = (_identity(clip), int(clip.get("src") or 0) - int(clip["in"])) if clip else None
         if clip is not None and key != prev and seg["in"] > 0:
@@ -739,9 +743,9 @@ def _summary(imp: Optional[EditImport]) -> Optional[dict]:
     if imp is None:
         return None
     return {
-        "cut_points": picture_cuts(getattr(imp, "picture", None) or [], imp.tracks or []),
-        "cut_clips": picture_cut_names(getattr(imp, "picture", None) or [], imp.tracks or []),
-        "cut_src": picture_cut_sources(getattr(imp, "picture", None) or [], imp.tracks or []),
+        "cut_points": picture_cuts(getattr(imp, "picture", None) or [], imp.tracks or [], graphics=True),
+        "cut_clips": picture_cut_names(getattr(imp, "picture", None) or [], imp.tracks or [], graphics=True),
+        "cut_src": picture_cut_sources(getattr(imp, "picture", None) or [], imp.tracks or [], graphics=True),
         "picture_fx": picture_fx(getattr(imp, "picture", None) or [], imp.tracks or []),
         "opticals": opticals_view(getattr(imp, "opticals", None) or [], imp.tracks or [],
                                   picture=getattr(imp, "picture", None) or []),
@@ -1556,7 +1560,7 @@ def _snap_picture(db: Session, snap: EditImportSnapshot) -> tuple[list, list]:
         if isinstance(imp, EditImport) and isinstance(latest, EditImportSnapshot) and latest.id == snap.id:
             picture, tracks = list(imp.picture or []), list(imp.tracks or [])
     chosen = {t["name"] for t in tracks if t.get("pull", t.get("kind") == "picture" and not t.get("vfx")) and not t.get("vfx")}
-    return [p for p in picture if p.get("track") in chosen], tracks
+    return [p for p in picture if p.get("track") in chosen and not p.get("over")], tracks
 
 
 @router.get("/assets/{asset_id}/cut-diff")
@@ -1667,9 +1671,9 @@ def _snapshot(db: Session, snapshot_id: uuid.UUID, user: User) -> tuple[EditImpo
 
 def _snap_import(snap: EditImportSnapshot) -> dict:
     return {
-        "cut_points": picture_cuts(getattr(snap, "picture", None) or [], snap.tracks or []),
-        "cut_clips": picture_cut_names(getattr(snap, "picture", None) or [], snap.tracks or []),
-        "cut_src": picture_cut_sources(getattr(snap, "picture", None) or [], snap.tracks or []),
+        "cut_points": picture_cuts(getattr(snap, "picture", None) or [], snap.tracks or [], graphics=True),
+        "cut_clips": picture_cut_names(getattr(snap, "picture", None) or [], snap.tracks or [], graphics=True),
+        "cut_src": picture_cut_sources(getattr(snap, "picture", None) or [], snap.tracks or [], graphics=True),
         "picture_fx": picture_fx(getattr(snap, "picture", None) or [], snap.tracks or []),
         "opticals": opticals_view(getattr(snap, "opticals", None) or [], snap.tracks or [],
                                   picture=getattr(snap, "picture", None) or []),

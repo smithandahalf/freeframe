@@ -45,7 +45,10 @@ def visible(picture: list[dict], tracks: list[dict]) -> list[dict]:
     src_in, src_out, track, speed, effects, layered, key}]. Only clips that
     cover what's below count; see-through layers (titles, keyed graphics,
     PIPs) are `overlays`, so a title laid over a shot leaves the shot as it is."""
-    picture = [p for p in picture if not see_through(p)]
+    # Clips laid over the tracks below by a key or a warp (fork: "over",
+    # titles, crawls, comps found in an effect's other input) aren't what the
+    # change list compares; cuts imported before they were read lack them.
+    picture = [p for p in picture if not see_through(p) and not p.get("over")]
     if not picture:
         return []
     order = {t["name"]: i for i, t in enumerate(t for t in tracks if t.get("kind") == "picture")}
@@ -75,7 +78,7 @@ def visible(picture: list[dict], tracks: list[dict]) -> list[dict]:
 def overlays(picture: list[dict]) -> list[dict]:
     """The see-through layers, each as its own event, in record order."""
     out = []
-    for p in sorted((p for p in picture if see_through(p)), key=lambda p: (int(p["in"]), p["track"])):
+    for p in sorted((p for p in picture if see_through(p) and not p.get("over")), key=lambda p: (int(p["in"]), p["track"])):
         speed = 1.0 if p.get("speed") in (None, 0) else float(p["speed"])
         src = p.get("src")
         s_out = None if src is None else int(src) + int(round((int(p["out"]) - int(p["in"])) * speed))

@@ -264,6 +264,11 @@ def resolve_source(clip, offset: int) -> dict:
         rate_to = _rate(getattr(slot, "edit_rate", None) or 0) if slot is not None else 0
         pos = int(sc.start or 0) + (int(round(pos * rate_to / rate_from)) if rate_from and rate_to else pos)
         kind = _kind(mob)
+        if kind == "CompositionMob" and not info["clip"] and mob.name:
+            # A title or a nested sequence cut in as a clip (fork): it's
+            # its own clip, named as in the bin ("Three Months Later"),
+            # not the first thing inside it.
+            info["clip"] = mob.name or ""
         if kind == "MasterMob" and not info["clip"]:
             info["clip"] = mob.name or ""
             info["comments"] = _comments(mob)
@@ -294,6 +299,24 @@ def resolve_source(clip, offset: int) -> dict:
     # Camera roll or tape as Avid's bin columns name them, before the mob names.
     info["tape"] = c.get("camroll") or c.get("tape") or info["tape"] or info["clip"]
     return info
+
+
+def _fill_clip(comp):
+    """The clip an effect lays over the tracks below (fork): a title or a
+    crawl in an input after the first, which is the picture under it.
+    (SourceClip, offset) or None."""
+    seen = 0
+    while comp is not None and _kind(comp) == "OperationGroup" and seen < 8:
+        seen += 1
+        segs = list(comp.segments)
+        for s in segs[1:]:
+            if _kind(s) in ("ScopeReference",) or _kind(s) in GAPS:
+                continue
+            sc, off = _primary(s, 0, [], [])
+            if sc is not None and sc.mob is not None:
+                return sc, off
+        comp = segs[0] if segs else None
+    return None
 
 
 def _unwrap(seg):
@@ -420,6 +443,10 @@ def _read_track(data: "EditData", name: str, kind: str, muted: bool, seq, start:
                 effects: list[str] = []
                 speed: list[float] = []
                 sc, off = _primary(comp, 0, effects, speed)
+                # An effect over the tracks below (a key, a scroll) whose
+                # first input is the picture under it (fork): its own clip
+                # (the title, the crawl) is in another input.
+                fill = _fill_clip(comp) if (sc is None or sc.mob is None) and effects and not muted else None
                 if not muted and effects:
                     chain = _fx_chain(comp)
                     if chain:
@@ -427,8 +454,18 @@ def _read_track(data: "EditData", name: str, kind: str, muted: bool, seq, start:
                         data.opticals.append({
                             "track": name, "in": pos, "out": pos + length,
                             "kind": "clip" if has_clip else "effect",
-                            "clip": str(getattr(sc.mob, "name", "") or "") if has_clip else "",
+                            "clip": str(getattr(sc.mob, "name", "") or "") if has_clip
+                            else (resolve_source(*fill)["clip"] if fill else ""),
                             "fx": chain[:8],
+                        })
+                if fill is not None:
+                    src = resolve_source(*fill)
+                    if src["clip"] or src["file"]:
+                        data.picture.append({
+                            "track": name, "in": pos, "out": pos + length,
+                            "clip": src["clip"], "tape": src["tape"], "file": src["file"],
+                            "src": src["src"], "src_fps": src["src_fps"], "speed": 1.0, "effects": effects[:6],
+                            "avail": src["avail"], "over": True, **_fade_fields(fades, comp),
                         })
                 if sc is not None and sc.mob is not None and not muted:
                     src = resolve_source(sc, off)
