@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (change lists for sound)
+
+- **Picture changes › Share & export › Change lists for sound** downloads a zip for sound and music editors:
+  - a change list for each reel and one for the whole cut, with every insert, delete, replace, trim and move;
+  - for each change, its new and old timecode, its length, head and tail trims, and the running shift (how far everything after it has moved);
+  - **old and new EDLs for each reel** (CMX 3600), for conform tools that compare two EDLs, such as Conformalizer, EdiLoad and Matchbox.
+
 ### Added (Cut list)
 
 - **Timeline:** a tall bar under the Cut list's player.
