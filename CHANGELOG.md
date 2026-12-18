@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Titles in the Cut list:** a title cut in over a shot (a title or nested sequence, like "Three Months Later") was taken as part of the shot under it. It's its own row now, named as in the bin. Picture sync still checks against the shots alone. Import the AAF again for the title's name.
+
 ### Changed
 
 - **Opticals is part of the Cut list:** a "Cut list | Opticals" switch at the top of the Cut list tool, instead of a tab of its own (old links go there; tool tabs are ⌥1–8 again).

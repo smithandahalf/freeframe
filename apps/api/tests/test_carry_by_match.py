@@ -112,3 +112,17 @@ def test_opticals_for_a_cut_imported_before_they_were_read():
     assert (40, "clip", ["Speed 50%"]) in got
     assert (40, "transition", ["Dissolve 10f"]) in got
     assert (84, "transition", ["Fade out 6f"]) in got
+
+
+def test_a_title_over_a_shot_is_its_own_cut_list_row():
+    """Fork: a title (a nested composition, no timecode) on V2 over a shot
+    is a row of its own, not part of the shot; picture sync's cuts leave it
+    out."""
+    tracks = [{"name": "V1", "kind": "picture"}, {"name": "V2", "kind": "picture"}]
+    picture = [
+        {"track": "V1", "in": 0, "out": 200, "clip": "A001", "src": 1000, "src_fps": 24},
+        {"track": "V2", "in": 50, "out": 100, "clip": "Three Months Later", "src": None, "src_fps": None},
+    ]
+    assert ed.picture_cut_names(picture, tracks, graphics=True) == ["Three Months Later", "A001"]
+    assert ed.picture_cuts(picture, tracks, graphics=True) == [50, 100]
+    assert ed.picture_cuts(picture, tracks) == []

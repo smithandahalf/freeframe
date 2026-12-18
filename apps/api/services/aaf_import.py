@@ -264,6 +264,11 @@ def resolve_source(clip, offset: int) -> dict:
         rate_to = _rate(getattr(slot, "edit_rate", None) or 0) if slot is not None else 0
         pos = int(sc.start or 0) + (int(round(pos * rate_to / rate_from)) if rate_from and rate_to else pos)
         kind = _kind(mob)
+        if kind == "CompositionMob" and not info["clip"] and mob.name:
+            # A title or a nested sequence cut in as a clip (fork): it's
+            # its own clip, named as in the bin ("Three Months Later"),
+            # not the first thing inside it.
+            info["clip"] = mob.name or ""
         if kind == "MasterMob" and not info["clip"]:
             info["clip"] = mob.name or ""
             info["comments"] = _comments(mob)
