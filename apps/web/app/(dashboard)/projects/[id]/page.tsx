@@ -71,8 +71,8 @@ import { ShareCreateDialog } from "@/components/projects/share-create-dialog";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { usePageTitle } from "@/hooks/use-page-title";
 import { useRefetchOnUploadStatus } from "@/hooks/use-upload-refetch";
-import type {
 import { publicOrigin } from '@/lib/public-url'
+import type {
   Project,
   AssetResponse,
   ProjectMember,
