@@ -184,7 +184,19 @@ export function ShotPreview({
     if (!v) return
     cover(true)
     lastFrameRef.current = performance.now()
-    v.currentTime = Math.max(0, shotRef.current.start - padRef.current)
+    const target = Math.max(0, shotRef.current.start - padRef.current)
+    v.currentTime = target
+    // Safari's engine (the Mac app) can drop that first seek: the stream
+    // player starts the video at 0 once it has loaded, after we jumped to the
+    // shot. Left there, the picture sat before the shot under the black cover
+    // for good. Jump again once it can play, while it's still short of the shot.
+    const again = () => {
+      if (v.currentTime < target - 0.25 && performance.now() - lastFrameRef.current < 4000) v.currentTime = target
+    }
+    v.addEventListener('canplay', again, { once: true })
+    v.addEventListener('playing', again, { once: true })
+    setTimeout(again, 500)
+    setTimeout(again, 1500)
     // The Mac app (fork) won't start a video with sound that wasn't started
     // by a click: the quick look opens, seeks, and play is refused. It was
     // then left paused under the black cover, which only lifts on a frame

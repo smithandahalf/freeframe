@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (Mac app quick look, found by the new Safari test)
+
+- **The real cause of the black quick look in the Mac app:** in Safari's engine, the quick look's jump to the shot could be undone as the stream finished loading, which started the video from the very beginning of the cut. The picture then sat before the shot, under the black cover that hides frames outside it. The quick look now jumps to the shot again once the video can play, if it's still short of it.
+
 ### Added (testing in Safari)
 
 - **Players tested in Safari automatically:** every PR now also runs the players in WebKit, Safari's engine and the one the Mac app runs on, on a Mac, against a test video made like the server's.
