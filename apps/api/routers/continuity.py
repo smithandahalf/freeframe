@@ -78,9 +78,30 @@ def _body(db: Session, asset: Asset, doc: Optional[ContinuityDoc]) -> dict:
     )
     prev = prev if isinstance(prev, ContinuityVersion) else None
     was = {r["key"]: r for r in (prev.rows if prev else [])}
+    # The scene list (fork, the scripts' breakdowns): its number, heading,
+    # summary and story day show in every cut built from the script, unless
+    # this cut has its own; a row matched by hand to a scene on the list
+    # takes that scene's.
+    from .script_breakdown import list_fields, list_key
+
+    lists = list_fields(db, asset.project_id, (doc.scripts if doc else []) or [])
     rows = []
     for r in (doc.rows if doc else []) or []:
-        e = edits.get(r["key"], {})
+        e = dict(edits.get(r["key"], {}))
+        si = r.get("script_index")
+        ref = e.get("scene_ref")
+        src: dict = {}
+        if ref and "::" in ref:
+            sid, k = ref.split("::", 1)
+            i = next((n for n, sc in enumerate((doc.scripts if doc else []) or []) if str(sc.get("id")) == sid), None)
+            src = (lists[i].get(k) or {}) if i is not None and i < len(lists) else {}
+        elif isinstance(si, int) and si < len(lists):
+            src = lists[si].get(list_key(r["key"]) or "", {}) or {}
+        for f in ("number", "heading", "summary", "story_day"):
+            if f not in e and (src.get(f) or e.get("ref_" + f)):
+                e[f] = src.get(f) or e["ref_" + f]
+        e.pop("ref_number", None)
+        e.pop("ref_heading", None)
         p = was.get(r["key"])
         rows.append({**{k: v for k, v in r.items() if k != "text"}, "edit": e,
                      "was": ({"status": p["status"], "start": p.get("start")} if p else ({"status": None} if prev else None))})
@@ -213,6 +234,12 @@ class RowEdit(BaseModel):
     status: Optional[str] = Field(default=None, max_length=20)
     #: The scene's thumbnail: seconds into the cut ("" for the default).
     thumb_t: Optional[str] = Field(default=None, max_length=20)
+    #: The scene on the scene list this row is (fork): "<script id>::<key>",
+    #: "" to undo. Its number, heading, summary and story day show.
+    scene_ref: Optional[str] = Field(default=None, max_length=700)
+    #: Keep a summary or story day to this cut (fork); by default they go to
+    #: the scene list, for every cut built from the script.
+    this_cut_only: bool = False
     #: Everything shown is editable (fork): the scene's number, heading,
     #: day/night and characters, over what the script said.
     number: Optional[str] = Field(default=None, max_length=40)
@@ -241,7 +268,44 @@ def edit_row(
             raise HTTPException(status_code=422, detail="A thumbnail is a time in seconds")
     edits = dict(doc.edits or {})
     e = dict(edits.get(body.key, {}))
-    for f in ("summary", "story_day", "notes", "status", "thumb_t", "number", "heading", "dn", "characters"):
+    # A summary or story day goes to the scene list (fork), for every cut
+    # built from the script: the scene this row is matched to by hand, else
+    # its own scene in its script.
+    to_list: dict = {}
+    if not body.this_cut_only:
+        from .script_breakdown import _save as save_list, list_key
+
+        row = next((r for r in doc.rows or [] if r.get("key") == body.key), None)
+        ref = body.scene_ref if body.scene_ref is not None else e.get("scene_ref")
+        target = None
+        if ref and "::" in ref:
+            target = tuple(ref.split("::", 1))
+        elif row is not None and isinstance(row.get("script_index"), int) and row["script_index"] < len(doc.scripts or []):
+            k = list_key(body.key)
+            if k:
+                target = (str(doc.scripts[row["script_index"]].get("id")), k)
+        if target:
+            for f in ("summary", "story_day"):
+                v = getattr(body, f)
+                if v is not None:
+                    to_list[f] = v
+                    setattr(body, f, None)
+                    e.pop(f, None)
+            if to_list:
+                save_list(db, asset.project_id, uuid.UUID(target[0]),
+                          {target[1]: {**to_list, **({"summary_by": ""} if "summary" in to_list else {})}})
+    # Matched by hand to a scene on the scene list (fork): its number and
+    # heading as the list had them, for when the list hasn't changed them;
+    # the list's own edits show over these.
+    if body.scene_ref is not None:
+        for f in ("number", "heading"):
+            v = getattr(body, f)
+            setattr(body, f, None)
+            if body.scene_ref.strip() and v and v.strip():
+                e["ref_" + f] = v.strip()
+            else:
+                e.pop("ref_" + f, None)
+    for f in ("summary", "story_day", "notes", "status", "thumb_t", "number", "heading", "dn", "characters", "scene_ref"):
         v = getattr(body, f)
         if v is not None:
             if v.strip():
@@ -251,7 +315,8 @@ def edit_row(
     edits[body.key] = e
     doc.edits = edits
     db.commit()
-    return {"key": body.key, "edit": e}
+    return {"key": body.key, "edit": {**e, **{k: v.strip() for k, v in to_list.items() if v.strip()}},
+            "to_list": sorted(to_list)}
 
 
 

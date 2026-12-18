@@ -19,7 +19,7 @@ import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
 import { useSearchParams } from 'next/navigation'
 import useSWR from 'swr'
 import * as Popover from '@radix-ui/react-popover'
-import { ChevronDown, History, Loader2, Printer, Share2, Sparkles } from 'lucide-react'
+import { ChevronDown, History, Loader2, Printer, Share2, Sparkles, ListTree } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import { effectiveProjectRole } from '@/lib/project-role'
 import { useAuthStore } from '@/stores/auth-store'
@@ -87,7 +87,7 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
   }
   const [look, setLook] = React.useState<Row | null>(null)
   const playable = (doc?.rows ?? []).filter((r) => r.start !== null).sort((a, b) => (a.start ?? 0) - (b.start ?? 0))
-  const edit = async (row: Row, change: Partial<Row['edit']> & { number?: string; heading?: string }) => {
+  const edit = async (row: Row, change: Partial<Row['edit']> & { number?: string; heading?: string; scene_ref?: string }) => {
     // A scene of the cut's own keeps its words on the group (fork).
     if (row.group) {
       try {
@@ -104,6 +104,8 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
     )
     try {
       await api.patch(`/assets/${assetId}/continuity/rows`, { key: row.key, ...change })
+      // Matched to a scene on the scene list (fork): show what the list has.
+      if (change.scene_ref !== undefined) void mutate()
     } catch (err) {
       setError(err instanceof ApiError ? err.detail : "Couldn't save that")
       void mutate()
@@ -150,6 +152,18 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
         <div className="mb-3 flex flex-wrap items-center gap-2 print:hidden">
           <div className="flex-1" />
           <PresenceBar people={people} />
+          {/* The scene list (fork): each script's, where numbers, headings,
+              summaries and story days live for every cut built from it. */}
+          {(doc?.scripts ?? []).map((s) => (
+            <Link
+              key={s.id}
+              href={`/projects/${projectId}/scripts/${s.id}/breakdown`}
+              title={`${s.name}: its scenes, numbers, headings, summaries and story days, for every cut built from it`}
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-bg-secondary px-3 text-sm text-text-primary hover:bg-bg-hover"
+            >
+              <ListTree className="h-3.5 w-3.5" /> Scene list{(doc?.scripts?.length ?? 0) > 1 ? ` · ${s.name}` : ''}
+            </Link>
+          ))}
           {history && history.length > 0 && (
             <Popover.Root>
               <Popover.Trigger asChild>
