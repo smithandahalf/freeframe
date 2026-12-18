@@ -682,3 +682,26 @@ def continuity_sheet(asset_id: str, mode: str = "propose", ids: list | None = No
         set_sheet_status(asset_id, state="failed", step=None, error=str(exc)[:300])
     finally:
         db.close()
+
+
+@celery_app.task(name="conform.picture_edit")
+def picture_edit(snapshot_id: str) -> None:
+    """Work out a cut's picture edit from the cut it's compared with (fork),
+    and keep it on the cut, so the music and VFX trackers don't wait for
+    it on their first look."""
+    from ..database import SessionLocal
+    from ..models.editorial import EditImportSnapshot
+    from ..routers.editorial import _snapshot_before, _sync_between
+
+    db = SessionLocal()
+    try:
+        snap = db.query(EditImportSnapshot).filter(EditImportSnapshot.id == uuid.UUID(snapshot_id)).first()
+        if snap is None:
+            return
+        prev = _snapshot_before(db, snap)
+        if isinstance(prev, EditImportSnapshot):
+            _sync_between(db, prev, snap)
+    except Exception as exc:  # noqa: BLE001 - worked out on the first look instead
+        log.info("Picture edit for %s: %s", snapshot_id, exc)
+    finally:
+        db.close()

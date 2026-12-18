@@ -105,6 +105,10 @@ class EditImportSnapshot(Base):
     #: Uses paired by hand with their old selves (fork), per cut compared
     #: with: {other cut's id: {"name@record in": old "name@record in" or "new"}}.
     use_pairs: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict, server_default="{}")
+    #: The picture edit from another cut to this one, worked out once (fork):
+    #: {other cut's id: {"stamp": both cuts' import times, "sync": [[new in,
+    #: new out, old frame at new in]] or null}}.
+    picture_edits: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict, server_default="{}")
 
 
 class MusicSource(Base):

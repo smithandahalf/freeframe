@@ -67,30 +67,26 @@ def _sources_for(db: Session, project_id: uuid.UUID, names: set[str]) -> dict[st
     return {r.source_name: r for r in rows}
 
 
-def _rebuild(db: Session, asset: Asset, imp: EditImport) -> None:
+def _rebuild(db: Session, asset: Asset, imp: EditImport, before_cut: Optional[dict] = None) -> None:
     """Make the cue sheet again from the stored import and the tracks chosen.
-    Usage and notes typed on a cue carry over to the same use of the same
-    music (its first, second… use) in the new list."""
+    Usage, scene and notes typed on a cue carry over to the cue it became in
+    the new list (fork): matched like the changes are, by where it sits
+    (traced back through the picture edit, when a new cut came in:
+    `before_cut` = {"cues": the old cut's cues, "sync": the picture edit})
+    and which part of the music it plays, not by counting uses."""
     music = [t["name"] for t in imp.tracks if t.get("music")]
     hidden = _hidden_sources(db, asset.project_id)
     uses = [u for u in (imp.uses or []) if u["source"] not in hidden]
     cues = aaf_import.build_cues(uses, imp.reels or [], music)
 
-    kept: dict[tuple[str, int], MusicCue] = {}
-    seen: dict[str, int] = {}
-    for old in db.query(MusicCue).filter(MusicCue.asset_id == asset.id).order_by(MusicCue.position).all():
-        n = seen.get(old.source_name, 0)
-        seen[old.source_name] = n + 1
-        kept[(old.source_name, n)] = old
+    olds = db.query(MusicCue).filter(MusicCue.asset_id == asset.id).order_by(MusicCue.position).all()
+    came_from = _cues_came_from(olds, cues, before_cut, int(getattr(imp, "fps", 24) or 24))
     db.query(MusicCue).filter(MusicCue.asset_id == asset.id).delete(synchronize_session=False)
 
     known = _sources_for(db, asset.project_id, {c["source_name"] for c in cues})
-    seen = {}
-    for c in cues:
+    for i, c in enumerate(cues):
         name = c["source_name"]
-        n = seen.get(name, 0)
-        seen[name] = n + 1
-        before = kept.get((name, n))
+        before = came_from[i]
         db.add(MusicCue(
             asset_id=asset.id,
             usage=before.usage if before else "",
@@ -107,6 +103,82 @@ def _rebuild(db: Session, asset: Asset, imp: EditImport) -> None:
             known[name] = src
     db.flush()
     _renumber(db, asset)
+
+
+def _cues_came_from(olds: list, cues: list[dict], before_cut: Optional[dict], fps: int) -> list:
+    """For each new cue, the old cue row it came from, or None (fork)."""
+    try:
+        segs = {(c["source_name"], int(c["record_in"])): c.get("segs")
+                for c in ((before_cut or {}).get("cues") or [])}
+        old_rows: dict[str, MusicCue] = {}
+        old_dicts = []
+        for r in olds:
+            d = {"source_name": r.source_name, "record_in": int(r.record_in), "record_out": int(r.record_out),
+                 "cue_number": r.cue_number}
+            s = segs.get((r.source_name, int(r.record_in)))
+            if s:
+                d["segs"] = s
+            old_rows[cut_changes.use_key(d, "source_name")] = r
+            old_dicts.append(d)
+        pairing = cut_changes.pair_uses(old_dicts, cues, "source_name",
+                                        sync=(before_cut or {}).get("sync"), fps=fps)
+        return [old_rows.get(pairing.get(cut_changes.use_key(c, "source_name")) or "") for c in cues]
+    except Exception:  # noqa: BLE001 - counting uses, as before
+        kept: dict[tuple[str, int], object] = {}
+        seen: dict[str, int] = {}
+        for r in olds:
+            n = seen.get(r.source_name, 0)
+            seen[r.source_name] = n + 1
+            kept[(r.source_name, n)] = r
+        out = []
+        seen = {}
+        for c in cues:
+            n = seen.get(c["source_name"], 0)
+            seen[c["source_name"]] = n + 1
+            out.append(kept.get((c["source_name"], n)))
+        return out
+
+
+def _pull_picture(picture: list, tracks: list) -> list:
+    """The picture clips on the tracks VFX pulls read from (as _snap_picture)."""
+    chosen = {t["name"] for t in tracks or [] if t.get("pull", t.get("kind") == "picture" and not t.get("vfx")) and not t.get("vfx")}
+    return [p for p in picture or [] if p.get("track") in chosen]
+
+
+def picture_edit(old_picture: list, old_tracks: list, new_picture: list, new_tracks: list) -> Optional[list]:
+    """The picture edit between two cuts (fork): [[new in, new out, old frame
+    at new in]], or None without picture in both."""
+    try:
+        old_pic, new_pic = _pull_picture(old_picture, old_tracks), _pull_picture(new_picture, new_tracks)
+        if not old_pic or not new_pic:
+            return None
+        return cut_diff.compare_cuts(old_pic, old_tracks or [], new_pic, new_tracks or [])["sync"]
+    except Exception:  # noqa: BLE001 - matched on position alone
+        return None
+
+
+def _shot_rows(shots: list[dict]) -> list[dict]:
+    out = []
+    for s in shots or []:
+        sid = ((s.get("text") or "").strip().split("\n", 1)[0] or "").upper()
+        if sid:
+            out.append({"shot_id": sid, "record_in": int(s.get("in", 0) or 0), "record_out": int(s.get("out", 0) or 0)})
+    return out
+
+
+def carry_hidden(old_shots: list[dict], hidden: list, new_shots: list[dict], sync: Optional[list], fps: int) -> list[int]:
+    """The new cut's places of the VFX labels hidden in the old one (fork):
+    each matched with the label it came from, as the changes are."""
+    try:
+        here = {int(x) for x in hidden or []}
+        if not here:
+            return []
+        old = _shot_rows(old_shots)
+        gone = {cut_changes.use_key(r, "shot_id") for r in old if r["record_in"] in here}
+        pairing = cut_changes.pair_uses(old, _shot_rows(new_shots), "shot_id", sync=sync, fps=fps)
+        return sorted({int(k.rsplit("@", 1)[1]) for k, v in pairing.items() if v in gone})
+    except Exception:  # noqa: BLE001 - by ID and place, as before
+        return remap_hidden(new_shots or [], hidden_places(old_shots or [], hidden or []))
 
 
 def _renumber(db: Session, asset: Asset) -> None:
@@ -395,24 +467,53 @@ def _changes_or_raise(db: Session, snap: Optional[EditImportSnapshot], kind: str
 _SYNC: dict = {}
 
 
-def _sync_between(db: Session, prev: EditImportSnapshot, snap: EditImportSnapshot) -> Optional[list]:
+def _sync_stamp(prev: EditImportSnapshot, snap: EditImportSnapshot) -> str:
+    return "|".join(str(getattr(x, "imported_at", None) or x.created_at) for x in (prev, snap))
+
+
+def _sync_between(db: Session, prev: EditImportSnapshot, snap: EditImportSnapshot, keep: bool = True) -> Optional[list]:
     """The picture edit between two cuts (fork): [[new in, new out, old frame
-    at new in]], or None without picture in both. Kept a while: both trackers
-    ask on every load, and a cut only changes when imported again."""
-    key = tuple(str(x) for x in (prev.id, snap.id, getattr(prev, "imported_at", None) or prev.created_at,
-                                 getattr(snap, "imported_at", None) or snap.created_at))
+    at new in]], or None without picture in both. Worked out once and kept
+    on the cut (done in the background after an import, so the trackers
+    don't wait); a cut imported again works it out afresh."""
+    stamp = _sync_stamp(prev, snap)
+    key = (str(prev.id), str(snap.id), stamp)
     if key in _SYNC:
         return _SYNC[key]
-    try:
-        new_pic, new_tracks = _snap_picture(db, snap)
-        old_pic, old_tracks = _snap_picture(db, prev)
-        sync = cut_diff.compare_cuts(old_pic, old_tracks, new_pic, new_tracks)["sync"] if new_pic and old_pic else None
-    except Exception:  # noqa: BLE001 - matched without the picture
-        sync = None
+    stored = (getattr(snap, "picture_edits", None) or {}).get(str(prev.id))
+    if isinstance(stored, dict) and stored.get("stamp") == stamp:
+        sync = stored.get("sync")
+    else:
+        try:
+            new_pic, new_tracks = _snap_picture(db, snap)
+            old_pic, old_tracks = _snap_picture(db, prev)
+            sync = cut_diff.compare_cuts(old_pic, old_tracks, new_pic, new_tracks)["sync"] if new_pic and old_pic else None
+        except Exception:  # noqa: BLE001 - matched without the picture
+            return None
+        if keep:
+            try:
+                every = dict(getattr(snap, "picture_edits", None) or {})
+                every[str(prev.id)] = {"stamp": stamp, "sync": sync}
+                snap.picture_edits = every
+                db.commit()
+            except Exception:  # noqa: BLE001 - worked out again next time
+                db.rollback()
     if len(_SYNC) > 32:
         _SYNC.clear()
     _SYNC[key] = sync
     return sync
+
+
+def queue_picture_edit(snapshot_id) -> None:
+    """Work out a cut's picture edit from the cut it's compared with, in the
+    background (fork)."""
+    try:
+        from ..tasks.celery_app import send_task_safe
+        from ..tasks.conform_tasks import picture_edit as task
+
+        send_task_safe(task, str(snapshot_id))
+    except Exception:  # noqa: BLE001 - worked out on the first look instead
+        pass
 
 
 def _shot_places(shots: list[dict]) -> list[tuple[int, str, int]]:
@@ -726,9 +827,17 @@ async def import_aaf(
     if imp is None:
         imp = EditImport(asset_id=asset.id, project_id=asset.project_id, created_by=current_user.id)
         db.add(imp)
-    # Places hidden in the last cut, by shot ID and which of its places
-    # (1st, 2nd …), so they stay hidden where they moved to (fork).
-    hidden_keys = hidden_places(imp.shots or [], getattr(imp, "hidden_shots", None) or [])
+    # The cut being replaced (fork): what was typed on its cues, and its
+    # hidden VFX labels, follow each to what it became in the new cut,
+    # traced through the picture edit between them.
+    old_shots, old_hidden = list(imp.shots or []), list(getattr(imp, "hidden_shots", None) or [])
+    edit = picture_edit(imp.picture or [], imp.tracks or [], data.picture or [], tracks) if imp.uses or imp.shots else None
+    try:
+        old_cues = aaf_import.build_cues(
+            [u for u in (imp.uses or []) if u["source"] not in _hidden_sources(db, asset.project_id)],
+            imp.reels or [], [t["name"] for t in imp.tracks or [] if t.get("music")])
+    except Exception:  # noqa: BLE001
+        old_cues = []
     # ADR lines remember their picture in the cut being replaced (fork).
     from ..services import adr_follow
 
@@ -742,7 +851,7 @@ async def import_aaf(
     imp.uses = data.uses
     imp.picture = data.picture
     imp.shots = data.shots
-    imp.hidden_shots = remap_hidden(data.shots or [], hidden_keys)
+    imp.hidden_shots = carry_hidden(old_shots, old_hidden, data.shots or [], edit, int(data.fps or 24))
     # A new export may sit differently: check the picture again.
     imp.frame_offset = None
     # …and they move to where that picture is in the new cut.
@@ -769,7 +878,7 @@ async def import_aaf(
             created_by=current_user.id, imported_at=now,
         ))
     db.flush()
-    _rebuild(db, asset, imp)
+    _rebuild(db, asset, imp, before_cut={"cues": old_cues, "sync": edit})
     db.commit()
     db.refresh(imp)
     # A new export may sit differently: ready-made previews wait for the
@@ -778,6 +887,7 @@ async def import_aaf(
     snap = _snapshot_for(db, asset.id, version_id)
     if isinstance(snap, EditImportSnapshot):
         picture_sync.queue(snap.id)
+        queue_picture_edit(snap.id)
     return {"import": _summary(imp), "cues": _cue_rows(db, asset), "hidden": _hidden_in(db, asset, imp),
             "replaced": replaced}
 
@@ -809,6 +919,7 @@ def _import_older(db: Session, asset: Asset, imp, data, tracks: list, version_id
         db.add(snap)
     db.commit()
     picture_sync.queue(snap.id)
+    queue_picture_edit(snap.id)
     v = db.query(AssetVersion).filter(AssetVersion.id == version_id).first()
     return {
         "import": _summary(imp), "cues": _cue_rows(db, asset) if imp else [],
@@ -1730,6 +1841,7 @@ def set_history_compare(
             raise HTTPException(status_code=400, detail="Pick another cut of this project")
     snap.compare_to = to or None
     db.commit()
+    queue_picture_edit(snap.id)
     return _compare_info(db, snap)
 
 
