@@ -16,6 +16,7 @@ import { useVideoPlayer } from '@/hooks/use-video-player'
 import { HoverFrame } from '@/components/editorial/hover-frame'
 import { cn } from '@/lib/utils'
 import { useClipInfo } from '@/lib/clip-info'
+import { useToolKeys } from '@/hooks/use-tool-keys'
 import { seekSmooth } from '@/lib/play-heads'
 import { newToOld, oldToNew, type Sync } from '@/lib/gang'
 
@@ -432,20 +433,20 @@ export const TwinPlayer = React.forwardRef<
     isPlaying: () => playing,
   }))
 
-  React.useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement | null
-      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return
-      if (e.key === ' ') {
-        e.preventDefault()
-        play(!playing)
-      } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-        e.preventDefault()
-        step((e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 10 : 1))
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+  // The same keys as every tool (hooks/use-tool-keys); ↑/↓ are the page's.
+  useToolKeys({
+    videos: () => both(),
+    toggle: () => play(!playing),
+    pause: () => play(false),
+    step: (n) => step(n),
+    home: () => {
+      for (const v of both()) v.currentTime = 0
+    },
+    loop: () => setLoop((l) => !l),
+    playInOut: () => {
+      if (ranges.old && ranges.new) startAb()
+    },
+    info: toggleInfo,
   })
 
   return (
@@ -506,7 +507,7 @@ export const TwinPlayer = React.forwardRef<
         <span className="sm:hidden">Sound: <b className="text-text-secondary">{!muteA ? from.label : !muteB ? to.label : 'off'}</b> · Tap a change to see it.</span>
         <span className="max-sm:hidden">
           Sound: <b className="text-text-secondary">{!muteA ? from.label : !muteB ? to.label : 'off'}</b> · Click a change to see it in both cuts ({preroll} s
-          before it). Space plays, ← → step a frame (Shift: 10), ↑ ↓ the changes. The change&apos;s stretch is lit on each cut&apos;s bar.
+          before it). Space plays, J/K/L shuttle, ← → a frame (Shift: 10), ↑ ↓ the changes, \ loop, 6 old then new, T clip info. The change&apos;s stretch is lit on each cut&apos;s bar.
         </span>
       </div>
     </div>

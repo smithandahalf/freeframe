@@ -26,6 +26,7 @@ import { originOf, type ZoomOrigin } from '@/lib/zoom-origin'
 import { ShotPreview } from '@/components/editorial/shot-preview'
 import { VfxThumb } from '@/components/editorial/vfx-thumb'
 import { MarkPlayer, type MarkPlayerHandle, type Marks } from '@/components/editorial/mark-player'
+import { useToolKeys } from '@/hooks/use-tool-keys'
 import { AvidMarkersButton } from '@/components/editorial/avid-markers-button'
 import {
   PRIORITY_LABEL, REASON_LABEL, STATUS_LABEL, addAdrLine, deleteAdrLine, editAdrLine, useAdr,
@@ -123,39 +124,47 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
     setPreview(i)
   }
 
-  // Keys, as in an NLE and the other trackers: Space plays (or previews the
-  // picked line), I / O mark, ←/→ step a frame, Enter adds the marked line,
-  // ↑/↓ move through the list, Escape lets go.
-  React.useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      if (preview !== null || e.metaKey || e.ctrlKey || e.altKey) return
-      const t = e.target as HTMLElement
-      if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable || t.closest('[role="dialog"], [role="menu"]')) return
-      const i = lines.findIndex((l) => l.id === picked)
-      const k = e.key.toLowerCase()
-      if (k === ' ') {
-        e.preventDefault()
-        if (i >= 0) open(i)
-        else player.current?.toggle()
-      } else if (k === 'i') player.current?.markIn()
-      else if (k === 'o') player.current?.markOut()
-      else if (e.key === 'ArrowLeft') {
-        e.preventDefault()
-        player.current?.step(e.shiftKey ? -10 : -1)
-      } else if (e.key === 'ArrowRight') {
-        e.preventDefault()
-        player.current?.step(e.shiftKey ? 10 : 1)
-      } else if (e.key === 'Enter' && canEdit && marks.in !== null && marks.out !== null) {
-        e.preventDefault()
-        void add()
-      } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && lines.length) {
-        e.preventDefault()
-        const j = Math.max(0, Math.min(lines.length - 1, i < 0 ? 0 : i + (e.key === 'ArrowDown' ? 1 : -1)))
-        pick(lines[j].id)
-      } else if (e.key === 'Escape') setPicked(null)
-    }
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
+  // The same keys as every tool (hooks/use-tool-keys): Space plays, I/E and
+  // O/R mark, Q/W go to the marks, G clears them, 6 plays In to Out, Enter
+  // adds the marked line (or opens the picked one), ↑/↓ move through the list.
+  const inDialog = () => !!document.activeElement?.closest('[role="dialog"], [role="menu"]')
+  const pickedAt = () => lines.findIndex((l) => l.id === picked)
+  const move = (by: 1 | -1) => {
+    if (!lines.length || inDialog()) return
+    const i = pickedAt()
+    pick(lines[Math.max(0, Math.min(lines.length - 1, i < 0 ? 0 : i + by))].id)
+  }
+  useToolKeys({
+    enabled: preview === null,
+    videos: () => [player.current?.video()],
+    toggle: () => player.current?.toggle(),
+    step: (n) => player.current?.step(n),
+    home: () => player.current?.seek(0),
+    end: () => player.current?.seek(Math.max(0, (player.current?.duration() ?? 0) - 0.01)),
+    prev: () => move(-1),
+    next: () => move(1),
+    open: () => {
+      if (canEdit && marks.in !== null && marks.out !== null) void add()
+      else if (pickedAt() >= 0) open(pickedAt())
+    },
+    escape: () => setPicked(null),
+    markIn: () => player.current?.markIn(),
+    markOut: () => player.current?.markOut(),
+    goIn: () => marks.in !== null && player.current?.seek(marks.in),
+    goOut: () => marks.out !== null && player.current?.seek(marks.out),
+    clearMarks: () => setMarks({ in: null, out: null }),
+    playInOut: () => {
+      if (marks.in === null || marks.out === null) return
+      const v = player.current?.video()
+      player.current?.seek(marks.in, true)
+      const stopAt = marks.out
+      const watch = () => {
+        if (!v || v.paused) return
+        if (v.currentTime >= stopAt) v.pause()
+        else requestAnimationFrame(watch)
+      }
+      requestAnimationFrame(watch)
+    },
   })
 
   const previewLine = preview !== null ? lines[preview] : undefined

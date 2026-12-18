@@ -17,6 +17,7 @@ import type { CutDiff, DiffChange, DiffKind } from '@/lib/cut-diff'
 import { cn } from '@/lib/utils'
 import type { HeadsStore } from '@/lib/play-heads'
 import { newToOld, oldToNew } from '@/lib/gang'
+import { useToolKeys } from '@/hooks/use-tool-keys'
 
 const COLOR: Record<DiffKind, string> = {
   added: '#34d399',
@@ -197,6 +198,15 @@ function ChangeMapBody({
     const n = at(laneNew)
     return { old: ganged ? newToOld(sync, n) : lane === 'both' ? at(laneOld) : null, new: n }
   }
+  // = − 0 zoom the map, as every tool's bar (hooks/use-tool-keys).
+  useToolKeys({
+    zoomIn: () => setLevel((l) => (l === 0 ? 3 : Math.min(HALVES.length - 1, l + 1))),
+    zoomOut: () => setLevel((l) => Math.max(0, l - 1)),
+    zoomWhole: () => {
+      setLevel(0)
+      setCustom(null)
+    },
+  })
   const scrubAt = (e: React.PointerEvent) => {
     if (!onScrub) return
     const f = framesAt(e)

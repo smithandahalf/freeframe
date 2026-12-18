@@ -21,6 +21,7 @@ import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
 import { CutBadge } from '@/components/editorial/cut-badge'
 import { MarkPlayer, type MarkPlayerHandle } from '@/components/editorial/mark-player'
 import { TranscriptPanel } from '@/components/review/transcript-panel'
+import { useToolKeys } from '@/hooks/use-tool-keys'
 import { formatTimecode } from '@/lib/utils'
 import type { Asset } from '@/types'
 
@@ -51,32 +52,25 @@ export default function TranscriptPage({ params }: { params: Promise<{ id: strin
       last = target.id
       player.current?.seek(target.time + 0.01, !target.pause)
     })
-    // Space plays and stops (fork), unless typing; ←/→ a frame.
-    const onKey = (e: KeyboardEvent) => {
-      const el = e.target as HTMLElement | null
-      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)) return
-      if (e.metaKey || e.ctrlKey || e.altKey) return
-      if (e.key === ' ') {
-        e.preventDefault()
-        // A line just clicked keeps focus: Space mustn't press it again.
-        if (el && el.tagName === 'BUTTON') el.blur()
-        player.current?.toggle()
-      } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-        e.preventDefault()
-        player.current?.step(e.key === 'ArrowLeft' ? -1 : 1)
-      }
-    }
-    window.addEventListener('keydown', onKey)
     const id = window.setInterval(() => {
       const t = player.current?.time()
       if (t !== undefined) useReviewStore.getState().setPlayheadTime(t)
     }, 200)
     return () => {
       off()
-      window.removeEventListener('keydown', onKey)
       window.clearInterval(id)
     }
   }, [])
+
+  // The same keys as every tool (hooks/use-tool-keys); ↑/↓ are the
+  // transcript's own, line to line.
+  useToolKeys({
+    videos: () => [player.current?.video()],
+    toggle: () => player.current?.toggle(),
+    step: (n) => player.current?.step(n),
+    home: () => player.current?.seek(0),
+    end: () => player.current?.seek(Math.max(0, (player.current?.duration() ?? 0) - 0.01)),
+  })
 
   return (
     <div className="absolute inset-0 flex flex-col bg-bg-primary">
