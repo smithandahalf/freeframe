@@ -80,3 +80,35 @@ def test_commits_a_merge_brought_in_are_not_updates():
     assert [x["sha"] for x in fork_version.mainline(commits, base)] == ["pr232", "m233", "pr234"]
     assert fork_version.mainline([], base) == []
     assert [x["sha"] for x in fork_version.mainline([c("one", base)], base)] == ["one"]
+
+
+def test_a_rate_limit_stops_asking_until_github_resets():
+    """Fork: after GitHub's rate-limit answer no call is made until its reset,
+    and the message says updating still works."""
+    import time
+    from unittest.mock import MagicMock, patch
+
+    from apps.api.services import fork_version as fv
+
+    limited = MagicMock(status_code=403, text="API rate limit exceeded",
+                        headers={"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(time.time() + 1800)})
+    fv._blocked_until = 0.0
+    with patch.object(fv.httpx, "get", return_value=limited) as get:
+        with pytest.raises(fv.RateLimited):
+            fv.github_get("https://api.github.com/x")
+        with pytest.raises(fv.RateLimited):
+            fv.github_get("https://api.github.com/y")
+    assert get.call_count == 1
+    assert "Updating still works" in fv.limit_message(fv.RateLimited(time.time() + 1800))
+    fv._blocked_until = 0.0
+
+
+def test_the_token_is_used_when_set():
+    from unittest.mock import patch
+
+    from apps.api.services import fork_version as fv
+
+    with patch.object(fv.settings, "github_token", "abc"):
+        assert fv.github_headers()["Authorization"] == "Bearer abc"
+    with patch.object(fv.settings, "github_token", ""), patch.object(fv.settings, "mac_app_github_token", ""):
+        assert "Authorization" not in fv.github_headers()

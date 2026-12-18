@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **"Couldn't reach GitHub (403)" in Settings:** the server's update and upstream checks asked GitHub without a token, which allows only 60 calls an hour for the whole network, and a failed upstream check was asked again on every look, keeping it used up. They now use the server's GitHub token (GITHUB_TOKEN, else the Mac app's token already set): 5,000 an hour. When GitHub does say to wait, nothing is asked until it resets, and Settings says how long and that updating still works.
+
 ### Added
 
 - **Opticals: VFX shots and their plates:** each VFX shot (from the VFX label track) is listed with the clips under it, top track first, cut to the shot, with their source timecode, speed and effects, so the pieces a shot is made from stay in view. Shown by default; the "VFX shots & plates" chip turns them off. They go into the CSV too.

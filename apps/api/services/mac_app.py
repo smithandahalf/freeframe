@@ -16,6 +16,8 @@ import zipfile
 
 import httpx
 
+from .fork_version import RateLimited
+
 from ..config import settings
 
 ARTIFACT = "Review-mac"
@@ -25,12 +27,12 @@ _lock = threading.Lock()
 
 
 def _gh(path: str, token: str = "") -> dict:
-    headers = {"Accept": "application/vnd.github+json", "User-Agent": "freeframe-mac-app"}
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
-    r = httpx.get(f"https://api.github.com/repos/{settings.update_repo}/{path}", headers=headers, timeout=10.0)
-    r.raise_for_status()
-    return r.json()
+    """GitHub's API with the server's token and its rate limit minded (fork,
+    services/fork_version.github_get); `token` is kept for callers."""
+    from .fork_version import github_get
+
+    return github_get(f"https://api.github.com/repos/{settings.update_repo}/{path}", agent="freeframe-mac-app",
+                      timeout=10.0).json()
 
 
 def newest() -> dict | None:
@@ -57,7 +59,7 @@ def newest() -> dict | None:
                 "built_at": a.get("created_at"),
                 "page": run.get("html_url") or f"https://github.com/{settings.update_repo}/actions",
             }
-    except (httpx.HTTPError, ValueError, KeyError):
+    except (httpx.HTTPError, ValueError, KeyError, RateLimited):
         value = _cache.get("value")  # keep the last answer through a hiccup
     with _lock:
         _cache.update(at=now, value=value)
