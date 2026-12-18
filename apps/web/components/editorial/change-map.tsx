@@ -53,6 +53,9 @@ type MapProps = {
   /** A stretch marked on the map (fork): Shift-drag, or drag with Mark on.
    *  [in, out) record frames in each cut it covers. */
   onMark?: (old: [number, number] | null, nu: [number, number] | null) => void
+  /** Changes when the page wants the picked change zoomed in on (fork): a
+   *  row clicked in the list, ↑/↓. */
+  zoomTick?: number
 }
 
 /** Nothing to draw without the cuts' spans (an older server). */
@@ -70,6 +73,7 @@ function ChangeMapBody({
   heads,
   onScrub,
   onMark,
+  zoomTick = 0,
 }: MapProps) {
   // Zoom (fork): a step of HALVES, around (first that applies) where you
   // pointed (⌘-scroll, pinch, the strip), the stretch you marked, the picked
@@ -92,6 +96,15 @@ function ChangeMapBody({
   const [gang, setGang] = React.useState(true)
   const [markMode, setMarkMode] = React.useState(false)
   const [marked, setMarked] = React.useState<{ old: [number, number] | null; new: [number, number] | null } | null>(null)
+  // A change picked in the list: zoom in on it (adjusting state while
+  // rendering, when the signal changes, rather than in an effect).
+  const [seenTick, setSeenTick] = React.useState(zoomTick)
+  if (zoomTick !== seenTick) {
+    setSeenTick(zoomTick)
+    setCustom(null)
+    setMarked(null)
+    setLevel((l) => (l === 0 ? 3 : l))
+  }
   const svgRef = React.useRef<SVGSVGElement>(null)
   // A press that moves is a scrub (or a mark); one that doesn't is a click (pick).
   const press = React.useRef<{ x: number; y: number; moved: boolean; marking: boolean; from: { old: number | null; new: number | null } | null } | null>(null)

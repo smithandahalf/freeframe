@@ -45,6 +45,8 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
   const changes = Array.isArray(data?.changes) ? data!.changes : []
   // Both cuts side by side (fork): a change shows in each, playing together.
   const twin = React.useRef<TwinHandle>(null)
+  // Bumped to zoom the map in on a change picked from the list (fork).
+  const [zoomTick, setZoomTick] = React.useState(0)
   const [playingAt, setPlayingAt] = React.useState<number | null>(null)
   // Where each player is, for the change map (fork): outside React state.
   const [heads] = React.useState(makeHeads)
@@ -54,6 +56,7 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
   })
   const show = (c: DiffChange, n: number, start = true, at?: { old: number | null; new: number | null }) => {
     setPlayingAt(n)
+    if (!at) setZoomTick((t) => t + 1)
     const newRec = c.new?.rec_in ?? c.at
     const oldRec = c.old?.rec_in ?? c.at - (c.shift || 0)
     // What changed, in each cut (fork): the event's own stretch where it is
@@ -244,6 +247,7 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
                   }}
                   heads={heads}
                   onScrub={(o, n) => twin.current?.scrub(o, n)}
+                  zoomTick={zoomTick}
                   onMark={(o, n) => twin.current?.mark({ old: o && { in: o[0], out: o[1] }, new: n && { in: n[0], out: n[1] } })}
                 />
               </div>
