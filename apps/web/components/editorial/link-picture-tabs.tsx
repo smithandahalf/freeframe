@@ -45,6 +45,8 @@ export function LinkChangesTab({ token }: { token: string }) {
   const [playingAt, setPlayingAt] = React.useState<number | null>(null)
   const [heads] = React.useState(makeHeads)
   const twin = React.useRef<TwinHandle>(null)
+  // Bumped to zoom the map in on a change picked from the list (fork).
+  const [zoomTick, setZoomTick] = React.useState(0)
 
   if (error) return <p className="text-sm text-status-error">{error}</p>
   if (!data) return <p className="flex items-center gap-2 text-sm text-text-tertiary"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>
@@ -59,6 +61,7 @@ export function LinkChangesTab({ token }: { token: string }) {
   })
   const show = (c: DiffChange, n: number, at?: { old: number | null; new: number | null }) => {
     setPlayingAt(n)
+    if (!at) setZoomTick((t) => t + 1)
     const newRec = c.new?.rec_in ?? c.at
     const oldRec = c.old?.rec_in ?? c.at - (c.shift || 0)
     twin.current?.go(at?.old ?? oldRec, at?.new ?? newRec, true, {
@@ -98,6 +101,7 @@ export function LinkChangesTab({ token }: { token: string }) {
           onPick={(c) => show(c, changes.indexOf(c) + 1)}
           heads={heads}
           onScrub={(o, n) => twin.current?.scrub(o, n)}
+                  zoomTick={zoomTick}
                   onMark={(o, n) => twin.current?.mark({ old: o && { in: o[0], out: o[1] }, new: n && { in: n[0], out: n[1] } })}
         />
       </div>

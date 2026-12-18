@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (picture changes)
+
+- Clicking a row in the change list (or moving to one with ↑/↓) **zooms the change map in on that change**, ±30 s unless you've picked another step, so it's right there to look at and click.
+
 ### Changed (path bar)
 
 - The path in the top-left corner starts with the project's name, without "Projects ›" in front. **Home** in the rail is the way back to the projects. The projects page itself is still titled Projects.
