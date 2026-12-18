@@ -17,6 +17,7 @@ import { useAuthStore } from '@/stores/auth-store'
 import { useBreadcrumbStore } from '@/stores/breadcrumb-store'
 import { cn } from '@/lib/utils'
 import { mutate as globalMutate } from 'swr'
+import { publicOrigin } from '@/lib/public-url'
 
 export function ChatPanel({
   current,
@@ -227,7 +228,7 @@ function Outsiders({ channel, onChange }: { channel: ChatChannelInfo; onChange: 
   const [open, setOpen] = React.useState(false)
   const { data, mutate } = useSWR<Invites>(open ? `/chat/channels/${channel.id}/invites` : null, (k: string) => api.get<Invites>(k))
   const [copied, setCopied] = React.useState<string | null>(null)
-  const link = (token: string) => `${window.location.origin}/c/${token}`
+  const link = (token: string) => `${publicOrigin()}/c/${token}`
   const copy = async (token: string) => {
     await navigator.clipboard.writeText(link(token))
     setCopied(token)

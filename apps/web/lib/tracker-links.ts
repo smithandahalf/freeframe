@@ -6,6 +6,7 @@
  * the edit password. See routers/tracker_links.py.
  */
 import { api } from '@/lib/api'
+import { publicOrigin } from '@/lib/public-url'
 
 export interface TrackerLink {
   id: string
@@ -89,7 +90,7 @@ export interface TrackerChange {
 }
 
 export const trackerLinkUrl = (token: string) =>
-  typeof window === 'undefined' ? `/t/${token}` : `${window.location.origin}/t/${token}`
+  typeof window === 'undefined' ? `/t/${token}` : `${publicOrigin()}/t/${token}`
 
 export const createTrackerLink = (projectId: string, change: TrackerLinkChange) =>
   api.post<TrackerLink>(`/projects/${projectId}/tracker-links`, change)

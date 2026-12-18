@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Links made on a Tailscale or local address:** share, tracker, upload, invite and chat links, and copied project, folder and asset links, used the address you were on (e.g. the NAS's Tailscale name), which people outside can't open. They now always use the server's public address (FRONTEND_URL), and only fall back to the page's own address when that isn't set.
+
 ### Added
 
 - **Import a cut's AAF again, where you are:** looking at an older cut from the history, its banner has "Import this cut's AAF again", which goes straight to that video in the stack (no asking which). The Cut list's Share & export menu has "Import the AAF again" for the current cut, and the Opticals note for cuts imported before opticals were read has the button too. The older-cut banner now shows in the Cut list and Opticals as well.
