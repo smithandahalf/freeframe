@@ -295,8 +295,60 @@ jobs:
   # The Mac app runs on Safari's engine, WebKit. The players are tested in it
   # on a Mac, against a test video, with the app built to include the
   # /harness/players page (off in every other build). No backend needed.
+  # The Safari players check (fork) takes a macOS runner, the slowest to get:
+  # it runs only when a change touches the players or what they're built on,
+  # the harness, the web app's packages or this workflow. When in doubt it
+  # runs. Skipped, it shows as skipped, not failed.
+  webkit-changes:
+    name: Safari Players Gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      run: ${{ steps.gate.outputs.run }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Does this change touch the players?
+        id: gate
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          run=false
+          if [ -z "$BASE" ] || [ "$BASE" = 0000000000000000000000000000000000000000 ] || ! files=$(git diff --name-only "$BASE" HEAD); then
+            echo "::warning::Could not list the changed files (${BASE:-none}), so the Safari check runs."
+            run=true
+          else
+            while IFS= read -r f; do
+              [ -n "$f" ] || continue
+              case $f in
+                apps/web/components/review/video-player.tsx | apps/web/components/review/progress-bar.tsx | \
+                apps/web/hooks/use-video-player* | apps/web/hooks/use-scrub* | apps/web/hooks/use-tool-keys* | \
+                apps/web/components/editorial/mark-player.tsx | apps/web/components/editorial/twin-player.tsx | \
+                apps/web/components/editorial/shot-preview.tsx | apps/web/components/editorial/cut-timeline.tsx | \
+                apps/web/components/editorial/change-map.tsx | apps/web/lib/shuttle.ts | apps/web/lib/play-heads.ts | \
+                apps/web/lib/gang.ts | apps/web/lib/hls* | apps/web/stores/review-store* | apps/web/app/harness/*/* | \
+                e2e/players/* | e2e/playwright.players.config.ts | e2e/package.json | apps/web/package.json | \
+                apps/web/next.config.js | apps/web/proxy.ts | pnpm-lock.yaml | apps/web/pnpm-lock.yaml | .github/workflows/ci.yml)
+                  echo "  $f (players)"
+                  run=true
+                  ;;
+              esac
+            done <<<"$files"
+          fi
+          echo "Safari players check: $run"
+          echo "run=$run" >>"$GITHUB_OUTPUT"
+
   webkit-players:
     name: Players in Safari (WebKit)
+    needs: webkit-changes
+    if: needs.webkit-changes.outputs.run == 'true'
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
