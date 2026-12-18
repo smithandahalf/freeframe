@@ -126,3 +126,17 @@ def test_a_title_over_a_shot_is_its_own_cut_list_row():
     assert ed.picture_cut_names(picture, tracks, graphics=True) == ["Three Months Later", "A001"]
     assert ed.picture_cuts(picture, tracks, graphics=True) == [50, 100]
     assert ed.picture_cuts(picture, tracks) == []
+
+
+def test_a_crawl_keyed_over_the_last_shot_is_its_own_row():
+    """Fork: a clip laid over the tracks below by a key ("over": the end
+    crawl) is a Cut list row; picture sync's cuts don't see it."""
+    tracks = [{"name": "V1", "kind": "picture"}, {"name": "V3", "kind": "picture"}]
+    picture = [
+        {"track": "V1", "in": 0, "out": 300, "clip": "126B_03", "src": 5000, "src_fps": 24, "fade_out": 100},
+        {"track": "V3", "in": 180, "out": 600, "clip": "Temp Rolling Credits", "src": 86400, "src_fps": 24,
+         "effects": ["3DMatte_2"], "over": True},
+    ]
+    assert ed.picture_cut_names(picture, tracks, graphics=True) == ["Temp Rolling Credits"]
+    assert ed.picture_cuts(picture, tracks, graphics=True) == [180]
+    assert ed.picture_cuts(picture, tracks) == []

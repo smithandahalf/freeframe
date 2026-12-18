@@ -556,13 +556,13 @@ def picture_cuts(picture: list, tracks: list, limit: int = 2000, graphics: bool 
     the top clip on the picture tracks (labels left out). What picture sync
     is measured against; VFX labels don't always sit on a cut."""
     pic = _cut_rows(picture, tracks, graphics)
-    return [c["frame"] for c in _picture_cut_list(pic)][:limit]
+    return [c["frame"] for c in _picture_cut_list(pic, over=graphics)][:limit]
 
 
 def picture_cut_names(picture: list, tracks: list, limit: int = 2000, graphics: bool = False) -> list[str]:
     """The clip each picture cut goes to (fork), beside picture_cuts."""
     pic = _cut_rows(picture, tracks, graphics)
-    return [c["clip"] for c in _picture_cut_list(pic)][:limit]
+    return [c["clip"] for c in _picture_cut_list(pic, over=graphics)][:limit]
 
 
 def picture_fx(picture: list, tracks: list) -> dict:
@@ -594,7 +594,7 @@ def picture_cut_sources(picture: list, tracks: list, limit: int = 2000, graphics
     """Each picture cut's source frame and rate (fork), beside picture_cuts:
     [src, src_fps] or None."""
     pic = _cut_rows(picture, tracks, graphics)
-    return [[c["src"], c["src_fps"]] if c["src"] is not None else None for c in _picture_cut_list(pic)][:limit]
+    return [[c["src"], c["src_fps"]] if c["src"] is not None else None for c in _picture_cut_list(pic, over=graphics)][:limit]
 
 
 def vfx_plates(picture: list, shots: list, tracks: list, hidden: list | None = None, fps: int = 24,
@@ -704,12 +704,12 @@ def opticals_view(opticals: list, tracks: list, limit: int = 3000, picture: Opti
             "names_only": names_only and bool(out)}
 
 
-def _picture_cut_list(pic: list) -> list[dict]:
+def _picture_cut_list(pic: list, over: bool = False) -> list[dict]:
     from ..services.conform import _identity, visible
 
     out: list[dict] = []
     prev = None
-    for seg in visible(pic):
+    for seg in visible(pic, over=over):
         clip = seg["clip"]
         key = (_identity(clip), int(clip.get("src") or 0) - int(clip["in"])) if clip else None
         if clip is not None and key != prev and seg["in"] > 0:
@@ -1560,7 +1560,7 @@ def _snap_picture(db: Session, snap: EditImportSnapshot) -> tuple[list, list]:
         if isinstance(imp, EditImport) and isinstance(latest, EditImportSnapshot) and latest.id == snap.id:
             picture, tracks = list(imp.picture or []), list(imp.tracks or [])
     chosen = {t["name"] for t in tracks if t.get("pull", t.get("kind") == "picture" and not t.get("vfx")) and not t.get("vfx")}
-    return [p for p in picture if p.get("track") in chosen], tracks
+    return [p for p in picture if p.get("track") in chosen and not p.get("over")], tracks
 
 
 @router.get("/assets/{asset_id}/cut-diff")

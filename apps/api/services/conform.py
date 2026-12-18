@@ -34,9 +34,13 @@ def _identity(p: dict) -> str:
     return ""
 
 
-def visible(picture: list[dict]) -> list[dict]:
+def visible(picture: list[dict], over: bool = False) -> list[dict]:
     """Stretches of record frames with the clip on top for each: [{"in",
-    "out", "clip": {...} | None}], in order, no gaps merged away."""
+    "out", "clip": {...} | None}], in order, no gaps merged away. Clips laid
+    over the tracks below by a key (fork: "over", a title, a crawl) count
+    only with `over`: the Cut list shows them, pulls and checks don't."""
+    if not over:
+        picture = [p for p in picture if not p.get("over")]
     cuts = sorted({int(p["in"]) for p in picture} | {int(p["out"]) for p in picture})
     out: list[dict] = []
     for a, b in zip(cuts, cuts[1:]):
