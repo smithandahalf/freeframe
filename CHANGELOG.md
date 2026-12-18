@@ -13,6 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed (picture changes)
 
+- Clicking or dragging on the change map, or on either cut's own bar, **keeps both cuts playing** if they were playing, from where you let go, and leaves them stopped if they were stopped. This applies on the whole cut and zoomed in, and to clicking a change.
+- **Gang reaches the players' own bars:** with Gang on, clicking or dragging either cut's bar moves the other cut to the same picture.
+
+### Changed (picture changes)
+
 - Clicking a row in the change list (or moving to one with ↑/↓) **zooms the change map in on that change**, ±30 s unless you've picked another step, so it's right there to look at and click.
 
 ### Changed (path bar)
