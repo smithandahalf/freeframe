@@ -98,7 +98,8 @@ def _rebuild(db: Session, asset: Asset, imp: EditImport) -> None:
             thumb_t=getattr(before, "thumb_t", None) if before else None,
             notes=before.notes if before else "",
             hidden=before.hidden if before else False,
-            **c,
+            # "segs" is for matching cuts only, not a column.
+            **{k: v for k, v in c.items() if k != "segs"},
         ))
         if name not in known:
             src = MusicSource(project_id=asset.project_id, source_name=name, title=aaf_import.clean_title(name))
