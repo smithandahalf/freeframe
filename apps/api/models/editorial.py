@@ -133,6 +133,11 @@ class MusicSource(Base):
     #: Left off the cue sheet (a temp track, a sound effect on a music
     #: track…), in every cut of the project, until shown again.
     hidden: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    #: The music itself (fork): {"temp": file, "master": file, "history":
+    #: [file, ...]}, a file being {"slot", "name", "key" (on the server) or
+    #: "url" (a link), "size", "type", "at", "by"}. Every use of this music,
+    #: in every cut, shares them.
+    files: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict, server_default="{}")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
 

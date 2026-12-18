@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Temp and master music on the cue sheet:** a Temp / Master column. Each piece of music can have its temp (the compressed or WIP file in the cut) and its final master, uploaded to the server or linked (Dropbox, Drive…). Play it right in the row, download it, replace or remove it; what it replaces is kept in the music's history. Every use of the music, in every cut, shares them.
+
+### Added
+
 - **Opticals:** a new tool tab beside the Cut list listing every effect on the video tracks that are seen (resizes, 3D warps, speed changes and timewarps, keys, stabilizes, flops and more) with the settings that matter for the online (scale, position, rotation, crop, corner pin, speed, keyframed), plus dissolves, Fluid Morphs and fades, and effects with no clip under them. The show's standard reframe, shared by most clips, is left out and said once. Filter by effect, by track or to keyframed ones; quick look plays each with handles; export as CSV. Cuts imported before this need their AAF imported again. Tool tabs now go to ⌥9.
 
 ### Changed
