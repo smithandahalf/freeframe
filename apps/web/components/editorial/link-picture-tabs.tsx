@@ -4,6 +4,9 @@
  * A tracker link's Picture changes and Cut list tabs (fork): read only, the
  * same players and list as the project's own pages, fed from the link.
  */
+import { CutTimeline, type TimelineFx } from '@/components/editorial/cut-timeline'
+import { KIND_COLOR, opticalRows } from '@/lib/opticals'
+import type { OpticalsList, VfxPlates } from '@/lib/cue-sheet'
 import { revealIn, useHandsOn } from '@/lib/scroll-follow'
 import * as React from 'react'
 import { Loader2 } from 'lucide-react'
@@ -141,7 +144,17 @@ export function LinkChangesTab({ token }: { token: string }) {
 }
 
 type CutList = {
-  import: { fps: number; start_frame: number; sequence_name: string; clock_start: number; clock_fps: number; offset: number } | null
+  import: {
+    fps: number
+    start_frame: number
+    sequence_name: string
+    clock_start: number
+    clock_fps: number
+    offset: number
+    picture_fx?: { dissolves: [number, number][]; fades: [number, number, 'in' | 'out'][] }
+    opticals?: OpticalsList
+    vfx_plates?: VfxPlates[]
+  } | null
   cut?: { asset_id: string; name: string }
   cuts: { frame: number; t: number; clip: string; src: number | null; src_fps: number | null }[]
 }
@@ -151,41 +164,65 @@ export function LinkCutListTab({ token }: { token: string }) {
   const { data, error } = useLink<CutList>(token, '/cutlist')
   const { data: stream, error: streamError } = useLink<{ url: string }>(token, '/cut-stream')
   const [current, setCurrent] = React.useState<number | null>(null)
+  // Cut list | Opticals (fork), as in the cut's own Cut list.
+  const [view, setView] = React.useState<'cuts' | 'opticals'>('cuts')
   const player = React.useRef<MarkPlayerHandle>(null)
   const listRef = React.useRef<HTMLDivElement>(null)
   // Following the playhead waits while a finger is on the list (fork).
   const handsOn = useHandsOn(listRef)
+  const timelineCtl = React.useRef<{ zoom: (dir: 1 | -1) => void; whole: () => void } | null>(null)
   const imp = data?.import ?? null
   const cuts = React.useMemo(() => data?.cuts ?? [], [data])
   const fps = imp?.fps || 24
-  const goTo = React.useCallback(
-    (i: number) => {
-      if (i < 0 || i >= cuts.length) return
-      setCurrent(i)
-      player.current?.seek(cuts[i].t + 0.5 / fps)
-      requestAnimationFrame(() => revealIn(listRef.current, listRef.current?.querySelector(`[data-cut-row="${i}"]`)))
-    },
-    [cuts, fps],
+  // Record frames to seconds of the video, as the server places the cuts.
+  const tOf = React.useCallback(
+    (frame: number) => (imp ? Math.max(0, (frame - imp.clock_start) / imp.clock_fps) + imp.offset / imp.clock_fps : 0),
+    [imp],
   )
+  const rows = React.useMemo(() => (imp ? opticalRows(imp.opticals?.rows ?? [], imp.vfx_plates ?? []) : []), [imp])
+  const list = view === 'cuts' ? cuts.map((c) => c.t) : rows.map((o) => tOf(o.in))
+  const goTo = (i: number) => {
+    if (i < 0 || i >= list.length) return
+    setCurrent(i)
+    player.current?.seek(list[i] + 0.5 / fps)
+    requestAnimationFrame(() => revealIn(listRef.current, listRef.current?.querySelector(`[data-cut-row="${i}"]`)))
+  }
   const at = (t: number) => {
     let i = -1
     for (let k = 0; k < cuts.length && cuts[k].t <= t + 1e-4; k++) i = k
     return i
   }
+  const goToRef = React.useRef(goTo)
+  React.useEffect(() => {
+    goToRef.current = goTo
+  })
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null
       if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)) return
       if (e.metaKey || e.ctrlKey || e.altKey) return
-      if (e.key === 'ArrowDown') { e.preventDefault(); goTo(current === null ? 0 : current + 1) }
-      else if (e.key === 'ArrowUp') { e.preventDefault(); goTo(current === null ? 0 : current - 1) }
+      if (e.key === 'ArrowDown') { e.preventDefault(); goToRef.current(current === null ? 0 : current + 1) }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); goToRef.current(current === null ? 0 : current - 1) }
       else if (e.key === 'ArrowRight') { e.preventDefault(); player.current?.step(1) }
       else if (e.key === 'ArrowLeft') { e.preventDefault(); player.current?.step(-1) }
       else if (e.key === ' ') { e.preventDefault(); player.current?.toggle() }
+      else if (e.key === '=' || e.key === '+') { e.preventDefault(); timelineCtl.current?.zoom(1) }
+      else if (e.key === '-') { e.preventDefault(); timelineCtl.current?.zoom(-1) }
+      else if (e.key === '\\') { e.preventDefault(); timelineCtl.current?.whole() }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [current, goTo])
+  }, [current])
+  const fx = React.useMemo<TimelineFx | undefined>(() => {
+    const pf = imp?.picture_fx
+    if (!pf) return undefined
+    return {
+      dissolves: pf.dissolves.map(([a, b]) => [tOf(a), tOf(b)] as [number, number]),
+      fades: pf.fades.map(([a, b, k]) => [tOf(a), tOf(b), k] as [number, number, 'in' | 'out']),
+    }
+  }, [imp, tOf])
+  const playerTime = React.useCallback(() => player.current?.time() ?? 0, [])
+  const playerDuration = React.useCallback(() => player.current?.duration() ?? 0, [])
 
   if (error) return <p className="text-sm text-status-error">{error}</p>
   if (!data) return <p className="flex items-center gap-2 text-sm text-text-tertiary"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>
@@ -199,6 +236,11 @@ export function LinkCutListTab({ token }: { token: string }) {
     const into = Math.floor((t - c.t) * fps + 1e-6)
     return timecode(c.src + Math.round((into * sf) / fps), Math.round(sf))
   }
+  const names = cuts.map((c) => c.clip)
+  const ranges =
+    view === 'cuts'
+      ? cuts.map((c, i) => ({ id: String(i), t_in: c.t, t_out: cuts[i + 1]?.t ?? c.t + 4, label: `Cut ${i + 1}${c.clip ? ` · ${c.clip}` : ''}` }))
+      : rows.map((o, i) => ({ id: String(i), t_in: tOf(o.in), t_out: tOf(o.out), label: `${o.kind === 'vfx' ? o.clip : o.fx.map((f) => f.label).join(', ')}` }))
   return (
     <div className="flex flex-col gap-3 lg:flex-row">
       <div className="min-w-0 lg:flex-1">
@@ -216,13 +258,14 @@ export function LinkCutListTab({ token }: { token: string }) {
           ticks
           zoomable
           onTime={(t) => {
+            if (view !== 'cuts') return
             const i = at(t)
             if (i < 0 || i === current) return
             setCurrent(i)
             if (!handsOn()) revealIn(listRef.current, listRef.current?.querySelector(`[data-cut-row="${i}"]`))
           }}
-          maxHeight="max-h-[38vh] lg:max-h-[calc(100vh-16rem)]"
-          ranges={cuts.map((c, i) => ({ id: String(i), t_in: c.t, t_out: cuts[i + 1]?.t ?? c.t + 4, label: `Cut ${i + 1}${c.clip ? ` · ${c.clip}` : ''}` }))}
+          maxHeight="max-h-[38vh] lg:max-h-[calc(100vh-22rem)]"
+          ranges={ranges}
           picked={current === null ? null : String(current)}
           onPick={(id) => goTo(Number(id))}
           info={(t) => {
@@ -236,31 +279,102 @@ export function LinkCutListTab({ token }: { token: string }) {
               </span>
             )
           }}
-          action={<span className="text-[11px] text-text-tertiary max-sm:hidden">↑/↓ cut to cut · ←/→ a frame · Space play</span>}
+          action={<span className="text-[11px] text-text-tertiary max-sm:hidden">↑/↓ row to row · ←/→ a frame · Space play · −/= zoom</span>}
+        />
+        {/* The chunky timeline, zoomable, with dissolves and fades (fork). */}
+        <CutTimeline
+          cuts={cuts.map((c) => c.t)}
+          names={names}
+          picked={view === 'cuts' ? current : null}
+          onPick={(i) => {
+            setView('cuts')
+            goTo(i)
+          }}
+          onSeek={(t) => player.current?.seek(t)}
+          time={playerTime}
+          duration={playerDuration}
+          fx={fx}
+          controls={timelineCtl}
         />
       </div>
-      <div className="flex min-h-0 flex-col lg:w-[440px] lg:flex-none">
-        <h2 className="text-sm font-semibold text-text-primary">
-          Picture cuts <span className="font-normal text-text-tertiary">· {cuts.length.toLocaleString()}</span>
-        </h2>
-        <div ref={listRef} className="mt-2 max-h-[60dvh] overflow-y-auto rounded-xl border border-border lg:max-h-[calc(100vh-14rem)]">
-          {cuts.map((c, i) => (
-            <button
-              key={`${c.frame}-${i}`}
-              type="button"
-              data-cut-row={i}
-              onClick={() => goTo(i)}
-              className={cn(
-                'flex w-full items-center gap-3 border-b border-border px-3 py-1.5 text-left text-sm last:border-b-0',
-                current === i ? 'bg-accent-muted' : 'hover:bg-bg-hover',
-              )}
-            >
-              <span className="w-10 shrink-0 text-xs text-text-tertiary">{i + 1}</span>
-              <span className="shrink-0 font-mono text-xs text-text-secondary">{timecode(c.frame, fps)}</span>
-              <span className="min-w-0 flex-1 truncate text-text-primary">{c.clip || '—'}</span>
-              {c.src !== null && <span className="shrink-0 font-mono text-[11px] text-text-tertiary">{timecode(c.src, Math.round(c.src_fps || fps))}</span>}
-            </button>
-          ))}
+      <div className="flex min-h-0 flex-col lg:w-[460px] lg:flex-none">
+        <div className="flex items-center gap-2">
+          <div className="inline-flex rounded-lg border border-border bg-bg-secondary p-0.5" role="tablist" aria-label="Cut list view">
+            {(['cuts', 'opticals'] as const).map((v) => (
+              <button
+                key={v}
+                type="button"
+                role="tab"
+                aria-selected={view === v}
+                onClick={() => {
+                  setView(v)
+                  setCurrent(null)
+                }}
+                className={cn('rounded-md px-3 py-1 text-sm font-semibold', view === v ? 'bg-bg-tertiary text-text-primary' : 'text-text-tertiary hover:text-text-secondary')}
+              >
+                {v === 'cuts' ? `Cut list · ${cuts.length.toLocaleString()}` : `Opticals · ${rows.length.toLocaleString()}`}
+              </button>
+            ))}
+          </div>
+        </div>
+        {view === 'opticals' && imp.opticals?.standard_framing && (
+          <p className="mt-1.5 text-[11px] text-text-tertiary">
+            {imp.opticals.standard_count.toLocaleString()} clips at the standard reframe ({imp.opticals.standard_framing}) aren&apos;t listed.
+          </p>
+        )}
+        <div ref={listRef} className="mt-2 max-h-[60dvh] touch-pan-y overflow-y-auto overscroll-contain rounded-xl border border-border lg:max-h-[calc(100vh-14rem)]">
+          {view === 'cuts'
+            ? cuts.map((c, i) => (
+                <button
+                  key={`${c.frame}-${i}`}
+                  type="button"
+                  data-cut-row={i}
+                  onClick={() => goTo(i)}
+                  className={cn(
+                    'flex w-full items-center gap-3 border-b border-border px-3 py-1.5 text-left text-sm last:border-b-0',
+                    current === i ? 'bg-accent-muted' : 'hover:bg-bg-hover',
+                  )}
+                >
+                  <span className="w-10 shrink-0 text-xs text-text-tertiary">{i + 1}</span>
+                  <span className="shrink-0 font-mono text-xs text-text-secondary">{timecode(c.frame, fps)}</span>
+                  <span className="min-w-0 flex-1 truncate text-text-primary">{c.clip || '—'}</span>
+                  {c.src !== null && <span className="shrink-0 font-mono text-[11px] text-text-tertiary">{timecode(c.src, Math.round(c.src_fps || fps))}</span>}
+                </button>
+              ))
+            : rows.length === 0
+              ? <p className="p-3 text-sm text-text-tertiary">No opticals on the video tracks.</p>
+              : rows.map((o, i) => (
+                  <button
+                    key={`${o.track}-${o.in}-${o.kind}-${i}`}
+                    type="button"
+                    data-cut-row={i}
+                    onClick={() => goTo(i)}
+                    className={cn(
+                      'flex w-full items-start gap-3 border-b border-border px-3 py-1.5 text-left text-sm last:border-b-0',
+                      current === i ? 'bg-accent-muted' : 'hover:bg-bg-hover',
+                    )}
+                  >
+                    <span className="mt-0.5 w-8 shrink-0 text-xs text-text-tertiary">{i + 1}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center gap-2">
+                        <span className="font-mono text-xs text-text-primary">{timecode(o.in, fps)}</span>
+                        {o.kind !== 'vfx' && <span className="text-[11px] text-text-tertiary">{o.track}</span>}
+                        <span className="text-[11px] text-text-tertiary">{o.out - o.in}f</span>
+                        <span className={cn('min-w-0 flex-1 truncate text-xs', o.kind === 'vfx' ? 'font-semibold text-fuchsia-200' : 'text-text-secondary')}>
+                          {o.clip || (o.kind === 'effect' ? 'On the tracks below' : '')}
+                        </span>
+                      </span>
+                      <span className={cn('mt-1 flex gap-1', o.kind === 'vfx' ? 'flex-col items-start' : 'flex-wrap')}>
+                        {o.fx.map((f, k) => (
+                          <span key={k} className={cn('inline-flex items-center gap-1 rounded px-1.5 py-px text-[11px]', KIND_COLOR[o.kind])}>
+                            <span className="font-medium">{f.label}</span>
+                            {f.settings && <span className="opacity-80">{f.settings}</span>}
+                          </span>
+                        ))}
+                      </span>
+                    </span>
+                  </button>
+                ))}
         </div>
       </div>
     </div>

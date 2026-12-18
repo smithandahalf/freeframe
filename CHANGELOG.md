@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Tracker link Cut list, like the cut's own:** the chunky timeline under the player (zoom with the slider or −/=, dissolves and fades shown, click a shot to go to it), and a "Cut list | Opticals" switch: the opticals with their settings, each VFX shot with its comp and the clips seen under it.
+
+### Added
+
 - **Opticals: the comp on its VFX shot's row:** the comp cut in for a VFX shot is listed first on the shot's row, marked "(comp)", with its own effects and settings (a 3D warp, a resize), then the clips seen under it. It isn't listed again as an optical of its own.
 
 ### Fixed

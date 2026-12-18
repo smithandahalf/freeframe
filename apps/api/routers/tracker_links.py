@@ -874,7 +874,11 @@ def link_cutlist(token: str, db: Session = Depends(get_db), x_tracker_session: O
                      "src": src[0] if src else None, "src_fps": src[1] if src else None})
     return {"import": {"fps": imp.get("fps") or 24, "start_frame": imp.get("start_frame") or 0,
                        "sequence_name": imp.get("sequence_name") or "", "clock_start": clock["start"],
-                       "clock_fps": clock["fps"], "offset": clock["offset"]},
+                       "clock_fps": clock["fps"], "offset": clock["offset"],
+                       # The timeline's dissolves and fades, and the Opticals
+                       # view (fork): record frames, as in the cut's tools.
+                       "picture_fx": imp.get("picture_fx"), "opticals": imp.get("opticals"),
+                       "vfx_plates": imp.get("vfx_plates")},
             "cut": {"asset_id": str(asset.id), "name": asset.name}, "cuts": cuts}
 
 

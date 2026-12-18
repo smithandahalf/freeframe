@@ -8,6 +8,7 @@
  * clips, is left out and said once. Click a row, or ↑/↓, to see it; the
  * quick look (⤢) plays it with handles.
  */
+import { KIND_COLOR, vfxRowsOf } from '@/lib/opticals'
 import * as React from 'react'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
@@ -33,12 +34,6 @@ import { cn } from '@/lib/utils'
 type Member = { user_id: string; role: string }
 type AssetInfo = { id: string; name: string; latest_version?: { id: string } | null }
 
-const KIND_COLOR: Record<Optical['kind'], string> = {
-  clip: 'bg-sky-500/15 text-sky-300',
-  transition: 'bg-violet-500/15 text-violet-300',
-  effect: 'bg-amber-500/15 text-amber-300',
-  vfx: 'bg-fuchsia-500/15 text-fuchsia-300',
-}
 
 function csvCell(v: string | number) {
   const s = String(v)
@@ -76,40 +71,7 @@ export function OpticalsView({ projectId, assetId, switcher }: { projectId: stri
   const [plates, setPlates] = React.useState(true)
   // Each plate's own optical (fork): its effects and settings are shown on
   // the plate, and the optical isn't listed again on its own.
-  const { vfxRows, folded } = React.useMemo(() => {
-    const folded = new Set<Optical>()
-    const vfxRows: Optical[] = (imp?.vfx_plates ?? []).map((v) => ({
-      track: 'VFX',
-      in: v.in,
-      out: v.out,
-      kind: 'vfx' as const,
-      clip: v.shot_id,
-      fx: v.clips.map((c) => {
-        // A comp warped over the picture below is an effect piece named
-        // after it; a plain one, a clip.
-        const own = all.find(
-          (o) => (o.kind === 'clip' || (c.comp && o.kind === 'effect')) && o.track === c.track && o.clip === c.clip && o.in < c.out && o.out > c.in,
-        )
-        if (own) folded.add(own)
-        const effects = own
-          ? own.fx.map((f) => [f.label, f.settings].filter(Boolean).join(' '))
-          : c.effects.map((e) => e.replace(/_v?\d+$/, ''))
-        return {
-          name: c.clip,
-          label: `${c.track} · ${c.clip || 'Clip'}${c.comp ? ' (comp)' : ''}`,
-          settings: [
-            c.src !== null && c.src_fps ? `${timecode(c.src, Math.round(c.src_fps))}–${timecode(c.src_out ?? c.src, Math.round(c.src_fps))}` : '',
-            c.speed ? `${Math.round(c.speed * 100)}%` : '',
-            ...effects,
-          ]
-            .filter(Boolean)
-            .join(' · '),
-          keyframed: !!own?.fx.some((f) => f.keyframed),
-        }
-      }),
-    }))
-    return { vfxRows, folded }
-  }, [imp?.vfx_plates, all])
+  const { vfxRows, folded } = React.useMemo(() => vfxRowsOf(all, imp?.vfx_plates ?? []), [imp?.vfx_plates, all])
   const [label, setLabel] = React.useState<string | null>(null)
   const [keyframedOnly, setKeyframedOnly] = React.useState(false)
   const [track, setTrack] = React.useState<string>('all')
