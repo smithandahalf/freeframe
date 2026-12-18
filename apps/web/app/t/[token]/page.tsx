@@ -41,6 +41,8 @@ type Info = {
   allow_design?: boolean
   cut: { asset_id: string; name: string } | null
   me: { name: string; can_edit: boolean } | null
+  /** The tabs editors may change (fork); older servers send none: all. */
+  edit_tabs?: ('vfx' | 'music' | 'titles' | 'adr')[]
 }
 type Cut = { id: string; asset_name: string; file_name: string; created_at: string | null }
 
@@ -88,6 +90,8 @@ export default function TrackerLinkPage({ params }: { params: Promise<{ token: s
   if (fatal) return <Center>{fatal}</Center>
   if (!info) return <Center><Loader2 className="h-5 w-5 animate-spin" /></Center>
   const canEdit = !!info.me?.can_edit && !cut
+  // Editing only where the link allows it (fork): other tabs are view only.
+  const editable = (t: 'vfx' | 'music' | 'titles' | 'adr') => !info.edit_tabs || info.edit_tabs.includes(t)
   const locked = info.requires_password
 
   return (
@@ -158,15 +162,15 @@ export default function TrackerLinkPage({ params }: { params: Promise<{ token: s
             <button type="button" onClick={() => setJoinOpen('view')} className="mt-3 block w-full text-accent hover:underline">Enter it</button>
           </div>
         ) : tab === 'vfx' ? (
-          <VfxTab key={`v${cut}${reload}`} token={token} cut={cut} canEdit={canEdit} previews={!!info.allow_previews} />
+          <VfxTab key={`v${cut}${reload}`} token={token} cut={cut} canEdit={canEdit && editable('vfx')} previews={!!info.allow_previews} />
         ) : tab === 'music' ? (
-          <MusicTab key={`m${cut}${reload}`} token={token} cut={cut} canEdit={canEdit} playable={!!info.allow_cut && !cut} />
+          <MusicTab key={`m${cut}${reload}`} token={token} cut={cut} canEdit={canEdit && editable('music')} playable={!!info.allow_cut && !cut} />
         ) : tab === 'titles' ? (
-          <TitlesTab key={`t${reload}`} token={token} canEdit={!!info.me?.can_edit} design={!!info.allow_design} joined={!!info.me} />
+          <TitlesTab key={`t${reload}`} token={token} canEdit={!!info.me?.can_edit && editable('titles')} design={!!info.allow_design} joined={!!info.me} />
         ) : tab === 'continuity' ? (
           <ContinuityTab key={`c${reload}`} token={token} playable={!!info.allow_cut} />
         ) : tab === 'adr' ? (
-          <AdrTab key={`a${reload}`} token={token} playable={!!info.allow_cut} />
+          <AdrTab key={`a${reload}`} token={token} playable={!!info.allow_cut} canEdit={canEdit && editable('adr')} />
         ) : tab === 'changes' ? (
           <LinkChangesTab key={`p${reload}`} token={token} />
         ) : tab === 'cutlist' ? (
@@ -949,8 +953,22 @@ function ContinuityTab({ token, playable }: { token: string; playable: boolean }
 
 /** The ADR list on a link (fork): read only, thumbnails, and the cut's
  *  stretch for each line when the link plays the cut. */
-function AdrTab({ token, playable }: { token: string; playable: boolean }) {
-  const { data, error } = useLinkData<{ lines: AdrLine[] }>(token, '/adr')
+function AdrTab({ token, playable, canEdit = false }: { token: string; playable: boolean; canEdit?: boolean }) {
+  const { data: loaded, error } = useLinkData<{ lines: AdrLine[] }>(token, '/adr')
+  // Edits show at once (fork); the server's answer replaces the line.
+  const [edited, setEdited] = React.useState<Record<string, AdrLine>>({})
+  const [saveError, setSaveError] = React.useState<string | null>(null)
+  const data = loaded && { ...loaded, lines: loaded.lines.map((l) => edited[l.id] ?? l) }
+  const saveLine = async (x: AdrLine, change: Partial<AdrLine>) => {
+    setSaveError(null)
+    setEdited((e) => ({ ...e, [x.id]: { ...x, ...change } }))
+    try {
+      const res = await linkFetch<AdrLine>(token, `/adr/${x.id}`, { method: 'PATCH', body: change })
+      setEdited((e) => ({ ...e, [x.id]: res }))
+    } catch (e) {
+      setSaveError(e instanceof LinkError ? e.message : "Couldn't save")
+    }
+  }
   const [look, setLook] = React.useState<AdrLine | null>(null)
   const [picked, setPicked] = React.useState<string | null>(null)
   const [stream, setStream] = React.useState<string | null>(null)
@@ -995,6 +1013,7 @@ function AdrTab({ token, playable }: { token: string; playable: boolean }) {
   return (
     <div className="flex flex-col">
       {streamError && <p className="mb-2 text-sm text-status-error">{streamError}</p>}
+      {saveError && <p className="mb-2 text-sm text-status-error">{saveError}</p>}
       <div className="overflow-x-auto rounded-xl border border-border">
         <table className="w-full min-w-[900px] border-collapse text-left text-sm">
           <thead className="bg-bg-secondary text-[11px] uppercase tracking-wide text-text-tertiary">
@@ -1042,12 +1061,31 @@ function AdrTab({ token, playable }: { token: string; playable: boolean }) {
                   <td className="px-2 py-2 font-mono text-xs text-text-secondary">{clock(x.t_in)}</td>
                   <td className="px-2 py-2 font-mono text-xs text-text-tertiary">{(x.t_out - x.t_in).toFixed(1)}s</td>
                   <td className="px-2 py-2 font-medium">{x.character}</td>
-                  <td className="px-2 py-2 text-text-secondary">{x.actor}</td>
+                  <td className="px-2 py-2 text-text-secondary">{canEdit ? <Field value={x.actor} placeholder="Actor" onSave={(v) => void saveLine(x, { actor: v })} /> : x.actor}</td>
                   <td className="max-w-[28rem] whitespace-pre-wrap px-2 py-2">{x.line}</td>
                   <td className="px-2 py-2 text-text-secondary">{ADR_REASON[x.reason] ?? x.reason}</td>
                   <td className="px-2 py-2 text-text-secondary">{x.scene}</td>
-                  <td className="px-2 py-2"><span className={cn('rounded-full px-2.5 py-1 text-xs', st.className)}>{st.label}</span></td>
-                  <td className="whitespace-pre-wrap px-2 py-2 text-text-secondary">{x.notes}</td>
+                  <td className="px-2 py-2">
+                    {canEdit ? (
+                      <select
+                        aria-label="Status"
+                        value={x.status}
+                        onChange={(e) => void saveLine(x, { status: e.target.value })}
+                        className={cn('rounded-full border-0 px-2.5 py-1 text-xs', st.className)}
+                      >
+                        {Object.entries(ADR_STATUS).map(([k, v]) => (
+                          <option key={k} value={k}>
+                            {v.label}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <span className={cn('rounded-full px-2.5 py-1 text-xs', st.className)}>{st.label}</span>
+                    )}
+                  </td>
+                  <td className="whitespace-pre-wrap px-2 py-2 text-text-secondary">
+                    {canEdit ? <Field value={x.notes} placeholder="Notes" onSave={(v) => void saveLine(x, { notes: v })} /> : x.notes}
+                  </td>
                 </tr>
               )
             })}

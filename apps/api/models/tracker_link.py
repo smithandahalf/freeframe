@@ -8,6 +8,7 @@ from typing import Optional
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, func
 from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 try:
@@ -56,6 +57,9 @@ class TrackerLink(Base):
     allow_design: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     view_password_hash: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
     edit_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    #: The tabs people with edit access may change (fork): None, every tab
+    #: that can be edited; else a list of "vfx", "music", "titles", "adr".
+    edit_tabs: Mapped[Optional[list]] = mapped_column(JSONB, nullable=True)
     edit_password_hash: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)

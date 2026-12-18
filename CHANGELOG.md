@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Edit only some tabs of a tracker link:** in a link's Editing settings, pick which tabs editors may change (VFX, Music, Titles, ADR); the others are view only for them. Links keep every tab editable until you choose.
+- **ADR on tracker links can be edited:** status, actor and notes, by people with edit access, where the link lets ADR be edited. Never where a line sits in the cut.
+
+### Added
+
 - **Find the scene in the script:** a search button beside the music cue sheet's Scene and the continuity's summary. Type a few words ("Trophy case", "sc 23") and pick the scene that fits; its short summary fills the field. The summary is the one in the script's breakdown, else a line from the script; with AI set up, "Write a short summary" writes one and keeps it in the breakdown for next time. It looks in the scripts picked for the cut's transcript, else the project's screenplays.
 
 ### Added
