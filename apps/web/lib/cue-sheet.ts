@@ -29,6 +29,8 @@ export interface EditImportSummary {
   cut_clips?: string[]
   /** Each picture cut's source frame and rate (fork): [src, fps] or null. */
   cut_src?: ([number, number | null] | null)[]
+  /** Dissolves and fades on the picture, record frames (fork). */
+  picture_fx?: { dissolves: [number, number][]; fades: [number, number, 'in' | 'out'][] }
   fps: number
   start_frame: number
   reels: { reel: number; frame: number }[]

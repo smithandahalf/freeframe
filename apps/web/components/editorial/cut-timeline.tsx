@@ -1,0 +1,269 @@
+'use client'
+
+/**
+ * The Cut list's timeline (fork): a tall bar with every shot as a block,
+ * named where there's room, the picked one lit, dissolves drawn across their
+ * cuts and fades from or to black as ramps. Zoom with − / + or ⌘-scroll or a
+ * pinch (at the pointer), scroll sideways to move along, or drag the strip
+ * under it. Click or drag to go there (playing carries on); double-click a
+ * shot to go to its first frame. It follows the playhead as it plays.
+ */
+import * as React from 'react'
+import { cn } from '@/lib/utils'
+
+export type TimelineFx = { dissolves: [number, number][]; fades: [number, number, 'in' | 'out'][] }
+
+const ZOOMS = [1, 2, 4, 8, 16, 32, 64, 128, 256]
+
+export function CutTimeline({
+  cuts,
+  names,
+  picked,
+  onPick,
+  onSeek,
+  time,
+  duration,
+  fx,
+}: {
+  /** Where each cut is, seconds into the video. */
+  cuts: number[]
+  names: string[]
+  picked: number | null
+  /** A shot double-clicked: go to its first frame. */
+  onPick: (i: number) => void
+  /** Clicked or dragged: go to this second (playing carries on). */
+  onSeek: (t: number) => void
+  time: () => number
+  duration: () => number
+  /** Dissolves and fades, in seconds. */
+  fx?: TimelineFx
+}) {
+  const [zi, setZi] = React.useState(0)
+  const [start, setStart] = React.useState(0)
+  const [now, setNow] = React.useState(0)
+  const [dur, setDur] = React.useState(0)
+  const barRef = React.useRef<HTMLDivElement>(null)
+  const drag = React.useRef(false)
+  const pinch = React.useRef<{ pts: Map<number, number>; d0: number | null }>({ pts: new Map(), d0: null })
+  const view = React.useRef({ zi, start, dur })
+  React.useEffect(() => {
+    view.current = { zi, start, dur }
+  })
+
+  const end = dur || (cuts.length ? cuts[cuts.length - 1] + 4 : 1)
+  const len = end / ZOOMS[zi]
+  const clampStart = (s: number, l = len) => Math.max(0, Math.min(Math.max(0, end - l), s))
+  const v0 = zi === 0 ? 0 : clampStart(start)
+
+  // The playhead, every frame; a zoomed view turns the page as it passes.
+  React.useEffect(() => {
+    let raf = 0
+    const tick = () => {
+      const t = time()
+      const d = duration()
+      setNow(t)
+      if (d && Math.abs(d - view.current.dur) > 0.01) setDur(d)
+      const { zi: z, start: s, dur: dd } = view.current
+      if (z > 0 && !drag.current) {
+        const e = dd || d || 1
+        const l = e / ZOOMS[z]
+        if (t < s || t > s + l) setStart(Math.max(0, Math.min(Math.max(0, e - l), t - l * 0.1)))
+      }
+      raf = requestAnimationFrame(tick)
+    }
+    raf = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(raf)
+  }, [time, duration])
+
+  // A shot picked in the list comes into view (adjusted while rendering).
+  const [seenPicked, setSeenPicked] = React.useState(picked)
+  if (picked !== seenPicked) {
+    setSeenPicked(picked)
+    if (picked !== null && zi > 0) {
+      const a = cuts[picked] ?? 0
+      const b = cuts[picked + 1] ?? end
+      if (a < v0 || b > v0 + len) setStart(clampStart((a + b) / 2 - len / 2))
+    }
+  }
+
+  const tAt = (clientX: number) => {
+    const r = barRef.current?.getBoundingClientRect()
+    if (!r) return 0
+    return v0 + Math.max(0, Math.min(1, (clientX - r.left) / r.width)) * len
+  }
+  const zoomAt = (clientX: number, dir: 1 | -1) => {
+    const next = Math.max(0, Math.min(ZOOMS.length - 1, zi + dir))
+    if (next === zi) return
+    const tp = tAt(clientX)
+    const l2 = end / ZOOMS[next]
+    setZi(next)
+    setStart(Math.max(0, Math.min(Math.max(0, end - l2), tp - (tp - v0) * (l2 / len))))
+  }
+  const zoomButton = (dir: 1 | -1) => {
+    const next = Math.max(0, Math.min(ZOOMS.length - 1, zi + dir))
+    const l2 = end / ZOOMS[next]
+    setZi(next)
+    setStart(Math.max(0, Math.min(Math.max(0, end - l2), now - l2 / 2)))
+  }
+
+  // ⌘-scroll zooms, sideways scroll moves along: a listener that can stop
+  // the page scrolling (React's wheel can't).
+  const wheel = React.useRef<(e: WheelEvent) => void>(() => {})
+  React.useEffect(() => {
+    wheel.current = (e: WheelEvent) => {
+      if (e.metaKey || e.ctrlKey) {
+        e.preventDefault()
+        if (Math.abs(e.deltaY) > 2) zoomAt(e.clientX, e.deltaY < 0 ? 1 : -1)
+        return
+      }
+      const side = e.shiftKey ? e.deltaY : e.deltaX
+      if (zi > 0 && Math.abs(side) > Math.abs(e.shiftKey ? 0 : e.deltaY)) {
+        e.preventDefault()
+        const w = barRef.current?.getBoundingClientRect().width || 1
+        setStart(clampStart(v0 + side * (len / w)))
+      }
+    }
+  })
+  React.useEffect(() => {
+    const el = barRef.current
+    if (!el) return
+    const on = (e: WheelEvent) => wheel.current(e)
+    el.addEventListener('wheel', on, { passive: false })
+    return () => el.removeEventListener('wheel', on)
+  }, [])
+
+  const pct = (t: number) => ((t - v0) / len) * 100
+  const inView = (a: number, b: number) => b >= v0 && a <= v0 + len
+  const shots = cuts.map((a, i) => ({ i, a, b: cuts[i + 1] ?? end })).filter((s) => inView(s.a, s.b))
+
+  return (
+    <div className="mt-2 rounded-xl border border-border bg-bg-secondary px-2 pb-2 pt-1.5 select-none">
+      <div className="mb-1 flex flex-wrap items-center gap-2 text-[11px] text-text-tertiary">
+        <span className="font-medium text-text-secondary">Timeline</span>
+        <span className="max-sm:hidden">click to go there · double-click a shot for its first frame · ⌘-scroll to zoom · scroll sideways to move</span>
+        {fx && (fx.dissolves.length > 0 || fx.fades.length > 0) && (
+          <span className="inline-flex items-center gap-2">
+            <span className="inline-flex items-center gap-1"><span className="h-2 w-3 rounded-sm bg-sky-400/60" /> dissolve</span>
+            <span className="inline-flex items-center gap-1"><span className="h-2 w-3 rounded-sm bg-gradient-to-r from-black to-transparent ring-1 ring-white/20" /> fade</span>
+          </span>
+        )}
+        <span className="flex-1" />
+        <div className="inline-flex items-center rounded-md border border-border p-0.5">
+          <button type="button" onClick={() => { setZi(0); setStart(0) }} className={cn('rounded px-2 py-0.5', zi === 0 ? 'bg-bg-hover text-text-primary' : 'hover:text-text-primary')}>
+            Whole cut
+          </button>
+          <button type="button" aria-label="Zoom out" disabled={zi === 0} onClick={() => zoomButton(-1)} className="rounded px-1.5 py-0.5 hover:text-text-primary disabled:opacity-40">−</button>
+          <span className={cn('min-w-[2.5rem] text-center font-mono', zi > 0 && 'text-text-primary')}>{ZOOMS[zi]}×</span>
+          <button type="button" aria-label="Zoom in" disabled={zi === ZOOMS.length - 1} onClick={() => zoomButton(1)} className="rounded px-1.5 py-0.5 hover:text-text-primary disabled:opacity-40">+</button>
+        </div>
+      </div>
+      <div
+        ref={barRef}
+        className="relative h-16 cursor-pointer touch-none overflow-hidden rounded-md bg-black/40"
+        onPointerDown={(e) => {
+          if (e.pointerType === 'touch') {
+            pinch.current.pts.set(e.pointerId, e.clientX)
+            if (pinch.current.pts.size === 2) {
+              const [x1, x2] = [...pinch.current.pts.values()]
+              pinch.current.d0 = Math.abs(x1 - x2)
+              drag.current = false
+              return
+            }
+          }
+          e.currentTarget.setPointerCapture(e.pointerId)
+          drag.current = true
+          onSeek(tAt(e.clientX))
+        }}
+        onPointerMove={(e) => {
+          if (pinch.current.pts.has(e.pointerId)) pinch.current.pts.set(e.pointerId, e.clientX)
+          if (pinch.current.pts.size >= 2 && pinch.current.d0) {
+            const [x1, x2] = [...pinch.current.pts.values()]
+            const d = Math.abs(x1 - x2)
+            if (d / pinch.current.d0 > 1.3 || d / pinch.current.d0 < 0.77) {
+              zoomAt((x1 + x2) / 2, d > pinch.current.d0 ? 1 : -1)
+              pinch.current.d0 = d
+            }
+            return
+          }
+          if (drag.current && e.buttons) onSeek(tAt(e.clientX))
+        }}
+        onPointerUp={(e) => {
+          pinch.current.pts.delete(e.pointerId)
+          if (pinch.current.pts.size < 2) pinch.current.d0 = null
+          drag.current = false
+        }}
+        onPointerCancel={(e) => {
+          pinch.current.pts.delete(e.pointerId)
+          drag.current = false
+        }}
+        onDoubleClick={(e) => {
+          const t = tAt(e.clientX)
+          let i = -1
+          for (let k = 0; k < cuts.length && cuts[k] <= t; k++) i = k
+          if (i >= 0) onPick(i)
+        }}
+      >
+        {shots.map(({ i, a, b }) => (
+          <div
+            key={i}
+            className={cn(
+              'pointer-events-none absolute inset-y-0 overflow-hidden border-l border-black/60 px-1 pt-1 text-[10px] leading-tight',
+              i === picked ? 'bg-amber-400/35 text-amber-100 ring-1 ring-inset ring-amber-300' : i % 2 ? 'bg-white/[0.09] text-text-secondary' : 'bg-white/[0.05] text-text-secondary',
+            )}
+            style={{ left: `${pct(a)}%`, width: `${Math.max(0.05, pct(b) - pct(a))}%` }}
+          >
+            <span className="block truncate">{names[i] || ''}</span>
+            <span className="block truncate text-text-tertiary">{i + 1}</span>
+          </div>
+        ))}
+        {/* Dissolves across their cuts, fades from or to black. */}
+        {fx?.dissolves.filter(([a, b]) => inView(a, b)).map(([a, b], k) => (
+          <svg
+            key={`d${k}`}
+            viewBox="0 0 100 100"
+            preserveAspectRatio="none"
+            className="pointer-events-none absolute bottom-0 h-1/2"
+            style={{ left: `${pct(a)}%`, width: `${Math.max(0.3, pct(b) - pct(a))}%` }}
+          >
+            <rect width={100} height={100} fill="rgba(56,189,248,0.35)" />
+            <path d="M0 0L100 100M0 100L100 0" stroke="rgb(125,211,252)" strokeWidth={2} vectorEffect="non-scaling-stroke" />
+          </svg>
+        ))}
+        {fx?.fades.filter(([a, b]) => inView(a, b)).map(([a, b, kind], k) => (
+          <svg
+            key={`f${k}`}
+            viewBox="0 0 100 100"
+            preserveAspectRatio="none"
+            className="pointer-events-none absolute inset-y-0"
+            style={{ left: `${pct(a)}%`, width: `${Math.max(0.3, pct(b) - pct(a))}%` }}
+          >
+            <polygon points={kind === 'in' ? '0,0 100,0 0,100' : '0,0 100,0 100,100'} fill="rgba(0,0,0,0.65)" />
+            <path d={kind === 'in' ? 'M0 100L100 0' : 'M0 0L100 100'} stroke="rgba(255,255,255,0.6)" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
+          </svg>
+        ))}
+        {now >= v0 && now <= v0 + len && (
+          <div className="pointer-events-none absolute inset-y-0 w-0.5 -translate-x-1/2 bg-white shadow-[0_0_4px_rgba(0,0,0,0.8)]" style={{ left: `${pct(now)}%` }} />
+        )}
+      </div>
+      {/* Where the zoomed view is in the whole cut: drag to move along. */}
+      {zi > 0 && (
+        <div
+          className="relative mt-1.5 h-2 cursor-pointer touch-none rounded-full bg-white/5"
+          onPointerDown={(e) => {
+            e.currentTarget.setPointerCapture(e.pointerId)
+            const r = e.currentTarget.getBoundingClientRect()
+            setStart(clampStart(((e.clientX - r.left) / r.width) * end - len / 2))
+          }}
+          onPointerMove={(e) => {
+            if (!e.buttons) return
+            const r = e.currentTarget.getBoundingClientRect()
+            setStart(clampStart(((e.clientX - r.left) / r.width) * end - len / 2))
+          }}
+        >
+          <div className="pointer-events-none absolute inset-y-0 rounded-full bg-white/30" style={{ left: `${(v0 / end) * 100}%`, width: `${Math.max(1, (len / end) * 100)}%` }} />
+          <div className="pointer-events-none absolute inset-y-0 w-px bg-white" style={{ left: `${(now / end) * 100}%` }} />
+        </div>
+      )}
+    </div>
+  )
+}

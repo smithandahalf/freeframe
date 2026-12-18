@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (Cut list)
+
+- **Timeline:** a tall bar under the Cut list's player.
+  - Every shot is a block, named where there's room, and the shot whose row is lit is lit here too.
+  - Zoom from the whole cut down to 256× with − / +, ⌘-scroll or a pinch at the pointer. Scroll sideways (or Shift-scroll) to move along, or drag the strip under it. The zoomed view follows the playhead as it plays and brings a shot picked in the list into view.
+  - Click or drag to go there; if it was playing, it keeps playing. Double-click a shot for its first frame.
+- **Dissolves and fades on the timeline:** dissolves are drawn across their cuts, and fades from or to black as ramps. Dissolves show for cuts already imported. Fades show once the AAF is imported again.
+- The cut list loads more cuts as you scroll near the end, without pressing Show more.
+
 ### Changed (picture changes)
 
 - Clicking a row in the change list (or moving to one with ↑/↓) **zooms the change map in on that change**, ±30 s unless you've picked another step, so it's right there to look at and click.
