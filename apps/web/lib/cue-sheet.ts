@@ -33,6 +33,8 @@ export interface EditImportSummary {
   picture_fx?: { dissolves: [number, number][]; fades: [number, number, 'in' | 'out'][] }
   /** Effects and transitions on the picture (fork): the Opticals tool. */
   opticals?: OpticalsList
+  /** What each VFX shot is made from (fork): the clips under its label. */
+  vfx_plates?: VfxPlates[]
   fps: number
   start_frame: number
   reels: { reel: number; frame: number }[]
@@ -213,11 +215,30 @@ export interface OpticalFx {
   keyframed: boolean
 }
 
+export interface VfxPlates {
+  shot_id: string
+  in: number
+  out: number
+  clips: {
+    track: string
+    clip: string
+    in: number
+    out: number
+    src: number | null
+    src_out: number | null
+    src_fps: number | null
+    tape: string
+    speed: number | null
+    effects: string[]
+  }[]
+}
+
 export interface Optical {
   track: string
   in: number
   out: number
-  kind: 'clip' | 'transition' | 'effect'
+  /** 'vfx': a VFX shot and the plates under it (fork). */
+  kind: 'clip' | 'transition' | 'effect' | 'vfx'
   clip: string
   fx: OpticalFx[]
 }

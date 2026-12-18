@@ -77,3 +77,21 @@ def test_a_kept_aaf_goes_under_its_project_and_cut():
         key = ed.keep_aaf("/tmp/x.aaf", asset, "Cut v3 (final).aaf")
     assert key.startswith("edit-aafs/p/a/") and key.endswith("/Cut_v3_final_.aaf")
     s3.upload_file.assert_called_once()
+
+
+def test_the_plates_under_a_vfx_shot():
+    """Fork: a VFX label's clips underneath, cut to the shot, top track
+    first, with source timecode; labels on other tracks aren't shots."""
+    tracks = [{"name": "V1", "kind": "picture"}, {"name": "V2", "kind": "picture"},
+              {"name": "V3", "kind": "picture", "vfx": True}, {"name": "V4", "kind": "picture"}]
+    picture = [
+        {"track": "V1", "in": 0, "out": 100, "clip": "A001", "src": 1000, "src_fps": 24, "speed": 1.0},
+        {"track": "V2", "in": 40, "out": 60, "clip": "B002", "src": 500, "src_fps": 24, "speed": 1.0, "effects": ["PaintResize_v2"]},
+    ]
+    shots = [{"track": "V3", "text": "sh_010", "in": 30, "out": 70}, {"track": "V4", "text": "a subtitle", "in": 0, "out": 10}]
+    out = ed.vfx_plates(picture, shots, tracks)
+    assert [s["shot_id"] for s in out] == ["SH_010"]
+    clips = out[0]["clips"]
+    assert [(c["track"], c["clip"], c["in"], c["out"], c["src"]) for c in clips] == [
+        ("V2", "B002", 40, 60, 500), ("V1", "A001", 30, 70, 1030)]
+    assert clips[0]["effects"] == ["PaintResize_v2"]

@@ -593,6 +593,47 @@ def picture_cut_sources(picture: list, tracks: list, limit: int = 2000) -> list:
     return [[c["src"], c["src_fps"]] if c["src"] is not None else None for c in _picture_cut_list(pic)][:limit]
 
 
+def vfx_plates(picture: list, shots: list, tracks: list, hidden: list | None = None, fps: int = 24,
+               limit: int = 1500) -> list[dict]:
+    """What each VFX shot is made from (fork): for every VFX label, the clips
+    on the picture tracks under it, cut to the shot's length, with their
+    source timecode, top track first. For the Opticals list, so the plates
+    stay in view beside the effects."""
+    from ..services.conform import _layer, _src_at
+
+    vfx_tracks = {t["name"] for t in tracks or [] if t.get("vfx")}
+    seen = {t["name"] for t in tracks or [] if t.get("kind") == "picture" and not t.get("vfx") and not t.get("muted")}
+    gone = {int(x) for x in hidden or []}
+    out = []
+    for s in sorted(shots or [], key=lambda s: int(s.get("in", 0) or 0)):
+        if s.get("track") not in vfx_tracks:  # no VFX track chosen: none
+            continue
+        a, b = int(s.get("in", 0) or 0), int(s.get("out", 0) or 0)
+        sid = ((s.get("text") or "").strip().split("\n", 1)[0] or "").upper()
+        if not sid or b <= a or a in gone:
+            continue
+        clips = []
+        for p in picture or []:
+            if seen and p.get("track") not in seen:
+                continue
+            pa, pb = max(a, int(p["in"])), min(b, int(p["out"]))
+            if pb <= pa:
+                continue
+            src = _src_at(p, pa, fps)
+            src_end = _src_at(p, pb, fps)
+            clips.append({"track": p.get("track") or "", "clip": p.get("clip") or p.get("file") or p.get("tape") or "",
+                          "in": pa, "out": pb, "src": round(src) if src is not None else None,
+                          "src_out": round(src_end) if src_end is not None else None,
+                          "src_fps": p.get("src_fps") or None, "tape": p.get("tape") or "",
+                          "speed": p.get("speed") if p.get("speed") not in (None, 1, 1.0) else None,
+                          "effects": [e for e in (p.get("effects") or []) if e != "SpatialAdapter"][:4]})
+        clips.sort(key=lambda c: (-_layer(c["track"]), c["in"]))
+        out.append({"shot_id": sid, "in": a, "out": b, "clips": clips[:24]})
+        if len(out) >= limit:
+            break
+    return out
+
+
 def opticals_view(opticals: list, tracks: list, limit: int = 3000) -> dict:
     """The opticals list (fork): effects and transitions on the picture
     tracks that are seen (not muted, not VFX labels), in record order. A
@@ -662,6 +703,8 @@ def _summary(imp: Optional[EditImport]) -> Optional[dict]:
         "cut_src": picture_cut_sources(getattr(imp, "picture", None) or [], imp.tracks or []),
         "picture_fx": picture_fx(getattr(imp, "picture", None) or [], imp.tracks or []),
         "opticals": opticals_view(getattr(imp, "opticals", None) or [], imp.tracks or []),
+        "vfx_plates": vfx_plates(getattr(imp, "picture", None) or [], imp.shots or [], imp.tracks or [],
+                                 getattr(imp, "hidden_shots", None) or [], int(imp.fps or 24)),
         "file_name": imp.file_name,
         "sequence_name": imp.sequence_name,
         "fps": imp.fps,
@@ -1587,6 +1630,8 @@ def _snap_import(snap: EditImportSnapshot) -> dict:
         "cut_src": picture_cut_sources(getattr(snap, "picture", None) or [], snap.tracks or []),
         "picture_fx": picture_fx(getattr(snap, "picture", None) or [], snap.tracks or []),
         "opticals": opticals_view(getattr(snap, "opticals", None) or [], snap.tracks or []),
+        "vfx_plates": vfx_plates(getattr(snap, "picture", None) or [], snap.shots or [], snap.tracks or [],
+                                 [], int(snap.fps or 24)),
         "file_name": snap.file_name, "sequence_name": snap.sequence_name, "fps": snap.fps,
         "start_frame": snap.start_frame, "reels": snap.reels or [], "tracks": snap.tracks or [],
         "shot_count": len(snap.shots or []),
