@@ -70,6 +70,7 @@ def _link_body(link: TrackerLink, asset_name: str | None = None) -> dict:
         "allow_cut": bool(getattr(link, "allow_cut", False)),
         "allow_design": bool(getattr(link, "allow_design", False)),
         "has_password": bool(link.view_password_hash), "edit_enabled": link.edit_enabled,
+        "edit_tabs": edit_tabs_of(link),
         "has_edit_password": bool(link.edit_password_hash), "enabled": link.enabled,
         "expires_at": link.expires_at.isoformat() if link.expires_at else None,
         "created_at": link.created_at.isoformat() if link.created_at else None,
@@ -100,9 +101,21 @@ class LinkIn(BaseModel):
     #: "" removes it.
     password: Optional[str] = Field(default=None, max_length=200)
     edit_enabled: Optional[bool] = None
+    #: The tabs editors may change (fork); every editable tab when all are given.
+    edit_tabs: Optional[list[str]] = Field(default=None, max_length=10)
     edit_password: Optional[str] = Field(default=None, max_length=200)
     enabled: Optional[bool] = None
     expires_at: Optional[datetime] = None
+
+
+#: Tabs a link's editors can change (fork).
+EDIT_TABS = ("vfx", "music", "titles", "adr")
+
+
+def edit_tabs_of(link: TrackerLink) -> list[str]:
+    """The tabs editors may change: all of them unless the link says which."""
+    tabs = getattr(link, "edit_tabs", None)
+    return list(EDIT_TABS) if tabs is None else [t for t in EDIT_TABS if t in tabs]
 
 
 def _apply(db: Session, link: TrackerLink, body: LinkIn) -> None:
@@ -112,6 +125,11 @@ def _apply(db: Session, link: TrackerLink, body: LinkIn) -> None:
         v = getattr(body, f)
         if v is not None:
             setattr(link, f, v.strip() if isinstance(v, str) else v)
+    if body.edit_tabs is not None:
+        tabs = [t for t in EDIT_TABS if t in set(body.edit_tabs)]
+        if len(tabs) != len(set(body.edit_tabs)):
+            raise HTTPException(status_code=422, detail="Only VFX, music, titles and ADR can be edited")
+        link.edit_tabs = None if len(tabs) == len(EDIT_TABS) else tabs
     if body.latest_cut:
         link.asset_id = None
     elif body.asset_id is not None:
@@ -288,10 +306,12 @@ def _viewer(db: Session, token: str, session: Optional[str]) -> tuple[TrackerLin
     return link, me
 
 
-def _editor(db: Session, token: str, session: Optional[str]) -> tuple[TrackerLink, TrackerCollaborator]:
+def _editor(db: Session, token: str, session: Optional[str], tab: Optional[str] = None) -> tuple[TrackerLink, TrackerCollaborator]:
     link, me = _viewer(db, token, session)
     if me is None or not me.can_edit or not link.edit_enabled:
         raise HTTPException(status_code=403, detail="Ask for edit access first")
+    if tab is not None and tab not in edit_tabs_of(link):
+        raise HTTPException(status_code=403, detail="This tab is view only on this link")
     return link, me
 
 
@@ -429,6 +449,7 @@ def link_info(token: str, db: Session = Depends(get_db), x_tracker_session: Opti
         "allow_design": bool(getattr(link, "allow_design", False)) and link.include_titles,
         "cut": None if locked or asset is None else {"asset_id": str(asset.id), "name": asset.name},
         "me": None if me is None else {"name": me.name, "can_edit": me.can_edit and link.edit_enabled},
+        "edit_tabs": edit_tabs_of(link),
     }
 
 
@@ -543,6 +564,40 @@ def link_adr(token: str, db: Session = Depends(get_db), x_tracker_session: Optio
             "cut": {"asset_id": str(asset.id), "name": asset.name}}
 
 
+class LinkAdrEdit(BaseModel):
+    character: Optional[str] = Field(default=None, max_length=200)
+    actor: Optional[str] = Field(default=None, max_length=200)
+    line: Optional[str] = Field(default=None, max_length=4000)
+    reason: Optional[str] = Field(default=None, max_length=20)
+    scene: Optional[str] = Field(default=None, max_length=300)
+    status: Optional[str] = Field(default=None, max_length=20)
+    priority: Optional[str] = Field(default=None, max_length=10)
+    notes: Optional[str] = Field(default=None, max_length=4000)
+
+
+@router.patch("/tl/{token}/adr/{line_id}")
+def link_edit_adr(
+    token: str, line_id: uuid.UUID, body: LinkAdrEdit,
+    db: Session = Depends(get_db), x_tracker_session: Optional[str] = Header(default=None),
+):
+    """An ADR line's details, edited on a link (fork): status, notes, actor
+    and the like; never where it sits in the cut."""
+    from . import adr
+    from ..models.adr import AdrLine
+
+    link, me = _editor(db, token, x_tracker_session, "adr")
+    if not getattr(link, "include_adr", False):
+        raise HTTPException(status_code=404, detail="Not on this link")
+    asset = _cut_asset(db, link)
+    x = db.query(AdrLine).filter(AdrLine.id == line_id).first()
+    if asset is None or x is None or x.asset_id != asset.id:
+        raise HTTPException(status_code=404, detail="That line isn't on this link")
+    adr.apply(x, adr.LineIn(**body.model_dump(exclude_unset=True)))
+    me.edits += 1
+    db.commit()
+    return adr.row(x, _private(link, me))
+
+
 @router.get("/tl/{token}/titles")
 def link_titles(token: str, db: Session = Depends(get_db), x_tracker_session: Optional[str] = Header(default=None)):
     link, _me = _viewer(db, token, x_tracker_session)
@@ -609,7 +664,7 @@ def link_edit_vfx(
     token: str, shot_id: str, body: LinkVfxEdit,
     db: Session = Depends(get_db), x_tracker_session: Optional[str] = Header(default=None),
 ):
-    link, me = _editor(db, token, x_tracker_session)
+    link, me = _editor(db, token, x_tracker_session, "vfx")
     if not link.include_vfx:
         raise HTTPException(status_code=404, detail="Not on this link")
     me.edits += 1
@@ -632,7 +687,7 @@ def link_edit_cue(
     token: str, cue_id: uuid.UUID, body: LinkCueEdit,
     db: Session = Depends(get_db), x_tracker_session: Optional[str] = Header(default=None),
 ):
-    link, me = _editor(db, token, x_tracker_session)
+    link, me = _editor(db, token, x_tracker_session, "music")
     if not link.include_music:
         raise HTTPException(status_code=404, detail="Not on this link")
     asset = _cut_asset(db, link)
@@ -681,7 +736,7 @@ def link_save_titles(
     token: str, body: LinkTitlesSave,
     db: Session = Depends(get_db), x_tracker_session: Optional[str] = Header(default=None),
 ):
-    link, me = _editor(db, token, x_tracker_session)
+    link, me = _editor(db, token, x_tracker_session, "titles")
     if not link.include_titles:
         raise HTTPException(status_code=404, detail="Not on this link")
     me.edits += 1

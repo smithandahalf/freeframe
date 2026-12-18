@@ -233,6 +233,34 @@ function LinkCard({
               <Button type="submit" size="sm" variant="secondary" disabled={!editPw}>Set</Button>
             </form>
             {link.has_edit_password && toggle('edit_enabled', 'People can ask to edit', link.edit_enabled, 'With their name and the edit password')}
+            {link.has_edit_password && link.edit_enabled && (() => {
+              // Which tabs editors may change (fork); the rest are view only.
+              const all = ['vfx', 'music', 'titles', 'adr'] as const
+              const names = { vfx: 'VFX', music: 'Music', titles: 'Titles', adr: 'ADR' } as const
+              const on = link.edit_tabs ?? [...all]
+              return (
+                <div className="flex flex-wrap items-center gap-1.5 pl-6">
+                  <span className="text-[11px] text-text-tertiary">Editable:</span>
+                  {all.map((t) => {
+                    const lit = on.includes(t)
+                    return (
+                      <button
+                        key={t}
+                        type="button"
+                        title={lit ? `${names[t]}: editors can change it. Click to make it view only.` : `${names[t]}: view only. Click to let editors change it.`}
+                        onClick={() => {
+                          const next = lit ? on.filter((x) => x !== t) : all.filter((x) => on.includes(x) || x === t)
+                          onChange({ edit_tabs: next })
+                        }}
+                        className={cn('rounded-full px-2 py-0.5 text-[11px]', lit ? 'bg-accent-muted text-text-primary' : 'bg-bg-tertiary text-text-tertiary line-through')}
+                      >
+                        {names[t]}
+                      </button>
+                    )
+                  })}
+                </div>
+              )
+            })()}
             <p className="text-[11px] text-text-tertiary">Editors can change details (status, vendor, titles…), never the cut, and can’t hide or delete anything.</p>
           </div>
           <div className={cn('space-y-2', !link.enabled && 'opacity-60')}>

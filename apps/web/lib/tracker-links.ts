@@ -31,6 +31,8 @@ export interface TrackerLink {
   allow_design?: boolean
   has_password: boolean
   edit_enabled: boolean
+  /** The tabs editors may change (fork). */
+  edit_tabs?: ('vfx' | 'music' | 'titles' | 'adr')[]
   has_edit_password: boolean
   enabled: boolean
   expires_at: string | null
@@ -56,6 +58,7 @@ export type TrackerLinkChange = Partial<{
   allow_design: boolean
   password: string
   edit_enabled: boolean
+  edit_tabs: ('vfx' | 'music' | 'titles' | 'adr')[]
   edit_password: string
   enabled: boolean
   expires_at: string | null
