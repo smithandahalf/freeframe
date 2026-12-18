@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (tool tabs)
+
+- **Tabs across the top of every tool:** VFX · Music · Continuity · ADR · Changes · Cut list · Transcript · Conform, for the cut you're in. Switching keeps the cut, and an older cut from the history where the tool can show one, without going back through the Tools menu.
+
 ### Added (Cut list)
 
 - **Timeline:** a tall bar under the Cut list's player.
