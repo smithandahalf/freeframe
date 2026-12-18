@@ -6,8 +6,11 @@ the event, so Avid relinks the same master clips and keeps the effects.
 Stretches with layers keep their tracks as they were, so keys that look at
 the tracks below (scope references) still see the same layers.
 
-Transitions aren't carried: a dissolve becomes a cut where the incoming
-clip starts. Keyframes in a trimmed effect are moved to stay where they
+A dissolve is kept (a copy of the original transition, Fluid Morph and the
+rest) where the clip before it on the turnover track is the one it
+dissolved from: that clip is lengthened to run on under it. Where
+collapsing put the two on different tracks it's a cut, counted in
+"dissolves_cut". Keyframes in a trimmed effect are moved to stay where they
 were in the picture.
 """
 from __future__ import annotations
@@ -114,6 +117,23 @@ def _track_pieces(seg, start: int) -> list[tuple[int, int, object]]:
     return list(ai._pieces(seq, start))
 
 
+def _track_transitions(seg, start: int) -> dict[int, object]:
+    """The transitions on a track, by where the clip after them starts (the
+    start of the overlap): {record frame: Transition}."""
+    seq = ai._unwrap(seg)
+    out: dict[int, object] = {}
+    if seq is None or not hasattr(seq, "components"):
+        return out
+    pos = start
+    for c in seq.components:
+        if ai._kind(c) == "Transition":
+            pos -= int(c.length or 0)
+            out[pos] = c
+            continue
+        pos += int(c.length or 0)
+    return out
+
+
 def export(src_path: str, out_path: str, lay: dict, name: Optional[str] = None) -> dict:
     """Write the turnover AAF. {sequence, tracks, events, missing}."""
     import aaf2
@@ -137,11 +157,14 @@ def export(src_path: str, out_path: str, lay: dict, name: Optional[str] = None) 
         src_seg = ai._unwrap(pic_slot.segment)
         layers = ai._layers(src_seg)
         by_track: dict[str, list] = {}
+        transitions: dict[str, dict] = {}
         if layers:
             for i, layer in enumerate(layers):
                 by_track[f"V{i + 1}"] = _track_pieces(layer, start)
+                transitions[f"V{i + 1}"] = _track_transitions(layer, start)
         else:
             by_track["V1"] = _track_pieces(pic_slot.segment, start)
+            transitions["V1"] = _track_transitions(pic_slot.segment, start)
 
         new = b.create.CompositionMob()
         new.name = name or f"{mob.name or 'Sequence'} TURNOVER"
@@ -159,13 +182,34 @@ def export(src_path: str, out_path: str, lay: dict, name: Optional[str] = None) 
         seqs = []
         events = 0
         missing = 0
+        dissolves = 0
+        lost = 0
         for t in lay["tracks"]:
             seq = b.create.Sequence(media_kind="picture")
+            comps: list = []
             pos = start
+            # The piece and offset the last event was copied from, so a
+            # dissolve into the next can lengthen it under the dissolve.
+            last: Optional[tuple] = None
+            # A fade to black after the last clip, waiting for the empty
+            # stretch it fades into: (transition, frames).
+            fade_out: Optional[tuple] = None
+
+            def gap(n_frames: int) -> None:
+                nonlocal fade_out, dissolves
+                if fade_out is not None:
+                    tr_o, fl = fade_out
+                    comps.append(tr_o.copy(root=b))
+                    n_frames += fl
+                    dissolves += 1
+                    fade_out = None
+                comps.append(b.create.Filler("picture", n_frames))
+
             for e in t["events"]:
                 if e["in"] > pos:
-                    seq.components.append(b.create.Filler("picture", e["in"] - pos))
+                    gap(e["in"] - pos)
                     pos = e["in"]
+                    last = None
                 # The piece the event came from: the one starting where its row
                 # does; else the last to start before it (in a dissolve both
                 # clips cover the overlap, and the incoming one is seen).
@@ -175,24 +219,67 @@ def export(src_path: str, out_path: str, lay: dict, name: Optional[str] = None) 
                     live = [(p_in, p_len, comp) for p_in, p_len, comp in cands if p_in <= e["in"] < p_in + p_len]
                     piece = max(live, key=lambda x: x[0]) if live else None
                 n = e["out"] - e["in"]
+                shift = _num(t["name"]) - _num(e["from_track"])
+                if fade_out is not None:
+                    fade_out = None  # straight on into another clip: a cut
+                    lost += 1
                 if piece is None:
-                    seq.components.append(b.create.Filler("picture", n))
+                    comps.append(b.create.Filler("picture", n))
                     missing += 1
+                    last = None
                 else:
+                    # A dissolve into this clip (fork): kept when the clip
+                    # before it here is the one it dissolved from, cut so it
+                    # runs on under the dissolve; else it's a cut.
+                    d = int(e.get("dissolve") or 0)
+                    tr = transitions.get(e["from_track"], {}).get(e["row_in"]) if d else None
+                    if d:
+                        p_prev = last
+                        if (tr is not None and p_prev is not None and p_prev[3] == e["from_track"]
+                                and p_prev[1] + p_prev[2] + d <= p_prev[0][1] and comps):
+                            (pp_in, pp_len, pp_comp), p_off, p_n, _tr, p_shift = p_prev
+                            longer = pp_comp.copy(root=b)
+                            _trim(longer, p_off, p_n + d, b)
+                            if p_shift:
+                                _shift_scope(longer, p_shift)
+                            comps[-1] = longer
+                            comps.append(tr.copy(root=b))
+                            dissolves += 1
+                        else:
+                            lost += 1
+                    trs = transitions.get(e["from_track"], {})
+                    t_in = trs.get(piece[0]) if e["in"] == piece[0] and not d else None
+                    fi = int(t_in.length or 0) if t_in is not None else 0
+                    if fi and (not comps or ai._kind(comps[-1]) == "Filler"):
+                        # A fade up from black: the empty stretch before runs
+                        # on under it.
+                        if comps and ai._kind(comps[-1]) == "Filler":
+                            comps[-1].length = int(comps[-1].length or 0) + fi
+                        else:
+                            comps.append(b.create.Filler("picture", fi))
+                        comps.append(t_in.copy(root=b))
+                        dissolves += 1
                     c = piece[2].copy(root=b)
                     off = e["in"] - piece[0]
                     if off or n != piece[1]:
                         _trim(c, off, n, b)
                     # Moved up a track (a comp to the VFX track): what it
                     # looks at below is the same track as before.
-                    shift = _num(t["name"]) - _num(e["from_track"])
                     if shift:
                         _shift_scope(c, shift)
-                    seq.components.append(c)
+                    comps.append(c)
+                    if e["out"] == piece[0] + piece[1]:
+                        # A transition ending where this clip does: a fade
+                        # out, if what follows here is empty.
+                        t_out = next((x for k, x in trs.items() if k + int(x.length or 0) == e["out"] and k > piece[0]), None)
+                        if t_out is not None:
+                            fade_out = (t_out, int(t_out.length or 0))
                     events += 1
+                    last = ((piece[0], piece[1], piece[2]), off, n, e["from_track"], shift)
                 pos = e["out"]
-            if pos < start + total:
-                seq.components.append(b.create.Filler("picture", start + total - pos))
+            if pos < start + total or fade_out is not None:
+                gap(max(0, start + total - pos))
+            seq["Components"].value = comps
             seq.length = total
             seqs.append(seq)
         if len(seqs) == 1:
@@ -244,4 +331,5 @@ def export(src_path: str, out_path: str, lay: dict, name: Optional[str] = None) 
             for dep in [m] + list(m.dependant_mobs()):
                 if dep.mob_id not in b.content.mobs:
                     b.content.mobs.append(dep.copy(root=b))
-        return {"sequence": new.name, "tracks": len(seqs), "events": events, "missing": missing}
+        return {"sequence": new.name, "tracks": len(seqs), "events": events, "missing": missing,
+                "dissolves": dissolves, "dissolves_cut": lost}

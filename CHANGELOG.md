@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Dissolves in the collapsed AAF:** dissolves, Fluid Morphs and fades up from and down to black are now kept, copied from the original AAF, with the outgoing clip running on under them as cut. Only where collapsing puts the two clips on different tracks does one become a cut, and the menu says how many. On one cut: 19 kept, 2 made cuts.
+
 ### Added
 
 - **Turnover exports from the Cut list:** in Share & export, the cut's picture collapsed the way it goes out with a turnover. V1 is the picture wherever one shot fills the frame; stretches where layers make the picture (keys, AniMattes, split screens, superimposes, effects over the tracks below) keep their tracks as cut; VFX comps go on the top track with their plates underneath. Picture only.
