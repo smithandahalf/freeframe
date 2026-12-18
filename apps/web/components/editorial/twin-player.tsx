@@ -47,6 +47,9 @@ export interface TwinHandle {
   /** A stretch marked by hand on each cut (fork), to loop or play old then
    *  new: no pre-roll. Lands paused at its start. */
   mark: (ranges: { old: RecRange; new: RecRange }) => void
+  /** The stretch Loop and Old then new work on, set without moving (fork):
+   *  back to the picked change when a marked stretch is let go. */
+  setRange: (ranges: { old: RecRange; new: RecRange }) => void
   /** The end of a scrub (fork): playing again if it was playing before. */
   scrubEnd: () => void
   isPlaying: () => boolean
@@ -413,6 +416,10 @@ export const TwinPlayer = React.forwardRef<
       if (va && r.old) va.currentTime = secOf(from, r.old.in) + 0.5 / (from.fps || 24)
       if (vb && r.new) vb.currentTime = secOf(to, r.new.in) + 0.5 / (to.fps || 24)
     },
+    setRange: (r) => {
+      setRanges(r)
+      setPadded(true)
+    },
     scrub: (oldRec, newRec) => {
       // Paused while scrubbing; scrubEnd plays again if it was playing.
       if (scrubResume.current === null) scrubResume.current = playing
@@ -443,6 +450,20 @@ export const TwinPlayer = React.forwardRef<
       for (const v of both()) v.currentTime = 0
     },
     loop: () => setLoop((l) => !l),
+    // I and O (fork): both cuts to the head or the tail (its last frame) of
+    // the picked change, or of the marked stretch.
+    markIn: () => {
+      play(false)
+      const [va, vb] = [a.current?.video(), b.current?.video()]
+      if (va && ranges.old) va.currentTime = secOf(from, ranges.old.in) + 0.5 / (from.fps || 24)
+      if (vb && ranges.new) vb.currentTime = secOf(to, ranges.new.in) + 0.5 / (to.fps || 24)
+    },
+    markOut: () => {
+      play(false)
+      const [va, vb] = [a.current?.video(), b.current?.video()]
+      if (va && ranges.old) va.currentTime = secOf(from, Math.max(ranges.old.in, ranges.old.out - 1)) + 0.5 / (from.fps || 24)
+      if (vb && ranges.new) vb.currentTime = secOf(to, Math.max(ranges.new.in, ranges.new.out - 1)) + 0.5 / (to.fps || 24)
+    },
     playInOut: () => {
       if (ranges.old && ranges.new) startAb()
     },

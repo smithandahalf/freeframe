@@ -17,6 +17,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Picture changes: I and O** go to the head and the tail (its last frame) of the picked change in both cuts, or of the stretch you marked.
+
+### Fixed
+
+- **Picture changes: turning Mark off** lets the marked stretch go too; Loop and Old then new go back to the picked change.
+
+### Added
+
 - **Opticals: the comp on its VFX shot's row:** the comp cut in for a VFX shot is listed first on the shot's row, marked "(comp)", with its own effects and settings (a 3D warp, a resize), then the clips seen under it. It isn't listed again as an optical of its own.
 
 ### Fixed
