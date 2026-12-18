@@ -57,3 +57,23 @@ def test_the_standard_reframe_is_said_once_not_listed():
     out = ed.opticals_view(rows, tracks)
     assert out["standard_framing"] == "Zoom 109.9%" and out["standard_count"] == 31
     assert [[f["label"] for f in r["fx"]] for r in out["rows"]] == [["Resize"]]
+
+
+def test_an_aaf_that_cannot_be_kept_never_stops_the_import():
+    """Fork: storage down, the AAF just isn't kept."""
+    from unittest.mock import patch
+
+    asset = SimpleNamespace(id="a", project_id="p")
+    with patch("apps.api.services.s3_service.get_s3_client", side_effect=RuntimeError("down")):
+        assert ed.keep_aaf("/nonexistent.aaf", asset, "Cut v3.aaf") is None
+
+
+def test_a_kept_aaf_goes_under_its_project_and_cut():
+    from unittest.mock import MagicMock, patch
+
+    asset = SimpleNamespace(id="a", project_id="p")
+    s3 = MagicMock()
+    with patch("apps.api.services.s3_service.get_s3_client", return_value=s3):
+        key = ed.keep_aaf("/tmp/x.aaf", asset, "Cut v3 (final).aaf")
+    assert key.startswith("edit-aafs/p/a/") and key.endswith("/Cut_v3_final_.aaf")
+    s3.upload_file.assert_called_once()

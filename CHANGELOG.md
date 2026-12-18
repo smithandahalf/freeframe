@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **AAFs are kept:** each AAF you import is now kept on the server with its cut, ready for a turnover export that reuses its clips and effects. Download it again from the Cut list's Share & export menu. Cuts imported before this need their AAF imported again to keep it.
+
+### Added
+
 - **Edit only some tabs of a tracker link:** in a link's Editing settings, pick which tabs editors may change (VFX, Music, Titles, ADR); the others are view only for them. Links keep every tab editable until you choose.
 - **ADR on tracker links can be edited:** status, actor and notes, by people with edit access, where the link lets ADR be edited. Never where a line sits in the cut.
 
