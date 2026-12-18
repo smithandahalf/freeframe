@@ -4,7 +4,7 @@ import * as React from 'react'
 import * as Popover from '@radix-ui/react-popover'
 import * as Dialog from '@radix-ui/react-dialog'
 import useSWR from 'swr'
-import { Captions, Check, Download, FileText, FileUp, ListChecks, Loader2, Pencil, RefreshCw, Search, Sparkles, Trash2, Users, X } from 'lucide-react'
+import { Captions, Check, ChevronDown, Download, FileText, FileUp, ListChecks, Loader2, Pencil, RefreshCw, Search, Sparkles, Trash2, Users, X } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import { cn, formatTimecode } from '@/lib/utils'
 import { useReviewStore } from '@/stores/review-store'
@@ -729,6 +729,28 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
             onTouchMove={onLineTouchMove}
             onTouchEnd={onLineTouchEnd}
             onTouchCancel={onLineTouchEnd}
+            // Anywhere on the row (fork): a click lights this line alone and
+            // holds the picture on it, paused; a double-click plays from it.
+            // Shift-click takes the run from the last line, ⌘/Ctrl-click adds
+            // or drops one. In Select mode a tap adds or drops one.
+            onMouseDown={(e) => { if (e.shiftKey) e.preventDefault() }}
+            onClick={(e) => {
+              if (editing === s.i || (e.target as Element).closest('select, textarea, input, button[data-own]')) return
+              if (canRequest && !partial && (selectMode || e.metaKey || e.ctrlKey || e.shiftKey)) {
+                toggleSelect(s.i, e.shiftKey)
+                return
+              }
+              setSelected(new Set([s.i]))
+              setAnchor(s.i)
+              seekTo(s.start, true)
+            }}
+            onDoubleClick={(e) => {
+              if (editing === s.i || (e.target as Element).closest('select, textarea, input, button[data-own]')) return
+              if (e.metaKey || e.ctrlKey || e.shiftKey || selectMode) return
+              setSelected(new Set([s.i]))
+              setAnchor(s.i)
+              seekTo(s.start, false, true)
+            }}
           >
             {editable && (swiped === s.i || dragX?.i === s.i) && (
               <button
@@ -758,14 +780,22 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
             {(s.speaker || (canRequest && speakers.length > 0)) && (
               <div className="px-2 pt-1.5 flex items-center gap-1 text-[11px] font-semibold">
                 {canRequest ? (
+                  // The name with its arrow right beside it (fork): a native
+                  // select is as wide as its longest name, which left the
+                  // arrow (and the ?) far off. The select sits invisibly over them.
+                  <span
+                    className="relative inline-flex items-center gap-0.5"
+                    style={{ color: s.speaker ? speakerColor(s.speaker) : undefined, opacity: s.speaker && (s.speaker_confidence ?? 1) < 0.75 ? 0.7 : 1 }}
+                  >
+                    <span>{s.speaker || 'Unknown'}</span>
+                    <ChevronDown className="h-3 w-3 opacity-60" aria-hidden />
                   <select
                     value={s.speaker ?? '__none'}
                     onChange={(e) => setSpeaker(s.i, e.target.value)}
                     aria-label="Speaker of this line"
                     title={s.speaker_confidence !== undefined && s.speaker_confidence < 1
                       ? `Best guess from the script (${Math.round(s.speaker_confidence * 100)}% match)` : undefined}
-                    className="bg-transparent border-none p-0 pr-1 cursor-pointer focus:outline-none"
-                    style={{ color: s.speaker ? speakerColor(s.speaker) : undefined, opacity: s.speaker && (s.speaker_confidence ?? 1) < 0.75 ? 0.7 : 1 }}
+                    className="absolute inset-0 w-full cursor-pointer opacity-0"
                   >
                     <option value="__none">Unknown</option>
                     {[...new Set([...(s.speaker ? [s.speaker] : []), ...speakers])].map((n) => (
@@ -773,6 +803,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
                     ))}
                     <option value="__other">Other…</option>
                   </select>
+                  </span>
                 ) : (
                   <span style={{ color: speakerColor(s.speaker!) }}>{s.speaker}</span>
                 )}
@@ -803,37 +834,17 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
               </div>
             ) : (
               <div className="flex items-start">
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    // A click goes there, and on the Transcript tool lights the
-                    // line too (fork); Shift-click
-                    // takes the run from the last line, ⌘/Ctrl-click adds or
-                    // drops one. In Select mode a tap adds or drops one.
-                    if (canRequest && !partial && (selectMode || e.metaKey || e.ctrlKey || e.shiftKey)) {
-                      toggleSelect(s.i, e.shiftKey)
-                      return
-                    }
-                    if (keyboard && canRequest && !partial) setSelected(new Set([s.i]))
-                    setAnchor(s.i)
-                    seekTo(s.start)
-                    // Hand the keyboard back to the player: a focused line kept
-                    // a focus ring after Space started playback.
-                    e.currentTarget.blur()
-                  }}
-                  className="flex-1 min-w-0 text-left flex gap-3 px-2 py-1.5 text-[13px] leading-snug rounded-md outline-none focus-visible:outline-none"
-                  // Shift-click selects a range of lines, not a run of text.
-                  onMouseDown={(e) => { if (e.shiftKey) e.preventDefault() }}
-                >
+                <div className="flex-1 min-w-0 cursor-pointer select-none text-left flex gap-3 px-2 py-1.5 text-[13px] leading-snug">
                   <span className="shrink-0 w-[68px] font-mono text-[11px] text-text-tertiary pt-0.5">{formatTimecode(s.start)}</span>
                   <span>
                     {highlight(s.text, query.trim())}
                     {s.edited && <span className="ml-1 text-[10px] text-text-tertiary" title="Corrected by hand">(edited)</span>}
                   </span>
-                </button>
+                </div>
                 {canRequest && !partial && (
                   <button
                     type="button"
+                    data-own=""
                     onClick={() => { setEditing(s.i); setDraft(s.text) }}
                     aria-label="Edit line"
                     title="Edit line"

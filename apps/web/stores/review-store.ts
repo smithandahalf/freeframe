@@ -9,7 +9,7 @@ interface ReviewState {
   currentAsset: Asset | null
   currentVersion: AssetVersion | null
   playheadTime: number
-  seekTarget: { time: number; id: number; pause?: boolean } | null
+  seekTarget: { time: number; id: number; pause?: boolean; play?: boolean } | null
   focusedCommentId: string | null
   pendingAnnotation: Record<string, unknown> | null
   activeAnnotation: Record<string, unknown> | null
@@ -24,7 +24,8 @@ interface ReviewState {
   setCurrentAsset: (asset: Asset) => void
   setCurrentVersion: (version: AssetVersion) => void
   setPlayheadTime: (time: number) => void
-  seekTo: (time: number, pause?: boolean) => void
+  /** pause: land and hold; play: land and play (fork); neither: as it was. */
+  seekTo: (time: number, pause?: boolean, play?: boolean) => void
   setFocusedCommentId: (id: string | null) => void
   setPendingAnnotation: (data: Record<string, unknown> | null) => void
   setActiveAnnotation: (data: Record<string, unknown> | null) => void
@@ -73,8 +74,8 @@ export const useReviewStore = create<ReviewState>()((set) => ({
     set({ playheadTime: time })
   },
 
-  seekTo: (time: number, pause?: boolean) => {
-    set({ seekTarget: { time, id: Date.now(), pause }, playheadTime: time })
+  seekTo: (time: number, pause?: boolean, play?: boolean) => {
+    set({ seekTarget: { time, id: Date.now(), pause, play }, playheadTime: time })
   },
 
   setFocusedCommentId: (id: string | null) => {

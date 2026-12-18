@@ -49,7 +49,8 @@ export default function TranscriptPage({ params }: { params: Promise<{ id: strin
       const target = s.seekTarget
       if (!target || target.id === last) return
       last = target.id
-      player.current?.seek(target.time + 0.01, !target.pause)
+      player.current?.seek(target.time + 0.01, !!target.play)
+      if (target.pause) player.current?.video()?.pause()
     })
     // Space plays and stops (fork), unless typing; ←/→ a frame.
     const onKey = (e: KeyboardEvent) => {
