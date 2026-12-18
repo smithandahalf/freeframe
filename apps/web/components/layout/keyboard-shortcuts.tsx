@@ -63,7 +63,7 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: ['\\'], label: 'Loop on / off' },
       { keys: ['=', '−', '0'], label: 'Zoom the bar or map in / out / whole cut' },
       { keys: ['T'], label: 'Clip info on / off (quick look: timecode)' },
-      { keys: ['⌥', '1–8'], label: 'Switch tool tab' },
+      { keys: ['⌥', '1–9'], label: 'Switch tool tab' },
     ],
   },
   {

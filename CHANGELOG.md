@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Opticals:** a new tool tab beside the Cut list listing every effect on the video tracks that are seen (resizes, 3D warps, speed changes and timewarps, keys, stabilizes, flops and more) with the settings that matter for the online (scale, position, rotation, crop, corner pin, speed, keyframed), plus dissolves, Fluid Morphs and fades, and effects with no clip under them. The show's standard reframe, shared by most clips, is left out and said once. Filter by effect, by track or to keyframed ones; quick look plays each with handles; export as CSV. Cuts imported before this need their AAF imported again. Tool tabs now go to ⌥9.
+
 ### Changed
 
 - **Cue notes follow their cue to a new cut:** usage, scene and notes typed on a cue carry over to the cue it became, matched like the change badges (where it sits, traced through the picture edit, and which part of the music it plays), not by counting uses. A cut that drops one use of a song no longer moves the notes along onto the wrong cues. Hidden VFX labels follow the same way.

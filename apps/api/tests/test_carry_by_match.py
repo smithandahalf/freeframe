@@ -44,3 +44,16 @@ def test_a_hidden_vfx_label_stays_hidden_where_it_moved():
     sync = [[0, 400, 0], [400, 1000, 700]]
     # The third place was hidden; the second was cut out.
     assert ed.carry_hidden(old, [900], new, sync, 24) == [600]
+
+
+def test_the_standard_reframe_is_said_once_not_listed():
+    """Fork: the reframe most clips share is the show's extraction, not an
+    optical; anything else on those clips still is."""
+    tracks = [{"name": "V1", "kind": "picture"}]
+    std = {"label": "Reframe", "settings": "Zoom 109.9%"}
+    rows = [{"track": "V1", "in": i * 10, "out": i * 10 + 10, "kind": "clip", "clip": "c", "fx": [std]} for i in range(30)]
+    rows.append({"track": "V1", "in": 400, "out": 410, "kind": "clip", "clip": "d",
+                 "fx": [std, {"label": "Resize", "settings": "Scale 110%"}]})
+    out = ed.opticals_view(rows, tracks)
+    assert out["standard_framing"] == "Zoom 109.9%" and out["standard_count"] == 31
+    assert [[f["label"] for f in r["fx"]] for r in out["rows"]] == [["Resize"]]
