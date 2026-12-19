@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Transcript on a phone (fork).** The tools above the lines (captions, exports, scripts, Smart cleanup, speakers) fold away under a **Tools** button beside the search, so the lines fill the panel instead of a sliver at the bottom. A dot on Tools says a speaker filter is on. Unchanged on a computer.
+
 ### Changed
 
 - **Opticals timeline (fork).** Shots with opticals are drawn in a bold colour, always; the row picked is lit softly.
