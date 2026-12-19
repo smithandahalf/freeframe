@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { hlsStartConfig, saveBandwidth, savedBandwidth } from '../hls-bandwidth'
+import { hlsStartConfig, saveBandwidth, savedBandwidth, steadyLevel } from '../hls-bandwidth'
 
 const HOUR = 60 * 60 * 1000
 const KEY = 'ff-hls-bandwidth'
@@ -73,5 +73,27 @@ describe('hlsStartConfig', () => {
   it('starts from the last measured bandwidth', () => {
     saveBandwidth(15_000_000)
     expect(hlsStartConfig()).toEqual({ abrEwmaDefaultEstimate: 15_000_000 })
+  })
+})
+
+describe('steadyLevel (fork): one rung for a quick look in Safari', () => {
+  beforeEach(() => window.localStorage.clear())
+
+  it('takes the middle rung with nothing measured', () => {
+    expect(steadyLevel([8_000_000, 2_000_000, 4_000_000])).toBe(2)
+  })
+
+  it('takes the highest rung the measured bandwidth carries with room', () => {
+    saveBandwidth(10_000_000)
+    expect(steadyLevel([12_000_000, 6_000_000, 3_000_000])).toBe(1)
+  })
+
+  it('takes the lowest when none fits', () => {
+    saveBandwidth(1_000_000)
+    expect(steadyLevel([12_000_000, 6_000_000, 3_000_000])).toBe(2)
+  })
+
+  it('has nothing to pick with no rungs', () => {
+    expect(steadyLevel([])).toBe(-1)
   })
 })

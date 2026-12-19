@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Quick looks flashing green frames in the Mac app (fork).** Safari's engine can show a garbled, green or negative-looking frame where the player switches quality mid-play; Chrome doesn't. In Safari and the Mac app a quick look now keeps one quality for its whole play: the one the measured connection carries with room to spare.
+
 ### Changed
 
 - **Viewer panels follow the version shown (fork).** Picking an older video in the stack shows that video's own cut in the Cues and VFX tabs, view only, with a bar that says so and **Go to current** to put the viewer back on the current cut's video. Their Import button imports that cut's AAF again; a version with no AAF says so and offers to import it. Full sheet / Full list open that cut.
