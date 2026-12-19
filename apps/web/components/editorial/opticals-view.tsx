@@ -13,7 +13,7 @@ import { CutTimeline, type TimelineFx } from '@/components/editorial/cut-timelin
 import { byRecord, KIND_COLOR, opticalName, opticalSrc, vfxRowsOf } from '@/lib/opticals'
 import { playSection } from '@/lib/play-section'
 import { shotAt, shotsTouched } from '@/lib/shot-at'
-import { OlderCutBanner } from '@/components/editorial/cut-history'
+import { CutPicker, OlderCutBanner } from '@/components/editorial/cut-history'
 import * as React from 'react'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
@@ -233,6 +233,7 @@ export function OpticalsView({ projectId, assetId, switcher }: { projectId: stri
               aaf={imp?.sequence_name}
               older={!!cutId}
             />
+            <CutPicker projectId={projectId} assetId={assetId} page="sync?view=opticals" selected={cutId} canEdit={canEdit} />
             {imp && (
               <div className="ml-auto flex items-center">
                 <InfoTip label="About this tool">

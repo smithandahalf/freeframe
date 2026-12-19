@@ -3,13 +3,18 @@
 /**
  * The viewer's Cues tab (fork): this cut's music cues from its AAF, the one
  * playing highlighted; click one to go there. The full, editable sheet is
- * its own page.
+ * its own page. An older video in the stack shows its own cut's cues, view
+ * only (fork).
  */
 import * as React from 'react'
 import Link from 'next/link'
+import useSWR from 'swr'
 import { AlertTriangle, ExternalLink, Music } from 'lucide-react'
+import { api } from '@/lib/api'
+import { usePanelCut } from '@/lib/panel-cut'
+import { OlderVersionBar } from '@/components/editorial/older-version-bar'
 import { useReviewStore } from '@/stores/review-store'
-import { duration, frameToSeconds, timecode, useCueSheet } from '@/lib/cue-sheet'
+import { duration, frameToSeconds, timecode, useCueSheet, type CueSheet } from '@/lib/cue-sheet'
 import { ImportAafButton, TrackPicker } from '@/components/editorial/edit-import-controls'
 import { cn } from '@/lib/utils'
 
@@ -17,18 +22,67 @@ export function CuePanel({
   assetId,
   projectId,
   canEdit,
+  versionId,
+  versionNumber,
+  onShowVersion,
 }: {
   assetId: string
   projectId: string
   canEdit: boolean
+  /** The version loaded in the viewer (fork). */
+  versionId?: string
+  versionNumber?: number | null
+  /** Put the viewer on this version (fork): Go to current. */
+  onShowVersion?: (versionId: string) => void
 }) {
-  const { sheet, mutate, isLoading } = useCueSheet(assetId)
+  const { sheet: liveSheet, mutate, isLoading } = useCueSheet(assetId)
   const tcBase = useReviewStore((s) => s.tcBase)
   const playheadTime = useReviewStore((s) => s.playheadTime)
   const seekTo = useReviewStore((s) => s.seekTo)
+  const liveImp = liveSheet?.import ?? null
+  // The cut that goes with the version in the viewer (fork).
+  const which = usePanelCut(projectId, assetId, versionId, liveImp)
+  const olderId = which.mode === 'older' ? which.cut.id : null
+  const { data: olderSheet } = useSWR<CueSheet>(olderId ? `/edit-history/${olderId}/cues` : null, (k: string) => api.get<CueSheet>(k))
+  const sheet = olderId ? olderSheet : liveSheet
   const imp = sheet?.import ?? null
+  const older = which.mode === 'older' ? which.cut : null
+  const toCurrent = liveImp?.version_id && onShowVersion ? () => onShowVersion(liveImp.version_id!) : undefined
 
-  if (isLoading && !sheet) return <p className="px-4 py-6 text-sm text-text-tertiary">Loading…</p>
+  if ((isLoading && !liveSheet) || which.mode === 'loading' || (olderId && !olderSheet)) {
+    return <p className="px-4 py-6 text-sm text-text-tertiary">Loading…</p>
+  }
+
+  // An older video with no AAF of its own, or a newer one stacked without
+  // its AAF yet (fork): the cues would sit on the wrong frames.
+  if (which.mode === 'none' || which.mode === 'newer') {
+    const n = which.mode === 'newer' ? liveImp?.newest_version_number : versionNumber
+    return (
+      <div className="flex flex-col items-center gap-3 px-6 py-10 text-center">
+        <Music className="h-6 w-6 text-text-tertiary" />
+        <p className="text-sm text-text-secondary">No AAF for v{n ?? '?'}{which.mode === 'newer' ? ' yet' : ''}.</p>
+        <p className="text-xs text-text-tertiary">
+          {which.mode === 'newer'
+            ? `Import its AAF to see its cues. Until then, the cue sheet is v${liveImp?.version_number}'s, the newest cut with an AAF.`
+            : 'Import the AAF it was exported with to see its cues.'}
+        </p>
+        {canEdit && (
+          <ImportAafButton
+            assetId={assetId}
+            hasImport
+            versionId={which.mode === 'none' ? versionId : undefined}
+            label={which.mode === 'none' ? `Import v${versionNumber ?? ''}'s AAF` : undefined}
+            onDone={() => void mutate()}
+          />
+        )}
+        {toCurrent && which.mode === 'none' && (
+          <button type="button" onClick={toCurrent} className="text-xs text-accent hover:underline">
+            Go to current (v{liveImp?.version_number})
+          </button>
+        )}
+      </div>
+    )
+  }
 
   if (!imp) {
     return (
@@ -59,16 +113,23 @@ export function CuePanel({
           {sheet!.cues.filter((c) => !c.hidden).length} cues · {imp.reels.length || 1} reel{imp.reels.length === 1 ? '' : 's'} · {imp.file_name}
         </p>
         <Link
-          href={`/projects/${projectId}/assets/${assetId}/cue-sheet`}
+          href={`/projects/${projectId}/assets/${assetId}/cue-sheet${older ? `?cut=${older.id}` : ''}`}
           className="inline-flex items-center gap-1 text-xs text-accent hover:underline"
         >
           Full sheet <ExternalLink className="h-3 w-3" />
         </Link>
       </div>
+      {older && <OlderVersionBar number={versionNumber ?? older.version_number} liveNumber={liveImp?.version_number} onCurrent={toCurrent} />}
       {canEdit && (
         <div className="flex flex-wrap items-center gap-2 px-4 pb-3">
-          <ImportAafButton assetId={assetId} hasImport onDone={(s) => void mutate(s, { revalidate: false })} />
-          <TrackPicker assetId={assetId} imp={imp} onDone={(s) => void mutate(s, { revalidate: false })} />
+          {older ? (
+            <ImportAafButton assetId={assetId} hasImport versionId={versionId} label="Import this cut's AAF again" onDone={() => void mutate()} />
+          ) : (
+            <>
+              <ImportAafButton assetId={assetId} hasImport onDone={(s) => void mutate(s, { revalidate: false })} />
+              <TrackPicker assetId={assetId} imp={imp} onDone={(s) => void mutate(s, { revalidate: false })} />
+            </>
+          )}
         </div>
       )}
       <ul className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">

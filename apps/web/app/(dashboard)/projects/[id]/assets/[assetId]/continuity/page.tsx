@@ -14,6 +14,7 @@ import { InfoTip } from '@/components/ui/info-tip'
 import { ShareAsLink } from '@/components/editorial/share-as-link'
 import * as React from 'react'
 import { CutBadge } from '@/components/editorial/cut-badge'
+import { cutLabel, useEditHistory, type CutInfo } from '@/lib/edit-history'
 import Link from 'next/link'
 import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
 import { useSearchParams } from 'next/navigation'
@@ -58,6 +59,18 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
     `/assets/${assetId}/continuity/history`,
     (k: string) => api.get<{ id: string; version_number: number | null; built_at: string | null; scenes: number }[]>(k),
   )
+  // The other videos' cuts (fork), each its newest, for Cut history.
+  const allCuts = useEditHistory(projectId)
+  const otherCuts = React.useMemo(() => {
+    const seen = new Set<string>([assetId])
+    const out: CutInfo[] = []
+    for (const c of [...(allCuts ?? [])].sort((a, b) => Number(!!b.current) - Number(!!a.current))) {
+      if (seen.has(c.asset_id)) continue
+      seen.add(c.asset_id)
+      out.push(c)
+    }
+    return out
+  }, [allCuts, assetId])
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
   const [hideOmitted, setHideOmitted] = React.useState(false)
@@ -164,29 +177,44 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
               <ListTree className="h-3.5 w-3.5" /> Scene list{(doc?.scripts?.length ?? 0) > 1 ? ` · ${s.name}` : ''}
             </Link>
           ))}
-          {history && history.length > 0 && (
+          {/* Cut history (fork), as in every tool: this video's continuity for
+              each of its cuts, then the other cuts' own continuity. */}
+          {((history?.length ?? 0) > 0 || otherCuts.length > 0) && (
             <Popover.Root>
               <Popover.Trigger asChild>
                 <Button variant="secondary" size="sm">
                   <History className="mr-1.5 h-3.5 w-3.5" />
-                  {historyId ? `Version ${doc?.version_number ?? ''}` : 'History'}
+                  {historyId ? `Older cut: v${doc?.version_number ?? '?'}` : 'Cut history'}
                   <ChevronDown className="ml-1 h-3.5 w-3.5 opacity-60" />
                 </Button>
               </Popover.Trigger>
               <Popover.Portal>
-                <Popover.Content align="end" sideOffset={6} className="z-50 w-64 rounded-xl border border-white/10 bg-[#1a1a1f] p-1.5 shadow-2xl">
+                <Popover.Content align="end" sideOffset={6} className="z-50 max-h-[60vh] w-72 overflow-y-auto rounded-xl border border-white/10 bg-[#1a1a1f] p-1.5 shadow-2xl">
+                  <p className="px-2 pb-1 pt-1 text-[11px] uppercase tracking-wider text-text-tertiary">This video</p>
                   <Link href={`/projects/${projectId}/assets/${assetId}/continuity`} className={cn('block rounded-lg px-2.5 py-2 text-sm text-text-primary hover:bg-white/5', !historyId && 'bg-white/5')}>
-                    Current
+                    Current <span className="ml-1 text-[11px] text-accent">current</span>
                   </Link>
-                  {history.map((h) => (
+                  {(history ?? []).map((h) => (
                     <Link key={h.id} href={`/projects/${projectId}/assets/${assetId}/continuity?history=${h.id}`}
                       className={cn('block rounded-lg px-2.5 py-2 text-sm text-text-primary hover:bg-white/5', historyId === h.id && 'bg-white/5')}>
-                      Version {h.version_number ?? '?'}
+                      v{h.version_number ?? '?'}&apos;s cut
                       <span className="block text-[11px] text-text-tertiary">
-                        {h.scenes} scenes{h.built_at ? ` · ${new Date(h.built_at).toLocaleDateString()}` : ''}
+                        {h.scenes} scenes{h.built_at ? ` · built ${new Date(h.built_at).toLocaleDateString()}` : ''}
                       </span>
                     </Link>
                   ))}
+                  {otherCuts.length > 0 && (
+                    <>
+                      <p className="px-2 pb-1 pt-2 text-[11px] uppercase tracking-wider text-text-tertiary">Other cuts</p>
+                      {otherCuts.map((c) => (
+                        <Link key={c.id} href={`/projects/${projectId}/assets/${c.asset_id}/continuity`}
+                          className="block rounded-lg px-2.5 py-2 text-sm text-text-primary hover:bg-white/5">
+                          <span className="block truncate">{cutLabel(c).title}</span>
+                          <span className="block truncate text-[11px] text-text-tertiary">{cutLabel(c).detail}</span>
+                        </Link>
+                      ))}
+                    </>
+                  )}
                 </Popover.Content>
               </Popover.Portal>
             </Popover.Root>

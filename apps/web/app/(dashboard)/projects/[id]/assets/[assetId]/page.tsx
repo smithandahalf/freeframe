@@ -984,8 +984,20 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
       canRequest={canDeleteVersion}
     />
   ) : null
+  // Go to current, from a panel showing an older video's cut (fork).
+  const showVersion = (id: string) => {
+    const v = versions.find((x) => x.id === id)
+    if (v) setCurrentVersion(v)
+  }
   const cuesBody = hasTimeline ? (
-    <CuePanel assetId={asset.id} projectId={asset.project_id} canEdit={canDeleteVersion} />
+    <CuePanel
+      assetId={asset.id}
+      projectId={asset.project_id}
+      canEdit={canDeleteVersion}
+      versionId={currentVersion?.id}
+      versionNumber={currentVersion?.version_number}
+      onShowVersion={showVersion}
+    />
   ) : null
   const vfxBody =
     asset.asset_type === 'video' ? (
@@ -993,7 +1005,9 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
         assetId={asset.id}
         projectId={asset.project_id}
         versionId={currentVersion?.id}
+        versionNumber={currentVersion?.version_number}
         canEdit={canDeleteVersion}
+        onShowVersion={showVersion}
       />
     ) : null
   const sidePanelBody =

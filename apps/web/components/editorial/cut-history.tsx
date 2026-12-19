@@ -43,7 +43,8 @@ export function CutPicker({
 }: {
   projectId: string
   assetId: string
-  /** 'vfx' or 'cue-sheet' */
+  /** The tool's page under the asset: 'vfx', 'cue-sheet', 'sync',
+   *  'sync?view=opticals', 'adr', 'continuity', 'transcript' (fork). */
   page: string
   selected: string | null
   /** Editors can take a wrong import out of the history. */
@@ -83,7 +84,7 @@ export function CutPicker({
   const href = (c: CutInfo) =>
     newestOf.get(c.asset_id) === c.id
       ? `/projects/${projectId}/assets/${c.asset_id}/${page}`
-      : `/projects/${projectId}/assets/${c.asset_id}/${page}?cut=${c.id}`
+      : `/projects/${projectId}/assets/${c.asset_id}/${page}${page.includes('?') ? '&' : '?'}cut=${c.id}`
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
@@ -120,9 +121,9 @@ export function CutPicker({
                 </span>
                 {page === 'vfx' ? (
                   <span className="shrink-0 text-[11px] text-text-tertiary">{c.shot_count ?? 0} shots</span>
-                ) : (
+                ) : page === 'cue-sheet' ? (
                   <span className="shrink-0 text-[11px] text-text-tertiary">{c.music_count ?? 0} pieces</span>
-                )}
+                ) : null}
                 {canEdit && (
                   <span className="flex shrink-0 flex-col">
                     <button
