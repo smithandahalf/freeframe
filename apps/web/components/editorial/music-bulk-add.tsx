@@ -8,10 +8,11 @@
  */
 import * as React from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
-import { AlertTriangle, Check, Loader2, Music, Upload, X } from 'lucide-react'
+import { AlertTriangle, Check, FolderOpen, Loader2, Music, Upload, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { matchFiles } from '@/lib/music-match'
+import { collectDataTransfer, collectInputFiles } from '@/lib/upload-folder-walk'
 import type { MusicSlot } from '@/components/editorial/music-files'
 
 export interface BulkTarget {
@@ -26,8 +27,10 @@ export interface BulkTarget {
 const NEW = '__new__'
 const SKIP = ''
 const ACCEPT = '.wav,.aif,.aiff,.mp3,.m4a,.aac,.flac,.ogg,.mp4,.mov,audio/*'
+/** Not in React's input typings: turns the picker into a folder picker. */
+const FOLDER_PICKER = { webkitdirectory: '', directory: '' } as React.InputHTMLAttributes<HTMLInputElement>
 
-type RowState = { file: File; target: string; score: number; progress?: number; done?: boolean; error?: string }
+type RowState = { file: File; dirs: string[]; target: string; score: number; progress?: number; done?: boolean; error?: string }
 
 export function MusicBulkAdd({
   open,
@@ -54,16 +57,23 @@ export function MusicBulkAdd({
   const [over, setOver] = React.useState(false)
   const [running, setRunning] = React.useState(false)
   const input = React.useRef<HTMLInputElement>(null)
+  const folder = React.useRef<HTMLInputElement>(null)
 
-  const add = (files: File[]) => {
-    const audio = files.filter((f) => /\.(wav|aiff?|mp3|m4a|aac|flac|ogg|mp4|mov)$/i.test(f.name) || f.type.startsWith('audio/'))
-    // Matched together with the ones already here, so each music is taken once.
-    const all = [...rows.filter((r) => !r.done).map((r) => r.file), ...audio]
+  const add = (picked: { file: File; dirs: string[] }[]) => {
+    // A folder brings its sidecars too (macOS's ._ files, .DS_Store): music only.
+    const audio = picked.filter(
+      ({ file: f }) => !f.name.startsWith('.') && (/\.(wav|aiff?|mp3|m4a|aac|flac|ogg|mp4|mov)$/i.test(f.name) || f.type.startsWith('audio/')),
+    )
+    // Matched together with the ones already here, so each music is taken
+    // once; listed folder by folder (Composer, Needle drops, …), as on disk.
+    const all = [...rows.filter((r) => !r.done).map((r) => ({ file: r.file, dirs: r.dirs })), ...audio]
+    all.sort((a, b) => a.dirs.join('/').localeCompare(b.dirs.join('/')) || a.file.name.localeCompare(b.file.name))
+    const dirsOf = new Map(all.map((x) => [x.file, x.dirs]))
     const m = matchFiles(
-      all,
+      all.map((x) => x.file),
       targets.map((t) => ({ id: t.id, names: [t.label, ...t.names] })),
     )
-    setRows(m.map((x) => ({ file: x.file, target: x.target ?? (allowNew ? NEW : SKIP), score: x.score })))
+    setRows(m.map((x) => ({ file: x.file, dirs: dirsOf.get(x.file) ?? [], target: x.target ?? (allowNew ? NEW : SKIP), score: x.score })))
   }
 
   const go = async () => {
@@ -113,7 +123,8 @@ export function MusicBulkAdd({
           onDrop={(e) => {
             e.preventDefault()
             setOver(false)
-            add(Array.from(e.dataTransfer.files))
+            // Folders too: every file in them, however deep.
+            void collectDataTransfer(e.dataTransfer).then((c) => add(c.files))
           }}
         >
           <div className="flex items-center gap-2 border-b border-border px-4 py-3">
@@ -145,11 +156,24 @@ export function MusicBulkAdd({
               accept={ACCEPT}
               className="hidden"
               onChange={(e) => {
-                add(Array.from(e.target.files ?? []))
+                add(Array.from(e.target.files ?? []).map((file) => ({ file, dirs: [] })))
                 e.target.value = ''
               }}
             />
-            <Button variant="secondary" size="sm" className="ml-auto" disabled={running} onClick={() => input.current?.click()}>
+            <input
+              ref={folder}
+              type="file"
+              {...FOLDER_PICKER}
+              className="hidden"
+              onChange={(e) => {
+                add(collectInputFiles(e.target.files ?? []).files)
+                e.target.value = ''
+              }}
+            />
+            <Button variant="secondary" size="sm" className="ml-auto" disabled={running} onClick={() => folder.current?.click()}>
+              <FolderOpen className="mr-1.5 h-3.5 w-3.5" /> Choose folder
+            </Button>
+            <Button variant="secondary" size="sm" disabled={running} onClick={() => input.current?.click()}>
               <Upload className="mr-1.5 h-3.5 w-3.5" /> Choose files
             </Button>
           </div>
@@ -157,7 +181,7 @@ export function MusicBulkAdd({
             {!rows.length ? (
               <div className="rounded-lg border border-dashed border-border p-10 text-center text-sm text-text-secondary">
                 <Music className="mx-auto mb-2 h-6 w-6 text-text-tertiary" />
-                Drop the composer&apos;s tracks and needle drops here: the same files you brought into Avid.
+                Drop the composer&apos;s tracks and needle drops here, files or whole folders: the same ones you brought into Avid.
                 <p className="mt-1 text-xs text-text-tertiary">Each finds its music by name; check the matches before uploading.</p>
               </div>
             ) : (
@@ -170,7 +194,10 @@ export function MusicBulkAdd({
                     return (
                       <tr key={`${r.file.name}-${i}`} className="border-t border-border first:border-t-0">
                         <td className="max-w-0 py-1.5 pr-2">
-                          <div className="truncate text-text-primary" title={r.file.name}>{r.file.name}</div>
+                          {r.dirs.length > 0 && (i === 0 || rows[i - 1].dirs.join('/') !== r.dirs.join('/')) && (
+                            <div className="mb-0.5 mt-1 truncate text-[11px] font-medium text-text-secondary">{r.dirs.join(' / ')}</div>
+                          )}
+                          <div className="truncate text-text-primary" title={[...r.dirs, r.file.name].join('/')}>{r.file.name}</div>
                           <div className="text-[11px] text-text-tertiary">{(r.file.size / 1e6).toFixed(1)} MB</div>
                         </td>
                         <td className="w-[45%] py-1.5 pr-2">

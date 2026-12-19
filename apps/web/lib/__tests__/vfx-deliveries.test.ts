@@ -4,7 +4,7 @@ import { byShot, previousOf, splitDeliveryFiles, versionLabel, type Delivery } f
 const d = (id: string, shot: string, version: number | null): Delivery => ({
   id, shot_id: shot, version, status: 'review', note: '', asset_id: id, name: id, version_id: null,
   thumbnail_url: null, processing: 'ready', frames: null, fps: null, width: null, height: null,
-  in_cut: true, record_in: null, record_out: null, handles: null, checks: [], created_at: null,
+  in_cut: true, record_in: null, record_out: null, handles: null, checks: [], created_at: null, folder: '',
 })
 
 describe('vfx deliveries (fork)', () => {

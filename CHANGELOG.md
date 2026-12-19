@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Folders of comps and music keep their sorting (fork).** A folder dropped or picked in **VFX deliveries**, with folders inside it (a vendor, a date, a version), is uploaded into the same folders inside the project's VFX deliveries folder, and the panel can list deliveries **By shot** or **By folder**. In **Add music files**, a dropped folder's files are listed folder by folder (Composer, Needle drops, …) under their folder's name.
+
 ### Fixed
 
 - **VFX pulls see keyed plates and look through comps (fork).** A plate inside a key (a Superimpose over an AniMatte over the clip, as in DDD_029_050) wasn't read from the AAF, so the shot had no source information and no pull. Such plates are now read, and a shot's pull takes every plate seen through a see-through layer (a key, a superimpose, a PIP), as plates A, B, C, top first. The vendor's comp cut in on top (named for the shot, or with "comp" in its name) is looked through, since it can't be pulled. Import the AAF again for the cut to pick this up.
