@@ -15,7 +15,7 @@ import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
 import { useSearchParams } from 'next/navigation'
 import useSWR from 'swr'
 import * as Popover from '@radix-ui/react-popover'
-import { Columns3, Download, Eye, EyeOff, FileUp, GitCompareArrows, Play, Plus, Printer, ScanLine, Scissors, Share2, Trash2 } from 'lucide-react'
+import { Clapperboard, Columns3, Download, Eye, EyeOff, FileUp, GitCompareArrows, Play, Plus, Printer, ScanLine, Scissors, Share2, Trash2 } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import { effectiveProjectRole } from '@/lib/project-role'
 import { useAuthStore } from '@/stores/auth-store'
@@ -45,6 +45,8 @@ import { changeFor } from '@/lib/edit-history'
 import type { VfxList } from '@/lib/vfx'
 import { cn } from '@/lib/utils'
 import { ResizableTh, useTableColumns } from '@/lib/table-columns'
+import { LatestDelivery, VfxDeliveries } from '@/components/editorial/vfx-deliveries'
+import { byShot, useDeliveries } from '@/lib/vfx-deliveries'
 
 const VFX_COLUMNS = {
   still: 150, shot: 170, description: 280, status: 150, vendor: 170, due: 150, in: 120, reel_tc: 130, frames: 130, source: 230, pull: 200, notes: 260,
@@ -127,6 +129,11 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
   }
   const [error, setError] = React.useState<string | null>(null)
   const [pullsOpen, setPullsOpen] = React.useState(false)
+  // Comps delivered for the shots (fork), checked against this cut.
+  const [deliveriesOpen, setDeliveriesOpen] = React.useState(false)
+  const [reviewing, setReviewing] = React.useState<string | null>(null)
+  const { list: deliveries, mutate: mutateDeliveries } = useDeliveries(projectId, cutId ? null : assetId)
+  const deliveriesByShot = React.useMemo(() => byShot(deliveries?.deliveries), [deliveries])
   // Live: who else is here, and fetch again when anyone saves.
   const { people } = useCollab({ kind: 'vfx', projectId, assetId, enabled: !cutId, onChanged: () => void mutate() })
   const imp = list?.import ?? null
@@ -326,6 +333,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
             ) : (
               <span className={cn('rounded-full px-2.5 py-1 text-xs', st.className)}>{st.label}</span>
             )}
+            <LatestDelivery versions={deliveriesByShot.get(s.shot_id)} onOpen={(d) => setReviewing(d.id)} />
           </td>
         )
       case 'vendor':
@@ -436,6 +444,18 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
   return (
     <div className="ff-cue-sheet absolute inset-0 flex flex-col bg-bg-primary print:static print:block">
       <PullsDialog open={pullsOpen} onOpenChange={setPullsOpen} assetId={assetId} shots={list?.shots ?? []} />
+      <VfxDeliveries
+        projectId={projectId}
+        list={deliveries}
+        mutate={() => void mutateDeliveries()}
+        open={deliveriesOpen}
+        onOpenChange={setDeliveriesOpen}
+        reviewing={reviewing}
+        onReview={setReviewing}
+        cut={imp && !cutId ? { assetId: mediaAsset, versionId: mediaVersion, imp, sourceBase, offset: imp.frame_offset ?? 0 } : null}
+        canEdit={canEdit}
+        onShotStatus={() => void mutate()}
+      />
       <div className="mx-auto flex min-h-0 w-full max-w-[1600px] flex-1 flex-col px-3 py-3 sm:px-6 sm:py-5 print:block">
         <TrackerToolbar
           title="VFX shots"
@@ -446,6 +466,10 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
               <>
                 <Button variant="secondary" size="sm" onClick={() => setPullsOpen(true)} title="Source frames for each shot, as an EDL or pull list">
                   <Scissors className="mr-1.5 h-3.5 w-3.5" /> Pulls
+                </Button>
+                <Button variant="secondary" size="sm" onClick={() => setDeliveriesOpen(true)} title="Comps the vendor sent: upload, check and review them">
+                  <Clapperboard className="mr-1.5 h-3.5 w-3.5" /> Deliveries
+                  {deliveries?.deliveries.some((d) => !d.shot_id) && <span className="ml-1.5 h-1.5 w-1.5 rounded-full bg-amber-400" />}
                 </Button>
                 <Link href={`/projects/${projectId}/assets/${assetId}/changes`} className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-bg-secondary px-3 text-sm text-text-primary hover:bg-bg-hover">
                   <GitCompareArrows className="h-3.5 w-3.5" /> Picture changes

@@ -216,3 +216,26 @@ class VfxSettings(Base):
     #: with the newest version (a stack's top). A plain id: a deleted cut
     #: just falls back.
     current_cut_asset_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), nullable=True)
+
+
+class VfxVersion(Base):
+    """A comp delivered for a VFX shot (fork): a video in the project's
+    "VFX deliveries" folder, matched to its shot by its name (or by hand),
+    with its version number and where its review stands."""
+    __tablename__ = "vfx_versions"
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True,
+    )
+    #: The delivered video, an asset of the project.
+    media_asset_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("assets.id", ondelete="CASCADE"), nullable=False, unique=True,
+    )
+    #: The shot's ID as in the tracker; empty: not matched yet.
+    shot_id: Mapped[str] = mapped_column(String(200), nullable=False, default="", index=True)
+    version: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    #: review | notes | approved | final
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="review")
+    note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
