@@ -45,6 +45,8 @@ import {
   reelTimecode,
 } from '@/lib/cue-sheet'
 import { cn } from '@/lib/utils'
+import { ListenButton, MusicStrip } from '@/components/editorial/music-strip'
+import { AudioClock, useHear } from '@/lib/music-solo'
 import { ShotPreview } from '@/components/editorial/shot-preview'
 import { VfxThumb } from '@/components/editorial/vfx-thumb'
 import { shotSeconds, useSourceBase } from '@/lib/vfx'
@@ -138,9 +140,26 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
   const mediaAsset = cutId ? sheet?.cut?.asset_id ?? assetId : assetId
   const mediaVersion = cutId ? sheet?.cut?.version_id ?? undefined : sheet?.import?.newer_video_without_aaf ? sheet.import.version_id : asset?.latest_version?.id
   const [preview, setPreview] = React.useState<number | null>(null)
+  // A cue heard on its own from its row (fork): which, and its clock.
+  const [listen, setListen] = React.useState<{ id: string; clock: AudioClock } | null>(null)
+  const [hear, setHear] = useHear()
+  const listenTo = (c: { id: string; record_in: number; record_out: number }) => {
+    if (listen?.id === c.id) {
+      if (listen.clock.paused) listen.clock.play()
+      else listen.clock.pause()
+      return
+    }
+    listen?.clock.pause()
+    const clock = new AudioClock((c.record_out - c.record_in) / (fps || 24))
+    setListen({ id: c.id, clock })
+    clock.play()
+  }
   const [previewOrigin, setPreviewOrigin] = React.useState<ZoomOrigin>(null)
   const [picked, setPicked] = React.useState<string | null>(null)
   const sourceBase = useSourceBase(mediaAsset, mediaVersion, sheet?.import ?? null)
+  // A record frame's time on the video (fork): where the music strip and
+  // the music heard on its own put each piece.
+  const secOfRec = React.useCallback((rec: number) => (imp ? frameToSeconds(rec, imp, sourceBase) : 0), [imp, sourceBase])
   React.useEffect(() => {
     if (!picked) return
     function onDown(e: MouseEvent) {
@@ -321,8 +340,8 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
               </thead>
               <tbody>
                 {cues.map((c, i) => (
+                  <React.Fragment key={c.id}>
                   <tr
-                    key={c.id}
                     style={rowH.get(c.id) ? { height: rowH.get(c.id)! } : undefined}
                     data-cue-row={i}
                     data-collab-row={c.id}
@@ -367,6 +386,14 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
                             <Play className="h-4 w-4 text-white opacity-0 drop-shadow group-hover:opacity-100" />
                           </span>
                         </button>
+                        {/* Hear it on its own (fork): the music as the cut plays it. */}
+                        {!cutId && (c.files?.temp || c.files?.master) && (
+                          <ListenButton
+                            clock={listen?.id === c.id ? listen.clock : null}
+                            onStart={() => listenTo(c)}
+                            label={`Hear ${c.cue_number}'s music on its own`}
+                          />
+                        )}
                         {canEdit && (
                           <DropdownMenu.Root>
                             <DropdownMenu.Trigger asChild>
@@ -482,6 +509,24 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
                       return <RowHeight.Provider value={rowH.get(c.id)}>{cueCols.map((k) => cells[k])}</RowHeight.Provider>
                     })()}
                   </tr>
+                  {listen?.id === c.id && (
+                    <tr className="print:hidden">
+                      <td colSpan={cueCols.length + 1} className="px-3 pb-3 pt-1">
+                        <MusicStrip
+                          assetId={assetId}
+                          cueId={c.id}
+                          clock={listen.clock}
+                          secOf={(rec) => (rec - c.record_in) / fps}
+                          view={{ from: 0, length: (c.record_out - c.record_in) / fps }}
+                          hear={hear === 'raw' ? 'raw' : 'music'}
+                          onHear={setHear}
+                          muted={false}
+                          noCut
+                        />
+                      </td>
+                    </tr>
+                  )}
+                  </React.Fragment>
                 ))}
               </tbody>
             </table>
@@ -543,6 +588,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
             start: shotSeconds(previewCue.record_in, imp, sourceBase),
             end: frameToSeconds(previewCue.record_out, imp, sourceBase),
           }}
+          music={cutId ? undefined : { assetId, cueId: previewCue.id, secOf: secOfRec }}
           onPrev={preview! > 0 ? () => setPreview(preview! - 1) : undefined}
           onNext={preview! < cues.length - 1 ? () => setPreview(preview! + 1) : undefined}
           onClose={() => {
