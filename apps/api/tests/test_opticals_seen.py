@@ -59,3 +59,15 @@ def test_starting_together_the_highest_track_comes_first():
     opticals = [_o("V4", 0, 20, "clip", "R23R_01*", "Speed", "85%"), _o("V5", 0, 20, "effect", "DDD_023_010-v03", "3D Warp")]
     rows = ed.opticals_view(opticals, TRACKS, picture=picture)["rows"]
     assert [r["track"] for r in rows] == ["V5", "V4"]
+
+
+def test_an_old_comp_under_a_reshoot_is_dropped_unless_the_reshoot_lets_it_show():
+    shots = [{"track": "V7", "text": "DDD_023_010", "in": 0, "out": 20}]
+    comp = _o("V5", 0, 20, "effect", "DDD_023_010-v03", "3D Warp", "Scale 114%")
+    picture = [_p("V5", 0, 20, "DDD_023_010-v03", over=True), _p("V6", 0, 20, "23_01* SER")]
+    rows = ed.opticals_view([comp], TRACKS, picture=picture, shots=shots)["rows"]
+    assert rows == []
+    # The reshoot resized small: the comp shows around it.
+    shrunk = [comp, _o("V6", 0, 20, "clip", "23_01* SER", "Resize", "Scale 60%")]
+    rows = ed.opticals_view(shrunk, TRACKS, picture=picture, shots=shots)["rows"]
+    assert [r["track"] for r in rows] == ["V6", "V5"]

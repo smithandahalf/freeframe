@@ -712,16 +712,15 @@ def opticals_from_picture(picture: list) -> list[dict]:
     return out
 
 
-#: A clip named for a VFX shot (fork): DDD_023_010-v03, AB-012-020_comp…
-_SHOT_NAME = re.compile(r"^[A-Za-z]{2,6}[_-]\d{3}[_-]\d{3}")
-
-
 def _seen_opticals(rows: list[dict], picture: list, opticals: list, tracks: list, shots: list, fps: int) -> list[dict]:
     """The opticals that are seen (fork), each with its clip's source
     timecode. A transition on a track with no picture of its own there (a
     muted title's fade) isn't one. Nor is anything under a clip that fills
     the frame on a higher track; a VFX comp doesn't count as covering, since
-    with it muted the clips under it are what shows, and is always listed."""
+    with it muted the clips under it are what shows. A comp is dropped like
+    any clip when one fills the frame over it (an old comp left under a
+    reshoot); a see-through clip over it (a resize that leaves room, a key)
+    or a gap in the cover keeps it."""
     from ..services.conform import _layer, _src_at
     from ..services.turnover import _is_comp, _layers_through, comp_shots
 
@@ -755,9 +754,7 @@ def _seen_opticals(rows: list[dict], picture: list, opticals: list, tracks: list
         if o.get("kind") == "transition" and not any(x < b and y > a for x, y in own.get(o.get("track"), [])):
             continue  # nothing of its own there: a muted title's fade
         n = _layer(o.get("track") or "")
-        # A VFX comp is always listed: it's the shot.
-        comp = _is_comp({"clip": o.get("clip") or ""}, ids) or bool(_SHOT_NAME.match(o.get("clip") or ""))
-        over = [] if comp else sorted({(x, y) for k in range(a // block, (b - 1) // block + 1) for (m, x, y) in covers.get(k, [])
+        over = sorted({(x, y) for k in range(a // block, (b - 1) // block + 1) for (m, x, y) in covers.get(k, [])
                        if m > n and x < b and y > a})
         pos, seen = a, False
         for x, y in over:
