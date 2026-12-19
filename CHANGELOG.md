@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Picture changes: clips renamed in the bin (fork).** A clip with a tape or camera roll (or a file) is matched by that and its source frames alone, not its name, so "56_03" renamed "56_03* SER" between cuts isn't a change. Another take off the same roll still is. Changes worked out before are worked out again.
+
+### Fixed
+
 - **Transcript on a phone (fork).** The tools above the lines (captions, exports, scripts, Smart cleanup, speakers) fold away under a **Tools** button beside the search, so the lines fill the panel instead of a sliver at the bottom. A dot on Tools says a speaker filter is on. Unchanged on a computer.
 
 ### Changed
