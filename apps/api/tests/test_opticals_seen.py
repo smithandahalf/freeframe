@@ -71,3 +71,4 @@ def test_an_old_comp_under_a_reshoot_is_dropped_unless_the_reshoot_lets_it_show(
     shrunk = [comp, _o("V6", 0, 20, "clip", "23_01* SER", "Resize", "Scale 60%")]
     rows = ed.opticals_view(shrunk, TRACKS, picture=picture, shots=shots)["rows"]
     assert [r["track"] for r in rows] == ["V6", "V5"]
+

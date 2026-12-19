@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Picture changes called nearly every shot "Replaced" (fork).** A cut imported since titles became their own rows names clips as Avid's bin does ("28_02*"); an older cut said "28_02", and the change list took them for different shots. The * no longer counts, in picture changes, music and VFX matching, and ADR lines following the picture. Changes worked out before are worked out again.
+
 ### Changed
 
 - **Opticals list only lists what's seen (fork).** A clip or effect under a clip that fills the frame on a higher track is left out; a VFX comp doesn't count as covering (with it muted, the clips under it show), and a comp is dropped too when a full-frame clip covers it (an old comp left under a reshoot), unless that clip lets it show. A muted title's fades aren't opticals any more (also on import). Rows that start together go from the highest track down, a VFX shot first. An effect on an empty stretch of track reads **Filler**.

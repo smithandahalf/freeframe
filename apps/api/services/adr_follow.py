@@ -40,10 +40,17 @@ def anchor_at(events: list[dict], rec: int) -> Optional[dict]:
     return None
 
 
+def _same(x: Optional[str], y: Optional[str]) -> bool:
+    n = lambda v: " ".join((v or "").replace("*", " ").split()).lower()  # noqa: E731
+    return n(x) == n(y)
+
+
 def rec_for(events: list[dict], a: dict) -> Optional[int]:
     """Where an anchor's source frame is cut in now (its first place)."""
     for e in events:
-        same = (a.get("key") and e.get("key") == a["key"]) or (a.get("clip") and e.get("clip") == a["clip"])
+        # Names with or without Avid's * are the same clip (fork): anchors
+        # kept before cut_diff._name dropped it still find their clip.
+        same = (a.get("key") and _same(e.get("key"), a["key"])) or (a.get("clip") and _same(e.get("clip"), a["clip"]))
         if not same or e.get("src_in") is None:
             continue
         lo, hi = min(e["src_in"], e["src_out"]), max(e["src_in"], e["src_out"])
