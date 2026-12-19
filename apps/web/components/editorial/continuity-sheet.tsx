@@ -19,6 +19,7 @@ import {
 import { api, ApiError } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { VfxThumb } from '@/components/editorial/vfx-thumb'
+import { StageGrip, useStageHeight } from '@/lib/stage-height'
 import { MarkPlayer, type MarkPlayerHandle } from '@/components/editorial/mark-player'
 import { useCollab } from '@/lib/collab'
 import { cn } from '@/lib/utils'
@@ -124,6 +125,9 @@ export function ContinuitySheet({
   const sheetCols = colOrder.ordered(SHEET_COLS)
   const colDrag = (k: string) => reorderProps(k, (from, to, side) => colOrder.move(SHEET_COLS, from, to, side))
   const playerRef = React.useRef<MarkPlayerHandle>(null)
+  // The picture's height, dragged by the handle under it (fork).
+  const [stageH, setStageH] = useStageHeight('continuity')
+  const stageRef = React.useRef<HTMLDivElement>(null)
   const [dragId, setDragId] = React.useState<string | null>(null)
   const timer = React.useRef<ReturnType<typeof setTimeout> | null>(null)
   const rows = draft ?? sheet?.rows ?? []
@@ -380,9 +384,10 @@ export function ContinuitySheet({
 
       {/* The cut, playing on top (fork): each row's stretch marked on its bar. */}
       {sheet.version_id && (
-        <div className="mt-3 shrink-0 print:hidden">
+        <div ref={stageRef} className="mt-3 shrink-0 print:hidden">
           <MarkPlayer
             ref={playerRef}
+            stageHeight={stageH}
             assetId={assetId}
             versionId={sheet.version_id}
             fps={sheet.timeline?.fps || 24}
@@ -403,6 +408,7 @@ export function ContinuitySheet({
               </span>
             }
           />
+          <StageGrip target={() => stageRef.current?.querySelector('[data-stage]')} onChange={setStageH} className="mt-1" />
         </div>
       )}
 

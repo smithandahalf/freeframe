@@ -75,9 +75,11 @@ const Pane = React.forwardRef<
     /** Its own bar pressed, dragged and let go (fork): the player moves the
      *  other cut along when ganged, and plays on if it was playing. */
     onBar?: (phase: 'start' | 'move' | 'end', rec: number) => void
+    /** The picture's height set by hand (fork), px. */
+    stageHeight?: number | null
   }
 >(
-  function Pane({ side, muted, onToggleMute, onClick, range, marks, showInfo, onRec, onBar }, ref) {
+  function Pane({ side, muted, onToggleMute, onClick, range, marks, showInfo, onRec, onBar, stageHeight }, ref) {
     const path = side.versionId ? `/assets/${side.assetId}/stream?version_id=${side.versionId}` : `/assets/${side.assetId}/stream`
     const { data } = useSWR<{ url: string }>(side.src === undefined ? path : null, (k: string) => api.get<{ url: string }>(k), { revalidateOnFocus: false })
     const src = side.src !== undefined ? side.src : data?.url ? (data.url.startsWith('/') ? `${API_URL}${data.url}` : data.url) : null
@@ -152,7 +154,11 @@ const Pane = React.forwardRef<
     const rec = side.startFrame - side.frameOffset + Math.round(now * side.fps)
     return (
       <div className={cn('min-w-0 flex-1 overflow-hidden rounded-xl border bg-black', muted ? 'border-border' : 'border-accent ring-1 ring-accent/50')}>
-        <div className="relative mx-auto aspect-video max-h-[34vh] w-full bg-black">
+        <div
+          data-stage=""
+          className="relative mx-auto aspect-video max-h-[34vh] w-full bg-black"
+          style={stageHeight ? { maxHeight: stageHeight, height: stageHeight } : undefined}
+        >
           <video ref={videoRef} playsInline onClick={onClick} className="h-full w-full cursor-pointer object-contain" />
           {/* Which side you're hearing (fork). */}
           <button
@@ -270,8 +276,10 @@ export const TwinPlayer = React.forwardRef<
     /** I or O took both cuts to a clip's head or tail (fork): the clip's
      *  stretch in each, so the page can let go of the picked change. */
     onShot?: (ranges: { old: RecRange; new: RecRange }) => void
+    /** The pictures' height set by hand (fork, lib/stage-height), px. */
+    stageHeight?: number | null
   }
->(function TwinPlayer({ from, to, preroll = 2, marks, onRecs, gang, onShot }, ref) {
+>(function TwinPlayer({ from, to, preroll = 2, marks, onRecs, gang, onShot, stageHeight }, ref) {
   const [showInfo, toggleInfo] = useClipInfo()
   const [ranges, setRanges] = React.useState<{ old: RecRange; new: RecRange }>({ old: null, new: null })
   // A picked change plays with a little either side; a marked stretch, exactly.
@@ -500,8 +508,8 @@ export const TwinPlayer = React.forwardRef<
   return (
     <div className="rounded-xl border border-border bg-bg-secondary p-2">
       <div className="flex flex-col gap-2 md:flex-row">
-        <Pane ref={a} side={from} muted={muteA} onToggleMute={() => hear('a')} onClick={() => play(!playing)} range={ranges.old} marks={marks?.old ?? []} showInfo={showInfo} onRec={onRecs && ((r) => onRecs('old', r))} onBar={bar('old')} />
-        <Pane ref={b} side={to} muted={muteB} onToggleMute={() => hear('b')} onClick={() => play(!playing)} range={ranges.new} marks={marks?.new ?? []} showInfo={showInfo} onRec={onRecs && ((r) => onRecs('new', r))} onBar={bar('new')} />
+        <Pane ref={a} side={from} muted={muteA} onToggleMute={() => hear('a')} onClick={() => play(!playing)} range={ranges.old} marks={marks?.old ?? []} showInfo={showInfo} onRec={onRecs && ((r) => onRecs('old', r))} onBar={bar('old')} stageHeight={stageHeight} />
+        <Pane ref={b} side={to} muted={muteB} onToggleMute={() => hear('b')} onClick={() => play(!playing)} range={ranges.new} marks={marks?.new ?? []} showInfo={showInfo} onRec={onRecs && ((r) => onRecs('new', r))} onBar={bar('new')} stageHeight={stageHeight} />
       </div>
       <div className="mt-2 flex items-center gap-2 px-1 text-xs text-text-tertiary">
         <button

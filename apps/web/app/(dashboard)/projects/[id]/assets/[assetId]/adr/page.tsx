@@ -28,6 +28,7 @@ import { ShotPreview } from '@/components/editorial/shot-preview'
 import { VfxThumb } from '@/components/editorial/vfx-thumb'
 import { CutPicker, OlderCutBanner, useLiveCutRedirect } from '@/components/editorial/cut-history'
 import { useSearchParams } from 'next/navigation'
+import { StageGrip, useStageHeight } from '@/lib/stage-height'
 import { MarkPlayer, type MarkPlayerHandle, type Marks } from '@/components/editorial/mark-player'
 import { useToolKeys } from '@/hooks/use-tool-keys'
 import { AvidMarkersButton } from '@/components/editorial/avid-markers-button'
@@ -72,6 +73,9 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
   const tc = (t: number) => timecode((base?.startFrames ?? 0) + Math.round(t * fps), fps)
 
   const player = React.useRef<MarkPlayerHandle>(null)
+  // The picture's height, dragged by the handle under it (fork).
+  const [stageH, setStageH] = useStageHeight('adr')
+  const stageRef = React.useRef<HTMLDivElement>(null)
   const [marks, setMarks] = React.useState<Marks>({ in: null, out: null })
   const [picked, setPicked] = React.useState<string | null>(null)
   const [preview, setPreview] = React.useState<number | null>(null)
@@ -210,8 +214,10 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
             )}
           </div>
         )}
+        <div ref={stageRef}>
         <MarkPlayer
           ref={player}
+          stageHeight={stageH}
           assetId={assetId}
           versionId={versionId}
           fps={fps}
@@ -244,7 +250,9 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
             ) : null
           }
         />
-        <p className="mt-1.5 text-[11px] text-text-tertiary">
+        <StageGrip target={() => stageRef.current?.querySelector('[data-stage]')} onChange={setStageH} className="mt-1" />
+        </div>
+        <p className="mt-0.5 text-[11px] text-text-tertiary">
           Space plays · I / O mark In and Out · ←/→ a frame (Shift: ten) · Shift-drag on the bar marks a stretch · Enter adds the line
         </p>
         {error && <p className="mt-2 text-sm text-status-error">{error}</p>}

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Resize the picture (fork).** In ADR, Continuity and Picture changes (and Picture changes on share links), a handle under the picture drags it smaller, for more of the list, or bigger; double-click it for its usual size. Remembered per tool in this browser. The Cut list, Opticals and Transcript keep the picture beside the list on a computer.
+- **Taller rows in the cue sheet and VFX list (fork).** Drag a row's bottom edge to make it taller; its text fields wrap and fill it. Double-click the edge for its usual height. Remembered per row in this browser.
+
 ### Changed
 
 - **Viewer panels follow the version shown (fork).** Picking an older video in the stack shows that video's own cut in the Cues and VFX tabs, view only, with a bar that says so and **Go to current** to put the viewer back on the current cut's video. Their Import button imports that cut's AAF again; a version with no AAF says so and offers to import it. Full sheet / Full list open that cut.
