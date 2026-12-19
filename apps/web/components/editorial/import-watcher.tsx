@@ -7,7 +7,7 @@
  * import says so itself, so no toast then.
  */
 import * as React from 'react'
-import { useToast } from '@/components/shared/toast'
+import { useOptionalToast } from '@/components/shared/toast'
 import {
   IMPORTS_EVENT,
   finished,
@@ -39,7 +39,7 @@ const snapshot = () => {
 
 export function ImportWatcher() {
   const raw = React.useSyncExternalStore(subscribe, snapshot, () => '[]')
-  const toast = useToast()
+  const toast = useOptionalToast()
   const any = raw !== '[]'
   React.useEffect(() => {
     if (!any) return
@@ -53,6 +53,7 @@ export function ImportWatcher() {
           forgetImport(p.job)
           refreshAfterImport(p.assetId)
           if (followedHere.has(p.job)) continue
+          if (!toast) continue
           if (j.state === 'done') {
             toast.success(
               j.older

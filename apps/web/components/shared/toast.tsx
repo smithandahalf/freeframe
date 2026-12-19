@@ -170,3 +170,14 @@ function ToastTile({ toast, onDismiss }: ToastTileProps) {
     </div>
   )
 }
+
+
+/** Toasts where there's a provider, nothing where there isn't (fork): for
+ *  something mounted in the dashboard shell, which tests render bare. */
+export function useOptionalToast(): { success: (m: string) => void; error: (m: string) => void } | null {
+  const ctx = React.useContext(ToastContext)
+  return React.useMemo(
+    () => (ctx ? { success: (m: string) => ctx.toast(m, 'success'), error: (m: string) => ctx.toast(m, 'error') } : null),
+    [ctx],
+  )
+}
