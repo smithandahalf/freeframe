@@ -403,7 +403,7 @@ function CutListView({ projectId, assetId, switcher }: { projectId: string; asse
               const el = e.currentTarget
               if (shown < cuts.length && el.scrollTop + el.clientHeight > el.scrollHeight - 400) setShown((n) => n + PAGE)
             }}
-            className="mt-2 min-h-[8rem] flex-1 touch-pan-y overflow-y-auto overscroll-contain rounded-xl border border-border max-lg:min-h-[60dvh]"
+            className="ff-dock-room mt-2 min-h-[8rem] flex-1 touch-pan-y overflow-y-auto overscroll-contain rounded-xl border border-border max-lg:min-h-[60dvh]"
           >
             {cuts.slice(0, shown).map((frame, i) => (
               <div

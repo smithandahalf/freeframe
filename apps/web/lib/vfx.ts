@@ -10,7 +10,7 @@ import { api } from '@/lib/api'
 import { parseTimecode } from '@/lib/utils'
 import type { EditImportSummary } from '@/lib/cue-sheet'
 import type { CompareInfo, CutChanges, CutInfo } from '@/lib/edit-history'
-import { duration, frameToSeconds, timecode } from '@/lib/cue-sheet'
+import { duration, frameToSeconds, reelTimecode, timecode } from '@/lib/cue-sheet'
 
 export interface VfxShot {
   key: string
@@ -140,9 +140,10 @@ export function downloadVfxCsv(name: string, list: VfxList) {
   const fps = list.import?.fps || 24
   const custom = list.columns ?? []
   const rows = [
-    ['Shot', 'Reel', 'In', 'Out', 'Cut frames', 'Length', 'Handles (each side)', 'Total frames', 'Status', 'Vendor', 'Due', 'Description', 'Notes', ...custom.map((c) => c.label)],
+    ['Shot', 'Reel', 'In', 'Out', 'Reel TC in', 'Reel TC out', 'Cut frames', 'Length', 'Handles (each side)', 'Total frames', 'Status', 'Vendor', 'Due', 'Description', 'Notes', ...custom.map((c) => c.label)],
     ...list.shots.filter((s) => !s.hidden).map((s) => [
       s.shot_id, String(s.reel), timecode(s.record_in, fps), timecode(s.record_out, fps),
+      list.import ? reelTimecode(s.record_in, list.import) : '', list.import ? reelTimecode(s.record_out, list.import) : '',
       String(s.record_out - s.record_in), duration(s.record_out - s.record_in, fps),
       String(shotFrames(s, list.handles).handles), String(shotFrames(s, list.handles).total),
       statusStyle(s.status).label, s.vendor, s.due_date, s.description, s.notes,

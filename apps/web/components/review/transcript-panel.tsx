@@ -733,7 +733,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
           </button>
         </div>
       )}
-      <div ref={listRef} className="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain px-2 pb-4">
+      <div ref={listRef} className="ff-dock-room min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain px-2 pb-4">
         {shown.map((s) => (
           <div
             key={s.i}

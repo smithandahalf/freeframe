@@ -423,3 +423,20 @@ textarea:focus-visible {
 [data-sel="on"][data-join~="up"][data-join~="down"] > .ff-list-lead {
   box-shadow: inset 1px 0 0 var(--accent);
 }
+
+
+/* Room under a tool's list for the Chat and Sounds tabs in the corner
+   (fork, components/dock): the last rows scroll up clear of them. Not on
+   phones (no tabs there) or in print. */
+@media (min-width: 768px) {
+  .ff-dock-room::after {
+    content: '';
+    display: block;
+    height: 3.25rem;
+  }
+}
+@media print {
+  .ff-dock-room::after {
+    display: none;
+  }
+}

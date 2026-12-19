@@ -159,6 +159,25 @@ export function timecode(frame: number, fps: number): string {
   return `${pad(Math.floor(s / 3600))}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}:${pad(f % n)}`
 }
 
+/**
+ * A record frame as reel-hour timecode (fork): each reel numbered from its
+ * own hour, reel 2's first frame 02:00:00:00, as the picture is split into
+ * reels for the online and the mix. The reels start at the R1, R2… locators;
+ * before the first, reel 1 starts with the sequence.
+ */
+export function reelTimecode(frame: number, imp: Pick<EditImportSummary, 'fps' | 'start_frame' | 'reels'>): string {
+  const fps = Math.max(1, Math.round(imp.fps || 24))
+  let reel = 1
+  let base = imp.start_frame || 0
+  for (const r of [...(imp.reels ?? [])].sort((a, b) => a.frame - b.frame)) {
+    if (frame >= r.frame) {
+      reel = r.reel
+      base = r.frame
+    }
+  }
+  return timecode(reel * 3600 * fps + Math.max(0, frame - base), fps)
+}
+
 export function duration(frames: number, fps: number): string {
   const s = Math.round(frames / Math.max(1, fps))
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
@@ -184,10 +203,12 @@ export function frameToSeconds(
 export function downloadCueSheetCsv(name: string, sheet: CueSheet) {
   const fps = sheet.import?.fps || 24
   const rows = [
-    ['Cue', 'Reel', 'Title', 'Composer', 'Publisher', 'PRO', 'Usage', 'Scene', 'In', 'Out', 'Duration', 'Licence', 'Source', 'Notes'],
+    ['Cue', 'Reel', 'Title', 'Composer', 'Publisher', 'PRO', 'Usage', 'Scene', 'In', 'Out', 'Reel TC in', 'Reel TC out', 'Duration', 'Licence', 'Source', 'Notes'],
     ...sheet.cues.filter((c) => !c.hidden).map((c) => [
       c.cue_number, String(c.reel), c.title, c.composer, c.publisher, c.pro, c.usage, c.scene || c.scene_hint || '',
-      timecode(c.record_in, fps), timecode(c.record_out, fps), duration(c.record_out - c.record_in, fps),
+      timecode(c.record_in, fps), timecode(c.record_out, fps),
+      sheet.import ? reelTimecode(c.record_in, sheet.import) : '', sheet.import ? reelTimecode(c.record_out, sheet.import) : '',
+      duration(c.record_out - c.record_in, fps),
       c.license_status, c.source_name, c.notes,
     ]),
   ]

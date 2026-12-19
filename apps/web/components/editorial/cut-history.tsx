@@ -205,7 +205,7 @@ export function OlderCutBanner({ cut, currentHref, canEdit = false }: { cut: Cut
       <div className="flex flex-wrap items-center gap-2">
         <History className="h-4 w-4 shrink-0" />
         <span className="min-w-0 flex-1">
-          Older cut: <b>{l.title}</b> <span className="text-amber-200/70">({l.detail})</span>. Read only; details are today&apos;s.
+          Older cut: <b>{l.title}</b> <span className="text-amber-200/70">({l.detail})</span>. Read only. The shots, cues and timings are this cut&apos;s; statuses, notes and other details are as they are now.
         </span>
         {canEdit && !missing && !picking && (
           <button type="button" onClick={() => setPicking(true)} className="text-amber-100 underline-offset-2 hover:underline">

@@ -42,12 +42,24 @@ def _dur(seconds: Optional[float]) -> str:
     return f"{s // 3600}:{s // 60 % 60:02d}:{s % 60:02d}" if s >= 3600 else f"{s // 60}:{s % 60:02d}"
 
 
+def _reel_tc(imp: dict):
+    """Reel-hour timecode for a cut's record frames (fork)."""
+    from .aaf_import import reel_timecode
+
+    def at(frame: Optional[int]) -> str:
+        if frame is None:
+            return ""
+        return reel_timecode(int(frame), imp.get("reels") or [], int(imp.get("start_frame") or 0), int(round(float(imp.get("fps") or 24))))
+    return at
+
+
 def vfx_table(payload: dict, title: str) -> Table:
     imp = payload.get("import") or {}
     fps = float(imp.get("fps") or 24)
     default_handles = int(payload.get("handles") or 8)
     extra_cols = [c for c in payload.get("columns") or [] if isinstance(c, dict) and c.get("key")]
-    t = Table(title, ["Shot", "Reel", "Record in", "Record out", "Frames", "Handles", "Frames with handles",
+    rtc = _reel_tc(imp)
+    t = Table(title, ["Shot", "Reel", "Record in", "Record out", "Reel TC in", "Reel TC out", "Frames", "Handles", "Frames with handles",
                       "Description", "Status", "Vendor", "Due", "Notes", *[c.get("label") or c["key"] for c in extra_cols]])
     for s in payload.get("shots") or []:
         if s.get("hidden"):
@@ -57,7 +69,7 @@ def vfx_table(payload: dict, title: str) -> Table:
         extra = s.get("extra") or {}
         t.rows.append([
             s.get("shot_id") or "", s.get("reel") or "", tc(s["record_in"], fps), tc(s["record_out"], fps),
-            frames, h, frames + 2 * h, s.get("description") or "", s.get("status") or "", s.get("vendor") or "",
+            rtc(s["record_in"]), rtc(s["record_out"]), frames, h, frames + 2 * h, s.get("description") or "", s.get("status") or "", s.get("vendor") or "",
             s.get("due_date") or "", s.get("notes") or "", *[extra.get(c["key"], "") for c in extra_cols],
         ])
         t.thumb_times.append(s.get("still_t"))
@@ -67,8 +79,9 @@ def vfx_table(payload: dict, title: str) -> Table:
 def cue_table(payload: dict, title: str, clock: Optional[dict] = None) -> Table:
     imp = payload.get("import") or {}
     fps = float(imp.get("fps") or 24)
+    rtc = _reel_tc(imp)
     t = Table(title, ["Cue", "Reel", "Title / source", "Composer", "Publisher", "Record in", "Record out",
-                      "Duration", "Usage", "Scene", "License", "Notes"])
+                      "Reel TC in", "Reel TC out", "Duration", "Usage", "Scene", "License", "Notes"])
     for c in payload.get("cues") or []:
         if c.get("hidden"):
             continue
@@ -76,7 +89,7 @@ def cue_table(payload: dict, title: str, clock: Optional[dict] = None) -> Table:
         t.rows.append([
             c.get("cue_number") or "", c.get("reel") or "", c.get("title") or c.get("source_name") or "",
             c.get("composer") or "", c.get("publisher") or "", tc(a, fps), tc(b, fps),
-            _dur((b - a) / fps) if a is not None and b is not None else "", c.get("usage") or "",
+            rtc(a), rtc(b), _dur((b - a) / fps) if a is not None and b is not None else "", c.get("usage") or "",
             c.get("scene") or c.get("scene_hint") or "", c.get("license_status") or "", c.get("notes") or "",
         ])
         t.thumb_times.append(

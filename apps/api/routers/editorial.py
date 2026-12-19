@@ -1384,7 +1384,9 @@ def export_cue_sheet(
     fps = imp.fps or 24
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(["Cue", "Reel", "Title", "Composer", "Publisher", "PRO", "Usage", "Scene", "In", "Out", "Duration", "Licence", "Source", "Notes"])
+    w.writerow(["Cue", "Reel", "Title", "Composer", "Publisher", "PRO", "Usage", "Scene", "In", "Out", "Reel TC in", "Reel TC out",
+                "Duration", "Licence", "Source", "Notes"])
+    rtc = lambda f: aaf_import.reel_timecode(f, imp.reels or [], imp.start_frame or 0, fps)  # noqa: E731
     for c in _cue_rows(db, asset):
         if c["hidden"]:
             continue
@@ -1392,6 +1394,7 @@ def export_cue_sheet(
         w.writerow([
             c["cue_number"], c["reel"], c["title"], c["composer"], c["publisher"], c["pro"], c["usage"],
             c["scene"] or c["scene_hint"], aaf_import.timecode(c["record_in"], fps), aaf_import.timecode(c["record_out"], fps),
+            rtc(c["record_in"]), rtc(c["record_out"]),
             f"{secs // 60}:{secs % 60:02d}", c["license_status"], c["source_name"], c["notes"],
         ])
     name = (asset.name or "cue-sheet").rsplit(".", 1)[0]

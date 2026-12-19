@@ -132,7 +132,7 @@ export function CuePanel({
           )}
         </div>
       )}
-      <ul className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
+      <ul className="ff-dock-room min-h-0 flex-1 overflow-y-auto px-2 pb-4">
         {sheet!.cues.filter((c) => !c.hidden).map((c) => (
           <li key={c.id}>
             <button

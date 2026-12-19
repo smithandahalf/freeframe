@@ -84,7 +84,7 @@ export default function ScriptMapPage({ params }: { params: Promise<{ id: string
   const scripts = data?.scripts ?? []
 
   return (
-    <div className="absolute inset-0 overflow-auto bg-bg-primary">
+    <div className="ff-dock-room absolute inset-0 overflow-auto bg-bg-primary">
       <div className="mx-auto max-w-[1200px] px-6 py-5">
         <div className="mb-4 flex flex-wrap items-center gap-3">
           <Link href={viewerHref} className="inline-flex items-center gap-1.5 text-sm text-text-secondary hover:text-text-primary">
