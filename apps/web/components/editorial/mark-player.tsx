@@ -54,6 +54,8 @@ export const MarkPlayer = React.forwardRef<
     tall?: boolean
     /** The picture's height limit, as Tailwind classes, over `tall` (fork). */
     maxHeight?: string
+    /** The picture's height set by hand (fork, lib/stage-height), px. */
+    stageHeight?: number | null
     /** More about the frame on screen, under its timecode (fork): its clip and source timecode. */
     info?: (t: number) => React.ReactNode
     /** Zoom buttons for the bar (fork): it shows a stretch around the playhead. */
@@ -63,7 +65,7 @@ export const MarkPlayer = React.forwardRef<
     /** Where it is now, as it plays or is moved (fork). */
     onTime?: (t: number) => void
   }
->(function MarkPlayer({ assetId, versionId, fps, tc, marks, onMarks, ranges, picked, onPick, action, noMarks = false, ticks = false, tall = false, maxHeight, info, zoomable = false, src: given, onTime }, ref) {
+>(function MarkPlayer({ assetId, versionId, fps, tc, marks, onMarks, ranges, picked, onPick, action, noMarks = false, ticks = false, tall = false, maxHeight, stageHeight, info, zoomable = false, src: given, onTime }, ref) {
   const path = versionId ? `/assets/${assetId}/stream?version_id=${versionId}` : `/assets/${assetId}/stream`
   const { data } = useSWR<{ url: string }>(given === undefined ? path : null, (k: string) => api.get<{ url: string }>(k), { revalidateOnFocus: false })
   const src = given !== undefined ? given : data?.url ? (data.url.startsWith('/') ? `${API_URL}${data.url}` : data.url) : null
@@ -161,7 +163,11 @@ export const MarkPlayer = React.forwardRef<
 
   return (
     <div className="overflow-hidden rounded-xl border border-border bg-black">
-      <div className={cn('relative aspect-video w-full bg-black', maxHeight ?? (tall ? 'max-h-[56vh]' : 'max-h-[46vh]'))}>
+      <div
+        data-stage=""
+        className={cn('relative aspect-video w-full bg-black', maxHeight ?? (tall ? 'max-h-[56vh]' : 'max-h-[46vh]'))}
+        style={stageHeight ? { maxHeight: stageHeight, height: stageHeight } : undefined}
+      >
         <video ref={videoRef} playsInline onClick={toggle} className="h-full w-full cursor-pointer object-contain" />
         {(!src || player.isLoading) && (
           <Loader2 className="absolute left-1/2 top-1/2 h-6 w-6 -translate-x-1/2 -translate-y-1/2 animate-spin text-white/60" />

@@ -23,6 +23,7 @@ import { reorderProps, useColumnOrder } from '@/lib/table-columns'
 import { ChangeMap } from '@/components/editorial/change-map'
 import { CHANGE_COLS, Chip, ChangeRow } from '@/components/editorial/change-rows'
 import { makeHeads } from '@/lib/play-heads'
+import { StageGrip, useStageHeight } from '@/lib/stage-height'
 import { TwinPlayer, type TwinHandle, type TwinSide } from '@/components/editorial/twin-player'
 
 type Filter = DiffKind | 'vfx' | 'music' | 'overlay' | 'picture' | null
@@ -78,6 +79,8 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
   // How tall the sticky players are, for the table's header to sit under.
   const pageRef = React.useRef<HTMLDivElement>(null)
   const playersRef = React.useRef<HTMLDivElement>(null)
+  // The pictures' height, dragged by the handle under the change map (fork).
+  const [stageH, setStageH] = useStageHeight('changes')
   React.useEffect(() => {
     const el = playersRef.current
     const page = pageRef.current
@@ -253,6 +256,7 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
                   }}
                   onRecs={heads.set}
                   gang={gang ? data.sync ?? null : null}
+                  stageHeight={stageH}
                   onShot={(r) => {
                     // I or O went to a clip: the picked change is let go.
                     setPlayingAt(null)
@@ -321,6 +325,7 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
                     })
                   }}
                 />
+                <StageGrip target={() => playersRef.current?.querySelector('[data-stage]')} onChange={setStageH} className="mt-1" />
               </div>
             )}
 
