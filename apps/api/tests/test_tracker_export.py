@@ -92,3 +92,16 @@ def test_export_and_link_continuity_routes_exist():
     assert "/tl/{token}/export/{kind}" in paths
     assert "/tl/{token}/continuity" in paths
     assert "/assets/{asset_id}/continuity/history" in paths
+
+
+def test_reel_timecode_is_each_reels_own_hour():
+    from apps.api.services.aaf_import import reel_timecode
+
+    vfx = {**VFX, "import": {"fps": 24, "start_frame": 86400, "reels": [{"reel": 2, "frame": 86400 + 24}]}}
+    row = dict(zip(*[tx.vfx_table(vfx, "x").columns, tx.vfx_table(vfx, "x").rows[0]]))
+    # Reel 2 starts a second in, so the shot's in (2 s in) is a second into reel 2.
+    assert row["Reel TC in"] == "02:00:01:00" and row["Reel TC out"] == "02:00:03:00"
+    assert reel_timecode(86400 + 10, [], 86400, 24) == "01:00:00:10"
+    cue = tx.cue_table({"import": {"fps": 24, "start_frame": 86400, "reels": []},
+                        "cues": [{"cue_number": "1M1", "record_in": 86400 + 48, "record_out": 86400 + 96}]}, "x")
+    assert dict(zip(cue.columns, cue.rows[0]))["Reel TC in"] == "01:00:02:00"

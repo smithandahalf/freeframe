@@ -203,10 +203,12 @@ export function frameToSeconds(
 export function downloadCueSheetCsv(name: string, sheet: CueSheet) {
   const fps = sheet.import?.fps || 24
   const rows = [
-    ['Cue', 'Reel', 'Title', 'Composer', 'Publisher', 'PRO', 'Usage', 'Scene', 'In', 'Out', 'Duration', 'Licence', 'Source', 'Notes'],
+    ['Cue', 'Reel', 'Title', 'Composer', 'Publisher', 'PRO', 'Usage', 'Scene', 'In', 'Out', 'Reel TC in', 'Reel TC out', 'Duration', 'Licence', 'Source', 'Notes'],
     ...sheet.cues.filter((c) => !c.hidden).map((c) => [
       c.cue_number, String(c.reel), c.title, c.composer, c.publisher, c.pro, c.usage, c.scene || c.scene_hint || '',
-      timecode(c.record_in, fps), timecode(c.record_out, fps), duration(c.record_out - c.record_in, fps),
+      timecode(c.record_in, fps), timecode(c.record_out, fps),
+      sheet.import ? reelTimecode(c.record_in, sheet.import) : '', sheet.import ? reelTimecode(c.record_out, sheet.import) : '',
+      duration(c.record_out - c.record_in, fps),
       c.license_status, c.source_name, c.notes,
     ]),
   ]

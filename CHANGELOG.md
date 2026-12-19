@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Reel timecode (fork).** The music cue sheet has Reel TC in and Reel TC out columns, and the VFX tracker a Reel TC column: each reel numbered from its own hour (reel 2's first frame is 02:00:00:00), from the R1, R2… locators.
+- **Reel timecode (fork).** The music cue sheet has Reel TC in and Reel TC out columns, and the VFX tracker a Reel TC column: each reel numbered from its own hour (reel 2's first frame is 02:00:00:00), from the R1, R2… locators. In the CSV, Excel and FileMaker exports too, and in Print / PDF.
 
 ### Changed
 

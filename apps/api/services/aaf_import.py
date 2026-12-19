@@ -848,6 +848,18 @@ def timecode(frame: int, fps: int) -> str:
     return f"{s // 3600:02d}:{s // 60 % 60:02d}:{s % 60:02d}:{f:02d}"
 
 
+def reel_timecode(frame: int, reels: list[dict], start_frame: int, fps: int) -> str:
+    """Reel-hour timecode (fork): each reel numbered from its own hour, reel
+    2's first frame 02:00:00:00, from the reel locators; before the first,
+    reel 1 starts with the sequence. As the web's reelTimecode."""
+    fps = max(1, int(round(fps or 24)))
+    reel, base = 1, int(start_frame or 0)
+    for r in sorted(reels or [], key=lambda r: int(r["frame"])):
+        if int(frame) >= int(r["frame"]):
+            reel, base = int(r["reel"]), int(r["frame"])
+    return timecode(reel * 3600 * fps + max(0, int(frame) - base), fps)
+
+
 def build_shots(shots: list[dict], reels: list[dict], vfx_tracks: list[str]) -> list[dict]:
     """The VFX list: every label on the chosen tracks, in timeline order, with
     its reel. The same shot ID can appear more than once (a shot recut in two
