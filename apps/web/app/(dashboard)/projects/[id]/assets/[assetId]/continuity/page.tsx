@@ -27,7 +27,7 @@ import { useAuthStore } from '@/stores/auth-store'
 import { Button } from '@/components/ui/button'
 import { ContinuitySummary, ContinuityTable, type Doc, type Row } from '@/components/editorial/continuity-table'
 import { ContinuitySheet } from '@/components/editorial/continuity-sheet'
-import { MenuAction, MenuLabel, MenuLink, ToolbarMenu } from '@/components/editorial/tracker-toolbar'
+import { MenuAction, ToolbarMenu } from '@/components/editorial/tracker-toolbar'
 import { VfxThumb } from '@/components/editorial/vfx-thumb'
 import { ShotPreview } from '@/components/editorial/shot-preview'
 import { ExportMenu } from '@/components/editorial/export-menu'
@@ -128,58 +128,10 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
 
   const base = `/projects/${projectId}/assets/${assetId}/continuity`
 
-  if (!scriptView) {
-    return (
-      <div className="absolute inset-0 flex flex-col bg-bg-primary print:static print:block">
-        <div className="mx-auto flex min-h-0 w-full max-w-[1700px] flex-1 flex-col px-4 py-5 sm:px-6 print:block">
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-lg font-semibold text-text-primary print:text-black">Continuity</h1>
-            <div className="flex-1" />
-            <PresenceBar people={people} />
-            <InfoTip label="About this tool">The cut, scene by scene, from the AAF and the script: Claude proposes the rows, you adjust them. Click a scene to play it; Shift- or ⌘-click to pick several, right-click to combine or split. Changes are marked against the cut before.</InfoTip>
-            <ToolbarMenu label="Share & export" icon={<Share2 className="h-3.5 w-3.5" />}>
-              {canEdit && <ShareAsLink projectId={projectId} assetId={assetId} cutName={asset?.name} tab="include_continuity" extra={{ allow_cut: true }} />}
-              <MenuAction icon={<Printer className="h-4 w-4" />} onClick={() => window.print()}>Print / PDF</MenuAction>
-              {history && history.length > 0 && (
-                <>
-                  <MenuLabel>Earlier versions</MenuLabel>
-                  {history.map((h) => (
-                    <MenuLink key={h.id} href={`${base}?history=${h.id}`} icon={<History className="h-4 w-4" />} hint={`${h.scenes} scenes${h.built_at ? ` · ${new Date(h.built_at).toLocaleDateString()}` : ''}`}>
-                      Version {h.version_number ?? '?'}
-                    </MenuLink>
-                  ))}
-                </>
-              )}
-            </ToolbarMenu>
-          </div>
-          <CutBadge className="mt-1.5" projectId={projectId} assetId={assetId} name={asset?.name} href={viewer} from={base} />
-          <ContinuitySheet projectId={projectId} assetId={assetId} canEdit={canEdit} />
-        </div>
-      </div>
-    )
-  }
-
-  return (
-    <div className="absolute inset-0 flex flex-col bg-bg-primary print:static print:block">
-      <div className="mx-auto flex min-h-0 w-full max-w-[1500px] flex-1 flex-col px-4 py-5 sm:px-6 print:block">
-        <div className="mb-3 flex flex-wrap items-center gap-2 print:hidden">
-          <div className="flex-1" />
-          <PresenceBar people={people} />
-          {/* The scene list (fork): each script's, where numbers, headings,
-              summaries and story days live for every cut built from it. */}
-          {(doc?.scripts ?? []).map((s) => (
-            <Link
-              key={s.id}
-              href={`/projects/${projectId}/scripts/${s.id}/breakdown`}
-              title={`${s.name}: its scenes, numbers, headings, summaries and story days, for every cut built from it`}
-              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-bg-secondary px-3 text-sm text-text-primary hover:bg-bg-hover"
-            >
-              <ListTree className="h-3.5 w-3.5" /> Scene list{(doc?.scripts?.length ?? 0) > 1 ? ` · ${s.name}` : ''}
-            </Link>
-          ))}
-          {/* Cut history (fork), as in every tool: this video's continuity for
-              each of its cuts, then the other cuts' own continuity. */}
-          {((history?.length ?? 0) > 0 || otherCuts.length > 0) && (
+  // Cut history (fork), as in every tool: this video's continuity for each
+  // of its cuts, then the other cuts' own continuity.
+  const cutHistory =
+    (history?.length ?? 0) > 0 || otherCuts.length > 0 ? (
             <Popover.Root>
               <Popover.Trigger asChild>
                 <Button variant="secondary" size="sm">
@@ -218,7 +170,50 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
                 </Popover.Content>
               </Popover.Portal>
             </Popover.Root>
-          )}
+    ) : null
+
+  if (!scriptView) {
+    return (
+      <div className="absolute inset-0 flex flex-col bg-bg-primary print:static print:block">
+        <div className="mx-auto flex min-h-0 w-full max-w-[1700px] flex-1 flex-col px-4 py-5 sm:px-6 print:block">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-lg font-semibold text-text-primary print:text-black">Continuity</h1>
+            <div className="flex-1" />
+            <PresenceBar people={people} />
+            <InfoTip label="About this tool">The cut, scene by scene, from the AAF and the script: Claude proposes the rows, you adjust them. Click a scene to play it; Shift- or ⌘-click to pick several, right-click to combine or split. Changes are marked against the cut before.</InfoTip>
+            <ToolbarMenu label="Share & export" icon={<Share2 className="h-3.5 w-3.5" />}>
+              {canEdit && <ShareAsLink projectId={projectId} assetId={assetId} cutName={asset?.name} tab="include_continuity" extra={{ allow_cut: true }} />}
+              <MenuAction icon={<Printer className="h-4 w-4" />} onClick={() => window.print()}>Print / PDF</MenuAction>
+            </ToolbarMenu>
+          </div>
+          <div className="mt-1.5 flex flex-wrap items-center gap-2">
+            <CutBadge projectId={projectId} assetId={assetId} name={asset?.name} href={viewer} from={base} />
+            {cutHistory}
+          </div>
+          <ContinuitySheet projectId={projectId} assetId={assetId} canEdit={canEdit} />
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="absolute inset-0 flex flex-col bg-bg-primary print:static print:block">
+      <div className="mx-auto flex min-h-0 w-full max-w-[1500px] flex-1 flex-col px-4 py-5 sm:px-6 print:block">
+        <div className="mb-3 flex flex-wrap items-center gap-2 print:hidden">
+          <div className="flex-1" />
+          <PresenceBar people={people} />
+          {/* The scene list (fork): each script's, where numbers, headings,
+              summaries and story days live for every cut built from it. */}
+          {(doc?.scripts ?? []).map((s) => (
+            <Link
+              key={s.id}
+              href={`/projects/${projectId}/scripts/${s.id}/breakdown`}
+              title={`${s.name}: its scenes, numbers, headings, summaries and story days, for every cut built from it`}
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-bg-secondary px-3 text-sm text-text-primary hover:bg-bg-hover"
+            >
+              <ListTree className="h-3.5 w-3.5" /> Scene list{(doc?.scripts?.length ?? 0) > 1 ? ` · ${s.name}` : ''}
+            </Link>
+          ))}
           {doc && doc.rows.length > 0 && (
             <label className="flex items-center gap-1.5 text-sm text-text-secondary">
               <input type="checkbox" className="accent-[var(--accent)]" checked={hideOmitted} onChange={(e) => setHideOmitted(e.target.checked)} />
@@ -263,7 +258,10 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
         <div className="flex flex-wrap items-center gap-2">
           <h1 className="text-lg font-semibold text-text-primary print:text-black">Continuity</h1>
         </div>
-        <CutBadge className="mt-1.5" projectId={projectId} assetId={assetId} name={asset?.name} href={viewer} from={`/projects/${projectId}/assets/${assetId}/continuity`} />
+        <div className="mt-1.5 flex flex-wrap items-center gap-2">
+          <CutBadge projectId={projectId} assetId={assetId} name={asset?.name} href={viewer} from={`/projects/${projectId}/assets/${assetId}/continuity`} />
+          {cutHistory}
+        </div>
         {doc && <ContinuitySummary doc={doc} />}
         {historyId && <p className="mt-2 text-sm text-amber-300 print:hidden">An earlier version&apos;s continuity: read only.</p>}
         {doc?.compared_to && !historyId && (

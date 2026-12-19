@@ -194,8 +194,8 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
           </h1>
           <CutBadge projectId={projectId} assetId={assetId} name={asset?.name} href={`/projects/${projectId}/assets/${assetId}`} from={`/projects/${projectId}/assets/${assetId}/adr`} />
           <span className="truncate text-sm text-text-tertiary">{lines.length} line{lines.length === 1 ? '' : 's'}</span>
-          <span className="flex-1" />
           <CutPicker projectId={projectId} assetId={assetId} page="adr" selected={cutId} />
+          <span className="flex-1" />
           <InfoTip label="About this tool">Mark In and Out on the cut (I / O, or drag on the bar with Shift) and add a line for each piece of dialogue to replace. Lines follow the picture when the cut changes. Enter adds the marked line.</InfoTip>
           <ToolbarMenu label="Share & export" icon={<Share2 className="h-3.5 w-3.5" />}>
             {canEdit && <ShareAsLink projectId={projectId} assetId={assetId} cutName={asset?.name} tab="include_adr" extra={{ allow_cut: true }} />}
