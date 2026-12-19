@@ -21,7 +21,11 @@ from ..services.permissions import require_project_role
 from ..services.project_scripts import load_script
 
 router = APIRouter(tags=["script-breakdown"])
-EDIT_FIELDS = ("summary", "story_day", "notes")
+EDIT_FIELDS = ("summary", "story_day", "notes", "number", "heading")
+#: A scene added to the scene list by hand (fork), not in the script: its
+#: key starts with this; its edit says where it goes ("added_after": the
+#: scene it follows, "^" for the top).
+ADDED = "add|"
 
 
 def _scenes(db: Session, project_id: uuid.UUID, script_id: uuid.UUID) -> tuple[str, list[dict]]:
@@ -37,13 +41,27 @@ def _doc(db: Session, project_id: uuid.UUID, script_id: uuid.UUID) -> Optional[S
     return d if isinstance(d, ScriptBreakdown) else None
 
 
-def _body(name: str, scenes: list[dict], doc: Optional[ScriptBreakdown]) -> dict:
-    edits = (doc.edits or {}) if doc else {}
+def scene_list(scenes: list[dict], edits: dict) -> list[dict]:
+    """The scene list (fork): the script's scenes with the number and heading
+    people set over the script's, and the scenes they added in their place."""
     rows = [{
         "key": s["key"], "number": s["number"], "heading": s["heading"], "dn": continuity.day_night(s["heading"]),
         "page": s["page"], "eighths": s["eighths"], "characters": s["characters"], "action": s["action"],
-        "edit": edits.get(s["key"], {}),
+        "edit": edits.get(s["key"], {}), "added": False,
     } for s in scenes]
+    added = [(k, e) for k, e in (edits or {}).items() if k.startswith(ADDED) and isinstance(e, dict)]
+    for k, e in added:
+        row = {"key": k, "number": "", "heading": "", "dn": continuity.day_night(e.get("heading") or ""), "page": None,
+               "eighths": 0, "characters": [], "action": "", "edit": e, "added": True}
+        after = e.get("added_after") or "^"
+        at = 0 if after == "^" else next((i + 1 for i, r in enumerate(rows) if r["key"] == after), len(rows))
+        rows.insert(at, row)
+    return rows
+
+
+def _body(name: str, scenes: list[dict], doc: Optional[ScriptBreakdown]) -> dict:
+    edits = (doc.edits or {}) if doc else {}
+    rows = scene_list(scenes, edits)
     return {"script": name, "rows": rows, "ai": ai.enabled(),
             "pages": max((s["page"] for s in scenes), default=0)}
 
@@ -61,6 +79,9 @@ class SceneEdit(BaseModel):
     summary: Optional[str] = Field(default=None, max_length=500)
     story_day: Optional[str] = Field(default=None, max_length=40)
     notes: Optional[str] = Field(default=None, max_length=2000)
+    #: Over the script's (fork): "" puts the script's back.
+    number: Optional[str] = Field(default=None, max_length=40)
+    heading: Optional[str] = Field(default=None, max_length=300)
 
 
 def _save(db: Session, project_id: uuid.UUID, script_id: uuid.UUID, changes: dict[str, dict]) -> ScriptBreakdown:
@@ -145,7 +166,9 @@ def carry_into(db: Session, project_id: uuid.UUID, scripts: list[dict], rows: li
             if src.get("summary") and not r.get("summary"):
                 r["summary"] = src["summary"]
             mine = dict(out.get(r["key"], {}))
-            for f in ("story_day", "notes"):
+            # The story day shows live from the scene list (fork); notes are
+            # copied in once, then each cut's are its own.
+            for f in ("notes",):
                 if src.get(f) and not mine.get(f):
                     mine[f] = src[f]
             if mine:
@@ -246,3 +269,58 @@ def scene_lookup_summary(project_id: uuid.UUID, body: SceneSummaryAsk, db: Sessi
     if not ((doc.edits or {}).get(body.key, {}) if doc else {}).get("summary"):
         _save(db, project_id, body.script_id, {body.key: {"summary": line, "summary_by": "ai"}})
     return {"summary": line}
+
+
+
+# ── scenes added to the scene list by hand (fork) ───────────────────────────
+
+class SceneAdd(BaseModel):
+    #: The scene it goes after; none for the top.
+    after: Optional[str] = Field(default=None, max_length=600)
+    number: str = Field(default="", max_length=40)
+    heading: str = Field(default="", max_length=300)
+    summary: str = Field(default="", max_length=500)
+
+
+@router.post("/projects/{project_id}/scripts/{script_id}/breakdown/scenes", status_code=201)
+def add_scene(project_id: uuid.UUID, script_id: uuid.UUID, body: SceneAdd, db: Session = Depends(get_db),
+              current_user: User = Depends(get_current_user)):
+    """A scene the script doesn't have (a pickup, an added insert, a scene
+    split in two), in the scene list after `after`."""
+    require_project_role(db, project_id, current_user, ProjectRole.editor)
+    key = f"{ADDED}{uuid.uuid4().hex[:12]}"
+    fields = {"added_after": body.after or "^", "number": body.number, "heading": body.heading or "NEW SCENE",
+              "summary": body.summary}
+    doc = _save(db, project_id, script_id, {key: fields})
+    return {"key": key, "edit": (doc.edits or {}).get(key, {})}
+
+
+@router.delete("/projects/{project_id}/scripts/{script_id}/breakdown/scenes/{key:path}", status_code=204)
+def remove_scene(project_id: uuid.UUID, script_id: uuid.UUID, key: str, db: Session = Depends(get_db),
+                 current_user: User = Depends(get_current_user)):
+    """Take an added scene off the scene list (only those added by hand)."""
+    require_project_role(db, project_id, current_user, ProjectRole.editor)
+    if not key.startswith(ADDED):
+        raise HTTPException(status_code=400, detail="Only scenes added by hand can be taken off")
+    doc = _doc(db, project_id, script_id)
+    if doc is not None and key in (doc.edits or {}):
+        edits = dict(doc.edits)
+        edits.pop(key, None)
+        doc.edits = edits
+        db.commit()
+
+
+def list_fields(db: Session, project_id: uuid.UUID, scripts: list[dict]) -> list[dict]:
+    """Each of a cut's scripts' scene list edits (fork), in the cut's order:
+    [{key in the script's own numbering ("0|…"): edit}]."""
+    out = []
+    for sc in scripts or []:
+        doc = db.query(ScriptBreakdown).filter(ScriptBreakdown.project_id == project_id,
+                                               ScriptBreakdown.script_id == str(sc.get("id"))).first()
+        out.append(dict(doc.edits or {}) if isinstance(doc, ScriptBreakdown) else {})
+    return out
+
+
+def list_key(row_key: str) -> Optional[str]:
+    """A continuity row's key in its script's own scene list ("0|…")."""
+    return "0|" + row_key.split("|", 1)[1] if "|" in row_key and not row_key.startswith(ADDED) else None

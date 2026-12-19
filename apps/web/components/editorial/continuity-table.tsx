@@ -5,6 +5,7 @@
  * tracker links: scenes in cut order, omitted ones struck through where the
  * script had them, reshoots and new scenes marked, reel subtotals.
  */
+import { SceneRefPicker } from '@/components/editorial/scene-ref-picker'
 import { SceneLookup } from '@/components/editorial/scene-lookup'
 import * as React from 'react'
 import { Play } from 'lucide-react'
@@ -38,6 +39,8 @@ export interface Row {
     summary?: string; story_day?: string; notes?: string; status?: string; thumb_t?: string
     /** Over what the script said (fork): everything shown is editable. */
     number?: string; heading?: string; dn?: string; characters?: string
+    /** The scene on the scene list it's matched to (fork): "<script id>::<key>". */
+    scene_ref?: string
   }
   was: { status: Status | null; start?: number | null } | null
   /** A scene of the cut's own, combined from these rows (fork). */
@@ -234,7 +237,7 @@ export function ContinuityTable({
   const fps = imp?.fps || 24
   const tcOf = (t: number) => (imp ? timecode(imp.start_frame + Math.round(t * fps), Math.round(fps)) : mmss(t))
   const historyId = historyView
-  const save = (row: Row, change: Partial<Row['edit']> & { number?: string; heading?: string }) => edit?.(row, change)
+  const save = (row: Row, change: Partial<Row['edit']> & { number?: string; heading?: string; scene_ref?: string }) => edit?.(row, change)
   // Rows picked to combine: they must play one after another.
   const [sel, setSel] = React.useState<string[]>([])
   const picking = !!onCombine && canEdit && !historyId
@@ -346,6 +349,14 @@ export function ContinuityTable({
                                 <div className="min-w-0 flex-1 text-[13px] font-medium text-text-primary print:text-black">
                                   {live ? <Cell value={heading} placeholder="Scene heading" onSave={(v) => save(r, { heading: v })} /> : <div className="px-2 py-1">{heading}</div>}
                                 </div>
+                                {live && lookup && !r.group && doc.scripts?.length ? (
+                                  <SceneRefPicker
+                                    projectId={lookup.projectId}
+                                    scripts={doc.scripts}
+                                    current={r.edit.scene_ref}
+                                    onPick={(c) => save(r, c)}
+                                  />
+                                ) : null}
                                 {(r.parts ?? 1) > 1 && (
                                   <span className="mt-1.5 shrink-0 rounded bg-white/10 px-1 py-px text-[10px] font-normal text-text-secondary print:bg-transparent" title="The scene plays in more than one place in the cut">
                                     part {r.part ?? 1} of {r.parts}

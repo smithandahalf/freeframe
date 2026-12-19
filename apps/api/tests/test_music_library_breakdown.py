@@ -46,7 +46,8 @@ def test_a_breakdown_carries_into_the_cut_continuity():
             {"key": "0|13|EXT. PIER - DAY", "script_index": 0, "summary": ""}]
     out = script_breakdown.carry_into(db, doc.project_id, [{"id": sid}], rows, {"0|12|INT. DINER - NIGHT": {"notes": "cut's own"}})
     assert rows[0]["summary"] == "Maya waits." and rows[1]["summary"] == ""
-    assert out["0|12|INT. DINER - NIGHT"] == {"notes": "cut's own", "story_day": "D3"}
+    # The story day shows live from the scene list; it isn't copied in.
+    assert out["0|12|INT. DINER - NIGHT"] == {"notes": "cut's own"}
 
 
 def test_a_link_suggestion_is_a_version_not_live(client, mock_db, auth_headers, monkeypatch):
