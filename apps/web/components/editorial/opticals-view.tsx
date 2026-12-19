@@ -11,6 +11,7 @@
  */
 import { CutTimeline, type TimelineFx } from '@/components/editorial/cut-timeline'
 import { byRecord, KIND_COLOR, opticalName, opticalSrc, vfxRowsOf } from '@/lib/opticals'
+import { ToolsToggle } from '@/components/shared/tools-toggle'
 import { playSection } from '@/lib/play-section'
 import { shotAt, shotsTouched } from '@/lib/shot-at'
 import { CutPicker, OlderCutBanner } from '@/components/editorial/cut-history'
@@ -79,6 +80,8 @@ export function OpticalsView({ projectId, assetId, switcher }: { projectId: stri
   const { vfxRows, folded } = React.useMemo(() => vfxRowsOf(all, imp?.vfx_plates ?? []), [imp?.vfx_plates, all])
   const [label, setLabel] = React.useState<string | null>(null)
   const [keyframedOnly, setKeyframedOnly] = React.useState(false)
+  // The filters above the list, folded away on a phone (fork).
+  const [tools, setTools] = React.useState(false)
   const [track, setTrack] = React.useState<string>('all')
   const tracks = React.useMemo(() => Array.from(new Set(all.map((o) => o.track))).sort(), [all])
   const counts = React.useMemo(() => {
@@ -296,6 +299,7 @@ export function OpticalsView({ projectId, assetId, switcher }: { projectId: stri
               />
               {/* The same chunky timeline as the Cut list (fork): every shot,
                   zoomable, with dissolves and fades. */}
+              <div className={cn(!tools && 'max-md:hidden')}>
               <CutTimeline
                 cuts={cutSeconds}
                 names={imp.cut_clips ?? []}
@@ -310,9 +314,17 @@ export function OpticalsView({ projectId, assetId, switcher }: { projectId: stri
                 lit={current !== null && rows[current] ? [secOf(rows[current].in), secOf(rows[current].out)] : null}
                 hot={hot}
               />
+              </div>
             </div>
             <div className="flex min-h-0 flex-1 flex-col lg:w-[520px] lg:flex-none">
-              <div className="flex flex-wrap items-center gap-1.5">
+              {/* On a phone (fork): the filters fold away, so the list gets the room. */}
+              <div className="mb-1.5 flex items-center gap-2 md:hidden">
+                <span className="min-w-0 flex-1 text-sm font-semibold text-text-primary">
+                  Opticals <span className="font-normal text-text-tertiary">· {rows.length.toLocaleString()}</span>
+                </span>
+                <ToolsToggle open={tools} onToggle={() => setTools((t) => !t)} on={!!label || keyframedOnly || track !== 'all'} />
+              </div>
+              <div className={cn('flex flex-wrap items-center gap-1.5', !tools && 'max-md:hidden')}>
                 <button
                   type="button"
                   onClick={() => setLabel(null)}
@@ -382,7 +394,7 @@ export function OpticalsView({ projectId, assetId, switcher }: { projectId: stri
                 )}
               </div>
               {imp.opticals?.standard_framing && (
-                <p className="mt-1.5 text-[11px] text-text-tertiary">
+                <p className={cn('mt-1.5 text-[11px] text-text-tertiary', !tools && 'max-md:hidden')}>
                   {imp.opticals.standard_count.toLocaleString()} clips at the standard reframe ({imp.opticals.standard_framing}) aren&apos;t listed.
                 </p>
               )}

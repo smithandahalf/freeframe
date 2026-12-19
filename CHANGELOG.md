@@ -13,6 +13,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **This cut, or all cuts (fork).** In Continuity, a summary or story day shows whether it's the scene list's (in every cut built from the script) or this cut's own; click to switch. Editing keeps it where it is.
+- **Delete a titles version (fork).** A trash can beside each saved version in Titles & credits › Versions, for editors.
+
+### Changed
+
+- **Cut list and Opticals on a phone (fork).** The picture sync check, the timeline and the filters fold away under a Tools button, so the list gets the room, as in the transcript.
+
+### Added
+
 - **Reel timecode (fork).** The music cue sheet has Reel TC in and Reel TC out columns, and the VFX tracker a Reel TC column: each reel numbered from its own hour (reel 2's first frame is 02:00:00:00), from the R1, R2… locators. In the CSV, Excel and FileMaker exports too, and in Print / PDF.
 
 ### Changed

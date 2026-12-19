@@ -31,6 +31,7 @@ import { VfxThumb } from '@/components/editorial/vfx-thumb'
 import { MarkPlayer, type MarkPlayerHandle } from '@/components/editorial/mark-player'
 import { CutTimeline, type TimelineFx } from '@/components/editorial/cut-timeline'
 import { useToolKeys } from '@/hooks/use-tool-keys'
+import { ToolsToggle } from '@/components/shared/tools-toggle'
 import { playSection } from '@/lib/play-section'
 import { shotAt } from '@/lib/shot-at'
 import { useClipInfo } from '@/lib/clip-info'
@@ -114,6 +115,8 @@ function CutListView({ projectId, assetId, switcher }: { projectId: string; asse
   const fps = imp?.fps || 24
   const [shown, setShown] = React.useState(PAGE)
   const [current, setCurrent] = React.useState<number | null>(null)
+  // The tools above the list, folded away on a phone (fork).
+  const [tools, setTools] = React.useState(false)
   const playerRef = React.useRef<MarkPlayerHandle>(null)
   const listRef = React.useRef<HTMLDivElement>(null)
   // Following the playhead waits while a finger is on the list (fork).
@@ -315,7 +318,7 @@ function CutListView({ projectId, assetId, switcher }: { projectId: string; asse
 
           {imp && (
             <>
-              <div className="mt-3 rounded-lg border border-border bg-bg-secondary px-3 py-2">
+              <div className={cn('mt-3 rounded-lg border border-border bg-bg-secondary px-3 py-2', !tools && 'max-md:hidden')}>
                 <PictureSync
                   key={mediaVersion ?? 'newest'}
                   syncUrl={cutId ? `/edit-history/${cutId}/picture-sync` : `/assets/${assetId}/picture-sync`}
@@ -375,6 +378,7 @@ function CutListView({ projectId, assetId, switcher }: { projectId: string; asse
                     </span>
                   }
                 />
+                <div className={cn(!tools && 'max-md:hidden')}>
                 <CutTimeline
                   cuts={cutSeconds}
                   names={names}
@@ -387,11 +391,17 @@ function CutListView({ projectId, assetId, switcher }: { projectId: string; asse
                   controls={timelineCtl}
                   focus={focus}
                 />
+                </div>
               </div>
             <div className="flex min-h-0 flex-1 flex-col lg:w-[440px] lg:flex-none">
-              <h2 className="text-sm font-semibold text-text-primary">
-                Picture cuts <span className="font-normal text-text-tertiary">· {cuts.length.toLocaleString()} in the AAF</span>
-              </h2>
+              <div className="flex items-center gap-2">
+                <h2 className="min-w-0 flex-1 text-sm font-semibold text-text-primary">
+                  Picture cuts <span className="font-normal text-text-tertiary">· {cuts.length.toLocaleString()} in the AAF</span>
+                </h2>
+                {/* On a phone (fork): the picture sync check and the timeline
+                    fold away, so the list gets the room. */}
+                <ToolsToggle open={tools} onToggle={() => setTools((t) => !t)} />
+              </div>
         {cuts.length === 0 && (
           <p className="mt-2 text-sm text-text-tertiary">The AAF has no picture cuts to check against (one clip, or only titles).</p>
         )}

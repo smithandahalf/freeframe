@@ -41,6 +41,11 @@ export interface Row {
     number?: string; heading?: string; dn?: string; characters?: string
     /** The scene on the scene list it's matched to (fork): "<script id>::<key>". */
     scene_ref?: string
+    /** Which of summary and story day are this cut's own (fork); the rest
+     *  come from the scene list, shared by every cut. */
+    _own?: string[]
+    /** Save to this cut only, not the scene list (fork). */
+    this_cut_only?: boolean
   }
   was: { status: Status | null; start?: number | null } | null
   /** A scene of the cut's own, combined from these rows (fork). */
@@ -402,9 +407,12 @@ export function ContinuityTable({
                               value={r.edit.summary ?? r.summary ?? ''}
                               placeholder={r.action}
                               disabled={!canEdit}
-                              onSave={(v) => save(r, { summary: v })}
+                              onSave={(v) => save(r, { summary: v, this_cut_only: !!r.edit._own?.includes('summary') })}
                             />
                           </div>
+                          {canEdit && !r.group && (r.edit.summary ?? '') && (
+                            <WhoseToggle own={!!r.edit._own?.includes('summary')} onChange={(own) => save(r, { summary: r.edit.summary ?? '', this_cut_only: own })} />
+                          )}
                           {canEdit && lookup && (
                             <SceneLookup
                               projectId={lookup.projectId}
@@ -416,7 +424,16 @@ export function ContinuityTable({
                           )}
                         </div>
                       </td>
-                      <td className="w-24 px-1 py-1"><Cell value={r.edit.story_day ?? ''} placeholder="Day 1" disabled={!canEdit} onSave={(v) => save(r, { story_day: v })} /></td>
+                      <td className="w-24 px-1 py-1">
+                        <div className="flex items-start gap-0.5">
+                          <div className="min-w-0 flex-1">
+                            <Cell value={r.edit.story_day ?? ''} placeholder="Day 1" disabled={!canEdit} onSave={(v) => save(r, { story_day: v, this_cut_only: !!r.edit._own?.includes('story_day') })} />
+                          </div>
+                          {canEdit && !r.group && (r.edit.story_day ?? '') && (
+                            <WhoseToggle own={!!r.edit._own?.includes('story_day')} onChange={(own) => save(r, { story_day: r.edit.story_day ?? '', this_cut_only: own })} />
+                          )}
+                        </div>
+                      </td>
                       <td className="px-3 py-2 font-mono text-xs">{eighthsLabel(r.eighths)}</td>
                       <td className="px-3 py-2 text-xs">{reelAt(r.start) ?? ''}</td>
                       <td className="px-3 py-2 font-mono text-xs">
@@ -474,5 +491,26 @@ function Cell({ value, placeholder, disabled, small, onSave }: { value: string; 
       onBlur={() => draft.trim() !== value && onSave(draft.trim())}
       className={cn('w-full resize-none rounded-md border border-transparent bg-transparent px-2 py-1', small ? 'text-[11px] text-text-tertiary' : 'text-sm text-text-primary', 'outline-none placeholder:italic placeholder:text-text-tertiary/70 hover:border-border focus:border-accent focus:bg-bg-secondary print:text-black')}
     />
+  )
+}
+
+
+/**
+ * Whose a summary or story day is (fork): the scene list's, shown in every
+ * cut built from the script, or this cut's own. Click to switch.
+ */
+function WhoseToggle({ own, onChange }: { own: boolean; onChange: (own: boolean) => void }) {
+  return (
+    <button
+      type="button"
+      onClick={() => onChange(!own)}
+      title={own ? 'This cut only: click to put it on the scene list, for every cut' : 'From the scene list, in every cut: click to keep a version for this cut only'}
+      className={cn(
+        'mt-1 shrink-0 rounded px-1 py-px text-[9px] font-medium uppercase tracking-wide print:hidden',
+        own ? 'bg-amber-500/15 text-amber-300' : 'text-text-tertiary hover:bg-white/5 hover:text-text-secondary',
+      )}
+    >
+      {own ? 'This cut' : 'All cuts'}
+    </button>
   )
 }

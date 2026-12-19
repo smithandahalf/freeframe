@@ -419,6 +419,20 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
             current={versionId}
             canSave={canEdit && !versionId}
             onSaveClick={() => setSaveOpen(true)}
+            onDelete={
+              role === 'owner' || role === 'editor'
+                ? async (v) => {
+                    if (!window.confirm(`Delete the version “${v.label}”? The current list stays as it is.`)) return
+                    try {
+                      await api.delete(`/projects/${projectId}/titles/versions/${v.id}`)
+                    } catch {
+                      // gone already, or not allowed: the list says which
+                    }
+                    void mutateVersions()
+                    if (versionId === v.id) router.push(`/projects/${projectId}/titles`)
+                  }
+                : undefined
+            }
           />
           {canEdit && (
             <Button variant="secondary" size="sm" onClick={() => setTidyOpen(true)}>
@@ -1057,12 +1071,15 @@ function VersionsMenu({
   current,
   canSave,
   onSaveClick,
+  onDelete,
 }: {
   projectId: string
   versions: TitleVersion[]
   current: string | null
   canSave: boolean
   onSaveClick: () => void
+  /** Editors can delete a saved version (fork). */
+  onDelete?: (v: TitleVersion) => void
 }) {
   const [open, setOpen] = React.useState(false)
   return (
@@ -1093,6 +1110,17 @@ function VersionsMenu({
                   </span>
                 </span>
               </Link>
+              {onDelete && (
+                <button
+                  type="button"
+                  title="Delete this version"
+                  aria-label={`Delete the version ${v.label}`}
+                  onClick={() => onDelete(v)}
+                  className="mr-1 shrink-0 rounded p-1.5 text-text-tertiary hover:bg-white/10 hover:text-status-error"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              )}
             </div>
           ))}
           {versions.length === 0 && <p className="px-2.5 py-2 text-xs text-text-tertiary">No saved versions yet.</p>}
