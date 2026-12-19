@@ -67,6 +67,8 @@ export function MusicStrip({
   onReady,
   className,
   noCut = false,
+  scrub,
+  padX = '',
 }: {
   assetId: string
   cueId: string
@@ -84,6 +86,12 @@ export function MusicStrip({
   className?: string
   /** No picture here (the cue sheet's row preview): no "Cut sound". */
   noCut?: boolean
+  /** The player's own scrubbing (fork, hooks/use-scrub): press and drag to
+   *  scrub, as on the bar above. Without it, the strip scrubs its clock. */
+  scrub?: React.DOMAttributes<HTMLDivElement>
+  /** Side padding for the lines under the waveform (the waveform itself runs
+   *  edge to edge, lined up with the bar above). */
+  padX?: string
 }) {
   const { data: play } = useCuePlay(assetId, cueId)
   const [picked, setPicked] = React.useState<Slot | null>(null)
@@ -190,16 +198,26 @@ export function MusicStrip({
     return () => cancelAnimationFrame(raf)
   }, [clock, view.from, view.length])
 
-  const seek = (e: React.PointerEvent<HTMLDivElement>) => {
+  // Press and drag to scrub (fork), when the player doesn't bring its own.
+  const seekAt = (el: Element, x: number) => {
     if (!clock) return
-    const r = e.currentTarget.getBoundingClientRect()
-    clock.currentTime = view.from + ((e.clientX - r.left) / r.width) * view.length
+    const r = el.getBoundingClientRect()
+    clock.currentTime = view.from + Math.max(0, Math.min(1, (x - r.left) / Math.max(1, r.width))) * view.length
+  }
+  const own: React.DOMAttributes<HTMLDivElement> = {
+    onPointerDown: (e) => {
+      e.currentTarget.setPointerCapture(e.pointerId)
+      seekAt(e.currentTarget, e.clientX)
+    },
+    onPointerMove: (e) => {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) seekAt(e.currentTarget, e.clientX)
+    },
   }
 
   const noFile = play && slots.length === 0
   return (
     <div className={cn('space-y-1', className)}>
-      <div className="relative h-12 cursor-pointer overflow-hidden rounded bg-white/[0.04]" onPointerDown={seek} title="Click to go there">
+      <div className="relative h-12 cursor-pointer touch-none overflow-hidden bg-white/[0.04]" {...(scrub ?? own)} title="Click to go there, drag to scrub">
         <canvas ref={canvas} className="block h-12 w-full" aria-label="The cue's music, where the cut plays it" />
         <div ref={head} className="pointer-events-none absolute inset-y-0 w-px bg-white" />
         {noFile && (
@@ -208,7 +226,7 @@ export function MusicStrip({
           </p>
         )}
       </div>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <div className={cn('flex flex-wrap items-center gap-x-3 gap-y-1', padX)}>
         <div role="radiogroup" aria-label="What you hear" className="inline-flex rounded-md border border-border p-0.5">
           {((noCut ? ['music', 'raw'] : ['cut', 'music', 'raw']) as Hear[]).map((h) => {
             const off = h !== 'cut' && !ready
