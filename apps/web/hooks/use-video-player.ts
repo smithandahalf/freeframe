@@ -3,7 +3,7 @@
 import Hls, { type Level } from 'hls.js'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useReviewStore } from '@/stores/review-store'
-import { hlsStartConfig, saveBandwidth } from '@/lib/hls-bandwidth'
+import { hlsStartConfig, isWebKitOnly, saveBandwidth, steadyLevel } from '@/lib/hls-bandwidth'
 import { frameClock } from '@/lib/frame-time'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -53,6 +53,9 @@ export interface UseVideoPlayerReturn extends VideoPlayerControls, VideoPlayerSt
 export interface UseVideoPlayerOptions {
   /** Compare panes: don't touch global review-store signals (seekTarget/playheadTime/activeAnnotation). */
   detached?: boolean
+  /** One quality for the whole play in Safari's engine (fork): a quick
+   *  look. Switching rendition mid-play there flashes green frames. */
+  steady?: boolean
 }
 
 export function useVideoPlayer(
@@ -60,6 +63,7 @@ export function useVideoPlayer(
   options?: UseVideoPlayerOptions,
 ): UseVideoPlayerReturn {
   const detached = options?.detached === true
+  const steady = options?.steady === true
   const videoRef = useRef<HTMLVideoElement>(null)
   const hlsRef = useRef<Hls | null>(null)
   const syncIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
@@ -322,6 +326,14 @@ export function useVideoPlayer(
       hls.attachMedia(video)
 
       hls.on(Hls.Events.MANIFEST_PARSED, (_event, data) => {
+        // Safari's engine (fork): pick one rung and keep it, no switching.
+        if (steady && isWebKitOnly()) {
+          const lvl = steadyLevel(data.levels.map((l: Level) => l.bitrate))
+          if (lvl >= 0) {
+            hls.startLevel = lvl
+            hls.loadLevel = lvl
+          }
+        }
         const levels: QualityLevel[] = data.levels.map((level: Level, index: number) => ({
           index,
           height: level.height,
@@ -386,7 +398,7 @@ export function useVideoPlayer(
         hlsRef.current = null
       }
     }
-  }, [src, setPlayheadTime, cancelPlayRetry, detached])
+  }, [src, setPlayheadTime, cancelPlayRetry, detached, steady])
 
   // ─── Controls ───────────────────────────────────────────────────────────────
 

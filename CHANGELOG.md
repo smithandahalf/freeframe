@@ -7,8 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
+### Fixed
 
+- **Quick looks flashing green frames in the Mac app (fork).** Safari's engine can show a garbled, green or negative-looking frame where the player switches quality mid-play; Chrome doesn't. In Safari and the Mac app a quick look now keeps one quality for its whole play: the one the measured connection carries with room to spare.
+### Added
 - **Resize the picture (fork).** In ADR, Continuity and Picture changes (and Picture changes on share links), a handle under the picture drags it smaller, for more of the list, or bigger; double-click it for its usual size. Remembered per tool in this browser. The Cut list, Opticals and Transcript keep the picture beside the list on a computer.
 - **Cut history placement (fork).** On ADR it sits by the line count, as in the other tools. On Continuity it's by the cut's name in both views (it was hidden in Share & export as Earlier versions on the sheet).
 - **Taller rows in the cue sheet and VFX list (fork).** Drag a row's bottom edge to make it taller; its text fields wrap and fill it. Double-click the edge for its usual height. Remembered per row in this browser.
