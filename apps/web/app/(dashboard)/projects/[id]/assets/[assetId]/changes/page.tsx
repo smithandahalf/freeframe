@@ -52,6 +52,9 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
   // Gang (fork): the change map's switch, which the players' own bars follow too.
   const [gang, setGang] = React.useState(true)
   const [playingAt, setPlayingAt] = React.useState<number | null>(null)
+  // A shot picked that isn't a change (fork): double-clicked on the map, or
+  // gone to with I or O. Its stretch in each cut, record frames.
+  const [shotPicked, setShotPicked] = React.useState<{ old: [number, number] | null; new: [number, number] | null } | null>(null)
   // Where each player is, for the change map (fork): outside React state.
   const [heads] = React.useState(makeHeads)
   const side = (c: CutDiff['from']): TwinSide => ({
@@ -60,6 +63,7 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
   })
   const show = (c: DiffChange, n: number, start = true, at?: { old: number | null; new: number | null }) => {
     setPlayingAt(n)
+    setShotPicked(null)
     if (!at) setZoomTick((t) => t + 1)
     const newRec = c.new?.rec_in ?? c.at
     const oldRec = c.old?.rec_in ?? c.at - (c.shift || 0)
@@ -249,6 +253,11 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
                   }}
                   onRecs={heads.set}
                   gang={gang ? data.sync ?? null : null}
+                  onShot={(r) => {
+                    // I or O went to a clip: the picked change is let go.
+                    setPlayingAt(null)
+                    setShotPicked({ old: r.old && [r.old.in, r.old.out], new: r.new && [r.new.in, r.new.out] })
+                  }}
                 />
                 <ChangeMap
                   data={data}
@@ -266,7 +275,37 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
                   zoomTick={zoomTick}
                   gang={gang}
                   onGang={setGang}
-                  onMark={(o, n) => twin.current?.mark({ old: o && { in: o[0], out: o[1] }, new: n && { in: n[0], out: n[1] } })}
+                  onMark={(o, n) => {
+                    setShotPicked(null)
+                    twin.current?.mark({ old: o && { in: o[0], out: o[1] }, new: n && { in: n[0], out: n[1] } })
+                  }}
+                  shotPicked={shotPicked}
+                  onPickShot={(at) => {
+                    // A shot that isn't a change, double-clicked (fork): picked
+                    // like one, played from its head, I and O to its ends.
+                    const m = data.map
+                    if (!m) return
+                    const of = (cuts: number[], span: number[], f: number | null): [number, number] | null => {
+                      if (f === null) return null
+                      let lo = span[0]
+                      let hi = span[1]
+                      for (const c of cuts) {
+                        if (c <= f) lo = c
+                        else {
+                          hi = c
+                          break
+                        }
+                      }
+                      return [lo, Math.max(lo + 1, hi)]
+                    }
+                    const r = { old: of(m.old.cuts, m.old.span, at.old), new: of(m.new.cuts, m.new.span, at.new) }
+                    setPlayingAt(null)
+                    setShotPicked(r)
+                    twin.current?.go(r.old?.[0] ?? null, r.new?.[0] ?? null, true, {
+                      old: r.old && { in: r.old[0], out: r.old[1] },
+                      new: r.new && { in: r.new[0], out: r.new[1] },
+                    }, true)
+                  }}
                   onUnmark={() => {
                     // Back to the picked change's stretch, if there is one.
                     const c = playingAt !== null ? changes[playingAt - 1] ?? null : null

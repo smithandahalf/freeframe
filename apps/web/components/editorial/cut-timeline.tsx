@@ -32,6 +32,8 @@ export function CutTimeline({
   fx,
   controls,
   focus,
+  lit,
+  hot,
 }: {
   /** Where each cut is, seconds into the video. */
   cuts: number[]
@@ -50,6 +52,10 @@ export function CutTimeline({
   /** A stretch to zoom to and light (fork), seconds; `key` changes for each
    *  double-click, so the same row zooms again. */
   focus?: { a: number; b: number; key: number } | null
+  /** The row picked in a list (fork), seconds: lit softly. */
+  lit?: [number, number] | null
+  /** Shots to draw in a bold colour (fork): those with opticals. */
+  hot?: boolean[]
 }) {
   const [zi, setZi] = React.useState(0)
   useNoBackSwipe()
@@ -98,6 +104,14 @@ export function CutTimeline({
       const b = cuts[picked + 1] ?? end
       if (a < v0 || b > v0 + len) setStart(clampStart((a + b) / 2 - len / 2))
     }
+  }
+
+  // A row picked in a list (fork) comes into view when zoomed.
+  const litKey = lit ? `${lit[0]}-${lit[1]}` : null
+  const [seenLit, setSeenLit] = React.useState(litKey)
+  if (litKey !== seenLit) {
+    setSeenLit(litKey)
+    if (lit && zi > 0.001 && (lit[0] < v0 || lit[1] > v0 + len)) setStart(clampStart((lit[0] + lit[1]) / 2 - len / 2))
   }
 
   // A row double-clicked in the list (fork): zoom so it fills about half the
@@ -255,12 +269,16 @@ export function CutTimeline({
             key={i}
             className={cn(
               'pointer-events-none absolute inset-y-0 overflow-hidden border-l border-black/60 px-1 pt-1 text-[10px] leading-tight',
-              i === picked ? 'bg-amber-400/35 text-amber-100 ring-1 ring-inset ring-amber-300' : i % 2 ? 'bg-white/[0.09] text-text-secondary' : 'bg-white/[0.05] text-text-secondary',
+              i === picked
+                ? 'bg-amber-400/35 text-amber-100 ring-1 ring-inset ring-amber-300'
+                : hot?.[i]
+                  ? i % 2 ? 'bg-violet-500/50 text-violet-50' : 'bg-violet-500/40 text-violet-50'
+                  : i % 2 ? 'bg-white/[0.09] text-text-secondary' : 'bg-white/[0.05] text-text-secondary',
             )}
             style={{ left: `${pct(a)}%`, width: `${Math.max(0.05, pct(b) - pct(a))}%` }}
           >
             <span className="block truncate">{names[i] || ''}</span>
-            <span className="block truncate text-text-tertiary">{i + 1}</span>
+            <span className={cn('block truncate', hot?.[i] && i !== picked ? 'text-violet-200/80' : 'text-text-tertiary')}>{i + 1}</span>
           </div>
         ))}
         {/* Dissolves across their cuts, fades from or to black. */}
@@ -288,6 +306,12 @@ export function CutTimeline({
             <path d={kind === 'in' ? 'M0 100L100 0' : 'M0 0L100 100'} stroke="rgba(255,255,255,0.6)" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
           </svg>
         ))}
+        {lit && inView(lit[0], lit[1]) && (
+          <div
+            className="pointer-events-none absolute inset-y-0 bg-white/[0.14] ring-1 ring-inset ring-white/50"
+            style={{ left: `${pct(lit[0])}%`, width: `${Math.max(0.3, pct(lit[1]) - pct(lit[0]))}%` }}
+          />
+        )}
         {focus && inView(focus.a, focus.b) && (
           <div
             className="pointer-events-none absolute inset-y-0 rounded-sm ring-2 ring-inset ring-accent"
