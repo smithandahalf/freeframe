@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **VFX deliveries (fork).** **Deliveries** in the VFX tracker takes the comps the vendor sent (any video: ProRes, H.264, …; not image sequences), dropped or picked. Each is matched to its shot and version by its name (DDD_023_010_comp_v003.mov), with an Unmatched tray to pick the shot by hand. Each version is checked against the cut: its length against the shot with handles (with no handles, short or long, as when the shot changed since it was pulled), its frame rate, and its version number against the ones before it (a repeat or a gap). Each has a status (In review, Notes sent, Approved, Final); approving or finalling one sets the shot's status in the tracker, where the newest version shows with its picture under the status. **Review** plays the comp in the cut (with a second of the cut either side), side by side or as a wipe, against the cut or the version before it, frame for frame; notes on frames go on the comp's own page.
+
 ### Fixed
 
 - **A cue's music strip scrubs (fork).** Press and drag on it to scrub back and forth, as on the bar above it, in the quick look and under a cue sheet row. In the quick look it now runs edge to edge, lined up with the bar.

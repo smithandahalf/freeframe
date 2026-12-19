@@ -29,7 +29,7 @@ from ..models.tracker_link import TrackerChange, TrackerCollaborator, TrackerLin
 from ..models.continuity import ContinuityDoc, ContinuityVersion
 from ..models.adr import AdrLine
 from ..models.conform import ConformCheck
-from ..models.editorial import EditImport, EditImportSnapshot, MusicCue, MusicSource, VfxSettings, VfxShotInfo
+from ..models.editorial import EditImport, EditImportSnapshot, MusicCue, MusicSource, VfxSettings, VfxShotInfo, VfxVersion
 from ..models.branding import ProjectBranding, WatermarkSettings
 from ..models.instance_branding import InstanceBranding
 from ..models.user import User
@@ -314,6 +314,7 @@ def _purge_asset(db, asset_id, counts: PurgeCounts) -> None:
     db.query(MusicCue).filter(MusicCue.asset_id == asset_id).delete(synchronize_session=False)
     db.query(EditImport).filter(EditImport.asset_id == asset_id).delete(synchronize_session=False)
     db.query(EditImportSnapshot).filter(EditImportSnapshot.asset_id == asset_id).delete(synchronize_session=False)
+    db.query(VfxVersion).filter(VfxVersion.media_asset_id == asset_id).delete(synchronize_session=False)
     db.query(ContinuityDoc).filter(ContinuityDoc.asset_id == asset_id).delete(synchronize_session=False)
     db.query(ContinuityVersion).filter(ContinuityVersion.asset_id == asset_id).delete(synchronize_session=False)
     db.query(AdrLine).filter(AdrLine.asset_id == asset_id).delete(synchronize_session=False)
@@ -421,6 +422,7 @@ def _purge_project(db, project_id, counts: PurgeCounts) -> None:
     db.query(EditImportSnapshot).filter(EditImportSnapshot.project_id == project_id).delete(synchronize_session=False)
     db.query(MusicSource).filter(MusicSource.project_id == project_id).delete(synchronize_session=False)
     db.query(VfxShotInfo).filter(VfxShotInfo.project_id == project_id).delete(synchronize_session=False)
+    db.query(VfxVersion).filter(VfxVersion.project_id == project_id).delete(synchronize_session=False)
     db.query(VfxSettings).filter(VfxSettings.project_id == project_id).delete(synchronize_session=False)
     branding = db.query(ProjectBranding).filter(ProjectBranding.project_id == project_id).first()
     if branding is not None:

@@ -1,0 +1,131 @@
+/**
+ * Comps delivered for VFX shots (fork): uploaded by hand into the project's
+ * "VFX deliveries" folder, matched to a shot and version by name, checked
+ * against the cut, and reviewed (In review, Notes sent, Approved, Final).
+ */
+import useSWR from 'swr'
+import { api } from '@/lib/api'
+import { useUploadStore } from '@/stores/upload-store'
+import { assetNameFor, uploadMimeFor } from '@/lib/upload-media-types'
+
+export type DeliveryStatus = 'review' | 'notes' | 'approved' | 'final'
+
+export interface DeliveryCheck {
+  ok: boolean | null
+  text: string
+}
+
+export interface Delivery {
+  id: string
+  shot_id: string
+  version: number | null
+  status: DeliveryStatus
+  note: string
+  asset_id: string
+  name: string
+  version_id: string | null
+  thumbnail_url: string | null
+  processing: string
+  frames: number | null
+  fps: number | null
+  width: number | null
+  height: number | null
+  in_cut: boolean
+  record_in: number | null
+  record_out: number | null
+  handles: number | null
+  checks: DeliveryCheck[]
+  created_at: string | null
+}
+
+export interface DeliveryList {
+  deliveries: Delivery[]
+  folder_id: string | null
+  shots: string[]
+  formats: string[]
+}
+
+export const DELIVERY_STATUSES: { value: DeliveryStatus; label: string; className: string }[] = [
+  { value: 'review', label: 'In review', className: 'bg-amber-500/20 text-amber-300' },
+  { value: 'notes', label: 'Notes sent', className: 'bg-orange-500/20 text-orange-300' },
+  { value: 'approved', label: 'Approved', className: 'bg-emerald-500/20 text-emerald-300' },
+  { value: 'final', label: 'Final', className: 'bg-green-600/30 text-green-200' },
+]
+
+export function deliveryStatus(s: string) {
+  return DELIVERY_STATUSES.find((x) => x.value === s) ?? DELIVERY_STATUSES[0]
+}
+
+/** "v003", or "—" with no number. */
+export function versionLabel(v: number | null | undefined): string {
+  return v === null || v === undefined ? '—' : `v${String(v).padStart(3, '0')}`
+}
+
+/** Still being made playable. */
+export function isProcessing(d: Pick<Delivery, 'processing'>): boolean {
+  return d.processing === 'uploading' || d.processing === 'processing'
+}
+
+export function useDeliveries(projectId: string | undefined, cut?: string | null) {
+  const key = projectId ? `/projects/${projectId}/vfx-deliveries${cut ? `?cut=${cut}` : ''}` : null
+  const { data, mutate, isLoading } = useSWR<DeliveryList>(key, (k: string) => api.get<DeliveryList>(k), {
+    revalidateOnFocus: false,
+    // Fresh uploads show up as the worker makes them playable.
+    refreshInterval: (d) => (d?.deliveries.some(isProcessing) ? 5000 : 0),
+  })
+  return { list: data, mutate, isLoading }
+}
+
+/** Each shot's deliveries, newest version first. */
+export function byShot(list: Delivery[] | undefined): Map<string, Delivery[]> {
+  const out = new Map<string, Delivery[]>()
+  for (const d of list ?? []) {
+    if (!d.shot_id) continue
+    const xs = out.get(d.shot_id) ?? []
+    xs.push(d)
+    out.set(d.shot_id, xs)
+  }
+  for (const xs of out.values()) xs.sort((a, b) => (b.version ?? -1) - (a.version ?? -1))
+  return out
+}
+
+/** The version before this one of the same shot, to compare against. */
+export function previousOf(d: Delivery, list: Delivery[] | undefined): Delivery | null {
+  const xs = (list ?? []).filter((x) => x.shot_id === d.shot_id && x.id !== d.id && (x.version ?? -1) < (d.version ?? -1))
+  xs.sort((a, b) => (b.version ?? -1) - (a.version ?? -1))
+  return xs[0] ?? null
+}
+
+export async function editDelivery(
+  projectId: string,
+  id: string,
+  change: Partial<Pick<Delivery, 'shot_id' | 'version' | 'status' | 'note'>>,
+) {
+  return api.patch(`/projects/${projectId}/vfx-deliveries/${id}`, change)
+}
+
+/** Which of these files can be uploaded as video (not DPX, EXR or MXF). */
+export function splitDeliveryFiles(files: File[]): { ok: { file: File; mime: string }[]; skipped: string[] } {
+  const ok: { file: File; mime: string }[] = []
+  const skipped: string[] = []
+  for (const file of files) {
+    const mime = uploadMimeFor(file.name, file.type)
+    if (mime && mime.startsWith('video/')) ok.push({ file, mime })
+    else skipped.push(file.name)
+  }
+  return { ok, skipped }
+}
+
+/** Upload comps into the deliveries folder (made the first time). */
+export async function uploadDeliveries(projectId: string, projectName: string | undefined, files: File[]) {
+  const { ok, skipped } = splitDeliveryFiles(files)
+  if (!ok.length) return { started: 0, skipped }
+  const { folder_id } = await api.post<{ folder_id: string }>(`/projects/${projectId}/vfx-deliveries/folder`, {})
+  const ids = useUploadStore.getState().startUploads(
+    ok.map(({ file, mime }) => ({ file, assetName: assetNameFor(file.name), folderId: folder_id, mimeType: mime })),
+    projectId,
+    projectName,
+    folder_id,
+  )
+  return { started: ids.length, skipped }
+}

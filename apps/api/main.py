@@ -11,7 +11,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from .config import settings
-from .routers import auth, users, projects, upload, events, assets, me, comments, approvals, share, share_verdicts, metadata, branding, instance_branding, notifications, admin, setup, folders, hls_proxy, instance_settings, transcripts, frames, live, views, upload_links, watch, review_copy, editorial, ai, titles, screenplays, tracker_links, self_update, continuity, exports, collab, music_library, script_breakdown, sfx, chat, adr, markers, conform, push, mac_app, thumbnails, upload_activity, search_everything, server_health
+from .routers import auth, users, projects, upload, events, assets, me, comments, approvals, share, share_verdicts, metadata, branding, instance_branding, notifications, admin, setup, folders, hls_proxy, instance_settings, transcripts, frames, live, views, upload_links, watch, review_copy, editorial, ai, titles, screenplays, tracker_links, self_update, continuity, exports, collab, music_library, script_breakdown, sfx, chat, adr, markers, conform, push, mac_app, thumbnails, upload_activity, search_everything, server_health, vfx_deliveries
 from .services.event_service import allow_streams, end_streams
 from .services.s3_service import run_startup_bucket_setup
 from .services.email_service import mail_is_configured
@@ -258,6 +258,7 @@ app.include_router(thumbnails.router)
 app.include_router(upload_activity.router)
 app.include_router(search_everything.router)
 app.include_router(server_health.router)
+app.include_router(vfx_deliveries.router)
 
 # async, so that it needs none of the threads that busy routes share.
 @app.get("/health")
