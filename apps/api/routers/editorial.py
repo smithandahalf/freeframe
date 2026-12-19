@@ -2575,6 +2575,14 @@ def set_music_file(
                         "by": getattr(current_user, "name", "") or getattr(current_user, "email", "") or ""}
     files["history"] = history[-50:]
     src.files = files
+    # Kept with the music in your library too (fork), so it comes along to
+    # the next project.
+    try:
+        from .music_library import keep_in_library
+
+        keep_in_library(db, src=src, user=current_user)
+    except Exception:  # noqa: BLE001 - the library is a convenience; the upload stands
+        pass
     db.commit()
     return music_files_out(files)
 

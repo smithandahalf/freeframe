@@ -79,3 +79,40 @@ def test_a_scene_thumbnail_is_a_time(client, mock_db, auth_headers, monkeypatch)
     assert doc.edits["k"] == {"notes": "rain", "thumb_t": "83.46"}
     bad = client.patch(f"/assets/{asset.id}/continuity/rows", headers=auth_headers, json={"key": "k", "thumb_t": "soon"})
     assert bad.status_code == 422
+
+
+def test_a_temp_uploaded_to_a_project_is_kept_with_its_music_in_the_library(monkeypatch):
+    from types import SimpleNamespace
+    import uuid as _uuid
+    from unittest.mock import MagicMock
+
+    from apps.api.models.editorial import MusicSource
+    from apps.api.routers import music_library as ml
+
+    ws = SimpleNamespace(id=_uuid.uuid4())
+    monkeypatch.setattr(ml, "_library", lambda db, user, create=True: ws)
+    lib = MusicSource(project_id=ws.id, source_name="Song.wav", title="Song", files={})
+    db = MagicMock()
+    db.query.return_value.filter.return_value.all.return_value = [lib]
+    src = MusicSource(project_id=_uuid.uuid4(), source_name="Song.wav", title="Song",
+                      files={"temp": {"slot": "temp", "name": "song_temp.wav", "key": "music-files/p/1/song_temp.wav"}})
+    ml.keep_in_library(db, SimpleNamespace(id=1), src)
+    assert lib.files["temp"]["key"] == "music-files/p/1/song_temp.wav"
+    # A newer temp replaces it there, the old one kept in the history.
+    src.files = {"temp": {"slot": "temp", "name": "song_temp2.wav", "key": "music-files/p/2/song_temp2.wav"}}
+    ml.keep_in_library(db, SimpleNamespace(id=1), src)
+    assert lib.files["temp"]["name"] == "song_temp2.wav" and lib.files["history"][0]["name"] == "song_temp.wav"
+
+
+def test_filling_from_the_library_brings_its_files_where_the_project_has_none():
+    import uuid as _uuid
+
+    from apps.api.models.editorial import MusicSource
+    from apps.api.routers import music_library as ml
+
+    lib = MusicSource(project_id=_uuid.uuid4(), source_name="Song.wav", title="Song",
+                      files={"temp": {"name": "t.wav", "key": "k1"}, "master": {"name": "m.wav", "key": "k2"}})
+    src = MusicSource(project_id=_uuid.uuid4(), source_name="Song.wav", title="Song",
+                      files={"temp": {"name": "mine.wav", "key": "k0"}})
+    assert ml._copy_files(src, lib) == 1
+    assert src.files["temp"]["key"] == "k0" and src.files["master"]["key"] == "k2"
