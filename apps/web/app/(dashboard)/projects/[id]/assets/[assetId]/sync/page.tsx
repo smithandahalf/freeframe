@@ -9,7 +9,7 @@
  * picture cuts there; the quick look (⤢) shows the frames either side and
  * nudges the sync a frame either way for every tracker.
  */
-import { OlderCutBanner } from '@/components/editorial/cut-history'
+import { CutPicker, OlderCutBanner } from '@/components/editorial/cut-history'
 import { revealIn, useHandsOn } from '@/lib/scroll-follow'
 import { InfoTip } from '@/components/ui/info-tip'
 import { ShareAsLink } from '@/components/editorial/share-as-link'
@@ -268,6 +268,7 @@ function CutListView({ projectId, assetId, switcher }: { projectId: string; asse
               aaf={imp?.sequence_name}
               older={!!cutId}
             />
+            <CutPicker projectId={projectId} assetId={assetId} page="sync" selected={cutId} canEdit={canEdit} />
             {canEdit && !cutId && (
               <div className="ml-auto">
                 <InfoTip label="About this tool">Every picture cut in the AAF, where it plays in the video. On a cut, the new shot should be on screen: if it&apos;s a frame early or late, the picture sync is off, which the check above finds and fixes for every tool. Dissolves and fades show on the timeline.</InfoTip>

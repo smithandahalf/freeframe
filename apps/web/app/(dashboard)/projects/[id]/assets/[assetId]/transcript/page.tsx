@@ -20,6 +20,8 @@ import { useAuthStore } from '@/stores/auth-store'
 import { useReviewStore } from '@/stores/review-store'
 import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
 import { CutBadge } from '@/components/editorial/cut-badge'
+import { CutPicker, useLiveCutRedirect } from '@/components/editorial/cut-history'
+import { cutLabel, useEditHistory } from '@/lib/edit-history'
 import { MarkPlayer, type MarkPlayerHandle } from '@/components/editorial/mark-player'
 import { TranscriptPanel } from '@/components/review/transcript-panel'
 import { useToolKeys } from '@/hooks/use-tool-keys'
@@ -37,7 +39,14 @@ export default function TranscriptPage({ params }: { params: Promise<{ id: strin
   const { data: members } = useSWR<Member[]>(`/projects/${projectId}/members`, (k: string) => api.get<Member[]>(k))
   const role = effectiveProjectRole(members?.find((m) => m.user_id === user?.id)?.role, isSuperAdmin) ?? 'viewer'
   const canEdit = role === 'owner' || role === 'editor'
-  const versionId = useSearchParams().get('version') ?? asset?.latest_version?.id ?? null
+  // An older cut (fork, ?cut= from Cut history): its own video's transcript.
+  // A transcript belongs to its video, so it's that video's, editable.
+  const search = useSearchParams()
+  const cutId = search.get('cut')
+  useLiveCutRedirect(projectId, cutId, 'transcript')
+  const cuts = useEditHistory(cutId ? projectId : undefined)
+  const cut = cutId ? cuts?.find((c) => c.id === cutId) ?? null : null
+  const versionId = search.get('version') ?? (cutId ? cut?.version_id ?? null : asset?.latest_version?.id ?? null)
   const player = React.useRef<MarkPlayerHandle>(null)
 
   // The transcript panel talks to the review store, as it does in the
@@ -82,7 +91,14 @@ export default function TranscriptPage({ params }: { params: Promise<{ id: strin
             <ArrowLeft className="h-3.5 w-3.5" /> Back to the cut
           </Link>
           <h1 className="text-lg font-semibold text-text-primary">Transcript</h1>
-          <CutBadge projectId={projectId} assetId={assetId} name={asset?.name} href={`/projects/${projectId}/assets/${assetId}`} />
+          <CutBadge
+            projectId={projectId}
+            assetId={assetId}
+            name={cut ? cut.version_name || asset?.name : asset?.name}
+            href={`/projects/${projectId}/assets/${assetId}`}
+            older={!!cut}
+          />
+          <CutPicker projectId={projectId} assetId={assetId} page="transcript" selected={cutId} />
           {canEdit && (
             <div className="ml-auto">
               <InfoTip label="About this tool">What&apos;s said in the cut, line by line, with speakers matched from the scripts you pick. Click a line to play it; ↑/↓ move between lines (Shift for a run); edit, delete or give a speaker to the lit lines from the bar above.</InfoTip>
@@ -92,6 +108,16 @@ export default function TranscriptPage({ params }: { params: Promise<{ id: strin
             </div>
           )}
         </div>
+        {cut && (
+          <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+            <span className="min-w-0 flex-1">
+              The transcript of {cutLabel(cut).title}{cut.version_number ? ` (v${cut.version_number})` : ''}, an older cut. It belongs to that video, so changes here are kept with it.
+            </span>
+            <Link href={`/projects/${projectId}/assets/${assetId}/transcript`} className="shrink-0 font-medium text-amber-100 hover:underline">
+              Go to current
+            </Link>
+          </div>
+        )}
         <div className="mt-3 flex min-h-0 flex-1 flex-col gap-3 lg:flex-row">
           <div className="min-w-0 lg:flex-1">
             <MarkPlayer

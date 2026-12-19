@@ -124,3 +124,28 @@ def follow(db, asset_id, imp) -> int:
             x.check = ""
         x.anchor = anchors_for(imp, x.t_in, x.t_out) or x.anchor
     return lost
+
+
+def placed_in(lines: list, imp) -> list[Optional[tuple[float, float]]]:
+    """Where each line's picture is in another cut (fork), without moving
+    the line: (t_in, t_out) on that cut's video, or None where it isn't in
+    that cut. For an older cut's ADR view, read only."""
+    events = _events(imp)
+    out: list[Optional[tuple[float, float]]] = []
+    for x in lines:
+        anchor = getattr(x, "anchor", None) or {}
+        a, b = anchor.get("in"), anchor.get("out")
+        ra = rec_for(events, a) if a and events else None
+        rb = rec_for(events, b) if b and events else None
+        length = max(0.0, float(x.t_out) - float(x.t_in))
+        if ra is not None:
+            t_in = to_t(imp, ra)
+            t_out = to_t(imp, rb + 1) if rb is not None and rb >= ra else round(t_in + length, 3)
+        elif rb is not None:
+            t_out = to_t(imp, rb + 1)
+            t_in = round(max(0.0, t_out - length), 3)
+        else:
+            out.append(None)
+            continue
+        out.append((t_in, max(t_in, t_out)))
+    return out

@@ -101,10 +101,32 @@ def _known(db: Session, project_id: uuid.UUID) -> dict:
 
 
 @router.get("/assets/{asset_id}/adr")
-def get_adr(asset_id: uuid.UUID, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+def get_adr(asset_id: uuid.UUID, cut: Optional[uuid.UUID] = None, db: Session = Depends(get_db),
+            current_user: User = Depends(get_current_user)):
     asset = _asset(db, asset_id, current_user)
-    return {"lines": [row(x) for x in lines_for(db, asset.id)], **_known(db, asset.project_id),
-            "reasons": list(REASONS), "statuses": list(STATUSES), "priorities": list(PRIORITIES)}
+    lines = lines_for(db, asset.id)
+    base = {**_known(db, asset.project_id), "reasons": list(REASONS), "statuses": list(STATUSES),
+            "priorities": list(PRIORITIES)}
+    if cut is None:
+        return {"lines": [row(x) for x in lines], **base}
+    # An older cut of this video (fork), read only: today's lines, each
+    # where its picture is in that cut; those whose picture isn't in it are
+    # left out and counted.
+    from ..models.editorial import EditImportSnapshot
+    from ..services.adr_follow import placed_in
+    from .editorial import _snap_info
+
+    snap = db.query(EditImportSnapshot).filter(EditImportSnapshot.id == cut, EditImportSnapshot.asset_id == asset.id).first()
+    if not isinstance(snap, EditImportSnapshot):
+        raise HTTPException(status_code=404, detail="That cut isn't here any more")
+    shown, missing = [], 0
+    for x, at in zip(lines, placed_in(lines, snap)):
+        if at is None:
+            missing += 1
+            continue
+        shown.append({**row(x), "t_in": at[0], "t_out": at[1], "check": ""})
+    shown.sort(key=lambda r: r["t_in"])
+    return {"lines": shown, **base, "cut": _snap_info(snap, asset.name), "not_in_cut": missing, "read_only": True}
 
 
 class LineIn(BaseModel):

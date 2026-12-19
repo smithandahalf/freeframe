@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Viewer panels follow the version shown (fork).** Picking an older video in the stack shows that video's own cut in the Cues and VFX tabs, view only, with a bar that says so and **Go to current** to put the viewer back on the current cut's video. Their Import button imports that cut's AAF again; a version with no AAF says so and offers to import it. Full sheet / Full list open that cut.
+- **Cut history in more tools (fork).** The Cut list, Opticals, ADR and Transcript get the Cut history button the VFX and Music tools have. ADR on an older cut shows today's lines where their picture is in it, view only, and says how many aren't in it. Transcript opens an older cut's own video's transcript. Continuity's History becomes Cut history: this video's continuity for each of its cuts, then the other cuts'.
+
 ### Fixed
 
 - **Picture changes: clip names from older imports (fork).** A clip with a tape or camera roll (or a file) is matched by that and its source frames alone, not its name. Cuts imported since titles became their own rows name a clip as it is in the bin ("56_03* SER"), where older imports used its master clip's name ("56_03"); that's no longer a change, with no need to import again. Another take off the same roll still is. Changes worked out before are worked out again.

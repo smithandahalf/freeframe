@@ -3,14 +3,19 @@
 /**
  * The viewer's VFX tab (fork): the shots in this cut, from the AAF's label
  * track, with their status; the one on screen highlighted, click to go there.
- * The full, editable list is its own page.
+ * The full, editable list is its own page. An older video in the stack
+ * shows its own cut's shots, view only (fork).
  */
 import * as React from 'react'
 import Link from 'next/link'
+import useSWR from 'swr'
 import { ExternalLink, Sparkles } from 'lucide-react'
+import { api } from '@/lib/api'
+import { usePanelCut } from '@/lib/panel-cut'
+import { OlderVersionBar } from '@/components/editorial/older-version-bar'
 import { useReviewStore } from '@/stores/review-store'
 import { frameToSeconds, timecode } from '@/lib/cue-sheet'
-import { shotSeconds, statusStyle, useVfx } from '@/lib/vfx'
+import { shotSeconds, statusStyle, useVfx, type VfxList } from '@/lib/vfx'
 import { ImportAafButton, TrackPicker } from '@/components/editorial/edit-import-controls'
 import { VfxThumb } from '@/components/editorial/vfx-thumb'
 import { cn } from '@/lib/utils'
@@ -19,21 +24,55 @@ export function VfxPanel({
   assetId,
   projectId,
   versionId,
+  versionNumber,
   canEdit,
+  onShowVersion,
 }: {
   assetId: string
   projectId: string
   versionId: string | undefined
+  /** The version loaded in the viewer (fork). */
+  versionNumber?: number | null
   canEdit: boolean
+  /** Put the viewer on this version (fork): Go to current. */
+  onShowVersion?: (versionId: string) => void
 }) {
-  const { list, mutate, isLoading } = useVfx(assetId)
+  const { list: liveList, mutate, isLoading } = useVfx(assetId)
   const tcBase = useReviewStore((s) => s.tcBase)
   const playheadTime = useReviewStore((s) => s.playheadTime)
   const seekTo = useReviewStore((s) => s.seekTo)
+  const liveImp = liveList?.import ?? null
+  // The cut that goes with the version in the viewer (fork).
+  const which = usePanelCut(projectId, assetId, versionId, liveImp)
+  const olderId = which.mode === 'older' ? which.cut.id : null
+  const { data: olderList } = useSWR<VfxList>(olderId ? `/edit-history/${olderId}/vfx` : null, (k: string) => api.get<VfxList>(k))
+  const list = olderId ? olderList : liveList
   const imp = list?.import ?? null
   const refresh = () => void mutate()
+  const toCurrent = liveImp?.version_id && onShowVersion ? () => onShowVersion(liveImp.version_id!) : undefined
 
-  if (isLoading && !list) return <p className="px-4 py-6 text-sm text-text-tertiary">Loading…</p>
+  if ((isLoading && !liveList) || which.mode === 'loading' || (olderId && !olderList)) {
+    return <p className="px-4 py-6 text-sm text-text-tertiary">Loading…</p>
+  }
+
+  // An older video with no AAF of its own (fork).
+  if (which.mode === 'none') {
+    return (
+      <div className="flex flex-col items-center gap-3 px-6 py-10 text-center">
+        <Sparkles className="h-6 w-6 text-text-tertiary" />
+        <p className="text-sm text-text-secondary">No AAF for v{versionNumber ?? '?'}.</p>
+        <p className="text-xs text-text-tertiary">Import the AAF it was exported with to see its shots.</p>
+        {canEdit && versionId && (
+          <ImportAafButton assetId={assetId} hasImport versionId={versionId} label={`Import v${versionNumber ?? ''}'s AAF`} onDone={refresh} />
+        )}
+        {toCurrent && (
+          <button type="button" onClick={toCurrent} className="text-xs text-accent hover:underline">
+            Go to current (v{liveImp?.version_number})
+          </button>
+        )}
+      </div>
+    )
+  }
 
   if (!imp) {
     return (
@@ -50,23 +89,19 @@ export function VfxPanel({
 
   // The shots are placed on the AAF's own video (fork): on a newer video
   // stacked without its AAF, they'd point at the wrong frames.
-  if (imp.version_id && versionId && versionId !== imp.version_id) {
-    const newer = imp.newer_video_without_aaf && versionId === imp.newest_version_id
+  if (which.mode === 'newer') {
     return (
       <div className="flex flex-col items-center gap-3 px-6 py-10 text-center">
         <Sparkles className="h-6 w-6 text-text-tertiary" />
-        <p className="text-sm text-text-secondary">
-          {newer ? `v${imp.newest_version_number} has no AAF yet.` : `The VFX list goes with v${imp.version_number}.`}
-        </p>
+        <p className="text-sm text-text-secondary">v{imp.newest_version_number} has no AAF yet.</p>
         <p className="text-xs text-text-tertiary">
-          {newer
-            ? `Import its AAF to see its shots. Until then, the VFX tracker shows v${imp.version_number}, the newest cut with an AAF.`
-            : `Switch to v${imp.version_number} to see its shots on its picture.`}
+          Import its AAF to see its shots. Until then, the VFX tracker shows v{imp.version_number}, the newest cut with an AAF.
         </p>
-        {newer && canEdit && <ImportAafButton assetId={assetId} hasImport onDone={refresh} />}
+        {canEdit && <ImportAafButton assetId={assetId} hasImport onDone={refresh} />}
       </div>
     )
   }
+  const older = which.mode === 'older' ? which.cut : null
 
   const fps = imp.fps || 24
   const shots = list!.shots.filter((s) => !s.hidden)
@@ -77,16 +112,23 @@ export function VfxPanel({
           {shots.length} shot{shots.length === 1 ? '' : 's'} · {imp.file_name}
         </p>
         <Link
-          href={`/projects/${projectId}/assets/${assetId}/vfx`}
+          href={`/projects/${projectId}/assets/${assetId}/vfx${older ? `?cut=${older.id}` : ''}`}
           className="inline-flex items-center gap-1 text-xs text-accent hover:underline"
         >
           Full list <ExternalLink className="h-3 w-3" />
         </Link>
       </div>
+      {older && <OlderVersionBar number={versionNumber ?? older.version_number} liveNumber={liveImp?.version_number} onCurrent={toCurrent} />}
       {canEdit && (
         <div className="flex flex-wrap items-center gap-2 px-4 pb-3">
-          <ImportAafButton assetId={assetId} hasImport onDone={refresh} />
-          <TrackPicker assetId={assetId} imp={imp} onDone={refresh} />
+          {older ? (
+            <ImportAafButton assetId={assetId} hasImport versionId={versionId} label="Import this cut's AAF again" onDone={refresh} />
+          ) : (
+            <>
+              <ImportAafButton assetId={assetId} hasImport onDone={refresh} />
+              <TrackPicker assetId={assetId} imp={imp} onDone={refresh} />
+            </>
+          )}
         </div>
       )}
       {shots.length === 0 && (

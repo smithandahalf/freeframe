@@ -2,6 +2,7 @@
  * The ADR list (fork): lines to re-record, marked on the cut. See
  * apps/api/routers/adr.py.
  */
+import type { CutInfo } from '@/lib/edit-history'
 import useSWR from 'swr'
 import { api } from '@/lib/api'
 
@@ -33,6 +34,11 @@ export interface AdrList {
   reasons: string[]
   statuses: string[]
   priorities: string[]
+  /** Set on an older cut's view (fork): read only. */
+  cut?: CutInfo
+  /** Lines whose picture that older cut doesn't have. */
+  not_in_cut?: number
+  read_only?: boolean
 }
 
 export type AdrEdit = Partial<Omit<AdrLine, 'id'>>
@@ -49,8 +55,13 @@ export const STATUS_LABEL: Record<string, { label: string; className: string }> 
 }
 export const PRIORITY_LABEL: Record<string, string> = { high: 'High', normal: 'Normal', low: 'Low' }
 
-export function useAdr(assetId: string) {
-  const { data, mutate, isLoading, error } = useSWR<AdrList>(`/assets/${assetId}/adr`, (k: string) => api.get<AdrList>(k))
+export function useAdr(assetId: string, cutId?: string | null) {
+  // An older cut of the video (fork): today's lines where their picture is
+  // in it, read only.
+  const { data, mutate, isLoading, error } = useSWR<AdrList>(
+    `/assets/${assetId}/adr${cutId ? `?cut=${cutId}` : ''}`,
+    (k: string) => api.get<AdrList>(k),
+  )
   return { list: data, mutate, isLoading, error }
 }
 

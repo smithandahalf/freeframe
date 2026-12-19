@@ -26,6 +26,8 @@ import { useSourceBase } from '@/lib/vfx'
 import { originOf, type ZoomOrigin } from '@/lib/zoom-origin'
 import { ShotPreview } from '@/components/editorial/shot-preview'
 import { VfxThumb } from '@/components/editorial/vfx-thumb'
+import { CutPicker, OlderCutBanner, useLiveCutRedirect } from '@/components/editorial/cut-history'
+import { useSearchParams } from 'next/navigation'
 import { MarkPlayer, type MarkPlayerHandle, type Marks } from '@/components/editorial/mark-player'
 import { useToolKeys } from '@/hooks/use-tool-keys'
 import { AvidMarkersButton } from '@/components/editorial/avid-markers-button'
@@ -46,14 +48,17 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
   )
   const { data: members } = useSWR<Member[]>(`/projects/${projectId}/members`, (k: string) => api.get<Member[]>(k))
   const role = effectiveProjectRole(members?.find((m) => m.user_id === user?.id)?.role, isSuperAdmin) ?? 'viewer'
-  const canEdit = role === 'owner' || role === 'editor'
+  // An older cut (fork, ?cut=): the lines placed on its picture, view only.
+  const cutId = useSearchParams().get('cut')
+  useLiveCutRedirect(projectId, cutId, 'adr')
+  const canEdit = (role === 'owner' || role === 'editor') && !cutId
   // Columns in the order they were dragged into (fork).
   const ADR_COLS = ['number', 'in', 'out', 'dur', 'character', 'actor', 'line', 'reason', 'scene', 'status', 'priority', 'notes']
   const colOrder = useColumnOrder('ff:adr-columns')
   const adrCols = colOrder.ordered(ADR_COLS)
   const colDrag = (k: string) => reorderProps(k, (from, to, side) => colOrder.move(ADR_COLS, from, to, side))
-  const { list, mutate, isLoading } = useAdr(assetId)
-  const versionId = asset?.latest_version?.id
+  const { list, mutate, isLoading } = useAdr(assetId, cutId)
+  const versionId = cutId ? list?.cut?.version_id ?? undefined : asset?.latest_version?.id
   const source = useSourceBase(assetId, versionId, null)
   // The Avid sequence's timecode (fork): the picture's sync against its AAF
   // taken off, as the viewer shows it (same request as useSourceBase).
@@ -186,6 +191,7 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
           <CutBadge projectId={projectId} assetId={assetId} name={asset?.name} href={`/projects/${projectId}/assets/${assetId}`} from={`/projects/${projectId}/assets/${assetId}/adr`} />
           <span className="truncate text-sm text-text-tertiary">{lines.length} line{lines.length === 1 ? '' : 's'}</span>
           <span className="flex-1" />
+          <CutPicker projectId={projectId} assetId={assetId} page="adr" selected={cutId} />
           <InfoTip label="About this tool">Mark In and Out on the cut (I / O, or drag on the bar with Shift) and add a line for each piece of dialogue to replace. Lines follow the picture when the cut changes. Enter adds the marked line.</InfoTip>
           <ToolbarMenu label="Share & export" icon={<Share2 className="h-3.5 w-3.5" />}>
             {canEdit && <ShareAsLink projectId={projectId} assetId={assetId} cutName={asset?.name} tab="include_adr" extra={{ allow_cut: true }} />}
@@ -194,6 +200,16 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
           </ToolbarMenu>
         </div>
 
+        {cutId && list?.cut && (
+          <div className="mb-3">
+            <OlderCutBanner cut={list.cut} currentHref={`/projects/${projectId}/assets/${assetId}/adr`} />
+            {(list.not_in_cut ?? 0) > 0 && (
+              <p className="mt-1.5 text-xs text-text-tertiary">
+                Today&apos;s lines, where their picture is in this cut. {list.not_in_cut} line{list.not_in_cut === 1 ? '' : 's'} on picture this cut doesn&apos;t have {list.not_in_cut === 1 ? "isn't" : "aren't"} shown.
+              </p>
+            )}
+          </div>
+        )}
         <MarkPlayer
           ref={player}
           assetId={assetId}
