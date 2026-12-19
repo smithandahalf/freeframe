@@ -5,7 +5,9 @@
 import * as React from 'react'
 import Link from 'next/link'
 import useSWR from 'swr'
-import { ArrowLeft, Download, Library, Plus, Search, Trash2 } from 'lucide-react'
+import { ArrowLeft, Download, Library, Music, Plus, Search, Trash2 } from 'lucide-react'
+import { MusicBulkAdd, type BulkTarget } from '@/components/editorial/music-bulk-add'
+import { putFile, titleFromFile } from '@/lib/music-match'
 import { api, ApiError } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 
@@ -72,6 +74,25 @@ export default function MusicLibraryPage() {
     }
   }
 
+  // Many files at once (fork): each to its music by name, or new music.
+  const [bulkOpen, setBulkOpen] = React.useState(false)
+  const bulkTargets: BulkTarget[] = (Array.isArray(data) ? data : [])
+    .map((r) => ({ id: r.id, label: r.title || r.source_name, names: [r.source_name], has: { temp: r.files?.temp?.name, master: r.files?.master?.name } }))
+    .sort((a, b) => a.label.localeCompare(b.label))
+  const uploadMusic = async (id: string | null, f: File, slot: 'temp' | 'master', onProgress: (p: number) => void) => {
+    let entry = id
+    if (!entry) {
+      const made = await api.post<Entry>('/me/music-library', { source_name: f.name, title: titleFromFile(f.name) })
+      entry = made.id
+    }
+    const start = await api.post<{ upload_url: string; key: string }>('/me/music-library/files/upload', {
+      file_name: f.name,
+      content_type: f.type || 'application/octet-stream',
+      file_size: f.size,
+    })
+    await putFile(start.upload_url, f, onProgress)
+    await api.put(`/me/music-library/${entry}/file`, { slot, key: start.key, name: f.name, size: f.size, type: f.type })
+  }
   const add = async () => {
     const title = window.prompt('Title of the music')
     if (!title?.trim()) return
@@ -92,15 +113,27 @@ export default function MusicLibraryPage() {
             <ArrowLeft className="h-4 w-4" /> My workspace
           </Link>
           <div className="flex-1" />
+          <Button variant="secondary" size="sm" onClick={() => setBulkOpen(true)} title="Drop many tracks: each finds its music by name, or is added as new music">
+            <Music className="mr-1.5 h-3.5 w-3.5" /> Add music files
+          </Button>
           <Button size="sm" onClick={() => void add()}>
             <Plus className="mr-1.5 h-3.5 w-3.5" /> Add music
           </Button>
+          <MusicBulkAdd
+            open={bulkOpen}
+            onOpenChange={setBulkOpen}
+            targets={bulkTargets}
+            allowNew
+            upload={uploadMusic}
+            onDone={() => void mutate()}
+            where="your library"
+          />
         </div>
         <h1 className="flex items-center gap-2 text-lg font-semibold text-text-primary">
           <Library className="h-5 w-5 text-violet-300" /> My music library
         </h1>
         <p className="mt-0.5 max-w-3xl text-sm text-text-tertiary">
-          Music details and files you keep once and reuse. A temp or master uploaded to a cue sheet is kept here with its music. In a
+          Music details and files you keep once and reuse. A temp or master uploaded to a cue sheet is kept here with its music. Add music files takes a whole folder of tracks at once. In a
           project&apos;s cue sheet, <span className="text-text-secondary">Music library › Fill from my library</span> fills empty details and files by name or
           title, and <span className="text-text-secondary">Save to my library</span> keeps a film&apos;s details and files here.
         </p>
