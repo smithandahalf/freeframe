@@ -7,6 +7,8 @@ import useSWR from 'swr'
 import { api } from '@/lib/api'
 import { useUploadStore } from '@/stores/upload-store'
 import { assetNameFor, uploadMimeFor } from '@/lib/upload-media-types'
+import { ensureUploadFolders } from '@/lib/upload-drop'
+import { currentSubject } from '@/lib/upload-owner'
 
 export type DeliveryStatus = 'review' | 'notes' | 'approved' | 'final'
 
@@ -36,6 +38,8 @@ export interface Delivery {
   handles: number | null
   checks: DeliveryCheck[]
   created_at: string | null
+  /** The folders it's in, inside VFX deliveries ("" at the top). */
+  folder: string
 }
 
 export interface DeliveryList {
@@ -116,13 +120,28 @@ export function splitDeliveryFiles(files: File[]): { ok: { file: File; mime: str
   return { ok, skipped }
 }
 
-/** Upload comps into the deliveries folder (made the first time). */
-export async function uploadDeliveries(projectId: string, projectName: string | undefined, files: File[]) {
-  const { ok, skipped } = splitDeliveryFiles(files)
+/** A comp to upload, and the folders it was in (from a dropped folder down). */
+export interface DeliveryItem {
+  file: File
+  dirs: string[]
+}
+
+/** Upload comps into the deliveries folder (made the first time), each into
+ *  the folders it came in: a vendor's delivery folder, with its date or
+ *  version folders inside, stays sorted that way. */
+export async function uploadDeliveries(projectId: string, projectName: string | undefined, items: DeliveryItem[]) {
+  const dirsOf = new Map(items.map((x) => [x.file, x.dirs]))
+  const { ok, skipped } = splitDeliveryFiles(items.map((x) => x.file))
   if (!ok.length) return { started: 0, skipped }
   const { folder_id } = await api.post<{ folder_id: string }>(`/projects/${projectId}/vfx-deliveries/folder`, {})
+  const paths = ok.map(({ file }) => dirsOf.get(file) ?? []).filter((d) => d.length > 0)
+  const made = paths.length ? await ensureUploadFolders(projectId, folder_id, paths, currentSubject() ?? '') : new Map<string, string | null>()
+  const folderOf = (file: File) => {
+    const d = dirsOf.get(file) ?? []
+    return (d.length ? made.get(JSON.stringify(d)) : null) ?? folder_id
+  }
   const ids = useUploadStore.getState().startUploads(
-    ok.map(({ file, mime }) => ({ file, assetName: assetNameFor(file.name), folderId: folder_id, mimeType: mime })),
+    ok.map(({ file, mime }) => ({ file, assetName: assetNameFor(file.name), folderId: folderOf(file), mimeType: mime })),
     projectId,
     projectName,
     folder_id,

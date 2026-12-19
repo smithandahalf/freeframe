@@ -692,8 +692,10 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
             </div>
 
             {/* ── Preview and looks ── */}
-            <div className="space-y-4 print:hidden lg:sticky lg:top-4 lg:self-start">
-              <div className={cn(panel, 'overflow-hidden')}>
+            {/* On wide screens the preview stays put and Looks scrolls on its
+                own (fork), however long the credits on the left. */}
+            <div className="space-y-4 print:hidden lg:sticky lg:top-4 lg:flex lg:max-h-[calc(100dvh-6rem)] lg:flex-col lg:self-start">
+              <div className={cn(panel, 'shrink-0 overflow-hidden')}>
                 <ReferenceCompare reference={previewLook?.reference ?? null}>
                   <CardPreview
                     look={previewLook ?? lookFor(shown, previewSection, previewItem)}
@@ -738,7 +740,7 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
                 />
               </div>
 
-              <div className={cn(panel, 'px-3 py-3')}>
+              <div className={cn(panel, 'px-3 py-3 lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain')}>
                 <div className="mb-2 flex items-center gap-2">
                   <Palette className="h-4 w-4 text-text-tertiary" />
                   <span className="flex-1 text-sm font-medium text-text-primary">Looks</span>
@@ -1077,9 +1079,9 @@ function ReferenceCompare({ reference, children }: { reference: string | null; c
   )
 }
 
-const FONTS_IN_MOVIES = 'https://fontsinmovies.com/'
+const ART_OF_THE_TITLE = 'https://www.artofthetitle.com/'
 
-/** Looks from a reference page: browse Fonts in Movies (fork; Fonts In Use
+/** Looks from a reference page: browse Art of the Title (fork; Fonts In Use
  *  and any page about a film's titles work too), open one you like, paste
  *  its link. */
 function Inspire({ busy, onAsk }: { busy: boolean; onAsk: (url: string) => void }) {
@@ -1088,7 +1090,7 @@ function Inspire({ busy, onAsk }: { busy: boolean; onAsk: (url: string) => void 
     <div className="mt-3 rounded-lg border border-white/10 p-2.5">
       <div className="flex items-center gap-2 text-xs">
         <span className="flex-1 font-medium text-text-secondary">Inspiration</span>
-        <a href={FONTS_IN_MOVIES} target="_blank" rel="noreferrer" className="text-accent hover:underline">Browse Fonts in Movies ↗</a>
+        <a href={ART_OF_THE_TITLE} target="_blank" rel="noreferrer" className="text-accent hover:underline">Browse Art of the Title ↗</a>
       </div>
       <form
         className="mt-1.5 flex items-center gap-1.5"
@@ -1100,7 +1102,7 @@ function Inspire({ busy, onAsk }: { busy: boolean; onAsk: (url: string) => void 
         <input
           value={url}
           onChange={(e) => setUrl(e.target.value)}
-          placeholder="Paste a Fonts in Movies or Fonts In Use page (or any page about a film's titles)"
+          placeholder="Paste an Art of the Title page (or Fonts In Use, or any page about a film's titles)"
           className="h-8 min-w-0 flex-1 rounded-md border border-border bg-bg-tertiary px-2 text-xs text-text-primary outline-none focus:border-accent"
         />
         <Button type="submit" size="sm" variant="secondary" disabled={busy || !/^https:\/\//.test(url.trim())}>

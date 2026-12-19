@@ -509,9 +509,10 @@ name against each other as the picture does: measure each one's height
 against the frame (size and role_size are heights in px on a 1080-line
 frame) and keep role_size / size the picture's ratio, even where the
 absolute sizes are a guess. Make the first look the closest recreation;
-the others variations on it. Pages from Fonts in Movies
-(fontsinmovies.com) and Fonts In Use (fontsinuse.com) both name the
-typefaces and show the titles."""
+the others variations on it. Art of the Title (artofthetitle.com) pages
+are about a film's title sequence: the designers, how it was made, often
+the typeface; where no typeface is named, judge it from the picture.
+Fonts In Use (fontsinuse.com) names the typefaces and shows the titles."""
 
 _BLOCKED_NETS = None
 

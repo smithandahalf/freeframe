@@ -53,3 +53,10 @@ def test_deliveries_route_is_there(client, auth_headers, monkeypatch):
     monkeypatch.setattr(vfx_deliveries, "require_project_role", lambda *a, **k: None)
     r = client.patch(f"/projects/{pid}/vfx-deliveries/{uuid.uuid4()}", json={"status": "bogus"}, headers=auth_headers)
     assert r.status_code == 422
+
+
+def test_folder_paths_inside_the_deliveries_folder():
+    root, vendor, day, other = uuid.uuid4(), uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    rows = [(root, None, "VFX deliveries"), (vendor, root, "Vendor A"), (day, vendor, "2026-12-19"), (other, None, "Dailies")]
+    paths = vfx_deliveries.folder_paths(rows, root)
+    assert paths == {root: "", vendor: "Vendor A", day: "Vendor A/2026-12-19"}
