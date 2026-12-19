@@ -263,7 +263,11 @@ export function ShotPreview({
         return
       }
       const { first, last, f } = bounds()
-      const t = clock(meta.mediaTime)
+      // The frame's own time, unless it's on another clock than the
+      // element's (fork: Safari's engine fed by hls.js reported times that
+      // didn't match, and every frame looked "outside the shot", black).
+      const mt = clock(meta.mediaTime)
+      const t = Math.abs(mt - v.currentTime) > 0.5 ? v.currentTime : mt
       const ex = extraRef.current * f
       const before = t < first - ex - f / 4
       const after = t > last + ex + f / 4

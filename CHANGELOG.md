@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Double-clicking a row's edge (fork)** resets it to its usual height in the cue sheet, instead of growing it a little and opening the quick look. A click on the edge without a drag no longer changes the row.
+- **Quick looks in the Mac app sat black with frames flashing through (fork).** In Safari's engine a quick look now plays with Safari's own streaming rather than hls.js, which garbled frames there and reported frame times off the video's clock, so the black cover meant for outside the shot stayed on. The cover also only trusts a frame's time when it agrees with the video's clock.
 
 ### Added
 
