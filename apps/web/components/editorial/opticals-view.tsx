@@ -12,6 +12,7 @@
 import { CutTimeline, type TimelineFx } from '@/components/editorial/cut-timeline'
 import { byRecord, KIND_COLOR, opticalName, opticalSrc, vfxRowsOf } from '@/lib/opticals'
 import { playSection } from '@/lib/play-section'
+import { shotAt, shotsTouched } from '@/lib/shot-at'
 import { OlderCutBanner } from '@/components/editorial/cut-history'
 import * as React from 'react'
 import Link from 'next/link'
@@ -148,13 +149,39 @@ export function OpticalsView({ projectId, assetId, switcher }: { projectId: stri
       fades: pf.fades.map(([a, b, k]) => [secOf(a), secOf(b), k] as [number, number, 'in' | 'out']),
     }
   }, [imp?.picture_fx, secOf])
+  // Shots with opticals in them (fork): bold on the timeline, always.
+  const hot = React.useMemo(
+    () => shotsTouched(cutSeconds, rows.filter((o) => o.kind !== 'vfx').map((o) => [secOf(o.in), secOf(o.out)] as [number, number])),
+    [cutSeconds, rows, secOf],
+  )
+  // I and O (fork): the head or the tail (its last frame) of the row picked,
+  // or of the shot playing when none is.
+  const stretch = (): [number, number] | null => {
+    if (current !== null && rows[current]) return [secOf(rows[current].in), secOf(rows[current].out)]
+    const i = shotAt(cutSeconds, playerRef.current?.time() ?? 0)
+    if (i < 0) return null
+    return [cutSeconds[i], cutSeconds[i + 1] ?? playerRef.current?.duration() ?? cutSeconds[i] + 1]
+  }
+  const toEdge = (end: boolean) => {
+    const s = stretch()
+    if (!s) return
+    playerRef.current?.video()?.pause()
+    playerRef.current?.seek(end ? Math.max(s[0], s[1] - 1 / fps) + 0.5 / fps : s[0] + 0.5 / fps)
+  }
   useToolKeys({
     enabled: look === null,
+    markIn: () => toEdge(false),
+    markOut: () => toEdge(true),
     zoomIn: () => timelineCtl.current?.zoom(1),
     zoomOut: () => timelineCtl.current?.zoom(-1),
     zoomWhole: () => timelineCtl.current?.whole(),
     videos: () => [playerRef.current?.video()],
-    toggle: () => playerRef.current?.toggle(),
+    toggle: () => {
+      // Played on by hand (fork): the double-clicked row's outline goes; the
+      // picked row stays lit softly.
+      setFocus(null)
+      playerRef.current?.toggle()
+    },
     step: (n) => playerRef.current?.step(n),
     home: () => playerRef.current?.seek(0),
     end: () => playerRef.current?.seek(Math.max(0, (playerRef.current?.duration() ?? 0) - 0.01)),
@@ -264,7 +291,7 @@ export function OpticalsView({ projectId, assetId, switcher }: { projectId: stri
                 }))}
                 picked={current === null ? null : String(current)}
                 onPick={(id) => goTo(Number(id))}
-                action={<span className="text-[11px] text-text-tertiary max-sm:hidden">↑/↓ optical to optical · double-click a row to play it · ←/→ a frame · Space play · Enter quick look</span>}
+                action={<span className="text-[11px] text-text-tertiary max-sm:hidden">↑/↓ optical to optical · double-click a row to play it · I/O its head and tail · ←/→ a frame · Space play · Enter quick look</span>}
               />
               {/* The same chunky timeline as the Cut list (fork): every shot,
                   zoomable, with dissolves and fades. */}
@@ -279,6 +306,8 @@ export function OpticalsView({ projectId, assetId, switcher }: { projectId: stri
                 fx={timelineFx}
                 controls={timelineCtl}
                 focus={focus}
+                lit={current !== null && rows[current] ? [secOf(rows[current].in), secOf(rows[current].out)] : null}
+                hot={hot}
               />
             </div>
             <div className="flex min-h-0 flex-1 flex-col lg:w-[520px] lg:flex-none">

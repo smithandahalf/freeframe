@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Opticals timeline (fork).** Shots with opticals are drawn in a bold colour, always; the row picked is lit softly.
+- **I and O in the Cut list and Opticals (fork).** The head or the tail (its last frame) of the row picked, or of the shot playing when none is; on tracker links too.
+- **I and O in Picture changes (fork).** Each cut goes to the head or tail of the clip it's on, whatever change is picked; the picked row is let go and the clip is outlined on the change map. A stretch marked by hand still keeps them.
+- **Double-click a shot on the change map that isn't a change (fork):** it's picked and outlined, plays from its head, and I and O go to its ends.
+- **Space after a double-click (fork):** playing on drops the double-clicked row's outline on the Cut list and Opticals timeline.
+
 ### Fixed
 
 - **Picture changes called nearly every shot "Replaced" (fork).** A cut imported since titles became their own rows names clips as Avid's bin does ("28_02*"); an older cut said "28_02", and the change list took them for different shots. The * no longer counts, in picture changes, music and VFX matching, and ADR lines following the picture. Changes worked out before are worked out again.

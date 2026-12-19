@@ -72,6 +72,11 @@ type MapProps = {
   onMark?: (old: [number, number] | null, nu: [number, number] | null) => void
   /** The marked stretch let go (fork): Mark turned off. */
   onUnmark?: () => void
+  /** A double-click off any change (fork): the shot there, in each cut it
+   *  reaches, to pick and play like a change. */
+  onPickShot?: (at: { old: number | null; new: number | null }) => void
+  /** A shot picked that isn't a change (fork), record frames: outlined. */
+  shotPicked?: { old: [number, number] | null; new: [number, number] | null } | null
   /** Changes when the page wants the picked change zoomed in on (fork): a
    *  row clicked in the list, ↑/↓. */
   zoomTick?: number
@@ -97,6 +102,8 @@ function ChangeMapBody({
   onScrubEnd,
   onMark,
   onUnmark,
+  onPickShot,
+  shotPicked,
   zoomTick = 0,
   gang: gangProp,
   onGang,
@@ -424,6 +431,11 @@ function ChangeMapBody({
           if (p && !p.marking) onScrubEnd?.()
           setDragHead(null)
         }}
+        onDoubleClick={(e) => {
+          // Off any change: the shot there, picked and played (fork).
+          if (!onPickShot || (e.target as Element).closest('[data-change]')) return
+          onPickShot(framesAt(e))
+        }}
         onPointerCancel={(e) => {
           pinch.current.pts.delete(e.pointerId)
           if (pinch.current.pts.size < 2) pinch.current.d0 = null
@@ -498,6 +510,15 @@ function ChangeMapBody({
               </g>
             )
           })}
+          {/* A shot picked that isn't a change (fork). */}
+          {shotPicked?.old && inView(shotPicked.old, laneOld) && (
+            <rect x={x(shotPicked.old[0], laneOld)} y={yOld} width={Math.max(2, x(shotPicked.old[1], laneOld) - x(shotPicked.old[0], laneOld))} height={LANE}
+              fill="rgba(255,255,255,0.22)" stroke="#fff" strokeWidth={1.5} vectorEffect="non-scaling-stroke" pointerEvents="none" />
+          )}
+          {shotPicked?.new && inView(shotPicked.new, laneNew) && (
+            <rect x={x(shotPicked.new[0], laneNew)} y={yNew} width={Math.max(2, x(shotPicked.new[1], laneNew) - x(shotPicked.new[0], laneNew))} height={LANE}
+              fill="rgba(255,255,255,0.22)" stroke="#fff" strokeWidth={1.5} vectorEffect="non-scaling-stroke" pointerEvents="none" />
+          )}
           {/* The marked stretch on each cut. */}
           {marked?.old && inView(marked.old, laneOld) && (
             <rect x={x(marked.old[0], laneOld)} y={yOld - 2} width={Math.max(2, x(marked.old[1], laneOld) - x(marked.old[0], laneOld))} height={LANE + 4}

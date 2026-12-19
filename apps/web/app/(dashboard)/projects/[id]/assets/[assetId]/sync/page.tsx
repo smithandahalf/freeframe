@@ -32,6 +32,7 @@ import { MarkPlayer, type MarkPlayerHandle } from '@/components/editorial/mark-p
 import { CutTimeline, type TimelineFx } from '@/components/editorial/cut-timeline'
 import { useToolKeys } from '@/hooks/use-tool-keys'
 import { playSection } from '@/lib/play-section'
+import { shotAt } from '@/lib/shot-at'
 import { useClipInfo } from '@/lib/clip-info'
 import { ShotPreview } from '@/components/editorial/shot-preview'
 import { ImportAafButton } from '@/components/editorial/edit-import-controls'
@@ -169,10 +170,26 @@ function CutListView({ projectId, assetId, switcher }: { projectId: string; asse
     setFocus((f) => ({ a, b, key: (f?.key ?? 0) + 1 }))
     playSection(playerRef.current?.video(), (t, p) => playerRef.current?.seek(t, p), a, b)
   }
+  // I and O (fork): the head or the tail (its last frame) of the shot picked
+  // in the list, or of the one playing when none is.
+  const toEdge = (end: boolean) => {
+    const i = current ?? shotAt(cutSeconds, playerRef.current?.time() ?? 0)
+    if (i < 0 || i >= cutSeconds.length) return
+    const a = cutSeconds[i]
+    const b = cutSeconds[i + 1] ?? playerRef.current?.duration() ?? a + 1
+    playerRef.current?.video()?.pause()
+    playerRef.current?.seek(end ? Math.max(a, b - 1 / fps) + 0.5 / fps : a + 0.5 / fps)
+  }
   useToolKeys({
     enabled: look === null,
+    markIn: () => toEdge(false),
+    markOut: () => toEdge(true),
     videos: () => [playerRef.current?.video()],
-    toggle: () => playerRef.current?.toggle(),
+    toggle: () => {
+      // Played on by hand (fork): the double-clicked row's outline goes.
+      setFocus(null)
+      playerRef.current?.toggle()
+    },
     step: (n) => {
       playerRef.current?.step(n)
       followRef.current?.()
@@ -353,7 +370,7 @@ function CutListView({ projectId, assetId, switcher }: { projectId: string; asse
                   onPick={(id) => goTo(Number(id))}
                   action={
                     <span className="text-[11px] text-text-tertiary max-sm:hidden">
-                      ↑/↓ cut to cut · ←/→ a frame (into the next or previous shot) · Space play. On a cut, the new shot should be on screen.
+                      ↑/↓ cut to cut · double-click a row to play it · I/O its head and tail · ←/→ a frame (into the next or previous shot) · Space play. On a cut, the new shot should be on screen.
                     </span>
                   }
                 />

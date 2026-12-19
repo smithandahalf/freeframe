@@ -7,6 +7,7 @@
 import { CutTimeline, type TimelineFx } from '@/components/editorial/cut-timeline'
 import { KIND_COLOR, opticalName, opticalRows, opticalSrc } from '@/lib/opticals'
 import { playSection } from '@/lib/play-section'
+import { shotAt, shotsTouched } from '@/lib/shot-at'
 import type { OpticalsList, VfxPlates } from '@/lib/cue-sheet'
 import { revealIn, useHandsOn } from '@/lib/scroll-follow'
 import * as React from 'react'
@@ -204,9 +205,25 @@ export function LinkCutListTab({ token }: { token: string }) {
     for (let k = 0; k < cuts.length && cuts[k].t <= t + 1e-4; k++) i = k
     return i
   }
+  // I and O (fork): the head or the tail (its last frame) of the row picked,
+  // or of the shot playing when none is.
+  const toEdge = (end: boolean) => {
+    const cutT = cuts.map((c) => c.t)
+    let s: [number, number] | null = null
+    if (current !== null && view === 'opticals' && rows[current]) s = [tOf(rows[current].in), tOf(rows[current].out)]
+    else {
+      const i = current !== null && view === 'cuts' ? current : shotAt(cutT, player.current?.time() ?? 0)
+      if (i >= 0 && i < cutT.length) s = [cutT[i], cutT[i + 1] ?? player.current?.duration() ?? cutT[i] + 1]
+    }
+    if (!s) return
+    player.current?.video()?.pause()
+    player.current?.seek(end ? Math.max(s[0], s[1] - 1 / fps) + 0.5 / fps : s[0] + 0.5 / fps)
+  }
   const goToRef = React.useRef(goTo)
+  const edgeRef = React.useRef(toEdge)
   React.useEffect(() => {
     goToRef.current = goTo
+    edgeRef.current = toEdge
   })
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -217,7 +234,9 @@ export function LinkCutListTab({ token }: { token: string }) {
       else if (e.key === 'ArrowUp') { e.preventDefault(); goToRef.current(current === null ? 0 : current - 1) }
       else if (e.key === 'ArrowRight') { e.preventDefault(); player.current?.step(1) }
       else if (e.key === 'ArrowLeft') { e.preventDefault(); player.current?.step(-1) }
-      else if (e.key === ' ') { e.preventDefault(); player.current?.toggle() }
+      else if (e.key === ' ') { e.preventDefault(); setFocus(null); player.current?.toggle() }
+      else if (e.key === 'i' || e.key === 'I') { e.preventDefault(); edgeRef.current(false) }
+      else if (e.key === 'o' || e.key === 'O') { e.preventDefault(); edgeRef.current(true) }
       else if (e.key === '=' || e.key === '+') { e.preventDefault(); timelineCtl.current?.zoom(1) }
       else if (e.key === '-') { e.preventDefault(); timelineCtl.current?.zoom(-1) }
       else if (e.key === '\\') { e.preventDefault(); timelineCtl.current?.whole() }
@@ -233,6 +252,13 @@ export function LinkCutListTab({ token }: { token: string }) {
       fades: pf.fades.map(([a, b, k]) => [tOf(a), tOf(b), k] as [number, number, 'in' | 'out']),
     }
   }, [imp, tOf])
+  const hot = React.useMemo(
+    () =>
+      view === 'opticals'
+        ? shotsTouched(cuts.map((c) => c.t), rows.filter((o) => o.kind !== 'vfx').map((o) => [tOf(o.in), tOf(o.out)] as [number, number]))
+        : undefined,
+    [view, cuts, rows, tOf],
+  )
   const playerTime = React.useCallback(() => player.current?.time() ?? 0, [])
   const playerDuration = React.useCallback(() => player.current?.duration() ?? 0, [])
 
@@ -291,7 +317,7 @@ export function LinkCutListTab({ token }: { token: string }) {
               </span>
             )
           }}
-          action={<span className="text-[11px] text-text-tertiary max-sm:hidden">↑/↓ row to row · double-click a row to play it · ←/→ a frame · Space play · −/= zoom</span>}
+          action={<span className="text-[11px] text-text-tertiary max-sm:hidden">↑/↓ row to row · double-click a row to play it · I/O its head and tail · ←/→ a frame · Space play · −/= zoom</span>}
         />
         {/* The chunky timeline, zoomable, with dissolves and fades (fork). */}
         <CutTimeline
@@ -308,6 +334,8 @@ export function LinkCutListTab({ token }: { token: string }) {
           fx={fx}
           controls={timelineCtl}
           focus={focus}
+          lit={view === 'opticals' && current !== null && rows[current] ? [tOf(rows[current].in), tOf(rows[current].out)] : null}
+          hot={hot}
         />
       </div>
       <div className="flex min-h-0 flex-col lg:w-[460px] lg:flex-none">

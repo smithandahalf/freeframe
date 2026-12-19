@@ -267,12 +267,17 @@ export const TwinPlayer = React.forwardRef<
     /** Ganged (fork): where the same picture is in each cut. Moving one
      *  cut's bar then moves the other to the same picture. */
     gang?: Sync | null
+    /** I or O took both cuts to a clip's head or tail (fork): the clip's
+     *  stretch in each, so the page can let go of the picked change. */
+    onShot?: (ranges: { old: RecRange; new: RecRange }) => void
   }
->(function TwinPlayer({ from, to, preroll = 2, marks, onRecs, gang }, ref) {
+>(function TwinPlayer({ from, to, preroll = 2, marks, onRecs, gang, onShot }, ref) {
   const [showInfo, toggleInfo] = useClipInfo()
   const [ranges, setRanges] = React.useState<{ old: RecRange; new: RecRange }>({ old: null, new: null })
   // A picked change plays with a little either side; a marked stretch, exactly.
   const [padded, setPadded] = React.useState(true)
+  // A stretch marked by hand on the map (fork): I and O keep to it.
+  const [handMarked, setHandMarked] = React.useState(false)
   const [loop, setLoop] = React.useState(false)
   // Old, then new (fork): the earlier cut with its sound, then the later one.
   const [ab, setAb] = React.useState<null | 'old' | 'new'>(null)
@@ -392,11 +397,40 @@ export const TwinPlayer = React.forwardRef<
     if (va) va.currentTime = Math.max(0, va.currentTime + frames / (from.fps || 24))
     if (vb) vb.currentTime = Math.max(0, vb.currentTime + frames / (to.fps || 24))
   }
+  // The clip a side is on (fork): its stretch in record frames.
+  const clipOn = (s: TwinSide, v: HTMLVideoElement | null | undefined): RecRange => {
+    if (!v || !s.shots?.length) return null
+    const fps = s.fps || 24
+    const rec = Math.floor(v.currentTime * fps + 1e-6) + s.startFrame - s.frameOffset
+    let i = -1
+    for (let k = 0; k < s.shots.length && s.shots[k][0] <= rec; k++) i = k
+    if (i < 0) return null
+    const end = s.shots[i + 1]?.[0] ?? (Number.isFinite(v.duration) ? Math.floor(v.duration * fps) + s.startFrame - s.frameOffset : s.shots[i][0] + 1)
+    return { in: s.shots[i][0], out: Math.max(s.shots[i][0] + 1, end) }
+  }
+  const toEdge = (end: boolean) => {
+    play(false)
+    const [va, vb] = [a.current?.video(), b.current?.video()]
+    let r = ranges
+    if (!handMarked) {
+      const clips = { old: clipOn(from, va), new: clipOn(to, vb) }
+      if (clips.old || clips.new) {
+        r = clips
+        setRanges(clips)
+        setPadded(false)
+        onShot?.(clips)
+      }
+    }
+    const at = (s: TwinSide, x: RecRange) => secOf(s, end ? Math.max(x!.in, x!.out - 1) : x!.in) + 0.5 / (s.fps || 24)
+    if (va && r.old) va.currentTime = at(from, r.old)
+    if (vb && r.new) vb.currentTime = at(to, r.new)
+  }
   const toT = (s: TwinSide, rec: number) => Math.max(0, (rec - s.startFrame + s.frameOffset) / (s.fps || 24) - preroll)
 
   React.useImperativeHandle(ref, () => ({
     go: (oldRec, newRec, start = true, r, exact = false) => {
       setAb(null)
+      setHandMarked(false)
       if (r) {
         setRanges(r)
         setPadded(true)
@@ -410,6 +444,7 @@ export const TwinPlayer = React.forwardRef<
     },
     mark: (r) => {
       play(false)
+      setHandMarked(true)
       setRanges(r)
       setPadded(false)
       const [va, vb] = [a.current?.video(), b.current?.video()]
@@ -417,6 +452,7 @@ export const TwinPlayer = React.forwardRef<
       if (vb && r.new) vb.currentTime = secOf(to, r.new.in) + 0.5 / (to.fps || 24)
     },
     setRange: (r) => {
+      setHandMarked(false)
       setRanges(r)
       setPadded(true)
     },
@@ -450,20 +486,11 @@ export const TwinPlayer = React.forwardRef<
       for (const v of both()) v.currentTime = 0
     },
     loop: () => setLoop((l) => !l),
-    // I and O (fork): both cuts to the head or the tail (its last frame) of
-    // the picked change, or of the marked stretch.
-    markIn: () => {
-      play(false)
-      const [va, vb] = [a.current?.video(), b.current?.video()]
-      if (va && ranges.old) va.currentTime = secOf(from, ranges.old.in) + 0.5 / (from.fps || 24)
-      if (vb && ranges.new) vb.currentTime = secOf(to, ranges.new.in) + 0.5 / (to.fps || 24)
-    },
-    markOut: () => {
-      play(false)
-      const [va, vb] = [a.current?.video(), b.current?.video()]
-      if (va && ranges.old) va.currentTime = secOf(from, Math.max(ranges.old.in, ranges.old.out - 1)) + 0.5 / (from.fps || 24)
-      if (vb && ranges.new) vb.currentTime = secOf(to, Math.max(ranges.new.in, ranges.new.out - 1)) + 0.5 / (to.fps || 24)
-    },
+    // I and O (fork): each cut to the head or the tail (its last frame) of
+    // the clip it's on, whatever change is picked (that's let go), or of the
+    // stretch marked by hand on the map.
+    markIn: () => toEdge(false),
+    markOut: () => toEdge(true),
     playInOut: () => {
       if (ranges.old && ranges.new) startAb()
     },
