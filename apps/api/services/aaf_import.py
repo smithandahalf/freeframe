@@ -314,22 +314,30 @@ def resolve_source(clip, offset: int) -> dict:
     return info
 
 
-def _fill_clip(comp):
+def _fill_clip(comp, depth: int = 0):
     """The clip an effect lays over the tracks below (fork): a title or a
     crawl in an input after the first, which is the picture under it.
-    (SourceClip, offset) or None."""
-    seen = 0
-    while comp is not None and _kind(comp) == "OperationGroup" and seen < 8:
-        seen += 1
-        segs = list(comp.segments)
-        for s in segs[1:]:
-            if _kind(s) in ("ScopeReference",) or _kind(s) in GAPS:
-                continue
-            sc, off = _primary(s, 0, [], [])
-            if sc is not None and sc.mob is not None:
-                return sc, off
-        comp = segs[0] if segs else None
-    return None
+    Keys nest: a Superimpose over an AniMatte over the plate has the plate
+    two effects in. (SourceClip, offset) or None."""
+    if comp is None or depth > 12:
+        return None
+    kind = _kind(comp)
+    if kind == "Sequence":
+        parts = [c for c in comp.components if _kind(c) not in GAPS and _kind(c) != "Transition"]
+        return _fill_clip(parts[0], depth + 1) if len(parts) == 1 else None
+    if kind != "OperationGroup":
+        return None
+    segs = list(comp.segments)
+    for s in segs[1:]:
+        if _kind(s) in ("ScopeReference",) or _kind(s) in GAPS:
+            continue
+        sc, off = _primary(s, 0, [], [])
+        if sc is not None and sc.mob is not None:
+            return sc, off
+        found = _fill_clip(s, depth + 1)
+        if found is not None:
+            return found
+    return _fill_clip(segs[0], depth + 1) if segs else None
 
 
 def _unwrap(seg):

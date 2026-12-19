@@ -14,7 +14,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Optional
 
-from .aaf_import import timecode
+from .aaf_import import fx_label, timecode
 
 
 @dataclass
@@ -74,18 +74,64 @@ def under(picture: list[dict], a: int, b: int, skip: set[str], order: dict[str, 
     return out
 
 
+def _see_through(p: dict) -> bool:
+    """A clip that lets the tracks under it show: keyed or laid over them
+    (a Superimpose, an AniMatte, a PIP) or shrunk."""
+    from .turnover import LAYERING
+
+    if p.get("over"):
+        return True
+    return any(fx_label(e) in LAYERING for e in p.get("effects") or [])
+
+
+def plates_under(picture: list[dict], a: int, b: int, skip: set[str], order: dict[str, int],
+                 shot_ids: list[str]) -> list[tuple[int, int, dict]]:
+    """(from, to, clip) for each plate between record frames a and b (fork):
+    the topmost clip, looking through a VFX comp (the delivered shot, the
+    one thing that can't be pulled) and, under a see-through clip (a key,
+    a superimpose), the clips it's laid over too, top first."""
+    from .turnover import _is_comp
+
+    pieces = [p for p in picture if p["track"] not in skip and p["out"] > a and p["in"] < b
+              and not _is_comp(p, shot_ids)]
+    if not pieces:
+        return []
+    edges = sorted({a, b, *(max(a, p["in"]) for p in pieces), *(min(b, p["out"]) for p in pieces)})
+    out: list[tuple[int, int, dict]] = []
+    last: dict[int, int] = {}  # id(clip) -> its index in out, to extend
+    for x, y in zip(edges, edges[1:]):
+        live = sorted((p for p in pieces if p["in"] <= x < p["out"]), key=lambda p: -order.get(p["track"], -1))
+        seen = []
+        for p in live:
+            seen.append(p)
+            if not _see_through(p):
+                break
+        for p in seen:
+            i = last.get(id(p))
+            if i is not None and out[i][1] == x:
+                out[i] = (out[i][0], y, p)
+            else:
+                last[id(p)] = len(out)
+                out.append((x, y, p))
+    return out
+
+
 def build_pulls(shots: list[dict], picture: list[dict], tracks: list[dict], vfx_tracks: list[str],
                 default_handles: int) -> list[PullEvent]:
     order = _track_order(tracks)
     skip = set(vfx_tracks)
+    ids = [str(s.get("shot_id") or "").upper() for s in shots if s.get("shot_id")]
     events: list[PullEvent] = []
     for s in shots:
         a, b = int(s["record_in"]), int(s["record_out"])
         h = default_handles if s.get("handles") is None else int(s["handles"])
-        parts = under(picture, a, b, skip, order)
+        parts = plates_under(picture, a, b, skip, order, ids)
+        first = min((x for x, _, _ in parts), default=a)
+        end = max((y for _, y, _ in parts), default=b)
         for n, (x, y, p) in enumerate(parts):
-            head = h if n == 0 else 0
-            tail = h if n == len(parts) - 1 else 0
+            # Handles at the head and tail of what's used (every plate there).
+            head = h if x == first else 0
+            tail = h if y == end else 0
             # 0.0: an effect changes the speed by an amount the AAF didn't say.
             speed = 1.0 if p.get("speed") is None else float(p["speed"])
             src = p.get("src")

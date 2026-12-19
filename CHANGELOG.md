@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **VFX pulls see keyed plates and look through comps (fork).** A plate inside a key (a Superimpose over an AniMatte over the clip, as in DDD_029_050) wasn't read from the AAF, so the shot had no source information and no pull. Such plates are now read, and a shot's pull takes every plate seen through a see-through layer (a key, a superimpose, a PIP), as plates A, B, C, top first. The vendor's comp cut in on top (named for the shot, or with "comp" in its name) is looked through, since it can't be pulled. Import the AAF again for the cut to pick this up.
+
 ### Added
 
 - **Add music files, many at once (fork).** In the cue sheet and in My music library, **Add music files** takes a whole folder of the composer's tracks and needle drops, the same files brought into Avid. Each finds its music by name (file extensions, the timecode Avid adds to a subclip, track numbers and punctuation aside), with "Same name" or "Close" against each match to check or change before uploading, as temps (the default) or masters. In the library, a file that matches nothing can be added as new music. Uploads to a cue sheet are kept in the library too, and the library now matches a project's music by these same rules.
