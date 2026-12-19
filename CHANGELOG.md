@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Timeline scrolls freely (fork).** In the Cut list and Opticals (and wherever the cut timeline is), a zoomed timeline you scroll by hand stays where you put it: it no longer snaps back to the selected row or a paused playhead. It follows the playhead again when you play or jump somewhere.
+- **Titles: Looks scrolls on its own (fork).** On wide screens the preview stays in view and the Looks panel scrolls within itself, however long the credits are.
+- **Titles: Inspiration points at Art of the Title (fork).** Paste an Art of the Title page; looks are made from what it says about the sequence and from its still.
+
 ### Fixed
 
 - **VFX pulls see keyed plates and look through comps (fork).** A plate inside a key (a Superimpose over an AniMatte over the clip, as in DDD_029_050) wasn't read from the AAF, so the shot had no source information and no pull. Such plates are now read, and a shot's pull takes every plate seen through a see-through layer (a key, a superimpose, a PIP), as plates A, B, C, top first. The vendor's comp cut in on top (named for the shot, or with "comp" in its name) is looked through, since it can't be pulled. Import the AAF again for the cut to pick this up.
