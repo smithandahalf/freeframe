@@ -469,8 +469,14 @@ def _changes_or_raise(db: Session, snap: Optional[EditImportSnapshot], kind: str
 _SYNC: dict = {}
 
 
+#: Bumped when the matching changes (fork), so picture edits kept on the
+#: cuts are worked out again: 2, Avid's * on a clip name no longer makes it
+#: a different clip.
+SYNC_VERSION = "2"
+
+
 def _sync_stamp(prev: EditImportSnapshot, snap: EditImportSnapshot) -> str:
-    return "|".join(str(getattr(x, "imported_at", None) or x.created_at) for x in (prev, snap))
+    return SYNC_VERSION + "|" + "|".join(str(getattr(x, "imported_at", None) or x.created_at) for x in (prev, snap))
 
 
 def _sync_between(db: Session, prev: EditImportSnapshot, snap: EditImportSnapshot, keep: bool = True) -> Optional[list]:

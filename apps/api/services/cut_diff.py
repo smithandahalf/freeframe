@@ -22,6 +22,8 @@ track) has no clip, so what's below is what's seen.
 """
 from __future__ import annotations
 
+import re
+
 from .vfx_pulls import under
 
 #: Effects that let a lower track show through the top clip: a title or a
@@ -36,8 +38,16 @@ def see_through(p: dict) -> bool:
     return any(any(w in str(e).lower() for w in SEE_THROUGH) for e in p.get("effects") or [])
 
 
+def _name(v: str) -> str:
+    """A clip's name as both cuts would give it (fork): Avid marks some clips
+    with a * ("28_02*", "23_01* SER"), and since cuts are read by the name they
+    have in the bin, a newer import says "28_02*" where an older one said
+    "28_02". Same clip."""
+    return " ".join((v or "").replace("*", " ").split()).lower()
+
+
 def _key(p: dict) -> str:
-    return f"{(p.get('tape') or p.get('file') or '').strip().lower()}|{(p.get('clip') or '').strip().lower()}"
+    return f"{(p.get('tape') or p.get('file') or '').strip().lower()}|{_name(p.get('clip') or '')}"
 
 
 def visible(picture: list[dict], tracks: list[dict]) -> list[dict]:
