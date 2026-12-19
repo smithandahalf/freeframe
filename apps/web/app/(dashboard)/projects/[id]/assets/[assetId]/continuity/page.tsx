@@ -118,7 +118,7 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
     try {
       await api.patch(`/assets/${assetId}/continuity/rows`, { key: row.key, ...change })
       // Matched to a scene on the scene list (fork): show what the list has.
-      if (change.scene_ref !== undefined) void mutate()
+      if (change.scene_ref !== undefined || change.this_cut_only !== undefined) void mutate()
     } catch (err) {
       setError(err instanceof ApiError ? err.detail : "Couldn't save that")
       void mutate()

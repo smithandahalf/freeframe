@@ -88,6 +88,9 @@ def _body(db: Session, asset: Asset, doc: Optional[ContinuityDoc]) -> dict:
     rows = []
     for r in (doc.rows if doc else []) or []:
         e = dict(edits.get(r["key"], {}))
+        # Which of the summary and story day are this cut's own (fork); the
+        # rest show from the scene list, for every cut.
+        own = [f for f in ("summary", "story_day") if e.get(f)]
         si = r.get("script_index")
         ref = e.get("scene_ref")
         src: dict = {}
@@ -102,6 +105,7 @@ def _body(db: Session, asset: Asset, doc: Optional[ContinuityDoc]) -> dict:
                 e[f] = src.get(f) or e["ref_" + f]
         e.pop("ref_number", None)
         e.pop("ref_heading", None)
+        e["_own"] = own
         p = was.get(r["key"])
         rows.append({**{k: v for k, v in r.items() if k != "text"}, "edit": e,
                      "was": ({"status": p["status"], "start": p.get("start")} if p else ({"status": None} if prev else None))})
