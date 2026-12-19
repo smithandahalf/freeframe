@@ -857,15 +857,22 @@ function LinkDesigner({ token, state, canEdit, joined, onApplied }: {
           </select>
           <button type="button" onClick={() => addLook({ ...look, id: Math.random().toString(36).slice(2, 12), name: `${look.name} copy` })} className="rounded-md bg-bg-tertiary px-2 py-1.5 text-xs text-text-secondary hover:bg-bg-hover">Copy</button>
           <button type="button" onClick={() => addLook(randomLook())} className="rounded-md bg-bg-tertiary px-2 py-1.5 text-xs text-text-secondary hover:bg-bg-hover">Shuffle</button>
+          <button
+            type="button"
+            disabled={doc.looks.length < 2}
+            onClick={() => {
+              if (doc.looks.length < 2) return
+              setDoc((d) => ({ ...d, looks: d.looks.filter((l) => l.id !== look.id) }))
+              setLookId(doc.looks.find((l) => l.id !== look.id)!.id)
+            }}
+            className="rounded-md bg-bg-tertiary px-2 py-1.5 text-xs text-text-secondary hover:bg-bg-hover hover:text-status-error disabled:opacity-40"
+          >
+            Delete
+          </button>
         </div>
         <LookEditor
           look={look}
           onChange={setLook}
-          onDelete={() => {
-            if (doc.looks.length < 2) return
-            setDoc((d) => ({ ...d, looks: d.looks.filter((l) => l.id !== look.id) }))
-            setLookId(doc.looks.find((l) => l.id !== look.id)!.id)
-          }}
           onUseForCrawl={() => setDoc((d) => ({ ...d, crawl: { ...d.crawl, look: look.id } }))}
           isCrawl={doc.crawl.look === look.id}
         />

@@ -20,6 +20,7 @@ import { newToOld, oldToNew } from '@/lib/gang'
 import { useToolKeys } from '@/hooks/use-tool-keys'
 import { isSideways, useNoBackSwipe } from '@/lib/no-back-swipe'
 import { ZoomSlider } from '@/components/editorial/zoom-slider'
+import { ChevronDown } from 'lucide-react'
 
 const COLOR: Record<DiffKind, string> = {
   added: '#34d399',
@@ -86,6 +87,28 @@ type MapProps = {
 }
 
 /** Nothing to draw without the cuts' spans (an older server). */
+const FOLD_KEY = 'ff:change-map-folded'
+
+/** Whether the change map is folded away (fork), remembered on this browser. */
+function useFolded(): [boolean, (v: boolean) => void] {
+  const [folded, set] = React.useState(() => {
+    try {
+      return typeof window !== 'undefined' && window.localStorage.getItem(FOLD_KEY) === '1'
+    } catch {
+      return false
+    }
+  })
+  const change = (v: boolean) => {
+    set(v)
+    try {
+      window.localStorage.setItem(FOLD_KEY, v ? '1' : '0')
+    } catch {
+      // A private window: folded for now only.
+    }
+  }
+  return [folded, change]
+}
+
 export function ChangeMap(props: MapProps) {
   if (!props.data.map) return null
   return <ChangeMapBody {...props} />
@@ -117,13 +140,15 @@ function ChangeMapBody({
   const wheelAcc = React.useRef(0)
   const wrapRef = React.useRef<HTMLDivElement>(null)
   const wheelRef = React.useRef<(e: WheelEvent) => void>(() => {})
+  // Folded away (fork): just its title, with an arrow to open it again.
+  const [folded, setFolded] = useFolded()
   React.useEffect(() => {
     const el = wrapRef.current
     if (!el) return
     const on = (e: WheelEvent) => wheelRef.current(e)
     el.addEventListener('wheel', on, { passive: false })
     return () => el.removeEventListener('wheel', on)
-  }, [])
+  }, [folded])
   // Ganged (fork): moving one cut moves the other to the same picture, by
   // the shots the two share. Off: each lane moves its own cut.
   const [gangOwn, setGangOwn] = React.useState(true)
@@ -316,10 +341,24 @@ function ChangeMapBody({
         strokeWidth={1} vectorEffect="non-scaling-stroke" pointerEvents="none" />
     )
   }
+  const fold = (
+    <button
+      type="button"
+      onClick={() => setFolded(!folded)}
+      aria-expanded={!folded}
+      className="inline-flex items-center gap-1 font-medium text-text-secondary hover:text-text-primary"
+      title={folded ? 'Show the change map' : 'Fold the change map away'}
+    >
+      <ChevronDown className={cn('h-3.5 w-3.5 transition-transform', folded && '-rotate-90')} /> Change map
+    </button>
+  )
+  if (folded) {
+    return <div className="mt-2 rounded-xl border border-border bg-bg-secondary px-3 py-1.5 text-[11px] print:hidden">{fold}</div>
+  }
   return (
     <div className="mt-2 rounded-xl border border-border bg-bg-secondary px-3 pb-2 pt-1.5 print:hidden">
       <div className="mb-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-text-tertiary">
-        <span className="font-medium text-text-secondary">Change map</span>
+        {fold}
         {onScrub && <span className="max-sm:hidden">{onMark ? 'drag to scrub · Shift-drag to mark a stretch' : 'drag along it to scrub'}</span>}
         {(Object.keys(COLOR) as DiffKind[]).map((k) => (
           <span key={k} className="inline-flex items-center gap-1">

@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Right-click menus (fork).** On a music cue sheet row: Preview, Hear the music on its own, Add music files, Copy title, Copy the AAF's name, Hide or show this cue, Hide all uses of this music (the row's ⋯ has the same). On a VFX tracker row: Preview, Review newest comp, Deliveries, Status, Copy shot ID (with timecodes), Hide this one, Hide everywhere it's cut in. On a title look: Try on this card, Use for the section, Use for end crawl, Duplicate, Delete look. Right-click in a text field keeps the browser's own menu.
+
+### Changed
+
+- **Titles: a look's delete is at the top of Looks (fork),** next to Shuffle, instead of below Inspiration and Suggest.
+- **The change map folds away (fork).** An arrow by its title hides or shows it, remembered on this browser.
+
 ### Fixed
 
 - **VFX pulls see keyed plates and look through comps (fork).** A plate inside a key (a Superimpose over an AniMatte over the clip, as in DDD_029_050) wasn't read from the AAF, so the shot had no source information and no pull. Such plates are now read, and a shot's pull takes every plate seen through a see-through layer (a key, a superimpose, a PIP), as plates A, B, C, top first. The vendor's comp cut in on top (named for the shot, or with "comp" in its name) is looked through, since it can't be pulled. Import the AAF again for the cut to pick this up.
