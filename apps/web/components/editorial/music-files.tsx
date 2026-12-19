@@ -12,6 +12,7 @@ import * as Popover from '@radix-ui/react-popover'
 import { Download, ExternalLink, Link2, Pause, Play, Plus, Trash2, Upload } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import { cn } from '@/lib/utils'
+import { putFile } from '@/lib/music-match'
 
 export type MusicSlot = 'temp' | 'master'
 export interface MusicFile {
@@ -129,17 +130,7 @@ function Slot({
         content_type: f.type || 'application/octet-stream',
         file_size: f.size,
       })
-      await new Promise<void>((resolve, reject) => {
-        const x = new XMLHttpRequest()
-        x.open('PUT', start.upload_url)
-        x.setRequestHeader('Content-Type', f.type || 'application/octet-stream')
-        x.upload.onprogress = (e) => {
-          if (e.lengthComputable) setBusy(`${Math.round((e.loaded / e.total) * 100)}%`)
-        }
-        x.onload = () => (x.status < 300 ? resolve() : reject(new Error(String(x.status))))
-        x.onerror = () => reject(new Error('network'))
-        x.send(f)
-      })
+      await putFile(start.upload_url, f, (p) => setBusy(`${Math.round(p * 100)}%`))
       await api.put(`/assets/${assetId}/cue-sheet/music-file`, {
         source_name: source,
         slot,

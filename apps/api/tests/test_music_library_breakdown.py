@@ -116,3 +116,40 @@ def test_filling_from_the_library_brings_its_files_where_the_project_has_none():
                       files={"temp": {"name": "mine.wav", "key": "k0"}})
     assert ml._copy_files(src, lib) == 1
     assert src.files["temp"]["key"] == "k0" and src.files["master"]["key"] == "k2"
+
+
+def test_music_key_matches_files_to_the_aafs_names():
+    from apps.api.routers.music_library import music_key
+
+    assert music_key("Love is in the air 05_04_49_04.wav") == music_key("Love is in the air.wav")
+    assert music_key("Randy Newman - The Sunglasses") == music_key("Randy Newman - The Sunglasses.mp3")
+    assert music_key("10 - Jerskin Fendrix - Paris _ Poor Things (OST)") == music_key("10 - Jerskin Fendrix - Paris | Poor Things (OST).m4a")
+    assert music_key("DDD theme try1.wav") != music_key("DDD theme warm.wav")
+
+
+def test_library_file_is_kept_with_its_history(monkeypatch):
+    import uuid as _uuid
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from apps.api.models.editorial import MusicSource
+    from apps.api.routers import music_library as ml
+
+    ws = SimpleNamespace(id=_uuid.uuid4())
+    m = MusicSource(id=_uuid.uuid4(), project_id=ws.id, source_name="Theme.wav", title="Theme", composer="", publisher="",
+                    pro="", license_status="", notes="",
+                    files={"temp": {"slot": "temp", "name": "old.wav", "key": f"music-files/{ws.id}/a/old.wav"}})
+    monkeypatch.setattr(ml, "_library", lambda *a, **k: ws)
+    db = MagicMock()
+    db.query.return_value.filter.return_value.first.return_value = m
+    user = SimpleNamespace(id=_uuid.uuid4(), name="Mike", email="m@x")
+    out = ml.set_library_file(m.id, ml.LibraryFileSet(slot="temp", key=f"music-files/{ws.id}/b/new.wav", name="new.wav"),
+                              db=db, current_user=user)
+    assert m.files["temp"]["name"] == "new.wav"
+    assert m.files["history"][0]["name"] == "old.wav"
+    assert out["files"]
+    import pytest
+    from fastapi import HTTPException
+
+    with pytest.raises(HTTPException):
+        ml.set_library_file(m.id, ml.LibraryFileSet(slot="temp", key="music-files/other/x.wav"), db=db, current_user=user)

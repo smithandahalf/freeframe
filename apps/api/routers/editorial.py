@@ -2518,6 +2518,30 @@ class MusicFileSet(BaseModel):
     type: str = Field("", max_length=200)
 
 
+def with_music_file(files: Optional[dict], body, user) -> dict:
+    """A piece of music's files with `body`'s file (or link) as its temp or
+    master; the one it replaces goes into the history (fork)."""
+    files = dict(files or {})
+    old = files.get(body.slot)
+    history = list(files.get("history") or [])
+    if isinstance(old, dict):
+        history.append({**old, "slot": body.slot})
+    name = body.name or (body.key or body.url or "").rstrip("/").rsplit("/", 1)[-1]
+    files[body.slot] = {"slot": body.slot, "name": name[:300], "key": body.key, "url": body.url,
+                        "size": body.size, "type": body.type, "at": datetime.now(timezone.utc).isoformat(),
+                        "by": getattr(user, "name", "") or getattr(user, "email", "") or ""}
+    files["history"] = history[-50:]
+    return files
+
+
+def music_upload_key(project_id, file_name: str) -> str:
+    """Where a temp or master is uploaded to (fork)."""
+    import re as _re
+
+    safe = _re.sub(r"[^A-Za-z0-9._-]+", "_", file_name or "music").strip("._") or "music"
+    return f"music-files/{project_id}/{uuid.uuid4()}/{safe}"
+
+
 def _music_source(db: Session, asset: Asset, source_name: str) -> MusicSource:
     src = _sources_for(db, asset.project_id, {source_name}).get(source_name)
     if src is None:
@@ -2537,12 +2561,9 @@ def start_music_file(
     """Somewhere to upload a piece of music's temp or master (fork): the
     browser puts the file there, then sets it with PUT music-file."""
     asset = _asset(db, asset_id, current_user, editor=True)
-    import re as _re
-
     from ..services import s3_service
 
-    safe = _re.sub(r"[^A-Za-z0-9._-]+", "_", body.file_name or "music").strip("._") or "music"
-    key = f"music-files/{asset.project_id}/{uuid.uuid4()}/{safe}"
+    key = music_upload_key(asset.project_id, body.file_name)
     return {"upload_url": s3_service.generate_presigned_put_url(key, content_type=body.content_type, expires_in=3600),
             "key": key}
 
@@ -2564,16 +2585,7 @@ def set_music_file(
     if body.url and not body.url.lower().startswith(("https://", "http://")):
         raise HTTPException(status_code=400, detail="Links start with https://")
     src = _music_source(db, asset, body.source_name)
-    files = dict(getattr(src, "files", None) or {})
-    old = files.get(body.slot)
-    history = list(files.get("history") or [])
-    if isinstance(old, dict):
-        history.append({**old, "slot": body.slot})
-    name = body.name or (body.key or body.url or "").rstrip("/").rsplit("/", 1)[-1]
-    files[body.slot] = {"slot": body.slot, "name": name[:300], "key": body.key, "url": body.url,
-                        "size": body.size, "type": body.type, "at": datetime.now(timezone.utc).isoformat(),
-                        "by": getattr(current_user, "name", "") or getattr(current_user, "email", "") or ""}
-    files["history"] = history[-50:]
+    files = with_music_file(getattr(src, "files", None), body, current_user)
     src.files = files
     # Kept with the music in your library too (fork), so it comes along to
     # the next project.
