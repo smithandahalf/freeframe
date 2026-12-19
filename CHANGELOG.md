@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Quick looks in the Mac app sat black with frames flashing through (fork).** In Safari's engine a quick look now plays with Safari's own streaming rather than hls.js, which garbled frames there and reported frame times off the video's clock, so the black cover meant for outside the shot stayed on. The cover also only trusts a frame's time when it agrees with the video's clock.
+
 ### Added
 
 - **Hear a cue's music on its own (fork).** With a temp (or master) uploaded, a cue's quick look has its music under the picture: the waveform of what the cut plays, each piece where it plays, with the level drawn over it, and **Hear: Cut sound / Music / Music, no fades**. Music plays the file in step with the picture, with the cut's fades, clip gain and Avid's keyframed volume; Music, no fades plays it flat. M switches; it's remembered from cue to cue. Temp plays unless there's only a master.
