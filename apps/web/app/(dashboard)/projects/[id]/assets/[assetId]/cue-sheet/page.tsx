@@ -16,8 +16,8 @@ import { useSearchParams } from 'next/navigation'
 import { ChangeBadge, ChangesSummary, ComparePicker, CutPicker, NewerVideoBanner, OlderCutBanner, passesChange, useLiveCutRedirect, UsePairPicker, type ChangeFilter } from '@/components/editorial/cut-history'
 import { changeFor } from '@/lib/edit-history'
 import useSWR from 'swr'
-import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
-import { AlertTriangle, Download, Eye, EyeOff, FileUp, MoreHorizontal, Music, Play, Printer, ScanLine, Share2 } from 'lucide-react'
+import { AlertTriangle, Copy, Download, Eye, EyeOff, FileUp, Headphones, MoreHorizontal, Music, Play, Printer, ScanLine, Share2 } from 'lucide-react'
+import { ContextMenuArea, DotsMenu, keepFieldMenu, MenuAction as ItemAction, MenuSeparator } from '@/components/shared/item-menu'
 import { api, ApiError } from '@/lib/api'
 import { effectiveProjectRole } from '@/lib/project-role'
 import { useAuthStore } from '@/stores/auth-store'
@@ -115,6 +115,34 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Couldn't save that change")
     }
+  }
+
+  // A cue's menu, on right-click and from its ⋯ (fork).
+  const cueMenu = (c: Cue, i: number) => {
+    const copy = (text: string) => void navigator.clipboard?.writeText(text).catch(() => {})
+    return (
+      <>
+        <ItemAction icon={Play} onSelect={() => { setPicked(c.id); openPreview(i) }}>Preview</ItemAction>
+        {!cutId && (c.files?.temp || c.files?.master) && (
+          <ItemAction icon={Headphones} onSelect={() => listenTo(c)}>Hear the music on its own</ItemAction>
+        )}
+        {canEdit && <ItemAction icon={Music} onSelect={() => setBulkOpen(true)}>Add music files…</ItemAction>}
+        <MenuSeparator />
+        <ItemAction icon={Copy} immediate onSelect={() => copy(c.title || c.source_name)}>Copy title</ItemAction>
+        <ItemAction icon={Copy} immediate onSelect={() => copy(c.source_name)}>Copy the AAF’s name</ItemAction>
+        {canEdit && (
+          <>
+            <MenuSeparator />
+            {c.hidden ? (
+              <ItemAction icon={Eye} onSelect={() => void save(c, { hidden: false })}>Show this cue</ItemAction>
+            ) : (
+              <ItemAction icon={EyeOff} onSelect={() => void save(c, { hidden: true })}>Hide this cue</ItemAction>
+            )}
+            <ItemAction icon={EyeOff} onSelect={() => void setMusicHidden(c.source_name, true)}>Hide all uses of this music</ItemAction>
+          </>
+        )}
+      </>
+    )
   }
 
   const setMusicHidden = async (source: string, hidden: boolean) => {
@@ -381,7 +409,9 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
               <tbody>
                 {cues.map((c, i) => (
                   <React.Fragment key={c.id}>
+                  <ContextMenuArea items={cueMenu(c, i)}>
                   <tr
+                    onContextMenuCapture={keepFieldMenu}
                     style={rowH.get(c.id) ? { height: rowH.get(c.id)! } : undefined}
                     data-cue-row={i}
                     data-collab-row={c.id}
@@ -436,39 +466,15 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
                             label={`Hear ${c.cue_number}'s music on its own`}
                           />
                         )}
-                        {canEdit && (
-                          <DropdownMenu.Root>
-                            <DropdownMenu.Trigger asChild>
-                              <button
-                                type="button"
-                                aria-label={`${c.cue_number} menu`}
-                                className="inline-flex h-7 w-7 items-center justify-center rounded-md text-text-tertiary hover:bg-bg-hover hover:text-text-primary"
-                              >
-                                <MoreHorizontal className="h-3.5 w-3.5" />
-                              </button>
-                            </DropdownMenu.Trigger>
-                            <DropdownMenu.Portal>
-                              <DropdownMenu.Content
-                                align="end"
-                                sideOffset={4}
-                                className="z-50 min-w-[240px] rounded-xl border border-white/10 bg-[#1a1a1f] p-1 text-sm shadow-2xl"
-                              >
-                                <DropdownMenu.Item
-                                  onSelect={() => save(c, { hidden: true })}
-                                  className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-text-primary outline-none data-[highlighted]:bg-white/5"
-                                >
-                                  <EyeOff className="h-4 w-4 text-text-tertiary" /> Hide this cue
-                                </DropdownMenu.Item>
-                                <DropdownMenu.Item
-                                  onSelect={() => setMusicHidden(c.source_name, true)}
-                                  className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-text-primary outline-none data-[highlighted]:bg-white/5"
-                                >
-                                  <EyeOff className="h-4 w-4 text-text-tertiary" /> Hide all uses of this music
-                                </DropdownMenu.Item>
-                              </DropdownMenu.Content>
-                            </DropdownMenu.Portal>
-                          </DropdownMenu.Root>
-                        )}
+                        <DotsMenu items={cueMenu(c, i)}>
+                          <button
+                            type="button"
+                            aria-label={`${c.cue_number} menu`}
+                            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-text-tertiary hover:bg-bg-hover hover:text-text-primary"
+                          >
+                            <MoreHorizontal className="h-3.5 w-3.5" />
+                          </button>
+                        </DotsMenu>
                       </div>
                     </td>
                     {(() => {
@@ -551,6 +557,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
                       return <RowHeight.Provider value={rowH.get(c.id)}>{cueCols.map((k) => cells[k])}</RowHeight.Provider>
                     })()}
                   </tr>
+                  </ContextMenuArea>
                   {listen?.id === c.id && (
                     <tr className="print:hidden">
                       <td colSpan={cueCols.length + 1} className="px-3 pb-3 pt-1">

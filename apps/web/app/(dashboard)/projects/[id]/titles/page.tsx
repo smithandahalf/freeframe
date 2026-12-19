@@ -17,8 +17,9 @@ import * as Popover from '@radix-ui/react-popover'
 import * as Dialog from '@radix-ui/react-dialog'
 import {
   AlertTriangle, ArrowDown, ArrowLeft, ArrowUp, Check, ChevronDown, Download, Film, History, Loader2, Palette,
-  Play, Plus, Printer, Redo2, RotateCcw, Save, Shuffle, Sparkles, Trash2, Undo2, Wand2, X,
+  Play, Plus, Printer, Redo2, RotateCcw, Save, Shuffle, Sparkles, Trash2, Undo2, Wand2, X, Copy, Eye, ScrollText, Layers,
 } from 'lucide-react'
+import { ContextMenuArea, MenuAction, MenuSeparator } from '@/components/shared/item-menu'
 import { api, ApiError } from '@/lib/api'
 import { effectiveProjectRole } from '@/lib/project-role'
 import { useAuthStore } from '@/stores/auth-store'
@@ -288,6 +289,19 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
   const addLooks = (looks: Look[]) => {
     change((d) => ({ ...d, looks: [...d.looks, ...looks] }))
     if (looks[0]) setLookId(looks[0].id)
+  }
+  /** A look gone; the sections and cards that used it go back to the default. */
+  const deleteLook = (id: string) => {
+    change((d) => ({
+      ...d,
+      looks: d.looks.filter((l) => l.id !== id),
+      sections: d.sections.map((s) => ({
+        ...s,
+        look: s.look === id ? null : s.look,
+        items: s.items.map((i) => (i.look === id ? { ...i, look: null } : i)),
+      })),
+    }))
+    if (lookId === id) setLookId(null)
   }
 
   // ── AI ──
@@ -756,18 +770,56 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
                       <Shuffle className="h-3 w-3" /> Shuffle
                     </button>
                   )}
+                  {canEdit && editingLook && shown.looks.some((l) => l.id === editingLook.id) && (
+                    <button
+                      type="button"
+                      onClick={() => deleteLook(editingLook.id)}
+                      title={`Delete ${editingLook.name} (undo brings it back)`}
+                      aria-label={`Delete ${editingLook.name}`}
+                      className="rounded p-0.5 text-text-tertiary hover:bg-bg-hover hover:text-status-error"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {shown.looks.map((l) => (
-                    <button
+                    <ContextMenuArea
                       key={l.id}
-                      type="button"
-                      onClick={() => setLookId(l.id)}
-                      style={{ fontFamily: `"${l.font}"` }}
-                      className={cn('rounded-full px-3 py-1 text-xs', editingLook?.id === l.id ? 'bg-accent text-text-inverse' : 'bg-bg-tertiary text-text-secondary hover:bg-bg-hover')}
+                      items={
+                        <>
+                          <MenuAction icon={Eye} onSelect={() => setLookId(l.id)}>Try on this card</MenuAction>
+                          {canEdit && previewSection && (
+                            <MenuAction icon={Layers} onSelect={() => setSection(previewSection.id, { look: l.id })}>
+                              Use for {previewSection.name || 'this section'}
+                            </MenuAction>
+                          )}
+                          {canEdit && (
+                            <MenuAction icon={ScrollText} onSelect={() => change((d) => ({ ...d, crawl: { ...d.crawl, look: l.id } }))}>
+                              Use for end crawl
+                            </MenuAction>
+                          )}
+                          {canEdit && (
+                            <MenuAction icon={Copy} onSelect={() => addLooks([{ ...l, id: newId(), name: `${l.name} copy` }])}>Duplicate</MenuAction>
+                          )}
+                          {canEdit && (
+                            <>
+                              <MenuSeparator />
+                              <MenuAction icon={Trash2} danger onSelect={() => deleteLook(l.id)}>Delete look</MenuAction>
+                            </>
+                          )}
+                        </>
+                      }
                     >
-                      {l.name}
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => setLookId(l.id)}
+                        style={{ fontFamily: `"${l.font}"` }}
+                        className={cn('rounded-full px-3 py-1 text-xs', editingLook?.id === l.id ? 'bg-accent text-text-inverse' : 'bg-bg-tertiary text-text-secondary hover:bg-bg-hover')}
+                      >
+                        {l.name}
+                      </button>
+                    </ContextMenuArea>
                   ))}
                   {shown.looks.length === 0 && <p className="text-xs text-text-tertiary">No looks yet: cards use a clean centred default.</p>}
                 </div>
@@ -799,18 +851,6 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
                   <LookEditor
                     look={editingLook}
                     onChange={(p) => setLook(editingLook.id, p)}
-                    onDelete={() => {
-                      change((d) => ({
-                        ...d,
-                        looks: d.looks.filter((l) => l.id !== editingLook.id),
-                        sections: d.sections.map((s) => ({
-                          ...s,
-                          look: s.look === editingLook.id ? null : s.look,
-                          items: s.items.map((i) => (i.look === editingLook.id ? { ...i, look: null } : i)),
-                        })),
-                      }))
-                      setLookId(null)
-                    }}
                     onUseForCrawl={() => change((d) => ({ ...d, crawl: { ...d.crawl, look: editingLook.id } }))}
                     isCrawl={crawlLook(shown).id === editingLook.id}
                   />
