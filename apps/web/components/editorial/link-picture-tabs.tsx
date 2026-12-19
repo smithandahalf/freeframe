@@ -5,7 +5,8 @@
  * same players and list as the project's own pages, fed from the link.
  */
 import { CutTimeline, type TimelineFx } from '@/components/editorial/cut-timeline'
-import { KIND_COLOR, opticalRows } from '@/lib/opticals'
+import { KIND_COLOR, opticalName, opticalRows, opticalSrc } from '@/lib/opticals'
+import { playSection } from '@/lib/play-section'
 import type { OpticalsList, VfxPlates } from '@/lib/cue-sheet'
 import { revealIn, useHandsOn } from '@/lib/scroll-follow'
 import * as React from 'react'
@@ -181,11 +182,22 @@ export function LinkCutListTab({ token }: { token: string }) {
   )
   const rows = React.useMemo(() => (imp ? opticalRows(imp.opticals?.rows ?? [], imp.vfx_plates ?? []) : []), [imp])
   const list = view === 'cuts' ? cuts.map((c) => c.t) : rows.map((o) => tOf(o.in))
+  const [focus, setFocus] = React.useState<{ a: number; b: number; key: number } | null>(null)
   const goTo = (i: number) => {
     if (i < 0 || i >= list.length) return
     setCurrent(i)
+    setFocus(null)
     player.current?.seek(list[i] + 0.5 / fps)
     requestAnimationFrame(() => revealIn(listRef.current, listRef.current?.querySelector(`[data-cut-row="${i}"]`)))
+  }
+  // Double-click a row (fork): the timeline zooms to it, lit, and it plays.
+  const playRow = (i: number) => {
+    if (i < 0 || i >= list.length) return
+    goTo(i)
+    const a = view === 'cuts' ? cuts[i].t : tOf(rows[i].in)
+    const b = view === 'cuts' ? cuts[i + 1]?.t ?? a + 4 : tOf(rows[i].out)
+    setFocus((f) => ({ a, b, key: (f?.key ?? 0) + 1 }))
+    playSection(player.current?.video(), (t, p) => player.current?.seek(t, p), a, b)
   }
   const at = (t: number) => {
     let i = -1
@@ -279,7 +291,7 @@ export function LinkCutListTab({ token }: { token: string }) {
               </span>
             )
           }}
-          action={<span className="text-[11px] text-text-tertiary max-sm:hidden">↑/↓ row to row · ←/→ a frame · Space play · −/= zoom</span>}
+          action={<span className="text-[11px] text-text-tertiary max-sm:hidden">↑/↓ row to row · double-click a row to play it · ←/→ a frame · Space play · −/= zoom</span>}
         />
         {/* The chunky timeline, zoomable, with dissolves and fades (fork). */}
         <CutTimeline
@@ -295,6 +307,7 @@ export function LinkCutListTab({ token }: { token: string }) {
           duration={playerDuration}
           fx={fx}
           controls={timelineCtl}
+          focus={focus}
         />
       </div>
       <div className="flex min-h-0 flex-col lg:w-[460px] lg:flex-none">
@@ -330,8 +343,9 @@ export function LinkCutListTab({ token }: { token: string }) {
                   type="button"
                   data-cut-row={i}
                   onClick={() => goTo(i)}
+                  onDoubleClick={() => playRow(i)}
                   className={cn(
-                    'flex w-full items-center gap-3 border-b border-border px-3 py-1.5 text-left text-sm last:border-b-0',
+                    'flex w-full select-none items-center gap-3 border-b border-border px-3 py-1.5 text-left text-sm last:border-b-0',
                     current === i ? 'bg-accent-muted' : 'hover:bg-bg-hover',
                   )}
                 >
@@ -349,8 +363,9 @@ export function LinkCutListTab({ token }: { token: string }) {
                     type="button"
                     data-cut-row={i}
                     onClick={() => goTo(i)}
+                    onDoubleClick={() => playRow(i)}
                     className={cn(
-                      'flex w-full items-start gap-3 border-b border-border px-3 py-1.5 text-left text-sm last:border-b-0',
+                      'flex w-full select-none items-start gap-3 border-b border-border px-3 py-1.5 text-left text-sm last:border-b-0',
                       current === i ? 'bg-accent-muted' : 'hover:bg-bg-hover',
                     )}
                   >
@@ -360,9 +375,10 @@ export function LinkCutListTab({ token }: { token: string }) {
                         <span className="font-mono text-xs text-text-primary">{timecode(o.in, fps)}</span>
                         {o.kind !== 'vfx' && <span className="text-[11px] text-text-tertiary">{o.track}</span>}
                         <span className="text-[11px] text-text-tertiary">{o.out - o.in}f</span>
-                        <span className={cn('min-w-0 flex-1 truncate text-xs', o.kind === 'vfx' ? 'font-semibold text-fuchsia-200' : 'text-text-secondary')}>
-                          {o.clip || (o.kind === 'effect' ? 'On the tracks below' : '')}
+                        <span className={cn('min-w-0 flex-1 truncate text-xs', o.kind === 'vfx' ? 'font-semibold text-fuchsia-200' : 'text-text-secondary', !o.clip && 'italic')}>
+                          {opticalName(o)}
                         </span>
+                        {opticalSrc(o, fps) && <span className="shrink-0 font-mono text-[11px] text-text-tertiary">{opticalSrc(o, fps)}</span>}
                       </span>
                       <span className={cn('mt-1 flex gap-1', o.kind === 'vfx' ? 'flex-col items-start' : 'flex-wrap')}>
                         {o.fx.map((f, k) => (

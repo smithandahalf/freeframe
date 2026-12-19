@@ -243,6 +243,10 @@ export interface Optical {
   kind: 'clip' | 'transition' | 'effect' | 'vfx'
   clip: string
   fx: OpticalFx[]
+  /** Its clip's source timecode at its first frame, in frames (fork). */
+  src?: number | null
+  src_fps?: number | null
+  tape?: string
 }
 
 export interface OpticalsList {

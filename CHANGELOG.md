@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Opticals list only lists what's seen (fork).** A clip or effect under a clip that fills the frame on a higher track is left out; a VFX comp doesn't count as covering (with it muted, the clips under it show), and comps are always listed. A muted title's fades aren't opticals any more (also on import). Rows that start together go from the highest track down, a VFX shot first. An effect on an empty stretch of track reads **Filler**.
+- **Double-click a row to play it (fork).** In the Cut list and Opticals (and on tracker links), double-clicking a row zooms the timeline to it, lights it, and plays it through once.
+- **Source timecode in the lists (fork).** With clip info on, Cut list and Opticals rows show the clip's source timecode; the Opticals CSV has it too.
+
 ### Fixed
 
 - **Links made on a Tailscale or local address:** share, tracker, upload, invite and chat links, and copied project, folder and asset links, used the address you were on (e.g. the NAS's Tailscale name), which people outside can't open. They now always use the server's public address (FRONTEND_URL), and only fall back to the page's own address when that isn't set.
