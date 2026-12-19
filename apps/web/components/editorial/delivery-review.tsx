@@ -44,19 +44,12 @@ function useStream(assetId: string | undefined, versionId: string | null | undef
   return data?.url ? (data.url.startsWith('/') ? `${API_URL}${data.url}` : data.url) : null
 }
 
-/** A video element that the player hooks its stream to once it's there. */
+/** A player whose stream is hooked up once its picture is on the page: the
+ *  dialog puts it there a moment after the first render (see ShotPreview). */
 function usePlayerOn(src: string | null) {
-  const [el, setEl] = React.useState<HTMLVideoElement | null>(null)
-  const player = useVideoPlayer(el ? src : null, { detached: true, steady: true })
-  const { videoRef } = player
-  const setVideo = React.useCallback(
-    (v: HTMLVideoElement | null) => {
-      ;(videoRef as React.MutableRefObject<HTMLVideoElement | null>).current = v
-      setEl(v)
-    },
-    [videoRef],
-  )
-  return { el, setVideo }
+  const [host, setHost] = React.useState<HTMLElement | null>(null)
+  const { videoRef } = useVideoPlayer(host ? src : null, { detached: true, steady: true })
+  return { videoRef, host, setHost }
 }
 
 export function DeliveryReview({
@@ -113,6 +106,8 @@ export function DeliveryReview({
   )
   const comp = usePlayerOn(compSrc)
   const other = usePlayerOn(hasOther ? otherSrc : null)
+  const compV = comp.videoRef
+  const otherV = other.videoRef
   const otherOffset = effAgainst === 'cut' ? cutStart : 0
   const [t, setT] = React.useState(0)
 
@@ -127,26 +122,28 @@ export function DeliveryReview({
     (to: number) => {
       const { range: r, otherOffset: off } = live.current
       const x = Math.max(r[0], Math.min(r[1], to))
-      if (comp.el) comp.el.currentTime = Math.max(0, x)
-      if (other.el) other.el.currentTime = Math.max(0, x + off)
+      const c = compV.current
+      const o = otherV.current
+      if (c) c.currentTime = Math.max(0, x)
+      if (o) o.currentTime = Math.max(0, x + off)
       setT(x)
     },
-    [comp.el, other.el],
+    [compV, otherV],
   )
 
   const pause = React.useCallback(() => {
-    comp.el?.pause()
-    other.el?.pause()
+    compV.current?.pause()
+    otherV.current?.pause()
     setPlaying(false)
-  }, [comp.el, other.el])
+  }, [compV, otherV])
 
   const play = React.useCallback(() => {
     const { range: r } = live.current
     if (t >= r[1] - live.current.f1 || t < r[0]) seek(r[0])
-    void comp.el?.play().catch(() => {})
-    void other.el?.play().catch(() => {})
+    void compV.current?.play().catch(() => {})
+    void otherV.current?.play().catch(() => {})
     setPlaying(true)
-  }, [comp.el, other.el, seek, t])
+  }, [compV, otherV, seek, t])
 
   // Playing: the master clock (the cut in the cut, else the comp) leads, the
   // other picture follows within a frame and a half.
@@ -155,8 +152,8 @@ export function DeliveryReview({
     let raf = 0
     const tick = () => {
       const { mode: m, range: r, otherOffset: off, loop: lp, f1: one } = live.current
-      const lead = m === 'cut' ? other.el : comp.el
-      const follow = m === 'cut' ? comp.el : other.el
+      const lead = m === 'cut' ? otherV.current : compV.current
+      const follow = m === 'cut' ? compV.current : otherV.current
       if (lead) {
         const now = m === 'cut' ? lead.currentTime - off : lead.currentTime
         if (follow) {
@@ -178,7 +175,7 @@ export function DeliveryReview({
     }
     raf = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(raf)
-  }, [playing, comp.el, other.el, seek, pause, compLen])
+  }, [playing, compV, otherV, seek, pause, compLen])
 
   const step = (by: number) => {
     pause()
@@ -302,21 +299,22 @@ export function DeliveryReview({
                 if (mode === 'wipe' && e.buttons === 1) wipeAt(e.clientX)
               }}
             >
-              <div className={cn('relative aspect-video', stacked && 'col-start-1 row-start-1')}>
-                <video ref={other.setVideo} muted={mode !== 'cut'} playsInline className="h-full w-full object-contain" onLoadedMetadata={() => seek(t)} />
+              <div ref={other.setHost} className={cn('relative aspect-video', stacked && 'col-start-1 row-start-1')}>
+                <video ref={otherV} muted={mode !== 'cut'} playsInline className="h-full w-full object-contain" onLoadedMetadata={() => seek(t)} />
                 <Label side={mode === 'side' ? 'left' : mode === 'wipe' ? 'right' : 'none'}>{otherName}</Label>
                 {!hasOther && (
                   <div className="absolute inset-0 grid place-items-center text-xs text-white/40">Nothing to compare against</div>
                 )}
               </div>
               <div
+                ref={comp.setHost}
                 className={cn('relative aspect-video', stacked && 'col-start-1 row-start-1')}
                 style={{
                   opacity: showComp ? 1 : 0,
                   clipPath: mode === 'wipe' ? `inset(0 ${100 - wipe}% 0 0)` : undefined,
                 }}
               >
-                <video ref={comp.setVideo} muted playsInline className="h-full w-full object-contain" onLoadedMetadata={() => seek(t)} />
+                <video ref={compV} muted playsInline className="h-full w-full object-contain" onLoadedMetadata={() => seek(t)} />
                 <Label side={mode === 'side' ? 'right' : mode === 'wipe' ? 'left' : 'none'}>{versionLabel(d.version)}</Label>
               </div>
               {mode === 'wipe' && (
