@@ -1,0 +1,55 @@
+"""VFX deliveries (fork): naming, checks and approving a version."""
+import uuid
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+from apps.api.models.editorial import VfxShotInfo, VfxVersion
+from apps.api.routers import vfx_deliveries
+from apps.api.services import vfx_deliveries as vd
+from apps.api.services.tracker_log import Who
+
+KNOWN = ["DDD_023_010", "DDD_023_010A", "DDD_001_010"]
+
+
+def test_a_name_gives_its_shot_and_version():
+    assert vd.parse_name("DDD_023_010_comp_v003.mov", KNOWN) == ("DDD_023_010", 3)
+    assert vd.parse_name("DDD_023_010A_v2.mp4", KNOWN) == ("DDD_023_010A", 2)
+    assert vd.parse_name("ddd-001-010-v012_ProRes.mov", KNOWN) == ("DDD_001_010", 12)
+    assert vd.parse_name("XYZ_100_200_v1.mov", KNOWN) == ("XYZ_100_200", 1)
+    assert vd.parse_name("random.mov", KNOWN) == ("", None)
+
+
+def test_checks_length_fps_and_version_order():
+    good = vd.checks(frames=66, fps=24, cut_frames=50, handles=8, cut_fps=24, version=3, earlier=[1, 2])
+    assert all(c["ok"] for c in good)
+    bad = vd.checks(frames=50, fps=25, cut_frames=50, handles=8, cut_fps=24, version=5, earlier=[1, 2])
+    texts = " ".join(c["text"] for c in bad if c["ok"] is False)
+    assert "no handles" in texts and "25 fps" in texts and "v003, v004 missing" in texts
+    short = vd.checks(frames=60, fps=24, cut_frames=50, handles=8, cut_fps=24, version=1, earlier=[])
+    assert short[0]["ok"] is False and "6 short" in short[0]["text"]
+    dup = vd.checks(frames=None, fps=None, cut_frames=None, handles=8, cut_fps=None, version=2, earlier=[2])
+    assert any("already a v002" in c["text"] for c in dup)
+    assert any("No version" in c["text"] for c in
+               vd.checks(frames=None, fps=None, cut_frames=10, handles=8, cut_fps=24, version=None, earlier=[]))
+
+
+def test_approving_a_version_sets_the_shots_status():
+    pid = uuid.uuid4()
+    d = VfxVersion(project_id=pid, media_asset_id=uuid.uuid4(), shot_id="DDD_023_010", version=3, status="review", note="")
+    info = VfxShotInfo(project_id=pid, shot_id="DDD_023_010", status="Review")
+    db = MagicMock()
+    db.query.return_value.filter.return_value.first.return_value = info
+    vfx_deliveries.apply_delivery_edit(db, pid, d, vfx_deliveries.DeliveryEdit(status="final"), Who.member(
+        SimpleNamespace(id=uuid.uuid4(), name="Mike", email="m@x")))
+    assert d.status == "final" and info.status == "Final"
+    vfx_deliveries.apply_delivery_edit(db, pid, d, vfx_deliveries.DeliveryEdit(status="notes", note="Grain"),
+                                       Who.member(SimpleNamespace(id=uuid.uuid4(), name="Mike", email="m@x")))
+    # Notes on a version don't take the shot back.
+    assert d.status == "notes" and d.note == "Grain" and info.status == "Final"
+
+
+def test_deliveries_route_is_there(client, auth_headers, monkeypatch):
+    pid = uuid.uuid4()
+    monkeypatch.setattr(vfx_deliveries, "require_project_role", lambda *a, **k: None)
+    r = client.patch(f"/projects/{pid}/vfx-deliveries/{uuid.uuid4()}", json={"status": "bogus"}, headers=auth_headers)
+    assert r.status_code == 422
