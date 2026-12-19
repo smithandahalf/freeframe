@@ -85,3 +85,31 @@ def test_two_clips_under_one_label_are_two_plates():
     shots = [{"key": "3", "shot_id": "DDD_020", "record_in": TC(1, 0, 6), "record_out": TC(1, 0, 12), "handles": 12}]
     plates = vp.join_plates(vp.build_pulls(shots, PICTURE, TRACKS, ["VFX ID"], 8))
     assert [p.plate for p in plates] == ["A", "B", "C"]
+
+
+def test_keyed_plates_under_a_comp_are_each_pulled():
+    """DDD_029_050: the vendor's comp on top (no source to pull), over three
+    plates each superimposed on the one below. Each plate is pulled, the
+    comp isn't."""
+    tracks = [{"name": f"V{i}", "kind": "picture"} for i in range(1, 7)] + [{"name": "V7", "kind": "picture", "vfx": True}]
+    a, b = TC(1, 17, 59, 23), TC(1, 18, 2, 11)
+    clip = lambda track, name, src, over=True, fx=("Superimpose_2",): {  # noqa: E731
+        "track": track, "in": a, "out": b, "clip": name, "tape": name, "file": "", "src": src, "src_fps": 24,
+        "speed": 1.0, "effects": list(fx), "over": over}
+    picture = [
+        clip("V2", "V29F_02", TC(20, 19, 19, 11)),
+        clip("V3", "V29F_05", TC(20, 33, 36, 21)),
+        clip("V4", "V29F_04", TC(20, 30, 28, 20)),
+        clip("V6", "DDD_029_050_comp_v002_ds", 32, fx=("FlipHoriz_2", "SBlend_v2")),
+    ]
+    shots = [{"shot_id": "DDD_029_050", "record_in": a, "record_out": b, "handles": None, "key": "k"}]
+    events = vp.join_plates(vp.build_pulls(shots, picture, tracks, ["V7"], 8))
+    assert [(e.plate, e.clip) for e in events] == [("A", "V29F_04"), ("B", "V29F_05"), ("C", "V29F_02")]
+    assert all(e.src_in is not None and (e.handles_head, e.handles_tail) == (8, 8) for e in events)
+    assert events[0].src_in == TC(20, 30, 28, 20) - 8
+
+
+def test_an_opaque_clip_still_hides_whats_under_it():
+    shots = [{"shot_id": "DDD_030", "record_in": TC(1, 0, 8), "record_out": TC(1, 0, 10), "handles": 0}]
+    events = vp.build_pulls(shots, PICTURE, TRACKS, ["VFX ID"], 8)
+    assert [e.clip for e in events] == ["C003C001"]
