@@ -11,7 +11,9 @@ import { FileUp, Loader2, SlidersHorizontal } from 'lucide-react'
 import { mutate as globalMutate } from 'swr'
 import { Button } from '@/components/ui/button'
 import { api, ApiError } from '@/lib/api'
-import { chooseTracks, importAaf, type CueSheet, type EditImportSummary } from '@/lib/cue-sheet'
+import { chooseTracks, importAafInBackground, type CueSheet, type EditImportSummary } from '@/lib/cue-sheet'
+import { cancelImport, finished, forgetImport, importJob, refreshAfterImport, trackImport, type ImportJob } from '@/lib/import-jobs'
+import { followedHere } from '@/components/editorial/import-watcher'
 import { cn } from '@/lib/utils'
 
 /** The cue sheet and the VFX list both come from the import: refresh both. */
@@ -80,6 +82,71 @@ export function ImportAafButton({
   // stack has more than one.
   const [pending, setPending] = React.useState<{ file: File; versions: StackVersion[]; pick: string } | null>(null)
 
+  // The import running on the server (fork): read and saved after the
+  // upload, so the page can be left; lib/import-jobs follows it anywhere.
+  const [job, setJob] = React.useState<{ id: string; versions: StackVersion[] } | null>(null)
+  const latest = React.useRef({ onDone, hasImport })
+  React.useEffect(() => {
+    latest.current = { onDone, hasImport }
+  })
+  React.useEffect(() => {
+    if (!job) return
+    followedHere.add(job.id)
+    let stop = false
+    const poll = async () => {
+      let j: ImportJob
+      try {
+        j = await importJob(job.id)
+      } catch {
+        return
+      }
+      if (stop || !finished(j.state)) return
+      stop = true
+      forgetImport(job.id)
+      refreshAfterImport(assetId)
+      setBusy(false)
+      setJob(null)
+      if (j.state === 'failed') {
+        setError(j.error || "Couldn't read that AAF")
+        return
+      }
+      if (j.state === 'cancelled') {
+        setNote('Import cancelled.')
+        setTimeout(() => setNote(null), 5000)
+        return
+      }
+      try {
+        latest.current.onDone(await api.get<CueSheet>(`/assets/${assetId}/cue-sheet`))
+      } catch {
+        // the trackers refresh anyway
+      }
+      void globalMutate(`/assets/${assetId}/picture-sync`)
+      if (j.older) {
+        setNote(`Saved as v${j.older.version_number ?? '?'}'s AAF, an older cut. The current cut is unchanged.`)
+      } else {
+        // Let the Tracks picker open, to check which tracks are read.
+        setTimeout(() => window.dispatchEvent(new CustomEvent('ff:aaf-imported', { detail: assetId })), 300)
+        const newest = [...job.versions].sort((x, y) => y.version_number - x.version_number)[0]
+        if (latest.current.hasImport) {
+          setNote(
+            j.replaced
+              ? `Replaced the AAF for ${newest ? `v${newest.version_number}` : 'this version'}. Picture sync is being checked.`
+              : 'Added as a new cut in the history. Picture sync is being checked.',
+          )
+        }
+      }
+      setTimeout(() => setNote(null), 8000)
+    }
+    void poll()
+    const id = window.setInterval(() => void poll(), 2000)
+    return () => {
+      stop = true
+      window.clearInterval(id)
+      // Left the page: the watcher says when it's in.
+      followedHere.delete(job.id)
+    }
+  }, [job, assetId])
+
   async function send(file: File, versionId?: string, versions: StackVersion[] = []) {
     setBusy(true)
     setProgress(0)
@@ -89,42 +156,23 @@ export function ImportAafButton({
     const ctrl = new AbortController()
     abort.current = ctrl
     try {
-      const res = (await importAaf(assetId, file, versionId, {
+      const res = await importAafInBackground(assetId, file, versionId, {
         onProgress: setProgress,
         signal: ctrl.signal,
-      })) as CueSheet & {
-        replaced?: boolean
-        older?: { version_number: number | null } | null
-      }
-      onDone(res)
-      refreshEditorial(assetId)
-      void globalMutate((k) => typeof k === 'string' && k.includes('/edit-history'))
-      void globalMutate(`/assets/${assetId}/picture-sync`)
-      if (res.older) {
-        setNote(`Saved as v${res.older.version_number ?? '?'}'s AAF, an older cut. The current cut is unchanged.`)
-      } else {
-        // Let the Tracks picker open, to check which tracks are read.
-        setTimeout(() => window.dispatchEvent(new CustomEvent('ff:aaf-imported', { detail: assetId })), 300)
-        const newest = [...versions].sort((a, b) => b.version_number - a.version_number)[0]
-        if (hasImport) {
-          setNote(
-            res.replaced
-              ? `Replaced the AAF for ${newest ? `v${newest.version_number}` : 'this version'}. Picture sync is being checked.`
-              : 'Added as a new cut in the history. Picture sync is being checked.',
-          )
-        }
-      }
-      setTimeout(() => setNote(null), 8000)
+      })
+      trackImport({ job: res.job, assetId, file: file.name, at: Date.now() })
+      setProgress(1)
+      setJob({ id: res.job, versions })
     } catch (err) {
+      setBusy(false)
       if (err instanceof DOMException && err.name === 'AbortError') {
         setNote('Import cancelled.')
         setTimeout(() => setNote(null), 5000)
       } else {
-        setError(err instanceof ApiError ? err.message : "Couldn't read that AAF")
+        setError(err instanceof ApiError ? err.message : "Couldn't send that AAF")
       }
     } finally {
       abort.current = null
-      setBusy(false)
     }
   }
 
@@ -216,11 +264,16 @@ export function ImportAafButton({
               <span className="tabular-nums">{Math.round(progress * 100)}%</span>
             </>
           ) : (
-            <span>Reading the AAF…</span>
+            <span title="It's read on the server: you can leave this page, and you'll be told when it's in.">
+              Reading the AAF… <span className="text-text-tertiary">you can leave this page</span>
+            </span>
           )}
           <button
             type="button"
-            onClick={() => abort.current?.abort()}
+            onClick={() => {
+              if (job) void cancelImport(job.id).catch(() => {})
+              else abort.current?.abort()
+            }}
             className="rounded px-1.5 py-0.5 hover:bg-bg-hover hover:text-text-primary"
           >
             Cancel

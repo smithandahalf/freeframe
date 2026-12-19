@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **AAF imports run in the background (fork).** Once the AAF is uploaded, the server reads and saves it on its own: leave the page, go to another tool, close the tab. A note says when it's in (or why it failed) on whatever page you're on, and the trackers refresh. The button's Cancel still stops it before it's saved.
+
 ### Added
 
 - **Reel timecode (fork).** The music cue sheet has Reel TC in and Reel TC out columns, and the VFX tracker a Reel TC column: each reel numbered from its own hour (reel 2's first frame is 02:00:00:00), from the R1, R2… locators. In the CSV, Excel and FileMaker exports too, and in Print / PDF.

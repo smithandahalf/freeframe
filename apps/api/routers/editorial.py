@@ -19,9 +19,10 @@ import tempfile
 import re
 import uuid
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from typing import Optional
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, UploadFile, status, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func
@@ -35,7 +36,7 @@ from ..models.editorial import EditImport, EditImportSnapshot, MusicCue, MusicSo
 from ..models.project import ProjectRole
 from ..models.user import User
 from ..services import picture_sync, vfx_previews
-from ..services import aaf_import, cut_changes, cut_diff
+from ..services import aaf_import, cut_changes, cut_diff, import_jobs
 from ..services.tracker_log import Who, log_change
 from ..services.permissions import (
     require_asset_access, require_project_role, validate_asset_in_share, validate_share_link_with_session,
@@ -1026,8 +1027,12 @@ def _require_ready(db: Session, version_id: Optional[uuid.UUID]) -> None:
 async def import_aaf(
     asset_id: uuid.UUID,
     request: Request,
+    background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     version_id: Optional[uuid.UUID] = Form(None),
+    #: Read and save it after answering (fork): the answer is a job to
+    #: follow, and the page can be left while the AAF is read.
+    background: bool = Form(False),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -1061,6 +1066,11 @@ async def import_aaf(
                 if size > MAX_AAF_BYTES:
                     raise HTTPException(status_code=413, detail="That AAF is too large (200 MB at most). Export it without media.")
                 out.write(chunk)
+        if background:
+            job = import_jobs.start(asset.id, file.filename, current_user.id)
+            background_tasks.add_task(run_import_job, job, asset.id, path, target, newest, current_user.id, file.filename)
+            path = None  # the job reads it, and removes it
+            return {"job": job, "state": "queued"}
         try:
             data = aaf_import.read_aaf(path)
         except aaf_import.AafError as err:
@@ -1069,14 +1079,81 @@ async def import_aaf(
         # and effects. Not keeping it never stops the import.
         aaf_key = keep_aaf(path, asset, file.filename)
     finally:
+        if path:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+
+    # Cancelled in the browser while it was read (fork): nothing is saved.
+    if await request.is_disconnected():
+        raise HTTPException(status_code=499, detail="Import cancelled")
+    return apply_import(db, asset, data, target, newest, current_user, file.filename, aaf_key)
+
+
+def run_import_job(job: str, asset_id: uuid.UUID, path: str, target, newest, user_id: uuid.UUID, filename: Optional[str]) -> None:
+    """An import read and saved after the upload was answered (fork): its
+    state in import_jobs, for the page that started it, or any page."""
+    from ..database import SessionLocal
+
+    db = SessionLocal()
+    try:
+        import_jobs.update(job, state="reading")
+        try:
+            data = aaf_import.read_aaf(path)
+        except aaf_import.AafError as err:
+            import_jobs.update(job, state="failed", error=str(err)[:500])
+            return
+        if import_jobs.get(job).get("state") == "cancelled":
+            return
+        asset = db.query(Asset).filter(Asset.id == asset_id, Asset.deleted_at.is_(None)).first()
+        user = db.query(User).filter(User.id == user_id).first()
+        if asset is None or user is None:
+            import_jobs.update(job, state="failed", error="That cut isn't here any more")
+            return
+        import_jobs.update(job, state="saving")
+        aaf_key = keep_aaf(path, asset, filename)
+        out = apply_import(db, asset, data, target, newest, user, filename, aaf_key)
+        import_jobs.update(job, state="done", replaced=bool(out.get("replaced")), older=out.get("older"),
+                           sequence=(data.sequence_name or "")[:200])
+    except Exception as exc:  # noqa: BLE001 - said on the job, not lost
+        db.rollback()
+        import_jobs.update(job, state="failed", error=f"Couldn't import that AAF: {exc}"[:500])
+    finally:
+        db.close()
         try:
             os.unlink(path)
         except OSError:
             pass
 
-    # Cancelled in the browser while it was read (fork): nothing is saved.
-    if await request.is_disconnected():
-        raise HTTPException(status_code=499, detail="Import cancelled")
+
+@router.get("/edit-import/jobs/{job}")
+def import_job(job: str, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """Where a background import is (fork): queued, reading, saving, done or failed."""
+    st = import_jobs.get(job)
+    if not st:
+        raise HTTPException(status_code=404, detail="That import isn't known (it may have finished a while ago)")
+    _asset(db, uuid.UUID(st["asset_id"]), current_user)
+    return {"job": job, **st}
+
+
+@router.delete("/edit-import/jobs/{job}", status_code=204)
+def cancel_import_job(job: str, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """Stop a background import before it's saved (fork)."""
+    st = import_jobs.get(job)
+    if not st:
+        return
+    _asset(db, uuid.UUID(st["asset_id"]), current_user, editor=True)
+    if st.get("state") in ("queued", "reading"):
+        import_jobs.update(job, state="cancelled")
+
+
+def apply_import(db: Session, asset: Asset, data, target, newest, current_user: User, filename: Optional[str],
+                 aaf_key: Optional[str]) -> dict:
+    """Save an AAF that's been read (fork): the cut, its history entry, the
+    trackers rebuilt. Shared by the import that waits and the one that runs
+    in the background."""
+    file = SimpleNamespace(filename=filename)
     imp = db.query(EditImport).filter(EditImport.asset_id == asset.id).first()
     previous = {t["name"]: t for t in (imp.tracks if imp else [])}
     music_default = set(aaf_import.default_music_tracks(data.tracks))
