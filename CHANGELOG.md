@@ -9,10 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Reel timecode in the Cut list and Opticals (fork).** Each row shows its reel timecode under the longplay timecode, faded like the source timecode. The Cut list's clip info on the picture shows the reel timecode on its own line under the longplay timecode.
 - **Right-click menus (fork).** On a music cue sheet row: Preview, Hear the music on its own, Add music files, Copy title, Copy the AAF's name, Hide or show this cue, Hide all uses of this music (the row's ⋯ has the same). On a VFX tracker row: Preview, Review newest comp, Deliveries, Status, Copy shot ID (with timecodes), Hide this one, Hide everywhere it's cut in. On a title look: Try on this card, Use for the section, Use for end crawl, Duplicate, Delete look. Right-click in a text field keeps the browser's own menu.
-
 ### Changed
-
 - **Titles: a look's delete is at the top of Looks (fork),** next to Shuffle, instead of below Inspiration and Suggest.
 - **The change map folds away (fork).** An arrow by its title hides or shows it, remembered on this browser.
 - **Timeline scrolls freely (fork).** In the Cut list and Opticals (and wherever the cut timeline is), a zoomed timeline you scroll by hand stays where you put it: it no longer snaps back to the selected row or a paused playhead. It follows the playhead again when you play or jump somewhere.

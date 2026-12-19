@@ -37,7 +37,7 @@ import { shotAt } from '@/lib/shot-at'
 import { useClipInfo } from '@/lib/clip-info'
 import { ShotPreview } from '@/components/editorial/shot-preview'
 import { ImportAafButton } from '@/components/editorial/edit-import-controls'
-import { frameToSeconds, timecode } from '@/lib/cue-sheet'
+import { frameToSeconds, reelTimecode, timecode } from '@/lib/cue-sheet'
 import { shotSeconds, useSourceBase, useVfx, type VfxList } from '@/lib/vfx'
 import { originOf, type ZoomOrigin } from '@/lib/zoom-origin'
 import { cn } from '@/lib/utils'
@@ -360,11 +360,18 @@ function CutListView({ projectId, assetId, switcher }: { projectId: string; asse
                     if (i < 0) return null
                     const src = imp.cut_src?.[i]
                     const into = Math.floor((t - cutSeconds[i]) * fps + 1e-6)
+                    // Under the longplay timecode: the reel's, then the clip (fork).
+                    const frame = startFrames + Math.floor(t * fps + 1e-6) - offset
                     return (
-                      <span className="rounded bg-black/65 px-2 py-0.5 text-[12px] text-white">
-                        {names[i] || 'Clip'}
-                        {src ? <span className="ml-2 font-mono text-white/70">{timecode(src[0] + Math.round((into * (src[1] || fps)) / fps), Math.round(src[1] || fps))}</span> : null}
-                      </span>
+                      <>
+                        {imp.reels?.length > 0 && (
+                          <span className="rounded bg-black/65 px-2 py-0.5 font-mono text-[12px] text-white/80" title="Reel timecode">{reelTimecode(frame, imp)}</span>
+                        )}
+                        <span className="rounded bg-black/65 px-2 py-0.5 text-[12px] text-white">
+                          {names[i] || 'Clip'}
+                          {src ? <span className="ml-2 font-mono text-white/70">{timecode(src[0] + Math.round((into * (src[1] || fps)) / fps), Math.round(src[1] || fps))}</span> : null}
+                        </span>
+                      </>
                     )
                   }}
                   // Each cut runs to the next one (fork): the picked one's
@@ -438,7 +445,11 @@ function CutListView({ projectId, assetId, switcher }: { projectId: string; asse
                     className="h-10 w-[71px] shrink-0"
                   />
                 )}
-                <span className="font-mono text-xs text-text-primary">{timecode(frame, fps)}</span>
+                {/* Longplay timecode, the reel's under it (fork). */}
+                <span className="flex shrink-0 flex-col leading-tight">
+                  <span className="font-mono text-xs text-text-primary">{timecode(frame, fps)}</span>
+                  {imp.reels?.length > 0 && <span className="font-mono text-[11px] text-text-tertiary" title="Reel timecode">{reelTimecode(frame, imp)}</span>}
+                </span>
                 <span className="min-w-0 flex-1 truncate text-xs text-text-secondary" title={names[i]}>{names[i] || ''}</span>
                 {info && imp.cut_src?.[i] && (
                   <span className="shrink-0 font-mono text-[11px] text-text-tertiary" title="Source timecode">
