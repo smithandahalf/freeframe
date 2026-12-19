@@ -46,8 +46,29 @@ export function vfxRowsOf(all: Optical[], plates: VfxPlates[]): { vfxRows: Optic
   return { vfxRows, folded }
 }
 
+/** The track's number: V6 → 6. */
+const layer = (track: string) => Number(/(\d+)/.exec(track)?.[1] ?? 0)
+
+/** Record order (fork); starting together, a VFX shot first, then the
+ *  highest track down to the lowest. */
+export function byRecord(a: Optical, b: Optical): number {
+  return a.in - b.in || (a.kind === 'vfx' ? 0 : 1) - (b.kind === 'vfx' ? 0 : 1) || layer(b.track) - layer(a.track)
+}
+
+/** What a row's clip is called (fork): an effect on an empty stretch of
+ *  track is on Filler. */
+export function opticalName(o: Optical): string {
+  return o.clip || (o.kind === 'effect' ? 'Filler' : '')
+}
+
+/** A row's source timecode (fork), when it has one. */
+export function opticalSrc(o: Optical, fps: number): string | null {
+  if (o.src === null || o.src === undefined || o.kind === 'vfx') return null
+  return timecode(o.src, Math.round(o.src_fps || fps))
+}
+
 /** Effects and VFX shots in record order, each plate's optical folded in. */
 export function opticalRows(all: Optical[], plates: VfxPlates[]): Optical[] {
   const { vfxRows, folded } = vfxRowsOf(all, plates)
-  return [...all.filter((o) => !folded.has(o)), ...vfxRows].sort((a, b) => a.in - b.in || (a.kind === 'vfx' ? -1 : 1))
+  return [...all.filter((o) => !folded.has(o)), ...vfxRows].sort(byRecord)
 }

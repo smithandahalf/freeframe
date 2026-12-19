@@ -31,6 +31,7 @@ import { VfxThumb } from '@/components/editorial/vfx-thumb'
 import { MarkPlayer, type MarkPlayerHandle } from '@/components/editorial/mark-player'
 import { CutTimeline, type TimelineFx } from '@/components/editorial/cut-timeline'
 import { useToolKeys } from '@/hooks/use-tool-keys'
+import { playSection } from '@/lib/play-section'
 import { useClipInfo } from '@/lib/clip-info'
 import { ShotPreview } from '@/components/editorial/shot-preview'
 import { ImportAafButton } from '@/components/editorial/edit-import-controls'
@@ -145,9 +146,11 @@ function CutListView({ projectId, assetId, switcher }: { projectId: string; asse
   const playerTime = React.useCallback(() => playerRef.current?.time() ?? 0, [])
   const playerDuration = React.useCallback(() => playerRef.current?.duration() ?? 0, [])
   const tcOf = (t: number) => timecode(startFrames + Math.floor(t * fps + 1e-6) - offset, fps)
+  const [focus, setFocus] = React.useState<{ a: number; b: number; key: number } | null>(null)
   const goTo = (i: number) => {
     if (i < 0 || i >= cuts.length) return
     setCurrent(i)
+    setFocus(null)
     if (i >= shown) setShown(Math.ceil((i + 1) / PAGE) * PAGE)
     // Half a frame in: the cut's first frame on screen.
     playerRef.current?.seek(cutSeconds[i] + 0.5 / fps)
@@ -155,7 +158,17 @@ function CutListView({ projectId, assetId, switcher }: { projectId: string; asse
   }
   // The same keys as every tool (hooks/use-tool-keys).
   const timelineCtl = React.useRef<{ zoom: (dir: 1 | -1) => void; whole: () => void } | null>(null)
-  const [, toggleInfo] = useClipInfo()
+  const [info, toggleInfo] = useClipInfo()
+  // Double-click a row (fork): the timeline zooms to the shot, lit, and it
+  // plays through once.
+  const playRow = (i: number) => {
+    if (i < 0 || i >= cuts.length) return
+    goTo(i)
+    const a = cutSeconds[i]
+    const b = cutSeconds[i + 1] ?? a + 4
+    setFocus((f) => ({ a, b, key: (f?.key ?? 0) + 1 }))
+    playSection(playerRef.current?.video(), (t, p) => playerRef.current?.seek(t, p), a, b)
+  }
   useToolKeys({
     enabled: look === null,
     videos: () => [playerRef.current?.video()],
@@ -354,6 +367,7 @@ function CutListView({ projectId, assetId, switcher }: { projectId: string; asse
                   duration={playerDuration}
                   fx={fx}
                   controls={timelineCtl}
+                  focus={focus}
                 />
               </div>
             <div className="flex min-h-0 flex-1 flex-col lg:w-[440px] lg:flex-none">
@@ -380,8 +394,10 @@ function CutListView({ projectId, assetId, switcher }: { projectId: string; asse
                 role="button"
                 tabIndex={-1}
                 onClick={() => goTo(i)}
+                onDoubleClick={() => playRow(i)}
+                title="Double-click to zoom the timeline to it and play it"
                 className={cn(
-                  'flex w-full cursor-pointer items-center gap-3 border-b border-border px-3 py-1.5 text-left text-sm outline-none last:border-b-0 focus:outline-none focus-visible:outline-none',
+                  'flex w-full cursor-pointer select-none items-center gap-3 border-b border-border px-3 py-1.5 text-left text-sm outline-none last:border-b-0 focus:outline-none focus-visible:outline-none',
                   current === i ? 'bg-accent-muted' : 'hover:bg-bg-hover',
                 )}
               >
@@ -396,6 +412,11 @@ function CutListView({ projectId, assetId, switcher }: { projectId: string; asse
                 )}
                 <span className="font-mono text-xs text-text-primary">{timecode(frame, fps)}</span>
                 <span className="min-w-0 flex-1 truncate text-xs text-text-secondary" title={names[i]}>{names[i] || ''}</span>
+                {info && imp.cut_src?.[i] && (
+                  <span className="shrink-0 font-mono text-[11px] text-text-tertiary" title="Source timecode">
+                    {timecode(imp.cut_src[i]![0], Math.round(imp.cut_src[i]![1] || fps))}
+                  </span>
+                )}
                 <span className="hidden text-xs text-text-tertiary sm:inline">
                   {cuts[i + 1] ? `${cuts[i + 1] - frame}f` : 'last'}
                 </span>

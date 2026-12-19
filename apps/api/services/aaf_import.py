@@ -676,6 +676,21 @@ def _fx_chain(comp) -> list[dict]:
     return out
 
 
+def _shows_nothing(comp) -> bool:
+    """A gap, or a muted clip (fork): a Selector whose chosen piece is "show
+    the layer below" (Avid's muted title or clip)."""
+    k = _kind(comp)
+    if k in GAPS:
+        return True
+    if k == "Selector":
+        try:
+            sel = comp["Selected"].value
+        except Exception:  # noqa: BLE001
+            return True
+        return sel is None or _shows_nothing(sel)
+    return False
+
+
 def _transitions(data: "EditData", name: str, seq, start: int) -> None:
     """The transitions on a picture track, as opticals (fork): a dissolve,
     a Fluid Morph, a fade from or to black where one side is empty."""
@@ -690,16 +705,20 @@ def _transitions(data: "EditData", name: str, seq, start: int) -> None:
                 opname = op.operation.name if op.operation is not None else "Dissolve"
             except Exception:  # noqa: BLE001
                 op, opname = None, "Dissolve"
-            before = _kind(comps[i - 1]) if i > 0 else "Filler"
-            after = _kind(comps[i + 1]) if i + 1 < len(comps) else "Filler"
+            before_gap = i == 0 or _shows_nothing(comps[i - 1])
+            after_gap = i + 1 >= len(comps) or _shows_nothing(comps[i + 1])
+            if before_gap and after_gap:
+                # A muted title's fade (fork): nothing is seen either side.
+                pos -= length
+                continue
             label = fx_label(opname)
-            if label == "Dissolve" and before in GAPS:
+            if label == "Dissolve" and before_gap:
                 label = "Fade in"
-            elif label == "Dissolve" and after in GAPS:
+            elif label == "Dissolve" and after_gap:
                 label = "Fade out"
             clip = ""
             for nb in (comps[i + 1] if i + 1 < len(comps) else None, comps[i - 1] if i > 0 else None):
-                if nb is not None and _kind(nb) not in GAPS:
+                if nb is not None and not _shows_nothing(nb):
                     sc, _off = _primary(nb, 0, [], [])
                     if sc is not None and sc.mob is not None:
                         clip = str(getattr(sc.mob, "name", "") or "")

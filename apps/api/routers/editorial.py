@@ -712,7 +712,71 @@ def opticals_from_picture(picture: list) -> list[dict]:
     return out
 
 
-def opticals_view(opticals: list, tracks: list, limit: int = 3000, picture: Optional[list] = None) -> dict:
+def _seen_opticals(rows: list[dict], picture: list, opticals: list, tracks: list, shots: list, fps: int) -> list[dict]:
+    """The opticals that are seen (fork), each with its clip's source
+    timecode. A transition on a track with no picture of its own there (a
+    muted title's fade) isn't one. Nor is anything under a clip that fills
+    the frame on a higher track; a VFX comp doesn't count as covering, since
+    with it muted the clips under it are what shows. A comp is dropped like
+    any clip when one fills the frame over it (an old comp left under a
+    reshoot); a see-through clip over it (a resize that leaves room, a key)
+    or a gap in the cover keeps it."""
+    from ..services.conform import _layer, _src_at
+    from ..services.turnover import _is_comp, _layers_through, comp_shots
+
+    vfx_tracks = {t["name"] for t in tracks or [] if t.get("vfx")}
+    shown = {t["name"] for t in tracks or [] if t.get("kind") == "picture" and not t.get("vfx") and not t.get("muted")}
+    ids = comp_shots(shots or [], vfx_tracks)
+    fx_of = {(o.get("track"), int(o["in"])): o.get("fx") or [] for o in opticals or [] if o.get("kind") == "clip"}
+    pic = [p for p in picture or [] if (not shown or p.get("track") in shown) and int(p["out"]) > int(p["in"])]
+    own: dict = {}
+    for p in pic:
+        own.setdefault(p.get("track"), []).append((int(p["in"]), int(p["out"])))
+    for o in opticals or []:
+        if o.get("kind") in ("clip", "effect"):
+            own.setdefault(o.get("track"), []).append((int(o["in"]), int(o["out"])))
+    block = 240
+    covers: dict[int, list] = {}
+    for p in pic:
+        if p.get("over") or _is_comp(p, ids) or _layers_through(fx_of.get((p.get("track"), int(p["in"]))) or []):
+            continue
+        a, b = int(p["in"]), int(p["out"])
+        for k in range(a // block, (b - 1) // block + 1):
+            covers.setdefault(k, []).append((_layer(p.get("track") or ""), a, b))
+    at: dict = {}
+    for p in pic:
+        at.setdefault(p.get("track"), []).append(p)
+    out = []
+    for o in rows:
+        a, b = int(o["in"]), int(o["out"])
+        if b <= a:
+            b = a + 1
+        if o.get("kind") == "transition" and not any(x < b and y > a for x, y in own.get(o.get("track"), [])):
+            continue  # nothing of its own there: a muted title's fade
+        n = _layer(o.get("track") or "")
+        over = sorted({(x, y) for k in range(a // block, (b - 1) // block + 1) for (m, x, y) in covers.get(k, [])
+                       if m > n and x < b and y > a})
+        pos, seen = a, False
+        for x, y in over:
+            if x > pos:
+                seen = True
+                break
+            pos = max(pos, y)
+        if not seen and pos < b:
+            seen = True
+        if not seen:
+            continue
+        here = [p for p in at.get(o.get("track"), []) if int(p["in"]) <= a < int(p["out"])]
+        p = max(here, key=lambda p: int(p["in"]), default=None)
+        src = _src_at(p, a, fps) if p is not None else None
+        if src is not None:
+            o = {**o, "src": round(src), "src_fps": p.get("src_fps") or fps, "tape": p.get("tape") or ""}
+        out.append(o)
+    return out
+
+
+def opticals_view(opticals: list, tracks: list, limit: int = 3000, picture: Optional[list] = None,
+                  shots: Optional[list] = None, fps: int = 24) -> dict:
     """The opticals list (fork): effects and transitions on the picture
     tracks that are seen (not muted, not VFX labels), in record order. A
     reframe most clips share (the show's standard extraction) isn't an
@@ -736,7 +800,12 @@ def opticals_view(opticals: list, tracks: list, limit: int = 3000, picture: Opti
         fx = [f for f in o.get("fx") or [] if not (standard and f.get("label") == "Reframe" and (f.get("settings") or "") == standard)]
         if fx:
             out.append({**o, "fx": fx})
-    out.sort(key=lambda o: (int(o["in"]), str(o.get("track"))))
+    if picture and not names_only:
+        out = _seen_opticals(out, picture, opticals or [], tracks, shots or [], fps)
+    from ..services.conform import _layer
+
+    # Starting together: the highest track first (fork).
+    out.sort(key=lambda o: (int(o["in"]), -_layer(str(o.get("track") or "")), str(o.get("track"))))
     return {"rows": out[:limit], "standard_framing": standard or None, "standard_count": count,
             "names_only": names_only and bool(out)}
 
@@ -785,7 +854,8 @@ def _summary(imp: Optional[EditImport]) -> Optional[dict]:
         "cut_src": picture_cut_sources(getattr(imp, "picture", None) or [], imp.tracks or [], graphics=True),
         "picture_fx": picture_fx(getattr(imp, "picture", None) or [], imp.tracks or []),
         "opticals": opticals_view(getattr(imp, "opticals", None) or [], imp.tracks or [],
-                                  picture=getattr(imp, "picture", None) or []),
+                                  picture=getattr(imp, "picture", None) or [], shots=imp.shots or [],
+                                  fps=int(imp.fps or 24)),
         "vfx_plates": vfx_plates(getattr(imp, "picture", None) or [], imp.shots or [], imp.tracks or [],
                                  getattr(imp, "hidden_shots", None) or [], int(imp.fps or 24),
                                  opticals=getattr(imp, "opticals", None) or []),
@@ -1714,7 +1784,8 @@ def _snap_import(snap: EditImportSnapshot) -> dict:
         "cut_src": picture_cut_sources(getattr(snap, "picture", None) or [], snap.tracks or [], graphics=True),
         "picture_fx": picture_fx(getattr(snap, "picture", None) or [], snap.tracks or []),
         "opticals": opticals_view(getattr(snap, "opticals", None) or [], snap.tracks or [],
-                                  picture=getattr(snap, "picture", None) or []),
+                                  picture=getattr(snap, "picture", None) or [], shots=snap.shots or [],
+                                  fps=int(snap.fps or 24)),
         "vfx_plates": vfx_plates(getattr(snap, "picture", None) or [], snap.shots or [], snap.tracks or [],
                                  [], int(snap.fps or 24), opticals=getattr(snap, "opticals", None) or []),
         "file_name": snap.file_name, "sequence_name": snap.sequence_name, "fps": snap.fps,

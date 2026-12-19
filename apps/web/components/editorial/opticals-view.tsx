@@ -5,11 +5,13 @@
  * seen (resizes, 3D warps, speed changes, keys, stabilizes), every
  * transition, and effects with no clip under them, with the settings that
  * matter for the online. The show's standard reframe, shared by most
- * clips, is left out and said once. Click a row, or ↑/↓, to see it; the
- * quick look (⤢) plays it with handles.
+ * clips, is left out and said once. Click a row, or ↑/↓, to see it;
+ * double-click to zoom the timeline to it and play it; the quick look (⤢)
+ * plays it with handles.
  */
 import { CutTimeline, type TimelineFx } from '@/components/editorial/cut-timeline'
-import { KIND_COLOR, vfxRowsOf } from '@/lib/opticals'
+import { byRecord, KIND_COLOR, opticalName, opticalSrc, vfxRowsOf } from '@/lib/opticals'
+import { playSection } from '@/lib/play-section'
 import { OlderCutBanner } from '@/components/editorial/cut-history'
 import * as React from 'react'
 import Link from 'next/link'
@@ -90,9 +92,9 @@ export function OpticalsView({ projectId, assetId, switcher }: { projectId: stri
         (!label || o.fx.some((f) => f.label === label)) &&
         (!keyframedOnly || o.fx.some((f) => f.keyframed)),
     )
-    if (!plates || label || keyframedOnly) return fx
+    if (!plates || label || keyframedOnly) return [...fx].sort(byRecord)
     const shots = vfxRows.filter((v) => track === 'all' || v.fx.some((f) => f.label.startsWith(`${track} · `)))
-    return [...fx.filter((o) => !folded.has(o)), ...shots].sort((a, b) => a.in - b.in || (a.kind === 'vfx' ? -1 : 1))
+    return [...fx.filter((o) => !folded.has(o)), ...shots].sort(byRecord)
   }, [all, vfxRows, folded, plates, track, label, keyframedOnly])
 
   const secOf = React.useCallback((f: number) => (imp ? frameToSeconds(f + offset, imp, sourceBase) : 0), [imp, offset, sourceBase])
@@ -103,9 +105,11 @@ export function OpticalsView({ projectId, assetId, switcher }: { projectId: stri
   const listRef = React.useRef<HTMLDivElement>(null)
   const tcOf = (t: number) => timecode(startFrames + Math.floor(t * fps + 1e-6) - offset, fps)
 
+  const [focus, setFocus] = React.useState<{ a: number; b: number; key: number } | null>(null)
   const goTo = (i: number) => {
     if (i < 0 || i >= rows.length) return
     setCurrent(i)
+    setFocus(null)
     playerRef.current?.seek(secOf(rows[i].in) + 0.5 / fps)
     requestAnimationFrame(() => listRef.current?.querySelector(`[data-optical-row="${i}"]`)?.scrollIntoView({ block: 'nearest' }))
   }
@@ -120,7 +124,18 @@ export function OpticalsView({ projectId, assetId, switcher }: { projectId: stri
       } else goTo(current + by)
     }
   })
-  const [, toggleInfo] = useClipInfo()
+  const [info, toggleInfo] = useClipInfo()
+  // Double-click a row (fork): the timeline zooms to it, lit, and it plays
+  // through once.
+  const playRow = (i: number) => {
+    const o = rows[i]
+    if (!o) return
+    goTo(i)
+    const a = secOf(o.in)
+    const b = secOf(o.out)
+    setFocus((f) => ({ a, b, key: (f?.key ?? 0) + 1 }))
+    playSection(playerRef.current?.video(), (t, p) => playerRef.current?.seek(t, p), a, b)
+  }
   const timelineCtl = React.useRef<{ zoom: (dir: 1 | -1) => void; whole: () => void } | null>(null)
   const playerTime = React.useCallback(() => playerRef.current?.time() ?? 0, [])
   const playerDuration = React.useCallback(() => playerRef.current?.duration() ?? 0, [])
@@ -153,12 +168,12 @@ export function OpticalsView({ projectId, assetId, switcher }: { projectId: stri
   })
 
   const exportCsv = () => {
-    const head = ['#', 'Record in', 'Record out', 'Duration', 'Track', 'Clip', 'Kind', 'Effect', 'Settings', 'Keyframed']
+    const head = ['#', 'Record in', 'Record out', 'Duration', 'Track', 'Clip', 'Source in', 'Kind', 'Effect', 'Settings', 'Keyframed']
     const lines = [head.join(',')]
     rows.forEach((o, i) => {
       for (const f of o.fx) {
         lines.push(
-          [i + 1, timecode(o.in, fps), timecode(o.out, fps), o.out - o.in, o.track, o.clip, o.kind, f.label, f.settings, f.keyframed ? 'yes' : '']
+          [i + 1, timecode(o.in, fps), timecode(o.out, fps), o.out - o.in, o.track, opticalName(o), opticalSrc(o, fps) ?? '', o.kind, f.label, f.settings, f.keyframed ? 'yes' : '']
             .map(csvCell)
             .join(','),
         )
@@ -249,7 +264,7 @@ export function OpticalsView({ projectId, assetId, switcher }: { projectId: stri
                 }))}
                 picked={current === null ? null : String(current)}
                 onPick={(id) => goTo(Number(id))}
-                action={<span className="text-[11px] text-text-tertiary max-sm:hidden">↑/↓ optical to optical · ←/→ a frame · Space play · Enter quick look</span>}
+                action={<span className="text-[11px] text-text-tertiary max-sm:hidden">↑/↓ optical to optical · double-click a row to play it · ←/→ a frame · Space play · Enter quick look</span>}
               />
               {/* The same chunky timeline as the Cut list (fork): every shot,
                   zoomable, with dissolves and fades. */}
@@ -263,6 +278,7 @@ export function OpticalsView({ projectId, assetId, switcher }: { projectId: stri
                 duration={playerDuration}
                 fx={timelineFx}
                 controls={timelineCtl}
+                focus={focus}
               />
             </div>
             <div className="flex min-h-0 flex-1 flex-col lg:w-[520px] lg:flex-none">
@@ -374,8 +390,10 @@ export function OpticalsView({ projectId, assetId, switcher }: { projectId: stri
                       role="button"
                       tabIndex={-1}
                       onClick={() => goTo(i)}
+                      onDoubleClick={() => playRow(i)}
+                      title="Double-click to zoom the timeline to it and play it"
                       className={cn(
-                        'flex w-full cursor-pointer items-start gap-3 border-b border-border px-3 py-1.5 text-left text-sm outline-none last:border-b-0 focus:outline-none focus-visible:outline-none',
+                        'flex w-full cursor-pointer select-none items-start gap-3 border-b border-border px-3 py-1.5 text-left text-sm outline-none last:border-b-0 focus:outline-none focus-visible:outline-none',
                         current === i ? 'bg-accent-muted' : 'hover:bg-bg-hover',
                       )}
                     >
@@ -393,9 +411,17 @@ export function OpticalsView({ projectId, assetId, switcher }: { projectId: stri
                           <span className="font-mono text-xs text-text-primary">{timecode(o.in, fps)}</span>
                           {o.kind !== 'vfx' && <span className="text-[11px] text-text-tertiary">{o.track}</span>}
                           <span className="text-[11px] text-text-tertiary">{o.out - o.in}f</span>
-                          <span className={cn('min-w-0 flex-1 truncate text-xs', o.kind === 'vfx' ? 'font-semibold text-fuchsia-200' : 'text-text-secondary')} title={o.clip}>
-                            {o.clip || (o.kind === 'effect' ? 'On the tracks below' : '')}
+                          <span
+                            className={cn('min-w-0 flex-1 truncate text-xs', o.kind === 'vfx' ? 'font-semibold text-fuchsia-200' : 'text-text-secondary', !o.clip && 'italic')}
+                            title={o.clip || (o.kind === 'effect' ? 'An effect on filler: it works on the tracks below' : undefined)}
+                          >
+                            {opticalName(o)}
                           </span>
+                          {info && opticalSrc(o, fps) && (
+                            <span className="shrink-0 font-mono text-[11px] text-text-tertiary" title={`Source timecode${o.tape ? ` · ${o.tape}` : ''}`}>
+                              {opticalSrc(o, fps)}
+                            </span>
+                          )}
                         </div>
                         <div className={cn('mt-1 flex gap-1', o.kind === 'vfx' ? 'flex-col items-start' : 'flex-wrap')}>
                           {o.fx.map((f, k) => (
@@ -435,7 +461,7 @@ export function OpticalsView({ projectId, assetId, switcher }: { projectId: stri
           shot={{
             key: `optical-${lookRow.track}-${lookRow.in}`,
             title: `${lookRow.fx.map((f) => f.label).join(', ')} · ${look + 1} of ${rows.length}`,
-            subtitle: `${timecode(lookRow.in, fps)} · ${lookRow.track} · ${lookRow.out - lookRow.in}f${lookRow.clip ? ` · ${lookRow.clip}` : ''}`,
+            subtitle: `${timecode(lookRow.in, fps)} · ${lookRow.track} · ${lookRow.out - lookRow.in}f${opticalName(lookRow) ? ` · ${opticalName(lookRow)}` : ''}`,
             start: shotSeconds(lookRow.in, imp, sourceBase),
             end: frameToSeconds(lookRow.out, imp, sourceBase),
             frames: lookRow.out - lookRow.in,

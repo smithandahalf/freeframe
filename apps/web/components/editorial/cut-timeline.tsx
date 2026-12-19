@@ -6,7 +6,8 @@
  * cuts and fades from or to black as ramps. Zoom with − / + or ⌘-scroll or a
  * pinch (at the pointer), scroll sideways to move along, or drag the strip
  * under it. Click or drag to go there (playing carries on); double-click a
- * shot to go to its first frame. It follows the playhead as it plays.
+ * shot to go to its first frame. It follows the playhead as it plays. A row
+ * double-clicked in a list (`focus`) zooms to fit and is lit.
  */
 import * as React from 'react'
 import { cn } from '@/lib/utils'
@@ -30,6 +31,7 @@ export function CutTimeline({
   duration,
   fx,
   controls,
+  focus,
 }: {
   /** Where each cut is, seconds into the video. */
   cuts: number[]
@@ -45,6 +47,9 @@ export function CutTimeline({
   fx?: TimelineFx
   /** Filled with zoom controls, for the tool's keys (= − 0). */
   controls?: React.MutableRefObject<{ zoom: (dir: 1 | -1) => void; whole: () => void } | null>
+  /** A stretch to zoom to and light (fork), seconds; `key` changes for each
+   *  double-click, so the same row zooms again. */
+  focus?: { a: number; b: number; key: number } | null
 }) {
   const [zi, setZi] = React.useState(0)
   useNoBackSwipe()
@@ -92,6 +97,20 @@ export function CutTimeline({
       const a = cuts[picked] ?? 0
       const b = cuts[picked + 1] ?? end
       if (a < v0 || b > v0 + len) setStart(clampStart((a + b) / 2 - len / 2))
+    }
+  }
+
+  // A row double-clicked in the list (fork): zoom so it fills about half the
+  // bar, centred (adjusted while rendering).
+  const [seenFocus, setSeenFocus] = React.useState(focus?.key ?? null)
+  if ((focus?.key ?? null) !== seenFocus) {
+    setSeenFocus(focus?.key ?? null)
+    if (focus) {
+      const span = Math.max(1 / 24, focus.b - focus.a)
+      const z = Math.max(0, Math.min(ZMAX, Math.log2(end / (span * 2))))
+      const l2 = end / factor(z)
+      setZi(z)
+      setStart(Math.max(0, Math.min(Math.max(0, end - l2), (focus.a + focus.b) / 2 - l2 / 2)))
     }
   }
 
@@ -269,6 +288,12 @@ export function CutTimeline({
             <path d={kind === 'in' ? 'M0 100L100 0' : 'M0 0L100 100'} stroke="rgba(255,255,255,0.6)" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
           </svg>
         ))}
+        {focus && inView(focus.a, focus.b) && (
+          <div
+            className="pointer-events-none absolute inset-y-0 rounded-sm ring-2 ring-inset ring-accent"
+            style={{ left: `${pct(focus.a)}%`, width: `${Math.max(0.3, pct(focus.b) - pct(focus.a))}%`, backgroundColor: 'color-mix(in srgb, var(--accent) 22%, transparent)' }}
+          />
+        )}
         {now >= v0 && now <= v0 + len && (
           <div className="pointer-events-none absolute inset-y-0 w-0.5 -translate-x-1/2 bg-white shadow-[0_0_4px_rgba(0,0,0,0.8)]" style={{ left: `${pct(now)}%` }} />
         )}
