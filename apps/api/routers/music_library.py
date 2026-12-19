@@ -8,6 +8,7 @@ the title, and save what it knows into the library.
 """
 from __future__ import annotations
 
+import re
 import uuid
 from typing import Optional
 
@@ -148,11 +149,22 @@ def delete_entry(entry_id: uuid.UUID, db: Session = Depends(get_db), current_use
     db.commit()
 
 
+def music_key(s: str) -> str:
+    """A name as it matches another (fork): case, spacing and punctuation
+    aside, no file extension, no timecode Avid adds to a subclip, so the
+    file "Love is in the air.wav" is the AAF's "Love is in the air 05_04_49_04.wav"."""
+    s = re.sub(r",\s*audio mixdown.*$", "", (s or "").strip(), flags=re.I)
+    s = re.sub(r"(\.(copy|sub)\.\d+)+$", "", s, flags=re.I)
+    s = re.sub(r"\.[A-Za-z0-9]{2,5}$", "", s)
+    s = re.sub(r"\s\d{2}_\d{2}_\d{2}_\d{2}$", "", s)
+    s = re.sub(r"[\s_\-\u2013\u2014.,()\[\]'\u2019\"!?&:;/|]+", " ", s.lower())
+    return " ".join(s.split())
+
+
 def match(library: list[MusicSource], src: MusicSource) -> Optional[MusicSource]:
     """The library's entry for a project's music: the same source name, else
-    the same title (case and spacing aside)."""
-    def norm(s: str) -> str:
-        return " ".join((s or "").lower().split())
+    the same title (case, spacing, punctuation and file extension aside)."""
+    norm = music_key
 
     by_source = {norm(m.source_name): m for m in library}
     by_title = {norm(m.title): m for m in library if m.title}
@@ -240,3 +252,53 @@ def library_file(entry_id: uuid.UUID, slot: str, download: bool = False, db: Ses
     return {"url": s3_service.generate_presigned_get_url(
         f["key"], expires_in=3600, download_filename=(f.get("name") or None) if download else None,
         response_content_type=(f.get("type") or None)), "link": False}
+
+
+# ── many files at once (fork) ────────────────────────────────────────────────
+
+class LibraryFileStart(BaseModel):
+    file_name: str = Field(..., max_length=300)
+    content_type: str = Field("application/octet-stream", max_length=200)
+    file_size: int = Field(0, ge=0)
+
+
+@router.post("/me/music-library/files/upload")
+def start_library_file(body: LibraryFileStart, db: Session = Depends(get_db),
+                       current_user: User = Depends(get_current_user)):
+    """Somewhere to upload a temp or master straight into your library; then
+    PUT /me/music-library/{id}/file sets it."""
+    from ..services import s3_service
+    from .editorial import music_upload_key
+
+    ws = _library(db, current_user)
+    key = music_upload_key(ws.id, body.file_name)
+    return {"upload_url": s3_service.generate_presigned_put_url(key, content_type=body.content_type, expires_in=3600),
+            "key": key}
+
+
+class LibraryFileSet(BaseModel):
+    slot: str = Field(..., pattern="^(temp|master)$")
+    key: Optional[str] = Field(None, max_length=1000)
+    url: Optional[str] = Field(None, max_length=2000)
+    name: str = Field("", max_length=300)
+    size: Optional[int] = None
+    type: str = Field("", max_length=200)
+
+
+@router.put("/me/music-library/{entry_id}/file")
+def set_library_file(entry_id: uuid.UUID, body: LibraryFileSet, db: Session = Depends(get_db),
+                     current_user: User = Depends(get_current_user)):
+    """A library song's temp or master (fork); the one it replaces is kept in
+    its history."""
+    from .editorial import with_music_file
+
+    m = _mine(db, current_user, entry_id)
+    if bool(body.key) == bool(body.url):
+        raise HTTPException(status_code=400, detail="Give a file or a link")
+    if body.key and not body.key.startswith(f"music-files/{m.project_id}/"):
+        raise HTTPException(status_code=400, detail="That file wasn't uploaded to your library")
+    if body.url and not body.url.lower().startswith(("https://", "http://")):
+        raise HTTPException(status_code=400, detail="Links start with https://")
+    m.files = with_music_file(getattr(m, "files", None), body, current_user)
+    db.commit()
+    return _row(m)

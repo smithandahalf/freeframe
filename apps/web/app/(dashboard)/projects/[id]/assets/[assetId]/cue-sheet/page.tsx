@@ -17,7 +17,7 @@ import { ChangeBadge, ChangesSummary, ComparePicker, CutPicker, NewerVideoBanner
 import { changeFor } from '@/lib/edit-history'
 import useSWR from 'swr'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
-import { AlertTriangle, Download, Eye, EyeOff, FileUp, MoreHorizontal, Play, Printer, ScanLine, Share2 } from 'lucide-react'
+import { AlertTriangle, Download, Eye, EyeOff, FileUp, MoreHorizontal, Music, Play, Printer, ScanLine, Share2 } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import { effectiveProjectRole } from '@/lib/project-role'
 import { useAuthStore } from '@/stores/auth-store'
@@ -25,6 +25,8 @@ import { Button } from '@/components/ui/button'
 import { ExportMenu } from '@/components/editorial/export-menu'
 import { MenuAction, MenuLink, ToolbarMenu, TrackerToolbar } from '@/components/editorial/tracker-toolbar'
 import { MusicLibraryMenu } from '@/components/editorial/music-library-menu'
+import { MusicBulkAdd, type BulkTarget } from '@/components/editorial/music-bulk-add'
+import { putFile } from '@/lib/music-match'
 import { exportAsset } from '@/lib/tracker-export'
 import { ImportAafButton, TrackPicker } from '@/components/editorial/edit-import-controls'
 import { PresenceBar } from '@/components/shared/presence-bar'
@@ -195,6 +197,31 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
     return () => document.removeEventListener('keydown', onKey)
   })
   const previewCue = preview !== null ? cues[preview] : undefined
+  // Many music files at once, matched to this cut's music by name (fork).
+  const [bulkOpen, setBulkOpen] = React.useState(false)
+  const bulkTargets: BulkTarget[] = []
+  for (const c of sheet?.cues ?? []) {
+    if (bulkTargets.some((t) => t.id === c.source_name)) continue
+    bulkTargets.push({
+      id: c.source_name,
+      label: c.title && c.title !== c.source_name ? `${c.title} (${c.source_name})` : c.source_name,
+      names: [c.source_name, c.title].filter(Boolean),
+      has: { temp: c.files?.temp?.name, master: c.files?.master?.name },
+    })
+  }
+  bulkTargets.sort((a, b) => a.label.localeCompare(b.label))
+  const uploadMusic = async (source: string | null, f: File, slot: 'temp' | 'master', onProgress: (p: number) => void) => {
+    if (!source) return
+    const start = await api.post<{ upload_url: string; key: string }>(`/assets/${assetId}/cue-sheet/music-file/upload`, {
+      source_name: source,
+      slot,
+      file_name: f.name,
+      content_type: f.type || 'application/octet-stream',
+      file_size: f.size,
+    })
+    await putFile(start.upload_url, f, onProgress)
+    await api.put(`/assets/${assetId}/cue-sheet/music-file`, { source_name: source, slot, key: start.key, name: f.name, size: f.size, type: f.type })
+  }
   // What has been typed before, offered as you type (composer, publisher, PRO).
   const known = (field: 'composer' | 'publisher' | 'pro') =>
     Array.from(new Set((sheet?.cues ?? []).map((c) => c[field].trim()).filter(Boolean))).sort((a, b) =>
@@ -224,7 +251,20 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
                     Fill scenes
                   </Button>
                 )}
+                {canEdit && (
+                  <Button variant="secondary" size="sm" title="Drop the composer’s tracks and needle drops: each finds its music by name" onClick={() => setBulkOpen(true)}>
+                    <Music className="mr-1.5 h-3.5 w-3.5" /> Add music files
+                  </Button>
+                )}
                 <MusicLibraryMenu assetId={assetId} canEdit={canEdit} onFilled={() => void mutate()} />
+                <MusicBulkAdd
+                  open={bulkOpen}
+                  onOpenChange={setBulkOpen}
+                  targets={bulkTargets}
+                  upload={uploadMusic}
+                  onDone={() => void mutate()}
+                  where="this cut’s music"
+                />
               </>
             ) : undefined
           }
