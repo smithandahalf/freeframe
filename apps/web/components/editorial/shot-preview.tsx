@@ -8,6 +8,8 @@
  * forward; ↑/↓ previous / next shot; H handles; T timecode overlay; R replay; I / O the first / last frame;
  * L loop; M sound.
  */
+import { MusicStrip } from '@/components/editorial/music-strip'
+import { nextHear, useHear } from '@/lib/music-solo'
 import * as React from 'react'
 import { frameClock } from '@/lib/frame-time'
 import * as Dialog from '@radix-ui/react-dialog'
@@ -54,6 +56,7 @@ export function ShotPreview({
   src: srcOverride,
   onPickFrame,
   pickLabel = 'Use this frame',
+  music,
 }: {
   assetId: string
   versionId: string | undefined
@@ -85,6 +88,10 @@ export function ShotPreview({
   /** A button that hands back the frame on screen (seconds into the cut),
    *  e.g. for a scene's thumbnail. */
   onPickFrame?: (seconds: number) => void
+  /** A cue's music under the picture (fork, components/editorial/music-strip):
+   *  its waveform, and the music heard on its own. `secOf` places a record
+   *  frame on this video. */
+  music?: { assetId: string; cueId: string; secOf: (rec: number) => number }
   pickLabel?: string
   onPrev?: () => void
   onNext?: () => void
@@ -101,6 +108,11 @@ export function ShotPreview({
   // good (the Mac app, found by the Safari test). So the address goes to the
   // player once the video is there.
   const [videoEl, setVideoEl] = React.useState<HTMLVideoElement | null>(null)
+  // What's heard with a cue's music (fork): the cut's sound, or the music
+  // on its own once it's loaded (the picture's sound goes off then).
+  const [hear, setHear] = useHear()
+  const [musicReady, setMusicReady] = React.useState(false)
+  const silent = !!music && hear !== 'cut' && musicReady
   const player = useVideoPlayer(videoEl ? src : null, { detached: true, steady: true })
   const { videoRef } = player
   const setVideo = React.useCallback(
@@ -372,7 +384,11 @@ export function ShotPreview({
     } else if (e.key === 't' || e.key === 'T') toggleOverlay()
     else if (e.key === 'r' || e.key === 'R') replay()
     else if (e.key === 'l' || e.key === 'L') toggleLoop()
-    else if (e.key === 'm' || e.key === 'M') toggleMuted()
+    else if (e.key === 'm' || e.key === 'M') {
+      // With a cue's music (fork): M steps through what you hear.
+      if (music) setHear(nextHear(hear))
+      else toggleMuted()
+    }
     else if (e.key === 'i' || e.key === 'I' || e.key === 'Home') {
       e.preventDefault()
       jumpTo('first')
@@ -468,7 +484,7 @@ export function ShotPreview({
             </Dialog.Close>
           </div>
           <div className="relative aspect-video w-full bg-black" onClick={toggle}>
-            <video ref={setVideo} playsInline muted={muted} className="h-full w-full object-contain" />
+            <video ref={setVideo} playsInline muted={muted || silent} className="h-full w-full object-contain" />
             <div ref={coverRef} aria-hidden className="pointer-events-none absolute inset-0 bg-black" style={{ opacity: 0 }} />
             {overlay && (
               <div className="pointer-events-none absolute left-3 top-3 rounded-md bg-black/65 px-2 py-1 font-mono text-[13px] leading-tight text-white">
@@ -523,7 +539,23 @@ export function ShotPreview({
               </>
             )}
           </div>
-          {section && (() => {
+          {music && (
+            <div className="px-3 pt-2">
+              <MusicStrip
+                assetId={music.assetId}
+                cueId={music.cueId}
+                clock={videoEl}
+                secOf={music.secOf}
+                view={{ from: viewStart, length: viewLength }}
+                hear={hear}
+                onHear={setHear}
+                muted={muted}
+                onReady={setMusicReady}
+              />
+              {section && <p className="mt-1 text-[11px] text-text-tertiary">{section.label}</p>}
+            </div>
+          )}
+          {section && !music && (() => {
             // The cue across the same stretch as the bar above: its body, and
             // a ramp for each fade.
             const a = pct(grid0)

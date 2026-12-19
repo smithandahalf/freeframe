@@ -2602,6 +2602,40 @@ def clear_music_file(
     return music_files_out(files)
 
 
+@router.get("/assets/{asset_id}/cue-sheet/cues/{cue_id}/play")
+def cue_play(
+    asset_id: uuid.UUID,
+    cue_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """How a cue plays in the cut (fork): its pieces, each where it plays,
+    where in its music file it starts, its fades and its level; what the
+    AAF says about the music, to check an uploaded file against; and which
+    files there are to play."""
+    from ..services import music_play
+
+    asset = _asset(db, asset_id, current_user)
+    cue = db.query(MusicCue).filter(MusicCue.id == cue_id, MusicCue.asset_id == asset.id).first()
+    imp = db.query(EditImport).filter(EditImport.asset_id == asset.id).first()
+    if not isinstance(cue, MusicCue) or not isinstance(imp, EditImport):
+        raise HTTPException(status_code=404, detail="That cue isn't in this cut any more")
+    music = {t["name"] for t in (imp.tracks or []) if t.get("music")}
+    ps = music_play.pieces(imp.uses or [], music, cue.source_name, int(cue.record_in), int(cue.record_out), int(imp.fps or 24))
+    src = _sources_for(db, asset.project_id, {cue.source_name}).get(cue.source_name)
+    return {
+        "cue_id": str(cue.id),
+        "source_name": cue.source_name,
+        "record_in": int(cue.record_in),
+        "record_out": int(cue.record_out),
+        "fps": int(imp.fps or 24),
+        "pieces": ps,
+        "placed": music_play.placed(ps),
+        "source": music_play.source_info(imp.uses or [], cue.source_name),
+        "files": music_files_out(getattr(src, "files", None) if src is not None else None),
+    }
+
+
 @router.get("/assets/{asset_id}/cue-sheet/music-file")
 def get_music_file(
     asset_id: uuid.UUID,

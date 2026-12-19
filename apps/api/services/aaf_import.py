@@ -253,7 +253,10 @@ def _slot(mob, slot_id):
 def resolve_source(clip, offset: int) -> dict:
     """Follow a SourceClip down Avid's chain (master clip, file, tape or
     imported file) to the source timecode of the frame `offset` into it."""
-    info = {"clip": "", "tape": "", "file": "", "src": None, "src_fps": None, "comments": {}, "avail": None}
+    info = {"clip": "", "tape": "", "file": "", "src": None, "src_fps": None, "comments": {}, "avail": None,
+            # Seconds into the source's media, and how long it is (fork): to
+            # play a piece of music from its file where the cut plays it.
+            "src_sec": None, "len_sec": None}
     sc, pos = clip, offset
     for _depth in range(8):
         mob = sc.mob
@@ -287,6 +290,16 @@ def resolve_source(clip, offset: int) -> dict:
                 except Exception:
                     n = 0
                 info["avail"] = [tc[0], tc[0] + n] if n > 0 else None
+            # Seconds into the media (fork): from the first source down the
+            # chain, the media file itself; an import or tape record under
+            # it can run on for hours.
+            if info["src_sec"] is None and rate_to and slot is not None:
+                try:
+                    n = int(slot.segment.length) if slot.segment is not None else 0
+                except Exception:
+                    n = 0
+                info["src_sec"] = round(pos / rate_to, 4)
+                info["len_sec"] = round(n / rate_to, 3) if 0 < n / rate_to < 6 * 3600 else None
         if slot is None:
             break
         seg = slot.segment
@@ -485,8 +498,59 @@ def _read_track(data: "EditData", name: str, kind: str, muted: bool, seq, start:
             if not muted:
                 fi, fo = fades.get(id(comp), (0, 0))
                 data.uses.append({"track": name, "source": names[0], "in": pos, "out": pos + length,
-                                  "fade_in": fi, "fade_out": fo, "src_in": _music_src(comp, names[0], data.fps)})
+                                  "fade_in": fi, "fade_out": fo, "src_in": _music_src(comp, names[0], data.fps),
+                                  **_music_play(comp)})
     data.tracks.append({"name": name, "kind": kind.lower(), "muted": muted, "clips": clips})
+
+
+def _music_play(comp) -> dict:
+    """What it takes to play a piece of music as the cut does (fork): where
+    in its file it starts (seconds), how long the source is and its start
+    timecode (to check an uploaded file against), and its level: the clip
+    gain and Avid's keyframed volume on top ([[frames into the piece,
+    ratio]], straight lines between, held before the first and after the
+    last). Avid keeps a clip's keyframes when it's split, so some fall
+    outside the piece."""
+    out: dict = {}
+    try:
+        sc, off = _primary(comp, 0, [], [])
+        if sc is not None and sc.mob is not None:
+            src = resolve_source(sc, off)
+            if src.get("src_sec") is not None:
+                out["src_sec"] = src["src_sec"]
+            if src.get("len_sec"):
+                out["src_len"] = src["len_sec"]
+            if src.get("avail") and src.get("src_fps"):
+                out["src_tc"] = [int(src["avail"][0]), float(src["src_fps"])]
+    except Exception:  # noqa: BLE001 - placed by position alone
+        pass
+    amp, curve = 1.0, None
+    c = comp
+    for _depth in range(6):
+        if _kind(c) != "OperationGroup":
+            break
+        if c.operation is not None and c.operation.name == "Audio Gain":
+            n = int(c.length or 0)
+            for p in c.parameters:
+                pname = getattr(p.parameterdef, "name", "")
+                try:
+                    if pname == "Amplitude" and type(p).__name__ == "ConstantValue":
+                        amp *= float(p.value)
+                    elif pname in ("AvidControlClipRatio", "Amplitude") and type(p).__name__ == "VaryingValue":
+                        pts = [[round(float(cp.time) * n, 2), round(float(cp.value), 5)] for cp in p["PointList"].value]
+                        if pts and curve is None:
+                            curve = sorted(pts)
+                except Exception:  # noqa: BLE001 - a level it couldn't read is left at 1
+                    continue
+        segs = list(c.segments)
+        if not segs:
+            break
+        c = segs[0]
+    if abs(amp - 1.0) > 1e-4:
+        out["gain"] = round(amp, 5)
+    if curve:
+        out["curve"] = curve
+    return out
 
 
 def _music_src(comp, source: str, fps: int) -> Optional[int]:

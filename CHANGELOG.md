@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Hear a cue's music on its own (fork).** With a temp (or master) uploaded, a cue's quick look has its music under the picture: the waveform of what the cut plays, each piece where it plays, with the level drawn over it, and **Hear: Cut sound / Music / Music, no fades**. Music plays the file in step with the picture, with the cut's fades, clip gain and Avid's keyframed volume; Music, no fades plays it flat. M switches; it's remembered from cue to cue. Temp plays unless there's only a master.
+- **▶ on a cue sheet row (fork)** plays the cue's music as the cut plays it, without the picture, with its waveform under the row; click it to go there.
+- **Is it the same music (fork)?** The file is checked against the AAF's source: its length, a broadcast WAV's start timecode, and whether every piece the cut plays is in it.
+- The import now reads where each piece of music starts in its file, its clip gain and keyframed volume. Import a cut's AAF again to hear its music on its own.
+
 ### Changed
 
 - **AAF imports run in the background (fork).** Once the AAF is uploaded, the server reads and saves it on its own: leave the page, go to another tool, close the tab. A note says when it's in (or why it failed) on whatever page you're on, and the trackers refresh. The button's Cancel still stops it before it's saved.
