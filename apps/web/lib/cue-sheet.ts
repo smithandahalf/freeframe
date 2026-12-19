@@ -138,6 +138,21 @@ export async function importAaf(
   return api.uploadWithProgress<CueSheet>(`/assets/${assetId}/edit-import`, form, opts)
 }
 
+/** The same, read and saved on the server after the upload (fork): the
+ *  answer is a job to follow (lib/import-jobs), and the page can be left. */
+export async function importAafInBackground(
+  assetId: string,
+  file: File,
+  versionId?: string,
+  opts?: { onProgress?: (fraction: number) => void; signal?: AbortSignal },
+): Promise<{ job: string }> {
+  const form = new FormData()
+  form.append('file', file)
+  if (versionId) form.append('version_id', versionId)
+  form.append('background', 'true')
+  return api.uploadWithProgress<{ job: string }>(`/assets/${assetId}/edit-import`, form, opts)
+}
+
 export async function chooseTracks(assetId: string, music: string[], vfx: string[], pull?: string[]): Promise<CueSheet> {
   return api.put<CueSheet>(`/assets/${assetId}/edit-import/tracks`, { music, vfx, ...(pull ? { pull } : {}) })
 }
