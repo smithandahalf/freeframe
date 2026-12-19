@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Picture changes: clips renamed in the bin (fork).** A clip with a tape or camera roll (or a file) is matched by that and its source frames alone, not its name, so "56_03" renamed "56_03* SER" between cuts isn't a change. Another take off the same roll still is. Changes worked out before are worked out again.
+- **Picture changes: clip names from older imports (fork).** A clip with a tape or camera roll (or a file) is matched by that and its source frames alone, not its name. Cuts imported since titles became their own rows name a clip as it is in the bin ("56_03* SER"), where older imports used its master clip's name ("56_03"); that's no longer a change, with no need to import again. Another take off the same roll still is. Changes worked out before are worked out again.
 
 ### Fixed
 
