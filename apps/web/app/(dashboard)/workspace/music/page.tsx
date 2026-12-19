@@ -43,7 +43,8 @@ function FileChip({ entry, slot }: { entry: Entry; slot: 'temp' | 'master' }) {
   )
 }
 
-const COLS: { key: keyof Entry; label: string; width: string }[] = [
+type TextKey = Exclude<keyof Entry, 'files'>
+const COLS: { key: TextKey; label: string; width: string }[] = [
   { key: 'title', label: 'Title', width: 'min-w-[14rem]' },
   { key: 'composer', label: 'Composer', width: 'min-w-[11rem]' },
   { key: 'publisher', label: 'Publisher', width: 'min-w-[11rem]' },
@@ -60,7 +61,7 @@ export default function MusicLibraryPage() {
     !q.trim() ? true : `${r.title} ${r.composer} ${r.publisher} ${r.source_name}`.toLowerCase().includes(q.trim().toLowerCase()),
   )
 
-  const save = async (r: Entry, key: keyof Entry, value: string) => {
+  const save = async (r: Entry, key: TextKey, value: string) => {
     if ((r[key] ?? '') === value) return
     setError(null)
     try {

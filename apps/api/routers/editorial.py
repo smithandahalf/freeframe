@@ -2581,7 +2581,7 @@ def set_music_file(
         from .music_library import keep_in_library
 
         keep_in_library(db, src=src, user=current_user)
-    except HTTPException:
+    except Exception:  # noqa: BLE001 - the library is a convenience; the upload stands
         pass
     db.commit()
     return music_files_out(files)
