@@ -17,7 +17,7 @@ import { ChangeBadge, ChangesSummary, ComparePicker, CutPicker, NewerVideoBanner
 import { changeFor } from '@/lib/edit-history'
 import useSWR from 'swr'
 import { AlertTriangle, Copy, Download, Eye, EyeOff, FileUp, Headphones, MoreHorizontal, Music, Play, Printer, ScanLine, Share2 } from 'lucide-react'
-import { ContextMenuArea, DotsMenu, keepFieldMenu, MenuAction, MenuSeparator } from '@/components/shared/item-menu'
+import { ContextMenuArea, DotsMenu, keepFieldMenu, MenuAction as ItemAction, MenuSeparator } from '@/components/shared/item-menu'
 import { api, ApiError } from '@/lib/api'
 import { effectiveProjectRole } from '@/lib/project-role'
 import { useAuthStore } from '@/stores/auth-store'
@@ -122,23 +122,23 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
     const copy = (text: string) => void navigator.clipboard?.writeText(text).catch(() => {})
     return (
       <>
-        <MenuAction icon={Play} onSelect={() => { setPicked(c.id); openPreview(i) }}>Preview</MenuAction>
+        <ItemAction icon={Play} onSelect={() => { setPicked(c.id); openPreview(i) }}>Preview</ItemAction>
         {!cutId && (c.files?.temp || c.files?.master) && (
-          <MenuAction icon={Headphones} onSelect={() => listenTo(c)}>Hear the music on its own</MenuAction>
+          <ItemAction icon={Headphones} onSelect={() => listenTo(c)}>Hear the music on its own</ItemAction>
         )}
-        {canEdit && <MenuAction icon={Music} onSelect={() => setBulkOpen(true)}>Add music files…</MenuAction>}
+        {canEdit && <ItemAction icon={Music} onSelect={() => setBulkOpen(true)}>Add music files…</ItemAction>}
         <MenuSeparator />
-        <MenuAction icon={Copy} immediate onSelect={() => copy(c.title || c.source_name)}>Copy title</MenuAction>
-        <MenuAction icon={Copy} immediate onSelect={() => copy(c.source_name)}>Copy the AAF’s name</MenuAction>
+        <ItemAction icon={Copy} immediate onSelect={() => copy(c.title || c.source_name)}>Copy title</ItemAction>
+        <ItemAction icon={Copy} immediate onSelect={() => copy(c.source_name)}>Copy the AAF’s name</ItemAction>
         {canEdit && (
           <>
             <MenuSeparator />
             {c.hidden ? (
-              <MenuAction icon={Eye} onSelect={() => void save(c, { hidden: false })}>Show this cue</MenuAction>
+              <ItemAction icon={Eye} onSelect={() => void save(c, { hidden: false })}>Show this cue</ItemAction>
             ) : (
-              <MenuAction icon={EyeOff} onSelect={() => void save(c, { hidden: true })}>Hide this cue</MenuAction>
+              <ItemAction icon={EyeOff} onSelect={() => void save(c, { hidden: true })}>Hide this cue</ItemAction>
             )}
-            <MenuAction icon={EyeOff} onSelect={() => void setMusicHidden(c.source_name, true)}>Hide all uses of this music</MenuAction>
+            <ItemAction icon={EyeOff} onSelect={() => void setMusicHidden(c.source_name, true)}>Hide all uses of this music</ItemAction>
           </>
         )}
       </>

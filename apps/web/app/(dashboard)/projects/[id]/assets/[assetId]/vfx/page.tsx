@@ -16,7 +16,7 @@ import { useSearchParams } from 'next/navigation'
 import useSWR from 'swr'
 import * as Popover from '@radix-ui/react-popover'
 import { Check, Clapperboard, Columns3, Copy, Download, Eye, EyeOff, FileUp, Film, GitCompareArrows, Play, Plus, Printer, ScanLine, Scissors, Share2, Tag, Trash2 } from 'lucide-react'
-import { ContextMenuArea, keepFieldMenu, MenuAction, MenuSeparator, MenuSub, MenuSubContent, MenuSubTrigger, menuContentClass, menuItemClass } from '@/components/shared/item-menu'
+import { ContextMenuArea, keepFieldMenu, MenuAction as ItemAction, MenuSeparator, MenuSub, MenuSubContent, MenuSubTrigger, menuContentClass, menuItemClass } from '@/components/shared/item-menu'
 import { api, ApiError } from '@/lib/api'
 import { effectiveProjectRole } from '@/lib/project-role'
 import { useAuthStore } from '@/stores/auth-store'
@@ -207,9 +207,9 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
     const copy = (text: string) => void navigator.clipboard?.writeText(text).catch(() => {})
     return (
       <>
-        <MenuAction icon={Play} onSelect={() => { setPicked(s.key); openPreview(i) }}>Preview</MenuAction>
-        {newest && <MenuAction icon={Film} onSelect={() => setReviewing(newest.id)}>Review newest comp</MenuAction>}
-        <MenuAction icon={Clapperboard} onSelect={() => setDeliveriesOpen(true)}>Deliveries…</MenuAction>
+        <ItemAction icon={Play} onSelect={() => { setPicked(s.key); openPreview(i) }}>Preview</ItemAction>
+        {newest && <ItemAction icon={Film} onSelect={() => setReviewing(newest.id)}>Review newest comp</ItemAction>}
+        <ItemAction icon={Clapperboard} onSelect={() => setDeliveriesOpen(true)}>Deliveries…</ItemAction>
         {canEdit && (
           <MenuSub>
             <MenuSubTrigger className={menuItemClass}>
@@ -217,27 +217,27 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
             </MenuSubTrigger>
             <MenuSubContent className={menuContentClass} sideOffset={4}>
               {VFX_STATUSES.map((o) => (
-                <MenuAction key={o.value || 'none'} icon={s.status === o.value ? Check : Tag} onSelect={() => void save(s, { status: o.value })}>
+                <ItemAction key={o.value || 'none'} icon={s.status === o.value ? Check : Tag} onSelect={() => void save(s, { status: o.value })}>
                   {o.label}
-                </MenuAction>
+                </ItemAction>
               ))}
             </MenuSubContent>
           </MenuSub>
         )}
         <MenuSeparator />
-        <MenuAction icon={Copy} immediate onSelect={() => copy(s.shot_id)}>Copy shot ID</MenuAction>
-        <MenuAction icon={Copy} immediate onSelect={() => copy(`${s.shot_id}\t${timecode(s.record_in, fps)}\t${timecode(s.record_out, fps)}`)}>
+        <ItemAction icon={Copy} immediate onSelect={() => copy(s.shot_id)}>Copy shot ID</ItemAction>
+        <ItemAction icon={Copy} immediate onSelect={() => copy(`${s.shot_id}\t${timecode(s.record_in, fps)}\t${timecode(s.record_out, fps)}`)}>
           Copy ID and timecodes
-        </MenuAction>
+        </ItemAction>
         {canEdit && (
           <>
             <MenuSeparator />
             {s.hidden ? (
-              <MenuAction icon={Eye} onSelect={() => void (s.hidden_everywhere ? save(s, { hidden: false }) : hideHere(s, false))}>Show again</MenuAction>
+              <ItemAction icon={Eye} onSelect={() => void (s.hidden_everywhere ? save(s, { hidden: false }) : hideHere(s, false))}>Show again</ItemAction>
             ) : (
               <>
-                <MenuAction icon={EyeOff} onSelect={() => void hideHere(s, true)}>Hide this one</MenuAction>
-                <MenuAction icon={EyeOff} onSelect={() => void save(s, { hidden: true })}>Hide everywhere it’s cut in</MenuAction>
+                <ItemAction icon={EyeOff} onSelect={() => void hideHere(s, true)}>Hide this one</ItemAction>
+                <ItemAction icon={EyeOff} onSelect={() => void save(s, { hidden: true })}>Hide everywhere it’s cut in</ItemAction>
               </>
             )}
           </>
