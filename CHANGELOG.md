@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Reel timecode in the Cut list and Opticals (fork).** Each row shows its reel timecode under the longplay timecode, faded like the source timecode. The Cut list's clip info on the picture shows the reel timecode on its own line under the longplay timecode.
+
 ### Fixed
 
 - **VFX pulls see keyed plates and look through comps (fork).** A plate inside a key (a Superimpose over an AniMatte over the clip, as in DDD_029_050) wasn't read from the AAF, so the shot had no source information and no pull. Such plates are now read, and a shot's pull takes every plate seen through a see-through layer (a key, a superimpose, a PIP), as plates A, B, C, top first. The vendor's comp cut in on top (named for the shot, or with "comp" in its name) is looked through, since it can't be pulled. Import the AAF again for the cut to pick this up.

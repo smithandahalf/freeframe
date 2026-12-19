@@ -32,7 +32,7 @@ import { useToolKeys } from '@/hooks/use-tool-keys'
 import { useClipInfo } from '@/lib/clip-info'
 import { ShotPreview } from '@/components/editorial/shot-preview'
 import { ImportAafButton } from '@/components/editorial/edit-import-controls'
-import { frameToSeconds, timecode, type Optical } from '@/lib/cue-sheet'
+import { frameToSeconds, reelTimecode, timecode, type Optical } from '@/lib/cue-sheet'
 import { shotSeconds, useSourceBase, useVfx, type VfxList } from '@/lib/vfx'
 import { originOf, type ZoomOrigin } from '@/lib/zoom-origin'
 import { cn } from '@/lib/utils'
@@ -450,7 +450,13 @@ export function OpticalsView({ projectId, assetId, switcher }: { projectId: stri
                       )}
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
-                          <span className="font-mono text-xs text-text-primary">{timecode(o.in, fps)}</span>
+                          {/* Longplay timecode, the reel's under it (fork). */}
+                          <span className="flex shrink-0 flex-col leading-tight">
+                            <span className="font-mono text-xs text-text-primary">{timecode(o.in, fps)}</span>
+                            {imp && imp.reels?.length > 0 && (
+                              <span className="font-mono text-[11px] text-text-tertiary" title="Reel timecode">{reelTimecode(o.in, imp)}</span>
+                            )}
+                          </span>
                           {o.kind !== 'vfx' && <span className="text-[11px] text-text-tertiary">{o.track}</span>}
                           <span className="text-[11px] text-text-tertiary">{o.out - o.in}f</span>
                           <span
