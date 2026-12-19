@@ -315,7 +315,12 @@ export function useVideoPlayer(
 
     const isHlsSource = src.includes('.m3u8')
 
-    if (isHlsSource && Hls.isSupported()) {
+    // A quick look in Safari's engine (fork): Safari's own HLS, not hls.js.
+    // Fed by hls.js (MSE) there, a short player showed garbled green frames
+    // and reported frame times off the element's clock, so the quick look
+    // sat black under its cover with a frame flashing through.
+    const native = steady && isWebKitOnly() && !!video.canPlayType('application/vnd.apple.mpegurl')
+    if (isHlsSource && Hls.isSupported() && !native) {
       const hls = new Hls({
         enableWorker: true,
         lowLatencyMode: false,
