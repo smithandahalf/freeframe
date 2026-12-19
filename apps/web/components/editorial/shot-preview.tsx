@@ -544,8 +544,10 @@ export function ShotPreview({
             )}
           </div>
           {music && (
-            <div className="px-3 pt-2">
+            <div className="pt-2">
               <MusicStrip
+                scrub={scrub.handlers}
+                padX="px-3"
                 assetId={music.assetId}
                 cueId={music.cueId}
                 clock={videoEl}
@@ -556,7 +558,7 @@ export function ShotPreview({
                 muted={muted}
                 onReady={setMusicReady}
               />
-              {section && <p className="mt-1 text-[11px] text-text-tertiary">{section.label}</p>}
+              {section && <p className="mt-1 px-3 text-[11px] text-text-tertiary">{section.label}</p>}
             </div>
           )}
           {section && !music && (() => {

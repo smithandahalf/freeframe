@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A cue's music strip scrubs (fork).** Press and drag on it to scrub back and forth, as on the bar above it, in the quick look and under a cue sheet row. In the quick look it now runs edge to edge, lined up with the bar.
+
+### Fixed
+
 - **Titles: a look from a reference didn't show (fork).** The preview kept drawing the card's own look while the new one was selected, so its font, size and edits didn't appear. A look picked in Looks (or just made from a reference) is now tried on the card shown, with **Use for this section**, **Just this card** and **Back to its look**.
 
 ### Changed
