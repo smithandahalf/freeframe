@@ -5,7 +5,7 @@
  * it; title, composer, publisher, PRO and licence are kept per piece of music
  * across the project, usage and notes per cue. Export as CSV, or print.
  */
-import { RowGrip, RowHeight, useRowHeights } from '@/lib/row-heights'
+import { RowGrip, RowHeight, onRowEdge, useRowHeights } from '@/lib/row-heights'
 import { InfoTip } from '@/components/ui/info-tip'
 import { ShareAsLink } from '@/components/editorial/share-as-link'
 import * as React from 'react'
@@ -353,6 +353,8 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
                     }}
                     onDoubleClick={(e) => {
                       const t = e.target as HTMLElement
+                      // A double-click on the row's edge resets its height (fork).
+                      if (onRowEdge()) return
                       if (!t.closest('input, textarea, select, button, a')) openPreview(i)
                     }}
                     className={cn(

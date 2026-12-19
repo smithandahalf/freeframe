@@ -25,7 +25,7 @@ import { MenuAction, MenuLink, ToolbarMenu, TrackerToolbar } from '@/components/
 import { AvidMarkersButton } from '@/components/editorial/avid-markers-button'
 import { exportAsset } from '@/lib/tracker-export'
 import { ImportAafButton, TrackPicker } from '@/components/editorial/edit-import-controls'
-import { RowGrip, RowHeight, useRowHeights } from '@/lib/row-heights'
+import { RowGrip, RowHeight, onRowEdge, useRowHeights } from '@/lib/row-heights'
 import { VfxThumb } from '@/components/editorial/vfx-thumb'
 import { frameToSeconds, timecode, reelTimecode } from '@/lib/cue-sheet'
 import {
@@ -648,6 +648,8 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
                     }}
                     onDoubleClick={(e) => {
                       const t = e.target as HTMLElement
+                      // A double-click on the row's edge resets its height (fork).
+                      if (onRowEdge()) return
                       if (!t.closest('input, textarea, select, button, a')) openPreview(i)
                     }}
                     className={cn(

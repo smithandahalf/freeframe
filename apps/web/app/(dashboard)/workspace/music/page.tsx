@@ -5,7 +5,7 @@
 import * as React from 'react'
 import Link from 'next/link'
 import useSWR from 'swr'
-import { ArrowLeft, Library, Plus, Search, Trash2 } from 'lucide-react'
+import { ArrowLeft, Download, Library, Plus, Search, Trash2 } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 
@@ -18,6 +18,29 @@ type Entry = {
   pro: string
   license_status: string
   notes: string
+  /** Its temp and master (fork): kept here when uploaded to a cue sheet. */
+  files?: { temp?: { name: string; link?: string | null }; master?: { name: string; link?: string | null } }
+}
+
+/** A library song's temp or master: play it (opens in a new tab) or download it (fork). */
+function FileChip({ entry, slot }: { entry: Entry; slot: 'temp' | 'master' }) {
+  const f = entry.files?.[slot]
+  if (!f) return <span className="block px-1.5 py-1 text-xs text-text-tertiary">—</span>
+  const open = async (download: boolean) => {
+    const q = new URLSearchParams({ slot, ...(download ? { download: 'true' } : {}) })
+    const r = await api.get<{ url: string }>(`/me/music-library/${entry.id}/file?${q}`)
+    window.open(r.url, '_blank', 'noopener')
+  }
+  return (
+    <span className="flex items-center gap-1 px-1.5 py-1 text-xs">
+      <button type="button" onClick={() => void open(false)} title={`Play ${f.name}`} className="min-w-0 truncate text-left text-accent hover:underline">
+        {f.name || (slot === 'temp' ? 'Temp' : 'Master')}
+      </button>
+      <button type="button" onClick={() => void open(true)} title="Download" aria-label={`Download ${f.name}`} className="shrink-0 rounded p-0.5 text-text-tertiary hover:text-text-primary">
+        <Download className="h-3 w-3" />
+      </button>
+    </span>
+  )
 }
 
 const COLS: { key: keyof Entry; label: string; width: string }[] = [
@@ -76,8 +99,9 @@ export default function MusicLibraryPage() {
           <Library className="h-5 w-5 text-violet-300" /> My music library
         </h1>
         <p className="mt-0.5 max-w-3xl text-sm text-text-tertiary">
-          Music details you keep once and reuse. In a project&apos;s cue sheet, <span className="text-text-secondary">Music library › Fill from my library</span> fills
-          empty details by name or title, and <span className="text-text-secondary">Save to my library</span> keeps a film&apos;s details here.
+          Music details and files you keep once and reuse. A temp or master uploaded to a cue sheet is kept here with its music. In a
+          project&apos;s cue sheet, <span className="text-text-secondary">Music library › Fill from my library</span> fills empty details and files by name or
+          title, and <span className="text-text-secondary">Save to my library</span> keeps a film&apos;s details and files here.
         </p>
         <div className="relative mt-4 max-w-sm">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-text-tertiary" />
@@ -97,6 +121,8 @@ export default function MusicLibraryPage() {
                   {COLS.map((c) => (
                     <th key={c.key} className={`px-2 py-2 ${c.width}`}>{c.label}</th>
                   ))}
+                  <th className="min-w-[9rem] px-2 py-2">Temp</th>
+                  <th className="min-w-[9rem] px-2 py-2">Master</th>
                   <th className="w-10" />
                 </tr>
               </thead>
@@ -119,6 +145,8 @@ export default function MusicLibraryPage() {
                         )}
                       </td>
                     ))}
+                    <td className="max-w-[12rem] px-1 py-1"><FileChip entry={r} slot="temp" /></td>
+                    <td className="max-w-[12rem] px-1 py-1"><FileChip entry={r} slot="master" /></td>
                     <td className="px-1 py-1">
                       <button
                         type="button"

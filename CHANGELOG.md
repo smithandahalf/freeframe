@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Music files in My music library (fork).** A temp or master uploaded to a cue sheet is kept with its music in your library too (the same file, not a second upload), shown there as Temp and Master to play or download. Fill from my library brings them into another project where it has none; Save to my library keeps them.
+
+### Fixed
+
+- **Double-clicking a row's edge (fork)** resets it to its usual height in the cue sheet, instead of growing it a little and opening the quick look. A click on the edge without a drag no longer changes the row.
+
 ### Added
 
 - **Hear a cue's music on its own (fork).** With a temp (or master) uploaded, a cue's quick look has its music under the picture: the waveform of what the cut plays, each piece where it plays, with the level drawn over it, and **Hear: Cut sound / Music / Music, no fades**. Music plays the file in step with the picture, with the cut's fades, clip gain and Avid's keyframed volume; Music, no fades plays it flat. M switches; it's remembered from cue to cue. Temp plays unless there's only a master.

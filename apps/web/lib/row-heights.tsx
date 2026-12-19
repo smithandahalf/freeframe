@@ -36,6 +36,14 @@ export function useRowHeights(storageKey: string) {
   return { get: (row: string): number | null => heights[row] ?? null, set }
 }
 
+// When a row edge was last pressed (fork): a double-click there resets the
+// row, and isn't the row's own double-click (the cue sheet opens its quick
+// look on one).
+let edgeAt = 0
+export function onRowEdge(): boolean {
+  return performance.now() - edgeAt < 700
+}
+
 /** The edge along the bottom of a row (in its first cell, which is
  *  `relative`), as wide as the table. */
 export function RowGrip({ width, onChange }: { width: number; onChange: (px: number | null, done: boolean) => void }) {
@@ -49,15 +57,23 @@ export function RowGrip({ width, onChange }: { width: number; onChange: (px: num
       onPointerDown={(e) => {
         e.preventDefault()
         e.stopPropagation()
+        edgeAt = performance.now()
         const el = e.currentTarget
         const row = el.closest('tr')
         const h0 = row?.getBoundingClientRect().height ?? 40
         const y0 = e.clientY
         const clamp = (y: number) => Math.max(28, Math.min(800, h0 + y - y0))
         el.setPointerCapture(e.pointerId)
-        const move = (ev: PointerEvent) => onChange(clamp(ev.clientY), false)
+        let moved = false
+        const move = (ev: PointerEvent) => {
+          if (!moved && Math.abs(ev.clientY - y0) < 2) return
+          moved = true
+          onChange(clamp(ev.clientY), false)
+        }
         const up = (ev: PointerEvent) => {
-          onChange(clamp(ev.clientY), true)
+          // A click without a drag (fork) changes nothing: it set the row to
+          // its measured height, a hair taller, on the way to a double-click.
+          if (moved) onChange(clamp(ev.clientY), true)
           el.removeEventListener('pointermove', move)
           el.removeEventListener('pointerup', up)
         }
