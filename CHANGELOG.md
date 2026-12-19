@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Timeline scrolls freely (fork).** In the Cut list and Opticals (and wherever the cut timeline is), a zoomed timeline you scroll by hand stays where you put it: it no longer snaps back to the selected row or a paused playhead. It follows the playhead again when you play or jump somewhere.
+- **Titles: Looks scrolls on its own (fork).** On wide screens the preview stays in view and the Looks panel scrolls within itself, however long the credits are.
+- **Titles: Inspiration points at Art of the Title (fork).** Paste an Art of the Title page; looks are made from what it says about the sequence and from its still.
 - **Folders of comps and music keep their sorting (fork).** A folder dropped or picked in **VFX deliveries**, with folders inside it (a vendor, a date, a version), is uploaded into the same folders inside the project's VFX deliveries folder, and the panel can list deliveries **By shot** or **By folder**. In **Add music files**, a dropped folder's files are listed folder by folder (Composer, Needle drops, …) under their folder's name.
 
 ### Fixed
