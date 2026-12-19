@@ -78,3 +78,27 @@ export function hlsStartConfig(): Partial<HlsConfig> {
   // the first rendition, which it only does while this is unconfigured.
   return bps !== undefined ? { abrEwmaDefaultEstimate: bps } : {}
 }
+
+
+/**
+ * Safari's engine (the Mac app) can show a frame or two of garbage, green
+ * or negative-looking, where hls.js switches rendition mid-play (fork):
+ * WebKit's decoder reconfiguring under MSE. Chrome doesn't. A short player
+ * there keeps one rung for its whole play: the one the measured bandwidth
+ * carries with room to spare, or the middle one with nothing measured.
+ */
+export function isWebKitOnly(): boolean {
+  if (typeof navigator === 'undefined') return false
+  const ua = navigator.userAgent
+  return /AppleWebKit/.test(ua) && !/Chrome|Chromium|CriOS|Edg|OPR|Android/.test(ua)
+}
+
+export function steadyLevel(bitrates: number[]): number {
+  if (!bitrates.length) return -1
+  const order = bitrates.map((b, i) => [b, i] as const).sort((a, b) => a[0] - b[0])
+  const bps = savedBandwidth()
+  if (bps === undefined) return order[Math.floor((order.length - 1) / 2)][1]
+  let pick = order[0][1]
+  for (const [b, i] of order) if (b <= bps * 0.7) pick = i
+  return pick
+}

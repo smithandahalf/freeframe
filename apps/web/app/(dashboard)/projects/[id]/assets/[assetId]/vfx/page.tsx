@@ -25,6 +25,7 @@ import { MenuAction, MenuLink, ToolbarMenu, TrackerToolbar } from '@/components/
 import { AvidMarkersButton } from '@/components/editorial/avid-markers-button'
 import { exportAsset } from '@/lib/tracker-export'
 import { ImportAafButton, TrackPicker } from '@/components/editorial/edit-import-controls'
+import { RowGrip, RowHeight, useRowHeights } from '@/lib/row-heights'
 import { VfxThumb } from '@/components/editorial/vfx-thumb'
 import { frameToSeconds, timecode, reelTimecode } from '@/lib/cue-sheet'
 import {
@@ -237,6 +238,8 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
   // In the order they were dragged into (fork).
   const shown: string[] = cols.ordered(allCols)
   const tableWidth = PLAY_W + shown.reduce((a, k) => a + (cols.widths[k] ?? CUSTOM_WIDTH), 0)
+  // Rows dragged taller (fork), per shot, remembered in this browser.
+  const rowH = useRowHeights(`ff:vfx-rows:${assetId}`)
   const label = (k: string) =>
     k.startsWith('x_') ? custom.find((c) => `x_${c.key}` === k)?.label ?? k : VFX_LABELS[k as VfxColumn]
 
@@ -634,6 +637,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
                 {shots.map((s, i) => (
                   <tr
                     key={s.key}
+                    style={rowH.get(s.key) ? { height: rowH.get(s.key)! } : undefined}
                     data-shot-row={i}
                     data-collab-row={s.key}
                     onClick={(e) => {
@@ -653,7 +657,8 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
                       picked === s.key && 'bg-white/[0.06] hover:bg-white/[0.06]',
                     )}
                   >
-                    <td className="whitespace-nowrap px-1 py-2 print:hidden">
+                    <td className="relative whitespace-nowrap px-1 py-2 print:hidden">
+                      <RowGrip width={tableWidth} onChange={(px, done) => rowH.set(s.key, px, done)} />
                       <button
                         type="button"
                         onClick={(e) => {
@@ -676,7 +681,9 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
                         </button>
                       )}
                     </td>
-                    {shown.map((k) => React.cloneElement(cell(s, k), { 'data-collab-col': k } as React.HTMLAttributes<HTMLElement>))}
+                    <RowHeight.Provider value={rowH.get(s.key)}>
+                      {shown.map((k) => React.cloneElement(cell(s, k), { 'data-collab-col': k } as React.HTMLAttributes<HTMLElement>))}
+                    </RowHeight.Provider>
                   </tr>
                 ))}
               </tbody>
@@ -893,7 +900,33 @@ function Field({
     setSeen(value)
     setDraft(value)
   }
-  if (disabled) return <div className="px-2 py-1 text-sm text-text-primary">{value || <span className="text-text-tertiary">—</span>}</div>
+  // A row dragged taller (fork): the text wraps and fills it.
+  const tall = React.useContext(RowHeight)
+  if (disabled) return <div className="whitespace-pre-wrap break-words px-2 py-1 text-sm text-text-primary">{value || <span className="text-text-tertiary">—</span>}</div>
+  if (tall) {
+    return (
+      <textarea
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={() => {
+          if (draft.trim() !== value) onSave(draft.trim())
+        }}
+        onKeyDown={(e) => {
+          // Enter saves; Shift-Enter starts a new line.
+          if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault()
+            ;(e.target as HTMLTextAreaElement).blur()
+          }
+          if (e.key === 'Escape') {
+            setDraft(value)
+            ;(e.target as HTMLTextAreaElement).blur()
+          }
+        }}
+        style={{ height: Math.max(28, tall - 10) }}
+        className="block w-full resize-none rounded-md border border-transparent bg-transparent px-2 py-1 text-sm leading-snug text-text-primary outline-none hover:border-border focus:border-accent focus:bg-bg-secondary"
+      />
+    )
+  }
   return (
     <input
       value={draft}

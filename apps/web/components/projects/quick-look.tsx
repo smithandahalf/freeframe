@@ -164,7 +164,7 @@ function Body({ asset }: { asset: AssetResponse }) {
 }
 
 function VideoBody({ src }: { src: string }) {
-  const player = useVideoPlayer(src, { detached: true })
+  const player = useVideoPlayer(src, { detached: true, steady: true })
   const { videoRef } = player
   // Starts playing as soon as it can (muted only if the browser insists).
   React.useEffect(() => {

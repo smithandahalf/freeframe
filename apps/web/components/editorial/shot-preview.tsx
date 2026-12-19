@@ -101,7 +101,7 @@ export function ShotPreview({
   // good (the Mac app, found by the Safari test). So the address goes to the
   // player once the video is there.
   const [videoEl, setVideoEl] = React.useState<HTMLVideoElement | null>(null)
-  const player = useVideoPlayer(videoEl ? src : null, { detached: true })
+  const player = useVideoPlayer(videoEl ? src : null, { detached: true, steady: true })
   const { videoRef } = player
   const setVideo = React.useCallback(
     (el: HTMLVideoElement | null) => {

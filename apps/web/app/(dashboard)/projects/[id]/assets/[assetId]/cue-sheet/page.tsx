@@ -5,6 +5,7 @@
  * it; title, composer, publisher, PRO and licence are kept per piece of music
  * across the project, usage and notes per cue. Export as CSV, or print.
  */
+import { RowGrip, RowHeight, useRowHeights } from '@/lib/row-heights'
 import { InfoTip } from '@/components/ui/info-tip'
 import { ShareAsLink } from '@/components/editorial/share-as-link'
 import * as React from 'react'
@@ -95,6 +96,8 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
   const changes = sheet?.changes
   const [reel, setReel] = React.useState<number | 'all'>('all')
   const cols = useTableColumns('ff:cue-sheet-columns', CUE_COLUMNS as Record<CueColumn, number>)
+  // Rows dragged taller (fork), per cue, remembered in this browser.
+  const rowH = useRowHeights(`ff:cue-rows:${assetId}`)
   const cueCols = cols.ordered(Object.keys(CUE_COLUMNS) as CueColumn[])
   const [error, setError] = React.useState<string | null>(null)
   const imp = sheet?.import ?? null
@@ -320,6 +323,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
                 {cues.map((c, i) => (
                   <tr
                     key={c.id}
+                    style={rowH.get(c.id) ? { height: rowH.get(c.id)! } : undefined}
                     data-cue-row={i}
                     data-collab-row={c.id}
                     onClick={(e) => {
@@ -338,7 +342,8 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
                       picked === c.id && 'bg-white/[0.06] hover:bg-white/[0.06]',
                     )}
                   >
-                    <td className="px-1 py-2 print:hidden">
+                    <td className="relative px-1 py-2 print:hidden">
+                      <RowGrip width={cols.total + 80} onChange={(px, done) => rowH.set(c.id, px, done)} />
                       <div className="flex items-center">
                         <button
                           type="button"
@@ -474,7 +479,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
                       <td key="notes" className="px-1 py-1" data-collab-col="notes"><Cell value={c.notes} disabled={!canEdit} onSave={(v) => save(c, { notes: v })} /></td>
                       ),
                       }
-                      return cueCols.map((k) => cells[k])
+                      return <RowHeight.Provider value={rowH.get(c.id)}>{cueCols.map((k) => cells[k])}</RowHeight.Provider>
                     })()}
                   </tr>
                 ))}
@@ -574,13 +579,16 @@ function Cell({
     setSeen(value)
     setDraft(value)
   }
+  // A row dragged taller (fork): the text wraps and fills it.
+  const tall = React.useContext(RowHeight)
   if (disabled) return <div className="whitespace-pre-wrap break-words px-2 py-1 text-sm text-text-primary">{value || <span className="text-text-tertiary">—</span>}</div>
-  if (wrap) {
+  if (wrap || tall) {
     return (
       <textarea
         value={draft}
         placeholder={placeholder}
-        rows={Math.min(8, Math.max(1, Math.ceil(draft.length / 38)))}
+        rows={tall ? undefined : Math.min(8, Math.max(1, Math.ceil(draft.length / 38)))}
+        style={tall ? { height: Math.max(28, tall - 10) } : undefined}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={() => {
           if (draft.trim() !== value) onSave(draft.trim())

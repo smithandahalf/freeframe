@@ -20,6 +20,7 @@ import { LinkError, linkFetch } from '@/lib/tracker-links'
 import { makeHeads } from '@/lib/play-heads'
 import { ChangeMap } from '@/components/editorial/change-map'
 import { CHANGE_COLS, ChangeRow, Chip } from '@/components/editorial/change-rows'
+import { StageGrip, useStageHeight } from '@/lib/stage-height'
 import { TwinPlayer, type TwinHandle, type TwinSide } from '@/components/editorial/twin-player'
 import { MarkPlayer, type MarkPlayerHandle } from '@/components/editorial/mark-player'
 import { cn, formatTimecode } from '@/lib/utils'
@@ -51,6 +52,9 @@ export function LinkChangesTab({ token }: { token: string }) {
   const [playingAt, setPlayingAt] = React.useState<number | null>(null)
   const [heads] = React.useState(makeHeads)
   const twin = React.useRef<TwinHandle>(null)
+  // The pictures' height, dragged by the handle under the change map (fork).
+  const [stageH, setStageH] = useStageHeight('link-changes')
+  const stageRef = React.useRef<HTMLDivElement>(null)
   // Bumped to zoom the map in on a change picked from the list (fork).
   const [zoomTick, setZoomTick] = React.useState(0)
   // Gang (fork): the change map's switch, which the players' own bars follow too.
@@ -93,9 +97,10 @@ export function LinkChangesTab({ token }: { token: string }) {
           ))}
         <span className="text-xs text-text-tertiary">· {data.counts.unchanged ?? 0} events the same</span>
       </div>
-      <div className="mt-3 pb-2 pt-1">
+      <div ref={stageRef} className="mt-3 pb-2 pt-1">
         <TwinPlayer
           ref={twin}
+          stageHeight={stageH}
           from={side(data.from, data.map?.old.shots, oldStream?.url)}
           to={side(data.to, data.map?.new.shots, newStream?.url)}
           marks={{ old: shown.map((c) => c.old?.rec_in ?? c.at - (c.shift || 0)), new: shown.map((c) => c.new?.rec_in ?? c.at) }}
@@ -116,6 +121,7 @@ export function LinkChangesTab({ token }: { token: string }) {
                   onGang={setGang}
                   onMark={(o, n) => twin.current?.mark({ old: o && { in: o[0], out: o[1] }, new: n && { in: n[0], out: n[1] } })}
         />
+        <StageGrip target={() => stageRef.current?.querySelector('[data-stage]')} onChange={setStageH} className="mt-1" />
       </div>
       {changes.length === 0 ? (
         <p className="mt-6 text-sm text-text-tertiary">The picture is the same in both cuts.</p>
