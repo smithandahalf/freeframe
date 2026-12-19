@@ -52,6 +52,8 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
   const seekTo = useReviewStore((s) => s.seekTo)
   const { showCaptions, setShowCaptions, transcriptLanguage, setTranscriptLanguage } = useCaptionsStore()
   const [query, setQuery] = React.useState('')
+  // The tools above the lines, folded away on a phone (fork).
+  const [tools, setTools] = React.useState(false)
   const [speakerFilter, setSpeakerFilter] = React.useState('')
   // Editing (editors only): a selection of line indexes, and one line being retyped.
   const [selected, setSelected] = React.useState<Set<number>>(() => new Set())
@@ -457,15 +459,30 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
   return (
     <div className="flex-1 flex flex-col min-h-0">
       <div className="px-4 pb-2 space-y-2 shrink-0">
-        <div className="relative">
-          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-text-tertiary" />
-          <input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search the transcript"
-            aria-label="Search the transcript"
-            className="w-full h-8 pl-8 pr-2 rounded-md bg-bg-tertiary border border-border text-xs text-text-primary placeholder:text-text-tertiary focus:outline-none focus:border-accent"
-          />
+        <div className="flex items-center gap-1.5">
+          <div className="relative min-w-0 flex-1">
+            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-text-tertiary" />
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search the transcript"
+              aria-label="Search the transcript"
+              className="w-full h-8 pl-8 pr-2 rounded-md bg-bg-tertiary border border-border text-xs text-text-primary placeholder:text-text-tertiary focus:outline-none focus:border-accent"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={() => setTools((t) => !t)}
+            aria-expanded={tools}
+            className={cn(
+              'md:hidden inline-flex h-8 shrink-0 items-center gap-1 rounded-md border px-2.5 text-xs font-medium',
+              tools ? 'border-accent bg-accent-muted text-text-primary' : 'border-border text-text-secondary',
+            )}
+          >
+            Tools
+            {speakerFilter && !tools ? <span className="h-1.5 w-1.5 rounded-full bg-accent" aria-label="A speaker filter is on" /> : null}
+            <ChevronDown className={cn('h-3.5 w-3.5 transition-transform', tools && 'rotate-180')} />
+          </button>
         </div>
         {partial && (
           <div className="space-y-1">
@@ -478,6 +495,9 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
             </div>
           </div>
         )}
+        {/* On a phone (fork) the tools fold away under the search, so the
+            lines get the room; Tools opens them. */}
+        <div className={cn('space-y-2', !tools && 'max-md:hidden')}>
         <div className="flex items-center gap-1.5 flex-wrap">
           <button
             type="button"
@@ -679,6 +699,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
             <option value="-">Unlabelled</option>
           </select>
         )}
+        </div>
         {error && <p className="text-xs text-red-400">{error}</p>}
         {query && (
           <p className="text-[11px] text-text-tertiary">
