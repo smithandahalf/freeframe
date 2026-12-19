@@ -437,7 +437,7 @@ export function ContinuitySheet({
       )}
 
       {rows.length > 0 && (
-        <div className="mt-3 min-h-0 flex-1 overflow-auto overscroll-contain rounded-lg border border-border max-lg:min-h-[70dvh] print:overflow-visible">
+        <div className="ff-dock-room mt-3 min-h-0 flex-1 overflow-auto overscroll-contain rounded-lg border border-border max-lg:min-h-[70dvh] print:overflow-visible">
           <table className="w-full min-w-[1250px] border-collapse text-sm">
             <thead className="sticky top-0 z-10 bg-bg-secondary text-left text-[11px] uppercase tracking-wide text-text-tertiary">
               <tr>

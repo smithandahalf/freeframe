@@ -135,7 +135,7 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
   ))
 
   return (
-    <div ref={pageRef} className="absolute inset-0 overflow-y-auto bg-bg-primary">
+    <div ref={pageRef} className="ff-dock-room absolute inset-0 overflow-y-auto bg-bg-primary">
       <div className="mx-auto w-full max-w-[1600px] px-3 py-3 sm:px-6 sm:py-5">
         <div className="mb-4 flex flex-wrap items-center gap-3">
           <Link href={`/projects/${projectId}/assets/${assetId}/vfx`} className="inline-flex items-center gap-1.5 text-sm text-text-secondary hover:text-text-primary">

@@ -268,7 +268,7 @@ export function ContinuityTable({
           <button type="button" onClick={() => setSel([])} className="rounded px-1.5 py-0.5 hover:bg-bg-hover">Clear</button>
         </div>
       )}
-          <div className="mt-4 min-h-[12rem] flex-1 overflow-auto rounded-xl border border-border print:overflow-visible print:border-0">
+          <div className="ff-dock-room mt-4 min-h-[12rem] flex-1 overflow-auto rounded-xl border border-border print:overflow-visible print:border-0">
             <table className="w-full min-w-[1100px] border-collapse text-sm print:min-w-0 print:text-[10pt]">
               <thead className="sticky top-0 z-10 print:static">
                 <tr className="bg-bg-secondary text-left text-[11px] uppercase tracking-wider text-text-tertiary print:bg-white print:text-black">

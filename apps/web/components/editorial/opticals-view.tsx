@@ -411,7 +411,7 @@ export function OpticalsView({ projectId, assetId, switcher }: { projectId: stri
               {rows.length > 0 && (
                 <div
                   ref={listRef}
-                  className="mt-2 min-h-[8rem] flex-1 touch-pan-y overflow-y-auto overscroll-contain rounded-xl border border-border max-lg:min-h-[60dvh]"
+                  className="ff-dock-room mt-2 min-h-[8rem] flex-1 touch-pan-y overflow-y-auto overscroll-contain rounded-xl border border-border max-lg:min-h-[60dvh]"
                 >
                   {rows.map((o, i) => (
                     <div

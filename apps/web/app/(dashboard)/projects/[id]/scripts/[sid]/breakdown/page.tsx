@@ -135,7 +135,7 @@ export default function BreakdownPage({ params }: { params: Promise<{ id: string
   const total = rows.reduce((n, r) => n + r.eighths, 0)
 
   return (
-    <div className="absolute inset-0 overflow-y-auto bg-bg-primary">
+    <div className="ff-dock-room absolute inset-0 overflow-y-auto bg-bg-primary">
       <div className="mx-auto max-w-[1500px] px-3 py-4 sm:px-6 sm:py-5">
         <div className="mb-4 flex flex-wrap items-center gap-2">
           <Link href={`/projects/${projectId}/scripts/${sid}`} className="inline-flex items-center gap-1.5 text-sm text-text-secondary hover:text-text-primary">

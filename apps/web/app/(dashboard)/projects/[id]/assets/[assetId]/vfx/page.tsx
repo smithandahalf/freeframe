@@ -26,7 +26,7 @@ import { AvidMarkersButton } from '@/components/editorial/avid-markers-button'
 import { exportAsset } from '@/lib/tracker-export'
 import { ImportAafButton, TrackPicker } from '@/components/editorial/edit-import-controls'
 import { VfxThumb } from '@/components/editorial/vfx-thumb'
-import { frameToSeconds, timecode } from '@/lib/cue-sheet'
+import { frameToSeconds, timecode, reelTimecode } from '@/lib/cue-sheet'
 import {
   VFX_STATUSES, downloadVfxCsv, editVfxShot, setVfxSettings, shotFrames, shotSeconds, statusStyle, useVfx,
   type VfxCustomColumn, type VfxEdit, type VfxShot,
@@ -46,12 +46,12 @@ import { cn } from '@/lib/utils'
 import { ResizableTh, useTableColumns } from '@/lib/table-columns'
 
 const VFX_COLUMNS = {
-  still: 150, shot: 170, description: 280, status: 150, vendor: 170, due: 150, in: 120, frames: 130, source: 230, pull: 200, notes: 260,
+  still: 150, shot: 170, description: 280, status: 150, vendor: 170, due: 150, in: 120, reel_tc: 130, frames: 130, source: 230, pull: 200, notes: 260,
 } as const
 type VfxColumn = keyof typeof VFX_COLUMNS
 const VFX_LABELS: Record<VfxColumn, string> = {
   still: 'Still', shot: 'Shot', description: 'Description', status: 'Status', vendor: 'Vendor', due: 'Due',
-  in: 'In', frames: 'Frames', source: 'Source', pull: 'Pull (with handles)', notes: 'Notes',
+  in: 'In', reel_tc: 'Reel TC', frames: 'Frames', source: 'Source', pull: 'Pull (with handles)', notes: 'Notes',
 }
 /** Off until someone turns them on. */
 const HIDDEN_BY_DEFAULT: string[] = ['pull']
@@ -353,6 +353,14 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
             <div className="text-[11px] text-text-tertiary">{timecode(s.record_out, fps)}</div>
           </td>
         )
+      case 'reel_tc':
+        // Reel-hour timecode (fork): each reel from its own hour.
+        return (
+          <td key={k} className="px-3 py-2 font-mono text-xs text-text-secondary" title="Reel-hour timecode: each reel numbered from its own hour (reel 2 starts at 02:00:00:00)">
+            {reelTimecode(s.record_in, imp!)}
+            <div className="text-[11px] text-text-tertiary">{reelTimecode(s.record_out, imp!)}</div>
+          </td>
+        )
       case 'frames':
         return (
           <td key={k} className="px-3 py-2" title={`${fr.cut} cut frames + ${fr.handles} handles each side = ${fr.total} to pull`}>
@@ -598,7 +606,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
         </datalist>
 
         {imp && (
-          <div className="mt-4 min-h-[12rem] flex-1 overflow-auto overscroll-contain rounded-xl border border-border max-lg:min-h-[70dvh] print:overflow-visible">
+          <div className="ff-dock-room mt-4 min-h-[12rem] flex-1 overflow-auto overscroll-contain rounded-xl border border-border max-lg:min-h-[70dvh] print:overflow-visible">
             <table className="table-fixed border-collapse text-sm" style={{ width: tableWidth }}>
               <colgroup>
                 <col style={{ width: PLAY_W }} />

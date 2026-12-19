@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Reel timecode (fork).** The music cue sheet has Reel TC in and Reel TC out columns, and the VFX tracker a Reel TC column: each reel numbered from its own hour (reel 2's first frame is 02:00:00:00), from the R1, R2… locators.
+
+### Changed
+
+- **Chat and Sounds tabs (fork)** are round icons in the corner; the name opens out on hover. The tools' lists leave room under their last row, so it scrolls up clear of them.
+- **An older cut's banner** says what's whose: the shots, cues and timings are that cut's; statuses, notes and other details are as they are now.
+
 ### Changed
 
 - **Viewer panels follow the version shown (fork).** Picking an older video in the stack shows that video's own cut in the Cues and VFX tabs, view only, with a bar that says so and **Go to current** to put the viewer back on the current cut's video. Their Import button imports that cut's AAF again; a version with no AAF says so and offers to import it. Full sheet / Full list open that cut.

@@ -136,7 +136,7 @@ export function VfxPanel({
           No labels on the chosen track. Pick your VFX label track under Tracks.
         </p>
       )}
-      <ul className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
+      <ul className="ff-dock-room min-h-0 flex-1 overflow-y-auto px-2 pb-4">
         {shots.map((s) => {
           const a = frameToSeconds(s.record_in, imp, tcBase)
           // With the timecode read, its base carries the sync already.

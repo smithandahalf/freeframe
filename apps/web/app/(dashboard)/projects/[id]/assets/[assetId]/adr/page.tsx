@@ -182,7 +182,7 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
   const sel = 'w-full rounded-md border border-transparent bg-transparent px-1.5 py-1 text-sm text-text-primary outline-none hover:border-border focus:border-border'
 
   return (
-    <div className="absolute inset-0 overflow-auto bg-bg-primary">
+    <div className="ff-dock-room absolute inset-0 overflow-auto bg-bg-primary">
       <div className="mx-auto max-w-[1500px] px-4 py-4 sm:px-6">
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <h1 className="inline-flex items-center gap-2 text-base font-semibold text-text-primary">

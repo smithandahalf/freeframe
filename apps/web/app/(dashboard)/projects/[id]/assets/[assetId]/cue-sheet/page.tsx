@@ -41,6 +41,7 @@ import {
   type Cue,
   type CueEdit,
   type CueSheet,
+  reelTimecode,
 } from '@/lib/cue-sheet'
 import { cn } from '@/lib/utils'
 import { ShotPreview } from '@/components/editorial/shot-preview'
@@ -53,17 +54,19 @@ import { ResizableTh, useTableColumns } from '@/lib/table-columns'
 
 const CUE_COLUMNS = {
   cue: 72, title: 280, music: 220, composer: 200, publisher: 200, pro: 120, usage: 110, scene: 300,
-  in: 120, out: 120, dur: 72, licence: 140, notes: 260,
+  in: 120, out: 120, reel_in: 120, reel_out: 120, dur: 72, licence: 140, notes: 260,
 } as const
 type CueColumn = keyof typeof CUE_COLUMNS
 const CUE_LABELS: Record<CueColumn, string> = {
   cue: 'Cue', title: 'Title', music: 'Temp / Master', composer: 'Composer', publisher: 'Publisher', pro: 'PRO', usage: 'Usage', scene: 'Scene',
-  in: 'In', out: 'Out', dur: 'Dur.', licence: 'Licence', notes: 'Notes',
+  in: 'In', out: 'Out', reel_in: 'Reel TC in', reel_out: 'Reel TC out', dur: 'Dur.', licence: 'Licence', notes: 'Notes',
 }
 const CUE_TIPS: Partial<Record<CueColumn, string>> = {
   music: 'The music itself: the temp or WIP file in the cut, and the final master once it arrives. Uploaded here or linked; every use of this music shares them.',
   pro: 'Performing rights organisation that collects the royalties: ASCAP, BMI, SESAC, GMR, PRS, SOCAN…',
   usage: 'How the music is used: BI background instrumental, VV visual vocal, MT main title…',
+  reel_in: 'Reel-hour timecode: each reel numbered from its own hour (reel 2 starts at 02:00:00:00), from the R1, R2… locators.',
+  reel_out: 'Reel-hour timecode of the last frame’s end, as Out.',
   scene: 'What’s on screen while it plays. Grey text is from the cut’s continuity: click to keep it, or type your own.',
 }
 
@@ -289,7 +292,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
         )}
 
         {imp && (
-          <div className="mt-4 min-h-[12rem] flex-1 overflow-auto overscroll-contain rounded-xl border border-border max-lg:min-h-[70dvh] print:overflow-visible">
+          <div className="ff-dock-room mt-4 min-h-[12rem] flex-1 overflow-auto overscroll-contain rounded-xl border border-border max-lg:min-h-[70dvh] print:overflow-visible">
             <table className="table-fixed border-collapse text-sm" style={{ width: cols.total + 80 }}>
               <colgroup>
                 <col style={{ width: 172 }} />
@@ -452,6 +455,12 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
                       ),
                         out: (
                       <td key="out" className="px-3 py-2 font-mono text-xs text-text-secondary">{timecode(c.record_out, fps)}</td>
+                      ),
+                        reel_in: (
+                      <td key="reel_in" className="px-3 py-2 font-mono text-xs text-text-secondary">{reelTimecode(c.record_in, imp)}</td>
+                      ),
+                        reel_out: (
+                      <td key="reel_out" className="px-3 py-2 font-mono text-xs text-text-secondary">{reelTimecode(c.record_out, imp)}</td>
                       ),
                         dur: (
                       <td key="dur" className="px-3 py-2 font-mono text-xs text-text-secondary">{duration(c.record_out - c.record_in, fps)}</td>

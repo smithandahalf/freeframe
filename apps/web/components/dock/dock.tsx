@@ -147,9 +147,16 @@ export function Dock() {
                 tabDrag.current = null
                 if (!dragged) (t.n === 'chat' ? openChat : setSfx)({ mode: 'mini' })
               }}
-              className="inline-flex items-center gap-1.5 rounded-full border border-border bg-bg-elevated/95 px-3 py-1.5 text-xs font-medium text-text-primary shadow-lg backdrop-blur hover:bg-bg-hover"
+              aria-label={t.label}
+              // Round, just the icon (fork): the name opens out on hover, so
+              // the tabs cover less of the page under them.
+              className="group relative inline-flex h-9 min-w-[2.25rem] items-center justify-center rounded-full border border-border bg-bg-elevated/95 px-2.5 text-xs font-medium text-text-primary shadow-lg backdrop-blur transition-[padding] hover:bg-bg-hover hover:px-3 focus-visible:px-3"
             >
-              {t.icon} {t.label} {t.badge}
+              {t.icon}
+              <span className="max-w-0 overflow-hidden whitespace-nowrap opacity-0 transition-all duration-150 group-hover:ml-1.5 group-hover:max-w-[6rem] group-hover:opacity-100 group-focus-visible:ml-1.5 group-focus-visible:max-w-[6rem] group-focus-visible:opacity-100">
+                {t.label}
+              </span>
+              {t.badge && <span className="absolute -right-1 -top-1 flex">{t.badge}</span>}
             </button>
           ))}
         </div>
