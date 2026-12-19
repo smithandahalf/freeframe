@@ -44,6 +44,11 @@ function useStream(assetId: string | undefined, versionId: string | null | undef
   return data?.url ? (data.url.startsWith('/') ? `${API_URL}${data.url}` : data.url) : null
 }
 
+/** Put a picture at a time (never before its start). */
+function moveTo(v: HTMLVideoElement | null, s: number) {
+  if (v) v.currentTime = Math.max(0, s)
+}
+
 /** A player whose stream is hooked up once its picture is on the page: the
  *  dialog puts it there a moment after the first render (see ShotPreview). */
 function usePlayerOn(src: string | null) {
@@ -122,10 +127,8 @@ export function DeliveryReview({
     (to: number) => {
       const { range: r, otherOffset: off } = live.current
       const x = Math.max(r[0], Math.min(r[1], to))
-      const c = compV.current
-      const o = otherV.current
-      if (c) c.currentTime = Math.max(0, x)
-      if (o) o.currentTime = Math.max(0, x + off)
+      moveTo(compV.current, x)
+      moveTo(otherV.current, x + off)
       setT(x)
     },
     [compV, otherV],
