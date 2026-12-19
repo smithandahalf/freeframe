@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Titles: a look from a reference didn't show (fork).** The preview kept drawing the card's own look while the new one was selected, so its font, size and edits didn't appear. A look picked in Looks (or just made from a reference) is now tried on the card shown, with **Use for this section**, **Just this card** and **Back to its look**.
+
+### Changed
+
+- **Title cards fit the frame (fork).** A card that would run off the frame shrinks to fit inside a 5% margin, role and name together so their sizes keep their ratio.
+- **Inspiration (fork)** links to Fonts in Movies (Fonts In Use and other pages work too), and asks for the role and name sized against each other as in the reference picture.
+
 ### Added
 
 - **Hear a cue's music on its own (fork).** With a temp (or master) uploaded, a cue's quick look has its music under the picture: the waveform of what the cut plays, each piece where it plays, with the level drawn over it, and **Hear: Cut sound / Music / Music, no fades**. Music plays the file in step with the picture, with the cut's fades, clip gain and Avid's keyframed volume; Music, no fades plays it flat. M switches; it's remembered from cue to cue. Temp plays unless there's only a master.

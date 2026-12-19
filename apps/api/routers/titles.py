@@ -504,8 +504,14 @@ Kingdom") and add "note": one line on what you matched to what.
 When an image of the reference is attached, recreate what you see as
 closely as these fonts allow: where the text sits (x, y, align), its
 case, weight, size relative to the frame, letter spacing, colours, and
-whether the role sits above the name or beside it. Make the first look
-the closest recreation; the others variations on it."""
+whether the role sits above the name or beside it. Size the role and the
+name against each other as the picture does: measure each one's height
+against the frame (size and role_size are heights in px on a 1080-line
+frame) and keep role_size / size the picture's ratio, even where the
+absolute sizes are a guess. Make the first look the closest recreation;
+the others variations on it. Pages from Fonts in Movies
+(fontsinmovies.com) and Fonts In Use (fontsinuse.com) both name the
+typefaces and show the titles."""
 
 _BLOCKED_NETS = None
 

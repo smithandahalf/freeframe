@@ -265,9 +265,50 @@ function setFont(ctx: Ctx, weight: number, px: number, family: string, tracking:
 /** The block's extent before turning, in px from its anchor (for the on-frame handles). */
 export type CardBox = { left: number; right: number; top: number; bottom: number }
 
-export function drawCard(ctx: Ctx, w: number, h: number, look: Look, item: Pick<TitleItem, 'role' | 'names'>): CardBox {
-  ctx.clearRect(0, 0, w, h)
+/**
+ * How much a card's text shrinks to fit the frame (fork): role and name
+ * together, so their sizes keep their ratio, inside a 5% margin from where
+ * the block is anchored. 1 when it fits as set.
+ */
+export function fitScale(ctx: Ctx, w: number, h: number, look: Look, item: Pick<TitleItem, 'role' | 'names'>): number {
   const k = h / 1080
+  const role = look.role_upper ? item.role.toUpperCase() : item.role
+  const names = item.names.map((n) => (look.upper ? n.toUpperCase() : n))
+  const roleTracking = Math.max(0.04, look.tracking)
+  const width = (text: string, size: number, font: string, weight: number, tracking: number) => {
+    setFont(ctx, weight, size, font, tracking)
+    return ctx.measureText(text).width
+  }
+  const nameSize = look.size * k
+  const roleSize = look.role_size * k
+  const space = nameSize * 0.6
+  const lines: { w: number; h: number }[] = []
+  if (look.stack === 'inline' && role && names.length) {
+    names.forEach((n, i) => {
+      const nw = width(n, nameSize, look.font, look.weight, look.tracking)
+      lines.push(i === 0 ? { w: width(role, roleSize, look.role_font, 400, roleTracking) + space + nw, h: Math.max(nameSize, roleSize) } : { w: nw, h: nameSize })
+    })
+  } else {
+    if (role) lines.push({ w: width(role, roleSize, look.role_font, 400, roleTracking), h: roleSize })
+    names.forEach((n) => lines.push({ w: width(n, nameSize, look.font, look.weight, look.tracking), h: nameSize }))
+  }
+  if (!lines.length) return 1
+  const widest = Math.max(...lines.map((l) => l.w))
+  const total = lines.reduce((a, l, i) => a + l.h + (i ? l.h * 0.45 : 0), 0)
+  const x = (look.x / 100) * w
+  const y = (look.y / 100) * h
+  const m = 0.05
+  const room = look.align === 'left' ? w * (1 - m) - x : look.align === 'right' ? x - w * m : 2 * Math.min(x - w * m, w * (1 - m) - x)
+  const tall = 2 * Math.min(y - h * m, h * (1 - m) - y)
+  const s = Math.min(1, room > 0 ? room / widest : 1, tall > 0 ? tall / total : 1)
+  return Math.max(0.2, s)
+}
+
+export function drawCard(ctx: Ctx, w: number, h: number, look: Look, item: Pick<TitleItem, 'role' | 'names'>): CardBox {
+  // Shrunk to fit the frame when it wouldn't (fork), role and name alike.
+  const fit = fitScale(ctx, w, h, look, item)
+  ctx.clearRect(0, 0, w, h)
+  const k = (h / 1080) * fit
   const nameSize = look.size * k
   const roleSize = look.role_size * k
   const role = look.role_upper ? item.role.toUpperCase() : item.role

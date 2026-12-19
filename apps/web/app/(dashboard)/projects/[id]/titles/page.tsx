@@ -207,6 +207,18 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
   const previewSection = sec ?? firstCard
   const previewItem = item ?? firstCard?.items[0]
   const editingLook = shown ? shown.looks.find((l) => l.id === lookId) ?? lookFor(shown, previewSection, previewItem) : null
+  // The card's own look, and the one the preview shows (fork): a look picked
+  // in Looks (or just made from a reference) is tried on the card, so its
+  // edits show, until it's used for the section or another card is picked.
+  const cardLook = shown ? lookFor(shown, previewSection, previewItem) : null
+  const previewLook = editingLook ?? cardLook
+  const trying = !!(editingLook && cardLook && editingLook.id !== cardLook.id && shown?.looks.some((l) => l.id === editingLook.id))
+  const selectedKey = selected ? `${selected.section}|${selected.item}` : ''
+  const [seenSelected, setSeenSelected] = React.useState(selectedKey)
+  if (seenSelected !== selectedKey) {
+    setSeenSelected(selectedKey)
+    setLookId(null)
+  }
   const previewStill = previewItem?.still ?? still
 
   // ↑/↓ move between credits, Escape lets go (not while typing in one).
@@ -668,19 +680,39 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
             {/* ── Preview and looks ── */}
             <div className="space-y-4 print:hidden lg:sticky lg:top-4 lg:self-start">
               <div className={cn(panel, 'overflow-hidden')}>
-                <ReferenceCompare reference={lookFor(shown, previewSection, previewItem).reference ?? editingLook?.reference ?? null}>
+                <ReferenceCompare reference={previewLook?.reference ?? null}>
                   <CardPreview
-                    look={lookFor(shown, previewSection, previewItem)}
+                    look={previewLook ?? lookFor(shown, previewSection, previewItem)}
                     item={previewItem ?? SAMPLE_ITEM}
                     still={previewStill}
                     onDuration={setStillDuration}
                     onLook={
-                      canEdit && shown.looks.some((l) => l.id === lookFor(shown, previewSection, previewItem).id)
-                        ? (p) => setLook(lookFor(shown, previewSection, previewItem).id, p)
+                      canEdit && previewLook && shown.looks.some((l) => l.id === previewLook.id)
+                        ? (p) => setLook(previewLook.id, p)
                         : undefined
                     }
                   />
                 </ReferenceCompare>
+                {trying && editingLook && (
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-white/10 px-3 py-2 text-xs">
+                    <span className="min-w-0 flex-1 text-text-secondary">
+                      Trying <span className="font-medium text-text-primary">{editingLook.name}</span> on this card
+                    </span>
+                    {canEdit && previewSection && (
+                      <button type="button" className="text-accent hover:underline" onClick={() => setSection(previewSection.id, { look: editingLook.id })}>
+                        Use for {previewSection.name || 'this section'}
+                      </button>
+                    )}
+                    {canEdit && previewSection && previewItem && (
+                      <button type="button" className="text-accent hover:underline" onClick={() => setItem(previewSection.id, previewItem.id, { look: editingLook.id })}>
+                        Just this card
+                      </button>
+                    )}
+                    <button type="button" className="text-text-tertiary hover:text-text-primary" onClick={() => setLookId(null)}>
+                      Back to its look
+                    </button>
+                  </div>
+                )}
                 <StillPicker
                   duration={stillDuration}
                   cuts={cuts ?? []}
@@ -1005,17 +1037,18 @@ function ReferenceCompare({ reference, children }: { reference: string | null; c
   )
 }
 
-const FONTS_IN_USE = 'https://fontsinuse.com/in/2/formats/15/film-video'
+const FONTS_IN_MOVIES = 'https://fontsinmovies.com/'
 
-/** Looks from a reference page: browse Fonts In Use's film and video
- *  section, open an entry you like, paste its link. */
+/** Looks from a reference page: browse Fonts in Movies (fork; Fonts In Use
+ *  and any page about a film's titles work too), open one you like, paste
+ *  its link. */
 function Inspire({ busy, onAsk }: { busy: boolean; onAsk: (url: string) => void }) {
   const [url, setUrl] = React.useState('')
   return (
     <div className="mt-3 rounded-lg border border-white/10 p-2.5">
       <div className="flex items-center gap-2 text-xs">
         <span className="flex-1 font-medium text-text-secondary">Inspiration</span>
-        <a href={FONTS_IN_USE} target="_blank" rel="noreferrer" className="text-accent hover:underline">Browse Fonts In Use: film ↗</a>
+        <a href={FONTS_IN_MOVIES} target="_blank" rel="noreferrer" className="text-accent hover:underline">Browse Fonts in Movies ↗</a>
       </div>
       <form
         className="mt-1.5 flex items-center gap-1.5"
@@ -1027,7 +1060,7 @@ function Inspire({ busy, onAsk }: { busy: boolean; onAsk: (url: string) => void 
         <input
           value={url}
           onChange={(e) => setUrl(e.target.value)}
-          placeholder="Paste a Fonts In Use entry (or any page about a film's titles)"
+          placeholder="Paste a Fonts in Movies or Fonts In Use page (or any page about a film's titles)"
           className="h-8 min-w-0 flex-1 rounded-md border border-border bg-bg-tertiary px-2 text-xs text-text-primary outline-none focus:border-accent"
         />
         <Button type="submit" size="sm" variant="secondary" disabled={busy || !/^https:\/\//.test(url.trim())}>
@@ -1036,7 +1069,9 @@ function Inspire({ busy, onAsk }: { busy: boolean; onAsk: (url: string) => void 
       </form>
       <p className="mt-1 text-[11px] text-text-tertiary">
         Claude reads the page and looks at its picture, then recreates it as closely as the fonts here allow (e.g.
-        Futura → Jost). The picture shows beside the preview to compare, or over it to line things up.
+        Futura → Jost), with the role and name sized against each other as in the picture. The new look is tried on the
+        card shown: use it for the section to keep it. The picture shows beside the preview to compare, or over it to line
+        things up.
       </p>
     </div>
   )
