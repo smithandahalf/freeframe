@@ -75,16 +75,28 @@ export function CutTimeline({
   const clampStart = (s: number, l = len) => Math.max(0, Math.min(Math.max(0, end - l), s))
   const v0 = zi < 0.001 ? 0 : clampStart(start)
 
-  // The playhead, every frame; a zoomed view turns the page as it passes.
+  // Scrolled by hand (fork): the view stays where it was put until the
+  // playhead next jumps (a row picked, a click) or starts playing.
+  const held = React.useRef(false)
+
+  // The playhead, every frame; a zoomed view turns the page as it passes,
+  // only when the playhead moves: paused, the view goes wherever it's scrolled.
   React.useEffect(() => {
     let raf = 0
+    let last: number | null = null
+    let still = true
     const tick = () => {
       const t = time()
       const d = duration()
       setNow(t)
       if (d && Math.abs(d - view.current.dur) > 0.01) setDur(d)
+      const step = last === null ? 0 : Math.abs(t - last)
+      last = t
+      const moving = step > 1e-4
+      if (moving && (step > 0.5 || still)) held.current = false
+      still = !moving
       const { zi: z, start: s, dur: dd } = view.current
-      if (z > 0.001 && !drag.current) {
+      if (z > 0.001 && !drag.current && moving && !held.current) {
         const e = dd || d || 1
         const l = e / factor(z)
         if (t < s || t > s + l) setStart(Math.max(0, Math.min(Math.max(0, e - l), t - l * 0.1)))
@@ -138,6 +150,7 @@ export function CutTimeline({
     if (next === zi) return
     const tp = tAt(clientX)
     const l2 = end / factor(next)
+    held.current = true
     setZi(next)
     setStart(Math.max(0, Math.min(Math.max(0, end - l2), tp - (tp - v0) * (l2 / len))))
   }
@@ -169,6 +182,7 @@ export function CutTimeline({
         e.preventDefault()
         if (zi < 0.001) return
         const w = barRef.current?.getBoundingClientRect().width || 1
+        held.current = true
         setStart(clampStart(v0 + side * (len / w)))
       }
     }
@@ -329,6 +343,7 @@ export function CutTimeline({
           onPointerDown={(e) => {
             e.currentTarget.setPointerCapture(e.pointerId)
             const r = e.currentTarget.getBoundingClientRect()
+            held.current = true
             setStart(clampStart(((e.clientX - r.left) / r.width) * end - len / 2))
           }}
           onPointerMove={(e) => {

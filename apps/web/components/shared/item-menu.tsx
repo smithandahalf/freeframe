@@ -260,3 +260,11 @@ export function ContextMenuArea({
     </ContextMenu.Root>
   )
 }
+
+/** On a row with a right-click menu (fork): right-click in a text field or
+ *  a picker keeps the browser's own menu (copy, paste, spelling). Put it on
+ *  the row as onContextMenuCapture. */
+export function keepFieldMenu(e: React.MouseEvent) {
+  const t = e.target as HTMLElement
+  if (t.closest('input, textarea, select, [contenteditable="true"]')) e.stopPropagation()
+}

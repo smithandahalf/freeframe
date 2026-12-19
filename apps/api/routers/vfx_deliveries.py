@@ -43,19 +43,27 @@ def _folder(db: Session, project_id: uuid.UUID) -> Optional[Folder]:
     ).first()
 
 
-def _folder_ids(db: Session, root: Folder) -> list[uuid.UUID]:
-    """The folder and every folder in it (deliveries are often by date)."""
-    rows = db.query(Folder.id, Folder.parent_id).filter(
-        Folder.project_id == root.project_id, Folder.deleted_at.is_(None)).all()
+def folder_paths(rows: list[tuple], root_id) -> dict:
+    """{folder id: its path inside the deliveries folder ("" for it, "Vendor/1219"
+    for one two down)} from (id, parent id, name) rows: deliveries are often
+    sorted by vendor and date."""
     kids: dict = {}
-    for fid, parent in rows:
-        kids.setdefault(parent, []).append(fid)
-    out, todo = [], [root.id]
+    for fid, parent, name in rows:
+        kids.setdefault(parent, []).append((fid, name))
+    out, todo = {}, [(root_id, "")]
     while todo:
-        f = todo.pop()
-        out.append(f)
-        todo.extend(kids.get(f, []))
+        f, path = todo.pop()
+        if f in out:
+            continue
+        out[f] = path
+        todo.extend((k, f"{path}/{n}" if path else n) for k, n in kids.get(f, []))
     return out
+
+
+def _folder_paths(db: Session, root: Folder) -> dict:
+    rows = db.query(Folder.id, Folder.parent_id, Folder.name).filter(
+        Folder.project_id == root.project_id, Folder.deleted_at.is_(None)).all()
+    return folder_paths(rows, root.id)
 
 
 def _known_shots(db: Session, project_id: uuid.UUID, cut_rows: list[dict]) -> list[str]:
@@ -90,7 +98,7 @@ def _register(db: Session, project_id: uuid.UUID, known: list[str]) -> None:
     if root is None:
         return
     assets = db.query(Asset).filter(
-        Asset.project_id == project_id, Asset.folder_id.in_(_folder_ids(db, root)),
+        Asset.project_id == project_id, Asset.folder_id.in_(list(_folder_paths(db, root))),
         Asset.deleted_at.is_(None), Asset.asset_type == AssetType.video,
     ).all()
     have = {a for (a,) in db.query(VfxVersion.media_asset_id).filter(VfxVersion.project_id == project_id).all()}
@@ -132,7 +140,7 @@ def _status_of(v) -> str:
 
 
 def _row(db: Session, d: VfxVersion, asset: Optional[Asset], by_shot: dict, cut_fps: Optional[float],
-         handles: int, versions_of: dict) -> dict:
+         handles: int, versions_of: dict, paths: Optional[dict] = None) -> dict:
     f, ver, thumb = _media(db, asset) if asset else (None, None, None)
     version_id = str(ver.id) if ver is not None else None
     fps = float(f.fps) if f and f.fps else None
@@ -161,6 +169,8 @@ def _row(db: Session, d: VfxVersion, asset: Optional[Asset], by_shot: dict, cut_
         "handles": h if shot else None,
         "checks": out,
         "created_at": d.created_at.isoformat() if d.created_at else None,
+        # Where it is inside VFX deliveries; moved out of it, where it was.
+        "folder": (paths or {}).get(asset.folder_id, "") if asset is not None else "",
     }
 
 
@@ -182,9 +192,10 @@ def list_deliveries(project_id: uuid.UUID, cut: Optional[str] = Query(default=No
     versions_of: dict = {}
     for d in ds:
         versions_of.setdefault(d.shot_id, []).append((d.id, d.version))
-    out = [_row(db, d, assets.get(d.media_asset_id), by_shot, cut_fps, handles, versions_of) for d in ds]
-    out.sort(key=lambda r: (r["shot_id"] or "~", -(r["version"] or 0), r["created_at"] or ""))
     folder = _folder(db, project_id)
+    paths = _folder_paths(db, folder) if folder is not None else {}
+    out = [_row(db, d, assets.get(d.media_asset_id), by_shot, cut_fps, handles, versions_of, paths) for d in ds]
+    out.sort(key=lambda r: (r["shot_id"] or "~", -(r["version"] or 0), r["created_at"] or ""))
     return {"deliveries": out, "folder_id": str(folder.id) if folder else None,
             "shots": sorted(by_shot.keys()), "formats": list(vd.VIDEO_EXT)}
 

@@ -17,8 +17,9 @@ import * as Popover from '@radix-ui/react-popover'
 import * as Dialog from '@radix-ui/react-dialog'
 import {
   AlertTriangle, ArrowDown, ArrowLeft, ArrowUp, Check, ChevronDown, Download, Film, History, Loader2, Palette,
-  Play, Plus, Printer, Redo2, RotateCcw, Save, Shuffle, Sparkles, Trash2, Undo2, Wand2, X,
+  Play, Plus, Printer, Redo2, RotateCcw, Save, Shuffle, Sparkles, Trash2, Undo2, Wand2, X, Copy, Eye, ScrollText, Layers,
 } from 'lucide-react'
+import { ContextMenuArea, MenuAction, MenuSeparator } from '@/components/shared/item-menu'
 import { api, ApiError } from '@/lib/api'
 import { effectiveProjectRole } from '@/lib/project-role'
 import { useAuthStore } from '@/stores/auth-store'
@@ -288,6 +289,19 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
   const addLooks = (looks: Look[]) => {
     change((d) => ({ ...d, looks: [...d.looks, ...looks] }))
     if (looks[0]) setLookId(looks[0].id)
+  }
+  /** A look gone; the sections and cards that used it go back to the default. */
+  const deleteLook = (id: string) => {
+    change((d) => ({
+      ...d,
+      looks: d.looks.filter((l) => l.id !== id),
+      sections: d.sections.map((s) => ({
+        ...s,
+        look: s.look === id ? null : s.look,
+        items: s.items.map((i) => (i.look === id ? { ...i, look: null } : i)),
+      })),
+    }))
+    if (lookId === id) setLookId(null)
   }
 
   // ── AI ──
@@ -678,8 +692,10 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
             </div>
 
             {/* ── Preview and looks ── */}
-            <div className="space-y-4 print:hidden lg:sticky lg:top-4 lg:self-start">
-              <div className={cn(panel, 'overflow-hidden')}>
+            {/* On wide screens the preview stays put and Looks scrolls on its
+                own (fork), however long the credits on the left. */}
+            <div className="space-y-4 print:hidden lg:sticky lg:top-4 lg:flex lg:max-h-[calc(100dvh-6rem)] lg:flex-col lg:self-start">
+              <div className={cn(panel, 'shrink-0 overflow-hidden')}>
                 <ReferenceCompare reference={previewLook?.reference ?? null}>
                   <CardPreview
                     look={previewLook ?? lookFor(shown, previewSection, previewItem)}
@@ -724,7 +740,7 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
                 />
               </div>
 
-              <div className={cn(panel, 'px-3 py-3')}>
+              <div className={cn(panel, 'px-3 py-3 lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain')}>
                 <div className="mb-2 flex items-center gap-2">
                   <Palette className="h-4 w-4 text-text-tertiary" />
                   <span className="flex-1 text-sm font-medium text-text-primary">Looks</span>
@@ -754,18 +770,56 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
                       <Shuffle className="h-3 w-3" /> Shuffle
                     </button>
                   )}
+                  {canEdit && editingLook && shown.looks.some((l) => l.id === editingLook.id) && (
+                    <button
+                      type="button"
+                      onClick={() => deleteLook(editingLook.id)}
+                      title={`Delete ${editingLook.name} (undo brings it back)`}
+                      aria-label={`Delete ${editingLook.name}`}
+                      className="rounded p-0.5 text-text-tertiary hover:bg-bg-hover hover:text-status-error"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {shown.looks.map((l) => (
-                    <button
+                    <ContextMenuArea
                       key={l.id}
-                      type="button"
-                      onClick={() => setLookId(l.id)}
-                      style={{ fontFamily: `"${l.font}"` }}
-                      className={cn('rounded-full px-3 py-1 text-xs', editingLook?.id === l.id ? 'bg-accent text-text-inverse' : 'bg-bg-tertiary text-text-secondary hover:bg-bg-hover')}
+                      items={
+                        <>
+                          <MenuAction icon={Eye} onSelect={() => setLookId(l.id)}>Try on this card</MenuAction>
+                          {canEdit && previewSection && (
+                            <MenuAction icon={Layers} onSelect={() => setSection(previewSection.id, { look: l.id })}>
+                              Use for {previewSection.name || 'this section'}
+                            </MenuAction>
+                          )}
+                          {canEdit && (
+                            <MenuAction icon={ScrollText} onSelect={() => change((d) => ({ ...d, crawl: { ...d.crawl, look: l.id } }))}>
+                              Use for end crawl
+                            </MenuAction>
+                          )}
+                          {canEdit && (
+                            <MenuAction icon={Copy} onSelect={() => addLooks([{ ...l, id: newId(), name: `${l.name} copy` }])}>Duplicate</MenuAction>
+                          )}
+                          {canEdit && (
+                            <>
+                              <MenuSeparator />
+                              <MenuAction icon={Trash2} danger onSelect={() => deleteLook(l.id)}>Delete look</MenuAction>
+                            </>
+                          )}
+                        </>
+                      }
                     >
-                      {l.name}
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => setLookId(l.id)}
+                        style={{ fontFamily: `"${l.font}"` }}
+                        className={cn('rounded-full px-3 py-1 text-xs', editingLook?.id === l.id ? 'bg-accent text-text-inverse' : 'bg-bg-tertiary text-text-secondary hover:bg-bg-hover')}
+                      >
+                        {l.name}
+                      </button>
+                    </ContextMenuArea>
                   ))}
                   {shown.looks.length === 0 && <p className="text-xs text-text-tertiary">No looks yet: cards use a clean centred default.</p>}
                 </div>
@@ -797,18 +851,6 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
                   <LookEditor
                     look={editingLook}
                     onChange={(p) => setLook(editingLook.id, p)}
-                    onDelete={() => {
-                      change((d) => ({
-                        ...d,
-                        looks: d.looks.filter((l) => l.id !== editingLook.id),
-                        sections: d.sections.map((s) => ({
-                          ...s,
-                          look: s.look === editingLook.id ? null : s.look,
-                          items: s.items.map((i) => (i.look === editingLook.id ? { ...i, look: null } : i)),
-                        })),
-                      }))
-                      setLookId(null)
-                    }}
                     onUseForCrawl={() => change((d) => ({ ...d, crawl: { ...d.crawl, look: editingLook.id } }))}
                     isCrawl={crawlLook(shown).id === editingLook.id}
                   />
@@ -1037,9 +1079,9 @@ function ReferenceCompare({ reference, children }: { reference: string | null; c
   )
 }
 
-const FONTS_IN_MOVIES = 'https://fontsinmovies.com/'
+const ART_OF_THE_TITLE = 'https://www.artofthetitle.com/'
 
-/** Looks from a reference page: browse Fonts in Movies (fork; Fonts In Use
+/** Looks from a reference page: browse Art of the Title (fork; Fonts In Use
  *  and any page about a film's titles work too), open one you like, paste
  *  its link. */
 function Inspire({ busy, onAsk }: { busy: boolean; onAsk: (url: string) => void }) {
@@ -1048,7 +1090,7 @@ function Inspire({ busy, onAsk }: { busy: boolean; onAsk: (url: string) => void 
     <div className="mt-3 rounded-lg border border-white/10 p-2.5">
       <div className="flex items-center gap-2 text-xs">
         <span className="flex-1 font-medium text-text-secondary">Inspiration</span>
-        <a href={FONTS_IN_MOVIES} target="_blank" rel="noreferrer" className="text-accent hover:underline">Browse Fonts in Movies ↗</a>
+        <a href={ART_OF_THE_TITLE} target="_blank" rel="noreferrer" className="text-accent hover:underline">Browse Art of the Title ↗</a>
       </div>
       <form
         className="mt-1.5 flex items-center gap-1.5"
@@ -1060,7 +1102,7 @@ function Inspire({ busy, onAsk }: { busy: boolean; onAsk: (url: string) => void 
         <input
           value={url}
           onChange={(e) => setUrl(e.target.value)}
-          placeholder="Paste a Fonts in Movies or Fonts In Use page (or any page about a film's titles)"
+          placeholder="Paste an Art of the Title page (or Fonts In Use, or any page about a film's titles)"
           className="h-8 min-w-0 flex-1 rounded-md border border-border bg-bg-tertiary px-2 text-xs text-text-primary outline-none focus:border-accent"
         />
         <Button type="submit" size="sm" variant="secondary" disabled={busy || !/^https:\/\//.test(url.trim())}>

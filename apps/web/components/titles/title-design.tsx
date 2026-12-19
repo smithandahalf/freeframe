@@ -8,7 +8,7 @@
 import * as React from 'react'
 import useSWR from 'swr'
 import * as Popover from '@radix-ui/react-popover'
-import { Check, ImageDown, Loader2, Move, Trash2 } from 'lucide-react'
+import { Check, ImageDown, Loader2, Move } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import { DEFAULT_LOOK, FONTS, canvasBlob, downloadBlob, drawCard, fontsReady, safeName, type CardBox, type Look, type TitleItem } from '@/lib/titles'
 import { useVideoPlayer } from '@/hooks/use-video-player'
@@ -398,13 +398,11 @@ export function StillExport({
 export function LookEditor({
   look,
   onChange,
-  onDelete,
   onUseForCrawl,
   isCrawl,
 }: {
   look: Look
   onChange: (p: Partial<Look>) => void
-  onDelete: () => void
   onUseForCrawl: () => void
   isCrawl: boolean
 }) {
@@ -424,7 +422,6 @@ export function LookEditor({
         >
           {isCrawl ? <><Check className="h-3 w-3" /> End crawl uses this</> : 'Use for end crawl'}
         </button>
-        <IconBtn label="Delete look" onClick={onDelete}><Trash2 className="h-3.5 w-3.5" /></IconBtn>
       </div>
       <p className="pt-1 text-[11px] uppercase tracking-wider text-text-tertiary">Names</p>
       <div className={row}>

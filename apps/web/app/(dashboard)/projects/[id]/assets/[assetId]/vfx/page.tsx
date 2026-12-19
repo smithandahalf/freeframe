@@ -15,7 +15,8 @@ import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
 import { useSearchParams } from 'next/navigation'
 import useSWR from 'swr'
 import * as Popover from '@radix-ui/react-popover'
-import { Clapperboard, Columns3, Download, Eye, EyeOff, FileUp, GitCompareArrows, Play, Plus, Printer, ScanLine, Scissors, Share2, Trash2 } from 'lucide-react'
+import { Check, Clapperboard, Columns3, Copy, Download, Eye, EyeOff, FileUp, Film, GitCompareArrows, Play, Plus, Printer, ScanLine, Scissors, Share2, Tag, Trash2 } from 'lucide-react'
+import { ContextMenuArea, keepFieldMenu, MenuAction as ItemAction, MenuSeparator, MenuSub, MenuSubContent, MenuSubTrigger, menuContentClass, menuItemClass } from '@/components/shared/item-menu'
 import { api, ApiError } from '@/lib/api'
 import { effectiveProjectRole } from '@/lib/project-role'
 import { useAuthStore } from '@/stores/auth-store'
@@ -200,6 +201,51 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
   }
 
   // Hide or show one place a shot is cut in, in this cut only.
+  // A row's right-click menu (fork).
+  const rowMenu = (s: VfxShot, i: number) => {
+    const newest = deliveriesByShot.get(s.shot_id)?.[0]
+    const copy = (text: string) => void navigator.clipboard?.writeText(text).catch(() => {})
+    return (
+      <>
+        <ItemAction icon={Play} onSelect={() => { setPicked(s.key); openPreview(i) }}>Preview</ItemAction>
+        {newest && <ItemAction icon={Film} onSelect={() => setReviewing(newest.id)}>Review newest comp</ItemAction>}
+        <ItemAction icon={Clapperboard} onSelect={() => setDeliveriesOpen(true)}>Deliveries…</ItemAction>
+        {canEdit && (
+          <MenuSub>
+            <MenuSubTrigger className={menuItemClass}>
+              <Tag className="h-3.5 w-3.5 text-text-tertiary" /> Status
+            </MenuSubTrigger>
+            <MenuSubContent className={menuContentClass} sideOffset={4}>
+              {VFX_STATUSES.map((o) => (
+                <ItemAction key={o.value || 'none'} icon={s.status === o.value ? Check : Tag} onSelect={() => void save(s, { status: o.value })}>
+                  {o.label}
+                </ItemAction>
+              ))}
+            </MenuSubContent>
+          </MenuSub>
+        )}
+        <MenuSeparator />
+        <ItemAction icon={Copy} immediate onSelect={() => copy(s.shot_id)}>Copy shot ID</ItemAction>
+        <ItemAction icon={Copy} immediate onSelect={() => copy(`${s.shot_id}\t${timecode(s.record_in, fps)}\t${timecode(s.record_out, fps)}`)}>
+          Copy ID and timecodes
+        </ItemAction>
+        {canEdit && (
+          <>
+            <MenuSeparator />
+            {s.hidden ? (
+              <ItemAction icon={Eye} onSelect={() => void (s.hidden_everywhere ? save(s, { hidden: false }) : hideHere(s, false))}>Show again</ItemAction>
+            ) : (
+              <>
+                <ItemAction icon={EyeOff} onSelect={() => void hideHere(s, true)}>Hide this one</ItemAction>
+                <ItemAction icon={EyeOff} onSelect={() => void save(s, { hidden: true })}>Hide everywhere it’s cut in</ItemAction>
+              </>
+            )}
+          </>
+        )}
+      </>
+    )
+  }
+
   const hideHere = async (shot: VfxShot, hidden: boolean) => {
     setError(null)
     void mutate(
@@ -659,8 +705,10 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
               </thead>
               <tbody>
                 {shots.map((s, i) => (
+                  <ContextMenuArea key={s.key} items={rowMenu(s, i)}>
                   <tr
-                    key={s.key}
+                    // Right-click in a field keeps the browser's own menu (copy, paste).
+                    onContextMenuCapture={keepFieldMenu}
                     style={rowH.get(s.key) ? { height: rowH.get(s.key)! } : undefined}
                     data-shot-row={i}
                     data-collab-row={s.key}
@@ -711,6 +759,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
                       {shown.map((k) => React.cloneElement(cell(s, k), { 'data-collab-col': k } as React.HTMLAttributes<HTMLElement>))}
                     </RowHeight.Provider>
                   </tr>
+                  </ContextMenuArea>
                 ))}
               </tbody>
             </table>
