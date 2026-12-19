@@ -7,7 +7,8 @@
  */
 import * as React from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
-import { AlertTriangle, CheckCircle2, Film, Loader2, Upload, X } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Film, FolderOpen, Loader2, Upload, X } from 'lucide-react'
+import { collectDataTransfer, collectInputFiles } from '@/lib/upload-folder-walk'
 import { cn } from '@/lib/utils'
 import { useToast } from '@/components/shared/toast'
 import { DeliveryReview, type ReviewCut } from '@/components/editorial/delivery-review'
@@ -18,14 +19,18 @@ import {
   editDelivery,
   isProcessing,
   previousOf,
+  splitDeliveryFiles,
   uploadDeliveries,
   versionLabel,
   type Delivery,
+  type DeliveryItem,
   type DeliveryList,
   type DeliveryStatus,
 } from '@/lib/vfx-deliveries'
 
 const ACCEPT = '.mov,.mp4,.m4v,.avi,.mkv,.webm,.mpg,.mpeg,.wmv,video/*'
+/** Not in React's input typings: turns the picker into a folder picker. */
+const FOLDER_PICKER = { webkitdirectory: '', directory: '' } as React.InputHTMLAttributes<HTMLInputElement>
 
 /** The newest version of a shot, as a chip in the tracker's status cell. */
 export function LatestDelivery({ versions, onOpen }: { versions: Delivery[] | undefined; onOpen: (d: Delivery) => void }) {
@@ -87,12 +92,27 @@ export function VfxDeliveries({
   const unmatched = all.filter((d) => !d.shot_id)
   const shots = byShot(all)
   const order = [...shots.keys()].sort()
+  // Or as they're sorted in folders (a vendor's deliveries, by date…).
+  const [by, setBy] = React.useState<'shot' | 'folder'>('shot')
+  const folders = new Map<string, Delivery[]>()
+  for (const d of all) folders.set(d.folder || '', [...(folders.get(d.folder || '') ?? []), d])
+  for (const xs of folders.values())
+    xs.sort((a, b) => (a.shot_id || '~').localeCompare(b.shot_id || '~') || (b.version ?? -1) - (a.version ?? -1))
+  const folderOrder = [...folders.keys()].sort((a, b) => a.localeCompare(b))
   const [over, setOver] = React.useState(false)
   const [busy, setBusy] = React.useState(false)
   const input = React.useRef<HTMLInputElement>(null)
+  const folder = React.useRef<HTMLInputElement>(null)
 
-  const add = async (files: File[]) => {
-    if (!files.length) return
+  const add = async (picked: DeliveryItem[], fromFolder = false) => {
+    // From a folder: its videos only, not its sidecars (._ files), stills or notes.
+    const files = fromFolder
+      ? picked.filter(({ file: f }) => !f.name.startsWith('.') && splitDeliveryFiles([f]).ok.length > 0)
+      : picked.filter(({ file: f }) => !f.name.startsWith('.'))
+    if (!files.length) {
+      if (fromFolder) toast.error('No video files in that folder (image sequences like DPX or EXR aren’t taken).')
+      return
+    }
     setBusy(true)
     try {
       const { started, skipped } = await uploadDeliveries(projectId, projectName, files)
@@ -144,7 +164,8 @@ export function VfxDeliveries({
               if (!canEdit) return
               e.preventDefault()
               setOver(false)
-              void add(Array.from(e.dataTransfer.files))
+              // Folders too (a vendor's delivery comes as one): every video in them.
+              void collectDataTransfer(e.dataTransfer).then((c) => add(c.files, true))
             }}
           >
             <div className="flex items-center gap-2 border-b border-border px-4 py-3">
@@ -160,10 +181,28 @@ export function VfxDeliveries({
                       accept={ACCEPT}
                       className="hidden"
                       onChange={(e) => {
-                        void add(Array.from(e.target.files ?? []))
+                        void add(Array.from(e.target.files ?? []).map((file) => ({ file, dirs: [] })))
                         e.target.value = ''
                       }}
                     />
+                    <input
+                      ref={folder}
+                      type="file"
+                      {...FOLDER_PICKER}
+                      className="hidden"
+                      onChange={(e) => {
+                        void add(collectInputFiles(e.target.files ?? []).files, true)
+                        e.target.value = ''
+                      }}
+                    />
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => folder.current?.click()}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-3 text-sm text-text-primary hover:bg-bg-hover disabled:opacity-50"
+                    >
+                      <FolderOpen className="h-3.5 w-3.5" /> Add folder
+                    </button>
                     <button
                       type="button"
                       disabled={busy}
@@ -183,12 +222,37 @@ export function VfxDeliveries({
               {!all.length && (
                 <div className="mt-10 text-center text-sm text-text-secondary">
                   <Upload className="mx-auto mb-2 h-6 w-6 text-text-tertiary" />
-                  Drop the comps the vendor sent here, or use Add comps.
+                  Drop the comps the vendor sent here (files or whole folders), or use Add comps or Add folder.
                   <p className="mt-1 text-xs text-text-tertiary">
                     Any video (ProRes, H.264, …). Each is matched to its shot and version by its name, like DDD_023_010_comp_v003.mov.
                   </p>
                 </div>
               )}
+              {all.length > 0 && folderOrder.some((f) => f) && (
+                <div className="mb-3 inline-flex rounded-md bg-bg-secondary p-0.5 text-xs">
+                  {(['shot', 'folder'] as const).map((k) => (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => setBy(k)}
+                      className={cn('rounded px-2.5 py-1', by === k ? 'bg-bg-hover text-text-primary' : 'text-text-secondary hover:text-text-primary')}
+                    >
+                      {k === 'shot' ? 'By shot' : 'By folder'}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {by === 'folder' && folderOrder.some((f) => f) ? (
+                folderOrder.map((f) => (
+                  <section key={f || '~'} className="mb-3">
+                    <h3 className="mb-1 px-1 text-xs text-text-secondary">{f ? f.split('/').join(' / ') : 'VFX deliveries'}</h3>
+                    {(folders.get(f) ?? []).map((d) => (
+                      <Row key={d.id} d={d} shots={list?.shots ?? []} canEdit={canEdit} onReview={() => onReview(d.id)} onChange={(p) => void change(d, p)} />
+                    ))}
+                  </section>
+                ))
+              ) : (
+                <>
               {unmatched.length > 0 && (
                 <section className="mb-4 rounded-lg border border-amber-500/30 bg-amber-500/5 p-2">
                   <h3 className="mb-1 px-1 text-xs font-medium text-amber-300">Unmatched: pick the shot</h3>
@@ -208,6 +272,8 @@ export function VfxDeliveries({
                   ))}
                 </section>
               ))}
+                </>
+              )}
             </div>
           </Dialog.Content>
         </Dialog.Portal>
@@ -261,7 +327,7 @@ function Row({
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
           <span className="font-mono text-sm text-text-primary">{versionLabel(d.version)}</span>
-          <span className="truncate text-xs text-text-tertiary" title={d.name}>
+          <span className="truncate text-xs text-text-tertiary" title={d.folder ? `${d.folder}/${d.name}` : d.name}>
             {d.name}
           </span>
         </div>
