@@ -471,8 +471,8 @@ _SYNC: dict = {}
 
 #: Bumped when the matching changes (fork), so picture edits kept on the
 #: cuts are worked out again: 2, Avid's * on a clip name no longer makes it
-#: a different clip.
-SYNC_VERSION = "2"
+#: a different clip; 3, a clip with a tape or file is matched by it alone.
+SYNC_VERSION = "3"
 
 
 def _sync_stamp(prev: EditImportSnapshot, snap: EditImportSnapshot) -> str:

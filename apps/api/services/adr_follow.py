@@ -42,6 +42,11 @@ def anchor_at(events: list[dict], rec: int) -> Optional[dict]:
 
 def _same(x: Optional[str], y: Optional[str]) -> bool:
     n = lambda v: " ".join((v or "").replace("*", " ").split()).lower()  # noqa: E731
+    # Keys are "tape|" (or "tape|clip" kept from before): with a tape on
+    # both, the tape decides, as cut_diff._key does.
+    tx, ty = n(x).split("|", 1)[0], n(y).split("|", 1)[0]
+    if tx and ty and "|" in (x or "") and "|" in (y or ""):
+        return tx == ty
     return n(x) == n(y)
 
 

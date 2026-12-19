@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Picture changes: clip names from older imports (fork).** A clip with a tape or camera roll (or a file) is matched by that and its source frames alone, not its name. Cuts imported since titles became their own rows name a clip as it is in the bin ("56_03* SER"), where older imports used its master clip's name ("56_03"); that's no longer a change, with no need to import again. Another take off the same roll still is. Changes worked out before are worked out again.
+
+### Fixed
+
 - **Transcript on a phone (fork).** The tools above the lines (captions, exports, scripts, Smart cleanup, speakers) fold away under a **Tools** button beside the search, so the lines fill the panel instead of a sliver at the bottom. A dot on Tools says a speaker filter is on. Unchanged on a computer.
 
 ### Changed

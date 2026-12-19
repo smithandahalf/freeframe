@@ -47,7 +47,14 @@ def _name(v: str) -> str:
 
 
 def _key(p: dict) -> str:
-    return f"{(p.get('tape') or p.get('file') or '').strip().lower()}|{_name(p.get('clip') or '')}"
+    """Which source a clip is (fork): its tape or camera roll, or its file,
+    when it has one; the clip's name only without. The name a cut gives a
+    clip depends on when it was imported: since titles became their own
+    rows (#331) the clip's own bin name is read ("56_03* SER"), where an
+    older import read its master clip's ("56_03"). The source frames must
+    overlap to match anyway, so the name doesn't decide it."""
+    src = (p.get("tape") or p.get("file") or "").strip().lower()
+    return f"{src}|" if src else f"|{_name(p.get('clip') or '')}"
 
 
 def visible(picture: list[dict], tracks: list[dict]) -> list[dict]:
