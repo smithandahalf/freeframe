@@ -14,6 +14,8 @@ import Link from 'next/link'
 import { Check, ChevronLeft, ChevronRight, ExternalLink, Pause, Play, Repeat, X } from 'lucide-react'
 import { api } from '@/lib/api'
 import { useVideoPlayer } from '@/hooks/use-video-player'
+import { useQuickLookPref, useQuickLookSource } from '@/lib/quick-look-quality'
+import { QualityPicker } from '@/components/editorial/quality-picker'
 import { frameToSeconds, type EditImportSummary } from '@/lib/cue-sheet'
 import { cn } from '@/lib/utils'
 import {
@@ -114,11 +116,14 @@ export function DeliveryReview({
   const range: [number, number] =
     mode === 'cut' ? [Math.max(-cutStart, shotIn - 1), shotOut + 1] : [0, compLen]
 
-  const compSrc = useStream(d.asset_id, d.version_id)
-  const otherSrc = useStream(
+  const [qualityPref, setQualityPref] = useQuickLookPref()
+  const compQ = useQuickLookSource(useStream(d.asset_id, d.version_id), qualityPref)
+  const compSrc = compQ.src
+  const otherQ = useQuickLookSource(useStream(
     effAgainst === 'cut' ? cut?.assetId : previous?.asset_id,
     effAgainst === 'cut' ? cut?.versionId ?? null : previous?.version_id ?? null,
-  )
+  ), qualityPref)
+  const otherSrc = otherQ.src
   const comp = usePlayerOn(compSrc)
   const other = usePlayerOn(hasOther ? otherSrc : null)
   const compV = comp.videoRef
@@ -262,6 +267,7 @@ export function DeliveryReview({
             </span>
             <span className={cn('rounded-full px-2 py-0.5 text-[11px]', st.className)}>{st.label}</span>
             <div className="ml-auto flex items-center gap-1">
+              {compQ.variants.length > 1 && <QualityPicker pref={qualityPref} variants={compQ.variants} onPick={setQualityPref} />}
               {onPrev && (
                 <button type="button" onClick={onPrev} className="rounded p-1 text-white/60 hover:bg-white/10 hover:text-white" aria-label="Previous delivery">
                   <ChevronLeft className="h-4 w-4" />

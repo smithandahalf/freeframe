@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Quality picker on quick looks (fork).** The quick looks (cut list, opticals, cue sheet, VFX tracker, picture changes, the project browser) and the VFX delivery review have a quality menu: Best (the default), each rung, or Auto, remembered on this browser. A quick look plays one rung throughout; in Auto it rarely got past the lowest rungs in its few seconds, Safari's own streaming (the Mac app) least of all.
+
 ### Fixed
 
 - **Cue sheet count when filtered (fork).** The count counted every cue while the length counted only the filtered ones. With a reel or picture-change filter on, it now reads like "1 of 58 cues · 1:07 filtered · 53:34 total".
