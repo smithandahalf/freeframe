@@ -120,6 +120,18 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
       void mutate()
     }
   }
+  // The lines at the playhead (fork: the universal playhead), every
+  // overlapping one, marked. The page scrolls as one (the picture with it),
+  // so they're marked, not scrolled to.
+  const [liveLines, setLiveLines] = React.useState<string>('')
+  const followLines = (t: number) => {
+    const ids = lines.filter((l) => l.t_in <= t + 1e-4 && t < l.t_out).map((l) => l.id).join(' ')
+    if (ids !== liveLines) setLiveLines(ids)
+  }
+  const followLinesRef = React.useRef(followLines)
+  React.useEffect(() => {
+    followLinesRef.current = followLines
+  })
   const pick = (id: string, seek = true) => {
     setPicked(id)
     const x = lines.find((l) => l.id === id)
@@ -217,6 +229,7 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
         <div ref={stageRef}>
         <MarkPlayer
           ref={player}
+          onTime={(t) => followLinesRef.current(t)}
           stageHeight={stageH}
           assetId={assetId}
           versionId={versionId}
@@ -315,6 +328,7 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
                     className={cn(
                       'border-t border-border align-top hover:bg-white/[0.04]',
                       picked === x.id && 'bg-white/[0.07] shadow-[inset_2px_0_0_var(--accent,#6366f1)] hover:bg-white/[0.07]',
+                      picked !== x.id && liveLines.split(' ').includes(x.id) && 'shadow-[inset_2px_0_0_var(--accent)]',
                       x.status === 'omit' && 'text-text-tertiary',
                     )}
                   >
