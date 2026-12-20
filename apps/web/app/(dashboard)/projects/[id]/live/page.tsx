@@ -15,7 +15,7 @@ import { Check, Copy, Loader2, Settings2, UserPlus, X } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { LiveRoomView } from "@/components/live/live-room-view";
-import { steadyStreams, type LivePerson, type LiveRoom, type LiveStream, type SelfState } from "@/lib/live";
+import { nextStreams, type LivePerson, type LiveRoom, type LiveStream, type SelfState, type StreamsState } from "@/lib/live";
 import { FeedControl } from "@/components/live/feed-control";
 import type { Project } from "@/types";
 
@@ -210,9 +210,8 @@ export default function LiveRoomPage() {
   const self = React.useRef<SelfState>({ cam: "off", watch: "waiting" });
   // What's on air, kept steady (fork): a poll the server couldn't check
   // (streams_ok false) changes nothing, and a stream is dropped only when
-  // two polls in a row don't have it (lib/live steadyStreams).
-  const [shown, setShown] = React.useState<LiveStream[] | null>(null);
-  const misses = React.useRef(new Map<string, number>());
+  // two polls in a row don't have it (lib/live nextStreams).
+  const [shown, setShown] = React.useState<StreamsState | null>(null);
   const { data: polled, mutate: refreshPoll } = useSWR<{ streams: LiveStream[]; streams_ok?: boolean; people?: LivePerson[] }>(
     room ? `/projects/${projectId}/live/streams` : null,
     (k: string) =>
@@ -224,7 +223,7 @@ export default function LiveRoomPage() {
       // One at a time: a slow answer isn't overtaken by the next poll.
       dedupingInterval: 2000,
       onSuccess: (d) =>
-        setShown((cur) => steadyStreams(cur ?? room?.streams ?? [], d.streams, d.streams_ok !== false, misses.current)),
+        setShown((cur) => nextStreams(cur ?? { streams: room?.streams ?? [], misses: {} }, d.streams, d.streams_ok !== false)),
     },
   );
 
@@ -241,7 +240,7 @@ export default function LiveRoomPage() {
   return (
     <LiveRoomView
       room={room}
-      streams={shown ?? room?.streams ?? []}
+      streams={shown?.streams ?? room?.streams ?? []}
       people={polled?.people ?? []}
       onSelfState={(s) => {
         self.current = s;

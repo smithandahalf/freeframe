@@ -21,6 +21,7 @@ import {
   type LiveSession,
   type LiveStream,
   type SelfState,
+  isCancelled,
 } from "@/lib/live";
 import { useDucking } from "@/lib/live-ducking";
 
@@ -300,8 +301,12 @@ export function LiveVideo({
           return;
         }
         sessionRef.current = session;
+        // watch() comes back once the media is connected.
         setState("live");
-        // Signalling succeeded; "live" once the media connects (below).
+        attempt = 0;
+        fails = 0;
+        setFailures(0);
+        onStateRef.current?.("live");
         session.pc.addEventListener("connectionstatechange", () => {
           const s = session?.pc.connectionState;
           if (stopped) return;
@@ -334,7 +339,9 @@ export function LiveVideo({
           again(3000);
           return;
         }
-        if ((err as Error)?.name === "AbortError") return;
+        // Called off (this player is going): nothing to retry. Anything else,
+        // timeouts included, retries, so the loop can't stop on its own.
+        if (isCancelled(err) && ctl.signal.aborted) return;
         failed(
           err instanceof LiveError
             ? err.kind === "auth"
@@ -757,7 +764,10 @@ export function LiveRoomView({
     let timer: ReturnType<typeof setTimeout> | undefined;
     let grace: ReturnType<typeof setTimeout> | undefined;
     let waiting = false;
-    const live = () => gen === pubGen.current;
+    // Leaving, a relay change or unmounting bumps the generation and aborts
+    // this: a setup still under way stops where it is.
+    const ctl = new AbortController();
+    const live = () => gen === pubGen.current && !ctl.signal.aborted;
     const dropSession = () => {
       clearTimeout(grace);
       sessionRef.current?.close();
@@ -777,13 +787,18 @@ export function LiveRoomView({
     const run = async (): Promise<void> => {
       if (!live()) return;
       try {
-        const session = await publish(room.my_cam, room.token, iceServers, media, guest, relay);
+        const session = await publish(room.my_cam, room.token, iceServers, media, guest, relay, {
+          signal: ctl.signal,
+        });
         if (!live()) {
           session.close();
           return;
         }
         dropSession();
         sessionRef.current = session;
+        // publish() comes back once the media is connected.
+        attempt = 0;
+        reportSelf({ cam: "live" });
         const pc = session.pc;
         pc.addEventListener("connectionstatechange", () => {
           if (!live() || sessionRef.current !== session) return;
@@ -802,7 +817,7 @@ export function LiveRoomView({
           }
         });
       } catch (err) {
-        if (!live()) return;
+        if (!live() || (isCancelled(err) && ctl.signal.aborted)) return;
         // Refused: no point pressing (access ended or a new token is coming).
         later(err instanceof LiveError && err.kind === "auth" ? 30_000 : undefined);
       }
@@ -820,6 +835,7 @@ export function LiveRoomView({
     window.addEventListener("online", now);
     document.addEventListener("visibilitychange", onVisible);
     stopSending.current = () => {
+      ctl.abort();
       clearTimeout(timer);
       clearTimeout(grace);
       window.removeEventListener("online", now);
@@ -844,14 +860,29 @@ export function LiveRoomView({
     setJoinError(null);
     setSoundOn(true); // the click is the gesture browsers want before sound
     reportSelf({ cam: "connecting" });
+    // Leaving (or this view going) while the camera is being asked for or
+    // first sent bumps the generation: whatever arrives late is stopped,
+    // never sent and never left with its light on.
+    const asked = pubGen.current;
+    const abandon = (media: MediaStream) => media.getTracks().forEach((t) => t.stop());
     try {
       const media = await navigator.mediaDevices.getUserMedia({
         video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
         audio: { echoCancellation: true, noiseSuppression: true },
       });
+      if (pubGen.current !== asked) {
+        abandon(media);
+        return;
+      }
       // A first try that doesn't get through keeps trying (above); the camera
       // shows straight away either way.
-      await sendCamera(media, relayed);
+      const first = sendCamera(media, relayed);
+      const sending = pubGen.current;
+      await first;
+      if (pubGen.current !== sending) {
+        abandon(media);
+        return;
+      }
       setCamera(media);
       setMicOn(true);
       setCamOn(true);

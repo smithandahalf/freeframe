@@ -183,7 +183,9 @@ def _ice_servers() -> list[dict]:
 PATHS_FRESH_SECONDS = 1.5
 PATHS_STALE_SECONDS = 30.0
 _paths_lock = threading.Lock()
-_paths_cache: dict = {"items": None, "at": 0.0, "ok_at": 0.0}
+# items: the last good list; ok_at: when it came; tried_at: the last attempt,
+# good or not; ok: whether that attempt worked.
+_paths_cache: dict = {"items": None, "ok_at": 0.0, "tried_at": float("-inf"), "ok": False}
 _mtx_client: httpx.Client | None = None
 
 
@@ -201,20 +203,28 @@ def _path_items(now: float | None = None) -> tuple[list[dict] | None, bool]:
     now = time.monotonic() if now is None else now
     with _paths_lock:
         c = _paths_cache
-        if c["items"] is not None and now - c["at"] < PATHS_FRESH_SECONDS:
-            return c["items"], True
-        try:
-            r = _client().get(f"{settings.live_api_url}/v3/paths/list", params={"itemsPerPage": 1000}, auth=_mtx_auth())
-            r.raise_for_status()
-            items = r.json().get("items", [])
-            c.update(items=items, at=now, ok_at=now)
-            return items, True
-        except Exception:
-            logger.warning("live: MediaMTX API unreachable", exc_info=True)
-            c["at"] = now  # don't hammer it: the next poll in a moment tries again
-            if c["items"] is not None and now - c["ok_at"] < PATHS_STALE_SECONDS:
-                return c["items"], False
-            return None, False
+        # The last attempt, good or failed, answers for a moment: polls close
+        # together share it, and a MediaMTX that's down isn't asked again by
+        # every poll.
+        if now - c["tried_at"] >= PATHS_FRESH_SECONDS:
+            c["tried_at"] = now
+            try:
+                r = _client().get(f"{settings.live_api_url}/v3/paths/list", params={"itemsPerPage": 1000}, auth=_mtx_auth())
+                r.raise_for_status()
+                c.update(items=r.json().get("items", []), ok_at=now, ok=True)
+            except Exception:
+                logger.warning("live: MediaMTX API unreachable", exc_info=True)
+                c["ok"] = False
+        return _cached_answer(c, now)
+
+
+def _cached_answer(c: dict, now: float) -> tuple[list[dict] | None, bool]:
+    if c["ok"]:
+        return c["items"], True
+    # The last attempt failed: the last good list, while it's recent enough.
+    if c["items"] is not None and now - c["ok_at"] < PATHS_STALE_SECONDS:
+        return c["items"], False
+    return None, False
 
 
 def _streams_and_ok(project_id: uuid.UUID, db: Session) -> tuple[list[dict], bool]:

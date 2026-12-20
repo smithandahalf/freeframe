@@ -178,6 +178,12 @@ export function failureFor(status: number, cfMitigated: string | null): LiveErro
   return new LiveError('server', `Live server answered ${status}`, status)
 }
 
+/** Abandoned on purpose (the viewer left, or what they watch changed):
+ *  never retried. A timeout is a LiveError('timeout') instead. */
+export function isCancelled(err: unknown): boolean {
+  return (err as Error)?.name === 'AbortError'
+}
+
 async function negotiate(
   pc: RTCPeerConnection,
   url: string,
@@ -193,13 +199,23 @@ async function negotiate(
     ctl.abort()
   }, timeoutMs)
   const onAbort = () => ctl.abort()
+  if (opts.signal?.aborted) ctl.abort()
   opts.signal?.addEventListener('abort', onAbort)
+  // After every step: past the deadline is a timeout (recoverable); called
+  // off is a cancellation (not retried). Steps that can't be interrupted
+  // (gathering candidates, setting descriptions) are checked when they end.
+  const check = () => {
+    if (timedOut) throw new LiveError('timeout', 'The live server took too long to answer')
+    if (ctl.signal.aborted) throw new DOMException('Cancelled', 'AbortError')
+  }
   try {
     const offer = await pc.createOffer()
+    check()
     if (stereo && offer.sdp) offer.sdp = preferStereoOpus(offer.sdp)
     await pc.setLocalDescription(offer)
+    check()
     await waitForCandidates(pc)
-    if (ctl.signal.aborted) throw new DOMException('Aborted', 'AbortError')
+    check()
     let res: Response
     try {
       res = await fetch(url, {
@@ -209,21 +225,65 @@ async function negotiate(
         signal: ctl.signal,
       })
     } catch (err) {
-      if (timedOut) throw new LiveError('timeout', 'The live server took too long to answer')
-      if ((err as Error)?.name === 'AbortError') throw err
+      check()
       throw new LiveError('network', "Couldn't reach the server for video (request blocked or no connection)")
     }
+    check()
     // Cloudflare marks responses it blocked or challenged; anything else came
     // from Traefik or MediaMTX.
     if (!res.ok) throw failureFor(res.status, res.headers.get('cf-mitigated'))
-    const answer = await res.text()
+    let answer: string
+    try {
+      answer = await res.text()
+    } catch {
+      check()
+      throw new LiveError('network', 'The connection dropped while the live server was answering')
+    }
+    check()
     await pc.setRemoteDescription({ type: 'answer', sdp: answer })
+    check()
     const location = res.headers.get('Location')
     return location ? new URL(location, url).toString() : null
+  } catch (err) {
+    // Anything that went wrong once the deadline passed was the deadline.
+    if (timedOut && !(err instanceof LiveError && err.kind === 'timeout')) {
+      throw new LiveError('timeout', 'The live server took too long to answer')
+    }
+    throw err
   } finally {
     clearTimeout(timer)
     opts.signal?.removeEventListener('abort', onAbort)
   }
+}
+
+/** Once signalling's done, the media has this long to connect (fork);
+ *  past it, the connection counts as failed and is set up again. */
+export const CONNECT_DEADLINE_MS = 15_000
+
+/** Waits for the media to connect after signalling: a timeout past the
+ *  deadline, a network failure if it fails, a cancellation if called off. */
+export function untilConnected(pc: RTCPeerConnection, ms = CONNECT_DEADLINE_MS, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const done = (err?: unknown) => {
+      clearTimeout(timer)
+      pc.removeEventListener('connectionstatechange', check)
+      signal?.removeEventListener('abort', cancel)
+      if (err) reject(err)
+      else resolve()
+    }
+    const check = () => {
+      const s = pc.connectionState
+      if (s === 'connected') done()
+      else if (s === 'failed' || s === 'closed') done(new LiveError('network', "The video connection couldn't be made"))
+    }
+    const cancel = () => done(new DOMException('Cancelled', 'AbortError'))
+    if (signal?.aborted) return cancel()
+    timer = setTimeout(() => done(new LiveError('timeout', 'The video connection took too long to start')), ms)
+    pc.addEventListener('connectionstatechange', check)
+    signal?.addEventListener('abort', cancel)
+    check()
+  })
 }
 
 function closer(pc: RTCPeerConnection, session: string | null, token: string) {
@@ -266,6 +326,12 @@ export async function watch(
       timeoutMs: options.timeoutMs ?? setupDeadline(path),
       signal: options.signal,
     })
+    try {
+      await untilConnected(pc, CONNECT_DEADLINE_MS, options.signal)
+    } catch (err) {
+      closer(pc, session, token)()
+      throw err
+    }
     return {
       pc,
       close: closer(pc, session, token),
@@ -297,6 +363,13 @@ export async function publish(
       timeoutMs: setup.timeoutMs ?? 12_000,
       signal: setup.signal,
     })
+    try {
+      await untilConnected(pc, CONNECT_DEADLINE_MS, setup.signal)
+    } catch (err) {
+      // MediaMTX already has the session: let it go too.
+      closer(pc, session, token)()
+      throw err
+    }
     return { pc, close: closer(pc, session, token) }
   } catch (err) {
     pc.close()
@@ -310,27 +383,28 @@ export async function publish(
  * nothing. A stream missing from one good poll is kept for that poll and
  * dropped only if it's missing from the next too, so one odd answer never
  * tears down a picture that's playing; a feed that really stopped goes a
- * poll later (and its own connection already shows it waiting). `misses`
- * is kept by the caller between polls.
+ * poll later (and its own connection already shows it waiting).
+ *
+ * Pure: the list and its miss counts go in together and come out new, so
+ * a state updater React calls twice (Strict Mode) can't count a poll twice.
  */
-export function steadyStreams(
-  prev: LiveStream[],
-  next: LiveStream[],
-  ok: boolean,
-  misses: Map<string, number>,
-  needed = 2,
-): LiveStream[] {
-  if (!ok) return prev
+export interface StreamsState {
+  streams: LiveStream[]
+  misses: Readonly<Record<string, number>>
+}
+
+export function nextStreams(state: StreamsState, next: LiveStream[], ok: boolean, needed = 2): StreamsState {
+  if (!ok) return state
   const have = new Set(next.map((s) => s.path))
-  for (const p of have) misses.delete(p)
+  const misses: Record<string, number> = {}
   const kept: LiveStream[] = []
-  for (const s of prev) {
+  for (const s of state.streams) {
     if (have.has(s.path)) continue
-    const n = (misses.get(s.path) ?? 0) + 1
+    const n = (state.misses[s.path] ?? 0) + 1
     if (n < needed) {
-      misses.set(s.path, n)
+      misses[s.path] = n
       kept.push(s)
-    } else misses.delete(s.path)
+    }
   }
-  return [...next, ...kept]
+  return { streams: [...next, ...kept], misses }
 }

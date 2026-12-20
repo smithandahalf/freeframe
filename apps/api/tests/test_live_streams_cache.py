@@ -11,7 +11,7 @@ PROGRAM = {"name": f"live-media/p/{PID}/program", "ready": True}
 
 
 def _reset():
-    live._paths_cache.update(items=None, at=0.0, ok_at=0.0)
+    live._paths_cache.update(items=None, ok_at=0.0, tried_at=float("-inf"), ok=False)
 
 
 def _client(answers):
@@ -80,3 +80,58 @@ def test_names_come_from_one_query():
         streams, ok = live._streams_and_ok(PID, db)
     assert ok and [s["name"] for s in streams] == ["Program", "Kate", "Mike"]
     assert db.query.call_count == 1
+
+
+def test_a_failure_is_never_reported_fresh_and_expires():
+    """The reviewer's sequence: success, failure, a poll just after the
+    failure, a failure after the 30 s, and a poll just after that."""
+    _reset()
+    c = _client([[PROGRAM], RuntimeError("down"), RuntimeError("down")])
+    with patch.object(live, "_client", return_value=c):
+        assert live._path_items(now=100.0) == ([PROGRAM], True)
+        assert live._path_items(now=110.0) == ([PROGRAM], False)
+        assert live._path_items(now=110.5) == ([PROGRAM], False)
+        assert live._path_items(now=135.0) == (None, False)
+        assert live._path_items(now=135.5) == (None, False)
+    # The polls just after a failure didn't ask MediaMTX again.
+    assert c.get.call_count == 3
+
+
+def test_never_having_had_a_list_is_cached_as_a_failure_too():
+    _reset()
+    c = _client([RuntimeError("down")])
+    with patch.object(live, "_client", return_value=c):
+        assert live._path_items(now=5.0) == (None, False)
+        assert live._path_items(now=5.5) == (None, False)
+    assert c.get.call_count == 1
+
+
+def test_many_polls_during_an_outage_ask_once():
+    import threading
+
+    _reset()
+    calls = []
+
+    def get(*a, **k):
+        calls.append(1)
+        raise RuntimeError("down")
+
+    c = MagicMock()
+    c.get.side_effect = get
+    results = []
+    with patch.object(live, "_client", return_value=c):
+        threads = [threading.Thread(target=lambda: results.append(live._path_items(now=50.0))) for _ in range(20)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+    assert len(calls) == 1 and all(r == (None, False) for r in results)
+
+
+def test_a_recovery_is_fresh_again():
+    _reset()
+    c = _client([[PROGRAM], RuntimeError("down"), [PROGRAM]])
+    with patch.object(live, "_client", return_value=c):
+        live._path_items(now=100.0)
+        live._path_items(now=110.0)
+        assert live._path_items(now=112.0) == ([PROGRAM], True)

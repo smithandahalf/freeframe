@@ -1,30 +1,40 @@
 import { describe, expect, it } from 'vitest'
-import { failureFor, LiveError, OffAirError, retryDelay, setupDeadline, steadyStreams, type LiveStream } from '../live'
+import { failureFor, LiveError, nextStreams, OffAirError, retryDelay, setupDeadline, type LiveStream, type StreamsState } from '../live'
 
 const s = (path: string): LiveStream => ({ path, kind: 'cam', user_id: null, name: path })
 
 describe('live room reliability (fork)', () => {
+  const st = (...paths: string[]): StreamsState => ({ streams: paths.map(s), misses: {} })
+  const paths = (x: StreamsState) => x.streams.map((y) => y.path)
+
   it('keeps the streams when the server could not list them', () => {
-    const misses = new Map<string, number>()
-    expect(steadyStreams([s('a'), s('b')], [], false, misses).map((x) => x.path)).toEqual(['a', 'b'])
+    const a = st('a', 'b')
+    expect(nextStreams(a, [], false)).toBe(a)
   })
 
   it('drops a stream only after two good polls without it', () => {
-    const misses = new Map<string, number>()
-    let cur = [s('prog'), s('cam')]
-    cur = steadyStreams(cur, [s('prog')], true, misses)
-    expect(cur.map((x) => x.path)).toEqual(['prog', 'cam'])
-    cur = steadyStreams(cur, [s('prog')], true, misses)
-    expect(cur.map((x) => x.path)).toEqual(['prog'])
+    let cur = st('prog', 'cam')
+    cur = nextStreams(cur, [s('prog')], true)
+    expect(paths(cur)).toEqual(['prog', 'cam'])
+    cur = nextStreams(cur, [s('prog')], true)
+    expect(paths(cur)).toEqual(['prog'])
   })
 
   it('forgets a miss when the stream comes back', () => {
-    const misses = new Map<string, number>()
-    let cur = [s('cam')]
-    cur = steadyStreams(cur, [], true, misses)
-    cur = steadyStreams(cur, [s('cam')], true, misses)
-    cur = steadyStreams(cur, [], true, misses)
-    expect(cur.map((x) => x.path)).toEqual(['cam'])
+    let cur = st('cam')
+    cur = nextStreams(cur, [], true)
+    cur = nextStreams(cur, [s('cam')], true)
+    cur = nextStreams(cur, [], true)
+    expect(paths(cur)).toEqual(['cam'])
+  })
+
+  it('counts a poll once however often React runs the update (Strict Mode)', () => {
+    const before = st('prog', 'cam')
+    const once = nextStreams(before, [s('prog')], true)
+    const again = nextStreams(before, [s('prog')], true)
+    expect(paths(once)).toEqual(['prog', 'cam'])
+    expect(again).toEqual(once)
+    expect(before.misses).toEqual({})
   })
 
   it('waits longer each time, up to a cap, spread at random', () => {
