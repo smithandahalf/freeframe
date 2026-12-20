@@ -60,6 +60,7 @@ function Harness() {
       <div data-testid="frames" className="mt-4 max-w-xl">
         <MarkPlayer
           ref={framesRef}
+          remember
           assetId="harness"
           versionId="frames"
           src="/harness/frames.m3u8"
