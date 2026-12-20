@@ -45,7 +45,7 @@ It starts a throwaway copy of the *running* MediaMTX image with `/dev/dri` passe
   - **iGPU throughout**: decoded, scaled and encoded on the iGPU (needs H.264 input). The production change may use this, so it's tested separately.
   - each iGPU pipeline with all three sizes at once.
 - **Every encode is checked:** ffmpeg's exit status, then the output is decoded and its frames counted against the input's. A failed or short encode is reported as **FAILED** with ffmpeg's last lines, never as a timing, and is left out of the quality scores. "Faster than real time" is claimed for encodes run at once only when every one of them succeeded. The run ends with a count and fails if anything failed.
-- **Speed** is measured against the length of what was actually encoded, taken from the decoded input. A clip shorter than the 20 s asked for is timed against its own length, and if the length can't be measured no real-time claim is made.
+- **Speed** is measured against the length of what was actually encoded, taken from the decoded frames' own timestamps (first frame's start to last frame's end), not ffmpeg's progress clock, which differs between builds. A clip shorter than the 20 s asked for is timed against its own length, and if the length can't be measured no real-time claim is made.
 - **Encodes run at once** are timed from their start until the last one finishes encoding. Checking their outputs happens afterwards and isn't part of that time.
 - Reported: encoding time, CPU time, speed against real time, and picture quality (SSIM against the input).
 - Not measured: the encoders' latency. The test measures how much work they can do; the live encoders run at the feed's own pace.

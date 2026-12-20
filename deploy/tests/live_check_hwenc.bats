@@ -31,11 +31,11 @@ for a in "$@"; do
   prev="$a"
 done
 case " $* " in
-*" -progress "*)
+*" framecrc "*)
   n="${FAKE_FRAMES:-48}"
-  echo "frame=$n"
-  echo "out_time_us=$(( (n - 1) * 1000000 / 24 ))"
-  echo "progress=end"
+  echo "#tb 0: 1/24"
+  i=0
+  while [ "$i" -lt "$n" ]; do echo "0, $i, $i, 1, 100, 0x0"; i=$((i + 1)); done
   exit 0
   ;;
 esac
@@ -170,4 +170,13 @@ teardown() {
   group_add tc "$T/c.mp4" 48 "" -- -i "$T/in.mp4"
   group_end tnone "" > "$T/out" 2>&1
   [[ "$(cat "$T/out")" == *"no real-time claim"* ]]
+}
+
+@test "the length counts the last frame once, whatever the progress clock says" {
+  # A real 4 s, 96-frame clip at 24 fps is 4.000 s, not 4.042.
+  PATH="${PATH#"$T/bin:"}"
+  command -v ffmpeg >/dev/null || skip "no ffmpeg here"
+  ffmpeg -nostdin -v error -f lavfi -i testsrc2=size=160x120:rate=24 -t 4 -pix_fmt yuv420p "$T/f4.mp4"
+  [ "$(segment "$T/f4.mp4" 20)" = "96 4.000" ]
+  [ "$(segment "$T/f4.mp4" 1)" = "24 1.000" ]
 }

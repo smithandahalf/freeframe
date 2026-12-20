@@ -30,20 +30,27 @@ since() { awk -v a="$1" -v b="$(up)" 'BEGIN { printf "%.1f", b - a }'; }
 
 # Decodes a file's first video stream and prints "FRAMES SECONDS": how
 # many frames it has and how long they last (empty if it can't be decoded).
-# Optional second argument: only the first that many seconds. The length
-# comes from the decoded frames themselves (the last frame's time plus one
-# frame), so a clip shorter than asked for is measured as it is.
+# Optional second argument: only the first that many seconds. The length is
+# taken from the frames' own timestamps (framecrc lists each decoded
+# frame's time and duration in the stream's time base): from the first
+# frame's start to the last frame's end. ffmpeg's progress clock isn't
+# used, because builds differ on whether it includes the last frame.
 segment() {
   if [ -n "${2:-}" ]; then
-    ffmpeg -nostdin -v error -t "$2" -i "$1" -map 0:v:0 -f null - -progress pipe:1 2>/dev/null
+    ffmpeg -nostdin -v error -t "$2" -i "$1" -map 0:v:0 -f framecrc - 2>/dev/null
   else
-    ffmpeg -nostdin -v error -i "$1" -map 0:v:0 -f null - -progress pipe:1 2>/dev/null
-  fi | awk -F= '
-    $1 == "frame" { n = $2 }
-    $1 == "out_time_us" && $2 ~ /^[0-9]+$/ { us = $2 }
+    ffmpeg -nostdin -v error -i "$1" -map 0:v:0 -f framecrc - 2>/dev/null
+  fi | awk -F', *' '
+    /^#tb 0:/ { split($0, t, ": *"); split(t[2], q, "/"); num = q[1]; den = q[2] }
+    /^#/ { next }
+    $1 + 0 == 0 && NF >= 4 {
+      n++
+      if (n == 1) first = $3
+      end = $3 + $4
+    }
     END {
-      if (n == "") exit
-      if (n > 1 && us > 0) printf "%d %.3f\n", n, us / 1e6 * n / (n - 1)
+      if (n == 0) exit
+      if (num > 0 && den > 0) printf "%d %.3f\n", n, (end - first) * num / den
       else print n, ""
     }'
 }
