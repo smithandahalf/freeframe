@@ -34,10 +34,13 @@ export default function PanelsHarness() {
 }
 
 function Harness() {
-  const player = useVideoPlayer('/harness/frames.m3u8')
+  const { videoRef } = useVideoPlayer('/harness/frames.m3u8')
   const [tab, setTab] = React.useState<ReviewTab>('cues')
   const [files, setFiles] = React.useState(0)
   const slot = React.useRef<PanelNav | null>(null)
+  const register = React.useCallback((nav: PanelNav | null) => {
+    slot.current = nav
+  }, [])
   React.useEffect(() => {
     function onKey(e: KeyboardEvent) {
       const act = reviewArrow(e, { tab, compare: false })
@@ -52,7 +55,7 @@ function Harness() {
   return (
     <div className="min-h-screen bg-bg-primary p-6 text-text-primary">
       <div data-testid="panels" className="max-w-xl">
-        <video ref={player.videoRef} tabIndex={0} muted playsInline className="w-full" data-testid="video" />
+        <video ref={videoRef} tabIndex={0} muted playsInline className="w-full" data-testid="video" />
       </div>
       <p data-testid="files">{files}</p>
       <div className="flex gap-2">
@@ -63,7 +66,7 @@ function Harness() {
         ))}
         <input data-testid="search" placeholder="Search" className="border border-border px-2" />
       </div>
-      <PanelNavProvider slot={slot}>{tab === 'cues' && <Cues />}</PanelNavProvider>
+      <PanelNavProvider register={register}>{tab === 'cues' && <Cues />}</PanelNavProvider>
     </div>
   )
 }

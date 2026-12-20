@@ -21,11 +21,12 @@ export interface PanelNav {
   step: (dir: 1 | -1) => boolean
 }
 
-type NavSlot = React.RefObject<PanelNav | null>
-const PanelNavContext = React.createContext<NavSlot | null>(null)
+/** Where the showing panel puts its stepper (null as it goes). */
+type Register = (nav: PanelNav | null) => void
+const PanelNavContext = React.createContext<Register | null>(null)
 
-export function PanelNavProvider({ slot, children }: { slot: NavSlot; children: React.ReactNode }) {
-  return <PanelNavContext.Provider value={slot}>{children}</PanelNavContext.Provider>
+export function PanelNavProvider({ register, children }: { register: Register; children: React.ReactNode }) {
+  return <PanelNavContext.Provider value={register}>{children}</PanelNavContext.Provider>
 }
 
 /**
@@ -45,7 +46,7 @@ export function usePanelNav({
   /** The panel's own response to landing (the transcript lights the line). */
   onLand?: (key: string) => void
 }) {
-  const slot = React.useContext(PanelNavContext)
+  const register = React.useContext(PanelNavContext)
   const ordered = React.useMemo(() => navOrder(items), [items])
   const [navKey, setNavKey] = React.useState<string | null>(null)
   const last = React.useRef<NavMark | null>(null)
@@ -61,7 +62,7 @@ export function usePanelNav({
   React.useEffect(() => () => cancelAnimationFrame(raf.current), [])
 
   React.useEffect(() => {
-    if (!slot) return
+    if (!register) return
     const nav: PanelNav = {
       step: (dir) => {
         const { ordered: o, frame: f, onLand: land } = latest.current
@@ -88,11 +89,9 @@ export function usePanelNav({
         return true
       },
     }
-    slot.current = nav
-    return () => {
-      if (slot.current === nav) slot.current = null
-    }
-  }, [slot, listRef])
+    register(nav)
+    return () => register(null)
+  }, [register, listRef])
 
   /** A row clicked: it's the reference for the next press. */
   const mark = React.useCallback((key: string, time: number) => {

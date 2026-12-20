@@ -392,6 +392,9 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
   // Nothing in comparison mode, and typing, lists, menus and dialogs keep
   // their arrows (the version switcher's ⋯ opens and closes on them).
   const panelNav = useRef<PanelNav | null>(null)
+  const registerPanelNav = useCallback((nav: PanelNav | null) => {
+    panelNav.current = nav
+  }, [])
   // The tab whose panel is showing: a closed sidebar, or a tab whose panel
   // this file hasn't got (it shows Fields), counts as files.
   const kind = asset?.asset_type
@@ -1035,7 +1038,7 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
         ? cuesBody
         : fieldsBody
   // Panels register how ↑ / ↓ step through them (fork).
-  const sidePanel = <PanelNavProvider slot={panelNav}>{sidePanelBody}</PanelNavProvider>
+  const sidePanel = <PanelNavProvider register={registerPanelNav}>{sidePanelBody}</PanelNavProvider>
 
 
   return (
