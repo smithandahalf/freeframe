@@ -318,7 +318,6 @@ export function LiveVideo({
     window.addEventListener("online", now);
     document.addEventListener("visibilitychange", onVisible);
     const failed = (reason: string) => {
-      if (process.env.NEXT_PUBLIC_PLAYER_HARNESS === "1") console.log(`[live] ${path} failed: ${reason}`);
       fails += 1;
       setFailures(fails);
       setLastError(reason);
@@ -394,10 +393,8 @@ export function LiveVideo({
             again(retryDelay(attempt++));
           }
         }, 2000);
-        if (process.env.NEXT_PUBLIC_PLAYER_HARNESS === "1") console.log(`[live] ${path} live`);
         session.pc.addEventListener("connectionstatechange", () => {
           const s = session?.pc.connectionState;
-          if (process.env.NEXT_PUBLIC_PLAYER_HARNESS === "1") console.log(`[live] ${path} state ${s}`);
           if (stopped) return;
           if (s === "failed" || s === "closed") restart(1000);
           else if (s === "disconnected") {

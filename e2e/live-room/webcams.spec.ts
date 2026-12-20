@@ -28,7 +28,13 @@ test.beforeEach(() => {
   opened.length = 0
 })
 test.afterEach(async ({}, info) => {
-  if (info.status === info.expectedStatus) return
+  // Every page closes when its test ends. Pages left open from earlier
+  // tests kept publishing to the same camera paths, and two publishers of
+  // one path take it from each other over and over.
+  const done = async () => {
+    for (const { page } of opened) await page.context().close().catch(() => {})
+  }
+  if (info.status === info.expectedStatus) return done()
   for (const { query, page } of opened) {
     const state = await page
       .evaluate(() => {
@@ -41,6 +47,7 @@ test.afterEach(async ({}, info) => {
       .catch((e) => ({ error: String(e) }))
     console.log(`[diag] ${new Date().toISOString()} ${query}: ${JSON.stringify(state)} bytes=${JSON.stringify(await bytes(page).catch(() => null))}`)
   }
+  await done()
 })
 
 async function open(browser: Browser, query: string, storage: Record<string, string> = {}): Promise<Page> {
