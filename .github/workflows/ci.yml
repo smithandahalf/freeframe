@@ -503,7 +503,7 @@ jobs:
         if: always()
         run: |
           docker logs mediamtx > e2e/test-results/mediamtx.log 2>&1 || docker logs mediamtx > "$RUNNER_TEMP/mediamtx.log" 2>&1
-          docker logs mediamtx 2>&1 | tail -200
+          docker logs mediamtx 2>&1 | tail -600
 
       # Kept whenever a test failed, even one that passed on its retry
       # (flaky), so intermittent failures can be looked into.

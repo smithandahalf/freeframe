@@ -22,6 +22,27 @@ interface Bytes {
   senderTrack: 'video' | 'none' | 'absent'
 }
 
+// Every page a test opened, so a failure can print what each one saw.
+const opened: { query: string; page: Page }[] = []
+test.beforeEach(() => {
+  opened.length = 0
+})
+test.afterEach(async ({}, info) => {
+  if (info.status === info.expectedStatus) return
+  for (const { query, page } of opened) {
+    const state = await page
+      .evaluate(() => {
+        const pcs = (window as unknown as { __pcs?: RTCPeerConnection[] }).__pcs ?? []
+        return {
+          pcs: pcs.map((p) => `${p.connectionState}/${p.getTransceivers().map((t) => `${t.direction}:${t.receiver.track?.kind}`).join(',')}`),
+          text: document.body.innerText.replace(/\s+/g, ' ').slice(0, 400),
+        }
+      })
+      .catch((e) => ({ error: String(e) }))
+    console.log(`[diag] ${new Date().toISOString()} ${query}: ${JSON.stringify(state)} bytes=${JSON.stringify(await bytes(page).catch(() => null))}`)
+  }
+})
+
 async function open(browser: Browser, query: string, storage: Record<string, string> = {}): Promise<Page> {
   const ctx = await browser.newContext()
   if (Object.keys(storage).length) {
@@ -37,7 +58,9 @@ async function open(browser: Browser, query: string, storage: Record<string, str
     await route.fulfill({ response })
   })
   const page = await ctx.newPage()
+  page.on('console', (m) => console.log(`[${query}] ${m.text()}`))
   await page.goto(`/harness/live?${query}`)
+  opened.push({ query, page })
   return page
 }
 
