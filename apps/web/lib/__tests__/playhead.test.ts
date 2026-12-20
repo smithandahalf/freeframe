@@ -100,3 +100,16 @@ describe('record frames at the shared time (fork)', () => {
     }
   })
 })
+
+import { newToOldExact } from '../gang'
+
+describe('carrying the playhead to the older cut (fork)', () => {
+  const sync: [number, number, number][] = [[100, 200, 90], [250, 300, 200]]
+  it('maps a frame only where the change map pairs it', () => {
+    expect(newToOldExact(sync, 100)).toBe(90)
+    expect(newToOldExact(sync, 199)).toBe(189)
+    expect(newToOldExact(sync, 200)).toBeNull()
+    expect(newToOldExact(sync, 260)).toBe(210)
+    expect(newToOldExact(undefined, 5)).toBeNull()
+  })
+})

@@ -9,7 +9,7 @@ import { AudioPlayer } from '@/components/review/audio-player'
 import { MobileCommentSheet, PEEK_PX, type SheetState } from '@/components/review/mobile-comment-sheet'
 import { useMediaQuery } from '@/hooks/use-media-query'
 import { useLandscapeLayout } from '@/hooks/use-landscape-layout'
-import { useMediaTransport } from '@/hooks/use-media-transport'
+import { findMediaElement, useMediaTransport } from '@/hooks/use-media-transport'
 import { ImageViewer } from '@/components/review/image-viewer'
 import { AnnotationCanvas } from '@/components/review/annotation-canvas'
 import { AnnotationOverlay } from '@/components/review/annotation-overlay'
@@ -19,6 +19,8 @@ import { VersionSwitcher } from '@/components/review/version-switcher'
 import { CuePanel } from '@/components/editorial/cue-panel'
 import { VfxPanel } from '@/components/editorial/vfx-panel'
 import { TranscriptPanel, CaptionsOverlay } from '@/components/review/transcript-panel'
+import { PanelNavProvider, type PanelNav } from '@/components/review/panel-nav'
+import { EDITORIAL_TABS, reviewArrow } from '@/lib/review-keys'
 import { AssetFieldsEditor } from '@/components/projects/asset-fields-editor'
 import { SeenBy } from '@/components/review/seen-by'
 import { VERDICT_ROW_CLASS, VerdictControls } from '@/components/review/verdict-controls'
@@ -382,29 +384,49 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
     router.push(`/projects/${projectId}/assets/${assetId}`)
   }
 
-  // Keyboard navigation for prev/next asset
+  // Up / Down (fork), one listener for the page (lib/review-keys says what
+  // they mean): the previous / next file, or with Transcript, Cues or VFX
+  // showing, the previous / next line, cue or shot there (that panel steps
+  // through its own items, registered in panelNav). Option/Alt + Up / Down:
+  // the file, from any panel. Left / Right step frames in the player.
+  // Nothing in comparison mode, and typing, lists, menus and dialogs keep
+  // their arrows (the version switcher's ⋯ opens and closes on them).
+  const panelNav = useRef<PanelNav | null>(null)
+  const registerPanelNav = useCallback((nav: PanelNav | null) => {
+    panelNav.current = nav
+  }, [])
+  // The viewer's media element, for the panels' ↑ / ↓ (play state, rate, seeks).
+  const panelMedia = useCallback(
+    () => {
+      const root = reviewRootRef.current?.querySelector<HTMLElement>('[data-review-media]')
+      return root ? findMediaElement(root) : null
+    },
+    [],
+  )
+  // The tab whose panel is showing: a closed sidebar, or a tab whose panel
+  // this file hasn't got (it shows Fields), counts as files.
+  const kind = asset?.asset_type
+  const tabShown =
+    activeTab === 'vfx' ? kind === 'video' : activeTab === 'transcript' || activeTab === 'cues' ? kind === 'video' || kind === 'audio' : true
+  const keyTab = (!sidebarOpen && !useSheet) || !tabShown ? 'comments' : activeTab
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
-      if (searchParams.get('compare')) return
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return
-      // An open menu or dialog uses the arrows itself (the version switcher's
-      // ⋯ opens and closes on Right and Left); leaving the asset under it
-      // took the menu, and the keyboard focus, with it.
-      if (e.target instanceof Element && e.target.closest('[role="dialog"], [role="menu"]')) return
-      // Up / Down: the previous / next file (fork). Left / Right step frames
-      // in the player.
-      if (e.key === 'ArrowUp' && prevAsset) {
+      const act = reviewArrow(e, { tab: keyTab, compare: Boolean(searchParams.get('compare')) })
+      if (!act) return
+      if (act.kind === 'panel') {
+        // Never another file from these panels, even with nothing to step to.
         e.preventDefault()
-        navigateAsset(prevAsset.id)
+        panelNav.current?.step(act.dir)
+        return
       }
-      if (e.key === 'ArrowDown' && nextAsset) {
-        e.preventDefault()
-        navigateAsset(nextAsset.id)
-      }
+      const to = act.dir === 1 ? nextAsset : prevAsset
+      if (!to) return
+      e.preventDefault()
+      navigateAsset(to.id)
     }
     document.addEventListener('keydown', handleKeyDown)
     return () => document.removeEventListener('keydown', handleKeyDown)
-  }, [prevAsset, nextAsset, searchParams])
+  }, [prevAsset, nextAsset, searchParams, keyTab])
 
   if (isLoading || !asset) {
     return (
@@ -682,6 +704,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
           {hasTimeline && (
             <button
               onClick={() => setActiveTab('transcript')}
+              title="↑ ↓ previous / next line · ⌥↑ ↓ previous / next file"
               className={cn(
                 'flex-1 py-1.5 text-[13px] font-medium rounded-md transition-all',
                 activeTab === 'transcript'
@@ -695,6 +718,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
           {hasTimeline && (
             <button
               onClick={() => setActiveTab('cues')}
+              title="↑ ↓ previous / next cue · ⌥↑ ↓ previous / next file"
               className={cn(
                 'flex-1 py-1.5 text-[13px] font-medium rounded-md transition-all',
                 activeTab === 'cues'
@@ -708,6 +732,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
           {asset?.asset_type === 'video' && (
             <button
               onClick={() => setActiveTab('vfx')}
+              title="↑ ↓ previous / next shot · ⌥↑ ↓ previous / next file"
               className={cn(
                 'flex-1 py-1.5 text-[13px] font-medium rounded-md transition-all',
                 activeTab === 'vfx'
@@ -1020,6 +1045,8 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
       : activeTab === 'cues' && cuesBody
         ? cuesBody
         : fieldsBody
+  // Panels register how ↑ / ↓ step through them (fork).
+  const sidePanel = <PanelNavProvider register={registerPanelNav} media={panelMedia}>{sidePanelBody}</PanelNavProvider>
 
 
   return (
@@ -1089,7 +1116,7 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
                 onClick={() => prevAsset && navigateAsset(prevAsset.id)}
                 disabled={!prevAsset}
                 className="flex items-center justify-center h-7 w-7 rounded-md text-text-secondary hover:text-text-primary hover:bg-bg-hover transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
-                title="Previous asset (←)"
+                title={EDITORIAL_TABS.includes(keyTab) ? 'Previous asset (⌥↑)' : 'Previous asset (↑ or ⌥↑)'}
               >
                 <ChevronLeft className="h-4 w-4" />
               </button>
@@ -1100,7 +1127,7 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
                 onClick={() => nextAsset && navigateAsset(nextAsset.id)}
                 disabled={!nextAsset}
                 className="flex items-center justify-center h-7 w-7 rounded-md text-text-secondary hover:text-text-primary hover:bg-bg-hover transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
-                title="Next asset (→)"
+                title={EDITORIAL_TABS.includes(keyTab) ? 'Next asset (⌥↓)' : 'Next asset (↓ or ⌥↓)'}
               >
                 <ChevronRight className="h-4 w-4" />
               </button>
@@ -1234,6 +1261,7 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
         {/* Left: viewer column */}
         <div
           ref={mediaRootRef}
+          data-review-media=""
           className="flex-1 flex flex-col bg-bg-primary overflow-hidden min-w-0"
         >
           {/* What a New Version is waiting for, over the media and not over the
@@ -1275,7 +1303,7 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
                   {commentInputNode}
                 </>
               ) : (
-                sidePanelBody
+                sidePanel
               )}
             </div>
           </div>
@@ -1301,7 +1329,7 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
           composer={activeTab === 'comments' ? commentInputNode : undefined}
         >
           {panelTabs}
-          {activeTab === 'comments' ? commentPanelNode : sidePanelBody}
+          {activeTab === 'comments' ? commentPanelNode : sidePanel}
         </MobileCommentSheet>
       )}
       </>

@@ -12,7 +12,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
  * renderer.js:56-58), so it exists but a light-DOM query cannot see it.
  * `mode: 'open'` is what makes the second pass legal.
  */
-function findMediaElement(root: HTMLElement): HTMLMediaElement | null {
+export function findMediaElement(root: HTMLElement): HTMLMediaElement | null {
   const direct = root.querySelector('video, audio')
   if (direct) return direct as HTMLMediaElement
 

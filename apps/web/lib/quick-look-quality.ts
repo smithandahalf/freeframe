@@ -93,14 +93,21 @@ export function useQuickLookPref(): [QualityPref, (p: QualityPref) => void] {
 export function useQuickLookSource(master: string | null, pref: QualityPref): { src: string | null; variants: Variant[]; ready: boolean } {
   const hls = !!master && master.includes('.m3u8')
   const { data, error } = useSWR<Variant[]>(hls ? ['quick-look-master', master] : null, async () => {
-    const res = await fetch(master!)
-    if (!res.ok) throw new Error(String(res.status))
-    return parseMaster(await res.text(), master!)
-  }, { revalidateOnFocus: false })
+    // A stalled quality lookup must not leave a playable video waiting forever.
+    const controller = new AbortController()
+    const timeout = setTimeout(() => controller.abort(), 4000)
+    try {
+      const res = await fetch(master!, { signal: controller.signal })
+      if (!res.ok) throw new Error(String(res.status))
+      return parseMaster(await res.text(), master!)
+    } finally {
+      clearTimeout(timeout)
+    }
+  }, { revalidateOnFocus: false, dedupingInterval: 30000, shouldRetryOnError: false })
   const variants = data ?? []
   // Wait for the rungs before playing (unless Auto), so the picture doesn't
   // start in Auto and reload a moment later.
-  if (!hls || pref === 'auto' || error) return { src: master, variants, ready: true }
+  if (!hls || pref === 'auto' || (error && !data)) return { src: master, variants, ready: true }
   if (!data) return { src: null, variants, ready: false }
   return { src: pickVariant(variants, pref)?.url ?? master, variants, ready: true }
 }
