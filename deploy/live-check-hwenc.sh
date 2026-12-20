@@ -28,78 +28,118 @@ RESULTS="$W/results"
 up() { cut -d' ' -f1 /proc/uptime; }
 since() { awk -v a="$1" -v b="$(up)" 'BEGIN { printf "%.1f", b - a }'; }
 
-# Decodes a file's first video stream and prints how many frames it has
-# (empty if it can't be decoded). Optional second argument: only the first
-# that many seconds.
-count_frames() {
+# Decodes a file's first video stream and prints "FRAMES SECONDS": how
+# many frames it has and how long they last (empty if it can't be decoded).
+# Optional second argument: only the first that many seconds. The length
+# comes from the decoded frames themselves (the last frame's time plus one
+# frame), so a clip shorter than asked for is measured as it is.
+segment() {
   if [ -n "${2:-}" ]; then
     ffmpeg -nostdin -v error -t "$2" -i "$1" -map 0:v:0 -f null - -progress pipe:1 2>/dev/null
   else
     ffmpeg -nostdin -v error -i "$1" -map 0:v:0 -f null - -progress pipe:1 2>/dev/null
-  fi | awk -F= '$1 == "frame" { n = $2 } END { if (n != "") print n }'
+  fi | awk -F= '
+    $1 == "frame" { n = $2 }
+    $1 == "out_time_us" && $2 ~ /^[0-9]+$/ { us = $2 }
+    END {
+      if (n == "") exit
+      if (n > 1 && us > 0) printf "%d %.3f\n", n, us / 1e6 * n / (n - 1)
+      else print n, ""
+    }'
 }
+count_frames() { segment "$@" | cut -d' ' -f1; }
 
-duration_of() {
-  if command -v ffprobe >/dev/null 2>&1; then
-    ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 "$1" 2>/dev/null || true
-  fi
-}
+# Speed against real time: SECONDS of video encoded in WALL seconds.
+speed() { awk -v w="$2" -v s="$1" 'BEGIN { if (s > 0 && w > 0) printf "%.2f", s / w; else printf "?" }'; }
 
-# enc NAME OUT EXPECTED_FRAMES -- ffmpeg arguments (input and options; the
-# output file goes last). Prints one result line; returns 0 only when the
-# encode succeeded and its output is whole.
-enc() {
-  name="$1" out="$2" want="$3"
-  shift 4
-  log="$W/$name.log"
+# enc_run NAME OUT -- ffmpeg arguments (input and options; the output file
+# goes last): only the encode, timed on its own. Writes "EXIT WALL END" to
+# NAME.enc for enc_check.
+enc_run() {
+  name="$1" out="$2"
+  shift 3
   rm -f "$out"
   s="$(up)"
   rc=0
-  ffmpeg -hide_banner -nostdin -y -benchmark "$@" "$out" > "$log" 2>&1 || rc=$?
-  wall="$(since "$s")"
+  ffmpeg -hide_banner -nostdin -y -benchmark "$@" "$out" > "$W/$name.log" 2>&1 || rc=$?
+  e="$(up)"
+  echo "$rc $(awk -v a="$s" -v b="$e" 'BEGIN { printf "%.2f", b - a }') $e" > "$W/$name.enc"
+  return "$rc"
+}
+
+# enc_check NAME OUT EXPECTED_FRAMES SEGMENT_SECONDS: after the encode,
+# checks it and prints its result line; returns 0 only when it succeeded
+# and its output is whole.
+enc_check() {
+  name="$1" out="$2" ewant="$3" eseg="$4"
+  read -r rc wall _ < "$W/$name.enc" || rc=1
   if [ "$rc" -ne 0 ]; then
     echo "$name: FAILED (ffmpeg exit $rc)"
-    tail -n 4 "$log" | sed "s/^/$name:   /"
+    tail -n 4 "$W/$name.log" | sed "s/^/$name:   /"
     echo "$name FAILED" >> "$RESULTS"
     return 1
   fi
   got="$(count_frames "$out")"
-  if [ -z "$got" ] || [ "$(( got - want ))" -gt 1 ] || [ "$(( want - got ))" -gt 1 ]; then
-    echo "$name: FAILED (the output has ${got:-no readable} frames; the input has $want)"
+  if [ -z "$got" ] || [ "$((got - ewant))" -gt 1 ] || [ "$((ewant - got))" -gt 1 ]; then
+    echo "$name: FAILED (the output has ${got:-no readable} frames; the input has $ewant)"
     echo "$name FAILED" >> "$RESULTS"
     return 1
   fi
-  cpu="$(sed -n 's/.*bench: utime=\([0-9.]*\)s stime=\([0-9.]*\)s.*/\1 \2/p' "$log" | awk '{ printf "%.1f", $1 + $2 }')"
-  dur="$(duration_of "$out")"
-  echo "$name: ok, ${wall} s wall, ${cpu:-?} s CPU, $got frames${dur:+, ${dur} s} (speed $(awk -v w="$wall" -v s="$SECS" 'BEGIN { printf "%.2f", (w > 0 ? s / w : 0) }')x)"
+  cpu="$(sed -n 's/.*bench: utime=\([0-9.]*\)s stime=\([0-9.]*\)s.*/\1 \2/p' "$W/$name.log" | awk '{ printf "%.1f", $1 + $2 }')"
+  echo "$name: ok, encoded ${eseg:-?} s of video in ${wall} s (speed $(speed "$eseg" "$wall")x), ${cpu:-?} s CPU, $got frames"
   echo "$name OK $wall" >> "$RESULTS"
   return 0
 }
 
+# enc NAME OUT EXPECTED_FRAMES SEGMENT_SECONDS -- ffmpeg arguments
+enc() {
+  n="$1" o="$2" f="$3" d="$4"
+  shift 4
+  enc_run "$n" "$o" "$@"
+  enc_check "$n" "$o" "$f" "$d"
+}
+
 ok() { grep -q "^$1 OK " "$RESULTS"; }
 
-# group TITLE -- "NAME OUT WANT -- args..." … : runs encodes at the same
-# time, waits for each one, and reports the group.
-group_start() { GROUP_PIDS="" GROUP_NAMES="" GROUP_T="$(up)"; }
-group_add() { # NAME, then enc's other arguments
-  GROUP_NAMES="$GROUP_NAMES $1"
-  enc "$@" &
+# Encodes run at the same time: group_start, then group_add for each (enc's
+# arguments), then group_end TITLE SEGMENT_SECONDS. The encodes are timed
+# from the start until the last one finishes; checking their outputs
+# happens afterwards and isn't part of that time.
+group_start() { GROUP_PIDS="" GROUP_ITEMS="" GROUP_T="$(up)"; }
+group_add() { # NAME OUT EXPECTED_FRAMES SEGMENT_SECONDS -- args
+  n="$1" o="$2" f="$3" d="$4"
+  shift 4
+  GROUP_ITEMS="$GROUP_ITEMS $n|$o|$f|$d"
+  enc_run "$n" "$o" "$@" &
   GROUP_PIDS="$GROUP_PIDS $!"
 }
 group_end() {
-  title="$1" all=1
+  title="$1" seg="$2" all=1 last="$GROUP_T"
   for p in $GROUP_PIDS; do wait "$p" || all=0; done
-  wall="$(since "$GROUP_T")"
-  for n in $GROUP_NAMES; do ok "$n" || all=0; done
+  for it in $GROUP_ITEMS; do
+    n="${it%%|*}"
+    e="$(cut -d' ' -f3 "$W/$n.enc" 2>/dev/null)"
+    [ -n "$e" ] && last="$(awk -v a="$last" -v b="$e" 'BEGIN { print (b > a ? b : a) }')"
+  done
+  span="$(awk -v a="$GROUP_T" -v b="$last" 'BEGIN { printf "%.2f", b - a }')"
+  for it in $GROUP_ITEMS; do
+    IFS='|' read -r n o f d <<EOF
+$it
+EOF
+    enc_check "$n" "$o" "$f" "$d" || all=0
+  done
   if [ "$all" -ne 1 ]; then
     echo "$title: FAILED (not every encode completed; no timing claimed)"
     echo "$title FAILED" >> "$RESULTS"
-  elif awk -v w="$wall" -v s="$SECS" 'BEGIN { exit !(w < s) }'; then
-    echo "$title: all ok, ${wall} s wall for ${SECS} s of video: faster than real time"
-    echo "$title OK $wall" >> "$RESULTS"
+  elif [ -z "$seg" ]; then
+    echo "$title: all ok, encoding took ${span} s; the input's length couldn't be measured, so no real-time claim"
+    echo "$title SLOW $span" >> "$RESULTS"
+  elif awk -v w="$span" -v s="$seg" 'BEGIN { exit !(w < s) }'; then
+    echo "$title: all ok, encoding took ${span} s for ${seg} s of video (speed $(speed "$seg" "$span")x): faster than real time"
+    echo "$title OK $span" >> "$RESULTS"
   else
-    echo "$title: all ok, but ${wall} s wall for ${SECS} s of video: slower than real time"
-    echo "$title SLOW $wall" >> "$RESULTS"
+    echo "$title: all ok, but encoding took ${span} s for ${seg} s of video (speed $(speed "$seg" "$span")x): slower than real time"
+    echo "$title SLOW $span" >> "$RESULTS"
   fi
 }
 
@@ -183,37 +223,38 @@ fi
 
 for i in $INPUTS; do
   tag="${i%%:*}" src="${i#*:}"
-  want="$(count_frames "$src" "$SECS")"
+  seginfo="$(segment "$src" "$SECS")"
+  want="${seginfo%% *}" seg="${seginfo#* }"
   echo
-  echo "== $tag: ${want:-?} frames to encode"
-  [ -n "$want" ] || { echo "$tag: FAILED (couldn't decode the input)"; continue; }
+  echo "== $tag: ${want:-?} frames, ${seg:-?} s, to encode (speeds are against this length)"
+  [ -n "$want" ] || { echo "$tag: FAILED (couldn't decode the input)"; echo "$tag FAILED" >> "$RESULTS"; continue; }
   echo "-- software, one at a time (as now)"
   for t in 1080:3000k 720:1500k 480:600k; do
     # shellcheck disable=SC2046
-    enc "$tag-sw-${t%%:*}" "$W/$tag-sw-${t%%:*}.mp4" "$want" -- $(sw_args "$src" "${t%%:*}" "${t#*:}")
+    enc "$tag-sw-${t%%:*}" "$W/$tag-sw-${t%%:*}.mp4" "$want" "$seg" -- $(sw_args "$src" "${t%%:*}" "${t#*:}")
   done
   echo "-- software, Data saver and Cellular at once (both lighter copies watched)"
   group_start
   # shellcheck disable=SC2046
-  group_add "$tag-swx-720" "$W/$tag-swx-720.mp4" "$want" -- $(sw_args "$src" 720 1500k)
+  group_add "$tag-swx-720" "$W/$tag-swx-720.mp4" "$want" "$seg" -- $(sw_args "$src" 720 1500k)
   # shellcheck disable=SC2046
-  group_add "$tag-swx-480" "$W/$tag-swx-480.mp4" "$want" -- $(sw_args "$src" 480 600k)
-  group_end "$tag-sw-both"
+  group_add "$tag-swx-480" "$W/$tag-swx-480.mp4" "$want" "$seg" -- $(sw_args "$src" 480 600k)
+  group_end "$tag-sw-both" "$seg"
   for mode in up full; do
     if [ "$mode" = up ]; then [ "$HW_UP" = yes ] || continue; label="iGPU encode (software decode, upload)"; fi
     if [ "$mode" = full ]; then [ "$HW_FULL" = yes ] || continue; label="iGPU decode, scale and encode"; fi
     echo "-- $label, one at a time"
     for t in 1080:3000k 720:1500k 480:600k; do
       # shellcheck disable=SC2046
-      enc "$tag-$mode-${t%%:*}" "$W/$tag-$mode-${t%%:*}.mp4" "$want" -- $("${mode}_args" "$src" "${t%%:*}" "${t#*:}")
+      enc "$tag-$mode-${t%%:*}" "$W/$tag-$mode-${t%%:*}.mp4" "$want" "$seg" -- $("${mode}_args" "$src" "${t%%:*}" "${t#*:}")
     done
     echo "-- $label, 1080p, 720p and 480p at once"
     group_start
     for t in 1080:3000k 720:1500k 480:600k; do
       # shellcheck disable=SC2046
-      group_add "$tag-${mode}x-${t%%:*}" "$W/$tag-${mode}x-${t%%:*}.mp4" "$want" -- $("${mode}_args" "$src" "${t%%:*}" "${t#*:}")
+      group_add "$tag-${mode}x-${t%%:*}" "$W/$tag-${mode}x-${t%%:*}.mp4" "$want" "$seg" -- $("${mode}_args" "$src" "${t%%:*}" "${t#*:}")
     done
-    group_end "$tag-$mode-all-three"
+    group_end "$tag-$mode-all-three" "$seg"
   done
   echo "-- picture quality against the input (SSIM, 1 = identical; higher is better)"
   for mode in sw up full; do

@@ -20,7 +20,14 @@ Each writes its results next to it (`live-check-*`).
 
 - **Traffic** comes from MediaMTX's own per-session byte counters, differenced between samples over the actual time between them. Docker's NetIO can't be used: MediaMTX shares the host's network, so Docker doesn't see its traffic.
   - Each session is tracked by a short hash of its id. Sessions joining, leaving and restarting their counters are handled and counted. A session's bytes after its last sample can't be seen, and the summary says how many sessions left.
-  - Traffic is split into people on the home network and people outside it (internet upload is "to people outside"), from each session's address. Addresses, tokens and project ids are never written down.
+  - **Routes** come from the ICE candidate pair MediaMTX selected for each session, not from its `remoteAddr`. That address is where the signalling came from, which here is Cloudflare's tunnel, Traefik and the live-http forwarder: a Docker address for everyone. Each session is one of:
+    - **home network**: a direct route to a private address;
+    - **internet, direct**: a direct route to a public address;
+    - **internet, through TURN**: either end is a relay;
+    - **unknown**: MediaMTX reported no selected pair, or the address can't be placed (an mDNS name, carrier-grade NAT, a reserved range). Unknown is never counted as home network.
+  - The summary gives **all Live Room outbound** and, separately, **estimated internet outbound** (direct plus TURN), with an upper bound that also counts the unknown sessions.
+  - Byte counters a session doesn't report are **unavailable**, left out and counted, never zero.
+  - Addresses, tokens and project ids are never written down.
   - A sample that couldn't be taken is recorded as missing, never as zero. The next interval spans the gap and says so.
 - **Context**: the NAS's own network interface (all of the NAS's traffic, not just the Live Room), MediaMTX's and the API's CPU, the NAS's load, and how many encoders are running.
 - The summary gives the mean, median, 95th percentile and maximum of each, and how many measurements were missing.
@@ -38,7 +45,9 @@ It starts a throwaway copy of the *running* MediaMTX image with `/dev/dri` passe
   - **iGPU throughout**: decoded, scaled and encoded on the iGPU (needs H.264 input). The production change may use this, so it's tested separately.
   - each iGPU pipeline with all three sizes at once.
 - **Every encode is checked:** ffmpeg's exit status, then the output is decoded and its frames counted against the input's. A failed or short encode is reported as **FAILED** with ffmpeg's last lines, never as a timing, and is left out of the quality scores. "Faster than real time" is claimed for encodes run at once only when every one of them succeeded. The run ends with a count and fails if anything failed.
-- Reported: wall and CPU time, speed against real time, and picture quality (SSIM against the input).
+- **Speed** is measured against the length of what was actually encoded, taken from the decoded input. A clip shorter than the 20 s asked for is timed against its own length, and if the length can't be measured no real-time claim is made.
+- **Encodes run at once** are timed from their start until the last one finishes encoding. Checking their outputs happens afterwards and isn't part of that time.
+- Reported: encoding time, CPU time, speed against real time, and picture quality (SSIM against the input).
 - Not measured: the encoders' latency. The test measures how much work they can do; the live encoders run at the feed's own pace.
 
 ## Starting point (from the code, before the reliability work)
