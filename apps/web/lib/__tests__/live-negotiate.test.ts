@@ -60,7 +60,7 @@ const media = { getTracks: () => [] } as unknown as MediaStream
 describe('negotiate deadlines', () => {
   it('a server that never answers is a timeout, not a cancellation', async () => {
     vi.stubGlobal('fetch', hangingFetch)
-    const p = publish('cam-1', 't', [], media, false, false, { timeoutMs: 5000 })
+    const p = publish('/live-media/p/x/cam-1', 't', [], media, false, false, { timeoutMs: 5000 })
     const seen = p.catch((e) => e)
     await vi.advanceTimersByTimeAsync(5001)
     const err = await seen
@@ -82,7 +82,7 @@ describe('negotiate deadlines', () => {
         return new Response(body, { status: 201 })
       }),
     )
-    const p = watch('program', 't', [], () => {}, false, { timeoutMs: 4000 })
+    const p = watch('/live-media/p/x/program', 't', [], () => {}, false, { timeoutMs: 4000 })
     const seen = p.catch((e) => e)
     await vi.advanceTimersByTimeAsync(4001)
     const err = await seen
@@ -92,7 +92,7 @@ describe('negotiate deadlines', () => {
   it('leaving on purpose is a cancellation, never a timeout', async () => {
     vi.stubGlobal('fetch', hangingFetch)
     const ctl = new AbortController()
-    const p = publish('cam-1', 't', [], media, false, false, { timeoutMs: 5000, signal: ctl.signal })
+    const p = publish('/live-media/p/x/cam-1', 't', [], media, false, false, { timeoutMs: 5000, signal: ctl.signal })
     const seen = p.catch((e) => e)
     await vi.advanceTimersByTimeAsync(100)
     ctl.abort()
@@ -106,7 +106,7 @@ describe('negotiate deadlines', () => {
     vi.stubGlobal('fetch', f)
     const ctl = new AbortController()
     ctl.abort()
-    const err = await publish('cam-1', 't', [], media, false, false, { signal: ctl.signal }).catch((e) => e)
+    const err = await publish('/live-media/p/x/cam-1', 't', [], media, false, false, { signal: ctl.signal }).catch((e) => e)
     expect(isCancelled(err)).toBe(true)
     expect(f).not.toHaveBeenCalled()
   })
@@ -114,7 +114,7 @@ describe('negotiate deadlines', () => {
   it('signalling that succeeds still has to connect in time', async () => {
     const f = vi.fn(async (_u: string, init?: RequestInit) => (init?.method === 'DELETE' ? new Response(null) : answer()))
     vi.stubGlobal('fetch', f)
-    const p = publish('cam-1', 't', [], media)
+    const p = publish('/live-media/p/x/cam-1', 't', [], media)
     const seen = p.catch((e) => e)
     await vi.advanceTimersByTimeAsync(15_001)
     const err = await seen
@@ -125,7 +125,7 @@ describe('negotiate deadlines', () => {
 
   it('comes back once the media connects', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => answer()))
-    const p = publish('cam-1', 't', [], media)
+    const p = publish('/live-media/p/x/cam-1', 't', [], media)
     await vi.advanceTimersByTimeAsync(10)
     FakePC.last!.setState('connected')
     const session = await p
