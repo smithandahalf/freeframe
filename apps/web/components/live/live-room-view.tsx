@@ -46,7 +46,7 @@ import {
 } from "@/lib/live-camera";
 import { CameraController, replaceMic } from "@/lib/live-camera-control";
 import { autoActivated, autoExpire, autoInterrupted, autoStep, autoWantsUp, CAMERA_AUTO, PROGRAM_AUTO, startAuto, type AutoState } from "@/lib/live-auto";
-import { describePerson, extraForUp, kbps, LEVEL_NAME, roomAllowsUp, roomChecks, routeOf, type Health, type RoomChecks } from "@/lib/live-health";
+import { describePerson, explainEstimate, extraForUp, kbps, LEVEL_NAME, roomAllowsUp, roomChecks, routeOf, type Health, type RoomChecks } from "@/lib/live-health";
 import { CAMERA_FLOW, flowStep, PROGRAM_FLOW, startFlow, STALL_REASON, type FlowSample } from "@/lib/live-watchdog";
 import { bufferCounters, intervalBufferMs, type BufferCounters } from "@/lib/live-stats";
 import { steadyNow } from "@/lib/live-steady";
@@ -722,7 +722,11 @@ export function LiveRoomView({
   claimCamera,
   releaseCamera,
   poll,
+  setUpload,
 }: {
+  /** Fix the home upload the room plans with, or null for the learned
+   *  estimate (hosts only). */
+  setUpload?: (kbps: number | null) => Promise<unknown>;
   /** Ask to send my camera from this window (fork): "mine", or
    *  "elsewhere" when another of mine already does (take: move it here). */
   claimCamera?: (take: boolean) => Promise<{ held: "mine" | "elsewhere"; since?: number }>;
@@ -777,6 +781,7 @@ export function LiveRoomView({
   // A go-ahead for one ask only: its kind and level, for 25 s, used once.
   const grant = React.useRef<{ kind: "program" | "camera"; level: number; until: number } | null>(null);
   const lastLoss = React.useRef<number | null>(null);
+  const lastStrained = React.useRef(false);
   const steadySince = React.useRef<number | null>(null);
   const upgradeNow = poll?.upgrade;
   // Whether the server answers upgrades: unknown until a poll has answered
@@ -863,7 +868,12 @@ export function LiveRoomView({
       // A freeze count from another feed (a switch) isn't new freezes.
       const newFreezes = freezesRef.current === null || st.freezes < freezesRef.current ? 0 : st.freezes - freezesRef.current;
       freezesRef.current = st.freezes;
+      // Over the home upload (Room Health): the program sheds too, after the
+      // webcams; only for viewers whose program crosses the home upload.
+      const room = pollRef.current?.room;
+      const squeezed = (room?.squeeze ?? 0) >= 2 && selfRef.current.health?.lan !== true;
       const strained = st.lossPct > 3 || st.videoBufferMs > 1200 || newFreezes > 0;
+      lastStrained.current = strained;
       lastLoss.current = st.lossPct;
       // How long the program has played steadily (Room Health: the server
       // trusts an HD bitrate only from a steady viewer).
@@ -876,7 +886,7 @@ export function LiveRoomView({
       // starting quality holds.
       const checks = checksRef.current;
       setAuto((cur) =>
-        autoStep(cur, { strained, roomForUp: roomAllowsUp(checks, granted("program", cur.level - 1, at)) }, at, PROGRAM_AUTO),
+        autoStep(cur, { strained: strained || squeezed, roomForUp: roomAllowsUp(checks, granted("program", cur.level - 1, at)) }, at, PROGRAM_AUTO),
       );
     },
     [effectiveQuality],
@@ -1458,7 +1468,8 @@ export function LiveRoomView({
       });
       if (cameraChoiceRef.current !== "auto") return;
       const at = Date.now();
-      const strained = sendStrained(sample, p);
+      // Over 85% of the home upload: webcams shed first (Room Health).
+      const strained = sendStrained(sample, p) || (pollRef.current?.room?.squeeze ?? 0) >= 1;
       // The camera only asks the room once its own connection has shown room.
       camLocalRoom.current = roomForUp(sample, CAMERA_PROFILES.standard.video!.maxBitrate);
       setCamAuto((cur) => {
@@ -1564,6 +1575,8 @@ export function LiveRoomView({
         health.steady_s = steadySince.current ? Math.round((Date.now() - steadySince.current) / 1000) : 0;
       }
       health.cams_off = ctx.camsOff;
+      if (ctx.level !== null) health.strained = lastStrained.current;
+      if (ctx.want) health.wants = ctx.want.kind;
       selfRef.current = { ...selfRef.current, health, want: ctx.want };
       onSelfStateRef.current?.(selfRef.current);
     }, 4000);
@@ -1663,6 +1676,26 @@ export function LiveRoomView({
                 From what {poll.room.remote} {poll.room.remote === 1 ? "person" : "people"} outside the home network receive
                 {poll.room.reporting < people.length ? ` (${people.length - poll.room.reporting} not reporting yet)` : ""}.
               </p>
+              <p className="text-[11px] text-text-tertiary" data-testid="upload-why">{explainEstimate(poll.room)}</p>
+              {setUpload && poll.room.estimate && (
+                <label className="flex items-center justify-between gap-2">
+                  <span>Home upload</span>
+                  <select
+                    className="rounded border border-border bg-bg-tertiary px-1.5 py-0.5 text-text-primary"
+                    value={poll.room.estimate.manual ? String(poll.room.budget_kbps) : "auto"}
+                    onChange={(e) => void setUpload(e.target.value === "auto" ? null : Number(e.target.value))}
+                  >
+                    <option value="auto">Learn it (Auto)</option>
+                    {[10_000, 15_000, 20_000, 25_000, 30_000, 35_000, 50_000]
+                      .concat(poll.room.estimate.manual && ![10_000, 15_000, 20_000, 25_000, 30_000, 35_000, 50_000].includes(poll.room.budget_kbps) ? [poll.room.budget_kbps] : [])
+                      .map((k) => (
+                        <option key={k} value={k}>
+                          Fixed at {k / 1000} Mbps
+                        </option>
+                      ))}
+                  </select>
+                </label>
+              )}
             </div>
           ) : (
             <p className="text-[11px] text-text-tertiary">The home upload estimate appears after the first few seconds.</p>

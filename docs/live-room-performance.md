@@ -63,6 +63,34 @@ These figures are worked out from the code. The script above measures the real o
 - **Camera off:** the camera's track is disabled, not removed, so the browser keeps sending a black picture. (PR B fixes this.)
 - **Stats:** each shown stream reads its connection stats once a second. The jitter buffer is averaged over the whole session; loss and bitrate are per interval.
 
+## The home upload estimate
+
+The room plans every upgrade against one figure for the home upload, kept
+under 85% of it. That figure is learned from the room itself, never from a
+speed test (`apps/api/services/live_upload.py`):
+
+- **Start:** `LIVE_UPLOAD_KBPS` (20,000). **Most:** `LIVE_UPLOAD_MAX_KBPS` (35,000).
+- **Up** only while the room is asking for more than it allows (an upgrade
+  refused for room, or use near the ceiling) after a clean minute: one ~10%
+  step, on probation for 90 s. Carried cleanly, it stands; trouble on
+  probation puts it straight back and the next try waits twice as long
+  (2 minutes, up to 30).
+- **Down** at once on shared congestion: at least two people outside the
+  home network (and at least half of them) in trouble together, or the only
+  person outside in trouble while the room sends 70% of the figure or more.
+  The figure drops so that the room plans a little under what was getting
+  through, below the start if need be (never under 4,000), then holds, and
+  climbs back a step every 30 s of calm.
+- **Not the upload:** one person in trouble among several is their own
+  network. People on the home network in trouble as well means the source
+  (OBS, the encoder, the NAS), which the upload doesn't carry: no change.
+- **What goes first:** over 85% the webcams step down; over the figure, or
+  congested, the program steps down too (for viewers outside the home);
+  sound never. Coming back, the program first: a webcam upgrade waits while
+  anyone outside wants their program back up.
+- **By hand:** a host can fix the figure in Room Health (Home upload), or go
+  back to Auto. It's one figure for the whole home upload.
+
 ## MediaMTX version
 
 `docker-compose.live.yml` names `bluenviron/mediamtx:latest-ffmpeg`. `nas-update.sh` builds and runs `up -d` without pulling, so the image on the NAS stays whatever was first pulled. It changes only if that image is removed, or if someone pulls by hand.

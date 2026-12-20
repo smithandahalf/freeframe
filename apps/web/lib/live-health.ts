@@ -26,6 +26,19 @@ export interface Health {
   /** The program alone, kbps, and how long it has played steadily (s). */
   program_kbps?: number
   steady_s?: number
+  /** The program's Auto saw trouble in its last sample (loss, a growing
+   *  buffer, freezes): shared congestion is several of these at once. */
+  strained?: boolean
+  /** What this session is asking the room to step up. */
+  wants?: 'program' | 'camera'
+}
+
+/** Why the room plans with the upload it does (services/live_upload). */
+export interface UploadEstimate {
+  why: 'start' | 'probing' | 'learned' | 'congested' | 'recovering' | 'manual'
+  start_kbps: number
+  max_kbps: number
+  manual: boolean
 }
 
 /** The room's use of the home upload, from the server. */
@@ -36,6 +49,30 @@ export interface RoomUpload {
   reporting: number
   /** Held by an upgrade turn in progress. */
   reserved_kbps?: number
+  estimate?: UploadEstimate
+  /** What to shed first: 1 webcams (over 85%), 2 the program too. */
+  squeeze?: 0 | 1 | 2
+}
+
+/** One plain line on why the room plans with this upload. */
+export function explainEstimate(room: RoomUpload): string {
+  const e = room.estimate
+  const mbps = (k: number) => `${Math.round(k / 100) / 10} Mbps`
+  if (!e) return `Planning with ${mbps(room.budget_kbps)} of upload.`
+  switch (e.why) {
+    case 'manual':
+      return `Fixed by a host at ${mbps(room.budget_kbps)}.`
+    case 'probing':
+      return `Trying ${mbps(room.budget_kbps)}: it stays if the next minute or so goes smoothly.`
+    case 'learned':
+      return `Learned from smooth viewing: ${mbps(room.budget_kbps)} (up to ${mbps(e.max_kbps)}).`
+    case 'congested':
+      return `Lowered to ${mbps(room.budget_kbps)}: several people outside the home had trouble at once.`
+    case 'recovering':
+      return `Coming back up toward ${mbps(e.start_kbps)} now things are smooth.`
+    default:
+      return `Starting at ${mbps(room.budget_kbps)}; it rises (up to ${mbps(e.max_kbps)}) only while viewing stays smooth.`
+  }
 }
 
 const isPrivate = (ip: string) =>

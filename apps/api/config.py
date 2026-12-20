@@ -135,6 +135,10 @@ class Settings(BaseSettings):
     # only while the room's estimated use leaves room under 85% of it. Set
     # it to your measured upload; the default is deliberately cautious.
     live_upload_kbps: int = 20_000
+    # The most the room learns the upload to be (fork): it starts at
+    # LIVE_UPLOAD_KBPS and raises its estimate only while the extra is
+    # carried cleanly, never above this.
+    live_upload_max_kbps: int = 35_000
     # What OBS sends (HD), in kbps, until someone watching HD reports it.
     live_hd_kbps: int = 8_000
     # Cloudflare TURN (fork): a relay for viewers whose network blocks a direct

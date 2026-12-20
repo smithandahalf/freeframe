@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { describePerson, extraForUp, kbps, roomAllowsUp, roomChecks, routeOf, type RoomChecks } from '../live-health'
+import { describePerson, explainEstimate, extraForUp, kbps, roomAllowsUp, roomChecks, routeOf, type RoomChecks } from '../live-health'
 import { autoStep, PROGRAM_AUTO, startAuto } from '../live-auto'
 import type { PollExtras } from '../live'
 
@@ -111,5 +111,19 @@ describe('the room check before stepping up (Room Health)', () => {
     const checks = roomChecks('unknown', older)
     for (let t = t0; t <= t0 + 10_000; t += 1000) p = autoStep(p, { strained: false, roomForUp: roomAllowsUp(checks, false) }, t, PROGRAM_AUTO)
     expect(p.level).toBe(0)
+  })
+})
+
+describe('why the room plans with the upload it does', () => {
+  const base = { upload_kbps: 0, budget_kbps: 20_000, remote: 0, reporting: 0 }
+  const est = (why: string, manual = false) => ({ why, start_kbps: 20_000, max_kbps: 35_000, manual }) as never
+  it('says it plainly for each case', () => {
+    expect(explainEstimate({ ...base, estimate: est('start') })).toMatch(/Starting at 20 Mbps.*up to 35 Mbps/)
+    expect(explainEstimate({ ...base, budget_kbps: 22_000, estimate: est('probing') })).toMatch(/Trying 22 Mbps/)
+    expect(explainEstimate({ ...base, budget_kbps: 24_500, estimate: est('learned') })).toMatch(/24.5 Mbps/)
+    expect(explainEstimate({ ...base, budget_kbps: 15_000, estimate: est('congested') })).toMatch(/Lowered to 15 Mbps/)
+    expect(explainEstimate({ ...base, budget_kbps: 28_000, estimate: est('manual', true) })).toMatch(/Fixed by a host at 28 Mbps/)
+    // An older server: just the figure.
+    expect(explainEstimate(base)).toBe('Planning with 20 Mbps of upload.')
   })
 })

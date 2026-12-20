@@ -51,6 +51,7 @@ from ..database import get_db
 from ..middleware.auth import get_current_user
 from ..models.project import Project, ProjectRole
 from ..models.user import User, UserStatus
+from ..services import live_upload
 from ..services.permissions import require_project_role
 from ..services.redis_service import get_redis
 
@@ -470,13 +471,15 @@ def _health(raw: dict | None) -> dict | None:
     lvl = raw.get("level")
     if lvl in (0, 1, 2, "0", "1", "2"):
         out["level"] = int(lvl)
-    for k in ("lan", "relay", "cams_off"):
+    for k in ("lan", "relay", "cams_off", "strained"):
         v = raw.get(k)
         if v in (True, False, "1", "0", "true", "false"):
             out[k] = v in (True, "1", "true")
     cam = raw.get("cam_profile")
     if cam in ("high", "standard", "economy"):
         out["cam_profile"] = cam
+    if raw.get("wants") in ("program", "camera"):
+        out["wants"] = raw["wants"]
     return out or None
 
 
@@ -526,10 +529,38 @@ def _reserved(project_id) -> dict | None:
         return None
 
 
+UPLOAD_KEY = "live:upload"  # the learned estimate (one home upload)
+UPLOAD_OVERRIDE_KEY = "live:upload-override"  # a host's fixed figure
+UPLOAD_WANTED_KEY = "live:upload-wanted"  # an upgrade refused for room, lately
+
+
+def _estimate(sessions: list[dict]) -> dict:
+    """The home upload the room may plan with (services/live_upload):
+    {kbps, why, start, max, manual}. A host's fixed figure wins; otherwise
+    the learned estimate, stepped at most once every 2 s by whichever poll
+    gets there first. Redis trouble: the starting figure."""
+    start, top = settings.live_upload_kbps, max(settings.live_upload_kbps, settings.live_upload_max_kbps)
+    base = {"start": start, "max": top}
+    try:
+        r = get_redis()
+        fixed = r.get(UPLOAD_OVERRIDE_KEY)
+        if fixed:
+            return {**base, "kbps": int(fixed), "why": "manual", "manual": True}
+        raw = r.get(UPLOAD_KEY)
+        state = json.loads(raw) if raw else live_upload.fresh(start)
+        if r.set(f"{UPLOAD_KEY}:step", "1", nx=True, ex=2):
+            obs = live_upload.observe(sessions)
+            state = live_upload.step(state, obs, time.time(), start, top, bool(r.exists(UPLOAD_WANTED_KEY)))
+            r.set(UPLOAD_KEY, json.dumps(state), ex=7 * 86400)
+    except Exception:
+        return {**base, "kbps": start, "why": "start", "manual": False}
+    return {**base, "kbps": int(state["kbps"]), "why": state.get("why", "start"), "manual": False}
+
+
 def _room_upload(project_id, sessions: list[dict]) -> dict:
     """The room's estimated use of the home upload: what every session
     outside the home network receives (unknown network counts as outside),
-    plus an upgrade turn's reservation."""
+    plus an upgrade turn's reservation; and the upload it may plan with."""
     used = 0.0
     remote = 0
     for s in sessions:
@@ -540,12 +571,17 @@ def _room_upload(project_id, sessions: list[dict]) -> dict:
         remote += 1
     turn = _reserved(project_id)
     reserved = float(turn.get("kbps", 0)) if turn else 0.0
+    est = _estimate(sessions)
+    obs = live_upload.observe(sessions)
     return {
         "upload_kbps": round(used + reserved),
-        "budget_kbps": settings.live_upload_kbps,
+        "budget_kbps": est["kbps"],
         "remote": remote,
         "reporting": len(sessions),
         "reserved_kbps": round(reserved),
+        "estimate": {"why": est["why"], "start_kbps": est["start"], "max_kbps": est["max"], "manual": est["manual"]},
+        # What to shed first when over: webcams (1), then the program (2).
+        "squeeze": live_upload.squeeze(obs, est["kbps"], live_upload.congested(obs, est["kbps"])),
     }
 
 
@@ -611,9 +647,20 @@ def _upgrade(project_id, who: str, device: str | None, ask: dict | None, lan: bo
     # course (its upgrade may not show in the measurements yet): wait.
     if turn and not same:
         return {**answer, "status": "wait"}
+    # The program comes back before webcams: a camera waits while someone
+    # outside the home network wants their program back up.
+    if kind == "camera" and any(
+        s["h"].get("wants") == "program" and not s["h"].get("lan") and s["device"] != device for s in sessions
+    ):
+        return {**answer, "status": "wait"}
     # Without my own reservation (reused, or replaced by this ask).
     used = room["upload_kbps"] - (float(turn.get("kbps", 0)) if mine else 0)
-    if settings.live_upload_kbps * 0.85 - used < cost * 1.2:
+    if room.get("budget_kbps", settings.live_upload_kbps) * 0.85 - used < cost * 1.2:
+        # Refused for room: the estimate may try a little higher.
+        try:
+            get_redis().set(UPLOAD_WANTED_KEY, "1", ex=30)
+        except Exception:
+            pass
         return {**answer, "status": "wait"}
     value = (
         json.dumps(turn, sort_keys=True)
@@ -873,6 +920,30 @@ def live_publisher(
     _require_enabled()
     require_project_role(db, project_id, user, ProjectRole.viewer)
     return _publisher_answer(project_id, str(user.id), body)
+
+
+class _UploadSet(BaseModel):
+    # None: back to the learned estimate.
+    kbps: int | None = Field(default=None, ge=1_000, le=10_000_000)
+
+
+@router.post("/projects/{project_id}/live/upload")
+def live_set_upload(
+    project_id: uuid.UUID,
+    body: _UploadSet,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Fix the home upload the room plans with, or (kbps null) go back to
+    the learned estimate (fork). Editors and owners only."""
+    _require_enabled()
+    require_project_role(db, project_id, user, ProjectRole.editor)
+    r = get_redis()
+    if body.kbps is None:
+        r.delete(UPLOAD_OVERRIDE_KEY)
+    else:
+        r.set(UPLOAD_OVERRIDE_KEY, str(body.kbps), ex=30 * 86400)
+    return {"kbps": body.kbps}
 
 
 @router.post("/projects/{project_id}/live/obs-key")
