@@ -22,6 +22,17 @@ interface Bytes {
   senderTrack: 'video' | 'none' | 'absent'
 }
 
+// Every page a test opened. They're closed when the test ends: pages left
+// open from earlier tests kept publishing to the same camera paths, and two
+// publishers of one path take it from each other over and over.
+const opened: Page[] = []
+test.beforeEach(() => {
+  opened.length = 0
+})
+test.afterEach(async () => {
+  for (const page of opened) await page.context().close().catch(() => {})
+})
+
 async function open(browser: Browser, query: string, storage: Record<string, string> = {}): Promise<Page> {
   const ctx = await browser.newContext()
   if (Object.keys(storage).length) {
@@ -38,6 +49,7 @@ async function open(browser: Browser, query: string, storage: Record<string, str
   })
   const page = await ctx.newPage()
   await page.goto(`/harness/live?${query}`)
+  opened.push(page)
   return page
 }
 
