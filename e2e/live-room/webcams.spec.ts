@@ -315,8 +315,12 @@ test('fresh credentials in a long session restart nothing', async ({ browser }) 
   await settle(a)
   expect((await bytes(a)).made).toBe(madeA)
   expect((await bytes(b)).made).toBe(madeB)
-  expect((await growth(a)).outVideo).toBeGreaterThan(0)
-  expect((await growth(b)).inVideo).toBeGreaterThan(0)
+  // Still flowing (polled: a shared CI runner can pause a stream for a
+  // moment, which isn't what this checks).
+  await expect.poll(async () => (await growth(a)).outVideo).toBeGreaterThan(0)
+  await expect.poll(async () => (await growth(b)).inVideo).toBeGreaterThan(0)
+  expect((await bytes(a)).made).toBe(madeA)
+  expect((await bytes(b)).made).toBe(madeB)
 })
 
 test('a camera that goes silent while "connected" is set up again', async ({ browser }) => {
