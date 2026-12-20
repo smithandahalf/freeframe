@@ -1,0 +1,238 @@
+#!/bin/sh
+# The encoder test that `live-check.sh hwenc` runs inside a throwaway copy
+# of the running MediaMTX image (fork). POSIX sh: that image's shell is
+# BusyBox. Nothing here touches a running service.
+#
+# Every encode is checked: ffmpeg's exit status, then the output decoded
+# and its frames counted against the input's. A failed or short encode is
+# reported as FAILED with ffmpeg's last lines, never as a timing, and is
+# left out of the quality scores. "Faster than real time" is claimed for a
+# group run at once only when every encode in it succeeded.
+#
+# Settings (environment):
+#   HWENC_SECONDS  how much of each input to encode (default 20)
+#   HWENC_DIR      scratch folder (default /tmp/hwenc)
+#   HWENC_DEVICE   the iGPU's render node (default /dev/dri/renderD128)
+#   HWENC_CLIP     a real clip to test too (1080p23.976 H.264 from OBS or
+#                  the cut is the representative case)
+#   HWENC_NO_HW=1  skip the iGPU (for testing this script without one)
+set -u
+
+SECS="${HWENC_SECONDS:-20}"
+W="${HWENC_DIR:-/tmp/hwenc}"
+DEV="${HWENC_DEVICE:-/dev/dri/renderD128}"
+mkdir -p "$W"
+RESULTS="$W/results"
+: > "$RESULTS"
+
+up() { cut -d' ' -f1 /proc/uptime; }
+since() { awk -v a="$1" -v b="$(up)" 'BEGIN { printf "%.1f", b - a }'; }
+
+# Decodes a file's first video stream and prints how many frames it has
+# (empty if it can't be decoded). Optional second argument: only the first
+# that many seconds.
+count_frames() {
+  if [ -n "${2:-}" ]; then
+    ffmpeg -nostdin -v error -t "$2" -i "$1" -map 0:v:0 -f null - -progress pipe:1 2>/dev/null
+  else
+    ffmpeg -nostdin -v error -i "$1" -map 0:v:0 -f null - -progress pipe:1 2>/dev/null
+  fi | awk -F= '$1 == "frame" { n = $2 } END { if (n != "") print n }'
+}
+
+duration_of() {
+  if command -v ffprobe >/dev/null 2>&1; then
+    ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 "$1" 2>/dev/null || true
+  fi
+}
+
+# enc NAME OUT EXPECTED_FRAMES -- ffmpeg arguments (input and options; the
+# output file goes last). Prints one result line; returns 0 only when the
+# encode succeeded and its output is whole.
+enc() {
+  name="$1" out="$2" want="$3"
+  shift 4
+  log="$W/$name.log"
+  rm -f "$out"
+  s="$(up)"
+  rc=0
+  ffmpeg -hide_banner -nostdin -y -benchmark "$@" "$out" > "$log" 2>&1 || rc=$?
+  wall="$(since "$s")"
+  if [ "$rc" -ne 0 ]; then
+    echo "$name: FAILED (ffmpeg exit $rc)"
+    tail -n 4 "$log" | sed "s/^/$name:   /"
+    echo "$name FAILED" >> "$RESULTS"
+    return 1
+  fi
+  got="$(count_frames "$out")"
+  if [ -z "$got" ] || [ "$(( got - want ))" -gt 1 ] || [ "$(( want - got ))" -gt 1 ]; then
+    echo "$name: FAILED (the output has ${got:-no readable} frames; the input has $want)"
+    echo "$name FAILED" >> "$RESULTS"
+    return 1
+  fi
+  cpu="$(sed -n 's/.*bench: utime=\([0-9.]*\)s stime=\([0-9.]*\)s.*/\1 \2/p' "$log" | awk '{ printf "%.1f", $1 + $2 }')"
+  dur="$(duration_of "$out")"
+  echo "$name: ok, ${wall} s wall, ${cpu:-?} s CPU, $got frames${dur:+, ${dur} s} (speed $(awk -v w="$wall" -v s="$SECS" 'BEGIN { printf "%.2f", (w > 0 ? s / w : 0) }')x)"
+  echo "$name OK $wall" >> "$RESULTS"
+  return 0
+}
+
+ok() { grep -q "^$1 OK " "$RESULTS"; }
+
+# group TITLE -- "NAME OUT WANT -- args..." … : runs encodes at the same
+# time, waits for each one, and reports the group.
+group_start() { GROUP_PIDS="" GROUP_NAMES="" GROUP_T="$(up)"; }
+group_add() { # NAME, then enc's other arguments
+  GROUP_NAMES="$GROUP_NAMES $1"
+  enc "$@" &
+  GROUP_PIDS="$GROUP_PIDS $!"
+}
+group_end() {
+  title="$1" all=1
+  for p in $GROUP_PIDS; do wait "$p" || all=0; done
+  wall="$(since "$GROUP_T")"
+  for n in $GROUP_NAMES; do ok "$n" || all=0; done
+  if [ "$all" -ne 1 ]; then
+    echo "$title: FAILED (not every encode completed; no timing claimed)"
+    echo "$title FAILED" >> "$RESULTS"
+  elif awk -v w="$wall" -v s="$SECS" 'BEGIN { exit !(w < s) }'; then
+    echo "$title: all ok, ${wall} s wall for ${SECS} s of video: faster than real time"
+    echo "$title OK $wall" >> "$RESULTS"
+  else
+    echo "$title: all ok, but ${wall} s wall for ${SECS} s of video: slower than real time"
+    echo "$title SLOW $wall" >> "$RESULTS"
+  fi
+}
+
+ssim() { # NAME OUT SRC HEIGHT
+  ok "$1" || { echo "$1: skipped (encode failed)"; return; }
+  v="$(ffmpeg -nostdin -hide_banner -t "$SECS" -i "$2" -t "$SECS" -i "$3" \
+    -lavfi "[1:v]scale=-2:$4:flags=bicubic[r];[0:v][r]ssim" -f null - 2>&1 | grep -o 'All:[0-9.]*' | tail -1)"
+  echo "$1: ${v:-could not measure}"
+}
+
+# Today's software settings (live/mediamtx.yml), video only.
+sw_args() { # SRC HEIGHT BITRATE
+  echo "-t $SECS -i $1 -map 0:v:0 -vf scale=-2:$2 -c:v libx264 -preset veryfast -tune zerolatency -profile:v main -b:v $3 -maxrate $3 -bufsize $3 -g 24 -bf 0 -an"
+}
+# The iGPU encoding, with the picture decoded and scaled in software and
+# then uploaded (works with any input).
+up_args() {
+  echo "-init_hw_device vaapi=va:$DEV -filter_hw_device va -t $SECS -i $1 -map 0:v:0 -vf format=nv12,hwupload,scale_vaapi=w=-2:h=$2 -c:v h264_vaapi -profile:v main -b:v $3 -maxrate $3 -bufsize $3 -g 24 -bf 0 -an"
+}
+# Everything on the iGPU: decode, scale and encode (H.264 input).
+full_args() {
+  echo "-hwaccel vaapi -hwaccel_device $DEV -hwaccel_output_format vaapi -t $SECS -i $1 -map 0:v:0 -vf scale_vaapi=w=-2:h=$2:format=nv12 -c:v h264_vaapi -profile:v main -b:v $3 -maxrate $3 -bufsize $3 -g 24 -bf 0 -an"
+}
+
+# Sourced by the tests: just the functions above.
+if [ "${HWENC_LIB:-}" = 1 ]; then return 0 2>/dev/null || exit 0; fi
+
+echo "== Inputs"
+SRC="$W/synthetic.mp4"
+# Representative of OBS: 1080p at 23.976, H.264 High 4:2:0 at about 12 Mbps,
+# with moving grain so the encoders have real work (a clean test pattern
+# flatters them).
+if ! ffmpeg -nostdin -hide_banner -loglevel error -y -f lavfi -i "testsrc2=size=1920x1080:rate=24000/1001" -t "$SECS" \
+  -vf "noise=alls=12:allf=t" -c:v libx264 -preset veryfast -profile:v high -pix_fmt yuv420p -b:v 12M -maxrate 12M -bufsize 24M -g 48 \
+  "$SRC"; then
+  echo "Couldn't make the synthetic input; stopping."
+  exit 1
+fi
+INPUTS="synthetic:$SRC"
+if [ -n "${HWENC_CLIP:-}" ]; then
+  if [ -r "$HWENC_CLIP" ] && [ -n "$(count_frames "$HWENC_CLIP" 1)" ]; then
+    INPUTS="$INPUTS clip:$HWENC_CLIP"
+  else
+    echo "clip: FAILED (couldn't read $HWENC_CLIP; it's left out)"
+    echo "clip FAILED" >> "$RESULTS"
+  fi
+fi
+for i in $INPUTS; do
+  f="${i#*:}"
+  echo "${i%%:*}: $(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,profile,width,height,r_frame_rate,pix_fmt -of csv=p=0 "$f" 2>/dev/null || echo '?')"
+done
+
+HW_UP="" HW_FULL="" HW_DRV=""
+if [ "${HWENC_NO_HW:-}" != 1 ]; then
+  echo "== Can the iGPU encode? (each driver)"
+  if [ ! -e "$DEV" ]; then
+    echo "no $DEV in this container: no iGPU test"
+  elif ! ffmpeg -hide_banner -encoders 2>/dev/null | grep -q h264_vaapi; then
+    echo "this ffmpeg has no h264_vaapi: no iGPU test"
+  else
+    for d in iHD i965; do
+      export LIBVA_DRIVER_NAME="$d"
+      u=no f=no
+      # shellcheck disable=SC2046
+      ffmpeg -nostdin -v error -y $(up_args "$SRC" 480 600k | sed "s/-t $SECS/-t 1/") -f mp4 "$W/probe-up.mp4" > "$W/probe-up-$d.log" 2>&1 \
+        && [ -n "$(count_frames "$W/probe-up.mp4")" ] && u=yes
+      # shellcheck disable=SC2046
+      ffmpeg -nostdin -v error -y $(full_args "$SRC" 480 600k | sed "s/-t $SECS/-t 1/") -f mp4 "$W/probe-full.mp4" > "$W/probe-full-$d.log" 2>&1 \
+        && [ -n "$(count_frames "$W/probe-full.mp4")" ] && f=yes
+      echo "$d: encode after software decode: $u; decode, scale and encode on the iGPU: $f"
+      [ "$u" = no ] && tail -n 2 "$W/probe-up-$d.log" | sed "s/^/$d:   /"
+      [ "$f" = no ] && tail -n 2 "$W/probe-full-$d.log" | sed "s/^/$d:   /"
+      if [ "$u" = yes ] || [ "$f" = yes ]; then
+        HW_UP="$u" HW_FULL="$f" HW_DRV="$d"
+        echo "using $d"
+        break
+      fi
+    done
+  fi
+fi
+
+for i in $INPUTS; do
+  tag="${i%%:*}" src="${i#*:}"
+  want="$(count_frames "$src" "$SECS")"
+  echo
+  echo "== $tag: ${want:-?} frames to encode"
+  [ -n "$want" ] || { echo "$tag: FAILED (couldn't decode the input)"; continue; }
+  echo "-- software, one at a time (as now)"
+  for t in 1080:3000k 720:1500k 480:600k; do
+    # shellcheck disable=SC2046
+    enc "$tag-sw-${t%%:*}" "$W/$tag-sw-${t%%:*}.mp4" "$want" -- $(sw_args "$src" "${t%%:*}" "${t#*:}")
+  done
+  echo "-- software, Data saver and Cellular at once (both lighter copies watched)"
+  group_start
+  # shellcheck disable=SC2046
+  group_add "$tag-swx-720" "$W/$tag-swx-720.mp4" "$want" -- $(sw_args "$src" 720 1500k)
+  # shellcheck disable=SC2046
+  group_add "$tag-swx-480" "$W/$tag-swx-480.mp4" "$want" -- $(sw_args "$src" 480 600k)
+  group_end "$tag-sw-both"
+  for mode in up full; do
+    if [ "$mode" = up ]; then [ "$HW_UP" = yes ] || continue; label="iGPU encode (software decode, upload)"; fi
+    if [ "$mode" = full ]; then [ "$HW_FULL" = yes ] || continue; label="iGPU decode, scale and encode"; fi
+    echo "-- $label, one at a time"
+    for t in 1080:3000k 720:1500k 480:600k; do
+      # shellcheck disable=SC2046
+      enc "$tag-$mode-${t%%:*}" "$W/$tag-$mode-${t%%:*}.mp4" "$want" -- $("${mode}_args" "$src" "${t%%:*}" "${t#*:}")
+    done
+    echo "-- $label, 1080p, 720p and 480p at once"
+    group_start
+    for t in 1080:3000k 720:1500k 480:600k; do
+      # shellcheck disable=SC2046
+      group_add "$tag-${mode}x-${t%%:*}" "$W/$tag-${mode}x-${t%%:*}.mp4" "$want" -- $("${mode}_args" "$src" "${t%%:*}" "${t#*:}")
+    done
+    group_end "$tag-$mode-all-three"
+  done
+  echo "-- picture quality against the input (SSIM, 1 = identical; higher is better)"
+  for mode in sw up full; do
+    for h in 1080 720 480; do
+      [ -e "$W/$tag-$mode-$h.log" ] && ssim "$tag-$mode-$h" "$W/$tag-$mode-$h.mp4" "$src" "$h"
+    done
+  done
+done
+
+echo
+echo "== Summary"
+if [ "${HWENC_NO_HW:-}" = 1 ]; then
+  echo "iGPU: not tested (HWENC_NO_HW=1)"
+elif [ -n "$HW_DRV" ]; then
+  echo "iGPU: encodes with the $HW_DRV driver; full iGPU pipeline (decode, scale, encode): $HW_FULL"
+else
+  echo "iGPU: FAILED (no driver could encode; see above)"
+  echo "igpu FAILED" >> "$RESULTS"
+fi
+f="$(grep -c ' FAILED$' "$RESULTS" || true)"
+echo "$(grep -c ' OK ' "$RESULTS" || true) ok, ${f:-0} failed, $(grep -c ' SLOW ' "$RESULTS" || true) slower than real time"
+[ "${f:-0}" -eq 0 ]

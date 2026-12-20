@@ -7,26 +7,39 @@ This page records where the Live Room's performance starts from, how to measure 
 `deploy/live-check.sh` only reads from the running services. It doesn't restart, pull or change anything. Run it from the FreeFrame folder on the NAS:
 
 ```bash
-sudo bash deploy/live-check.sh version        # which MediaMTX and ffmpeg are running
-sudo bash deploy/live-check.sh baseline 30    # sample a real session for 30 minutes
-sudo bash deploy/live-check.sh hwenc          # can the iGPU encode? (a throwaway container)
+sudo bash deploy/live-check.sh version            # which MediaMTX and ffmpeg are running
+sudo bash deploy/live-check.sh baseline 30        # sample a real session for 30 minutes
+sudo bash deploy/live-check.sh hwenc [clip.mp4]   # can the iGPU encode? (outside sessions only)
 ```
 
-Each writes its results next to it (`live-check-*.txt` or `.csv`).
+Each writes its results next to it (`live-check-*`).
 
-- **baseline** writes one CSV row every 10 s. Each row holds:
-  - MediaMTX's CPU, memory and network totals;
-  - the API's CPU and the NAS's load;
-  - MediaMTX's WebRTC session count, with the bytes sent and received across all sessions;
-  - how many encoders (ffmpeg) are running.
+**Which containers.** The script finds MediaMTX and the API by their Docker Compose labels: the project named after the folder it's run from (or `LIVE_CHECK_PROJECT=…`) and the `mediamtx` and `api` services. If either is missing, or more than one matches, it stops and lists what it found rather than guessing. MediaMTX's container must also be running a MediaMTX image.
 
-  Run it once during a normal session **before** a Live Room change is deployed, and again after, with the same people and the same kind of material.
-- **hwenc** starts a throwaway copy of the *running* MediaMTX image, with `/dev/dri` passed in and Intel's VA-API drivers added inside that copy only. It then encodes 20 s of a 1080p test picture at 720p, 480p and 1080p:
-  - with the current software encoder (libx264, the same settings as now);
-  - with the iGPU (h264_vaapi);
-  - with all three iGPU encodes at once.
+**baseline** samples every 10 s and, at the end (or on Ctrl-C), writes a summary (`.txt`), every interval (`.csv`) and the raw samples (`.jsonl`):
 
-  It reports CPU time, wall time and a picture-quality score (SSIM). The live container isn't touched.
+- **Traffic** comes from MediaMTX's own per-session byte counters, differenced between samples over the actual time between them. Docker's NetIO can't be used: MediaMTX shares the host's network, so Docker doesn't see its traffic.
+  - Each session is tracked by a short hash of its id. Sessions joining, leaving and restarting their counters are handled and counted. A session's bytes after its last sample can't be seen, and the summary says how many sessions left.
+  - Traffic is split into people on the home network and people outside it (internet upload is "to people outside"), from each session's address. Addresses, tokens and project ids are never written down.
+  - A sample that couldn't be taken is recorded as missing, never as zero. The next interval spans the gap and says so.
+- **Context**: the NAS's own network interface (all of the NAS's traffic, not just the Live Room), MediaMTX's and the API's CPU, the NAS's load, and how many encoders are running.
+- The summary gives the mean, median, 95th percentile and maximum of each, and how many measurements were missing.
+
+Run it once during a normal session **before** a Live Room change is deployed, and again after, with the same people and the same kind of material.
+
+**hwenc** encodes for several minutes on the NAS's CPU and iGPU. **Run it when nobody is in the Live Room**: its container is throwaway, but it shares the NAS's processor, graphics and memory, so a live session would slow it and be slowed by it. It asks for a "yes" first.
+
+It starts a throwaway copy of the *running* MediaMTX image with `/dev/dri` passed in, adds Intel's VA-API drivers inside that copy only, and runs `deploy/live-check-hwenc.sh`:
+
+- **Inputs:** a synthetic 1080p23.976 H.264 picture with moving grain, about like OBS's feed (a clean test pattern flatters encoders). With a clip (`hwenc clip.mp4`, ideally real 1080p23.976 H.264 from OBS or the cut), that too.
+- **Pipelines,** each at 1080p, 720p and 480p with today's bitrates and keyframes:
+  - the software encoder, as now (libx264), and Data saver and Cellular at once;
+  - **iGPU encode only**: decoded and scaled in software, then uploaded and encoded on the iGPU;
+  - **iGPU throughout**: decoded, scaled and encoded on the iGPU (needs H.264 input). The production change may use this, so it's tested separately.
+  - each iGPU pipeline with all three sizes at once.
+- **Every encode is checked:** ffmpeg's exit status, then the output is decoded and its frames counted against the input's. A failed or short encode is reported as **FAILED** with ffmpeg's last lines, never as a timing, and is left out of the quality scores. "Faster than real time" is claimed for encodes run at once only when every one of them succeeded. The run ends with a count and fails if anything failed.
+- Reported: wall and CPU time, speed against real time, and picture quality (SSIM against the input).
+- Not measured: the encoders' latency. The test measures how much work they can do; the live encoders run at the feed's own pace.
 
 ## Starting point (from the code, before the reliability work)
 

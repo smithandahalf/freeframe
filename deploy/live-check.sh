@@ -3,29 +3,66 @@
 # nothing running is changed, restarted or pulled. Run it on the NAS from
 # the FreeFrame folder:
 #
-#   sudo bash deploy/live-check.sh version      # which MediaMTX is running (to pin it)
-#   sudo bash deploy/live-check.sh baseline 30  # sample the room for 30 minutes
-#   sudo bash deploy/live-check.sh hwenc        # can the iGPU encode? (test only)
+#   sudo bash deploy/live-check.sh version        # which MediaMTX is running (to pin it)
+#   sudo bash deploy/live-check.sh baseline 30    # sample the room for 30 minutes
+#   sudo bash deploy/live-check.sh hwenc [CLIP]   # can the iGPU encode? (outside sessions)
 #
-# Each writes its findings to live-check-<what>-<date>.txt (or .csv) here.
+# Each writes its findings to live-check-<what>-<date>.* here. The
+# containers are found by their Docker Compose labels: this folder's
+# project (its name, or LIVE_CHECK_PROJECT) and the mediamtx and api
+# services. Anything else, or more than one match, stops the check.
 set -euo pipefail
 
 what="${1:-}"
 stamp="$(date +%Y%m%d-%H%M%S)"
+here="$(cd "$(dirname "$0")" && pwd)"
+
+# Docker Compose's default project name: the folder's name, lower case,
+# keeping letters, digits, - and _.
+project="${LIVE_CHECK_PROJECT:-$(basename "$PWD" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9_-')}"
+
+container_of() { # SERVICE: the one running container of this project's service
+  local svc="$1" names n
+  names="$(docker ps --filter "label=com.docker.compose.project=$project" \
+    --filter "label=com.docker.compose.service=$svc" --format '{{.Names}}')"
+  n="$(printf '%s' "$names" | grep -c . || true)"
+  if [ "$n" -eq 1 ]; then
+    printf '%s\n' "$names"
+    return 0
+  fi
+  if [ "$n" -eq 0 ]; then
+    echo "No running '$svc' container in the Compose project '$project'." >&2
+  else
+    echo "More than one running '$svc' container in the Compose project '$project':" >&2
+    # shellcheck disable=SC2086 # one name per line
+    printf '  %s\n' $names >&2
+  fi
+  echo "Run this from the FreeFrame folder, or set LIVE_CHECK_PROJECT. Running $svc containers:" >&2
+  docker ps --filter "label=com.docker.compose.service=$svc" \
+    --format '  {{.Names}} (project {{.Label "com.docker.compose.project"}})' >&2
+  return 1
+}
 
 mtx_container() {
-  docker ps --format '{{.Names}} {{.Image}}' | awk '$2 ~ /mediamtx/ {print $1; exit}'
-}
-api_container() {
-  docker ps --format '{{.Names}} {{.Image}}' | awk '$1 ~ /api/ && $1 !~ /live/ {print $1; exit}'
+  local c img
+  c="$(container_of mediamtx)" || return 1
+  img="$(docker inspect -f '{{.Config.Image}}' "$c")"
+  case "$img" in
+  *mediamtx*) ;;
+  *)
+    echo "The '$c' container runs $img, which isn't MediaMTX; stopping." >&2
+    return 1
+    ;;
+  esac
+  printf '%s\n' "$c"
 }
 
 case "$what" in
 version)
   out="live-check-version-$stamp.txt"
   c="$(mtx_container)"
-  [ -n "$c" ] || { echo "MediaMTX isn't running." >&2; exit 1; }
   {
+    echo "project:   $project"
     echo "container: $c"
     echo "image tag: $(docker inspect -f '{{.Config.Image}}' "$c")"
     img="$(docker inspect -f '{{.Image}}' "$c")"
@@ -33,101 +70,122 @@ version)
     echo "digest:    $(docker image inspect -f '{{join .RepoDigests ", "}}' "$img")"
     echo "created:   $(docker image inspect -f '{{.Created}}' "$img")"
     echo -n "mediamtx:  "; docker exec "$c" /mediamtx --version 2>/dev/null || echo "(couldn't ask)"
-    echo -n "ffmpeg:    "; docker exec "$c" ffmpeg -hide_banner -version 2>/dev/null | head -1 || echo "(none)"
+    echo -n "ffmpeg:    "; { docker exec "$c" ffmpeg -hide_banner -version 2>/dev/null || echo "(none)"; } | head -1
   } | tee "$out"
   echo "Saved to $out"
   ;;
 
 baseline)
   minutes="${2:-15}"
-  out="live-check-baseline-$stamp.csv"
-  c="$(mtx_container)"; a="$(api_container)"
-  [ -n "$c" ] && [ -n "$a" ] || { echo "MediaMTX or the API isn't running." >&2; exit 1; }
-  echo "time,mtx_cpu,mtx_mem,mtx_net,api_cpu,host_load,sessions,bytes_sent,bytes_received,encoders" > "$out"
-  end=$(( $(date +%s) + minutes * 60 ))
-  echo "Sampling every 10 s for $minutes minutes into $out (Ctrl-C to stop early)…"
-  while [ "$(date +%s)" -lt "$end" ]; do
-    s="$(docker stats --no-stream --format '{{.Name}},{{.CPUPerc}},{{.MemUsage}},{{.NetIO}}' "$c" "$a")"
-    mtx="$(echo "$s" | grep "^$c," | cut -d, -f2-4 | tr ',' ';')"
-    api="$(echo "$s" | grep "^$a," | cut -d, -f2)"
+  raw="live-check-baseline-$stamp.jsonl"
+  c="$(mtx_container)"
+  a="$(container_of api)"
+  echo "MediaMTX: $c   API: $a   (project $project)"
+  # The NAS's own network interface (the default route's): all its traffic,
+  # recorded as context. MediaMTX shares the host's network, so Docker's
+  # per-container NetIO can't see its traffic.
+  iface="$(awk '$2 == "00000000" { print $1; exit }' /proc/net/route)"
+  echo "NAS interface: ${iface:-unknown}"
+  sampler="$(cat "$here/live_check_sessions.py")"
+  num() { # a number, or null: missing is never zero
+    case "$1" in '' | *[!0-9.]*) printf 'null' ;; *) printf '%s' "$1" ;; esac
+  }
+  stop=0
+  trap 'stop=1' INT TERM
+  # Ctrl-C reaches whatever is running too; a sample cut short is written
+  # as missing and the loop ends, so no failure here may stop the script.
+  set +e
+  end=$(($(date +%s) + minutes * 60))
+  echo "Sampling every 10 s for $minutes minutes into $raw (Ctrl-C to stop early and summarise)…"
+  while [ "$stop" -eq 0 ] && [ "$(date +%s)" -lt "$end" ]; do
+    up="$(cut -d' ' -f1 /proc/uptime)"
+    s="$(docker stats --no-stream --format '{{.Name}},{{.CPUPerc}},{{.MemUsage}}' "$c" "$a" 2>/dev/null || true)"
+    mtx_cpu="$(printf '%s\n' "$s" | awk -F, -v n="$c" '$1 == n { sub("%", "", $2); print $2 }')"
+    mtx_mem="$(printf '%s\n' "$s" | awk -F, -v n="$c" '$1 == n { split($3, m, " "); print m[1] }')"
+    api_cpu="$(printf '%s\n' "$s" | awk -F, -v n="$a" '$1 == n { sub("%", "", $2); print $2 }')"
     load="$(cut -d' ' -f1 /proc/loadavg)"
-    # MediaMTX's own counts, asked from inside the API with its credentials.
-    counts="$(docker exec "$a" python -c '
-import httpx
-from apps.api.config import settings
-from apps.api.routers.live import _mtx_auth
-r = httpx.get(f"{settings.live_api_url}/v3/webrtcsessions/list", params={"itemsPerPage": 1000}, auth=_mtx_auth(), timeout=3).json().get("items", [])
-print(len(r), sum(int(x.get("bytesSent") or 0) for x in r), sum(int(x.get("bytesReceived") or 0) for x in r), sep=",")
-' 2>/dev/null || echo ",,")"
-    enc="$(docker exec "$c" sh -c 'ps -o args 2>/dev/null | grep -c "[f]fmpeg"' 2>/dev/null || echo "")"
-    echo "$(date +%H:%M:%S),${mtx//;/,},$api,$load,$counts,$enc" >> "$out"
-    sleep 10
+    enc="$(docker exec "$c" sh -c 'ps -o args | grep "[f]fmpeg" | wc -l' 2>/dev/null | tr -d ' ' || true)"
+    if_rx="" if_tx=""
+    if [ -n "$iface" ]; then
+      read -r if_rx if_tx < <(awk -v i="$iface:" '$1 == i { print $2, $10 }' /proc/net/dev) || true
+    fi
+    printf '{"kind":"host","up":%s,"mtx_cpu":%s,"mtx_mem":"%s","api_cpu":%s,"load":%s,"encoders":%s,"if_rx":%s,"if_tx":%s}\n' \
+      "$(num "$up")" "$(num "$mtx_cpu")" "${mtx_mem//\"/}" "$(num "$api_cpu")" "$(num "$load")" "$(num "$enc")" \
+      "$(num "$if_rx")" "$(num "$if_tx")" >> "$raw"
+    # MediaMTX's sessions, asked from inside the API with its credentials;
+    # a failed ask is written as failed, not as an empty room.
+    docker exec "$a" python -c "$sampler" sample >> "$raw" 2>/dev/null \
+      || printf '{"kind":"sessions","t":%s,"ok":false,"error":"exec failed"}\n' "$(date +%s)" >> "$raw"
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+      [ "$stop" -eq 0 ] || break
+      sleep 1
+    done
   done
-  echo "Saved to $out"
+  set -e
+  trap - INT TERM
+  csv="live-check-baseline-$stamp.csv"
+  sum="live-check-baseline-$stamp.txt"
+  if command -v python3 >/dev/null 2>&1; then
+    run_py() { python3 "$here/live_check_sessions.py" "$1" < "$raw"; }
+  else
+    run_py() { docker exec -i "$a" python -c "$sampler" "$1" < "$raw"; }
+  fi
+  run_py csv > "$csv"
+  run_py analyze | tee "$sum"
+  echo
+  echo "Saved: $sum (summary), $csv (every interval), $raw (raw samples, no addresses)"
   ;;
 
 hwenc)
+  clip="${2:-}"
   out="live-check-hwenc-$stamp.txt"
   c="$(mtx_container)"
-  img="$( [ -n "$c" ] && docker inspect -f '{{.Image}}' "$c" || true)"
-  [ -n "$img" ] || { echo "MediaMTX isn't running, so its image isn't known." >&2; exit 1; }
+  img="$(docker inspect -f '{{.Image}}' "$c")"
+  if [ -n "$clip" ] && [ ! -r "$clip" ]; then
+    echo "Can't read $clip." >&2
+    exit 1
+  fi
+  echo "This test encodes on the NAS's CPU and iGPU for several minutes. Run it when"
+  echo "nobody is in the Live Room: the throwaway container shares the NAS's processor,"
+  echo "graphics and memory with everything else, so a live session would slow it and"
+  echo "be slowed by it."
+  if [ -t 0 ] && [ -z "${LIVE_CHECK_YES:-}" ]; then
+    read -r -p "Nobody is in the room? Type yes to go on: " ok
+    [ "$ok" = yes ] || exit 1
+  fi
   {
+    echo "== project $project, MediaMTX container $c"
+    echo "== image $(docker inspect -f '{{.Config.Image}}' "$c") ($img)"
     echo "== /dev/dri on the NAS"; ls -l /dev/dri 2>&1 || true
     echo "== groups owning it"; stat -c '%n %G(%g) %a' /dev/dri/* 2>/dev/null || true
     echo "== CPU"; grep -m1 'model name' /proc/cpuinfo || true
     echo
     echo "== The running MediaMTX image, in a throwaway container with the iGPU"
-    echo "   (the live one isn't touched; Intel's VA driver is added inside it only)"
+    echo "   (the live one isn't touched; Intel's VA drivers are added inside the copy only)"
   } | tee "$out"
-  docker run --rm --entrypoint sh --device /dev/dri:/dev/dri "$img" -c '
-set -e
-apk add --no-cache intel-media-driver libva-intel-driver libva-utils >/dev/null 2>&1 || echo "(could not add the VA drivers: no network to Alpine?)"
+  args=(--rm --entrypoint sh -v "$here/live-check-hwenc.sh:/check.sh:ro" -e HWENC_SECONDS="${HWENC_SECONDS:-20}")
+  [ -e /dev/dri ] && args+=(--device /dev/dri:/dev/dri)
+  [ -n "$clip" ] && args+=(-v "$(cd "$(dirname "$clip")" && pwd)/$(basename "$clip"):/clip:ro" -e HWENC_CLIP=/clip)
+  set +e
+  docker run "${args[@]}" "$img" -c '
+apk add --no-cache intel-media-driver libva-intel-driver libva-utils >/dev/null 2>&1 \
+  || echo "(could not add the VA drivers: no network to Alpine?)"
 echo "== VA-API (iHD, then i965)"
-for d in iHD i965; do echo "-- $d"; LIBVA_DRIVER_NAME=$d vainfo 2>&1 | grep -E "Driver version|VAProfileH264.*EncSlice|VAProfileH264.*VLD" | head -6 || true; done
-echo "== encoders in this ffmpeg"; ffmpeg -hide_banner -encoders 2>/dev/null | grep -E "h264_(vaapi|qsv)|libx264" || true
-echo "== 20 s of 1080p24 test picture to work on"
-ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=1920x1080:rate=24 -t 20 -c:v libx264 -preset ultrafast -qp 0 -y /tmp/src.mkv
-bench() { # name, then ffmpeg args after the input
-  n="$1"; shift
-  s=$(cut -d" " -f1 /proc/uptime)
-  ffmpeg -hide_banner -benchmark "$@" 2>&1 | grep -E "bench: utime|Error|error" | sed "s/^/$n: /"
-  e=$(cut -d" " -f1 /proc/uptime); echo "$n: wall $(awk "BEGIN{print $e - $s}") s for 20 s of video (CPU time is utime above)"
-}
 for d in iHD i965; do
-  export LIBVA_DRIVER_NAME=$d
-  if ffmpeg -hide_banner -loglevel error -init_hw_device vaapi=va:/dev/dri/renderD128 -f lavfi -i testsrc2=size=640x360:rate=24 -t 1 -filter_hw_device va -vf format=nv12,hwupload -c:v h264_vaapi -f null - 2>/dev/null; then
-    echo "== VA-API encodes with $d"; DRV=$d; break
-  fi
+  echo "-- $d"
+  LIBVA_DRIVER_NAME=$d vainfo 2>&1 | grep -E "Driver version|VAProfileH264.*(EncSlice|VLD)" | head -8 || true
 done
-echo "== software (as now): 720p and 480p"
-bench sw-720 -i /tmp/src.mkv -vf scale=-2:720 -c:v libx264 -preset veryfast -tune zerolatency -profile:v main -b:v 1500k -maxrate 1500k -bufsize 1500k -g 24 -bf 0 -y /tmp/sw720.mp4
-bench sw-480 -i /tmp/src.mkv -vf scale=-2:480 -c:v libx264 -preset veryfast -tune zerolatency -profile:v main -b:v 600k -maxrate 600k -bufsize 600k -g 24 -bf 0 -y /tmp/sw480.mp4
-bench sw-1080 -i /tmp/src.mkv -c:v libx264 -preset veryfast -tune zerolatency -profile:v main -b:v 3000k -maxrate 3000k -bufsize 3000k -g 24 -bf 0 -y /tmp/sw1080.mp4
-if [ -n "${DRV:-}" ]; then
-  export LIBVA_DRIVER_NAME=$DRV
-  hw() { n="$1"; h="$2"; b="$3"; out="$4"
-    bench "$n" -init_hw_device vaapi=va:/dev/dri/renderD128 -filter_hw_device va -i /tmp/src.mkv \
-      -vf "format=nv12,hwupload,scale_vaapi=w=-2:h=$h" -c:v h264_vaapi -profile:v main -b:v "$b" -maxrate "$b" -bufsize "$b" -g 24 -bf 0 -y "$out"; }
-  echo "== VA-API: 720p, 480p, 1080p"
-  hw hw-720 720 1500k /tmp/hw720.mp4
-  hw hw-480 480 600k /tmp/hw480.mp4
-  hw hw-1080 1080 3000k /tmp/hw1080.mp4
-  echo "== VA-API: all three at once"
-  s=$(date +%s); hw hw-720x 720 1500k /tmp/a.mp4 & hw hw-480x 480 600k /tmp/b.mp4 & hw hw-1080x 1080 3000k /tmp/c.mp4 & wait; e=$(date +%s)
-  echo "all three: $((e - s)) s wall for 20 s of video (under 20 = faster than real time)"
-fi
-echo "== picture quality against the source (SSIM, 1 = identical; higher is better)"
-for f in sw720:720 hw720:720 sw480:480 hw480:480 sw1080:1080 hw1080:1080; do
-  n="${f%%:*}"; h="${f##*:}"
-  [ -f "/tmp/$n.mp4" ] || continue
-  printf "%s: " "$n"; ffmpeg -hide_banner -i "/tmp/$n.mp4" -i /tmp/src.mkv -lavfi "[1:v]scale=-2:$h[r];[0:v][r]ssim" -f null - 2>&1 | grep -o "All:[0-9.]*" || echo "?"
-done
+echo "== encoders in this ffmpeg"; ffmpeg -hide_banner -encoders 2>/dev/null | grep -E "h264_(vaapi|qsv)|libx264" || true
+sh /check.sh
 ' 2>&1 | tee -a "$out"
+  rc=${PIPESTATUS[0]}
+  set -e
   echo "Saved to $out"
+  [ "$rc" -eq 0 ] || { echo "Some checks FAILED (see above)." >&2; exit "$rc"; }
   ;;
 
 *)
-  sed -n '2,12p' "$0"
+  sed -n '2,13p' "$0"
   exit 1
   ;;
 esac
