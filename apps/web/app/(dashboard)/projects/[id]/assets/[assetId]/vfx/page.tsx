@@ -28,11 +28,14 @@ import { exportAsset } from '@/lib/tracker-export'
 import { ImportAafButton, TrackPicker } from '@/components/editorial/edit-import-controls'
 import { RowGrip, RowHeight, onRowEdge, useRowHeights } from '@/lib/row-heights'
 import { VfxThumb } from '@/components/editorial/vfx-thumb'
-import { frameToSeconds, timecode, reelTimecode } from '@/lib/cue-sheet'
+import { frameToSeconds, recordFrameAt, timecode, reelTimecode } from '@/lib/cue-sheet'
 import {
   VFX_STATUSES, downloadVfxCsv, editVfxShot, setVfxSettings, shotFrames, shotSeconds, statusStyle, useVfx,
   type VfxCustomColumn, type VfxEdit, type VfxShot,
 } from '@/lib/vfx'
+import { BackToPlayhead } from '@/components/editorial/back-to-playhead'
+import { usePlayheadRows } from '@/hooks/use-playhead-rows'
+import { playheadKey, writePlayhead } from '@/lib/playhead'
 import { ShotPreview } from '@/components/editorial/shot-preview'
 import { originOf, type ZoomOrigin } from '@/lib/zoom-origin'
 import { useSourceBase } from '@/lib/vfx'
@@ -280,6 +283,35 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
       (status === 'all' || s.status === status) &&
       passesChange(changeFor(changes, s.shot_id, s.record_in), changeFilter),
   )
+
+  // The universal playhead (fork): the rows at the shared frame, every
+  // overlapping one, marked and kept in view; picking a row moves it there.
+  const playListRef = React.useRef<HTMLDivElement>(null)
+  const playKey = playheadKey(mediaAsset, mediaVersion)
+  const playOffset = imp?.frame_offset ?? 0
+  const playRows = React.useMemo(() => shots.map((r) => ({ in: r.record_in, out: r.record_out })), [shots])
+  const { live: playLive, at: playAt, selector: playSelector } = usePlayheadRows({
+    playKey,
+    rows: playRows,
+    frameAt: (t) => (imp ? recordFrameAt(t, imp, sourceBase, playOffset) : null),
+    listRef: playListRef,
+    rowSelector: (i) => `[data-shot-row="${i}"]`,
+  })
+  const playLiveKeys = new Set(playLive.map((i) => shots[i]?.key))
+  /** A row picked on purpose: the playhead goes to its first frame, unless it's already in it. */
+  const playTo = (r: { record_in: number; record_out: number }) => {
+    if (!imp || (playAt !== null && playAt >= r.record_in && playAt < r.record_out)) return
+    const f = sourceBase?.fps || fps
+    writePlayhead(playKey, frameToSeconds(r.record_in + playOffset, imp, sourceBase) + 0.5 / f, f)
+  }
+  // A double-click previews (the quick look), which leaves the playhead be:
+  // so a click moves it only once it's clear it wasn't the first of two.
+  const playTimer = React.useRef(0)
+  const playToSoon = (r: { record_in: number; record_out: number }) => {
+    window.clearTimeout(playTimer.current)
+    playTimer.current = window.setTimeout(() => playTo(r), 280)
+  }
+  const keepPlayhead = () => window.clearTimeout(playTimer.current)
   const reels = Array.from(new Set(all.map((s) => s.reel))).sort((a, b) => a - b)
   const vendors = Array.from(new Set(all.map((s) => s.vendor.trim()).filter(Boolean))).sort()
   const counts = VFX_STATUSES.map((st) => ({ ...st, n: visibleShots.filter((s) => s.status === st.value).length }))
@@ -679,7 +711,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
         </datalist>
 
         {imp && (
-          <div className="ff-dock-room mt-4 min-h-[12rem] flex-1 overflow-auto overscroll-contain rounded-xl border border-border max-lg:min-h-[70dvh] print:overflow-visible">
+          <div ref={playListRef} className="ff-dock-room mt-4 min-h-[12rem] flex-1 overflow-auto overscroll-contain rounded-xl border border-border max-lg:min-h-[70dvh] print:overflow-visible">
             <table className="table-fixed border-collapse text-sm" style={{ width: tableWidth }}>
               <colgroup>
                 <col style={{ width: PLAY_W }} />
@@ -715,11 +747,16 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
                     onClick={(e) => {
                       const t = e.target as HTMLElement
                       if (t.closest('button, a')) return
-                      if (!t.closest('input, textarea, select')) (document.activeElement as HTMLElement | null)?.blur?.()
+                      if (!t.closest('input, textarea, select')) {
+                        ;(document.activeElement as HTMLElement | null)?.blur?.()
+                        if (e.detail === 1) playToSoon(s)
+                        else keepPlayhead()
+                      }
                       setPicked(s.key)
                     }}
                     onDoubleClick={(e) => {
                       const t = e.target as HTMLElement
+                      keepPlayhead()
                       // A double-click on the row's edge resets its height (fork).
                       if (onRowEdge()) return
                       if (!t.closest('input, textarea, select, button, a')) openPreview(i)
@@ -729,6 +766,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
                       s.hidden && 'opacity-60',
                       // Selected: the hover tint, kept (no outline box).
                       picked === s.key && 'bg-white/[0.06] hover:bg-white/[0.06]',
+                      playLiveKeys.has(s.key) && 'shadow-[inset_2px_0_0_var(--accent)]',
                     )}
                   >
                     <td className="relative whitespace-nowrap px-1 py-2 print:hidden">
@@ -763,6 +801,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
                 ))}
               </tbody>
             </table>
+            <BackToPlayhead listRef={playListRef} selector={playSelector} />
           </div>
         )}
       </div>

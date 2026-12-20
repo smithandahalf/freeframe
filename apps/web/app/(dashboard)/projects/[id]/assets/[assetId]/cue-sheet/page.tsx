@@ -39,6 +39,7 @@ import {
   duration,
   editCue,
   frameToSeconds,
+  recordFrameAt,
   hideMusic,
   timecode,
   useCueSheet,
@@ -50,6 +51,9 @@ import {
 import { cn } from '@/lib/utils'
 import { ListenButton, MusicStrip } from '@/components/editorial/music-strip'
 import { AudioClock, useHear } from '@/lib/music-solo'
+import { BackToPlayhead } from '@/components/editorial/back-to-playhead'
+import { usePlayheadRows } from '@/hooks/use-playhead-rows'
+import { playheadKey, writePlayhead } from '@/lib/playhead'
 import { ShotPreview } from '@/components/editorial/shot-preview'
 import { VfxThumb } from '@/components/editorial/vfx-thumb'
 import { shotSeconds, useSourceBase } from '@/lib/vfx'
@@ -187,6 +191,35 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
   const [previewOrigin, setPreviewOrigin] = React.useState<ZoomOrigin>(null)
   const [picked, setPicked] = React.useState<string | null>(null)
   const sourceBase = useSourceBase(mediaAsset, mediaVersion, sheet?.import ?? null)
+
+  // The universal playhead (fork): the rows at the shared frame, every
+  // overlapping one, marked and kept in view; picking a row moves it there.
+  const playListRef = React.useRef<HTMLDivElement>(null)
+  const playKey = playheadKey(mediaAsset, mediaVersion)
+  const playOffset = imp?.frame_offset ?? 0
+  const playRows = React.useMemo(() => cues.map((r) => ({ in: r.record_in, out: r.record_out })), [cues])
+  const { live: playLive, at: playAt, selector: playSelector } = usePlayheadRows({
+    playKey,
+    rows: playRows,
+    frameAt: (t) => (imp ? recordFrameAt(t, imp, sourceBase, playOffset) : null),
+    listRef: playListRef,
+    rowSelector: (i) => `[data-cue-row="${i}"]`,
+  })
+  const playLiveKeys = new Set(playLive.map((i) => cues[i]?.id))
+  /** A row picked on purpose: the playhead goes to its first frame, unless it's already in it. */
+  const playTo = (r: { record_in: number; record_out: number }) => {
+    if (!imp || (playAt !== null && playAt >= r.record_in && playAt < r.record_out)) return
+    const f = sourceBase?.fps || fps
+    writePlayhead(playKey, frameToSeconds(r.record_in + playOffset, imp, sourceBase) + 0.5 / f, f)
+  }
+  // A double-click previews (the quick look), which leaves the playhead be:
+  // so a click moves it only once it's clear it wasn't the first of two.
+  const playTimer = React.useRef(0)
+  const playToSoon = (r: { record_in: number; record_out: number }) => {
+    window.clearTimeout(playTimer.current)
+    playTimer.current = window.setTimeout(() => playTo(r), 280)
+  }
+  const keepPlayhead = () => window.clearTimeout(playTimer.current)
   // A record frame's time on the video (fork): where the music strip and
   // the music heard on its own put each piece.
   const secOfRec = React.useCallback((rec: number) => (imp ? frameToSeconds(rec, imp, sourceBase) : 0), [imp, sourceBase])
@@ -382,7 +415,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
         )}
 
         {imp && (
-          <div className="ff-dock-room mt-4 min-h-[12rem] flex-1 overflow-auto overscroll-contain rounded-xl border border-border max-lg:min-h-[70dvh] print:overflow-visible">
+          <div ref={playListRef} className="ff-dock-room mt-4 min-h-[12rem] flex-1 overflow-auto overscroll-contain rounded-xl border border-border max-lg:min-h-[70dvh] print:overflow-visible">
             <table className="table-fixed border-collapse text-sm" style={{ width: cols.total + 80 }}>
               <colgroup>
                 <col style={{ width: 172 }} />
@@ -418,11 +451,16 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
                     onClick={(e) => {
                       const t = e.target as HTMLElement
                       if (t.closest('button, a')) return
-                      if (!t.closest('input, textarea, select')) (document.activeElement as HTMLElement | null)?.blur?.()
+                      if (!t.closest('input, textarea, select')) {
+                        ;(document.activeElement as HTMLElement | null)?.blur?.()
+                        if (e.detail === 1) playToSoon(c)
+                        else keepPlayhead()
+                      }
                       setPicked(c.id)
                     }}
                     onDoubleClick={(e) => {
                       const t = e.target as HTMLElement
+                      keepPlayhead()
                       // A double-click on the row's edge resets its height (fork).
                       if (onRowEdge()) return
                       if (!t.closest('input, textarea, select, button, a')) openPreview(i)
@@ -431,6 +469,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
                       'border-t border-border align-top outline-none hover:bg-white/[0.04]',
                       // Selected: the hover tint, kept (no outline box).
                       picked === c.id && 'bg-white/[0.06] hover:bg-white/[0.06]',
+                      playLiveKeys.has(c.id) && 'shadow-[inset_2px_0_0_var(--accent)]',
                     )}
                   >
                     <td className="relative px-1 py-2 print:hidden">
@@ -579,6 +618,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
                 ))}
               </tbody>
             </table>
+            <BackToPlayhead listRef={playListRef} selector={playSelector} />
           </div>
         )}
         {imp && canEdit && (hiddenCues.length > 0 || hiddenMusic.length > 0) && (

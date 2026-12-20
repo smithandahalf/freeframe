@@ -36,7 +36,7 @@ import { frameToSeconds, reelTimecode, timecode, type Optical } from '@/lib/cue-
 import { shotSeconds, useSourceBase, useVfx, type VfxList } from '@/lib/vfx'
 import { originOf, type ZoomOrigin } from '@/lib/zoom-origin'
 import { BackToPlayhead } from '@/components/editorial/back-to-playhead'
-import { activeRows } from '@/lib/playhead'
+import { activeRows, followingPlayhead } from '@/lib/playhead'
 import { revealIn, useHandsOn } from '@/lib/scroll-follow'
 import { cn } from '@/lib/utils'
 
@@ -121,7 +121,7 @@ export function OpticalsView({ projectId, assetId, switcher }: { projectId: stri
     const next = activeRows(rows, frame)
     if (next.length === live.length && next.every((x, k) => x === live[k])) return
     setLive(next)
-    if (next.length && !handsOn())
+    if (next.length && followingPlayhead() && !handsOn())
       requestAnimationFrame(() => revealIn(listRef.current, listRef.current?.querySelector(`[data-optical-row="${next[0]}"]`)))
   }
   const followRef = React.useRef(followLive)
@@ -457,7 +457,8 @@ export function OpticalsView({ projectId, assetId, switcher }: { projectId: stri
                       title="Double-click to zoom the timeline to it and play it"
                       className={cn(
                         'flex w-full cursor-pointer select-none items-start gap-3 border-b border-border px-3 py-1.5 text-left text-sm outline-none last:border-b-0 focus:outline-none focus-visible:outline-none',
-                        current === i ? 'bg-accent-muted' : live.includes(i) ? 'bg-white/[0.04] hover:bg-bg-hover' : 'hover:bg-bg-hover',
+                        current === i ? 'bg-accent-muted' : 'hover:bg-bg-hover',
+                        live.includes(i) && 'shadow-[inset_2px_0_0_var(--accent)]',
                       )}
                     >
                       <span className="mt-0.5 w-8 shrink-0 text-right text-xs text-text-tertiary">{i + 1}</span>

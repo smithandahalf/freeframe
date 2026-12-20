@@ -15,6 +15,8 @@
  * to the server, and nothing is written on every frame.
  */
 
+import * as React from 'react'
+
 export interface Playhead {
   frame: number
   /** The frame rate as an exact fraction: 24000/1001 for 23.976. */
@@ -144,4 +146,47 @@ export function activeRows(rows: { in: number; out: number }[], frame: number): 
     if (r.in <= frame && frame < r.out) out.push(i)
   })
   return out
+}
+
+/** The remembered time for a film, kept current as it changes in this tab,
+ *  for a page with no player of its own (the trackers). Re-renders only
+ *  when the frame changes. */
+export function useRememberedSeconds(key: string | null): number | null {
+  const subscribe = React.useCallback((fn: () => void) => subscribePlayhead(key, () => fn()), [key])
+  return React.useSyncExternalStore(subscribe, () => rememberedSeconds(key), () => null)
+}
+
+// ─── Follow playhead (fork) ───────────────────────────────────────────────
+// Lists that follow the playhead scroll to its row when it's out of view.
+// On unless turned off; remembered on this browser, shared by every list.
+
+const FOLLOW_KEY = 'ff:follow-playhead'
+const followListeners = new Set<() => void>()
+
+export function followingPlayhead(): boolean {
+  try {
+    return window.localStorage.getItem(FOLLOW_KEY) !== '0'
+  } catch {
+    return true
+  }
+}
+
+export function setFollowingPlayhead(on: boolean): void {
+  try {
+    window.localStorage.setItem(FOLLOW_KEY, on ? '1' : '0')
+  } catch {
+    // For this page only: nothing to keep it in.
+  }
+  followListeners.forEach((l) => l())
+}
+
+export function useFollowPlayhead(): [boolean, (on: boolean) => void] {
+  const subscribe = React.useCallback((fn: () => void) => {
+    followListeners.add(fn)
+    return () => {
+      followListeners.delete(fn)
+    }
+  }, [])
+  const on = React.useSyncExternalStore(subscribe, followingPlayhead, () => true)
+  return [on, setFollowingPlayhead]
 }

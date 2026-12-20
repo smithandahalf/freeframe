@@ -11,6 +11,9 @@ import * as React from 'react'
 import { Play } from 'lucide-react'
 import Link from 'next/link'
 import { timecode } from '@/lib/cue-sheet'
+import { BackToPlayhead } from '@/components/editorial/back-to-playhead'
+import { usePlayheadRows } from '@/hooks/use-playhead-rows'
+import { playheadKey } from '@/lib/playhead'
 import { cn } from '@/lib/utils'
 
 export type Status = 'in_cut' | 'omitted' | 'reshoot' | 'new' | 'not_in_cut' | 'unplaced' | 'moved'
@@ -248,6 +251,21 @@ export function ContinuityTable({
   const picking = !!onCombine && canEdit && !historyId
   const at = sel.map((k) => shown.findIndex((o) => o.row.key === k)).filter((i) => i >= 0).sort((a, b) => a - b)
   const together = at.length >= 2 && at[at.length - 1] - at[0] === at.length - 1
+  // The scene at the universal playhead (fork): marked and kept in view.
+  // Its In and Out are seconds into the cut's video, as its In links are.
+  const playListRef = React.useRef<HTMLDivElement>(null)
+  const playRows = React.useMemo(
+    () => shown.map((o) => ({ in: o.row.start ?? Infinity, out: o.row.end ?? o.row.start ?? -Infinity })),
+    [shown],
+  )
+  const { live: playLive, selector: playSelector } = usePlayheadRows({
+    playKey: playheadKey(lookup?.assetId, doc.version_id),
+    rows: playRows,
+    frameAt: (t) => t,
+    listRef: playListRef,
+    rowSelector: (i) => `[data-collab-row="${CSS.escape(shown[i]?.row.key ?? '')}"]`,
+  })
+  const playLiveKeys = new Set(playLive.map((i) => shown[i]?.row.key))
   return (
     <>
       {picking && sel.length > 0 && (
@@ -273,7 +291,7 @@ export function ContinuityTable({
           <button type="button" onClick={() => setSel([])} className="rounded px-1.5 py-0.5 hover:bg-bg-hover">Clear</button>
         </div>
       )}
-          <div className="ff-dock-room mt-4 min-h-[12rem] flex-1 overflow-auto rounded-xl border border-border print:overflow-visible print:border-0">
+          <div ref={playListRef} className="ff-dock-room mt-4 min-h-[12rem] flex-1 overflow-auto rounded-xl border border-border print:overflow-visible print:border-0">
             <table className="w-full min-w-[1100px] border-collapse text-sm print:min-w-0 print:text-[10pt]">
               <thead className="sticky top-0 z-10 print:static">
                 <tr className="bg-bg-secondary text-left text-[11px] uppercase tracking-wider text-text-tertiary print:bg-white print:text-black">
@@ -295,7 +313,7 @@ export function ContinuityTable({
                         : null
                     : null
                   return (
-                    <tr key={r.key} data-collab-row={r.key} className={cn('border-t border-border align-top print:border-black/20', gone && 'text-text-tertiary', r.group && 'bg-accent/[0.04]')}>
+                    <tr key={r.key} data-collab-row={r.key} className={cn('border-t border-border align-top print:border-black/20', gone && 'text-text-tertiary', r.group && 'bg-accent/[0.04]', playLiveKeys.has(r.key) && 'shadow-[inset_2px_0_0_var(--accent)]')}>
                       {picking && (
                         <td className="w-8 px-2 py-2.5 print:hidden">
                           {!r.group && r.start !== null && (
@@ -469,6 +487,7 @@ export function ContinuityTable({
                 })}
               </tbody>
             </table>
+            <BackToPlayhead listRef={playListRef} selector={playSelector} />
           </div>
     </>
   )
