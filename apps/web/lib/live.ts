@@ -206,7 +206,7 @@ export class SetupQueue {
   constructor(public limit: number) {}
 
   /** Waits for a turn; resolves a release function (safe to call twice). */
-  acquire(priority = SETUP_PRIORITY.picture, signal?: AbortSignal): Promise<() => void> {
+  acquire(priority: number = SETUP_PRIORITY.picture, signal?: AbortSignal): Promise<() => void> {
     return new Promise((resolve, reject) => {
       if (signal?.aborted) return reject(new DOMException('Cancelled', 'AbortError'))
       const entry = {

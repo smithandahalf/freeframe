@@ -1609,7 +1609,6 @@ export function LiveRoomView({
                       path={`/${cam.path}`}
                       token={room.token}
                       onAuthError={onRenew}
-              onAuthError={onRenew}
                       iceServers={iceServers}
                       muted={!soundOn}
                       tokenInQuery={guest}
