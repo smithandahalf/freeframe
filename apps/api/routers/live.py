@@ -545,12 +545,26 @@ return 0
 """
 
 
+LITE_KBPS = 1600  # Data saver, picture and sound (live/mediamtx.yml)
+
+
+def _hd_kbps(sessions: list[dict]) -> float:
+    """What an HD viewer receives: the most any session watching HD reports
+    (cameras included, so a little over), or LIVE_HD_KBPS when nobody is."""
+    seen = [s["h"]["down"] for s in sessions if s["h"].get("level") == 0 and "down" in s["h"]]
+    return max(seen) if seen else float(settings.live_hd_kbps)
+
+
 def _upgrade(project_id, who: str, device: str | None, ask: dict | None, lan: bool, sessions: list[dict], room: dict) -> dict | None:
     """May this session's Auto step up? {kind, level, status}.
     ask: {kind: "program" | "camera", level, kbps (per viewer)}."""
     if not ask or not device:
         return None
     kind, level, per = ask["kind"], ask["level"], ask["kbps"]
+    if kind == "program" and level == 0:
+        # HD is OBS's own stream, whatever bitrate OBS is set to: what HD
+        # viewers actually receive, not the page's guess.
+        per = max(per, _hd_kbps(sessions) - LITE_KBPS)
     cost = (0.0 if lan else per) if kind == "program" else per * _camera_receivers(sessions, who)
     answer = {"kind": kind, "level": level}
     if cost <= 0:

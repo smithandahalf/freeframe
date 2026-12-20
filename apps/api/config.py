@@ -135,6 +135,8 @@ class Settings(BaseSettings):
     # only while the room's estimated use leaves room under 85% of it. Set
     # it to your measured upload; the default is deliberately cautious.
     live_upload_kbps: int = 20_000
+    # What OBS sends (HD), in kbps, until someone watching HD reports it.
+    live_hd_kbps: int = 8_000
     # Cloudflare TURN (fork): a relay for viewers whose network blocks a direct
     # path to MediaMTX (some cellular carriers, strict office firewalls). Free
     # up to Cloudflare's monthly allowance. Both from Cloudflare's dashboard,

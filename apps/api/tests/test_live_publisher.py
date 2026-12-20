@@ -327,3 +327,17 @@ def test_a_poll_answers_publisher_room_and_upgrade(r):
     assert out["room"]["upload_kbps"] == 2000
     assert live._reserved(PID)["kbps"] == 600  # counted from the next poll on
     assert out["upgrade"] == {"kind": "program", "level": 0, "status": "granted"}
+
+
+def test_an_hd_upgrade_is_charged_what_hd_viewers_really_receive(r):
+    """OBS at 12 Mbps: the page's 6 Mbps guess doesn't decide."""
+    session(r, "director", "device-dddddddd", down=12_300, level=0)
+    s = live._sessions(PID)
+    room = live._room_upload(PID, s)
+    # 12,300 in use; HD for one more costs ~10,700; 1.2x = 12,840 > 17,000 - 12,300.
+    out = live._upgrade(PID, "u2", B, ask("program", 0, 4400), False, s, room)
+    assert out["status"] == "wait"
+    with patch.object(live.settings, "live_upload_kbps", 35_000):
+        out = live._upgrade(PID, "u2", B, ask("program", 0, 4400), False, s, room)
+    assert out["status"] == "granted"
+    assert live._reserved(PID)["kbps"] == 12_300 - live.LITE_KBPS
