@@ -150,15 +150,26 @@ function move(s: AutoState, to: number, up: boolean, now: number, cfg: AutoConfi
   return { ...next, changedAt: now, probation: up ? { from: s.level, until: now + cfg.probationMs } : null }
 }
 
+/**
+ * A new feed's deadline, on its own clock (the caller runs this from a
+ * timer too, so it holds even when the old feed has stopped reporting).
+ * Past it, an upgrade is abandoned (back to the working feed, longer wait
+ * next time); a lighter feed slow to come stays asked for, and Auto judges
+ * again. Before it, nothing changes.
+ */
+export function autoExpire(s: AutoState, now: number, cfg: AutoConfig, random = Math.random): AutoState {
+  if (!s.pending || now - s.pending.since < cfg.pendingMs) return s
+  if (s.pending.up) return failUp(s, s.pending.to, s.pending.from, now, cfg, random)
+  return { ...s, pending: null, changedAt: now }
+}
+
 /** One second of Auto. Returns the next state. */
 export function autoStep(s: AutoState, sample: AutoSample, now: number, cfg: AutoConfig, random = Math.random): AutoState {
   // A new feed still connecting: the samples are the old feed's, and count
-  // for nothing. Past the deadline, an upgrade is abandoned.
+  // for nothing. Past the deadline (autoExpire), an upgrade is abandoned.
   if (s.pending) {
-    if (now - s.pending.since < cfg.pendingMs) return { ...s, lastSampleAt: now }
-    if (s.pending.up) return { ...failUp(s, s.pending.to, s.pending.from, now, cfg, random), lastSampleAt: now }
-    // A lighter feed slow to come: keep asking for it, but judge again.
-    return { ...s, pending: null, changedAt: now, lastSampleAt: now }
+    const expired = autoExpire(s, now, cfg, random)
+    return expired === s ? { ...s, lastSampleAt: now } : { ...expired, lastSampleAt: now }
   }
   // A gap in sampling isn't calm time.
   let base = s
