@@ -102,16 +102,16 @@ def session(r, who, device, **h):
 
 
 def test_first_window_holds_the_camera_and_a_second_is_told(r):
-    assert live._publisher_answer(PID, UID, body(A)) == {"publisher": "mine"}
+    assert live._publisher_answer(PID, UID, body(A))["publisher"] == "mine"
     with pytest.raises(HTTPException) as e:
         live._publisher_answer(PID, UID, body(B))
     assert e.value.status_code == 409
-    assert live._publisher_answer(PID, UID, body(A)) == {"publisher": "mine"}  # a reconnect
+    assert live._publisher_answer(PID, UID, body(A))["publisher"] == "mine"  # a reconnect
 
 
 def test_moving_the_camera_here_takes_it_and_the_old_window_is_told(r):
     live._publisher_answer(PID, UID, body(A))
-    assert live._publisher_answer(PID, UID, body(B, take=True)) == {"publisher": "mine"}
+    assert live._publisher_answer(PID, UID, body(B, take=True))["publisher"] == "mine"
     assert live._publisher_state(PID, UID, A) == "elsewhere"
     assert live._publisher_state(PID, UID, B) == "mine"
 
@@ -147,7 +147,7 @@ def test_mediamtx_refuses_the_other_window_so_there_is_no_tug_of_war(r):
 def test_a_window_that_crashed_lets_go_when_its_hold_runs_out(r):
     live._publisher_answer(PID, UID, body(A))
     r.delete(live._publisher_key(PID, UID))  # its 20 s ran out
-    assert live._publisher_answer(PID, UID, body(B)) == {"publisher": "mine"}
+    assert live._publisher_answer(PID, UID, body(B))["publisher"] == "mine"
 
 
 def test_only_a_page_that_is_sending_renews_its_hold(r):
@@ -175,7 +175,7 @@ def test_an_old_page_without_a_device_sends_only_while_nobody_holds_it(r):
 def test_without_redis_nothing_is_enforced():
     with patch.object(live, "get_redis", side_effect=RuntimeError("down")):
         assert live._may_send(str(PID), UID, mtx(A)) is True
-        assert live._publisher_answer(PID, UID, body(A)) == {"publisher": "mine"}
+        assert live._publisher_answer(PID, UID, body(A))["publisher"] == "mine"
 
 
 def test_a_watching_window_does_not_overwrite_the_camera_state(r):
@@ -331,7 +331,8 @@ def test_a_poll_answers_publisher_room_and_upgrade(r):
     assert out["publisher"] == "elsewhere"
     assert out["room"]["upload_kbps"] == 2000
     assert live._reserved(PID)["kbps"] == 600  # counted from the next poll on
-    assert out["upgrade"] == {"kind": "program", "level": 1, "status": "granted"}
+    assert out["upgrade"] == {"kind": "program", "level": 1, "status": "granted", "expires_in": 30}
+    assert out["publisher_since"] > 0  # the holder's claim time, to tell a takeover from a stale poll
 
 
 def test_an_hd_upgrade_is_charged_obs_real_bitrate_once_measured_steadily(r):
