@@ -18,7 +18,7 @@ import { QualityPicker } from '@/components/editorial/quality-picker'
 import { HoverFrame } from '@/components/editorial/hover-frame'
 import type { AssetResponse } from '@/types'
 import { cn } from '@/lib/utils'
-import { videoPreviewStyle, zoomStyle, type ZoomOrigin } from '@/lib/zoom-origin'
+import { zoomStyle, type ZoomOrigin } from '@/lib/zoom-origin'
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
 
@@ -74,7 +74,7 @@ export function QuickLook({
             e.preventDefault()
             ;(e.currentTarget as HTMLElement | null)?.focus?.()
           }}
-          style={asset.asset_type === 'video' ? videoPreviewStyle(origin) : zoomStyle(origin)}
+          style={zoomStyle(origin)}
           className="fixed left-1/2 top-1/2 z-50 flex max-h-[92vh] w-[min(1100px,94vw)] -translate-x-1/2 -translate-y-1/2 animate-zoom-open flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#141418] shadow-2xl outline-none"
         >
           <div className="flex items-center gap-2 px-3 py-2">

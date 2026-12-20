@@ -74,7 +74,11 @@ export function useScrub({
         if (state.current.on && e.buttons) move(timeAt(p))
         else onHover?.({ t: timeAt(p), pct: p * 100 })
       },
-      onPointerUp: end,
+      onPointerUp: (e?: React.PointerEvent<Element>) => {
+        // A fast release can land beyond the last pointermove.
+        if (e && drag.current) move(timeAt(frac(e)))
+        end()
+      },
       onPointerCancel: end,
       ...(previewKey !== undefined ? { onLostPointerCapture: end } : {}),
       onPointerLeave: () => onHover?.(null),

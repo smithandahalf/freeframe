@@ -24,7 +24,7 @@ import { cn } from '@/lib/utils'
 import { timecode } from '@/lib/cue-sheet'
 import { HoverFrame } from '@/components/editorial/hover-frame'
 import { previewTime } from '@/lib/quick-look-seek'
-import { videoPreviewStyle, type ZoomOrigin } from '@/lib/zoom-origin'
+import { zoomStyle, type ZoomOrigin } from '@/lib/zoom-origin'
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
 /** A little of the cut either side, so the shot isn't cut off mid-frame. */
@@ -512,7 +512,7 @@ export function ShotPreview({
             e.preventDefault()
             ;(e.currentTarget as HTMLElement | null)?.focus?.()
           }}
-          style={videoPreviewStyle(origin)}
+          style={zoomStyle(origin)}
           className="fixed left-1/2 top-1/2 z-50 w-[min(960px,96vw)] max-h-[96dvh] overflow-y-auto -translate-x-1/2 -translate-y-1/2 animate-zoom-open overflow-hidden rounded-2xl border border-white/10 bg-[#141418] shadow-2xl outline-none"
         >
           <div className="flex items-center gap-3 px-4 py-2.5">
@@ -546,6 +546,7 @@ export function ShotPreview({
             )}
           </div>
           <div
+            data-testid="preview-scrub"
             className="group/bar relative h-1.5 cursor-pointer touch-none bg-white/10 before:absolute before:-inset-y-2 before:inset-x-0 before:content-['']"
             // Hover: the frame under the pointer, small, above the bar.
             // Press and drag: scrub the picture itself, frame by frame; it
