@@ -302,3 +302,34 @@ test('a reconnect while the camera is off brings no picture back; turning it on 
   await expect.poll(async () => (await growth(a)).outVideo).toBeGreaterThan(0)
   await expect.poll(async () => (await growth(b)).inVideo, { message: 'b sees a again' }).toBeGreaterThan(0)
 })
+
+test('fresh credentials in a long session restart nothing', async ({ browser }) => {
+  const a = await open(browser, 'as=a')
+  await joinWithCamera(a)
+  const b = await open(browser, 'as=b&see=a')
+  await expect.poll(async () => (await growth(b)).inVideo).toBeGreaterThan(0)
+  const madeA = (await bytes(a)).made
+  const madeB = (await bytes(b)).made
+  await a.evaluate(() => (window as unknown as { __renew: () => void }).__renew())
+  await b.evaluate(() => (window as unknown as { __renew: () => void }).__renew())
+  await settle(a)
+  expect((await bytes(a)).made).toBe(madeA)
+  expect((await bytes(b)).made).toBe(madeB)
+  expect((await growth(a)).outVideo).toBeGreaterThan(0)
+  expect((await growth(b)).inVideo).toBeGreaterThan(0)
+})
+
+test('a camera that goes silent while "connected" is set up again', async ({ browser }) => {
+  const a = await open(browser, 'as=a')
+  await joinWithCamera(a)
+  const b = await open(browser, 'as=b&see=a')
+  await expect.poll(async () => (await growth(b)).inVideo).toBeGreaterThan(0)
+  const made = (await bytes(b)).made
+  // a's connection stays up but sends nothing at all (a stalled route).
+  await a.evaluate(async () => {
+    const pcs = (window as unknown as { __pcs: RTCPeerConnection[] }).__pcs.filter((p) => p.connectionState !== 'closed')
+    for (const pc of pcs) for (const s of pc.getSenders()) await s.replaceTrack(null)
+  })
+  // b's watchdog notices within about 12 s and sets up again.
+  await expect.poll(async () => (await bytes(b)).made, { timeout: 30_000, message: 'b reconnects' }).toBeGreaterThan(made)
+})

@@ -53,6 +53,16 @@ export interface LiveRoom {
   streams: LiveStream[]
   /** Guests only: shown as the title, since they cannot read the project. */
   project_name?: string
+  /** Seconds the token and relay credentials stay good (fork); fresh ones
+   *  are fetched well before (renewAfterMs). Absent from older servers. */
+  expires_in?: number
+}
+
+/** When to fetch fresh room credentials: at 80% of their life, and not
+ *  more often than once a minute. */
+export function renewAfterMs(expiresIn: number | undefined): number {
+  if (!expiresIn || expiresIn <= 0) return 0
+  return Math.max(60, expiresIn * 0.8) * 1000
 }
 
 /** A guest's token also goes in the URL, where MediaMTX's session list shows
@@ -170,11 +180,75 @@ export function preferStereoOpus(sdp: string): string {
 }
 
 export interface SetupOptions {
-  /** Give up after this long (ms). */
+  /** Give up after this long (ms), counted once this setup's turn comes. */
   timeoutMs?: number
   /** Abandon setting up (the viewer left, or the stream changed). */
   signal?: AbortSignal
+  /** Which setups go first when several wait (SETUP_PRIORITY). */
+  priority?: number
 }
+
+/** Setups that go first: the program and my own camera, then the voices
+ *  of people whose pictures I've turned off, then everyone's cameras. */
+export const SETUP_PRIORITY = { program: 0, mine: 0, voice: 1, picture: 2 } as const
+
+/**
+ * How many connections set themselves up at once (fork). When a room
+ * comes back after an outage, everyone's program and every camera would
+ * otherwise all reconnect in the same second, each one a request to the
+ * server and an encoder or path to start; a few at a time, most important
+ * first, gets the program and voices back soonest and spares the server.
+ */
+export class SetupQueue {
+  private running = 0
+  private waiting: { priority: number; seq: number; go: () => void; signal?: AbortSignal; fail: (e: unknown) => void }[] = []
+  private seq = 0
+  constructor(public limit: number) {}
+
+  /** Waits for a turn; resolves a release function (safe to call twice). */
+  acquire(priority = SETUP_PRIORITY.picture, signal?: AbortSignal): Promise<() => void> {
+    return new Promise((resolve, reject) => {
+      if (signal?.aborted) return reject(new DOMException('Cancelled', 'AbortError'))
+      const entry = {
+        priority,
+        seq: this.seq++,
+        signal,
+        go: () => {
+          signal?.removeEventListener('abort', onAbort)
+          this.running++
+          let released = false
+          resolve(() => {
+            if (released) return
+            released = true
+            this.running--
+            this.next()
+          })
+        },
+        fail: reject,
+      }
+      const onAbort = () => {
+        const i = this.waiting.indexOf(entry)
+        if (i >= 0) this.waiting.splice(i, 1)
+        reject(new DOMException('Cancelled', 'AbortError'))
+      }
+      signal?.addEventListener('abort', onAbort, { once: true })
+      this.waiting.push(entry)
+      this.waiting.sort((a, b) => a.priority - b.priority || a.seq - b.seq)
+      this.next()
+    })
+  }
+
+  /** For tests and Room Health. */
+  get busy() {
+    return { running: this.running, waiting: this.waiting.length }
+  }
+
+  private next() {
+    while (this.running < this.limit && this.waiting.length > 0) this.waiting.shift()!.go()
+  }
+}
+
+export const setupQueue = new SetupQueue(3)
 
 /** What an answer's status means (fork). */
 export function failureFor(status: number, cfMitigated: string | null): LiveError | OffAirError {
@@ -330,7 +404,9 @@ export async function watch(
     stream.addTrack(e.track)
     onStream(stream)
   })
+  let release: (() => void) | null = null
   try {
+    release = await setupQueue.acquire(options.priority ?? SETUP_PRIORITY.picture, options.signal)
     const session = await negotiate(pc, sessionUrl(path, 'whep', token, tokenInQuery), token, options.stereo, {
       timeoutMs: options.timeoutMs ?? setupDeadline(path),
       signal: options.signal,
@@ -340,6 +416,8 @@ export async function watch(
     } catch (err) {
       closer(pc, session, token)()
       throw err
+    } finally {
+      release()
     }
     return {
       pc,
@@ -347,6 +425,7 @@ export async function watch(
       setBuffer: (ms: number) => setBuffer(receivers, ms),
     }
   } catch (err) {
+    release?.()
     pc.close()
     throw err
   }
@@ -367,7 +446,9 @@ export async function publish(
   for (const track of media.getTracks()) {
     pc.addTransceiver(track, { direction: 'sendonly', streams: [media] })
   }
+  let release: (() => void) | null = null
   try {
+    release = await setupQueue.acquire(setup.priority ?? SETUP_PRIORITY.mine, setup.signal)
     const session = await negotiate(pc, sessionUrl(path, 'whip', token, tokenInQuery), token, false, {
       timeoutMs: setup.timeoutMs ?? 12_000,
       signal: setup.signal,
@@ -378,9 +459,12 @@ export async function publish(
       // MediaMTX already has the session: let it go too.
       closer(pc, session, token)()
       throw err
+    } finally {
+      release()
     }
     return { pc, close: closer(pc, session, token) }
   } catch (err) {
+    release?.()
     pc.close()
     throw err
   }

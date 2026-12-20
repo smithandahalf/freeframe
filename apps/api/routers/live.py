@@ -163,7 +163,7 @@ def _cloudflare_turn() -> list[dict]:
         return []
     if r is not None and servers:
         try:
-            r.set(TURN_CACHE_KEY, json.dumps(servers), ex=20 * 3600)
+            r.set(TURN_CACHE_KEY, json.dumps(servers), ex=TURN_CACHE_SECONDS)
         except Exception:  # noqa: BLE001
             pass
     return servers
@@ -172,6 +172,26 @@ def _cloudflare_turn() -> list[dict]:
 def _ice_servers() -> list[dict]:
     urls = [u.strip() for u in settings.live_stun_urls.split(",") if u.strip()]
     return ([{"urls": urls}] if urls else []) + _cloudflare_turn()
+
+
+TURN_CACHE_SECONDS = 20 * 3600
+
+
+def _expires_in() -> int:
+    """How long the room credentials handed out now stay good (fork): the
+    room token's 12 hours, or less when the cached TURN credentials run out
+    sooner. The page fetches fresh ones before then."""
+    left = ROOM_TOKEN_SECONDS
+    if settings.cloudflare_turn_key_id.strip() and settings.cloudflare_turn_api_token.strip():
+        try:
+            ttl = get_redis().ttl(TURN_CACHE_KEY)
+            if isinstance(ttl, int) and ttl > 0:
+                # Cached for 20 of their 24 hours: valid for what's left of
+                # the cache plus those 4 hours.
+                left = min(left, ttl + TURN_TTL_SECONDS - TURN_CACHE_SECONDS)
+        except Exception:  # noqa: BLE001 - no cache: freshly made, a full day
+            pass
+    return max(60, int(left))
 
 
 # MediaMTX's path list (fork), shared by every poll in this process for a
@@ -276,6 +296,7 @@ def live_room(
         "base": f"/{PREFIX}/p/{project_id}",
         "my_cam": f"/{PREFIX}/p/{project_id}/cam-{user.id}",
         "ice_servers": _ice_servers(),
+        "expires_in": _expires_in(),
         "can_manage": role in (ProjectRole.owner, ProjectRole.editor),
         "streams": _streams(project_id, db),
     }
@@ -550,10 +571,42 @@ def live_guest_join(invite: str, body: _GuestJoin, db: Session = Depends(get_db)
         "base": f"/{PREFIX}/p/{pid}",
         "my_cam": f"/{PREFIX}/p/{pid}/cam-g-{gid}",
         "ice_servers": _ice_servers(),
+        "expires_in": _expires_in(),
         "can_manage": False,
         "project_name": project.name if project else "Live Room",
         "streams": _streams(pid, db),
     }
+
+
+class _GuestRenew(BaseModel):
+    token: str
+
+
+@router.post("/live/guest-renew")
+def live_guest_renew(body: _GuestRenew, db: Session = Depends(get_db)):
+    """Fresh credentials for a guest already in the room (fork): the same
+    guest (same camera path and name), while their link is still on and
+    their current token still good. A link turned off, or a token already
+    run out, means joining again."""
+    _require_enabled()
+    claims = _claims(body.token)
+    found = _valid_invite(db, claims, ("guest",))
+    if not found or not claims.get("gid"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This link has expired or was turned off")
+    pid, _inviter = found
+    gid = str(claims["gid"])
+    try:
+        r = get_redis()
+        name = r.get(f"live:guest-name:{gid}")
+        if name:
+            r.expire(f"live:guest-name:{gid}", ROOM_TOKEN_SECONDS)
+    except Exception:
+        logger.warning("live: could not refresh a guest name", exc_info=True)
+    token = _sign(
+        {"sub": claims["sub"], "pid": str(pid), "kind": "guest", "gid": gid, "ver": claims["ver"]},
+        ROOM_TOKEN_SECONDS,
+    )
+    return {"token": token, "ice_servers": _ice_servers(), "expires_in": _expires_in()}
 
 
 class _GuestStreams(BaseModel):

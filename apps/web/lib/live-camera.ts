@@ -261,6 +261,12 @@ export function readSend(report: RTCStatsReport, prev: SendTotals, now = Date.no
   }
 }
 
+/** This second, is my camera's sending strained? (Auto, lib/live-auto.) */
+export function sendStrained(s: SendSample, p: CameraProfile): boolean {
+  const target = p.video?.maxBitrate ?? 0
+  return s.limited === 'bandwidth' || (s.lossPct !== null && s.lossPct > 5) || (s.available !== null && target > 0 && s.available < target * 0.6)
+}
+
 /**
  * Auto: whether my camera should step down a notch. Strained seconds are
  * counted up and calm ones down; four in a row's worth steps down. The

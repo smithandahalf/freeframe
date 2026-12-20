@@ -10,7 +10,7 @@ import { useParams } from "next/navigation";
 import { Loader2, Radio } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { LiveRoomView } from "@/components/live/live-room-view";
-import { nextStreams, type LivePerson, type LiveRoom, type LiveStream, type SelfState, type StreamsState } from "@/lib/live";
+import { nextStreams, renewAfterMs, type LivePerson, type LiveRoom, type LiveStream, type SelfState, type StreamsState } from "@/lib/live";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 export default function GuestLivePage() {
@@ -102,6 +102,43 @@ export default function GuestLivePage() {
     };
   }, [room]);
 
+  // Fresh credentials before these run out (a long session), or when a
+  // connection was refused: same guest, same camera, nothing restarts.
+  const roomRef = React.useRef(room);
+  React.useEffect(() => {
+    roomRef.current = room;
+  });
+  const renewing = React.useRef(0);
+  const renew = React.useCallback(async () => {
+    const token = roomRef.current?.token;
+    if (!token || Date.now() - renewing.current < 30_000) return;
+    renewing.current = Date.now();
+    try {
+      const res = await fetch(`${API_URL}/live/guest-renew`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token }),
+      });
+      if (res.status === 403) {
+        setEnded(true);
+        return;
+      }
+      if (!res.ok) return;
+      const fresh = (await res.json()) as Pick<LiveRoom, "token" | "ice_servers" | "expires_in">;
+      setRoom((cur) => (cur ? { ...cur, ...fresh } : cur));
+    } catch {
+      // Offline: a refused connection asks again later.
+      renewing.current = 0;
+    }
+  }, []);
+  const after = renewAfterMs(room?.expires_in);
+  const roomToken = room?.token;
+  React.useEffect(() => {
+    if (!roomToken || !after) return;
+    const t = setTimeout(() => void renew(), after);
+    return () => clearTimeout(t);
+  }, [roomToken, after, renew]);
+
   if (ended) {
     return (
       <div className="flex h-dvh items-center justify-center bg-bg-primary p-6 text-center text-sm text-text-secondary">
@@ -122,6 +159,7 @@ export default function GuestLivePage() {
           }}
           title={room.project_name ?? "Live Room"}
           guest
+          onRenew={() => void renew()}
         />
       </div>
     );

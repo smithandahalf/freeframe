@@ -22,18 +22,19 @@ import {
   type LiveStream,
   type SelfState,
   isCancelled,
+  SETUP_PRIORITY,
 } from "@/lib/live";
 import { useDucking } from "@/lib/live-ducking";
 import {
   CAMERA_PROFILES,
   captureConstraints,
   DEFAULT_PROFILE,
-  nextDown,
   ProfileApplier,
   readSend,
   saveChoice,
   savedChoice,
-  strainStep,
+  sendStrained,
+  AUTO_LADDER,
   videoSender,
   type CameraChoice,
   type CameraProfileId,
@@ -41,6 +42,8 @@ import {
   type SendTotals,
 } from "@/lib/live-camera";
 import { CameraController, replaceMic } from "@/lib/live-camera-control";
+import { autoStep, CAMERA_AUTO, PROGRAM_AUTO, startAuto, type AutoState } from "@/lib/live-auto";
+import { CAMERA_FLOW, flowStep, PROGRAM_FLOW, startFlow } from "@/lib/live-watchdog";
 
 interface LiveStats {
   width: number;
@@ -146,7 +149,11 @@ export function LiveVideo({
   fadingOut = false,
   audioOnly = false,
   cover,
+  onAuthError,
 }: {
+  /** The room's credentials were refused: the page fetches fresh ones,
+   *  which the next attempt uses without restarting anything else. */
+  onAuthError?: () => void;
   /** Sound only: no picture is asked for (lib/live WatchOptions). */
   audioOnly?: boolean;
   /** Shown over the picture (a camera that's off, or sound only). */
@@ -178,6 +185,20 @@ export function LiveVideo({
   onState?: (state: "live" | "connecting" | "failed") => void;
 }) {
   const videoRef = React.useRef<HTMLVideoElement>(null);
+  // The token and relay servers are read at each attempt, not watched:
+  // renewed ones (a long session) are used by the next reconnect, and a
+  // connection that's playing isn't torn down for them.
+  const creds = React.useRef({ token, iceServers });
+  const kick = React.useRef<() => void>(() => {});
+  const onAuthErrorRef = React.useRef(onAuthError);
+  React.useEffect(() => {
+    creds.current = { token, iceServers };
+    onAuthErrorRef.current = onAuthError;
+  });
+  // New credentials while waiting to retry: try now.
+  React.useEffect(() => {
+    kick.current();
+  }, [token]);
   const onStreamRef = React.useRef(onStream);
   const onStatsRef = React.useRef(onStats);
   const onStateRef = React.useRef(onState);
@@ -268,6 +289,7 @@ export function LiveVideo({
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let grace: ReturnType<typeof setTimeout> | undefined;
+    let flowTimer: ReturnType<typeof setInterval> | undefined;
     let fails = 0;
     // Retries back off (quick for a hiccup, up to 30 s), and try again at
     // once when the browser says it's back online or the tab comes back.
@@ -292,6 +314,7 @@ export function LiveVideo({
     const onVisible = () => {
       if (document.visibilityState === "visible") now();
     };
+    kick.current = now;
     window.addEventListener("online", now);
     document.addEventListener("visibilitychange", onVisible);
     const failed = (reason: string) => {
@@ -312,13 +335,21 @@ export function LiveVideo({
 
     const start = async () => {
       try {
+        const { token, iceServers } = creds.current;
         session = await watch(path, token, iceServers, (stream) => {
           onStreamRef.current?.(path, stream);
           if (videoRef.current && videoRef.current.srcObject !== stream) {
             videoRef.current.srcObject = stream;
             videoRef.current.play().catch(() => {});
           }
-        }, tokenInQuery, { bufferMs: bufferRef.current, stereo: program, relay, audioOnly, signal: ctl.signal });
+        }, tokenInQuery, {
+          bufferMs: bufferRef.current,
+          stereo: program,
+          relay,
+          audioOnly,
+          signal: ctl.signal,
+          priority: program ? SETUP_PRIORITY.program : audioOnly ? SETUP_PRIORITY.voice : SETUP_PRIORITY.picture,
+        });
         if (stopped) {
           session.close();
           return;
@@ -330,6 +361,38 @@ export function LiveVideo({
         fails = 0;
         setFailures(0);
         onStateRef.current?.("live");
+        // Frozen-stream watchdog (lib/live-watchdog): "connected" with
+        // nothing arriving is a stall; set up again.
+        const watched = session;
+        let flow = startFlow(performance.now());
+        clearInterval(flowTimer);
+        flowTimer = setInterval(async () => {
+          if (stopped || sessionRef.current !== watched) return clearInterval(flowTimer);
+          let report: RTCStatsReport;
+          try {
+            report = await watched.pc.getStats();
+          } catch {
+            return;
+          }
+          const sample: { video?: number; audio?: number } = {};
+          report.forEach((r) => {
+            if (r.type === "inbound-rtp" && (r.kind === "video" || r.kind === "audio")) {
+              const k = r.kind as "video" | "audio";
+              sample[k] = (sample[k] ?? 0) + (r.bytesReceived ?? 0);
+            }
+          });
+          const step = flowStep(flow, sample, performance.now(), program ? PROGRAM_FLOW : CAMERA_FLOW);
+          flow = step.state;
+          if (step.stalled && !stopped && sessionRef.current === watched) {
+            clearInterval(flowTimer);
+            failed(step.stalled === "picture" ? "The picture stopped arriving; reconnecting" : "Nothing was arriving; reconnecting");
+            clearTimeout(grace);
+            watched.close();
+            sessionRef.current = null;
+            setState("retrying");
+            again(retryDelay(attempt++));
+          }
+        }, 2000);
         session.pc.addEventListener("connectionstatechange", () => {
           const s = session?.pc.connectionState;
           if (stopped) return;
@@ -381,7 +444,9 @@ export function LiveVideo({
                 : "Unknown error",
         );
         setState("retrying");
-        // Refused: try again slowly (a renewed token may let it back in).
+        // Refused: ask for fresh credentials, and try again slowly (or at
+        // once when they arrive).
+        if (err instanceof LiveError && err.kind === "auth") onAuthErrorRef.current?.();
         again(err instanceof LiveError && err.kind === "auth" ? 30_000 : retryDelay(attempt++));
       }
     };
@@ -393,11 +458,13 @@ export function LiveVideo({
       document.removeEventListener("visibilitychange", onVisible);
       clearTimeout(timer);
       clearTimeout(grace);
+      clearInterval(flowTimer);
+      kick.current = () => {};
       session?.close();
       sessionRef.current = null;
       onStreamRef.current?.(path, null);
     };
-  }, [path, token, iceServers, tokenInQuery, program, relay, audioOnly]);
+  }, [path, tokenInQuery, program, relay, audioOnly]);
 
   // Connection stats, once a second, while shown or watched.
   React.useEffect(() => {
@@ -599,7 +666,11 @@ export function LiveRoomView({
   guest = false,
   people = [],
   onSelfState,
+  onRenew,
 }: {
+  /** Fetch fresh room credentials (a refused token, or before they run
+   *  out). The page swaps them in; nothing that's playing restarts. */
+  onRenew?: () => void;
   room: LiveRoom | undefined;
   streams: LiveStream[];
   /** Everyone in the room, camera or not (lib/live LivePerson). */
@@ -656,11 +727,19 @@ export function LiveRoomView({
     reportSelf({ watch: next ? "off" : "connecting" });
   };
   const [quality, setQuality] = React.useState<Quality>("auto");
-  const [autoLevel, setAutoLevel] = React.useState<number>(() =>
-    onMobileData() ? 2 : guest ? 1 : 0,
+  // Auto, both ways (lib/live-auto): down when it can't keep up, back up
+  // after a long calm spell (a random length per viewer, so a room doesn't
+  // move as one), never above where it started.
+  const [auto, setAuto] = React.useState<AutoState>(() =>
+    // Time 0: it starts at its ceiling, so only stepping down can happen.
+    startAuto(onMobileData() ? 2 : guest ? 1 : 0, LEVELS.length - 1, 0, PROGRAM_AUTO),
   );
-  const strainRef = React.useRef(0);
+  const autoLevel = auto.level;
   const freezesRef = React.useRef<number | null>(null);
+  // A new feed: its freeze count starts over.
+  React.useEffect(() => {
+    freezesRef.current = null;
+  }, [autoLevel]);
   // A project member may set my feed (people list, "Feeds"): a fixed quality
   // and/or going through Cloudflare's relay. Their setting wins while it lasts.
   const mySet = people.find((p) => p.id === selfId)?.set ?? null;
@@ -671,18 +750,15 @@ export function LiveRoomView({
   const programSuffix = SUFFIX[level];
   const onProgramStats = React.useCallback(
     (st: LiveStats) => {
-      if (effectiveQuality !== "auto" || autoLevel >= LEVELS.length - 1) return;
-      const newFreezes = freezesRef.current === null ? 0 : st.freezes - freezesRef.current;
+      if (effectiveQuality !== "auto") return;
+      // A freeze count from another feed (a switch) isn't new freezes.
+      const newFreezes = freezesRef.current === null || st.freezes < freezesRef.current ? 0 : st.freezes - freezesRef.current;
       freezesRef.current = st.freezes;
       const strained = st.lossPct > 3 || st.videoBufferMs > 1200 || newFreezes > 0;
-      strainRef.current = strained ? strainRef.current + 1 : Math.max(0, strainRef.current - 1);
-      if (strainRef.current >= 4) {
-        strainRef.current = 0;
-        freezesRef.current = null;
-        setAutoLevel((l) => Math.min(LEVELS.length - 1, l + 1));
-      }
+      const at = Date.now();
+      setAuto((cur) => autoStep(cur, { strained }, at, PROGRAM_AUTO));
     },
-    [effectiveQuality, autoLevel],
+    [effectiveQuality],
   );
   // A phone that moves between Wi-Fi and mobile data: start over at the
   // level that suits the new connection.
@@ -690,9 +766,8 @@ export function LiveRoomView({
     const conn = (navigator as NavigatorWithConnection).connection;
     if (!conn?.addEventListener) return;
     const onChange = () => {
-      strainRef.current = 0;
       freezesRef.current = null;
-      setAutoLevel(onMobileData() ? 2 : guest ? 1 : 0);
+      setAuto(startAuto(onMobileData() ? 2 : guest ? 1 : 0, LEVELS.length - 1, Date.now(), PROGRAM_AUTO));
     };
     conn.addEventListener("change", onChange);
     return () => conn.removeEventListener?.("change", onChange);
@@ -751,7 +826,11 @@ export function LiveRoomView({
   // What my camera sends (fork): a profile, or Auto, which starts at
   // Standard and steps down when my upload can't keep up.
   const [cameraChoice, setCameraChoice] = React.useState<CameraChoice>(() => savedChoice());
-  const [autoProfile, setAutoProfile] = React.useState<CameraProfileId>(DEFAULT_PROFILE);
+  // My camera's Auto: Standard down to Economy and back (lib/live-auto).
+  // Started at time 0: at the start it's at its ceiling, so only stepping
+  // down can happen, and that needs no clock.
+  const [camAuto, setCamAuto] = React.useState<AutoState>(() => startAuto(0, AUTO_LADDER.length - 1, 0, CAMERA_AUTO));
+  const autoProfile: CameraProfileId = AUTO_LADDER[camAuto.level] ?? DEFAULT_PROFILE;
   const cameraChoiceRef = React.useRef(cameraChoice);
   React.useEffect(() => {
     cameraChoiceRef.current = cameraChoice;
@@ -791,7 +870,22 @@ export function LiveRoomView({
   const [joining, setJoining] = React.useState(false);
   const sessionRef = React.useRef<LiveSession | null>(null);
   const previewRef = React.useRef<HTMLVideoElement>(null);
-  const iceServers = React.useMemo(() => room?.ice_servers ?? [], [room]);
+  // Kept the same while the servers are: renewed credentials bring a new
+  // room object with the same relay servers, and nothing should restart.
+  const iceKey = JSON.stringify(room?.ice_servers ?? []);
+  const iceServers = React.useMemo<RTCIceServer[]>(() => JSON.parse(iceKey), [iceKey]);
+  const roomCreds = React.useRef({ token: room?.token ?? "", iceServers });
+  const onRenewRef = React.useRef(onRenew);
+  const publishKick = React.useRef<() => void>(() => {});
+  React.useEffect(() => {
+    roomCreds.current = { token: room?.token ?? "", iceServers };
+    onRenewRef.current = onRenew;
+  });
+  // Fresh credentials while my camera waits to retry: try now.
+  const roomToken = room?.token;
+  React.useEffect(() => {
+    publishKick.current();
+  }, [roomToken]);
 
   // Sending my camera keeps itself going (fork): a dropped connection is
   // sent again, same camera and microphone (no permission asked again),
@@ -865,7 +959,10 @@ export function LiveRoomView({
     const run = async (): Promise<void> => {
       if (!live()) return;
       try {
-        const session = await publish(room.my_cam, room.token, iceServers, media, guest, relay, {
+        // The latest credentials (renewed in a long session), not this
+        // render's.
+        const { token, iceServers: ice } = roomCreds.current;
+        const session = await publish(room.my_cam, token, ice, media, guest, relay, {
           signal: ctl.signal,
         });
         if (!live()) {
@@ -899,6 +996,7 @@ export function LiveRoomView({
       } catch (err) {
         if (!live() || (isCancelled(err) && ctl.signal.aborted)) return;
         // Refused: no point pressing (access ended or a new token is coming).
+        if (err instanceof LiveError && err.kind === "auth") onRenewRef.current?.();
         later(err instanceof LiveError && err.kind === "auth" ? 30_000 : undefined);
       }
     };
@@ -914,7 +1012,9 @@ export function LiveRoomView({
     };
     window.addEventListener("online", now);
     document.addEventListener("visibilitychange", onVisible);
+    publishKick.current = now;
     stopSending.current = () => {
+      publishKick.current = () => {};
       ctl.abort();
       clearTimeout(timer);
       clearTimeout(grace);
@@ -1079,11 +1179,10 @@ export function LiveRoomView({
 
   // Once a second while my camera is on: what's actually going out (for
   // Room Health), and for Auto, whether to step down because my upload
-  // can't keep up (lib/live-camera strainStep). Up again is left to
-  // choosing it, or the next visit.
+  // can't keep up, or back up after a calm spell with room to spare
+  // (lib/live-auto, lib/live-camera sendStrained).
   React.useEffect(() => {
     if (!camera || !hasVideo) return;
-    let strain = 0;
     let prev: SendTotals = {};
     let pcSeen: RTCPeerConnection | null = null;
     const timer = setInterval(async () => {
@@ -1092,7 +1191,6 @@ export function LiveRoomView({
       if (pc !== pcSeen) {
         pcSeen = pc;
         prev = {};
-        strain = 0;
       }
       const { totals, sample } = readSend(await pc.getStats(), prev);
       prev = totals;
@@ -1107,9 +1205,14 @@ export function LiveRoomView({
         lossPct: sample.lossPct,
       });
       if (cameraChoiceRef.current !== "auto") return;
-      const step = strainStep(strain, sample, p);
-      strain = step.strain;
-      if (step.stepDown) setAutoProfile((cur) => nextDown(cur) ?? cur);
+      const at = Date.now();
+      const strained = sendStrained(sample, p);
+      setCamAuto((cur) => {
+        // Up only when the connection plainly has room for the level above.
+        const above = CAMERA_PROFILES[AUTO_LADDER[Math.max(0, cur.level - 1)]].video;
+        const roomForUp = sample.available === null || !above || sample.available >= above.maxBitrate * 1.2;
+        return autoStep(cur, { strained, roomForUp }, at, CAMERA_AUTO);
+      });
     }, 1000);
     return () => clearInterval(timer);
   }, [camera, hasVideo]);
@@ -1206,6 +1309,7 @@ export function LiveRoomView({
               key={program.path}
               path={`/${program.path}${programSuffix}`}
               token={room.token}
+              onAuthError={onRenew}
               iceServers={iceServers}
               muted={!soundOn || programMuted}
               tokenInQuery={guest}
@@ -1279,12 +1383,11 @@ export function LiveRoomView({
                 value={quality}
                 onChange={(e) => {
                   setQuality(e.target.value as Quality);
-                  setAutoLevel(onMobileData() ? 2 : guest ? 1 : 0);
-                  strainRef.current = 0;
+                  setAuto(startAuto(onMobileData() ? 2 : guest ? 1 : 0, LEVELS.length - 1, Date.now(), PROGRAM_AUTO));
                   freezesRef.current = null;
                 }}
                 aria-label="Picture quality"
-                title="Auto picks a lighter picture on mobile data, and steps down when the connection can't keep up"
+                title="Auto picks a lighter picture on mobile data, steps down when the connection can't keep up, and back up once it has been calm for a while"
                 className="rounded-full bg-black/60 px-2 py-1 text-[11px] text-white hover:bg-black/80 focus:outline-none"
               >
                 <option value="auto">{quality === "auto" ? `Auto · ${LABEL[autoLevel]}` : "Auto"}</option>
@@ -1407,7 +1510,7 @@ export function LiveRoomView({
                     const c = e.target.value as CameraChoice;
                     setCameraChoice(c);
                     saveChoice(c);
-                    setAutoProfile(DEFAULT_PROFILE);
+                    setCamAuto(startAuto(0, AUTO_LADDER.length - 1, Date.now(), CAMERA_AUTO));
                   }}
                   aria-label="What my camera sends"
                   title={profile.hint}
@@ -1505,6 +1608,8 @@ export function LiveRoomView({
                     <LiveVideo
                       path={`/${cam.path}`}
                       token={room.token}
+                      onAuthError={onRenew}
+              onAuthError={onRenew}
                       iceServers={iceServers}
                       muted={!soundOn}
                       tokenInQuery={guest}
