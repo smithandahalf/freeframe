@@ -1,38 +1,47 @@
 """How much of the home upload the Live Room may use (fork), learned from
-what the room itself carries, with no speed tests.
+what the rooms themselves carry, with no speed tests.
 
-The home upload isn't one number: it moves (20 to 35 Mbps on one cable
-line, more or less in the evening). The room starts from a cautious figure
-(LIVE_UPLOAD_KBPS, 20,000) and moves from there on evidence:
+The home upload isn't one number (20 to 35 Mbps on one cable line, less in
+the evening). The rooms start from a cautious figure (LIVE_UPLOAD_KBPS,
+20,000) and move on evidence, one figure for the whole home upload, from
+every active room's viewers together:
 
-* Down, at once, on shared congestion: several people outside the home
-  network in trouble together while the room is sending a lot. Then the
-  estimate drops to a little under what was getting through, below the
-  starting figure if need be, and holds there a while.
-* Not down when it isn't the upload: one person in trouble is their own
-  network; people on the home network in trouble too means the source
-  (OBS, the encoder, the NAS), which the home upload doesn't carry.
-* Up, carefully, only when the room is asking for more than the estimate
-  allows (an upgrade refused for room, or use near the ceiling) after a
-  clean minute: one bounded step (about 10%) on probation. It stands only
-  once the room has carried the extra load cleanly for the probation
-  period; trouble on probation puts it straight back, and the next try
-  waits twice as long. Never above LIVE_UPLOAD_MAX_KBPS (35,000).
-* Back toward the starting figure, a step at a time, after a congestion
-  drop, once things have been calm.
+* Confirmed capacity only rises on demonstrated traffic. When the rooms
+  want more than the figure allows (an upgrade refused for room) after a
+  clean minute, a probe allows a bounded amount more, sized for the upgrade
+  that was refused (a quality step is a jump, not a trickle), at most 30%
+  over the confirmed figure. The higher figure is learned only once the
+  extra traffic has actually been carried, cleanly, for a minute of fresh
+  observations; what's learned is what was carried, not what was allowed.
+  If the extra never comes, or the probe is interrupted (a gap in reports,
+  an empty room, a night), it lapses and nothing is learned.
+* A probe fails, and is undone at once, on congestion judged against the
+  confirmed figure, or on anyone outside the home in trouble while the
+  extra traffic is in flight. Trouble with no extra in flight isn't the
+  probe's fault, but it starts the probe's count again: a run of trouble
+  followed by one good sample confirms nothing.
+* Down, at once, on shared congestion: several people (not windows: one
+  person's two windows are one piece of evidence) outside the home network
+  in trouble together, or the only person outside in trouble while the
+  rooms send a good part of the figure. It drops so that the rooms plan a
+  little under what was getting through, below the start if need be, holds,
+  and climbs back a step at a time on calm.
+* Not the upload: one person in trouble among several is their own
+  network; people on the home network in trouble too means the source.
+* Calm is counted in fresh, consecutive observations, never in wall time.
 
-A host can fix the figure by hand; the estimate then stands aside.
-
-Pure functions over a plain dict, so the rules can be tested without
-Redis; the router keeps the state in Redis, one step at a time.
+Pure functions over plain dicts; the router keeps the state in Redis.
 """
 
 from __future__ import annotations
 
 import math
 
-STEP_UP = 0.10  # a probe raises the estimate by this much
-PROBE_S = 90  # how long the extra must be carried cleanly to stand
+CEILING = 0.85  # the rooms plan to this share of the figure
+PROBE_MAX_OVER = 0.30  # a probe allows at most this much over confirmed
+PROBE_MIN_STEP = 0.10
+CARRY_S = 60  # extra traffic carried cleanly this long (observed) to learn
+PROBE_MAX_S = 180  # observed time a probe waits for the extra to come
 CLEAN_BEFORE_PROBE_S = 60
 BACKOFF_BASE_S = 120
 BACKOFF_MAX_S = 30 * 60
@@ -40,139 +49,272 @@ RECOVER_STEP_KBPS = 1_000
 RECOVER_EVERY_S = 30
 DROP_EVERY_S = 10  # at most one drop per 10 s: the load needs time to fall
 FLOOR_KBPS = 4_000
-# Use of the 85% ceiling counted as "near it" (asking for more).
-NEAR_CEILING = 0.8
+GAP_S = 10  # observations further apart than this aren't consecutive
+FRESH_S = 10  # a session's report older than this says nothing about now
+NEAR = 0.9  # use within 90% of the ceiling counts as wanting more
+SINGLE_VIEWER_SHARE = 0.7
 
 
 def fresh(start: int) -> dict:
     return {
-        "kbps": start,
+        "confirmed": start,
         "why": "start",
-        "probe_from": None,
-        "probe_until": 0.0,
-        "clean_since": None,
+        "probe": None,
+        "clean_s": 0.0,
+        "last_at": None,
         "hold_until": 0.0,
         "backoff_s": BACKOFF_BASE_S,
         "last_drop": None,
     }
 
 
+def upgrade_old(state: dict, start: int) -> dict:
+    """A state saved by the first version ({kbps, ...}): start over,
+    nothing in progress and nothing learned from it."""
+    return state if "confirmed" in state else fresh(start)
+
+
+def budget(state: dict) -> float:
+    """What the rooms plan with now: a probe's provisional figure while one
+    runs, otherwise the confirmed one."""
+    p = state.get("probe")
+    return float(p["to"]) if p else float(state["confirmed"])
+
+
 def trouble(h: dict) -> bool:
-    """A session in trouble: loss over 3%, or its player strained."""
+    """A window in trouble: loss over 3%, or its player strained."""
     return bool(h.get("strained")) or float(h.get("loss", 0) or 0) > 3
 
 
-def observe(sessions: list[dict]) -> dict:
-    """What the sessions say this moment: {used, remote, remote_trouble,
-    lan, lan_trouble}. Unknown network counts as outside."""
+def observe(sessions: list[dict], now: float) -> dict:
+    """What the sessions say: {used, people, people_trouble, lan_people,
+    lan_trouble, fresh}. used counts every window outside the home (each
+    one's traffic is real); evidence of trouble is by person, from fresh
+    reports only. Unknown network counts as outside."""
     used = 0.0
-    remote = remote_trouble = lan = lan_trouble = 0
+    out_people: dict = {}
+    lan_people: dict = {}
+    any_fresh = False
     for s in sessions:
         h = s.get("h") or {}
+        is_fresh = now - float(s.get("at", now)) <= FRESH_S
+        any_fresh = any_fresh or is_fresh
+        who = s.get("who") or s.get("device")
         if h.get("lan"):
-            lan += 1
-            lan_trouble += trouble(h)
+            if is_fresh:
+                lan_people[who] = lan_people.get(who, False) or trouble(h)
             continue
-        remote += 1
-        remote_trouble += trouble(h)
         used += float(h.get("down", 0) or 0)
-    return {"used": used, "remote": remote, "remote_trouble": remote_trouble, "lan": lan, "lan_trouble": lan_trouble}
+        if is_fresh:
+            out_people[who] = out_people.get(who, False) or trouble(h)
+    return {
+        "used": used,
+        "people": len(out_people),
+        "people_trouble": sum(out_people.values()),
+        "lan_people": len(lan_people),
+        "lan_trouble": sum(lan_people.values()),
+        "fresh": any_fresh,
+    }
 
 
 def congested(obs: dict, kbps: float) -> bool:
-    """Shared congestion on the home upload (not one person's network, not
-    the source)."""
-    remote, bad = obs["remote"], obs["remote_trouble"]
+    """Shared congestion on the home upload, judged against kbps (not one
+    person's network, not the source)."""
+    people, bad = obs["people"], obs["people_trouble"]
     if bad == 0:
         return False
     # The home network in trouble too: the source, not the upload.
-    if obs["lan"] and obs["lan_trouble"] * 2 >= obs["lan"]:
+    if obs["lan_people"] and obs["lan_trouble"] * 2 >= obs["lan_people"]:
         return False
-    if remote >= 2:
-        return bad >= max(2, math.ceil(remote / 2))
-    # One person outside: only when the room is sending near the estimate.
-    return obs["used"] >= 0.7 * kbps
+    if people >= 2:
+        return bad >= max(2, math.ceil(people / 2))
+    # One person outside (a director's one-to-one): when the rooms send a
+    # good part of the figure.
+    return obs["used"] >= SINGLE_VIEWER_SHARE * kbps
 
 
-def step(state: dict, obs: dict, now: float, start: int, top: int, wanting: bool) -> dict:
-    """The next estimate. wanting: an upgrade was refused for room lately."""
-    s = dict(state)
-    kbps = float(s["kbps"])
-    if obs["remote"] == 0:
-        # Nobody outside: nothing to learn from; calm isn't evidence.
-        s["clean_since"] = None
+def severe(obs: dict, kbps: float) -> bool:
+    """Congestion bad enough that everything sheds at once: most people
+    outside in trouble, or the rooms over the figure itself while congested."""
+    if not congested(obs, kbps):
+        return False
+    return obs["people_trouble"] * 4 >= obs["people"] * 3 or obs["used"] > kbps
+
+
+def _why_settled(s: dict, start: int) -> str:
+    c = s["confirmed"]
+    return "learned" if c > start else ("start" if c == start else "recovering")
+
+
+def _lapse(s: dict, start: int) -> None:
+    """A probe ends without learning anything."""
+    s["probe"] = None
+    s["why"] = _why_settled(s, start)
+
+
+def _fail(s: dict, now: float) -> None:
+    s["probe"] = None
+    s["hold_until"] = now + s["backoff_s"]
+    s["backoff_s"] = min(BACKOFF_MAX_S, s["backoff_s"] * 2)
+    s["clean_s"] = 0.0
+    s["last_drop"] = now
+    s["why"] = "congested"
+
+
+def _round_down(k: float) -> int:
+    return int(k // 500 * 500)
+
+
+def _round_up(k: float) -> int:
+    return int(math.ceil(k / 500) * 500)
+
+
+def step(state: dict, obs: dict, now: float, start: int, top: int, want_kbps: float | None) -> dict:
+    """The next state, from one observation. want_kbps: the cost of an
+    upgrade refused for room lately (None: none)."""
+    s = dict(upgrade_old(state, start))
+    if s.get("probe"):
+        s["probe"] = dict(s["probe"])
+    last = s.get("last_at")
+    gap = last is None or now - last > GAP_S
+    dt = 0.0 if gap else max(0.0, now - last)
+    s["last_at"] = now
+
+    if obs["people"] == 0 or not obs["fresh"]:
+        # Nobody outside, or nothing fresh: no evidence; calm doesn't carry over.
+        s["clean_s"] = 0.0
+        if s.get("probe"):
+            _lapse(s, start)
+        return s
+    if gap:
+        # A break in the reports (a restart, a night): counting starts over.
+        s["clean_s"] = 0.0
+        if s.get("probe"):
+            _lapse(s, start)
+            return s
+
+    conf = float(s["confirmed"])
+    p = s.get("probe")
+    if p:
+        extra_in_flight = obs["used"] >= p["base_used"] + p["min_extra"] / 2
+        if congested(obs, conf) or (obs["people_trouble"] and extra_in_flight):
+            _fail(s, now)
+            return s
+        if obs["people_trouble"]:
+            # Trouble, but not the probe's doing: its count starts again.
+            p["healthy_s"] = 0.0
+            p["extra_s"] = 0.0
+            p["carried"] = None
+            return s
+        p["healthy_s"] += dt
+        if obs["used"] >= p["base_used"] + p["min_extra"]:
+            p["extra_s"] += dt
+            p["carried"] = obs["used"] if p["carried"] is None else min(p["carried"], obs["used"])
+        else:
+            p["extra_s"] = 0.0
+            p["carried"] = None
+        if p["extra_s"] >= CARRY_S and p["carried"] is not None:
+            learned = min(float(p["to"]), _round_down(p["carried"] / CEILING))
+            s["probe"] = None
+            s["clean_s"] = 0.0
+            if learned > conf:
+                s["confirmed"] = learned
+                s["backoff_s"] = max(BACKOFF_BASE_S, s["backoff_s"] / 2)
+            s["why"] = _why_settled(s, start)
+            return s
+        if p["healthy_s"] >= PROBE_MAX_S:
+            # The extra never came: nothing learned; don't ask again at once.
+            _lapse(s, start)
+            s["hold_until"] = now + BACKOFF_BASE_S
         return s
 
-    if congested(obs, kbps):
-        s["clean_since"] = None
-        if s.get("probe_from") is not None:
-            # The probe was too much: straight back, and wait longer next time.
-            s["kbps"] = s["probe_from"]
-            s["probe_from"] = None
-            s["hold_until"] = now + s["backoff_s"]
-            s["backoff_s"] = min(BACKOFF_MAX_S, s["backoff_s"] * 2)
-            s["why"] = "congested"
-            s["last_drop"] = now
-            return s
+    if congested(obs, conf):
+        s["clean_s"] = 0.0
         if s.get("last_drop") is not None and now - s["last_drop"] < DROP_EVERY_S:
             return s
-        # Planning (85% of it) a little under what was getting through, below
-        # the start if need be.
-        target = max(FLOOR_KBPS, min(kbps, obs["used"] * 0.9 / 0.85)) if obs["used"] > 0 else kbps
-        if target < kbps:
-            s["kbps"] = round(target / 500) * 500
+        # Planning (85% of it) a little under what was getting through,
+        # below the start if need be.
+        target = max(FLOOR_KBPS, min(conf, obs["used"] * 0.9 / CEILING)) if obs["used"] > 0 else conf
+        if target < conf:
+            s["confirmed"] = _round_down(target)
             s["why"] = "congested"
         s["hold_until"] = now + s["backoff_s"]
         s["last_drop"] = now
         return s
 
-    if obs["remote_trouble"]:
+    if obs["people_trouble"]:
         # One person's own trouble: not calm, not congestion.
-        s["clean_since"] = None
-        return s
-
-    clean_since = s.get("clean_since")
-    if clean_since is None:
-        s["clean_since"] = clean_since = now
-    clean_for = now - clean_since
-
-    if s.get("probe_from") is not None:
-        if now >= s["probe_until"]:
-            # Carried cleanly: it stands.
-            s["probe_from"] = None
-            s["why"] = "learned"
-            s["backoff_s"] = max(BACKOFF_BASE_S, s["backoff_s"] / 2)
-            # Another clean minute before the next step.
-            s["clean_since"] = now
+        s["clean_s"] = 0.0
         return s
 
     if now < s.get("hold_until", 0):
         # Holding after a drop: calm only counts from the end of the hold.
-        s["clean_since"] = now
+        s["clean_s"] = 0.0
+        return s
+    s["clean_s"] = s.get("clean_s", 0.0) + dt
+
+    if conf < start:
+        if s["clean_s"] >= RECOVER_EVERY_S:
+            s["confirmed"] = min(start, conf + RECOVER_STEP_KBPS)
+            s["clean_s"] = 0.0
+            s["why"] = "recovering" if s["confirmed"] < start else "start"
         return s
 
-    # Back toward the start after a congestion drop.
-    if kbps < start:
-        if clean_for >= RECOVER_EVERY_S:
-            s["kbps"] = min(start, kbps + RECOVER_STEP_KBPS)
-            s["clean_since"] = now
-            s["why"] = "recovering" if s["kbps"] < start else "start"
-        return s
-
-    near = obs["used"] >= NEAR_CEILING * 0.85 * kbps
-    if (wanting or near) and clean_for >= CLEAN_BEFORE_PROBE_S and kbps < top:
-        s["probe_from"] = kbps
-        s["kbps"] = min(top, round(kbps * (1 + STEP_UP) / 500) * 500)
-        s["probe_until"] = now + PROBE_S
-        s["why"] = "probing"
+    near = obs["used"] >= NEAR * CEILING * conf
+    if (want_kbps or near) and s["clean_s"] >= CLEAN_BEFORE_PROBE_S and conf < top:
+        # Room for the upgrade that was refused (a whole quality step), at
+        # least a 10% step, at most 30% over confirmed, never past the top.
+        need = (obs["used"] + 1.2 * (want_kbps or 0)) / CEILING
+        to = _round_down(min(float(top), conf * (1 + PROBE_MAX_OVER), max(conf * (1 + PROBE_MIN_STEP), _round_up(need))))
+        if to > conf:
+            s["probe"] = {
+                "to": to,
+                "base_used": obs["used"],
+                "min_extra": max(1_000.0, 0.05 * conf),
+                "healthy_s": 0.0,
+                "extra_s": 0.0,
+                "carried": None,
+                "since": now,
+            }
+            s["why"] = "probing"
+            s["clean_s"] = 0.0
     return s
 
 
-def squeeze(obs: dict, kbps: float, now_congested: bool) -> int:
-    """What to shed first: 0 nothing; 1 webcams (over the ceiling); 2 the
-    program too (over the estimate itself, or congested now). Sound never."""
-    if now_congested or obs["used"] > kbps:
-        return 2
-    if obs["used"] > 0.85 * kbps:
-        return 1
-    return 0
+SHED_EVERY_S = 10  # one shedding step, then time for the numbers to show it
+SHED_REPEAT_S = 60  # the same window isn't picked again this soon
+
+
+def choose_shed(sessions: list[dict], obs: dict, kbps: float, now: float, prev: dict | None, recent: dict) -> dict | None:
+    """Over the ceiling: the next single thing to shed, or None. Webcams
+    first (the one costing the home upload most: what it sends times the
+    people outside who watch it), then one program feed outside the home
+    (the heaviest). One step every SHED_EVERY_S, reassessed each time.
+    Sound is never asked to shed. recent: {device: when last picked}."""
+    if obs["used"] <= CEILING * kbps:
+        return None
+    if prev and now - float(prev.get("at", 0)) < SHED_EVERY_S:
+        return None
+    outside = [s for s in sessions if not (s.get("h") or {}).get("lan")]
+    cams = []
+    for s in sessions:
+        h = s.get("h") or {}
+        if h.get("cam_profile") not in ("high", "standard") or not h.get("up"):
+            continue
+        if now - recent.get(s["device"], -1e9) < SHED_REPEAT_S:
+            continue
+        watchers = sum(1 for o in outside if o.get("who") != s.get("who") and not (o.get("h") or {}).get("cams_off"))
+        if watchers:
+            cams.append((float(h["up"]) * watchers, s))
+    if cams:
+        s = max(cams, key=lambda c: c[0])[1]
+        return {"device": s["device"], "kind": "camera", "at": now, "id": int(now * 1000)}
+    progs = [
+        (float((s.get("h") or {}).get("down", 0) or 0), s)
+        for s in outside
+        if (s.get("h") or {}).get("level") in (0, 1) and now - recent.get(s["device"], -1e9) >= SHED_REPEAT_S
+    ]
+    if progs:
+        s = max(progs, key=lambda c: c[0])[1]
+        return {"device": s["device"], "kind": "program", "at": now, "id": int(now * 1000)}
+    return None

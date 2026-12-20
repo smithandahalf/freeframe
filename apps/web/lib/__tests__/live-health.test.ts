@@ -119,10 +119,12 @@ describe('why the room plans with the upload it does', () => {
   const est = (why: string, manual = false) => ({ why, start_kbps: 20_000, max_kbps: 35_000, manual }) as never
   it('says it plainly for each case', () => {
     expect(explainEstimate({ ...base, estimate: est('start') })).toMatch(/Starting at 20 Mbps.*up to 35 Mbps/)
-    expect(explainEstimate({ ...base, budget_kbps: 22_000, estimate: est('probing') })).toMatch(/Trying 22 Mbps/)
+    expect(explainEstimate({ ...base, budget_kbps: 22_000, estimate: est('probing') })).toMatch(/Allowing up to 22 Mbps.*kept only if/)
     expect(explainEstimate({ ...base, budget_kbps: 24_500, estimate: est('learned') })).toMatch(/24.5 Mbps/)
     expect(explainEstimate({ ...base, budget_kbps: 15_000, estimate: est('congested') })).toMatch(/Lowered to 15 Mbps/)
     expect(explainEstimate({ ...base, budget_kbps: 28_000, estimate: est('manual', true) })).toMatch(/Fixed by a host at 28 Mbps/)
+    // Two live rooms on one home upload: said so.
+    expect(explainEstimate({ ...base, rooms: 2, estimate: est('start') })).toMatch(/Shared by 2 live rooms\./)
     // An older server: just the figure.
     expect(explainEstimate(base)).toBe('Planning with 20 Mbps of upload.')
   })

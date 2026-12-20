@@ -45,7 +45,7 @@ import {
   type SendTotals,
 } from "@/lib/live-camera";
 import { CameraController, replaceMic } from "@/lib/live-camera-control";
-import { autoActivated, autoExpire, autoInterrupted, autoStep, autoWantsUp, CAMERA_AUTO, PROGRAM_AUTO, startAuto, type AutoState } from "@/lib/live-auto";
+import { autoActivated, autoExpire, autoInterrupted, autoShed, autoStep, autoWantsUp, CAMERA_AUTO, PROGRAM_AUTO, startAuto, type AutoState } from "@/lib/live-auto";
 import { describePerson, explainEstimate, extraForUp, kbps, LEVEL_NAME, roomAllowsUp, roomChecks, routeOf, type Health, type RoomChecks } from "@/lib/live-health";
 import { CAMERA_FLOW, flowStep, PROGRAM_FLOW, startFlow, STALL_REASON, type FlowSample } from "@/lib/live-watchdog";
 import { bufferCounters, intervalBufferMs, type BufferCounters } from "@/lib/live-stats";
@@ -782,6 +782,7 @@ export function LiveRoomView({
   const grant = React.useRef<{ kind: "program" | "camera"; level: number; until: number } | null>(null);
   const lastLoss = React.useRef<number | null>(null);
   const lastStrained = React.useRef(false);
+  const shedDone = React.useRef<number | null>(null);
   const steadySince = React.useRef<number | null>(null);
   const upgradeNow = poll?.upgrade;
   // Whether the server answers upgrades: unknown until a poll has answered
@@ -885,6 +886,13 @@ export function LiveRoomView({
       // older leaves it to Auto alone; until the server has answered, the
       // starting quality holds.
       const checks = checksRef.current;
+      // Picked to shed one step (after the webcams): once per ask.
+      const shed = pollRef.current?.shed;
+      if (shed?.kind === "program" && shed.id !== shedDone.current && selfRef.current.health?.lan !== true) {
+        shedDone.current = shed.id;
+        setAuto((cur) => autoShed(cur, at, PROGRAM_AUTO));
+        return;
+      }
       setAuto((cur) =>
         autoStep(cur, { strained: strained || squeezed, roomForUp: roomAllowsUp(checks, granted("program", cur.level - 1, at)) }, at, PROGRAM_AUTO),
       );
@@ -1468,8 +1476,15 @@ export function LiveRoomView({
       });
       if (cameraChoiceRef.current !== "auto") return;
       const at = Date.now();
-      // Over 85% of the home upload: webcams shed first (Room Health).
-      const strained = sendStrained(sample, p) || (pollRef.current?.room?.squeeze ?? 0) >= 1;
+      // Severe congestion on the home upload: everything sheds (Room Health).
+      const strained = sendStrained(sample, p) || (pollRef.current?.room?.squeeze ?? 0) >= 2;
+      // Picked to shed one step (webcams first): once per ask.
+      const shed = pollRef.current?.shed;
+      if (shed?.kind === "camera" && shed.id !== shedDone.current) {
+        shedDone.current = shed.id;
+        setCamAuto((cur) => autoShed(cur, at, CAMERA_AUTO));
+        return;
+      }
       // The camera only asks the room once its own connection has shown room.
       camLocalRoom.current = roomForUp(sample, CAMERA_PROFILES.standard.video!.maxBitrate);
       setCamAuto((cur) => {
@@ -1679,7 +1694,7 @@ export function LiveRoomView({
               <p className="text-[11px] text-text-tertiary" data-testid="upload-why">{explainEstimate(poll.room)}</p>
               {setUpload && poll.room.estimate && (
                 <label className="flex items-center justify-between gap-2">
-                  <span>Home upload</span>
+                  <span>Home upload (all live rooms)</span>
                   <select
                     className="rounded border border-border bg-bg-tertiary px-1.5 py-0.5 text-text-primary"
                     value={poll.room.estimate.manual ? String(poll.room.budget_kbps) : "auto"}

@@ -3,6 +3,7 @@ import {
   autoActivated,
   autoExpire,
   autoInterrupted,
+  autoShed,
   autoStep,
   autoWantsUp,
   CAMERA_AUTO,
@@ -176,5 +177,17 @@ describe('Auto, both ways', () => {
     s = { ...s, admitting: false } // guests don't take the quick path
     s = run(s, 0, 100, false, cfg, half, true)
     expect(s.level).toBe(0)
+  })
+})
+
+describe('shedding one step when the room asks', () => {
+  it('goes one level down at once, never below the floor or mid-switch', () => {
+    const s = startAuto(0, 2, 0, cfg, () => 0)
+    const shed = autoShed(s, 1000, cfg, () => 0)
+    expect(shed.level).toBe(1)
+    // Mid-switch (the lighter feed still connecting): nothing more.
+    expect(autoShed(shed, 1500, cfg, () => 0)).toBe(shed)
+    const floor = startAuto(2, 2, 0, cfg, () => 0)
+    expect(autoShed(floor, 1000, cfg, () => 0)).toBe(floor)
   })
 })

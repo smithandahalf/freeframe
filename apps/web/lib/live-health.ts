@@ -50,8 +50,11 @@ export interface RoomUpload {
   /** Held by an upgrade turn in progress. */
   reserved_kbps?: number
   estimate?: UploadEstimate
-  /** What to shed first: 1 webcams (over 85%), 2 the program too. */
+  /** Severe congestion (2): everything sheds a step at once, sound never.
+   *  Otherwise the server asks one window at a time (PollExtras.shed). */
   squeeze?: 0 | 1 | 2
+  /** Live rooms sharing the home upload right now. */
+  rooms?: number
 }
 
 /** One plain line on why the room plans with this upload. */
@@ -59,11 +62,16 @@ export function explainEstimate(room: RoomUpload): string {
   const e = room.estimate
   const mbps = (k: number) => `${Math.round(k / 100) / 10} Mbps`
   if (!e) return `Planning with ${mbps(room.budget_kbps)} of upload.`
+  const shared = (room.rooms ?? 1) > 1 ? ` Shared by ${room.rooms} live rooms.` : ''
+  return explainWhy(e, room, mbps) + shared
+}
+
+function explainWhy(e: UploadEstimate, room: RoomUpload, mbps: (k: number) => string): string {
   switch (e.why) {
     case 'manual':
       return `Fixed by a host at ${mbps(room.budget_kbps)}.`
     case 'probing':
-      return `Trying ${mbps(room.budget_kbps)}: it stays if the next minute or so goes smoothly.`
+      return `Allowing up to ${mbps(room.budget_kbps)} for a moment: kept only if the extra is carried smoothly.`
     case 'learned':
       return `Learned from smooth viewing: ${mbps(room.budget_kbps)} (up to ${mbps(e.max_kbps)}).`
     case 'congested':

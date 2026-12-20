@@ -65,31 +65,48 @@ These figures are worked out from the code. The script above measures the real o
 
 ## The home upload estimate
 
-The room plans every upgrade against one figure for the home upload, kept
-under 85% of it. That figure is learned from the room itself, never from a
-speed test (`apps/api/services/live_upload.py`):
+Every live room on the server plans its upgrades against one figure for the
+home upload, kept under 85% of it, learned from the rooms themselves and
+never from a speed test (`apps/api/services/live_upload.py`):
 
 - **Start:** `LIVE_UPLOAD_KBPS` (20,000). **Most:** `LIVE_UPLOAD_MAX_KBPS` (35,000).
-- **Up** only while the room is asking for more than it allows (an upgrade
-  refused for room, or use near the ceiling) after a clean minute: one ~10%
-  step, on probation for 90 s. Carried cleanly, it stands; trouble on
-  probation puts it straight back and the next try waits twice as long
-  (2 minutes, up to 30).
-- **Down** at once on shared congestion: at least two people outside the
-  home network (and at least half of them) in trouble together, or the only
-  person outside in trouble while the room sends 70% of the figure or more.
-  The figure drops so that the room plans a little under what was getting
-  through, below the start if need be (never under 4,000), then holds, and
-  climbs back a step every 30 s of calm.
-- **Not the upload:** one person in trouble among several is their own
-  network. People on the home network in trouble as well means the source
-  (OBS, the encoder, the NAS), which the upload doesn't carry: no change.
-- **What goes first:** over 85% the webcams step down; over the figure, or
-  congested, the program steps down too (for viewers outside the home);
-  sound never. Coming back, the program first: a webcam upgrade waits while
-  anyone outside wants their program back up.
-- **By hand:** a host can fix the figure in Room Health (Home upload), or go
-  back to Auto. It's one figure for the whole home upload.
+- **One upload, every room:** traffic, the upgrade turn and the evidence
+  come from all active rooms together; the figure and a host's fixed figure
+  apply to all of them.
+- **Confirmed vs provisional:** when an upgrade is refused for room after a
+  clean minute, a probe allows enough more for that upgrade (a quality step
+  is a jump: HD is about 6.4 Mbps more), at least 10% and at most 30% over
+  the confirmed figure. The higher figure is confirmed only once at least
+  1 Mbps (or 5%) more traffic has actually been carried cleanly for a minute
+  of fresh observations, and what's confirmed is what was carried (divided
+  by 0.85), not what was allowed. If the extra never comes within three
+  minutes of observation, the probe lapses: nothing learned.
+- **Counted in observations, not time:** reports more than 10 s apart, an
+  empty room or stale reports end a probe and restart the calm count. A
+  stretch of trouble restarts a probe's count; one good sample confirms
+  nothing.
+- **A probe fails** on congestion judged against the confirmed figure (so a
+  one-to-one director session at 14 Mbps fails a probe that would otherwise
+  hide it), or on anyone outside in trouble while the extra is in flight:
+  straight back, and the next try waits twice as long (2 → 30 minutes).
+- **Down at once on shared congestion:** at least two people outside the
+  home (people, not windows: one person's two windows are one piece of
+  evidence), and at least half of them, in trouble together; or the only
+  person outside in trouble while the rooms send 70% of the figure or more.
+  Below the start if need be (never under 4,000), then holds, and climbs
+  back 1,000 per 30 s of observed calm.
+- **Not the upload:** one person in trouble among several; people at home
+  in trouble too (the source: OBS, the encoder, the NAS).
+- **Shedding, one step at a time:** over 85%, the server asks one thing to
+  step down and gives the measurements 10 s to show it before asking the
+  next: the webcam costing the upload most first, then the heaviest program
+  feed outside the home, never the same window again within a minute.
+  Severe congestion (most people outside in trouble, or over the figure
+  while congested) still steps everything down at once. Sound never sheds.
+  Coming back, the program first: a webcam upgrade waits while anyone
+  outside wants their program back up.
+- **By hand:** a host can fix the figure in Room Health (Home upload, all
+  live rooms), or go back to Auto.
 
 ## MediaMTX version
 
