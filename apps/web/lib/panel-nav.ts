@@ -14,8 +14,8 @@
  *    that started.
  *  - The item the keys last landed on (or a row clicked) is remembered, and
  *    stepping goes from it while the playhead is still where it left it:
- *    inside that item, and no further from where it landed than playing
- *    since would take it (never behind it). That's what tells apart items
+ *    inside that item and no other that started later, and no further from
+ *    where it landed than playing since would take it (never behind it). That's what tells apart items
  *    with identical starts, playing or paused. A playhead moved by hand (a
  *    scrub, a click on the bar, a frame step back) is somewhere else, so the
  *    keys go from where it now is.
@@ -78,7 +78,10 @@ export function navStep(
     const i = ordered.findIndex((it) => it.key === last.key)
     const ran = Math.max(0, now - last.at) / 1000 * Math.max(0, rate)
     const untouched = playhead >= last.time - tol && playhead <= last.time + ran + tol + SLACK_S
-    if (i >= 0 && untouched && inside(ordered[i])) ref = i
+    // And still the most specific item there: once the playhead is in an
+    // item that started later (played or moved into it), that one counts.
+    const latest = i >= 0 && !ordered.some((it) => inside(it) && it.start > ordered[i].start + 1e-9)
+    if (i >= 0 && untouched && inside(ordered[i]) && latest) ref = i
   }
   if (ref < 0) {
     // The item the playhead is in: of those it's in, the latest start; of

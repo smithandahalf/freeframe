@@ -164,3 +164,27 @@ test('short shots: scrubbed by hand from one into the next, the keys go from whe
   await expect.poll(() => shown(page)).toBe(208 + off)
   expect(await video.evaluate((v: HTMLVideoElement) => v.paused)).toBe(true)
 })
+
+test('scrubbed from a long cue into a shorter one inside it: the keys go from the shorter one', async ({ page }) => {
+  const video = await ready(page)
+  const off = await offset(page)
+  const scrub = (frame: number) =>
+    page.evaluate((t) => (window as unknown as { __scrub: (t: number) => void }).__scrub(t), mid(frame))
+  await scrub(150)
+  await video.focus()
+  await page.keyboard.press('ArrowDown')
+  await expect(lit(page)).toHaveText('c5')
+  await expect.poll(() => shown(page)).toBe(160 + off)
+  // Into c6 (180–190, inside c5) by hand, paused: down is what follows c6.
+  await scrub(182)
+  await expect.poll(() => shown(page)).toBe(182 + off)
+  await page.keyboard.press('ArrowDown')
+  await expect(lit(page)).toHaveText('s1')
+  await expect.poll(() => shown(page)).toBe(200 + off)
+  // Back into c6 by hand: up is c5, the one before c6.
+  await scrub(183)
+  await expect.poll(() => shown(page)).toBe(183 + off)
+  await page.keyboard.press('ArrowUp')
+  await expect(lit(page)).toHaveText('c5')
+  await expect.poll(() => shown(page)).toBe(160 + off)
+})

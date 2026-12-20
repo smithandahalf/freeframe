@@ -132,6 +132,17 @@ describe('stepping through a panel', () => {
       expect(same[navStep(same, p, -1, { key: 'x2', time: p, at: 0 }, F, 60_000, 0)!].key).toBe('x1')
     })
 
+    it('scrubbed from a long item into a shorter one inside it, paused: steps go from the shorter one', () => {
+      const o = navOrder([item('long', 100, 200), item('short', 150, 154), item('after', 220, 230), item('before', 40, 50)])
+      const onLong: NavMark = { key: 'long', time: landAt(o[1]), at: 0 }
+      const inShort = at(151) + F / 2
+      // Paused (rate 0): the playhead didn't play there, it was moved.
+      expect(o[navStep(o, inShort, 1, onLong, F, 2000, 0)!].key).toBe('after')
+      expect(o[navStep(o, inShort, -1, onLong, F, 2000, 0)!].key).toBe('long')
+      // Played there at 1× (2.1 s later): the same, it's in the shorter one.
+      expect(o[navStep(o, inShort, 1, onLong, F, 2100, 1)!].key).toBe('after')
+    })
+
     it('a frame stepped back by hand is a move: it goes from where it is', () => {
       // On B (landed), one frame back is A's last frame.
       const landedB = landAt(shots[1])

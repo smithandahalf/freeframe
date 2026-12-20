@@ -9,7 +9,7 @@ import { AudioPlayer } from '@/components/review/audio-player'
 import { MobileCommentSheet, PEEK_PX, type SheetState } from '@/components/review/mobile-comment-sheet'
 import { useMediaQuery } from '@/hooks/use-media-query'
 import { useLandscapeLayout } from '@/hooks/use-landscape-layout'
-import { useMediaTransport } from '@/hooks/use-media-transport'
+import { findMediaElement, useMediaTransport } from '@/hooks/use-media-transport'
 import { ImageViewer } from '@/components/review/image-viewer'
 import { AnnotationCanvas } from '@/components/review/annotation-canvas'
 import { AnnotationOverlay } from '@/components/review/annotation-overlay'
@@ -395,6 +395,14 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
   const registerPanelNav = useCallback((nav: PanelNav | null) => {
     panelNav.current = nav
   }, [])
+  // The viewer's media element, for the panels' ↑ / ↓ (play state, rate, seeks).
+  const panelMedia = useCallback(
+    () => {
+      const root = reviewRootRef.current?.querySelector<HTMLElement>('[data-review-media]')
+      return root ? findMediaElement(root) : null
+    },
+    [],
+  )
   // The tab whose panel is showing: a closed sidebar, or a tab whose panel
   // this file hasn't got (it shows Fields), counts as files.
   const kind = asset?.asset_type
@@ -1038,7 +1046,7 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
         ? cuesBody
         : fieldsBody
   // Panels register how ↑ / ↓ step through them (fork).
-  const sidePanel = <PanelNavProvider register={registerPanelNav}>{sidePanelBody}</PanelNavProvider>
+  const sidePanel = <PanelNavProvider register={registerPanelNav} media={panelMedia}>{sidePanelBody}</PanelNavProvider>
 
 
   return (
@@ -1253,6 +1261,7 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
         {/* Left: viewer column */}
         <div
           ref={mediaRootRef}
+          data-review-media=
           className="flex-1 flex flex-col bg-bg-primary overflow-hidden min-w-0"
         >
           {/* What a New Version is waiting for, over the media and not over the

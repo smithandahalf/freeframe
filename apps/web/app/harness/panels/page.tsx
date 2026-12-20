@@ -49,6 +49,7 @@ function Harness() {
   const register = React.useCallback((nav: PanelNav | null) => {
     slot.current = nav
   }, [])
+  const media = React.useCallback(() => document.querySelector<HTMLVideoElement>('[data-testid="video"]'), [])
   React.useEffect(() => {
     function onKey(e: KeyboardEvent) {
       const act = reviewArrow(e, { tab, compare: false })
@@ -74,7 +75,7 @@ function Harness() {
         ))}
         <input data-testid="search" placeholder="Search" className="border border-border px-2" />
       </div>
-      <PanelNavProvider register={register}>{tab === 'cues' && <Cues />}</PanelNavProvider>
+      <PanelNavProvider register={register} media={media}>{tab === 'cues' && <Cues />}</PanelNavProvider>
     </div>
   )
 }
