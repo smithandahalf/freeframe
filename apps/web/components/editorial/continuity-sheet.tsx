@@ -20,6 +20,9 @@ import { api, ApiError } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { VfxThumb } from '@/components/editorial/vfx-thumb'
 import { StageGrip, useStageHeight } from '@/lib/stage-height'
+import { BackToPlayhead } from '@/components/editorial/back-to-playhead'
+import { followingPlayhead } from '@/lib/playhead'
+import { revealIn, useHandsOn } from '@/lib/scroll-follow'
 import { MarkPlayer, type MarkPlayerHandle } from '@/components/editorial/mark-player'
 import { useCollab } from '@/lib/collab'
 import { cn } from '@/lib/utils'
@@ -295,6 +298,22 @@ export function ContinuitySheet({
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
+  const [liveScene, setLiveScene] = React.useState<string | null>(null)
+  const sceneListRef = React.useRef<HTMLDivElement>(null)
+  const sceneHandsOn = useHandsOn(sceneListRef)
+  // The scene at the playhead (fork): marked, kept in view while following.
+  const followScene = (t: number) => {
+    const here = byTime(rows).find((r) => r.start <= t + 1e-4 && t < r.end)?.id ?? null
+    if (here === liveScene) return
+    setLiveScene(here)
+    if (here && followingPlayhead() && !sceneHandsOn())
+      requestAnimationFrame(() => revealIn(sceneListRef.current, document.getElementById(`crow-${here}`)))
+  }
+  const followSceneRef = React.useRef(followScene)
+  React.useEffect(() => {
+    followSceneRef.current = followScene
+  })
+
   const exportCsv = () => {
     if (!sheet) return
     const q = (v: string) => `"${v.replace(/"/g, '""')}"`
@@ -387,6 +406,7 @@ export function ContinuitySheet({
         <div ref={stageRef} className="mt-3 shrink-0 print:hidden">
           <MarkPlayer
             ref={playerRef}
+            onTime={(t) => followSceneRef.current(t)}
             stageHeight={stageH}
             assetId={assetId}
             versionId={sheet.version_id}
@@ -443,7 +463,7 @@ export function ContinuitySheet({
       )}
 
       {rows.length > 0 && (
-        <div className="ff-dock-room mt-3 min-h-0 flex-1 overflow-auto overscroll-contain rounded-lg border border-border max-lg:min-h-[70dvh] print:overflow-visible">
+        <div ref={sceneListRef} className="ff-dock-room mt-3 min-h-0 flex-1 overflow-auto overscroll-contain rounded-lg border border-border max-lg:min-h-[70dvh] print:overflow-visible">
           <table className="w-full min-w-[1250px] border-collapse text-sm">
             <thead className="sticky top-0 z-10 bg-bg-secondary text-left text-[11px] uppercase tracking-wide text-text-tertiary">
               <tr>
@@ -501,7 +521,7 @@ export function ContinuitySheet({
                         if (dragId) reorder(dragId, r.id)
                         setDragId(null)
                       }}
-                      className={cn('cursor-default border-t border-border align-top', picked.includes(r.id) ? 'bg-accent-muted' : 'hover:bg-bg-hover', dragId === r.id && 'opacity-50')}
+                      className={cn('cursor-default border-t border-border align-top', picked.includes(r.id) ? 'bg-accent-muted' : 'hover:bg-bg-hover', dragId === r.id && 'opacity-50', liveScene === r.id && 'shadow-[inset_2px_0_0_var(--accent)]')}
                     >
                       <td className="px-1 py-2 print:hidden">
                         {canEdit && (
@@ -720,6 +740,7 @@ export function ContinuitySheet({
               })}
             </tbody>
           </table>
+          <BackToPlayhead listRef={sceneListRef} selector={liveScene ? `#crow-${liveScene}` : null} />
         </div>
       )}
       {sheet.has.scripts && (

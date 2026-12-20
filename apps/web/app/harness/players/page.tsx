@@ -20,6 +20,10 @@ export default function PlayerHarness() {
 function Harness() {
   const [look, setLook] = React.useState(false)
   const mark = React.useRef<MarkPlayerHandle>(null)
+  const framesRef = React.useRef<MarkPlayerHandle>(null)
+  React.useEffect(() => {
+    ;(window as unknown as { __frames?: () => MarkPlayerHandle | null }).__frames = () => framesRef.current
+  }, [])
   const [state, setState] = React.useState({ t: 0, paused: true })
   React.useEffect(() => {
     const id = window.setInterval(() => {
@@ -35,6 +39,7 @@ function Harness() {
       </button>
       <div data-testid="mark" className="mt-4 max-w-xl">
         <MarkPlayer
+          remember={false}
           ref={mark}
           assetId=""
           versionId={undefined}
@@ -49,6 +54,25 @@ function Harness() {
           onPick={() => {}}
         />
         <p data-testid="mark-state">{state.paused ? 'paused' : 'playing'} {state.t.toFixed(2)}</p>
+      </div>
+      {/* Universal playhead (fork): a 23.976 clip whose every frame shows its
+          own number in binary, remembered like a film's cut. */}
+      <div data-testid="frames" className="mt-4 max-w-xl">
+        <MarkPlayer
+          ref={framesRef}
+          remember
+          assetId="harness"
+          versionId="frames"
+          src="/harness/frames.m3u8"
+          fps={24000 / 1001}
+          tc={(t) => t.toFixed(3)}
+          marks={{ in: null, out: null }}
+          onMarks={() => {}}
+          noMarks
+          ranges={[]}
+          picked={null}
+          onPick={() => {}}
+        />
       </div>
       {look && (
         <ShotPreview

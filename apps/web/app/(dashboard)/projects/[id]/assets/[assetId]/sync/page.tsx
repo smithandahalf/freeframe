@@ -10,6 +10,8 @@
  * nudges the sync a frame either way for every tracker.
  */
 import { CutPicker, OlderCutBanner } from '@/components/editorial/cut-history'
+import { followingPlayhead } from '@/lib/playhead'
+import { BackToPlayhead } from '@/components/editorial/back-to-playhead'
 import { revealIn, useHandsOn } from '@/lib/scroll-follow'
 import { InfoTip } from '@/components/ui/info-tip'
 import { ShareAsLink } from '@/components/editorial/share-as-link'
@@ -225,7 +227,7 @@ function CutListView({ projectId, assetId, switcher }: { projectId: string; asse
       if (next !== null) {
         if (next >= shown) setShown(Math.ceil((next + 1) / PAGE) * PAGE)
         requestAnimationFrame(() => {
-          if (!handsOn()) revealIn(listRef.current, listRef.current?.querySelector(`[data-cut-row="${next}"]`))
+          if (followingPlayhead() && !handsOn()) revealIn(listRef.current, listRef.current?.querySelector(`[data-cut-row="${next}"]`))
         })
       }
     }
@@ -478,6 +480,13 @@ function CutListView({ projectId, assetId, switcher }: { projectId: string; asse
                 Show more ({(cuts.length - shown).toLocaleString()} left)
               </button>
             )}
+            <BackToPlayhead
+              listRef={listRef}
+              selector={current !== null ? `[data-cut-row="${current}"]` : null}
+              onReturn={() => {
+                if (current !== null && current >= shown) setShown(Math.ceil((current + 1) / PAGE) * PAGE)
+              }}
+            />
           </div>
         )}
             </div>

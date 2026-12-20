@@ -232,6 +232,23 @@ export function frameToSeconds(
   return Math.max(0, (frame - start + (tcBase?.sync ?? 0)) / fps)
 }
 
+/**
+ * The record frame on screen at a time in the video (fork): frameToSeconds
+ * the other way, with the same frame rate and start, so a frame's own time
+ * comes back as that frame. `offset` is the tool's nudge (frame_offset),
+ * which frameToSeconds is given added to the frame.
+ */
+export function recordFrameAt(
+  seconds: number,
+  imp: Pick<EditImportSummary, 'fps' | 'start_frame'>,
+  tcBase?: { fps: number; startFrames: number; sync?: number } | null,
+  offset = 0,
+): number {
+  const fps = tcBase?.fps || imp.fps || 24
+  const start = tcBase ? tcBase.startFrames : imp.start_frame
+  return start + Math.floor(seconds * fps + 1e-6) - (tcBase?.sync ?? 0) - offset
+}
+
 export function downloadCueSheetCsv(name: string, sheet: CueSheet) {
   const fps = sheet.import?.fps || 24
   const rows = [

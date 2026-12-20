@@ -11,6 +11,8 @@ import useSWR from 'swr'
 import { ChevronLeft, ChevronRight, Info, Loader2, Pause, Play, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { api } from '@/lib/api'
 import { API_URL } from '@/lib/auth-transport'
+import { usePlayheadMemory } from '@/hooks/use-playhead-memory'
+import { playheadKey, rememberedSeconds } from '@/lib/playhead'
 import { useVideoPlayer } from '@/hooks/use-video-player'
 import { HoverFrame } from '@/components/editorial/hover-frame'
 import { cn } from '@/lib/utils'
@@ -64,13 +66,23 @@ export const MarkPlayer = React.forwardRef<
     src?: string | null
     /** Where it is now, as it plays or is moved (fork). */
     onTime?: (t: number) => void
+    /** Keep the film's place in the universal playhead (fork). Default: on
+     *  for the cut's own video, off for a clip shown by its own address. */
+    remember?: boolean
+    /** False when the page is about to put it somewhere itself. */
+    restore?: boolean
   }
->(function MarkPlayer({ assetId, versionId, fps, tc, marks, onMarks, ranges, picked, onPick, action, noMarks = false, ticks = false, tall = false, maxHeight, stageHeight, info, zoomable = false, src: given, onTime }, ref) {
+>(function MarkPlayer({ assetId, versionId, fps, tc, marks, onMarks, ranges, picked, onPick, action, noMarks = false, ticks = false, tall = false, maxHeight, stageHeight, info, zoomable = false, src: given, onTime, remember, restore = true }, ref) {
   const path = versionId ? `/assets/${assetId}/stream?version_id=${versionId}` : `/assets/${assetId}/stream`
   const { data } = useSWR<{ url: string }>(given === undefined ? path : null, (k: string) => api.get<{ url: string }>(k), { revalidateOnFocus: false })
   const src = given !== undefined ? given : data?.url ? (data.url.startsWith('/') ? `${API_URL}${data.url}` : data.url) : null
-  const player = useVideoPlayer(src, { detached: true })
+  // Where you are in the film, shared with the other tools and Review (fork):
+  // the cut's own video only, not a clip shown in its place.
+  const placeKey = (remember ?? given === undefined) ? playheadKey(assetId, versionId) : null
+  const startAt = React.useCallback(() => (restore ? rememberedSeconds(placeKey) : null), [restore, placeKey])
+  const player = useVideoPlayer(src, { detached: true, startAt })
   const { videoRef } = player
+  usePlayheadMemory(videoRef, placeKey, fps || 24, src, restore)
   const [now, setNow] = React.useState(0)
   const [dur, setDur] = React.useState(0)
   const [paused, setPaused] = React.useState(true)

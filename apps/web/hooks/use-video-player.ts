@@ -56,6 +56,10 @@ export interface UseVideoPlayerOptions {
   /** One quality for the whole play in Safari's engine (fork): a quick
    *  look. Switching rendition mid-play there flashes green frames. */
   steady?: boolean
+  /** Where to open (fork: the universal playhead), in seconds. hls.js seeks
+   *  to its own start once the stream's loaded, so a seek made sooner is
+   *  undone; this is its start. Asked when the stream's set up. */
+  startAt?: () => number | null
 }
 
 export function useVideoPlayer(
@@ -64,6 +68,10 @@ export function useVideoPlayer(
 ): UseVideoPlayerReturn {
   const detached = options?.detached === true
   const steady = options?.steady === true
+  const startAtRef = useRef<(() => number | null) | null>(null)
+  useEffect(() => {
+    startAtRef.current = options?.startAt ?? null
+  })
   const videoRef = useRef<HTMLVideoElement>(null)
   const hlsRef = useRef<Hls | null>(null)
   const syncIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
@@ -321,10 +329,12 @@ export function useVideoPlayer(
     // sat black under its cover with a frame flashing through.
     const native = steady && isWebKitOnly() && !!video.canPlayType('application/vnd.apple.mpegurl')
     if (isHlsSource && Hls.isSupported() && !native) {
+      const startAt = startAtRef.current?.() ?? null
       const hls = new Hls({
         enableWorker: true,
         lowLatencyMode: false,
         ...hlsStartConfig(),
+        ...(startAt !== null && startAt > 0 ? { startPosition: startAt } : {}),
       })
       hlsRef.current = hls
       hls.loadSource(src)
