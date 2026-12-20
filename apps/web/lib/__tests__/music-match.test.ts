@@ -28,3 +28,38 @@ describe('music files to the AAF’s music (fork)', () => {
     expect(titleFromFile('03 - Main Title.mp3')).toBe('Main Title')
   })
 })
+
+import { addBulkRows, bulkConflicts, BULK_NEW, BULK_SKIP } from '../music-match'
+
+describe('adding more files keeps what was chosen (fork)', () => {
+  const targets = [
+    { id: 'a', names: ['Theme.wav'] },
+    { id: 'b', names: ['Chase.wav'] },
+  ]
+  it('keeps a match, a skip and new music made by hand', () => {
+    let rows = addBulkRows([], [{ file: f('Theme.wav'), dirs: [] }, { file: f('Other.wav'), dirs: [] }], targets, true)
+    expect(rows.map((r) => r.target)).toEqual([BULK_NEW, 'a'])
+    rows = rows.map((r) => (r.file.name === 'Other.wav' ? { ...r, target: 'b', manual: true } : { ...r, target: BULK_SKIP, manual: true }))
+    rows = addBulkRows(rows, [{ file: f('Chase.wav'), dirs: [] }], targets, true)
+    const t = Object.fromEntries(rows.map((r) => [r.file.name, r.target]))
+    // Theme stays skipped, Other stays on Chase; the new Chase file doesn't take it.
+    expect(t).toEqual({ 'Theme.wav': BULK_SKIP, 'Other.wav': 'b', 'Chase.wav': BULK_NEW })
+  })
+
+  it('finds two files going to one piece of music, even with the same name', () => {
+    const a = new File(['x'], 'Theme.wav')
+    const b = new File(['xy'], 'Theme.wav')
+    const rows = [
+      { file: a, dirs: ['Composer'], target: 'a', score: 1 },
+      { file: b, dirs: ['Composer', 'old'], target: 'a', score: 1, manual: true },
+      { file: f('Chase.wav'), dirs: [], target: 'b', score: 1 },
+    ]
+    expect([...bulkConflicts(rows)]).toEqual([['a', [0, 1]]])
+  })
+
+  it('doesn’t add the same file twice', () => {
+    const file = f('Theme.wav')
+    const rows = addBulkRows([], [{ file, dirs: [] }], targets, false)
+    expect(addBulkRows(rows, [{ file, dirs: [] }], targets, false)).toHaveLength(1)
+  })
+})

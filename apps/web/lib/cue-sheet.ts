@@ -198,6 +198,23 @@ export function duration(frames: number, fps: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 }
 
+/** The cue sheet's count line (fork): the cues shown and their length, and,
+ *  when a filter (a reel, a picture change) leaves some out, the whole sheet
+ *  too. Hidden cues count in neither. */
+export function cueCountLine(
+  all: Pick<Cue, 'record_in' | 'record_out' | 'hidden'>[],
+  shown: Pick<Cue, 'record_in' | 'record_out'>[],
+  fps: number,
+  filtered: boolean,
+): string {
+  const frames = (xs: Pick<Cue, 'record_in' | 'record_out'>[]) => xs.reduce((n, c) => n + (c.record_out - c.record_in), 0)
+  const visible = all.filter((c) => !c.hidden)
+  const total = duration(frames(visible), fps)
+  const n = (k: number) => `${k} ${k === 1 ? 'cue' : 'cues'}`
+  if (!filtered) return `${n(visible.length)} · total ${total}`
+  return `${shown.length} of ${n(visible.length)} · ${duration(frames(shown), fps)} filtered · ${total} total`
+}
+
 /**
  * Where a record frame falls in the video, in seconds. The video's own start
  * timecode (read from the file) wins; without it, the AAF's sequence start is

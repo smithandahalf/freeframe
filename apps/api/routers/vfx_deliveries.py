@@ -15,7 +15,7 @@ from __future__ import annotations
 import uuid
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -139,20 +139,65 @@ def _status_of(v) -> str:
     return getattr(s, "value", s) or ""
 
 
+def _tc_head(d: VfxVersion, shot: Optional[dict], fps: Optional[float], handles: int) -> Optional[int]:
+    """Frames before the shot's first in the comp, by timecode: the plate's
+    timecode at the shot's first frame less the comp's start timecode, when
+    the comp carries the plate's timecode (vendors usually keep it)."""
+    src = (shot or {}).get("source") or {}
+    start = vd.tc_frames(getattr(d, "start_tc", None), fps)
+    if start is None or src.get("src_in") is None or src.get("short") or src.get("plates", 0) != 1:
+        return None
+    src_fps = src.get("src_fps") or fps
+    if not fps or not src_fps or int(round(src_fps)) != int(round(fps)):
+        return None
+    # The pull starts its handles before the shot (it isn't short of them).
+    return int(src["src_in"]) + handles - start
+
+
+def probe_deliveries(ids: list) -> None:
+    """Read each delivery's frame count and start timecode from its file's
+    header, in the background, with its own session."""
+    from ..database import SessionLocal
+
+    db = SessionLocal()
+    try:
+        for vid in ids:
+            d = db.query(VfxVersion).filter(VfxVersion.id == vid).first()
+            if d is None or d.probed:
+                continue
+            asset = db.query(Asset).filter(Asset.id == d.media_asset_id).first()
+            f, _, _ = _media(db, asset) if asset else (None, None, None)
+            key = getattr(f, "s3_key_raw", None) if f else None
+            if not key:
+                continue
+            try:
+                info = vd.probe(generate_presigned_get_url(key))
+            except Exception:  # noqa: BLE001
+                info = {"frames": None, "tc": None}
+            d.frame_count, d.start_tc, d.probed = info["frames"], info["tc"], True
+            db.commit()
+    finally:
+        db.close()
+
+
 def _row(db: Session, d: VfxVersion, asset: Optional[Asset], by_shot: dict, cut_fps: Optional[float],
          handles: int, versions_of: dict, paths: Optional[dict] = None) -> dict:
     f, ver, thumb = _media(db, asset) if asset else (None, None, None)
     version_id = str(ver.id) if ver is not None else None
     fps = float(f.fps) if f and f.fps else None
-    frames = int(round(f.duration_seconds * fps)) if f and f.duration_seconds and fps else None
+    # The file's own frame count once its header's been read, else estimated.
+    est, exact = vd.length_of(getattr(d, "frame_count", None), f.duration_seconds if f else None, fps)
+    frames = int(round(est)) if est is not None else None
     shot = by_shot.get(d.shot_id) if d.shot_id else None
     cut_frames = (int(shot["record_out"]) - int(shot["record_in"])) if shot else None
     shot_handles = shot.get("handles") if shot else None
     h = int(shot_handles) if shot_handles is not None else handles
     earlier = [v for (i, v) in versions_of.get(d.shot_id, []) if i != d.id]
-    out = vd.checks(frames=frames, fps=fps, cut_frames=cut_frames, handles=h, cut_fps=cut_fps,
-                    version=d.version, earlier=earlier,
+    out = vd.checks(frames=est, fps=fps, cut_frames=cut_frames, handles=h, cut_fps=cut_fps,
+                    version=d.version, earlier=earlier, exact=exact,
                     width=f.width if f else None, height=f.height if f else None) if d.shot_id else []
+    align = vd.alignment(frames=est, exact=exact, cut_frames=cut_frames, handles=h,
+                         manual=getattr(d, "head_frames", None), tc_head=_tc_head(d, shot, fps, h))
     if not d.shot_id:
         out = [{"ok": False, "text": "Not matched to a shot: pick one."}]
     elif shot is None:
@@ -162,7 +207,9 @@ def _row(db: Session, d: VfxVersion, asset: Optional[Asset], by_shot: dict, cut_
         "asset_id": str(d.media_asset_id), "name": asset.name if asset else "",
         "version_id": version_id, "thumbnail_url": thumb,
         "processing": _status_of(ver) if ver is not None else "",
-        "frames": frames, "fps": fps, "width": f.width if f else None, "height": f.height if f else None,
+        "frames": frames, "frames_exact": exact, "fps": fps, "start_tc": getattr(d, "start_tc", None),
+        # Which of its frames is the shot's first (see vd.alignment).
+        "alignment": align, "width": f.width if f else None, "height": f.height if f else None,
         "in_cut": shot is not None,
         "record_in": int(shot["record_in"]) if shot else None,
         "record_out": int(shot["record_out"]) if shot else None,
@@ -175,7 +222,7 @@ def _row(db: Session, d: VfxVersion, asset: Optional[Asset], by_shot: dict, cut_
 
 
 @router.get("/projects/{project_id}/vfx-deliveries")
-def list_deliveries(project_id: uuid.UUID, cut: Optional[str] = Query(default=None),
+def list_deliveries(project_id: uuid.UUID, background: BackgroundTasks, cut: Optional[str] = Query(default=None),
                     db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     """Every delivery, with its checks against the cut (the current one, or `cut`)."""
     require_project_role(db, project_id, current_user, ProjectRole.viewer)
@@ -196,6 +243,11 @@ def list_deliveries(project_id: uuid.UUID, cut: Optional[str] = Query(default=No
     paths = _folder_paths(db, folder) if folder is not None else {}
     out = [_row(db, d, assets.get(d.media_asset_id), by_shot, cut_fps, handles, versions_of, paths) for d in ds]
     out.sort(key=lambda r: (r["shot_id"] or "~", -(r["version"] or 0), r["created_at"] or ""))
+    # Files made playable but not yet read for their frame count and timecode.
+    todo = [d.id for d in ds if not getattr(d, "probed", True)
+            and next((r for r in out if r["id"] == str(d.id)), {}).get("processing") == "ready"]
+    if todo:
+        background.add_task(probe_deliveries, todo)
     return {"deliveries": out, "folder_id": str(folder.id) if folder else None,
             "shots": sorted(by_shot.keys()), "formats": list(vd.VIDEO_EXT)}
 
@@ -218,6 +270,8 @@ class DeliveryEdit(BaseModel):
     version: Optional[int] = Field(default=None, ge=0, le=9999)
     status: Optional[str] = Field(default=None, pattern=r"^(review|notes|approved|final)$")
     note: Optional[str] = Field(default=None, max_length=5000)
+    #: Frames before the shot's first, set by hand; null clears it.
+    head_frames: Optional[int] = Field(default=None, ge=0, le=100000)
 
 
 def apply_delivery_edit(db: Session, project_id: uuid.UUID, d: VfxVersion, body: DeliveryEdit, who: Who) -> None:
@@ -227,6 +281,8 @@ def apply_delivery_edit(db: Session, project_id: uuid.UUID, d: VfxVersion, body:
         d.version = body.version
     if body.note is not None:
         d.note = body.note
+    if "head_frames" in body.model_fields_set:
+        d.head_frames = body.head_frames
     if body.status is not None and body.status != d.status:
         d.status = body.status
         if d.shot_id and body.status in ("approved", "final"):

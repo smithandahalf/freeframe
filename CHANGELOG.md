@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Cue sheet count when filtered (fork).** The count counted every cue while the length counted only the filtered ones. With a reel or picture-change filter on, it now reads like "1 of 58 cues · 1:07 filtered · 53:34 total".
+- **VFX delivery review lines the comp up with the shot (fork).** It assumed every comp had its handles. A comp delivered as just the shot now starts on the shot's first frame. A comp whose start can't be told from its length (handles at one end, uneven, or short) says so and starts from a guess, with −1/+1 to nudge it and Keep to save it for that version. A comp carrying its plate's timecode is lined up by it. Against the previous version, the two are lined up on the shot's first frame.
+- **VFX delivery frame counts (fork).** The length check allowed a frame either way because it estimated frames from duration × fps. Each delivery's frame count and start timecode are now read from the file's header in the background. With an exact count a frame off is flagged; with an estimate, within half a frame matches and within a frame and a half is reported as too close to tell.
+- **VFX delivery review order (fork).** Previous and Next follow the list as shown, by folder or by shot.
+- **Add music files keeps your choices (fork).** Adding more files no longer re-matches the rows already there, so matches, skips and new music picked by hand stay put, and uploaded rows stay listed. Two files going to the same music (even with the same name in different folders) are named against each other, and uploading waits until that's resolved or you tick upload anyway. Matches picked by hand read "Picked by hand" rather than "Same name".
+
+### Fixed
+
 - **Speed changes read the right way round (fork).** AAF's SpeedRatio is the output's length over the input's, the inverse of the speed, and it was read as the speed: a slow-down to 36.6% showed as 273.2%, a 150% speed-up as 66.7%. Opticals, the cut list, pulls (which took too few source frames for a speed-up), conform and the turnover AAF now use the speed itself. Import the AAF again to correct a cut.
 
 ### Added

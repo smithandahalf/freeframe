@@ -35,6 +35,7 @@ import {
   LICENCES,
   USAGES,
   downloadCueSheetCsv,
+  cueCountLine,
   duration,
   editCue,
   frameToSeconds,
@@ -164,7 +165,6 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
   )
   const hiddenCues = (sheet?.cues ?? []).filter((c) => c.hidden)
   const hiddenMusic = sheet?.hidden ?? []
-  const totalFrames = cues.reduce((n, c) => n + (c.record_out - c.record_in), 0)
   const viewerHref = `/projects/${projectId}/assets/${cutId ? sheet?.cut?.asset_id ?? assetId : assetId}`
   // Previews over the page (fork), with 5 s either side of the cue.
   const mediaAsset = cutId ? sheet?.cut?.asset_id ?? assetId : assetId
@@ -330,7 +330,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
         <p className="mt-1 text-sm text-text-tertiary">
           {imp && (
             <>
-              {sheet!.cues.filter((c) => !c.hidden).length} cues · total {duration(totalFrames, fps)}
+              {cueCountLine(sheet!.cues, cues, fps, reel !== 'all' || changeFilter !== null)}
               {reel !== 'all' && ` (reel ${reel})`}
             </>
           )}

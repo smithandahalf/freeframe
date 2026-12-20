@@ -91,3 +91,65 @@ export function putFile(url: string, file: File, onProgress?: (p: number) => voi
     x.send(file)
   })
 }
+
+/** Many music files at once (fork): one row per file, where it goes and why. */
+export const BULK_NEW = '__new__'
+export const BULK_SKIP = ''
+
+export interface BulkRow {
+  file: File
+  /** The folders it was in, from the dropped folder down. */
+  dirs: string[]
+  /** A target's id, BULK_NEW (new music) or BULK_SKIP. */
+  target: string
+  score: number
+  /** Chosen by hand (a match, a skip or new music): never re-matched. */
+  manual?: boolean
+  progress?: number
+  done?: boolean
+  /** The slot it was uploaded as, once done. */
+  doneAs?: 'temp' | 'master'
+  error?: string
+}
+
+const sameFile = (a: BulkRow, f: File, dirs: string[]) =>
+  a.file === f ||
+  (a.file.name === f.name && a.file.size === f.size && a.file.lastModified === f.lastModified && a.dirs.join('/') === dirs.join('/'))
+
+/** Rows with more files added: the rows already here keep their choices
+ *  (by hand or not, uploaded or not); the new files are matched to the music
+ *  no row has yet. Listed folder by folder, as on disk. */
+export function addBulkRows(
+  rows: BulkRow[],
+  picked: { file: File; dirs: string[] }[],
+  targets: MatchTarget[],
+  allowNew: boolean,
+): BulkRow[] {
+  const fresh = picked.filter(({ file, dirs }) => !rows.some((r) => sameFile(r, file, dirs)))
+  const taken = new Set(rows.filter((r) => r.target !== BULK_SKIP && r.target !== BULK_NEW).map((r) => r.target))
+  const m = matchFiles(
+    fresh.map((x) => x.file),
+    targets.filter((t) => !taken.has(t.id)),
+  )
+  const added: BulkRow[] = m.map((x, i) => ({
+    file: x.file,
+    dirs: fresh[i].dirs,
+    target: x.target ?? (allowNew ? BULK_NEW : BULK_SKIP),
+    score: x.score,
+  }))
+  const path = (r: BulkRow) => [...r.dirs, r.file.name].join('/')
+  return [...rows, ...added].sort((a, b) => a.dirs.join('/').localeCompare(b.dirs.join('/')) || path(a).localeCompare(path(b)))
+}
+
+/** Music that more than one row would put a file in, as `slot`: target id
+ *  → the rows' indexes. Rows that failed don't count; ones already uploaded
+ *  as this slot do (another would replace them). */
+export function bulkConflicts(rows: BulkRow[], slot: 'temp' | 'master' = 'temp'): Map<string, number[]> {
+  const by = new Map<string, number[]>()
+  rows.forEach((r, i) => {
+    if (r.target === BULK_SKIP || r.target === BULK_NEW || r.error) return
+    if (r.done && r.doneAs && r.doneAs !== slot) return
+    by.set(r.target, [...(by.get(r.target) ?? []), i])
+  })
+  return new Map([...by].filter(([, xs]) => xs.length > 1))
+}

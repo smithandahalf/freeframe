@@ -29,6 +29,13 @@ export interface Delivery {
   thumbnail_url: string | null
   processing: string
   frames: number | null
+  /** The frame count is the file's own (false: estimated from its duration). */
+  frames_exact?: boolean
+  start_tc?: string | null
+  /** Which of its frames is the shot's first (fork). head null: it can't be
+   *  told (short, or extra frames that could be at either end); guess is
+   *  where to start. */
+  alignment?: DeliveryAlignment
   fps: number | null
   width: number | null
   height: number | null
@@ -40,6 +47,19 @@ export interface Delivery {
   created_at: string | null
   /** The folders it's in, inside VFX deliveries ("" at the top). */
   folder: string
+}
+
+export interface DeliveryAlignment {
+  head: number | null
+  how: 'manual' | 'timecode' | 'handles' | 'no_handles' | 'short' | 'ambiguous' | 'unknown'
+  guess: number
+}
+
+/** Frames before the shot's first in this comp: known, else the guess. */
+export function headOf(d: Pick<Delivery, 'alignment' | 'handles'>): { head: number; known: boolean } {
+  const a = d.alignment
+  if (!a) return { head: d.handles ?? 0, known: false }
+  return a.head !== null ? { head: a.head, known: true } : { head: a.guess, known: false }
 }
 
 export interface DeliveryList {
@@ -103,7 +123,7 @@ export function previousOf(d: Delivery, list: Delivery[] | undefined): Delivery 
 export async function editDelivery(
   projectId: string,
   id: string,
-  change: Partial<Pick<Delivery, 'shot_id' | 'version' | 'status' | 'note'>>,
+  change: Partial<Pick<Delivery, 'shot_id' | 'version' | 'status' | 'note'>> & { head_frames?: number | null },
 ) {
   return api.patch(`/projects/${projectId}/vfx-deliveries/${id}`, change)
 }
@@ -147,4 +167,24 @@ export async function uploadDeliveries(projectId: string, projectName: string | 
     folder_id,
   )
   return { started: ids.length, skipped }
+}
+
+/** Deliveries by the folder they're in, folders in name order, each by
+ *  shot then newest version first (fork). */
+export function byFolder(list: Delivery[] | undefined): [string, Delivery[]][] {
+  const folders = new Map<string, Delivery[]>()
+  for (const d of list ?? []) folders.set(d.folder || '', [...(folders.get(d.folder || '') ?? []), d])
+  for (const xs of folders.values())
+    xs.sort((a, b) => (a.shot_id || '~').localeCompare(b.shot_id || '~') || (b.version ?? -1) - (a.version ?? -1))
+  return [...folders.entries()].sort(([a], [b]) => a.localeCompare(b))
+}
+
+/** The panel's order, as shown: by folder (when there are folders and that's
+ *  picked), else unmatched first, then shot by shot, newest version first.
+ *  Review's previous and next walk this (fork). */
+export function shownOrder(list: Delivery[] | undefined, by: 'shot' | 'folder'): Delivery[] {
+  const groups = byFolder(list)
+  if (by === 'folder' && groups.some(([f]) => f)) return groups.flatMap(([, xs]) => xs)
+  const shots = byShot(list)
+  return [...(list ?? []).filter((d) => !d.shot_id), ...[...shots.keys()].sort().flatMap((s) => shots.get(s) ?? [])]
 }

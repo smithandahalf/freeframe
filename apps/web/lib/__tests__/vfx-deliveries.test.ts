@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { byShot, previousOf, splitDeliveryFiles, versionLabel, type Delivery } from '../vfx-deliveries'
+import { byShot, headOf, previousOf, shownOrder, splitDeliveryFiles, versionLabel, type Delivery } from '../vfx-deliveries'
 
 const d = (id: string, shot: string, version: number | null): Delivery => ({
   id, shot_id: shot, version, status: 'review', note: '', asset_id: id, name: id, version_id: null,
@@ -36,5 +36,23 @@ describe('vfx deliveries (fork)', () => {
   it('labels versions like the vendor does', () => {
     expect(versionLabel(3)).toBe('v003')
     expect(versionLabel(null)).toBe('—')
+  })
+})
+
+describe('review order and alignment (fork)', () => {
+  const at = (id: string, shot: string, version: number, folder: string) => ({ ...d(id, shot, version), folder })
+  const list = [at('a', 'S2', 1, 'Vendor/1220'), at('b', 'S1', 1, 'Vendor/1219'), at('c', 'S1', 2, 'Vendor/1220'), at('u', '', 1, 'Vendor/1219')]
+
+  it('walks the list as it is shown, by shot', () => {
+    expect(shownOrder(list, 'shot').map((x) => x.id)).toEqual(['u', 'c', 'b', 'a'])
+  })
+
+  it('walks the list as it is shown, by folder', () => {
+    expect(shownOrder(list, 'folder').map((x) => x.id)).toEqual(['u', 'b', 'c', 'a'])
+  })
+
+  it('takes a known head, else the guess, never silently', () => {
+    expect(headOf({ handles: 8, alignment: { head: 0, how: 'no_handles', guess: 0 } })).toEqual({ head: 0, known: true })
+    expect(headOf({ handles: 8, alignment: { head: null, how: 'ambiguous', guess: 4 } })).toEqual({ head: 4, known: false })
   })
 })
