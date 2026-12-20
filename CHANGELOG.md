@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Speed changes read the right way round (fork).** AAF's SpeedRatio is the output's length over the input's, the inverse of the speed, and it was read as the speed: a slow-down to 36.6% showed as 273.2%, a 150% speed-up as 66.7%. Opticals, the cut list, pulls (which took too few source frames for a speed-up), conform and the turnover AAF now use the speed itself. Import the AAF again to correct a cut.
+
 ### Added
 
 - **Reel timecode in the Cut list and Opticals (fork).** Each row shows its reel timecode under the longplay timecode, faded like the source timecode. The Cut list's clip info on the picture shows the reel timecode on its own line under the longplay timecode.

@@ -162,6 +162,15 @@ def _caption(op) -> str | None:
 SPEED_EFFECT = re.compile(r"motion|timewarp|speed|fit to fill|freeze", re.I)
 
 
+def speed_of(ratio) -> float:
+    """The speed a clip plays at (0.5: half speed) from an effect's SpeedRatio
+    (fork). AAF's SpeedRatio is the output's length over the input's, the
+    inverse of the speed: a 41-frame clip slowed to fill 112 frames is
+    112/41 (36.6%), a 27-frame one sped into 18 is 2/3 (150%). 0: unknown."""
+    r = _rate(ratio) if ratio is not None else 0.0
+    return 1.0 / r if r else 0.0
+
+
 def _rate(x) -> float:
     try:
         return float(x)
@@ -191,8 +200,7 @@ def _primary(comp, offset: int, effects: list[str], speed: list[float]):
         if name != "SubCap":
             effects.append(name)
         if SPEED_EFFECT.search(name or ""):
-            ratio = _param(comp, "SpeedRatio")
-            r = _rate(ratio) if ratio is not None else 0.0
+            r = speed_of(_param(comp, "SpeedRatio"))
             if r:
                 speed.append(r)
                 offset = int(round(offset * r))
@@ -681,6 +689,8 @@ def _fx_settings(name: str, vals: dict, moving: set) -> Optional[str]:
         return " · ".join(parts) or None
     if label in ("Speed", "Timewarp", "Fit to Fill", "Freeze Frame"):
         r = get("SPEEDRATIO")
+        if r:
+            r = 1.0 / r  # the output over the input: the inverse of the speed
         if any("SPEED" in k.upper() for k in moving):
             parts.append("Timewarp")
             moving = {k for k in moving if "SPEED" not in k.upper()}
