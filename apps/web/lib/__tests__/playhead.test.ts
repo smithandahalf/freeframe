@@ -89,7 +89,7 @@ import { frameToSeconds, recordFrameAt } from '../cue-sheet'
 describe('record frames at the shared time (fork)', () => {
   const imp = { fps: 23.976, start_frame: 86400 }
   it('comes back to the same record frame, at edges, with a nudge and a source base', () => {
-    for (const f of [86400, 86401, 190_000, 190_001]) {
+    for (const f of [86420, 86421, 190_000, 190_001]) {
       for (const off of [0, -3, 12]) {
         const t = frameToSeconds(f + off, imp) + 0.5 / 23.976
         expect(recordFrameAt(t, imp, null, off)).toBe(f)

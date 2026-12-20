@@ -289,7 +289,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
   const playListRef = React.useRef<HTMLDivElement>(null)
   const playKey = playheadKey(mediaAsset, mediaVersion)
   const playOffset = imp?.frame_offset ?? 0
-  const playRows = React.useMemo(() => shots.map((r) => ({ in: r.record_in, out: r.record_out })), [shots])
+  const playRows = shots.map((r) => ({ in: r.record_in, out: r.record_out }))
   const { live: playLive, at: playAt, selector: playSelector } = usePlayheadRows({
     playKey,
     rows: playRows,

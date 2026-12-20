@@ -254,10 +254,7 @@ export function ContinuityTable({
   // The scene at the universal playhead (fork): marked and kept in view.
   // Its In and Out are seconds into the cut's video, as its In links are.
   const playListRef = React.useRef<HTMLDivElement>(null)
-  const playRows = React.useMemo(
-    () => shown.map((o) => ({ in: o.row.start ?? Infinity, out: o.row.end ?? o.row.start ?? -Infinity })),
-    [shown],
-  )
+  const playRows = shown.map((o) => ({ in: o.row.start ?? Infinity, out: o.row.end ?? o.row.start ?? -Infinity }))
   const { live: playLive, selector: playSelector } = usePlayheadRows({
     playKey: playheadKey(lookup?.assetId, doc.version_id),
     rows: playRows,

@@ -30,7 +30,7 @@ export function usePlayheadRows({
 }): { live: number[]; at: number | null; selector: string | null } {
   const t = useRememberedSeconds(playKey)
   const at = t === null ? null : frameAt(t)
-  const live = React.useMemo(() => (at === null ? [] : activeRows(rows, at)), [rows, at])
+  const live = at === null ? [] : activeRows(rows, at)
   const first = live.length ? live[0] : null
   const selector = first === null ? null : rowSelector(first)
   const handsOn = useHandsOn(listRef)
