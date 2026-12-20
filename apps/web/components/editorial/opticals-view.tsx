@@ -35,6 +35,7 @@ import { ImportAafButton } from '@/components/editorial/edit-import-controls'
 import { frameToSeconds, reelTimecode, timecode, type Optical } from '@/lib/cue-sheet'
 import { shotSeconds, useSourceBase, useVfx, type VfxList } from '@/lib/vfx'
 import { originOf, type ZoomOrigin } from '@/lib/zoom-origin'
+import { BackToPlayhead } from '@/components/editorial/back-to-playhead'
 import { activeRows } from '@/lib/playhead'
 import { revealIn, useHandsOn } from '@/lib/scroll-follow'
 import { cn } from '@/lib/utils'
@@ -515,6 +516,7 @@ export function OpticalsView({ projectId, assetId, switcher }: { projectId: stri
                       </button>
                     </div>
                   ))}
+                  <BackToPlayhead listRef={listRef} selector={live.length ? `[data-optical-row="${live[0]}"]` : null} />
                 </div>
               )}
             </div>

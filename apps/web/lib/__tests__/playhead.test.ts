@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { _resetPlayheads, frameAt, frameMiddle, playheadKey, readPlayhead, rememberedSeconds, subscribePlayhead, writePlayhead } from '../playhead'
+import { _resetPlayheads, frameAt, frameMiddle, playheadKey, rationalFps, readPlayhead, rememberedSeconds, setPlayheadBackend, subscribePlayhead, writePlayhead } from '../playhead'
 
 const FPS = 24000 / 1001
 
@@ -30,6 +30,24 @@ describe('universal playhead (fork)', () => {
     expect(rememberedSeconds(playheadKey('a', 'v2'))).toBeNull()
     expect(rememberedSeconds(playheadKey('b', 'v1'))).toBeNull()
     expect(playheadKey('a', null)).toBeNull()
+  })
+
+  it('keeps 23.976 as 24000/1001 exactly, frame for frame over a feature', () => {
+    for (const frame of [0, 1, 1000, 104_854, 172_000]) {
+      expect(frameAt(frameMiddle(frame, 23.976), 23.976)).toBe(frame)
+      expect(frameAt(frameMiddle(frame, 24000 / 1001), 24000 / 1001)).toBe(frame)
+    }
+    // A writer saying 23.976 and a reader saying 23.976023… agree.
+    expect(frameAt(frameMiddle(104_854, 23.976), 24000 / 1001)).toBe(104_854)
+    expect(rationalFps(29.97)).toEqual({ num: 30000, den: 1001 })
+    expect(rationalFps(25)).toEqual({ num: 25, den: 1 })
+  })
+
+  it('can keep its positions somewhere else later, unchanged', () => {
+    const kept = new Map<string, string>()
+    setPlayheadBackend({ load: (k) => kept.get(k) ?? null, save: (k, v) => void kept.set(k, v) })
+    writePlayhead(playheadKey('a', 'v'), 2, 24)
+    expect(kept.size).toBe(1)
   })
 
   it('survives a refresh (session storage), not in memory only during play', () => {

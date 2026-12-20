@@ -17,5 +17,9 @@ export default defineConfig({
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
   },
-  projects: [{ name: 'webkit', use: { ...devices['Desktop Safari'] } }],
+  projects: [
+    { name: 'webkit', use: { ...devices['Desktop Safari'] } },
+    // Chrome too (fork): the universal playhead's frame accuracy in both engines.
+    { name: 'chromium', use: { ...devices['Desktop Chrome'] }, testMatch: /playhead\.spec\.ts/ },
+  ],
 })

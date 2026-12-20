@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Universal playhead, stage 1 (fork).** Review and the editorial tools' viewers (Cut List, Opticals, and the viewers in ADR, Transcript and Continuity) remember where you are in a film and open there, paused, as you move between them, in either direction. The place is a frame of that film's version, kept in this browser tab only (it survives a refresh; other tabs and other reviewers are untouched). A time or comment link still decides where Review opens. The Cut List reveals the edit at that frame; Opticals lightly highlights every effect and layer there and brings it into view, without selecting it or moving the playhead, and stops following while you scroll the list.
+- **Universal playhead, stage 1 (fork).** Review and the editorial tools' viewers (Cut List, Opticals, and the viewers in ADR, Transcript and Continuity) remember where you are in a film and open there, paused, as you move between them, in either direction. The place is a frame of that film's version, with its frame rate kept exactly (24000/1001 for 23.976), kept in this browser tab only (it survives a refresh; other tabs and other reviewers are untouched). Leaving while it plays keeps the frame it was on. Quick looks, previews, hover frames and shared-link players never change it. A time or comment link still decides where Review opens. The Cut List reveals the edit at that frame; Opticals lightly highlights every effect and layer there and brings it into view, without selecting it or moving the playhead, and stops following while you scroll the list. When you've scrolled the playhead's row out of view, a small **Playhead** pill at the foot of the list brings it back.
 
 ### Fixed
 

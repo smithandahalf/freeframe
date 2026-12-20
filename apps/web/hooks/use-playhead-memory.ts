@@ -7,6 +7,11 @@
  * its place is remembered: on pause and seek, about once a second while
  * playing, and on leaving the page. Loading never overwrites a remembered
  * place: nothing is written until the restore has had its chance.
+ *
+ * Leaving while it plays keeps the frame it was on, not the last
+ * once-a-second note: the frame shown is followed (requestVideoFrameCallback,
+ * a variable, no React), because by the time the page's effects are undone
+ * the stream may already be detached and the video's own time gone.
  */
 import * as React from 'react'
 import { flushPlayhead, rememberedSeconds, writePlayhead } from '@/lib/playhead'
@@ -28,6 +33,21 @@ export function usePlayheadMemory(
     if (!v || !key || !src || !(fps > 0)) return
     let ready = false
     let lastWrite = 0
+    // The time last seen on screen, kept through the stream being torn down.
+    let last = 0
+    let frameCb = 0
+    type VideoWithFrames = HTMLVideoElement & {
+      requestVideoFrameCallback?: (cb: (now: number, meta: { mediaTime: number }) => void) => number
+      cancelVideoFrameCallback?: (id: number) => void
+    }
+    const vf = v as VideoWithFrames
+    const watch = () => {
+      if (!vf.requestVideoFrameCallback) return
+      frameCb = vf.requestVideoFrameCallback((_n, meta) => {
+        if (ready) last = meta.mediaTime
+        if (!v.paused) watch()
+      })
+    }
     const start = () => {
       if (ready) return
       ready = true
@@ -37,32 +57,42 @@ export function usePlayheadMemory(
         const d = Number.isFinite(v.duration) ? v.duration : t
         v.currentTime = Math.min(t, Math.max(0, d - 0.001))
       }
+      last = v.currentTime
     }
     const save = (persist: boolean) => {
       if (!ready) return
-      writePlayhead(key, v.currentTime, fps, persist)
+      last = v.currentTime
+      writePlayhead(key, last, fps, persist)
     }
     const onSeeked = () => save(true)
     const onPause = () => save(true)
+    const onPlay = () => watch()
     const onTime = () => {
-      if (v.paused) return
+      if (v.paused || !ready) return
+      if (!vf.requestVideoFrameCallback) last = v.currentTime
       const now = performance.now()
       if (now - lastWrite < 1000) return
       lastWrite = now
-      save(false)
+      writePlayhead(key, v.currentTime, fps, false)
     }
     const onHide = () => {
-      save(false)
+      if (!ready) return
+      // Still attached and playing: its own time is the latest; else the last seen.
+      const t = v.readyState >= 1 && !v.paused ? v.currentTime : last
+      writePlayhead(key, t, fps, false)
       flushPlayhead(key)
     }
     if (v.readyState >= 1) start()
     v.addEventListener('loadedmetadata', start)
     v.addEventListener('seeked', onSeeked)
     v.addEventListener('pause', onPause)
+    v.addEventListener('play', onPlay)
     v.addEventListener('timeupdate', onTime)
     window.addEventListener('pagehide', onHide)
     return () => {
       onHide()
+      if (frameCb) vf.cancelVideoFrameCallback?.(frameCb)
+      v.removeEventListener('play', onPlay)
       v.removeEventListener('loadedmetadata', start)
       v.removeEventListener('seeked', onSeeked)
       v.removeEventListener('pause', onPause)
