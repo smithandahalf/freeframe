@@ -242,6 +242,15 @@ def list_deliveries(project_id: uuid.UUID, background: BackgroundTasks, cut: Opt
     folder = _folder(db, project_id)
     paths = _folder_paths(db, folder) if folder is not None else {}
     out = [_row(db, d, assets.get(d.media_asset_id), by_shot, cut_fps, handles, versions_of, paths) for d in ds]
+    # A tracker status set by hand stands over deliveries: said on the row.
+    held: dict = {}
+    for sid, status, extra in db.query(VfxShotInfo.shot_id, VfxShotInfo.status, VfxShotInfo.extra).filter(
+            VfxShotInfo.project_id == project_id).all():
+        mine = (extra or {}).get("_delivery") if isinstance(extra, dict) else None
+        if isinstance(mine, dict) and mine.get("set") is not None and (status or "") != mine.get("set"):
+            held[sid] = status or ""
+    for r in out:
+        r["tracker_held"] = held.get(r["shot_id"]) if r["shot_id"] in held else None
     out.sort(key=lambda r: (r["shot_id"] or "~", -(r["version"] or 0), r["created_at"] or ""))
     # Files made playable but not yet read for their frame count and timecode.
     todo = [d.id for d in ds if not getattr(d, "probed", True)
@@ -274,7 +283,35 @@ class DeliveryEdit(BaseModel):
     head_frames: Optional[int] = Field(default=None, ge=0, le=100000)
 
 
+def sync_tracker(db: Session, project_id: uuid.UUID, shot_id: str, who: Who, why: str) -> bool:
+    """Bring a shot's tracker status in line with its versions (see
+    vd.tracker_decision). Returns False when a status set by hand stands."""
+    if not shot_id:
+        return True
+    statuses = [s for (s,) in db.query(VfxVersion.status).filter(
+        VfxVersion.project_id == project_id, VfxVersion.shot_id == shot_id).all()]
+    row = db.query(VfxShotInfo).filter(VfxShotInfo.project_id == project_id,
+                                       VfxShotInfo.shot_id == shot_id).first()
+    current = (row.status or "") if row is not None else ""
+    new, extra, manual = vd.tracker_decision(statuses, current, getattr(row, "extra", None) or {})
+    if manual:
+        return False
+    if row is None:
+        if new is None:
+            return True
+        row = VfxShotInfo(project_id=project_id, shot_id=shot_id, description="", status="",
+                          vendor="", due_date="", notes="", hidden=False, extra={})
+        db.add(row)
+    if new is not None:
+        log_change(db, project_id, "vfx", shot_id, "status", current, new,
+                   Who(name=f"{who.name} ({why})"[:200], user_id=who.user_id, collaborator_id=who.collaborator_id))
+        row.status = new
+    row.extra = extra
+    return True
+
+
 def apply_delivery_edit(db: Session, project_id: uuid.UUID, d: VfxVersion, body: DeliveryEdit, who: Who) -> None:
+    was_shot, was_status = d.shot_id, d.status
     if body.shot_id is not None:
         d.shot_id = body.shot_id.strip()
     if body.version is not None:
@@ -283,20 +320,15 @@ def apply_delivery_edit(db: Session, project_id: uuid.UUID, d: VfxVersion, body:
         d.note = body.note
     if "head_frames" in body.model_fields_set:
         d.head_frames = body.head_frames
-    if body.status is not None and body.status != d.status:
+    if body.status is not None:
         d.status = body.status
-        if d.shot_id and body.status in ("approved", "final"):
-            # The shot's own status follows its approved / final version.
-            row = db.query(VfxShotInfo).filter(VfxShotInfo.project_id == project_id,
-                                               VfxShotInfo.shot_id == d.shot_id).first()
-            if row is None:
-                row = VfxShotInfo(project_id=project_id, shot_id=d.shot_id, description="", status="",
-                                  vendor="", due_date="", notes="", hidden=False, extra={})
-                db.add(row)
-            new = vd.TRACKER_STATUS[body.status]
-            if (row.status or "") != new:
-                log_change(db, project_id, "vfx", d.shot_id, "status", row.status or "", new, who)
-                row.status = new
+    if d.shot_id != was_shot or d.status != was_status:
+        # The shot's tracker status follows its versions; a move recounts both shots.
+        db.flush()
+        label = f"v{d.version:03d} delivery" if d.version is not None else "a delivery"
+        sync_tracker(db, project_id, d.shot_id, who, label)
+        if was_shot and was_shot != d.shot_id:
+            sync_tracker(db, project_id, was_shot, who, label)
     db.commit()
 
 

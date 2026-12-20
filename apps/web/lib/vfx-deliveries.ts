@@ -45,6 +45,9 @@ export interface Delivery {
   handles: number | null
   checks: DeliveryCheck[]
   created_at: string | null
+  /** The shot's tracker status when set by hand over what its versions
+   *  say (deliveries leave it be); null otherwise. */
+  tracker_held?: string | null
   /** The folders it's in, inside VFX deliveries ("" at the top). */
   folder: string
 }

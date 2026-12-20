@@ -349,6 +349,11 @@ function Row({
             <CheckCircle2 className="h-3 w-3" /> {d.checks.filter((c) => c.ok).map((c) => c.text.split(':')[0]).join(' · ')}
           </p>
         ) : null}
+        {d.tracker_held !== null && d.tracker_held !== undefined && (d.status === 'approved' || d.status === 'final') && (
+          <p className="text-[11px] text-text-tertiary">
+            The tracker stays “{d.tracker_held || 'no status'}”: set by hand, so deliveries leave it.
+          </p>
+        )}
         {canEdit && (!d.shot_id || !d.in_cut) && (
           <div className="mt-1 flex items-center gap-2 text-xs">
             <select
