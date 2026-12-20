@@ -10,14 +10,14 @@ import { useParams } from "next/navigation";
 import { Loader2, Radio } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { LiveRoomView } from "@/components/live/live-room-view";
-import type { LivePerson, LiveRoom, LiveStream, SelfState } from "@/lib/live";
+import { nextStreams, type LivePerson, type LiveRoom, type LiveStream, type SelfState, type StreamsState } from "@/lib/live";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 export default function GuestLivePage() {
   const { invite } = useParams<{ invite: string }>();
   const [name, setName] = React.useState("");
   const [room, setRoom] = React.useState<LiveRoom | null>(null);
-  const [streams, setStreams] = React.useState<LiveStream[]>([]);
+  const [streams, setStreams] = React.useState<StreamsState>({ streams: [], misses: {} });
   const [people, setPeople] = React.useState<LivePerson[]>([]);
   const self = React.useRef<SelfState>({ cam: "off", watch: "waiting" });
   const [busy, setBusy] = React.useState(false);
@@ -40,7 +40,7 @@ export default function GuestLivePage() {
       if (res.status === 404) throw new Error("Live rooms aren't switched on for this server.");
       if (!res.ok) throw new Error("Could not join. Try again in a moment.");
       const data = (await res.json()) as LiveRoom;
-      setStreams(data.streams);
+      setStreams({ streams: data.streams, misses: {} });
       setRoom(data);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not join.");
@@ -49,34 +49,56 @@ export default function GuestLivePage() {
     }
   };
 
-  // What is on air, every few seconds. A 403 means the links were turned off.
+  // What is on air, every few seconds. A 403 means the links were turned off
+  // (that always counts, at once). One poll at a time, each given up after a
+  // few seconds, an older answer never overwriting a newer one, and a poll
+  // the server couldn't check changing nothing (lib/live nextStreams).
   React.useEffect(() => {
     if (!room) return;
     let stopped = false;
+    let busy = false;
+    let seq = 0;
+    let applied = 0;
     const poll = async () => {
+      if (busy || stopped) return;
+      busy = true;
+      const mine = ++seq;
+      const ctl = new AbortController();
+      const giveUp = setTimeout(() => ctl.abort(), 8000);
       try {
         const res = await fetch(`${API_URL}/live/guest-streams`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ token: room.token, ...self.current }),
+          signal: ctl.signal,
         });
         if (stopped) return;
         if (res.status === 403) {
           setEnded(true);
           return;
         }
-        if (res.ok) {
-          const data = (await res.json()) as { streams: LiveStream[]; people?: LivePerson[] };
-          setStreams(data.streams);
+        if (res.ok && mine > applied) {
+          applied = mine;
+          const data = (await res.json()) as { streams: LiveStream[]; streams_ok?: boolean; people?: LivePerson[] };
+          if (stopped) return;
+          setStreams((cur) => nextStreams(cur, data.streams, data.streams_ok !== false));
           setPeople(data.people ?? []);
         }
-      } catch {}
+      } catch {
+        // Offline or slow: the next poll tries again; what's showing stays.
+      } finally {
+        clearTimeout(giveUp);
+        busy = false;
+      }
     };
     poll(); // show up in the room straight away, not after the first interval
     const timer = setInterval(poll, 4000);
+    const back = () => void poll();
+    window.addEventListener("online", back);
     return () => {
       stopped = true;
       clearInterval(timer);
+      window.removeEventListener("online", back);
     };
   }, [room]);
 
@@ -93,7 +115,7 @@ export default function GuestLivePage() {
       <div className="h-dvh bg-bg-primary">
         <LiveRoomView
           room={room}
-          streams={streams}
+          streams={streams.streams}
           people={people}
           onSelfState={(s) => {
             self.current = s;

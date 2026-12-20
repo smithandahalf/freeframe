@@ -11,14 +11,17 @@ import { ArrowLeft, AudioLines, Loader2, Maximize2, Minimize2, Monitor, MonitorO
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import {
+  LiveError,
   OffAirError,
   publish,
+  retryDelay,
   watch,
   type LivePerson,
   type LiveRoom,
   type LiveSession,
   type LiveStream,
   type SelfState,
+  isCancelled,
 } from "@/lib/live";
 import { useDucking } from "@/lib/live-ducking";
 
@@ -243,6 +246,31 @@ export function LiveVideo({
     let timer: ReturnType<typeof setTimeout> | undefined;
     let grace: ReturnType<typeof setTimeout> | undefined;
     let fails = 0;
+    // Retries back off (quick for a hiccup, up to 30 s), and try again at
+    // once when the browser says it's back online or the tab comes back.
+    let attempt = 0;
+    let waiting = false;
+    const ctl = new AbortController();
+    const again = (delay: number) => {
+      clearTimeout(timer);
+      waiting = true;
+      timer = setTimeout(() => {
+        waiting = false;
+        start();
+      }, delay);
+    };
+    const now = () => {
+      if (!waiting || stopped) return;
+      clearTimeout(timer);
+      waiting = false;
+      attempt = 0;
+      start();
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") now();
+    };
+    window.addEventListener("online", now);
+    document.addEventListener("visibilitychange", onVisible);
     const failed = (reason: string) => {
       fails += 1;
       setFailures(fails);
@@ -256,7 +284,7 @@ export function LiveVideo({
       session?.close();
       sessionRef.current = null;
       setState("retrying");
-      timer = setTimeout(start, delay);
+      again(Math.max(delay, retryDelay(attempt++)));
     };
 
     const start = async () => {
@@ -267,14 +295,18 @@ export function LiveVideo({
             videoRef.current.srcObject = stream;
             videoRef.current.play().catch(() => {});
           }
-        }, tokenInQuery, { bufferMs: bufferRef.current, stereo: program, relay });
+        }, tokenInQuery, { bufferMs: bufferRef.current, stereo: program, relay, signal: ctl.signal });
         if (stopped) {
           session.close();
           return;
         }
         sessionRef.current = session;
+        // watch() comes back once the media is connected.
         setState("live");
-        // Signalling succeeded; "live" once the media connects (below).
+        attempt = 0;
+        fails = 0;
+        setFailures(0);
+        onStateRef.current?.("live");
         session.pc.addEventListener("connectionstatechange", () => {
           const s = session?.pc.connectionState;
           if (stopped) return;
@@ -289,6 +321,7 @@ export function LiveVideo({
             }, 4000);
           } else if (s === "connected") {
             clearTimeout(grace);
+            attempt = 0;
             fails = 0;
             setFailures(0);
             onStateRef.current?.("live");
@@ -303,23 +336,38 @@ export function LiveVideo({
           setFailures(0);
           onStateRef.current?.("connecting");
           setState("offair");
-          timer = setTimeout(start, 3000);
+          again(3000);
           return;
         }
+        // Called off (this player is going): nothing to retry. Anything else,
+        // timeouts included, retries, so the loop can't stop on its own.
+        if (isCancelled(err) && ctl.signal.aborted) return;
         failed(
-          err instanceof TypeError
-            ? "Couldn't reach the server for video (request blocked or no connection)"
-            : err instanceof Error
-              ? err.message
-              : "Unknown error",
+          err instanceof LiveError
+            ? err.kind === "auth"
+              ? "Not allowed in this room any more (sign in again, or ask for a new link)"
+              : err.kind === "timeout"
+                ? "The live server took too long to answer (a lighter copy may still be starting)"
+                : err.kind === "server"
+                  ? `The live server isn't answering properly (${err.status ?? "error"}); it may be restarting`
+                  : err.message
+            : err instanceof TypeError
+              ? "Couldn't reach the server for video (request blocked or no connection)"
+              : err instanceof Error
+                ? err.message
+                : "Unknown error",
         );
         setState("retrying");
-        timer = setTimeout(start, 3000);
+        // Refused: try again slowly (a renewed token may let it back in).
+        again(err instanceof LiveError && err.kind === "auth" ? 30_000 : retryDelay(attempt++));
       }
     };
     start();
     return () => {
       stopped = true;
+      ctl.abort();
+      window.removeEventListener("online", now);
+      document.removeEventListener("visibilitychange", onVisible);
       clearTimeout(timer);
       clearTimeout(grace);
       session?.close();
@@ -675,7 +723,17 @@ export function LiveRoomView({
   const previewRef = React.useRef<HTMLVideoElement>(null);
   const iceServers = React.useMemo(() => room?.ice_servers ?? [], [room]);
 
+  // Sending my camera keeps itself going (fork): a dropped connection is
+  // sent again, same camera and microphone (no permission asked again),
+  // after a short grace for a blip, with growing pauses, and at once when
+  // the network or the tab comes back. Leaving stops it dead: anything
+  // still on its way finds its generation gone and closes itself.
+  const pubGen = React.useRef(0);
+  const stopSending = React.useRef<() => void>(() => {});
   const leave = React.useCallback(() => {
+    pubGen.current += 1;
+    stopSending.current();
+    stopSending.current = () => {};
     sessionRef.current?.close();
     sessionRef.current = null;
     selfRef.current = { ...selfRef.current, cam: "off" };
@@ -695,29 +753,104 @@ export function LiveRoomView({
 
   // Send my camera, directly or (set by a project member) only through
   // Cloudflare's relay. Used on joining, and again when that setting changes.
-  const sendCamera = async (media: MediaStream, relay: boolean) => {
-    if (!room) return;
-    const session = await publish(room.my_cam, room.token, iceServers, media, guest, relay);
-    sessionRef.current = session;
+  // Resolves once the first try has an answer; it keeps trying after that.
+  const sendCamera = (media: MediaStream, relay: boolean): Promise<void> => {
+    if (!room) return Promise.resolve();
+    pubGen.current += 1;
+    const gen = pubGen.current;
+    stopSending.current();
     sentRelayRef.current = relay;
-    const pc = session.pc;
-    pc.addEventListener("connectionstatechange", () => {
-      if (sessionRef.current !== session) return;
-      if (pc.connectionState === "connected") reportSelf({ cam: "live" });
-      else if (pc.connectionState === "failed") reportSelf({ cam: "failed" });
-    });
+    let attempt = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let grace: ReturnType<typeof setTimeout> | undefined;
+    let waiting = false;
+    // Leaving, a relay change or unmounting bumps the generation and aborts
+    // this: a setup still under way stops where it is.
+    const ctl = new AbortController();
+    const live = () => gen === pubGen.current && !ctl.signal.aborted;
+    const dropSession = () => {
+      clearTimeout(grace);
+      sessionRef.current?.close();
+      sessionRef.current = null;
+    };
+    const later = (delay = retryDelay(attempt++)) => {
+      if (!live()) return;
+      dropSession();
+      reportSelf({ cam: attempt > 3 ? "failed" : "connecting" });
+      clearTimeout(timer);
+      waiting = true;
+      timer = setTimeout(() => {
+        waiting = false;
+        void run();
+      }, delay);
+    };
+    const run = async (): Promise<void> => {
+      if (!live()) return;
+      try {
+        const session = await publish(room.my_cam, room.token, iceServers, media, guest, relay, {
+          signal: ctl.signal,
+        });
+        if (!live()) {
+          session.close();
+          return;
+        }
+        dropSession();
+        sessionRef.current = session;
+        // publish() comes back once the media is connected.
+        attempt = 0;
+        reportSelf({ cam: "live" });
+        const pc = session.pc;
+        pc.addEventListener("connectionstatechange", () => {
+          if (!live() || sessionRef.current !== session) return;
+          const st = pc.connectionState;
+          if (st === "connected") {
+            clearTimeout(grace);
+            attempt = 0;
+            reportSelf({ cam: "live" });
+          } else if (st === "failed") later();
+          else if (st === "disconnected") {
+            // Often back by itself within a few seconds.
+            clearTimeout(grace);
+            grace = setTimeout(() => {
+              if (live() && sessionRef.current === session && pc.connectionState !== "connected") later(500);
+            }, 5000);
+          }
+        });
+      } catch (err) {
+        if (!live() || (isCancelled(err) && ctl.signal.aborted)) return;
+        // Refused: no point pressing (access ended or a new token is coming).
+        later(err instanceof LiveError && err.kind === "auth" ? 30_000 : undefined);
+      }
+    };
+    const now = () => {
+      if (!live() || !waiting) return;
+      clearTimeout(timer);
+      waiting = false;
+      attempt = 0;
+      void run();
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") now();
+    };
+    window.addEventListener("online", now);
+    document.addEventListener("visibilitychange", onVisible);
+    stopSending.current = () => {
+      ctl.abort();
+      clearTimeout(timer);
+      clearTimeout(grace);
+      window.removeEventListener("online", now);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+    return run();
   };
   const sentRelayRef = React.useRef(false);
 
   // The host switched my feed to or from Cloudflare while my camera is on:
   // send it again the new way, same camera, no rejoin.
   React.useEffect(() => {
-    if (!camera || !sessionRef.current || sentRelayRef.current === relayed) return;
-    const old = sessionRef.current;
-    sessionRef.current = null;
-    old.close();
+    if (!camera || sentRelayRef.current === relayed) return;
     reportSelf({ cam: "connecting" });
-    sendCamera(camera, relayed).catch(() => reportSelf({ cam: "failed" }));
+    void sendCamera(camera, relayed);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [relayed, camera]);
 
@@ -727,16 +860,28 @@ export function LiveRoomView({
     setJoinError(null);
     setSoundOn(true); // the click is the gesture browsers want before sound
     reportSelf({ cam: "connecting" });
+    // Leaving (or this view going) while the camera is being asked for or
+    // first sent bumps the generation: whatever arrives late is stopped,
+    // never sent and never left with its light on.
+    const asked = pubGen.current;
+    const abandon = (media: MediaStream) => media.getTracks().forEach((t) => t.stop());
     try {
       const media = await navigator.mediaDevices.getUserMedia({
         video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
         audio: { echoCancellation: true, noiseSuppression: true },
       });
-      try {
-        await sendCamera(media, relayed);
-      } catch (err) {
-        media.getTracks().forEach((t) => t.stop());
-        throw err;
+      if (pubGen.current !== asked) {
+        abandon(media);
+        return;
+      }
+      // A first try that doesn't get through keeps trying (above); the camera
+      // shows straight away either way.
+      const first = sendCamera(media, relayed);
+      const sending = pubGen.current;
+      await first;
+      if (pubGen.current !== sending) {
+        abandon(media);
+        return;
       }
       setCamera(media);
       setMicOn(true);
