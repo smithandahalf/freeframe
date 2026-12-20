@@ -12,6 +12,8 @@ import useSWR from 'swr'
 import { ChevronLeft, ChevronRight, ExternalLink, FileText, Loader2, Maximize, Pause, Play, Volume2, VolumeX, X } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import { useVideoPlayer } from '@/hooks/use-video-player'
+import { useQuickLookPref, useQuickLookSource } from '@/lib/quick-look-quality'
+import { QualityPicker } from '@/components/editorial/quality-picker'
 import { HoverFrame } from '@/components/editorial/hover-frame'
 import type { AssetResponse } from '@/types'
 import { cn } from '@/lib/utils'
@@ -163,7 +165,10 @@ function Body({ asset }: { asset: AssetResponse }) {
   )
 }
 
-function VideoBody({ src }: { src: string }) {
+function VideoBody({ src: master }: { src: string }) {
+  // One rung for the whole quick look, the best unless picked otherwise (fork).
+  const [qualityPref, setQualityPref] = useQuickLookPref()
+  const { src, variants } = useQuickLookSource(master, qualityPref)
   const player = useVideoPlayer(src, { detached: true, steady: true })
   const { videoRef } = player
   // Starts playing as soon as it can (muted only if the browser insists).
@@ -264,6 +269,7 @@ function VideoBody({ src }: { src: string }) {
         <button type="button" className={btn} aria-label={muted ? 'Unmute' : 'Mute'} onClick={() => videoRef.current && (videoRef.current.muted = !videoRef.current.muted)}>
           {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
         </button>
+        {variants.length > 1 && <QualityPicker pref={qualityPref} variants={variants} onPick={setQualityPref} />}
         <button type="button" className={btn} aria-label="Full screen" onClick={() => void box.current?.requestFullscreen?.().catch(() => {})}>
           <Maximize className="h-4 w-4" />
         </button>

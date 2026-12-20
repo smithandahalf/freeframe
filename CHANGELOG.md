@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Quality picker on quick looks (fork).** The quick looks (cut list, opticals, cue sheet, VFX tracker, picture changes, the project browser) and the VFX delivery review have a quality menu: Best (the default), each rung, or Auto, remembered on this browser. A quick look plays one rung throughout; in Auto it rarely got past the lowest rungs in its few seconds, Safari's own streaming (the Mac app) least of all.
+
 ### Fixed
 
 - **VFX delivery status and the tracker agree (fork).** The tracker follows the shot's best version that's Approved or Final. Taking an approval back moves it to the next approved version, or back to what it was before deliveries set it; a newer version in review leaves an older approval standing; moving a version to another shot recounts both shots. A status set by hand in the tracker is never overwritten (the version says so), and every change deliveries make is in the tracker's history, marked as from that delivery.

@@ -17,6 +17,8 @@ import useSWR from 'swr'
 import { ArrowLeftToLine, ArrowRightToLine, ChevronLeft, ChevronRight, Loader2, Pause, Play, Repeat, RotateCcw, Volume2, VolumeX, X } from 'lucide-react'
 import { api } from '@/lib/api'
 import { useVideoPlayer } from '@/hooks/use-video-player'
+import { useQuickLookPref, useQuickLookSource } from '@/lib/quick-look-quality'
+import { QualityPicker } from '@/components/editorial/quality-picker'
 import { useScrub } from '@/hooks/use-scrub'
 import { cn } from '@/lib/utils'
 import { timecode } from '@/lib/cue-sheet'
@@ -99,7 +101,10 @@ export function ShotPreview({
 }) {
   const path = srcOverride ? null : versionId ? `/assets/${assetId}/stream?version_id=${versionId}` : `/assets/${assetId}/stream`
   const { data } = useSWR<{ url: string }>(path, (k: string) => api.get<{ url: string }>(k), { revalidateOnFocus: false })
-  const src = srcOverride ?? (data?.url ? (data.url.startsWith('/') ? `${API_URL}${data.url}` : data.url) : null)
+  const master = srcOverride ?? (data?.url ? (data.url.startsWith('/') ? `${API_URL}${data.url}` : data.url) : null)
+  // One rung for the whole quick look, the best unless picked otherwise (fork).
+  const [qualityPref, setQualityPref] = useQuickLookPref()
+  const { src, variants } = useQuickLookSource(master, qualityPref)
   // The quick look opens in a dialog, whose picture is put on the page a
   // moment after the first render (fork). The player hooks the stream to the
   // video when the stream's address arrives; when that address was already
@@ -483,6 +488,7 @@ export function ShotPreview({
               <Dialog.Title className="truncate font-mono text-sm text-text-primary">{shot.title}</Dialog.Title>
               {shot.subtitle && <p className="truncate text-xs text-text-tertiary">{shot.subtitle}</p>}
             </div>
+            {variants.length > 1 && <QualityPicker pref={qualityPref} variants={variants} onPick={setQualityPref} />}
             <Dialog.Close className={iconBtn} aria-label="Close">
               <X className="h-4 w-4" />
             </Dialog.Close>
