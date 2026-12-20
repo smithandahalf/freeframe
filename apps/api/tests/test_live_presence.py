@@ -64,3 +64,13 @@ def test_redis_down_means_no_people_not_an_error():
     with patch.object(live, "get_redis", side_effect=RuntimeError("down")):
         live._touch_presence(PID, "u1", "Mike", False, "off", "live")
         assert live._people(PID) == []
+
+
+def test_camera_picture_state_is_carried_and_normalised():
+    r = FakeRedis()
+    with patch.object(live, "get_redis", return_value=r):
+        live._touch_presence(PID, "u1", "Mike", False, "live", "live", "off")
+        live._touch_presence(PID, "u2", "Kate", False, "live", "live", "<img>")
+        live._touch_presence(PID, "u3", "Old browser", False, "live", "live")
+        people = {p["name"]: p["video"] for p in live._people(PID)}
+    assert people == {"Mike": "off", "Kate": "on", "Old browser": "on"}

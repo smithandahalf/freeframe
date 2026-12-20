@@ -291,19 +291,23 @@ def live_room(
 PRESENCE_TTL = 15
 _CAM_STATES = {"off", "connecting", "live", "failed"}
 _WATCH_STATES = {"connecting", "live", "failed", "waiting", "off"}  # off: feed switched off by the viewer
+_VIDEO_STATES = {"on", "off"}  # off: camera off or audio only (fork)
 
 
 def _presence_key(project_id: uuid.UUID | str) -> str:
     return f"live:presence:{project_id}"
 
 
-def _touch_presence(project_id, who: str, name: str, guest: bool, cam: str | None, watch: str | None) -> None:
+def _touch_presence(
+    project_id, who: str, name: str, guest: bool, cam: str | None, watch: str | None, video: str | None = None
+) -> None:
     entry = {
         "id": who,
         "name": name,
         "guest": guest,
         "cam": cam if cam in _CAM_STATES else "off",
         "watch": watch if watch in _WATCH_STATES else "connecting",
+        "video": video if video in _VIDEO_STATES else "on",
         "at": time.time(),
     }
     try:
@@ -393,13 +397,14 @@ def live_streams(
     project_id: uuid.UUID,
     cam: str | None = None,
     watch: str | None = None,
+    video: str | None = None,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
     """What is on air and who is here; also reports the caller as present."""
     _require_enabled()
     require_project_role(db, project_id, user, ProjectRole.viewer)
-    _touch_presence(project_id, str(user.id), user.name, False, cam, watch)
+    _touch_presence(project_id, str(user.id), user.name, False, cam, watch, video)
     streams, ok = _streams_and_ok(project_id, db)
     return {"streams": streams, "streams_ok": ok, "people": _people(project_id)}
 
@@ -555,6 +560,7 @@ class _GuestStreams(BaseModel):
     token: str
     cam: str | None = None
     watch: str | None = None
+    video: str | None = None
 
 
 @router.post("/live/guest-streams")
@@ -566,7 +572,7 @@ def live_guest_streams(body: _GuestStreams, db: Session = Depends(get_db)):
     if not found:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This link has expired or was turned off")
     gid = claims["gid"]
-    _touch_presence(found[0], f"g-{gid}", f"{_guest_name(gid)} (guest)", True, body.cam, body.watch)
+    _touch_presence(found[0], f"g-{gid}", f"{_guest_name(gid)} (guest)", True, body.cam, body.watch, body.video)
     streams, ok = _streams_and_ok(found[0], db)
     return {"streams": streams, "streams_ok": ok, "people": _people(found[0])}
 

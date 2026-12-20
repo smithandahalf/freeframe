@@ -216,7 +216,7 @@ export default function LiveRoomPage() {
     room ? `/projects/${projectId}/live/streams` : null,
     (k: string) =>
       api.get<{ streams: LiveStream[]; streams_ok?: boolean; people?: LivePerson[] }>(
-        `${k}?cam=${self.current.cam}&watch=${self.current.watch}`,
+        `${k}?cam=${self.current.cam}&watch=${self.current.watch}&video=${self.current.video ?? "on"}`,
       ),
     {
       refreshInterval: 4000,

@@ -24,6 +24,20 @@ import {
   isCancelled,
 } from "@/lib/live";
 import { useDucking } from "@/lib/live-ducking";
+import {
+  applyProfile,
+  CAMERA_PROFILES,
+  captureConstraints,
+  DEFAULT_PROFILE,
+  nextDown,
+  readSend,
+  saveChoice,
+  savedChoice,
+  strainStep,
+  videoSender,
+  type CameraChoice,
+  type CameraProfileId,
+} from "@/lib/live-camera";
 
 interface LiveStats {
   width: number;
@@ -127,7 +141,13 @@ export function LiveVideo({
   relay = false,
   onSteady,
   fadingOut = false,
+  audioOnly = false,
+  cover,
 }: {
+  /** Sound only: no picture is asked for (lib/live WatchOptions). */
+  audioOnly?: boolean;
+  /** Shown over the picture (a camera that's off, or sound only). */
+  cover?: React.ReactNode;
   /** Connect only through the TURN relay (set by a project member). */
   relay?: boolean;
   /** The picture has played smoothly for a moment after starting (about
@@ -295,7 +315,7 @@ export function LiveVideo({
             videoRef.current.srcObject = stream;
             videoRef.current.play().catch(() => {});
           }
-        }, tokenInQuery, { bufferMs: bufferRef.current, stereo: program, relay, signal: ctl.signal });
+        }, tokenInQuery, { bufferMs: bufferRef.current, stereo: program, relay, audioOnly, signal: ctl.signal });
         if (stopped) {
           session.close();
           return;
@@ -374,7 +394,7 @@ export function LiveVideo({
       sessionRef.current = null;
       onStreamRef.current?.(path, null);
     };
-  }, [path, token, iceServers, tokenInQuery, program, relay]);
+  }, [path, token, iceServers, tokenInQuery, program, relay, audioOnly]);
 
   // Connection stats, once a second, while shown or watched.
   React.useEffect(() => {
@@ -407,8 +427,9 @@ export function LiveVideo({
         playsInline
         muted={muted}
         data-live-program={program ? "" : undefined}
-        className="h-full w-full object-contain"
+        className={cn("h-full w-full object-contain", cover && "invisible")}
       />
+      {cover && <div className="absolute inset-0">{cover}</div>}
       {showStats && state === "live" && stats && (
         <div className="absolute bottom-2 left-2 rounded bg-black/70 px-2 py-1 font-mono text-[10px] leading-relaxed text-white/90">
           <div>
@@ -714,9 +735,46 @@ export function LiveRoomView({
     });
   }, []);
   const ducking = useDucking({ enabled: duckOn && soundOn && !programMuted, level: duckLevel, voices });
+  // My camera and microphone, as one stream whose tracks come and go: the
+  // picture is removed when the camera is off or audio only, and added
+  // back when it's on (lib/live-camera).
   const [camera, setCamera] = React.useState<MediaStream | null>(null);
+  const cameraRef = React.useRef<MediaStream | null>(null);
   const [micOn, setMicOn] = React.useState(true);
+  const micOnRef = React.useRef(true);
   const [camOn, setCamOn] = React.useState(true);
+  const [hasVideo, setHasVideo] = React.useState(false);
+  const [notice, setNotice] = React.useState<string | null>(null);
+  // What my camera sends (fork): a profile, or Auto, which starts at
+  // Standard and steps down when my upload can't keep up.
+  const [cameraChoice, setCameraChoice] = React.useState<CameraChoice>(() => savedChoice());
+  const [autoProfile, setAutoProfile] = React.useState<CameraProfileId>(DEFAULT_PROFILE);
+  const profileId: CameraProfileId = cameraChoice === "auto" ? autoProfile : cameraChoice;
+  const profile = CAMERA_PROFILES[profileId];
+  const profileRef = React.useRef(profile);
+  React.useEffect(() => {
+    profileRef.current = profile;
+    micOnRef.current = micOn;
+  });
+  const videoWanted = camOn && profile.video !== null;
+  // Others' cameras off for me (fork): their sound only, no pictures
+  // pulled, to save data. Remembered on this device.
+  const [othersOff, setOthersOff] = React.useState<boolean>(() => {
+    try {
+      return localStorage.getItem("ff:live-cameras-off") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const toggleOthersOff = () => {
+    const next = !othersOff;
+    setOthersOff(next);
+    try {
+      localStorage.setItem("ff:live-cameras-off", next ? "1" : "0");
+    } catch {
+      // Not remembered; still applied.
+    }
+  };
   const [joinError, setJoinError] = React.useState<string | null>(null);
   const [joining, setJoining] = React.useState(false);
   const sessionRef = React.useRef<LiveSession | null>(null);
@@ -736,13 +794,20 @@ export function LiveRoomView({
     stopSending.current = () => {};
     sessionRef.current?.close();
     sessionRef.current = null;
-    selfRef.current = { ...selfRef.current, cam: "off" };
+    selfRef.current = { ...selfRef.current, cam: "off", video: "on" };
     onSelfStateRef.current?.(selfRef.current);
-    setCamera((cur) => {
-      cur?.getTracks().forEach((t) => t.stop());
-      return null;
+    const cur = cameraRef.current;
+    cameraRef.current = null;
+    cur?.getTracks().forEach((t) => {
+      stoppedOnPurpose.current.add(t);
+      t.stop();
     });
+    setCamera(null);
+    setHasVideo(false);
+    setNotice(null);
   }, []);
+  // Tracks stopped by me, not by a camera being unplugged.
+  const stoppedOnPurpose = React.useRef(new WeakSet<MediaStreamTrack>());
 
   const onSelfStateRef = React.useRef(onSelfState);
   React.useEffect(() => {
@@ -800,6 +865,8 @@ export function LiveRoomView({
         attempt = 0;
         reportSelf({ cam: "live" });
         const pc = session.pc;
+        // The profile's limits, now that the sender has its encodings.
+        void applyProfile(videoSender(pc), media.getVideoTracks()[0], profileRef.current);
         pc.addEventListener("connectionstatechange", () => {
           if (!live() || sessionRef.current !== session) return;
           const st = pc.connectionState;
@@ -854,8 +921,11 @@ export function LiveRoomView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [relayed, camera]);
 
-  const join = async () => {
+  const join = async (audioOnly = false) => {
     if (!room) return;
+    // Audio only for this visit; the saved choice stays as it was.
+    if (audioOnly) setCameraChoice("audio");
+    const joinProfile = audioOnly ? CAMERA_PROFILES.audio : profile;
     setJoining(true);
     setJoinError(null);
     setSoundOn(true); // the click is the gesture browsers want before sound
@@ -867,7 +937,7 @@ export function LiveRoomView({
     const abandon = (media: MediaStream) => media.getTracks().forEach((t) => t.stop());
     try {
       const media = await navigator.mediaDevices.getUserMedia({
-        video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
+        video: captureConstraints(joinProfile),
         audio: { echoCancellation: true, noiseSuppression: true },
       });
       if (pubGen.current !== asked) {
@@ -883,9 +953,13 @@ export function LiveRoomView({
         abandon(media);
         return;
       }
+      media.getTracks().forEach(watchEnded);
+      cameraRef.current = media;
       setCamera(media);
       setMicOn(true);
       setCamOn(true);
+      setHasVideo(media.getVideoTracks().length > 0);
+      reportSelf({ video: media.getVideoTracks().length > 0 ? "on" : "off" });
       if (previewRef.current) previewRef.current.srcObject = media;
     } catch (err) {
       reportSelf({ cam: "off" });
@@ -898,6 +972,143 @@ export function LiveRoomView({
   React.useEffect(() => {
     if (previewRef.current && previewRef.current.srcObject !== camera) previewRef.current.srcObject = camera;
   }, [camera]);
+
+  // A camera or microphone that goes away (unplugged, taken by another
+  // app, a Bluetooth headset switching off). The camera is turned off and
+  // said so; the microphone is asked for again (the default one), and if
+  // that works it's swapped in without reconnecting.
+  const watchEnded = (track: MediaStreamTrack) => {
+    track.addEventListener("ended", () => {
+      if (stoppedOnPurpose.current.has(track)) return;
+      const s = cameraRef.current;
+      if (!s || !s.getTracks().includes(track)) return;
+      s.removeTrack(track);
+      if (track.kind === "video") {
+        void videoSender(sessionRef.current?.pc)?.replaceTrack(null).catch(() => {});
+        setHasVideo(false);
+        setCamOn(false);
+        reportSelf({ video: "off" });
+        setNotice("Your camera stopped (unplugged, or another app took it). Turn it back on when it's free.");
+        return;
+      }
+      void (async () => {
+        try {
+          const mic = (await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }))
+            .getAudioTracks()[0];
+          if (cameraRef.current !== s) {
+            mic.stop();
+            return;
+          }
+          mic.enabled = micOnRef.current;
+          watchEnded(mic);
+          s.addTrack(mic);
+          const audioSender = sessionRef.current?.pc
+            .getTransceivers()
+            .find((t) => t.receiver.track?.kind === "audio")?.sender;
+          await audioSender?.replaceTrack(mic);
+          setNotice("Your microphone changed; now using the default one.");
+        } catch {
+          setNotice("Your microphone stopped and couldn't be found again. Check it, then leave and join.");
+        }
+      })();
+    });
+  };
+
+  // Camera off, audio only, or back on. Off takes the picture out of the
+  // connection and stops the camera (its light goes off); on asks for the
+  // camera again, which needs no new permission, and puts it back. The
+  // microphone's connection isn't touched either way. A connection that
+  // started with no picture at all (joined audio only) is sent again with
+  // one, once.
+  const stopVideo = async () => {
+    const s = cameraRef.current;
+    if (!s) return;
+    const tracks = s.getVideoTracks();
+    if (tracks.length === 0) return;
+    await videoSender(sessionRef.current?.pc)?.replaceTrack(null).catch(() => {});
+    tracks.forEach((t) => {
+      stoppedOnPurpose.current.add(t);
+      t.stop();
+      s.removeTrack(t);
+    });
+    setHasVideo(false);
+    reportSelf({ video: "off" });
+  };
+  const startingVideo = React.useRef(false);
+  const startVideo = async () => {
+    const s = cameraRef.current;
+    if (!s || s.getVideoTracks().length > 0 || startingVideo.current) return;
+    const want = captureConstraints(profileRef.current);
+    if (!want) return;
+    startingVideo.current = true;
+    try {
+      const track = (await navigator.mediaDevices.getUserMedia({ video: want })).getVideoTracks()[0];
+      if (cameraRef.current !== s) {
+        stoppedOnPurpose.current.add(track);
+        track.stop();
+        return;
+      }
+      watchEnded(track);
+      s.addTrack(track);
+      setHasVideo(true);
+      setNotice(null);
+      if (previewRef.current) {
+        previewRef.current.srcObject = null;
+        previewRef.current.srcObject = s;
+      }
+      const sender = videoSender(sessionRef.current?.pc);
+      if (sender) {
+        await sender.replaceTrack(track);
+        await applyProfile(sender, track, profileRef.current);
+      } else {
+        reportSelf({ cam: "connecting" });
+        void sendCamera(s, relayed);
+      }
+      reportSelf({ video: "on" });
+    } catch {
+      setCamOn(false);
+      setNotice("Couldn't turn the camera on. Is another app using it?");
+    } finally {
+      startingVideo.current = false;
+    }
+  };
+  React.useEffect(() => {
+    if (!camera) return;
+    void (videoWanted ? startVideo() : stopVideo());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [videoWanted, camera]);
+  // A new profile for a camera that's on: new limits, same connection.
+  React.useEffect(() => {
+    const track = camera?.getVideoTracks()[0];
+    if (!track) return;
+    void applyProfile(videoSender(sessionRef.current?.pc), track, profile);
+  }, [profile, camera, hasVideo]);
+
+  // Auto: step my camera down when my upload can't keep up (lib/live-camera
+  // strainStep). Up again is left to choosing it (or the next visit).
+  React.useEffect(() => {
+    if (!camera || !hasVideo || cameraChoice !== "auto") return;
+    let strain = 0;
+    let prev: { video?: number; audio?: number } = {};
+    let pcSeen: RTCPeerConnection | null = null;
+    const timer = setInterval(async () => {
+      const pc = sessionRef.current?.pc;
+      if (!pc) return;
+      if (pc !== pcSeen) {
+        pcSeen = pc;
+        prev = {};
+        strain = 0;
+      }
+      const { totals, sample } = readSend(await pc.getStats(), prev);
+      prev = totals;
+      const step = strainStep(strain, sample, profileRef.current);
+      strain = step.strain;
+      if (step.stepDown) {
+        setAutoProfile((cur) => nextDown(cur) ?? cur);
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [camera, hasVideo, cameraChoice]);
 
   return (
     <div className="flex h-full flex-col">
@@ -1160,16 +1371,67 @@ export function LiveRoomView({
           )}
         >
           <div className="relative aspect-video w-48 shrink-0 overflow-hidden rounded-lg border border-border bg-bg-secondary lg:w-full">
+            <button
+              type="button"
+              onClick={toggleOthersOff}
+              aria-pressed={othersOff}
+              title={
+                othersOff
+                  ? "Others' cameras are off for you (sound only, to save data). Click to see them."
+                  : "Turn others' cameras off for you: sound only, to save data"
+              }
+              className={cn(
+                "absolute left-1.5 top-1.5 z-10 flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] text-white hover:bg-black/80",
+                othersOff ? "bg-accent" : "bg-black/60",
+              )}
+            >
+              {othersOff ? <VideoOff className="h-3 w-3" /> : <Users className="h-3 w-3" />}
+              {othersOff ? "Cameras off" : "Cameras"}
+            </button>
             {camera ? (
               <>
-                <video ref={previewRef} autoPlay playsInline muted className={cn("h-full w-full object-cover -scale-x-100", !camOn && "invisible")} />
+                <video ref={previewRef} autoPlay playsInline muted className={cn("h-full w-full object-cover -scale-x-100", !hasVideo && "invisible")} />
+                {!hasVideo && (
+                  <div className="absolute inset-0 flex items-center justify-center text-[11px] text-text-tertiary">
+                    {profile.video ? "Camera off" : "Audio only"}
+                  </div>
+                )}
+                <select
+                  value={cameraChoice}
+                  onChange={(e) => {
+                    const c = e.target.value as CameraChoice;
+                    setCameraChoice(c);
+                    saveChoice(c);
+                    setAutoProfile(DEFAULT_PROFILE);
+                    if (c !== "audio") setCamOn(true);
+                  }}
+                  aria-label="What my camera sends"
+                  title={profile.hint}
+                  className="absolute right-1.5 top-1.5 rounded-full bg-black/60 px-2 py-0.5 text-[11px] text-white hover:bg-black/80 focus:outline-none"
+                >
+                  <option value="auto">{cameraChoice === "auto" ? `Auto · ${CAMERA_PROFILES[autoProfile].label}` : "Auto"}</option>
+                  <option value="high">{CAMERA_PROFILES.high.label}</option>
+                  <option value="standard">{CAMERA_PROFILES.standard.label}</option>
+                  <option value="economy">{CAMERA_PROFILES.economy.label}</option>
+                  <option value="audio">{CAMERA_PROFILES.audio.label}</option>
+                </select>
+                {notice && (
+                  <button
+                    type="button"
+                    onClick={() => setNotice(null)}
+                    title="Dismiss"
+                    className="absolute inset-x-1.5 top-8 rounded bg-black/75 px-1.5 py-1 text-left text-[10px] leading-snug text-amber-300"
+                  >
+                    {notice}
+                  </button>
+                )}
                 <span className="absolute bottom-1.5 left-1.5 rounded bg-black/60 px-1.5 py-0.5 text-[11px] text-white">You</span>
                 <div className="absolute bottom-1.5 right-1.5 flex gap-1">
                   <button
                     type="button"
                     aria-label={micOn ? "Mute microphone" : "Unmute microphone"}
                     onClick={() => {
-                      camera.getAudioTracks().forEach((t) => (t.enabled = !micOn));
+                      cameraRef.current?.getAudioTracks().forEach((t) => (t.enabled = !micOn));
                       setMicOn(!micOn);
                     }}
                     className={cn("flex h-7 w-7 items-center justify-center rounded-full", micOn ? "bg-black/60 text-white" : "bg-status-error text-white")}
@@ -1178,14 +1440,19 @@ export function LiveRoomView({
                   </button>
                   <button
                     type="button"
-                    aria-label={camOn ? "Turn camera off" : "Turn camera on"}
+                    aria-label={videoWanted ? "Turn camera off" : "Turn camera on"}
                     onClick={() => {
-                      camera.getVideoTracks().forEach((t) => (t.enabled = !camOn));
-                      setCamOn(!camOn);
+                      if (videoWanted) {
+                        setCamOn(false);
+                        return;
+                      }
+                      // Audio only was chosen: turning the camera on goes back to Auto.
+                      if (!profile.video) setCameraChoice("auto");
+                      setCamOn(true);
                     }}
-                    className={cn("flex h-7 w-7 items-center justify-center rounded-full", camOn ? "bg-black/60 text-white" : "bg-status-error text-white")}
+                    className={cn("flex h-7 w-7 items-center justify-center rounded-full", videoWanted ? "bg-black/60 text-white" : "bg-status-error text-white")}
                   >
-                    {camOn ? <Video className="h-3.5 w-3.5" /> : <VideoOff className="h-3.5 w-3.5" />}
+                    {videoWanted ? <Video className="h-3.5 w-3.5" /> : <VideoOff className="h-3.5 w-3.5" />}
                   </button>
                   <button
                     type="button"
@@ -1198,10 +1465,18 @@ export function LiveRoomView({
               </>
             ) : (
               <div className="flex h-full flex-col items-center justify-center gap-2 p-3 text-center">
-                <Button size="sm" onClick={join} disabled={!room || joining}>
+                <Button size="sm" onClick={() => join()} disabled={!room || joining}>
                   {joining ? <Loader2 className="h-4 w-4 animate-spin" /> : <Video className="h-4 w-4" />}
                   Join with camera
                 </Button>
+                <button
+                  type="button"
+                  onClick={() => join(true)}
+                  disabled={!room || joining}
+                  className="text-[11px] text-text-secondary hover:text-text-primary disabled:opacity-50"
+                >
+                  Join with microphone only
+                </button>
                 {joinError && <p className="text-[11px] text-status-error">{joinError}</p>}
               </div>
             )}
@@ -1210,7 +1485,33 @@ export function LiveRoomView({
           {room &&
             cams.map((cam) => (
               <div key={cam.path} className="relative aspect-video w-48 shrink-0 overflow-hidden rounded-lg border border-border lg:w-full">
-                <LiveVideo path={`/${cam.path}`} token={room.token} iceServers={iceServers} muted={!soundOn} tokenInQuery={guest} relay={relayed} onStream={onVoice} className="h-full w-full" />
+                {(() => {
+                  const who = people.find((p) => `cam-${p.id}` === cam.path.split("/").pop());
+                  const off = who?.video === "off";
+                  return (
+                    <LiveVideo
+                      path={`/${cam.path}`}
+                      token={room.token}
+                      iceServers={iceServers}
+                      muted={!soundOn}
+                      tokenInQuery={guest}
+                      relay={relayed}
+                      onStream={onVoice}
+                      audioOnly={othersOff}
+                      cover={
+                        othersOff || off ? (
+                          <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-bg-secondary">
+                            <span className="flex h-9 w-9 items-center justify-center rounded-full bg-bg-tertiary text-sm font-medium text-text-primary">
+                              {cam.name.replace(/\(guest\)$/, "").trim().slice(0, 1).toUpperCase() || "?"}
+                            </span>
+                            <span className="text-[11px] text-text-tertiary">{off ? "Camera off" : "Sound only"}</span>
+                          </div>
+                        ) : undefined
+                      }
+                      className="h-full w-full"
+                    />
+                  );
+                })()}
                 <span className="absolute bottom-1.5 left-1.5 rounded bg-black/60 px-1.5 py-0.5 text-[11px] text-white">{cam.name}</span>
               </div>
             ))}
