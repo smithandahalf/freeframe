@@ -15,6 +15,8 @@ import { usePanelCut } from '@/lib/panel-cut'
 import { OlderVersionBar } from '@/components/editorial/older-version-bar'
 import { useReviewStore } from '@/stores/review-store'
 import { duration, frameToSeconds, timecode, useCueSheet, type CueSheet } from '@/lib/cue-sheet'
+import { NAV_ROW, usePanelNav } from '@/components/review/panel-nav'
+import type { NavItem } from '@/lib/panel-nav'
 import { ImportAafButton, TrackPicker } from '@/components/editorial/edit-import-controls'
 import { cn } from '@/lib/utils'
 
@@ -48,6 +50,20 @@ export function CuePanel({
   const imp = sheet?.import ?? null
   const older = which.mode === 'older' ? which.cut : null
   const toCurrent = liveImp?.version_id && onShowVersion ? () => onShowVersion(liveImp.version_id!) : undefined
+
+  // ↑ / ↓ (fork): the cues shown, in time order, landing mid first frame.
+  const listRef = React.useRef<HTMLUListElement>(null)
+  const frame = 1 / (imp?.fps || 24)
+  const navItems = React.useMemo<NavItem[]>(() => {
+    if (!sheet || !imp) return []
+    return sheet.cues
+      .filter((c) => !c.hidden)
+      .map((c) => {
+        const start = frameToSeconds(c.record_in, imp, tcBase)
+        return { key: c.id, start, end: frameToSeconds(c.record_out, imp, tcBase), seek: start + frame / 2 }
+      })
+  }, [sheet, imp, tcBase, frame])
+  const { navKey, mark } = usePanelNav({ items: navItems, frame, listRef })
 
   if ((isLoading && !liveSheet) || which.mode === 'loading' || (olderId && !olderSheet)) {
     return <p className="px-4 py-6 text-sm text-text-tertiary">Loading…</p>
@@ -132,15 +148,20 @@ export function CuePanel({
           )}
         </div>
       )}
-      <ul className="ff-dock-room min-h-0 flex-1 overflow-y-auto px-2 pb-4">
+      <ul ref={listRef} className="ff-dock-room min-h-0 flex-1 overflow-y-auto px-2 pb-4">
         {sheet!.cues.filter((c) => !c.hidden).map((c) => (
-          <li key={c.id}>
+          <li key={c.id} data-nav-key={c.id}>
             <button
               type="button"
-              onClick={() => seekTo(frameToSeconds(c.record_in, imp, tcBase))}
+              onClick={() => {
+                const t = frameToSeconds(c.record_in, imp, tcBase)
+                mark(c.id, t)
+                seekTo(t)
+              }}
               className={cn(
                 'flex w-full items-start gap-3 rounded-lg px-2 py-2 text-left transition-colors hover:bg-white/5',
                 playingIds.has(c.id) && 'bg-accent/15 hover:bg-accent/20',
+                navKey === c.id && NAV_ROW,
               )}
             >
               <span className="w-12 shrink-0 font-mono text-xs text-text-tertiary">{c.cue_number}</span>

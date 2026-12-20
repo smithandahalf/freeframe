@@ -24,6 +24,8 @@ import { ChangeMap } from '@/components/editorial/change-map'
 import { CHANGE_COLS, Chip, ChangeRow } from '@/components/editorial/change-rows'
 import { makeHeads } from '@/lib/play-heads'
 import { StageGrip, useStageHeight } from '@/lib/stage-height'
+import { playheadKey, rememberedSeconds } from '@/lib/playhead'
+import { newToOldExact } from '@/lib/gang'
 import { TwinPlayer, type TwinHandle, type TwinSide } from '@/components/editorial/twin-player'
 
 type Filter = DiffKind | 'vfx' | 'music' | 'overlay' | 'picture' | null
@@ -62,6 +64,21 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
     assetId: c.asset_id, versionId: c.version_id, label: cutLabel(c).title,
     fps: c.fps || 24, startFrame: c.start_frame || 0, frameOffset: c.frame_offset ?? 0,
   })
+  // The universal playhead (fork): the newer cut opens where you were in
+  // it; the older one where the change map pairs that frame, else at its
+  // own last place.
+  const oldStart = (d: CutDiff): number | null => {
+    if (!d.from || !d.to) return null
+    const to = side(d.to)
+    const from = side(d.from)
+    const t = rememberedSeconds(playheadKey(to.assetId, to.versionId))
+    if (t !== null) {
+      const rec = to.startFrame - to.frameOffset + Math.floor(t * to.fps + 1e-6)
+      const old = newToOldExact(d.sync ?? undefined, rec)
+      if (old !== null) return Math.max(0, (old - from.startFrame + from.frameOffset + 0.5) / from.fps)
+    }
+    return rememberedSeconds(playheadKey(from.assetId, from.versionId))
+  }
   const show = (c: DiffChange, n: number, start = true, at?: { old: number | null; new: number | null }) => {
     setPlayingAt(n)
     setShotPicked(null)
@@ -248,8 +265,8 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
                 <TwinPlayer
                   key={`${data.from.id}-${data.to.id}`}
                   ref={twin}
-                  from={{ ...side(data.from), shots: data.map?.old.shots }}
-                  to={{ ...side(data.to), shots: data.map?.new.shots }}
+                  from={{ ...side(data.from), shots: data.map?.old.shots, startAt: oldStart(data) }}
+                  to={{ ...side(data.to), shots: data.map?.new.shots, remember: true }}
                   marks={{
                     old: shown.map((c) => c.old?.rec_in ?? c.at - (c.shift || 0)),
                     new: shown.map((c) => c.new?.rec_in ?? c.at),
