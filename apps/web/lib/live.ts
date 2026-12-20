@@ -100,6 +100,40 @@ export class OffAirError extends Error {
   }
 }
 
+/** Why connecting failed (fork), so each is met in its own way: off air
+ *  waits, the network and the server retry with growing pauses, a timeout
+ *  retries (an encoder may still be starting), access refused stops pressing. */
+export type LiveFailure = 'network' | 'timeout' | 'server' | 'auth' | 'blocked' | 'media'
+
+export class LiveError extends Error {
+  kind: LiveFailure
+  status?: number
+  constructor(kind: LiveFailure, message: string, status?: number) {
+    super(message)
+    this.name = 'LiveError'
+    this.kind = kind
+    this.status = status
+  }
+}
+
+/** How long to wait before trying again (fork): quick at first, for a
+ *  hiccup, doubling to a cap, with a random spread so a room of people
+ *  who all dropped at once don't all come back on the same second. */
+export function retryDelay(attempt: number, opts: { first?: number; cap?: number; random?: () => number } = {}): number {
+  const first = opts.first ?? 1000
+  const cap = opts.cap ?? 30_000
+  const base = Math.min(cap, first * 2 ** Math.max(0, attempt))
+  const r = (opts.random ?? Math.random)()
+  return Math.round(base * (0.7 + 0.6 * r))
+}
+
+/** How long a connection may take to set up (fork). A lighter copy of the
+ *  program is encoded on demand, and MediaMTX gives its encoder 15 s to
+ *  start, so those get longer than a direct feed. */
+export function setupDeadline(path: string): number {
+  return /program-(lite|cell|bal)$/.test(path) ? 25_000 : 12_000
+}
+
 function waitForCandidates(pc: RTCPeerConnection, ms = 2500): Promise<void> {
   if (pc.iceGatheringState === 'complete') return Promise.resolve()
   return new Promise((resolve) => {
@@ -126,33 +160,70 @@ export function preferStereoOpus(sdp: string): string {
   )
 }
 
+export interface SetupOptions {
+  /** Give up after this long (ms). */
+  timeoutMs?: number
+  /** Abandon setting up (the viewer left, or the stream changed). */
+  signal?: AbortSignal
+}
+
+/** What an answer's status means (fork). */
+export function failureFor(status: number, cfMitigated: string | null): LiveError | OffAirError {
+  if (status === 404) return new OffAirError()
+  if (status === 401 || status === 403) return new LiveError('auth', 'Not allowed in this room', status)
+  if (cfMitigated) return new LiveError('blocked', `Cloudflare ${cfMitigated} (${status})`, status)
+  // 5xx: MediaMTX or the proxy in front of it is down or restarting; an
+  // encoder that didn't start in time answers this way too.
+  if (status >= 500) return new LiveError('server', `Live server answered ${status}`, status)
+  return new LiveError('server', `Live server answered ${status}`, status)
+}
+
 async function negotiate(
   pc: RTCPeerConnection,
   url: string,
   token: string,
   stereo = false,
+  opts: SetupOptions = {},
 ): Promise<string | null> {
-  const offer = await pc.createOffer()
-  if (stereo && offer.sdp) offer.sdp = preferStereoOpus(offer.sdp)
-  await pc.setLocalDescription(offer)
-  await waitForCandidates(pc)
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/sdp', Authorization: `Bearer ${token}` },
-    body: pc.localDescription?.sdp ?? offer.sdp,
-  })
-  if (res.status === 401) throw new Error('Not allowed in this room')
-  if (res.status === 404) throw new OffAirError()
-  if (!res.ok) {
+  const timeoutMs = opts.timeoutMs ?? 12_000
+  const ctl = new AbortController()
+  let timedOut = false
+  const timer = setTimeout(() => {
+    timedOut = true
+    ctl.abort()
+  }, timeoutMs)
+  const onAbort = () => ctl.abort()
+  opts.signal?.addEventListener('abort', onAbort)
+  try {
+    const offer = await pc.createOffer()
+    if (stereo && offer.sdp) offer.sdp = preferStereoOpus(offer.sdp)
+    await pc.setLocalDescription(offer)
+    await waitForCandidates(pc)
+    if (ctl.signal.aborted) throw new DOMException('Aborted', 'AbortError')
+    let res: Response
+    try {
+      res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/sdp', Authorization: `Bearer ${token}` },
+        body: pc.localDescription?.sdp ?? offer.sdp,
+        signal: ctl.signal,
+      })
+    } catch (err) {
+      if (timedOut) throw new LiveError('timeout', 'The live server took too long to answer')
+      if ((err as Error)?.name === 'AbortError') throw err
+      throw new LiveError('network', "Couldn't reach the server for video (request blocked or no connection)")
+    }
     // Cloudflare marks responses it blocked or challenged; anything else came
     // from Traefik or MediaMTX.
-    const cf = res.headers.get('cf-mitigated')
-    throw new Error(cf ? `Cloudflare ${cf} (${res.status})` : `Live server answered ${res.status}`)
+    if (!res.ok) throw failureFor(res.status, res.headers.get('cf-mitigated'))
+    const answer = await res.text()
+    await pc.setRemoteDescription({ type: 'answer', sdp: answer })
+    const location = res.headers.get('Location')
+    return location ? new URL(location, url).toString() : null
+  } finally {
+    clearTimeout(timer)
+    opts.signal?.removeEventListener('abort', onAbort)
   }
-  const answer = await res.text()
-  await pc.setRemoteDescription({ type: 'answer', sdp: answer })
-  const location = res.headers.get('Location')
-  return location ? new URL(location, url).toString() : null
 }
 
 function closer(pc: RTCPeerConnection, session: string | null, token: string) {
@@ -177,7 +248,7 @@ export async function watch(
   iceServers: RTCIceServer[],
   onStream: (stream: MediaStream) => void,
   tokenInQuery = false,
-  options: WatchOptions = {},
+  options: WatchOptions & SetupOptions = {},
 ): Promise<LiveSession> {
   const pc = new RTCPeerConnection({ iceServers, iceTransportPolicy: options.relay ? 'relay' : 'all' })
   const receivers = [
@@ -191,7 +262,10 @@ export async function watch(
     onStream(stream)
   })
   try {
-    const session = await negotiate(pc, sessionUrl(path, 'whep', token, tokenInQuery), token, options.stereo)
+    const session = await negotiate(pc, sessionUrl(path, 'whep', token, tokenInQuery), token, options.stereo, {
+      timeoutMs: options.timeoutMs ?? setupDeadline(path),
+      signal: options.signal,
+    })
     return {
       pc,
       close: closer(pc, session, token),
@@ -211,6 +285,7 @@ export async function publish(
   media: MediaStream,
   tokenInQuery = false,
   relay = false,
+  setup: SetupOptions = {},
 ): Promise<LiveSession> {
   // relay: only through the TURN relay (a project member set it, Feeds).
   const pc = new RTCPeerConnection({ iceServers, iceTransportPolicy: relay ? 'relay' : 'all' })
@@ -218,10 +293,44 @@ export async function publish(
     pc.addTransceiver(track, { direction: 'sendonly', streams: [media] })
   }
   try {
-    const session = await negotiate(pc, sessionUrl(path, 'whip', token, tokenInQuery), token)
+    const session = await negotiate(pc, sessionUrl(path, 'whip', token, tokenInQuery), token, false, {
+      timeoutMs: setup.timeoutMs ?? 12_000,
+      signal: setup.signal,
+    })
     return { pc, close: closer(pc, session, token) }
   } catch (err) {
     pc.close()
     throw err
   }
+}
+
+/**
+ * The streams to show after a poll (fork). A poll whose stream list the
+ * server couldn't get (MediaMTX's API hiccuped: `ok` false) changes
+ * nothing. A stream missing from one good poll is kept for that poll and
+ * dropped only if it's missing from the next too, so one odd answer never
+ * tears down a picture that's playing; a feed that really stopped goes a
+ * poll later (and its own connection already shows it waiting). `misses`
+ * is kept by the caller between polls.
+ */
+export function steadyStreams(
+  prev: LiveStream[],
+  next: LiveStream[],
+  ok: boolean,
+  misses: Map<string, number>,
+  needed = 2,
+): LiveStream[] {
+  if (!ok) return prev
+  const have = new Set(next.map((s) => s.path))
+  for (const p of have) misses.delete(p)
+  const kept: LiveStream[] = []
+  for (const s of prev) {
+    if (have.has(s.path)) continue
+    const n = (misses.get(s.path) ?? 0) + 1
+    if (n < needed) {
+      misses.set(s.path, n)
+      kept.push(s)
+    } else misses.delete(s.path)
+  }
+  return [...next, ...kept]
 }

@@ -15,7 +15,7 @@ import { Check, Copy, Loader2, Settings2, UserPlus, X } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { LiveRoomView } from "@/components/live/live-room-view";
-import type { LivePerson, LiveRoom, LiveStream, SelfState } from "@/lib/live";
+import { steadyStreams, type LivePerson, type LiveRoom, type LiveStream, type SelfState } from "@/lib/live";
 import { FeedControl } from "@/components/live/feed-control";
 import type { Project } from "@/types";
 
@@ -208,13 +208,24 @@ export default function LiveRoomPage() {
   // Each poll also tells the room I'm here, and how my camera and watching
   // are doing (presence; see the API's live router).
   const self = React.useRef<SelfState>({ cam: "off", watch: "waiting" });
-  const { data: polled, mutate: refreshPoll } = useSWR<{ streams: LiveStream[]; people?: LivePerson[] }>(
+  // What's on air, kept steady (fork): a poll the server couldn't check
+  // (streams_ok false) changes nothing, and a stream is dropped only when
+  // two polls in a row don't have it (lib/live steadyStreams).
+  const [shown, setShown] = React.useState<LiveStream[] | null>(null);
+  const misses = React.useRef(new Map<string, number>());
+  const { data: polled, mutate: refreshPoll } = useSWR<{ streams: LiveStream[]; streams_ok?: boolean; people?: LivePerson[] }>(
     room ? `/projects/${projectId}/live/streams` : null,
     (k: string) =>
-      api.get<{ streams: LiveStream[]; people?: LivePerson[] }>(
+      api.get<{ streams: LiveStream[]; streams_ok?: boolean; people?: LivePerson[] }>(
         `${k}?cam=${self.current.cam}&watch=${self.current.watch}`,
       ),
-    { refreshInterval: 4000 },
+    {
+      refreshInterval: 4000,
+      // One at a time: a slow answer isn't overtaken by the next poll.
+      dedupingInterval: 2000,
+      onSuccess: (d) =>
+        setShown((cur) => steadyStreams(cur ?? room?.streams ?? [], d.streams, d.streams_ok !== false, misses.current)),
+    },
   );
 
   if (error) {
@@ -230,7 +241,7 @@ export default function LiveRoomPage() {
   return (
     <LiveRoomView
       room={room}
-      streams={polled?.streams ?? room?.streams ?? []}
+      streams={shown ?? room?.streams ?? []}
       people={polled?.people ?? []}
       onSelfState={(s) => {
         self.current = s;

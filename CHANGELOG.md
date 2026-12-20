@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Live Room keeps going through hiccups (fork).** When MediaMTX's control API fails for a moment, the room no longer drops every picture: the last good stream list stands in (up to 30 s) and the poll says it couldn't check, and a stream is removed only when two polls in a row don't have it. Polls in one server process share one request to MediaMTX for a moment-and-a-half, and camera names come from one database query. Your own camera and microphone now resend themselves when their connection drops (same devices, no new permission prompt), after a few seconds' grace for a blip, with growing pauses, and at once when the network or the tab comes back; leaving stops it immediately. Connecting gives up after 12 s (25 s for the on-demand lighter copies, whose encoder may still be starting) and can be abandoned; retries back off from about a second to 30 s with a random spread, and come at once when the browser is back online. Off air, the network, the server, a timeout and refused access are told apart in what the room shows. Guest polls no longer overlap or arrive out of order.
+
 ### Added
 
 - **Universal playhead, stage 2 (fork).** The VFX tracker, the music cue sheet and Continuity (both views) mark every row at the shared frame, overlaps included, with a thin accent line, and bring it into view, without moving the playhead or clearing a filter (a row filtered out is simply not marked). Picking a row on purpose moves the playhead to its first frame, unless it's already in that row; a double-click's quick look leaves it where it was. Every following list has a small **Follow Playhead** switch at its foot (on unless turned off, remembered on this browser) beside the Playhead pill; Opticals' highlight is now the same accent line.

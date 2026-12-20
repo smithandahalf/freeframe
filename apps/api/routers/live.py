@@ -34,6 +34,7 @@ import hmac
 import json
 import logging
 import re
+import threading
 import time
 import uuid
 from typing import Literal
@@ -173,31 +174,82 @@ def _ice_servers() -> list[dict]:
     return ([{"urls": urls}] if urls else []) + _cloudflare_turn()
 
 
-def _streams(project_id: uuid.UUID, db: Session) -> list[dict]:
-    """The project's paths that have a publisher, from MediaMTX's API."""
-    try:
-        r = httpx.get(f"{settings.live_api_url}/v3/paths/list", params={"itemsPerPage": 1000}, auth=_mtx_auth(), timeout=3)
-        r.raise_for_status()
-        items = r.json().get("items", [])
-    except Exception:
-        logger.warning("live: MediaMTX API unreachable", exc_info=True)
-        return []
-    out = []
+# MediaMTX's path list (fork), shared by every poll in this process for a
+# moment: each person in a room polls every few seconds, and the list is the
+# same for all of them. One request at a time fetches it; the others wait
+# for that answer. When MediaMTX's API fails, the last good list stands in
+# for a while (media keeps flowing even when the control API hiccups), and
+# the answer says it couldn't check, so nobody's picture is torn down for it.
+PATHS_FRESH_SECONDS = 1.5
+PATHS_STALE_SECONDS = 30.0
+_paths_lock = threading.Lock()
+_paths_cache: dict = {"items": None, "at": 0.0, "ok_at": 0.0}
+_mtx_client: httpx.Client | None = None
+
+
+def _client() -> httpx.Client:
+    global _mtx_client
+    if _mtx_client is None:
+        _mtx_client = httpx.Client(timeout=3)
+    return _mtx_client
+
+
+def _path_items(now: float | None = None) -> tuple[list[dict] | None, bool]:
+    """(MediaMTX's paths, fresh): the list as of the last good answer, and
+    whether that answer is current. (None, False): never got one, or the
+    last is too old to trust."""
+    now = time.monotonic() if now is None else now
+    with _paths_lock:
+        c = _paths_cache
+        if c["items"] is not None and now - c["at"] < PATHS_FRESH_SECONDS:
+            return c["items"], True
+        try:
+            r = _client().get(f"{settings.live_api_url}/v3/paths/list", params={"itemsPerPage": 1000}, auth=_mtx_auth())
+            r.raise_for_status()
+            items = r.json().get("items", [])
+            c.update(items=items, at=now, ok_at=now)
+            return items, True
+        except Exception:
+            logger.warning("live: MediaMTX API unreachable", exc_info=True)
+            c["at"] = now  # don't hammer it: the next poll in a moment tries again
+            if c["items"] is not None and now - c["ok_at"] < PATHS_STALE_SECONDS:
+                return c["items"], False
+            return None, False
+
+
+def _streams_and_ok(project_id: uuid.UUID, db: Session) -> tuple[list[dict], bool]:
+    """The project's paths that have a publisher, and whether that's
+    current. False: MediaMTX's API didn't answer; the list is the last
+    known one (or empty, with nothing to go on), and a browser should keep
+    what it shows rather than take it as everything having stopped."""
+    items, fresh = _path_items()
+    if items is None:
+        return [], False
+    picked = []
     for item in items:
         m = _PATH.match(item.get("name", ""))
         if not m or m["pid"] != str(project_id) or not item.get("ready") or m["lite"]:
             continue
+        picked.append((item, m))
+    # Everyone's name in one query, not one per camera.
+    uids = {uuid.UUID(m["uid"]) for _, m in picked if m["uid"] and not m["gid"]}
+    names = {str(u.id): u.name for u in db.query(User).filter(User.id.in_(uids)).all()} if uids else {}
+    out = []
+    for item, m in picked:
         entry = {"path": item["name"], "kind": "program" if m["program"] else "cam", "user_id": m["uid"]}
         if m["gid"]:
             entry["name"] = f"{_guest_name(m['gid'])} (guest)"
         elif m["uid"]:
-            u = db.get(User, uuid.UUID(m["uid"]))
-            entry["name"] = u.name if u else "Guest"
+            entry["name"] = names.get(m["uid"]) or "Guest"
         else:
             entry["name"] = "Program"
         out.append(entry)
     out.sort(key=lambda e: (e["kind"] != "program", e["name"].lower()))
-    return out
+    return out, fresh
+
+
+def _streams(project_id: uuid.UUID, db: Session) -> list[dict]:
+    return _streams_and_ok(project_id, db)[0]
 
 
 @router.get("/projects/{project_id}/live")
@@ -338,7 +390,8 @@ def live_streams(
     _require_enabled()
     require_project_role(db, project_id, user, ProjectRole.viewer)
     _touch_presence(project_id, str(user.id), user.name, False, cam, watch)
-    return {"streams": _streams(project_id, db), "people": _people(project_id)}
+    streams, ok = _streams_and_ok(project_id, db)
+    return {"streams": streams, "streams_ok": ok, "people": _people(project_id)}
 
 
 @router.post("/projects/{project_id}/live/obs-key")
@@ -504,7 +557,8 @@ def live_guest_streams(body: _GuestStreams, db: Session = Depends(get_db)):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This link has expired or was turned off")
     gid = claims["gid"]
     _touch_presence(found[0], f"g-{gid}", f"{_guest_name(gid)} (guest)", True, body.cam, body.watch)
-    return {"streams": _streams(found[0], db), "people": _people(found[0])}
+    streams, ok = _streams_and_ok(found[0], db)
+    return {"streams": streams, "streams_ok": ok, "people": _people(found[0])}
 
 
 def _token_from(body: dict) -> str | None:
