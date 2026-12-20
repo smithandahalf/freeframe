@@ -167,3 +167,41 @@ def probe(url: str, timeout: float = 30.0) -> dict:
         n = None
     tc = (stream.get("tags") or {}).get("timecode") or ((data.get("format") or {}).get("tags") or {}).get("timecode")
     return {"frames": n, "tc": tc or None}
+
+
+#: Best first: the version that drives the shot's tracker status.
+RANK = {"final": 3, "approved": 2, "notes": 1, "review": 0}
+
+
+def tracker_decision(statuses: list[str], current: str, extra: dict) -> tuple[Optional[str], dict, bool]:
+    """What a shot's tracker status becomes after its versions change (fork):
+    (the new status or None to leave it, the shot's new `extra`, whether a
+    status set by hand is standing in the way).
+
+    The tracker follows the shot's best version that's Approved or Final.
+    With none (an approval taken back, or moved to another shot) it goes back
+    to what it was before deliveries first set it. Notes and In review don't
+    move it, so a newer version arriving leaves an older approval standing.
+    A status set by hand since deliveries last set it is never overwritten.
+    `extra` keeps, under "_delivery", "set" (what deliveries last set) and
+    "pre" (what it was before); its other keys (custom columns) are kept."""
+    ex = dict(extra or {})
+    mine = dict(ex.get("_delivery") or {})
+    set_by = mine.get("set")
+    current = current or ""
+    if set_by is not None and current != set_by:
+        return None, ex, True
+    approved = [s for s in statuses if s in ("approved", "final")]
+    if approved:
+        best = max(approved, key=lambda s: RANK[s])
+        target = TRACKER_STATUS[best]
+        if set_by is None:
+            mine["pre"] = current
+        mine["set"] = target
+        ex["_delivery"] = mine
+        return (target if target != current else None), ex, False
+    if set_by is None:
+        return None, ex, False
+    target = mine.get("pre", "") or ""
+    ex.pop("_delivery", None)
+    return (target if target != current else None), ex, False
