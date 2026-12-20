@@ -1261,7 +1261,7 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
         {/* Left: viewer column */}
         <div
           ref={mediaRootRef}
-          data-review-media=
+          data-review-media=""
           className="flex-1 flex flex-col bg-bg-primary overflow-hidden min-w-0"
         >
           {/* What a New Version is waiting for, over the media and not over the
