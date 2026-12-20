@@ -10,8 +10,12 @@
  *   /harness/live?as=b&see=a,c    I'm "b" and the room shows cam-a and cam-c
  *   &off=a                        a's camera is off (as presence would say)
  *
- * Every RTCPeerConnection the page makes is kept on window.__pcs, so the
- * tests can read real byte counters.
+ *   &slowcam=1500                 the camera takes that long to start
+ *                                 (a slow permission or device)
+ *
+ * Every RTCPeerConnection the page makes is kept on window.__pcs, and every
+ * camera and microphone track on window.__tracks, so the tests can read
+ * real byte counters and see which devices are still running.
  */
 import * as React from 'react'
 import { notFound, useSearchParams } from 'next/navigation'
@@ -29,13 +33,23 @@ export default function LiveHarness() {
   )
 }
 
-type Tracked = { __pcs?: RTCPeerConnection[]; __pcPatched?: boolean }
+type Tracked = { __pcs?: RTCPeerConnection[]; __pcPatched?: boolean; __tracks?: MediaStreamTrack[] }
 
-function track() {
+function track(slowCamMs: number) {
   const w = window as unknown as Tracked & { RTCPeerConnection: typeof RTCPeerConnection }
   if (w.__pcPatched) return
   w.__pcPatched = true
   w.__pcs = []
+  w.__tracks = []
+  const md = navigator.mediaDevices
+  const gum = md.getUserMedia.bind(md)
+  md.getUserMedia = async (c?: MediaStreamConstraints) => {
+    const s = await gum(c)
+    s.getTracks().forEach((t) => w.__tracks!.push(t))
+    // Joining asks for both at once; turning the camera on asks for video alone.
+    if (slowCamMs > 0 && c?.video && !c.audio) await new Promise((r) => setTimeout(r, slowCamMs))
+    return s
+  }
   const Original = w.RTCPeerConnection
   w.RTCPeerConnection = class extends Original {
     constructor(config?: RTCConfiguration) {
@@ -50,13 +64,14 @@ function Harness() {
   const me = q.get('as') ?? 'a'
   const seeParam = q.get('see') ?? ''
   const offParam = q.get('off') ?? ''
+  const slowCam = Number(q.get('slowcam') ?? 0)
   const [ready, setReady] = React.useState(false)
   React.useEffect(() => {
-    track()
+    track(slowCam)
     // Patched before the room makes any connection.
     const t = window.setTimeout(() => setReady(true), 0)
     return () => window.clearTimeout(t)
-  }, [])
+  }, [slowCam])
   // Kept the same between renders: a new room object would reconnect
   // every camera.
   const room = React.useMemo<LiveRoom>(

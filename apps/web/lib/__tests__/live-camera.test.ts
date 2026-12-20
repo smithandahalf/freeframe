@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   applyProfile,
+  ProfileApplier,
   CAMERA_PROFILES,
   captureConstraints,
   encodingFor,
@@ -33,7 +34,7 @@ describe('camera profiles', () => {
     const sender = { getParameters: vi.fn(() => params), setParameters: vi.fn(async () => {}) }
     const track = { applyConstraints: vi.fn(async () => {}), getSettings: () => ({ height: 720 }) }
     const ok = await applyProfile(sender as unknown as RTCRtpSender, track as unknown as MediaStreamTrack, CAMERA_PROFILES.standard)
-    expect(ok).toBe(true)
+    expect(ok).toBe('applied')
     expect(track.applyConstraints).toHaveBeenCalledWith(expect.objectContaining({ height: { ideal: 360 } }))
     expect(sender.setParameters).toHaveBeenCalledWith(
       expect.objectContaining({ encodings: [expect.objectContaining({ rid: 'a', maxBitrate: 400_000, scaleResolutionDownBy: 2 })] }),
@@ -42,7 +43,7 @@ describe('camera profiles', () => {
 
   it('waits for the encodings when the sender has none yet', async () => {
     const sender = { getParameters: () => ({ encodings: [] }), setParameters: vi.fn() }
-    expect(await applyProfile(sender as unknown as RTCRtpSender, null, CAMERA_PROFILES.high)).toBe(false)
+    expect(await applyProfile(sender as unknown as RTCRtpSender, null, CAMERA_PROFILES.high)).toBe('pending')
     expect(sender.setParameters).not.toHaveBeenCalled()
   })
 
@@ -50,14 +51,15 @@ describe('camera profiles', () => {
     const params = { encodings: [{}] } as unknown as RTCRtpSendParameters
     const sender = { getParameters: () => params, setParameters: vi.fn(async () => {}) }
     const track = { applyConstraints: vi.fn(async () => { throw new Error('OverconstrainedError') }), getSettings: () => ({ height: 1080 }) }
-    expect(await applyProfile(sender as unknown as RTCRtpSender, track as unknown as MediaStreamTrack, CAMERA_PROFILES.economy)).toBe(true)
+    expect(await applyProfile(sender as unknown as RTCRtpSender, track as unknown as MediaStreamTrack, CAMERA_PROFILES.economy)).toBe('applied')
     expect(sender.setParameters).toHaveBeenCalled()
   })
 })
 
 describe('Auto', () => {
-  const calm = { bytes: 50_000, limited: null, lossPct: 0, available: 2_000_000 }
-  const tight = { bytes: 10_000, limited: 'bandwidth' as const, lossPct: 0, available: 2_000_000 }
+  const base = { sentBitrate: null, frameWidth: null, frameHeight: null, framesPerSecond: null }
+  const calm = { ...base, bytes: 50_000, limited: null, lossPct: 0, available: 2_000_000 }
+  const tight = { ...base, bytes: 10_000, limited: 'bandwidth' as const, lossPct: 0, available: 2_000_000 }
 
   it('steps down after sustained strain, not one bad second', () => {
     let strain = 0
@@ -84,23 +86,105 @@ describe('Auto', () => {
   })
 })
 
+describe('rejected encoding changes', () => {
+  it('reports a refusal and does not keep retrying it on the same sender', async () => {
+    const params = { encodings: [{}] } as unknown as RTCRtpSendParameters
+    const sender = { getParameters: () => params, setParameters: vi.fn(async () => { throw new Error('InvalidModificationError') }) }
+    const track = { applyConstraints: vi.fn(async () => {}), getSettings: () => ({ height: 720 }) }
+    const a = new ProfileApplier()
+    const s = sender as unknown as RTCRtpSender
+    const t = track as unknown as MediaStreamTrack
+    expect(await a.run(s, t, CAMERA_PROFILES.standard)).toBe('refused')
+    expect(await a.run(s, t, CAMERA_PROFILES.standard)).toBe('refused')
+    expect(sender.setParameters).toHaveBeenCalledTimes(1)
+    // The capture size, which still limits the picture, is set each time.
+    expect(track.applyConstraints).toHaveBeenCalledTimes(2)
+    expect(a.last.get(s)).toEqual({ profile: 'standard', result: 'refused' })
+    // Another profile is a new try.
+    await a.run(s, t, CAMERA_PROFILES.economy)
+    expect(sender.setParameters).toHaveBeenCalledTimes(2)
+  })
+
+  it('a sender without encodings yet is pending, and is tried again later', async () => {
+    let encodings: unknown[] = []
+    const sender = { getParameters: () => ({ encodings }), setParameters: vi.fn(async () => {}) }
+    const a = new ProfileApplier()
+    const s = sender as unknown as RTCRtpSender
+    expect(await a.run(s, null, CAMERA_PROFILES.high)).toBe('pending')
+    encodings = [{}]
+    expect(await a.run(s, null, CAMERA_PROFILES.high)).toBe('applied')
+  })
+})
+
 describe('reading what my camera sends', () => {
   it('separates video and audio bytes, and reads the limits', () => {
     const r = report([
-      { type: 'outbound-rtp', kind: 'video', bytesSent: 5000, qualityLimitationReason: 'bandwidth' },
+      { type: 'outbound-rtp', kind: 'video', bytesSent: 5000, packetsSent: 100, qualityLimitationReason: 'bandwidth', frameHeight: 360, frameWidth: 640, framesPerSecond: 20 },
       { type: 'outbound-rtp', kind: 'audio', bytesSent: 800 },
-      { type: 'remote-inbound-rtp', kind: 'video', packetsLost: 5, packetsReceived: 95 },
+      { type: 'remote-inbound-rtp', kind: 'video', fractionLost: 0.05, roundTripTimeMeasurements: 3 },
       { type: 'candidate-pair', nominated: true, state: 'succeeded', availableOutgoingBitrate: 300_000 },
     ])
-    const { totals, sample } = readSend(r, { video: 3000, audio: 500 })
-    expect(totals).toEqual({ video: 5000, audio: 800 })
-    expect(sample).toEqual({ bytes: 2000, limited: 'bandwidth', lossPct: 5, available: 300_000 })
+    const { totals, sample } = readSend(r, { video: 3000, audio: 500, report: '2', at: 0 }, 1000)
+    expect(totals).toMatchObject({ video: 5000, audio: 800, report: '3' })
+    expect(sample).toEqual({
+      bytes: 2000,
+      limited: 'bandwidth',
+      lossPct: 5,
+      available: 300_000,
+      sentBitrate: 16_000,
+      frameWidth: 640,
+      frameHeight: 360,
+      framesPerSecond: 20,
+    })
   })
 
   it('no picture means no video bytes, not an error', () => {
     const { totals, sample } = readSend(report([{ type: 'outbound-rtp', kind: 'audio', bytesSent: 900 }]), {})
     expect(totals.video).toBeUndefined()
     expect(sample.bytes).toBe(0)
+    expect(sample.lossPct).toBeNull()
+  })
+
+  it('packetsLost without packetsReceived or a baseline is unavailable, not 100%', () => {
+    const r = report([
+      { type: 'outbound-rtp', kind: 'video', bytesSent: 10 },
+      { type: 'remote-inbound-rtp', kind: 'video', packetsLost: 7, roundTripTimeMeasurements: 1 },
+    ])
+    expect(readSend(r, {}).sample.lossPct).toBeNull()
+  })
+
+  it('the same report read twice counts once', () => {
+    const rr = { type: 'remote-inbound-rtp', kind: 'video', fractionLost: 0.2, roundTripTimeMeasurements: 9 }
+    const first = readSend(report([{ type: 'outbound-rtp', kind: 'video', bytesSent: 10 }, rr]), {})
+    expect(first.sample.lossPct).toBe(20)
+    const again = readSend(report([{ type: 'outbound-rtp', kind: 'video', bytesSent: 20 }, rr]), first.totals)
+    expect(again.sample.lossPct).toBeNull()
+  })
+
+  it('works loss out from cumulative counters over the interval when there is no fraction', () => {
+    const at = (sent: number, lost: number, n: number) =>
+      report([
+        { type: 'outbound-rtp', kind: 'video', bytesSent: sent * 1000, packetsSent: sent },
+        { type: 'remote-inbound-rtp', kind: 'video', packetsLost: lost, roundTripTimeMeasurements: n },
+      ])
+    const a = readSend(at(1000, 500, 1), {}) // lots lost long ago
+    const b = readSend(at(1100, 505, 2), a.totals) // 5 of the last 105
+    expect(b.sample.lossPct).toBeCloseTo((100 * 5) / 105, 5)
+  })
+
+  it('a counter that went back is no figure, not negative loss', () => {
+    const at = (sent: number, lost: number, n: number) =>
+      report([
+        { type: 'outbound-rtp', kind: 'video', bytesSent: sent, packetsSent: sent },
+        { type: 'remote-inbound-rtp', kind: 'video', packetsLost: lost, roundTripTimeMeasurements: n },
+      ])
+    const a = readSend(at(1000, 50, 1), {})
+    expect(readSend(at(1100, 2, 2), a.totals).sample.lossPct).toBeNull()
+  })
+
+  it('unknown loss is not strain', () => {
+    const s = { bytes: 1, limited: null, lossPct: null, available: null, sentBitrate: null, frameWidth: null, frameHeight: null, framesPerSecond: null }
+    expect(strainStep(3, s, CAMERA_PROFILES.standard)).toEqual({ strain: 2, stepDown: false })
   })
 
   it('finds the video sender even while its track is removed (camera off)', () => {

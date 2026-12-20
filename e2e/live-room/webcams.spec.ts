@@ -22,8 +22,13 @@ interface Bytes {
   senderTrack: 'video' | 'none' | 'absent'
 }
 
-async function open(browser: Browser, query: string): Promise<Page> {
+async function open(browser: Browser, query: string, storage: Record<string, string> = {}): Promise<Page> {
   const ctx = await browser.newContext()
+  if (Object.keys(storage).length) {
+    await ctx.addInitScript((items) => {
+      for (const [k, v] of Object.entries(items)) localStorage.setItem(k, v)
+    }, storage)
+  }
   // WHIP and WHEP go to MediaMTX, as Traefik sends /live-media/ in production.
   await ctx.route('**/live-media/**', async (route) => {
     const u = new URL(route.request().url())
@@ -165,4 +170,103 @@ test('joining with the microphone only, then turning the camera on', async ({ br
   await c.getByRole('button', { name: 'Turn camera on' }).click()
   await expect.poll(async () => (await growth(c)).outVideo).toBeGreaterThan(0)
   await expect.poll(async () => (await growth(b)).inVideo, { message: 'b now sees c' }).toBeGreaterThan(0)
+})
+
+/** Every camera and microphone track the page started, and their states. */
+function devices(page: Page) {
+  return page.evaluate(() => {
+    const t = (window as unknown as { __tracks?: MediaStreamTrack[] }).__tracks ?? []
+    return {
+      liveVideo: t.filter((x) => x.kind === 'video' && x.readyState === 'live').length,
+      videoStarted: t.filter((x) => x.kind === 'video').length,
+      liveAudio: t.filter((x) => x.kind === 'audio' && x.readyState === 'live').length,
+    }
+  })
+}
+
+const settle = (page: Page) => page.waitForTimeout(3000)
+
+test('camera on then straight off before the camera arrives: it ends up off', async ({ browser }) => {
+  const c = await open(browser, 'as=c&slowcam=1500')
+  await c.getByRole('button', { name: 'Join with microphone only' }).click()
+  await expect.poll(async () => (await growth(c)).outAudio).toBeGreaterThan(0)
+  const made = (await bytes(c)).made
+  await c.getByRole('button', { name: 'Turn camera on' }).click()
+  await c.getByRole('button', { name: 'Turn camera off' }).click()
+  await settle(c)
+  expect((await devices(c)).liveVideo).toBe(0) // its light is off
+  expect((await bytes(c)).made).toBe(made) // never sent: no new connection
+  expect((await growth(c)).outVideo).toBe(0)
+  expect((await growth(c)).outAudio).toBeGreaterThan(0)
+})
+
+test('on, off, on quickly: one camera, sent', async ({ browser }) => {
+  const a = await open(browser, 'as=a&slowcam=1000')
+  await joinWithCamera(a)
+  await a.getByRole('button', { name: 'Turn camera off' }).click()
+  await a.getByRole('button', { name: 'Turn camera on' }).click()
+  await a.getByRole('button', { name: 'Turn camera off' }).click()
+  await a.getByRole('button', { name: 'Turn camera on' }).click()
+  await settle(a)
+  await expect.poll(async () => (await devices(a)).liveVideo).toBe(1)
+  await expect.poll(async () => (await growth(a)).outVideo).toBeGreaterThan(0)
+  const b = await open(browser, 'as=b&see=a')
+  await expect.poll(async () => (await growth(b)).inVideo).toBeGreaterThan(0)
+})
+
+test('choosing a quality while the camera is off keeps it off', async ({ browser }) => {
+  const a = await open(browser, 'as=a')
+  await joinWithCamera(a)
+  await a.getByRole('button', { name: 'Turn camera off' }).click()
+  await expect.poll(async () => (await devices(a)).liveVideo).toBe(0)
+  for (const q of ['high', 'economy', 'auto']) await a.getByLabel('What my camera sends').selectOption(q)
+  await settle(a)
+  expect((await devices(a)).liveVideo).toBe(0)
+  expect((await growth(a)).outVideo).toBe(0)
+  await expect(a.getByRole('button', { name: 'Turn camera on' })).toBeVisible()
+  // Turned on, it uses the quality chosen meanwhile.
+  await a.getByLabel('What my camera sends').selectOption('economy')
+  await a.getByRole('button', { name: 'Turn camera on' }).click()
+  await expect.poll(async () => (await bytes(a)).maxBitrate).toBe(150_000)
+})
+
+test('leaving while the camera is starting leaves nothing running', async ({ browser }) => {
+  const c = await open(browser, 'as=c&slowcam=1500')
+  await c.getByRole('button', { name: 'Join with microphone only' }).click()
+  await expect.poll(async () => (await growth(c)).outAudio).toBeGreaterThan(0)
+  await c.getByRole('button', { name: 'Turn camera on' }).click()
+  await c.getByRole('button', { name: 'Leave' }).click()
+  await settle(c)
+  const d = await devices(c)
+  expect(d.liveVideo).toBe(0)
+  expect(d.liveAudio).toBe(0)
+  expect((await bytes(c)).open).toBe(0)
+})
+
+test('Join with camera works after audio only was remembered by an older version', async ({ browser }) => {
+  const a = await open(browser, 'as=a', { 'ff:live-camera-profile': 'audio' })
+  await joinWithCamera(a)
+  await expect.poll(async () => (await bytes(a)).maxBitrate).toBe(400_000)
+})
+
+test('a replaced microphone stays muted, on the same connection', async ({ browser }) => {
+  const a = await open(browser, 'as=a')
+  await joinWithCamera(a)
+  await a.getByRole('button', { name: 'Mute microphone' }).click()
+  const made = (await bytes(a)).made
+  // The microphone goes away (as when a headset is unplugged).
+  await a.evaluate(() => {
+    const t = (window as unknown as { __tracks: MediaStreamTrack[] }).__tracks.find((x) => x.kind === 'audio' && x.readyState === 'live')!
+    t.stop()
+    t.dispatchEvent(new Event('ended'))
+  })
+  await expect.poll(() =>
+    a.evaluate(() => {
+      const pcs = (window as unknown as { __pcs: RTCPeerConnection[] }).__pcs.filter((p) => p.connectionState !== 'closed')
+      const s = pcs.flatMap((p) => p.getSenders()).find((x) => x.track?.kind === 'audio')
+      return s?.track ? { live: s.track.readyState === 'live', enabled: s.track.enabled } : null
+    }),
+  ).toEqual({ live: true, enabled: false })
+  expect((await bytes(a)).made).toBe(made)
+  await expect(a.getByRole('button', { name: 'Unmute microphone' })).toBeVisible()
 })

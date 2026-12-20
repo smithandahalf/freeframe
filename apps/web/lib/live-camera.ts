@@ -63,16 +63,23 @@ export function encodingFor(
   }
 }
 
+/** What happened to a profile's encoding limits:
+ *  applied  the sender took them;
+ *  pending  the sender has no encodings yet (not connected): try again
+ *           once it is;
+ *  refused  the browser rejected them: the capture size still limits the
+ *           picture, and trying the same again won't help. */
+export type ApplyResult = 'applied' | 'pending' | 'refused'
+
 /**
  * Applies a profile to a video sender and its track: capture size first,
- * then the encoding. Never renegotiates. Resolves false if the browser
- * refused the encoding change (the capture change still caps it).
+ * then the encoding. Never renegotiates.
  */
 export async function applyProfile(
   sender: RTCRtpSender | null | undefined,
   track: MediaStreamTrack | null | undefined,
   p: CameraProfile,
-): Promise<boolean> {
+): Promise<ApplyResult> {
   const c = captureConstraints(p)
   if (track && c) {
     try {
@@ -81,19 +88,65 @@ export async function applyProfile(
       // Some cameras refuse a size; the encoder scales instead.
     }
   }
-  if (!sender) return false
+  if (!sender) return 'pending'
+  let params: RTCRtpSendParameters
   try {
-    const params = sender.getParameters()
-    // Before the connection is up some browsers list no encodings yet;
-    // the next call (once connected) fills them.
-    if (!params.encodings || params.encodings.length === 0) return false
-    const enc = encodingFor(p, track?.getSettings?.())
-    params.encodings = params.encodings.map((e) => ({ ...e, ...enc }))
-    await sender.setParameters(params)
-    return true
+    params = sender.getParameters()
   } catch {
-    return false
+    return 'refused'
   }
+  // Before the connection is up some browsers list no encodings yet.
+  if (!params.encodings || params.encodings.length === 0) return 'pending'
+  const enc = encodingFor(p, track?.getSettings?.())
+  params.encodings = params.encodings.map((e) => ({ ...e, ...enc }))
+  try {
+    await sender.setParameters(params)
+    return 'applied'
+  } catch {
+    return 'refused'
+  }
+}
+
+/**
+ * Remembers which profiles a sender refused, so they aren't tried on it
+ * again and again (a new sender, after reconnecting, gets a fresh try).
+ */
+export class ProfileApplier {
+  private refused = new WeakMap<RTCRtpSender, Set<CameraProfileId>>()
+  /** The last result per sender, for Room Health. */
+  readonly last = new WeakMap<RTCRtpSender, { profile: CameraProfileId; result: ApplyResult }>()
+
+  constructor(private apply: typeof applyProfile = applyProfile) {}
+
+  async run(sender: RTCRtpSender | null | undefined, track: MediaStreamTrack | null | undefined, p: CameraProfile): Promise<ApplyResult> {
+    if (sender && this.refused.get(sender)?.has(p.id)) {
+      // Still set the capture size, which is what limits the picture.
+      const c = captureConstraints(p)
+      if (track && c) await track.applyConstraints(c).catch(() => {})
+      return 'refused'
+    }
+    const result = await this.apply(sender, track, p)
+    if (sender) {
+      this.last.set(sender, { profile: p.id, result })
+      if (result === 'refused') {
+        const set = this.refused.get(sender) ?? new Set()
+        set.add(p.id)
+        this.refused.set(sender, set)
+      }
+    }
+    return result
+  }
+}
+
+/** My camera, asked for versus going out: for Room Health. */
+export interface SendHealth {
+  profile: CameraProfileId
+  requested: { bitrate: number; height: number; fps: number } | null
+  actual: { bitrate: number | null; width: number | null; height: number | null; fps: number | null }
+  /** Whether the encoder took the profile's limits (ApplyResult). */
+  limits: ApplyResult
+  limited: 'bandwidth' | 'cpu' | null
+  lossPct: number | null
 }
 
 /** One second of my camera's sending, from its outbound stats. */
@@ -102,41 +155,101 @@ export interface SendSample {
   bytes: number
   /** The browser says the encoder is held back by the network or CPU. */
   limited: 'bandwidth' | 'cpu' | null
-  /** What the receiving side reports lost (RTCP), 0–100. */
-  lossPct: number
+  /**
+   * Loss the receiving side reported in a *new* RTCP report since the last
+   * sample, 0–100; null when there's no new report or the figures to work
+   * it out are missing (never guessed as 0 or 100).
+   */
+  lossPct: number | null
   /** The browser's estimate of what the connection can carry, bps. */
   available: number | null
+  /** What's actually going out, for Room Health. */
+  sentBitrate: number | null
+  frameWidth: number | null
+  frameHeight: number | null
+  framesPerSecond: number | null
 }
 
+/** Counters kept between samples. */
+export interface SendTotals {
+  video?: number
+  audio?: number
+  /** Identifies the last RTCP receiver report seen. */
+  report?: string
+  lost?: number
+  packetsSent?: number
+  at?: number
+}
+
+const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
+
 /** Reads the outbound video and audio from a sender connection's stats. */
-export function readSend(report: RTCStatsReport, prev: { video?: number; audio?: number }) {
+export function readSend(report: RTCStatsReport, prev: SendTotals, now = Date.now()): { totals: SendTotals; sample: SendSample } {
   let video: number | undefined
   let audio: number | undefined
+  let packetsSent: number | undefined
   let limited: SendSample['limited'] = null
-  let lost = 0
-  let got = 0
   let available: number | null = null
+  let frameWidth: number | null = null
+  let frameHeight: number | null = null
+  let framesPerSecond: number | null = null
+  let rr: Record<string, unknown> | null = null
   report.forEach((s) => {
     if (s.type === 'outbound-rtp' && s.kind === 'video') {
       video = (video ?? 0) + (s.bytesSent ?? 0)
+      if (num(s.packetsSent) !== null) packetsSent = (packetsSent ?? 0) + s.packetsSent
       if (s.qualityLimitationReason === 'bandwidth' || s.qualityLimitationReason === 'cpu') limited = s.qualityLimitationReason
+      frameWidth = num(s.frameWidth) ?? frameWidth
+      frameHeight = num(s.frameHeight) ?? frameHeight
+      framesPerSecond = num(s.framesPerSecond) ?? framesPerSecond
     } else if (s.type === 'outbound-rtp' && s.kind === 'audio') {
       audio = (audio ?? 0) + (s.bytesSent ?? 0)
     } else if (s.type === 'remote-inbound-rtp' && s.kind === 'video') {
-      lost += Math.max(0, s.packetsLost ?? 0)
-      got += Math.max(0, s.packetsReceived ?? 0)
+      rr = s
     } else if (s.type === 'candidate-pair' && s.nominated && s.state === 'succeeded') {
-      if (typeof s.availableOutgoingBitrate === 'number') available = s.availableOutgoingBitrate
+      available = num(s.availableOutgoingBitrate) ?? available
     }
   })
+
+  // Loss: only from a receiver report that's new since the last sample.
+  // fractionLost is that report's own interval loss; failing that, the
+  // change in cumulative packetsLost against the packets sent meanwhile.
+  let lossPct: number | null = null
+  let reportKey = prev.report
+  let lost = prev.lost
+  const r = rr as Record<string, unknown> | null
+  if (r) {
+    reportKey = String(r.roundTripTimeMeasurements ?? r.reportsReceived ?? r.timestamp ?? '')
+    const fresh = reportKey !== '' && reportKey !== prev.report
+    const cumulative = num(r.packetsLost)
+    const fraction = num(r.fractionLost)
+    if (fresh) {
+      if (fraction !== null && fraction >= 0 && fraction <= 1) {
+        lossPct = fraction * 100
+      } else if (cumulative !== null && prev.lost !== undefined && packetsSent !== undefined && prev.packetsSent !== undefined) {
+        const dLost = cumulative - prev.lost
+        const dSent = packetsSent - prev.packetsSent
+        // A counter that went back (a reset) or no packets sent: no figure.
+        if (dLost >= 0 && dSent > 0) lossPct = Math.min(100, (100 * dLost) / (dSent + dLost))
+      }
+    }
+    lost = cumulative ?? undefined
+  }
+
+  const bytes = video !== undefined && prev.video !== undefined && video >= prev.video ? video - prev.video : 0
+  const dt = prev.at !== undefined ? (now - prev.at) / 1000 : 0
   return {
-    totals: { video, audio },
+    totals: { video, audio, report: reportKey, lost, packetsSent, at: now },
     sample: {
-      bytes: video !== undefined && prev.video !== undefined ? Math.max(0, video - prev.video) : 0,
+      bytes,
       limited,
-      lossPct: got + lost > 0 ? (100 * lost) / (got + lost) : 0,
+      lossPct,
       available,
-    } as SendSample,
+      sentBitrate: dt > 0 && prev.video !== undefined ? Math.round((bytes * 8) / dt) : null,
+      frameWidth,
+      frameHeight,
+      framesPerSecond,
+    },
   }
 }
 
@@ -148,7 +261,7 @@ export function readSend(report: RTCStatsReport, prev: { video?: number; audio?:
 export function strainStep(strain: number, s: SendSample, p: CameraProfile): { strain: number; stepDown: boolean } {
   const target = p.video?.maxBitrate ?? 0
   const strained =
-    s.limited === 'bandwidth' || s.lossPct > 5 || (s.available !== null && target > 0 && s.available < target * 0.6)
+    s.limited === 'bandwidth' || (s.lossPct !== null && s.lossPct > 5) || (s.available !== null && target > 0 && s.available < target * 0.6)
   const next = strained ? strain + 1 : Math.max(0, strain - 1)
   if (next >= 4) return { strain: 0, stepDown: true }
   return { strain: next, stepDown: false }
@@ -160,12 +273,16 @@ export function nextDown(id: CameraProfileId): CameraProfileId | null {
 }
 
 const KEY = 'ff:live-camera-profile'
-export type CameraChoice = CameraProfileId | 'auto'
+/** What the person picks for their camera's quality. Audio only isn't a
+ *  quality: it's the camera being off (or joining with the microphone). */
+export type CameraChoice = Exclude<CameraProfileId, 'audio'> | 'auto'
 
 export function savedChoice(): CameraChoice {
   try {
     const v = localStorage.getItem(KEY)
-    if (v === 'auto' || (v && v in CAMERA_PROFILES)) return v as CameraChoice
+    // "audio", remembered by an earlier version, is the camera being off,
+    // not a quality: Auto.
+    if (v === 'auto' || v === 'high' || v === 'standard' || v === 'economy') return v
   } catch {
     // Storage blocked: the default.
   }
