@@ -39,13 +39,18 @@ class FakeRedis:
     def expire(self, key, seconds):
         return True
 
+    def ttl(self, key):
+        return 25 if key in self.kv else -2
+
     def eval(self, script, n, key, *args):
         v = self.kv.get(key)
         if script is live._HOLD:
-            if v is None or v == args[0]:
-                self.kv[key] = args[0]
+            since_key, device = args[0], args[1]
+            if v is None:
+                self.kv[key] = device
+                self.kv[since_key] = args[3]
                 return 1
-            return 0
+            return 1 if v == device else 0
         if script is live._RENEW:
             return 1 if v == args[0] else 0
         if script is live._RELEASE:
@@ -297,10 +302,7 @@ def test_turns_are_one_at_a_time_and_scoped_to_device_kind_and_level(r):
     assert live._upgrade(PID, "u2", B, ask("program", 1, 900), False, s, live._room_upload(PID, s))["status"] == "wait"
     # The holder asking the same again: the same turn, not extended.
     assert live._upgrade(PID, "u1", A, ask("program", 1, 900), False, s, live._room_upload(PID, s))["status"] == "granted"
-    # The holder asking for something else replaces its own turn (a new
-    # reservation), never adds a second one.
-    live._upgrade(PID, "u1", A, ask("camera", 0, 250), False, s, live._room_upload(PID, s))
-    assert live._reserved(PID)["kind"] in ("camera", "program")
+    # Never a second reservation alongside the first.
     assert live._room_upload(PID, s)["reserved_kbps"] <= 900
 
 
@@ -332,15 +334,54 @@ def test_a_poll_answers_publisher_room_and_upgrade(r):
     assert out["upgrade"] == {"kind": "program", "level": 1, "status": "granted"}
 
 
-def test_an_hd_upgrade_is_charged_what_hd_viewers_really_receive(r):
-    """OBS at 12 Mbps: the page's 6 Mbps guess doesn't decide."""
-    session(r, "director", "device-dddddddd", down=12_300, level=0)
+def test_an_hd_upgrade_is_charged_obs_real_bitrate_once_measured_steadily(r):
+    """OBS at 12 Mbps, measured by a director watching HD steadily."""
+    session(r, "director", "device-dddddddd", down=12_400, level=0, program_kbps=12_000, steady_s=45)
     s = live._sessions(PID)
+    assert live._hd_kbps(s) == 12_000 * live.HD_OVERHEAD + live.HD_AUDIO_KBPS
     room = live._room_upload(PID, s)
-    # 12,300 in use; HD for one more costs ~10,700; 1.2x = 12,840 > 17,000 - 12,300.
     out = live._upgrade(PID, "u2", B, ask("program", 0, 4400), False, s, room)
-    assert out["status"] == "wait"
+    assert out["status"] == "wait"  # 17,000 limit
     with patch.object(live.settings, "live_upload_kbps", 35_000):
         out = live._upgrade(PID, "u2", B, ask("program", 0, 4400), False, s, room)
     assert out["status"] == "granted"
-    assert live._reserved(PID)["kbps"] == 12_300 - live.LITE_KBPS
+    assert live._reserved(PID)["kbps"] == round(live._hd_kbps(s) - live.LITE_KBPS)
+
+
+def test_partial_or_unsteady_hd_measurements_do_not_lower_the_estimate(r):
+    session(r, "a", "device-aaaaaaa1", level=0, program_kbps=900, steady_s=3)  # just switched
+    session(r, "b", "device-bbbbbbb1", level=0, program_kbps=2000)  # no steadiness reported
+    session(r, "c", "device-ccccccc1", level=1, program_kbps=1500, steady_s=60)  # not HD
+    floor = live.settings.live_hd_kbps * live.HD_OVERHEAD + live.HD_AUDIO_KBPS
+    assert live._hd_kbps(live._sessions(PID)) == floor
+    # A steady but lower reading never goes under LIVE_HD_KBPS either.
+    session(r, "d", "device-ddddddd1", level=0, program_kbps=3000, steady_s=60)
+    assert live._hd_kbps(live._sessions(PID)) == floor
+
+
+def test_a_window_cannot_swap_its_outstanding_turn_for_another_kind(r):
+    session(r, "viewer", "device-v1vvvvvv", down=2000)
+    s = live._sessions(PID)
+    assert live._upgrade(PID, "u1", A, ask("program", 1, 900), False, s, live._room_upload(PID, s))["status"] == "granted"
+    # Its camera now asks before the program upgrade has run its course.
+    out = live._upgrade(PID, "u1", A, ask("camera", 0, 250), False, s, live._room_upload(PID, s))
+    assert out["status"] == "wait"
+    assert live._reserved(PID)["kind"] == "program"
+
+
+def test_a_grant_says_how_long_the_server_holds_it(r):
+    s = live._sessions(PID)
+    out = live._upgrade(PID, "u1", A, ask("program", 1, 900), False, s, live._room_upload(PID, s))
+    assert out["expires_in"] == live.UPGRADE_SECONDS
+    again = live._upgrade(PID, "u1", A, ask("program", 1, 900), False, s, live._room_upload(PID, s))
+    assert again["expires_in"] == 25  # what's left, not a fresh 30 s
+
+
+def test_a_takeover_is_stamped_so_a_stale_poll_can_be_told_apart(r):
+    first = live._publisher_answer(PID, UID, body(A))
+    time.sleep(0.002)
+    second = live._publisher_answer(PID, UID, body(B, take=True))
+    assert second["since"] > first["since"]
+    with patch.object(live, "_streams_and_ok", return_value=([], True)):
+        out = live._poll_answer(PID, None, UID, "Mike", False, "live", "live", "on", A, None, None)
+    assert out["publisher"] == "elsewhere" and out["publisher_since"] == second["since"]

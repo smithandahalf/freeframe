@@ -23,6 +23,9 @@ export interface Health {
   cam_profile?: 'high' | 'standard' | 'economy'
   /** Other people's cameras turned off here (receives none). */
   cams_off?: boolean
+  /** The program alone, kbps, and how long it has played steadily (s). */
+  program_kbps?: number
+  steady_s?: number
 }
 
 /** The room's use of the home upload, from the server. */

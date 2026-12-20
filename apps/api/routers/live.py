@@ -335,7 +335,11 @@ def _valid_device(device: str | None) -> str | None:
 # letting go can never remove a newer window's hold taken at the same moment.
 _HOLD = """
 local v = redis.call('get', KEYS[1])
-if not v then redis.call('set', KEYS[1], ARGV[1], 'EX', ARGV[2]) return 1 end
+if not v then
+  redis.call('set', KEYS[1], ARGV[1], 'EX', ARGV[2])
+  redis.call('set', KEYS[2], ARGV[3], 'EX', 86400)
+  return 1
+end
 if v == ARGV[1] then redis.call('expire', KEYS[1], ARGV[2]) return 1 end
 return 0
 """
@@ -349,16 +353,27 @@ return 0
 """
 
 
+def _since_key(project_id, who: str) -> str:
+    return f"live:publisher-since:{project_id}:{who}"
+
+
+def _now_ms() -> int:
+    return int(time.time() * 1000)
+
+
 def _hold(project_id, who: str, device: str, take: bool = False) -> bool | None:
     """Claim (or keep) the camera for `device`. True: it holds it. False:
-    another device does. None: no Redis (nothing enforced, as before)."""
+    another device does. None: no Redis (nothing enforced, as before).
+    A new holder is stamped with when it took it (publisher_since), so a
+    window can tell being superseded from a poll answered before its claim."""
     try:
         r = get_redis()
         key = _publisher_key(project_id, who)
         if take:
             r.set(key, device, ex=PUBLISHER_TTL)
+            r.set(_since_key(project_id, who), _now_ms(), ex=86_400)
             return True
-        return bool(r.eval(_HOLD, 1, key, device, PUBLISHER_TTL))
+        return bool(r.eval(_HOLD, 2, key, _since_key(project_id, who), device, PUBLISHER_TTL, _now_ms()))
     except Exception:
         logger.warning("live: could not check who sends a camera", exc_info=True)
         return None
@@ -369,6 +384,14 @@ def _renew(project_id, who: str, device: str) -> None:
         get_redis().eval(_RENEW, 1, _publisher_key(project_id, who), device, PUBLISHER_TTL)
     except Exception:
         pass
+
+
+def _holder_since(project_id, who: str) -> int | None:
+    try:
+        v = get_redis().get(_since_key(project_id, who))
+        return int(v) if v else None
+    except Exception:
+        return None
 
 
 def _holder(project_id, who: str) -> str | None:
@@ -440,7 +463,7 @@ def _health(raw: dict | None) -> dict | None:
     if not raw:
         return None
     out: dict = {}
-    for k in ("down", "up", "loss", "rtt"):
+    for k in ("down", "up", "loss", "rtt", "program_kbps", "steady_s"):
         v = _num(raw.get(k), 100 if k == "loss" else 1_000_000)
         if v is not None:
             out[k] = v
@@ -546,13 +569,25 @@ return 0
 
 
 LITE_KBPS = 1600  # Data saver, picture and sound (live/mediamtx.yml)
+# Sound (Opus, stereo, up to 256) and RTP/UDP/SRTP packet overhead on top
+# of what a viewer's counters show for the picture.
+HD_OVERHEAD = 1.08
+HD_AUDIO_KBPS = 256
 
 
 def _hd_kbps(sessions: list[dict]) -> float:
-    """What an HD viewer receives: the most any session watching HD reports
-    (cameras included, so a little over), or LIVE_HD_KBPS when nobody is."""
-    seen = [s["h"]["down"] for s in sessions if s["h"].get("level") == 0 and "down" in s["h"]]
-    return max(seen) if seen else float(settings.live_hd_kbps)
+    """What one more HD viewer costs: OBS's bitrate as HD viewers actually
+    receive it, never less than LIVE_HD_KBPS, plus sound and overhead.
+    Only measurements from HD viewers whose program has played steadily
+    (no new freezes, loss under 1%) for 20 s or more count: a viewer just
+    switching, stalled or partway through isn't representative."""
+    steady = [
+        s["h"]["program_kbps"]
+        for s in sessions
+        if s["h"].get("level") == 0 and s["h"].get("steady_s", 0) >= 20 and "program_kbps" in s["h"]
+    ]
+    measured = sorted(steady)[len(steady) // 2] if steady else 0.0
+    return max(float(settings.live_hd_kbps), measured) * HD_OVERHEAD + HD_AUDIO_KBPS
 
 
 def _upgrade(project_id, who: str, device: str | None, ask: dict | None, lan: bool, sessions: list[dict], room: dict) -> dict | None:
@@ -571,9 +606,11 @@ def _upgrade(project_id, who: str, device: str | None, ask: dict | None, lan: bo
         return {**answer, "status": "granted"}
     turn = _reserved(project_id)
     mine = bool(turn and turn.get("device") == device)
-    if turn and not mine:
-        return {**answer, "status": "wait"}
     same = mine and turn.get("kind") == kind and turn.get("level") == level
+    # Someone else's turn, or my own for something else that hasn't run its
+    # course (its upgrade may not show in the measurements yet): wait.
+    if turn and not same:
+        return {**answer, "status": "wait"}
     # Without my own reservation (reused, or replaced by this ask).
     used = room["upload_kbps"] - (float(turn.get("kbps", 0)) if mine else 0)
     if settings.live_upload_kbps * 0.85 - used < cost * 1.2:
@@ -583,15 +620,19 @@ def _upgrade(project_id, who: str, device: str | None, ask: dict | None, lan: bo
         if same
         else json.dumps({"who": who, "device": device, "kind": kind, "level": level, "kbps": round(cost)}, sort_keys=True)
     )
+    key = f"live:upgrade:{project_id}"
     try:
         r = get_redis()
         if same:
             # The same ask again: the same turn, not a new 30 s.
-            return {**answer, "status": "granted" if r.get(f"live:upgrade:{project_id}") else "wait"}
-        ok = r.eval(_TURN, 1, f"live:upgrade:{project_id}", value, UPGRADE_SECONDS, device)
+            left = r.ttl(key)
+            if not left or left <= 0:
+                return {**answer, "status": "wait"}
+            return {**answer, "status": "granted", "expires_in": int(left)}
+        ok = r.eval(_TURN, 1, key, value, UPGRADE_SECONDS, device)
     except Exception:
-        return {**answer, "status": "granted"}
-    return {**answer, "status": "granted" if ok else "wait"}
+        return {**answer, "status": "granted", "expires_in": UPGRADE_SECONDS}
+    return {**answer, "status": "granted", "expires_in": UPGRADE_SECONDS} if ok else {**answer, "status": "wait"}
 
 
 def _ask(kind: str, level, kbps) -> dict | None:
@@ -739,6 +780,8 @@ def live_streams(
     relay: str | None = None,
     cam_profile: str | None = None,
     cams_off: str | None = None,
+    program_kbps: float | None = None,
+    steady_s: float | None = None,
     want_program: float | None = None,
     want_program_level: int | None = None,
     want_camera: float | None = None,
@@ -754,7 +797,7 @@ def live_streams(
     health = _health(
         {
             "level": level, "down": down, "up": up, "loss": loss, "rtt": rtt, "lan": lan, "relay": relay,
-            "cam_profile": cam_profile, "cams_off": cams_off,
+            "cam_profile": cam_profile, "cams_off": cams_off, "program_kbps": program_kbps, "steady_s": steady_s,
         }
     )
     ask = _ask("program", want_program_level, want_program) or _ask("camera", want_camera_level, want_camera)
@@ -783,6 +826,10 @@ def _poll_answer(project_id, db, who, name, guest, cam, watch, video, device, he
                 p["sessions"] = n
     room = _room_upload(project_id, sessions)
     out = {"streams": streams, "streams_ok": ok, "people": people, "publisher": publisher, "room": room}
+    if publisher == "elsewhere":
+        since = _holder_since(project_id, who)
+        if since:
+            out["publisher_since"] = since
     turn = _upgrade(project_id, who, device, ask, bool((health or {}).get("lan")), sessions, room)
     if turn:
         out["upgrade"] = turn
@@ -807,7 +854,11 @@ def _publisher_answer(project_id, who: str, body) -> dict:
     held = _hold(project_id, who, device, take=body.take)
     if held is False:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="elsewhere")
-    return {"publisher": "mine"}
+    out: dict = {"publisher": "mine"}
+    since = _holder_since(project_id, who)
+    if since:
+        out["since"] = since
+    return out
 
 
 @router.post("/projects/{project_id}/live/publisher")

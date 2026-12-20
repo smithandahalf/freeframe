@@ -4,6 +4,7 @@ import {
   autoExpire,
   autoInterrupted,
   autoStep,
+  autoWantsUp,
   CAMERA_AUTO,
   PROGRAM_AUTO as cfg,
   startAuto,
@@ -147,5 +148,33 @@ describe('Auto, both ways', () => {
     expect(gaveUp.level).toBe(1)
     expect(gaveUp.pending).toBeNull()
     expect(gaveUp.backoff[0]).toBe(120_000)
+  })
+
+  it('joining below the ceiling steps up as soon as the room says yes, without a calm spell', () => {
+    let s = startAuto(1, 2, 0, cfg, half, 0)
+    expect(s).toMatchObject({ level: 1, ceiling: 0, admitting: true })
+    // The room says wait: it stays, and keeps asking.
+    s = run(s, 0, 20, false, cfg, half, false)
+    expect(s.level).toBe(1)
+    expect(autoWantsUp(s, 20_000, cfg)).toBe(true)
+    s = autoStep(s, { strained: false, roomForUp: true }, 21_000, cfg, half)
+    expect(s.level).toBe(0)
+    expect(s.pending).toMatchObject({ to: 0, up: true })
+    expect(s.admitting).toBe(false)
+  })
+
+  it('trouble while joining ends the quick admission', () => {
+    let s = startAuto(1, 2, 0, cfg, half, 0)
+    s = autoStep(s, { strained: true }, 9000, cfg, half)
+    expect(s.admitting).toBe(false)
+    s = autoStep(s, { strained: false, roomForUp: true }, 10_000, cfg, half)
+    expect(s.level).toBe(1) // now only after a calm spell
+  })
+
+  it('a guest at Data saver can still graduate to HD after a calm spell, with the room\'s yes', () => {
+    let s = startAuto(1, 2, 0, cfg, half, 0)
+    s = { ...s, admitting: false } // guests don't take the quick path
+    s = run(s, 0, 100, false, cfg, half, true)
+    expect(s.level).toBe(0)
   })
 })

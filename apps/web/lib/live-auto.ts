@@ -88,6 +88,12 @@ export interface AutoState {
   probation: { from: number; until: number } | null
   /** Per level: how long to wait before trying it again after it failed. */
   backoff: Record<number, number>
+  /**
+   * Joining (fork): started below the ceiling to ask the room first. Steps
+   * up as soon as the feed is settled and the room says yes, with no calm
+   * spell; strain on the way ends it (Auto as usual from then on).
+   */
+  admitting: boolean
 }
 
 export interface AutoSample {
@@ -99,10 +105,20 @@ export interface AutoSample {
   roomForUp?: boolean
 }
 
-export function startAuto(level: number, floor: number, now: number, cfg: AutoConfig, random = Math.random): AutoState {
+export function startAuto(
+  level: number,
+  floor: number,
+  now: number,
+  cfg: AutoConfig,
+  random = Math.random,
+  /** Join below this and ask the room to come up to it (admission). */
+  admitTo?: number,
+): AutoState {
+  const ceiling = admitTo !== undefined && admitTo < level ? admitTo : level
   return {
     level,
-    ceiling: level,
+    ceiling,
+    admitting: ceiling < level,
     floor,
     strain: 0,
     calmSince: null,
@@ -181,6 +197,8 @@ export function autoStep(s: AutoState, sample: AutoSample, now: number, cfg: Aut
   if (sample.strained) {
     // Trouble on probation: straight back down, and wait longer next time.
     if (probation) return failUp(base, base.level, probation.from, now, cfg, random)
+    // Trouble while joining: no quick admission; Auto as usual.
+    if (base.admitting) base = { ...base, admitting: false }
     const strain = base.strain + 1
     if (strain >= cfg.downAfter && base.level < base.floor) return move(base, base.level + 1, false, now, cfg, random)
     return { ...base, strain, calmSince: null, calmSamples: 0 }
@@ -189,6 +207,11 @@ export function autoStep(s: AutoState, sample: AutoSample, now: number, cfg: Aut
   const strain = Math.max(0, base.strain - 1)
   const calmSince = base.calmSince ?? now
   const calmSamples = base.calmSamples + 1
+  // Joining: up as soon as the room says yes (the feed is settled).
+  if (base.admitting && base.level > base.ceiling && sample.roomForUp === true) {
+    const next = move(base, base.level - 1, true, now, cfg, random)
+    return { ...next, admitting: next.level > next.ceiling }
+  }
   if (
     base.level > base.ceiling &&
     sample.roomForUp !== false &&
@@ -202,7 +225,8 @@ export function autoStep(s: AutoState, sample: AutoSample, now: number, cfg: Aut
 
 /** Calm long enough that Auto would step up if the room had room: the
  *  moment to ask (Room Health's upgrade turns). */
-export function autoWantsUp(s: AutoState, now: number): boolean {
+export function autoWantsUp(s: AutoState, now: number, cfg?: AutoConfig): boolean {
+  if (s.admitting && !s.pending && s.level > s.ceiling) return !cfg || now - s.changedAt >= cfg.settleMs
   return (
     !s.pending &&
     s.level > s.ceiling &&

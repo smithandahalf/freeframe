@@ -257,10 +257,10 @@ export default function LiveRoomPage() {
       poll={polled}
       claimCamera={async (take) => {
         try {
-          await api.post(`/projects/${projectId}/live/publisher`, { device: DEVICE_ID, take });
-          return "mine";
+          const r = await api.post<{ publisher: string; since?: number }>(`/projects/${projectId}/live/publisher`, { device: DEVICE_ID, take });
+          return { held: "mine" as const, since: r?.since };
         } catch (err) {
-          if (err instanceof ApiError && err.status === 409) return "elsewhere";
+          if (err instanceof ApiError && err.status === 409) return { held: "elsewhere" as const };
           throw err;
         }
       }}

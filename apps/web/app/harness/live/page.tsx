@@ -12,6 +12,8 @@
  *
  *   &slowcam=1500                 the camera takes that long to start
  *                                 (a slow permission or device)
+ *   &slowjoin=1500                joining's camera and microphone take
+ *                                 that long (a slow permission prompt)
  *   &claims=1                     one camera per person, against the
  *                                 test's stand-in server (/harness-api/…)
  *
@@ -37,7 +39,7 @@ export default function LiveHarness() {
 
 type Tracked = { __pcs?: RTCPeerConnection[]; __pcPatched?: boolean; __tracks?: MediaStreamTrack[] }
 
-function track(slowCamMs: number) {
+function track(slowCamMs: number, slowJoinMs: number) {
   const w = window as unknown as Tracked & { RTCPeerConnection: typeof RTCPeerConnection }
   if (w.__pcPatched) return
   w.__pcPatched = true
@@ -50,6 +52,7 @@ function track(slowCamMs: number) {
     s.getTracks().forEach((t) => w.__tracks!.push(t))
     // Joining asks for both at once; turning the camera on asks for video alone.
     if (slowCamMs > 0 && c?.video && !c.audio) await new Promise((r) => setTimeout(r, slowCamMs))
+    if (slowJoinMs > 0 && c?.video && c.audio) await new Promise((r) => setTimeout(r, slowJoinMs))
     return s
   }
   const Original = w.RTCPeerConnection
@@ -67,13 +70,14 @@ function Harness() {
   const seeParam = q.get('see') ?? ''
   const offParam = q.get('off') ?? ''
   const slowCam = Number(q.get('slowcam') ?? 0)
+  const slowJoin = Number(q.get('slowjoin') ?? 0)
   const [ready, setReady] = React.useState(false)
   React.useEffect(() => {
-    track(slowCam)
+    track(slowCam, slowJoin)
     // Patched before the room makes any connection.
     const t = window.setTimeout(() => setReady(true), 0)
     return () => window.clearTimeout(t)
-  }, [slowCam])
+  }, [slowCam, slowJoin])
   // Kept the same between renders: a new room object would reconnect
   // every camera.
   // window.__renew() hands the room fresh credentials, as a long session
@@ -130,7 +134,12 @@ function Harness() {
         poll={claims ? poll : undefined}
         claimCamera={
           claims
-            ? async (take) => ((await publisher({ take })).status === 409 ? 'elsewhere' : 'mine')
+            ? async (take) => {
+                const res = await publisher({ take })
+                if (res.status === 409) return { held: 'elsewhere' as const }
+                const b = (await res.json().catch(() => null)) as { since?: number } | null
+                return { held: 'mine' as const, since: b?.since }
+              }
             : undefined
         }
         releaseCamera={claims ? () => void publisher({ release: true }).catch(() => null) : undefined}

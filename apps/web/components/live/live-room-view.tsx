@@ -676,6 +676,21 @@ function feedLabel(key: string): string {
   return route === "r" ? `${quality} · via Cloudflare` : quality;
 }
 
+/**
+ * Where the program's Auto starts (fork). Nobody starts at HD without
+ * asking the room: members join at Data saver and come up to HD as soon as
+ * the room has upload to spare (at once on the home network), so a crowd
+ * joining together can't swamp the upload; guests join at Data saver and
+ * may graduate to HD after a calm spell, with the room's yes. On mobile
+ * data, Cellular, and it stays there. A quality picked by hand (or set by
+ * a host) is used as it is.
+ */
+function programAutoStart(guest: boolean, now: number): AutoState {
+  if (onMobileData()) return startAuto(2, LEVELS.length - 1, now, PROGRAM_AUTO)
+  const s = startAuto(1, LEVELS.length - 1, now, PROGRAM_AUTO, Math.random, 0)
+  return guest ? { ...s, admitting: false } : s
+}
+
 type Quality = "auto" | "hd" | "lite" | "cell";
 /** Program levels, best first: OBS's own stream, then the server's copies. */
 const LEVELS = ["hd", "lite", "cell"] as const;
@@ -710,7 +725,7 @@ export function LiveRoomView({
 }: {
   /** Ask to send my camera from this window (fork): "mine", or
    *  "elsewhere" when another of mine already does (take: move it here). */
-  claimCamera?: (take: boolean) => Promise<"mine" | "elsewhere">;
+  claimCamera?: (take: boolean) => Promise<{ held: "mine" | "elsewhere"; since?: number }>;
   /** Let go of my camera (leaving, or the page closing). */
   releaseCamera?: () => void;
   /** What the last poll said besides the streams (lib/live PollExtras). */
@@ -762,14 +777,24 @@ export function LiveRoomView({
   // A go-ahead for one ask only: its kind and level, for 25 s, used once.
   const grant = React.useRef<{ kind: "program" | "camera"; level: number; until: number } | null>(null);
   const lastLoss = React.useRef<number | null>(null);
+  const steadySince = React.useRef<number | null>(null);
   const upgradeNow = poll?.upgrade;
   React.useEffect(() => {
     pollRef.current = poll;
   });
   React.useEffect(() => {
+    if (!upgradeNow) return;
     const want = selfRef.current.want;
-    if (upgradeNow?.status === "granted" && want && want.kind === upgradeNow.kind && want.level === upgradeNow.level) {
-      grant.current = { kind: want.kind, level: want.level, until: Date.now() + 25_000 };
+    const g = grant.current;
+    // "Wait" for what I hold a go-ahead for: it's gone, at once.
+    if (upgradeNow.status === "wait") {
+      if (g && g.kind === upgradeNow.kind && g.level === upgradeNow.level) grant.current = null;
+      return;
+    }
+    if (want && want.kind === upgradeNow.kind && want.level === upgradeNow.level) {
+      // As long as the server holds it, less a second for the trip.
+      const left = (upgradeNow.expires_in ?? 25) * 1000 - 1000;
+      grant.current = left > 0 ? { kind: want.kind, level: want.level, until: Date.now() + left } : null;
     }
   }, [upgradeNow, poll]);
   const camLocalRoom = React.useRef(false);
@@ -801,7 +826,7 @@ export function LiveRoomView({
   // move as one), never above where it started.
   const [auto, setAuto] = React.useState<AutoState>(() =>
     // Time 0: it starts at its ceiling, so only stepping down can happen.
-    startAuto(onMobileData() ? 2 : guest ? 1 : 0, LEVELS.length - 1, 0, PROGRAM_AUTO),
+    programAutoStart(guest, 0),
   );
   const autoLevel = auto.level;
   // A pending new feed's deadline runs on its own timer, not only when the
@@ -836,6 +861,10 @@ export function LiveRoomView({
       freezesRef.current = st.freezes;
       const strained = st.lossPct > 3 || st.videoBufferMs > 1200 || newFreezes > 0;
       lastLoss.current = st.lossPct;
+      // How long the program has played steadily (Room Health: the server
+      // trusts an HD bitrate only from a steady viewer).
+      const clean = newFreezes === 0 && st.lossPct < 1 && st.fps > 0;
+      steadySince.current = clean ? (steadySince.current ?? Date.now()) : null;
       const at = Date.now();
       // Up only on the room's say-so (Room Health): one person at a time,
       // and only with room under the home upload. A server that doesn't
@@ -854,7 +883,7 @@ export function LiveRoomView({
     if (!conn?.addEventListener) return;
     const onChange = () => {
       freezesRef.current = null;
-      setAuto(startAuto(onMobileData() ? 2 : guest ? 1 : 0, LEVELS.length - 1, Date.now(), PROGRAM_AUTO));
+      setAuto(programAutoStart(guest, Date.now()));
     };
     conn.addEventListener("change", onChange);
     // (Coming back online and waking are handled below.)
@@ -1150,7 +1179,19 @@ export function LiveRoomView({
   const [watchOnly, setWatchOnly] = React.useState(false);
   const [movedAway, setMovedAway] = React.useState(false);
   const claimedAt = React.useRef(0);
+  // When the server says my hold began (its clock): a poll naming a newer
+  // holder means I've been superseded; an older one is a stale answer.
+  const mySince = React.useRef<number | null>(null);
+  const joiningRef = React.useRef(false);
   const join = async (audioOnly = false, take = false) => {
+    joiningRef.current = true;
+    try {
+      await joinNow(audioOnly, take);
+    } finally {
+      joiningRef.current = false;
+    }
+  };
+  const joinNow = async (audioOnly: boolean, take: boolean) => {
     if (!room) return;
     setElsewhere(null);
     setMovedAway(false);
@@ -1167,10 +1208,13 @@ export function LiveRoomView({
       setJoining(true);
       let held: "mine" | "elsewhere" = "mine";
       try {
-        held = await claimCamera(take);
+        const answer = await claimCamera(take);
+        held = answer.held;
         claimed = held === "mine";
+        mySince.current = answer.since ?? null;
       } catch {
         // Couldn't ask: go on; the server still lets only one window send.
+        mySince.current = null;
       }
       claimedAt.current = nowMs();
       if (pubGen.current !== asked) {
@@ -1239,17 +1283,44 @@ export function LiveRoomView({
   // here (watching carries on), and say so. A poll sent before I took it
   // can still say "elsewhere" for a moment; those are ignored.
   const publisherNow = poll?.publisher;
+  const holderSince = poll?.publisher_since ?? null;
   React.useEffect(() => {
-    if (publisherNow !== "elsewhere" || !cameraRef.current) return;
-    // Within 8 s of my own claim, look again once that's passed.
+    if (publisherNow !== "elsewhere") return;
+    const sending = !!cameraRef.current;
+    if (!sending && !joiningRef.current) return;
+    const supersede = () => {
+      // Whether still joining (asking for the camera, or sending it the
+      // first time) or already sending: stop, and stop anything that
+      // arrives late. My hold isn't mine to let go of any more.
+      if (cameraRef.current) leave();
+      else {
+        camCtl.current?.cancel();
+        pubGen.current += 1;
+        stopSending.current();
+        stopSending.current = () => {};
+        sessionRef.current?.close();
+        sessionRef.current = null;
+        reportSelf({ cam: "off" });
+      }
+      setMovedAway(true);
+    };
+    // Told apart by the server's clock: a newer holder, at once; an older
+    // one is a poll answered before my claim, ignored.
+    if (holderSince !== null && mySince.current !== null) {
+      if (holderSince <= mySince.current) return;
+      const t = setTimeout(supersede, 0);
+      return () => clearTimeout(t);
+    }
+    // No clock to go by (an older server): look again 8 s after my claim.
     const wait = Math.max(0, 8000 - (nowMs() - claimedAt.current));
     const t = setTimeout(() => {
-      if (pollRef.current?.publisher !== "elsewhere" || !cameraRef.current) return;
-      leave();
-      setMovedAway(true);
+      if (pollRef.current?.publisher !== "elsewhere") return;
+      if (!cameraRef.current && !joiningRef.current) return;
+      supersede();
     }, wait);
     return () => clearTimeout(t);
-  }, [publisherNow, leave]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [publisherNow, holderSince, leave]);
   // Closing or reloading the page lets go of the camera at once.
   React.useEffect(() => {
     const bye = () => {
@@ -1409,9 +1480,9 @@ export function LiveRoomView({
     // connection has shown room (lib/live-camera roomForUp), so it doesn't
     // hold a turn it couldn't use.
     let want: SelfState["want"];
-    if (effectiveQuality === "auto" && program && !programOff && autoWantsUp(auto, now)) {
+    if (effectiveQuality === "auto" && program && !programOff && autoWantsUp(auto, now, PROGRAM_AUTO)) {
       want = { kind: "program", level: auto.level - 1, kbps: extraForUp(auto.level) };
-    } else if (cameraChoice === "auto" && hasVideo && camLocalRoom.current && autoWantsUp(camAuto, now)) {
+    } else if (cameraChoice === "auto" && hasVideo && camLocalRoom.current && autoWantsUp(camAuto, now, CAMERA_AUTO)) {
       const up = CAMERA_PROFILES[AUTO_LADDER[camAuto.level - 1]].video!.maxBitrate;
       const from = CAMERA_PROFILES[AUTO_LADDER[camAuto.level]].video!.maxBitrate;
       want = { kind: "camera", level: camAuto.level - 1, kbps: Math.round((up - from) / 1000) };
@@ -1436,6 +1507,7 @@ export function LiveRoomView({
     const timer = setInterval(async () => {
       let down = 0;
       let up = 0;
+      let programKbps: number | null = null;
       let haveDown = false;
       let haveUp = false;
       let route: ReturnType<typeof routeOf> | null = null;
@@ -1459,6 +1531,7 @@ export function LiveRoomView({
           if (d !== null && s.kind === "watch") {
             down += d;
             haveDown = true;
+            if (/\/program/.test(s.path)) programKbps = (programKbps ?? 0) + d;
           }
           if (u !== null && s.kind === "publish") {
             up += u;
@@ -1481,6 +1554,10 @@ export function LiveRoomView({
       if (r?.relay !== null && r?.relay !== undefined) health.relay = r.relay;
       if (r?.rtt !== null && r?.rtt !== undefined) health.rtt = r.rtt;
       if (ctx.camProfile) health.cam_profile = ctx.camProfile;
+      if (programKbps !== null && ctx.level !== null) {
+        health.program_kbps = programKbps;
+        health.steady_s = steadySince.current ? Math.round((Date.now() - steadySince.current) / 1000) : 0;
+      }
       health.cams_off = ctx.camsOff;
       selfRef.current = { ...selfRef.current, health, want: ctx.want };
       onSelfStateRef.current?.(selfRef.current);
@@ -1744,7 +1821,7 @@ export function LiveRoomView({
                 value={quality}
                 onChange={(e) => {
                   setQuality(e.target.value as Quality);
-                  setAuto(startAuto(onMobileData() ? 2 : guest ? 1 : 0, LEVELS.length - 1, Date.now(), PROGRAM_AUTO));
+                  setAuto(programAutoStart(guest, Date.now()));
                   freezesRef.current = null;
                 }}
                 aria-label="Picture quality"

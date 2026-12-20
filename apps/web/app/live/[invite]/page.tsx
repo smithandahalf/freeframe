@@ -112,7 +112,7 @@ export default function GuestLivePage() {
           if (stopped) return;
           setStreams((cur) => nextStreams(cur, data.streams, data.streams_ok !== false));
           setPeople(data.people ?? []);
-          setExtras({ publisher: data.publisher, room: data.room, upgrade: data.upgrade });
+          setExtras({ publisher: data.publisher, room: data.room, upgrade: data.upgrade, publisher_since: data.publisher_since });
         }
       } catch {
         // Offline or slow: the next poll tries again; what's showing stays.
@@ -212,9 +212,10 @@ export default function GuestLivePage() {
           poll={extras}
           claimCamera={async (take) => {
             const res = await publisher({ take });
-            if (res?.status === 409) return "elsewhere";
+            if (res?.status === 409) return { held: "elsewhere" as const };
             if (res?.status === 403) setEnded(true);
-            return "mine";
+            const body = res?.ok ? ((await res.json().catch(() => null)) as { since?: number } | null) : null;
+            return { held: "mine" as const, since: body?.since };
           }}
           releaseCamera={() => void publisher({ release: true }).catch(() => null)}
         />

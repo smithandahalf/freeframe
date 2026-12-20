@@ -82,7 +82,9 @@ export interface PollExtras {
   publisher?: 'mine' | 'elsewhere' | 'none'
   room?: RoomUpload
   /** The answer to my ask: for that kind and level only. */
-  upgrade?: { kind: UpgradeAsk['kind']; level: number; status: 'granted' | 'wait' }
+  upgrade?: { kind: UpgradeAsk['kind']; level: number; status: 'granted' | 'wait'; expires_in?: number }
+  /** When the window that now holds my camera took it (server ms). */
+  publisher_since?: number
 }
 
 export interface LiveRoom {

@@ -14,6 +14,7 @@ const MEDIAMTX = process.env.LIVE_MEDIAMTX ?? 'http://localhost:8889'
 /** The stand-in server: who holds each person's camera. */
 function server() {
   const holders = new Map<string, string>()
+  const since = new Map<string, number>()
   return async (route: Route) => {
     const req = route.request()
     const url = new URL(req.url())
@@ -21,7 +22,7 @@ function server() {
       const who = url.searchParams.get('who')!
       const holder = holders.get(who)
       const publisher = !holder ? 'none' : holder === url.searchParams.get('device') ? 'mine' : 'elsewhere'
-      return route.fulfill({ json: { publisher } })
+      return route.fulfill({ json: { publisher, ...(publisher === 'elsewhere' ? { publisher_since: since.get(who) } : {}) } })
     }
     const body = req.postDataJSON() as { who: string; device: string; take?: boolean; release?: boolean }
     if (body.release) {
@@ -30,8 +31,9 @@ function server() {
     }
     const holder = holders.get(body.who)
     if (holder && holder !== body.device && !body.take) return route.fulfill({ status: 409, json: { detail: 'elsewhere' } })
+    if (holders.get(body.who) !== body.device) since.set(body.who, Date.now())
     holders.set(body.who, body.device)
-    return route.fulfill({ json: { publisher: 'mine' } })
+    return route.fulfill({ json: { publisher: 'mine', since: since.get(body.who) } })
   }
 }
 
@@ -144,4 +146,27 @@ test('leaving lets go, so another window joins without being asked', async ({ br
   await second.getByRole('button', { name: 'Join with camera' }).click()
   await expect.poll(() => grows(second, 'out')).toBeGreaterThan(0)
   await expect(second.getByText('Your camera and microphone are on in another window or device.')).toHaveCount(0)
+})
+
+test('taken over while still asking for the camera: the late camera is stopped, nothing is sent', async ({ browser }) => {
+  const api = server()
+  // The first window's camera takes 6 s to arrive (a slow permission prompt).
+  const first = await open(browser, 'as=a&claims=1&slowjoin=6000', api)
+  await first.getByRole('button', { name: 'Join with camera' }).click()
+  // Meanwhile the camera is moved to a second window.
+  const second = await open(browser, 'as=a&claims=1', api)
+  await second.getByRole('button', { name: 'Join with camera' }).click()
+  await second.getByRole('button', { name: 'Move camera and microphone here' }).click()
+  await expect.poll(() => grows(second, 'out')).toBeGreaterThan(0)
+  await expect(first.getByText(/moved to another window or device/)).toBeVisible({ timeout: 20_000 })
+  // After the first window's camera has arrived, it's stopped at once and never sent.
+  await first.waitForTimeout(7000)
+  const c = await counts(first)
+  expect(c.liveCamera).toBe(0)
+  expect(c.publishing).toBe(0)
+  expect(await grows(first, 'out')).toBe(0)
+  // The second window carries on undisturbed.
+  const made = (await counts(second)).made
+  expect(await grows(second, 'out')).toBeGreaterThan(0)
+  expect((await counts(second)).made).toBe(made)
 })
