@@ -270,3 +270,35 @@ test('a replaced microphone stays muted, on the same connection', async ({ brows
   expect((await bytes(a)).made).toBe(made)
   await expect(a.getByRole('button', { name: 'Unmute microphone' })).toBeVisible()
 })
+
+test('a reconnect while the camera is off brings no picture back; turning it on does', async ({ browser }) => {
+  const a = await open(browser, 'as=a')
+  await joinWithCamera(a)
+  const b = await open(browser, 'as=b&see=a')
+  await expect.poll(async () => (await growth(b)).inVideo).toBeGreaterThan(0)
+  await a.getByRole('button', { name: 'Turn camera off' }).click()
+  await expect.poll(async () => (await devices(a)).liveVideo).toBe(0)
+  const made = (await bytes(a)).made
+
+  // The publishing connection reports failure, as it would after a
+  // network outage: the room sends again by itself.
+  await a.evaluate(() => {
+    const pcs = (window as unknown as { __pcs: RTCPeerConnection[] }).__pcs
+    const pc = pcs.find((p) => p.connectionState !== 'closed' && p.getSenders().some((s) => s.track?.kind === 'audio'))!
+    Object.defineProperty(pc, 'connectionState', { get: () => 'failed', configurable: true })
+    pc.dispatchEvent(new Event('connectionstatechange'))
+  })
+  await expect.poll(async () => (await bytes(a)).made, { message: 'sent again' }).toBeGreaterThan(made)
+  await expect.poll(async () => (await growth(a)).outAudio, { message: 'voice back' }).toBeGreaterThan(0)
+  const after = await bytes(a)
+  expect(after.videoSenders).toBe(0) // reconnected without a picture
+  expect((await growth(a)).outVideo).toBe(0)
+  expect((await devices(a)).liveVideo).toBe(0) // camera light stays off
+  await expect(a.getByRole('button', { name: 'Turn camera on' })).toBeVisible()
+  await expect.poll(async () => (await growth(b)).inAudio, { message: 'b hears a again' }).toBeGreaterThan(0)
+
+  // Turned on afterwards: sent again with a picture, which b sees.
+  await a.getByRole('button', { name: 'Turn camera on' }).click()
+  await expect.poll(async () => (await growth(a)).outVideo).toBeGreaterThan(0)
+  await expect.poll(async () => (await growth(b)).inVideo, { message: 'b sees a again' }).toBeGreaterThan(0)
+})

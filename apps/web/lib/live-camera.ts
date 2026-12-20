@@ -176,8 +176,11 @@ export interface SendTotals {
   audio?: number
   /** Identifies the last RTCP receiver report seen. */
   report?: string
+  /** That report's cumulative packetsLost, and how many packets had been
+   *  sent when it was first seen: the baseline the next report is measured
+   *  against. Both move only when a new report arrives. */
   lost?: number
-  packetsSent?: number
+  reportSent?: number
   at?: number
 }
 
@@ -217,29 +220,34 @@ export function readSend(report: RTCStatsReport, prev: SendTotals, now = Date.no
   let lossPct: number | null = null
   let reportKey = prev.report
   let lost = prev.lost
+  let reportSent = prev.reportSent
   const r = rr as Record<string, unknown> | null
   if (r) {
-    reportKey = String(r.roundTripTimeMeasurements ?? r.reportsReceived ?? r.timestamp ?? '')
-    const fresh = reportKey !== '' && reportKey !== prev.report
+    const key = String(r.roundTripTimeMeasurements ?? r.reportsReceived ?? r.timestamp ?? '')
+    const fresh = key !== '' && key !== prev.report
     const cumulative = num(r.packetsLost)
     const fraction = num(r.fractionLost)
     if (fresh) {
       if (fraction !== null && fraction >= 0 && fraction <= 1) {
         lossPct = fraction * 100
-      } else if (cumulative !== null && prev.lost !== undefined && packetsSent !== undefined && prev.packetsSent !== undefined) {
+      } else if (cumulative !== null && prev.lost !== undefined && packetsSent !== undefined && prev.reportSent !== undefined) {
+        // Lost between the two reports, out of what was sent between them
+        // (packetsSent already counts the packets that were then lost).
         const dLost = cumulative - prev.lost
-        const dSent = packetsSent - prev.packetsSent
-        // A counter that went back (a reset) or no packets sent: no figure.
-        if (dLost >= 0 && dSent > 0) lossPct = Math.min(100, (100 * dLost) / (dSent + dLost))
+        const dSent = packetsSent - prev.reportSent
+        // A counter that went back (a reset) or nothing sent: no figure.
+        if (dLost >= 0 && dSent > 0) lossPct = Math.min(100, (100 * dLost) / dSent)
       }
+      reportKey = key
+      lost = cumulative ?? undefined
+      reportSent = packetsSent
     }
-    lost = cumulative ?? undefined
   }
 
   const bytes = video !== undefined && prev.video !== undefined && video >= prev.video ? video - prev.video : 0
   const dt = prev.at !== undefined ? (now - prev.at) / 1000 : 0
   return {
-    totals: { video, audio, report: reportKey, lost, packetsSent, at: now },
+    totals: { video, audio, report: reportKey, lost, reportSent, at: now },
     sample: {
       bytes,
       limited,

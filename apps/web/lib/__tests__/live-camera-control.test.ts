@@ -89,6 +89,9 @@ function rig(opts: { sender?: boolean } = {}) {
       ctl.cancel()
       stream = null
     },
+    rejoin: () => {
+      stream = new FakeStream(new FakeTrack('audio', 'mic-again'))
+    },
     setSender: (v: boolean) => (hasSender = v),
     pendingCount: () => pending.length,
   }
@@ -158,6 +161,24 @@ describe('camera on and off: the latest instruction wins', () => {
     expect(r.made[0].readyState).toBe('ended')
     expect(s.getVideoTracks()).toHaveLength(0)
     expect(r.sent).toHaveLength(0)
+  })
+
+  it('a slow camera from before leaving does not swallow the next visit\'s request', async () => {
+    const r = rig()
+    r.ctl.set(true, C)
+    await flush()
+    const old = r.stream
+    r.leave()
+    r.rejoin()
+    r.ctl.set(true, C) // queued: the first activation is still waiting
+    await r.grant(0) // the old camera finally arrives
+    expect(r.made[0].readyState).toBe('ended')
+    expect(old.getVideoTracks()).toHaveLength(0)
+    expect(r.pendingCount()).toBe(2) // the new visit's camera was asked for
+    await r.grant(1)
+    await r.ctl.idle
+    expect(liveVideo(r)).toEqual([r.made[1]])
+    expect(r.sender.track).toBe(r.made[1])
   })
 
   it('a camera that fails to start reports it, and a stale failure says nothing', async () => {

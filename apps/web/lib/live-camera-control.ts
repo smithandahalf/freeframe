@@ -110,7 +110,9 @@ export class CameraController {
     if (!this.current(gen, s)) {
       // Turned off again, left, or asked again while the camera was coming.
       this.stopTrack(track)
-      this.again = this.deps.stream() === s
+      // Asked again for this stream: go round again. Never clear a step
+      // already queued (a newer instruction, perhaps for a new stream).
+      if (this.deps.stream() === s) this.again = true
       return
     }
     this.deps.watch(track)

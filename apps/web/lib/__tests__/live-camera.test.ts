@@ -168,8 +168,22 @@ describe('reading what my camera sends', () => {
         { type: 'remote-inbound-rtp', kind: 'video', packetsLost: lost, roundTripTimeMeasurements: n },
       ])
     const a = readSend(at(1000, 500, 1), {}) // lots lost long ago
-    const b = readSend(at(1100, 505, 2), a.totals) // 5 of the last 105
-    expect(b.sample.lossPct).toBeCloseTo((100 * 5) / 105, 5)
+    const b = readSend(at(1100, 505, 2), a.totals) // 5 of the last 100 sent
+    expect(b.sample.lossPct).toBeCloseTo(5, 5)
+  })
+
+  it('measures against the packets sent when the last report arrived, not the last sample', () => {
+    // sent/report/lost: 100/1/0, 200/1/0 (same report again), 300/2/8.
+    const at = (sent: number, n: number, lost: number) =>
+      report([
+        { type: 'outbound-rtp', kind: 'video', bytesSent: sent * 1000, packetsSent: sent },
+        { type: 'remote-inbound-rtp', kind: 'video', packetsLost: lost, roundTripTimeMeasurements: n },
+      ])
+    const a = readSend(at(100, 1, 0), {})
+    const b = readSend(at(200, 1, 0), a.totals)
+    expect(b.sample.lossPct).toBeNull()
+    const c = readSend(at(300, 2, 8), b.totals)
+    expect(c.sample.lossPct).toBeCloseTo(4, 5) // 8 of the 200 sent since report 1
   })
 
   it('a counter that went back is no figure, not negative loss', () => {
