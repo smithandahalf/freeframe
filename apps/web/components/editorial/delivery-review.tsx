@@ -20,6 +20,7 @@ import {
   DELIVERY_STATUSES,
   deliveryStatus,
   versionLabel,
+  headOf,
   type Delivery,
   type DeliveryStatus,
 } from '@/lib/vfx-deliveries'
@@ -64,6 +65,7 @@ export function DeliveryReview({
   cut,
   canEdit,
   onStatus,
+  onAlign,
   onPrev,
   onNext,
   onClose,
@@ -75,6 +77,8 @@ export function DeliveryReview({
   cut: ReviewCut | null
   canEdit: boolean
   onStatus: (s: DeliveryStatus) => void
+  /** Set (or with null, clear) the frames before the shot's first, by hand. */
+  onAlign?: (head: number | null) => void
   onPrev?: () => void
   onNext?: () => void
   onClose: () => void
@@ -94,13 +98,19 @@ export function DeliveryReview({
   const f1 = 1 / fps
   const handles = d.handles ?? 0
   const cutLen = inCut ? d.record_out! - d.record_in! : null
+  // The comp's first frame is `head` frames before the shot's: from its
+  // length, its timecode or set by hand; when it can't be told, a guess the
+  // editor can nudge (and keep), never assumed silently.
+  const known = headOf(d)
+  const [nudged, setNudged] = React.useState<number | null>(null)
+  const head = nudged ?? known.head
   const compLen = d.frames ? d.frames * f1 : cutLen !== null ? (cutLen + 2 * handles) * f1 : 10
   // Comp time 0 is this far into the cut's video.
   const cutStart = inCut
-    ? frameToSeconds(d.record_in! - handles, cut!.imp, cut!.sourceBase) + (cut!.offset ?? 0) * f1
+    ? frameToSeconds(d.record_in! - head, cut!.imp, cut!.sourceBase) + (cut!.offset ?? 0) * f1
     : 0
-  const shotIn = handles * f1
-  const shotOut = cutLen !== null ? (handles + cutLen) * f1 : compLen
+  const shotIn = head * f1
+  const shotOut = cutLen !== null ? (head + cutLen) * f1 : compLen
   const range: [number, number] =
     mode === 'cut' ? [Math.max(-cutStart, shotIn - 1), shotOut + 1] : [0, compLen]
 
@@ -113,7 +123,8 @@ export function DeliveryReview({
   const other = usePlayerOn(hasOther ? otherSrc : null)
   const compV = comp.videoRef
   const otherV = other.videoRef
-  const otherOffset = effAgainst === 'cut' ? cutStart : 0
+  // Against the version before: lined up on the shot's first frame in each.
+  const otherOffset = effAgainst === 'cut' ? cutStart : previous ? (headOf(previous).head - head) * f1 : 0
   const [t, setT] = React.useState(0)
 
   // What the loop below works with, kept current without reading refs in render.
@@ -223,7 +234,7 @@ export function DeliveryReview({
   }
 
   const frame = Math.round(t / f1)
-  const showComp = mode !== 'cut' || (t >= shotIn - f1 / 2 && t < shotOut - f1 / 2)
+  const showComp = mode !== 'cut' || (t >= Math.max(0, shotIn) - f1 / 2 && t < Math.min(shotOut, compLen) - f1 / 2)
   const st = deliveryStatus(d.status)
   const otherName = effAgainst === 'cut' ? 'The cut' : versionLabel(previous?.version)
   const stacked = mode !== 'side'
@@ -288,6 +299,28 @@ export function DeliveryReview({
             />
             {!inCut && <span className="text-white/40">Not in the current cut.</span>}
           </div>
+
+          {inCut && (
+            <AlignBar
+              d={d}
+              head={head}
+              nudged={nudged !== null}
+              unknown={!known.known}
+              canEdit={canEdit && !!onAlign}
+              onNudge={(by) => {
+                pause()
+                setNudged(Math.max(0, head + by))
+              }}
+              onKeep={() => {
+                onAlign?.(head)
+                setNudged(null)
+              }}
+              onClear={() => {
+                onAlign?.(null)
+                setNudged(null)
+              }}
+            />
+          )}
 
           <div className="px-4 pt-3">
             <div
@@ -358,7 +391,7 @@ export function DeliveryReview({
             </div>
             <span className="w-36 text-right font-mono text-[11px] tabular-nums text-white/60">
               {mode === 'cut' && (t < 0 || t >= compLen) ? 'cut' : `frame ${frame}`}
-              {cutLen !== null && <span className="text-white/35"> · shot {handles}–{handles + cutLen}</span>}
+              {cutLen !== null && <span className="text-white/35"> · shot {head}–{head + cutLen}</span>}
             </span>
             <button
               type="button"
@@ -413,6 +446,60 @@ export function DeliveryReview({
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
+  )
+}
+
+const ALIGN_WHY: Record<string, string> = {
+  short: 'it’s shorter than the shot',
+  ambiguous: 'its extra frames could be at either end',
+  unknown: 'its length isn’t known yet',
+}
+
+/** Where the shot starts in the comp, how that was told, and a nudge (fork). */
+function AlignBar({
+  d,
+  head,
+  nudged,
+  unknown,
+  canEdit,
+  onNudge,
+  onKeep,
+  onClear,
+}: {
+  d: Delivery
+  head: number
+  nudged: boolean
+  unknown: boolean
+  canEdit: boolean
+  onNudge: (by: number) => void
+  onKeep: () => void
+  onClear: () => void
+}) {
+  const how = d.alignment?.how ?? 'unknown'
+  const text = nudged
+    ? `Shot starts at frame ${head} of the comp (nudged).`
+    : unknown
+      ? `Can’t tell where the shot starts in this comp: ${ALIGN_WHY[how] ?? ALIGN_WHY.unknown}. Showing it from frame ${head}; nudge until it lines up.`
+      : how === 'no_handles'
+        ? 'Delivered with no handles: its first frame is the shot’s first.'
+        : how === 'timecode'
+          ? `Lined up by its timecode (it starts at ${d.start_tc}): the shot starts at frame ${head}.`
+          : how === 'manual'
+            ? `Lined up by hand: the shot starts at frame ${head}.`
+            : `Lined up by its handles: the shot starts at frame ${head}.`
+  const btn = 'rounded px-1.5 py-0.5 text-white/70 hover:bg-white/10 hover:text-white'
+  return (
+    <div className={cn('mx-4 mt-3 flex flex-wrap items-center gap-2 rounded-md px-2.5 py-1.5 text-xs', unknown && !nudged ? 'bg-amber-500/15 text-amber-200' : 'bg-white/5 text-white/60')}>
+      <span className="min-w-0 flex-1">{text}</span>
+      <button type="button" className={btn} onClick={() => onNudge(-1)} aria-label="Shot starts a frame earlier in the comp">−1</button>
+      <button type="button" className={btn} onClick={() => onNudge(1)} aria-label="Shot starts a frame later in the comp">+1</button>
+      {canEdit && nudged && (
+        <button type="button" className={cn(btn, 'text-white')} onClick={onKeep}>Keep</button>
+      )}
+      {canEdit && !nudged && how === 'manual' && (
+        <button type="button" className={btn} onClick={onClear}>Undo</button>
+      )}
+    </div>
   )
 }
 

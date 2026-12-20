@@ -237,5 +237,12 @@ class VfxVersion(Base):
     #: review | notes | approved | final
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="review")
     note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: From the file's own header, once read: its frame count (None: it
+    #: doesn't state one, so the length is estimated) and start timecode.
+    frame_count: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    start_tc: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    probed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    #: Frames before the shot's first, set by hand when it can't be told.
+    head_frames: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())

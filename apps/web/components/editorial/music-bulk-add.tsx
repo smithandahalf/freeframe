@@ -11,7 +11,7 @@ import * as Dialog from '@radix-ui/react-dialog'
 import { AlertTriangle, Check, FolderOpen, Loader2, Music, Upload, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
-import { matchFiles } from '@/lib/music-match'
+import { addBulkRows, bulkConflicts, BULK_NEW as NEW, BULK_SKIP as SKIP, type BulkRow } from '@/lib/music-match'
 import { collectDataTransfer, collectInputFiles } from '@/lib/upload-folder-walk'
 import type { MusicSlot } from '@/components/editorial/music-files'
 
@@ -24,13 +24,11 @@ export interface BulkTarget {
   has: Partial<Record<MusicSlot, string>>
 }
 
-const NEW = '__new__'
-const SKIP = ''
 const ACCEPT = '.wav,.aif,.aiff,.mp3,.m4a,.aac,.flac,.ogg,.mp4,.mov,audio/*'
 /** Not in React's input typings: turns the picker into a folder picker. */
 const FOLDER_PICKER = { webkitdirectory: '', directory: '' } as React.InputHTMLAttributes<HTMLInputElement>
 
-type RowState = { file: File; dirs: string[]; target: string; score: number; progress?: number; done?: boolean; error?: string }
+type RowState = BulkRow
 
 export function MusicBulkAdd({
   open,
@@ -59,21 +57,24 @@ export function MusicBulkAdd({
   const input = React.useRef<HTMLInputElement>(null)
   const folder = React.useRef<HTMLInputElement>(null)
 
+  const [anyway, setAnyway] = React.useState(false)
+
   const add = (picked: { file: File; dirs: string[] }[]) => {
     // A folder brings its sidecars too (macOS's ._ files, .DS_Store): music only.
     const audio = picked.filter(
       ({ file: f }) => !f.name.startsWith('.') && (/\.(wav|aiff?|mp3|m4a|aac|flac|ogg|mp4|mov)$/i.test(f.name) || f.type.startsWith('audio/')),
     )
-    // Matched together with the ones already here, so each music is taken
-    // once; listed folder by folder (Composer, Needle drops, …), as on disk.
-    const all = [...rows.filter((r) => !r.done).map((r) => ({ file: r.file, dirs: r.dirs })), ...audio]
-    all.sort((a, b) => a.dirs.join('/').localeCompare(b.dirs.join('/')) || a.file.name.localeCompare(b.file.name))
-    const dirsOf = new Map(all.map((x) => [x.file, x.dirs]))
-    const m = matchFiles(
-      all.map((x) => x.file),
-      targets.map((t) => ({ id: t.id, names: [t.label, ...t.names] })),
+    // The rows here keep their choices; the new files are matched to the
+    // music no row has yet, and listed folder by folder, as on disk.
+    setRows((cur) =>
+      addBulkRows(
+        cur,
+        audio,
+        targets.map((t) => ({ id: t.id, names: [t.label, ...t.names] })),
+        !!allowNew,
+      ),
     )
-    setRows(m.map((x) => ({ file: x.file, dirs: dirsOf.get(x.file) ?? [], target: x.target ?? (allowNew ? NEW : SKIP), score: x.score })))
+    setAnyway(false)
   }
 
   const go = async () => {
@@ -85,7 +86,7 @@ export function MusicBulkAdd({
       set({ progress: 0, error: undefined })
       try {
         await upload(r.target === NEW ? null : r.target, r.file, slot, (p) => set({ progress: p }))
-        set({ done: true, progress: 1 })
+        set({ done: true, doneAs: slot, progress: 1 })
       } catch (e) {
         set({ error: e instanceof Error ? e.message : 'Failed', progress: undefined })
       }
@@ -95,7 +96,10 @@ export function MusicBulkAdd({
   }
 
   const todo = rows.filter((r) => !r.done && r.target !== SKIP).length
-  const used = new Map(rows.filter((r) => r.target && r.target !== NEW).map((r) => [r.target, r.file.name]))
+  // More than one file for the same music: each would replace the one before.
+  const conflicts = bulkConflicts(rows, slot)
+  const clashing = new Set([...conflicts.values()].flat())
+  const blocked = conflicts.size > 0 && !anyway
   const byId = new Map(targets.map((t) => [t.id, t]))
 
   return (
@@ -190,7 +194,8 @@ export function MusicBulkAdd({
                   {rows.map((r, i) => {
                     const t = byId.get(r.target)
                     const replaces = t?.has[slot]
-                    const clash = r.target && r.target !== NEW && used.get(r.target) !== r.file.name
+                    const clash = clashing.has(i)
+                    const others = clash ? (conflicts.get(r.target) ?? []).filter((j) => j !== i) : []
                     return (
                       <tr key={`${r.file.name}-${i}`} className="border-t border-border first:border-t-0">
                         <td className="max-w-0 py-1.5 pr-2">
@@ -204,7 +209,10 @@ export function MusicBulkAdd({
                           <select
                             value={r.target}
                             disabled={running || r.done}
-                            onChange={(e) => setRows((cur) => cur.map((x, j) => (j === i ? { ...x, target: e.target.value, score: 1 } : x)))}
+                            onChange={(e) => {
+                              setRows((cur) => cur.map((x, j) => (j === i ? { ...x, target: e.target.value, score: 1, manual: true } : x)))
+                              setAnyway(false)
+                            }}
                             className="w-full rounded border border-border bg-bg-secondary px-1.5 py-1 text-xs text-text-primary"
                           >
                             <option value={SKIP}>Skip</option>
@@ -220,7 +228,12 @@ export function MusicBulkAdd({
                               Replaces {replaces} (kept in its history)
                             </div>
                           )}
-                          {clash && <div className="mt-0.5 text-[11px] text-amber-300">Another file goes to this music too</div>}
+                          {clash && (
+                            <div className="mt-0.5 text-[11px] text-amber-300" title={others.map((j) => [...rows[j].dirs, rows[j].file.name].join('/')).join('\n')}>
+                              Also picked for:{' '}
+                              {others.map((j) => [...rows[j].dirs, rows[j].file.name].join(' / ')).join(', ')}
+                            </div>
+                          )}
                         </td>
                         <td className="w-24 py-1.5 text-right text-[11px]">
                           {r.error ? (
@@ -235,6 +248,8 @@ export function MusicBulkAdd({
                             <span className="inline-flex items-center gap-1 text-text-secondary">
                               <Loader2 className="h-3 w-3 animate-spin" /> {Math.round(r.progress * 100)}%
                             </span>
+                          ) : r.manual ? (
+                            <span className="text-text-secondary">{r.target === SKIP ? 'Skipped' : 'Picked by hand'}</span>
                           ) : r.target === SKIP ? (
                             <span className="text-text-tertiary">No match</span>
                           ) : r.target === NEW ? (
@@ -254,7 +269,13 @@ export function MusicBulkAdd({
             <span className="text-xs text-text-tertiary">
               {rows.length ? `${todo} to upload as ${slot === 'temp' ? 'temps' : 'masters'}` : ''}
             </span>
-            <Button size="sm" className="ml-auto" disabled={!todo || running} onClick={() => void go()}>
+            {conflicts.size > 0 && (
+              <label className="flex items-center gap-1.5 text-xs text-amber-300">
+                <input type="checkbox" checked={anyway} disabled={running} onChange={(e) => setAnyway(e.target.checked)} />
+                {conflicts.size === 1 ? '1 music has' : `${conflicts.size} have`} more than one file: upload anyway (each replaces the one before; all stay in its history)
+              </label>
+            )}
+            <Button size="sm" className="ml-auto" disabled={!todo || running || blocked} onClick={() => void go()}>
               {running ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Upload className="mr-1.5 h-3.5 w-3.5" />}
               Upload {todo || ''}
             </Button>

@@ -60,3 +60,46 @@ def test_folder_paths_inside_the_deliveries_folder():
     rows = [(root, None, "VFX deliveries"), (vendor, root, "Vendor A"), (day, vendor, "2026-12-19"), (other, None, "Dailies")]
     paths = vfx_deliveries.folder_paths(rows, root)
     assert paths == {root: "", vendor: "Vendor A", day: "Vendor A/2026-12-19"}
+
+
+def test_exact_counts_are_exact_and_estimates_are_honest():
+    # Exact: a frame off is a frame off.
+    one_short = vd.checks(frames=65, fps=24, cut_frames=50, handles=8, cut_fps=24, version=1, earlier=[], exact=True)
+    assert one_short[0]["ok"] is False and "one frame short of" in one_short[0]["text"]
+    exact = vd.checks(frames=66, fps=24, cut_frames=50, handles=8, cut_fps=24, version=1, earlier=[], exact=True)
+    assert exact[0]["ok"] is True and "about" not in exact[0]["text"]
+    # Estimated from duration: rounding is a match, a frame either way can't be told.
+    est = vd.checks(frames=65.9999, fps=24, cut_frames=50, handles=8, cut_fps=24, version=1, earlier=[], exact=False)
+    assert est[0]["ok"] is True and est[0]["text"].startswith("about 66")
+    unsure = vd.checks(frames=65.0, fps=24, cut_frames=50, handles=8, cut_fps=24, version=1, earlier=[], exact=False)
+    assert unsure[0]["ok"] is None
+    assert vd.length_of(66, 2.0, 24) == (66.0, True) and vd.length_of(None, 2.75, 24) == (66.0, False)
+
+
+def test_alignment_of_a_comp_to_its_shot():
+    a = lambda frames, **k: vd.alignment(frames=frames, exact=True, cut_frames=50, handles=8, **k)  # noqa: E731
+    assert a(66)["head"] == 8 and a(66)["how"] == "handles"
+    # Delivered with no handles: its first frame is the shot's first.
+    assert a(50) == {"head": 0, "how": "no_handles", "guess": 0}
+    # Handles at one end only, or uneven: can't be told; a guess, no head.
+    one_end = a(58)
+    assert one_end["head"] is None and one_end["how"] == "ambiguous"
+    assert a(40)["head"] is None and a(40)["how"] == "short"
+    # Its own timecode tells, when it lands inside the comp; a hand-set head wins.
+    assert a(58, tc_head=8) == {"head": 8, "how": "timecode", "guess": 8}
+    assert a(58, tc_head=30)["how"] == "ambiguous"
+    assert a(66, manual=3)["head"] == 3 and a(66, manual=3)["how"] == "manual"
+    assert vd.tc_frames("01:00:00:12", 24) == 86412 and vd.tc_frames("01:00:00;12", 29.97) is None
+
+
+def test_head_frames_set_and_cleared_by_hand():
+    pid = uuid.uuid4()
+    d = VfxVersion(project_id=pid, media_asset_id=uuid.uuid4(), shot_id="S", version=1, status="review", note="")
+    db = MagicMock()
+    who = Who.member(SimpleNamespace(id=uuid.uuid4(), name="Mike", email="m@x"))
+    vfx_deliveries.apply_delivery_edit(db, pid, d, vfx_deliveries.DeliveryEdit(head_frames=4), who)
+    assert d.head_frames == 4
+    vfx_deliveries.apply_delivery_edit(db, pid, d, vfx_deliveries.DeliveryEdit(note="x"), who)
+    assert d.head_frames == 4
+    vfx_deliveries.apply_delivery_edit(db, pid, d, vfx_deliveries.DeliveryEdit(head_frames=None), who)
+    assert d.head_frames is None

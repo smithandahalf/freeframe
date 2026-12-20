@@ -14,7 +14,9 @@ import { useToast } from '@/components/shared/toast'
 import { DeliveryReview, type ReviewCut } from '@/components/editorial/delivery-review'
 import {
   DELIVERY_STATUSES,
+  byFolder,
   byShot,
+  shownOrder,
   deliveryStatus,
   editDelivery,
   isProcessing,
@@ -94,11 +96,8 @@ export function VfxDeliveries({
   const order = [...shots.keys()].sort()
   // Or as they're sorted in folders (a vendor's deliveries, by date…).
   const [by, setBy] = React.useState<'shot' | 'folder'>('shot')
-  const folders = new Map<string, Delivery[]>()
-  for (const d of all) folders.set(d.folder || '', [...(folders.get(d.folder || '') ?? []), d])
-  for (const xs of folders.values())
-    xs.sort((a, b) => (a.shot_id || '~').localeCompare(b.shot_id || '~') || (b.version ?? -1) - (a.version ?? -1))
-  const folderOrder = [...folders.keys()].sort((a, b) => a.localeCompare(b))
+  const folders = new Map(byFolder(all))
+  const folderOrder = [...folders.keys()]
   const [over, setOver] = React.useState(false)
   const [busy, setBusy] = React.useState(false)
   const input = React.useRef<HTMLInputElement>(null)
@@ -128,7 +127,10 @@ export function VfxDeliveries({
     }
   }
 
-  const change = async (d: Delivery, patch: Partial<Pick<Delivery, 'shot_id' | 'version' | 'status' | 'note'>>) => {
+  const change = async (
+    d: Delivery,
+    patch: Partial<Pick<Delivery, 'shot_id' | 'version' | 'status' | 'note'>> & { head_frames?: number | null },
+  ) => {
     try {
       await editDelivery(projectId, d.id, patch)
       mutate()
@@ -139,7 +141,7 @@ export function VfxDeliveries({
   }
 
   // The review walks through the list in the panel's order.
-  const flat = [...unmatched, ...order.flatMap((s) => shots.get(s) ?? [])]
+  const flat = shownOrder(all, by)
   const at = reviewing ? flat.findIndex((d) => d.id === reviewing) : -1
   const current = at >= 0 ? flat[at] : null
 
@@ -287,6 +289,7 @@ export function VfxDeliveries({
           cut={current.in_cut ? cut : null}
           canEdit={canEdit}
           onStatus={(s: DeliveryStatus) => void change(current, { status: s })}
+          onAlign={(head) => void change(current, { head_frames: head })}
           onPrev={at > 0 ? () => onReview(flat[at - 1].id) : undefined}
           onNext={at < flat.length - 1 ? () => onReview(flat[at + 1].id) : undefined}
           onClose={() => onReview(null)}
