@@ -43,9 +43,10 @@ import {
   type SendTotals,
 } from "@/lib/live-camera";
 import { CameraController, replaceMic } from "@/lib/live-camera-control";
-import { autoActivated, autoInterrupted, autoStep, CAMERA_AUTO, PROGRAM_AUTO, startAuto, type AutoState } from "@/lib/live-auto";
+import { autoActivated, autoExpire, autoInterrupted, autoStep, CAMERA_AUTO, PROGRAM_AUTO, startAuto, type AutoState } from "@/lib/live-auto";
 import { CAMERA_FLOW, flowStep, PROGRAM_FLOW, startFlow, STALL_REASON, type FlowSample } from "@/lib/live-watchdog";
 import { bufferCounters, intervalBufferMs, type BufferCounters } from "@/lib/live-stats";
+import { steadyNow } from "@/lib/live-steady";
 
 interface LiveStats {
   width: number;
@@ -227,40 +228,54 @@ export function LiveVideo({
   const bufferRef = React.useRef(bufferMs);
   const [stats, setStats] = React.useState<LiveStats | null>(null);
 
-  // Steady: 1.5 s after the first frame, with frames still coming (at least
-  // five in the last half second), so picture and sound have settled. A
-  // feed that never quite settles still takes over after 6 s.
+  // Steady (lib/live-steady): settled after its first frames, or slow but
+  // still playing after 6 s. Only on recent frames: a feed that started and
+  // then froze never takes over from a working one. Frames come from
+  // requestVideoFrameCallback, or where there's none, from the clock moving.
   React.useEffect(() => {
     const v = videoRef.current as VideoWithFrames | null;
     if (!v) return;
     let firstAt = 0;
     let done = false;
     let handle = 0;
-    let cap: ReturnType<typeof setTimeout> | undefined;
-    let recent: number[] = [];
-    const steady = () => {
+    let check: ReturnType<typeof setInterval> | undefined;
+    let clock: ReturnType<typeof setInterval> | undefined;
+    let frames: number[] = [];
+    let lastTime = -1;
+    const judge = () => {
       if (done) return;
-      done = true;
-      onSteadyRef.current?.();
+      const now = performance.now();
+      frames = frames.filter((t) => now - t < 1000);
+      if (steadyNow(firstAt, now, frames)) {
+        done = true;
+        clearInterval(check);
+        clearInterval(clock);
+        onSteadyRef.current?.();
+      }
     };
     const frame = () => {
-      const now = performance.now();
-      recent = recent.filter((t) => now - t < 500);
-      recent.push(now);
-      if (now - firstAt >= 1500 && recent.length >= 5) steady();
-      else if (!done && v.requestVideoFrameCallback) handle = v.requestVideoFrameCallback(frame);
+      frames.push(performance.now());
+      judge();
+      if (!done && v.requestVideoFrameCallback) handle = v.requestVideoFrameCallback(frame);
     };
     const playing = () => {
       if (firstAt) return;
       firstAt = performance.now();
-      cap = setTimeout(steady, 6000);
       if (v.requestVideoFrameCallback) handle = v.requestVideoFrameCallback(frame);
-      else cap = setTimeout(steady, 1500);
+      else {
+        clock = setInterval(() => {
+          if (v.currentTime !== lastTime && !v.paused) frames.push(performance.now());
+          lastTime = v.currentTime;
+        }, 100);
+      }
+      // A feed whose frames slowed or stopped is judged again as time passes.
+      check = setInterval(judge, 500);
     };
     v.addEventListener("playing", playing);
     return () => {
       v.removeEventListener("playing", playing);
-      clearTimeout(cap);
+      clearInterval(check);
+      clearInterval(clock);
       if (handle) v.cancelVideoFrameCallback?.(handle);
     };
   }, []);
@@ -751,6 +766,17 @@ export function LiveRoomView({
     startAuto(onMobileData() ? 2 : guest ? 1 : 0, LEVELS.length - 1, 0, PROGRAM_AUTO),
   );
   const autoLevel = auto.level;
+  // A pending new feed's deadline runs on its own timer, not only when the
+  // working feed reports (it may have stopped).
+  const pendingSince = auto.pending?.since ?? null;
+  React.useEffect(() => {
+    if (pendingSince === null) return;
+    const t = setTimeout(
+      () => setAuto((cur) => autoExpire(cur, Date.now(), PROGRAM_AUTO)),
+      Math.max(0, pendingSince + PROGRAM_AUTO.pendingMs - Date.now()) + 50,
+    );
+    return () => clearTimeout(t);
+  }, [pendingSince]);
   const freezesRef = React.useRef<number | null>(null);
   // A new feed: its freeze count starts over.
   React.useEffect(() => {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   autoActivated,
+  autoExpire,
   autoInterrupted,
   autoStep,
   CAMERA_AUTO,
@@ -135,5 +136,16 @@ describe('Auto, both ways', () => {
     const times = [0.05, 0.5, 0.95].map((r) => whenLevel(downOnce(() => r), 15_000, 300, 0, () => r)!.at)
     expect(new Set(times).size).toBe(3)
     expect(Math.max(...times) - Math.min(...times)).toBeGreaterThanOrEqual(25_000)
+  })
+
+  it('a pending upgrade is abandoned on time even with no statistics at all', () => {
+    const s = downOnce()
+    const found = whenLevel(s, 15_000, 200, 0)!
+    // The working feed stopped reporting: only the timer runs.
+    expect(autoExpire(found.s, found.at + 24_000, cfg)).toBe(found.s)
+    const gaveUp = autoExpire(found.s, found.at + 25_000, cfg, half)
+    expect(gaveUp.level).toBe(1)
+    expect(gaveUp.pending).toBeNull()
+    expect(gaveUp.backoff[0]).toBe(120_000)
   })
 })
