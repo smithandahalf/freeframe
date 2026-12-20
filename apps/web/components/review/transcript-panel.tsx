@@ -1,5 +1,7 @@
 'use client'
 
+import { BackToPlayhead } from '@/components/editorial/back-to-playhead'
+import { useFollowPlayhead } from '@/lib/playhead'
 import { revealIn, useHandsOn } from '@/lib/scroll-follow'
 import { usePanelNav } from '@/components/review/panel-nav'
 import type { NavItem } from '@/lib/panel-nav'
@@ -227,10 +229,12 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
   // has a finger on the list (fork): scrolling the list alone, so on a
   // phone the page or sheet around it isn't pulled back as it plays.
   const handsOn = useHandsOn(listRef)
+  // Follow Playhead (fork), the switch at the foot of every following list.
+  const [following] = useFollowPlayhead()
   React.useEffect(() => {
-    if (query || active < 0 || handsOn()) return
+    if (query || active < 0 || handsOn() || !following) return
     revealIn(listRef.current, listRef.current?.querySelector<HTMLElement>(`[data-seg="${active}"]`), { smooth: true })
-  }, [active, query, handsOn])
+  }, [active, query, handsOn, following])
 
   async function request(fresh = false) {
     if (fresh && !window.confirm('Start from scratch? Speakers you set, words you corrected, lines you deleted and speakers you removed are forgotten for this file.')) return
@@ -903,6 +907,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
           </div>
         ))}
         {shown.length === 0 && <p className="text-xs text-text-tertiary text-center py-6">Nothing matches.</p>}
+        {!query && <BackToPlayhead listRef={listRef} selector={active >= 0 ? `[data-seg="${active}"]` : null} />}
       </div>
       {data?.language && (
         <p className="px-4 py-2 text-[10px] text-text-tertiary border-t border-border shrink-0">

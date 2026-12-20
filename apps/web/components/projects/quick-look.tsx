@@ -11,6 +11,7 @@ import * as Dialog from '@radix-ui/react-dialog'
 import useSWR from 'swr'
 import { ChevronLeft, ChevronRight, ExternalLink, FileText, Loader2, Maximize, Pause, Play, Volume2, VolumeX, X } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
+import { useScrub } from '@/hooks/use-scrub'
 import { useVideoPlayer } from '@/hooks/use-video-player'
 import { useQuickLookPref, useQuickLookSource } from '@/lib/quick-look-quality'
 import { QualityPicker } from '@/components/editorial/quality-picker'
@@ -108,7 +109,7 @@ function Body({ asset }: { asset: AssetResponse }) {
   const viewable = ['video', 'image', 'image_carousel', 'audio', 'document'].includes(asset.asset_type)
   const ready = !status || status === 'ready'
   const key = viewable && ready ? `/assets/${asset.id}/stream` : null
-  const { data, error } = useSWR<Stream>(key, (k: string) => api.get<Stream>(k), { revalidateOnFocus: false })
+  const { data, error } = useSWR<Stream>(key, (k: string) => api.get<Stream>(k), { revalidateOnFocus: false, dedupingInterval: 30000 })
   const url = data?.url ? (data.url.startsWith('/') ? `${API_URL}${data.url}` : data.url) : null
 
   if (!viewable || !ready || error) {
@@ -174,16 +175,21 @@ function VideoBody({ src: master }: { src: string }) {
   // Starts playing as soon as it can (muted only if the browser insists).
   React.useEffect(() => {
     const v = videoRef.current
-    if (!v) return
+    if (!v || !src) return
+    let active = true
     const go = () => {
-      void v.play().catch(() => {
+      void v.play().catch((error) => {
+        if (!active || error?.name !== 'NotAllowedError') return
         v.muted = true
         void v.play().catch(() => {})
       })
     }
     if (v.readyState >= 2) go()
     else v.addEventListener('canplay', go, { once: true })
-    return () => v.removeEventListener('canplay', go)
+    return () => {
+      active = false
+      v.removeEventListener('canplay', go)
+    }
   }, [videoRef, src])
   // Our own bar (fork): hover shows the frame there, press and drag scrubs.
   const [now, setNow] = React.useState(0)
@@ -191,7 +197,6 @@ function VideoBody({ src: master }: { src: string }) {
   const [paused, setPaused] = React.useState(true)
   const [muted, setMuted] = React.useState(false)
   const [hover, setHover] = React.useState<{ t: number; pct: number } | null>(null)
-  const scrubbing = React.useRef(false)
   const box = React.useRef<HTMLDivElement>(null)
   React.useEffect(() => {
     const v = videoRef.current
@@ -224,38 +229,24 @@ function VideoBody({ src: master }: { src: string }) {
     if (v.paused) void v.play().catch(() => {})
     else v.pause()
   }
-  const at = (e: React.PointerEvent<HTMLDivElement>) => {
-    const r = e.currentTarget.getBoundingClientRect()
-    const p = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width))
-    return { p, t: p * dur }
-  }
+  const scrub = useScrub({
+    previewKey: src ?? '',
+    video: () => videoRef.current,
+    timeAt: (p) => Math.max(0, Math.min(p * dur, dur - 0.001)),
+    seek: (t) => {
+      if (videoRef.current) videoRef.current.currentTime = t
+    },
+    onHover: setHover,
+  })
   const clock = (t: number) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`
   const btn = 'inline-flex h-8 w-8 items-center justify-center rounded-md text-white/80 hover:bg-white/10 hover:text-white'
   return (
     <div ref={box} className="relative bg-black">
-      <video ref={videoRef} playsInline onClick={toggle} className="max-h-[78vh] w-full cursor-pointer" />
+      <video ref={videoRef} preload="auto" playsInline onClick={toggle} className="block max-h-[78vh] w-full cursor-pointer object-contain" />
       {player.isLoading && <Loader2 className="pointer-events-none absolute left-1/2 top-1/2 h-6 w-6 -translate-x-1/2 -translate-y-1/2 animate-spin text-white/60" />}
       <div
         className="relative h-1.5 cursor-pointer touch-none bg-white/15 before:absolute before:-inset-y-2 before:inset-x-0 before:content-['']"
-        onPointerMove={(e) => {
-          const { p, t } = at(e)
-          setHover(scrubbing.current ? null : { t, pct: p * 100 })
-          if (scrubbing.current && e.buttons && videoRef.current) videoRef.current.currentTime = t
-        }}
-        onPointerLeave={() => setHover(null)}
-        onPointerDown={(e) => {
-          e.currentTarget.setPointerCapture(e.pointerId)
-          scrubbing.current = true
-          setHover(null)
-          const { t } = at(e)
-          if (videoRef.current) videoRef.current.currentTime = t
-        }}
-        onPointerUp={() => {
-          scrubbing.current = false
-        }}
-        onPointerCancel={() => {
-          scrubbing.current = false
-        }}
+        {...scrub.handlers}
       >
         <HoverFrame src={src} time={hover?.t ?? null} pct={hover?.pct ?? 0} />
         <div className="absolute inset-y-0 left-0 bg-accent" style={{ width: `${dur ? (now / dur) * 100 : 0}%` }} />

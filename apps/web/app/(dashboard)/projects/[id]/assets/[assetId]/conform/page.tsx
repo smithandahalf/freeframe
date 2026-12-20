@@ -6,6 +6,8 @@
  * render of the online (frame by frame at every shot). Each issue links to
  * the cut at that moment and can go to Avid as a green marker.
  */
+import { usePlayheadRows } from '@/hooks/use-playhead-rows'
+import { playheadKey } from '@/lib/playhead'
 import * as React from 'react'
 import Link from 'next/link'
 import useSWR from 'swr'
@@ -267,6 +269,15 @@ function Result({ check, projectId, assetId, onDelete }: { check: Check; project
   const r = check.result
   const fps = r.fps || 24
   const issues = r.issues ?? []
+  // The issues at the universal playhead (fork), marked, in this cut's frames.
+  const markRef = React.useRef<HTMLDivElement>(null)
+  const { live: playLive } = usePlayheadRows({
+    playKey: playheadKey(assetId, check.version_id),
+    rows: issues.map((i) => ({ in: i.in, out: Math.max(i.out, i.in + 1) })),
+    frameAt: (t) => (r.start_frame ?? 0) - (r.frame_offset ?? 0) + Math.floor(t * fps + 1e-6),
+    listRef: markRef,
+    rowSelector: (n) => `[data-issue-row="${n}"]`,
+  })
   const counts = issues.reduce((a, i) => ({ ...a, [i.kind]: (a[i.kind] ?? 0) + 1 }), {} as Record<string, number>)
   const tOf = (i: Issue) => (i.t != null ? i.t : (i.in - (r.start_frame ?? 0) + (r.frame_offset ?? 0)) / fps)
   const remove = async () => {
@@ -315,6 +326,7 @@ function Result({ check, projectId, assetId, onDelete }: { check: Check; project
               <CheckCircle2 className="h-4 w-4" /> It matches the cut.
             </p>
           ) : (
+            <div ref={markRef}>
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-border text-left text-[11px] uppercase tracking-wide text-text-tertiary">
@@ -326,7 +338,7 @@ function Result({ check, projectId, assetId, onDelete }: { check: Check; project
               </thead>
               <tbody>
                 {issues.map((i, n) => (
-                  <tr key={n} className="border-b border-border/60 last:border-0 hover:bg-white/[0.02]">
+                  <tr key={n} data-issue-row={n} className={cn('border-b border-border/60 last:border-0 hover:bg-white/[0.02]', playLive.includes(n) && 'shadow-[inset_2px_0_0_var(--accent)]')}>
                     <td className="whitespace-nowrap px-4 py-2 font-mono text-xs">
                       <Link href={`/projects/${projectId}/assets/${assetId}?t=${tOf(i).toFixed(3)}`} className="text-accent hover:underline">
                         {timecode(i.in, fps)}
@@ -364,6 +376,7 @@ function Result({ check, projectId, assetId, onDelete }: { check: Check; project
                 ))}
               </tbody>
             </table>
+            </div>
           )}
         </>
       )}

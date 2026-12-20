@@ -12,6 +12,8 @@ import { ChevronLeft, ChevronRight, Info, Pause, Play, Repeat, Volume2, VolumeX 
 import { api } from '@/lib/api'
 import { API_URL } from '@/lib/auth-transport'
 import { timecode } from '@/lib/cue-sheet'
+import { usePlayheadMemory } from '@/hooks/use-playhead-memory'
+import { playheadKey, rememberedSeconds } from '@/lib/playhead'
 import { useVideoPlayer } from '@/hooks/use-video-player'
 import { HoverFrame } from '@/components/editorial/hover-frame'
 import { cn } from '@/lib/utils'
@@ -32,6 +34,12 @@ export interface TwinSide {
   shots?: [number, string, number | null, number | null][]
   /** A stream to play instead of the asset's (fork): a tracker link's. */
   src?: string | null
+  /** Keep this cut's place in the universal playhead (fork): restored when
+   *  it opens, remembered as it moves. */
+  remember?: boolean
+  /** Where to open, in seconds, when not remembering: the other cut's place
+   *  carried across by the change map (fork). */
+  startAt?: number | null
 }
 
 /** A stretch of a cut in record frames [in, out); in == out: just a place. */
@@ -83,7 +91,13 @@ const Pane = React.forwardRef<
     const path = side.versionId ? `/assets/${side.assetId}/stream?version_id=${side.versionId}` : `/assets/${side.assetId}/stream`
     const { data } = useSWR<{ url: string }>(side.src === undefined ? path : null, (k: string) => api.get<{ url: string }>(k), { revalidateOnFocus: false })
     const src = side.src !== undefined ? side.src : data?.url ? (data.url.startsWith('/') ? `${API_URL}${data.url}` : data.url) : null
-    const { videoRef } = useVideoPlayer(src, { detached: true })
+    // The universal playhead (fork): this cut's own place, or where the
+    // other cut's place falls in it.
+    const placeKey = side.remember && side.src === undefined ? playheadKey(side.assetId, side.versionId) : null
+    const sideStart = side.startAt ?? null
+    const startAt = React.useCallback(() => sideStart ?? (placeKey ? rememberedSeconds(placeKey) : null), [sideStart, placeKey])
+    const { videoRef } = useVideoPlayer(src, { detached: true, startAt })
+    usePlayheadMemory(videoRef, placeKey, side.fps || 24, src)
     const [now, setNow] = React.useState(0)
     const [dur, setDur] = React.useState(0)
     const [hover, setHover] = React.useState<{ t: number; pct: number } | null>(null)

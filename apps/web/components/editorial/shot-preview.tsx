@@ -23,6 +23,7 @@ import { useScrub } from '@/hooks/use-scrub'
 import { cn } from '@/lib/utils'
 import { timecode } from '@/lib/cue-sheet'
 import { HoverFrame } from '@/components/editorial/hover-frame'
+import { previewTime } from '@/lib/quick-look-seek'
 import { zoomStyle, type ZoomOrigin } from '@/lib/zoom-origin'
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
@@ -100,7 +101,7 @@ export function ShotPreview({
   onClose: () => void
 }) {
   const path = srcOverride ? null : versionId ? `/assets/${assetId}/stream?version_id=${versionId}` : `/assets/${assetId}/stream`
-  const { data } = useSWR<{ url: string }>(path, (k: string) => api.get<{ url: string }>(k), { revalidateOnFocus: false })
+  const { data } = useSWR<{ url: string }>(path, (k: string) => api.get<{ url: string }>(k), { revalidateOnFocus: false, dedupingInterval: 30000 })
   const master = srcOverride ?? (data?.url ? (data.url.startsWith('/') ? `${API_URL}${data.url}` : data.url) : null)
   // One rung for the whole quick look, the best unless picked otherwise (fork).
   const [qualityPref, setQualityPref] = useQuickLookPref()
@@ -118,7 +119,12 @@ export function ShotPreview({
   const [hear, setHear] = useHear()
   const [musicReady, setMusicReady] = React.useState(false)
   const silent = !!music && hear !== 'cut' && musicReady
-  const player = useVideoPlayer(videoEl ? src : null, { detached: true, steady: true })
+  const player = useVideoPlayer(videoEl ? src : null, {
+    detached: true,
+    steady: true,
+    // Ask hls.js for the shot's segment first. Native HLS still seeks on metadata.
+    startAt: () => Math.max(0, givenShot.start + offset / (fps || 24) - pad),
+  })
   const { videoRef } = player
   const setVideo = React.useCallback(
     (el: HTMLVideoElement | null) => {
@@ -173,9 +179,17 @@ export function ShotPreview({
     () => ({ ...givenShot, start: givenShot.start + nudge * f1, end: givenShot.end + nudge * f1 }),
     [givenShot, nudge, f1],
   )
+  const cancelStart = React.useRef<() => void>(() => {})
+  const delayed = React.useRef<ReturnType<typeof setTimeout> | null>(null)
+  const interrupt = React.useCallback(() => {
+    cancelStart.current()
+    if (delayed.current !== null) clearTimeout(delayed.current)
+    delayed.current = null
+  }, [])
   const changeNudge = (by: number) => {
     onOffset?.(Math.max(-12, Math.min(12, nudge + by)))
-    setTimeout(() => begin(), 50)
+    interrupt()
+    delayed.current = setTimeout(() => begin(), 50)
   }
   const shotRef = React.useRef(shot)
   React.useEffect(() => {
@@ -208,13 +222,15 @@ export function ShotPreview({
   // When the cover went on (0: off), for the watchdog below.
   const coveredSince = React.useRef(0)
   const cover = React.useCallback((on: boolean) => {
-    if (coverRef.current) coverRef.current.style.opacity = on ? '1' : '0'
+    const opacity = on ? '1' : '0'
+    if (coverRef.current && coverRef.current.style.opacity !== opacity) coverRef.current.style.opacity = opacity
     if (!on) coveredSince.current = 0
     else if (!coveredSince.current) coveredSince.current = performance.now()
   }, [])
   const begin = React.useCallback(() => {
     const v = videoRef.current
     if (!v) return
+    interrupt()
     cover(true)
     lastFrameRef.current = performance.now()
     const target = Math.max(0, shotRef.current.start - padRef.current)
@@ -228,29 +244,38 @@ export function ShotPreview({
     }
     v.addEventListener('canplay', again, { once: true })
     v.addEventListener('playing', again, { once: true })
-    setTimeout(again, 500)
-    setTimeout(again, 1500)
+    const early = setTimeout(again, 500)
+    const late = setTimeout(again, 1500)
+    let active = true
+    const lift = () => cover(false)
+    cancelStart.current = () => {
+      active = false
+      clearTimeout(early)
+      clearTimeout(late)
+      v.removeEventListener('canplay', again)
+      v.removeEventListener('playing', again)
+      v.removeEventListener('seeked', lift)
+    }
     // The Mac app (fork) won't start a video with sound that wasn't started
     // by a click: the quick look opens, seeks, and play is refused. It was
     // then left paused under the black cover, which only lifts on a frame
     // played. Refused: lift the cover on the shot's first frame, ready for
     // Play (a click, which it allows).
     void v.play().catch(() => {
-      const lift = () => cover(false)
+      if (!active) return
       if (v.seeking) v.addEventListener('seeked', lift, { once: true })
       else lift()
     })
-  }, [videoRef, cover])
+  }, [videoRef, cover, interrupt])
   const replay = begin
 
   React.useEffect(() => {
     const v = videoRef.current
-    if (!v) return
+    if (!v || !videoEl || !src) return
     if (v.readyState >= 1) begin()
     else v.addEventListener('loadedmetadata', begin, { once: true })
     let raf = 0
     let vfc = 0
-    let loopTimer: ReturnType<typeof setTimeout> | null = null
     const frameAccurate = typeof (v as { requestVideoFrameCallback?: unknown }).requestVideoFrameCallback === 'function'
     const bounds = () => {
       const s = shotRef.current
@@ -276,13 +301,15 @@ export function ShotPreview({
       const ex = extraRef.current * f
       const before = t < first - ex - f / 4
       const after = t > last + ex + f / 4
-      cover(before || after)
+      // On the element clock a parked frame can be half a frame past its PTS.
+      const parked = v.paused && t >= first - ex && t < last + ex + f
+      cover(!parked && (before || after))
       if (!v.paused && t >= last - f / 4) {
         v.pause()
         if (t > last + f / 4) v.currentTime = last + f / 2
         if (loopRef.current) {
-          if (loopTimer) clearTimeout(loopTimer)
-          loopTimer = setTimeout(begin, Math.max(0, f * 1000))
+          interrupt()
+          delayed.current = setTimeout(begin, Math.max(0, f * 1000))
         }
       }
       vfc = (v as HTMLVideoElement & { requestVideoFrameCallback: (cb: typeof onFrame) => number }).requestVideoFrameCallback(onFrame)
@@ -325,12 +352,13 @@ export function ShotPreview({
     return () => {
       cancelAnimationFrame(raf)
       if (frameAccurate) (v as HTMLVideoElement & { cancelVideoFrameCallback: (h: number) => void }).cancelVideoFrameCallback(vfc)
-      if (loopTimer) clearTimeout(loopTimer)
+      interrupt()
       v.removeEventListener('loadedmetadata', begin)
     }
-  }, [videoRef, videoEl, src, shot.key, begin, cover])
+  }, [videoRef, videoEl, src, shot.key, begin, cover, interrupt])
 
   const toggle = () => {
+    interrupt()
     const v = videoRef.current
     if (!v) return
     if (v.paused) {
@@ -359,6 +387,7 @@ export function ShotPreview({
 
   // A frame back or forward (paused), kept within what the preview plays.
   const stepFrame = (by: number) => {
+    interrupt()
     const v = videoRef.current
     if (!v) return
     v.pause()
@@ -374,6 +403,7 @@ export function ShotPreview({
 
   // The shot's first or last frame, paused there (fork): I / O, or the buttons.
   const jumpTo = (which: 'first' | 'last') => {
+    interrupt()
     const v = videoRef.current
     if (!v) return
     v.pause()
@@ -434,6 +464,7 @@ export function ShotPreview({
   }
   const [hover, setHover] = React.useState<{ t: number; pct: number } | null>(null)
   const seekBar = (t: number) => {
+    interrupt()
     const v = videoRef.current
     if (!v) return
     v.currentTime = t
@@ -447,9 +478,10 @@ export function ShotPreview({
   const viewLength = Math.max(0.001, end + exSec - viewStart)
   // The bars: one press-drag-release rule with every player (hooks/use-scrub).
   const scrub = useScrub({
+    previewKey: JSON.stringify([src, shot.key, start, end, exSec]),
     video: () => videoRef.current,
     // Onto the middle of the frame under the pointer, like stepping does.
-    timeAt: (p) => Math.max(0, frameStartAt(viewStart + p * viewLength) + f1 / 2),
+    timeAt: (p) => previewTime(frameStartAt(viewStart + p * viewLength), end + exSec, f1),
     seek: seekBar,
     onHover: (h) => setHover(h),
   })
@@ -494,7 +526,7 @@ export function ShotPreview({
             </Dialog.Close>
           </div>
           <div className="relative aspect-video w-full bg-black" onClick={toggle}>
-            <video ref={setVideo} playsInline muted={muted || silent} className="h-full w-full object-contain" />
+            <video ref={setVideo} preload="auto" playsInline muted={muted || silent} className="block h-full w-full object-contain" />
             <div ref={coverRef} aria-hidden className="pointer-events-none absolute inset-0 bg-black" style={{ opacity: 0 }} />
             {overlay && (
               <div className="pointer-events-none absolute left-3 top-3 rounded-md bg-black/65 px-2 py-1 font-mono text-[13px] leading-tight text-white">
@@ -514,6 +546,7 @@ export function ShotPreview({
             )}
           </div>
           <div
+            data-testid="preview-scrub"
             className="group/bar relative h-1.5 cursor-pointer touch-none bg-white/10 before:absolute before:-inset-y-2 before:inset-x-0 before:content-['']"
             // Hover: the frame under the pointer, small, above the bar.
             // Press and drag: scrub the picture itself, frame by frame; it
