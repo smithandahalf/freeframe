@@ -786,6 +786,12 @@ export function LiveRoomView({
   // after a short grace for a blip, with growing pauses, and at once when
   // the network or the tab comes back. Leaving stops it dead: anything
   // still on its way finds its generation gone and closes itself.
+  // Tracks stopped by me, not by a camera being unplugged.
+  const stoppedOnPurpose = React.useRef(new WeakSet<MediaStreamTrack>());
+  const onSelfStateRef = React.useRef(onSelfState);
+  React.useEffect(() => {
+    onSelfStateRef.current = onSelfState;
+  });
   const pubGen = React.useRef(0);
   const stopSending = React.useRef<() => void>(() => {});
   const leave = React.useCallback(() => {
@@ -806,14 +812,6 @@ export function LiveRoomView({
     setHasVideo(false);
     setNotice(null);
   }, []);
-  // Tracks stopped by me, not by a camera being unplugged.
-  const stoppedOnPurpose = React.useRef(new WeakSet<MediaStreamTrack>());
-
-  const onSelfStateRef = React.useRef(onSelfState);
-  React.useEffect(() => {
-    onSelfStateRef.current = onSelfState;
-  });
-
   React.useEffect(() => leave, [leave]);
 
   // Send my camera, directly or (set by a project member) only through

@@ -49,7 +49,7 @@ function Harness() {
   const q = useSearchParams()
   const me = q.get('as') ?? 'a'
   const seeParam = q.get('see') ?? ''
-  const offParam = q.get('off') ?? 
+  const offParam = q.get('off') ?? ''
   const [ready, setReady] = React.useState(false)
   React.useEffect(() => {
     track()
