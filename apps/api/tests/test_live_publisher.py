@@ -292,16 +292,16 @@ def test_a_camera_upgrade_with_room_reserves_its_full_cost(r):
 def test_turns_are_one_at_a_time_and_scoped_to_device_kind_and_level(r):
     s = live._sessions(PID)
     room = live._room_upload(PID, s)
-    assert live._upgrade(PID, "u1", A, ask("program", 0, 4400), False, s, room)["status"] == "granted"
+    assert live._upgrade(PID, "u1", A, ask("program", 1, 900), False, s, room)["status"] == "granted"
     # Someone else waits while it's held.
     assert live._upgrade(PID, "u2", B, ask("program", 1, 900), False, s, live._room_upload(PID, s))["status"] == "wait"
     # The holder asking the same again: the same turn, not extended.
-    assert live._upgrade(PID, "u1", A, ask("program", 0, 4400), False, s, live._room_upload(PID, s))["status"] == "granted"
+    assert live._upgrade(PID, "u1", A, ask("program", 1, 900), False, s, live._room_upload(PID, s))["status"] == "granted"
     # The holder asking for something else replaces its own turn (a new
     # reservation), never adds a second one.
     live._upgrade(PID, "u1", A, ask("camera", 0, 250), False, s, live._room_upload(PID, s))
     assert live._reserved(PID)["kind"] in ("camera", "program")
-    assert live._room_upload(PID, s)["reserved_kbps"] <= 4400
+    assert live._room_upload(PID, s)["reserved_kbps"] <= 900
 
 
 def test_no_ask_no_turn(r):
@@ -311,22 +311,25 @@ def test_no_ask_no_turn(r):
 
 
 def test_the_budget_is_the_configured_upload(r):
+    # Nobody watching HD yet: HD is charged LIVE_HD_KBPS (8,000) less Data
+    # saver's 1,600 = 6,400; 1.2x = 7,680.
+    session(r, "u1", "device-11111111", down=20_000)
+    s = live._sessions(PID)
+    room = live._room_upload(PID, s)
+    assert live._upgrade(PID, "u2", B, ask("program", 0, 4400), False, s, room)["status"] == "wait"  # 17,000 limit
     with patch.object(live.settings, "live_upload_kbps", 35_000):
-        session(r, "u1", "device-11111111", down=24_000)
-        s = live._sessions(PID)
-        room = live._room_upload(PID, s)
-        # 35,000 x 0.85 = 29,750: 4,400 x 1.2 = 5,280 fits (24,000 + 5,280 = 29,280).
+        # 35,000 x 0.85 = 29,750: 20,000 + 7,680 = 27,680 fits.
         assert live._upgrade(PID, "u2", B, ask("program", 0, 4400), False, s, room)["status"] == "granted"
 
 
 def test_a_poll_answers_publisher_room_and_upgrade(r):
     live._publisher_answer(PID, UID, body(A))
     with patch.object(live, "_streams_and_ok", return_value=([], True)):
-        out = live._poll_answer(PID, None, UID, "Mike", False, "off", "live", "on", B, {"down": 2000.0}, ask("program", 0, 600))
+        out = live._poll_answer(PID, None, UID, "Mike", False, "off", "live", "on", B, {"down": 2000.0}, ask("program", 1, 600))
     assert out["publisher"] == "elsewhere"
     assert out["room"]["upload_kbps"] == 2000
     assert live._reserved(PID)["kbps"] == 600  # counted from the next poll on
-    assert out["upgrade"] == {"kind": "program", "level": 0, "status": "granted"}
+    assert out["upgrade"] == {"kind": "program", "level": 1, "status": "granted"}
 
 
 def test_an_hd_upgrade_is_charged_what_hd_viewers_really_receive(r):
