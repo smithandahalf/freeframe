@@ -403,6 +403,114 @@ jobs:
           path: e2e/test-results
           retention-days: 7
 
+  # The Live Room against a real MediaMTX (fork): webcam profiles, camera
+  # off and on, microphone-only joins and watching without cameras, checked
+  # by the real connections' byte counters in Chrome with a fake camera.
+  # Runs when a change touches the Live Room or what it's built on.
+  live-room-changes:
+    name: Live Room Gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      run: ${{ steps.gate.outputs.run }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Does this change touch the Live Room?
+        id: gate
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          run=false
+          if [ -z "$BASE" ] || [ "$BASE" = 0000000000000000000000000000000000000000 ] || ! files=$(git diff --name-only "$BASE" HEAD); then
+            echo "::warning::Could not list the changed files (${BASE:-none}), so the Live Room check runs."
+            run=true
+          else
+            while IFS= read -r f; do
+              [ -n "$f" ] || continue
+              case $f in
+                apps/web/components/live/* | apps/web/lib/live* | apps/web/app/harness/live/* | \
+                e2e/live-room/* | e2e/playwright.live.config.ts | e2e/package.json | apps/web/package.json | \
+                pnpm-lock.yaml | apps/web/pnpm-lock.yaml | .github/workflows/ci.yml)
+                  echo "  $f (Live Room)"
+                  run=true
+                  ;;
+              esac
+            done <<<"$files"
+          fi
+          echo "Live Room check: $run"
+          echo "run=$run" >>"$GITHUB_OUTPUT"
+
+  live-room:
+    name: Live Room (MediaMTX)
+    needs: live-room-changes
+    if: needs.live-room-changes.outputs.run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      # A fixed MediaMTX for the test. Production is pinned separately
+      # (docs/live-room-performance.md); set this to the same version once
+      # it's known, so the test runs what the NAS runs.
+      MEDIAMTX_IMAGE: bluenviron/mediamtx:1.21.4
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Start MediaMTX
+        run: |
+          # Host networking, as on the NAS, so Chrome reaches its media port.
+          docker run -d --name mediamtx --network host "$MEDIAMTX_IMAGE"
+          for _ in $(seq 1 30); do curl -s -o /dev/null http://localhost:8889/ && exit 0; sleep 1; done
+          docker logs mediamtx; exit 1
+
+      - name: Build the app with the harness
+        working-directory: apps/web
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+        env:
+          NEXT_PUBLIC_API_URL: http://localhost:8000
+          NEXT_PUBLIC_PLAYER_HARNESS: "1"
+
+      - name: Start it
+        working-directory: apps/web
+        run: |
+          (pnpm start -p 3000 > "$RUNNER_TEMP/next.log" 2>&1 &)
+          for _ in $(seq 1 60); do [ "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/harness/live)" = 200 ] && exit 0; sleep 2; done
+          cat "$RUNNER_TEMP/next.log"; exit 1
+
+      - name: Test the Live Room in Chrome
+        working-directory: e2e
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium
+          pnpm exec playwright test -c playwright.live.config.ts
+
+      - name: MediaMTX's log
+        if: always()
+        run: docker logs mediamtx 2>&1 | tail -200
+
+      - name: Keep the traces
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-room
+          path: e2e/test-results
+          retention-days: 7
+
   # ─── Docker Build ─────────────────────────────────────────────────────────────
   docker-build:
     name: Docker Build

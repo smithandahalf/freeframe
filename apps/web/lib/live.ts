@@ -22,6 +22,10 @@ export interface LivePerson {
   guest: boolean
   cam: 'off' | 'connecting' | 'live' | 'failed'
   watch: 'connecting' | 'live' | 'failed' | 'waiting' | 'off'
+  /** Whether their camera is sending a picture (fork): off for camera off
+   *  or audio only, so others show their name instead of a frozen frame.
+   *  Absent from older browsers: on. */
+  video?: 'on' | 'off'
   /** What a project member has set for this person's program feed (fork):
    *  a fixed quality, and/or relaying through Cloudflare. Absent: their choice. */
   set?: FeedSet | null
@@ -37,6 +41,7 @@ export interface FeedSet {
 export interface SelfState {
   cam: LivePerson['cam']
   watch: LivePerson['watch']
+  video?: 'on' | 'off'
 }
 
 export interface LiveRoom {
@@ -74,6 +79,10 @@ export interface WatchOptions {
   /** Only through a relay (TURN), never directly: for a viewer whose network
    *  keeps dropping the direct path. */
   relay?: boolean
+  /** Sound only (fork): the offer asks for no picture, so the server has
+   *  no video to send this viewer. For cameras when someone has turned
+   *  other people's cameras off to save data. */
+  audioOnly?: boolean
 }
 
 type BufferedReceiver = RTCRtpReceiver & { jitterBufferTarget?: number | null }
@@ -312,7 +321,7 @@ export async function watch(
 ): Promise<LiveSession> {
   const pc = new RTCPeerConnection({ iceServers, iceTransportPolicy: options.relay ? 'relay' : 'all' })
   const receivers = [
-    pc.addTransceiver('video', { direction: 'recvonly' }).receiver,
+    ...(options.audioOnly ? [] : [pc.addTransceiver('video', { direction: 'recvonly' }).receiver]),
     pc.addTransceiver('audio', { direction: 'recvonly' }).receiver,
   ]
   setBuffer(receivers, options.bufferMs ?? 0)
