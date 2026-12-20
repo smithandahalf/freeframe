@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Quality picker on quick looks (fork).** The quick looks (cut list, opticals, cue sheet, VFX tracker, picture changes, the project browser) and the VFX delivery review have a quality menu: Best (the default), each rung, or Auto, remembered on this browser. A quick look plays one rung throughout; in Auto it rarely got past the lowest rungs in its few seconds, Safari's own streaming (the Mac app) least of all.
+
 ### Fixed
 
 - **Speed changes read the right way round (fork).** AAF's SpeedRatio is the output's length over the input's, the inverse of the speed, and it was read as the speed: a slow-down to 36.6% showed as 273.2%, a 150% speed-up as 66.7%. Opticals, the cut list, pulls (which took too few source frames for a speed-up), conform and the turnover AAF now use the speed itself. Import the AAF again to correct a cut.
