@@ -1,0 +1,191 @@
+#!/usr/bin/env bash
+# Live Room checks on the NAS (fork). Read-only for the running services:
+# nothing running is changed, restarted or pulled. Run it on the NAS from
+# the FreeFrame folder:
+#
+#   sudo bash deploy/live-check.sh version        # which MediaMTX is running (to pin it)
+#   sudo bash deploy/live-check.sh baseline 30    # sample the room for 30 minutes
+#   sudo bash deploy/live-check.sh hwenc [CLIP]   # can the iGPU encode? (outside sessions)
+#
+# Each writes its findings to live-check-<what>-<date>.* here. The
+# containers are found by their Docker Compose labels: this folder's
+# project (its name, or LIVE_CHECK_PROJECT) and the mediamtx and api
+# services. Anything else, or more than one match, stops the check.
+set -euo pipefail
+
+what="${1:-}"
+stamp="$(date +%Y%m%d-%H%M%S)"
+here="$(cd "$(dirname "$0")" && pwd)"
+
+# Docker Compose's default project name: the folder's name, lower case,
+# keeping letters, digits, - and _.
+project="${LIVE_CHECK_PROJECT:-$(basename "$PWD" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9_-')}"
+
+container_of() { # SERVICE: the one running container of this project's service
+  local svc="$1" names n
+  names="$(docker ps --filter "label=com.docker.compose.project=$project" \
+    --filter "label=com.docker.compose.service=$svc" --format '{{.Names}}')"
+  n="$(printf '%s' "$names" | grep -c . || true)"
+  if [ "$n" -eq 1 ]; then
+    printf '%s\n' "$names"
+    return 0
+  fi
+  if [ "$n" -eq 0 ]; then
+    echo "No running '$svc' container in the Compose project '$project'." >&2
+  else
+    echo "More than one running '$svc' container in the Compose project '$project':" >&2
+    # shellcheck disable=SC2086 # one name per line
+    printf '  %s\n' $names >&2
+  fi
+  echo "Run this from the FreeFrame folder, or set LIVE_CHECK_PROJECT. Running $svc containers:" >&2
+  docker ps --filter "label=com.docker.compose.service=$svc" \
+    --format '  {{.Names}} (project {{.Label "com.docker.compose.project"}})' >&2
+  return 1
+}
+
+mtx_container() {
+  local c img
+  c="$(container_of mediamtx)" || return 1
+  img="$(docker inspect -f '{{.Config.Image}}' "$c")"
+  case "$img" in
+  *mediamtx*) ;;
+  *)
+    echo "The '$c' container runs $img, which isn't MediaMTX; stopping." >&2
+    return 1
+    ;;
+  esac
+  printf '%s\n' "$c"
+}
+
+case "$what" in
+version)
+  out="live-check-version-$stamp.txt"
+  c="$(mtx_container)"
+  {
+    echo "project:   $project"
+    echo "container: $c"
+    echo "image tag: $(docker inspect -f '{{.Config.Image}}' "$c")"
+    img="$(docker inspect -f '{{.Image}}' "$c")"
+    echo "image id:  $img"
+    echo "digest:    $(docker image inspect -f '{{join .RepoDigests ", "}}' "$img")"
+    echo "created:   $(docker image inspect -f '{{.Created}}' "$img")"
+    echo -n "mediamtx:  "; docker exec "$c" /mediamtx --version 2>/dev/null || echo "(couldn't ask)"
+    echo -n "ffmpeg:    "; { docker exec "$c" ffmpeg -hide_banner -version 2>/dev/null || echo "(none)"; } | head -1
+  } | tee "$out"
+  echo "Saved to $out"
+  ;;
+
+baseline)
+  minutes="${2:-15}"
+  raw="live-check-baseline-$stamp.jsonl"
+  c="$(mtx_container)"
+  a="$(container_of api)"
+  echo "MediaMTX: $c   API: $a   (project $project)"
+  # The NAS's own network interface (the default route's): all its traffic,
+  # recorded as context. MediaMTX shares the host's network, so Docker's
+  # per-container NetIO can't see its traffic.
+  iface="$(awk '$2 == "00000000" { print $1; exit }' /proc/net/route)"
+  echo "NAS interface: ${iface:-unknown}"
+  sampler="$(cat "$here/live_check_sessions.py")"
+  num() { # a number, or null: missing is never zero
+    case "$1" in '' | *[!0-9.]*) printf 'null' ;; *) printf '%s' "$1" ;; esac
+  }
+  stop=0
+  trap 'stop=1' INT TERM
+  # Ctrl-C reaches whatever is running too; a sample cut short is written
+  # as missing and the loop ends, so no failure here may stop the script.
+  set +e
+  end=$(($(date +%s) + minutes * 60))
+  echo "Sampling every 10 s for $minutes minutes into $raw (Ctrl-C to stop early and summarise)…"
+  while [ "$stop" -eq 0 ] && [ "$(date +%s)" -lt "$end" ]; do
+    up="$(cut -d' ' -f1 /proc/uptime)"
+    s="$(docker stats --no-stream --format '{{.Name}},{{.CPUPerc}},{{.MemUsage}}' "$c" "$a" 2>/dev/null || true)"
+    mtx_cpu="$(printf '%s\n' "$s" | awk -F, -v n="$c" '$1 == n { sub("%", "", $2); print $2 }')"
+    mtx_mem="$(printf '%s\n' "$s" | awk -F, -v n="$c" '$1 == n { split($3, m, " "); print m[1] }')"
+    api_cpu="$(printf '%s\n' "$s" | awk -F, -v n="$a" '$1 == n { sub("%", "", $2); print $2 }')"
+    load="$(cut -d' ' -f1 /proc/loadavg)"
+    enc="$(docker exec "$c" sh -c 'ps -o args | grep "[f]fmpeg" | wc -l' 2>/dev/null | tr -d ' ' || true)"
+    if_rx="" if_tx=""
+    if [ -n "$iface" ]; then
+      read -r if_rx if_tx < <(awk -v i="$iface:" '$1 == i { print $2, $10 }' /proc/net/dev) || true
+    fi
+    printf '{"kind":"host","up":%s,"mtx_cpu":%s,"mtx_mem":"%s","api_cpu":%s,"load":%s,"encoders":%s,"if_rx":%s,"if_tx":%s}\n' \
+      "$(num "$up")" "$(num "$mtx_cpu")" "${mtx_mem//\"/}" "$(num "$api_cpu")" "$(num "$load")" "$(num "$enc")" \
+      "$(num "$if_rx")" "$(num "$if_tx")" >> "$raw"
+    # MediaMTX's sessions, asked from inside the API with its credentials;
+    # a failed ask is written as failed, not as an empty room.
+    docker exec "$a" python -c "$sampler" sample >> "$raw" 2>/dev/null \
+      || printf '{"kind":"sessions","t":%s,"ok":false,"error":"exec failed"}\n' "$(date +%s)" >> "$raw"
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+      [ "$stop" -eq 0 ] || break
+      sleep 1
+    done
+  done
+  set -e
+  trap - INT TERM
+  csv="live-check-baseline-$stamp.csv"
+  sum="live-check-baseline-$stamp.txt"
+  if command -v python3 >/dev/null 2>&1; then
+    run_py() { python3 "$here/live_check_sessions.py" "$1" < "$raw"; }
+  else
+    run_py() { docker exec -i "$a" python -c "$sampler" "$1" < "$raw"; }
+  fi
+  run_py csv > "$csv"
+  run_py analyze | tee "$sum"
+  echo
+  echo "Saved: $sum (summary), $csv (every interval), $raw (raw samples, no addresses)"
+  ;;
+
+hwenc)
+  clip="${2:-}"
+  out="live-check-hwenc-$stamp.txt"
+  c="$(mtx_container)"
+  img="$(docker inspect -f '{{.Image}}' "$c")"
+  if [ -n "$clip" ] && [ ! -r "$clip" ]; then
+    echo "Can't read $clip." >&2
+    exit 1
+  fi
+  echo "This test encodes on the NAS's CPU and iGPU for several minutes. Run it when"
+  echo "nobody is in the Live Room: the throwaway container shares the NAS's processor,"
+  echo "graphics and memory with everything else, so a live session would slow it and"
+  echo "be slowed by it."
+  if [ -t 0 ] && [ -z "${LIVE_CHECK_YES:-}" ]; then
+    read -r -p "Nobody is in the room? Type yes to go on: " ok
+    [ "$ok" = yes ] || exit 1
+  fi
+  {
+    echo "== project $project, MediaMTX container $c"
+    echo "== image $(docker inspect -f '{{.Config.Image}}' "$c") ($img)"
+    echo "== /dev/dri on the NAS"; ls -l /dev/dri 2>&1 || true
+    echo "== groups owning it"; stat -c '%n %G(%g) %a' /dev/dri/* 2>/dev/null || true
+    echo "== CPU"; grep -m1 'model name' /proc/cpuinfo || true
+    echo
+    echo "== The running MediaMTX image, in a throwaway container with the iGPU"
+    echo "   (the live one isn't touched; Intel's VA drivers are added inside the copy only)"
+  } | tee "$out"
+  args=(--rm --entrypoint sh -v "$here/live-check-hwenc.sh:/check.sh:ro" -e HWENC_SECONDS="${HWENC_SECONDS:-20}")
+  [ -e /dev/dri ] && args+=(--device /dev/dri:/dev/dri)
+  [ -n "$clip" ] && args+=(-v "$(cd "$(dirname "$clip")" && pwd)/$(basename "$clip"):/clip:ro" -e HWENC_CLIP=/clip)
+  set +e
+  docker run "${args[@]}" "$img" -c '
+apk add --no-cache intel-media-driver libva-intel-driver libva-utils >/dev/null 2>&1 \
+  || echo "(could not add the VA drivers: no network to Alpine?)"
+echo "== VA-API (iHD, then i965)"
+for d in iHD i965; do
+  echo "-- $d"
+  LIBVA_DRIVER_NAME=$d vainfo 2>&1 | grep -E "Driver version|VAProfileH264.*(EncSlice|VLD)" | head -8 || true
+done
+echo "== encoders in this ffmpeg"; ffmpeg -hide_banner -encoders 2>/dev/null | grep -E "h264_(vaapi|qsv)|libx264" || true
+sh /check.sh
+' 2>&1 | tee -a "$out"
+  rc=${PIPESTATUS[0]}
+  set -e
+  echo "Saved to $out"
+  [ "$rc" -eq 0 ] || { echo "Some checks FAILED (see above)." >&2; exit "$rc"; }
+  ;;
+
+*)
+  sed -n '2,13p' "$0"
+  exit 1
+  ;;
+esac
