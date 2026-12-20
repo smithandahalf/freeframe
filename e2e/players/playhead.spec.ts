@@ -18,26 +18,29 @@ async function ready(page: Page) {
   return video
 }
 
-/** Seek through the player as a tool does, then read the frame on screen. */
-async function shownAfterSeek(page: Page, t: number): Promise<number> {
+/** The frame on screen once the picture has settled: after a frame is
+ *  presented (requestVideoFrameCallback where there is one), read the
+ *  picture until two reads agree. What a paused viewer sees. */
+async function shownNow(page: Page, seekTo?: number): Promise<number> {
   return page.evaluate(async (time) => {
-    const w = window as unknown as { __frames: () => { seek: (t: number) => void; video: () => HTMLVideoElement | null } }
-    const p = w.__frames()
-    const v = p.video()!
-    await new Promise<void>((resolve) => {
-      v.addEventListener('seeked', () => resolve(), { once: true })
-      p.seek(time)
-    })
-    return readFrame(v)
-
-    async function readFrame(video: HTMLVideoElement): Promise<number> {
-      // Two paints after seeking, so what's drawn is what's shown.
-      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
-      const c = document.createElement('canvas')
-      c.width = 384
-      c.height = 64
-      const g = c.getContext('2d')!
-      g.drawImage(video, 0, 0, 384, 64)
+    const v = document.querySelector<HTMLVideoElement>('[data-testid="frames"] video')!
+    if (time !== null && time !== undefined) {
+      const w = window as unknown as { __frames: () => { seek: (t: number) => void } }
+      await new Promise<void>((resolve) => {
+        v.addEventListener('seeked', () => resolve(), { once: true })
+        w.__frames().seek(time)
+      })
+    }
+    const vf = v as HTMLVideoElement & { requestVideoFrameCallback?: (cb: () => void) => number }
+    if (vf.requestVideoFrameCallback) {
+      await Promise.race([new Promise<void>((r) => vf.requestVideoFrameCallback!(() => r())), new Promise((r) => setTimeout(r, 600))])
+    }
+    const c = document.createElement('canvas')
+    c.width = 384
+    c.height = 64
+    const g = c.getContext('2d')!
+    const read = () => {
+      g.drawImage(v, 0, 0, 384, 64)
       let n = 0
       for (let b = 0; b < 12; b++) {
         const px = g.getImageData(Math.floor(((b + 0.5) * 384) / 12), 24, 1, 1).data
@@ -45,26 +48,18 @@ async function shownAfterSeek(page: Page, t: number): Promise<number> {
       }
       return n
     }
-  }, t)
+    let prev = -1
+    for (let i = 0; i < 30; i++) {
+      await new Promise((r) => setTimeout(r, 50))
+      const n = read()
+      if (n === prev) return n
+      prev = n
+    }
+    return prev
+  }, seekTo ?? null)
 }
 
-async function shownNow(page: Page): Promise<number> {
-  return page.evaluate(async () => {
-    const v = document.querySelector<HTMLVideoElement>('[data-testid="frames"] video')!
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
-    const c = document.createElement('canvas')
-    c.width = 384
-    c.height = 64
-    const g = c.getContext('2d')!
-    g.drawImage(v, 0, 0, 384, 64)
-    let n = 0
-    for (let b = 0; b < 12; b++) {
-      const px = g.getImageData(Math.floor(((b + 0.5) * 384) / 12), 24, 1, 1).data
-      if (px[0] > 128) n |= 1 << b
-    }
-    return n
-  })
-}
+const shownAfterSeek = (page: Page, t: number) => shownNow(page, t)
 
 test('seeking to a frame’s middle shows that frame, across segment and keyframe edges', async ({ page }) => {
   await ready(page)

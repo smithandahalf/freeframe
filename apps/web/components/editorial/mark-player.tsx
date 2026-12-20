@@ -12,7 +12,7 @@ import { ChevronLeft, ChevronRight, Info, Loader2, Pause, Play, X, ZoomIn, ZoomO
 import { api } from '@/lib/api'
 import { API_URL } from '@/lib/auth-transport'
 import { usePlayheadMemory } from '@/hooks/use-playhead-memory'
-import { playheadKey } from '@/lib/playhead'
+import { playheadKey, rememberedSeconds } from '@/lib/playhead'
 import { useVideoPlayer } from '@/hooks/use-video-player'
 import { HoverFrame } from '@/components/editorial/hover-frame'
 import { cn } from '@/lib/utils'
@@ -75,11 +75,13 @@ export const MarkPlayer = React.forwardRef<
   const path = versionId ? `/assets/${assetId}/stream?version_id=${versionId}` : `/assets/${assetId}/stream`
   const { data } = useSWR<{ url: string }>(given === undefined ? path : null, (k: string) => api.get<{ url: string }>(k), { revalidateOnFocus: false })
   const src = given !== undefined ? given : data?.url ? (data.url.startsWith('/') ? `${API_URL}${data.url}` : data.url) : null
-  const player = useVideoPlayer(src, { detached: true })
-  const { videoRef } = player
   // Where you are in the film, shared with the other tools and Review (fork):
   // the cut's own video only, not a clip shown in its place.
-  usePlayheadMemory(videoRef, remember && given === undefined ? playheadKey(assetId, versionId) : null, fps || 24, src, restore)
+  const placeKey = remember && given === undefined ? playheadKey(assetId, versionId) : null
+  const startAt = React.useCallback(() => (restore ? rememberedSeconds(placeKey) : null), [restore, placeKey])
+  const player = useVideoPlayer(src, { detached: true, startAt })
+  const { videoRef } = player
+  usePlayheadMemory(videoRef, placeKey, fps || 24, src, restore)
   const [now, setNow] = React.useState(0)
   const [dur, setDur] = React.useState(0)
   const [paused, setPaused] = React.useState(true)

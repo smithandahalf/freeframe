@@ -1,7 +1,7 @@
 "use client";
 
 import { usePlayheadMemory } from '@/hooks/use-playhead-memory';
-import { playheadKey } from '@/lib/playhead';
+import { playheadKey, rememberedSeconds } from '@/lib/playhead';
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Maximize,
@@ -297,9 +297,11 @@ export function VideoPlayer({
     };
   }, [assetId, initialStreamUrl, versionId]);
 
-  const player = useVideoPlayer(streamUrl);
   // Where you are in the film, shared with the editorial tools (fork).
-  usePlayheadMemory(player.videoRef, rememberPlace ? playheadKey(assetId, currentVersion?.id) : null, STEP_FPS, streamUrl, restorePlace);
+  const placeKey = rememberPlace ? playheadKey(assetId, currentVersion?.id) : null;
+  const startAt = useCallback(() => (restorePlace ? rememberedSeconds(placeKey) : null), [restorePlace, placeKey]);
+  const player = useVideoPlayer(streamUrl, { startAt });
+  usePlayheadMemory(player.videoRef, placeKey, STEP_FPS, streamUrl, restorePlace);
   // The cut's own timecode (01:00:00:00...), for the time display, the scrub
   // bar and comments (lib/use-display-time). Signed-in viewers only.
   useSourceTimecode(
