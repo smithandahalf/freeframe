@@ -20,7 +20,7 @@ import { CuePanel } from '@/components/editorial/cue-panel'
 import { VfxPanel } from '@/components/editorial/vfx-panel'
 import { TranscriptPanel, CaptionsOverlay } from '@/components/review/transcript-panel'
 import { PanelNavProvider, type PanelNav } from '@/components/review/panel-nav'
-import { reviewArrow } from '@/lib/review-keys'
+import { EDITORIAL_TABS, reviewArrow } from '@/lib/review-keys'
 import { AssetFieldsEditor } from '@/components/projects/asset-fields-editor'
 import { SeenBy } from '@/components/review/seen-by'
 import { VERDICT_ROW_CLASS, VerdictControls } from '@/components/review/verdict-controls'
@@ -1108,7 +1108,7 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
                 onClick={() => prevAsset && navigateAsset(prevAsset.id)}
                 disabled={!prevAsset}
                 className="flex items-center justify-center h-7 w-7 rounded-md text-text-secondary hover:text-text-primary hover:bg-bg-hover transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
-                title="Previous asset (←)"
+                title={EDITORIAL_TABS.includes(keyTab) ? 'Previous asset (⌥↑)' : 'Previous asset (↑ or ⌥↑)'}
               >
                 <ChevronLeft className="h-4 w-4" />
               </button>
@@ -1119,7 +1119,7 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
                 onClick={() => nextAsset && navigateAsset(nextAsset.id)}
                 disabled={!nextAsset}
                 className="flex items-center justify-center h-7 w-7 rounded-md text-text-secondary hover:text-text-primary hover:bg-bg-hover transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
-                title="Next asset (→)"
+                title={EDITORIAL_TABS.includes(keyTab) ? 'Next asset (⌥↓)' : 'Next asset (↓ or ⌥↓)'}
               >
                 <ChevronRight className="h-4 w-4" />
               </button>

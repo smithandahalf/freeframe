@@ -67,11 +67,12 @@ export function usePanelNav({
       step: (dir) => {
         const { ordered: o, frame: f, onLand: land } = latest.current
         const playhead = pending.current ?? useReviewStore.getState().playheadTime
-        const i = navStep(o, playhead, dir, last.current, f)
+        const now = performance.now()
+        const i = navStep(o, playhead, dir, last.current, f, now)
         if (i === null) return false
         const it = o[i]
         const t = landAt(it)
-        last.current = { key: it.key, time: t }
+        last.current = { key: it.key, time: t, at: now }
         setNavKey(it.key)
         land?.(it.key)
         pending.current = t
@@ -95,7 +96,7 @@ export function usePanelNav({
 
   /** A row clicked: it's the reference for the next press. */
   const mark = React.useCallback((key: string, time: number) => {
-    last.current = { key, time }
+    last.current = { key, time, at: performance.now() }
     setNavKey(key)
   }, [])
 

@@ -69,17 +69,20 @@ test('down and up land on each cue’s first frame, in time order, paused stays 
     v.currentTime = 0
   })
   await video.focus()
-  // c1 24, c2 96, c3 96 (same start), c5 160, c6 180 (inside c5); the hidden cue (130) never.
-  for (const [id, f] of [['c1', 24], ['c2', 96], ['c3', 96], ['c5', 160], ['c6', 180]] as const) {
+  // c1 24, c2 96, c3 96 (same start), c5 160, c6 180 (inside c5), then three
+  // four-frame shots; the hidden cue (130) never.
+  const down = [['c1', 24], ['c2', 96], ['c3', 96], ['c5', 160], ['c6', 180], ['s1', 200], ['s2', 204], ['s3', 208]] as const
+  for (const [id, f] of down) {
     await page.keyboard.press('ArrowDown')
     await expect(lit(page)).toHaveText(id)
     await expect.poll(() => shown(page)).toBe(f + off)
   }
   // The end: nowhere further, and never another file.
   await page.keyboard.press('ArrowDown')
-  await expect(lit(page)).toHaveText('c6')
+  await expect(lit(page)).toHaveText('s3')
   await expect(page.getByTestId('files')).toHaveText('0')
-  for (const [id, f] of [['c5', 160], ['c3', 96], ['c2', 96], ['c1', 24]] as const) {
+  const up = [['s2', 204], ['s1', 200], ['c6', 180], ['c5', 160], ['c3', 96], ['c2', 96], ['c1', 24]] as const
+  for (const [id, f] of up) {
     await page.keyboard.press('ArrowUp')
     await expect(lit(page)).toHaveText(id)
     await expect.poll(() => shown(page)).toBe(f + off)
@@ -130,4 +133,34 @@ test('Option/Alt goes to files; typing keeps its arrows; other panels go to file
   await page.getByTestId('tab-comments').click()
   await page.keyboard.press('ArrowDown')
   await expect(page.getByTestId('files')).toHaveText('2')
+})
+
+test('short shots: scrubbed by hand from one into the next, the keys go from where it is', async ({ page }) => {
+  const video = await ready(page)
+  const off = await offset(page)
+  const scrub = (frame: number) =>
+    page.evaluate((t) => (window as unknown as { __scrub: (t: number) => void }).__scrub(t), mid(frame))
+  await scrub(199)
+  await video.focus()
+  await page.keyboard.press('ArrowDown')
+  await expect(lit(page)).toHaveText('s1')
+  await expect.poll(() => shown(page)).toBe(200 + off)
+  // Into s2 by hand, then down: s3, not s2 again.
+  await scrub(205)
+  await expect.poll(() => shown(page)).toBe(205 + off)
+  await page.keyboard.press('ArrowDown')
+  await expect(lit(page)).toHaveText('s3')
+  await expect.poll(() => shown(page)).toBe(208 + off)
+  // Into s2 by hand again, then up: s1, not nothing.
+  await scrub(206)
+  await expect.poll(() => shown(page)).toBe(206 + off)
+  await page.keyboard.press('ArrowUp')
+  await expect(lit(page)).toHaveText('s1')
+  await expect.poll(() => shown(page)).toBe(200 + off)
+  // Quick presses from there visit each shot once.
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('ArrowDown')
+  await expect(lit(page)).toHaveText('s3')
+  await expect.poll(() => shown(page)).toBe(208 + off)
+  expect(await video.evaluate((v: HTMLVideoElement) => v.paused)).toBe(true)
 })

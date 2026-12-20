@@ -20,12 +20,16 @@ const at = (frame: number) => frame / FPS
 
 // Overlaps, identical starts and a hidden cue, in no particular order.
 const CUES = [
-  { id: 'c5', in: 160, out: 220 },
+  { id: 'c5', in: 160, out: 196 },
   { id: 'c1', in: 24, out: 72 },
   { id: 'c2', in: 96, out: 144 },
   { id: 'c3', in: 96, out: 120 },
   { id: 'hidden', in: 130, out: 140, hidden: true },
   { id: 'c6', in: 180, out: 190 },
+  // Three short shots, four frames each, back to back.
+  { id: 's1', in: 200, out: 204 },
+  { id: 's2', in: 204, out: 208 },
+  { id: 's3', in: 208, out: 212 },
 ]
 
 export default function PanelsHarness() {
@@ -34,7 +38,11 @@ export default function PanelsHarness() {
 }
 
 function Harness() {
-  const { videoRef } = useVideoPlayer('/harness/frames.m3u8')
+  const { videoRef, seek } = useVideoPlayer('/harness/frames.m3u8')
+  // A scrub: the player's own seek, as the progress bar does.
+  React.useEffect(() => {
+    ;(window as unknown as { __scrub?: (t: number) => void }).__scrub = seek
+  }, [seek])
   const [tab, setTab] = React.useState<ReviewTab>('cues')
   const [files, setFiles] = React.useState(0)
   const slot = React.useRef<PanelNav | null>(null)

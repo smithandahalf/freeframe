@@ -12,9 +12,13 @@
  *    item, identical starts included, never sticking or skipping.
  *  - Between items, ↓ goes to the next one to start and ↑ to the last one
  *    that started.
- *  - The item the keys last landed on (or a row clicked) is remembered: while
- *    the playhead is still on its start, stepping goes from it. That's what
- *    tells apart items with identical starts.
+ *  - The item the keys last landed on (or a row clicked) is remembered, and
+ *    stepping goes from it while the playhead is still where it left it:
+ *    inside that item, and no further from where it landed than playing
+ *    since would take it (never behind it). That's what tells apart items
+ *    with identical starts, playing or paused. A playhead moved by hand (a
+ *    scrub, a click on the bar, a frame step back) is somewhere else, so the
+ *    keys go from where it now is.
  *  - At either end: nothing (no wrapping, never another file).
  */
 
@@ -32,7 +36,15 @@ export interface NavMark {
   key: string
   /** The seek time it landed on. */
   time: number
+  /** When (ms, any steady clock: performance.now()). */
+  at: number
 }
+
+/** How far ahead of real time playback may have run since a landing
+ *  (J/L shuttle tops out at 8×), and the slack for a playhead that's
+ *  reported a little late. */
+const MAX_RATE = 8
+const SLACK_S = 0.05
 
 /** Timeline order: by start, ties kept in the panel's order. */
 export function navOrder(items: readonly NavItem[]): NavItem[] {
@@ -53,13 +65,20 @@ export function navStep(
   dir: 1 | -1,
   last: NavMark | null,
   frame: number,
+  now = last?.at ?? 0,
+  /** The playback rate, when known (it bounds how far play can carry it). */
+  rate = MAX_RATE,
 ): number | null {
   if (ordered.length === 0) return null
-  const tol = Math.max(frame / 2, 1e-4)
+  // Under half a frame: a frame's middle is never taken for the next one's start.
+  const tol = Math.max(frame / 4, 1e-4)
+  const inside = (it: NavItem) => playhead >= it.start - tol && playhead < it.end - tol / 2
   let ref = -1
   if (last) {
     const i = ordered.findIndex((it) => it.key === last.key)
-    if (i >= 0 && Math.abs(playhead - last.time) <= Math.max(tol, 0.35)) ref = i
+    const ran = Math.max(0, now - last.at) / 1000 * Math.max(0, rate)
+    const untouched = playhead >= last.time - tol && playhead <= last.time + ran + tol + SLACK_S
+    if (i >= 0 && untouched && inside(ordered[i])) ref = i
   }
   if (ref < 0) {
     // The item the playhead is in: of those it's in, the latest start; of
@@ -67,7 +86,7 @@ export function navStep(
     let best = -1
     for (let i = 0; i < ordered.length; i++) {
       const it = ordered[i]
-      if (playhead >= it.start - tol && playhead < it.end - tol / 2) {
+      if (inside(it)) {
         if (best < 0 || it.start > ordered[best].start + 1e-9) best = i
       }
     }

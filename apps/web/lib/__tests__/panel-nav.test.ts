@@ -12,10 +12,11 @@ function walk(items: NavItem[], playhead: number, dir: 1 | -1, presses: number) 
   let last: NavMark | null = null
   const seen: string[] = []
   for (let n = 0; n < presses; n++) {
-    const i = navStep(ordered, p, dir, last, F)
+    // Rapid presses: a few milliseconds apart, the playhead where each landed.
+    const i = navStep(ordered, p, dir, last, F, n * 5)
     if (i === null) break
     p = landAt(ordered[i])
-    last = { key: ordered[i].key, time: p }
+    last = { key: ordered[i].key, time: p, at: n * 5 }
     seen.push(ordered[i].key)
   }
   return seen
@@ -72,20 +73,71 @@ describe('stepping through a panel', () => {
     const i = navStep(o, 0, 1, null, F)!
     expect(landAt(o[i])).toBeCloseTo((10 + 0.5) * F, 12)
     // And from there, the item it landed on counts as "this one".
-    expect(o[navStep(o, landAt(o[i]), 1, { key: 'a', time: landAt(o[i]) }, F)!].key).toBe('b')
+    expect(o[navStep(o, landAt(o[i]), 1, { key: 'a', time: landAt(o[i]), at: 0 }, F, 0)!].key).toBe('b')
   })
 
   it('a click, a scrub or playing moves the reference: a stale mark is ignored', () => {
     const o = navOrder(cues)
     // Marked on 'a', then the playhead moved into 'c' (scrubbed).
-    expect(o[navStep(o, at(350), -1, { key: 'a', time: landAt(o[0]) }, F)!].key).toBe('b')
+    expect(o[navStep(o, at(350), -1, { key: 'a', time: landAt(o[0]), at: 0 }, F, 1000)!].key).toBe('b')
   })
 
   it('while playing, the item it landed on still counts a moment later', () => {
     const same = navOrder([item('x1', 100, 150), item('x2', 100, 180)])
     const landed = landAt(same[0])
     // 0.2 s on (playing), the next press goes to x2, not past it.
-    expect(same[navStep(same, landed + 0.2, 1, { key: 'x1', time: landed }, F)!].key).toBe('x2')
+    expect(same[navStep(same, landed + 0.2, 1, { key: 'x1', time: landed, at: 0 }, F, 200, 1)!].key).toBe('x2')
+  })
+
+  describe('short shots, four frames each, and a playhead moved by hand', () => {
+    const shots = navOrder([item('A', 100, 104), item('B', 104, 108), item('C', 108, 112)])
+    const onA: NavMark = { key: 'A', time: landAt(shots[0]), at: 0 }
+    const midB = at(105) + F / 2
+
+    it('scrubbed from A into B, paused: up is A, down is C', () => {
+      expect(shots[navStep(shots, midB, -1, onA, F, 1500)!].key).toBe('A')
+      expect(shots[navStep(shots, midB, 1, onA, F, 1500)!].key).toBe('C')
+      // The same at once, and with the rate known to be paused.
+      expect(shots[navStep(shots, midB, -1, onA, F, 50, 0)!].key).toBe('A')
+      expect(shots[navStep(shots, midB, 1, onA, F, 50, 0)!].key).toBe('C')
+    })
+
+    it('scrubbed back before A: up is nothing earlier, down is A', () => {
+      const before = at(98)
+      expect(navStep(shots, before, -1, onA, F, 800)).toBeNull()
+      expect(shots[navStep(shots, before, 1, onA, F, 800)!].key).toBe('A')
+    })
+
+    it('played on from A into B: steps go from B', () => {
+      // 6 frames on at 1×, a quarter of a second later.
+      const t = landAt(shots[0]) + 6 * F
+      expect(shots[navStep(shots, t, 1, onA, F, 250, 1)!].key).toBe('C')
+      expect(shots[navStep(shots, t, -1, onA, F, 250, 1)!].key).toBe('A')
+    })
+
+    it('rapid presses visit every shot, and scrubbing between presses takes over', () => {
+      expect(walk(shots, at(90), 1, 10)).toEqual(['A', 'B', 'C'])
+      expect(walk(shots, at(120), -1, 10)).toEqual(['C', 'B', 'A'])
+      // Down to A, scrub into C, down: nothing after C (not B again).
+      const a = navStep(shots, at(90), 1, null, F, 0)!
+      const mark: NavMark = { key: shots[a].key, time: landAt(shots[a]), at: 0 }
+      expect(navStep(shots, at(109), 1, mark, F, 300, 0)).toBeNull()
+      expect(shots[navStep(shots, at(109), -1, mark, F, 300, 0)!].key).toBe('B')
+    })
+
+    it('identical starts still step one by one, whatever the wait while paused', () => {
+      const same = navOrder([item('x1', 100, 104), item('x2', 100, 104), item('x3', 100, 106)])
+      const p = landAt(same[1])
+      expect(same[navStep(same, p, 1, { key: 'x2', time: p, at: 0 }, F, 60_000, 0)!].key).toBe('x3')
+      expect(same[navStep(same, p, -1, { key: 'x2', time: p, at: 0 }, F, 60_000, 0)!].key).toBe('x1')
+    })
+
+    it('a frame stepped back by hand is a move: it goes from where it is', () => {
+      // On B (landed), one frame back is A's last frame.
+      const landedB = landAt(shots[1])
+      const back = landedB - F
+      expect(shots[navStep(shots, back, 1, { key: 'B', time: landedB, at: 0 }, F, 400, 0)!].key).toBe('B')
+    })
   })
 
   it('thousands of items stay quick', () => {
