@@ -145,7 +145,7 @@ export interface SendHealth {
   actual: { bitrate: number | null; width: number | null; height: number | null; fps: number | null }
   /** Whether the encoder took the profile's limits (ApplyResult). */
   limits: ApplyResult
-  limited: 'bandwidth' | 'cpu' | null
+  limited: SendSample['limited']
   lossPct: number | null
 }
 
@@ -153,8 +153,10 @@ export interface SendHealth {
 export interface SendSample {
   /** Bytes the camera's video sent since the last sample. */
   bytes: number
-  /** The browser says the encoder is held back by the network or CPU. */
-  limited: 'bandwidth' | 'cpu' | null
+  /** Why the browser says the encoder is held back: the network, the CPU,
+   *  something else, or explicitly nothing ('none'); null when it doesn't
+   *  say (not every browser reports it). */
+  limited: 'bandwidth' | 'cpu' | 'other' | 'none' | null
   /**
    * Loss the receiving side reported in a *new* RTCP report since the last
    * sample, 0–100; null when there's no new report or the figures to work
@@ -201,7 +203,9 @@ export function readSend(report: RTCStatsReport, prev: SendTotals, now = Date.no
     if (s.type === 'outbound-rtp' && s.kind === 'video') {
       video = (video ?? 0) + (s.bytesSent ?? 0)
       if (num(s.packetsSent) !== null) packetsSent = (packetsSent ?? 0) + s.packetsSent
-      if (s.qualityLimitationReason === 'bandwidth' || s.qualityLimitationReason === 'cpu') limited = s.qualityLimitationReason
+      const why = s.qualityLimitationReason
+      if (why === 'bandwidth' || why === 'cpu' || why === 'other') limited = why
+      else if (why === 'none' && limited === null) limited = 'none'
       frameWidth = num(s.frameWidth) ?? frameWidth
       frameHeight = num(s.frameHeight) ?? frameHeight
       framesPerSecond = num(s.framesPerSecond) ?? framesPerSecond
@@ -259,6 +263,20 @@ export function readSend(report: RTCStatsReport, prev: SendTotals, now = Date.no
       framesPerSecond,
     },
   }
+}
+
+/**
+ * Whether my connection has shown room for a camera level that sends up to
+ * `nextBitrate` (Auto stepping up). Positive evidence only:
+ *  - the browser's estimate of what the connection can carry is at least
+ *    1.5x that; or, where the browser gives no estimate (some don't),
+ *  - the encoder is explicitly held back by nothing, and a fresh receiver
+ *    report shows under 1% loss.
+ * Anything less (no estimate and no explicit "none", or loss unknown) is no.
+ */
+export function roomForUp(s: SendSample, nextBitrate: number): boolean {
+  if (s.available !== null) return s.available >= nextBitrate * 1.5
+  return s.limited === 'none' && s.lossPct !== null && s.lossPct < 1
 }
 
 /** This second, is my camera's sending strained? (Auto, lib/live-auto.) */

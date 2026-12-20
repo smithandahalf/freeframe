@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   applyProfile,
   ProfileApplier,
+  roomForUp,
   CAMERA_PROFILES,
   captureConstraints,
   encodingFor,
@@ -207,5 +208,26 @@ describe('reading what my camera sends', () => {
     const pc = { getTransceivers: () => [audio, video] } as unknown as RTCPeerConnection
     expect(videoSender(pc)).toBe(video.sender)
     expect(videoSender({ getTransceivers: () => [audio] } as unknown as RTCPeerConnection)).toBeNull()
+  })
+})
+
+describe('room to step my camera up', () => {
+  const base = { bytes: 1, sentBitrate: null, frameWidth: null, frameHeight: null, framesPerSecond: null }
+  it('needs the browser estimate to clear 1.5x the next level', () => {
+    expect(roomForUp({ ...base, limited: null, lossPct: null, available: 700_000 }, 400_000)).toBe(true)
+    expect(roomForUp({ ...base, limited: 'none', lossPct: 0, available: 500_000 }, 400_000)).toBe(false)
+  })
+  it('without an estimate: only an explicit "held back by nothing" with low, known loss', () => {
+    expect(roomForUp({ ...base, limited: 'none', lossPct: 0.2, available: null }, 400_000)).toBe(true)
+    expect(roomForUp({ ...base, limited: null, lossPct: 0, available: null }, 400_000)).toBe(false) // not reported
+    expect(roomForUp({ ...base, limited: 'none', lossPct: null, available: null }, 400_000)).toBe(false) // loss unknown
+    expect(roomForUp({ ...base, limited: 'none', lossPct: 2, available: null }, 400_000)).toBe(false)
+    expect(roomForUp({ ...base, limited: 'cpu', lossPct: 0, available: null }, 400_000)).toBe(false)
+  })
+  it('reads an explicit "none" from the stats', () => {
+    const r = report([{ type: 'outbound-rtp', kind: 'video', bytesSent: 10, qualityLimitationReason: 'none' }])
+    expect(readSend(r, {}).sample.limited).toBe('none')
+    const q = report([{ type: 'outbound-rtp', kind: 'video', bytesSent: 10 }])
+    expect(readSend(q, {}).sample.limited).toBeNull()
   })
 })

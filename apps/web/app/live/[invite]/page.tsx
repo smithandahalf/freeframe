@@ -10,6 +10,7 @@ import { useParams } from "next/navigation";
 import { Loader2, Radio } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { LiveRoomView } from "@/components/live/live-room-view";
+import { Renewer } from "@/lib/live-renew";
 import { nextStreams, renewAfterMs, type LivePerson, type LiveRoom, type LiveStream, type SelfState, type StreamsState } from "@/lib/live";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
@@ -104,40 +105,63 @@ export default function GuestLivePage() {
 
   // Fresh credentials before these run out (a long session), or when a
   // connection was refused: same guest, same camera, nothing restarts.
+  // Failures are retried with growing waits, and at once on waking or
+  // coming back online; links turned off end the visit (lib/live-renew).
   const roomRef = React.useRef(room);
   React.useEffect(() => {
     roomRef.current = room;
   });
-  const renewing = React.useRef(0);
-  const renew = React.useCallback(async () => {
-    const token = roomRef.current?.token;
-    if (!token || Date.now() - renewing.current < 30_000) return;
-    renewing.current = Date.now();
-    try {
-      const res = await fetch(`${API_URL}/live/guest-renew`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token }),
-      });
-      if (res.status === 403) {
-        setEnded(true);
-        return;
-      }
-      if (!res.ok) return;
-      const fresh = (await res.json()) as Pick<LiveRoom, "token" | "ice_servers" | "expires_in">;
-      setRoom((cur) => (cur ? { ...cur, ...fresh } : cur));
-    } catch {
-      // Offline: a refused connection asks again later.
-      renewing.current = 0;
-    }
+  const renewer = React.useRef<Renewer | null>(null);
+  React.useEffect(() => {
+    const r = new Renewer({
+      request: async (token) => {
+        const ctl = new AbortController();
+        const giveUp = setTimeout(() => ctl.abort(), 10_000);
+        try {
+          const res = await fetch(`${API_URL}/live/guest-renew`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ token }),
+            signal: ctl.signal,
+          });
+          return { status: res.status, fresh: res.ok ? await res.json() : undefined };
+        } finally {
+          clearTimeout(giveUp);
+        }
+      },
+      token: () => roomRef.current?.token ?? null,
+      apply: (fresh) => {
+        const f = fresh as Pick<LiveRoom, "token" | "ice_servers" | "expires_in">;
+        setRoom((cur) => (cur ? { ...cur, ...f } : cur));
+      },
+      revoked: () => setEnded(true),
+      schedule: (fn, ms) => {
+        const t = setTimeout(fn, ms);
+        return () => clearTimeout(t);
+      },
+      now: () => Date.now(),
+    });
+    renewer.current = r;
+    const wake = () => r.renew("wake");
+    const onVisible = () => {
+      if (document.visibilityState === "visible") wake();
+    };
+    window.addEventListener("online", wake);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      r.stop();
+      renewer.current = null;
+      window.removeEventListener("online", wake);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, []);
   const after = renewAfterMs(room?.expires_in);
   const roomToken = room?.token;
   React.useEffect(() => {
     if (!roomToken || !after) return;
-    const t = setTimeout(() => void renew(), after);
+    const t = setTimeout(() => renewer.current?.renew("scheduled"), after);
     return () => clearTimeout(t);
-  }, [roomToken, after, renew]);
+  }, [roomToken, after]);
 
   if (ended) {
     return (
@@ -159,7 +183,7 @@ export default function GuestLivePage() {
           }}
           title={room.project_name ?? "Live Room"}
           guest
-          onRenew={() => void renew()}
+          onRenew={() => renewer.current?.renew("refused")}
         />
       </div>
     );

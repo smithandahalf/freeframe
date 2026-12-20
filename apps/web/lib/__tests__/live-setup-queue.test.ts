@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { SETUP_PRIORITY, SetupQueue } from '../live'
-import { CAMERA_FLOW, flowStep, PROGRAM_FLOW, startFlow } from '../live-watchdog'
+import { CAMERA_FLOW, flowStep, PROGRAM_FLOW, startFlow, type FlowLimits, type FlowSample } from '../live-watchdog'
 
 const tick = () => new Promise((r) => setTimeout(r, 0))
 
@@ -48,41 +48,70 @@ describe('a few connections set up at a time, most important first', () => {
 })
 
 describe('frozen-stream watchdog', () => {
-  it('the program: a picture that stops for 8 s is stalled, even with sound', () => {
-    let s = startFlow(0)
-    let r = flowStep(s, { video: 100, audio: 10 }, 1000, PROGRAM_FLOW)
-    for (let t = 2000; t <= 8000; t += 1000) {
-      r = flowStep(r.state, { video: 100, audio: 10 + t }, t, PROGRAM_FLOW)
-      expect(r.stalled).toBeNull()
+  const vis = { ok: true, expectVideo: true, hidden: false }
+  /** Feeds a sample every second from `from` to `to` (ms). */
+  const feed = (limits: FlowLimits, from: number, to: number, at: (t: number) => Partial<FlowSample>, s = startFlow(from)) => {
+    let r = { state: s, stalled: null as ReturnType<typeof flowStep>['stalled'] }
+    const seen: { t: number; stalled: string | null }[] = []
+    for (let t = from + 1000; t <= to; t += 1000) {
+      r = flowStep(r.state, { ...vis, ...at(t) } as FlowSample, t, limits)
+      seen.push({ t, stalled: r.stalled })
     }
-    r = flowStep(r.state, { video: 100, audio: 99_999 }, 9000, PROGRAM_FLOW)
-    expect(r.stalled).toBe('picture')
-    s = r.state
-    expect(flowStep(s, { video: 101, audio: 100_000 }, 9500, PROGRAM_FLOW).stalled).toBeNull()
+    return { ...r, firstStall: seen.find((x) => x.stalled) ?? null }
+  }
+
+  it('the program: a picture that stops for 8 s is stalled, even with sound', () => {
+    const r = feed(PROGRAM_FLOW, 0, 20_000, (t) => ({ video: t < 5000 ? t : 5000, audio: t, framesDecoded: t < 5000 ? t : 5000 }))
+    expect(r.firstStall).toEqual({ t: 13_000, stalled: 'picture' })
+  })
+
+  it('bytes arriving but no frames decoding is stalled', () => {
+    const r = feed(PROGRAM_FLOW, 0, 20_000, (t) => ({ video: t, audio: t, framesDecoded: t < 3000 ? t : 3000 }))
+    expect(r.firstStall).toEqual({ t: 11_000, stalled: 'decode' })
+  })
+
+  it('not while the tab is hidden, and the clock starts again when it comes back', () => {
+    const hidden = (t: number) => t > 2000 && t < 30_000
+    const r = feed(PROGRAM_FLOW, 0, 35_000, (t) => ({ video: t, audio: t, framesDecoded: hidden(t) || t >= 30_000 ? 2000 : t, hidden: hidden(t) }))
+    // Visible again at 30 s with frames still not moving: stalled 8 s later.
+    expect(r.firstStall).toBeNull()
+    const more = feed(PROGRAM_FLOW, 35_000, 40_000, () => ({ video: 1e9, audio: 1e9, framesDecoded: 2000 }), r.state)
+    expect(more.firstStall).toEqual({ t: 38_000, stalled: 'decode' })
+  })
+
+  it('a browser that reports no decoded-frame count is not judged on it', () => {
+    const r = feed(PROGRAM_FLOW, 0, 60_000, (t) => ({ video: t, audio: t }))
+    expect(r.firstStall).toBeNull()
+  })
+
+  it('a promised picture whose statistics never appear is stalled after the grace', () => {
+    const r = feed(CAMERA_FLOW, 0, 30_000, (t) => ({ audio: t }))
+    expect(r.firstStall).toEqual({ t: 15_000, stalled: 'missing' })
+  })
+
+  it('a camera the server sends no picture for (joined with the microphone) is fine', () => {
+    const r = feed(CAMERA_FLOW, 0, 60_000, (t) => ({ audio: t, expectVideo: false }))
+    expect(r.firstStall).toBeNull()
   })
 
   it('a camera that is off (sound still coming) is not stalled', () => {
-    let r = flowStep(startFlow(0), { video: 500, audio: 1 }, 1000, CAMERA_FLOW)
-    for (let t = 2000; t <= 60_000; t += 1000) {
-      r = flowStep(r.state, { video: 500, audio: t }, t, CAMERA_FLOW)
-      expect(r.stalled).toBeNull()
-    }
+    const r = feed(CAMERA_FLOW, 0, 60_000, (t) => ({ video: 500, framesDecoded: 20, audio: t }))
+    expect(r.firstStall).toBeNull()
   })
 
   it('a camera with nothing at all for 12 s is stalled', () => {
-    let r = flowStep(startFlow(0), { video: 5, audio: 5 }, 1000, CAMERA_FLOW)
-    for (let t = 2000; t < 13_000; t += 1000) r = flowStep(r.state, { video: 5, audio: 5 }, t, CAMERA_FLOW)
-    expect(r.stalled).toBeNull()
-    expect(flowStep(r.state, { video: 5, audio: 5 }, 13_000, CAMERA_FLOW).stalled).toBe('all')
+    const r = feed(CAMERA_FLOW, 0, 30_000, (t) => ({ video: t < 2000 ? t : 2000, audio: t < 2000 ? t : 2000 }))
+    expect(r.firstStall).toEqual({ t: 14_000, stalled: 'all' })
+  })
+
+  it('statistics that stop answering are a stall after a while, not at once', () => {
+    const r = feed(PROGRAM_FLOW, 0, 30_000, (t) => (t <= 3000 ? { video: t, audio: t } : { ok: false }))
+    expect(r.firstStall).toEqual({ t: 18_000, stalled: 'nostats' })
   })
 
   it('counters that start again (a new connection) count as moving', () => {
-    let r = flowStep(startFlow(0), { video: 900 }, 1000, PROGRAM_FLOW)
-    r = flowStep(r.state, { video: 900 }, 8000, PROGRAM_FLOW)
-    expect(flowStep(r.state, { video: 3 }, 9000, PROGRAM_FLOW).stalled).toBeNull()
-  })
-
-  it('no counters at all: no judgement', () => {
-    expect(flowStep(startFlow(0), {}, 60_000, PROGRAM_FLOW).stalled).toBeNull()
+    let r = flowStep(startFlow(0), { ...vis, video: 900 }, 1000, PROGRAM_FLOW)
+    r = flowStep(r.state, { ...vis, video: 900 }, 8000, PROGRAM_FLOW)
+    expect(flowStep(r.state, { ...vis, video: 3 }, 9000, PROGRAM_FLOW).stalled).toBeNull()
   })
 })

@@ -34,6 +34,7 @@ import {
   saveChoice,
   savedChoice,
   sendStrained,
+  roomForUp,
   AUTO_LADDER,
   videoSender,
   type CameraChoice,
@@ -42,8 +43,9 @@ import {
   type SendTotals,
 } from "@/lib/live-camera";
 import { CameraController, replaceMic } from "@/lib/live-camera-control";
-import { autoStep, CAMERA_AUTO, PROGRAM_AUTO, startAuto, type AutoState } from "@/lib/live-auto";
-import { CAMERA_FLOW, flowStep, PROGRAM_FLOW, startFlow } from "@/lib/live-watchdog";
+import { autoActivated, autoInterrupted, autoStep, CAMERA_AUTO, PROGRAM_AUTO, startAuto, type AutoState } from "@/lib/live-auto";
+import { CAMERA_FLOW, flowStep, PROGRAM_FLOW, startFlow, STALL_REASON, type FlowSample } from "@/lib/live-watchdog";
+import { bufferCounters, intervalBufferMs, type BufferCounters } from "@/lib/live-stats";
 
 interface LiveStats {
   width: number;
@@ -65,6 +67,8 @@ interface StatsMark {
   at: number;
   received: number;
   lost: number;
+  videoBuffer: BufferCounters | null;
+  audioBuffer: BufferCounters | null;
 }
 
 async function readStats(
@@ -95,8 +99,9 @@ async function readStats(
   const kbps = prev ? ((bytes - prev.bytes) * 8) / (at - prev.at) : 0;
   const received = v.packetsReceived ?? 0;
   const lost = Math.max(0, v.packetsLost ?? 0);
-  const buf = (s: Record<string, number> | null) =>
-    s && s.jitterBufferEmittedCount ? (s.jitterBufferDelay / s.jitterBufferEmittedCount) * 1000 : 0;
+  // Buffers over the last interval, not since connecting (lib/live-stats).
+  const videoBuffer = bufferCounters(v);
+  const audioBuffer = bufferCounters(a);
   const audioCodec = a ? codecs.get(String((a as unknown as { codecId?: string }).codecId)) : undefined;
   return {
     stats: {
@@ -112,11 +117,11 @@ async function readStats(
       })(),
       freezes: v.freezeCount ?? 0,
       dropped: v.framesDropped ?? 0,
-      videoBufferMs: buf(v),
-      audioBufferMs: buf(a),
+      videoBufferMs: intervalBufferMs(videoBuffer, prev?.videoBuffer ?? null) ?? 0,
+      audioBufferMs: intervalBufferMs(audioBuffer, prev?.audioBuffer ?? null) ?? 0,
       audioChannels: audioCodec?.channels ?? 0,
     },
-    mark: { bytes, at, received, lost },
+    mark: { bytes, at, received, lost, videoBuffer, audioBuffer },
   };
 }
 
@@ -366,26 +371,31 @@ export function LiveVideo({
         const watched = session;
         let flow = startFlow(performance.now());
         clearInterval(flowTimer);
+        // Whether the server agreed to send a picture on this connection.
+        const expectVideo = () =>
+          watched.pc
+            .getTransceivers()
+            .some((t) => t.receiver.track?.kind === "video" && (t.currentDirection === "recvonly" || t.currentDirection === "sendrecv"));
         flowTimer = setInterval(async () => {
           if (stopped || sessionRef.current !== watched) return clearInterval(flowTimer);
-          let report: RTCStatsReport;
-          try {
-            report = await watched.pc.getStats();
-          } catch {
-            return;
-          }
-          const sample: { video?: number; audio?: number } = {};
-          report.forEach((r) => {
-            if (r.type === "inbound-rtp" && (r.kind === "video" || r.kind === "audio")) {
-              const k = r.kind as "video" | "audio";
-              sample[k] = (sample[k] ?? 0) + (r.bytesReceived ?? 0);
-            }
+          // getStats that fails or never answers counts as no statistics.
+          const report = await Promise.race([
+            watched.pc.getStats().catch(() => null),
+            new Promise<null>((r) => setTimeout(() => r(null), 3000)),
+          ]);
+          if (stopped || sessionRef.current !== watched) return;
+          const sample: FlowSample = { ok: report !== null, expectVideo: expectVideo(), hidden: document.visibilityState === "hidden" };
+          report?.forEach((r) => {
+            if (r.type !== "inbound-rtp" || (r.kind !== "video" && r.kind !== "audio")) return;
+            const k = r.kind as "video" | "audio";
+            if (typeof r.bytesReceived === "number") sample[k] = (sample[k] ?? 0) + r.bytesReceived;
+            if (k === "video" && typeof r.framesDecoded === "number") sample.framesDecoded = (sample.framesDecoded ?? 0) + r.framesDecoded;
           });
           const step = flowStep(flow, sample, performance.now(), program ? PROGRAM_FLOW : CAMERA_FLOW);
           flow = step.state;
           if (step.stalled && !stopped && sessionRef.current === watched) {
             clearInterval(flowTimer);
-            failed(step.stalled === "picture" ? "The picture stopped arriving; reconnecting" : "Nothing was arriving; reconnecting");
+            failed(STALL_REASON[step.stalled]);
             clearTimeout(grace);
             watched.close();
             sessionRef.current = null;
@@ -551,8 +561,13 @@ function SeamlessProgram({
   muted,
   onStats,
   onState,
+  onShowing,
   ...rest
-}: Omit<React.ComponentProps<typeof LiveVideo>, "program" | "onSteady" | "fadingOut" | "className">) {
+}: Omit<React.ComponentProps<typeof LiveVideo>, "program" | "onSteady" | "fadingOut" | "className"> & {
+  /** A feed is the one showing now (its key, "path|route"): Auto's change
+   *  takes effect from here. */
+  onShowing?: (key: string) => void;
+}) {
   const want = `${path}|${relay ? "r" : "d"}`;
   const [layers, setLayers] = React.useState<ProgramLayer[]>(() => [{ key: want, path, relay, ready: false }]);
   // A new feed asked for: connect it alongside whatever is showing, dropping
@@ -568,6 +583,7 @@ function SeamlessProgram({
   const switchedTimer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   React.useEffect(() => () => clearTimeout(switchedTimer.current), []);
   const ready = (key: string) => {
+    onShowing?.(key);
     const had = layers.some((l) => l.ready && l.key !== key);
     if (had) {
       setSwitched(feedLabel(key));
@@ -760,6 +776,23 @@ export function LiveRoomView({
     },
     [effectiveQuality],
   );
+  // Back online, or the page visible again after being hidden (a laptop
+  // waking): what came before wasn't watched, so the calm starts over.
+  React.useEffect(() => {
+    const interrupted = () => {
+      setAuto(autoInterrupted);
+      setCamAuto(autoInterrupted);
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") interrupted();
+    };
+    window.addEventListener("online", interrupted);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.removeEventListener("online", interrupted);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, []);
   // A phone that moves between Wi-Fi and mobile data: start over at the
   // level that suits the new connection.
   React.useEffect(() => {
@@ -770,6 +803,7 @@ export function LiveRoomView({
       setAuto(startAuto(onMobileData() ? 2 : guest ? 1 : 0, LEVELS.length - 1, Date.now(), PROGRAM_AUTO));
     };
     conn.addEventListener("change", onChange);
+    // (Coming back online and waking are handled below.)
     return () => conn.removeEventListener?.("change", onChange);
   }, [guest]);
   // Fullscreen: the program fills the screen; People floats the cameras
@@ -1189,6 +1223,8 @@ export function LiveRoomView({
       const pc = sessionRef.current?.pc;
       if (!pc) return;
       if (pc !== pcSeen) {
+        // Sent again (a reconnect): nothing was observed meanwhile.
+        if (pcSeen) setCamAuto(autoInterrupted);
         pcSeen = pc;
         prev = {};
       }
@@ -1208,10 +1244,9 @@ export function LiveRoomView({
       const at = Date.now();
       const strained = sendStrained(sample, p);
       setCamAuto((cur) => {
-        // Up only when the connection plainly has room for the level above.
+        // Up only on positive evidence of room for the level above.
         const above = CAMERA_PROFILES[AUTO_LADDER[Math.max(0, cur.level - 1)]].video;
-        const roomForUp = sample.available === null || !above || sample.available >= above.maxBitrate * 1.2;
-        return autoStep(cur, { strained, roomForUp }, at, CAMERA_AUTO);
+        return autoStep(cur, { strained, roomForUp: !!above && roomForUp(sample, above.maxBitrate) }, at, CAMERA_AUTO);
       });
     }, 1000);
     return () => clearInterval(timer);
@@ -1317,7 +1352,15 @@ export function LiveRoomView({
               bufferMs={smooth ? 350 : 0}
               showStats={showStats}
               onStats={onProgramStats}
-              onState={(st) => reportSelf({ watch: st })}
+              onShowing={(key) => {
+                const shownLevel = key.split("|")[0].endsWith("-cell") ? 2 : key.split("|")[0].endsWith("-lite") ? 1 : 0;
+                setAuto((cur) => autoActivated(cur, shownLevel, Date.now(), PROGRAM_AUTO));
+              }}
+              onState={(st) => {
+                reportSelf({ watch: st });
+                // Reconnecting: nothing is being watched meanwhile.
+                if (st !== "live") setAuto(autoInterrupted);
+              }}
             />
           ) : (
             <div className="space-y-1 p-6 text-center">
@@ -1542,7 +1585,7 @@ export function LiveRoomView({
                     </div>
                     <div className={sendHealth.limits === "refused" ? "text-amber-300" : undefined}>
                       limits {sendHealth.limits === "applied" ? "applied" : sendHealth.limits === "refused" ? "refused by the browser (capture size only)" : "not yet applied"}
-                      {sendHealth.limited ? ` · held back by ${sendHealth.limited}` : ""}
+                      {sendHealth.limited && sendHealth.limited !== "none" ? ` · held back by ${sendHealth.limited}` : ""}
                       {sendHealth.lossPct !== null ? ` · ${sendHealth.lossPct.toFixed(1)}% lost` : ""}
                     </div>
                   </div>
