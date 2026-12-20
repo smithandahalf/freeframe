@@ -1,6 +1,8 @@
 'use client'
 
 import { revealIn, useHandsOn } from '@/lib/scroll-follow'
+import { usePanelNav } from '@/components/review/panel-nav'
+import type { NavItem } from '@/lib/panel-nav'
 import * as React from 'react'
 import * as Popover from '@radix-ui/react-popover'
 import * as Dialog from '@radix-ui/react-dialog'
@@ -172,8 +174,23 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
     return n
   }, [segments])
 
-  // ↑/↓ from line to line (fork): the line lights up and the picture goes
-  // there; with Shift the lit run grows. The latest state through a ref.
+  // In the review page's panel (fork), ↑ / ↓ come from the page's one
+  // listener: the lines shown (search and speaker applied) in time order,
+  // each lit as a click lights it, keeping play or pause as it was.
+  const navItems = React.useMemo<NavItem[]>(
+    () => (keyboard ? [] : shown.map((s) => ({ key: String(s.i), start: s.start, end: s.end }))),
+    [keyboard, shown],
+  )
+  const onLand = React.useCallback((k: string) => {
+    const i = Number(k)
+    setSelected(new Set([i]))
+    setAnchor(i)
+  }, [])
+  const { mark } = usePanelNav({ items: navItems, frame: 1 / 24, listRef, onLand })
+
+  // ↑/↓ from line to line (fork, the transcript's own page): the line lights
+  // up and the picture goes there; with Shift the lit run grows. The latest
+  // state through a ref.
   const keyRef = React.useRef<(e: KeyboardEvent) => void>(() => {})
   React.useEffect(() => {
     keyRef.current = (e: KeyboardEvent) => {
@@ -738,6 +755,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
           <div
             key={s.i}
             data-seg={s.i}
+            data-nav-key={s.i}
             className={cn(
               'group/line relative rounded-md transition-colors',
               // The line playing: a light lift. (bg-accent/15 drew nothing: the
@@ -766,6 +784,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
               }
               setSelected(new Set([s.i]))
               setAnchor(s.i)
+              mark(String(s.i), s.start)
               seekTo(s.start, true)
             }}
             onDoubleClick={(e) => {
@@ -773,6 +792,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
               if (e.metaKey || e.ctrlKey || e.shiftKey || selectMode) return
               setSelected(new Set([s.i]))
               setAnchor(s.i)
+              mark(String(s.i), s.start)
               seekTo(s.start, false, true)
             }}
           >

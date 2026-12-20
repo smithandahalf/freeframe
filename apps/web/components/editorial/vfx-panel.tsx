@@ -18,6 +18,8 @@ import { frameToSeconds, timecode } from '@/lib/cue-sheet'
 import { shotSeconds, statusStyle, useVfx, type VfxList } from '@/lib/vfx'
 import { ImportAafButton, TrackPicker } from '@/components/editorial/edit-import-controls'
 import { VfxThumb } from '@/components/editorial/vfx-thumb'
+import { NAV_ROW, usePanelNav } from '@/components/review/panel-nav'
+import type { NavItem } from '@/lib/panel-nav'
 import { cn } from '@/lib/utils'
 
 export function VfxPanel({
@@ -50,6 +52,23 @@ export function VfxPanel({
   const imp = list?.import ?? null
   const refresh = () => void mutate()
   const toCurrent = liveImp?.version_id && onShowVersion ? () => onShowVersion(liveImp.version_id!) : undefined
+
+  // ↑ / ↓ (fork): the shots shown, in time order, landing where a click does.
+  const listRef = React.useRef<HTMLUListElement>(null)
+  const frame = 1 / (imp?.fps || 24)
+  const navItems = React.useMemo<NavItem[]>(() => {
+    if (!list || !imp) return []
+    const f = imp.fps || 24
+    return list.shots
+      .filter((s) => !s.hidden)
+      .map((s) => ({
+        key: s.key,
+        start: frameToSeconds(s.record_in, imp, tcBase),
+        end: frameToSeconds(s.record_out, imp, tcBase),
+        seek: shotSeconds(s.record_in, imp, tcBase) + (tcBase ? 0 : (imp.frame_offset ?? 0) / f),
+      }))
+  }, [list, imp, tcBase])
+  const { navKey, mark } = usePanelNav({ items: navItems, frame, listRef })
 
   if ((isLoading && !liveList) || which.mode === 'loading' || (olderId && !olderList)) {
     return <p className="px-4 py-6 text-sm text-text-tertiary">Loading…</p>
@@ -136,7 +155,7 @@ export function VfxPanel({
           No labels on the chosen track. Pick your VFX label track under Tracks.
         </p>
       )}
-      <ul className="ff-dock-room min-h-0 flex-1 overflow-y-auto px-2 pb-4">
+      <ul ref={listRef} className="ff-dock-room min-h-0 flex-1 overflow-y-auto px-2 pb-4">
         {shots.map((s) => {
           const a = frameToSeconds(s.record_in, imp, tcBase)
           // With the timecode read, its base carries the sync already.
@@ -145,13 +164,17 @@ export function VfxPanel({
           const on = playheadTime >= a && playheadTime < b
           const st = statusStyle(s.status)
           return (
-            <li key={s.key}>
+            <li key={s.key} data-nav-key={s.key}>
               <button
                 type="button"
-                onClick={() => seekTo(go)}
+                onClick={() => {
+                  mark(s.key, go)
+                  seekTo(go)
+                }}
                 className={cn(
                   'flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left transition-colors hover:bg-white/5',
                   on && 'bg-accent/15 hover:bg-accent/20',
+                  navKey === s.key && NAV_ROW,
                 )}
               >
                 <VfxThumb assetId={assetId} versionId={versionId} seconds={Math.min(b, a + 0.5)} className="h-9 w-16 shrink-0" />
