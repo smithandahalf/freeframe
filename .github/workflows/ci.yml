@@ -501,15 +501,20 @@ jobs:
 
       - name: MediaMTX's log
         if: always()
-        run: docker logs mediamtx 2>&1 | tail -200
+        run: |
+          docker logs mediamtx > e2e/test-results/mediamtx.log 2>&1 || docker logs mediamtx > "$RUNNER_TEMP/mediamtx.log" 2>&1
+          docker logs mediamtx 2>&1 | tail -200
 
+      # Kept whenever a test failed, even one that passed on its retry
+      # (flaky), so intermittent failures can be looked into.
       - name: Keep the traces
-        if: failure()
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: live-room
           path: e2e/test-results
           retention-days: 7
+          if-no-files-found: ignore
 
   # ─── Docker Build ─────────────────────────────────────────────────────────────
   docker-build:
