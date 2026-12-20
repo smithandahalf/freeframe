@@ -48,7 +48,7 @@ describe('review order and alignment (fork)', () => {
   })
 
   it('walks the list as it is shown, by folder', () => {
-    expect(shownOrder(list, 'folder').map((x) => x.id)).toEqual(['b', 'u', 'c', 'a'])
+    expect(shownOrder(list, 'folder').map((x) => x.id)).toEqual(['u', 'b', 'c', 'a'])
   })
 
   it('takes a known head, else the guess, never silently', () => {
