@@ -25,10 +25,14 @@ def test_resize_settings():
 
 
 def test_speed_and_timewarp():
-    assert aaf._fx_settings("Motion Control", {"SpeedRatio": _R(1001, 1250)}, set()) == "80.1%"
+    # SpeedRatio is the output's length over the input's: the inverse of the speed.
+    assert aaf._fx_settings("Motion Control", {"SpeedRatio": _R(1250, 1001)}, set()) == "80.1%"
     assert aaf._fx_settings("Motion Control", {"SpeedRatio": _R(-1, 1)}, set()) == "Reverse 100%"
-    s = aaf._fx_settings("Motion Control", {"SpeedRatio": _R(1, 2), "PARAM_SPEED_OFFSET_MAP_U": 0.0}, {"PARAM_SPEED_OFFSET_MAP_U"})
-    assert s == "Timewarp · 50%"
+    # 41 frames slowed to fill 112 (36.6%), 27 sped into 18 (150%), as Avid writes them.
+    s = aaf._fx_settings("Motion Control", {"SpeedRatio": _R(112, 41), "PARAM_SPEED_OFFSET_MAP_U": 0.0}, {"PARAM_SPEED_OFFSET_MAP_U"})
+    assert s == "Timewarp · 36.6%"
+    assert aaf._fx_settings("Motion Control", {"SpeedRatio": _R(2, 3)}, set()) == "150%"
+    assert aaf.speed_of(_R(112, 41)) == 41 / 112 and aaf.speed_of(None) == 0.0
 
 
 def test_a_reframe_that_changes_nothing_is_no_optical():

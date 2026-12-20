@@ -46,7 +46,7 @@ def _trim(c, off: int, n: int, f) -> None:
                         pass
         c.length = n
         name = c.operation.name if getattr(c, "operation", None) is not None else ""
-        speed = ai._rate(ai._param(c, "SpeedRatio")) if SPEED.search(name or "") else 0.0
+        speed = ai.speed_of(ai._param(c, "SpeedRatio")) if SPEED.search(name or "") else 0.0
         for s in list(c.segments):
             sl = _len(s)
             # A speed change reads its input at its own rate (as the import
