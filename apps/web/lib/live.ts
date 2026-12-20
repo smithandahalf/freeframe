@@ -27,8 +27,11 @@ export interface LivePerson {
    *  or audio only, so others show their name instead of a frozen frame.
    *  Absent from older browsers: on. */
   video?: 'on' | 'off'
-  /** How their connection is doing (Room Health; fork). */
+  /** How their connection is doing (Room Health; fork): their most
+   *  recent window's numbers. */
   health?: Health
+  /** How many windows or devices they're watching from, when more than one. */
+  sessions?: number
   /** What a project member has set for this person's program feed (fork):
    *  a fixed quality, and/or relaying through Cloudflare. Absent: their choice. */
   set?: FeedSet | null
@@ -47,8 +50,15 @@ export interface SelfState {
   video?: 'on' | 'off'
   /** Room Health numbers for the next poll (fork). */
   health?: Health
-  /** Auto would step up: the extra kbps it would add (asks the room). */
-  wantUp?: number
+  /** Auto would step up (asks the room): the program, or my webcam, to
+   *  `level`, costing `kbps` more per viewer. */
+  want?: UpgradeAsk
+}
+
+export interface UpgradeAsk {
+  kind: 'program' | 'camera'
+  level: number
+  kbps: number
 }
 
 /** The member poll's query: presence, Room Health and an upgrade ask. */
@@ -59,7 +69,10 @@ export function pollQuery(self: SelfState): string {
     if (v === undefined || v === null) continue
     q.set(k, typeof v === 'boolean' ? (v ? '1' : '0') : String(v))
   }
-  if (self.wantUp) q.set('want_up', String(self.wantUp))
+  if (self.want) {
+    q.set(`want_${self.want.kind}`, String(self.want.kbps))
+    q.set(`want_${self.want.kind}_level`, String(self.want.level))
+  }
   return q.toString()
 }
 
@@ -68,8 +81,8 @@ export interface PollExtras {
   /** Who sends my camera: this window, another of mine, or nobody. */
   publisher?: 'mine' | 'elsewhere' | 'none'
   room?: RoomUpload
-  /** Whether my Auto may step up now. */
-  upgrade?: 'granted' | 'wait'
+  /** The answer to my ask: for that kind and level only. */
+  upgrade?: { kind: UpgradeAsk['kind']; level: number; status: 'granted' | 'wait' }
 }
 
 export interface LiveRoom {

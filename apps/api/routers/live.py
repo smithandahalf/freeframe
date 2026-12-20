@@ -331,6 +331,24 @@ def _valid_device(device: str | None) -> str | None:
     return device if device and _DEVICE.match(device) else None
 
 
+# Hold, renew and release are each one Redis step (a script), so a window
+# letting go can never remove a newer window's hold taken at the same moment.
+_HOLD = """
+local v = redis.call('get', KEYS[1])
+if not v then redis.call('set', KEYS[1], ARGV[1], 'EX', ARGV[2]) return 1 end
+if v == ARGV[1] then redis.call('expire', KEYS[1], ARGV[2]) return 1 end
+return 0
+"""
+_RENEW = """
+if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('expire', KEYS[1], ARGV[2]) end
+return 0
+"""
+_RELEASE = """
+if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end
+return 0
+"""
+
+
 def _hold(project_id, who: str, device: str, take: bool = False) -> bool | None:
     """Claim (or keep) the camera for `device`. True: it holds it. False:
     another device does. None: no Redis (nothing enforced, as before)."""
@@ -340,15 +358,17 @@ def _hold(project_id, who: str, device: str, take: bool = False) -> bool | None:
         if take:
             r.set(key, device, ex=PUBLISHER_TTL)
             return True
-        if r.set(key, device, nx=True, ex=PUBLISHER_TTL):
-            return True
-        if (r.get(key) or "") == device:
-            r.expire(key, PUBLISHER_TTL)
-            return True
-        return False
+        return bool(r.eval(_HOLD, 1, key, device, PUBLISHER_TTL))
     except Exception:
         logger.warning("live: could not check who sends a camera", exc_info=True)
         return None
+
+
+def _renew(project_id, who: str, device: str) -> None:
+    try:
+        get_redis().eval(_RENEW, 1, _publisher_key(project_id, who), device, PUBLISHER_TTL)
+    except Exception:
+        pass
 
 
 def _holder(project_id, who: str) -> str | None:
@@ -360,33 +380,50 @@ def _holder(project_id, who: str) -> str | None:
 
 def _release(project_id, who: str, device: str) -> None:
     try:
-        r = get_redis()
-        key = _publisher_key(project_id, who)
-        if (r.get(key) or "") == device:
-            r.delete(key)
+        get_redis().eval(_RELEASE, 1, _publisher_key(project_id, who), device)
     except Exception:
         pass
 
 
-def _publisher_state(project_id, who: str, device: str | None) -> str:
-    """For a poll: "mine" (this device sends the camera), "elsewhere"
-    (another of theirs does), or "none". Polling renews a hold."""
+_SENDING = {"connecting", "live", "failed"}
+
+
+def _publisher_state(project_id, who: str, device: str | None, cam: str | None = None) -> str:
+    """For a poll: "mine" (this device holds the camera), "elsewhere"
+    (another of theirs does), or "none". A hold is renewed only by a page
+    that's actually sending (or trying to): one that failed to join, or
+    never got its camera, lets it lapse within PUBLISHER_TTL."""
     holder = _holder(project_id, who)
     if not holder:
         return "none"
     if device and holder == device:
-        _hold(project_id, who, device)
+        if cam in _SENDING:
+            _renew(project_id, who, device)
         return "mine"
     return "elsewhere"
 
 
 # ── Room Health (fork) ────────────────────────────────────────────────────
-# Each poll carries a few numbers about how it's going (sanitised here),
-# shown in Room Health, and used for the room's upload estimate: what the
-# people outside the home network receive is what the home connection
-# sends. Auto asks before stepping up (want_up: the extra kbps), and is
-# let only while the estimate leaves room, one person at a time.
+# Each poll carries a few numbers about how that window or device is doing
+# (sanitised here). They're kept per viewing session (person and device),
+# since every window that watches costs the home upload separately; the
+# People list shows each person's most recent. The room's upload estimate
+# is what the sessions outside the home network receive, plus whatever an
+# upgrade turn has reserved.
+#
+# Auto asks before stepping up: the program (extra kbps for this viewer;
+# nothing to the upload from the home network) or its webcam (extra kbps
+# per viewer, times every session outside the home network that receives
+# it, wherever the sender is). One turn for the whole room at a time, held
+# for 30 s with its reservation counted, and only while the estimate leaves
+# 1.2x the cost under 85% of the upload. A turn is for one device, kind
+# and level only.
 UPGRADE_SECONDS = 30
+HEALTH_TTL = 15
+
+
+def _health_key(project_id) -> str:
+    return f"live:health:{project_id}"
 
 
 def _num(v, hi: float = 1_000_000) -> float | None:
@@ -410,7 +447,7 @@ def _health(raw: dict | None) -> dict | None:
     lvl = raw.get("level")
     if lvl in (0, 1, 2, "0", "1", "2"):
         out["level"] = int(lvl)
-    for k in ("lan", "relay"):
+    for k in ("lan", "relay", "cams_off"):
         v = raw.get(k)
         if v in (True, False, "1", "0", "true", "false"):
             out[k] = v in (True, "1", "true")
@@ -420,51 +457,137 @@ def _health(raw: dict | None) -> dict | None:
     return out or None
 
 
-def _room_upload(people: list[dict]) -> dict:
-    """The room's estimated use of the home upload, from what people outside
-    the home network say they receive. Unknown network counts as outside."""
+def _record_health(project_id, who: str, device: str | None, health: dict | None) -> None:
+    if not health or not device:
+        return
+    try:
+        r = get_redis()
+        r.hset(_health_key(project_id), f"{who}|{device}", json.dumps({"who": who, "h": health, "at": time.time()}))
+        r.expire(_health_key(project_id), 3600)
+    except Exception:
+        pass
+
+
+def _sessions(project_id) -> list[dict]:
+    """Every viewing session's latest numbers: {who, device, h, at}."""
+    try:
+        r = get_redis()
+        raw = r.hgetall(_health_key(project_id)) or {}
+    except Exception:
+        return []
+    now = time.time()
+    out, stale = [], []
+    for field, value in raw.items():
+        try:
+            e = json.loads(value)
+        except (TypeError, ValueError):
+            stale.append(field)
+            continue
+        if now - float(e.get("at", 0)) > HEALTH_TTL:
+            stale.append(field)
+            continue
+        out.append({"who": e.get("who"), "device": str(field).split("|", 1)[-1], "h": e.get("h") or {}, "at": e.get("at", 0)})
+    if stale:
+        try:
+            r.hdel(_health_key(project_id), *stale)
+        except Exception:
+            pass
+    return out
+
+
+def _reserved(project_id) -> dict | None:
+    try:
+        raw = get_redis().get(f"live:upgrade:{project_id}")
+        return json.loads(raw) if raw else None
+    except Exception:
+        return None
+
+
+def _room_upload(project_id, sessions: list[dict]) -> dict:
+    """The room's estimated use of the home upload: what every session
+    outside the home network receives (unknown network counts as outside),
+    plus an upgrade turn's reservation."""
     used = 0.0
     remote = 0
-    reporting = 0
-    for p in people:
-        h = p.get("health") or {}
-        if "down" not in h:
-            continue
-        reporting += 1
+    for s in sessions:
+        h = s["h"]
         if h.get("lan"):
             continue
+        used += h.get("down", 0)
         remote += 1
-        used += h["down"]
+    turn = _reserved(project_id)
+    reserved = float(turn.get("kbps", 0)) if turn else 0.0
     return {
-        "upload_kbps": round(used),
+        "upload_kbps": round(used + reserved),
         "budget_kbps": settings.live_upload_kbps,
         "remote": remote,
-        "reporting": reporting,
+        "reporting": len(sessions),
+        "reserved_kbps": round(reserved),
     }
 
 
-def _upgrade(project_id, who: str, want_up: float | None, lan: bool, room: dict) -> str | None:
-    """May this person's Auto step up? "granted" or "wait"; None when not
-    asked. One step up at a time for the whole room (a 30 s turn), and only
-    while the estimate leaves 1.2x the extra under 85% of the upload."""
-    if not want_up:
+def _camera_receivers(sessions: list[dict], who: str) -> int:
+    """Sessions outside the home network that receive this person's camera:
+    everyone else's (a person's own windows don't show their camera), less
+    those who turned other people's cameras off."""
+    return sum(1 for s in sessions if s["who"] != who and not s["h"].get("lan") and not s["h"].get("cams_off"))
+
+
+# One turn at a time: taken if free, kept by the same ask, replaced only by
+# the same device asking for something else; never someone else's.
+_TURN = """
+local v = redis.call('get', KEYS[1])
+if not v then redis.call('set', KEYS[1], ARGV[1], 'EX', ARGV[2]) return 1 end
+if v == ARGV[1] then return 1 end
+local cur = cjson.decode(v)
+if cur['device'] == ARGV[3] then redis.call('set', KEYS[1], ARGV[1], 'EX', ARGV[2]) return 1 end
+return 0
+"""
+
+
+def _upgrade(project_id, who: str, device: str | None, ask: dict | None, lan: bool, sessions: list[dict], room: dict) -> dict | None:
+    """May this session's Auto step up? {kind, level, status}.
+    ask: {kind: "program" | "camera", level, kbps (per viewer)}."""
+    if not ask or not device:
         return None
-    if lan:
-        return "granted"  # doesn't touch the home upload
-    headroom = room["budget_kbps"] * 0.85 - room["upload_kbps"]
+    kind, level, per = ask["kind"], ask["level"], ask["kbps"]
+    cost = (0.0 if lan else per) if kind == "program" else per * _camera_receivers(sessions, who)
+    answer = {"kind": kind, "level": level}
+    if cost <= 0:
+        return {**answer, "status": "granted"}
+    turn = _reserved(project_id)
+    mine = bool(turn and turn.get("device") == device)
+    if turn and not mine:
+        return {**answer, "status": "wait"}
+    same = mine and turn.get("kind") == kind and turn.get("level") == level
+    # Without my own reservation (reused, or replaced by this ask).
+    used = room["upload_kbps"] - (float(turn.get("kbps", 0)) if mine else 0)
+    if settings.live_upload_kbps * 0.85 - used < cost * 1.2:
+        return {**answer, "status": "wait"}
+    value = (
+        json.dumps(turn, sort_keys=True)
+        if same
+        else json.dumps({"who": who, "device": device, "kind": kind, "level": level, "kbps": round(cost)}, sort_keys=True)
+    )
     try:
         r = get_redis()
-        key = f"live:upgrade:{project_id}"
-        cur = r.get(key)
-        if cur and cur != who:
-            return "wait"
-        if headroom < want_up * 1.2:
-            return "wait"
-        if cur == who or r.set(key, who, nx=True, ex=UPGRADE_SECONDS):
-            return "granted"
-        return "wait"
+        if same:
+            # The same ask again: the same turn, not a new 30 s.
+            return {**answer, "status": "granted" if r.get(f"live:upgrade:{project_id}") else "wait"}
+        ok = r.eval(_TURN, 1, f"live:upgrade:{project_id}", value, UPGRADE_SECONDS, device)
     except Exception:
-        return "granted" if headroom >= want_up * 1.2 else "wait"
+        return {**answer, "status": "granted"}
+    return {**answer, "status": "granted" if ok else "wait"}
+
+
+def _ask(kind: str, level, kbps) -> dict | None:
+    lvl = _num(level, 10)
+    per = _num(kbps)
+    if lvl is None or not per:
+        return None
+    return {"kind": kind, "level": int(lvl), "kbps": per}
+
+
 _CAM_STATES = {"off", "connecting", "live", "failed"}
 _WATCH_STATES = {"connecting", "live", "failed", "waiting", "off"}  # off: feed switched off by the viewer
 _VIDEO_STATES = {"on", "off"}  # off: camera off or audio only (fork)
@@ -494,8 +617,6 @@ def _touch_presence(
         "video": video if video in _VIDEO_STATES else "on",
         "at": time.time(),
     }
-    if health:
-        entry["health"] = health
     try:
         r = get_redis()
         if not holder:
@@ -603,7 +724,11 @@ def live_streams(
     lan: str | None = None,
     relay: str | None = None,
     cam_profile: str | None = None,
-    want_up: float | None = None,
+    cams_off: str | None = None,
+    want_program: float | None = None,
+    want_program_level: int | None = None,
+    want_camera: float | None = None,
+    want_camera_level: int | None = None,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
@@ -613,22 +738,40 @@ def live_streams(
     _require_enabled()
     require_project_role(db, project_id, user, ProjectRole.viewer)
     health = _health(
-        {"level": level, "down": down, "up": up, "loss": loss, "rtt": rtt, "lan": lan, "relay": relay, "cam_profile": cam_profile}
+        {
+            "level": level, "down": down, "up": up, "loss": loss, "rtt": rtt, "lan": lan, "relay": relay,
+            "cam_profile": cam_profile, "cams_off": cams_off,
+        }
     )
-    return _poll_answer(project_id, db, str(user.id), user.name, False, cam, watch, video, device, health, want_up)
+    ask = _ask("program", want_program_level, want_program) or _ask("camera", want_camera_level, want_camera)
+    return _poll_answer(project_id, db, str(user.id), user.name, False, cam, watch, video, device, health, ask)
 
 
-def _poll_answer(project_id, db, who, name, guest, cam, watch, video, device, health, want_up) -> dict:
+def _poll_answer(project_id, db, who, name, guest, cam, watch, video, device, health, ask) -> dict:
     device = _valid_device(device)
-    publisher = _publisher_state(project_id, who, device)
-    _touch_presence(project_id, who, name, guest, cam, watch, video, health, holder=publisher != "elsewhere")
+    publisher = _publisher_state(project_id, who, device, cam)
+    _touch_presence(project_id, who, name, guest, cam, watch, video, holder=publisher != "elsewhere")
+    _record_health(project_id, who, device, health)
     streams, ok = _streams_and_ok(project_id, db)
+    sessions = _sessions(project_id)
     people = _people(project_id)
-    room = _room_upload(people)
+    # Each person's most recent numbers for the list; how many windows.
+    latest: dict = {}
+    for s in sessions:
+        if s["who"] not in latest or s["at"] > latest[s["who"]]["at"]:
+            latest[s["who"]] = s
+    for p in people:
+        s = latest.get(p.get("id"))
+        if s:
+            p["health"] = s["h"]
+            n = sum(1 for x in sessions if x["who"] == p.get("id"))
+            if n > 1:
+                p["sessions"] = n
+    room = _room_upload(project_id, sessions)
     out = {"streams": streams, "streams_ok": ok, "people": people, "publisher": publisher, "room": room}
-    grant = _upgrade(project_id, who, _num(want_up), bool((health or {}).get("lan")), room)
-    if grant:
-        out["upgrade"] = grant
+    turn = _upgrade(project_id, who, device, ask, bool((health or {}).get("lan")), sessions, room)
+    if turn:
+        out["upgrade"] = turn
     return out
 
 
@@ -853,7 +996,8 @@ class _GuestStreams(BaseModel):
     video: str | None = None
     device: str | None = None
     health: dict | None = None
-    want_up: float | None = None
+    #: {kind: "program" | "camera", level, kbps}: Auto would step up.
+    want: dict | None = None
 
 
 @router.post("/live/guest-streams")
@@ -867,7 +1011,10 @@ def live_guest_streams(body: _GuestStreams, db: Session = Depends(get_db)):
     gid = claims["gid"]
     return _poll_answer(
         found[0], db, f"g-{gid}", f"{_guest_name(gid)} (guest)", True, body.cam, body.watch, body.video,
-        body.device, _health(body.health), body.want_up,
+        body.device, _health(body.health),
+        _ask(str((body.want or {}).get("kind")), (body.want or {}).get("level"), (body.want or {}).get("kbps"))
+        if (body.want or {}).get("kind") in ("program", "camera")
+        else None,
     )
 
 

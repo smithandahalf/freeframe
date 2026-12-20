@@ -97,7 +97,7 @@ export default function GuestLivePage() {
             video: self.current.video,
             device: DEVICE_ID,
             health: self.current.health,
-            want_up: self.current.wantUp,
+            want: self.current.want,
           }),
           signal: ctl.signal,
         });

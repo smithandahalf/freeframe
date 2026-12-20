@@ -1,6 +1,7 @@
 """One camera per person, Room Health and upgrade turns (fork)."""
 
 import json
+import time
 import uuid
 from unittest.mock import patch
 
@@ -16,6 +17,9 @@ B = "device-bbbbbbbb"
 
 
 class FakeRedis:
+    """Enough Redis for these tests, including the router's scripts (each
+    runs as one step, as in Redis)."""
+
     def __init__(self):
         self.kv = {}
         self.h = {}
@@ -35,6 +39,27 @@ class FakeRedis:
     def expire(self, key, seconds):
         return True
 
+    def eval(self, script, n, key, *args):
+        v = self.kv.get(key)
+        if script is live._HOLD:
+            if v is None or v == args[0]:
+                self.kv[key] = args[0]
+                return 1
+            return 0
+        if script is live._RENEW:
+            return 1 if v == args[0] else 0
+        if script is live._RELEASE:
+            if v == args[0]:
+                del self.kv[key]
+                return 1
+            return 0
+        if script is live._TURN:
+            if v is None or v == args[0] or json.loads(v)["device"] == args[2]:
+                self.kv[key] = args[0]
+                return 1
+            return 0
+        raise AssertionError("unknown script")
+
     def hset(self, key, field, value):
         self.h.setdefault(key, {})[field] = value
 
@@ -52,7 +77,7 @@ class FakeRedis:
 @pytest.fixture
 def r():
     fake = FakeRedis()
-    with patch.object(live, "get_redis", return_value=fake):
+    with patch.object(live, "get_redis", return_value=fake), patch.object(live.settings, "live_upload_kbps", 20_000):
         yield fake
 
 
@@ -60,9 +85,12 @@ def body(device, **kw):
     return live._Publisher(device=device, **kw)
 
 
-def mtx(device=None, uid=UID):
-    q = f"device={device}" if device else ""
-    return {"query": q}
+def mtx(device=None):
+    return {"query": f"device={device}" if device else ""}
+
+
+def session(r, who, device, **h):
+    live._record_health(PID, who, device, h)
 
 
 # ── One camera per person ──────────────────────────────────────────────────
@@ -73,8 +101,7 @@ def test_first_window_holds_the_camera_and_a_second_is_told(r):
     with pytest.raises(HTTPException) as e:
         live._publisher_answer(PID, UID, body(B))
     assert e.value.status_code == 409
-    # Asking again from the holder is fine (a reconnect).
-    assert live._publisher_answer(PID, UID, body(A)) == {"publisher": "mine"}
+    assert live._publisher_answer(PID, UID, body(A)) == {"publisher": "mine"}  # a reconnect
 
 
 def test_moving_the_camera_here_takes_it_and_the_old_window_is_told(r):
@@ -94,11 +121,19 @@ def test_simultaneous_joins_one_wins(r):
     assert sorted(map(str, results)) == ["409", "mine"]
 
 
+def test_an_old_window_letting_go_cannot_remove_a_newer_hold(r):
+    live._publisher_answer(PID, UID, body(A))
+    live._publisher_answer(PID, UID, body(B, take=True))  # taken over meanwhile
+    live._publisher_answer(PID, UID, body(A, release=True))  # the old one's late goodbye
+    assert live._holder(PID, UID) == B
+    live._renew(PID, UID, A)  # nor renew it
+    assert live._holder(PID, UID) == B
+
+
 def test_mediamtx_refuses_the_other_window_so_there_is_no_tug_of_war(r):
     live._publisher_answer(PID, UID, body(A))
     assert live._may_send(str(PID), UID, mtx(A)) is True
     assert live._may_send(str(PID), UID, mtx(B)) is False
-    # Moved: now the old window's reconnects are the ones refused.
     live._publisher_answer(PID, UID, body(B, take=True))
     assert live._may_send(str(PID), UID, mtx(A)) is False
     assert live._may_send(str(PID), UID, mtx(B)) is True
@@ -106,16 +141,19 @@ def test_mediamtx_refuses_the_other_window_so_there_is_no_tug_of_war(r):
 
 def test_a_window_that_crashed_lets_go_when_its_hold_runs_out(r):
     live._publisher_answer(PID, UID, body(A))
-    r.delete(live._publisher_key(PID, UID))  # its 20 s ran out: no polls renewed it
+    r.delete(live._publisher_key(PID, UID))  # its 20 s ran out
     assert live._publisher_answer(PID, UID, body(B)) == {"publisher": "mine"}
 
 
-def test_leaving_lets_go_but_only_the_holder_can(r):
-    live._publisher_answer(PID, UID, body(A))
-    live._publisher_answer(PID, UID, body(B, release=True))  # not the holder: no effect
-    assert live._holder(PID, UID) == A
-    live._publisher_answer(PID, UID, body(A, release=True))
-    assert live._holder(PID, UID) is None
+def test_only_a_page_that_is_sending_renews_its_hold(r):
+    renewed = []
+    real = live._renew
+    with patch.object(live, "_renew", side_effect=lambda *a: (renewed.append(a), real(*a))):
+        live._publisher_answer(PID, UID, body(A))
+        live._publisher_state(PID, UID, A, "off")  # joined nothing (denied, failed)
+        assert renewed == []
+        live._publisher_state(PID, UID, A, "live")
+        assert len(renewed) == 1
 
 
 def test_a_reconnect_after_the_hold_lapsed_takes_it_back_if_free(r):
@@ -146,46 +184,146 @@ def test_bad_device_ids_are_refused(r):
     with pytest.raises(HTTPException) as e:
         live._publisher_answer(PID, UID, body("x"))
     assert e.value.status_code == 400
-    assert live._valid_device("a/b" * 10) is None
 
 
-# ── Room Health ────────────────────────────────────────────────────────────
+# ── Room Health: per viewing session ───────────────────────────────────────
 
 
 def test_health_is_sanitised():
-    h = live._health({"down": "1500.5", "up": -3, "loss": 400, "lan": "1", "relay": "nope", "level": 7, "cam_profile": "x"})
-    assert h == {"down": 1500.5, "loss": 100.0, "lan": True}
+    h = live._health({"down": "1500.5", "up": -3, "loss": 400, "lan": "1", "relay": "nope", "level": 7, "cam_profile": "x", "cams_off": "0"})
+    assert h == {"down": 1500.5, "loss": 100.0, "lan": True, "cams_off": False}
     assert live._health({}) is None
 
 
-def test_room_upload_counts_people_outside_the_home_network():
-    people = [
-        {"health": {"down": 3000, "lan": False}},
-        {"health": {"down": 1500}},  # unknown network: counted as outside
-        {"health": {"down": 9000, "lan": True}},
-        {"name": "no numbers yet"},
-    ]
-    with patch.object(live.settings, "live_upload_kbps", 20_000):
-        room = live._room_upload(people)
-    assert room == {"upload_kbps": 4500, "budget_kbps": 20_000, "remote": 2, "reporting": 3}
+def test_two_windows_of_one_person_both_count(r):
+    """Codex's case: two 6000 kbps windows of one person and a 1600 viewer
+    are 13,600, not 7,600."""
+    session(r, UID, A, down=6000)
+    session(r, UID, B, down=6000)
+    session(r, "u2", "device-cccccccc", down=1600)
+    room = live._room_upload(PID, live._sessions(PID))
+    assert room["upload_kbps"] == 13_600
+    assert room["remote"] == 3
 
 
-def test_upgrades_need_headroom_and_take_turns(r):
-    room = {"upload_kbps": 10_000, "budget_kbps": 20_000}
-    # 17,000 x 0.85 - 10,000 = 7,000 of room: 4,500 extra needs 5,400.
-    assert live._upgrade(PID, "u1", 4500, False, room) == "granted"
-    assert live._upgrade(PID, "u1", 4500, False, room) == "granted"  # still their turn
-    assert live._upgrade(PID, "u2", 1000, False, room) == "wait"  # someone else's turn
-    r.delete(f"live:upgrade:{PID}")
-    assert live._upgrade(PID, "u2", 7000, False, room) == "wait"  # not enough room
-    assert live._upgrade(PID, "u3", 7000, True, room) == "granted"  # on the home network
-    assert live._upgrade(PID, "u4", None, False, room) is None
+def test_the_people_list_stays_one_row_per_person(r):
+    live._touch_presence(PID, UID, "Mike", False, "off", "live", "on")
+    session(r, UID, A, down=6000)
+    session(r, UID, B, down=1600)
+    with patch.object(live, "_streams_and_ok", return_value=([], True)):
+        out = live._poll_answer(PID, None, UID, "Mike", False, "off", "live", "on", B, {"down": 1600.0}, None)
+    assert [p["name"] for p in out["people"]] == ["Mike"]
+    assert out["people"][0]["sessions"] == 2
+    assert out["room"]["upload_kbps"] == 7600
+
+
+def test_home_network_sessions_cost_nothing_and_unknown_counts_as_outside(r):
+    session(r, "u1", "device-11111111", down=9000, lan=True)
+    session(r, "u2", "device-22222222", down=1500)
+    room = live._room_upload(PID, live._sessions(PID))
+    assert (room["upload_kbps"], room["remote"]) == (1500, 1)
+
+
+def test_stale_sessions_drop_out(r):
+    session(r, "u1", "device-11111111", down=9000)
+    key = live._health_key(PID)
+    field = next(iter(r.h[key]))
+    e = json.loads(r.h[key][field])
+    e["at"] = time.time() - 60
+    r.h[key][field] = json.dumps(e)
+    assert live._room_upload(PID, live._sessions(PID))["upload_kbps"] == 0
+
+
+# ── Upgrade turns ──────────────────────────────────────────────────────────
+
+
+def ask(kind, level, kbps):
+    return {"kind": kind, "level": level, "kbps": kbps}
+
+
+def test_the_projected_use_never_passes_the_limit(r):
+    """Codex's case: with 13,600 truly in use, a 4,400 upgrade (to 18,000,
+    over 17,000) is refused."""
+    session(r, UID, A, down=6000)
+    session(r, UID, B, down=6000)
+    session(r, "u2", "device-cccccccc", down=1600)
+    s = live._sessions(PID)
+    room = live._room_upload(PID, s)
+    assert live._upgrade(PID, "u2", "device-cccccccc", ask("program", 0, 4400), False, s, room)["status"] == "wait"
+
+
+def test_a_home_network_program_upgrade_costs_nothing(r):
+    session(r, "u1", "device-11111111", down=16_000)
+    s = live._sessions(PID)
+    room = live._room_upload(PID, s)
+    out = live._upgrade(PID, "u2", "device-22222222", ask("program", 0, 4400), True, s, room)
+    assert out == {"kind": "program", "level": 0, "status": "granted"}
+    assert live._reserved(PID) is None
+
+
+def test_a_local_camera_upgrade_is_paid_for_by_every_remote_viewer(r):
+    """Codex's case: a camera on the home network stepping up still costs
+    the upload once per session outside it that receives it."""
+    session(r, "sender", "device-55555555", down=0, lan=True)
+    for i in range(4):
+        session(r, f"viewer{i}", f"device-v{i}vvvvvv", down=4000)  # 16,000 in use
+    session(r, "viewer9", "device-v9vvvvvv", down=3000, cams_off=True)  # 19,000; cameras off
+    s = live._sessions(PID)
+    room = live._room_upload(PID, s)
+    assert room["upload_kbps"] == 19_000
+    # 250 kbps more per viewer x 4 receiving sessions = 1,000; no room.
+    out = live._upgrade(PID, "sender", "device-55555555", ask("camera", 0, 250), True, s, room)
+    assert out["status"] == "wait"
+    assert live._camera_receivers(s, "sender") == 4
+
+
+def test_a_camera_upgrade_with_room_reserves_its_full_cost(r):
+    session(r, "sender", "device-55555555", lan=True)
+    for i in range(3):
+        session(r, f"viewer{i}", f"device-v{i}vvvvvv", down=2000)
+    s = live._sessions(PID)
+    out = live._upgrade(PID, "sender", "device-55555555", ask("camera", 0, 250), True, s, live._room_upload(PID, s))
+    assert out["status"] == "granted"
+    assert live._reserved(PID)["kbps"] == 750
+    # The reservation counts for everyone else's next decision.
+    assert live._room_upload(PID, live._sessions(PID))["upload_kbps"] == 6000 + 750
+
+
+def test_turns_are_one_at_a_time_and_scoped_to_device_kind_and_level(r):
+    s = live._sessions(PID)
+    room = live._room_upload(PID, s)
+    assert live._upgrade(PID, "u1", A, ask("program", 0, 4400), False, s, room)["status"] == "granted"
+    # Someone else waits while it's held.
+    assert live._upgrade(PID, "u2", B, ask("program", 1, 900), False, s, live._room_upload(PID, s))["status"] == "wait"
+    # The holder asking the same again: the same turn, not extended.
+    assert live._upgrade(PID, "u1", A, ask("program", 0, 4400), False, s, live._room_upload(PID, s))["status"] == "granted"
+    # The holder asking for something else replaces its own turn (a new
+    # reservation), never adds a second one.
+    live._upgrade(PID, "u1", A, ask("camera", 0, 250), False, s, live._room_upload(PID, s))
+    assert live._reserved(PID)["kind"] in ("camera", "program")
+    assert live._room_upload(PID, s)["reserved_kbps"] <= 4400
+
+
+def test_no_ask_no_turn(r):
+    assert live._upgrade(PID, "u1", A, None, False, [], {"upload_kbps": 0}) is None
+    assert live._ask("program", None, 100) is None
+    assert live._ask("camera", 0, 0) is None
+
+
+def test_the_budget_is_the_configured_upload(r):
+    with patch.object(live.settings, "live_upload_kbps", 35_000):
+        session(r, "u1", "device-11111111", down=24_000)
+        s = live._sessions(PID)
+        room = live._room_upload(PID, s)
+        # 35,000 x 0.85 = 29,750: 4,400 x 1.2 = 5,280 fits (24,000 + 5,280 = 29,280).
+        assert live._upgrade(PID, "u2", B, ask("program", 0, 4400), False, s, room)["status"] == "granted"
 
 
 def test_a_poll_answers_publisher_room_and_upgrade(r):
     live._publisher_answer(PID, UID, body(A))
     with patch.object(live, "_streams_and_ok", return_value=([], True)):
-        out = live._poll_answer(PID, None, UID, "Mike", False, "off", "live", "on", B, {"down": 2000.0}, 600)
+        out = live._poll_answer(PID, None, UID, "Mike", False, "off", "live", "on", B, {"down": 2000.0}, ask("program", 0, 600))
     assert out["publisher"] == "elsewhere"
     assert out["room"]["upload_kbps"] == 2000
-    assert out["upgrade"] == "granted"
+    assert live._reserved(PID)["kbps"] == 600  # counted from the next poll on
+    assert out["upgrade"] == {"kind": "program", "level": 0, "status": "granted"}

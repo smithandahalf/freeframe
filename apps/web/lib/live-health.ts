@@ -21,6 +21,8 @@ export interface Health {
   /** Through Cloudflare's relay. */
   relay?: boolean
   cam_profile?: 'high' | 'standard' | 'economy'
+  /** Other people's cameras turned off here (receives none). */
+  cams_off?: boolean
 }
 
 /** The room's use of the home upload, from the server. */
@@ -29,6 +31,8 @@ export interface RoomUpload {
   budget_kbps: number
   remote: number
   reporting: number
+  /** Held by an upgrade turn in progress. */
+  reserved_kbps?: number
 }
 
 const isPrivate = (ip: string) =>

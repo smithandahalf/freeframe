@@ -132,7 +132,8 @@ class Settings(BaseSettings):
     # STUN for browsers behind NAT; comma-separated, empty for none.
     live_stun_urls: str = "stun:stun.l.google.com:19302"
     # The home connection's upload, in kbps (fork): Auto steps viewers up
-    # only while the room's estimated use leaves room under it.
+    # only while the room's estimated use leaves room under 85% of it. Set
+    # it to your measured upload; the default is deliberately cautious.
     live_upload_kbps: int = 20_000
     # Cloudflare TURN (fork): a relay for viewers whose network blocks a direct
     # path to MediaMTX (some cellular carriers, strict office firewalls). Free
