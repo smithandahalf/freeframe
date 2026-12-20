@@ -1,6 +1,10 @@
 'use client'
 
+import { BackToPlayhead } from '@/components/editorial/back-to-playhead'
+import { useFollowPlayhead } from '@/lib/playhead'
 import { revealIn, useHandsOn } from '@/lib/scroll-follow'
+import { usePanelNav } from '@/components/review/panel-nav'
+import type { NavItem } from '@/lib/panel-nav'
 import * as React from 'react'
 import * as Popover from '@radix-ui/react-popover'
 import * as Dialog from '@radix-ui/react-dialog'
@@ -172,8 +176,23 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
     return n
   }, [segments])
 
-  // ↑/↓ from line to line (fork): the line lights up and the picture goes
-  // there; with Shift the lit run grows. The latest state through a ref.
+  // In the review page's panel (fork), ↑ / ↓ come from the page's one
+  // listener: the lines shown (search and speaker applied) in time order,
+  // each lit as a click lights it, keeping play or pause as it was.
+  const navItems = React.useMemo<NavItem[]>(
+    () => (keyboard ? [] : shown.map((s) => ({ key: String(s.i), start: s.start, end: s.end }))),
+    [keyboard, shown],
+  )
+  const onLand = React.useCallback((k: string) => {
+    const i = Number(k)
+    setSelected(new Set([i]))
+    setAnchor(i)
+  }, [])
+  const { mark } = usePanelNav({ items: navItems, frame: 1 / 24, listRef, onLand })
+
+  // ↑/↓ from line to line (fork, the transcript's own page): the line lights
+  // up and the picture goes there; with Shift the lit run grows. The latest
+  // state through a ref.
   const keyRef = React.useRef<(e: KeyboardEvent) => void>(() => {})
   React.useEffect(() => {
     keyRef.current = (e: KeyboardEvent) => {
@@ -210,10 +229,12 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
   // has a finger on the list (fork): scrolling the list alone, so on a
   // phone the page or sheet around it isn't pulled back as it plays.
   const handsOn = useHandsOn(listRef)
+  // Follow Playhead (fork), the switch at the foot of every following list.
+  const [following] = useFollowPlayhead()
   React.useEffect(() => {
-    if (query || active < 0 || handsOn()) return
+    if (query || active < 0 || handsOn() || !following) return
     revealIn(listRef.current, listRef.current?.querySelector<HTMLElement>(`[data-seg="${active}"]`), { smooth: true })
-  }, [active, query, handsOn])
+  }, [active, query, handsOn, following])
 
   async function request(fresh = false) {
     if (fresh && !window.confirm('Start from scratch? Speakers you set, words you corrected, lines you deleted and speakers you removed are forgotten for this file.')) return
@@ -738,6 +759,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
           <div
             key={s.i}
             data-seg={s.i}
+            data-nav-key={s.i}
             className={cn(
               'group/line relative rounded-md transition-colors',
               // The line playing: a light lift. (bg-accent/15 drew nothing: the
@@ -766,6 +788,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
               }
               setSelected(new Set([s.i]))
               setAnchor(s.i)
+              mark(String(s.i), s.start)
               seekTo(s.start, true)
             }}
             onDoubleClick={(e) => {
@@ -773,6 +796,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
               if (e.metaKey || e.ctrlKey || e.shiftKey || selectMode) return
               setSelected(new Set([s.i]))
               setAnchor(s.i)
+              mark(String(s.i), s.start)
               seekTo(s.start, false, true)
             }}
           >
@@ -883,6 +907,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
           </div>
         ))}
         {shown.length === 0 && <p className="text-xs text-text-tertiary text-center py-6">Nothing matches.</p>}
+        {!query && <BackToPlayhead listRef={listRef} selector={active >= 0 ? `[data-seg="${active}"]` : null} />}
       </div>
       {data?.language && (
         <p className="px-4 py-2 text-[10px] text-text-tertiary border-t border-border shrink-0">

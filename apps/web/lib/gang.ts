@@ -29,3 +29,11 @@ export function oldToNew(sync: Sync | undefined, f: number): number | null {
   }
   return best ? best.n : sync[0][0]
 }
+
+/** Where a frame of the new cut is in the old one, only where the change
+ *  map pairs them frame for frame (fork: the universal playhead carried
+ *  across); null in new material, where there's no telling. */
+export function newToOldExact(sync: Sync | undefined, f: number): number | null {
+  for (const s of sync ?? []) if (s[0] <= f && f < s[1]) return s[2] + (f - s[0])
+  return null
+}
