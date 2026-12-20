@@ -7,7 +7,7 @@
  */
 import * as React from "react";
 import Link from "next/link";
-import { ArrowLeft, AudioLines, Loader2, Maximize2, Minimize2, Monitor, MonitorOff, Users, Mic, MicOff, Radio, Video, VideoOff, Volume2, VolumeX } from "lucide-react";
+import { Activity, ArrowLeft, AudioLines, Loader2, Maximize2, Minimize2, Monitor, MonitorOff, Users, Mic, MicOff, Radio, Video, VideoOff, Volume2, VolumeX } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import {
@@ -23,6 +23,8 @@ import {
   type SelfState,
   isCancelled,
   SETUP_PRIORITY,
+  type PollExtras,
+  openSessions,
 } from "@/lib/live";
 import { useDucking } from "@/lib/live-ducking";
 import {
@@ -43,7 +45,8 @@ import {
   type SendTotals,
 } from "@/lib/live-camera";
 import { CameraController, replaceMic } from "@/lib/live-camera-control";
-import { autoActivated, autoInterrupted, autoStep, CAMERA_AUTO, PROGRAM_AUTO, startAuto, type AutoState } from "@/lib/live-auto";
+import { autoActivated, autoInterrupted, autoStep, autoWantsUp, CAMERA_AUTO, PROGRAM_AUTO, startAuto, type AutoState } from "@/lib/live-auto";
+import { describePerson, extraForUp, kbps, LEVEL_NAME, routeOf, type Health } from "@/lib/live-health";
 import { CAMERA_FLOW, flowStep, PROGRAM_FLOW, startFlow, STALL_REASON, type FlowSample } from "@/lib/live-watchdog";
 import { bufferCounters, intervalBufferMs, type BufferCounters } from "@/lib/live-stats";
 
@@ -683,7 +686,17 @@ export function LiveRoomView({
   people = [],
   onSelfState,
   onRenew,
+  claimCamera,
+  releaseCamera,
+  poll,
 }: {
+  /** Ask to send my camera from this window (fork): "mine", or
+   *  "elsewhere" when another of mine already does (take: move it here). */
+  claimCamera?: (take: boolean) => Promise<"mine" | "elsewhere">;
+  /** Let go of my camera (leaving, or the page closing). */
+  releaseCamera?: () => void;
+  /** What the last poll said besides the streams (lib/live PollExtras). */
+  poll?: PollExtras;
   /** Fetch fresh room credentials (a refused token, or before they run
    *  out). The page swaps them in; nothing that's playing restarts. */
   onRenew?: () => void;
@@ -724,6 +737,19 @@ export function LiveRoomView({
   // a third of a second; Live stays as close as the network allows.
   const [smooth, setSmooth] = React.useState(true);
   const [showStats, setShowStats] = React.useState(false);
+  // ── Room Health (fork) ─────────────────────────────────────────────────
+  // What the last poll said, and the room's go-ahead for stepping up (a
+  // 30 s turn on the server; used for 25 s here).
+  const pollRef = React.useRef(poll);
+  const grantUntil = React.useRef(0);
+  const lastLoss = React.useRef<number | null>(null);
+  const upgradeNow = poll?.upgrade;
+  React.useEffect(() => {
+    pollRef.current = poll;
+  });
+  React.useEffect(() => {
+    if (upgradeNow === "granted") grantUntil.current = Date.now() + 25_000;
+  }, [upgradeNow, poll]);
   // Program quality. HD is OBS's own stream; Data saver (720p, 1.5 Mbps) and
   // Cellular (480p, about 0.7 Mbps with sound) are lighter copies the server
   // makes on demand. Auto starts at the level that suits the connection and
@@ -771,8 +797,13 @@ export function LiveRoomView({
       const newFreezes = freezesRef.current === null || st.freezes < freezesRef.current ? 0 : st.freezes - freezesRef.current;
       freezesRef.current = st.freezes;
       const strained = st.lossPct > 3 || st.videoBufferMs > 1200 || newFreezes > 0;
+      lastLoss.current = st.lossPct;
       const at = Date.now();
-      setAuto((cur) => autoStep(cur, { strained }, at, PROGRAM_AUTO));
+      // Up only on the room's say-so (Room Health): one person at a time,
+      // and only with room under the home upload. A server that doesn't
+      // answer upgrades (older) leaves it to Auto alone.
+      const roomSays = pollRef.current?.room === undefined || grantUntil.current > at;
+      setAuto((cur) => autoStep(cur, { strained, roomForUp: roomSays }, at, PROGRAM_AUTO));
     },
     [effectiveQuality],
   );
@@ -926,6 +957,10 @@ export function LiveRoomView({
   // after a short grace for a blip, with growing pauses, and at once when
   // the network or the tab comes back. Leaving stops it dead: anything
   // still on its way finds its generation gone and closes itself.
+  const releaseRef = React.useRef(releaseCamera);
+  React.useEffect(() => {
+    releaseRef.current = releaseCamera;
+  });
   // Tracks stopped by me, not by a camera being unplugged.
   const stoppedOnPurpose = React.useRef(new WeakSet<MediaStreamTrack>());
   const camCtl = React.useRef<CameraController | null>(null);
@@ -936,6 +971,7 @@ export function LiveRoomView({
   const pubGen = React.useRef(0);
   const stopSending = React.useRef<() => void>(() => {});
   const leave = React.useCallback(() => {
+    if (cameraRef.current) releaseRef.current?.();
     camCtl.current?.cancel();
     pubGen.current += 1;
     stopSending.current();
@@ -1068,8 +1104,32 @@ export function LiveRoomView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [relayed, camera]);
 
-  const join = async (audioOnly = false) => {
+  // One camera per person (fork): another window or device of mine already
+  // sending it, I'm asked whether to watch only here or move it here.
+  const [elsewhere, setElsewhere] = React.useState<null | { audioOnly: boolean }>(null);
+  const [watchOnly, setWatchOnly] = React.useState(false);
+  const [movedAway, setMovedAway] = React.useState(false);
+  const claimedAt = React.useRef(0);
+  const join = async (audioOnly = false, take = false) => {
     if (!room) return;
+    setElsewhere(null);
+    setMovedAway(false);
+    if (claimCamera) {
+      setJoining(true);
+      let held: "mine" | "elsewhere" = "mine";
+      try {
+        held = await claimCamera(take);
+      } catch {
+        // Couldn't ask: go on; the server still lets only one window send.
+      }
+      claimedAt.current = Date.now();
+      if (held === "elsewhere") {
+        setJoining(false);
+        setElsewhere({ audioOnly });
+        return;
+      }
+      setWatchOnly(false);
+    }
     // With the microphone only, the camera starts off; the quality chosen
     // stays as it was for when it's turned on.
     setJoining(true);
@@ -1118,6 +1178,28 @@ export function LiveRoomView({
   React.useEffect(() => {
     if (previewRef.current && previewRef.current.srcObject !== camera) previewRef.current.srcObject = camera;
   }, [camera]);
+
+  // My camera moved to another window or device of mine: stop sending it
+  // here (watching carries on), and say so. A poll sent before I took it
+  // can still say "elsewhere" for a moment; those are ignored.
+  const publisherNow = poll?.publisher;
+  React.useEffect(() => {
+    if (publisherNow !== "elsewhere" || !cameraRef.current) return;
+    if (Date.now() - claimedAt.current < 8000) return;
+    const t = setTimeout(() => {
+      leave();
+      setMovedAway(true);
+    }, 0);
+    return () => clearTimeout(t);
+  }, [publisherNow, leave]);
+  // Closing or reloading the page lets go of the camera at once.
+  React.useEffect(() => {
+    const bye = () => {
+      if (cameraRef.current) releaseRef.current?.();
+    };
+    window.addEventListener("pagehide", bye);
+    return () => window.removeEventListener("pagehide", bye);
+  }, []);
 
   // The latest of what the camera controller needs from this render.
   const latest = React.useRef({ sendCamera, relayed, reportSelf });
@@ -1246,14 +1328,89 @@ export function LiveRoomView({
       setCamAuto((cur) => {
         // Up only on positive evidence of room for the level above.
         const above = CAMERA_PROFILES[AUTO_LADDER[Math.max(0, cur.level - 1)]].video;
-        return autoStep(cur, { strained, roomForUp: !!above && roomForUp(sample, above.maxBitrate) }, at, CAMERA_AUTO);
+        const roomSays = pollRef.current?.room === undefined || grantUntil.current > at;
+        return autoStep(cur, { strained, roomForUp: roomSays && !!above && roomForUp(sample, above.maxBitrate) }, at, CAMERA_AUTO);
       });
     }, 1000);
     return () => clearInterval(timer);
   }, [camera, hasVideo]);
 
+  // Every 4 s: what this page receives and sends, its route, and whether
+  // Auto would step up (asking the room), for the next poll.
+  const healthCtx = React.useRef({ level: 0 as number | null, camProfile: null as Health["cam_profile"] | null, wantUp: 0 });
+  React.useEffect(() => {
+    const now = Date.now();
+    let wantUp = 0;
+    if (effectiveQuality === "auto" && !programOff && autoWantsUp(auto, now)) wantUp += extraForUp(auto.level);
+    if (cameraChoice === "auto" && hasVideo && autoWantsUp(camAuto, now)) {
+      // Each person outside the home network receives my camera.
+      wantUp += (CAMERA_PROFILES.standard.video!.maxBitrate - CAMERA_PROFILES.economy.video!.maxBitrate) / 1000 * Math.max(1, (poll?.room?.remote ?? 1) - 1);
+    }
+    healthCtx.current = {
+      level: program && !programOff ? level : null,
+      camProfile: hasVideo && profile.video ? (profile.id as Health["cam_profile"]) : null,
+      wantUp: Math.round(wantUp),
+    };
+  });
+  React.useEffect(() => {
+    const prev = new Map<RTCPeerConnection, { in: number; out: number; at: number }>();
+    const timer = setInterval(async () => {
+      let down = 0;
+      let up = 0;
+      let haveDown = false;
+      let haveUp = false;
+      let route: ReturnType<typeof routeOf> | null = null;
+      const seen = new Set<RTCPeerConnection>();
+      for (const s of Array.from(openSessions)) {
+        const rep = await s.pc.getStats().catch(() => null);
+        if (!rep) continue;
+        seen.add(s.pc);
+        let inB = 0;
+        let outB = 0;
+        rep.forEach((r) => {
+          if (r.type === "inbound-rtp") inB += r.bytesReceived ?? 0;
+          if (r.type === "outbound-rtp") outB += r.bytesSent ?? 0;
+        });
+        const at = performance.now();
+        const before = prev.get(s.pc);
+        if (before) {
+          const sec = (at - before.at) / 1000;
+          const d = kbps(inB, before.in, sec);
+          const u = kbps(outB, before.out, sec);
+          if (d !== null && s.kind === "watch") {
+            down += d;
+            haveDown = true;
+          }
+          if (u !== null && s.kind === "publish") {
+            up += u;
+            haveUp = true;
+          }
+        }
+        prev.set(s.pc, { in: inB, out: outB, at });
+        // The program's route says most about this viewer; any will do.
+        if (s.kind === "watch" && (!route || /\/program/.test(s.path))) route = routeOf(rep);
+      }
+      for (const pc of Array.from(prev.keys())) if (!seen.has(pc)) prev.delete(pc);
+      const ctx = healthCtx.current;
+      const health: Health = {};
+      if (haveDown) health.down = down;
+      if (haveUp) health.up = up;
+      if (ctx.level !== null) health.level = ctx.level;
+      if (lastLoss.current !== null && ctx.level !== null) health.loss = Math.round(lastLoss.current * 10) / 10;
+      const r = route as ReturnType<typeof routeOf> | null;
+      if (r?.lan !== null && r?.lan !== undefined) health.lan = r.lan;
+      if (r?.relay !== null && r?.relay !== undefined) health.relay = r.relay;
+      if (r?.rtt !== null && r?.rtt !== undefined) health.rtt = r.rtt;
+      if (ctx.camProfile) health.cam_profile = ctx.camProfile;
+      selfRef.current = { ...selfRef.current, health, wantUp: ctx.wantUp || undefined };
+      onSelfStateRef.current?.(selfRef.current);
+    }, 4000);
+    return () => clearInterval(timer);
+  }, []);
+  const [healthOpen, setHealthOpen] = React.useState(false);
+
   return (
-    <div className="flex h-full flex-col">
+    <div className="relative flex h-full flex-col">
       <div className="flex items-center gap-2 border-b border-border px-3 h-12 shrink-0">
         {backHref && (
           <Link
@@ -1267,6 +1424,17 @@ export function LiveRoomView({
         <Radio className={cn("h-4 w-4", program ? "text-status-error" : "text-text-tertiary")} />
         <span className="truncate text-sm font-medium text-text-primary">{title} · Live</span>
         <div className="flex-1" />
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={() => setHealthOpen((v) => !v)}
+          aria-pressed={healthOpen}
+          aria-label="Room health"
+          title="How everyone's connection is doing, and the home upload"
+        >
+          <Activity className="h-4 w-4" />
+          <span className="hidden sm:inline">Health</span>
+        </Button>
         <Button variant="secondary" size="sm" onClick={() => setSoundOn((v) => !v)} aria-label={soundOn ? "Mute room" : "Unmute room"}>
           {soundOn ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
           <span className="hidden sm:inline">{soundOn ? "Sound on" : "Sound off"}</span>
@@ -1303,6 +1471,76 @@ export function LiveRoomView({
         </div>
         {actions}
       </div>
+      {healthOpen && (
+        <div
+          role="dialog"
+          aria-label="Room health"
+          className="absolute right-3 top-14 z-30 w-[min(22rem,calc(100%-1.5rem))] space-y-3 rounded-lg border border-border bg-bg-secondary p-3 text-xs text-text-secondary shadow-2xl"
+        >
+          <div className="flex items-center justify-between">
+            <span className="font-medium text-text-primary">Room health</span>
+            <button type="button" onClick={() => setHealthOpen(false)} className="text-text-tertiary hover:text-text-primary">
+              Close
+            </button>
+          </div>
+          {poll?.room ? (
+            <div className="space-y-1">
+              <div className="flex justify-between">
+                <span>Home upload in use (estimate)</span>
+                <span className="font-mono text-text-primary">
+                  {(poll.room.upload_kbps / 1000).toFixed(1)} / {(poll.room.budget_kbps / 1000).toFixed(0)} Mbps
+                </span>
+              </div>
+              <div className="h-1.5 overflow-hidden rounded-full bg-bg-tertiary">
+                <div
+                  className={cn("h-full", poll.room.upload_kbps > poll.room.budget_kbps * 0.85 ? "bg-status-error" : "bg-accent")}
+                  style={{ width: `${Math.min(100, (100 * poll.room.upload_kbps) / Math.max(1, poll.room.budget_kbps))}%` }}
+                />
+              </div>
+              <p className="text-[11px] text-text-tertiary">
+                From what {poll.room.remote} {poll.room.remote === 1 ? "person" : "people"} outside the home network receive
+                {poll.room.reporting < people.length ? ` (${people.length - poll.room.reporting} not reporting yet)` : ""}.
+              </p>
+            </div>
+          ) : (
+            <p className="text-[11px] text-text-tertiary">The home upload estimate appears after the first few seconds.</p>
+          )}
+          <ul className="space-y-1.5">
+            {people.map((p) => (
+              <li key={p.id} className="flex flex-col">
+                <span className="text-text-primary">
+                  {p.id === selfId ? `${p.name} (you)` : p.name}
+                  {p.health?.cam_profile && p.cam === "live" ? (
+                    <span className="text-text-tertiary"> · camera {p.health.cam_profile}{p.health.up !== undefined ? `, ${(p.health.up / 1000).toFixed(2)} Mbps out` : ""}</span>
+                  ) : null}
+                </span>
+                <span className="text-[11px] text-text-tertiary">{describePerson(p)}</span>
+              </li>
+            ))}
+          </ul>
+          {sendHealth && hasVideo && (
+            <div className="space-y-0.5 border-t border-border pt-2 font-mono text-[10px]">
+              <div>
+                my camera asked{" "}
+                {sendHealth.requested
+                  ? `${sendHealth.requested.height}p${sendHealth.requested.fps} ${(sendHealth.requested.bitrate / 1e6).toFixed(2)} Mbps`
+                  : "—"}
+              </div>
+              <div>
+                sent {sendHealth.actual.height ?? "?"}p{sendHealth.actual.fps !== null ? Math.round(sendHealth.actual.fps) : "?"}{" "}
+                {sendHealth.actual.bitrate !== null ? `${(sendHealth.actual.bitrate / 1e6).toFixed(2)} Mbps` : "?"} · limits{" "}
+                {sendHealth.limits === "applied" ? "applied" : sendHealth.limits === "refused" ? "refused by the browser" : "not yet applied"}
+              </div>
+            </div>
+          )}
+          {effectiveQuality === "auto" && program && !programOff && (
+            <p className="text-[11px] text-text-tertiary">
+              Your picture: Auto · {LEVEL_NAME[autoLevel]}
+              {auto.level > auto.ceiling ? " (goes back up after a calm spell, when the room has upload to spare)" : ""}
+            </p>
+          )}
+        </div>
+      )}
 
       <div
         ref={stageRef}
@@ -1624,6 +1862,34 @@ export function LiveRoomView({
               </>
             ) : (
               <div className="flex h-full flex-col items-center justify-center gap-2 p-3 text-center">
+                {elsewhere ? (
+                  <>
+                    <p className="text-[11px] leading-snug text-text-secondary">
+                      Your camera and microphone are on in another window or device.
+                    </p>
+                    <div className="flex flex-wrap justify-center gap-1.5">
+                      <Button size="sm" variant="secondary" onClick={() => { setElsewhere(null); setWatchOnly(true); }}>
+                        Watch only
+                      </Button>
+                      <Button size="sm" onClick={() => join(elsewhere.audioOnly, true)} disabled={joining}>
+                        Move camera and microphone here
+                      </Button>
+                    </div>
+                  </>
+                ) : movedAway || watchOnly ? (
+                  <>
+                    <p className="text-[11px] leading-snug text-text-secondary">
+                      {movedAway
+                        ? "Your camera and microphone moved to another window or device. You're still watching here."
+                        : "Watching here; your camera and microphone are in another window or device."}
+                    </p>
+                    <Button size="sm" variant="secondary" onClick={() => join(false, true)} disabled={!room || joining}>
+                      {joining ? <Loader2 className="h-4 w-4 animate-spin" /> : <Video className="h-4 w-4" />}
+                      Move camera and microphone here
+                    </Button>
+                  </>
+                ) : (
+                <>
                 <Button size="sm" onClick={() => join()} disabled={!room || joining}>
                   {joining ? <Loader2 className="h-4 w-4 animate-spin" /> : <Video className="h-4 w-4" />}
                   Join with camera
@@ -1636,6 +1902,8 @@ export function LiveRoomView({
                 >
                   Join with microphone only
                 </button>
+                </>
+                )}
                 {joinError && <p className="text-[11px] text-status-error">{joinError}</p>}
               </div>
             )}

@@ -189,6 +189,18 @@ export function autoStep(s: AutoState, sample: AutoSample, now: number, cfg: Aut
   return { ...base, strain, calmSince, calmSamples, probation }
 }
 
+/** Calm long enough that Auto would step up if the room had room: the
+ *  moment to ask (Room Health's upgrade turns). */
+export function autoWantsUp(s: AutoState, now: number): boolean {
+  return (
+    !s.pending &&
+    s.level > s.ceiling &&
+    s.calmSince !== null &&
+    now - s.calmSince >= s.upAfterMs &&
+    s.calmSamples + 1 >= neededSamples(s.upAfterMs)
+  )
+}
+
 /** The feed for `level` is showing now: the change takes effect, and a
  *  step up's probation starts. */
 export function autoActivated(s: AutoState, level: number, now: number, cfg: AutoConfig): AutoState {

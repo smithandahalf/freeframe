@@ -12,6 +12,8 @@
  *
  *   &slowcam=1500                 the camera takes that long to start
  *                                 (a slow permission or device)
+ *   &claims=1                     one camera per person, against the
+ *                                 test's stand-in server (/harness-api/…)
  *
  * Every RTCPeerConnection the page makes is kept on window.__pcs, and every
  * camera and microphone track on window.__tracks, so the tests can read
@@ -20,7 +22,7 @@
 import * as React from 'react'
 import { notFound, useSearchParams } from 'next/navigation'
 import { LiveRoomView } from '@/components/live/live-room-view'
-import type { LivePerson, LiveRoom, LiveStream } from '@/lib/live'
+import { DEVICE_ID, type LivePerson, type LiveRoom, type LiveStream, type PollExtras } from '@/lib/live'
 
 const BASE = 'live-media/p/harness'
 
@@ -99,10 +101,40 @@ function Harness() {
       .filter(Boolean)
       .map((id) => ({ id, name: id.toUpperCase(), guest: false, cam: 'live', watch: 'live', video: off.has(id) ? 'off' : 'on' }))
   }, [seeParam, offParam])
+  // One camera per person, against the test's stand-in for the server.
+  const claims = q.get('claims') === '1'
+  const [poll, setPoll] = React.useState<PollExtras | undefined>(undefined)
+  React.useEffect(() => {
+    if (!claims) return
+    const t = setInterval(async () => {
+      const res = await fetch(`/harness-api/poll?who=${me}&device=${DEVICE_ID}`).catch(() => null)
+      if (res?.ok) setPoll((await res.json()) as PollExtras)
+    }, 1000)
+    return () => clearInterval(t)
+  }, [claims, me])
+  const publisher = (body: Record<string, unknown>) =>
+    fetch('/harness-api/publisher', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ who: me, device: DEVICE_ID, ...body }),
+      keepalive: true,
+    })
   if (!ready) return null
   return (
     <div className="h-screen bg-bg-primary text-text-primary">
-      <LiveRoomView room={room} streams={streams} people={people} title={`Harness ${me}`} />
+      <LiveRoomView
+        room={room}
+        streams={streams}
+        people={people}
+        title={`Harness ${me}`}
+        poll={claims ? poll : undefined}
+        claimCamera={
+          claims
+            ? async (take) => ((await publisher({ take })).status === 409 ? 'elsewhere' : 'mine')
+            : undefined
+        }
+        releaseCamera={claims ? () => void publisher({ release: true }).catch(() => null) : undefined}
+      />
     </div>
   )
 }

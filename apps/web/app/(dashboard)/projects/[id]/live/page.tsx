@@ -15,7 +15,8 @@ import { Check, Copy, Loader2, Settings2, UserPlus, X } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { LiveRoomView } from "@/components/live/live-room-view";
-import { nextStreams, renewAfterMs, type LivePerson, type LiveRoom, type LiveStream, type SelfState, type StreamsState } from "@/lib/live";
+import { getAccessToken } from "@/lib/auth";
+import { DEVICE_ID, nextStreams, pollQuery, renewAfterMs, type PollExtras, type LivePerson, type LiveRoom, type LiveStream, type SelfState, type StreamsState } from "@/lib/live";
 import { FeedControl } from "@/components/live/feed-control";
 import type { Project } from "@/types";
 
@@ -194,6 +195,8 @@ function GuestLinkDialog({ projectId }: { projectId: string }) {
   );
 }
 
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+
 export default function LiveRoomPage() {
   const { id: projectId } = useParams<{ id: string }>();
   useTrackerCrumbs(projectId); // Projects › {project} › Live (fork)
@@ -219,12 +222,10 @@ export default function LiveRoomPage() {
   // (streams_ok false) changes nothing, and a stream is dropped only when
   // two polls in a row don't have it (lib/live nextStreams).
   const [shown, setShown] = React.useState<StreamsState | null>(null);
-  const { data: polled, mutate: refreshPoll } = useSWR<{ streams: LiveStream[]; streams_ok?: boolean; people?: LivePerson[] }>(
+  type Poll = { streams: LiveStream[]; streams_ok?: boolean; people?: LivePerson[] } & PollExtras;
+  const { data: polled, mutate: refreshPoll } = useSWR<Poll>(
     room ? `/projects/${projectId}/live/streams` : null,
-    (k: string) =>
-      api.get<{ streams: LiveStream[]; streams_ok?: boolean; people?: LivePerson[] }>(
-        `${k}?cam=${self.current.cam}&watch=${self.current.watch}&video=${self.current.video ?? "on"}`,
-      ),
+    (k: string) => api.get<Poll>(`${k}?${pollQuery(self.current)}`),
     {
       refreshInterval: 4000,
       // One at a time: a slow answer isn't overtaken by the next poll.
@@ -253,6 +254,26 @@ export default function LiveRoomPage() {
         self.current = s;
       }}
       onRenew={() => void renewRoom()}
+      poll={polled}
+      claimCamera={async (take) => {
+        try {
+          await api.post(`/projects/${projectId}/live/publisher`, { device: DEVICE_ID, take });
+          return "mine";
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 409) return "elsewhere";
+          throw err;
+        }
+      }}
+      releaseCamera={() => {
+        // Kept alive so it still goes when the page is closing.
+        const token = getAccessToken();
+        void fetch(`${API_URL}/projects/${projectId}/live/publisher`, {
+          method: "POST",
+          keepalive: true,
+          headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+          body: JSON.stringify({ device: DEVICE_ID, release: true }),
+        }).catch(() => {});
+      }}
       title={project?.name ?? "Project"}
       backHref={`/projects/${projectId}`}
       actions={

@@ -131,6 +131,9 @@ class Settings(BaseSettings):
     live_api_url: str = "http://mediamtx:9997"
     # STUN for browsers behind NAT; comma-separated, empty for none.
     live_stun_urls: str = "stun:stun.l.google.com:19302"
+    # The home connection's upload, in kbps (fork): Auto steps viewers up
+    # only while the room's estimated use leaves room under it.
+    live_upload_kbps: int = 20_000
     # Cloudflare TURN (fork): a relay for viewers whose network blocks a direct
     # path to MediaMTX (some cellular carriers, strict office firewalls). Free
     # up to Cloudflare's monthly allowance. Both from Cloudflare's dashboard,
