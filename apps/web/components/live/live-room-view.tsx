@@ -133,6 +133,9 @@ type VideoWithFrames = HTMLVideoElement & {
   cancelVideoFrameCallback?: (handle: number) => void;
 };
 
+/** The time, from outside the component (handlers only). */
+const nowMs = () => Date.now();
+
 /** Outside the component: setting a property on an element is an effect. */
 function fadeVolume(v: HTMLVideoElement, volume: number) {
   v.volume = Math.max(0, Math.min(1, volume));
@@ -807,23 +810,6 @@ export function LiveRoomView({
     },
     [effectiveQuality],
   );
-  // Back online, or the page visible again after being hidden (a laptop
-  // waking): what came before wasn't watched, so the calm starts over.
-  React.useEffect(() => {
-    const interrupted = () => {
-      setAuto(autoInterrupted);
-      setCamAuto(autoInterrupted);
-    };
-    const onVisible = () => {
-      if (document.visibilityState === "visible") interrupted();
-    };
-    window.addEventListener("online", interrupted);
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      window.removeEventListener("online", interrupted);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, []);
   // A phone that moves between Wi-Fi and mobile data: start over at the
   // level that suits the new connection.
   React.useEffect(() => {
@@ -896,6 +882,23 @@ export function LiveRoomView({
   // down can happen, and that needs no clock.
   const [camAuto, setCamAuto] = React.useState<AutoState>(() => startAuto(0, AUTO_LADDER.length - 1, 0, CAMERA_AUTO));
   const autoProfile: CameraProfileId = AUTO_LADDER[camAuto.level] ?? DEFAULT_PROFILE;
+  // Back online, or the page visible again after being hidden (a laptop
+  // waking): what came before wasn't watched, so the calm starts over.
+  React.useEffect(() => {
+    const interrupted = () => {
+      setAuto(autoInterrupted);
+      setCamAuto(autoInterrupted);
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") interrupted();
+    };
+    window.addEventListener("online", interrupted);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.removeEventListener("online", interrupted);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, []);
   const cameraChoiceRef = React.useRef(cameraChoice);
   React.useEffect(() => {
     cameraChoiceRef.current = cameraChoice;
@@ -1122,7 +1125,7 @@ export function LiveRoomView({
       } catch {
         // Couldn't ask: go on; the server still lets only one window send.
       }
-      claimedAt.current = Date.now();
+      claimedAt.current = nowMs();
       if (held === "elsewhere") {
         setJoining(false);
         setElsewhere({ audioOnly });
@@ -1185,11 +1188,13 @@ export function LiveRoomView({
   const publisherNow = poll?.publisher;
   React.useEffect(() => {
     if (publisherNow !== "elsewhere" || !cameraRef.current) return;
-    if (Date.now() - claimedAt.current < 8000) return;
+    // Within 8 s of my own claim, look again once that's passed.
+    const wait = Math.max(0, 8000 - (nowMs() - claimedAt.current));
     const t = setTimeout(() => {
+      if (pollRef.current?.publisher !== "elsewhere" || !cameraRef.current) return;
       leave();
       setMovedAway(true);
-    }, 0);
+    }, wait);
     return () => clearTimeout(t);
   }, [publisherNow, leave]);
   // Closing or reloading the page lets go of the camera at once.
