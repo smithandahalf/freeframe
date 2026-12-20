@@ -1,5 +1,7 @@
 "use client";
 
+import { usePlayheadMemory } from '@/hooks/use-playhead-memory';
+import { playheadKey } from '@/lib/playhead';
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Maximize,
@@ -58,6 +60,10 @@ interface VideoPlayerProps {
    * is often black or a slate.
    */
   poster?: string | null;
+  /** Keep this film's place in the universal playhead (fork): the review page. */
+  rememberPlace?: boolean;
+  /** False when a link (a time, a comment) says where to start. */
+  restorePlace?: boolean;
 }
 
 // Frame rate the , and . keys step by; the timecode display assumes the same.
@@ -156,6 +162,8 @@ export function VideoPlayer({
   initialStreamUrl,
   transportExtra,
   poster,
+  rememberPlace = false,
+  restorePlace = true,
 }: VideoPlayerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [streamUrl, setStreamUrl] = useState<string | null>(null);
@@ -290,6 +298,8 @@ export function VideoPlayer({
   }, [assetId, initialStreamUrl, versionId]);
 
   const player = useVideoPlayer(streamUrl);
+  // Where you are in the film, shared with the editorial tools (fork).
+  usePlayheadMemory(player.videoRef, rememberPlace ? playheadKey(assetId, currentVersion?.id) : null, STEP_FPS, streamUrl, restorePlace);
   // The cut's own timecode (01:00:00:00...), for the time display, the scrub
   // bar and comments (lib/use-display-time). Signed-in viewers only.
   useSourceTimecode(

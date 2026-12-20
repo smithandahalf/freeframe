@@ -35,6 +35,8 @@ import { ImportAafButton } from '@/components/editorial/edit-import-controls'
 import { frameToSeconds, reelTimecode, timecode, type Optical } from '@/lib/cue-sheet'
 import { shotSeconds, useSourceBase, useVfx, type VfxList } from '@/lib/vfx'
 import { originOf, type ZoomOrigin } from '@/lib/zoom-origin'
+import { activeRows } from '@/lib/playhead'
+import { revealIn, useHandsOn } from '@/lib/scroll-follow'
 import { cn } from '@/lib/utils'
 
 type Member = { user_id: string; role: string }
@@ -108,6 +110,23 @@ export function OpticalsView({ projectId, assetId, switcher }: { projectId: stri
   const playerRef = React.useRef<MarkPlayerHandle>(null)
   const listRef = React.useRef<HTMLDivElement>(null)
   const tcOf = (t: number) => timecode(startFrames + Math.floor(t * fps + 1e-6) - offset, fps)
+
+  // The effects at the playhead (fork): every layer there, lightly lit and
+  // brought into view, without picking one or moving the playhead.
+  const [live, setLive] = React.useState<number[]>([])
+  const handsOn = useHandsOn(listRef)
+  const followLive = (t: number) => {
+    const frame = startFrames + Math.floor(t * fps + 1e-6) - offset
+    const next = activeRows(rows, frame)
+    if (next.length === live.length && next.every((x, k) => x === live[k])) return
+    setLive(next)
+    if (next.length && !handsOn())
+      requestAnimationFrame(() => revealIn(listRef.current, listRef.current?.querySelector(`[data-optical-row="${next[0]}"]`)))
+  }
+  const followRef = React.useRef(followLive)
+  React.useEffect(() => {
+    followRef.current = followLive
+  })
 
   const [focus, setFocus] = React.useState<{ a: number; b: number; key: number } | null>(null)
   const goTo = (i: number) => {
@@ -277,6 +296,7 @@ export function OpticalsView({ projectId, assetId, switcher }: { projectId: stri
             <div className="min-w-0 lg:flex-1">
               <MarkPlayer
                 ref={playerRef}
+                onTime={(t) => followRef.current(t)}
                 assetId={mediaAsset}
                 versionId={mediaVersion}
                 fps={fps}
@@ -436,7 +456,7 @@ export function OpticalsView({ projectId, assetId, switcher }: { projectId: stri
                       title="Double-click to zoom the timeline to it and play it"
                       className={cn(
                         'flex w-full cursor-pointer select-none items-start gap-3 border-b border-border px-3 py-1.5 text-left text-sm outline-none last:border-b-0 focus:outline-none focus-visible:outline-none',
-                        current === i ? 'bg-accent-muted' : 'hover:bg-bg-hover',
+                        current === i ? 'bg-accent-muted' : live.includes(i) ? 'bg-white/[0.04] hover:bg-bg-hover' : 'hover:bg-bg-hover',
                       )}
                     >
                       <span className="mt-0.5 w-8 shrink-0 text-right text-xs text-text-tertiary">{i + 1}</span>

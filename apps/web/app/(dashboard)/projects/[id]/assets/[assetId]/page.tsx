@@ -547,6 +547,8 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
         return (
           <VideoPlayer
             assetId={asset.id}
+            rememberPlace
+            restorePlace={!searchParams.get('t') && !searchParams.get('commentId')}
             comments={comments}
             className="flex-1 min-h-0"
             poster={videoPoster(currentVersion, asset.thumbnail_url, posterAfterChange)}

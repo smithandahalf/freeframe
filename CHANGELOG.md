@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Universal playhead, stage 1 (fork).** Review and the editorial tools' viewers (Cut List, Opticals, and the viewers in ADR, Transcript and Continuity) remember where you are in a film and open there, paused, as you move between them, in either direction. The place is a frame of that film's version, kept in this browser tab only (it survives a refresh; other tabs and other reviewers are untouched). A time or comment link still decides where Review opens. The Cut List reveals the edit at that frame; Opticals lightly highlights every effect and layer there and brings it into view, without selecting it or moving the playhead, and stops following while you scroll the list.
+
 ### Fixed
 
 - **Cue sheet count when filtered (fork).** The count counted every cue while the length counted only the filtered ones. With a reel or picture-change filter on, it now reads like "1 of 58 cues · 1:07 filtered · 53:34 total".

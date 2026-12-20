@@ -35,6 +35,7 @@ function Harness() {
       </button>
       <div data-testid="mark" className="mt-4 max-w-xl">
         <MarkPlayer
+          remember={false}
           ref={mark}
           assetId=""
           versionId={undefined}
