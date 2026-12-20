@@ -74,9 +74,15 @@ function Harness() {
   }, [slowCam])
   // Kept the same between renders: a new room object would reconnect
   // every camera.
+  // window.__renew() hands the room fresh credentials, as a long session
+  // does every few hours; nothing should reconnect for it.
+  const [token, setToken] = React.useState('harness')
+  React.useEffect(() => {
+    ;(window as unknown as { __renew?: () => void }).__renew = () => setToken((t) => `${t}+`)
+  }, [])
   const room = React.useMemo<LiveRoom>(
-    () => ({ token: 'harness', base: '', my_cam: `/${BASE}/cam-${me}`, ice_servers: [], can_manage: false, streams: [] }),
-    [me],
+    () => ({ token, base: '', my_cam: `/${BASE}/cam-${me}`, ice_servers: [], can_manage: false, streams: [], expires_in: 43200 }),
+    [me, token],
   )
   const streams = React.useMemo<LiveStream[]>(
     () =>

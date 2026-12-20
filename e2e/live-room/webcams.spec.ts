@@ -22,15 +22,32 @@ interface Bytes {
   senderTrack: 'video' | 'none' | 'absent'
 }
 
-// Every page a test opened. They're closed when the test ends: pages left
-// open from earlier tests kept publishing to the same camera paths, and two
-// publishers of one path take it from each other over and over.
-const opened: Page[] = []
+// Every page a test opened, so a failure can print what each one saw.
+const opened: { query: string; page: Page }[] = []
 test.beforeEach(() => {
   opened.length = 0
 })
-test.afterEach(async () => {
-  for (const page of opened) await page.context().close().catch(() => {})
+test.afterEach(async ({}, info) => {
+  // Every page closes when its test ends. Pages left open from earlier
+  // tests kept publishing to the same camera paths, and two publishers of
+  // one path take it from each other over and over.
+  const done = async () => {
+    for (const { page } of opened) await page.context().close().catch(() => {})
+  }
+  if (info.status === info.expectedStatus) return done()
+  for (const { query, page } of opened) {
+    const state = await page
+      .evaluate(() => {
+        const pcs = (window as unknown as { __pcs?: RTCPeerConnection[] }).__pcs ?? []
+        return {
+          pcs: pcs.map((p) => `${p.connectionState}/${p.getTransceivers().map((t) => `${t.direction}:${t.receiver.track?.kind}`).join(',')}`),
+          text: document.body.innerText.replace(/\s+/g, ' ').slice(0, 400),
+        }
+      })
+      .catch((e) => ({ error: String(e) }))
+    console.log(`[diag] ${new Date().toISOString()} ${query}: ${JSON.stringify(state)} bytes=${JSON.stringify(await bytes(page).catch(() => null))}`)
+  }
+  await done()
 })
 
 async function open(browser: Browser, query: string, storage: Record<string, string> = {}): Promise<Page> {
@@ -48,8 +65,9 @@ async function open(browser: Browser, query: string, storage: Record<string, str
     await route.fulfill({ response })
   })
   const page = await ctx.newPage()
+  page.on('console', (m) => console.log(`[${query}] ${m.text()}`))
   await page.goto(`/harness/live?${query}`)
-  opened.push(page)
+  opened.push({ query, page })
   return page
 }
 
@@ -313,4 +331,39 @@ test('a reconnect while the camera is off brings no picture back; turning it on 
   await a.getByRole('button', { name: 'Turn camera on' }).click()
   await expect.poll(async () => (await growth(a)).outVideo).toBeGreaterThan(0)
   await expect.poll(async () => (await growth(b)).inVideo, { message: 'b sees a again' }).toBeGreaterThan(0)
+})
+
+test('fresh credentials in a long session restart nothing', async ({ browser }) => {
+  const a = await open(browser, 'as=a')
+  await joinWithCamera(a)
+  const b = await open(browser, 'as=b&see=a')
+  await expect.poll(async () => (await growth(b)).inVideo).toBeGreaterThan(0)
+  const madeA = (await bytes(a)).made
+  const madeB = (await bytes(b)).made
+  await a.evaluate(() => (window as unknown as { __renew: () => void }).__renew())
+  await b.evaluate(() => (window as unknown as { __renew: () => void }).__renew())
+  await settle(a)
+  expect((await bytes(a)).made).toBe(madeA)
+  expect((await bytes(b)).made).toBe(madeB)
+  // Still flowing (polled: a shared CI runner can pause a stream for a
+  // moment, which isn't what this checks).
+  await expect.poll(async () => (await growth(a)).outVideo).toBeGreaterThan(0)
+  await expect.poll(async () => (await growth(b)).inVideo).toBeGreaterThan(0)
+  expect((await bytes(a)).made).toBe(madeA)
+  expect((await bytes(b)).made).toBe(madeB)
+})
+
+test('a camera that goes silent while "connected" is set up again', async ({ browser }) => {
+  const a = await open(browser, 'as=a')
+  await joinWithCamera(a)
+  const b = await open(browser, 'as=b&see=a')
+  await expect.poll(async () => (await growth(b)).inVideo).toBeGreaterThan(0)
+  const made = (await bytes(b)).made
+  // a's connection stays up but sends nothing at all (a stalled route).
+  await a.evaluate(async () => {
+    const pcs = (window as unknown as { __pcs: RTCPeerConnection[] }).__pcs.filter((p) => p.connectionState !== 'closed')
+    for (const pc of pcs) for (const s of pc.getSenders()) await s.replaceTrack(null)
+  })
+  // b's watchdog notices within about 12 s and sets up again.
+  await expect.poll(async () => (await bytes(b)).made, { timeout: 30_000, message: 'b reconnects' }).toBeGreaterThan(made)
 })

@@ -46,7 +46,11 @@ services:
 
   mediamtx:
     # The -ffmpeg build: the Data saver copy is encoded with it.
-    image: bluenviron/mediamtx:latest-ffmpeg
+    # Pin to what's running (fork): set MEDIAMTX_IMAGE in .env to the digest
+    # `sudo bash deploy/live-check.sh version` prints, e.g.
+    # bluenviron/mediamtx@sha256:…, so nothing can upgrade it unannounced.
+    # Unset, it's the tag it always was.
+    image: ${MEDIAMTX_IMAGE:-bluenviron/mediamtx:latest-ffmpeg}
     restart: unless-stopped
     volumes:
       - ./live/mediamtx.yml:/mediamtx.yml:ro

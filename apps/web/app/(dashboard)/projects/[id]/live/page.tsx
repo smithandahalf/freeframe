@@ -15,7 +15,7 @@ import { Check, Copy, Loader2, Settings2, UserPlus, X } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { LiveRoomView } from "@/components/live/live-room-view";
-import { nextStreams, type LivePerson, type LiveRoom, type LiveStream, type SelfState, type StreamsState } from "@/lib/live";
+import { nextStreams, renewAfterMs, type LivePerson, type LiveRoom, type LiveStream, type SelfState, type StreamsState } from "@/lib/live";
 import { FeedControl } from "@/components/live/feed-control";
 import type { Project } from "@/types";
 
@@ -198,12 +198,19 @@ export default function LiveRoomPage() {
   const { id: projectId } = useParams<{ id: string }>();
   useTrackerCrumbs(projectId); // Projects › {project} › Live (fork)
   const { data: project } = useSWR<Project>(`/projects/${projectId}`, (k: string) => api.get<Project>(k));
-  // The token lasts 12 hours; no refetch on focus so a tab switch doesn't
-  // tear down every connection for a fresh one.
-  const { data: room, error } = useSWR<LiveRoom>(
+  // The token lasts 12 hours (less when the relay credentials run out
+  // sooner). Fetched again at 80% of that, or when a connection is refused;
+  // the room swaps the new one in without restarting anything. No refetch
+  // on focus or reconnect: nothing needs it.
+  const { data: room, error, mutate: renewRoom } = useSWR<LiveRoom>(
     `/projects/${projectId}/live`,
     (k: string) => api.get<LiveRoom>(k),
-    { revalidateOnFocus: false, revalidateOnReconnect: false },
+    {
+      revalidateOnFocus: false,
+      revalidateOnReconnect: false,
+      refreshInterval: (latest) => renewAfterMs(latest?.expires_in),
+      dedupingInterval: 30_000,
+    },
   );
   // Each poll also tells the room I'm here, and how my camera and watching
   // are doing (presence; see the API's live router).
@@ -245,6 +252,7 @@ export default function LiveRoomPage() {
       onSelfState={(s) => {
         self.current = s;
       }}
+      onRenew={() => void renewRoom()}
       title={project?.name ?? "Project"}
       backHref={`/projects/${projectId}`}
       actions={

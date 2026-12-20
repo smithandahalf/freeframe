@@ -74,3 +74,44 @@ def test_camera_picture_state_is_carried_and_normalised():
         live._touch_presence(PID, "u3", "Old browser", False, "live", "live")
         people = {p["name"]: p["video"] for p in live._people(PID)}
     assert people == {"Mike": "off", "Kate": "on", "Old browser": "on"}
+
+
+# ── Credentials renewal (fork) ────────────────────────────────────────────
+
+
+def test_credentials_last_the_token_or_less_when_relay_runs_out_sooner():
+    r = FakeRedis()
+    r.ttl = lambda key: 3600  # an hour left of the 20-hour cache
+    with patch.object(live, "get_redis", return_value=r), patch.object(
+        live.settings, "cloudflare_turn_key_id", "k"
+    ), patch.object(live.settings, "cloudflare_turn_api_token", "t"):
+        assert live._expires_in() == 3600 + 4 * 3600
+    with patch.object(live.settings, "cloudflare_turn_key_id", ""):
+        assert live._expires_in() == live.ROOM_TOKEN_SECONDS
+
+
+def test_a_guest_renews_as_the_same_guest():
+    import jwt
+
+    r = FakeRedis()
+    old = live._sign({"sub": str(uuid.uuid4()), "pid": str(PID), "kind": "guest", "gid": "abc", "ver": 0}, 60)
+    with patch.object(live, "_require_enabled"), patch.object(
+        live, "_valid_invite", return_value=(PID, object())
+    ), patch.object(live, "get_redis", return_value=r), patch.object(live, "_ice_servers", return_value=[]), patch.object(
+        live, "_expires_in", return_value=100
+    ):
+        out = live.live_guest_renew(live._GuestRenew(token=old), db=None)
+    claims = jwt.decode(out["token"], live.settings.jwt_secret, algorithms=["HS256"], audience=live.AUDIENCE)
+    assert claims["gid"] == "abc" and claims["kind"] == "guest" and claims["pid"] == str(PID)
+    assert claims["exp"] - claims["iat"] == live.ROOM_TOKEN_SECONDS
+    assert out["expires_in"] == 100
+
+
+def test_a_guest_whose_link_was_turned_off_cannot_renew():
+    import pytest
+    from fastapi import HTTPException
+
+    with patch.object(live, "_require_enabled"), patch.object(live, "_valid_invite", return_value=None):
+        with pytest.raises(HTTPException) as e:
+            live.live_guest_renew(live._GuestRenew(token="x"), db=None)
+    assert e.value.status_code == 403
