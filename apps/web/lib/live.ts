@@ -1,3 +1,4 @@
+import type { Health, RoomUpload } from './live-health'
 /**
  * Live Room (fork): the WHIP/WHEP side of WebRTC, by hand.
  *
@@ -26,6 +27,11 @@ export interface LivePerson {
    *  or audio only, so others show their name instead of a frozen frame.
    *  Absent from older browsers: on. */
   video?: 'on' | 'off'
+  /** How their connection is doing (Room Health; fork): their most
+   *  recent window's numbers. */
+  health?: Health
+  /** How many windows or devices they're watching from, when more than one. */
+  sessions?: number
   /** What a project member has set for this person's program feed (fork):
    *  a fixed quality, and/or relaying through Cloudflare. Absent: their choice. */
   set?: FeedSet | null
@@ -42,6 +48,43 @@ export interface SelfState {
   cam: LivePerson['cam']
   watch: LivePerson['watch']
   video?: 'on' | 'off'
+  /** Room Health numbers for the next poll (fork). */
+  health?: Health
+  /** Auto would step up (asks the room): the program, or my webcam, to
+   *  `level`, costing `kbps` more per viewer. */
+  want?: UpgradeAsk
+}
+
+export interface UpgradeAsk {
+  kind: 'program' | 'camera'
+  level: number
+  kbps: number
+}
+
+/** The member poll's query: presence, Room Health and an upgrade ask. */
+export function pollQuery(self: SelfState): string {
+  const q = new URLSearchParams({ cam: self.cam, watch: self.watch, video: self.video ?? 'on', device: DEVICE_ID })
+  const h = self.health ?? {}
+  for (const [k, v] of Object.entries(h)) {
+    if (v === undefined || v === null) continue
+    q.set(k, typeof v === 'boolean' ? (v ? '1' : '0') : String(v))
+  }
+  if (self.want) {
+    q.set(`want_${self.want.kind}`, String(self.want.kbps))
+    q.set(`want_${self.want.kind}_level`, String(self.want.level))
+  }
+  return q.toString()
+}
+
+/** What a poll answers besides the streams (fork). */
+export interface PollExtras {
+  /** Who sends my camera: this window, another of mine, or nobody. */
+  publisher?: 'mine' | 'elsewhere' | 'none'
+  room?: RoomUpload
+  /** The answer to my ask: for that kind and level only. */
+  upgrade?: { kind: UpgradeAsk['kind']; level: number; status: 'granted' | 'wait'; expires_in?: number }
+  /** When the window that now holds my camera took it (server ms). */
+  publisher_since?: number
 }
 
 export interface LiveRoom {
@@ -67,10 +110,27 @@ export function renewAfterMs(expiresIn: number | undefined): number {
 
 /** A guest's token also goes in the URL, where MediaMTX's session list shows
  * it, so revoking guest links can drop guests who are already watching. */
+/**
+ * This page load (fork): one window or device. A person can watch from as
+ * many as they like; only the one holding their camera may send it (the
+ * server names it by this). A new id per load, so a duplicated tab is a
+ * different window, and a reload lets go of the camera on the way out.
+ */
+export const DEVICE_ID: string =
+  typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `d-${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`
+
 function sessionUrl(path: string, verb: 'whip' | 'whep', token: string, inQuery: boolean): string {
-  const url = `${window.location.origin}${path}/${verb}`
-  return inQuery ? `${url}?token=${encodeURIComponent(token)}` : url
+  const url = new URL(`${window.location.origin}${path}/${verb}`)
+  if (inQuery) url.searchParams.set('token', token)
+  // Sending a camera says which window it's from (one sender per person).
+  if (verb === 'whip') url.searchParams.set('device', DEVICE_ID)
+  return url.toString()
 }
+
+/** Every connection this page has open, for Room Health's totals. */
+export const openSessions = new Set<{ pc: RTCPeerConnection; kind: 'watch' | 'publish'; path: string }>()
 
 export interface LiveSession {
   pc: RTCPeerConnection
@@ -419,9 +479,15 @@ export async function watch(
     } finally {
       release()
     }
+    const entry = { pc, kind: 'watch' as const, path }
+    openSessions.add(entry)
+    const close = closer(pc, session, token)
     return {
       pc,
-      close: closer(pc, session, token),
+      close: () => {
+        openSessions.delete(entry)
+        close()
+      },
       setBuffer: (ms: number) => setBuffer(receivers, ms),
     }
   } catch (err) {
@@ -462,7 +528,16 @@ export async function publish(
     } finally {
       release()
     }
-    return { pc, close: closer(pc, session, token) }
+    const entry = { pc, kind: 'publish' as const, path }
+    openSessions.add(entry)
+    const close = closer(pc, session, token)
+    return {
+      pc,
+      close: () => {
+        openSessions.delete(entry)
+        close()
+      },
+    }
   } catch (err) {
     release?.()
     pc.close()
