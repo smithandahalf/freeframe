@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { describePerson, extraForUp, kbps, routeOf } from '../live-health'
+import { describePerson, extraForUp, kbps, roomAllowsUp, roomChecks, routeOf, type RoomChecks } from '../live-health'
+import { autoStep, PROGRAM_AUTO, startAuto } from '../live-auto'
+import type { PollExtras } from '../live'
 
 const report = (entries: Record<string, unknown>[]) => new Map(entries.map((e) => [String(e.id), e])) as unknown as RTCStatsReport
 
@@ -56,5 +58,58 @@ describe('Room Health', () => {
     const base = { id: 'x', name: 'X', guest: false, cam: 'off' as const, watch: 'live' as const }
     expect(describePerson({ ...base, health: { level: 1, down: 1600, loss: 2, lan: false } })).toBe('Data saver · 1.6 Mbps in · 2.0% lost · internet')
     expect(describePerson(base)).toBe('no numbers yet')
+  })
+})
+
+describe('the room check before stepping up (Room Health)', () => {
+  const answered = { room: { upload_kbps: 0, budget_kbps: 20_000, reserved_kbps: 0, remote: 0, reporting: 0 } } as unknown as PollExtras
+  const older = { publisher: undefined } as PollExtras
+
+  it('no answer yet, a late answer and a failed poll are not an older server', () => {
+    expect(roomChecks('unknown', undefined)).toBe('unknown')
+    expect(roomChecks('unknown', null)).toBe('unknown')
+    expect(roomAllowsUp('unknown', false)).toBe(false)
+    // Even a stale go-ahead can't apply before the server's known.
+    expect(roomAllowsUp('unknown', true)).toBe(false)
+  })
+
+  it('an answer without the room is an older server; with it, the room decides', () => {
+    expect(roomChecks('unknown', older)).toBe('legacy')
+    expect(roomAllowsUp('legacy', false)).toBe(true)
+    expect(roomChecks('unknown', answered)).toBe('yes')
+    expect(roomAllowsUp('yes', false)).toBe(false)
+    expect(roomAllowsUp('yes', true)).toBe(true)
+  })
+
+  it('once the room has answered, a failed or odd poll later never opens the gate', () => {
+    expect(roomChecks('yes', undefined)).toBe('yes')
+    expect(roomChecks('yes', older)).toBe('yes')
+  })
+
+  it('two people joining together, their first polls late then failing: both hold the starting quality', () => {
+    const t0 = 1_000_000
+    const people = [startAuto(1, 2, t0, PROGRAM_AUTO, () => 0, 0), startAuto(1, 2, t0, PROGRAM_AUTO, () => 0.99, 0)]
+    let checks: RoomChecks[] = ['unknown', 'unknown']
+    const polls: (PollExtras | undefined)[] = [undefined, undefined]
+    let s = people
+    // Five minutes of calm, every second; nobody's poll ever answers.
+    for (let t = t0; t <= t0 + 300_000; t += 1000) {
+      checks = checks.map((c, i) => roomChecks(c, polls[i]))
+      s = s.map((p, i) => autoStep(p, { strained: false, roomForUp: roomAllowsUp(checks[i], false) }, t, PROGRAM_AUTO))
+    }
+    expect(s.map((p) => p.level)).toEqual([1, 1])
+    // The polls answer: the room says yes to one, wait to the other.
+    checks = checks.map((c) => roomChecks(c, answered))
+    const t1 = t0 + 301_000
+    s = s.map((p, i) => autoStep(p, { strained: false, roomForUp: roomAllowsUp(checks[i], i === 0) }, t1, PROGRAM_AUTO))
+    expect(s.map((p) => p.level)).toEqual([0, 1])
+  })
+
+  it('on a server known to be older, Auto comes up on its own as before', () => {
+    const t0 = 1_000_000
+    let p = startAuto(1, 2, t0, PROGRAM_AUTO, () => 0, 0)
+    const checks = roomChecks('unknown', older)
+    for (let t = t0; t <= t0 + 10_000; t += 1000) p = autoStep(p, { strained: false, roomForUp: roomAllowsUp(checks, false) }, t, PROGRAM_AUTO)
+    expect(p.level).toBe(0)
   })
 })

@@ -2,7 +2,7 @@
  * Room Health (fork): what this page tells the room about its connections
  * with each poll, and how it reads them.
  */
-import type { LivePerson } from './live'
+import type { LivePerson, PollExtras } from './live'
 
 /** One page's numbers, as sent with each poll (the server sanitises them). */
 export interface Health {
@@ -97,4 +97,25 @@ export function describePerson(p: LivePerson & { health?: Health }): string {
   if (h.loss !== undefined && h.loss >= 0.5) parts.push(`${h.loss.toFixed(1)}% lost`)
   parts.push(h.relay ? 'via relay' : h.lan ? 'home network' : h.lan === false ? 'internet' : 'network unknown')
   return parts.join(' · ')
+}
+
+/**
+ * Whether the server takes part in upgrades (fork): 'yes' once a poll has
+ * answered with the room's upload; 'legacy' once a poll has answered without
+ * it (an older server, which leaves stepping up to Auto alone); 'unknown'
+ * until a poll has answered at all. A poll that is late or fails tells
+ * nothing, so it stays as it was: no answer is never taken for an older
+ * server. Once a server has answered with the room it stays 'yes'.
+ */
+export type RoomChecks = 'unknown' | 'yes' | 'legacy'
+
+export function roomChecks(prev: RoomChecks, poll: PollExtras | null | undefined): RoomChecks {
+  if (prev === 'yes' || !poll) return prev
+  return poll.room ? 'yes' : 'legacy'
+}
+
+/** May Auto step up? Only with the room's go-ahead, or on a server known to
+ *  be older; never while it's not yet known (the starting quality holds). */
+export function roomAllowsUp(checks: RoomChecks, granted: boolean): boolean {
+  return checks === 'legacy' || (checks === 'yes' && granted)
 }

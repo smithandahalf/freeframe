@@ -46,7 +46,7 @@ import {
 } from "@/lib/live-camera";
 import { CameraController, replaceMic } from "@/lib/live-camera-control";
 import { autoActivated, autoExpire, autoInterrupted, autoStep, autoWantsUp, CAMERA_AUTO, PROGRAM_AUTO, startAuto, type AutoState } from "@/lib/live-auto";
-import { describePerson, extraForUp, kbps, LEVEL_NAME, routeOf, type Health } from "@/lib/live-health";
+import { describePerson, extraForUp, kbps, LEVEL_NAME, roomAllowsUp, roomChecks, routeOf, type Health, type RoomChecks } from "@/lib/live-health";
 import { CAMERA_FLOW, flowStep, PROGRAM_FLOW, startFlow, STALL_REASON, type FlowSample } from "@/lib/live-watchdog";
 import { bufferCounters, intervalBufferMs, type BufferCounters } from "@/lib/live-stats";
 import { steadyNow } from "@/lib/live-steady";
@@ -779,8 +779,12 @@ export function LiveRoomView({
   const lastLoss = React.useRef<number | null>(null);
   const steadySince = React.useRef<number | null>(null);
   const upgradeNow = poll?.upgrade;
+  // Whether the server answers upgrades: unknown until a poll has answered
+  // (a late or failed first poll is not an older server).
+  const checksRef = React.useRef<RoomChecks>("unknown");
   React.useEffect(() => {
     pollRef.current = poll;
+    checksRef.current = roomChecks(checksRef.current, poll);
   });
   React.useEffect(() => {
     if (!upgradeNow) return;
@@ -867,11 +871,12 @@ export function LiveRoomView({
       steadySince.current = clean ? (steadySince.current ?? Date.now()) : null;
       const at = Date.now();
       // Up only on the room's say-so (Room Health): one person at a time,
-      // and only with room under the home upload. A server that doesn't
-      // answer upgrades (older) leaves it to Auto alone.
-      const noRoomCheck = pollRef.current?.room === undefined;
+      // and only with room under the home upload. A server known to be
+      // older leaves it to Auto alone; until the server has answered, the
+      // starting quality holds.
+      const checks = checksRef.current;
       setAuto((cur) =>
-        autoStep(cur, { strained, roomForUp: noRoomCheck || granted("program", cur.level - 1, at) }, at, PROGRAM_AUTO),
+        autoStep(cur, { strained, roomForUp: roomAllowsUp(checks, granted("program", cur.level - 1, at)) }, at, PROGRAM_AUTO),
       );
     },
     [effectiveQuality],
@@ -1459,7 +1464,7 @@ export function LiveRoomView({
       setCamAuto((cur) => {
         // Up only on positive evidence of room for the level above.
         const above = CAMERA_PROFILES[AUTO_LADDER[Math.max(0, cur.level - 1)]].video;
-        const roomSays = pollRef.current?.room === undefined || granted("camera", cur.level - 1, at);
+        const roomSays = roomAllowsUp(checksRef.current, granted("camera", cur.level - 1, at));
         return autoStep(cur, { strained, roomForUp: roomSays && !!above && roomForUp(sample, above.maxBitrate) }, at, CAMERA_AUTO);
       });
     }, 1000);
