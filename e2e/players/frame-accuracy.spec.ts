@@ -1,0 +1,412 @@
+import { expect, test, type Page } from '@playwright/test'
+
+/**
+ * Frame-accurate playback (fork, #386), in WebKit (Safari, the Review Mac
+ * app) and Chromium, through the players' own hook on frame-numbered
+ * ladders at every rate. Every check reads the picture itself: each frame
+ * shows its own number in 12 bands, read off a canvas. A correct
+ * `currentTime` alone passes nothing.
+ *
+ * A read waits for the picture to settle, then asserts it once: the test
+ * never seeks again to put a picture right. How long the right frame took to
+ * appear, and whether a wrong one was seen on the way, is logged (PLAYBACK
+ * lines) for the before/after measurements.
+ */
+
+type Rate = { key: string; num: number; den: number; seg: number; frames: number }
+const RATES: Rate[] = [
+  { key: '24', num: 24, den: 1, seg: 48, frames: 288 },
+  { key: '23976', num: 24000, den: 1001, seg: 48, frames: 287 },
+  { key: '25', num: 25, den: 1, seg: 50, frames: 300 },
+  { key: '2997', num: 30000, den: 1001, seg: 60, frames: 359 },
+  { key: '30', num: 30, den: 1, seg: 60, frames: 360 },
+  { key: '5994', num: 60000, den: 1001, seg: 120, frames: 719 },
+  { key: '60', num: 60, den: 1, seg: 120, frames: 720 },
+]
+const rate = (key: string) => RATES.find((r) => r.key === key)!
+/** The middle of frame f: where the players aim a seek. */
+const mid = (r: Rate, f: number) => ((f + 0.5) * r.den) / r.num
+
+const ENGINE = process.env.PLAYBACK_ENGINE === 'previous' ? 'previous' : 'current'
+
+async function open(page: Page, r: Rate, opts: { start?: number; panes?: number; steady?: boolean } = {}) {
+  if (ENGINE === 'previous') {
+    await page.addInitScript(() => window.localStorage.setItem('ff-playback-engine', 'previous'))
+  }
+  const q = new URLSearchParams({ rate: r.key })
+  if (opts.start !== undefined) q.set('start', String(opts.start))
+  if (opts.panes) q.set('panes', String(opts.panes))
+  if (opts.steady) q.set('steady', '1')
+  const t0 = Date.now()
+  await page.goto(`/harness/playback?${q}`)
+  // The first frame on screen: the picture readable at all (not black).
+  const first = await page.evaluate(() => {
+    const started = performance.now()
+    return new Promise<{ ms: number; engine: string }>((resolve) => {
+      const tick = () => {
+        const v = document.querySelector<HTMLVideoElement>('[data-testid="video-0"]')
+        if (v && v.readyState >= 2 && !v.seeking) {
+          resolve({ ms: performance.now() - started, engine: v.dataset.engine ?? '?' })
+          return
+        }
+        requestAnimationFrame(tick)
+      }
+      tick()
+    })
+  })
+  return { engine: first.engine, firstFrameMs: Date.now() - t0 }
+}
+
+/**
+ * Reads pane i's picture every animation frame until it shows `want` and
+ * has stopped changing, or 8 s pass. Returns the last frame read, the time
+ * from the start to the right frame, and any other frames seen on the way.
+ */
+async function settle(page: Page, want: number | null, pane = 0) {
+  return page.evaluate(
+    ({ want, pane }) => {
+      const v = document.querySelector<HTMLVideoElement>(`[data-testid="video-${pane}"]`)!
+      const c = document.createElement('canvas')
+      c.width = 384
+      c.height = 64
+      const g = c.getContext('2d', { willReadFrequently: true })!
+      const read = () => {
+        g.drawImage(v, 0, 0, 384, 64)
+        const px = g.getImageData(0, 24, 384, 1).data
+        let n = 0
+        for (let b = 0; b < 12; b++) if (px[Math.floor(((b + 0.5) * 384) / 12) * 4] > 128) n |= 1 << b
+        return n
+      }
+      const started = performance.now()
+      const seen: number[] = []
+      let rightAt: number | null = null
+      let last = -1
+      let stable = 0
+      return new Promise<{ shown: number; ms: number | null; seen: number[]; time: number; paused: boolean }>((resolve) => {
+        const tick = () => {
+          const shown = v.readyState >= 2 ? read() : -1
+          if (shown !== last) {
+            stable = 0
+            if (shown >= 0 && !seen.includes(shown)) seen.push(shown)
+          } else stable++
+          last = shown
+          if (want !== null && shown === want && rightAt === null) rightAt = performance.now() - started
+          const done = !v.seeking && stable >= 6 && (want === null || shown === want)
+          if (done || performance.now() - started > 8000) {
+            resolve({ shown, ms: rightAt, seen: seen.filter((f) => f !== want), time: v.currentTime, paused: v.paused })
+            return
+          }
+          requestAnimationFrame(tick)
+        }
+        tick()
+      })
+    },
+    { want, pane },
+  )
+}
+
+const pb = (page: Page, pane: number, call: string, ...args: unknown[]) =>
+  page.evaluate(
+    ({ pane, call, args }) => {
+      const api = (window as unknown as { __pb: Record<string, (...a: unknown[]) => void>[] }).__pb[pane]
+      api[call](...args)
+    },
+    { pane, call, args },
+  )
+
+async function seekTo(page: Page, r: Rate, f: number, pane = 0) {
+  await pb(page, pane, 'seek', mid(r, f))
+  return settle(page, f, pane)
+}
+
+async function ready(page: Page, pane = 0) {
+  await expect
+    .poll(() => page.evaluate((i) => {
+      const v = document.querySelector<HTMLVideoElement>(`[data-testid="video-${i}"]`)
+      return !!v && v.readyState >= 2 && Number.isFinite(v.duration) && v.duration > 0
+    }, pane), { timeout: 20_000 })
+    .toBe(true)
+}
+
+function log(browser: string, label: string, rows: string[]) {
+  console.log(`PLAYBACK [${browser}] [${ENGINE}] ${label}\n  ${rows.join('\n  ')}`)
+}
+
+// ── Seeks, at every rate ───────────────────────────────────────────────────
+
+for (const r of RATES) {
+  test(`${r.key}: restored playhead, back into an unbuffered segment, boundaries, first and last`, async ({ page, browserName }) => {
+    const S = r.seg
+    const start = S + Math.floor(S / 2)
+    const opened = await open(page, r, { start })
+    await ready(page)
+    const rows: string[] = [`engine ${opened.engine}, first frame ${opened.firstFrameMs} ms`]
+    const restored = await settle(page, start)
+    rows.push(`restored want ${start} shown ${restored.shown} after ${restored.ms?.toFixed(0)} ms`)
+    const wrong: string[] = []
+    if (restored.shown !== start) wrong.push(`restored: want ${start} shown ${restored.shown}`)
+    // Back across the boundary into segment 1 (not buffered), then forward
+    // over it, the first frame, a far jump, an immediate step back across a
+    // boundary, and the last frame.
+    const targets = [S - 2, S - 1, S, S + 1, 0, 5 * S + 1, 5 * S, 5 * S - 1, 4 * S - 1, r.frames - 1, 3]
+    for (const f of targets) {
+      const got = await seekTo(page, r, f)
+      rows.push(`${got.shown === f ? 'ok   ' : 'WRONG'} want ${f} shown ${got.shown} in ${got.ms === null ? '-' : got.ms.toFixed(0)} ms${got.seen.length ? ` (also saw ${got.seen.join(',')})` : ''}`)
+      if (got.shown !== f) wrong.push(`want ${f} shown ${got.shown}`)
+    }
+    log(browserName, `seeks ${r.key}`, rows)
+    expect(wrong, rows.join('\n')).toEqual([])
+  })
+}
+
+// ── Stepping back frame by frame across boundaries ─────────────────────────
+
+for (const key of ['24', '23976', '25', '5994']) {
+  test(`${key}: far jump, then frame steps back across two boundaries`, async ({ page, browserName }) => {
+    const r = rate(key)
+    await open(page, r)
+    await ready(page)
+    const rows: string[] = []
+    const wrong: string[] = []
+    // Straight to near the end, then step back over the segment boundary
+    // below it and the one below that: neither buffered.
+    let f = 5 * r.seg + 2
+    let got = await seekTo(page, r, f)
+    if (got.shown !== f) wrong.push(`jump want ${f} shown ${got.shown}`)
+    for (let i = 0; i < r.seg + 6; i++) {
+      f--
+      // A step is made as the transport makes it: the next seek as soon as
+      // the last one has been asked for (no waiting for the picture).
+      await pb(page, 0, 'seek', mid(r, f))
+      if (f % r.seg === r.seg - 1 || f % r.seg === 0 || f % r.seg === r.seg - 2) {
+        got = await settle(page, f)
+        rows.push(`${got.shown === f ? 'ok   ' : 'WRONG'} step to ${f} shown ${got.shown} in ${got.ms?.toFixed(0) ?? '-'} ms`)
+        if (got.shown !== f) wrong.push(`step want ${f} shown ${got.shown}`)
+      }
+    }
+    got = await settle(page, f)
+    if (got.shown !== f) wrong.push(`end want ${f} shown ${got.shown}`)
+    log(browserName, `steps ${key}`, rows)
+    expect(wrong, rows.join('\n')).toEqual([])
+  })
+}
+
+// ── Rapid scrubbing ────────────────────────────────────────────────────────
+
+for (const key of ['24', '23976', '2997', '60']) {
+  test(`${key}: rapid scrub both ways lands on the last frame asked for`, async ({ page, browserName }) => {
+    const r = rate(key)
+    await open(page, r, { start: 2 * r.seg + 5 })
+    await ready(page)
+    const rows: string[] = []
+    const wrong: string[] = []
+    for (const [from, to] of [[2 * r.seg + 5, 5 * r.seg + 9], [5 * r.seg + 9, r.seg - 3], [r.seg - 3, 3 * r.seg - 1]]) {
+      // A drag: a seek every animation frame, as the progress bar sends them.
+      const t0 = Date.now()
+      await page.evaluate(
+        ({ from, to, num, den }) =>
+          new Promise<void>((resolve) => {
+            const api = (window as unknown as { __pb: { seek: (t: number) => void }[] }).__pb[0]
+            const steps = 30
+            let i = 0
+            const tick = () => {
+              const f = Math.round(from + ((to - from) * i) / steps)
+              api.seek(((f + 0.5) * den) / num)
+              if (++i > steps) return resolve()
+              requestAnimationFrame(tick)
+            }
+            tick()
+          }),
+        { from, to, num: r.num, den: r.den },
+      )
+      const got = await settle(page, to)
+      rows.push(`${got.shown === to ? 'ok   ' : 'WRONG'} scrub ${from}→${to} shown ${got.shown}, ${got.ms?.toFixed(0) ?? '-'} ms after release (drag ${Date.now() - t0} ms)`)
+      if (got.shown !== to) wrong.push(`scrub to ${to} shown ${got.shown}`)
+    }
+    log(browserName, `scrub ${key}`, rows)
+    expect(wrong, rows.join('\n')).toEqual([])
+  })
+}
+
+// ── Playing ────────────────────────────────────────────────────────────────
+
+for (const key of ['24', '25', '5994']) {
+  test(`${key}: seeking while playing, then pausing, shows the paused frame`, async ({ page, browserName }) => {
+    const r = rate(key)
+    await open(page, r, { start: 2 * r.seg + 10 })
+    await ready(page)
+    const rows: string[] = []
+    const wrong: string[] = []
+    await pb(page, 0, 'play')
+    await expect.poll(() => page.evaluate(() => !document.querySelector<HTMLVideoElement>('[data-testid="video-0"]')!.paused)).toBe(true)
+    // Back into the unbuffered segment while playing; play on a little.
+    await pb(page, 0, 'seek', mid(r, r.seg - 3))
+    await page.waitForTimeout(600)
+    await pb(page, 0, 'pause')
+    const paused = await settle(page, null)
+    const want = Math.floor((paused.time * r.num) / r.den + 1e-6)
+    rows.push(`paused at ${paused.time.toFixed(4)} (frame ${want}) shown ${paused.shown}`)
+    if (paused.shown !== want) wrong.push(`paused: time says ${want}, picture ${paused.shown}`)
+    if (paused.shown < r.seg - 3) wrong.push(`played backwards? ${paused.shown}`)
+    // Then a paused seek and a play from there.
+    const got = await seekTo(page, r, 4 * r.seg - 1)
+    if (got.shown !== 4 * r.seg - 1) wrong.push(`paused seek shown ${got.shown}`)
+    log(browserName, `playing ${key}`, rows)
+    expect(wrong, rows.join('\n')).toEqual([])
+  })
+}
+
+// ── Quality ────────────────────────────────────────────────────────────────
+
+for (const key of ['24', '25']) {
+  test(`${key}: switching quality keeps the frame, play state, rate and volume`, async ({ page, browserName }) => {
+    const r = rate(key)
+    await open(page, r, { start: r.seg + 7 })
+    await ready(page)
+    const rows: string[] = []
+    const wrong: string[] = []
+    const state = () => page.evaluate(() => {
+      const s = (window as unknown as { __pbState: Record<string, unknown>[] }).__pbState[0]
+      const v = document.querySelector<HTMLVideoElement>('[data-testid="video-0"]')!
+      return { ...s, paused: v.paused, rate: v.playbackRate, volume: v.volume, muted: v.muted, time: v.currentTime, w: v.videoWidth, h: v.videoHeight }
+    }) as Promise<{ qualityLevels: { label: string }[]; currentQuality: number; selectedQuality: number; paused: boolean; rate: number; volume: number; muted: boolean; time: number; w: number; h: number }>
+    await expect.poll(async () => (await state()).qualityLevels.length).toBe(2)
+    const s0 = await state()
+    rows.push(`levels ${s0.qualityLevels.map((l) => l.label).join(', ')}; auto showing ${s0.currentQuality}`)
+    // An Auto resolution is either right or not shown.
+    if (s0.currentQuality !== -1) {
+      const expectH = s0.currentQuality === 0 ? 64 : 32
+      if (s0.h !== expectH) wrong.push(`auto says ${s0.currentQuality} but picture is ${s0.w}x${s0.h}`)
+    }
+    // Paused: the frame stays.
+    const f = r.seg + 3
+    let got = await seekTo(page, r, f)
+    if (got.shown !== f) wrong.push(`before switch shown ${got.shown}`)
+    await page.evaluate(() => {
+      const v = document.querySelector<HTMLVideoElement>('[data-testid="video-0"]')!
+      v.volume = 0.4
+    })
+    await pb(page, 0, 'setPlaybackRate', 1.5)
+    await pb(page, 0, 'setQuality', 1)
+    got = await settle(page, f)
+    let s = await state()
+    rows.push(`low, paused: shown ${got.shown} in ${got.ms?.toFixed(0) ?? '-'} ms, ${s.w}x${s.h}, paused ${s.paused}, rate ${s.rate}, volume ${s.volume}, muted ${s.muted}, selected ${s.selectedQuality}, showing ${s.currentQuality}`)
+    if (got.shown !== f) wrong.push(`after switch to low shown ${got.shown}`)
+    if (!s.paused) wrong.push('started playing after a paused switch')
+    if (s.rate !== 1.5) wrong.push(`rate ${s.rate}`)
+    if (Math.abs(s.volume - 0.4) > 1e-6 || !s.muted) wrong.push(`volume ${s.volume} muted ${s.muted}`)
+    if (s.selectedQuality !== 1) wrong.push(`selected ${s.selectedQuality}`)
+    await expect.poll(async () => (await state()).h, { timeout: 10_000 }).toBe(32)
+    // Back to Auto, then a switch while playing.
+    await pb(page, 0, 'setQuality', -1)
+    got = await settle(page, f)
+    if (got.shown !== f) wrong.push(`after back to auto shown ${got.shown}`)
+    await pb(page, 0, 'play')
+    await page.waitForTimeout(400)
+    await pb(page, 0, 'setQuality', 0)
+    await expect.poll(async () => (await state()).paused, { timeout: 10_000 }).toBe(false)
+    await page.waitForTimeout(400)
+    await pb(page, 0, 'pause')
+    const p = await settle(page, null)
+    s = await state()
+    const want = Math.floor((p.time * r.num) / r.den + 1e-6)
+    rows.push(`switched while playing: playing on, paused at frame ${want} shown ${p.shown}, rate ${s.rate}`)
+    if (p.shown !== want) wrong.push(`after playing switch: time says ${want}, picture ${p.shown}`)
+    if (want <= f) wrong.push(`didn't play on from ${f} (at ${want})`)
+    if (s.rate !== 1.5) wrong.push(`rate after playing switch ${s.rate}`)
+    log(browserName, `quality ${key}`, rows)
+    expect(wrong, rows.join('\n')).toEqual([])
+  })
+}
+
+// ── Compare: two panes on one time ─────────────────────────────────────────
+
+test('24: Compare panes land on the same frame', async ({ page, browserName }) => {
+  const r = rate('24')
+  await open(page, r, { panes: 2, start: r.seg + 20 })
+  await ready(page, 0)
+  await ready(page, 1)
+  const rows: string[] = []
+  const wrong: string[] = []
+  for (const f of [r.seg - 1, 4 * r.seg + 2, 4 * r.seg - 1, 10]) {
+    await pb(page, 0, 'seek', mid(r, f))
+    await pb(page, 1, 'seek', mid(r, f))
+    const a = await settle(page, f, 0)
+    const b = await settle(page, f, 1)
+    rows.push(`want ${f}: left ${a.shown}, right ${b.shown}`)
+    if (a.shown !== f || b.shown !== f) wrong.push(`want ${f}: ${a.shown} / ${b.shown}`)
+  }
+  log(browserName, 'compare 24', rows)
+  expect(wrong, rows.join('\n')).toEqual([])
+})
+
+// ── Quick Look (steady) ────────────────────────────────────────────────────
+
+test('24: Quick Look opens on its frame and seeks back correctly', async ({ page, browserName }) => {
+  const r = rate('24')
+  await open(page, r, { steady: true, start: 3 * r.seg + 4 })
+  await ready(page)
+  const rows: string[] = []
+  const wrong: string[] = []
+  const first = await settle(page, 3 * r.seg + 4)
+  if (first.shown !== 3 * r.seg + 4) wrong.push(`opened on ${first.shown}`)
+  // Never black and never a garbled (green) frame: a read of a frame number
+  // in range is a clean picture.
+  for (const f of [3 * r.seg - 1, 2 * r.seg - 2, 3 * r.seg + 4]) {
+    const got = await seekTo(page, r, f)
+    rows.push(`want ${f} shown ${got.shown}`)
+    if (got.shown !== f) wrong.push(`want ${f} shown ${got.shown}`)
+  }
+  log(browserName, 'quick look 24', rows)
+  expect(wrong, rows.join('\n')).toEqual([])
+})
+
+// ── Measurements: loading, requests, memory ────────────────────────────────
+
+test('24: measurements (first frame, restored start, requests, open/close)', async ({ page, browserName }) => {
+  const r = rate('24')
+  const requests: string[] = []
+  page.on('request', (q) => {
+    const u = new URL(q.url())
+    if (u.pathname.includes('/harness/ladder/')) requests.push(u.pathname.replace('/harness/ladder/r24/', ''))
+  })
+  const fresh = await open(page, r)
+  await ready(page)
+  const atStart = await settle(page, 0)
+  const restored = await (async () => {
+    const t0 = Date.now()
+    await page.goto(`/harness/playback?rate=24&start=${4 * r.seg + 3}`)
+    const got = await settle(page, 4 * r.seg + 3)
+    return { ms: Date.now() - t0, shown: got.shown }
+  })()
+  const segs = requests.filter((u) => u.endsWith('.m4s'))
+  const dupes = segs.filter((u, i) => segs.indexOf(u) !== i)
+  // A scrub across the film: what it costs in segments.
+  requests.length = 0
+  await ready(page)
+  for (const f of [10, 2 * r.seg, 5 * r.seg + 1, r.seg - 1]) await seekTo(page, r, f)
+  const scrubSegs = requests.filter((u) => u.endsWith('.m4s'))
+  // Open and close ten times.
+  const heap = () => page.evaluate(() => (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize ?? null)
+  const before = await heap()
+  for (let i = 0; i < 10; i++) {
+    await page.evaluate(() => (window as unknown as { __pbMount: (on: boolean) => void }).__pbMount(false))
+    await page.evaluate(() => (window as unknown as { __pbMount: (on: boolean) => void }).__pbMount(true))
+    await ready(page)
+  }
+  await page.evaluate(() => (window as unknown as { __pbMount: (on: boolean) => void }).__pbMount(false))
+  const cdp = browserName === 'chromium' ? await page.context().newCDPSession(page) : null
+  await cdp?.send('HeapProfiler.collectGarbage')
+  const after = await heap()
+  const videos = await page.evaluate(() => document.querySelectorAll('video').length)
+  log(browserName, 'measurements 24', [
+    `engine ${fresh.engine}; first frame ${fresh.firstFrameMs} ms (shown ${atStart.shown})`,
+    `restored playhead to frame ${4 * r.seg + 3}: on screen in ${restored.ms} ms (shown ${restored.shown})`,
+    `segments for open + restore: ${segs.length}, repeated ${dupes.length} (${dupes.join(' ') || 'none'})`,
+    `segments for 4 seeks: ${scrubSegs.length} (${scrubSegs.join(' ')})`,
+    `JS heap before/after 10 open+close: ${before ?? 'n/a'} / ${after ?? 'n/a'}; <video> left: ${videos}`,
+  ])
+  expect(atStart.shown).toBe(0)
+  expect(restored.shown).toBe(4 * r.seg + 3)
+  expect(videos).toBe(0)
+})
