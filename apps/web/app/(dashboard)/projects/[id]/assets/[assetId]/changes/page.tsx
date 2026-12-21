@@ -12,6 +12,7 @@ import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
 import Link from 'next/link'
 import { AvidMarkersButton } from '@/components/editorial/avid-markers-button'
 import useSWR from 'swr'
+import { useKeepReview } from '@/components/editorial/keep-review'
 import { AlertTriangle, ArrowLeft, ArrowRight, Download, Share2 } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import { downloadAuthed } from '@/lib/tracker-export'
@@ -32,6 +33,7 @@ type Filter = DiffKind | 'vfx' | 'music' | 'overlay' | 'picture' | null
 
 export default function ChangesPage({ params }: { params: Promise<{ id: string; assetId: string }> }) {
   const { id: projectId, assetId } = React.use(params)
+  const { keep, replace } = useKeepReview()
   useTrackerCrumbs(projectId)
   const [against, setAgainst] = React.useState<string>('')
   const [to, setTo] = React.useState<string>('')
@@ -158,10 +160,10 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
     <div ref={pageRef} className="ff-dock-room absolute inset-0 overflow-y-auto bg-bg-primary">
       <div className="mx-auto w-full max-w-[1600px] px-3 py-3 sm:px-6 sm:py-5">
         <div className="mb-4 flex flex-wrap items-center gap-3">
-          <Link href={`/projects/${projectId}/assets/${assetId}/vfx`} className="inline-flex items-center gap-1.5 text-sm text-text-secondary hover:text-text-primary">
+          <Link href={keep(`/projects/${projectId}/assets/${assetId}/vfx`)} replace={replace} className="inline-flex items-center gap-1.5 text-sm text-text-secondary hover:text-text-primary">
             <ArrowLeft className="h-4 w-4" /> VFX tracker
           </Link>
-          <Link href={`/projects/${projectId}/assets/${assetId}/cue-sheet`} className="text-sm text-text-secondary hover:text-text-primary">
+          <Link href={keep(`/projects/${projectId}/assets/${assetId}/cue-sheet`)} replace={replace} className="text-sm text-text-secondary hover:text-text-primary">
             Music cue sheet
           </Link>
           <div className="flex-1" />
