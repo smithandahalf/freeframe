@@ -29,7 +29,7 @@ import {
 import { useUploadSpeedStore } from '@/stores/upload-speed-store'
 import { carriesFiles } from '@/lib/drag'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
-import { secondsLeft, useProjectUploads, useRouteProjectId } from '@/lib/shared-uploads'
+import { remoteUploadLine, remoteUploadStuck, useProjectUploads, useRouteProjectId } from '@/lib/shared-uploads'
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -1023,13 +1023,13 @@ function OthersUploads() {
     <div className="border-b border-border px-3 py-2">
       <p className="mb-1.5 text-[11px] uppercase tracking-wide text-text-tertiary">Elsewhere in this project</p>
       {others.map((u) => {
-        const left = secondsLeft(u)
+        const stuck = remoteUploadStuck(u)
         const pct = u.percent === null ? null : Math.round(u.percent)
         return (
           <div key={u.version_id} className="py-1.5">
             <div className="flex items-center gap-2 text-xs">
               {u.phase === 'uploading' ? (
-                u.stalled ? <PauseCircle className="h-3.5 w-3.5 shrink-0 text-amber-400" /> : <MonitorUp className="h-3.5 w-3.5 shrink-0 text-accent" />
+                stuck ? <PauseCircle className="h-3.5 w-3.5 shrink-0 text-amber-400" /> : <MonitorUp className="h-3.5 w-3.5 shrink-0 text-accent" />
               ) : (
                 <Cog className="h-3.5 w-3.5 shrink-0 animate-spin text-accent" />
               )}
@@ -1038,16 +1038,12 @@ function OthersUploads() {
             </div>
             <div className="mt-1 h-1 overflow-hidden rounded-full bg-bg-tertiary">
               <div
-                className={cn('h-full rounded-full transition-[width] duration-700', u.stalled ? 'bg-amber-400' : 'bg-accent')}
+                className={cn('h-full rounded-full transition-[width] duration-700', stuck ? 'bg-amber-400' : 'bg-accent')}
                 style={{ width: `${pct ?? 0}%` }}
               />
             </div>
             <p className="mt-0.5 text-[11px] text-text-tertiary">
-              {u.phase === 'uploading'
-                ? u.stalled
-                  ? `Stalled: the window sending it${u.by_name ? ` (${u.by_name})` : ''} stopped reporting`
-                  : `Uploading${u.by_name ? ` · ${u.by_name}` : ''}${left !== null ? ` · ${formatTimeLeft(left)}` : ''}`
-                : `Processing${u.stage === 'finalizing' ? ' (finishing)' : ''}${u.by_name ? ` · from ${u.by_name}` : ''}`}
+              {remoteUploadLine(u, formatTimeLeft)}
             </p>
           </div>
         )

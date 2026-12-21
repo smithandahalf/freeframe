@@ -433,6 +433,9 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
     return () => document.removeEventListener('keydown', handleKeyDown)
   }, [prevAsset, nextAsset, searchParams, keyTab])
 
+  // Chat and Sound effects stay in the window's bottom-right corner (the
+  // dock); this page makes room for them rather than covering them.
+  const corner = useSyncExternalStore(subscribeCorner, getCorner, getCornerServer)
   // Tools ▾ and the panels' "Open full workspace" (fork): the workspaces for
   // the asset and version on screen (lib/review-tools), at this frame.
   const timed = asset?.asset_type === 'video' || asset?.asset_type === 'audio'
@@ -455,9 +458,6 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
     [asset, currentVersion, timed, projectId, cutHistory, continuity],
   )
   const reviewTools = useReviewToolsValue(toolCtx, activeTab)
-  // Chat and Sound effects stay in the window's bottom-right corner (the
-  // dock); this page makes room for them rather than covering them.
-  const corner = useSyncExternalStore(subscribeCorner, getCorner, getCornerServer)
 
   if (isLoading || !asset) {
     return (

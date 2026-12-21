@@ -459,12 +459,35 @@ describe('a completion that did not get through', () => {
     const { completions, aborts } = mockCompletions(...Array.from({ length: 5 }, storageDown))
 
     const id = useUploadStore.getState().startUpload(makeFile(), 'project-1', 'clip')!
-    await vi.advanceTimersByTimeAsync(60_000)
+    await vi.advanceTimersByTimeAsync(10_000)
 
     expect(completions()).toBe(5)
     expect(rowOf(id).status).toBe('interrupted')
     expect(rowOf(id).versionId).toBe(VERSION_ID)
     expect(aborts).toEqual([])
+    // Stopped by storage, not refused (fork): taken up again by itself.
+    expect(rowOf(id).autoResume).toBe(true)
+  })
+
+  it('stopped by storage, it is taken up again by itself and completes (fork)', async () => {
+    const { completions } = mockCompletions(...Array.from({ length: 5 }, storageDown))
+    vi.mocked(api.get).mockImplementation((path: string) => {
+      if (path.endsWith('/parts')) {
+        return Promise.resolve({
+          state: 'resumable', upload_id: 'u1', s3_key: 'raw/p/a/v/original.mp4', asset_id: ASSET_ID,
+          version_id: VERSION_ID, chunk_size_bytes: 10 * 1024 * 1024, file_size_bytes: 1024,
+          original_filename: 'clip.mp4', mime_type: 'video/mp4', held_part_numbers: [],
+        }) as never
+      }
+      return Promise.resolve(versionList('uploading')) as never
+    })
+
+    const id = useUploadStore.getState().startUpload(makeFile(), 'project-1', 'clip')!
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(rowOf(id).status).toBe('interrupted')
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(completions()).toBe(6)
+    expect(rowOf(id).status).toBe('processing')
   })
 
   it('stops trying once the upload is cancelled', async () => {
