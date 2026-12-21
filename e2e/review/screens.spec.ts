@@ -85,10 +85,47 @@ for (const [n, tab, frame, label] of [
   })
 }
 
-test('More open: Chat and Sound effects beside the work', async ({ page, browserName }) => {
-  await open(page, '?version=v3', { width: 1440, height: 900 })
-  await page.getByTestId('viewer-more').click()
-  await shot(page, browserName, '14-more-menu', 'More ▾: Chat and Sound effects (no corner tabs over the composer)')
+// Chat and Sound effects in the corner (fork): the buttons in the sidebar's
+// strip, their pop-ups, a window, and the sidebar closed.
+test('corner buttons: composer open, panels, pop-ups, window, sidebar closed', async ({ page, browserName }) => {
+  for (const size of [{ width: 1440, height: 900 }, { width: 900, height: 700 }]) {
+    const video = await open(page, '?version=v3', size)
+    await seekVideo(video, 101)
+    const box = page.locator('textarea').first()
+    await box.click()
+    await box.fill('Trim two frames off the head of this shot')
+    await shot(page, browserName, `14-corner-composer-${size.width}`, `Comments, composer open, ${size.width}×${size.height}: Chat and Sounds in the strip under Public/Send`)
+  }
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.getByRole('button', { name: 'Fields', exact: true }).click()
+  await shot(page, browserName, '15-corner-fields', 'Fields: the same strip, buttons in the same place')
+  await page.getByRole('button', { name: 'Transcript', exact: true }).click()
+  await page.locator('.ff-row').last().evaluate((el) => el.scrollIntoView({ block: 'end' }))
+  await shot(page, browserName, '16-corner-transcript-end', 'Transcript scrolled to the end: the last line wholly above the strip')
+  await page.getByRole('button', { name: 'Cues', exact: true }).click()
+  await page.locator('.ff-row').last().evaluate((el) => el.scrollIntoView({ block: 'end' }))
+  await shot(page, browserName, '17-corner-cues-end', 'Cues scrolled to the end')
+
+  await page.getByRole('button', { name: 'Comments', exact: true }).click()
+  await page.getByRole('button', { name: 'Chat', exact: true }).click()
+  await expect(page.getByRole('dialog', { name: 'Chat' })).toBeVisible()
+  await shot(page, browserName, '18-chat-corner-popup', 'Chat open as the corner pop-up (from its button)')
+  await page.getByRole('dialog', { name: 'Chat' }).getByRole('button', { name: 'Hide' }).click()
+  await page.getByRole('button', { name: 'Sounds', exact: true }).click()
+  const sfx = page.getByRole('dialog', { name: 'Sound effects' })
+  await expect(sfx).toBeVisible()
+  await shot(page, browserName, '19-sounds-corner-popup', 'Sound effects open as the corner pop-up')
+  await sfx.getByRole('button', { name: 'Window you can move and resize' }).click()
+  await shot(page, browserName, '20-sounds-window', 'Sound effects as a window you can move and resize; Chat\'s button back in the corner')
+  await sfx.getByRole('button', { name: 'Hide' }).click()
+  await shot(page, browserName, '21-closed', 'Both closed: the two round buttons in the strip')
+
+  await page.getByRole('button', { name: /sidebar/i }).last().click()
+  await page.locator('[data-review-media]').hover()
+  await shot(page, browserName, '22-sidebar-closed', 'Sidebar closed: buttons float in the corner; the transport row ends short of them')
+  await page.setViewportSize({ width: 900, height: 700 })
+  await page.locator('[data-review-media]').hover()
+  await shot(page, browserName, '23-sidebar-closed-900', 'Sidebar closed, 900×700')
 })
 
 test('a workspace opened from Review, with Back to Review', async ({ page, browserName }) => {
@@ -131,7 +168,7 @@ test('contact sheet', async ({ page, browserName }) => {
 <style>body{margin:0;padding:24px;background:#0e0e11;color:#eaeaed;font:13px -apple-system,system-ui,sans-serif}
 h1{font-size:18px;margin:0 0 16px}main{display:grid;grid-template-columns:repeat(3,1fr);gap:20px}
 figure{margin:0}img{width:100%;border:1px solid #2a2a34;border-radius:6px}figcaption{margin-top:6px;color:#a0a0ab}b{color:#eaeaed}</style>
-<h1>FreeFrame review interface: ${browserName} (#379 + #380 + #381)</h1><main>${cells}</main>`
+<h1>FreeFrame review interface: ${browserName} (#379 + #380 + #381 + #383)</h1><main>${cells}</main>`
   fs.writeFileSync(path.join(d, '00-contact-sheet.html'), html)
   await page.setViewportSize({ width: 2400, height: 1200 })
   await page.setContent(html)
