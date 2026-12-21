@@ -19,6 +19,7 @@ import {
   Users,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { CLEAR_CORNER } from "@/lib/dock-state";
 import { renderedMediaBox } from "@/lib/media-frame";
 import { api } from "@/lib/api";
 import { useReviewStore, type TimeFormat } from "@/stores/review-store";
@@ -301,7 +302,11 @@ export function VideoPlayer({
   const placeKey = rememberPlace ? playheadKey(assetId, currentVersion?.id) : null;
   const startAt = useCallback(() => (restorePlace ? rememberedSeconds(placeKey) : null), [restorePlace, placeKey]);
   const player = useVideoPlayer(streamUrl, { startAt });
-  usePlayheadMemory(player.videoRef, placeKey, STEP_FPS, streamUrl, restorePlace);
+  // The Universal Playhead keeps frames at the picture's own rate (fork):
+  // the source timecode's, once known. A guessed 24 put a 23.976 moment
+  // near a frame's end into the next frame for the editorial tools.
+  const mediaFps = useReviewStore((s) => s.tcBase?.fps) ?? STEP_FPS;
+  usePlayheadMemory(player.videoRef, placeKey, mediaFps, streamUrl, restorePlace);
   // The cut's own timecode (01:00:00:00...), for the time display, the scrub
   // bar and comments (lib/use-display-time). Signed-in viewers only.
   useSourceTimecode(
@@ -694,7 +699,9 @@ export function VideoPlayer({
           // than growing the row.
           compact ? "min-h-12 gap-1 px-3" : "h-12 px-4",
         )}
-        style={compact ? { paddingBottom: "env(safe-area-inset-bottom)" } : undefined}
+        // Its right end stops short of the corner Chat/Sounds buttons when a
+        // page says they are there (--ff-corner-w, the Review page).
+        style={compact ? { paddingBottom: "env(safe-area-inset-bottom)" } : isFullscreen ? undefined : CLEAR_CORNER}
       >
         {/* Left: Play, Loop, Speed, Volume */}
         <div className="flex items-center gap-2">

@@ -324,6 +324,24 @@ def edit_row(
 
 
 
+@router.get("/assets/{asset_id}/continuity/versions")
+def continuity_versions(asset_id: uuid.UUID, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """Which video each Continuity build is of (fork; the Review viewer's
+    Tools menu): the current one's version id (null: none built), and the
+    older builds with their version numbers, newest first. Light: no rows."""
+    asset = _asset(db, asset_id, current_user)
+    doc = db.query(ContinuityDoc).filter(ContinuityDoc.asset_id == asset.id).first()
+    doc = doc if isinstance(doc, ContinuityDoc) else None
+    rows = (
+        db.query(ContinuityVersion).filter(ContinuityVersion.asset_id == asset.id)
+        .order_by(ContinuityVersion.built_at.desc()).limit(100).all()
+    )
+    return {
+        "current": str(doc.version_id) if doc and doc.version_id else None,
+        "history": [{"id": str(v.id), "version_number": v.version_number} for v in rows if isinstance(v, ContinuityVersion)],
+    }
+
+
 @router.get("/assets/{asset_id}/continuity/history")
 def continuity_history(asset_id: uuid.UUID, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     asset = _asset(db, asset_id, current_user)

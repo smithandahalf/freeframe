@@ -53,6 +53,7 @@ from ..schemas.comment import (
 )
 from ..services import s3_service
 from ..services import comment_export
+from ..services import frame_rate
 from ..services.branding_service import DEFAULT_ORG_NAME
 from ..services.guests import resolve_guest
 from ..services.versions import current_version
@@ -76,7 +77,7 @@ EXPORT_FORMATS = {
     # Media Composer: Tools > Markers, right-click > Import Markers.
     "avid": ("text/plain; charset=utf-8", "txt"),
 }
-_START_TC_RE = re.compile(r"^\d{2}[:;]\d{2}[:;]\d{2}[:;]\d{2}$")
+_START_TC_RE = re.compile(r"^\d{2}[:;]\d{2}[:;]\d{2}[:;]\d{2,3}$")
 
 
 # ── Helpers ────────────────────────────────────────────────────────────────────
@@ -84,11 +85,107 @@ _START_TC_RE = re.compile(r"^\d{2}[:;]\d{2}[:;]\d{2}[:;]\d{2}$")
 _DEFAULT_EDL_START_TC = "01:00:00:00"
 
 
+def _cached_source_timecode(version_id) -> Optional[str]:
+    """The source's start timecode as the timecode answer cached it (fork,
+    routers/frames.source_timecode), or None: never probes."""
+    try:
+        from ..services.redis_service import get_redis
+
+        cached = get_redis().get(f"start_tc2:{version_id}")
+    except Exception:  # noqa: BLE001 - no cache, no answer
+        return None
+    # "" is "looked, none in the file"; None is "not looked yet".
+    if isinstance(cached, bytes):
+        return cached.decode()
+    return cached if isinstance(cached, str) else None
+
+
+def _export_drop_frame(spec, asked: Optional[bool], start_tc: Optional[str], source_tc: Optional[str]):
+    """The export's drop-frame mode (fork), for every format, decided once
+    before any timecode is checked or converted. Only 29.97 and 59.94 have
+    a choice; in order:
+
+    1. `?drop_frame=` as asked;
+    2. a start timecode given with the export: ';' drop-frame, ':' not;
+    3. the source's own timecode numbering, read from the file (cached, or
+       read now when not, so a cold and a warm cache agree);
+    4. otherwise drop-frame, NLEs' default at these rates.
+
+    A given start timecode that contradicts `?drop_frame=` is refused
+    (ValueError) rather than read the wrong way.
+    """
+    if not spec.drop_frame:
+        return spec  # no drop-frame at this rate, whatever was asked
+    if asked is not None:
+        if start_tc and _START_TC_RE.fullmatch(start_tc) and (";" in start_tc) != asked:
+            raise ValueError("start_tc is written " + ("non-drop-frame" if asked else "drop-frame")
+                             + " but drop_frame=" + str(asked).lower())
+        return replace(spec, drop_frame=asked)
+    if start_tc and _START_TC_RE.fullmatch(start_tc):
+        return replace(spec, drop_frame=";" in start_tc)
+    if source_tc:
+        return replace(spec, drop_frame=";" in source_tc)
+    return spec
+
+
+def _export_source_timecode(db, version_id, media_file, spec) -> Optional[str]:
+    """The source's start timecode for an export (fork): from the cache the
+    timecode answer keeps (routers/frames.source_timecode), else read from
+    the file now and kept there, as that answer does. None: none in the file
+    or it couldn't be read."""
+    cached = _cached_source_timecode(version_id)
+    if cached is not None:
+        return cached or None
+    raw_key = getattr(media_file, "s3_key_raw", None) if media_file is not None else None
+    if not isinstance(raw_key, str) or not raw_key:
+        return None
+    probe_source = SimpleNamespace(id=media_file.id, s3_key_raw=raw_key)
+    # Release the read transaction before the network request.
+    db.commit()
+    status: dict = {}
+    tc = _probe_source_timecode(probe_source, spec, status) or ""
+    try:
+        from ..services.redis_service import get_redis
+
+        get_redis().set(f"start_tc2:{version_id}", tc, ex=300 if status.get("failed") else 30 * 86400)
+    except Exception:  # noqa: BLE001 - not kept: read again next time
+        pass
+    return tc or None
+
+
 def _start_timecode_is_valid(start_tc: str, spec) -> bool:
     if not _START_TC_RE.fullmatch(start_tc):
         return False
     hh, mm, ss, ff = (int(part) for part in re.split(r"[:;]", start_tc))
-    return hh <= 23 and mm < 60 and ss < 60 and ff < spec.timebase
+    return (hh <= 23 and mm < 60 and ss < 60 and ff < spec.timebase
+            and comment_export.drop_label_is_valid(start_tc, spec))
+
+
+FRAME_SAMPLE = 120
+
+
+def _first_frame_times(source_url: str, timeout: float = 15) -> Optional[list[float]]:
+    """The first frames' timestamps (fork), for telling a constant frame rate
+    from a variable one: one short read of the start of the file, packet
+    headers only, nothing decoded. None when they couldn't be read."""
+    try:
+        result = subprocess.run(
+            ["ffprobe", "-v", "error", *upload_input_args(), "-select_streams", "v:0",
+             "-read_intervals", f"%+#{FRAME_SAMPLE}", "-show_entries", "packet=pts_time",
+             "-of", "csv=p=0", source_url],
+            capture_output=True, text=True, timeout=timeout,
+        )
+    except Exception:  # noqa: BLE001 - no sample: "unknown", not wrong
+        return None
+    if result.returncode != 0:
+        return None
+    times = []
+    for line in result.stdout.splitlines():
+        try:
+            times.append(float(line.strip().rstrip(",")))
+        except ValueError:
+            continue
+    return times
 
 
 def _probe_source_timecode(media_file: Optional[MediaFile], spec, status: Optional[dict] = None,
@@ -112,7 +209,7 @@ def _probe_source_timecode(media_file: Optional[MediaFile], spec, status: Option
                 "error",
                 *upload_input_args(),
                 "-show_entries",
-                "stream=codec_type:stream_tags=timecode:format_tags=timecode",
+                "stream=codec_type,r_frame_rate,avg_frame_rate,field_order:stream_tags=timecode:format_tags=timecode",
                 "-of",
                 "json",
                 source_url,
@@ -157,6 +254,10 @@ def _probe_source_timecode(media_file: Optional[MediaFile], spec, status: Option
         for stream in streams:
             if not isinstance(stream, dict) or stream.get("codec_type") != "video":
                 continue
+            # Its rates too, read in the same look (fork): whether the frame
+            # rate varies, for the timecode answer.
+            if status is not None and status.get("rate_wanted") and "rate" not in status:
+                status["rate"] = frame_rate.rate_info(stream, _first_frame_times(source_url))
             tags = stream.get("tags")
             if isinstance(tags, dict) and isinstance(tags.get("timecode"), str):
                 candidates.append(tags["timecode"])
@@ -1013,6 +1114,7 @@ def export_comments(
     start_tc: Optional[str] = Query(default=None),
     include_resolved: bool = Query(default=True),
     track: str = Query(default="V1"),
+    drop_frame: Optional[bool] = Query(default=None),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -1057,7 +1159,7 @@ def export_comments(
             raise HTTPException(status_code=422, detail={
                 "code": "fps_required",
                 "message": "Frame rate unknown for this version; pass ?fps= "
-                           "(e.g. 23.976, 24, 25, 29.97, 30, 48, 50, 59.94, 60)",
+                           "(e.g. 23.976, 24, 25, 29.97, 30, 47.952, 48, 50, 59.94, 60, 100, 119.88, 120)",
             })
         spec = comment_export.snap_fps(effective_fps)
         if spec is None:
@@ -1068,35 +1170,30 @@ def export_comments(
             )
         if format == "avid" and not comment_export.avid_track_is_valid(track):
             raise HTTPException(status_code=422, detail="track must look like V1 or A2")
+        # Drop-frame or not (fork), settled before any timecode is read or
+        # checked, the same way for every format and whether or not the
+        # source's timecode is cached yet: see _export_drop_frame.
+        source_tc = None
+        if spec.drop_frame and drop_frame is None and start_tc is None or (
+            format in ("edl", "avid") and start_tc is None
+        ):
+            source_tc = _export_source_timecode(db, version.id, media_file, spec)
+        try:
+            spec = _export_drop_frame(spec, drop_frame, start_tc, source_tc)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
         if format in ("edl", "avid"):
-            probed_start_tc = None
             if start_tc is None:
-                probe_source = None
-                if media_file is not None:
-                    raw_key = media_file.s3_key_raw
-                    if isinstance(raw_key, str) and raw_key:
-                        probe_source = SimpleNamespace(
-                            id=media_file.id, s3_key_raw=raw_key
-                        )
-                        # Release the read transaction before the network request.
-                        db.commit()
-                probed_start_tc = _probe_source_timecode(probe_source, spec)
-                start_tc = probed_start_tc or _DEFAULT_EDL_START_TC
+                start_tc = source_tc if source_tc and _start_timecode_is_valid(source_tc, spec) else _DEFAULT_EDL_START_TC
             if not _START_TC_RE.fullmatch(start_tc):
                 raise HTTPException(
                     status_code=422, detail="start_tc must be HH:MM:SS:FF"
                 )
-            hh, mm, ss, ff = (int(p) for p in re.split(r"[:;]", start_tc))
-            if not (hh <= 23 and mm < 60 and ss < 60 and ff < spec.timebase):
+            if not _start_timecode_is_valid(start_tc, spec):
                 raise HTTPException(
                     status_code=422, detail="start_tc out of range for the frame rate"
                 )
             edl_spec = spec
-            if probed_start_tc is not None:
-                edl_spec = replace(
-                    spec,
-                    drop_frame=spec.drop_frame and probed_start_tc[-3] == ";",
-                )
 
     # A version's comments are the threads that begin on it, picked as the
     # listing picks them: by the root's version, with every reply below it by
@@ -1151,7 +1248,7 @@ def export_comments(
 
     duration_frames = 0
     if spec is not None and media_file is not None and media_file.duration_seconds:
-        duration_frames = comment_export.seconds_to_frames(media_file.duration_seconds, spec)
+        duration_frames = comment_export.duration_to_frames(media_file.duration_seconds, spec)
 
     if format == "csv":
         if not include_resolved:
@@ -1556,7 +1653,10 @@ def import_done_markers(
         low = text.lower()
         if any(abs(f - cf) <= 1 and (body and (body in low or low in body)) for cf, body in at_frames):
             continue
-        secs = (f - start_frames) / spec.fps
+        # At the frame's middle (fork): the viewer's convention, and safe to
+        # keep to the millisecond (a frame's start rounded down would be the
+        # frame before).
+        secs = comment_export.frame_middle_seconds(f - start_frames, spec)
         if secs < 0:
             continue
         fresh.append((round(secs, 3), text))

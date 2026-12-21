@@ -31,7 +31,8 @@ def test_snap_fps():
     assert snap_fps(23.976).frame_dur_den == 24000
     assert snap_fps(25.0).timebase == 25
     assert snap_fps(12.0) is None
-    assert snap_fps(120.0) is None
+    assert snap_fps(120.0).timebase == 120  # fork: 100, 119.88 and 120 too
+    assert snap_fps(200.0) is None
 
 
 def test_seconds_to_frames():
