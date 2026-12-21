@@ -54,7 +54,11 @@ import {
   Columns2,
   MoreHorizontal,
   GitCompareArrows,
+  MessagesSquare,
+  AudioLines,
 } from 'lucide-react'
+import { openDock } from '@/lib/dock-state'
+import { useChatChannels } from '@/lib/chat'
 import Link from 'next/link'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { menuContentClass, menuItemClass } from '@/components/shared/item-menu'
@@ -454,6 +458,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
     [asset, currentVersion, timed, projectId, cutHistory, continuity],
   )
   const reviewTools = useReviewToolsValue(toolCtx, activeTab)
+  const chatCounts = useChatChannels()
 
   if (isLoading || !asset) {
     return (
@@ -465,6 +470,10 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
       </div>
     )
   }
+
+  // Chat's unread and mentions, for More (fork): the corner tab that showed
+  // them isn't on this page.
+  const { unread: chatUnread, mentions: chatMentions } = chatCounts
 
   // Compare, from the bar or from More (fork): the version before the one
   // shown, against it.
@@ -1252,29 +1261,55 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
             </button>
           )}
           {(asset.asset_type === 'video' || asset.asset_type === 'audio') && <SendMomentButton assetId={asset.id} projectId={projectId} />}
-          {/* More (fork): what the bar has no room for. Only when there is
-              something to put in it: today, Compare on a narrow window. */}
-          {asset && canCompare(asset.asset_type, versions) && (
-            <DropdownMenu.Root>
-              <DropdownMenu.Trigger asChild>
-                <button
-                  aria-label="More"
-                  title="More"
-                  className="min-[1200px]:hidden flex items-center justify-center h-8 w-8 rounded-md text-text-secondary outline-none hover:text-text-primary hover:bg-bg-hover focus-visible:ring-2 focus-visible:ring-accent data-[state=open]:bg-bg-hover"
-                >
-                  <MoreHorizontal className="h-4 w-4" />
-                </button>
-              </DropdownMenu.Trigger>
-              <DropdownMenu.Portal>
-                <DropdownMenu.Content align="end" sideOffset={6} collisionPadding={8} className={menuContentClass}>
-                  <DropdownMenu.Item className={menuItemClass} onSelect={openCompare}>
-                    <GitCompareArrows className="h-3.5 w-3.5" />
-                    Compare versions
-                  </DropdownMenu.Item>
-                </DropdownMenu.Content>
-              </DropdownMenu.Portal>
-            </DropdownMenu.Root>
-          )}
+          {/* More (fork): Chat and Sounds beside your work (the corner tabs
+              would sit on the comment composer's controls here, so they're
+              not shown on this page), and what the bar has no room for:
+              Compare on a narrow window. */}
+          <DropdownMenu.Root>
+            <DropdownMenu.Trigger asChild>
+              <button
+                aria-label={chatMentions > 0 ? `More (${chatMentions} chat mentions)` : chatUnread > 0 ? 'More (unread chat)' : 'More'}
+                title="More"
+                data-testid="viewer-more"
+                className={cn(
+                  // Phones have no dock: More is there only for Compare.
+                  asset && canCompare(asset.asset_type, versions) ? 'flex' : 'hidden md:flex',
+                  'relative items-center justify-center h-8 w-8 rounded-md text-text-secondary outline-none hover:text-text-primary hover:bg-bg-hover focus-visible:ring-2 focus-visible:ring-accent data-[state=open]:bg-bg-hover',
+                )}
+              >
+                <MoreHorizontal className="h-4 w-4" />
+                {(chatMentions > 0 || chatUnread > 0) && (
+                  <span aria-hidden className={cn('absolute right-1 top-1 h-1.5 w-1.5 rounded-full', chatMentions > 0 ? 'bg-status-error' : 'bg-accent')} />
+                )}
+              </button>
+            </DropdownMenu.Trigger>
+            <DropdownMenu.Portal>
+              <DropdownMenu.Content align="end" sideOffset={6} collisionPadding={8} className={menuContentClass}>
+                {asset && canCompare(asset.asset_type, versions) && (
+                  <>
+                    <DropdownMenu.Item className={cn(menuItemClass, 'min-[1200px]:hidden')} onSelect={openCompare}>
+                      <GitCompareArrows className="h-3.5 w-3.5" />
+                      Compare versions
+                    </DropdownMenu.Item>
+                    <DropdownMenu.Separator className="my-1.5 h-px bg-border max-md:hidden min-[1200px]:hidden" />
+                  </>
+                )}
+                <DropdownMenu.Item className={cn(menuItemClass, 'max-md:hidden')} onSelect={() => openDock('chat')}>
+                  <MessagesSquare className="h-3.5 w-3.5" />
+                  <span className="flex-1">Chat</span>
+                  {chatMentions > 0 ? (
+                    <span className="min-w-[16px] rounded-full bg-status-error px-1 text-center text-[10px] font-bold leading-4 text-white">{chatMentions}</span>
+                  ) : chatUnread > 0 ? (
+                    <span aria-label="unread" className="h-2 w-2 rounded-full bg-accent" />
+                  ) : null}
+                </DropdownMenu.Item>
+                <DropdownMenu.Item className={cn(menuItemClass, 'max-md:hidden')} onSelect={() => openDock('sfx')}>
+                  <AudioLines className="h-3.5 w-3.5" />
+                  Sound effects
+                </DropdownMenu.Item>
+              </DropdownMenu.Content>
+            </DropdownMenu.Portal>
+          </DropdownMenu.Root>
           <ShareDialog assetId={asset.id} assetName={asset.name} projectId={projectId} asset={asset} />
           <button
             // When the sheet is the comment surface, this button drives the
