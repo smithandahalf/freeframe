@@ -15,9 +15,11 @@ vi.mock('@/lib/api', async (orig) => ({
   ...(await orig<typeof import('@/lib/api')>()),
   api: {
     get: vi.fn(async (path: string) =>
-      path.includes('transcript')
-        ? { enabled: true, status: 'ready', segments, language: 'en', model: null, error: null }
-        : [],
+      path === '/assets/a1/versions/v1/transcript'
+        ? { enabled: true, status: 'ready', segments, language: 'en', model: null, error: null, updated_at: null }
+        : path.endsWith('/cleanup')
+          ? { status: 'none', suggestions: [] }
+          : null,
     ),
     patch: vi.fn(),
     post: vi.fn(),
