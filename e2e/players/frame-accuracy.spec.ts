@@ -159,6 +159,31 @@ for (const r of RATES) {
   })
 }
 
+// ── The #386 cases, exactly ─────────────────────────────────────────────────
+
+// The investigation's sequence, unchanged: opened 22 frames into the second
+// segment, then back across the boundary, forward over it, back again, near
+// the start, forward far, and back across it once more.
+for (const key of ['23976', '24', '25']) {
+  test(`${key}: the #386 sequence through the player`, async ({ page, browserName }) => {
+    const r = rate(key)
+    const S = r.seg
+    await open(page, r, { start: S + 22 })
+    await ready(page)
+    const rows: string[] = []
+    const wrong: string[] = []
+    const opened = await settle(page, S + 22)
+    if (opened.shown !== S + 22) wrong.push(`opened on ${opened.shown}`)
+    for (const f of [S - 2, S - 1, S, S + 1, S - 2, 3, S + 22, S - 1]) {
+      const got = await seekTo(page, r, f)
+      rows.push(`${got.shown === f ? 'ok   ' : 'WRONG'} want ${f} shown ${got.shown}${got.seen.length ? ` (also saw ${got.seen.join(',')})` : ''}`)
+      if (got.shown !== f) wrong.push(`want ${f} shown ${got.shown}`)
+    }
+    log(browserName, `#386 ${key}`, rows)
+    expect(wrong, rows.join('\n')).toEqual([])
+  })
+}
+
 // ── Stepping back frame by frame across boundaries ─────────────────────────
 
 for (const key of ['24', '23976', '25', '5994']) {
