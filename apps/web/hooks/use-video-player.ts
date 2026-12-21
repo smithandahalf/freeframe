@@ -293,6 +293,11 @@ export function useVideoPlayer(
       if (startAt !== null && startAt > 0) video.currentTime = Math.min(startAt, video.duration || startAt)
     }
     video.addEventListener('loadedmetadata', onMeta, { once: true })
+    // Asked for metadata only, Safari's own player stops there and has no
+    // picture to show until something plays or seeks; a video opened at its
+    // start stayed blank. `auto` lets it load the first frame (Safari buffers
+    // a little ahead, not the film).
+    video.preload = 'auto'
     video.src = src
     const ac = new AbortController()
     fetch(master, { signal: ac.signal })

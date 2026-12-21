@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { attachFrameGuard, presentsWrongFrame } from '@/lib/frame-guard'
+import { attachFrameGuard, presentsWrongFrame, REPRESENT_AFTER } from '@/lib/frame-guard'
 
 /**
  * A paused element as hls.js leaves it: setting currentTime fires seeking,
@@ -86,7 +86,7 @@ describe('attachFrameGuard', () => {
     expect(v.seeks).toEqual([mid(46)]) // nothing until the data is there
     v.present = (t) => Math.floor(t * 24) / 24
     arrive([0, 2])
-    expect(v.seeks).toEqual([mid(46), mid(46)]) // the same time, no offset
+    expect(v.seeks).toEqual([mid(46), mid(46) + REPRESENT_AFTER]) // the same frame, 0.1 ms on
     v.finishSeek()
     expect(g.stats).toMatchObject({ checked: 2, wrong: 1, corrected: 1, gaveUp: 0 })
   })
@@ -136,7 +136,7 @@ describe('attachFrameGuard', () => {
     arrive([0, 2])
     v.finishSeek()
     arrive([4, 6])
-    expect(v.seeks).toEqual([mid(46), mid(46)])
+    expect(v.seeks).toEqual([mid(46), mid(46) + REPRESENT_AFTER])
     expect(g.stats).toMatchObject({ wrong: 2, corrected: 1, gaveUp: 1 })
   })
 
@@ -149,7 +149,7 @@ describe('attachFrameGuard', () => {
     expect(g.stats.checked).toBe(1)
     v.present = (t) => Math.floor(t * 24) / 24
     arrive([0, 2])
-    expect(v.seeks.at(-1)).toBe(mid(41))
+    expect(v.seeks.at(-1)).toBe(mid(41) + REPRESENT_AFTER)
     expect(v.seeks.length).toBe(31)
   })
 

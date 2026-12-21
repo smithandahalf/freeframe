@@ -14,7 +14,7 @@
  * requestVideoFrameCallback, which on the hls.js path is on the element's own
  * clock. A frame is wrong when it starts after the time asked for (or well
  * before it). Then, once hls.js has buffered the time asked for, the element
- * is asked for that same time again, once:
+ * is asked for that same frame again, once:
  *
  * - only for the latest seek: any newer seek (scrubbing, a step, a click)
  *   supersedes the pending correction, so a correction can't move the
@@ -22,7 +22,14 @@
  * - at most once per seek, so it can't loop;
  * - only while paused: playing on carries the picture on from the stream,
  *   and a correction there would be a visible jump of its own;
- * - with no delays and no offsets: the same time, when its data is there.
+ * - with no delays: as soon as its data is there.
+ *
+ * The same frame, asked for 0.1 ms later than the first time: Chromium skips
+ * a seek to the time a paused element is already at (it knows that frame is
+ * presented, though here it isn't), so the very same time would do nothing.
+ * 0.1 ms is well inside the frame: our seeks aim at a frame's middle, and
+ * half a frame is 4 ms or more at every rate up to 120 fps. The check after it
+ * confirms the frame; if it's still wrong, the guard leaves it (no loop).
  *
  * Safari's own HLS player (the path WebKit uses now) presents the right frame
  * and reports media time on the stream's clock, not the element's, so the
@@ -50,6 +57,8 @@ type VideoWithFrames = HTMLVideoElement & {
 const AFTER = 0.001
 /** ...or more than this before it: an earlier frame than any rate we play would show. */
 const BEFORE = 0.25
+/** How much later the re-presentation asks (see above): far less than half a frame. */
+export const REPRESENT_AFTER = 0.0001
 
 export function presentsWrongFrame(mediaTime: number, target: number): boolean {
   return mediaTime > target + AFTER || mediaTime < target - BEFORE
@@ -104,9 +113,9 @@ export function attachFrameGuard(video: HTMLVideoElement, opts: FrameGuardOption
     if (v.seeking || !covers(v.buffered, p.t)) return
     pending = null
     correctedThisSeek = true
-    ownSeek = p.t
+    ownSeek = p.t + REPRESENT_AFTER
     stats.corrected++
-    v.currentTime = p.t
+    v.currentTime = ownSeek
   }
 
   const onSeeking = () => {
