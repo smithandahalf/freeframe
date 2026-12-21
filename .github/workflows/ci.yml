@@ -399,7 +399,7 @@ jobs:
       # #386), for the before/after figures in the log (PLAYBACK lines). Its
       # failures are the bug the current path fixes, so they don't fail CI.
       - name: Frame accuracy on the previous path (measurements only)
-        if: success()
+        if: ${{ !cancelled() }}
         continue-on-error: true
         working-directory: e2e
         env:
