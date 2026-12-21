@@ -65,15 +65,41 @@ describe('VersionSwitcher trigger status indicator (#118)', () => {
     expect(screen.queryByTestId('version-status-indicator')).toBeNull()
   })
 
-  it('draws the trigger text in the accent foreground, not a fixed white', () => {
+  it('is a quiet chip beside the name, with no "Version:" label', () => {
     const v1 = makeVersion({ version_number: 1, processing_status: 'ready' })
     useReviewStore.getState().setCurrentVersion(v1)
 
     render(<VersionSwitcher versions={[v1]} />)
 
     const trigger = screen.getByRole('button', { name: /^v1/ })
-    expect(trigger).toHaveClass('bg-accent', 'text-accent-foreground')
-    expect(trigger).not.toHaveClass('text-white')
+    expect(trigger).toHaveTextContent('v1')
+    expect(trigger).toHaveClass('bg-bg-tertiary', 'text-text-primary')
+    expect(trigger).not.toHaveClass('bg-accent')
+    expect(screen.queryByText('Version:')).toBeNull()
+  })
+
+  it('offers New version at the foot of the menu, under a divider, even with one version', async () => {
+    const v1 = makeVersion({ version_number: 1, processing_status: 'ready' })
+    useReviewStore.getState().setCurrentVersion(v1)
+    const onNewVersion = vi.fn()
+
+    render(<VersionSwitcher versions={[v1]} onNewVersion={onNewVersion} />)
+    await userEvent.setup({ pointerEventsCheck: 0 }).click(screen.getByRole('button', { name: /^v1/ }))
+
+    const item = await screen.findByRole('menuitem', { name: /New version/ })
+    expect(screen.getByRole('separator')).toBeInTheDocument()
+    await userEvent.setup({ pointerEventsCheck: 0 }).click(item)
+    expect(onNewVersion).toHaveBeenCalledTimes(1)
+  })
+
+  it('has no New version without a way to upload (a share page)', async () => {
+    const v1 = makeVersion({ version_number: 1, processing_status: 'ready' })
+    const v2 = makeVersion({ version_number: 2, processing_status: 'ready' })
+    useReviewStore.getState().setCurrentVersion(v2)
+    render(<VersionSwitcher versions={[v1, v2]} />)
+    await userEvent.setup({ pointerEventsCheck: 0 }).click(screen.getByRole('button', { name: /^v2/ }))
+    await screen.findAllByRole('menuitem')
+    expect(screen.queryByRole('menuitem', { name: /New version/ })).toBeNull()
   })
 })
 

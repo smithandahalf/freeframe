@@ -581,3 +581,52 @@ describe('VerdictControls', () => {
     })
   })
 })
+
+describe('the Review menu (variant menu, the asset page top bar)', () => {
+  const user = () => userEvent.setup({ pointerEventsCheck: 0 })
+
+  it('is one neutral Review button until you give a verdict', async () => {
+    renderControls({ variant: 'menu' })
+    const trigger = await screen.findByRole('button', { name: 'Review' })
+    expect(trigger).toHaveClass('text-text-secondary')
+    expect(trigger.className).not.toMatch(/border-/)
+    expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument()
+  })
+
+  it('approves from the menu, with no note box', async () => {
+    renderControls({ variant: 'menu' })
+    await user().click(await screen.findByRole('button', { name: 'Review' }))
+    await user().click(await screen.findByRole('menuitem', { name: /Approve/ }))
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith('/assets/a1/verdict', { version_id: 'v1', status: 'approved' }))
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+  })
+
+  it('asks for a note for Changes needed, and sends it', async () => {
+    renderControls({ variant: 'menu' })
+    await user().click(await screen.findByRole('button', { name: 'Review' }))
+    await user().click(await screen.findByRole('menuitem', { name: /Changes needed/ }))
+    const box = await screen.findByRole('textbox')
+    await user().type(box, 'Trim the end')
+    await user().click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() =>
+      expect(api.put).toHaveBeenCalledWith('/assets/a1/verdict', { version_id: 'v1', status: 'changes_requested', note: 'Trim the end' }),
+    )
+  })
+
+  it('shows your verdict quietly on the button, and picking it again clears it', async () => {
+    served[KEY_V1] = [myApproval]
+    renderControls({ variant: 'menu' })
+    const trigger = await screen.findByRole('button', { name: 'Review: Approve' })
+    expect(trigger).toHaveClass('text-status-success')
+    await user().click(trigger)
+    await user().click(await screen.findByRole('menuitem', { name: /Approve/ }))
+    await waitFor(() => expect(api.delete).toHaveBeenCalledWith('/assets/a1/verdict?version_id=v1'))
+  })
+
+  it('gives a viewer the indicator and no Review button', async () => {
+    served[KEY_V1] = [dana]
+    renderControls({ variant: 'menu', role: 'viewer' })
+    await screen.findByTestId('verdict-controls')
+    expect(screen.queryByRole('button', { name: /^Review/ })).not.toBeInTheDocument()
+  })
+})

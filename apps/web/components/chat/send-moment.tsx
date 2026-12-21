@@ -51,13 +51,14 @@ export function SendMomentButton({ assetId, projectId }: { assetId: string; proj
       }}
     >
       <Popover.Trigger asChild>
+        {/* Icon only (fork): named by its label and tooltip. */}
         <button
           type="button"
-          title="Send this moment to chat"
-          className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs font-medium text-text-secondary transition-colors hover:bg-bg-hover hover:text-text-primary"
+          aria-label="Send this moment to chat"
+          title="Send this moment (with its timecode) to the project's chat"
+          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-text-secondary outline-none transition-colors hover:bg-bg-hover hover:text-text-primary focus-visible:ring-2 focus-visible:ring-accent data-[state=open]:bg-bg-hover data-[state=open]:text-text-primary"
         >
-          <MessageSquareShare className="h-3.5 w-3.5" />
-          <span className="hidden lg:inline">To chat</span>
+          <MessageSquareShare className="h-4 w-4" />
         </button>
       </Popover.Trigger>
       <Popover.Portal>

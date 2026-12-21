@@ -50,10 +50,12 @@ import {
   Info,
   Loader2,
   Columns2,
-  Upload,
+  MoreHorizontal,
   GitCompareArrows,
 } from 'lucide-react'
 import Link from 'next/link'
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
+import { menuContentClass, menuItemClass } from '@/components/shared/item-menu'
 import { cn, formatTimecode } from '@/lib/utils'
 import { PoweredByBadge } from '@/components/shared/powered-by-badge'
 import { FileViewer } from '@/components/review/file-viewer'
@@ -439,6 +441,22 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
     )
   }
 
+  // Compare, from the bar or from More (fork): the version before the one
+  // shown, against it.
+  const openCompare = () => {
+    const readyVersions = versions
+      .filter((v) => v.processing_status === 'ready')
+      .sort((a, b) => a.version_number - b.version_number)
+    const cur = currentVersion ?? readyVersions[readyVersions.length - 1]
+    const prev = [...readyVersions].reverse().find((v) => v.version_number < cur.version_number)
+      ?? readyVersions.find((v) => v.id !== cur.id)
+    if (!prev) return
+    const p = new URLSearchParams(searchParams.toString())
+    p.set('compare', prev.id)
+    p.set('right', cur.id)
+    router.replace(`${pathname}?${p.toString()}`, { scroll: false })
+  }
+
   // The team's verdicts on the version shown. The top bar already holds the
   // version switcher, Compare, New Version, Share and the sidebar toggle, and
   // is clipped by the root's `overflow-hidden` rather than scrolled, so where it
@@ -451,7 +469,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
       // effectiveProjectRole types its answer as a plain string; it is always
       // 'owner' or the member's own ProjectRole.
       role={currentRole as ProjectRole}
-      variant={verdictsInTopBar ? 'toolbar' : 'row'}
+      variant={verdictsInTopBar ? 'menu' : 'row'}
     />
   ) : null
 
@@ -1056,7 +1074,7 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
         {/* Left: back + breadcrumb. The name is the first thing the bar gives
             up; `min-w-7` keeps the back arrow, which at zero width spilled out
             into the centre group and had the navigator drawn over it. */}
-        <div className="flex items-center gap-1 min-w-7 flex-1">
+        <div className="flex items-center gap-1 min-w-[5.5rem] flex-1">
           {/* Back to the folder the asset is in, as a share link's back arrow
               does; it used to go to the project root from anywhere. */}
           <Link
@@ -1072,11 +1090,36 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
               place the full name is shown, and it is the first thing the bar
               gives up when the window is narrow. */}
           <span
-            className="text-[13px] text-text-primary font-medium truncate"
+            className="text-[13px] text-text-primary font-medium truncate min-w-0 px-1"
             title={assetDisplayName(asset)}
           >
             {assetDisplayName(asset)}
           </span>
+          {/* The version right beside the name (fork), no "Version:" label. */}
+          <VersionSwitcher
+            versions={versions}
+            className="shrink-0"
+            // New Version lives in the version menu now (fork).
+            onNewVersion={() => versionFileInputRef.current?.click()}
+            canDelete={canDeleteVersion}
+            // Every role, as Download on the project page: whoever can open the
+            // asset may download it, and the server decides about originals.
+            canDownload
+            onVersionsChanged={() => {
+              // Deleting, restoring or setting the current version produces no
+              // event, so nothing else refetches.
+              refetchVersions()
+              refetchComments()
+            }}
+            onCurrentVersionSet={(version) => {
+              toast.info(`v${version.version_number} is now the current version`)
+            }}
+            onShownVersionDeleted={(deleted, now) => {
+              toast.info(now
+                ? `v${deleted.version_number} deleted — now showing v${now.version_number}`
+                : `v${deleted.version_number} deleted`)
+            }}
+          />
         </div>
 
         {/* Center: asset navigation, then the credit.
@@ -1136,7 +1179,7 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
           <PoweredByBadge showIcon className="hidden lg:inline-flex min-w-0 [&>span]:truncate" />
         </div>
 
-        {/* Right: version, share, sidebar toggle */}
+        {/* Right (fork): Review ▾, Compare, Send to Chat, More, Share, sidebar toggle */}
         {/* min-w-max (fork): at least as wide as what's in it, so on a narrow
             window it takes room from the breadcrumb (which truncates) instead
             of spilling left over "2 of 3". */}
@@ -1160,59 +1203,42 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
               // transcode events then drive it through processing → ready (#118).
             }}
           />
-          <VersionSwitcher
-            versions={versions}
-            canDelete={canDeleteVersion}
-            // Every role, as Download on the project page: whoever can open the
-            // asset may download it, and the server decides about originals.
-            canDownload
-            onVersionsChanged={() => {
-              // Deleting, restoring or setting the current version produces no
-              // event, so nothing else refetches.
-              refetchVersions()
-              refetchComments()
-            }}
-            onCurrentVersionSet={(version) => {
-              toast.info(`v${version.version_number} is now the current version`)
-            }}
-            onShownVersionDeleted={(deleted, now) => {
-              toast.info(now
-                ? `v${deleted.version_number} deleted — now showing v${now.version_number}`
-                : `v${deleted.version_number} deleted`)
-            }}
-          />
           {verdictsInTopBar && verdictControls}
           {asset && canCompare(asset.asset_type, versions) && (
+            // Quiet, no outline (fork); into More when the bar is narrow.
             <button
-              onClick={() => {
-                const readyVersions = versions
-                  .filter((v) => v.processing_status === 'ready')
-                  .sort((a, b) => a.version_number - b.version_number)
-                const cur = currentVersion ?? readyVersions[readyVersions.length - 1]
-                const prev = [...readyVersions].reverse().find((v) => v.version_number < cur.version_number)
-                  ?? readyVersions.find((v) => v.id !== cur.id)
-                if (!prev) return
-                const p = new URLSearchParams(searchParams.toString())
-                p.set('compare', prev.id)
-                p.set('right', cur.id)
-                router.replace(`${pathname}?${p.toString()}`, { scroll: false })
-              }}
-              className="inline-flex items-center gap-1.5 rounded-md px-2.5 h-8 text-xs font-medium border border-border text-text-secondary hover:text-text-primary hover:bg-bg-hover transition-colors"
+              onClick={openCompare}
+              className="hidden min-[1200px]:inline-flex items-center gap-1.5 rounded-md px-2.5 h-8 text-xs font-medium text-text-secondary outline-none hover:text-text-primary hover:bg-bg-hover focus-visible:ring-2 focus-visible:ring-accent transition-colors"
               title="Compare versions"
             >
               <GitCompareArrows className="h-3.5 w-3.5" />
               Compare
             </button>
           )}
-          <button
-            onClick={() => versionFileInputRef.current?.click()}
-            className="inline-flex items-center gap-1.5 rounded-md px-2.5 h-8 text-xs font-medium border border-border text-text-secondary hover:text-text-primary hover:bg-bg-hover transition-colors"
-            title="Upload new version"
-          >
-            <Upload className="h-3.5 w-3.5" />
-            New Version
-          </button>
           {(asset.asset_type === 'video' || asset.asset_type === 'audio') && <SendMomentButton assetId={asset.id} projectId={projectId} />}
+          {/* More (fork): what the bar has no room for. Only when there is
+              something to put in it: today, Compare on a narrow window. */}
+          {asset && canCompare(asset.asset_type, versions) && (
+            <DropdownMenu.Root>
+              <DropdownMenu.Trigger asChild>
+                <button
+                  aria-label="More"
+                  title="More"
+                  className="min-[1200px]:hidden flex items-center justify-center h-8 w-8 rounded-md text-text-secondary outline-none hover:text-text-primary hover:bg-bg-hover focus-visible:ring-2 focus-visible:ring-accent data-[state=open]:bg-bg-hover"
+                >
+                  <MoreHorizontal className="h-4 w-4" />
+                </button>
+              </DropdownMenu.Trigger>
+              <DropdownMenu.Portal>
+                <DropdownMenu.Content align="end" sideOffset={6} collisionPadding={8} className={menuContentClass}>
+                  <DropdownMenu.Item className={menuItemClass} onSelect={openCompare}>
+                    <GitCompareArrows className="h-3.5 w-3.5" />
+                    Compare versions
+                  </DropdownMenu.Item>
+                </DropdownMenu.Content>
+              </DropdownMenu.Portal>
+            </DropdownMenu.Root>
+          )}
           <ShareDialog assetId={asset.id} assetName={asset.name} projectId={projectId} asset={asset} />
           <button
             // When the sheet is the comment surface, this button drives the

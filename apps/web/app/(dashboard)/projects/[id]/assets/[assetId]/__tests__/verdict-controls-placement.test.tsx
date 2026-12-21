@@ -16,6 +16,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 
 const asset = {
   id: 'a2',
@@ -160,20 +161,26 @@ beforeEach(() => {
 
 describe('the verdict controls on the asset page', () => {
   describe('from lg up', () => {
-    it('sit in the top bar, next to the version switcher', () => {
+    it('sit in the top bar, not beside the version switcher (that is by the name now)', () => {
       renderPage()
 
       expect(topBar().contains(controls())).toBe(true)
-      expect(screen.getByTestId('version-switcher').parentElement!.contains(controls())).toBe(true)
+      expect(screen.getByTestId('version-switcher').parentElement!.contains(controls())).toBe(false)
       expect(screen.queryByTestId('verdict-row')).not.toBeInTheDocument()
     })
 
-    it('are the three buttons for an editor, in the top bar', () => {
+    it('are one quiet Review menu for an editor, holding the three verdicts', async () => {
       renderPage()
 
-      const group = screen.getByRole('group', { name: 'Your verdict' })
-      expect(topBar().contains(group)).toBe(true)
-      expect(screen.getByRole('button', { name: 'Approve' })).toBeInTheDocument()
+      const review = screen.getByRole('button', { name: 'Review' })
+      expect(topBar().contains(review)).toBe(true)
+      // No permanent Approve / Changes needed / Reject buttons.
+      expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('group', { name: 'Your verdict' })).not.toBeInTheDocument()
+      await userEvent.setup({ pointerEventsCheck: 0 }).click(review)
+      expect(await screen.findByRole('menuitem', { name: /Approve/ })).toBeInTheDocument()
+      expect(screen.getByRole('menuitem', { name: /Changes needed/ })).toBeInTheDocument()
+      expect(screen.getByRole('menuitem', { name: /Reject/ })).toBeInTheDocument()
     })
   })
 
@@ -227,6 +234,7 @@ describe('the verdict controls on the asset page', () => {
       renderPage()
 
       expect(screen.queryByRole('group', { name: 'Your verdict' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Review' })).not.toBeInTheDocument()
     })
   })
 

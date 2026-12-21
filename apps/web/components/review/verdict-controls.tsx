@@ -3,7 +3,9 @@
 import * as React from 'react'
 import useSWR from 'swr'
 import * as Popover from '@radix-ui/react-popover'
-import { Check, Pencil, X, type LucideIcon } from 'lucide-react'
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
+import { Check, ChevronDown, Pencil, X, type LucideIcon } from 'lucide-react'
+import { menuContentClass, menuItemClass } from '@/components/shared/item-menu'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { verdictsKey } from '@/lib/verdicts'
@@ -94,9 +96,12 @@ export interface VerdictControlsProps {
    * the buttons are icons there, named by `aria-label` and `title`. `row` is
    * the layout under it, a bar of its own, where the labels show while they fit
    * and fold back to the same icons when the row (a `VERDICT_ROW_CLASS`
-   * container) has under 380px inside its padding, as on a phone.
+   * container) has under 380px inside its padding, as on a phone. `menu`
+   * (fork) is the asset page's top bar now: one quiet Review ▾ button whose
+   * menu holds the three, showing your verdict's icon and colour once you
+   * have given one.
    */
-  variant?: 'toolbar' | 'row'
+  variant?: 'toolbar' | 'row' | 'menu'
 }
 
 /**
@@ -136,7 +141,7 @@ export interface VerdictControlsViewProps {
   verdicts: Verdict[] | undefined
   canGive: boolean
   canRemove: boolean
-  variant?: 'toolbar' | 'row'
+  variant?: 'toolbar' | 'row' | 'menu'
   /** Gives or changes the caller's verdict. A blank note is passed as `undefined`. */
   give: (status: VerdictValue, note?: string) => Promise<unknown>
   /** Clears the caller's own verdict. */
@@ -328,6 +333,11 @@ export function VerdictControlsView({
     decide(lastIntent, gated.current)
   }
 
+  // The Review menu (variant `menu`): a pick that opens the note box keeps
+  // focus for the box, not the trigger the menu would hand it back to.
+  const menuTrigger = React.useRef<HTMLButtonElement>(null)
+  const noteNext = React.useRef(false)
+
   const open = asking !== null || error !== null
   const showsEmptyLine = variant === 'row' && !canGive && data !== undefined && data.length === 0
 
@@ -347,7 +357,23 @@ export function VerdictControlsView({
 
           {showsEmptyLine && <span className="text-xs text-text-tertiary">No verdicts yet</span>}
 
-          {canGive && (
+          {canGive && variant === 'menu' && (
+            <ReviewMenu
+              mine={mine?.status ?? null}
+              busy={busy}
+              triggerRef={menuTrigger}
+              onPick={(status) => {
+                noteNext.current = Boolean(BUTTONS.find((b) => b.status === status)?.asksForNote) && mine?.status !== status
+                if (menuTrigger.current) void press(status, menuTrigger.current)
+              }}
+              onCloseAutoFocus={(event) => {
+                if (noteNext.current) event.preventDefault()
+                noteNext.current = false
+              }}
+            />
+          )}
+
+          {canGive && variant !== 'menu' && (
             <div role="group" aria-label="Your verdict" className="flex items-center gap-1.5">
               {BUTTONS.map(({ status, label, Icon, pressedClass }) => {
                 const pressed = mine?.status === status
@@ -484,6 +510,83 @@ export function VerdictControlsView({
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
+  )
+}
+
+/** Your verdict's look on the Review button: neutral until there is one. */
+const MINE_TONE: Record<VerdictValue, string> = {
+  approved: 'text-status-success',
+  changes_requested: 'text-status-warning',
+  rejected: 'text-status-error',
+}
+
+/**
+ * Review ▾ (fork): the three verdicts in one quiet menu. Picking your own
+ * verdict again clears it, as pressing the button did; a verdict that asks
+ * for a note opens the note box under the button.
+ */
+function ReviewMenu({
+  mine,
+  busy,
+  triggerRef,
+  onPick,
+  onCloseAutoFocus,
+}: {
+  mine: VerdictValue | null
+  busy: boolean
+  triggerRef: React.RefObject<HTMLButtonElement | null>
+  onPick: (status: VerdictValue) => void
+  onCloseAutoFocus: (event: Event) => void
+}) {
+  const given = BUTTONS.find((b) => b.status === mine)
+  const Icon = given?.Icon
+  return (
+    <DropdownMenu.Root>
+      <DropdownMenu.Trigger asChild>
+        <button
+          ref={triggerRef}
+          type="button"
+          disabled={busy}
+          data-testid="review-menu"
+          aria-label={given ? `Review: ${given.label}` : 'Review'}
+          title={given ? `Your verdict: ${given.label}` : 'Give your verdict'}
+          className={cn(
+            'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium outline-none transition-colors',
+            'hover:bg-bg-hover focus-visible:ring-2 focus-visible:ring-accent data-[state=open]:bg-bg-hover',
+            'disabled:cursor-not-allowed disabled:opacity-50',
+            mine ? MINE_TONE[mine] : 'text-text-secondary hover:text-text-primary',
+          )}
+        >
+          {Icon && <Icon aria-hidden className="h-3.5 w-3.5" />}
+          <span>Review</span>
+          <ChevronDown aria-hidden className="h-3 w-3 opacity-70" />
+        </button>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content
+          align="end"
+          sideOffset={6}
+          collisionPadding={8}
+          onCloseAutoFocus={onCloseAutoFocus}
+          className={menuContentClass}
+        >
+          {BUTTONS.map(({ status, label, Icon: ItemIcon }) => {
+            const isMine = mine === status
+            return (
+              <DropdownMenu.Item
+                key={status}
+                className={cn(menuItemClass, isMine && MINE_TONE[status])}
+                onSelect={() => onPick(status)}
+              >
+                <ItemIcon aria-hidden className="h-3.5 w-3.5" />
+                <span className="flex-1">{label}</span>
+                {isMine && <span className="text-2xs text-text-tertiary">Yours · pick to clear</span>}
+              </DropdownMenu.Item>
+            )
+          })}
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
   )
 }
 
