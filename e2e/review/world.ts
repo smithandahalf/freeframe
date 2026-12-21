@@ -270,6 +270,7 @@ function answer(w: World, method: string, path: string, q: URLSearchParams): unk
     case '/edit-history/c2/cue-sheet': return w.sheet(w.cuts[1], 'v2', 2, 'NL_104_DC_v2.aaf')
     case '/notifications': case '/notifications/unread-count': return path.endsWith('count') ? { count: 0 } : []
     case '/chat/channels': return []
+    case `/projects/${P}/chat`: return { id: 'ch-nl', name: 'Northern Lights' }
   }
   // Each version's source timecode, as the server reads it from the file.
   if (/^\/assets\/[^/]+\/versions\/v\d\/timecode$/.test(path)) return { start_tc: '01:00:00:00', fps: FPS, drop_frame: false, sync_offset: 0 }

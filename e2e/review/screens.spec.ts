@@ -85,6 +85,12 @@ for (const [n, tab, frame, label] of [
   })
 }
 
+test('More open: Chat and Sound effects beside the work', async ({ page, browserName }) => {
+  await open(page, '?version=v3', { width: 1440, height: 900 })
+  await page.getByTestId('viewer-more').click()
+  await shot(page, browserName, '14-more-menu', 'More ▾: Chat and Sound effects (no corner tabs over the composer)')
+})
+
 test('a workspace opened from Review, with Back to Review', async ({ page, browserName }) => {
   const video = await open(page, '?version=v3', { width: 1440, height: 900 })
   await seekVideo(video, 120)
