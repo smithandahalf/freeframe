@@ -28,3 +28,17 @@ export function dockFromPage(n: Name, patch: Partial<DockState> = {}) {
   window.dispatchEvent(new CustomEvent('ff-dock', { detail: n }))
 }
 
+
+/** Open Chat or Sounds in the corner from a menu (fork: the Review viewer's
+ *  More, where the corner tabs would cover the comment composer). The dock
+ *  opens it as its own tab would, Chat on this project's conversation. */
+export function openDock(n: Name) {
+  window.dispatchEvent(new CustomEvent('ff-dock-open', { detail: n }))
+}
+
+/** Pages where the corner tabs stay out of the way (fork): the asset
+ *  viewer, whose sidebar ends in the comment composer and its controls, in
+ *  that corner. Chat and Sounds open from its More menu instead. */
+export function tabsHiddenOn(pathname: string): boolean {
+  return /^\/projects\/[^/]+\/assets\/[^/]+\/?$/.test(pathname)
+}

@@ -17,7 +17,7 @@ import { api } from '@/lib/api'
 import { useChatChannels } from '@/lib/chat'
 import { cn } from '@/lib/utils'
 import { ViewButtons } from '@/components/dock/view-buttons'
-import { KEY, load, type DockState, type Name, type Rect } from '@/lib/dock-state'
+import { KEY, load, tabsHiddenOn, type DockState, type Name, type Rect } from '@/lib/dock-state'
 
 const MINI = { chat: { w: 360, h: 520 }, sfx: { w: 420, h: 560 } }
 
@@ -105,6 +105,21 @@ export function Dock() {
       .then((r) => setChat({ chat: r.id }))
       .catch(() => {})
   }
+  // Opened from a menu instead of a tab (lib/dock-state openDock).
+  const opener = React.useRef({ openChat, setSfx })
+  React.useEffect(() => {
+    opener.current = { openChat, setSfx }
+  })
+  React.useEffect(() => {
+    const onOpen = (e: Event) => {
+      const n = (e as CustomEvent).detail
+      if (n === 'chat') opener.current.openChat({ mode: 'mini' })
+      else if (n === 'sfx') opener.current.setSfx({ mode: 'mini' })
+    }
+    window.addEventListener('ff-dock-open', onOpen)
+    return () => window.removeEventListener('ff-dock-open', onOpen)
+  }, [])
+
   if (!chat || !sfx) return null
 
   const tabs: { n: Name; label: string; icon: React.ReactNode; badge?: React.ReactNode; state: DockState }[] = []
@@ -120,7 +135,7 @@ export function Dock() {
 
   return (
     <div className="pointer-events-none fixed inset-0 z-40 hidden md:block print:hidden">
-      {tabs.length > 0 && (
+      {tabs.length > 0 && !tabsHiddenOn(pathname) && (
         <div className="pointer-events-auto absolute bottom-3 right-4 flex gap-1.5">
           {tabs.map((t) => (
             <button
