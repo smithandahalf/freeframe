@@ -4,7 +4,7 @@ import * as React from 'react'
 import { useSWRConfig } from 'swr'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import * as Tooltip from '@radix-ui/react-tooltip'
-import { AlertCircle, Loader2, CheckCircle2, ChevronDown, MoreHorizontal, Pin, RotateCcw, Trash2, Unlink2 } from 'lucide-react'
+import { AlertCircle, Loader2, CheckCircle2, ChevronDown, MoreHorizontal, Pin, RotateCcw, Trash2, Unlink2, Upload } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { api, ApiError } from '@/lib/api'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
@@ -122,6 +122,12 @@ interface VersionSwitcherProps {
    * `now`, so the page can say so. Nothing else ever changes the view.
    */
   onShownVersionDeleted?: (deleted: AssetVersion, now: AssetVersion | null) => void
+  /**
+   * Offer "New version…" at the foot of the menu, under a divider (fork:
+   * the toolbar's New Version button moved here). Called right in the pick,
+   * which is still the click: Safari opens a file picker only from one.
+   */
+  onNewVersion?: () => void
 }
 
 type Row =
@@ -132,7 +138,7 @@ const rowItemClass =
   'flex-1 flex items-center justify-between gap-3 px-2.5 py-2 rounded-lg text-sm cursor-pointer outline-none transition-colors'
 
 export function VersionSwitcher({
-  versions, className, canDelete = false, canDownload = false, onVersionsChanged, onShownVersionDeleted, onCurrentVersionSet,
+  versions, className, canDelete = false, canDownload = false, onVersionsChanged, onShownVersionDeleted, onCurrentVersionSet, onNewVersion,
 }: VersionSwitcherProps) {
   const currentVersion = useReviewStore((s) => s.currentVersion)
   const setCurrentVersion = useReviewStore((s) => s.setCurrentVersion)
@@ -289,14 +295,13 @@ export function VersionSwitcher({
   const downloadable = (v: AssetVersion) => canDownload && v.processing_status === 'ready'
   // With one version there is nothing to switch to, but where it can be
   // downloaded the menu still opens for it: Download is looked for here.
-  const hasMenu = rows.length > 1 || sorted.some(downloadable)
+  const hasMenu = rows.length > 1 || sorted.some(downloadable) || Boolean(onNewVersion)
   // A row without a ⋯ keeps its place, so the status column lines up.
   const someRowHasActions = canDelete || sorted.some(downloadable)
   const pinnedVersion = versionSetAsCurrent(sorted)
 
   return (
     <div className={cn('flex items-center gap-1.5', className)}>
-      <span className="hidden text-xs text-text-tertiary shrink-0 xl:inline">Version:</span>
       <DropdownMenu.Root
         open={menuOpen}
         onOpenChange={(open) => {
@@ -305,12 +310,18 @@ export function VersionSwitcher({
         }}
       >
         <DropdownMenu.Trigger asChild>
-          <button ref={triggerRef} className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 bg-accent text-accent-foreground text-xs font-medium hover:bg-accent/90 transition-colors outline-none">
+          {/* Quiet beside the name (fork): a raised chip, not the accent fill,
+              which is Share's now. */}
+          <button
+            ref={triggerRef}
+            title="Versions"
+            className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-bg-tertiary px-2 text-xs font-medium tabular-nums text-text-primary outline-none transition-colors hover:bg-bg-hover focus-visible:ring-2 focus-visible:ring-accent data-[state=open]:bg-bg-hover"
+          >
             <span>v{currentVersion?.version_number ?? latest.version_number}</span>
             {inFlightCfg && (
               <span
                 data-testid="version-status-indicator"
-                className="inline-flex items-center gap-1 text-[11px] text-accent-foreground opacity-90"
+                className="inline-flex items-center gap-1 text-[11px] text-text-secondary"
                 title={`v${latest.version_number} — ${inFlightCfg.label}`}
               >
                 {inFlightCfg.icon}
@@ -477,6 +488,15 @@ export function VersionSwitcher({
                 <p role="alert" className="mx-1 px-2.5 pt-1 text-[11px] text-status-error max-w-[240px]">
                   {menuError}
                 </p>
+              )}
+              {onNewVersion && (
+                <>
+                  <DropdownMenu.Separator className="my-1.5 h-px bg-border" />
+                  <DropdownMenu.Item className={menuItemClass} onSelect={() => onNewVersion()}>
+                    <Upload className="h-3.5 w-3.5" />
+                    New version…
+                  </DropdownMenu.Item>
+                </>
               )}
             </DropdownMenu.Content>
           </DropdownMenu.Portal>

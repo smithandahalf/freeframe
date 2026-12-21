@@ -898,10 +898,11 @@ test('V1: a New Version behind a long queue says so, and appears without a reloa
   await expect(page).toHaveURL(/\/assets\//)
   const assetId = page.url().match(/\/assets\/([0-9a-f-]{36})/)![1]
 
-  // New Version: pick a file in the asset page's own chooser.
+  // New version: in the version menu beside the name, then the page's own chooser.
   const [version] = await pngs(testInfo, 'v1new', [1 * MB])
   const chooser = page.waitForEvent('filechooser')
-  await page.getByRole('button', { name: 'New Version' }).click()
+  await page.getByRole('button', { name: /^v1/ }).click()
+  await page.getByRole('menuitem', { name: /New version/ }).click()
   await (await chooser).setFiles(version.file)
 
   const line = page.getByRole('status').filter({ hasText: 'New version queued, waiting for other uploads' })
@@ -916,7 +917,7 @@ test('V1: a New Version behind a long queue says so, and appears without a reloa
   await expect(line).toHaveCount(0, { timeout: 120_000 })
   await expect(async () => {
     await closeUploads(page) // starting an upload opens the panel again
-    await page.getByText('Version:').locator('..').getByRole('button').first().click()
+    await page.getByRole('button', { name: /^v\d/ }).first().click()
     await expect(page.getByRole('menuitem', { name: /^v2/ })).toBeVisible({ timeout: 2_000 })
   }).toPass({ timeout: 60_000 })
   await page.keyboard.press('Escape')

@@ -225,13 +225,14 @@ describe('the credit and the asset navigator in the top bar', () => {
     expect(classes(credit)).toContain('[&>span]:truncate')
   })
 
-  it('keeps the back arrow inside the block it belongs to', () => {
+  it('keeps the back arrow and the version chip inside the block they belong to', () => {
     renderPage()
 
     // The left block is squeezed first; at zero width the back arrow spilled
-    // into the centre group and the navigator was drawn over it.
+    // into the centre group and the navigator was drawn over it. It holds the
+    // version chip too now (fork), so its floor is the arrow plus the chip.
     const back = screen.getByRole('link', { name: 'Back to project' })
-    expect(classes(back.parentElement!)).toContain('min-w-7')
+    expect(classes(back.parentElement!)).toContain('min-w-[5.5rem]')
   })
 
   it('positions neither of them absolutely', () => {
