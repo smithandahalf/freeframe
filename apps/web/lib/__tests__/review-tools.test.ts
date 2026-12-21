@@ -54,7 +54,9 @@ describe('where Tools opens a workspace', () => {
   it('opening never changes which cut the project shows: no address asks for that', () => {
     for (const tool of TOOLS) {
       const target = toolTarget(tool, ctx({ versionId: 'v1', versionNumber: 1 }))
-      if ('href' in target) expect(target.href).not.toMatch(/current|default|set/)
+      if (!('href' in target)) continue
+      const keys = [...new URL(target.href, 'http://x').searchParams.keys()]
+      for (const k of keys) expect(['cut', 'version', 'view', 'review']).toContain(k)
     }
   })
 
