@@ -1071,9 +1071,10 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
     <div className="absolute inset-0 flex flex-col overflow-hidden">
       {/* ─── Top bar (Frame.io style) ──────────────────────────────────── */}
       <div className="flex items-center justify-between border-b border-border px-3 h-12 bg-bg-secondary shrink-0">
-        {/* Left: back + breadcrumb. The name is the first thing the bar gives
-            up; `min-w-7` keeps the back arrow, which at zero width spilled out
-            into the centre group and had the navigator drawn over it. */}
+        {/* Left: back, name, version. The name is the first thing the bar
+            gives up; the minimum width keeps the back arrow and the version
+            chip (fork), which at zero width spilled out into the centre group
+            and had the navigator drawn over them. */}
         <div className="flex items-center gap-1 min-w-[5.5rem] flex-1">
           {/* Back to the folder the asset is in, as a share link's back arrow
               does; it used to go to the project root from anywhere. */}
