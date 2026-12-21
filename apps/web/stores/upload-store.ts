@@ -15,6 +15,9 @@ import {
   assertReadable, FileUnreadableError, FILE_READ_FAILED_MESSAGE,
 } from '@/lib/upload-readable'
 import { useUploadSpeedStore } from './upload-speed-store'
+import { autoResumeDelayMs, createRecoveryCoordinator, onBackoffWake, wakeBackoffs, type RecoveryReason } from '@/lib/upload-recovery'
+import { nativeKeepsAwake, setUploadsActive } from '@/lib/native-uploads'
+import { diag, diagTab } from '@/lib/upload-diagnostics'
 import type { AssetResponse, AssetVersion } from '@/types'
 
 const CHUNK_SIZE = 10 * 1024 * 1024 // 10 MB
@@ -970,13 +973,18 @@ function delayUnlessAborted(ms: number, signal: AbortSignal): Promise<void> {
       return
     }
     let timer: ReturnType<typeof setTimeout>
+    let off = () => {}
     const finish = () => {
       clearTimeout(timer)
+      off()
       signal.removeEventListener('abort', finish)
       resolve()
     }
     timer = setTimeout(finish, ms)
     signal.addEventListener('abort', finish, { once: true })
+    // A wake, or the network coming back, ends the wait early (fork): the
+    // retry goes now rather than up to two minutes later.
+    off = onBackoffWake(finish)
   })
 }
 
@@ -1316,6 +1324,22 @@ function releaseWakeLock(): void {
   void held?.release().catch(() => {})
 }
 
+/**
+ * Whether this tab has uploads to send, for the Mac app's keep-awake (fork):
+ * moving, waiting for a turn, queued to resume, or stopped by the network and
+ * due to be taken up again. Wider than `isMoving` so there is no gap between
+ * one file finishing and the next starting, or during a retry or an outage,
+ * in which the computer could go to sleep.
+ */
+export function wantsAwake(state: Pick<UploadStore, 'files' | 'subject'>): boolean {
+  return state.files.some(
+    (f) =>
+      f.ownerId !== undefined && f.ownerId === state.subject && (f.ownerTab === undefined || f.ownerTab === currentTabId()) &&
+      (f.status === 'queued' || f.status === 'starting' || f.status === 'uploading' ||
+        (f.status === 'interrupted' && (f.queuedResume === true || (f.autoResume === true && fileRefs.has(f.id))))),
+  )
+}
+
 /** Whether `state` has a row of the signed-in account that is moving. */
 function isMoving(state: UploadStore): boolean {
   return state.files.some(
@@ -1331,6 +1355,16 @@ function isMoving(state: UploadStore): boolean {
  * included, so a write that leaves the answer as it was must cost no request.
  */
 function syncWakeLock(state: UploadStore): void {
+  // The Mac app keeps the computer awake itself (fork), with the displays
+  // free to sleep: the screen lock, which keeps them on, isn't wanted there.
+  setUploadsActive(wantsAwake(state))
+  if (nativeKeepsAwake()) {
+    if (wakeLockWanted) {
+      wakeLockWanted = false
+      releaseWakeLock()
+    }
+    return
+  }
   const moving = isMoving(state)
   if (moving === wakeLockWanted) return
   wakeLockWanted = moving
@@ -1454,6 +1488,19 @@ export interface UploadFile {
    * status, so a stale value on any other is inert.
    */
   finalizing?: boolean
+  /**
+   * `interrupted` by the network or storage, not by anyone's choice (fork):
+   * this tab may take it up again by itself (see `recoverUploads`) while it
+   * still holds the `File`. Cleared by a cancel; never set by a user stop,
+   * an account change or a refusal.
+   */
+  autoResume?: boolean
+  /**
+   * When a byte of this row last moved, in this tab (fork): unlike
+   * `heartbeatAt`, which the liveness timer refreshes, only progress sets it.
+   * For the remote status and the diagnostics.
+   */
+  movedAt?: number
   /** One per drop or pick, and per Resume or Retry. A counter, never a time. */
   dropSeq?: number
   /** The row's place in the queue when it was last enqueued; orders rows within a drop. */
@@ -2418,7 +2465,11 @@ function endRun(id: string, runner: Runner, runKey: string): void {
   // while a probe is set, so the role passes on here, to the next waiting row.
   if (queue.hold.probeId === id && turnKind(row) === null) passOnProbe()
   const stillWaiting = turnKind(row) !== null || queue.hold.probeId === id
-  if (!stillWaiting && !row?.retryable) {
+  // Stopped by the network: the File is kept so this tab can take it up again
+  // (fork, `recoverUploads`); a cancel or discard drops it as before.
+  const autoResumable = row?.status === 'interrupted' && row.autoResume === true
+  if (autoResumable) scheduleAutoResume()
+  if (!stillWaiting && !row?.retryable && !autoResumable) {
     fileRefs.delete(id)
     startTargets.delete(id)
   }
@@ -2821,13 +2872,13 @@ async function runNew(id: string, runner: Runner, runKey: string): Promise<void>
 
     const parts = await uploadAllParts(
       file, s3_key, upload_id, controller,
-      (percent) => patchRow(id, { progress: percent, heartbeatAt: Date.now() }),
+      (percent) => patchRow(id, { progress: percent, heartbeatAt: Date.now(), movedAt: Date.now() }),
       {
         budget: partBudget,
         fileKey: runKey,
         chunkSize: initRes.chunk_size_bytes,
         ownerId: owner,
-        onPartDone: () => patchRow(id, { heartbeatAt: Date.now() }),
+        onPartDone: () => patchRow(id, { heartbeatAt: Date.now(), movedAt: Date.now() }),
         onUnfinished: (n) => {
           runner.unfinished = n
           pump()
@@ -2889,10 +2940,15 @@ async function runNew(id: string, runner: Runner, runKey: string): Promise<void>
         // got as far as a multipart upload has nothing to come back to and
         // stays `failed`, as does one whose owner can no longer send to it.
         // An account change is no failure of the upload's, so says nothing.
+        const stopped = upload_id && version_id && !(err instanceof UploadAccessGoneError)
         patchRow(id, {
-          status: upload_id && version_id && !(err instanceof UploadAccessGoneError) ? 'interrupted' : 'failed',
+          status: stopped ? 'interrupted' : 'failed',
           error: isAccountChange(err) ? undefined : err instanceof Error ? err.message : 'Upload failed',
+          // Stopped by the network or storage: this tab takes it up again by
+          // itself (fork, `recoverUploads`). Not after an account change.
+          autoResume: stopped && !isAccountChange(err) ? true : undefined,
         })
+        diag(id, stopped ? 'interrupted' : 'failed', { why: err instanceof Error ? err.message.slice(0, 80) : 'error' })
         // Only after a completion was attempted can the object be whole with
         // the version still `uploading`, and only then is it worth a request
         // to find out.
@@ -3127,14 +3183,14 @@ async function runResume(id: string, runner: Runner, runKey: string): Promise<vo
       watch = resumeWatch
       parts = await uploadAllParts(
         file, info.s3_key, info.upload_id, controller,
-        (percent) => updateFile({ progress: percent, heartbeatAt: Date.now() }),
+        (percent) => updateFile({ progress: percent, heartbeatAt: Date.now(), movedAt: Date.now() }),
         {
           budget: partBudget,
           fileKey: runKey,
           chunkSize: info.chunk_size_bytes,
           alreadyHeld: held,
           ownerId: owner,
-          onPartDone: () => updateFile({ heartbeatAt: Date.now() }),
+          onPartDone: () => updateFile({ heartbeatAt: Date.now(), movedAt: Date.now() }),
           onUnfinished: (n) => {
             runner.unfinished = n
             pump()
@@ -3208,7 +3264,9 @@ async function runResume(id: string, runner: Runner, runKey: string): Promise<vo
           resuming: undefined,
           progress: 0,
           error: isAccountChange(err) ? undefined : err instanceof Error ? err.message : 'Upload failed',
+          autoResume: isFinalRefusal(err) || err instanceof UploadAccessGoneError || isAccountChange(err) ? undefined : true,
         })
+        diag(id, 'interrupted', { why: err instanceof Error ? err.message.slice(0, 80) : 'error', during: 'resume' })
       }
     }
 
@@ -3503,10 +3561,13 @@ const storeCreator: StateCreator<UploadStore, [['zustand/persist', unknown]]> = 
         fileRefs.delete(fileId)
         resumeRequestedAt.delete(fileId)
         set((s) => ({
-          files: s.files.map((f) => (f.id === fileId ? { ...f, queuedResume: undefined, holdReason: undefined } : f)),
+          files: s.files.map((f) => (f.id === fileId ? { ...f, queuedResume: undefined, holdReason: undefined, autoResume: undefined } : f)),
         }))
         forgetQueued(fileId)
       }
+      // Stopped by the user: never taken up again by itself.
+      if (row.autoResume) patchRow(fileId, { autoResume: undefined })
+      diag(fileId, 'cancelled')
       return
     }
 
@@ -3517,9 +3578,10 @@ const storeCreator: StateCreator<UploadStore, [['zustand/persist', unknown]]> = 
       resumeRequestedAt.delete(fileId)
       set((s) => ({
         files: s.files.map((f) => (f.id === fileId
-          ? { ...f, status: 'interrupted' as const, resuming: undefined, holdReason: undefined }
+          ? { ...f, status: 'interrupted' as const, resuming: undefined, holdReason: undefined, autoResume: undefined }
           : f)),
       }))
+      diag(fileId, 'cancelled')
       return
     }
 
@@ -4289,6 +4351,153 @@ if (typeof window !== 'undefined') {
   useUploadStore.subscribe(syncWakeLock)
 }
 
+// ─── Recovery (fork) ─────────────────────────────────────────────────────────
+//
+// After a wake, the network coming back, or the window coming back to the
+// front, stopped uploads get going again through the existing resume path:
+// the server says which parts it holds and only the rest is sent. A transfer
+// that is moving is never touched. One recovery at a time however many of
+// those events arrive together (lib/upload-recovery), and a row is only ever
+// taken up by the tab that was sending it, as the account that added it, and
+// never after its user stopped it.
+
+/** Automatic resumes of a row that didn't hold, for the backoff between tries. */
+const autoResumeFailures = new Map<string, number>()
+let autoResumeTimer: ReturnType<typeof setTimeout> | null = null
+
+/** Rows this tab may take up again by itself now. */
+function autoResumable(): UploadFile[] {
+  const subject = noticeSubject()
+  return useUploadStore.getState().files.filter(
+    (f) =>
+      f.status === 'interrupted' && f.autoResume === true && resumableNow(f) && fileRefs.has(f.id) &&
+      f.ownerId !== undefined && f.ownerId === subject && (f.ownerTab === undefined || f.ownerTab === currentTabId()),
+  )
+}
+
+/** A try later for rows the network stopped, even with no event to prompt it. */
+function scheduleAutoResume(): void {
+  if (typeof window === 'undefined' || autoResumeTimer !== null) return
+  const worst = Math.max(0, ...autoResumable().map((f) => autoResumeFailures.get(f.id) ?? 0))
+  autoResumeTimer = setTimeout(() => {
+    autoResumeTimer = null
+    recovery.request('timer')
+  }, autoResumeDelayMs(worst))
+}
+
+/**
+ * One recovery pass. Parts waiting out a retry go now; a queue held by an
+ * outage tries its probe now; rows the network stopped are resumed, each
+ * once (a resumed row is queued, so a second pass leaves it alone).
+ */
+export function recoverUploads(reasons: ReadonlySet<RecoveryReason>): void {
+  const why = [...reasons].join(',')
+  const prompted = reasons.has('wake') || reasons.has('online') || reasons.has('visible') || reasons.has('focus') || reasons.has('pageshow')
+  if (prompted) {
+    const woke = wakeBackoffs()
+    if (woke > 0) diagTab('recovery', { why, retries_woken: woke })
+    // A held queue (storage or the connection down) tries its probe at once.
+    if (probeTimer !== null && queue.hold.probeId !== null) {
+      clearTimeout(probeTimer)
+      probeTimer = null
+      retryProbe(queue.hold.probeId)
+    }
+  }
+  const rows = autoResumable()
+  for (const f of rows) {
+    const file = fileRefs.get(f.id)!
+    autoResumeFailures.set(f.id, (autoResumeFailures.get(f.id) ?? 0) + 1)
+    diag(f.id, 'auto-resume', { why, attempt: autoResumeFailures.get(f.id) ?? 1 })
+    useUploadStore.getState().resumeUpload(f.id, file)
+  }
+  if (rows.length) diagTab('recovery', { why, resumed: rows.length })
+  // Still stopped (another try will come), or failed again since.
+  if (autoResumable().length) scheduleAutoResume()
+}
+
+const recovery = createRecoveryCoordinator(recoverUploads)
+
+/** Ask for a recovery pass (the Mac app calls this on wake). */
+export function requestUploadRecovery(reason: RecoveryReason): void {
+  recovery.request(reason)
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => {
+    diagTab('online')
+    recovery.request('online')
+  })
+  window.addEventListener('offline', () => diagTab('offline'))
+  window.addEventListener('focus', () => recovery.request('focus'))
+  window.addEventListener('pageshow', () => recovery.request('pageshow'))
+  document.addEventListener('visibilitychange', () => {
+    const visible = document.visibilityState === 'visible'
+    diagTab(visible ? 'visible' : 'hidden')
+    if (visible) recovery.request('visible')
+  })
+  // From the Mac app: the computer is about to sleep / has woken; whether it
+  // is keeping the computer awake (fork, Review for Mac 4+).
+  const w = window as unknown as { __ffUploadEvent?: (e: string, d?: Record<string, string | number | boolean>) => void }
+  w.__ffUploadEvent = (e, d) => {
+    if (e === 'wake') {
+      diagTab('wake', d)
+      recovery.request('wake')
+    } else if (e === 'sleep') {
+      diagTab('sleep', d)
+      window.dispatchEvent(new Event('ff-upload-sleep'))
+    }
+    else if (e === 'awake-on' || e === 'awake-off') diagTab(e, d)
+  }
+}
+
+// ─── Diagnostics (fork, lib/upload-diagnostics) ──────────────────────────────
+// Each row's turns, read from the store, and its speed every 30 s while
+// sending: enough to see afterwards when it was queued, started, slowed,
+// stopped and finished, without touching the upload loop.
+if (typeof window !== 'undefined') {
+  const seen = new Map<string, string>()
+  const lastBeat = new Map<string, { at: number; stalled: boolean }>()
+  useUploadStore.subscribe((state) => {
+    for (const f of state.files) {
+      const key = `${f.status}${f.finalizing ? ':finalizing' : ''}${f.queuedResume ? ':queued-resume' : ''}`
+      if (seen.get(f.id) === key) continue
+      const was = seen.get(f.id)
+      seen.set(f.id, key)
+      const about = { name: f.fileName, size: f.fileSize, versionId: f.versionId }
+      if (f.status === 'queued' && was === undefined) diag(f.id, 'queued', undefined, about)
+      else if (f.status === 'starting') diag(f.id, f.resuming ? 'resumed' : 'started', undefined, about)
+      else if (f.status === 'uploading' && f.finalizing) diag(f.id, 'all-sent', undefined, about)
+      else if (f.status === 'uploading' && was?.startsWith('starting')) diag(f.id, 'started', { sending: true }, about)
+      else if (f.status === 'processing') {
+        autoResumeFailures.delete(f.id)
+        diag(f.id, was?.startsWith('uploading') ? 'acknowledged' : 'processing', undefined, about)
+      } else if (f.status === 'complete') diag(f.id, 'processed', undefined, about)
+      else if (f.status === 'interrupted' && f.queuedResume) diag(f.id, 'resumed', { queued: true }, about)
+    }
+  })
+  setInterval(() => {
+    const now = Date.now()
+    const rates = useUploadSpeedStore.getState().rates
+    for (const f of useUploadStore.getState().files) {
+      if (f.status !== 'uploading' || f.ownerTab !== currentTabId()) continue
+      const beat = f.movedAt ?? f.heartbeatAt ?? 0
+      const prev = lastBeat.get(f.id)
+      const stalled = !f.finalizing && now - beat > 60_000
+      if (stalled && !prev?.stalled) diag(f.id, 'stalled', { quiet_s: Math.round((now - beat) / 1000) })
+      if (!stalled && prev?.stalled) diag(f.id, 'moving-again')
+      lastBeat.set(f.id, { at: beat, stalled })
+      if (!stalled) {
+        diag(f.id, 'speed', {
+          bytes: Math.round((f.progress / 100) * f.fileSize),
+          bps: Math.round(rates[f.id]?.bytesPerSecond ?? 0),
+          hidden: document.visibilityState === 'hidden',
+          native_awake: nativeKeepsAwake(),
+        })
+      }
+    }
+  }, 30_000)
+}
+
 // Another tab signed in as someone else, or signed out. Applied as the event
 // arrives, before this tab can send anything more.
 if (typeof window !== 'undefined') {
@@ -4359,6 +4568,14 @@ if (typeof window !== 'undefined' && typeof BroadcastChannel !== 'undefined') {
  * run hanging would otherwise hold places in the next test's queue.
  */
 export const __uploadQueueTesting = {
+  /** Whether this tab holds the `File` of a row (fork: kept for auto-resume). */
+  holdsFile(id: string): boolean {
+    return fileRefs.has(id)
+  },
+  /** Give a row a `File`, as a drop or a run would have. */
+  holdFile(id: string, file: File): void {
+    fileRefs.set(id, file)
+  },
   /**
    * An empty queue, no runs, no hold, a fresh part budget, and no progress
    * heard in the tab. Runs still in flight are forgotten, not stopped.
@@ -4366,6 +4583,10 @@ export const __uploadQueueTesting = {
   reset(): void {
     if (probeTimer !== null) clearTimeout(probeTimer)
     probeTimer = null
+    autoResumeFailures.clear()
+    if (autoResumeTimer !== null) clearTimeout(autoResumeTimer)
+    autoResumeTimer = null
+    recovery.cancel()
     queue = createUploadQueue()
     runners.clear()
     discarding.clear()

@@ -13,7 +13,7 @@ import * as React from 'react'
 import { Loader2 } from 'lucide-react'
 import { useUploadStore } from '@/stores/upload-store'
 import { cn } from '@/lib/utils'
-import { useProjectUploads, useRouteProjectId } from '@/lib/shared-uploads'
+import { remoteUploadStuck, useProjectUploads, useRouteProjectId } from '@/lib/shared-uploads'
 
 export function useUploadState(assetId: string, status: string | null | undefined) {
   const pct = useUploadStore((s) => {
@@ -31,7 +31,7 @@ export function useUploadState(assetId: string, status: string | null | undefine
       phase: shared.phase,
       pct: shared.percent === null ? null : Math.round(shared.percent),
       by: shared.by_name,
-      stalled: shared.stalled,
+      stalled: remoteUploadStuck(shared),
     }
   }
   const phase = status === 'uploading' || status === 'processing' ? status : null
