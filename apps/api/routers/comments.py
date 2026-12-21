@@ -53,6 +53,7 @@ from ..schemas.comment import (
 )
 from ..services import s3_service
 from ..services import comment_export
+from ..services import frame_rate
 from ..services.branding_service import DEFAULT_ORG_NAME
 from ..services.guests import resolve_guest
 from ..services.versions import current_version
@@ -76,7 +77,7 @@ EXPORT_FORMATS = {
     # Media Composer: Tools > Markers, right-click > Import Markers.
     "avid": ("text/plain; charset=utf-8", "txt"),
 }
-_START_TC_RE = re.compile(r"^\d{2}[:;]\d{2}[:;]\d{2}[:;]\d{2}$")
+_START_TC_RE = re.compile(r"^\d{2}[:;]\d{2}[:;]\d{2}[:;]\d{2,3}$")
 
 
 # ── Helpers ────────────────────────────────────────────────────────────────────
@@ -84,11 +85,26 @@ _START_TC_RE = re.compile(r"^\d{2}[:;]\d{2}[:;]\d{2}[:;]\d{2}$")
 _DEFAULT_EDL_START_TC = "01:00:00:00"
 
 
+def _cached_source_timecode(version_id) -> Optional[str]:
+    """The source's start timecode as the timecode answer cached it (fork,
+    routers/frames.source_timecode), or None: never probes."""
+    try:
+        from ..services.redis_service import get_redis
+
+        cached = get_redis().get(f"start_tc2:{version_id}")
+    except Exception:  # noqa: BLE001 - no cache, no answer
+        return None
+    if not cached:
+        return None
+    return cached.decode() if isinstance(cached, bytes) else str(cached)
+
+
 def _start_timecode_is_valid(start_tc: str, spec) -> bool:
     if not _START_TC_RE.fullmatch(start_tc):
         return False
     hh, mm, ss, ff = (int(part) for part in re.split(r"[:;]", start_tc))
-    return hh <= 23 and mm < 60 and ss < 60 and ff < spec.timebase
+    return (hh <= 23 and mm < 60 and ss < 60 and ff < spec.timebase
+            and comment_export.drop_label_is_valid(start_tc, spec))
 
 
 def _probe_source_timecode(media_file: Optional[MediaFile], spec, status: Optional[dict] = None,
@@ -112,7 +128,7 @@ def _probe_source_timecode(media_file: Optional[MediaFile], spec, status: Option
                 "error",
                 *upload_input_args(),
                 "-show_entries",
-                "stream=codec_type:stream_tags=timecode:format_tags=timecode",
+                "stream=codec_type,r_frame_rate,avg_frame_rate:stream_tags=timecode:format_tags=timecode",
                 "-of",
                 "json",
                 source_url,
@@ -157,6 +173,10 @@ def _probe_source_timecode(media_file: Optional[MediaFile], spec, status: Option
         for stream in streams:
             if not isinstance(stream, dict) or stream.get("codec_type") != "video":
                 continue
+            # Its rates too, read in the same look (fork): whether the frame
+            # rate varies, for the timecode answer.
+            if status is not None and "rate" not in status:
+                status["rate"] = frame_rate.rate_info(stream)
             tags = stream.get("tags")
             if isinstance(tags, dict) and isinstance(tags.get("timecode"), str):
                 candidates.append(tags["timecode"])
@@ -1013,6 +1033,7 @@ def export_comments(
     start_tc: Optional[str] = Query(default=None),
     include_resolved: bool = Query(default=True),
     track: str = Query(default="V1"),
+    drop_frame: Optional[bool] = Query(default=None),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -1057,7 +1078,7 @@ def export_comments(
             raise HTTPException(status_code=422, detail={
                 "code": "fps_required",
                 "message": "Frame rate unknown for this version; pass ?fps= "
-                           "(e.g. 23.976, 24, 25, 29.97, 30, 48, 50, 59.94, 60)",
+                           "(e.g. 23.976, 24, 25, 29.97, 30, 47.952, 48, 50, 59.94, 60, 100, 119.88, 120)",
             })
         spec = comment_export.snap_fps(effective_fps)
         if spec is None:
@@ -1086,17 +1107,28 @@ def export_comments(
                 raise HTTPException(
                     status_code=422, detail="start_tc must be HH:MM:SS:FF"
                 )
-            hh, mm, ss, ff = (int(p) for p in re.split(r"[:;]", start_tc))
-            if not (hh <= 23 and mm < 60 and ss < 60 and ff < spec.timebase):
+            if not _start_timecode_is_valid(start_tc, spec):
                 raise HTTPException(
                     status_code=422, detail="start_tc out of range for the frame rate"
                 )
             edl_spec = spec
-            if probed_start_tc is not None:
+            if drop_frame is not None:
+                edl_spec = replace(spec, drop_frame=spec.drop_frame and drop_frame)
+            elif probed_start_tc is not None:
                 edl_spec = replace(
                     spec,
-                    drop_frame=spec.drop_frame and probed_start_tc[-3] == ";",
+                    drop_frame=spec.drop_frame and ";" in probed_start_tc,
                 )
+        elif spec.drop_frame:
+            # FCPXML and Premiere XML (fork): drop-frame or not as the source
+            # is (its timecode as the viewer already read it, ':' for
+            # non-drop-frame), or as asked; drop-frame when nothing says.
+            if drop_frame is not None:
+                spec = replace(spec, drop_frame=drop_frame)
+            else:
+                known = _cached_source_timecode(version.id)
+                if known and ";" not in known:
+                    spec = replace(spec, drop_frame=False)
 
     # A version's comments are the threads that begin on it, picked as the
     # listing picks them: by the root's version, with every reply below it by

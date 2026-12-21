@@ -92,7 +92,8 @@ def test_source_timecode_is_probed_once_then_cached():
          patch("apps.api.routers.comments._probe_source_timecode", return_value="01:00:00:00") as probe:
         a = fr.get_source_timecode(A, V, db=MagicMock(), current_user=MagicMock())
         b = fr.get_source_timecode(A, V, db=MagicMock(), current_user=MagicMock())
-    assert a == {"start_tc": "01:00:00:00", "fps": 23.976, "drop_frame": False, "sync_offset": 0}
+    assert a == {"start_tc": "01:00:00:00", "fps": 23.976, "drop_frame": False, "sync_offset": 0,
+                 "fps_num": 24000, "fps_den": 1001, "vfr": None, "avg_fps": None}
     assert b == a
     probe.assert_called_once()
 

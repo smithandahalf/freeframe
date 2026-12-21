@@ -10,7 +10,7 @@ from __future__ import annotations
 import csv
 import io
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Optional
 from xml.etree import ElementTree as ET
@@ -33,19 +33,41 @@ FPS_TABLE: list[FpsSpec] = [
     FpsSpec(25.0, 1, 25, 25, False, False),
     FpsSpec(30000 / 1001, 1001, 30000, 30, True, True),    # 29.97 DF
     FpsSpec(30.0, 1, 30, 30, False, False),
+    FpsSpec(48000 / 1001, 1001, 48000, 48, True, False),  # 47.952
     FpsSpec(48.0, 1, 48, 48, False, False),
     FpsSpec(50.0, 1, 50, 50, False, False),
     FpsSpec(60000 / 1001, 1001, 60000, 60, True, True),    # 59.94 DF
     FpsSpec(60.0, 1, 60, 60, False, False),
+    FpsSpec(100.0, 1, 100, 100, False, False),
+    FpsSpec(120000 / 1001, 1001, 120000, 120, True, False),  # 119.88
+    FpsSpec(120.0, 1, 120, 120, False, False),
 ]
 
 
-def snap_fps(fps: float) -> Optional[FpsSpec]:
-    """Snap a probed/user rate to the nearest supported spec (2% tolerance)."""
+def snap_fps(fps: float, drop_frame: Optional[bool] = None) -> Optional[FpsSpec]:
+    """Snap a probed/user rate to the nearest supported spec (2% tolerance;
+    the nearest wins, so 24 and 23.976 never swap).
+
+    29.97 and 59.94 come back drop-frame unless `drop_frame` is False (fork):
+    non-drop-frame material (its timecode written with ':') keeps every
+    frame number. `drop_frame` has no effect at other rates."""
     best = min(FPS_TABLE, key=lambda s: abs(s.fps - fps))
     if abs(best.fps - fps) > 0.02 * best.fps:
         return None
+    if drop_frame is False and best.drop_frame:
+        return replace(best, drop_frame=False)
     return best
+
+
+def drop_label_is_valid(tc: str, spec: FpsSpec) -> bool:
+    """False for drop-frame labels that don't exist (fork): ;00–;01 (;00–;03
+    at 59.94) at the start of a minute, except every tenth minute."""
+    parts = re.split(r"[:;]", tc)
+    if len(parts) != 4 or ";" not in tc or not spec.drop_frame:
+        return True
+    _hh, mm, ss, ff = (int(p) for p in parts)
+    drop = 2 if spec.timebase == 30 else 4
+    return not (ss == 0 and ff < drop and mm % 10 != 0)
 
 
 def seconds_to_frames(seconds: float, spec: FpsSpec) -> int:
@@ -74,7 +96,8 @@ def frames_to_tc(frames: int, spec: FpsSpec) -> str:
         mm_total, ss = divmod(ss_total, 60)
         hh, mm = divmod(mm_total, 60)
     sep = ";" if spec.drop_frame else ":"
-    return f"{hh:02d}:{mm:02d}:{ss:02d}{sep}{ff:02d}"
+    # From 100 fps, frame numbers have three digits.
+    return f"{hh:02d}:{mm:02d}:{ss:02d}{sep}{ff:0{3 if tb > 99 else 2}d}"
 
 
 def tc_to_frames(tc: str, spec: FpsSpec) -> int:
