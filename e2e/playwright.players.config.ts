@@ -8,7 +8,7 @@ import { defineConfig, devices } from '@playwright/test'
 export default defineConfig({
   testDir: './players',
   workers: 1,
-  retries: 1,
+  retries: process.env.SEEKS_NO_RETRY ? 0 : 1,
   timeout: 60_000,
   expect: { timeout: 15_000 },
   reporter: [['list']],

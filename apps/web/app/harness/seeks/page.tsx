@@ -17,11 +17,12 @@ export default function SeeksHarness() {
 
 function Harness() {
   const ref = React.useRef<HTMLVideoElement>(null)
-  const [cfg, setCfg] = React.useState<{ clip: string; engine: string; start: number } | null>(null)
+  const [cfg, setCfg] = React.useState<{ clip: string; engine: string; start: number; hole: number | null } | null>(null)
   React.useEffect(() => {
     const t = setTimeout(() => {
       const q = new URLSearchParams(window.location.search)
-      setCfg({ clip: q.get('clip') ?? 'rate-clips/r25', engine: q.get('engine') ?? 'hlsjs', start: Number(q.get('start') ?? '0') })
+      setCfg({ clip: q.get('clip') ?? 'rate-clips/r25', engine: q.get('engine') ?? 'hlsjs', start: Number(q.get('start') ?? '0'),
+        hole: q.get('hole') === null ? null : Number(q.get('hole')) })
     }, 0)
     return () => clearTimeout(t)
   }, [])
@@ -37,7 +38,7 @@ function Harness() {
       if (cfg.start > 0) v.addEventListener('loadedmetadata', () => { v.currentTime = cfg.start }, { once: true })
     } else {
       w.__engine = 'hlsjs'
-      hls = new Hls({ enableWorker: true, ...(cfg.start > 0 ? { startPosition: cfg.start } : {}) })
+      hls = new Hls({ enableWorker: true, ...(cfg.hole !== null ? { maxBufferHole: cfg.hole } : {}), ...(cfg.start > 0 ? { startPosition: cfg.start } : {}) })
       hls.loadSource(src)
       hls.attachMedia(v)
     }

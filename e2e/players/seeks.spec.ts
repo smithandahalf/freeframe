@@ -21,8 +21,8 @@ const CLIPS: Clip[] = [
 
 const mid = (c: Clip, f: number) => ((f + 0.5) * c.den) / c.num
 
-async function open(page: Page, c: Clip, engine: string, start: number) {
-  await page.goto(`/harness/seeks?clip=${c.path}&engine=${engine}&start=${start}`)
+async function open(page: Page, c: Clip, engine: string, start: number, hole: string) {
+  await page.goto(`/harness/seeks?clip=${c.path}&engine=${engine}&start=${start}${hole === 'default' ? '' : `&hole=${hole}`}`)
   await expect.poll(() => page.evaluate(() => (window as unknown as { __ready?: boolean }).__ready === true), { timeout: 20_000 }).toBe(true)
   return page.evaluate(() => (window as unknown as { __engine?: string }).__engine)
 }
@@ -67,14 +67,15 @@ async function seekAndRead(page: Page, t: number) {
   }, t)
 }
 
+const CASES: [string, string][] = [['native', 'default'], ['hlsjs', 'default'], ['hlsjs', '0'], ['hlsjs', '0.01']]
 for (const c of CLIPS) {
-  for (const engine of ['hlsjs', 'native']) {
+  for (const [engine, hole] of CASES) {
     for (const startFrame of [0, null]) {
-      const label = `${c.name}, ${engine}, opened ${startFrame === 0 ? 'at the start' : 'in the second segment'}`
+      const label = `${c.name}, ${engine}${engine === 'hlsjs' ? ` maxBufferHole ${hole}` : ''}, opened ${startFrame === 0 ? 'at the start' : 'in the second segment'}`
       test(label, async ({ page, browserName }) => {
         test.skip(engine === 'native' && browserName !== 'webkit', 'native HLS is WebKit only')
         const start = startFrame === 0 ? 0 : mid(c, c.seg + 22)
-        const used = await open(page, c, engine, start)
+        const used = await open(page, c, engine, start, hole)
         // Backwards across the boundary to the end of segment 1, then across
         // it forwards, back again, the start, and forward far.
         const targets = [c.seg - 2, c.seg - 1, c.seg, c.seg + 1, c.seg - 2, 3, c.seg + 22, c.seg - 1]
