@@ -1,6 +1,7 @@
 'use client'
 
-import { use, useState, useEffect, useRef, useCallback, useMemo } from 'react'
+import { use, useState, useEffect, useRef, useCallback, useMemo, useSyncExternalStore, type CSSProperties } from 'react'
+import { CORNER_STRIP, cornerWidth, getCorner, getCornerServer, subscribeCorner } from '@/lib/dock-state'
 import { useRouter, usePathname, useSearchParams } from 'next/navigation'
 import useSWR, { mutate as globalMutate } from 'swr'
 import { ReviewProvider, useReview } from '@/components/review/review-provider'
@@ -432,6 +433,9 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
     return () => document.removeEventListener('keydown', handleKeyDown)
   }, [prevAsset, nextAsset, searchParams, keyTab])
 
+  // Chat and Sound effects stay in the window's bottom-right corner (the
+  // dock); this page makes room for them rather than covering them.
+  const corner = useSyncExternalStore(subscribeCorner, getCorner, getCornerServer)
   // Tools ▾ and the panels' "Open full workspace" (fork): the workspaces for
   // the asset and version on screen (lib/review-tools), at this frame.
   const timed = asset?.asset_type === 'video' || asset?.asset_type === 'audio'
@@ -1101,8 +1105,19 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
   )
 
 
+  // With the sidebar beside the media, the corner is the sidebar's: it ends
+  // in a strip the buttons sit in, under the composer or a panel's last row.
+  // Without it (closed, or Compare), the media's bottom rows stop short of
+  // them: --ff-corner-w, read by the players' transport rows.
+  const sidebarBeside = sidebarOpen && !useSheet && !compareOpen
+  // (No dock below md.)
+  const cornerClear = isWide && !sidebarBeside ? cornerWidth(corner) : 0
+
   return (
-    <div className="absolute inset-0 flex flex-col overflow-hidden">
+    <div
+      className="absolute inset-0 flex flex-col overflow-hidden"
+      style={cornerClear ? ({ '--ff-corner-w': `${cornerClear}px` } as CSSProperties) : undefined}
+    >
       {/* ─── Top bar (Frame.io style) ──────────────────────────────────── */}
       <div className="flex items-center justify-between border-b border-border px-3 h-12 bg-bg-secondary shrink-0">
         {/* Left: back, name, version. The name is the first thing the bar
@@ -1357,6 +1372,14 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
                 sidePanel
               )}
             </div>
+            {(corner.tabs > 0 || corner.mini) && (
+              <div
+                aria-hidden
+                data-testid="dock-space"
+                className="hidden md:block shrink-0 border-t border-border"
+                style={{ height: CORNER_STRIP }}
+              />
+            )}
           </div>
         )}
       </div>

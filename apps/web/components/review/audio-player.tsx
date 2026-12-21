@@ -13,6 +13,7 @@ import {
   Check,
 } from 'lucide-react'
 import { cn, formatTime, formatTimecode, formatFrames } from '@/lib/utils'
+import { CLEAR_CORNER } from '@/lib/dock-state'
 import { api } from '@/lib/api'
 import { useReviewStore, type TimeFormat } from '@/stores/review-store'
 import { useReview } from '@/components/review/review-provider'
@@ -280,7 +281,7 @@ export function AudioPlayer({ asset, version, comments = [], className }: AudioP
       </div>
 
       {/* Bottom transport bar */}
-      <div className="flex items-center justify-between h-12 px-4 bg-bg-secondary/80 border-t border-border shrink-0">
+      <div className="flex items-center justify-between h-12 px-4 bg-bg-secondary/80 border-t border-border shrink-0" style={CLEAR_CORNER}>
         {/* Left: Play, Loop, Speed, Volume */}
         <div className="flex items-center gap-2">
           <button
