@@ -19,7 +19,6 @@ import {
   Users,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { CLEAR_CORNER } from "@/lib/dock-state";
 import { stepFrames } from "@/lib/frame-rate";
 import { CLEAR_CORNER } from "@/lib/dock-state";
 import { renderedMediaBox } from "@/lib/media-frame";
