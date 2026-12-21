@@ -56,7 +56,7 @@ test('speed-conformed 25 fps copy: the same frame in Review, Cut List and VFX, a
   const ws = await mainVideo(page)
   await expect.poll(() => frameOf(ws), { timeout: 20_000 }).toBe(72)
   // A cut's row lands on its picture frame: the cut at 48 AAF frames is 48.
-  await page.getByText('A002C001').first().click()
+  await page.locator('[title="A002C001"]').first().click() // its row in the list
   await expect.poll(() => frameOf(ws)).toBe(48)
 
   // The VFX workspace says the same.
