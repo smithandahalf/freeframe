@@ -51,21 +51,66 @@ def parse_ratio(text: object) -> Optional[float]:
     return n / d
 
 
-def is_variable(nominal: Optional[float], average: Optional[float], tolerance: float = 0.002) -> Optional[bool]:
-    """Whether a stream's frame rate varies: its nominal and average rates
-    disagree by more than 0.2%. A nominal rate twice the average is a field
-    rate (interlaced), not variable. None when either is unknown."""
+INTERLACED = {"tt", "bb", "tb", "bt"}
+
+# How much the first frames' spacing may wander and still be called even: a
+# tenth of a frame (timestamps are rounded to the container's tick).
+_EVEN = 0.1
+
+
+def is_variable(nominal: Optional[float], average: Optional[float], tolerance: float = 0.002,
+                field_order: Optional[str] = None) -> Optional[bool]:
+    """Whether nominal and average rates disagree (more than 0.2%): a hint of
+    a variable frame rate, not proof either way. A nominal rate twice the
+    average is a field rate only where the stream says it is interlaced
+    (its field order); elsewhere it is a disagreement like any other. None
+    when either rate is unknown."""
     if not nominal or not average:
         return None
     if abs(nominal - average) / average <= tolerance:
         return False
-    if abs(nominal - 2 * average) / average <= tolerance:
+    if field_order in INTERLACED and abs(nominal - 2 * average) / average <= tolerance:
         return False
     return True
 
 
-def rate_info(stream: dict) -> dict:
-    """A video stream's rates, for the timecode answer and its cache."""
+def evenly_spaced(pts: list[float], fps: float) -> Optional[bool]:
+    """Whether sampled frame timestamps sit one frame apart (sorted, as
+    packets come in decode order). None with too few to say."""
+    times = sorted(t for t in pts if t is not None)
+    if len(times) < 24 or not fps:
+        return None
+    step = 1 / fps
+    gaps = [b - a for a, b in zip(times, times[1:])]
+    return all(abs(g - step) <= _EVEN * step for g in gaps)
+
+
+def rate_info(stream: dict, sample_pts: Optional[list[float]] = None) -> dict:
+    """A video stream's frame-rate mode, from what one quick look can tell:
+
+    - "variable" (suspected): nominal and average disagree, or the sampled
+      first frames aren't one frame apart;
+    - "constant": nominal and average agree and the sampled first frames are
+      evenly spaced. Evidence, not a guarantee for the whole file;
+    - "unknown": not enough to say (no rates, or no sample).
+
+    `vfr` is True, False or None to match.
+    """
     nominal = parse_ratio(stream.get("r_frame_rate"))
     average = parse_ratio(stream.get("avg_frame_rate"))
-    return {"avg_fps": average, "vfr": is_variable(nominal, average)}
+    field_order = stream.get("field_order") if isinstance(stream.get("field_order"), str) else None
+    disagree = is_variable(nominal, average, field_order=field_order)
+    frame_fps = average if field_order in INTERLACED and nominal and average and nominal > 1.5 * average else (nominal or average)
+    even = evenly_spaced(sample_pts or [], frame_fps or 0) if frame_fps else None
+    if disagree or even is False:
+        mode = "variable"
+    elif disagree is False and even:
+        mode = "constant"
+    else:
+        mode = "unknown"
+    return {
+        "avg_fps": average,
+        "frame_rate_mode": mode,
+        "vfr": {"variable": True, "constant": False}.get(mode),
+        "interlaced": field_order in INTERLACED if field_order else None,
+    }

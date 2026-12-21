@@ -93,7 +93,7 @@ def test_source_timecode_is_probed_once_then_cached():
         a = fr.get_source_timecode(A, V, db=MagicMock(), current_user=MagicMock())
         b = fr.get_source_timecode(A, V, db=MagicMock(), current_user=MagicMock())
     assert a == {"start_tc": "01:00:00:00", "fps": 23.976, "drop_frame": False, "sync_offset": 0,
-                 "fps_num": 24000, "fps_den": 1001, "vfr": None, "avg_fps": None}
+                 "fps_num": 24000, "fps_den": 1001, "vfr": None, "avg_fps": None, "frame_rate_mode": "unknown"}
     assert b == a
     probe.assert_called_once()
 

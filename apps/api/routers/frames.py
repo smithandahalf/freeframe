@@ -106,7 +106,7 @@ def source_timecode(db, asset, media_file) -> dict:
         spec = comment_export.snap_fps(fps or 24) or comment_export.snap_fps(24)
         probe = SimpleNamespace(id=media_file.id, s3_key_raw=media_file.s3_key_raw)
         db.commit()  # don't hold the read transaction across the probe
-        status: dict = {}
+        status: dict = {"rate_wanted": True}
         # A big master (an 8 GB longplay) can take a while to open over the
         # network: give it a minute. A read that failed is tried again in five
         # minutes rather than remembered as "no timecode" for a month.
@@ -123,13 +123,14 @@ def source_timecode(db, asset, media_file) -> dict:
         tc = cached.decode() if isinstance(cached, bytes) else cached
     # Variable frame rate (fork): known once the file has been looked at
     # (new versions on their first view); null for one cached before that.
-    variable = {"vfr": None, "avg_fps": None}
+    variable = {"vfr": None, "avg_fps": None, "frame_rate_mode": "unknown"}
     if r is not None:
         try:
             raw = r.get(f"rate1:{media_file.version_id}")
             if raw:
                 info = json.loads(raw.decode() if isinstance(raw, bytes) else raw)
-                variable = {"vfr": info.get("vfr"), "avg_fps": info.get("avg_fps")}
+                variable = {"vfr": info.get("vfr"), "avg_fps": info.get("avg_fps"),
+                            "frame_rate_mode": info.get("frame_rate_mode", "unknown")}
         except Exception:  # noqa: BLE001 - unknown, not wrong
             pass
     from .editorial import sync_offset_for

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import csv
 import io
+import math
 import re
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -70,8 +71,42 @@ def drop_label_is_valid(tc: str, spec: FpsSpec) -> bool:
     return not (ss == 0 and ff < drop and mm % 10 != 0)
 
 
+# A hair under a frame's start, from float rounding, still counts as that
+# frame (fork): far under a frame (1e-6 of one), far over float error.
+_FRAME_EPS = 1e-6
+
+
+def _frames_exact(seconds: float, spec: FpsSpec) -> float:
+    """Seconds as frames at the exact rate (den/num, not a rounded float)."""
+    return seconds * spec.frame_dur_den / spec.frame_dur_num
+
+
 def seconds_to_frames(seconds: float, spec: FpsSpec) -> int:
-    return round(seconds * spec.fps)
+    """The frame a time is in (fork), as the viewer counts: frame n runs
+    from n/fps up to (n+1)/fps, so a comment left on a paused frame (stored
+    at or near its middle, (n + 0.5)/fps) is frame n. It used to round to
+    the nearest frame boundary, which put every frame-middle comment on the
+    frame after it half the time (24 fps: frame 1 -> 2, 101 -> 102)."""
+    return math.floor(_frames_exact(seconds, spec) + _FRAME_EPS)
+
+
+def end_to_frames(seconds: float, spec: FpsSpec) -> int:
+    """A range's end as an exclusive frame (fork): the frame it is in is
+    included, as the viewer shows the range ending on it; an end exactly on
+    a frame's start (an out point on a boundary) stops before that frame."""
+    f = _frames_exact(seconds, spec)
+    inside = seconds_to_frames(seconds, spec)
+    return inside if abs(f - round(f)) <= _FRAME_EPS else inside + 1
+
+
+def duration_to_frames(seconds: float, spec: FpsSpec) -> int:
+    """A length in whole frames (a timeline's length): to the nearest."""
+    return round(_frames_exact(seconds, spec))
+
+
+def frame_middle_seconds(frame: int, spec: FpsSpec) -> float:
+    """Where frame n shows (fork): its middle, so a seek there is that frame."""
+    return (frame + 0.5) * spec.frame_dur_num / spec.frame_dur_den
 
 
 def frames_to_tc(frames: int, spec: FpsSpec) -> str:
@@ -176,7 +211,7 @@ def build_markers(rows: list[CommentRow], spec: FpsSpec, include_resolved: bool 
                 authors.append(top.author_name)
             notes.extend(f"— {r.author_name}: {r.body}" for r in replies)
             if top.timecode_end is not None and top.timecode_end > top.timecode_start:
-                durations.append(max(1, seconds_to_frames(top.timecode_end, spec) - frames))
+                durations.append(max(1, end_to_frames(top.timecode_end, spec) - frames))
             else:
                 durations.append(1)
             resolved_flags.append(top.resolved)
