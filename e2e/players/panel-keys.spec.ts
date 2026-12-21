@@ -248,6 +248,8 @@ test('the row picked is lit edge to edge, alone, with no outline, bar or shadow;
 
 test('overlapping and identical starts: one row lit, never two; held keys keep it to one', async ({ page }) => {
   const video = await ready(page)
+  const offset0 = offset(page)
+  await offset0
   const scrub = (frame: number) =>
     page.evaluate((t) => (window as unknown as { __scrub: (t: number) => void }).__scrub(t), mid(frame))
   // Nothing picked, playhead inside c6 (inside c5): only c6, the more specific.
@@ -270,6 +272,8 @@ test('overlapping and identical starts: one row lit, never two; held keys keep i
   }
   await expect(page.getByTestId('row-s2')).toHaveAttribute('data-selected', '')
   await expect(litRows(page)).toHaveCount(1)
+  // (The picture has got there: the last press's seek is done.)
+  await expect.poll(async () => (await shown(page)) - (await offset0)).toBe(204)
   // Moved by hand elsewhere: the light follows the new position, not the pick.
   await scrub(30)
   await expect(page.getByTestId('row-c1')).toHaveAttribute('data-selected', '')

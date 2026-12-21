@@ -83,6 +83,10 @@ export function usePanelNav({
       if (own !== null && Math.abs(el.currentTime - own) < 0.01) return
       last.current = null
       setNavKey(null)
+      // A key press's seek not yet made mustn't undo this one.
+      cancelAnimationFrame(raf.current)
+      raf.current = 0
+      pending.current = null
     }
     // Media events don't bubble; a capturing listener still hears them.
     document.addEventListener('seeking', onSeeking, true)
