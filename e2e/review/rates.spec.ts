@@ -73,6 +73,11 @@ test('speed-conformed 25 fps copy: the same frame in Review, Cut List and VFX, a
   await page.waitForTimeout(1500)
   console.log('SEEKS', JSON.stringify(await page.evaluate(() => (window as unknown as { __seeks: string[] }).__seeks)))
   console.log('NOTE', await page.getByTestId('clock-note').first().textContent())
+  for (const t of [1.86, 1.9, 1.94, 1.98, 2.02, 2.06, 2.9]) {
+    await ws.evaluate((v: HTMLVideoElement, x: number) => new Promise<void>((r) => { v.addEventListener('seeked', () => r(), { once: true }); v.currentTime = x }), t)
+    console.log('AT', t, 'shows', await frameOf(ws), 'time', await ws.evaluate((v: HTMLVideoElement) => v.currentTime), 'buffered', await ws.evaluate((v: HTMLVideoElement) => [...Array(v.buffered.length)].map((_, i) => `${v.buffered.start(i).toFixed(3)}-${v.buffered.end(i).toFixed(3)}`).join(',')))
+  }
+  await ws.evaluate((v: HTMLVideoElement) => new Promise<void>((r) => { v.addEventListener('seeked', () => r(), { once: true }); v.currentTime = 1.94 }))
   await expect.poll(() => frameOf(ws)).toBe(48)
 
   // The VFX workspace says the same.
