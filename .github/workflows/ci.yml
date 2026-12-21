@@ -333,7 +333,7 @@ jobs:
                 apps/web/components/editorial/mark-player.tsx | apps/web/components/editorial/twin-player.tsx | \
                 apps/web/components/editorial/shot-preview.tsx | apps/web/components/editorial/cut-timeline.tsx | \
                 apps/web/components/editorial/change-map.tsx | apps/web/lib/shuttle.ts | apps/web/lib/play-heads.ts | \
-                apps/web/lib/gang.ts | apps/web/lib/hls* | apps/web/lib/playhead* | apps/web/hooks/use-playhead* | apps/web/stores/review-store* | apps/web/app/harness/*/* | \
+                apps/web/lib/gang.ts | apps/web/lib/hls* | apps/web/lib/playhead* | apps/web/lib/frame-rate* | apps/web/lib/use-display-time* | apps/web/lib/utils.ts | apps/web/hooks/use-playhead* | apps/web/stores/review-store* | apps/web/app/harness/*/* | \
                 e2e/players/* | e2e/playwright.players.config.ts | e2e/package.json | apps/web/package.json | \
                 apps/web/next.config.js | apps/web/proxy.ts | pnpm-lock.yaml | apps/web/pnpm-lock.yaml | .github/workflows/ci.yml)
                   echo "  $f (players)"
@@ -370,7 +370,7 @@ jobs:
       - name: The test video
         run: |
           mkdir -p apps/web/public/harness
-          cp e2e/players/fixtures/* apps/web/public/harness/
+          cp -R e2e/players/fixtures/* apps/web/public/harness/
 
       - name: Build the app with the harness
         working-directory: apps/web

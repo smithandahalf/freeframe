@@ -9,6 +9,7 @@
  * double-click to zoom the timeline to it and play it; the quick look (⤢)
  * plays it with handles.
  */
+import { clockNote, recordClock as placeCut } from '@/lib/record-clock'
 import { CutTimeline, type TimelineFx } from '@/components/editorial/cut-timeline'
 import { byRecord, KIND_COLOR, opticalName, opticalSrc, vfxRowsOf } from '@/lib/opticals'
 import { ToolsToggle } from '@/components/shared/tools-toggle'
@@ -32,7 +33,8 @@ import { useToolKeys } from '@/hooks/use-tool-keys'
 import { useClipInfo } from '@/lib/clip-info'
 import { ShotPreview } from '@/components/editorial/shot-preview'
 import { ImportAafButton } from '@/components/editorial/edit-import-controls'
-import { frameToSeconds, reelTimecode, timecode, type Optical } from '@/lib/cue-sheet'
+import { frameToSeconds, recordClock, recordFrameAt, reelTimecode, timecode, type Optical } from '@/lib/cue-sheet'
+import { FALLBACK_FPS } from '@/lib/frame-rate'
 import { shotSeconds, useSourceBase, useVfx, type VfxList } from '@/lib/vfx'
 import { originOf, type ZoomOrigin } from '@/lib/zoom-origin'
 import { BackToPlayhead } from '@/components/editorial/back-to-playhead'
@@ -70,9 +72,13 @@ export function OpticalsView({ projectId, assetId, switcher }: { projectId: stri
       ? imp.version_id
       : asset?.latest_version?.id
   const sourceBase = useSourceBase(mediaAsset, mediaVersion, imp)
-  const fps = imp?.fps || 24
+  // The AAF's frames at the picture's exact rate (fork): 23.976 where the
+  // AAF says "24"; true 24 stays 24.
+  const fps = imp ? recordClock(imp, sourceBase).rate : FALLBACK_FPS
   const offset = imp?.frame_offset ?? 0
-  const startFrames = sourceBase?.startFrames ?? imp?.start_frame ?? 0
+  // The record frame at a time in the picture (lib/record-clock: rates and
+  // timecode origins kept apart), with this tool's nudge.
+  const recAt = (t: number) => (imp ? recordFrameAt(t, imp, sourceBase, offset) : 0)
 
   const all = React.useMemo(() => imp?.opticals?.rows ?? [], [imp?.opticals?.rows])
   // Each VFX shot with the clips under it (fork), as rows of their own, so
@@ -110,14 +116,14 @@ export function OpticalsView({ projectId, assetId, switcher }: { projectId: stri
   const [origin, setOrigin] = React.useState<ZoomOrigin>(null)
   const playerRef = React.useRef<MarkPlayerHandle>(null)
   const listRef = React.useRef<HTMLDivElement>(null)
-  const tcOf = (t: number) => timecode(startFrames + Math.floor(t * fps + 1e-6) - offset, fps)
+  const tcOf = (t: number) => timecode(recAt(t), fps)
 
   // The effects at the playhead (fork): every layer there, lightly lit and
   // brought into view, without picking one or moving the playhead.
   const [live, setLive] = React.useState<number[]>([])
   const handsOn = useHandsOn(listRef)
   const followLive = (t: number) => {
-    const frame = startFrames + Math.floor(t * fps + 1e-6) - offset
+    const frame = recAt(t)
     const next = activeRows(rows, frame)
     if (next.length === live.length && next.every((x, k) => x === live[k])) return
     setLive(next)
@@ -254,6 +260,7 @@ export function OpticalsView({ projectId, assetId, switcher }: { projectId: stri
               name={cutId ? older?.cut?.version_name || older?.cut?.asset_name || asset?.name : asset?.name}
               href={`/projects/${projectId}/assets/${assetId}`}
               aaf={imp?.sequence_name}
+              note={imp ? clockNote(placeCut(imp, sourceBase), sourceBase) : null}
               older={!!cutId}
             />
             <CutPicker projectId={projectId} assetId={assetId} page="sync?view=opticals" selected={cutId} canEdit={canEdit} />

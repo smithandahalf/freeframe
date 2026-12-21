@@ -10,7 +10,9 @@ import { api } from '@/lib/api'
 import { parseTimecode } from '@/lib/utils'
 import type { EditImportSummary } from '@/lib/cue-sheet'
 import type { CompareInfo, CutChanges, CutInfo } from '@/lib/edit-history'
-import { duration, frameToSeconds, reelTimecode, timecode } from '@/lib/cue-sheet'
+import { duration, frameToSeconds, recordClock, reelTimecode, timecode } from '@/lib/cue-sheet'
+import { editRate, frameDuration } from '@/lib/frame-rate'
+import type { SourceBase } from '@/lib/record-clock'
 
 export interface VfxShot {
   key: string
@@ -92,9 +94,8 @@ export type VfxEdit = Partial<Pick<VfxShot, 'description' | 'status' | 'vendor' 
  * Where to put the playhead for a shot's first frame: half a frame in, so
  * rounding never lands on the frame before it.
  */
-export function shotSeconds(frame: number, imp: Pick<EditImportSummary, 'fps' | 'start_frame'>, tcBase?: { fps: number; startFrames: number; sync?: number } | null) {
-  const fps = tcBase?.fps || imp.fps || 24
-  return frameToSeconds(frame, imp, tcBase) + 0.5 / fps
+export function shotSeconds(frame: number, imp: Pick<EditImportSummary, 'fps' | 'start_frame' | 'cut_points'>, tcBase?: SourceBase | null) {
+  return frameToSeconds(frame, imp, tcBase) + frameDuration(recordClock(imp, tcBase).rate) / 2
 }
 
 export async function setVfxSettings(projectId: string, change: { columns?: VfxCustomColumn[]; handles?: number }) {
@@ -180,11 +181,37 @@ export function useSourceBase(
     (k: string) => api.get<{ start_tc: string | null; fps: number | null }>(k),
     { revalidateOnFocus: false, shouldRetryOnError: false },
   )
+  // Its length, from the version's file details: the same field Review's
+  // panels read (useReviewSourceBase), so both decide running time against
+  // speed-conformed from the same evidence.
+  const { data: versions } = useSWR<{ id: string; files?: { duration_seconds?: number | null }[] }[]>(
+    assetId && versionId ? `/assets/${assetId}/versions` : null,
+    (k: string) => api.get<{ id: string; files?: { duration_seconds?: number | null }[] }[]>(k),
+    { revalidateOnFocus: false, shouldRetryOnError: false },
+  )
   if (!data?.fps || data.fps <= 0) return null
+  // The picture's rate and its own start timecode as they are: whether that
+  // start is the cut's timeline (a leader before 01:00:00:00 is; a review
+  // copy reset to 00:00:00:00 isn't) is lib/record-clock's to say, the same
+  // rule as Review's panels.
+  void imp
   const parsed = data.start_tc ? parseTimecode(data.start_tc, data.fps) : null
-  if (!parsed) return null
-  // A file stamped far from the AAF's start (00:00:00:00 on a review copy,
-  // say) isn't the same timeline: keep the AAF's start then.
-  if (imp && Math.abs(parsed.frames - imp.start_frame) > (imp.fps || 24) * 10) return null
-  return { fps: data.fps, startFrames: parsed.frames }
+  const duration = versions?.find((v) => v.id === versionId)?.files?.[0]?.duration_seconds ?? null
+  return { fps: data.fps, startFrames: parsed?.frames ?? 0, hasStart: !!parsed, duration } satisfies SourceBase
+}
+
+/**
+ * The rate an AAF's frames play at in this version's picture (fork): the
+ * picture's own exact rate (24000/1001 for a 23.976 cut, whose AAF the
+ * server keeps as "24"; 24/1 for true 24) when its timecode base matches the
+ * AAF's, else the AAF's. Read from the same answer as useSourceBase (one
+ * request for both); the AAF's rate until it arrives.
+ */
+export function usePictureRate(assetId: string | undefined, versionId: string | null | undefined, aafFps: number | null | undefined): number {
+  const { data } = useSWR<{ start_tc: string | null; fps: number | null }>(
+    assetId && versionId ? `/assets/${assetId}/versions/${versionId}/timecode` : null,
+    (k: string) => api.get<{ start_tc: string | null; fps: number | null }>(k),
+    { revalidateOnFocus: false, shouldRetryOnError: false },
+  )
+  return editRate(aafFps, data?.fps ?? null)
 }

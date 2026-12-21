@@ -12,6 +12,7 @@ import { ChevronLeft, ChevronRight, Info, Pause, Play, Repeat, Volume2, VolumeX 
 import { api } from '@/lib/api'
 import { API_URL } from '@/lib/auth-transport'
 import { timecode } from '@/lib/cue-sheet'
+import { usePictureRate } from '@/lib/vfx'
 import { usePlayheadMemory } from '@/hooks/use-playhead-memory'
 import { playheadKey, rememberedSeconds } from '@/lib/playhead'
 import { useVideoPlayer } from '@/hooks/use-video-player'
@@ -293,7 +294,13 @@ export const TwinPlayer = React.forwardRef<
     /** The pictures' height set by hand (fork, lib/stage-height), px. */
     stageHeight?: number | null
   }
->(function TwinPlayer({ from, to, preroll = 2, marks, onRecs, gang, onShot, stageHeight }, ref) {
+>(function TwinPlayer({ from: fromCut, to: toCut, preroll = 2, marks, onRecs, gang, onShot, stageHeight }, ref) {
+  // Each side at its picture's exact rate (fork): a 23.976 cut's AAF says
+  // "24", and counting its frames at 24 would drift 3.6 s an hour.
+  const fromRate = usePictureRate(fromCut.assetId, fromCut.versionId, fromCut.fps)
+  const toRate = usePictureRate(toCut.assetId, toCut.versionId, toCut.fps)
+  const from = React.useMemo(() => ({ ...fromCut, fps: fromRate }), [fromCut, fromRate])
+  const to = React.useMemo(() => ({ ...toCut, fps: toRate }), [toCut, toRate])
   const [showInfo, toggleInfo] = useClipInfo()
   const [ranges, setRanges] = React.useState<{ old: RecRange; new: RecRange }>({ old: null, new: null })
   // A picked change plays with a little either side; a marked stretch, exactly.

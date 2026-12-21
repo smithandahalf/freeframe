@@ -15,7 +15,10 @@ import { usePanelCut } from '@/lib/panel-cut'
 import { OlderVersionBar } from '@/components/editorial/older-version-bar'
 import { useReviewStore } from '@/stores/review-store'
 import { OpenWorkspaceButton, useReviewTools } from '@/components/review/tools-menu'
-import { duration, frameToSeconds, timecode, useCueSheet, type CueSheet } from '@/lib/cue-sheet'
+import { useReviewSourceBase } from '@/lib/use-display-time'
+import { clockNote } from '@/lib/record-clock'
+import { duration, frameToSeconds, recordClock, timecode, useCueSheet, type CueSheet } from '@/lib/cue-sheet'
+import { frameDuration } from '@/lib/frame-rate'
 import { ROW_CLASS, rowProps, usePanelNav } from '@/components/review/panel-nav'
 import type { NavItem } from '@/lib/panel-nav'
 import { ImportAafButton, TrackPicker } from '@/components/editorial/edit-import-controls'
@@ -39,7 +42,8 @@ export function CuePanel({
   onShowVersion?: (versionId: string) => void
 }) {
   const { sheet: liveSheet, mutate, isLoading } = useCueSheet(assetId)
-  const tcBase = useReviewStore((s) => s.tcBase)
+  // The picture side (rate, own timecode, sync, length): lib/record-clock.
+  const tcBase = useReviewSourceBase()
   const reviewTools = useReviewTools()
   const seekTo = useReviewStore((s) => s.seekTo)
   const liveImp = liveSheet?.import ?? null
@@ -54,7 +58,8 @@ export function CuePanel({
 
   // ↑ / ↓ (fork): the cues shown, in time order, landing mid first frame.
   const listRef = React.useRef<HTMLUListElement>(null)
-  const frame = 1 / (imp?.fps || 24)
+  // A frame of the picture, at its own rate (23.976 or true 24…).
+  const frame = imp ? frameDuration(recordClock(imp, tcBase).rate) : frameDuration(null)
   const navItems = React.useMemo<NavItem[]>(() => {
     if (!sheet || !imp) return []
     return sheet.cues
@@ -119,6 +124,10 @@ export function CuePanel({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      {/* What couldn't be established about the picture against the cut. */}
+      {clockNote(recordClock(imp, tcBase), tcBase) && (
+        <p data-testid="clock-note" className="px-4 pb-1 text-xs text-text-tertiary">{clockNote(recordClock(imp, tcBase), tcBase)}</p>
+      )}
       <div className="flex flex-wrap items-center gap-2 px-4 pb-2">
         <p className="min-w-0 flex-1 truncate text-xs text-text-tertiary" title={imp.file_name}>
           {sheet!.cues.filter((c) => !c.hidden).length} cues · {imp.reels.length || 1} reel{imp.reels.length === 1 ? '' : 's'} · {imp.file_name}

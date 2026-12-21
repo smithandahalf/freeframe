@@ -25,6 +25,8 @@ import { timecode } from '@/lib/cue-sheet'
 import { HoverFrame } from '@/components/editorial/hover-frame'
 import { previewTime } from '@/lib/quick-look-seek'
 import { zoomStyle, type ZoomOrigin } from '@/lib/zoom-origin'
+import { usePictureRate } from '@/lib/vfx'
+import { FALLBACK_FPS } from '@/lib/frame-rate'
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
 /** A little of the cut either side, so the shot isn't cut off mid-frame. */
@@ -46,7 +48,7 @@ export function ShotPreview({
   onPrev,
   onNext,
   onClose,
-  fps = 24,
+  fps: fpsGiven = FALLBACK_FPS,
   origin = null,
   simple = false,
   pad = 0,
@@ -103,6 +105,9 @@ export function ShotPreview({
   const path = srcOverride ? null : versionId ? `/assets/${assetId}/stream?version_id=${versionId}` : `/assets/${assetId}/stream`
   const { data } = useSWR<{ url: string }>(path, (k: string) => api.get<{ url: string }>(k), { revalidateOnFocus: false, dedupingInterval: 30000 })
   const master = srcOverride ?? (data?.url ? (data.url.startsWith('/') ? `${API_URL}${data.url}` : data.url) : null)
+  // The cut's own video at its exact rate (fork): 23.976 where the AAF says
+  // "24"; a clip given in its place (a link's) at the rate given with it.
+  const fps = usePictureRate(assetId || undefined, srcOverride ? null : versionId, fpsGiven)
   // One rung for the whole quick look, the best unless picked otherwise (fork).
   const [qualityPref, setQualityPref] = useQuickLookPref()
   const { src, variants } = useQuickLookSource(master, qualityPref)
