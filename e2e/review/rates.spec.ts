@@ -10,7 +10,6 @@ import { expect, test, type Page } from '@playwright/test'
 import { A, makeWorld, review, serveApi } from './world'
 import { frameOf, mainVideo } from './frames'
 
-
 async function open(page: Page) {
   const w = makeWorld({ conformed25: true })
   await serveApi(page, w)
@@ -58,27 +57,7 @@ test('speed-conformed 25 fps copy: the same frame in Review, Cut List and VFX, a
   // A cut's row lands on its picture frame: the cut at 48 AAF frames is 48.
   // The list's row for that cut (its clip name is also a label on the
   // timeline, where a click seeks to the point clicked).
-  // Diagnostics: every seek the page makes on the player, with a stack.
-  await ws.evaluate((v: HTMLVideoElement) => {
-    const w = window as unknown as { __seeks: string[] }
-    w.__seeks = []
-    const d = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'currentTime')!
-    Object.defineProperty(v, 'currentTime', {
-      get() { return d.get!.call(this) },
-      set(t: number) { w.__seeks.push(`${t.toFixed(4)} ${(new Error().stack ?? '').split('\n').slice(2, 6).join(' | ')}`); d.set!.call(this, t) },
-      configurable: true,
-    })
-  })
   await page.locator('[data-cut-row="2"]').click()
-  await page.waitForTimeout(1500)
-  console.log('SEEKS', JSON.stringify(await page.evaluate(() => (window as unknown as { __seeks: string[] }).__seeks)))
-  const state = () => ws.evaluate((v: HTMLVideoElement) => ({ t: v.currentTime, rs: v.readyState, seeking: v.seeking, paused: v.paused,
-    buffered: [...Array(v.buffered.length)].map((_, i) => `${v.buffered.start(i).toFixed(3)}-${v.buffered.end(i).toFixed(3)}`).join(',') }))
-  console.log('FIRST', await frameOf(ws), JSON.stringify(await state()))
-  await page.waitForTimeout(3000)
-  console.log('LATER', await frameOf(ws), JSON.stringify(await state()))
-  await ws.evaluate((v: HTMLVideoElement) => new Promise<void>((r) => { v.addEventListener('seeked', () => r(), { once: true }); v.currentTime = v.currentTime }))
-  console.log('RESEEK', await frameOf(ws), JSON.stringify(await state()))
   await expect.poll(() => frameOf(ws)).toBe(48)
 
   // The VFX workspace says the same.
