@@ -118,9 +118,51 @@ export function attachFrameGuard(video: HTMLVideoElement, opts: FrameGuardOption
     v.currentTime = ownSeek
   }
 
+  // What a seek presented, judged as soon as it's known. The frame can be
+  // presented just before `seeked` fires as well as after it, so the watch
+  // starts at `seeking`: a frame presented mid-seek is remembered and judged
+  // at `seeked`; one presented after it is judged as it comes.
+  let presented: number | null = null
+  const judge = (mediaTime: number) => {
+    const g = gen
+    const t = target
+    stats.checked++
+    const wrong = v.paused && presentsWrongFrame(mediaTime, t)
+    let gaveUp = false
+    pending = null
+    if (wrong) {
+      stats.wrong++
+      if (correctedThisSeek) {
+        gaveUp = true
+        stats.gaveUp++
+      } else {
+        pending = { gen: g, t }
+        tryCorrect()
+      }
+    }
+    opts.onResult?.({ target: t, presented: mediaTime, wrong, corrected: correctedThisSeek, gaveUp })
+  }
+  const watch = () => {
+    cancelFrame()
+    const g = gen
+    frameHandle = v.requestVideoFrameCallback!((_now, meta) => {
+      frameHandle = null
+      if (g !== gen) return
+      if (v.seeking) {
+        presented = meta.mediaTime
+        watch()
+        return
+      }
+      presented = null
+      judge(meta.mediaTime)
+    })
+  }
+
   const onSeeking = () => {
+    presented = null
     if (ownSeek !== null && same(v.currentTime, ownSeek)) {
       ownSeek = null
+      watch()
       return
     }
     ownSeek = null
@@ -128,31 +170,18 @@ export function attachFrameGuard(video: HTMLVideoElement, opts: FrameGuardOption
     target = v.currentTime
     correctedThisSeek = false
     pending = null
-    cancelFrame()
+    watch()
   }
 
   const onSeeked = () => {
-    const g = gen
-    const t = target
-    cancelFrame()
-    frameHandle = v.requestVideoFrameCallback!((_now, meta) => {
-      frameHandle = null
-      if (g !== gen || v.seeking) return
-      stats.checked++
-      const wrong = v.paused && presentsWrongFrame(meta.mediaTime, t)
-      let gaveUp = false
-      if (wrong) {
-        stats.wrong++
-        if (correctedThisSeek) {
-          gaveUp = true
-          stats.gaveUp++
-        } else {
-          pending = { gen: g, t }
-          tryCorrect()
-        }
-      }
-      opts.onResult?.({ target: t, presented: meta.mediaTime, wrong, corrected: correctedThisSeek, gaveUp })
-    })
+    if (v.seeking) return
+    // Presented while it was still seeking: that's the seek's frame.
+    if (presented !== null) {
+      const t = presented
+      presented = null
+      cancelFrame()
+      judge(t)
+    }
   }
 
   v.addEventListener('seeking', onSeeking)

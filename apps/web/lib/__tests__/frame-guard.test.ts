@@ -33,6 +33,13 @@ function fakeVideo() {
     removeEventListener: (e: string, fn: () => void) => listeners[e]?.delete(fn),
     requestVideoFrameCallback: (cb: (now: number, meta: { mediaTime: number }) => void) => frames.push(cb),
     cancelVideoFrameCallback: () => {},
+    /** The seek's frame is presented before `seeked` fires (Chromium and WebKit both can). */
+    finishSeekFrameFirst() {
+      const pending = frames.splice(0)
+      for (const cb of pending) cb(0, { mediaTime: v.present(time) })
+      v.seeking = false
+      fire('seeked')
+    },
     /** The browser finishes the seek and presents a frame. */
     finishSeek() {
       v.seeking = false
@@ -151,6 +158,20 @@ describe('attachFrameGuard', () => {
     arrive([0, 2])
     expect(v.seeks.at(-1)).toBe(mid(41) + REPRESENT_AFTER)
     expect(v.seeks.length).toBe(31)
+  })
+
+  it('judges the frame even when it was presented before seeked', () => {
+    const { v, g, arrive } = setup()
+    v.ranges = [[2, 4]]
+    v.present = nextKeyframe
+    v.currentTime = mid(46)
+    v.finishSeekFrameFirst()
+    expect(g.stats).toMatchObject({ checked: 1, wrong: 1 })
+    v.present = (t) => Math.floor(t * 24) / 24
+    arrive([0, 2])
+    expect(v.seeks).toEqual([mid(46), mid(46) + REPRESENT_AFTER])
+    v.finishSeekFrameFirst()
+    expect(g.stats).toMatchObject({ checked: 2, wrong: 1, corrected: 1, gaveUp: 0 })
   })
 
   it('stops listening when detached', () => {

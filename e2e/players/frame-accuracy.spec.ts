@@ -536,8 +536,6 @@ async function playShot(page: Page, r: Rate, a: number, b: number, opts: { click
           frames.push(read())
           ;(v as VF).requestVideoFrameCallback(onFrame)
         }
-        // From the double-click's seek on: every frame presented after it.
-        v.addEventListener('seeked', () => (v as VF).requestVideoFrameCallback(onFrame), { once: true })
         const fps = num / den
         const startA = (a * den) / num
         const endB = (b * den) / num
@@ -547,6 +545,9 @@ async function playShot(page: Page, r: Rate, a: number, b: number, opts: { click
           api.seek(startA + 0.5 / fps)
           api.seek(startA + 0.5 / fps)
         }
+        // From the double-click's seek on: every frame presented after it
+        // (a frame can be presented before `seeked`, so from now).
+        ;(v as VF).requestVideoFrameCallback(onFrame)
         api.section(startA, endB, fps)
         const started = performance.now()
         const wait = () => {
