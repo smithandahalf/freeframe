@@ -333,7 +333,7 @@ jobs:
                 apps/web/components/editorial/mark-player.tsx | apps/web/components/editorial/twin-player.tsx | \
                 apps/web/components/editorial/shot-preview.tsx | apps/web/components/editorial/cut-timeline.tsx | \
                 apps/web/components/editorial/change-map.tsx | apps/web/lib/shuttle.ts | apps/web/lib/play-heads.ts | \
-                apps/web/lib/gang.ts | apps/web/lib/hls* | apps/web/lib/playhead* | apps/web/lib/frame-rate* | apps/web/lib/use-display-time* | apps/web/lib/utils.ts | apps/web/hooks/use-playhead* | apps/web/stores/review-store* | apps/web/app/harness/*/* | \
+                apps/web/lib/gang.ts | apps/web/lib/hls* | apps/web/lib/frame-guard* | apps/web/lib/playback-engine* | apps/web/lib/frame-time* | apps/web/lib/playhead* | apps/web/lib/frame-rate* | apps/web/lib/use-display-time* | apps/web/lib/utils.ts | apps/web/hooks/use-playhead* | apps/web/stores/review-store* | apps/web/app/harness/*/* | \
                 e2e/players/* | e2e/playwright.players.config.ts | e2e/package.json | apps/web/package.json | \
                 apps/web/next.config.js | apps/web/proxy.ts | pnpm-lock.yaml | apps/web/pnpm-lock.yaml | .github/workflows/ci.yml)
                   echo "  $f (players)"
@@ -352,7 +352,7 @@ jobs:
     # Intel: GitHub's Apple-silicon Macs are often short of capacity, and a
     # job waiting for one is cancelled unrun. Safari's engine is the same.
     runs-on: macos-15-intel
-    timeout-minutes: 30
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v7
 
@@ -394,6 +394,17 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm exec playwright install webkit chromium
           pnpm exec playwright test -c playwright.players.config.ts
+
+      # The same frame-accuracy checks on the previous playback path (fork,
+      # #386), for the before/after figures in the log (PLAYBACK lines). Its
+      # failures are the bug the current path fixes, so they don't fail CI.
+      - name: Frame accuracy on the previous path (measurements only)
+        if: success()
+        continue-on-error: true
+        working-directory: e2e
+        env:
+          PLAYBACK_ENGINE: previous
+        run: pnpm exec playwright test -c playwright.players.config.ts frame-accuracy --retries=0
 
       - name: Keep the traces
         if: failure()

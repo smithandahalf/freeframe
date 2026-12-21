@@ -5,6 +5,7 @@ import { Monitor, Moon, Sun, Check } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useThemeStore, type Palette, type Theme } from '@/stores/theme-store'
 import { useBranding } from '@/components/shared/branding-provider'
+import { playbackEngine, setPlaybackEngine, subscribePlaybackEngine } from '@/lib/playback-engine'
 
 // The dark theme's colours. Swatches: surround, panel, raised, accent.
 const palettes: { value: Palette; label: string; description: string; swatch: string[] }[] = [
@@ -52,6 +53,8 @@ const themes: { value: Theme; label: string; description: string; icon: React.El
 export default function AppearancePage() {
   const { theme, setTheme, palette, setPalette, roundedPanels, setRoundedPanels } = useThemeStore()
   const { orgName } = useBranding()
+  const previousPlayback =
+    React.useSyncExternalStore(subscribePlaybackEngine, playbackEngine, () => 'current' as const) === 'previous'
 
   return (
     <div className="p-6 max-w-2xl">
@@ -206,6 +209,37 @@ export default function AppearancePage() {
             className={cn(
               'absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform',
               roundedPanels ? 'translate-x-[18px]' : 'translate-x-0.5',
+            )}
+          />
+        </span>
+      </label>
+
+      {/* Playback (fork, #386): a temporary way back to the previous path. */}
+      <label className="mt-8 flex cursor-pointer items-center justify-between gap-4 rounded-xl border border-border bg-bg-secondary p-4">
+        <span>
+          <span className="block text-sm font-medium text-text-primary">Previous playback engine</span>
+          <span className="mt-0.5 block text-xs text-text-tertiary">
+            Temporary, in this browser: play video as before the frame-accuracy change. Reopen a video for it to apply.
+          </span>
+        </span>
+        <input
+          type="checkbox"
+          role="switch"
+          checked={previousPlayback}
+          onChange={(e) => setPlaybackEngine(e.target.checked ? 'previous' : 'current')}
+          className="peer sr-only"
+        />
+        <span
+          aria-hidden
+          className={cn(
+            'relative h-5 w-9 shrink-0 rounded-full transition-colors',
+            previousPlayback ? 'bg-accent' : 'bg-bg-hover',
+          )}
+        >
+          <span
+            className={cn(
+              'absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform',
+              previousPlayback ? 'translate-x-[18px]' : 'translate-x-0.5',
             )}
           />
         </span>
