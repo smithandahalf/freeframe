@@ -17,12 +17,12 @@ export default function SeeksHarness() {
 
 function Harness() {
   const ref = React.useRef<HTMLVideoElement>(null)
-  const [cfg, setCfg] = React.useState<{ clip: string; engine: string; start: number; hole: number | null } | null>(null)
+  const [cfg, setCfg] = React.useState<{ clip: string; engine: string; start: number; hole: number | null; fix: boolean } | null>(null)
   React.useEffect(() => {
     const t = setTimeout(() => {
       const q = new URLSearchParams(window.location.search)
       setCfg({ clip: q.get('clip') ?? 'rate-clips/r25', engine: q.get('engine') ?? 'hlsjs', start: Number(q.get('start') ?? '0'),
-        hole: q.get('hole') === null ? null : Number(q.get('hole')) })
+        hole: q.get('hole') === null ? null : Number(q.get('hole')), fix: q.get('fix') === '1' })
     }, 0)
     return () => clearTimeout(t)
   }, [])
@@ -41,6 +41,7 @@ function Harness() {
       hls = new Hls({ enableWorker: true, ...(cfg.hole !== null ? { maxBufferHole: cfg.hole } : {}), ...(cfg.start > 0 ? { startPosition: cfg.start } : {}) })
       hls.loadSource(src)
       hls.attachMedia(v)
+      if (cfg.fix) guardPresentedFrame(v, hls)
     }
     v.addEventListener('loadeddata', () => { w.__ready = true }, { once: true })
     return () => hls?.destroy()
@@ -50,4 +51,38 @@ function Harness() {
       <video ref={ref} data-testid="bare" muted playsInline style={{ width: 384, height: 64, background: '#000' }} />
     </div>
   )
+}
+
+/**
+ * The candidate fix (fork, #386): after a seek, if the frame presented starts
+ * after the element's own time (the browser settled the seek on the next
+ * keyframe because the segment holding the time wasn't buffered yet), wait
+ * until hls.js has buffered that time, then present it once.
+ */
+function guardPresentedFrame(v: HTMLVideoElement, hls: Hls) {
+  type VF = HTMLVideoElement & { requestVideoFrameCallback?: (cb: (n: number, m: { mediaTime: number }) => void) => number }
+  const vf = v as VF
+  let pending: number | null = null
+  const covered = (t: number) => {
+    for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) <= t - 0.001 && t < v.buffered.end(i)) return true
+    return false
+  }
+  const present = () => {
+    if (pending === null || !covered(pending)) return
+    const t = pending
+    pending = null
+    ;(window as unknown as { __fixes?: number }).__fixes = ((window as unknown as { __fixes?: number }).__fixes ?? 0) + 1
+    v.currentTime = t
+  }
+  v.addEventListener('seeked', () => {
+    if (!vf.requestVideoFrameCallback) return
+    const target = v.currentTime
+    vf.requestVideoFrameCallback((_n, meta) => {
+      if (meta.mediaTime > target + 0.001 && Math.abs(v.currentTime - target) < 1e-6) {
+        pending = target
+        present()
+      }
+    })
+  })
+  hls.on(Hls.Events.FRAG_BUFFERED, present)
 }

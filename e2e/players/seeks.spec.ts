@@ -22,7 +22,7 @@ const CLIPS: Clip[] = [
 const mid = (c: Clip, f: number) => ((f + 0.5) * c.den) / c.num
 
 async function open(page: Page, c: Clip, engine: string, start: number, hole: string) {
-  await page.goto(`/harness/seeks?clip=${c.path}&engine=${engine}&start=${start}${hole === 'default' ? '' : `&hole=${hole}`}`)
+  await page.goto(`/harness/seeks?clip=${c.path}&engine=${engine}&start=${start}${hole === 'fix' ? '&fix=1' : hole === 'default' ? '' : `&hole=${hole}`}`)
   await expect.poll(() => page.evaluate(() => (window as unknown as { __ready?: boolean }).__ready === true), { timeout: 20_000 }).toBe(true)
   return page.evaluate(() => (window as unknown as { __engine?: string }).__engine)
 }
@@ -59,7 +59,7 @@ async function seekAndRead(page: Page, t: number) {
     for (let i = 0; i < 40; i++) {
       await new Promise((r) => setTimeout(r, 50))
       shown = read()
-      if (shown === prev) break
+      if (shown === prev && !v.seeking) break
       prev = shown
     }
     const buffered = [...Array(v.buffered.length)].map((_, i) => `${v.buffered.start(i).toFixed(3)}-${v.buffered.end(i).toFixed(3)}`).join(',')
@@ -67,7 +67,7 @@ async function seekAndRead(page: Page, t: number) {
   }, t)
 }
 
-const CASES: [string, string][] = [['native', 'default'], ['hlsjs', 'default'], ['hlsjs', '0'], ['hlsjs', '0.01']]
+const CASES: [string, string][] = [['native', 'default'], ['hlsjs', 'default'], ['hlsjs', 'fix']]
 for (const c of CLIPS) {
   for (const [engine, hole] of CASES) {
     for (const startFrame of [0, null]) {
