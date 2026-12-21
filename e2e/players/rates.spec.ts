@@ -196,6 +196,7 @@ test('versions at different rates: each steps at its own', async ({ page }) => {
   const c25 = CASES.find((c) => c.rate === '25')!
   await open(page, c24)
   await page.mouse.click(4, 4)
+  await at(page, c24, 0) // opened and settled before the keys
   await press(page, 'Period', 48)
   await at(page, c24, 48)
   // Another version at 23.976: the same frame numbers and timecode, at
