@@ -38,6 +38,17 @@ function ui() {
 const row = (i: number) => screen.getByText(`Line ${i}`).closest('[data-seg]') as HTMLElement
 const lit = () => [...document.querySelectorAll('[data-seg][data-selected]')].map((el) => Number(el.getAttribute('data-seg')))
 
+// jsdom has no IntersectionObserver (the panel's Back to playhead uses one).
+class NoIO {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+  takeRecords() {
+    return []
+  }
+}
+vi.stubGlobal('IntersectionObserver', NoIO)
+
 beforeEach(() => {
   useReviewStore.setState({ playheadTime: 0 })
 })
