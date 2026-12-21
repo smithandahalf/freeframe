@@ -68,6 +68,7 @@ export async function seekVideo(video: Locator, frame: number): Promise<void> {
 
 /** The page's main video: the largest one on screen (not a thumbnail). */
 export async function mainVideo(page: Page): Promise<Locator> {
+  await page.locator('video').first().waitFor({ state: 'attached', timeout: 20_000 })
   const i = await page.locator('video').evaluateAll((vs) => {
     let best = -1
     let area = 0

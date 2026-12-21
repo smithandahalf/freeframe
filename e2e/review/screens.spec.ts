@@ -76,6 +76,8 @@ for (const [n, tab, frame, label] of [
     await video.focus()
     await page.keyboard.press('ArrowDown')
     const rows = page.locator('.ff-row')
+    // Populated, not an empty or error state.
+    await expect.poll(() => rows.count()).toBeGreaterThanOrEqual(10)
     await expect(page.locator('.ff-row[data-selected]')).toHaveCount(1)
     const count = await rows.count()
     await rows.nth(Math.min(count - 1, 5)).hover()
@@ -89,6 +91,7 @@ test('a workspace opened from Review, with Back to Review', async ({ page, brows
   await page.getByRole('button', { name: 'Tools' }).click()
   await page.getByRole('menuitem', { name: /^VFX/ }).click()
   await expect(page.getByTestId('back-to-review')).toBeVisible()
+  await expect(page.getByText('NL104_010_010').first()).toBeVisible()
   await page.waitForTimeout(1500)
   await shot(page, browserName, '11-workspace-back-to-review', 'VFX workspace opened from Review: Back to Review in the tab strip')
 })

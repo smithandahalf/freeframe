@@ -82,9 +82,11 @@ export function makeWorld(opts: WorldOptions = {}) {
     newest_version_id: 'v4', newest_version_number: 4, newer_video_without_aaf: version_id === 'v3',
     opticals: {
       rows: [
-        { key: 'o1', kind: 'speed', label: 'Speed 50%', record_in: tcFrames(30), record_out: tcFrames(54), clip: 'A012C004_230611_R2KD', detail: 'Timewarp, frame blend' },
-        { key: 'o2', kind: 'reframe', label: 'Resize 112%', record_in: tcFrames(96), record_out: tcFrames(120), clip: 'B004C011_230612_R1PN', detail: 'Position −84, +12' },
-        { key: 'o3', kind: 'flop', label: 'Flop', record_in: tcFrames(160), record_out: tcFrames(196), clip: 'A019C002_230614_R2KD', detail: '' },
+        { track: 'V1', in: tcFrames(30), out: tcFrames(54), kind: 'effect', clip: 'A012C004_230611_R2KD', src: 1203440, src_fps: 23.976, fx: [{ name: 'Timewarp', label: 'Speed 50%', settings: 'Frame blend', keyframed: false }] },
+        { track: 'V1', in: tcFrames(96), out: tcFrames(120), kind: 'effect', clip: 'B004C011_230612_R1PN', src: 1810220, src_fps: 23.976, fx: [{ name: 'Resize', label: 'Resize 112%', settings: 'Position −84, +12', keyframed: false }] },
+        { track: 'V1', in: tcFrames(140), out: tcFrames(141), kind: 'transition', clip: 'Dissolve', fx: [{ name: 'Dissolve', label: 'Dissolve', settings: '12 frames', keyframed: false }] },
+        { track: 'V2', in: tcFrames(160), out: tcFrames(196), kind: 'effect', clip: 'A019C002_230614_R2KD', src: 2204410, src_fps: 23.976, fx: [{ name: 'Flop', label: 'Flop', settings: '', keyframed: false }] },
+        { track: 'V1', in: tcFrames(1200), out: tcFrames(1296), kind: 'vfx', clip: 'NL104_030_010_comp_v007', fx: [{ name: 'VFX', label: 'VFX shot', settings: 'Ice crack FX sim', keyframed: false }] },
       ],
       standard_framing: 'Centre cut 2.39:1', standard_count: 388,
     },

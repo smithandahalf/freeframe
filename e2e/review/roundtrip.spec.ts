@@ -43,17 +43,18 @@ test.afterEach(async ({}, info) => {
   current = null
 })
 
-test('current cut: VFX at an exact 23.976 frame, moved there, Back to Review restores asset, version, panel and the new frame, paused', async ({ page }) => {
+test('current cut: Cut List at an exact 23.976 frame, moved there, Back to Review restores asset, version, panel and the new frame, paused', async ({ page }) => {
   const { w, video } = await open(page, '?version=v3')
   const off = await clipOffset(video)
   await page.getByRole('button', { name: 'VFX', exact: true }).click()
   await seekVideo(video, 101)
   expect(await frameOf(video)).toBe(101 + off)
 
-  await openTool(page, 'VFX')
-  await expect(page).toHaveURL(new RegExp(`/assets/${A}/vfx\\?review=1`))
+  // Cut List: the workspace with a standing player (VFX's opens per shot).
+  await openTool(page, 'Cut List')
+  await expect(page).toHaveURL(new RegExp(`/assets/${A}/sync\\?review=1`))
   await expect(page.getByTestId('back-to-review')).toBeVisible()
-  expect(streamFor(w, 'v3')).toBe(true)
+  await expect.poll(() => streamFor(w, 'v3')).toBe(true)
   const ws = await mainVideo(page)
   await expect.poll(() => frameOf(ws), { timeout: 20_000 }).toBe(101 + off)
 
@@ -138,15 +139,15 @@ test('switching workspaces (tabs, ⌥ shortcuts, Cut List ↔ Opticals) keeps th
 })
 
 test('from a comment link: the comment\'s frame goes to the workspace and comes back', async ({ page }) => {
-  const { w, video } = await open(page, '?commentId=k3')
+  const { w, video } = await open(page, '?version=v3')
   const off = await clipOffset(video)
   await seekVideo(video, 0)
-  // The link again, now the offset is known (a fresh load does the seeking).
-  await page.goto(review('?commentId=k3'))
+  // The comment's link, as a notification opens it, on its version.
+  await page.goto(review('?version=v3&commentId=k3'))
   const v = page.locator('[data-review-media] video')
   // k3 is at 7.5 s: frame 179 at 23.976.
   await expect.poll(() => frameOf(v), { timeout: 20_000 }).toBe(179 + off)
-  await openTool(page, 'VFX')
+  await openTool(page, 'Cut List')
   await expect.poll(async () => frameOf(await mainVideo(page)), { timeout: 20_000 }).toBe(179 + off)
   await page.getByTestId('back-to-review').click()
   await expect.poll(() => frameOf(page.locator('[data-review-media] video')), { timeout: 20_000 }).toBe(179 + off)
