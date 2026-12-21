@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { landAt, navOrder, navStep, type NavItem, type NavMark } from '../panel-nav'
+import { landAt, navOrder, navStep, selectedKey, type NavItem, type NavMark } from '../panel-nav'
 
 const F = 1001 / 24000 // one frame at 23.976
 const at = (frame: number) => frame * F
@@ -157,5 +157,35 @@ describe('stepping through a panel', () => {
     const t0 = performance.now()
     for (let k = 0; k < 200; k++) navStep(o, at(k * 700), 1, null, F)
     expect(performance.now() - t0).toBeLessThan(500)
+  })
+})
+
+describe('the one row shown selected', () => {
+  const F2 = 1001 / 24000
+  const it2 = (key: string, a: number, b: number): NavItem => ({ key, start: a * F2, end: b * F2 })
+  const o = navOrder([it2('long', 0, 100), it2('short', 40, 50), it2('x1', 200, 210), it2('x2', 200, 220), it2('later', 300, 310)])
+  const at2 = (f: number) => (f + 0.5) * F2
+
+  it('follows playback when nothing was picked: the latest-started item there, one only', () => {
+    expect(selectedKey(o, at2(10), null, F2)).toBe('long')
+    expect(selectedKey(o, at2(45), null, F2)).toBe('short') // never long and short together
+    expect(selectedKey(o, at2(205), null, F2)).toBe('x1') // identical starts: the first
+    expect(selectedKey(o, at2(150), null, F2)).toBeNull()
+  })
+
+  it('keeps a deliberate pick while the playhead is on it (identical starts too)', () => {
+    expect(selectedKey(o, at2(200), 'x2', F2)).toBe('x2')
+    expect(selectedKey(o, at2(0), 'long', F2)).toBe('long')
+  })
+
+  it('a pick stays lit between items, and gives way once playback reaches another item', () => {
+    expect(selectedKey(o, at2(260), 'x2', F2)).toBe('x2')
+    expect(selectedKey(o, at2(301), 'x2', F2)).toBe('later')
+    // Played from long into short inside it: short, the more specific.
+    expect(selectedKey(o, at2(41), 'long', F2)).toBe('short')
+  })
+
+  it('a pick that no longer exists (filtered out) falls back to playback', () => {
+    expect(selectedKey(o, at2(10), 'gone', F2)).toBe('long')
   })
 })

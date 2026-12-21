@@ -110,3 +110,30 @@ export function navStep(
 
 /** Where landing on an item puts the playhead. */
 export const landAt = (it: NavItem) => it.seek ?? it.start
+
+/**
+ * The one row to show selected (fork): the item the keys or a click landed
+ * on while the playhead is still on it, else the item playing (the one that
+ * started latest, the first of identical starts). One row, never several:
+ * overlapping items never light up together, and a deliberate pick isn't
+ * overridden by playback until playback has carried the playhead into
+ * another item. Between items, the pick stays lit; with no pick, nothing.
+ */
+export function selectedKey(
+  ordered: readonly NavItem[],
+  playhead: number,
+  picked: string | null,
+  frame: number,
+): string | null {
+  const tol = Math.max(frame / 4, 1e-4)
+  const inside = (it: NavItem) => playhead >= it.start - tol && playhead < it.end - tol / 2
+  let current: NavItem | null = null
+  for (const it of ordered) {
+    if (inside(it) && (!current || it.start > current.start + 1e-9)) current = it
+  }
+  if (picked !== null) {
+    const p = ordered.find((it) => it.key === picked)
+    if (p && (!current || (inside(p) && !(current.start > p.start + 1e-9)))) return p.key
+  }
+  return current?.key ?? null
+}

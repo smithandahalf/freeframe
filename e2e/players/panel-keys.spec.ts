@@ -188,3 +188,94 @@ test('scrubbed from a long cue into a shorter one inside it: the keys go from th
   await expect(lit(page)).toHaveText('c5')
   await expect.poll(() => shown(page)).toBe(160 + off)
 })
+
+/** The rendered look of the rows: one lit row, a full fill, nothing else. */
+async function rowLook(page: Page, id: string) {
+  return page.getByTestId(`row-${id}`).evaluate((el) => {
+    const probe = document.createElement('div')
+    probe.style.background = 'var(--accent-muted)'
+    document.body.appendChild(probe)
+    const want = getComputedStyle(probe).backgroundColor
+    probe.remove()
+    const cs = getComputedStyle(el)
+    return {
+      bg: cs.backgroundColor,
+      want,
+      outline: cs.outlineStyle === 'none' || cs.outlineWidth === '0px',
+      shadow: cs.boxShadow,
+      borderLeft: cs.borderLeftWidth,
+      before: getComputedStyle(el, '::before').content,
+    }
+  })
+}
+const litRows = (page: Page) => page.locator('[data-testid^="row-"][data-selected]')
+
+test('the row picked is lit edge to edge, alone, with no outline, bar or shadow; a click looks the same', async ({ page }) => {
+  const video = await ready(page)
+  await page.evaluate(() => {
+    document.querySelector<HTMLVideoElement>('[data-testid="video"]')!.currentTime = 0
+  })
+  await video.focus()
+  await page.keyboard.press('ArrowDown')
+  await expect(litRows(page)).toHaveCount(1)
+  await expect(page.getByTestId('row-c1')).toHaveAttribute('data-selected', '')
+  await page.mouse.move(0, 0)
+  const keyed = await rowLook(page, 'c1')
+  expect(keyed.bg).toBe(keyed.want)
+  expect(keyed.outline).toBe(true)
+  expect(keyed.shadow).toBe('none')
+  expect(keyed.borderLeft).toBe('0px')
+  expect(keyed.before === 'none' || keyed.before === 'normal').toBe(true)
+  // The next press moves the light: the old row goes dark at once.
+  await page.keyboard.press('ArrowDown')
+  await expect(litRows(page)).toHaveCount(1)
+  await expect(page.getByTestId('row-c2')).toHaveAttribute('data-selected', '')
+  expect((await rowLook(page, 'c1')).bg).not.toBe(keyed.want)
+  // A click gives exactly the same look, and focus on the row draws no outline.
+  await page.getByTestId('row-c5').click()
+  await page.mouse.move(0, 0)
+  await expect(litRows(page)).toHaveCount(1)
+  const clicked = await rowLook(page, 'c5')
+  expect(clicked.bg).toBe(keyed.want)
+  expect(clicked.outline).toBe(true)
+  expect(clicked.shadow).toBe('none')
+  // Arrow keys from the clicked (focused) row: same treatment, still one row.
+  await page.keyboard.press('ArrowDown')
+  await expect(page.getByTestId('row-c6')).toHaveAttribute('data-selected', '')
+  await expect(litRows(page)).toHaveCount(1)
+  expect((await rowLook(page, 'c6')).outline).toBe(true)
+})
+
+test('overlapping and identical starts: one row lit, never two; held keys keep it to one', async ({ page }) => {
+  const video = await ready(page)
+  const offset0 = offset(page)
+  await offset0
+  const scrub = (frame: number) =>
+    page.evaluate((t) => (window as unknown as { __scrub: (t: number) => void }).__scrub(t), mid(frame))
+  // Nothing picked, playhead inside c6 (inside c5): only c6, the more specific.
+  await scrub(184)
+  await expect(page.getByTestId('row-c6')).toHaveAttribute('data-selected', '')
+  await expect(litRows(page)).toHaveCount(1)
+  // Identical starts (c2, c3 at 96): the pick holds, playback doesn't take it back.
+  await scrub(90)
+  await video.focus()
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('ArrowDown')
+  await expect(page.getByTestId('row-c3')).toHaveAttribute('data-selected', '')
+  await page.waitForTimeout(500)
+  await expect(page.getByTestId('row-c3')).toHaveAttribute('data-selected', '')
+  await expect(litRows(page)).toHaveCount(1)
+  // Held: quick presses, one row lit after each.
+  for (let i = 0; i < 4; i++) {
+    await page.keyboard.press('ArrowDown', { delay: 0 })
+    expect(await litRows(page).count()).toBeLessThanOrEqual(1)
+  }
+  await expect(page.getByTestId('row-s2')).toHaveAttribute('data-selected', '')
+  await expect(litRows(page)).toHaveCount(1)
+  // (The picture has got there: the last press's seek is done.)
+  await expect.poll(async () => (await shown(page)) - (await offset0)).toBe(204)
+  // Moved by hand elsewhere: the light follows the new position, not the pick.
+  await scrub(30)
+  await expect(page.getByTestId('row-c1')).toHaveAttribute('data-selected', '')
+  await expect(litRows(page)).toHaveCount(1)
+})
