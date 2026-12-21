@@ -14,6 +14,8 @@ import { api } from '@/lib/api'
 import { usePanelCut } from '@/lib/panel-cut'
 import { OlderVersionBar } from '@/components/editorial/older-version-bar'
 import { useReviewStore } from '@/stores/review-store'
+import { useReviewSourceBase } from '@/lib/use-display-time'
+import { clockNote } from '@/lib/record-clock'
 import { frameToSeconds, recordClock, timecode } from '@/lib/cue-sheet'
 import { frameDuration } from '@/lib/frame-rate'
 import { shotSeconds, statusStyle, useVfx, type VfxList } from '@/lib/vfx'
@@ -41,7 +43,8 @@ export function VfxPanel({
   onShowVersion?: (versionId: string) => void
 }) {
   const { list: liveList, mutate, isLoading } = useVfx(assetId)
-  const tcBase = useReviewStore((s) => s.tcBase)
+  // The picture side (rate, own timecode, sync, length): lib/record-clock.
+  const tcBase = useReviewSourceBase()
   const playheadTime = useReviewStore((s) => s.playheadTime)
   const seekTo = useReviewStore((s) => s.seekTo)
   const liveImp = liveList?.import ?? null
@@ -128,6 +131,10 @@ export function VfxPanel({
   const shots = list!.shots.filter((s) => !s.hidden)
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      {/* What couldn't be established about the picture against the cut. */}
+      {clockNote(recordClock(imp, tcBase), tcBase) && (
+        <p data-testid="clock-note" className="px-4 pb-1 text-xs text-text-tertiary">{clockNote(recordClock(imp, tcBase), tcBase)}</p>
+      )}
       <div className="flex flex-wrap items-center gap-2 px-4 pb-2">
         <p className="min-w-0 flex-1 truncate text-xs text-text-tertiary">
           {shots.length} shot{shots.length === 1 ? '' : 's'} · {imp.file_name}

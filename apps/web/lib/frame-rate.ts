@@ -187,6 +187,9 @@ export function timecodeToFrames(tc: string, fps: number | Rate | null | undefin
   const [hh, mm, ss, ff] = [m[1], m[2], m[3], m[5]].map(Number)
   if (mm > 59 || ss > 59 || ff >= tb) return null
   const dropFrame = m[4] !== ':' && canDropFrame(fps)
+  // Drop-frame labels 00–01 (00–03 at 59.94) don't exist at the start of a
+  // minute, except every tenth: 00:01:00;00 isn't a frame.
+  if (dropFrame && ss === 0 && ff < (tb === 60 ? 4 : 2) && mm % 10 !== 0) return null
   let frames = ((hh * 60 + mm) * 60 + ss) * tb + ff
   if (dropFrame) {
     const drop = tb === 60 ? 4 : 2

@@ -6,6 +6,7 @@ import { shareRequest } from '@/lib/share-request'
 import { formatFrames, formatSourceTimecode, formatTime, parseTimecode, type TimecodeBase } from '@/lib/utils'
 import { useReviewStore } from '@/stores/review-store'
 import { FALLBACK_FPS } from '@/lib/frame-rate'
+import type { SourceBase } from '@/lib/record-clock'
 
 /**
  * Loads the version's own start timecode (read from the master's tags by the
@@ -82,4 +83,13 @@ export function useMediaFps(): number {
   const tcFps = useReviewStore((s) => s.tcBase?.fps)
   const fileFps = useReviewStore((s) => s.currentVersion?.files?.[0]?.fps ?? null)
   return (fileFps && fileFps > 0 ? fileFps : null) ?? (tcFps && tcFps > 0 ? tcFps : null) ?? FALLBACK_FPS
+}
+
+/** The version on screen as the AAF tools' picture side (fork,
+ *  lib/record-clock): its rate, its own start timecode, the cut's picture
+ *  sync and its length, for placing the cut's frames in it. */
+export function useReviewSourceBase(): SourceBase | null {
+  const tcBase = useReviewStore((s) => s.tcBase)
+  const duration = useReviewStore((s) => s.currentVersion?.files?.[0]?.duration_seconds ?? null)
+  return React.useMemo(() => (tcBase ? { ...tcBase, duration } : null), [tcBase, duration])
 }

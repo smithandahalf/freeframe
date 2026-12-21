@@ -6,6 +6,7 @@
  * kept per shot ID for the whole project, so a shot recut in two places, or
  * carried into the next cut, keeps them.
  */
+import { clockNote, recordClock as placeCut } from '@/lib/record-clock'
 import { InfoTip } from '@/components/ui/info-tip'
 import { ShareAsLink } from '@/components/editorial/share-as-link'
 import * as React from 'react'
@@ -600,6 +601,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
           name={cutId ? list?.cut?.version_name || list?.cut?.asset_name || asset?.name : asset?.name}
           href={cutId && list?.cut?.version_id ? `${viewerHref}${viewerHref.includes('?') ? '&' : '?'}version=${list.cut.version_id}` : viewerHref}
           aaf={imp?.sequence_name}
+              note={imp ? clockNote(placeCut(imp, sourceBase), sourceBase) : null}
           older={!!cutId}
           from={`/projects/${projectId}/assets/${assetId}/vfx${cutId ? `?cut=${cutId}` : ''}`}
         />

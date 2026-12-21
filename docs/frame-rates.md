@@ -26,6 +26,36 @@ constant rates work too, kept to the thousandth of a frame per second.
   rate has the same base, the web app uses the media rate, so a 23.976 cut's
   frames line up exactly with the picture and a true 24 cut's do too.
 
+## Placing an AAF in a picture
+
+The rules are in `apps/web/lib/record-clock.ts`. Review's panels and the
+standalone tools use the same rules:
+
+- **Same timecode base** (a "24" AAF with a 23.976 or 24 picture): each AAF
+  frame is one picture frame, at the picture's exact rate.
+- **Different bases** (a 25 fps copy of a 24 fps cut): the copy either keeps
+  the running time (10 s into the cut is 10 s into the copy) or was
+  speed-conformed frame for frame (the copy plays 4% fast).
+  - FreeFrame compares the copy's length with the cut's length up to its
+    last picture cut to tell which.
+  - When the length can't settle it, FreeFrame assumes running time and the
+    tools say so on screen.
+- **Timecode origins:** the picture's own start timecode places the cut's
+  start within it, so leaders, slates and source offsets are kept.
+  - This applies only when the picture's start is within ten minutes of the
+    cut's start.
+  - When the start is further away (for example a review copy reset to
+    00:00:00:00), or the picture has no start timecode, the picture is
+    taken to begin with the cut. The tools say so when they set a
+    timecode aside.
+- **Picture sync and each tool's nudge** apply on top of these, unchanged.
+
+Until the server stores an AAF's exact edit rate (a later change that needs
+a database migration), an AAF placed by running time in a picture with a
+different base is counted at its whole-number rate. For example, a 23.976
+sequence would be counted at 24, about 0.1% off. Same-base pictures, the
+usual case, are exact.
+
 ## Missing information
 
 - **No rate in a file's details** (files uploaded before rates were recorded):

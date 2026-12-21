@@ -11,7 +11,8 @@ import { parseTimecode } from '@/lib/utils'
 import type { EditImportSummary } from '@/lib/cue-sheet'
 import type { CompareInfo, CutChanges, CutInfo } from '@/lib/edit-history'
 import { duration, frameToSeconds, recordClock, reelTimecode, timecode } from '@/lib/cue-sheet'
-import { editRate, FALLBACK_FPS, frameDuration } from '@/lib/frame-rate'
+import { editRate, frameDuration } from '@/lib/frame-rate'
+import type { SourceBase } from '@/lib/record-clock'
 
 export interface VfxShot {
   key: string
@@ -93,7 +94,7 @@ export type VfxEdit = Partial<Pick<VfxShot, 'description' | 'status' | 'vendor' 
  * Where to put the playhead for a shot's first frame: half a frame in, so
  * rounding never lands on the frame before it.
  */
-export function shotSeconds(frame: number, imp: Pick<EditImportSummary, 'fps' | 'start_frame'>, tcBase?: { fps: number; startFrames: number; sync?: number; hasStart?: boolean } | null) {
+export function shotSeconds(frame: number, imp: Pick<EditImportSummary, 'fps' | 'start_frame' | 'cut_points'>, tcBase?: SourceBase | null) {
   return frameToSeconds(frame, imp, tcBase) + frameDuration(recordClock(imp, tcBase).rate) / 2
 }
 
@@ -181,13 +182,13 @@ export function useSourceBase(
     { revalidateOnFocus: false, shouldRetryOnError: false },
   )
   if (!data?.fps || data.fps <= 0) return null
+  // The picture's rate and its own start timecode as they are: whether that
+  // start is the cut's timeline (a leader before 01:00:00:00 is; a review
+  // copy reset to 00:00:00:00 isn't) is lib/record-clock's to say, the same
+  // rule as Review's panels.
+  void imp
   const parsed = data.start_tc ? parseTimecode(data.start_tc, data.fps) : null
-  // No timecode of its own, or one far from the AAF's start (00:00:00:00 on
-  // a review copy, say), isn't the same timeline: keep the AAF's start then,
-  // but still count at the picture's exact rate (23.976, not the AAF's "24").
-  const own = parsed && !(imp && Math.abs(parsed.frames - imp.start_frame) > (imp.fps || FALLBACK_FPS) * 10)
-  if (!parsed || !own) return imp ? { fps: editRate(imp.fps, data.fps), startFrames: imp.start_frame, hasStart: false } : null
-  return { fps: data.fps, startFrames: parsed.frames }
+  return { fps: data.fps, startFrames: parsed?.frames ?? 0, hasStart: !!parsed } satisfies SourceBase
 }
 
 /**
