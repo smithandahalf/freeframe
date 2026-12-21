@@ -99,6 +99,19 @@ def _cached_source_timecode(version_id) -> Optional[str]:
     return cached.decode() if isinstance(cached, bytes) else str(cached)
 
 
+def _xml_spec(spec, drop_frame: Optional[bool], source_tc: Optional[str]):
+    """Drop-frame or not for FCPXML/Premiere XML (fork): as asked; else as
+    the source's own timecode is written (':' is non-drop-frame); else the
+    rate's default (drop-frame at 29.97/59.94)."""
+    if not spec.drop_frame:
+        return spec
+    if drop_frame is not None:
+        return replace(spec, drop_frame=drop_frame)
+    if source_tc and ";" not in source_tc:
+        return replace(spec, drop_frame=False)
+    return spec
+
+
 def _start_timecode_is_valid(start_tc: str, spec) -> bool:
     if not _START_TC_RE.fullmatch(start_tc):
         return False
@@ -1123,12 +1136,7 @@ def export_comments(
             # FCPXML and Premiere XML (fork): drop-frame or not as the source
             # is (its timecode as the viewer already read it, ':' for
             # non-drop-frame), or as asked; drop-frame when nothing says.
-            if drop_frame is not None:
-                spec = replace(spec, drop_frame=drop_frame)
-            else:
-                known = _cached_source_timecode(version.id)
-                if known and ";" not in known:
-                    spec = replace(spec, drop_frame=False)
+            spec = _xml_spec(spec, drop_frame, None if drop_frame is not None else _cached_source_timecode(version.id))
 
     # A version's comments are the threads that begin on it, picked as the
     # listing picks them: by the root's version, with every reply below it by

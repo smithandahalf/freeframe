@@ -135,26 +135,28 @@ def test_the_timecode_answer_says_the_exact_rate_and_whether_it_varies():
     p.assert_called_once()
 
 
-@pytest.mark.parametrize("cached,mode", [("00:59:55:00", 'tcFormat="NDF"'), ("00:59:55;00", 'tcFormat="DF"'), (None, 'tcFormat="DF"')])
-def test_fcpxml_export_follows_the_source_drop_frame_mode(client, mock_db, auth_headers, cached, mode):
-    from datetime import datetime, timezone
-    import uuid
+@pytest.mark.parametrize("asked,source_tc,drop", [
+    (None, "00:59:55:00", False),   # the source is non-drop-frame
+    (None, "00:59:55;00", True),
+    (None, None, True),             # nothing says: the rate's default
+    (False, "00:59:55;00", False),  # asked wins
+    (True, "00:59:55:00", True),
+])
+def test_fcpxml_and_premiere_follow_the_source_drop_frame_mode(asked, source_tc, drop):
+    from apps.api.routers.comments import _xml_spec
 
-    asset = MagicMock(id=uuid.uuid4(), asset_type=ce_asset_video(), deleted_at=None)
-    asset.name = "Demo"
-    version = MagicMock(id=uuid.uuid4(), version_number=2, deleted_at=None)
-    media = MagicMock(fps=29.97, duration_seconds=60.0)
-    c = MagicMock(id=uuid.uuid4(), parent_id=None, author_id=None, guest_author_id=None, body="Fix",
-                  timecode_start=2.52, timecode_end=None, resolved=False,
-                  created_at=datetime(2026, 7, 13, tzinfo=timezone.utc))
-    mock_db.first.side_effect = [asset, version, media]
-    mock_db.order_by.return_value = mock_db
-    mock_db.all.side_effect = [[c]]
-    with patch("apps.api.routers.comments.require_asset_access"), \
-         patch("apps.api.routers.comments._cached_source_timecode", return_value=cached):
-        r = client.get(f"/assets/{asset.id}/comments/export?format=fcpxml&version_id={version.id}", headers=auth_headers)
-    assert r.status_code == 200, r.text
-    assert mode in r.text
+    assert _xml_spec(ce.snap_fps(29.97), asked, source_tc).drop_frame is drop
+    # Nothing to choose where the rate has no drop-frame.
+    assert _xml_spec(ce.snap_fps(25.0), asked, source_tc).drop_frame is False
+
+
+def test_fcpxml_writes_ndf_for_a_nondrop_source():
+    from apps.api.routers.comments import _xml_spec
+
+    spec = _xml_spec(ce.snap_fps(29.97), None, "01:00:00:00")
+    marker = ce.Marker(frames=63, duration_frames=0, text="A: Fix", note="", resolved=False)
+    assert 'tcFormat="NDF"' in ce.to_fcpxml([marker], spec, "Demo", 1800)
+    assert 'tcFormat="DF"' in ce.to_fcpxml([marker], ce.snap_fps(29.97), "Demo", 1800)
 
 
 def test_an_explicit_drop_frame_choice_wins_and_bad_labels_are_refused(client, mock_db, auth_headers):
