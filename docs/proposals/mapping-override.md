@@ -33,13 +33,15 @@ sync result:
 
 ## Storage
 
-- No migration: alongside the picture sync value already stored per import
-  (`frame_offset` on the import and its history snapshot), as a
-  `rate_mapping` key in the import's existing JSON settings.
-  - Values: `auto`, `elapsed` or `frames`.
-- If no such JSON field exists, it waits for the frame-rate metadata
-  migration and goes in as a nullable `rate_mapping varchar(8)` on
-  `edit_imports` and `edit_history`.
+- One nullable column, `rate_mapping varchar(8)`, on `edit_imports` and
+  `edit_import_snapshots`, next to `frame_offset` (the picture sync), so an
+  older cut keeps its own choice.
+  - Values: `elapsed` or `frames`. Null means decide from length.
+- The imports have no general settings field to put it in without a
+  column, so this needs a migration.
+  - The migration is additive and nullable.
+  - It is best made together with the frame-rate metadata migration
+    (frame-rate-metadata.md), with the same safety and rollback.
 
 ## How it flows
 

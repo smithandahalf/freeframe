@@ -9,7 +9,7 @@ database migration, which needs explicit approval.
   The exact fraction, the average rate, interlacing and the frame-rate mode
   are worked out lazily, on a version's first view (#385), and kept in Redis
   for 30 days.
-- `EditImport.fps` and `EditHistory.fps` are integers (the timecode base).
+- `EditImport.fps` and `EditImportSnapshot.fps` (the cut history) are integers (the timecode base).
   A 23.976 sequence is stored as 24.
 - Storing both properly at ingestion makes the answers permanent. They no
   longer depend on a cache, and every tool reads the same values.
@@ -29,7 +29,7 @@ database migration, which needs explicit approval.
 `fps` stays as it is, so old readers keep working. New code prefers
 `fps_num/fps_den` when present.
 
-**New nullable columns on `edit_imports` and `edit_history`:**
+**New nullable columns on `edit_imports` and `edit_import_snapshots`:**
 
 | Column | Type | Meaning |
 |---|---|---|
