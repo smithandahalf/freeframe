@@ -534,7 +534,6 @@ def test_a_signed_in_poll_reports_strain_and_what_it_wants_as_a_guest_poll_does(
     sample = {
         "cam": "off", "watch": "live", "video": "on", "device": "device-vvvvvvvv",
         "level": "1", "down": "1600", "loss": "0.4", "strained": "1", "wants": "program",
-        "want_program": "6400", "want_program_level": "0",
     }
     with (
         patch.object(live, "_require_enabled"),
@@ -548,7 +547,9 @@ def test_a_signed_in_poll_reports_strain_and_what_it_wants_as_a_guest_poll_does(
     assert mine["h"]["strained"] is True and mine["h"]["wants"] == "program"
     # The same numbers as a guest's poll would record.
     assert mine["h"] == live._health({k: v for k, v in sample.items() if k in ("level", "down", "loss", "strained", "wants")})
-    # And the program comes back before webcams: someone's camera upgrade waits.
+    # And the program comes back before webcams: someone's camera upgrade
+    # waits (no upgrade turn is held: it's the priority that holds it).
+    assert live._reserved() is None
     session(r, "host", A, down=500)
     s = live._sessions(PID)
     room = live._room_upload(PID, s)
