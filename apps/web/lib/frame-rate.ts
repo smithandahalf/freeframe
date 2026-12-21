@@ -138,7 +138,9 @@ export function stepFrames(seconds: number, n: number, fps: number | Rate | null
   let target = Math.max(0, frameAt(seconds, fps) + n)
   if (duration && duration > 0) {
     const r = rateOr(fps)
-    const last = Math.max(0, Math.ceil((duration * r.num) / r.den - 1e-6) - 1)
+    // A stated duration is often rounded up a little (HLS writes six
+    // decimals): a thousandth of a frame over isn't another frame.
+    const last = Math.max(0, Math.ceil((duration * r.num) / r.den - 1e-3) - 1)
     target = Math.min(target, last)
   }
   return frameMiddle(target, fps)

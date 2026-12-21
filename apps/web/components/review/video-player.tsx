@@ -453,6 +453,13 @@ export function VideoPlayer({
   // The arrow keys read the time through a ref, not from the effect's scope:
   // the display now updates once per presented frame, and `currentTime` in
   // the dependency list rebound the window listener on every one of them.
+  // The timeline lands on frames (fork): a click or drag goes to the middle
+  // of the frame under it, so the picture and the timecode shown always name
+  // the same frame (a seek to a frame's very edge can show the one before).
+  const seekFrame = useCallback(
+    (time: number) => seek(stepFrames(time, 0, mediaFps, player.duration)),
+    [seek, mediaFps, player.duration],
+  );
   const currentTimeRef = useRef(currentTime);
   useEffect(() => {
     currentTimeRef.current = currentTime;
@@ -686,7 +693,7 @@ export function VideoPlayer({
           buffered={buffered}
           comments={comments}
           streamUrl={streamUrl}
-          onSeek={seek}
+          onSeek={seekFrame}
         />
       </div>
 

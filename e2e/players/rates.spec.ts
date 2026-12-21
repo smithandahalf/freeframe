@@ -68,12 +68,21 @@ async function open(page: Page, c: Case) {
   await ready(page, c)
 }
 
-/** Switched to another version (the rate buttons): its picture is up. */
-async function switched(page: Page, c: Case, frame = 0) {
+/** Switched to another version (the rate buttons): its own picture and
+ *  timecode are up. A switch keeps the place in time, so it lands on
+ *  whichever frame that is at the new rate: returns that frame, once the
+ *  picture, the element's time and the display all name it. */
+async function switched(page: Page, c: Case): Promise<number> {
   await ready(page, c)
-  await expect(page.getByTestId('player-time')).toHaveText(tcAfter(c, frame))
-  await expect.poll(() => shown(page)).toBe(frame)
   await page.mouse.click(4, 4)
+  let n = -1
+  await expect(async () => {
+    n = await shown(page)
+    const t = await video(page).evaluate((v: HTMLVideoElement) => v.currentTime)
+    expect(Math.floor((t * c.num) / c.den + 1e-6)).toBe(n)
+    await expect(page.getByTestId('player-time')).toHaveText(tcAfter(c, n), { timeout: 500 })
+  }).toPass({ timeout: 15_000 })
+  return n
 }
 
 async function ready(page: Page, c: Case) {
@@ -189,18 +198,22 @@ test('versions at different rates: each steps at its own', async ({ page }) => {
   await page.mouse.click(4, 4)
   await press(page, 'Period', 48)
   await at(page, c24, 48)
-  // Another version at 23.976: 24 and 23.976 count the same frame numbers
-  // and timecode, at different times.
+  // Another version at 23.976: the same frame numbers and timecode, at
+  // different times; each step is one 23.976 frame.
   await page.getByTestId('rate-23.976').click()
-  await switched(page, c23)
-  await press(page, 'Period', 48)
-  await at(page, c23, 48)
-  expect(mid(c23, 48)).not.toBeCloseTo(mid(c24, 48), 3)
+  let n = await switched(page, c23)
+  await press(page, 'Period', 10)
+  await at(page, c23, n + 10)
+  await press(page, 'Comma', 4)
+  await at(page, c23, n + 6)
+  // And at 25.
   await page.getByTestId('rate-25').click()
-  await switched(page, c25)
-  await press(page, 'Period', 25)
-  await at(page, c25, 25)
-  // Back to the 24 version: its own place, where it was left.
+  n = await switched(page, c25)
+  await press(page, 'Period', 10)
+  await at(page, c25, n + 10)
+  // Back to 24: true 24 again, frame for frame.
   await page.getByTestId('rate-24').click()
-  await switched(page, c24, 48)
+  n = await switched(page, c24)
+  await press(page, 'Comma', 5)
+  await at(page, c24, n - 5)
 })

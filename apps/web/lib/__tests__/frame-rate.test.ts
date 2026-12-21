@@ -82,6 +82,12 @@ describe('frames and seconds, at every rate', () => {
     const dur = 240 * (1001 / 24000)
     expect(frameAt(stepFrames(frameMiddle(239, 23.976), 1, 23.976, dur), 23.976)).toBe(239)
     expect(frameAt(stepFrames(frameMiddle(238, 23.976), 1, 23.976, dur), 23.976)).toBe(239)
+    // A duration rounded up a little (HLS's six decimals) is no extra frame:
+    // 95 frames at 23.976 are 3.9622916… s, written 2.002 + 1.960292.
+    expect(frameAt(stepFrames(frameMiddle(94, 23.976), 1, 23.976, 2.002 + 1.960292), 23.976)).toBe(94)
+    expect(frameAt(stepFrames(frameMiddle(238, 59.94), 1, 59.94, 2.002 + 1.985317), 59.94)).toBe(238)
+    // Step 0 is the middle of the frame a time is in (where the timeline lands).
+    expect(stepFrames(2.52, 0, 25)).toBeCloseTo(63.5 / 25, 12)
   })
 
   it('a step at 23.976 is 1001/24000 s; at true 24 exactly 1/24 s', () => {

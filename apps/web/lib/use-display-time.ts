@@ -74,10 +74,12 @@ export function useDisplayTime(): (seconds: number) => string {
 }
 
 /** The version on screen's own frame rate (fork): the file's, exactly (24
- *  and 23.976 are different rates), from the timecode answer or the file's
- *  details; 24 only while neither has said. */
+ *  and 23.976 are different rates). From the version's file details first,
+ *  which change with the version at once (the timecode answer is the
+ *  previous version's for a moment after a switch), then the timecode
+ *  answer; 24 only while neither has said. */
 export function useMediaFps(): number {
   const tcFps = useReviewStore((s) => s.tcBase?.fps)
   const fileFps = useReviewStore((s) => s.currentVersion?.files?.[0]?.fps ?? null)
-  return (tcFps && tcFps > 0 ? tcFps : null) ?? (fileFps && fileFps > 0 ? fileFps : null) ?? FALLBACK_FPS
+  return (fileFps && fileFps > 0 ? fileFps : null) ?? (tcFps && tcFps > 0 ? tcFps : null) ?? FALLBACK_FPS
 }
