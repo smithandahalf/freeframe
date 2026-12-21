@@ -1939,6 +1939,16 @@ const COMPLETE_RETRY_AFTER_CAP_MS = 30_000
  * fetch TypeError and is retried, which is safe because the completion is
  * idempotent (#263).
  */
+/**
+ * Whether a stopped upload may be taken up again by itself (fork): the
+ * network or storage failed (no answer, a stall, a timeout, a proxy without
+ * the API, 5xx, 429), not a refusal. A refused upload waits for its user.
+ */
+function stoppedByNetwork(err: unknown): boolean {
+  if (err instanceof ApiError) return err.apiMissing === true || err.status >= 500 || err.status === 429 || err.status === 408
+  return err instanceof TypeError || err instanceof PartStalledError || (err instanceof Error && /fail|stall|timeout|network|abort/i.test(err.message) && !(err instanceof UploadAccessGoneError))
+}
+
 function isTransientCompletionFailure(err: unknown): boolean {
   if (err instanceof ApiError) {
     return err.apiMissing === true || err.status === 502 || err.status === 503 || err.status === 504
@@ -2946,7 +2956,7 @@ async function runNew(id: string, runner: Runner, runKey: string): Promise<void>
           error: isAccountChange(err) ? undefined : err instanceof Error ? err.message : 'Upload failed',
           // Stopped by the network or storage: this tab takes it up again by
           // itself (fork, `recoverUploads`). Not after an account change.
-          autoResume: stopped && !isAccountChange(err) ? true : undefined,
+          autoResume: stopped && !isAccountChange(err) && stoppedByNetwork(err) ? true : undefined,
         })
         diag(id, stopped ? 'interrupted' : 'failed', { why: err instanceof Error ? err.message.slice(0, 80) : 'error' })
         // Only after a completion was attempted can the object be whole with
@@ -3264,7 +3274,7 @@ async function runResume(id: string, runner: Runner, runKey: string): Promise<vo
           resuming: undefined,
           progress: 0,
           error: isAccountChange(err) ? undefined : err instanceof Error ? err.message : 'Upload failed',
-          autoResume: isFinalRefusal(err) || err instanceof UploadAccessGoneError || isAccountChange(err) ? undefined : true,
+          autoResume: isFinalRefusal(err) || err instanceof UploadAccessGoneError || isAccountChange(err) || !stoppedByNetwork(err) ? undefined : true,
         })
         diag(id, 'interrupted', { why: err instanceof Error ? err.message.slice(0, 80) : 'error', during: 'resume' })
       }

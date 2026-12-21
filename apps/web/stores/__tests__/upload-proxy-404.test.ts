@@ -156,10 +156,12 @@ describe('sending an upload', () => {
 
     const [id] = drop([small('a.jpg')])
     await flush()
-    await vi.advanceTimersByTimeAsync(600_000)
+    // Until its retries run out: then it is interrupted, resumable, and (fork)
+    // due to be taken up again by itself, the proxy being a network failure.
+    for (let s = 0; s < 600 && rowOf(id).status !== 'interrupted'; s++) await vi.advanceTimersByTimeAsync(1000)
     await flush()
 
-    expect(rowOf(id)).toMatchObject({ status: 'interrupted', versionId: 'v1', uploadId: 'u1', error: NOT_ANSWERING })
+    expect(rowOf(id)).toMatchObject({ status: 'interrupted', versionId: 'v1', uploadId: 'u1', error: NOT_ANSWERING, autoResume: true })
   })
 
   it('a completion answered by the proxy is sent again, past a restart of 45 seconds', async () => {
