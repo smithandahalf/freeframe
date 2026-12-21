@@ -217,8 +217,10 @@ def test_probe_uses_format_tag_after_invalid_video_tag():
 @pytest.mark.parametrize(
     ("source_tc", "expected_mode", "expected_record"),
     [
-        ("00:59:55:00", "NON-DROP FRAME", "00:59:57:16"),
-        ("00:59:55;00", "DROP FRAME", "00:59:57;16"),
+        # 2.52 s at 29.97 is inside frame 75 (75.52): the frame the viewer
+        # showed (fork; rounding used to say 76).
+        ("00:59:55:00", "NON-DROP FRAME", "00:59:57:15"),
+        ("00:59:55;00", "DROP FRAME", "00:59:57;15"),
     ],
 )
 def test_edl_export_preserves_source_drop_frame_mode(
@@ -391,8 +393,15 @@ def test_edl_export_keeps_default_drop_frame_mode_for_fallback_and_explicit_tc(
         response = client.get(query, headers=auth_headers)
 
     assert response.status_code == 200
-    assert "FCM: DROP FRAME" in response.text
-    assert "01:00:02;16" in response.text
+    if start_mode == "explicit":
+        # A start written with ':' is non-drop-frame (fork, Codex #385):
+        # it used to be read as drop-frame, 00:01:00:00 as 00:00:59;28.
+        assert "FCM: NON-DROP FRAME" in response.text
+        assert "01:00:02:15" in response.text
+    else:
+        # Nothing in the file to say: drop-frame, the default at 29.97.
+        assert "FCM: DROP FRAME" in response.text
+        assert "01:00:02;15" in response.text
     assert (ffprobe.call_count == 0) is (start_mode == "explicit")
 
 

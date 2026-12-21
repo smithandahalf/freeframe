@@ -108,6 +108,75 @@ final class PromiseDelegate: NSObject, NSFilePromiseProviderDelegate {
 
 // MARK: - Window
 
+/// Keeps the Mac awake while the page has uploads to send (fork).
+///
+/// The page says `{kind: "uploads", active}` when that changes, and again
+/// every minute while active. While active the app holds a macOS activity
+/// assertion (`.userInitiated`: no idle system sleep and no App Nap; the
+/// displays still sleep as set in System Settings) and keeps the page
+/// scheduled while its window is minimized, hidden, covered or on another
+/// desktop (`inactiveSchedulingPolicy`, macOS 14+). Both are let go 30 s after
+/// the page says it's done (so the gap between one file and the next is
+/// covered), when the page goes away, or when it has said nothing for five
+/// minutes. Energy saving is untouched the rest of the time.
+final class UploadKeepAwake {
+    private var activity: NSObjectProtocol?
+    private var releaseTimer: Timer?
+    private var watchdog: Timer?
+    private var lastHeard = Date.distantPast
+    private weak var web: WKWebView?
+    private var savedPolicy: Int?
+    /// Tell the page (and its diagnostics) what the app is doing.
+    var tell: (String) -> Void = { _ in }
+
+    init(web: WKWebView) { self.web = web }
+
+    var holding: Bool { activity != nil }
+
+    func page(active: Bool) {
+        lastHeard = Date()
+        if active {
+            releaseTimer?.invalidate(); releaseTimer = nil
+            hold()
+        } else if holding && releaseTimer == nil {
+            // A short grace: the next queued file starts a moment after one ends.
+            releaseTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: false) { [weak self] _ in
+                self?.release(why: "done")
+            }
+        }
+    }
+
+    private func hold() {
+        guard activity == nil else { return }
+        activity = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiated],
+            reason: "Uploading files to FreeFrame")
+        if #available(macOS 14.0, *), let prefs = web?.configuration.preferences {
+            savedPolicy = prefs.inactiveSchedulingPolicy.rawValue
+            prefs.inactiveSchedulingPolicy = .none
+        }
+        watchdog = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            guard let self = self else { return }
+            if Date().timeIntervalSince(self.lastHeard) > 300 { self.release(why: "page-silent") }
+        }
+        tell("awake-on")
+    }
+
+    func release(why: String) {
+        releaseTimer?.invalidate(); releaseTimer = nil
+        watchdog?.invalidate(); watchdog = nil
+        guard let a = activity else { return }
+        ProcessInfo.processInfo.endActivity(a)
+        activity = nil
+        if #available(macOS 14.0, *), let prefs = web?.configuration.preferences, let raw = savedPolicy,
+           let p = WKPreferences.InactiveSchedulingPolicy(rawValue: raw) {
+            prefs.inactiveSchedulingPolicy = p
+        }
+        savedPolicy = nil
+        tell("awake-off:\(why)")
+    }
+}
+
 final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, NSDraggingSource, WKDownloadDelegate {
     let window: NSWindow
     let web: WKWebView
@@ -126,6 +195,9 @@ final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMes
     var monitor: Any?
     /// The sounds in the drag under way (their ids), for a drop inside the window.
     var dragIds: [String] = []
+    /// Keeps the Mac awake while the page has uploads to send (fork).
+    var keepAwake: UploadKeepAwake!
+    var sleepObservers: [NSObjectProtocol] = []
 
     init(url: URL) {
         let config = WKWebViewConfiguration()
@@ -146,10 +218,22 @@ final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMes
         // and shows Mac notifications (3).
         let ver = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
         // The app's version too, so the page can say when a newer build is out.
-        ucc.addUserScript(WKUserScript(source: "window.__reviewApp = 3; window.__reviewAppVersion = '\(ver)'",
+        // 4: keeps the Mac awake for uploads, and says when it sleeps and wakes.
+        ucc.addUserScript(WKUserScript(source: "window.__reviewApp = 4; window.__reviewAppVersion = '\(ver)'",
                                        injectionTime: .atDocumentStart, forMainFrameOnly: true))
         web.navigationDelegate = self
         web.uiDelegate = self
+        keepAwake = UploadKeepAwake(web: web)
+        keepAwake.tell = { [weak self] e in self?.pageEvent(e) }
+        // Sleep and wake, for the page's uploads (fork): it reports a sleeping
+        // sender as such, and checks its transfers when the Mac wakes.
+        let wsnc = NSWorkspace.shared.notificationCenter
+        sleepObservers.append(wsnc.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.pageEvent("sleep")
+        })
+        sleepObservers.append(wsnc.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.pageEvent("wake")
+        })
         window.title = "Review"
         window.contentView = web
         window.setFrameAutosaveName("ReviewMain")
@@ -191,9 +275,20 @@ final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMes
         web.load(URLRequest(url: url))
     }
 
+    /// Tell the page's uploads what the Mac is doing (fork): "sleep", "wake",
+    /// "awake-on", "awake-off:<why>". The page records it in its upload
+    /// diagnostics and checks its transfers on wake.
+    func pageEvent(_ e: String) {
+        let parts = e.split(separator: ":", maxSplits: 1).map(String.init)
+        let name = parts[0].replacingOccurrences(of: "'", with: "")
+        let why = parts.count > 1 ? parts[1].replacingOccurrences(of: "'", with: "") : ""
+        web.evaluateJavaScript("window.__ffUploadEvent && window.__ffUploadEvent('\(name)', {why: '\(why)'})", completionHandler: nil)
+    }
+
     // The page posts {kind: "prepare" | "drag", id, url, name, local}.
     func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let body = message.body as? [String: Any], let kind = body["kind"] as? String else { return }
+        if kind == "uploads" { keepAwake.page(active: body["active"] as? Bool ?? false); return }
         if kind == "retry" { if let s = AppDelegate.server { web.load(URLRequest(url: s)) }; return }
         if kind == "server" { (NSApp.delegate as? AppDelegate)?.askServer(); return }
         if kind == "notify" {
@@ -317,7 +412,14 @@ final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMes
     // The server couldn't be reached: say so, instead of a blank white window.
     func webView(_ w: WKWebView, didFailProvisionalNavigation n: WKNavigation!, withError e: Error) { showError(e) }
     func webView(_ w: WKWebView, didFail n: WKNavigation!, withError e: Error) { showError(e) }
-    func webViewWebContentProcessDidTerminate(_ w: WKWebView) { w.reload() }
+    func webViewWebContentProcessDidTerminate(_ w: WKWebView) {
+        // The page and its uploads are gone: nothing to keep awake for.
+        keepAwake.release(why: "page-ended")
+        w.reload()
+    }
+    // A new page loaded (a reload, or another address): its uploads, if any,
+    // say so afresh.
+    func webView(_ w: WKWebView, didCommit n: WKNavigation!) { keepAwake.release(why: "page-loaded") }
 
     func showError(_ e: Error) {
         let ns = e as NSError
@@ -515,6 +617,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         NSPasteboard.general.clearContents(); NSPasteboard.general.setString(u.absoluteString, forType: .string)
     }
     @objc func openInBrowser() { if let u = main?.web.url { NSWorkspace.shared.open(u) } }
+    /// Help › Copy Upload Diagnostics (fork): the page's upload timeline, for
+    /// a report. No addresses or credentials are in it.
+    @objc func copyUploadDiagnostics() {
+        main?.web.evaluateJavaScript("window.__ffUploadDiagnostics ? window.__ffUploadDiagnostics() : ''") { result, _ in
+            let text = (result as? String) ?? ""
+            let awake = (self.main?.keepAwake.holding ?? false) ? "keeping the Mac awake for uploads: yes" : "keeping the Mac awake for uploads: no"
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString("\(text)\n\nReview for Mac: \(awake)\n", forType: .string)
+        }
+    }
 
     func buildMenu() {
         let bar = NSMenu()
@@ -569,6 +681,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             item("Zoom", #selector(NSWindow.performZoom(_:)), "", responder: true),
             .separator(),
             item("Review", #selector(showWindow), "1"),
+        ])
+        menu("Help", [
+            item("Copy Upload Diagnostics", #selector(copyUploadDiagnostics)),
         ])
         NSApp.mainMenu = bar
     }
