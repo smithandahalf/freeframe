@@ -200,6 +200,18 @@ export function sampleProgram(
   }
 }
 
+/**
+ * When continuous steady playback began, after this sample: from this
+ * sample if the run is new (the first sample, stats that went quiet longer
+ * than STATS_FRESH_MS, or counters that started over, i.e. a reconnect),
+ * carried on if it continues, none if this sample isn't clean.
+ */
+export function nextSteadySince(prev: ProgramSample | null, since: number | null, sample: ProgramSample): number | null {
+  if (!sample.clean) return null
+  const broken = !prev || sample.at - prev.at > STATS_FRESH_MS || sample.freezes < prev.freezes
+  return broken || since === null ? sample.at : since
+}
+
 /** The program's part of a health report: loss, strain and steady time,
  *  only from fresh stats of the feed playing now; nothing otherwise. */
 export function programHealth(

@@ -524,3 +524,32 @@ def test_a_webcam_in_one_room_is_not_shed_for_another_rooms_viewer(r):
     live._room_upload(PID, live._sessions(PID))
     assert live._shed_for("device-cccccccc") is None
     assert live._shed_for("device-ffffffff")["kind"] == "program"
+
+
+# ── The signed-in poll itself (the HTTP endpoint) ──────────────────────────
+
+
+def test_a_signed_in_poll_reports_strain_and_what_it_wants_as_a_guest_poll_does(r, client, auth_headers, test_user):
+    """Codex's case: the member endpoint dropped strained and wants."""
+    sample = {
+        "cam": "off", "watch": "live", "video": "on", "device": "device-vvvvvvvv",
+        "level": "1", "down": "1600", "loss": "0.4", "strained": "1", "wants": "program",
+        "want_program": "6400", "want_program_level": "0",
+    }
+    with (
+        patch.object(live, "_require_enabled"),
+        patch.object(live, "require_project_role"),
+        patch.object(live, "_streams_and_ok", return_value=([], True)),
+    ):
+        res = client.get(f"/projects/{PID}/live/streams", params=sample, headers=auth_headers)
+    assert res.status_code == 200, res.text
+    mine = next(s for s in live._sessions(PID) if s["device"] == "device-vvvvvvvv")
+    assert mine["who"] == str(test_user.id)
+    assert mine["h"]["strained"] is True and mine["h"]["wants"] == "program"
+    # The same numbers as a guest's poll would record.
+    assert mine["h"] == live._health({k: v for k, v in sample.items() if k in ("level", "down", "loss", "strained", "wants")})
+    # And the program comes back before webcams: someone's camera upgrade waits.
+    session(r, "host", A, down=500)
+    s = live._sessions(PID)
+    room = live._room_upload(PID, s)
+    assert live._upgrade(PID, "host", A, ask("camera", 0, 400), False, s, room)["status"] == "wait"

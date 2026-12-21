@@ -910,6 +910,8 @@ def live_streams(
     cams_off: str | None = None,
     program_kbps: float | None = None,
     steady_s: float | None = None,
+    strained: str | None = None,
+    wants: str | None = None,
     want_program: float | None = None,
     want_program_level: int | None = None,
     want_camera: float | None = None,
@@ -926,6 +928,7 @@ def live_streams(
         {
             "level": level, "down": down, "up": up, "loss": loss, "rtt": rtt, "lan": lan, "relay": relay,
             "cam_profile": cam_profile, "cams_off": cams_off, "program_kbps": program_kbps, "steady_s": steady_s,
+            "strained": strained, "wants": wants,
         }
     )
     ask = _ask("program", want_program_level, want_program) or _ask("camera", want_camera_level, want_camera)

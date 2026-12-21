@@ -46,7 +46,7 @@ import {
 } from "@/lib/live-camera";
 import { CameraController, replaceMic } from "@/lib/live-camera-control";
 import { autoActivated, autoExpire, autoInterrupted, autoShed, autoStep, autoWantsUp, CAMERA_AUTO, PROGRAM_AUTO, startAuto, type AutoState } from "@/lib/live-auto";
-import { describePerson, explainEstimate, extraForUp, kbps, LEVEL_NAME, programHealth, roomAllowsUp, roomChecks, routeOf, sampleProgram, type Health, type ProgramSample, type RoomChecks } from "@/lib/live-health";
+import { describePerson, explainEstimate, extraForUp, kbps, LEVEL_NAME, nextSteadySince, programHealth, roomAllowsUp, roomChecks, routeOf, sampleProgram, type Health, type ProgramSample, type RoomChecks } from "@/lib/live-health";
 import { CAMERA_FLOW, flowStep, PROGRAM_FLOW, startFlow, STALL_REASON, type FlowSample } from "@/lib/live-watchdog";
 import { bufferCounters, intervalBufferMs, type BufferCounters } from "@/lib/live-stats";
 import { steadyNow } from "@/lib/live-steady";
@@ -872,10 +872,10 @@ export function LiveRoomView({
       const at = Date.now();
       const sample = sampleProgram(st, freezesRef.current, at);
       freezesRef.current = sample.freezes;
+      // How long the program has played steadily without a break (Room
+      // Health: the server trusts an HD bitrate only from a steady viewer).
+      steadySince.current = nextSteadySince(lastSample.current, steadySince.current, sample);
       lastSample.current = sample;
-      // How long the program has played steadily (Room Health: the server
-      // trusts an HD bitrate only from a steady viewer).
-      steadySince.current = sample.clean ? (steadySince.current ?? at) : null;
       if (effectiveQuality !== "auto") return;
       const strained = sample.strained;
       // Over the home upload (Room Health): the program sheds too, after the
@@ -1802,6 +1802,12 @@ export function LiveRoomView({
                 setAuto((cur) => autoActivated(cur, shownLevel, Date.now(), PROGRAM_AUTO));
               }}
               onState={(st) => {
+                // Reconnecting (even at the same quality): the numbers start over.
+                if (st !== "live") {
+                  freezesRef.current = null;
+                  lastSample.current = null;
+                  steadySince.current = null;
+                }
                 reportSelf({ watch: st });
                 // Reconnecting: nothing is being watched meanwhile.
                 if (st !== "live") setAuto(autoInterrupted);

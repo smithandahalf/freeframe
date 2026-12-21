@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { describePerson, explainEstimate, extraForUp, programHealth, sampleProgram, STATS_FRESH_MS, kbps, roomAllowsUp, roomChecks, routeOf, type RoomChecks } from '../live-health'
+import { describePerson, explainEstimate, extraForUp, nextSteadySince, programHealth, sampleProgram, STATS_FRESH_MS, kbps, roomAllowsUp, roomChecks, routeOf, type RoomChecks } from '../live-health'
 import { autoStep, PROGRAM_AUTO, startAuto } from '../live-auto'
 import type { PollExtras } from '../live'
 
@@ -155,5 +155,35 @@ describe("the program's health is measured whatever the quality", () => {
     const s = sampleProgram(st({ lossPct: 6 }), 0, 0)
     expect(programHealth(s, 0, STATS_FRESH_MS + 1)).toEqual({ steady_s: 0 })
     expect(programHealth(null, null, 5)).toEqual({ steady_s: 0 })
+  })
+})
+
+describe('steady playback time is continuous playback only', () => {
+  const ok = (at: number, freezes = 0) => ({ at, loss: 0, strained: false, clean: true, freezes })
+
+  it("two healthy samples 31 s apart aren't 31 s of steady playback", () => {
+    const first = ok(1_000)
+    const since = nextSteadySince(null, null, first)
+    const later = ok(32_000)
+    const after = nextSteadySince(first, since, later)
+    expect(after).toBe(32_000)
+    expect(programHealth(later, after, 32_000).steady_s).toBe(0)
+  })
+
+  it('carries on through consecutive samples, and stops at a bad one', () => {
+    let prev = ok(0)
+    let since = nextSteadySince(null, null, prev)
+    for (let t = 1_000; t <= 20_000; t += 1_000) {
+      const s = ok(t)
+      since = nextSteadySince(prev, since, s)
+      prev = s
+    }
+    expect(programHealth(prev, since, 20_000).steady_s).toBe(20)
+    expect(nextSteadySince(prev, since, { ...ok(21_000), clean: false })).toBeNull()
+  })
+
+  it('a reconnect at the same quality (counters start over) starts the run again', () => {
+    const before = ok(10_000, 4)
+    expect(nextSteadySince(before, 0, ok(11_000, 0))).toBe(11_000)
   })
 })
