@@ -39,7 +39,8 @@ import { shotAt } from '@/lib/shot-at'
 import { useClipInfo } from '@/lib/clip-info'
 import { ShotPreview } from '@/components/editorial/shot-preview'
 import { ImportAafButton } from '@/components/editorial/edit-import-controls'
-import { frameToSeconds, reelTimecode, timecode } from '@/lib/cue-sheet'
+import { frameToSeconds, recordClock, reelTimecode, timecode } from '@/lib/cue-sheet'
+import { FALLBACK_FPS } from '@/lib/frame-rate'
 import { shotSeconds, useSourceBase, useVfx, type VfxList } from '@/lib/vfx'
 import { originOf, type ZoomOrigin } from '@/lib/zoom-origin'
 import { cn } from '@/lib/utils'
@@ -114,7 +115,9 @@ function CutListView({ projectId, assetId, switcher }: { projectId: string; asse
       ? imp.version_id
       : asset?.latest_version?.id
   const sourceBase = useSourceBase(mediaAsset, mediaVersion, imp)
-  const fps = imp?.fps || 24
+  // The AAF's frames at the picture's exact rate (fork): 23.976 where the
+  // AAF says "24"; true 24 stays 24.
+  const fps = imp ? recordClock(imp, sourceBase).rate : FALLBACK_FPS
   const [shown, setShown] = React.useState(PAGE)
   const [current, setCurrent] = React.useState<number | null>(null)
   // The tools above the list, folded away on a phone (fork).

@@ -8,6 +8,7 @@
 import useSWR from 'swr'
 import type { CompareInfo, CutChanges, CutInfo } from '@/lib/edit-history'
 import { api } from '@/lib/api'
+import { FALLBACK_FPS, frameAt, frameStart } from '@/lib/frame-rate'
 
 export interface EditTrack {
   name: string
@@ -223,13 +224,27 @@ export function cueCountLine(
 export function frameToSeconds(
   frame: number,
   imp: Pick<EditImportSummary, 'fps' | 'start_frame'>,
-  tcBase?: { fps: number; startFrames: number; sync?: number } | null,
+  tcBase?: SourceBase | null,
 ): number {
-  const fps = tcBase?.fps || imp.fps || 24
-  const start = tcBase ? tcBase.startFrames : imp.start_frame
+  const { rate, start } = recordClock(imp, tcBase)
   // The viewer's base carries the cut's picture sync (fork); the trackers'
   // own base doesn't, and they add it themselves.
-  return Math.max(0, (frame - start + (tcBase?.sync ?? 0)) / fps)
+  return Math.max(0, frameStart(frame - start + (tcBase?.sync ?? 0), rate))
+}
+
+type SourceBase = { fps: number; startFrames: number; sync?: number; hasStart?: boolean }
+
+/**
+ * How an AAF's record frames map onto this version's picture (fork): one
+ * AAF frame per picture frame, at the picture's own exact rate when it is
+ * known (24000/1001 for a 23.976 cut, whose AAF the server stores as "24";
+ * 24/1 for true 24), counted from the file's own start timecode, or from the
+ * sequence's start when the file has none.
+ */
+export function recordClock(imp: Pick<EditImportSummary, 'fps' | 'start_frame'>, tcBase?: SourceBase | null) {
+  const rate = tcBase?.fps || imp.fps || FALLBACK_FPS
+  const start = tcBase && tcBase.hasStart !== false ? tcBase.startFrames : imp.start_frame
+  return { rate, start }
 }
 
 /**
@@ -241,12 +256,11 @@ export function frameToSeconds(
 export function recordFrameAt(
   seconds: number,
   imp: Pick<EditImportSummary, 'fps' | 'start_frame'>,
-  tcBase?: { fps: number; startFrames: number; sync?: number } | null,
+  tcBase?: SourceBase | null,
   offset = 0,
 ): number {
-  const fps = tcBase?.fps || imp.fps || 24
-  const start = tcBase ? tcBase.startFrames : imp.start_frame
-  return start + Math.floor(seconds * fps + 1e-6) - (tcBase?.sync ?? 0) - offset
+  const { rate, start } = recordClock(imp, tcBase)
+  return start + frameAt(seconds, rate) - (tcBase?.sync ?? 0) - offset
 }
 
 export function downloadCueSheetCsv(name: string, sheet: CueSheet) {

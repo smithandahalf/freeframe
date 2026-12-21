@@ -14,7 +14,8 @@ import { api } from '@/lib/api'
 import { usePanelCut } from '@/lib/panel-cut'
 import { OlderVersionBar } from '@/components/editorial/older-version-bar'
 import { useReviewStore } from '@/stores/review-store'
-import { frameToSeconds, timecode } from '@/lib/cue-sheet'
+import { frameToSeconds, recordClock, timecode } from '@/lib/cue-sheet'
+import { frameDuration } from '@/lib/frame-rate'
 import { shotSeconds, statusStyle, useVfx, type VfxList } from '@/lib/vfx'
 import { ImportAafButton, TrackPicker } from '@/components/editorial/edit-import-controls'
 import { VfxThumb } from '@/components/editorial/vfx-thumb'
@@ -55,10 +56,11 @@ export function VfxPanel({
 
   // ↑ / ↓ (fork): the shots shown, in time order, landing where a click does.
   const listRef = React.useRef<HTMLUListElement>(null)
-  const frame = 1 / (imp?.fps || 24)
+  // A frame of the picture, at its own rate (23.976 or true 24…).
+  const frame = imp ? frameDuration(recordClock(imp, tcBase).rate) : frameDuration(null)
   const navItems = React.useMemo<NavItem[]>(() => {
     if (!list || !imp) return []
-    const f = imp.fps || 24
+    const f = recordClock(imp, tcBase).rate
     return list.shots
       .filter((s) => !s.hidden)
       .map((s) => ({

@@ -32,7 +32,8 @@ import { useToolKeys } from '@/hooks/use-tool-keys'
 import { useClipInfo } from '@/lib/clip-info'
 import { ShotPreview } from '@/components/editorial/shot-preview'
 import { ImportAafButton } from '@/components/editorial/edit-import-controls'
-import { frameToSeconds, reelTimecode, timecode, type Optical } from '@/lib/cue-sheet'
+import { frameToSeconds, recordClock, reelTimecode, timecode, type Optical } from '@/lib/cue-sheet'
+import { FALLBACK_FPS } from '@/lib/frame-rate'
 import { shotSeconds, useSourceBase, useVfx, type VfxList } from '@/lib/vfx'
 import { originOf, type ZoomOrigin } from '@/lib/zoom-origin'
 import { BackToPlayhead } from '@/components/editorial/back-to-playhead'
@@ -70,7 +71,9 @@ export function OpticalsView({ projectId, assetId, switcher }: { projectId: stri
       ? imp.version_id
       : asset?.latest_version?.id
   const sourceBase = useSourceBase(mediaAsset, mediaVersion, imp)
-  const fps = imp?.fps || 24
+  // The AAF's frames at the picture's exact rate (fork): 23.976 where the
+  // AAF says "24"; true 24 stays 24.
+  const fps = imp ? recordClock(imp, sourceBase).rate : FALLBACK_FPS
   const offset = imp?.frame_offset ?? 0
   const startFrames = sourceBase?.startFrames ?? imp?.start_frame ?? 0
 

@@ -19,6 +19,7 @@ import {
   Users,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { stepFrames } from "@/lib/frame-rate";
 import { renderedMediaBox } from "@/lib/media-frame";
 import { api } from "@/lib/api";
 import { useReviewStore, type TimeFormat } from "@/stores/review-store";
@@ -27,7 +28,7 @@ import { useShuttle } from "@/hooks/use-shuttle";
 import { useMediaQuery, MEDIA_SM } from "@/hooks/use-media-query";
 import { useReview } from "./review-provider";
 import { useWatchReport } from "@/lib/watch-report";
-import { useDisplayTime, useSourceTimecode } from "@/lib/use-display-time";
+import { useDisplayTime, useMediaFps, useSourceTimecode } from "@/lib/use-display-time";
 import { ProgressBar } from "./progress-bar";
 import { AudioMeters } from "./audio-meters";
 import { WatchTogether } from "./watch-together";
@@ -66,8 +67,6 @@ interface VideoPlayerProps {
   restorePlace?: boolean;
 }
 
-// Frame rate the , and . keys step by; the timecode display assumes the same.
-const STEP_FPS = 24;
 
 // ─── Video frame constraint ──────────────────────────────────────────────────
 
@@ -192,9 +191,13 @@ export function VideoPlayer({
   const [metersOn, setMetersOn] = useState(false);
   const [zoom, setZoom] = useState<Zoom>(1);
   const [zoomOrigin, setZoomOrigin] = useState("50% 50%");
+  // This version's own frame rate (fork): the file's, exactly (24 and 23.976
+  // are different rates), from the timecode answer or the file's details;
+  // 24 only while neither has said. Frame steps and the shared playhead use it.
+  const mediaFps = useMediaFps();
   const saveStill = () => {
     const video = videoRef.current;
-    if (video) void downloadStill(video, currentAsset?.name ?? "frame");
+    if (video) void downloadStill(video, currentAsset?.name ?? "frame", mediaFps);
   };
   // The media's own width/height ratio, used to size the stage on a portrait
   // phone. 16/9 until `loadedmetadata` lands, so nothing jumps in the common
@@ -301,7 +304,7 @@ export function VideoPlayer({
   const placeKey = rememberPlace ? playheadKey(assetId, currentVersion?.id) : null;
   const startAt = useCallback(() => (restorePlace ? rememberedSeconds(placeKey) : null), [restorePlace, placeKey]);
   const player = useVideoPlayer(streamUrl, { startAt });
-  usePlayheadMemory(player.videoRef, placeKey, STEP_FPS, streamUrl, restorePlace);
+  usePlayheadMemory(player.videoRef, placeKey, mediaFps, streamUrl, restorePlace);
   // The cut's own timecode (01:00:00:00...), for the time display, the scrub
   // bar and comments (lib/use-display-time). Signed-in viewers only.
   useSourceTimecode(
@@ -488,7 +491,7 @@ export function VideoPlayer({
             seek(currentTimeRef.current + dir * 5);
           } else {
             pause();
-            seek(currentTimeRef.current + dir / STEP_FPS);
+            seek(stepFrames(videoRef.current?.currentTime ?? currentTimeRef.current, dir, mediaFps, player.duration));
           }
           break;
         }
@@ -513,7 +516,9 @@ export function VideoPlayer({
           if (e.metaKey || e.ctrlKey || e.altKey) break;
           e.preventDefault();
           pause();
-          seek(currentTimeRef.current + (e.code === "Comma" ? -1 : 1) / STEP_FPS);
+          // From the element's own time, which a step moves at once: held keys
+          // step frame by frame rather than repeating a frame not yet shown.
+          seek(stepFrames(videoRef.current?.currentTime ?? currentTimeRef.current, e.code === "Comma" ? -1 : 1, mediaFps, player.duration));
           break;
         case "KeyM":
           if (shuttleKey) toggleMute();
@@ -526,7 +531,7 @@ export function VideoPlayer({
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [togglePlay, shuttleForward, shuttleReverse, setActiveAnnotation, seek, isDrawingMode, pause, toggleMute, handleFullscreen]);
+  }, [togglePlay, shuttleForward, shuttleReverse, setActiveAnnotation, seek, isDrawingMode, pause, toggleMute, handleFullscreen, mediaFps, player.duration, videoRef]);
 
   const handleContainerClick = useCallback(() => {
     if (swallowStageClickRef.current) {
@@ -754,7 +759,7 @@ export function VideoPlayer({
             onClick={() => setTimeFormatOpen((p) => !p)}
             className="flex items-center gap-1.5 rounded-md bg-bg-tertiary px-3 py-1 hover:bg-bg-hover transition-colors"
           >
-            <span className="font-mono text-sm text-text-primary tabular-nums tracking-wide">
+            <span data-testid="player-time" className="font-mono text-sm text-text-primary tabular-nums tracking-wide">
               {timeFormat === "timecode" ? (
                 displayTime(currentTime)
               ) : (

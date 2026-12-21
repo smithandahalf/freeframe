@@ -14,7 +14,8 @@ import { api } from '@/lib/api'
 import { usePanelCut } from '@/lib/panel-cut'
 import { OlderVersionBar } from '@/components/editorial/older-version-bar'
 import { useReviewStore } from '@/stores/review-store'
-import { duration, frameToSeconds, timecode, useCueSheet, type CueSheet } from '@/lib/cue-sheet'
+import { duration, frameToSeconds, recordClock, timecode, useCueSheet, type CueSheet } from '@/lib/cue-sheet'
+import { frameDuration } from '@/lib/frame-rate'
 import { NAV_ROW, usePanelNav } from '@/components/review/panel-nav'
 import type { NavItem } from '@/lib/panel-nav'
 import { ImportAafButton, TrackPicker } from '@/components/editorial/edit-import-controls'
@@ -53,7 +54,8 @@ export function CuePanel({
 
   // ↑ / ↓ (fork): the cues shown, in time order, landing mid first frame.
   const listRef = React.useRef<HTMLUListElement>(null)
-  const frame = 1 / (imp?.fps || 24)
+  // A frame of the picture, at its own rate (23.976 or true 24…).
+  const frame = imp ? frameDuration(recordClock(imp, tcBase).rate) : frameDuration(null)
   const navItems = React.useMemo<NavItem[]>(() => {
     if (!sheet || !imp) return []
     return sheet.cues

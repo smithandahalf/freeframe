@@ -28,7 +28,8 @@ import { exportAsset } from '@/lib/tracker-export'
 import { ImportAafButton, TrackPicker } from '@/components/editorial/edit-import-controls'
 import { RowGrip, RowHeight, onRowEdge, useRowHeights } from '@/lib/row-heights'
 import { VfxThumb } from '@/components/editorial/vfx-thumb'
-import { frameToSeconds, recordFrameAt, timecode, reelTimecode } from '@/lib/cue-sheet'
+import { frameToSeconds, recordClock, recordFrameAt, timecode, reelTimecode } from '@/lib/cue-sheet'
+import { FALLBACK_FPS } from '@/lib/frame-rate'
 import {
   VFX_STATUSES, downloadVfxCsv, editVfxShot, setVfxSettings, shotFrames, shotSeconds, statusStyle, useVfx,
   type VfxCustomColumn, type VfxEdit, type VfxShot,
@@ -141,7 +142,9 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
   // Live: who else is here, and fetch again when anyone saves.
   const { people } = useCollab({ kind: 'vfx', projectId, assetId, enabled: !cutId, onChanged: () => void mutate() })
   const imp = list?.import ?? null
-  const fps = imp?.fps || 24
+  // The AAF's frames at the picture's exact rate (fork): 23.976 where the
+  // AAF says "24"; true 24 stays 24.
+  const fps = imp ? recordClock(imp, sourceBase).rate : FALLBACK_FPS
   const defaultHandles = list?.handles ?? 8
   const viewerHref = `/projects/${projectId}/assets/${assetId}`
 

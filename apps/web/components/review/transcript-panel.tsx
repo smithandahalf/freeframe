@@ -13,6 +13,8 @@ import { Captions, Check, ChevronDown, Download, FileText, FileUp, ListChecks, L
 import { api, ApiError } from '@/lib/api'
 import { cn, formatTimecode } from '@/lib/utils'
 import { useReviewStore } from '@/stores/review-store'
+import { useMediaFps } from '@/lib/use-display-time'
+import { frameDuration } from '@/lib/frame-rate'
 import { useCaptionsStore } from '@/stores/captions-store'
 import { useUploadStore } from '@/stores/upload-store'
 import { useShallow } from 'zustand/react/shallow'
@@ -188,7 +190,9 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
     setSelected(new Set([i]))
     setAnchor(i)
   }, [])
-  const { mark } = usePanelNav({ items: navItems, frame: 1 / 24, listRef, onLand })
+  // A frame at this version's own rate: the edge tolerance between lines.
+  const fps = useMediaFps()
+  const { mark } = usePanelNav({ items: navItems, frame: frameDuration(fps), listRef, onLand })
 
   // ↑/↓ from line to line (fork, the transcript's own page): the line lights
   // up and the picture goes there; with Shift the lit run grows. The latest
@@ -862,7 +866,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
             )}
             {editing === s.i ? (
               <div className="flex gap-2 px-2 py-1.5">
-                <span className="shrink-0 w-[68px] font-mono text-[11px] text-text-tertiary pt-1.5">{formatTimecode(s.start)}</span>
+                <span className="shrink-0 w-[68px] font-mono text-[11px] text-text-tertiary pt-1.5">{formatTimecode(s.start, fps)}</span>
                 <textarea
                   autoFocus
                   value={draft}
@@ -883,7 +887,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
             ) : (
               <div className="flex items-start">
                 <div className="flex-1 min-w-0 cursor-pointer select-none text-left flex gap-3 px-2 py-1.5 text-[13px] leading-snug">
-                  <span className="shrink-0 w-[68px] font-mono text-[11px] text-text-tertiary pt-0.5">{formatTimecode(s.start)}</span>
+                  <span className="shrink-0 w-[68px] font-mono text-[11px] text-text-tertiary pt-0.5">{formatTimecode(s.start, fps)}</span>
                   <span>
                     {highlight(s.text, query.trim())}
                     {s.edited && <span className="ml-1 text-[10px] text-text-tertiary" title="Corrected by hand">(edited)</span>}
