@@ -187,12 +187,14 @@ export function ShareDialog({
   return (
     <>
       <div className="relative" ref={dropdownRef}>
+        {/* The toolbar's one primary action (fork): accented. */}
         <Button
-          variant="secondary"
+          variant="primary"
           size="sm"
           onClick={() => setDropdownOpen(!dropdownOpen)}
           className={cn(
-            dropdownOpen && "bg-bg-hover",
+            "h-8 px-3 text-xs shadow-none hover:shadow-none",
+            dropdownOpen && "bg-accent-hover",
           )}
         >
           <Share2 className="h-4 w-4" />
