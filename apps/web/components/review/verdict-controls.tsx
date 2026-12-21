@@ -4,7 +4,7 @@ import * as React from 'react'
 import useSWR from 'swr'
 import * as Popover from '@radix-ui/react-popover'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
-import { Check, ChevronDown, Pencil, X, type LucideIcon } from 'lucide-react'
+import { Check, ChevronDown, ClipboardCheck, Pencil, X, type LucideIcon } from 'lucide-react'
 import { menuContentClass, menuItemClass } from '@/components/shared/item-menu'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
@@ -551,15 +551,18 @@ function ReviewMenu({
           aria-label={given ? `Review: ${given.label}` : 'Review'}
           title={given ? `Your verdict: ${given.label}` : 'Give your verdict'}
           className={cn(
-            'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium outline-none transition-colors',
+            'inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-md text-xs font-medium outline-none transition-colors',
+            'w-8 lg:w-auto lg:px-2.5',
             'hover:bg-bg-hover focus-visible:ring-2 focus-visible:ring-accent data-[state=open]:bg-bg-hover',
             'disabled:cursor-not-allowed disabled:opacity-50',
             mine ? MINE_TONE[mine] : 'text-text-secondary hover:text-text-primary',
           )}
         >
-          {Icon && <Icon aria-hidden className="h-3.5 w-3.5" />}
-          <span>Review</span>
-          <ChevronDown aria-hidden className="h-3 w-3 opacity-70" />
+          {/* Your verdict's icon; with none, a neutral one, only where the
+              word has folded away (below 1024px). */}
+          {Icon ? <Icon aria-hidden className="h-3.5 w-3.5" /> : <ClipboardCheck aria-hidden className="h-3.5 w-3.5 lg:hidden" />}
+          <span className="hidden lg:inline">Review</span>
+          <ChevronDown aria-hidden className="hidden h-3 w-3 opacity-70 lg:inline" />
         </button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>

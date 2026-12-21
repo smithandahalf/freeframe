@@ -14,7 +14,7 @@
 import * as React from 'react'
 import { useReviewStore } from '@/stores/review-store'
 import { revealIn } from '@/lib/scroll-follow'
-import { navOrder, navStep, landAt, type NavItem, type NavMark } from '@/lib/panel-nav'
+import { navOrder, navStep, landAt, selectedKey, type NavItem, type NavMark } from '@/lib/panel-nav'
 
 export interface PanelNav {
   /** Step to the next (1) or previous (-1) item; false when there's none. */
@@ -82,6 +82,11 @@ export function usePanelNav({
       const own = ownSeek.current
       if (own !== null && Math.abs(el.currentTime - own) < 0.01) return
       last.current = null
+      setNavKey(null)
+      // A key press's seek not yet made mustn't undo this one.
+      cancelAnimationFrame(raf.current)
+      raf.current = 0
+      pending.current = null
     }
     // Media events don't bubble; a capturing listener still hears them.
     document.addEventListener('seeking', onSeeking, true)
@@ -91,7 +96,10 @@ export function usePanelNav({
     () =>
       useReviewStore.subscribe((s, prev) => {
         // Any other seek through the store (a comment, a marker, another panel).
-        if (s.seekTarget && s.seekTarget !== prev.seekTarget && s.seekTarget.time !== ownSeek.current) last.current = null
+        if (s.seekTarget && s.seekTarget !== prev.seekTarget && s.seekTarget.time !== ownSeek.current) {
+          last.current = null
+          setNavKey(null)
+        }
       }),
     [],
   )
@@ -115,6 +123,8 @@ export function usePanelNav({
         setNavKey(it.key)
         land?.(it.key)
         pending.current = t
+        // The playhead the rows are lit by moves now; the video, once a frame.
+        useReviewStore.getState().setPlayheadTime(t)
         if (!raf.current) {
           raf.current = requestAnimationFrame(() => {
             raf.current = 0
@@ -144,9 +154,17 @@ export function usePanelNav({
     setNavKey(key)
   }, [])
 
-  return { navKey, mark }
+  // The one row lit (lib/panel-nav selectedKey): the pick while the
+  // playhead is on it, else what's playing.
+  const playhead = useReviewStore((st) => st.playheadTime)
+  const selected = React.useMemo(() => selectedKey(ordered, playhead, navKey, frame), [ordered, playhead, navKey, frame])
+
+  return { navKey, mark, selected }
 }
 
-/** The look for the item the keys landed on: the accent edge used for
- *  live rows elsewhere. */
-export const NAV_ROW = 'shadow-[inset_2px_0_0_var(--accent)]'
+/** A row of the viewer's lists (fork): the shared look (globals.css
+ *  .ff-row), lit edge to edge when selected and nothing else. */
+export function rowProps(selected: boolean) {
+  return { 'data-selected': selected ? '' : undefined } as const
+}
+export const ROW_CLASS = 'ff-row'

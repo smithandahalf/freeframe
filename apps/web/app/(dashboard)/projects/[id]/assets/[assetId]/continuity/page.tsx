@@ -18,6 +18,7 @@ import { cutLabel, useEditHistory, type CutInfo } from '@/lib/edit-history'
 import Link from 'next/link'
 import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
 import { useSearchParams } from 'next/navigation'
+import { useKeepReview } from '@/components/editorial/keep-review'
 import useSWR from 'swr'
 import * as Popover from '@radix-ui/react-popover'
 import { ChevronDown, History, Loader2, Printer, Share2, Sparkles, ListTree } from 'lucide-react'
@@ -43,6 +44,7 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
   useTrackerCrumbs(projectId)
   const search = useSearchParams()
   const historyId = search.get('history')
+  const { keep: keepRev, replace: revReplace } = useKeepReview()
   // The scene sheet (fork) is the continuity; the script-order list is only
   // for an earlier version's continuity, from History.
   const scriptView = !!historyId
@@ -143,11 +145,11 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
               <Popover.Portal>
                 <Popover.Content align="end" sideOffset={6} className="z-50 max-h-[60vh] w-72 overflow-y-auto rounded-xl border border-white/10 bg-[#1a1a1f] p-1.5 shadow-2xl">
                   <p className="px-2 pb-1 pt-1 text-[11px] uppercase tracking-wider text-text-tertiary">This video</p>
-                  <Link href={`/projects/${projectId}/assets/${assetId}/continuity`} className={cn('block rounded-lg px-2.5 py-2 text-sm text-text-primary hover:bg-white/5', !historyId && 'bg-white/5')}>
+                  <Link href={keepRev(`/projects/${projectId}/assets/${assetId}/continuity`)} replace={revReplace} className={cn('block rounded-lg px-2.5 py-2 text-sm text-text-primary hover:bg-white/5', !historyId && 'bg-white/5')}>
                     Current <span className="ml-1 text-[11px] text-accent">current</span>
                   </Link>
                   {(history ?? []).map((h) => (
-                    <Link key={h.id} href={`/projects/${projectId}/assets/${assetId}/continuity?history=${h.id}`}
+                    <Link key={h.id} href={keepRev(`/projects/${projectId}/assets/${assetId}/continuity?history=${h.id}`)} replace={revReplace}
                       className={cn('block rounded-lg px-2.5 py-2 text-sm text-text-primary hover:bg-white/5', historyId === h.id && 'bg-white/5')}>
                       v{h.version_number ?? '?'}&apos;s cut
                       <span className="block text-[11px] text-text-tertiary">
