@@ -10,6 +10,7 @@ oldest are deleted as new ones are made, so a long-running report or a caller
 asking for every tenth of a second can't grow a version's folder without end.
 Grabs are also rate limited per caller, since each one runs FFmpeg.
 """
+import json
 import logging
 import os
 import subprocess
@@ -27,6 +28,7 @@ from ..middleware.auth import get_current_user
 from ..middleware.rate_limit import rate_limit
 from ..models.asset import AssetType
 from ..models.user import User
+from ..services import frame_rate
 from ..services.s3_service import (
     delete_object, generate_internal_presigned_get_url, generate_presigned_get_url, head_object_size,
     _get_listing_client, list_keys, put_object,
@@ -86,8 +88,12 @@ def source_timecode(db, asset, media_file) -> dict:
     from .comments import _probe_source_timecode
 
     fps = media_file.fps
+    # The rate as an exact fraction (fork): 24/1 and 24000/1001 are not the
+    # same rate, whatever a rounded float suggests.
+    rate = frame_rate.exact_rate(fps)
+    exact = {"fps_num": rate[0], "fps_den": rate[1]} if rate else {"fps_num": None, "fps_den": None}
     if asset.asset_type != AssetType.video:
-        return {"start_tc": None, "fps": fps, "drop_frame": False}
+        return {"start_tc": None, "fps": fps, "drop_frame": False, **exact}
     # v2: answers cached under the old key could be a failed read remembered
     # as "no timecode" (fork); everything is read again once.
     key = f"start_tc2:{media_file.version_id}"
@@ -100,7 +106,7 @@ def source_timecode(db, asset, media_file) -> dict:
         spec = comment_export.snap_fps(fps or 24) or comment_export.snap_fps(24)
         probe = SimpleNamespace(id=media_file.id, s3_key_raw=media_file.s3_key_raw)
         db.commit()  # don't hold the read transaction across the probe
-        status: dict = {}
+        status: dict = {"rate_wanted": True}
         # A big master (an 8 GB longplay) can take a while to open over the
         # network: give it a minute. A read that failed is tried again in five
         # minutes rather than remembered as "no timecode" for a month.
@@ -108,16 +114,32 @@ def source_timecode(db, asset, media_file) -> dict:
         if r is not None:
             try:
                 r.set(key, tc, ex=300 if status.get("failed") else 30 * 86400)
+                # Whether the frame rate varies, from the same look (fork).
+                if "rate" in status:
+                    r.set(f"rate1:{media_file.version_id}", json.dumps(status["rate"]), ex=30 * 86400)
             except Exception:  # noqa: BLE001
                 pass
     else:
         tc = cached.decode() if isinstance(cached, bytes) else cached
+    # Variable frame rate (fork): known once the file has been looked at
+    # (new versions on their first view); null for one cached before that.
+    variable = {"vfr": None, "avg_fps": None, "frame_rate_mode": "unknown"}
+    if r is not None:
+        try:
+            raw = r.get(f"rate1:{media_file.version_id}")
+            if raw:
+                info = json.loads(raw.decode() if isinstance(raw, bytes) else raw)
+                variable = {"vfr": info.get("vfr"), "avg_fps": info.get("avg_fps"),
+                            "frame_rate_mode": info.get("frame_rate_mode", "unknown")}
+        except Exception:  # noqa: BLE001 - unknown, not wrong
+            pass
     from .editorial import sync_offset_for
 
     # The AAF's picture sync for this video (fork): a player shows the Avid
     # timeline's timecode by taking it off (the trackers apply it themselves).
     return {"start_tc": tc or None, "fps": fps, "drop_frame": ";" in (tc or ""),
-            "sync_offset": sync_offset_for(db, asset.id, media_file.version_id)}
+            "sync_offset": sync_offset_for(db, asset.id, media_file.version_id),
+            **exact, **variable}
 
 
 @router.get(

@@ -116,7 +116,9 @@ def test_markers_from_the_edit_can_come_in_as_new_comments():
          patch.object(cr.event_service, "publish_sync"):
         preview = cr.import_done_markers(aid, cr.MarkerImportRequest(version_id=vid, content=text), db=db, current_user=MagicMock())
         assert [n["body"] for n in preview["new"]] == ["Needs a sound effect"]
-        assert preview["new"][0]["timecode_start"] == 20.0
+        # At the frame's middle (fork): 20 s in at 24 fps is frame 480, shown
+        # from 20.0 s; its middle, 20.021 s, is where the viewer shows it.
+        assert preview["new"][0]["timecode_start"] == 20.021
         done = cr.import_done_markers(aid, cr.MarkerImportRequest(version_id=vid, content=text, apply=True, add_new=True),
                                       db=db, current_user=MagicMock())
     assert done["added"] == 1 and done["applied"]
