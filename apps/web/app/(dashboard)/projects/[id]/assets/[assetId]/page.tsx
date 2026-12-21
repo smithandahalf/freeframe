@@ -25,7 +25,7 @@ import type { ToolContext } from '@/lib/review-tools'
 import { ReviewToolsProvider, ToolsMenu, useReviewToolsValue, useToolLists } from '@/components/review/tools-menu'
 import { AssetFieldsEditor } from '@/components/projects/asset-fields-editor'
 import { SeenBy } from '@/components/review/seen-by'
-import { VERDICT_ROW_CLASS, VerdictControls } from '@/components/review/verdict-controls'
+import { VerdictControls } from '@/components/review/verdict-controls'
 import { ShareDialog } from '@/components/review/share-dialog'
 import { SendMomentButton } from '@/components/chat/send-moment'
 import { ThumbnailMenu, withThumbnailChoice } from '@/components/review/thumbnail-menu'
@@ -142,8 +142,6 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
   // the indicator with three icon buttons is about 150px more. So from `lg` up
   // they join the version switcher there, and below it they get a bar of their
   // own under it, which takes its height from the review area.
-  const verdictsInTopBar = useMediaQuery('(min-width: 1024px)')
-  const showsVerdictRow = !verdictsInTopBar && Boolean(asset) && Boolean(currentVersion)
   const [sheetState, setSheetState] = useState<SheetState>('peek')
   const [sheetHeight, setSheetHeight] = useState(PEEK_PX)
   const { isPlaying, togglePlay, mediaRootRef } = useMediaTransport({ toggleVideo: togglePlayback })
@@ -182,9 +180,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
     }
     const available = root.clientHeight - sheetHeight - 60
     root.style.setProperty('--ff-stage-max', `${Math.max(80, available)}px`)
-    // The verdict row changes `root.clientHeight`, and it can arrive after the
-    // layout (it waits on the current version), so it is measured again.
-  }, [useSheet, sheetHeight, showsVerdictRow])
+  }, [useSheet, sheetHeight])
 
 
   const deepLinkApplied = useRef(false)
@@ -486,11 +482,9 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
     router.replace(`${pathname}?${p.toString()}`, { scroll: false })
   }
 
-  // The team's verdicts on the version shown. The top bar already holds the
-  // version switcher, Compare, New Version, Share and the sidebar toggle, and
-  // is clipped by the root's `overflow-hidden` rather than scrolled, so where it
-  // has no room the controls get a row of their own instead of one more thing
-  // for it to push off the edge.
+  // The team's verdicts on the version shown: one Review ▾ in the top bar
+  // (fork), the words folding to an icon on a narrow window, so it never needs
+  // a row of its own.
   const verdictControls = currentVersion ? (
     <VerdictControls
       assetId={asset.id}
@@ -498,7 +492,9 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
       // effectiveProjectRole types its answer as a plain string; it is always
       // 'owner' or the member's own ProjectRole.
       role={currentRole as ProjectRole}
-      variant={verdictsInTopBar ? 'menu' : 'row'}
+      // Review ▾ at every width (fork): compact on a narrow window, never
+      // the three buttons in a row of their own.
+      variant="menu"
     />
   ) : null
 
@@ -1237,7 +1233,7 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
               // transcode events then drive it through processing → ready (#118).
             }}
           />
-          {verdictsInTopBar && verdictControls}
+          {verdictControls}
           {reviewTools && <ToolsMenu tools={reviewTools} />}
           {asset && canCompare(asset.asset_type, versions) && (
             // Quiet, no outline (fork); into More when the bar is narrow.
@@ -1294,17 +1290,6 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
           </button>
         </div>
       </div>
-
-      {/* ─── Verdicts on a phone: a row of its own, a fixed height whatever the
-          role or the data, so nothing in it can move the media. ──────────── */}
-      {showsVerdictRow && (
-        <div
-          data-testid="verdict-row"
-          className={VERDICT_ROW_CLASS}
-        >
-          {verdictControls}
-        </div>
-      )}
 
       {/* ─── Main content: viewer + sidebar ────────────────────────────── */}
       {compareOpen && asset && currentVersion && canCompare(asset.asset_type, versions) ? (

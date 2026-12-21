@@ -1,18 +1,8 @@
 /**
  * Where the verdict controls sit on the asset page, and what keeps them live.
  *
- * The top bar is `overflow-hidden`, not scrolled, and already holds the version
- * switcher, Compare, New Version, Share and the sidebar toggle. Three more
- * buttons there are what pushes the toggle off a phone's right edge, where
- * nothing scrolls to it. So the placement is structural, like the credit's in
- * `top-bar-credit.test.tsx`: from `lg` up the controls are in the top bar's
- * right group beside the version switcher, and below it they are in a row of
- * their own under the bar and nowhere inside it.
- *
- * The row has the same fixed height whatever the role and the data are, since
- * the stage cap `--ff-stage-max` is measured from the review area once per
- * layout and a row that arrived later, or grew, would crop the media under the
- * comment sheet.
+ * One Review ▾ menu in the top bar at every width (fork): the word folds to
+ * an icon under `lg`, and there is no row of verdict buttons under the bar.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
@@ -189,36 +179,24 @@ describe('the verdict controls on the asset page', () => {
       screenState.wide = false
     })
 
-    it('sit in a row of their own under the top bar, and nowhere inside it', () => {
+    it('stay one Review menu in the top bar: no row of their own, no three buttons', () => {
       renderPage()
 
-      const row = screen.getByTestId('verdict-row')
-      expect(topBar().contains(controls())).toBe(false)
-      expect(row.contains(controls())).toBe(true)
-      expect(topBar().nextElementSibling).toBe(row)
+      expect(screen.queryByTestId('verdict-row')).not.toBeInTheDocument()
+      const review = screen.getByRole('button', { name: 'Review' })
+      expect(topBar().contains(review)).toBe(true)
+      expect(screen.queryByRole('group', { name: 'Your verdict' })).not.toBeInTheDocument()
+      // Compact: the word folds away under lg, the icon stays.
+      expect(review.querySelector('span')!.className).toContain('hidden')
+      expect(review.className).toContain('w-8')
     })
 
-    it('keep one fixed height that does not depend on what is in the row', () => {
-      renderPage()
-
-      const classes = screen.getByTestId('verdict-row').className.split(/\s+/)
-      expect(classes).toContain('h-10')
-      expect(classes).toContain('shrink-0')
-    })
-
-    it('make the row a size container, which the buttons\' labels are hidden against', () => {
-      renderPage()
-
-      expect(screen.getByTestId('verdict-row').className.split(/\s+/)).toContain('[container-type:inline-size]')
-    })
-
-    it('are there for a viewer too, who has only the indicator to show', () => {
+    it('give a viewer the indicator only, in the top bar', () => {
       screenState.role = 'viewer'
       renderPage()
 
-      // The row is mounted with the layout, not once the role or the verdicts arrive.
-      expect(screen.getByTestId('verdict-row')).toBeInTheDocument()
-      expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument()
+      expect(topBar().contains(controls())).toBe(true)
+      expect(screen.queryByRole('button', { name: 'Review' })).not.toBeInTheDocument()
     })
   })
 
