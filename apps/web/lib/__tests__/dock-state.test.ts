@@ -1,21 +1,29 @@
 import { describe, expect, it, vi } from 'vitest'
-import { openDock, tabsHiddenOn } from '../dock-state'
+import { CORNER_STRIP, cornerWidth, getCorner, setCorner, subscribeCorner } from '@/lib/dock-state'
 
-describe('where the corner tabs stay out of the way', () => {
-  it('not on the asset viewer, whose corner holds the comment composer', () => {
-    expect(tabsHiddenOn('/projects/p1/assets/a1')).toBe(true)
-    expect(tabsHiddenOn('/projects/p1/assets/a1/')).toBe(true)
+describe('corner room', () => {
+  it('keeps clear the width of the buttons shown, none when none', () => {
+    expect(cornerWidth({ tabs: 0, mini: false })).toBe(0)
+    expect(cornerWidth({ tabs: 1, mini: false })).toBe(16 + 36 + 12)
+    expect(cornerWidth({ tabs: 2, mini: false })).toBe(16 + 36 * 2 + 6 + 12)
   })
-
-  it('everywhere else as before, the editorial workspaces included', () => {
-    for (const p of ['/projects', '/projects/p1', '/projects/p1/assets/a1/vfx', '/chat', '/search']) expect(tabsHiddenOn(p)).toBe(false)
+  it('a strip holds the 36px buttons with 12px above and below', () => {
+    expect(CORNER_STRIP).toBe(60)
   })
-
-  it('a menu opens Chat or Sounds the way their tab would', () => {
-    const heard = vi.fn()
-    window.addEventListener('ff-dock-open', (e) => heard((e as CustomEvent).detail))
-    openDock('chat')
-    openDock('sfx')
-    expect(heard.mock.calls).toEqual([['chat'], ['sfx']])
+  it('tells listeners only when what is in the corner changes', () => {
+    const f = vi.fn()
+    const off = subscribeCorner(f)
+    setCorner({ tabs: 2, mini: false })
+    setCorner({ tabs: 2, mini: false })
+    expect(f).toHaveBeenCalledTimes(1)
+    expect(getCorner()).toEqual({ tabs: 2, mini: false })
+    setCorner({ tabs: 1, mini: true })
+    expect(f).toHaveBeenCalledTimes(2)
+    setCorner({ tabs: 0, mini: false })
+    expect(getCorner()).toEqual({ tabs: 0, mini: false })
+    off()
+    setCorner({ tabs: 2, mini: false })
+    expect(f).toHaveBeenCalledTimes(3)
+    setCorner({ tabs: 0, mini: false })
   })
 })

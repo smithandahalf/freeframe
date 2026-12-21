@@ -17,6 +17,7 @@ import {
   Loader2,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { CLEAR_CORNER, CLEAR_CORNER_VALUE } from '@/lib/dock-state'
 import { useRemembered } from '@/lib/use-remembered'
 import { api } from '@/lib/api'
 import { Button } from '@/components/ui/button'
@@ -42,7 +43,7 @@ function ZoomControls() {
   const { zoomIn, zoomOut, resetTransform, centerView } = useControls()
 
   return (
-    <div className="absolute bottom-4 right-4 z-10 flex flex-col gap-1">
+    <div className="absolute bottom-4 z-10 flex flex-col gap-1" style={{ right: CLEAR_CORNER_VALUE }}>
       <button
         onClick={() => zoomIn()}
         className="flex h-8 w-8 items-center justify-center rounded bg-bg-elevated/90 text-text-secondary backdrop-blur-sm transition-colors hover:bg-bg-hover hover:text-text-primary border border-border"
@@ -448,7 +449,7 @@ export function ImageViewer({ asset, version, className, annotationCanvas }: Ima
 
       {/* Carousel navigation */}
       {(isCarousel || isDocument) && totalImages > 1 && (
-        <div className="flex shrink-0 items-center justify-center gap-3 border-t border-border bg-bg-secondary px-4 py-2">
+        <div className="flex shrink-0 items-center justify-center gap-3 border-t border-border bg-bg-secondary px-4 py-2" style={CLEAR_CORNER}>
           <Button
             variant="ghost"
             size="sm"

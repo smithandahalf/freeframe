@@ -17,7 +17,7 @@ import { api } from '@/lib/api'
 import { useChatChannels } from '@/lib/chat'
 import { cn } from '@/lib/utils'
 import { ViewButtons } from '@/components/dock/view-buttons'
-import { KEY, load, tabsHiddenOn, type DockState, type Name, type Rect } from '@/lib/dock-state'
+import { KEY, LAUNCH, load, setCorner, type DockState, type Name, type Rect } from '@/lib/dock-state'
 
 const MINI = { chat: { w: 360, h: 520 }, sfx: { w: 420, h: 560 } }
 
@@ -105,20 +105,13 @@ export function Dock() {
       .then((r) => setChat({ chat: r.id }))
       .catch(() => {})
   }
-  // Opened from a menu instead of a tab (lib/dock-state openDock).
-  const opener = React.useRef({ openChat, setSfx })
+  // What sits in the corner, for pages that keep it clear (lib/dock-state).
+  const cornerTabs = !chat || !sfx ? 0 : Number(!onChatPage && chat.mode === 'closed') + Number(!onSfxPage && sfx.mode === 'closed')
+  const cornerMini = (!!chat && !onChatPage && chat.mode === 'mini') || (!!sfx && !onSfxPage && sfx.mode === 'mini')
   React.useEffect(() => {
-    opener.current = { openChat, setSfx }
-  })
-  React.useEffect(() => {
-    const onOpen = (e: Event) => {
-      const n = (e as CustomEvent).detail
-      if (n === 'chat') opener.current.openChat({ mode: 'mini' })
-      else if (n === 'sfx') opener.current.setSfx({ mode: 'mini' })
-    }
-    window.addEventListener('ff-dock-open', onOpen)
-    return () => window.removeEventListener('ff-dock-open', onOpen)
-  }, [])
+    setCorner({ tabs: cornerTabs, mini: cornerMini })
+  }, [cornerTabs, cornerMini])
+  React.useEffect(() => () => setCorner({ tabs: 0, mini: false }), [])
 
   if (!chat || !sfx) return null
 
@@ -135,8 +128,12 @@ export function Dock() {
 
   return (
     <div className="pointer-events-none fixed inset-0 z-40 hidden md:block print:hidden">
-      {tabs.length > 0 && !tabsHiddenOn(pathname) && (
-        <div className="pointer-events-auto absolute bottom-3 right-4 flex gap-1.5">
+      {tabs.length > 0 && (
+        <div
+          data-testid="dock-launchers"
+          className="pointer-events-auto absolute flex"
+          style={{ right: LAUNCH.right, bottom: LAUNCH.bottom, gap: LAUNCH.gap }}
+        >
           {tabs.map((t) => (
             <button
               key={t.n}
@@ -163,6 +160,7 @@ export function Dock() {
                 if (!dragged) (t.n === 'chat' ? openChat : setSfx)({ mode: 'mini' })
               }}
               aria-label={t.label}
+              data-dock={t.n}
               // Round, just the icon (fork): the name opens out on hover, so
               // the tabs cover less of the page under them.
               className="group relative inline-flex h-9 min-w-[2.25rem] items-center justify-center rounded-full border border-border bg-bg-elevated/95 px-2.5 text-xs font-medium text-text-primary shadow-lg backdrop-blur transition-[padding] hover:bg-bg-hover hover:px-3 focus-visible:px-3"
