@@ -1,3 +1,4 @@
+import * as React from 'react'
 import { act, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useReviewStore } from '@/stores/review-store'
@@ -41,8 +42,11 @@ const realUA = navigator.userAgent
 
 let player: UseVideoPlayerReturn
 function Harness({ startAt }: { startAt?: () => number | null }) {
-  player = useVideoPlayer(MASTER_URL, { startAt })
-  return <video ref={player.videoRef} data-testid="video" />
+  const value = useVideoPlayer(MASTER_URL, { startAt })
+  React.useLayoutEffect(() => { player = value })
+  // The fixture attaches the real hook's ref so native events reach its listeners.
+  // eslint-disable-next-line react-hooks/refs
+  return <video ref={value.videoRef} data-testid="video" />
 }
 
 function mount(startAt?: () => number | null) {
