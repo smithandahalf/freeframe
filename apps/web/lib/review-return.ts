@@ -5,10 +5,13 @@
  * any other way (from the project) finds none for its asset, or a stale
  * one it ignores.
  */
+import type { ReturnContext } from '@/lib/review-tools'
+
 const KEY = 'ff-review-return'
 
-export interface ReviewReturn {
-  assetId: string
+/** The asset and version Review was on (all the workspace tabs need to
+ *  offer what Tools offered, and nothing else), and how to get back. */
+export interface ReviewReturn extends ReturnContext {
   /** The Review address to go back to. */
   href: string
   at: number
@@ -18,7 +21,7 @@ export interface ReviewReturn {
   len: number
 }
 
-export function rememberReturn(r: { assetId: string; href: string }): void {
+export function rememberReturn(r: ReturnContext & { href: string }): void {
   try {
     window.sessionStorage.setItem(KEY, JSON.stringify({ ...r, at: Date.now(), len: window.history.length }))
   } catch {

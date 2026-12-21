@@ -6,8 +6,17 @@
  * How the workspaces pick what they show (components/editorial/tool-tabs):
  * each shows its asset's current cut (the newest AAF) unless the address
  * names an older one with ?cut=. Cut list (and Opticals), Music, VFX and
- * ADR honour ?cut=; Transcript takes ?version=; Picture changes, Conform
- * and Continuity show the current cut only.
+ * ADR honour ?cut=; Transcript takes ?version=; Continuity opens an older
+ * build read-only with ?history=; Picture changes shows the current cut
+ * only; Conform works on the newest version only.
+ *
+ * Which video each plays (audited for: v3 has the newest AAF, v4 was
+ * uploaded since without one, v3 on screen): Cut list, Opticals, Music and
+ * VFX play the cut's own video (the import's version when a newer one has
+ * no AAF); ADR now does too (it used to take the newest upload); Picture
+ * changes plays each cut's own video; Transcript the version asked for;
+ * Continuity the version its build was made from; Conform the newest
+ * version, so it's offered only on the newest.
  *
  * The frame comes along through the Universal Playhead (lib/playhead): its
  * position is kept per asset and version, which each workspace restores, so
@@ -35,7 +44,7 @@ export interface ToolDef {
   /** Built from the cut's AAF. */
   needsAaf: boolean
   /** How it can be pointed at a cut other than the current one. */
-  older: 'cut' | 'version' | 'none'
+  older: 'cut' | 'version' | 'history' | 'none'
   /** Audio assets have a transcript, nothing else. */
   audio: boolean
 }
@@ -44,12 +53,12 @@ export const TOOLS: readonly ToolDef[] = [
   { id: 'cut-list', label: 'Cut List', path: 'sync', section: 'Editorial', needsAaf: true, older: 'cut', audio: false },
   { id: 'opticals', label: 'Opticals', path: 'sync?view=opticals', section: 'Editorial', needsAaf: true, older: 'cut', audio: false },
   { id: 'changes', label: 'Picture Changes', path: 'changes', section: 'Editorial', needsAaf: true, older: 'none', audio: false },
-  { id: 'conform', label: 'Conform', path: 'conform', section: 'Editorial', needsAaf: true, older: 'none', audio: false },
+  { id: 'conform', label: 'Conform', path: 'conform', section: 'Editorial', needsAaf: false, older: 'none', audio: false },
   { id: 'cue-sheet', label: 'Music Cue Sheet', path: 'cue-sheet', section: 'Sound & Dialogue', needsAaf: true, older: 'cut', audio: false },
   { id: 'adr', label: 'ADR', path: 'adr', section: 'Sound & Dialogue', needsAaf: true, older: 'cut', audio: false },
   { id: 'transcript', label: 'Transcript', path: 'transcript', section: 'Sound & Dialogue', needsAaf: false, older: 'version', audio: true },
   { id: 'vfx', label: 'VFX', path: 'vfx', section: 'Tracking', needsAaf: true, older: 'cut', audio: false },
-  { id: 'continuity', label: 'Continuity', path: 'continuity', section: 'Tracking', needsAaf: false, older: 'none', audio: false },
+  { id: 'continuity', label: 'Continuity', path: 'continuity', section: 'Tracking', needsAaf: false, older: 'history', audio: false },
 ]
 
 /** The viewer panels that have a full workspace (their headers' expand). */
@@ -68,9 +77,25 @@ export interface ToolContext {
   versionNumber: number
   /** The asset's newest version. */
   latestVersionId: string | null
+  latestVersionNumber?: number | null
   /** The project's cut history (`/projects/{id}/edit-history`); undefined
    *  while it loads. */
   cuts: readonly CutInfo[] | undefined
+  /** Continuity's builds: the current one's version (null: none built) and
+   *  the older ones, by version number (`/assets/{id}/continuity/history`).
+   *  undefined while loading. */
+  continuity?: { current: string | null; history: readonly { id: string; version_number: number | null }[] } | undefined
+}
+
+/** What Back to Review and the workspace tabs need of the context, kept
+ *  for the tab (lib/review-return): everything but the fetched lists. */
+export type ReturnContext = Omit<ToolContext, 'cuts' | 'continuity'>
+
+export function returnContext(c: ToolContext): ReturnContext {
+  const { cuts: _cuts, continuity: _cont, ...rest } = c
+  void _cuts
+  void _cont
+  return rest
 }
 
 export type ToolTarget = { href: string } | { disabled: string }
@@ -96,12 +121,23 @@ export function toolTarget(tool: ToolDef, ctx: ToolContext): ToolTarget {
   const current = mine.find((c) => c.current) ?? mine[0] ?? null
   const ofVersion = mine.find((c) => c.version_id === ctx.versionId) ?? null
 
-  if (!tool.needsAaf) {
-    if (tool.older === 'version') return { href: base + withParams(tool.path, { version: ctx.versionId, [FROM_REVIEW]: '1' }) }
-    // Shows the current cut's version only.
-    const shows = current?.version_id ?? ctx.latestVersionId
-    if (ctx.versionId !== shows) return { disabled: `Shows the current cut only (not v${ctx.versionNumber})` }
+  if (tool.older === 'version') return { href: base + withParams(tool.path, { version: ctx.versionId, [FROM_REVIEW]: '1' }) }
+  if (tool.id === 'conform') {
+    // Conform works on the newest version.
+    if (ctx.versionId !== ctx.latestVersionId) {
+      return { disabled: `Works on the newest version${ctx.latestVersionNumber ? ` (v${ctx.latestVersionNumber})` : ''} only` }
+    }
     return { href: base + withParams(tool.path, { [FROM_REVIEW]: '1' }) }
+  }
+  if (tool.older === 'history') {
+    const c = ctx.continuity
+    if (c === undefined) return { disabled: 'Checking for Continuity…' }
+    if (c.current === ctx.versionId) return { href: base + withParams(tool.path, { [FROM_REVIEW]: '1' }) }
+    const old = c.history.find((h) => h.version_number === ctx.versionNumber)
+    if (old) return { href: base + withParams(tool.path, { history: old.id, [FROM_REVIEW]: '1' }) }
+    // Nothing built yet: the newest version is where it's built.
+    if (c.current === null && ctx.versionId === ctx.latestVersionId) return { href: base + withParams(tool.path, { [FROM_REVIEW]: '1' }) }
+    return { disabled: `No Continuity built for v${ctx.versionNumber}` }
   }
 
   if (ctx.cuts === undefined) return { disabled: 'Checking for an AAF…' }

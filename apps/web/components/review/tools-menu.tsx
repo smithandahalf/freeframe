@@ -17,6 +17,10 @@ import { cn } from '@/lib/utils'
 import { flushPlayhead, playheadKey } from '@/lib/playhead'
 import { reviewHref, TOOLS, toolTarget, type ToolContext, type ToolId, type ToolTarget } from '@/lib/review-tools'
 import { rememberReturn } from '@/lib/review-return'
+import useSWR from 'swr'
+import { api } from '@/lib/api'
+import { useEditHistory } from '@/lib/edit-history'
+import { returnContext } from '@/lib/review-tools'
 
 export interface ReviewTools {
   target: (id: ToolId) => ToolTarget
@@ -24,6 +28,18 @@ export interface ReviewTools {
 }
 
 const ReviewToolsContext = React.createContext<ReviewTools | null>(null)
+
+/** What the tools' availability is read from (video only): the project's
+ *  cut history and Continuity's builds by version. */
+export function useToolLists(projectId: string | undefined, assetId: string | undefined, video: boolean) {
+  const cuts = useEditHistory(video ? projectId : undefined)
+  const { data: continuity } = useSWR<{ current: string | null; history: { id: string; version_number: number | null }[] }>(
+    video && assetId ? `/assets/${assetId}/continuity/versions` : null,
+    (k: string) => api.get(k),
+    { revalidateOnFocus: false },
+  )
+  return { cuts, continuity }
+}
 
 /** For the viewer panels' expand buttons. */
 export function useReviewTools(): ReviewTools | null {
@@ -38,31 +54,31 @@ export function useReviewTools(): ReviewTools | null {
  */
 export function useReviewToolsValue(ctx: ToolContext | null, panel: string): ReviewTools | null {
   const router = useRouter()
-  const latest = React.useRef({ ctx, panel })
-  React.useEffect(() => {
-    latest.current = { ctx, panel }
-  })
-  const target = React.useCallback((id: ToolId): ToolTarget => {
-    const c = latest.current.ctx
-    const tool = TOOLS.find((t) => t.id === id)
-    if (!c || !tool) return { disabled: 'Not available' }
-    return toolTarget(tool, c)
-  }, [])
+  // Straight from this render's version and cut history (Codex): the menu
+  // and the panels' buttons are right the moment either changes.
+  const target = React.useCallback(
+    (id: ToolId): ToolTarget => {
+      const tool = TOOLS.find((t) => t.id === id)
+      if (!ctx || !tool) return { disabled: 'Not available' }
+      return toolTarget(tool, ctx)
+    },
+    [ctx],
+  )
   const open = React.useCallback(
     (id: ToolId) => {
-      const { ctx: c, panel: p } = latest.current
+      const c = ctx
       if (!c) return
       const t = target(id)
       if (!('href' in t)) return
       // The frame on screen, kept for the workspace (Universal Playhead).
       flushPlayhead(playheadKey(c.assetId, c.versionId))
-      const back = reviewHref(c.projectId, c.assetId, c.versionId, p)
-      rememberReturn({ assetId: c.assetId, href: back })
+      const back = reviewHref(c.projectId, c.assetId, c.versionId, panel)
+      rememberReturn({ ...returnContext(c), href: back })
       // This entry becomes the way back (the router follows a native replace).
       window.history.replaceState(window.history.state, '', back)
       router.push(t.href)
     },
-    [router, target],
+    [router, target, ctx, panel],
   )
   return React.useMemo(() => (ctx ? { target, open } : null), [ctx, target, open])
 }

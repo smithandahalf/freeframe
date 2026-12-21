@@ -21,9 +21,8 @@ import { VfxPanel } from '@/components/editorial/vfx-panel'
 import { TranscriptPanel, CaptionsOverlay } from '@/components/review/transcript-panel'
 import { PanelNavProvider, type PanelNav } from '@/components/review/panel-nav'
 import { EDITORIAL_TABS, reviewArrow } from '@/lib/review-keys'
-import { useEditHistory } from '@/lib/edit-history'
 import type { ToolContext } from '@/lib/review-tools'
-import { ReviewToolsProvider, ToolsMenu, useReviewToolsValue } from '@/components/review/tools-menu'
+import { ReviewToolsProvider, ToolsMenu, useReviewToolsValue, useToolLists } from '@/components/review/tools-menu'
 import { AssetFieldsEditor } from '@/components/projects/asset-fields-editor'
 import { SeenBy } from '@/components/review/seen-by'
 import { VERDICT_ROW_CLASS, VerdictControls } from '@/components/review/verdict-controls'
@@ -440,7 +439,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
   // Tools ▾ and the panels' "Open full workspace" (fork): the workspaces for
   // the asset and version on screen (lib/review-tools), at this frame.
   const timed = asset?.asset_type === 'video' || asset?.asset_type === 'audio'
-  const cutHistory = useEditHistory(asset?.asset_type === 'video' ? projectId : undefined)
+  const { cuts: cutHistory, continuity } = useToolLists(projectId, asset?.id, asset?.asset_type === 'video')
   const toolCtx = useMemo<ToolContext | null>(
     () =>
       asset && currentVersion && timed
@@ -451,10 +450,12 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
             versionId: currentVersion.id,
             versionNumber: currentVersion.version_number,
             latestVersionId: asset.latest_version?.id ?? null,
+            latestVersionNumber: asset.latest_version?.version_number ?? null,
             cuts: asset.asset_type === 'video' ? cutHistory : [],
+            continuity: asset.asset_type === 'video' ? (continuity ?? undefined) : { current: null, history: [] },
           }
         : null,
-    [asset, currentVersion, timed, projectId, cutHistory],
+    [asset, currentVersion, timed, projectId, cutHistory, continuity],
   )
   const reviewTools = useReviewToolsValue(toolCtx, activeTab)
 
