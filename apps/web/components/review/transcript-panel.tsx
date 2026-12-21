@@ -3,7 +3,7 @@
 import { BackToPlayhead } from '@/components/editorial/back-to-playhead'
 import { useFollowPlayhead } from '@/lib/playhead'
 import { revealIn, useHandsOn } from '@/lib/scroll-follow'
-import { usePanelNav } from '@/components/review/panel-nav'
+import { ROW_CLASS, rowProps, usePanelNav } from '@/components/review/panel-nav'
 import type { NavItem } from '@/lib/panel-nav'
 import * as React from 'react'
 import * as Popover from '@radix-ui/react-popover'
@@ -188,7 +188,13 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
     setSelected(new Set([i]))
     setAnchor(i)
   }, [])
-  const { mark } = usePanelNav({ items: navItems, frame: 1 / 24, listRef, onLand })
+  const { mark, selected: picked } = usePanelNav({ items: navItems, frame: 1 / 24, listRef, onLand })
+  // The rows lit (fork): a run picked on purpose (Select, Shift or ⌘-click,
+  // or the standalone page's Shift+arrows) shows as picked; otherwise one
+  // row, the line picked while the picture is on it or else the line playing,
+  // never both.
+  const multi = selectMode || selected.size > 1
+  const litOne = keyboard ? (selected.size === 1 ? [...selected][0] : active) : picked !== null ? Number(picked) : null
 
   // ↑/↓ from line to line (fork, the transcript's own page): the line lights
   // up and the picture goes there; with Shift the lit run grows. The latest
@@ -760,17 +766,9 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
             key={s.i}
             data-seg={s.i}
             data-nav-key={s.i}
-            className={cn(
-              'group/line relative rounded-md transition-colors',
-              // The line playing: a light lift. (bg-accent/15 drew nothing: the
-              // accent is a CSS variable, which Tailwind 3 can't fade.)
-              s.i === active ? 'bg-white/[0.07] text-text-primary' : 'text-text-secondary hover:bg-bg-hover',
-              // Selected: the row lit, with a slim bar at the left edge,
-              // Finder-style, in place of a column of checkboxes.
-              selected.has(s.i) &&
-                '!bg-accent-muted text-text-primary before:absolute before:left-0 before:top-1 before:bottom-1 before:w-[3px] before:rounded-full before:bg-accent',
-              'overflow-hidden',
-            )}
+            // Lit edge to edge (the viewer's shared row look), nothing else.
+            {...rowProps(multi ? selected.has(s.i) : s.i === litOne)}
+            className={cn(ROW_CLASS, 'group/line relative rounded-md text-text-secondary overflow-hidden')}
             onTouchStart={(e) => onLineTouchStart(s.i, e)}
             onTouchMove={onLineTouchMove}
             onTouchEnd={onLineTouchEnd}
