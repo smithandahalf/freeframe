@@ -476,3 +476,145 @@ test('24: measurements (first frame, restored start, requests, open/close)', asy
   expect(restored.shown).toBe(4 * r.seg + 3)
   expect(videos).toBe(0)
 })
+
+// ── Double-clicked rows: playSection (Cut List, Opticals, Picture tabs) ─────
+
+/**
+ * Probe (logged, not asserted): a paused seek to an edit point itself, the
+ * frame's exact start as the Cut List computes it (frame / fps), against a
+ * seek to the frame's middle. The old double-click seeked to the edit point.
+ */
+for (const key of ['24', '23976', '25']) {
+  test(`${key}: probe: a seek to the edit point itself vs the frame's middle`, async ({ page, browserName }) => {
+    const r = rate(key)
+    await open(page, r, { start: 3 })
+    await ready(page)
+    let edgeWrong: string[] = []
+    let midWrong: string[] = []
+    for (const f of [13, 40, 47, 52, 95, 141, 190, 233, 271]) {
+      await pb(page, 0, 'seek', (f * r.den) / r.num)
+      const e = await settle(page, f)
+      if (e.shown !== f) edgeWrong.push(`${f}→${e.shown}`)
+      await pb(page, 0, 'seek', mid(r, f))
+      const m = await settle(page, f)
+      if (m.shown !== f) midWrong.push(`${f}→${m.shown}`)
+    }
+    console.log(`BOUNDARY [${browserName}] [${ENGINE}] ${key}: at the edit point wrong ${edgeWrong.length}/9 (${edgeWrong.join(' ') || '-'}); at the middle wrong ${midWrong.length}/9 (${midWrong.join(' ') || '-'})`)
+    edgeWrong = []
+    midWrong = []
+  })
+}
+
+/**
+ * Double-clicks a row: two clicks (each a seek to the shot's first frame's
+ * middle, as a click on a row is), then the section. Records every frame
+ * presented from that seek until it pauses (the picture read at each
+ * requestVideoFrameCallback), then the frame it rests on.
+ */
+async function playShot(page: Page, r: Rate, a: number, b: number, opts: { clicks?: boolean } = {}) {
+  return page.evaluate(
+    ({ a, b, num, den, clicks }) =>
+      new Promise<{ frames: number[]; rest: number; restTime: number; paused: boolean }>((resolve) => {
+        const v = document.querySelector<HTMLVideoElement>('[data-testid="video-0"]')!
+        const api = (window as unknown as { __pb: { seek: (t: number) => void; section: (a: number, b: number, fps: number) => void }[] }).__pb[0]
+        const c = document.createElement('canvas')
+        c.width = 384
+        c.height = 64
+        const g = c.getContext('2d', { willReadFrequently: true })!
+        const read = () => {
+          g.drawImage(v, 0, 0, 384, 64)
+          const px = g.getImageData(0, 24, 384, 1).data
+          let n = 0
+          for (let bit = 0; bit < 12; bit++) if (px[Math.floor(((bit + 0.5) * 384) / 12) * 4] > 128) n |= 1 << bit
+          return n
+        }
+        type VF = HTMLVideoElement & { requestVideoFrameCallback: (cb: () => void) => number }
+        const frames: number[] = []
+        let done = false
+        const onFrame = () => {
+          if (done) return
+          frames.push(read())
+          ;(v as VF).requestVideoFrameCallback(onFrame)
+        }
+        // From the double-click's seek on: every frame presented after it.
+        v.addEventListener('seeked', () => (v as VF).requestVideoFrameCallback(onFrame), { once: true })
+        const fps = num / den
+        const startA = (a * den) / num
+        const endB = (b * den) / num
+        // A double-click: two clicks (each picks the row: a seek to its first
+        // frame's middle), then the double-click itself.
+        if (clicks) {
+          api.seek(startA + 0.5 / fps)
+          api.seek(startA + 0.5 / fps)
+        }
+        api.section(startA, endB, fps)
+        const started = performance.now()
+        const wait = () => {
+          const settled = v.paused && !v.seeking && performance.now() - started > 300
+          if (settled || performance.now() - started > 15000) {
+            setTimeout(() => {
+              done = true
+              resolve({ frames, rest: read(), restTime: v.currentTime, paused: v.paused })
+            }, 250)
+            return
+          }
+          requestAnimationFrame(wait)
+        }
+        requestAnimationFrame(wait)
+      }),
+    { a, b, num: r.num, den: r.den, clicks: !!opts.clicks },
+  )
+}
+
+function checkShot(r: Rate, a: number, b: number, got: { frames: number[]; rest: number; restTime: number; paused: boolean }, wrong: string[], label: string) {
+  const seen = got.frames.filter((f, i) => i === 0 || f !== got.frames[i - 1])
+  const outside = seen.filter((f) => f < a || f >= b)
+  if (seen[0] !== a) wrong.push(`${label}: first frame presented ${seen[0]}, want ${a}`)
+  if (outside.length) wrong.push(`${label}: showed frames outside [${a}, ${b - 1}]: ${outside.join(',')}`)
+  if (got.rest !== b - 1) wrong.push(`${label}: rests on ${got.rest}, want ${b - 1}`)
+  if (Math.floor((got.restTime * r.num) / r.den + 1e-6) !== b - 1) wrong.push(`${label}: rests at time ${got.restTime.toFixed(4)}, not in frame ${b - 1}`)
+  if (!got.paused) wrong.push(`${label}: still playing`)
+  return `${label}: ${seen.slice(0, 4).join(',')}${seen.length > 8 ? ' … ' : ','}${seen.slice(-3).join(',')} rest ${got.rest}`
+}
+
+for (const key of ['24', '23976', '25', '5994']) {
+  test(`${key}: a double-clicked shot plays from its first frame to its last, and no further`, async ({ page, browserName }) => {
+    const r = rate(key)
+    const S = r.seg
+    await open(page, r, { start: 3 * S + 7 })
+    await ready(page)
+    const rows: string[] = []
+    const wrong: string[] = []
+    // Shots: one across a segment boundary, one starting on a boundary (the
+    // previous shot's last frame is the previous segment's), one starting
+    // just after one, and a one-frame shot.
+    const shots: [number, number][] = [[S - 10, S + 12], [2 * S, 2 * S + 15], [S + 1, S + 9], [4 * S + 3, 4 * S + 4]]
+    for (const [a, b] of shots) {
+      rows.push(checkShot(r, a, b, await playShot(page, r, a, b, { clicks: true }), wrong, `paused, ${a}-${b - 1}`))
+    }
+    // While playing: double-click another shot.
+    await pb(page, 0, 'play')
+    await page.waitForTimeout(300)
+    rows.push(checkShot(r, 3 * S, 3 * S + 10, await playShot(page, r, 3 * S, 3 * S + 10, { clicks: true }), wrong, `playing, ${3 * S}-${3 * S + 9}`))
+    log(browserName, `section ${key}`, rows)
+    expect(wrong, rows.join('\n')).toEqual([])
+  })
+}
+
+test('24: switching shots rapidly: the last one plays, alone', async ({ page, browserName }) => {
+  const r = rate('24')
+  const S = r.seg
+  await open(page, r, { start: 10 })
+  await ready(page)
+  // Three double-clicks in quick succession; only the last shot plays.
+  await page.evaluate(({ S }) => {
+    const api = (window as unknown as { __pb: { section: (a: number, b: number, fps: number) => void }[] }).__pb[0]
+    api.section(S / 24, (S + 20) / 24, 24)
+    api.section((3 * S) / 24, (3 * S + 20) / 24, 24)
+  }, { S })
+  const rows: string[] = []
+  const wrong: string[] = []
+  rows.push(checkShot(r, 2 * S, 2 * S + 12, await playShot(page, r, 2 * S, 2 * S + 12, { clicks: true }), wrong, `last of three, ${2 * S}-${2 * S + 11}`))
+  log(browserName, 'section switching 24', rows)
+  expect(wrong, rows.join('\n')).toEqual([])
+})

@@ -130,11 +130,11 @@ export function OpticalsView({ projectId, assetId, switcher }: { projectId: stri
   })
 
   const [focus, setFocus] = React.useState<{ a: number; b: number; key: number } | null>(null)
-  const goTo = (i: number) => {
+  const goTo = (i: number, move = true) => {
     if (i < 0 || i >= rows.length) return
     setCurrent(i)
     setFocus(null)
-    playerRef.current?.seek(secOf(rows[i].in) + 0.5 / fps)
+    if (move) playerRef.current?.seek(secOf(rows[i].in) + 0.5 / fps)
     requestAnimationFrame(() => listRef.current?.querySelector(`[data-optical-row="${i}"]`)?.scrollIntoView({ block: 'nearest' }))
   }
   const goToRef = React.useRef<((by: number) => void) | null>(null)
@@ -154,11 +154,11 @@ export function OpticalsView({ projectId, assetId, switcher }: { projectId: stri
   const playRow = (i: number) => {
     const o = rows[i]
     if (!o) return
-    goTo(i)
+    goTo(i, false)
     const a = secOf(o.in)
     const b = secOf(o.out)
     setFocus((f) => ({ a, b, key: (f?.key ?? 0) + 1 }))
-    playSection(playerRef.current?.video(), (t, p) => playerRef.current?.seek(t, p), a, b)
+    playSection(playerRef.current?.video(), (t) => playerRef.current?.seek(t), a, b, fps)
   }
   const timelineCtl = React.useRef<{ zoom: (dir: 1 | -1) => void; whole: () => void } | null>(null)
   const playerTime = React.useCallback(() => playerRef.current?.time() ?? 0, [])
