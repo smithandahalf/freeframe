@@ -14,6 +14,7 @@ import { api } from '@/lib/api'
 import { usePanelCut } from '@/lib/panel-cut'
 import { OlderVersionBar } from '@/components/editorial/older-version-bar'
 import { useReviewStore } from '@/stores/review-store'
+import { OpenWorkspaceButton, useReviewTools } from '@/components/review/tools-menu'
 import { duration, frameToSeconds, timecode, useCueSheet, type CueSheet } from '@/lib/cue-sheet'
 import { NAV_ROW, usePanelNav } from '@/components/review/panel-nav'
 import type { NavItem } from '@/lib/panel-nav'
@@ -39,6 +40,7 @@ export function CuePanel({
 }) {
   const { sheet: liveSheet, mutate, isLoading } = useCueSheet(assetId)
   const tcBase = useReviewStore((s) => s.tcBase)
+  const reviewTools = useReviewTools()
   const playheadTime = useReviewStore((s) => s.playheadTime)
   const seekTo = useReviewStore((s) => s.seekTo)
   const liveImp = liveSheet?.import ?? null
@@ -128,12 +130,18 @@ export function CuePanel({
         <p className="min-w-0 flex-1 truncate text-xs text-text-tertiary" title={imp.file_name}>
           {sheet!.cues.filter((c) => !c.hidden).length} cues · {imp.reels.length || 1} reel{imp.reels.length === 1 ? '' : 's'} · {imp.file_name}
         </p>
-        <Link
-          href={`/projects/${projectId}/assets/${assetId}/cue-sheet${older ? `?cut=${older.id}` : ''}`}
-          className="inline-flex items-center gap-1 text-xs text-accent hover:underline"
-        >
-          Full sheet <ExternalLink className="h-3 w-3" />
-        </Link>
+        {/* The full workspace at this frame, with Back to Review (fork);
+            the plain link where the viewer's tools aren't there. */}
+        {reviewTools ? (
+          <OpenWorkspaceButton tool="cue-sheet" />
+        ) : (
+          <Link
+            href={`/projects/${projectId}/assets/${assetId}/cue-sheet${older ? `?cut=${older.id}` : ''}`}
+            className="inline-flex items-center gap-1 text-xs text-accent hover:underline"
+          >
+            Full sheet <ExternalLink className="h-3 w-3" />
+          </Link>
+        )}
       </div>
       {older && <OlderVersionBar number={versionNumber ?? older.version_number} liveNumber={liveImp?.version_number} onCurrent={toCurrent} />}
       {canEdit && (

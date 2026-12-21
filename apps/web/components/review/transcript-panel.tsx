@@ -4,6 +4,7 @@ import { BackToPlayhead } from '@/components/editorial/back-to-playhead'
 import { useFollowPlayhead } from '@/lib/playhead'
 import { revealIn, useHandsOn } from '@/lib/scroll-follow'
 import { usePanelNav } from '@/components/review/panel-nav'
+import { OpenWorkspaceButton } from '@/components/review/tools-menu'
 import type { NavItem } from '@/lib/panel-nav'
 import * as React from 'react'
 import * as Popover from '@radix-ui/react-popover'
@@ -504,6 +505,8 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
             {speakerFilter && !tools ? <span className="h-1.5 w-1.5 rounded-full bg-accent" aria-label="A speaker filter is on" /> : null}
             <ChevronDown className={cn('h-3.5 w-3.5 transition-transform', tools && 'rotate-180')} />
           </button>
+          {/* The full Transcript workspace at this frame (fork; the viewer only). */}
+          {!keyboard && <OpenWorkspaceButton tool="transcript" />}
         </div>
         {partial && (
           <div className="space-y-1">
