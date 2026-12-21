@@ -72,7 +72,8 @@ function guardPresentedFrame(v: HTMLVideoElement, hls: Hls) {
     const t = pending
     pending = null
     ;(window as unknown as { __fixes?: number }).__fixes = ((window as unknown as { __fixes?: number }).__fixes ?? 0) + 1
-    v.currentTime = t
+    // The same frame, 0.1 ms on: WebKit ignores a seek to the time it is at.
+    v.currentTime = t + 0.0001
   }
   v.addEventListener('seeked', () => {
     if (!vf.requestVideoFrameCallback) return

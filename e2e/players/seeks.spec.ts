@@ -63,7 +63,7 @@ async function seekAndRead(page: Page, t: number) {
       prev = shown
     }
     const buffered = [...Array(v.buffered.length)].map((_, i) => `${v.buffered.start(i).toFixed(3)}-${v.buffered.end(i).toFixed(3)}`).join(',')
-    return { time: v.currentTime, presented, shown, buffered, readyState: v.readyState }
+    return { time: v.currentTime, presented, shown, buffered, readyState: v.readyState, fixes: (window as unknown as { __fixes?: number }).__fixes ?? 0 }
   }, t)
 }
 
@@ -86,7 +86,7 @@ for (const c of CLIPS) {
           const presentedFrame = r.presented === null ? null : Math.floor((r.presented * c.num) / c.den + 1e-6)
           const ok = r.shown === f
           if (!ok) wrong++
-          rows.push(`${ok ? 'ok   ' : 'WRONG'} want ${f} shown ${r.shown} presented ${presentedFrame ?? '-'} time ${r.time.toFixed(4)} buffered ${r.buffered} rs ${r.readyState}`)
+          rows.push(`${ok ? 'ok   ' : 'WRONG'} want ${f} shown ${r.shown} presented ${presentedFrame ?? '-'} time ${r.time.toFixed(4)} buffered ${r.buffered} rs ${r.readyState} fixes ${r.fixes}`)
         }
         console.log(`SEEKS [${browserName}] ${label} (engine used: ${used})\n  ${rows.join('\n  ')}`)
         expect.soft(wrong, rows.join('\n')).toBe(0)
