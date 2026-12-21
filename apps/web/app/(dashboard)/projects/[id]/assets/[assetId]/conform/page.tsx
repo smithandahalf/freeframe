@@ -19,7 +19,7 @@ import { Button } from '@/components/ui/button'
 import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
 import { AvidMarkersButton } from '@/components/editorial/avid-markers-button'
 import { VfxThumb } from '@/components/editorial/vfx-thumb'
-import { usePictureRate } from '@/lib/vfx'
+import { useCutRate } from '@/lib/vfx'
 import { FALLBACK_FPS, frameAt, frameStart } from '@/lib/frame-rate'
 
 type Issue = {
@@ -271,7 +271,7 @@ function Result({ check, projectId, assetId, onDelete }: { check: Check; project
   const r = check.result
   // The AAF's frames at the checked picture's exact rate (fork): 23.976
   // where the check says "24"; true 24 stays 24.
-  const fps = usePictureRate(assetId, check.version_id, r.fps || FALLBACK_FPS)
+  const fps = useCutRate(assetId, check.version_id, { fps: r.fps || FALLBACK_FPS, start_frame: r.start_frame ?? 0 })
   const issues = r.issues ?? []
   // The issues at the universal playhead (fork), marked, in this cut's frames.
   const markRef = React.useRef<HTMLDivElement>(null)

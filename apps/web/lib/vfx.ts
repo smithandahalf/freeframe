@@ -11,8 +11,8 @@ import { parseTimecode } from '@/lib/utils'
 import type { EditImportSummary } from '@/lib/cue-sheet'
 import type { CompareInfo, CutChanges, CutInfo } from '@/lib/edit-history'
 import { duration, frameToSeconds, recordClock, reelTimecode, timecode } from '@/lib/cue-sheet'
-import { editRate, frameDuration } from '@/lib/frame-rate'
-import type { SourceBase } from '@/lib/record-clock'
+import { FALLBACK_FPS, frameDuration } from '@/lib/frame-rate'
+import type { CutSide, SourceBase } from '@/lib/record-clock'
 
 export interface VfxShot {
   key: string
@@ -201,17 +201,31 @@ export function useSourceBase(
 }
 
 /**
- * The rate an AAF's frames play at in this version's picture (fork): the
- * picture's own exact rate (24000/1001 for a 23.976 cut, whose AAF the
- * server keeps as "24"; 24/1 for true 24) when its timecode base matches the
- * AAF's, else the AAF's. Read from the same answer as useSourceBase (one
- * request for both); the AAF's rate until it arrives.
+ * This version's picture's own frame rate (fork): its file's, exactly
+ * (24000/1001, 24, 25…), for the picture's own frames: stepping, the shared
+ * playhead, frame middles. Never the AAF's rate: a 25 fps copy of a 24 cut
+ * steps and remembers in 25ths. `fallback` until the answer arrives, or
+ * where there is no version (a link's clip).
  */
-export function usePictureRate(assetId: string | undefined, versionId: string | null | undefined, aafFps: number | null | undefined): number {
+export function usePictureRate(assetId: string | undefined, versionId: string | null | undefined, fallback: number | null | undefined): number {
   const { data } = useSWR<{ start_tc: string | null; fps: number | null }>(
     assetId && versionId ? `/assets/${assetId}/versions/${versionId}/timecode` : null,
     (k: string) => api.get<{ start_tc: string | null; fps: number | null }>(k),
     { revalidateOnFocus: false, shouldRetryOnError: false },
   )
-  return editRate(aafFps, data?.fps ?? null)
+  return data?.fps && data.fps > 0 ? data.fps : fallback || FALLBACK_FPS
+}
+
+/**
+ * The cut's frames per second of this version's picture (fork), for tools
+ * that count the cut from the picture's first frame (Conform, Continuity,
+ * the picture-change player): lib/record-clock's rate, with the same
+ * evidence as everywhere (the picture's rate and length): the picture's own
+ * rate on the same timecode base or speed-conformed; the cut's where running
+ * time is kept.
+ */
+export function useCutRate(assetId: string | undefined, versionId: string | null | undefined, cut: CutSide | null): number {
+  const base = useSourceBase(assetId, versionId ?? undefined, null)
+  if (!cut) return base?.fps || FALLBACK_FPS
+  return recordClock(cut, base ? { ...base, hasStart: false, startFrames: 0 } : null).rate
 }

@@ -15,7 +15,7 @@ import { BackToPlayhead } from '@/components/editorial/back-to-playhead'
 import { usePlayheadRows } from '@/hooks/use-playhead-rows'
 import { playheadKey } from '@/lib/playhead'
 import { cn } from '@/lib/utils'
-import { usePictureRate } from '@/lib/vfx'
+import { useCutRate } from '@/lib/vfx'
 import { FALLBACK_FPS } from '@/lib/frame-rate'
 
 export type Status = 'in_cut' | 'omitted' | 'reshoot' | 'new' | 'not_in_cut' | 'unplaced' | 'moved'
@@ -246,7 +246,7 @@ export function ContinuityTable({
   const imp = doc.import
   // Scene times are the picture's seconds: counted back to the AAF's frames
   // at the picture's exact rate (fork), 23.976 where the AAF says "24".
-  const fps = usePictureRate(lookup?.assetId, lookup ? doc.version_id : null, imp?.fps || FALLBACK_FPS)
+  const fps = useCutRate(lookup?.assetId, lookup ? doc.version_id : null, imp ? { fps: imp.fps || FALLBACK_FPS, start_frame: imp.start_frame } : null)
   const { reelAt, statusOf, shown } = continuityTotals(doc, hideOmitted, fps)
   const tcOf = (t: number) => (imp ? timecode(imp.start_frame + Math.round(t * fps), Math.round(fps)) : mmss(t))
   const historyId = historyView
