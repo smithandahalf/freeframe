@@ -101,11 +101,11 @@ describe('Review VFX panel', () => {
     expect(landed()).toBeCloseTo(10 + 0.5 / 24, 9)
   })
 
-  it('a 25 fps copy as long as the cut: running time, ten seconds in', async () => {
+  it('a 25 fps copy as long as the cut: running time, ten seconds in, and says it is assumed', async () => {
     picture(25, 90000, true, 3600 + 10)
     await open()
     expect(landed()).toBeCloseTo(10 + 0.5 / 24, 9)
-    expect(screen.getByTestId('clock-note').textContent).toMatch(/25 fps and the cut 24: placed by running time\./)
+    expect(screen.getByTestId('clock-note').textContent).toMatch(/25 fps and the cut 24: placed by running time, assumed/)
   })
 
   it('a 25 fps copy 4% short: speed-conformed, 9.6 s in', async () => {

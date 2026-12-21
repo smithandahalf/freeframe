@@ -36,10 +36,15 @@ standalone tools use the same rules:
 - **Different bases** (a 25 fps copy of a 24 fps cut): the copy either keeps
   the running time (10 s into the cut is 10 s into the copy) or was
   speed-conformed frame for frame (the copy plays 4% fast).
-  - FreeFrame compares the copy's length with the cut's length up to its
-    last picture cut to tell which.
-  - When the length can't settle it, FreeFrame assumes running time and the
-    tools say so on screen.
+  - FreeFrame uses the copy's length as evidence only when it rules one
+    mapping out. That happens when the copy is clearly too short to hold
+    what comes before the cut (a leader, the picture sync) plus the cut up
+    to its last picture cut, under that mapping.
+  - A copy longer than both proves nothing, because a tail, credits or a
+    slate can make up the 4%. In that case FreeFrame assumes running time
+    and the tools say so on screen.
+  - Review and the standalone tools read the same length from the version's
+    file details.
 - **Timecode origins:** the picture's own start timecode places the cut's
   start within it, so leaders, slates and source offsets are kept.
   - This applies only when the picture's start is within ten minutes of the

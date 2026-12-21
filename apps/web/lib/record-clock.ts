@@ -63,25 +63,57 @@ export type RecordClock = {
 /** Within this much (timecode seconds) the picture's start is the cut's timeline. */
 export const SAME_TIMELINE_S = 600
 
+/** How much shorter than a mapping needs it the picture must be to rule
+ *  that mapping out: 1%, well past rounding, well under the 4% between
+ *  24 and 25. */
+const RULED_OUT = 0.99
+
+type Place = { rate: number; origin: 'file' | 'cut'; originFrames: number }
+
+/** Where the cut sits in the picture under one mapping (rule 3). */
+function place(cut: CutSide, base: SourceBase, mapping: Mapping, cutFps: number, pictureFps: number): Place {
+  const cutBase = timebase(cutFps)
+  const mediaBase = timebase(pictureFps)
+  const rate = mapping === 'elapsed' ? cutFps : pictureFps
+  if (base.hasStart !== false) {
+    // Both starts as timecode seconds (frame counts over their own base).
+    const apart = cut.start_frame / cutBase - base.startFrames / mediaBase
+    if (Math.abs(apart) <= SAME_TIMELINE_S) {
+      const originFrames =
+        mapping === 'same'
+          ? cut.start_frame - base.startFrames // whole frames, the same base
+          : mapping === 'frames'
+            ? // Frame for frame: the gap counted in the picture's frames,
+              // which are cut frames here.
+              (cut.start_frame * mediaBase) / cutBase - base.startFrames
+            : apart * cutFps
+      return { rate, origin: 'file', originFrames }
+    }
+  }
+  return { rate, origin: 'cut', originFrames: 0 }
+}
+
 /**
- * Rule 2 from the evidence: the picture's length against the cut's up to its
- * last picture cut. Played as running time, the picture runs at least
- * (last cut − start) / cut rate; speed-conformed, (last cut − start) /
- * picture rate. A length that only one of them fits decides it.
+ * Rule 2 from the evidence, only where it is conclusive: the picture must be
+ * at least long enough to hold, under a mapping, whatever comes before the
+ * cut (a leader, the picture sync) and the cut up to its last picture cut.
+ * A picture clearly too short for one mapping rules it out; the other is
+ * then established. Longer than both proves nothing (a tail, credits after
+ * the last cut, a slate), so null: running time is assumed, and said so.
  */
-export function mappingFromLengths(cut: CutSide, cutRate: number, pictureRate: number, duration: number | null | undefined): 'elapsed' | 'frames' | null {
+export function mappingFromLengths(cut: CutSide, base: SourceBase, cutFps: number, pictureFps: number): 'elapsed' | 'frames' | null {
   const last = cut.cut_points?.length ? Math.max(...cut.cut_points) : null
+  const duration = base.duration
   if (!duration || duration <= 0 || last === null || last <= cut.start_frame) return null
-  const frames = last - cut.start_frame
-  const elapsed = frames / cutRate
-  const conformed = frames / pictureRate
-  const [shortLen, shortIs, longIs] = elapsed < conformed ? [elapsed, 'elapsed', 'frames'] as const : [conformed, 'frames', 'elapsed'] as const
-  const longLen = Math.max(elapsed, conformed)
-  // Shorter than both: something else is going on; don't guess.
-  if (duration < shortLen * 0.99) return null
-  // Fits the shorter only (a tail after the last cut is short).
-  if (duration < longLen * 0.995) return shortIs
-  return longIs
+  const needs = (m: 'elapsed' | 'frames') => {
+    const p = place(cut, base, m, cutFps, pictureFps)
+    return Math.max(0, frameStart(last - cut.start_frame + p.originFrames + (base.sync ?? 0), p.rate))
+  }
+  const elapsedOut = duration < needs('elapsed') * RULED_OUT
+  const framesOut = duration < needs('frames') * RULED_OUT
+  if (elapsedOut && !framesOut) return 'frames'
+  if (framesOut && !elapsedOut) return 'elapsed'
+  return null
 }
 
 export function recordClock(cut: CutSide, base?: SourceBase | null): RecordClock {
@@ -93,39 +125,16 @@ export function recordClock(cut: CutSide, base?: SourceBase | null): RecordClock
     return { rate: cutFps, mapping: 'same', assumed: false, origin: 'cut', originFrames: 0, cutFps, pictureFps: null }
   }
   const pictureFps = media.num / media.den
-  const mediaBase = timebase(media)
-
   let mapping: Mapping
   let assumed = false
-  if (mediaBase === cutBase) mapping = 'same'
+  if (timebase(media) === cutBase) mapping = 'same'
   else {
-    const found = base.mapping ?? mappingFromLengths(cut, rateOf(cutFps)!.num / rateOf(cutFps)!.den, pictureFps, base.duration)
+    const found = base.mapping ?? mappingFromLengths(cut, base, cutFps, pictureFps)
     mapping = found ?? 'elapsed'
     assumed = !found
   }
-  // Cut frames per second in this picture: the picture's own rate where a
-  // cut frame is a picture frame; the cut's where running time is kept.
-  const rate = mapping === 'elapsed' ? cutFps : pictureFps
-
-  // Rule 3: the picture's start, in cut frames, against the cut's start.
-  let origin: 'file' | 'cut' = 'cut'
-  let originFrames = 0
-  if (base.hasStart !== false) {
-    // Both starts as timecode seconds (frame counts over their own base).
-    const apart = cut.start_frame / cutBase - base.startFrames / mediaBase
-    if (Math.abs(apart) <= SAME_TIMELINE_S) {
-      origin = 'file'
-      originFrames =
-        mapping === 'same'
-          ? cut.start_frame - base.startFrames // whole frames, the same base
-          : mapping === 'frames'
-            ? // Frame for frame: the gap counted in the picture's frames,
-              // which are cut frames here.
-              (cut.start_frame * mediaBase) / cutBase - base.startFrames
-            : apart * cutFps
-    }
-  }
-  return { rate, mapping, assumed, origin, originFrames, cutFps, pictureFps }
+  const p = place(cut, base, mapping, cutFps, pictureFps)
+  return { ...p, mapping, assumed, cutFps, pictureFps }
 }
 
 /** Seconds into the picture where a record frame is (its start). The base's

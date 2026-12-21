@@ -181,6 +181,14 @@ export function useSourceBase(
     (k: string) => api.get<{ start_tc: string | null; fps: number | null }>(k),
     { revalidateOnFocus: false, shouldRetryOnError: false },
   )
+  // Its length, from the version's file details: the same field Review's
+  // panels read (useReviewSourceBase), so both decide running time against
+  // speed-conformed from the same evidence.
+  const { data: versions } = useSWR<{ id: string; files?: { duration_seconds?: number | null }[] }[]>(
+    assetId && versionId ? `/assets/${assetId}/versions` : null,
+    (k: string) => api.get<{ id: string; files?: { duration_seconds?: number | null }[] }[]>(k),
+    { revalidateOnFocus: false, shouldRetryOnError: false },
+  )
   if (!data?.fps || data.fps <= 0) return null
   // The picture's rate and its own start timecode as they are: whether that
   // start is the cut's timeline (a leader before 01:00:00:00 is; a review
@@ -188,7 +196,8 @@ export function useSourceBase(
   // rule as Review's panels.
   void imp
   const parsed = data.start_tc ? parseTimecode(data.start_tc, data.fps) : null
-  return { fps: data.fps, startFrames: parsed?.frames ?? 0, hasStart: !!parsed } satisfies SourceBase
+  const duration = versions?.find((v) => v.id === versionId)?.files?.[0]?.duration_seconds ?? null
+  return { fps: data.fps, startFrames: parsed?.frames ?? 0, hasStart: !!parsed, duration } satisfies SourceBase
 }
 
 /**

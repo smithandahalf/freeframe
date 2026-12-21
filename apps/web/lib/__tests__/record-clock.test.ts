@@ -31,21 +31,47 @@ describe('a 25 fps copy of a 24 fps cut (Codex finding 1)', () => {
     expect(both(TEN, base).back).toBe(TEN)
   })
 
-  it('its length decides: as long as the cut, running time (no note)', () => {
+  it('as long as the cut proves nothing (a tail, credits, a slate could make up 4%): assumed, and said', () => {
     const cut = { ...imp, cut_points: [86400, 90000, 86400 + 24 * 3600] }
     const base = { fps: 25, startFrames: 90000, hasStart: true, duration: 3600 + 20 }
-    expect(recordClock(cut, base)).toMatchObject({ mapping: 'elapsed', assumed: false })
+    expect(mappingFromLengths(cut, base, 24, 25)).toBeNull()
+    expect(recordClock(cut, base)).toMatchObject({ mapping: 'elapsed', assumed: true })
     expect(frameToSeconds(TEN, cut, base)).toBeCloseTo(10, 9)
-    expect(clockNote(recordClock(cut, base), base)).toMatch(/by running time\.$/)
+    expect(clockNote(recordClock(cut, base), base)).toMatch(/assumed/)
   })
 
-  it('4% short: speed-conformed, frame for frame (ten seconds of cut is 9.6 s)', () => {
+  it('too short for running time: speed-conformed is established (ten seconds of cut is 9.6 s)', () => {
     const cut = { ...imp, cut_points: [86400, 86400 + 24 * 3600] }
     const base = { fps: 25, startFrames: 90000, hasStart: true, duration: 3456 + 5 }
-    expect(mappingFromLengths(cut, 24, 25, base.duration)).toBe('frames')
+    expect(mappingFromLengths(cut, base, 24, 25)).toBe('frames')
     expect(recordClock(cut, base)).toMatchObject({ mapping: 'frames', assumed: false })
     expect(frameToSeconds(TEN, cut, base)).toBeCloseTo(9.6, 9)
     expect(recordFrameAt(shotSeconds(TEN, cut, base), cut, base)).toBe(TEN)
+  })
+
+  it('too short for frame for frame: running time is established (a 24 copy of a 25 cut)', () => {
+    const cut25 = { fps: 25, start_frame: 90000, cut_points: [90000, 90000 + 25 * 3600] }
+    const base = { fps: 24, startFrames: 86400, hasStart: true, duration: 3600 + 5 }
+    expect(recordClock(cut25, base)).toMatchObject({ mapping: 'elapsed', assumed: false })
+    expect(clockNote(recordClock(cut25, base), base)).toMatch(/by running time\.$/)
+  })
+
+  it('counts a leader before the cut: a long leader on a running-time copy doesn\'t look speed-conformed', () => {
+    const cut = { ...imp, cut_points: [86400, 86400 + 24 * 3600] }
+    // Ten minutes before 01:00:00:00, then the cut at running time.
+    const leader = { fps: 25, startFrames: 90000 - 600 * 25, hasStart: true, duration: 600 + 3600 + 2 }
+    expect(mappingFromLengths(cut, leader, 24, 25)).toBeNull()
+    // Two minutes of leader, then speed-conformed: too short for running time.
+    const conformed = { fps: 25, startFrames: 90000 - 120 * 25, hasStart: true, duration: 120 + 3456 + 2 }
+    expect(mappingFromLengths(cut, conformed, 24, 25)).toBe('frames')
+    expect(frameToSeconds(86400, cut, conformed)).toBeCloseTo(120, 9)
+  })
+
+  it('counts the picture sync too', () => {
+    const cut = { ...imp, cut_points: [86400, 86400 + 24 * 3600] }
+    // Exactly long enough for speed-conformed with 48 frames of sync.
+    const base = { fps: 25, startFrames: 90000, hasStart: true, sync: 48, duration: 3456 + 48 / 25 }
+    expect(mappingFromLengths(cut, base, 24, 25)).toBe('frames')
   })
 
   it('set by hand where the evidence can\'t decide', () => {
