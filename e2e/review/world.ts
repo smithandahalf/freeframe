@@ -35,7 +35,15 @@ export interface WorldOptions {
   v4Processing?: boolean
   /** The version set as current, if not the newest ready one. */
   pinned?: 'v3' | null
+  /** v3 is a 25 fps copy of the 24 fps cut, speed-conformed frame for frame
+   *  (frame-rate tests): a 100-frame clip, 4.0 s, whose cut runs 100 AAF
+   *  frames from 01:00:00:00, so it's too short to be the cut at running
+   *  time (4.17 s). The AAF says 24, as the server stores it. */
+  conformed25?: boolean
 }
+
+/** The 25 fps frame-numbered clip (e2e/players/fixtures/rate-clips). */
+export const CLIP25 = `${APP}/harness/rate-clips/r25/frames.m3u8`
 
 export function makeWorld(opts: WorldOptions = {}) {
   const user = {
@@ -53,7 +61,8 @@ export function makeWorld(opts: WorldOptions = {}) {
   }
   const version = (n: number, status: string, day: string) => ({
     id: `v${n}`, asset_id: A, version_number: n, processing_status: status, created_by: ME, created_at: iso(day), deleted_at: null,
-    files: [], is_current: false,
+    files: (opts.conformed25 && n === 3 ? [{ fps: 25, duration_seconds: 4.0 }] : []) as { fps: number; duration_seconds: number }[],
+    is_current: false,
   })
   const versions = [
     version(1, 'ready', '02'),
@@ -73,7 +82,10 @@ export function makeWorld(opts: WorldOptions = {}) {
   // ── The cut (c3, v3) ─────────────────────────────────────────────────
   const tcFrames = (f: number) => START + f
   const imp = (version_id: string, version_number: number, file: string) => ({
-    file_name: file, sequence_name: 'NL_104_DC', fps: FPS, start_frame: START, reels: [{ reel: 1, frame: START }],
+    file_name: file, sequence_name: 'NL_104_DC', fps: opts.conformed25 ? 24 : FPS, start_frame: START, reels: [{ reel: 1, frame: START }],
+    ...(opts.conformed25
+      ? { cut_points: [0, 24, 48, 72, 100].map(tcFrames), cut_clips: ['A001C001', 'A001C002', 'A002C001', 'A002C004', 'A003C002'] }
+      : {}),
     tracks: [
       { name: 'V1', kind: 'picture', muted: false, clips: 412, music: false, vfx: true },
       { name: 'A5', kind: 'sound', muted: false, clips: 38, music: true, vfx: false },
@@ -255,7 +267,7 @@ function answer(w: World, method: string, path: string, q: URLSearchParams): unk
     case `/assets/${A}/stream`: {
       const v = versionOf(q.get('version_id')) ?? w.asset.latest_version
       if (v && v.processing_status !== 'ready') return undefined
-      return { url: CLIP, thumbnail_url: null, version_id: v?.id }
+      return { url: w.opts.conformed25 && v?.id === 'v3' ? CLIP25 : CLIP, thumbnail_url: null, version_id: v?.id }
     }
     case `/assets/${A}/verdicts`: return []
     case `/assets/${A}/cue-sheet`: return w.sheet(null, 'v3', 3, 'NL_104_DC_v3.aaf')
@@ -273,7 +285,10 @@ function answer(w: World, method: string, path: string, q: URLSearchParams): unk
     case `/projects/${P}/chat`: return { id: 'ch-nl', name: 'Northern Lights' }
   }
   // Each version's source timecode, as the server reads it from the file.
-  if (/^\/assets\/[^/]+\/versions\/v\d\/timecode$/.test(path)) return { start_tc: '01:00:00:00', fps: FPS, drop_frame: false, sync_offset: 0 }
+  if (/^\/assets\/[^/]+\/versions\/v\d\/timecode$/.test(path)) {
+    const fps = w.opts.conformed25 && path.includes('/v3/') ? 25 : FPS
+    return { start_tc: '01:00:00:00', fps, drop_frame: false, sync_offset: 0 }
+  }
   const tr = /^\/assets\/[^/]+\/versions\/(v\d)\/transcript$/.exec(path)
   if (tr) return w.transcript(tr[1])
   return undefined
