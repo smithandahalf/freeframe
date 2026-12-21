@@ -14,11 +14,12 @@ import { api } from '@/lib/api'
 import { usePanelCut } from '@/lib/panel-cut'
 import { OlderVersionBar } from '@/components/editorial/older-version-bar'
 import { useReviewStore } from '@/stores/review-store'
+import { OpenWorkspaceButton, useReviewTools } from '@/components/review/tools-menu'
 import { frameToSeconds, timecode } from '@/lib/cue-sheet'
 import { shotSeconds, statusStyle, useVfx, type VfxList } from '@/lib/vfx'
 import { ImportAafButton, TrackPicker } from '@/components/editorial/edit-import-controls'
 import { VfxThumb } from '@/components/editorial/vfx-thumb'
-import { NAV_ROW, usePanelNav } from '@/components/review/panel-nav'
+import { ROW_CLASS, rowProps, usePanelNav } from '@/components/review/panel-nav'
 import type { NavItem } from '@/lib/panel-nav'
 import { cn } from '@/lib/utils'
 
@@ -41,7 +42,7 @@ export function VfxPanel({
 }) {
   const { list: liveList, mutate, isLoading } = useVfx(assetId)
   const tcBase = useReviewStore((s) => s.tcBase)
-  const playheadTime = useReviewStore((s) => s.playheadTime)
+  const reviewTools = useReviewTools()
   const seekTo = useReviewStore((s) => s.seekTo)
   const liveImp = liveList?.import ?? null
   // The cut that goes with the version in the viewer (fork).
@@ -68,7 +69,7 @@ export function VfxPanel({
         seek: shotSeconds(s.record_in, imp, tcBase) + (tcBase ? 0 : (imp.frame_offset ?? 0) / f),
       }))
   }, [list, imp, tcBase])
-  const { navKey, mark } = usePanelNav({ items: navItems, frame, listRef })
+  const { mark, selected } = usePanelNav({ items: navItems, frame, listRef })
 
   if ((isLoading && !liveList) || which.mode === 'loading' || (olderId && !olderList)) {
     return <p className="px-4 py-6 text-sm text-text-tertiary">Loading…</p>
@@ -130,12 +131,18 @@ export function VfxPanel({
         <p className="min-w-0 flex-1 truncate text-xs text-text-tertiary">
           {shots.length} shot{shots.length === 1 ? '' : 's'} · {imp.file_name}
         </p>
-        <Link
-          href={`/projects/${projectId}/assets/${assetId}/vfx${older ? `?cut=${older.id}` : ''}`}
-          className="inline-flex items-center gap-1 text-xs text-accent hover:underline"
-        >
-          Full list <ExternalLink className="h-3 w-3" />
-        </Link>
+        {/* The full workspace at this frame, with Back to Review (fork);
+            the plain link where the viewer's tools aren't there. */}
+        {reviewTools ? (
+          <OpenWorkspaceButton tool="vfx" />
+        ) : (
+          <Link
+            href={`/projects/${projectId}/assets/${assetId}/vfx${older ? `?cut=${older.id}` : ''}`}
+            className="inline-flex items-center gap-1 text-xs text-accent hover:underline"
+          >
+            Full list <ExternalLink className="h-3 w-3" />
+          </Link>
+        )}
       </div>
       {older && <OlderVersionBar number={versionNumber ?? older.version_number} liveNumber={liveImp?.version_number} onCurrent={toCurrent} />}
       {canEdit && (
@@ -161,7 +168,6 @@ export function VfxPanel({
           // With the timecode read, its base carries the sync already.
           const go = shotSeconds(s.record_in, imp, tcBase) + (tcBase ? 0 : (imp.frame_offset ?? 0) / fps)
           const b = frameToSeconds(s.record_out, imp, tcBase)
-          const on = playheadTime >= a && playheadTime < b
           const st = statusStyle(s.status)
           return (
             <li key={s.key} data-nav-key={s.key}>
@@ -171,11 +177,9 @@ export function VfxPanel({
                   mark(s.key, go)
                   seekTo(go)
                 }}
-                className={cn(
-                  'flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left transition-colors hover:bg-white/5',
-                  on && 'bg-accent/15 hover:bg-accent/20',
-                  navKey === s.key && NAV_ROW,
-                )}
+                // One row lit (fork): the shot picked, or else the one playing.
+                {...rowProps(selected === s.key)}
+                className={cn(ROW_CLASS, 'flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left')}
               >
                 <VfxThumb assetId={assetId} versionId={versionId} seconds={Math.min(b, a + 0.5)} className="h-9 w-16 shrink-0" />
                 <span className="min-w-0 flex-1">

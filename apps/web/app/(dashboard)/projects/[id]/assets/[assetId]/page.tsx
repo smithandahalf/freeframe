@@ -21,6 +21,8 @@ import { VfxPanel } from '@/components/editorial/vfx-panel'
 import { TranscriptPanel, CaptionsOverlay } from '@/components/review/transcript-panel'
 import { PanelNavProvider, type PanelNav } from '@/components/review/panel-nav'
 import { EDITORIAL_TABS, reviewArrow } from '@/lib/review-keys'
+import type { ToolContext } from '@/lib/review-tools'
+import { ReviewToolsProvider, ToolsMenu, useReviewToolsValue, useToolLists } from '@/components/review/tools-menu'
 import { AssetFieldsEditor } from '@/components/projects/asset-fields-editor'
 import { SeenBy } from '@/components/review/seen-by'
 import { VerdictControls } from '@/components/review/verdict-controls'
@@ -116,7 +118,11 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
   )
   const workerOnline = (q: 'transcoding' | 'transcoding_b') => workerStatus?.[q]?.online
   const [annotationData, setAnnotationData] = useState<Record<string, unknown> | null>(null)
-  const [activeTab, setActiveTab] = useState<'comments' | 'fields' | 'transcript' | 'cues' | 'vfx'>('comments')
+  // Back from an editorial workspace (fork): the panel it was opened from.
+  const [activeTab, setActiveTab] = useState<'comments' | 'fields' | 'transcript' | 'cues' | 'vfx'>(() => {
+    const p = searchParams.get('panel')
+    return p === 'fields' || p === 'transcript' || p === 'cues' || p === 'vfx' ? p : 'comments'
+  })
   // Open on a desktop-width viewport, closed on a phone. A 360px sidebar on a
   // 390px screen left roughly 30px for the video (#331). The share screen has
   // always done this; the project page never did.
@@ -426,6 +432,29 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
     return () => document.removeEventListener('keydown', handleKeyDown)
   }, [prevAsset, nextAsset, searchParams, keyTab])
 
+  // Tools ▾ and the panels' "Open full workspace" (fork): the workspaces for
+  // the asset and version on screen (lib/review-tools), at this frame.
+  const timed = asset?.asset_type === 'video' || asset?.asset_type === 'audio'
+  const { cuts: cutHistory, continuity } = useToolLists(projectId, asset?.id, asset?.asset_type === 'video')
+  const toolCtx = useMemo<ToolContext | null>(
+    () =>
+      asset && currentVersion && timed
+        ? {
+            projectId,
+            assetId: asset.id,
+            assetType: asset.asset_type,
+            versionId: currentVersion.id,
+            versionNumber: currentVersion.version_number,
+            latestVersionId: asset.latest_version?.id ?? null,
+            latestVersionNumber: asset.latest_version?.version_number ?? null,
+            cuts: asset.asset_type === 'video' ? cutHistory : [],
+            continuity: asset.asset_type === 'video' ? (continuity ?? undefined) : { current: null, history: [] },
+          }
+        : null,
+    [asset, currentVersion, timed, projectId, cutHistory, continuity],
+  )
+  const reviewTools = useReviewToolsValue(toolCtx, activeTab)
+
   if (isLoading || !asset) {
     return (
       <div className="flex h-full items-center justify-center">
@@ -695,6 +724,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
         <div className="flex items-center bg-bg-tertiary rounded-lg p-0.5">
           <button
             onClick={() => setActiveTab('comments')}
+            aria-pressed={activeTab === 'comments'}
             className={cn(
               'flex-1 py-1.5 text-[13px] font-medium rounded-md transition-all',
               activeTab === 'comments'
@@ -706,6 +736,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
           </button>
           <button
             onClick={() => setActiveTab('fields')}
+            aria-pressed={activeTab === 'fields'}
             className={cn(
               'flex-1 py-1.5 text-[13px] font-medium rounded-md transition-all',
               activeTab === 'fields'
@@ -718,6 +749,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
           {hasTimeline && (
             <button
               onClick={() => setActiveTab('transcript')}
+              aria-pressed={activeTab === 'transcript'}
               title="↑ ↓ previous / next line · ⌥↑ ↓ previous / next file"
               className={cn(
                 'flex-1 py-1.5 text-[13px] font-medium rounded-md transition-all',
@@ -732,6 +764,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
           {hasTimeline && (
             <button
               onClick={() => setActiveTab('cues')}
+              aria-pressed={activeTab === 'cues'}
               title="↑ ↓ previous / next cue · ⌥↑ ↓ previous / next file"
               className={cn(
                 'flex-1 py-1.5 text-[13px] font-medium rounded-md transition-all',
@@ -746,6 +779,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
           {asset?.asset_type === 'video' && (
             <button
               onClick={() => setActiveTab('vfx')}
+              aria-pressed={activeTab === 'vfx'}
               title="↑ ↓ previous / next shot · ⌥↑ ↓ previous / next file"
               className={cn(
                 'flex-1 py-1.5 text-[13px] font-medium rounded-md transition-all',
@@ -1060,7 +1094,11 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
         ? cuesBody
         : fieldsBody
   // Panels register how ↑ / ↓ step through them (fork).
-  const sidePanel = <PanelNavProvider register={registerPanelNav} media={panelMedia}>{sidePanelBody}</PanelNavProvider>
+  const sidePanel = (
+    <ReviewToolsProvider value={reviewTools}>
+      <PanelNavProvider register={registerPanelNav} media={panelMedia}>{sidePanelBody}</PanelNavProvider>
+    </ReviewToolsProvider>
+  )
 
 
   return (
@@ -1201,6 +1239,7 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
             }}
           />
           {verdictControls}
+          {reviewTools && <ToolsMenu tools={reviewTools} />}
           {asset && canCompare(asset.asset_type, versions) && (
             // Quiet, no outline (fork); into More when the bar is narrow.
             <button

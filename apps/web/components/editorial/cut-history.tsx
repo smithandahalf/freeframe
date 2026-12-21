@@ -10,6 +10,7 @@ import Link from 'next/link'
 import * as Popover from '@radix-ui/react-popover'
 import { useRouter } from 'next/navigation'
 import useSWR, { mutate as globalMutate } from 'swr'
+import { useKeepReview } from '@/components/editorial/keep-review'
 import { ArrowDown, ArrowUp, Check, ChevronDown, History, Trash2 } from 'lucide-react'
 import { api } from '@/lib/api'
 import { Button } from '@/components/ui/button'
@@ -25,12 +26,17 @@ import { cn } from '@/lib/utils'
 export function useLiveCutRedirect(projectId: string, cutId: string | null, page: string) {
   const cuts = useEditHistory(projectId)
   const router = useRouter()
+  const { keep } = useKeepReview()
+  const keepRef = React.useRef(keep)
+  React.useEffect(() => {
+    keepRef.current = keep
+  })
   React.useEffect(() => {
     if (!cutId || !cuts) return
     const c = cuts.find((x) => x.id === cutId)
     if (!c) return
     const newest = cuts.find((x) => x.asset_id === c.asset_id && x.current) ?? cuts.find((x) => x.asset_id === c.asset_id)
-    if (newest?.id === c.id) router.replace(`/projects/${projectId}/assets/${c.asset_id}/${page}`)
+    if (newest?.id === c.id) router.replace(keepRef.current(`/projects/${projectId}/assets/${c.asset_id}/${page}`))
   }, [cutId, cuts, page, projectId, router])
 }
 
@@ -52,6 +58,7 @@ export function CutPicker({
 }) {
   const cuts = useEditHistory(projectId)
   const router = useRouter()
+  const { keep, replace } = useKeepReview()
   const [open, setOpen] = React.useState(false)
   if (!cuts || cuts.length < 2) return null
   const remove = async (c: CutInfo) => {
@@ -59,7 +66,11 @@ export function CutPicker({
     if (!window.confirm(`Take “${l.title}” (${l.detail}) out of the cut history? The video's current lists stay as they are.`)) return
     await api.delete(`/edit-history/${c.id}`).catch(() => {})
     void globalMutate(`/projects/${projectId}/edit-history`)
-    if (selected === c.id) router.push(`/projects/${projectId}/assets/${assetId}/${page}`)
+    if (selected === c.id) {
+      const to = keep(`/projects/${projectId}/assets/${assetId}/${page}`)
+      if (replace) router.replace(to)
+      else router.push(to)
+    }
   }
   // The cut this video's trackers show is "current"; everything else is
   // history. The server says which (fork): the list's order can be set by hand.
@@ -107,7 +118,8 @@ export function CutPicker({
             return (
               <Link
                 key={c.id}
-                href={href(c)}
+                href={keep(href(c))}
+                replace={replace}
                 onClick={() => setOpen(false)}
                 className={cn('flex items-start gap-2 rounded-lg px-2 py-2 hover:bg-white/5', on && 'bg-white/5')}
               >
@@ -197,6 +209,7 @@ export function NewerVideoBanner({ imp, action }: { imp: { newer_video_without_a
 }
 
 export function OlderCutBanner({ cut, currentHref, canEdit = false }: { cut: CutInfo; currentHref: string; canEdit?: boolean }) {
+  const { keep, replace } = useKeepReview()
   const l = cutLabel(cut)
   const [picking, setPicking] = React.useState(false)
   const missing = !cut.version_id
@@ -217,7 +230,7 @@ export function OlderCutBanner({ cut, currentHref, canEdit = false }: { cut: Cut
           // stack, for what newer imports read (effects, titles, the AAF kept).
           <ImportAafButton assetId={cut.asset_id} hasImport versionId={cut.version_id} label="Import this cut's AAF again" onDone={() => {}} />
         )}
-        <Link href={currentHref} className="text-amber-100 underline-offset-2 hover:underline">
+        <Link href={keep(currentHref)} replace={replace} className="text-amber-100 underline-offset-2 hover:underline">
           Back to the current cut
         </Link>
       </div>
@@ -365,6 +378,7 @@ export function ChangesSummary({
   filter: ChangeFilter
   onFilter: (f: ChangeFilter) => void
 }) {
+  const { keep, replace } = useKeepReview()
   if (!changes) return null
   const counts: Partial<Record<ChangeKind, number>> = { new: 0, longer: 0, shorter: 0, 're-edited': 0 }
   let unsure = 0
@@ -415,7 +429,7 @@ export function ChangesSummary({
         )}
         <span className="text-xs text-text-tertiary">· {changes.unchanged} the same</span>
         {listHref && (
-          <Link href={listHref} className="ml-auto text-xs text-accent hover:underline">
+          <Link href={keep(listHref)} replace={replace} className="ml-auto text-xs text-accent hover:underline">
             Picture change list →
           </Link>
         )}
