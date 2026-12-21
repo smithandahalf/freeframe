@@ -65,6 +65,9 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
   // Select mode: a tap on a line selects it instead of seeking (for touch, and
   // for anyone who doesn't reach for ⌘/Shift-click).
   const [selectMode, setSelectMode] = React.useState(false)
+  // Whether the lines selected are a run picked with Shift, ⌘/Ctrl or Select
+  // (shown as picked), not a single line clicked or reached by the keys.
+  const [run, setRun] = React.useState(false)
   const [editing, setEditing] = React.useState<number | null>(null)
   const [draft, setDraft] = React.useState('')
   // The scripts to match against (fork: several, e.g. the first script and a
@@ -185,6 +188,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
   )
   const onLand = React.useCallback((k: string) => {
     const i = Number(k)
+    setRun(false)
     setSelected(new Set([i]))
     setAnchor(i)
   }, [])
@@ -193,7 +197,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
   // or the standalone page's Shift+arrows) shows as picked; otherwise one
   // row, the line picked while the picture is on it or else the line playing,
   // never both.
-  const multi = selectMode || selected.size > 1
+  const multi = selectMode || selected.size > 1 || (run && selected.size > 0)
   const litOne = keyboard ? (selected.size === 1 ? [...selected][0] : active) : picked !== null ? Number(picked) : null
 
   // ↑/↓ from line to line (fork, the transcript's own page): the line lights
@@ -308,6 +312,8 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
   }
 
   function toggleSelect(index: number, shift: boolean) {
+    // A run picked on purpose: it shows as picked, even down to one line.
+    setRun(true)
     setSelected((prev) => {
       const next = new Set(prev)
       if (shift && anchor !== null) {
@@ -784,6 +790,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
                 toggleSelect(s.i, e.shiftKey)
                 return
               }
+              setRun(false)
               setSelected(new Set([s.i]))
               setAnchor(s.i)
               mark(String(s.i), s.start)
@@ -792,6 +799,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
             onDoubleClick={(e) => {
               if (editing === s.i || (e.target as Element).closest('select, textarea, input, button[data-own]')) return
               if (e.metaKey || e.ctrlKey || e.shiftKey || selectMode) return
+              setRun(false)
               setSelected(new Set([s.i]))
               setAnchor(s.i)
               mark(String(s.i), s.start)
