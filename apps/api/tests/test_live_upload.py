@@ -238,3 +238,72 @@ def test_the_lowest_levels_are_never_asked_to_shed():
 def test_severe_congestion_is_everyone_at_once():
     assert up.severe(up.observe(people(4, 5000, bad=4), 0), START)
     assert not up.severe(up.observe(people(4, 3000, bad=2), 0), START)
+
+
+# ── Codex's second review ──────────────────────────────────────────────────
+
+
+def test_a_probe_ends_on_its_own_even_while_someone_struggles():
+    """Three people at 4,500 each, one of them struggling (their own network,
+    not congestion): the allowance must not stand for ten minutes."""
+    s, t = run(up.fresh(START), people(3, 4_500), 0, 62, want=HD_STEP)
+    assert s["probe"] is not None
+    s, t = run(s, people(3, 4_500, bad=1), t, 10 * 60)
+    assert s["probe"] is None and up.budget(s) == START
+
+
+def test_a_probe_has_a_clock_limit_too():
+    s, t = probing()
+    p = dict(s["probe"])
+    p["since"] = t - up.PROBE_HARD_S
+    s = {**s, "probe": p}
+    s, t = run(s, people(5, 2800), t, 2)
+    assert s["probe"] is None
+
+
+def test_stale_traffic_never_proves_capacity():
+    """Codex's case: 56 s of healthy 20,400, then one of two viewers' reports
+    goes 12 s old: the minute isn't completed by the stale one."""
+    s, t = run(up.fresh(START), people(2, 7_000), 0, 62, want=HD_STEP)
+    assert s["probe"] is not None
+    s, t = run(s, people(2, 10_200), t, 56)
+    two = people(2, 10_200)
+    for k in range(2):
+        two[0]["at"] = t
+        two[1]["at"] = t - 12  # stale
+        s = up.step(s, up.observe(two, t), t, START, TOP, None)
+        t += 2
+    assert s["confirmed"] == START
+    # Stale traffic still counts as in use (conservative).
+    obs = up.observe(two, t)
+    assert obs["used"] == 20_400 and obs["used_fresh"] == 10_200
+
+
+def test_a_lowered_maximum_applies_at_once():
+    s = up.fresh(START)
+    s["confirmed"] = 24_000
+    s["why"] = "learned"
+    c = up.clamp(s, START, 21_000)
+    assert up.budget(c) == 21_000
+    # A probe in progress, too; one no higher than confirmed is dropped.
+    s["probe"] = {"to": 26_000, "base_used": 0, "age_s": 0, "min_extra": 1000, "healthy_s": 0, "extra_s": 0, "carried": None, "since": 0}
+    assert up.budget(up.clamp(s, START, 30_000)) == 26_000
+    c = up.clamp(s, START, 21_000)
+    assert c["probe"] is None and up.budget(c) == 21_000
+    # And the next step keeps it there.
+    c = up.step(s, up.observe(people(2, 1000), 0), 0, START, 21_000, None)
+    assert up.budget(c) <= 21_000
+
+
+def test_a_webcam_is_only_shed_for_its_own_rooms_viewers():
+    """Codex's case: a webcam at home in project A; the only viewer outside
+    is in project B. Shedding A's webcam saves nothing."""
+    r = [
+        {"pid": "A", "who": "host", "device": "cam-a", "h": {"lan": True, "cam_profile": "high", "up": 1500}},
+        {"pid": "B", "who": "far", "device": "far-1", "h": {"down": 18_000, "level": 0}},
+    ]
+    pick = up.choose_shed(r, up.observe(r, 0), START, 0, None, {})
+    assert pick["kind"] == "program" and pick["device"] == "far-1"
+    # A viewer outside in A's room makes A's webcam the first to go.
+    r.append({"pid": "A", "who": "guest", "device": "g-1", "h": {"down": 500, "level": 1}})
+    assert up.choose_shed(r, up.observe(r, 0), START, 0, None, {})["device"] == "cam-a"

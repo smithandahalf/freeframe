@@ -164,3 +164,53 @@ export function roomChecks(prev: RoomChecks, poll: PollExtras | null | undefined
 export function roomAllowsUp(checks: RoomChecks, granted: boolean): boolean {
   return checks === 'legacy' || (checks === 'yes' && granted)
 }
+
+/**
+ * The program's playback, as Room Health reports it (fork): measured the
+ * same whether the quality is Auto or picked by hand, since the server
+ * learns the home upload from everyone. Only Auto acts on it.
+ */
+export interface ProgramSample {
+  /** When it was measured (ms). */
+  at: number
+  loss: number
+  strained: boolean
+  /** Playing cleanly this moment (no new freezes, loss under 1%, frames). */
+  clean: boolean
+  /** The freeze count, to tell new freezes next time. */
+  freezes: number
+}
+
+/** Stats older than this say nothing about now (a feed gone quiet). */
+export const STATS_FRESH_MS = 8_000
+
+export function sampleProgram(
+  st: { lossPct: number; videoBufferMs: number; freezes: number; fps: number },
+  prevFreezes: number | null,
+  at: number,
+): ProgramSample {
+  // A freeze count from another feed (a switch) isn't new freezes.
+  const fresh = prevFreezes === null || st.freezes < prevFreezes ? 0 : st.freezes - prevFreezes
+  return {
+    at,
+    loss: st.lossPct,
+    strained: st.lossPct > 3 || st.videoBufferMs > 1200 || fresh > 0,
+    clean: fresh === 0 && st.lossPct < 1 && st.fps > 0,
+    freezes: st.freezes,
+  }
+}
+
+/** The program's part of a health report: loss, strain and steady time,
+ *  only from fresh stats of the feed playing now; nothing otherwise. */
+export function programHealth(
+  last: ProgramSample | null,
+  steadySince: number | null,
+  now: number,
+): Pick<Health, 'loss' | 'strained' | 'steady_s'> {
+  if (!last || now - last.at > STATS_FRESH_MS) return { steady_s: 0 }
+  return {
+    loss: Math.round(last.loss * 10) / 10,
+    strained: last.strained,
+    steady_s: steadySince !== null ? Math.round((now - steadySince) / 1000) : 0,
+  }
+}

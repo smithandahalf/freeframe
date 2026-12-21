@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { describePerson, explainEstimate, extraForUp, kbps, roomAllowsUp, roomChecks, routeOf, type RoomChecks } from '../live-health'
+import { describePerson, explainEstimate, extraForUp, programHealth, sampleProgram, STATS_FRESH_MS, kbps, roomAllowsUp, roomChecks, routeOf, type RoomChecks } from '../live-health'
 import { autoStep, PROGRAM_AUTO, startAuto } from '../live-auto'
 import type { PollExtras } from '../live'
 
@@ -127,5 +127,33 @@ describe('why the room plans with the upload it does', () => {
     expect(explainEstimate({ ...base, rooms: 2, estimate: est('start') })).toMatch(/Shared by 2 live rooms\./)
     // An older server: just the figure.
     expect(explainEstimate(base)).toBe('Planning with 20 Mbps of upload.')
+  })
+})
+
+describe("the program's health is measured whatever the quality", () => {
+  const st = (o: Partial<{ lossPct: number; videoBufferMs: number; freezes: number; fps: number }> = {}) => ({
+    lossPct: 0,
+    videoBufferMs: 200,
+    freezes: 0,
+    fps: 24,
+    ...o,
+  })
+
+  it('reports loss, strain and steady time from fresh stats (HD picked by hand, or Auto alike)', () => {
+    const s = sampleProgram(st({ lossPct: 4.26 }), 0, 10_000)
+    expect(s.strained).toBe(true)
+    expect(programHealth(s, 1_000, 12_000)).toEqual({ loss: 4.3, strained: true, steady_s: 11 })
+  })
+
+  it('new freezes strain it; a count from another feed does not', () => {
+    expect(sampleProgram(st({ freezes: 3 }), 1, 0).strained).toBe(true)
+    expect(sampleProgram(st({ freezes: 0 }), 5, 0).strained).toBe(false)
+    expect(sampleProgram(st({ freezes: 2 }), null, 0).clean).toBe(true)
+  })
+
+  it('stats gone quiet, or none since a switch, report nothing but unsteady', () => {
+    const s = sampleProgram(st({ lossPct: 6 }), 0, 0)
+    expect(programHealth(s, 0, STATS_FRESH_MS + 1)).toEqual({ steady_s: 0 })
+    expect(programHealth(null, null, 5)).toEqual({ steady_s: 0 })
   })
 })

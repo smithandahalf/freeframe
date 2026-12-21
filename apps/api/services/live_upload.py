@@ -42,6 +42,7 @@ PROBE_MAX_OVER = 0.30  # a probe allows at most this much over confirmed
 PROBE_MIN_STEP = 0.10
 CARRY_S = 60  # extra traffic carried cleanly this long (observed) to learn
 PROBE_MAX_S = 180  # observed time a probe waits for the extra to come
+PROBE_HARD_S = 300  # and never longer than this on the clock, whatever happens
 CLEAN_BEFORE_PROBE_S = 60
 BACKOFF_BASE_S = 120
 BACKOFF_MAX_S = 30 * 60
@@ -74,6 +75,24 @@ def upgrade_old(state: dict, start: int) -> dict:
     return state if "confirmed" in state else fresh(start)
 
 
+def clamp(state: dict, start: int, top: int) -> dict:
+    """The saved state within today's settings: a lowered maximum applies at
+    once, to the confirmed figure and to a probe in progress (a probe no
+    higher than confirmed is no probe)."""
+    s = dict(upgrade_old(state, start))
+    if s["confirmed"] > top:
+        s["confirmed"] = top
+        s["why"] = _why_settled(s, start)
+    p = s.get("probe")
+    if p:
+        p = dict(p)
+        p["to"] = min(p["to"], top)
+        s["probe"] = p if p["to"] > s["confirmed"] else None
+        if s["probe"] is None:
+            s["why"] = _why_settled(s, start)
+    return s
+
+
 def budget(state: dict) -> float:
     """What the rooms plan with now: a probe's provisional figure while one
     runs, otherwise the confirmed one."""
@@ -87,11 +106,12 @@ def trouble(h: dict) -> bool:
 
 
 def observe(sessions: list[dict], now: float) -> dict:
-    """What the sessions say: {used, people, people_trouble, lan_people,
-    lan_trouble, fresh}. used counts every window outside the home (each
-    one's traffic is real); evidence of trouble is by person, from fresh
-    reports only. Unknown network counts as outside."""
-    used = 0.0
+    """What the sessions say: {used, used_fresh, people, people_trouble,
+    lan_people, lan_trouble, fresh}. used counts every window outside the
+    home, stale reports too (conservative: for what's in use); used_fresh
+    and the evidence of trouble come from fresh reports only (for what's
+    proven), trouble by person. Unknown network counts as outside."""
+    used = used_fresh = 0.0
     out_people: dict = {}
     lan_people: dict = {}
     any_fresh = False
@@ -104,11 +124,15 @@ def observe(sessions: list[dict], now: float) -> dict:
             if is_fresh:
                 lan_people[who] = lan_people.get(who, False) or trouble(h)
             continue
-        used += float(h.get("down", 0) or 0)
+        down = float(h.get("down", 0) or 0)
+        used += down
         if is_fresh:
+            used_fresh += down
             out_people[who] = out_people.get(who, False) or trouble(h)
     return {
         "used": used,
+        # Only fresh reports prove anything: learning uses this, never used.
+        "used_fresh": used_fresh,
         "people": len(out_people),
         "people_trouble": sum(out_people.values()),
         "lan_people": len(lan_people),
@@ -172,9 +196,7 @@ def _round_up(k: float) -> int:
 def step(state: dict, obs: dict, now: float, start: int, top: int, want_kbps: float | None) -> dict:
     """The next state, from one observation. want_kbps: the cost of an
     upgrade refused for room lately (None: none)."""
-    s = dict(upgrade_old(state, start))
-    if s.get("probe"):
-        s["probe"] = dict(s["probe"])
+    s = clamp(state, start, top)
     last = s.get("last_at")
     gap = last is None or now - last > GAP_S
     dt = 0.0 if gap else max(0.0, now - last)
@@ -196,9 +218,18 @@ def step(state: dict, obs: dict, now: float, start: int, top: int, want_kbps: fl
     conf = float(s["confirmed"])
     p = s.get("probe")
     if p:
+        # Its expiry runs on every observation, healthy or not, and on the
+        # clock: an allowance never outlives its probe.
+        p["age_s"] = p.get("age_s", 0.0) + dt
         extra_in_flight = obs["used"] >= p["base_used"] + p["min_extra"] / 2
         if congested(obs, conf) or (obs["people_trouble"] and extra_in_flight):
             _fail(s, now)
+            return s
+        if p["age_s"] >= PROBE_MAX_S or now - p.get("since", now) >= PROBE_HARD_S:
+            # The extra never came (or never cleanly): nothing learned; don't
+            # ask again at once.
+            _lapse(s, start)
+            s["hold_until"] = now + BACKOFF_BASE_S
             return s
         if obs["people_trouble"]:
             # Trouble, but not the probe's doing: its count starts again.
@@ -207,9 +238,11 @@ def step(state: dict, obs: dict, now: float, start: int, top: int, want_kbps: fl
             p["carried"] = None
             return s
         p["healthy_s"] += dt
-        if obs["used"] >= p["base_used"] + p["min_extra"]:
+        # Proven only by fresh reports: stale traffic counts against the
+        # upload, never as having been carried.
+        if obs["used_fresh"] >= p["base_used"] + p["min_extra"]:
             p["extra_s"] += dt
-            p["carried"] = obs["used"] if p["carried"] is None else min(p["carried"], obs["used"])
+            p["carried"] = obs["used_fresh"] if p["carried"] is None else min(p["carried"], obs["used_fresh"])
         else:
             p["extra_s"] = 0.0
             p["carried"] = None
@@ -222,10 +255,6 @@ def step(state: dict, obs: dict, now: float, start: int, top: int, want_kbps: fl
                 s["backoff_s"] = max(BACKOFF_BASE_S, s["backoff_s"] / 2)
             s["why"] = _why_settled(s, start)
             return s
-        if p["healthy_s"] >= PROBE_MAX_S:
-            # The extra never came: nothing learned; don't ask again at once.
-            _lapse(s, start)
-            s["hold_until"] = now + BACKOFF_BASE_S
         return s
 
     if congested(obs, conf):
@@ -270,6 +299,7 @@ def step(state: dict, obs: dict, now: float, start: int, top: int, want_kbps: fl
             s["probe"] = {
                 "to": to,
                 "base_used": obs["used"],
+                "age_s": 0.0,
                 "min_extra": max(1_000.0, 0.05 * conf),
                 "healthy_s": 0.0,
                 "extra_s": 0.0,
@@ -303,7 +333,13 @@ def choose_shed(sessions: list[dict], obs: dict, kbps: float, now: float, prev: 
             continue
         if now - recent.get(s["device"], -1e9) < SHED_REPEAT_S:
             continue
-        watchers = sum(1 for o in outside if o.get("who") != s.get("who") and not (o.get("h") or {}).get("cams_off"))
+        # Only those who can watch it: outside the home, in the sender's own
+        # room, not the sender, cameras not turned off.
+        watchers = sum(
+            1
+            for o in outside
+            if o.get("pid") == s.get("pid") and o.get("who") != s.get("who") and not (o.get("h") or {}).get("cams_off")
+        )
         if watchers:
             cams.append((float(h["up"]) * watchers, s))
     if cams:

@@ -594,7 +594,8 @@ def _estimate(home: list[dict]) -> dict:
             want = r.get(UPLOAD_WANTED_KEY)
             state = live_upload.step(state, obs, now, start, top, float(want) if want else None)
             r.set(UPLOAD_KEY, json.dumps(state), ex=7 * 86400)
-        state = live_upload.upgrade_old(state, start)
+        # Today's settings apply at once (a lowered maximum, too).
+        state = live_upload.clamp(state, start, top)
     except Exception:
         return {**base, "kbps": start, "why": "start", "manual": False}
     return {**base, "kbps": int(live_upload.budget(state)), "why": state.get("why", "start"), "manual": False}

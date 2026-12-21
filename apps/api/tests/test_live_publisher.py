@@ -505,3 +505,22 @@ def test_a_fixed_figure_wins_and_clearing_it_returns_to_the_estimate(r):
     assert room["budget_kbps"] == 28_000 and room["estimate"]["why"] == "manual"
     r.delete(live.UPLOAD_OVERRIDE_KEY)
     assert live._room_upload(PID, [])["budget_kbps"] == 20_000
+
+
+def test_a_lowered_maximum_applies_to_the_saved_estimate_at_once(r):
+    from apps.api.services import live_upload
+
+    saved = live_upload.fresh(20_000)
+    saved.update(confirmed=24_000, why="learned")
+    r.set(live.UPLOAD_KEY, json.dumps(saved))
+    with patch.object(live.settings, "live_upload_max_kbps", 21_000):
+        assert live._room_upload(PID, [])["budget_kbps"] == 21_000
+
+
+def test_a_webcam_in_one_room_is_not_shed_for_another_rooms_viewer(r):
+    other = uuid.uuid4()
+    session(r, "host", "device-cccccccc", lan=True, cam_profile="high", up=1500)
+    live._record_health(other, "far", "device-ffffffff", {"down": 18_000, "level": 0})
+    live._room_upload(PID, live._sessions(PID))
+    assert live._shed_for("device-cccccccc") is None
+    assert live._shed_for("device-ffffffff")["kind"] == "program"

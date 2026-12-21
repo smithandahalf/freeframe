@@ -46,7 +46,7 @@ import {
 } from "@/lib/live-camera";
 import { CameraController, replaceMic } from "@/lib/live-camera-control";
 import { autoActivated, autoExpire, autoInterrupted, autoShed, autoStep, autoWantsUp, CAMERA_AUTO, PROGRAM_AUTO, startAuto, type AutoState } from "@/lib/live-auto";
-import { describePerson, explainEstimate, extraForUp, kbps, LEVEL_NAME, roomAllowsUp, roomChecks, routeOf, type Health, type RoomChecks } from "@/lib/live-health";
+import { describePerson, explainEstimate, extraForUp, kbps, LEVEL_NAME, programHealth, roomAllowsUp, roomChecks, routeOf, sampleProgram, type Health, type ProgramSample, type RoomChecks } from "@/lib/live-health";
 import { CAMERA_FLOW, flowStep, PROGRAM_FLOW, startFlow, STALL_REASON, type FlowSample } from "@/lib/live-watchdog";
 import { bufferCounters, intervalBufferMs, type BufferCounters } from "@/lib/live-stats";
 import { steadyNow } from "@/lib/live-steady";
@@ -780,8 +780,8 @@ export function LiveRoomView({
   const pollRef = React.useRef(poll);
   // A go-ahead for one ask only: its kind and level, for 25 s, used once.
   const grant = React.useRef<{ kind: "program" | "camera"; level: number; until: number } | null>(null);
-  const lastLoss = React.useRef<number | null>(null);
-  const lastStrained = React.useRef(false);
+  // The program's latest playback numbers (lib/live-health sampleProgram).
+  const lastSample = React.useRef<ProgramSample | null>(null);
   const shedDone = React.useRef<number | null>(null);
   const steadySince = React.useRef<number | null>(null);
   const upgradeNow = poll?.upgrade;
@@ -851,10 +851,6 @@ export function LiveRoomView({
     return () => clearTimeout(t);
   }, [pendingSince]);
   const freezesRef = React.useRef<number | null>(null);
-  // A new feed: its freeze count starts over.
-  React.useEffect(() => {
-    freezesRef.current = null;
-  }, [autoLevel]);
   // A project member may set my feed (people list, "Feeds"): a fixed quality
   // and/or going through Cloudflare's relay. Their setting wins while it lasts.
   const mySet = people.find((p) => p.id === selfId)?.set ?? null;
@@ -862,25 +858,30 @@ export function LiveRoomView({
   const relayed = !!mySet?.relay;
   const effectiveQuality: Quality = hostQuality ?? quality;
   const level = effectiveQuality === "auto" ? autoLevel : LEVELS.indexOf(effectiveQuality);
+  // A new feed (Auto's step or one picked by hand): its numbers start over.
+  React.useEffect(() => {
+    freezesRef.current = null;
+    lastSample.current = null;
+    steadySince.current = null;
+  }, [level]);
   const programSuffix = SUFFIX[level];
   const onProgramStats = React.useCallback(
     (st: LiveStats) => {
+      // Measured whatever the quality (Room Health learns the home upload
+      // from everyone); only Auto acts on it below.
+      const at = Date.now();
+      const sample = sampleProgram(st, freezesRef.current, at);
+      freezesRef.current = sample.freezes;
+      lastSample.current = sample;
+      // How long the program has played steadily (Room Health: the server
+      // trusts an HD bitrate only from a steady viewer).
+      steadySince.current = sample.clean ? (steadySince.current ?? at) : null;
       if (effectiveQuality !== "auto") return;
-      // A freeze count from another feed (a switch) isn't new freezes.
-      const newFreezes = freezesRef.current === null || st.freezes < freezesRef.current ? 0 : st.freezes - freezesRef.current;
-      freezesRef.current = st.freezes;
+      const strained = sample.strained;
       // Over the home upload (Room Health): the program sheds too, after the
       // webcams; only for viewers whose program crosses the home upload.
       const room = pollRef.current?.room;
       const squeezed = (room?.squeeze ?? 0) >= 2 && selfRef.current.health?.lan !== true;
-      const strained = st.lossPct > 3 || st.videoBufferMs > 1200 || newFreezes > 0;
-      lastStrained.current = strained;
-      lastLoss.current = st.lossPct;
-      // How long the program has played steadily (Room Health: the server
-      // trusts an HD bitrate only from a steady viewer).
-      const clean = newFreezes === 0 && st.lossPct < 1 && st.fps > 0;
-      steadySince.current = clean ? (steadySince.current ?? Date.now()) : null;
-      const at = Date.now();
       // Up only on the room's say-so (Room Health): one person at a time,
       // and only with room under the home upload. A server known to be
       // older leaves it to Auto alone; until the server has answered, the
@@ -1579,18 +1580,14 @@ export function LiveRoomView({
       if (haveDown) health.down = down;
       if (haveUp) health.up = up;
       if (ctx.level !== null) health.level = ctx.level;
-      if (lastLoss.current !== null && ctx.level !== null) health.loss = Math.round(lastLoss.current * 10) / 10;
+      if (ctx.level !== null) Object.assign(health, programHealth(lastSample.current, steadySince.current, Date.now()));
       const r = route as ReturnType<typeof routeOf> | null;
       if (r?.lan !== null && r?.lan !== undefined) health.lan = r.lan;
       if (r?.relay !== null && r?.relay !== undefined) health.relay = r.relay;
       if (r?.rtt !== null && r?.rtt !== undefined) health.rtt = r.rtt;
       if (ctx.camProfile) health.cam_profile = ctx.camProfile;
-      if (programKbps !== null && ctx.level !== null) {
-        health.program_kbps = programKbps;
-        health.steady_s = steadySince.current ? Math.round((Date.now() - steadySince.current) / 1000) : 0;
-      }
+      if (programKbps !== null && ctx.level !== null) health.program_kbps = programKbps;
       health.cams_off = ctx.camsOff;
-      if (ctx.level !== null) health.strained = lastStrained.current;
       if (ctx.want) health.wants = ctx.want.kind;
       selfRef.current = { ...selfRef.current, health, want: ctx.want };
       onSelfStateRef.current?.(selfRef.current);
