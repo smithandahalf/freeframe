@@ -3,7 +3,8 @@
 import { BackToPlayhead } from '@/components/editorial/back-to-playhead'
 import { useFollowPlayhead } from '@/lib/playhead'
 import { revealIn, useHandsOn } from '@/lib/scroll-follow'
-import { usePanelNav } from '@/components/review/panel-nav'
+import { ROW_CLASS, rowProps, usePanelNav } from '@/components/review/panel-nav'
+import { OpenWorkspaceButton } from '@/components/review/tools-menu'
 import type { NavItem } from '@/lib/panel-nav'
 import * as React from 'react'
 import * as Popover from '@radix-ui/react-popover'
@@ -67,6 +68,9 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
   // Select mode: a tap on a line selects it instead of seeking (for touch, and
   // for anyone who doesn't reach for ⌘/Shift-click).
   const [selectMode, setSelectMode] = React.useState(false)
+  // Whether the lines selected are a run picked with Shift, ⌘/Ctrl or Select
+  // (shown as picked), not a single line clicked or reached by the keys.
+  const [run, setRun] = React.useState(false)
   const [editing, setEditing] = React.useState<number | null>(null)
   const [draft, setDraft] = React.useState('')
   // The scripts to match against (fork: several, e.g. the first script and a
@@ -187,12 +191,19 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
   )
   const onLand = React.useCallback((k: string) => {
     const i = Number(k)
+    setRun(false)
     setSelected(new Set([i]))
     setAnchor(i)
   }, [])
   // A frame at this version's own rate: the edge tolerance between lines.
   const fps = useMediaFps()
-  const { mark } = usePanelNav({ items: navItems, frame: frameDuration(fps), listRef, onLand })
+  const { mark, selected: picked } = usePanelNav({ items: navItems, frame: frameDuration(fps), listRef, onLand })
+  // The rows lit (fork): a run picked on purpose (Select, Shift or ⌘-click,
+  // or the standalone page's Shift+arrows) shows as picked; otherwise one
+  // row, the line picked while the picture is on it or else the line playing,
+  // never both.
+  const multi = selectMode || selected.size > 1 || (run && selected.size > 0)
+  const litOne = keyboard ? (selected.size === 1 ? [...selected][0] : active) : picked !== null ? Number(picked) : null
 
   // ↑/↓ from line to line (fork, the transcript's own page): the line lights
   // up and the picture goes there; with Shift the lit run grows. The latest
@@ -306,6 +317,8 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
   }
 
   function toggleSelect(index: number, shift: boolean) {
+    // A run picked on purpose: it shows as picked, even down to one line.
+    setRun(true)
     setSelected((prev) => {
       const next = new Set(prev)
       if (shift && anchor !== null) {
@@ -508,6 +521,8 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
             {speakerFilter && !tools ? <span className="h-1.5 w-1.5 rounded-full bg-accent" aria-label="A speaker filter is on" /> : null}
             <ChevronDown className={cn('h-3.5 w-3.5 transition-transform', tools && 'rotate-180')} />
           </button>
+          {/* The full Transcript workspace at this frame (fork; the viewer only). */}
+          {!keyboard && <OpenWorkspaceButton tool="transcript" />}
         </div>
         {partial && (
           <div className="space-y-1">
@@ -764,17 +779,9 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
             key={s.i}
             data-seg={s.i}
             data-nav-key={s.i}
-            className={cn(
-              'group/line relative rounded-md transition-colors',
-              // The line playing: a light lift. (bg-accent/15 drew nothing: the
-              // accent is a CSS variable, which Tailwind 3 can't fade.)
-              s.i === active ? 'bg-white/[0.07] text-text-primary' : 'text-text-secondary hover:bg-bg-hover',
-              // Selected: the row lit, with a slim bar at the left edge,
-              // Finder-style, in place of a column of checkboxes.
-              selected.has(s.i) &&
-                '!bg-accent-muted text-text-primary before:absolute before:left-0 before:top-1 before:bottom-1 before:w-[3px] before:rounded-full before:bg-accent',
-              'overflow-hidden',
-            )}
+            // Lit edge to edge (the viewer's shared row look), nothing else.
+            {...rowProps(multi ? selected.has(s.i) : s.i === litOne)}
+            className={cn(ROW_CLASS, 'group/line relative rounded-md text-text-secondary overflow-hidden')}
             onTouchStart={(e) => onLineTouchStart(s.i, e)}
             onTouchMove={onLineTouchMove}
             onTouchEnd={onLineTouchEnd}
@@ -790,6 +797,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
                 toggleSelect(s.i, e.shiftKey)
                 return
               }
+              setRun(false)
               setSelected(new Set([s.i]))
               setAnchor(s.i)
               mark(String(s.i), s.start)
@@ -798,6 +806,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
             onDoubleClick={(e) => {
               if (editing === s.i || (e.target as Element).closest('select, textarea, input, button[data-own]')) return
               if (e.metaKey || e.ctrlKey || e.shiftKey || selectMode) return
+              setRun(false)
               setSelected(new Set([s.i]))
               setAnchor(s.i)
               mark(String(s.i), s.start)

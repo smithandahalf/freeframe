@@ -14,6 +14,7 @@ import { CutBadge } from '@/components/editorial/cut-badge'
 import Link from 'next/link'
 import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
 import { useSearchParams } from 'next/navigation'
+import { useKeepReview } from '@/components/editorial/keep-review'
 import useSWR from 'swr'
 import * as Popover from '@radix-ui/react-popover'
 import { Check, Clapperboard, Columns3, Copy, Download, Eye, EyeOff, FileUp, Film, GitCompareArrows, Play, Plus, Printer, ScanLine, Scissors, Share2, Tag, Trash2 } from 'lucide-react'
@@ -88,6 +89,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
   const { data: members } = useSWR<Member[]>(`/projects/${projectId}/members`, (k: string) => api.get<Member[]>(k))
   const role = effectiveProjectRole(members?.find((m) => m.user_id === user?.id)?.role, isSuperAdmin) ?? 'viewer'
   const cutId = useSearchParams().get('cut')
+  const { keep: keepRev, replace: revReplace } = useKeepReview()
   useLiveCutRedirect(projectId, cutId, 'vfx')
   const canEdit = (role === 'owner' || role === 'editor') && !cutId
   const { list: currentList, mutate, isLoading: loadingCurrent } = useVfx(assetId)
@@ -553,7 +555,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
                   <Clapperboard className="mr-1.5 h-3.5 w-3.5" /> Deliveries
                   {deliveries?.deliveries.some((d) => !d.shot_id) && <span className="ml-1.5 h-1.5 w-1.5 rounded-full bg-amber-400" />}
                 </Button>
-                <Link href={`/projects/${projectId}/assets/${assetId}/changes`} className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-bg-secondary px-3 text-sm text-text-primary hover:bg-bg-hover">
+                <Link href={keepRev(`/projects/${projectId}/assets/${assetId}/changes`)} replace={revReplace} className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-bg-secondary px-3 text-sm text-text-primary hover:bg-bg-hover">
                   <GitCompareArrows className="h-3.5 w-3.5" /> Picture changes
                 </Link>
               </>
@@ -620,7 +622,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
               onFound={() => void (cutId ? mutateOlder() : mutate())}
             />
             <span className="mx-1.5 text-xs text-text-tertiary print:hidden">·</span>
-            <Link href={`/projects/${projectId}/assets/${assetId}/sync${cutId ? `?cut=${cutId}` : ''}`} className="text-xs text-accent hover:underline print:hidden">
+            <Link href={keepRev(`/projects/${projectId}/assets/${assetId}/sync${cutId ? `?cut=${cutId}` : ''}`)} replace={revReplace} className="text-xs text-accent hover:underline print:hidden">
               Cut list
             </Link>
             {!cutId && (

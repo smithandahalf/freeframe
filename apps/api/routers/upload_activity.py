@@ -27,9 +27,9 @@ from ..services.permissions import accessible_asset_clause, require_asset_access
 
 router = APIRouter(tags=["upload-activity"])
 
-#: How long a progress report is kept (a window that stops reporting has
-#: gone: its upload reads as stalled well before this).
-KEEP = 600
+#: How long a progress report is kept (fork: six hours, so a sender that went
+#: quiet still shows when it was last heard from, and how far it had got).
+KEEP = 6 * 3600
 #: No report for this long: the sending window has stopped (closed, asleep).
 STALLED_AFTER = 45
 
@@ -57,11 +57,28 @@ def record_processing(version_id, percent: int, stage: Optional[str] = None) -> 
         pass
 
 
+#: Reports keep arriving but no byte has moved for this long: the sender is
+#: there and the transfer isn't moving (fork).
+NOT_MOVING_AFTER = 60
+
+#: What the sending window says it is doing (fork).
+SENDER_STATES = {"sending", "waiting", "finalizing", "retrying"}
+
+
 class Progress(BaseModel):
     percent: float = Field(ge=0, le=100)
     #: Bytes a second, as the sending window measures it.
     speed: Optional[float] = Field(default=None, ge=0)
     bytes_total: Optional[int] = Field(default=None, ge=0)
+    # Fork, all optional (older windows send none of them):
+    #: Bytes the storage has taken so far.
+    bytes_sent: Optional[int] = Field(default=None, ge=0)
+    #: sending | waiting (for its turn) | finalizing | retrying (stopped by the network, trying again).
+    state: Optional[str] = Field(default=None, max_length=16)
+    #: Seconds since the last byte moved, by the sender's own clock (so no clock skew).
+    quiet_s: Optional[float] = Field(default=None, ge=0)
+    #: The sender's computer is going to sleep now (the Mac app said so).
+    asleep: Optional[bool] = None
 
 
 @router.post("/upload/{version_id}/progress", status_code=204)
@@ -74,14 +91,54 @@ def report_progress(version_id: uuid.UUID, body: Progress, db: Session = Depends
     if asset is None:
         raise HTTPException(status_code=404, detail="Asset not found")
     require_asset_access(db, asset, current_user)
+    now = time.time()
     try:
         _redis().set(upload_key(version_id), json.dumps({
             "percent": round(float(body.percent), 1), "speed": body.speed, "bytes_total": body.bytes_total,
-            "by": str(current_user.id), "by_name": current_user.name or current_user.email, "at": time.time(),
+            "by": str(current_user.id), "by_name": current_user.name or current_user.email, "at": now,
+            "bytes_sent": body.bytes_sent,
+            "state": body.state if body.state in SENDER_STATES else None,
+            "progress_at": now - float(body.quiet_s) if body.quiet_s is not None else None,
+            "asleep": bool(body.asleep),
         }), ex=KEEP)
     except Exception:  # noqa: BLE001
         pass
     return None
+
+
+def sender_status(u: dict, now: float) -> dict:
+    """What the sender's last report says, and what can be concluded from
+    when it was made (fork). Only what the evidence shows:
+
+    - ``sender_asleep``: its last report said its computer was going to sleep,
+      and nothing has been heard since;
+    - ``no_reports``: nothing heard for a while, cause unknown (closed,
+      asleep without saying, or unreachable);
+    - ``not_moving``: reports keep coming but no byte has moved for a minute;
+    - otherwise the sender's own state (sending, waiting, finalizing,
+      retrying).
+
+    Also bytes sent, the last time a byte moved, and an estimate of the time
+    left from the sender's speed.
+    """
+    at = float(u.get("at") or 0)
+    quiet = now - at > STALLED_AFTER
+    state = u.get("state")
+    progress_at = u.get("progress_at")
+    if quiet:
+        condition = "sender_asleep" if u.get("asleep") else "no_reports"
+    elif state in ("sending", "waiting") and progress_at is not None and now - float(progress_at) > NOT_MOVING_AFTER:
+        condition = "not_moving"
+    else:
+        condition = state or "sending"
+    sent, total, speed = u.get("bytes_sent"), u.get("bytes_total"), u.get("speed")
+    eta = None
+    if condition == "sending" and sent is not None and total and speed and speed > 0:
+        eta = max(0, round((total - sent) / speed))
+    return {
+        "state": state, "condition": condition, "bytes_sent": sent, "eta_s": eta,
+        "last_progress_at": progress_at, "asleep": bool(u.get("asleep")),
+    }
 
 
 @router.get("/projects/{project_id}/uploads/active")
@@ -125,8 +182,11 @@ def active_uploads(project_id: uuid.UUID, db: Session = Depends(get_db), current
             if u:
                 item.update(percent=u.get("percent"), speed=u.get("speed"), bytes_total=u.get("bytes_total"),
                             updated_at=u.get("at"), stalled=now - float(u.get("at") or 0) > STALLED_AFTER)
+                item.update(sender_status(u, now))
             else:
                 item["stalled"] = True  # nobody has said it's moving
+                item["condition"] = "no_reports"
+                item["state"] = None
         elif t:
             item.update(percent=t.get("percent"), stage=t.get("stage"), updated_at=t.get("at"))
         out.append(item)

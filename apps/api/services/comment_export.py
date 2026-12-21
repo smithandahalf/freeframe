@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import csv
 import io
+import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Optional
 from xml.etree import ElementTree as ET
@@ -33,23 +34,79 @@ FPS_TABLE: list[FpsSpec] = [
     FpsSpec(25.0, 1, 25, 25, False, False),
     FpsSpec(30000 / 1001, 1001, 30000, 30, True, True),    # 29.97 DF
     FpsSpec(30.0, 1, 30, 30, False, False),
+    FpsSpec(48000 / 1001, 1001, 48000, 48, True, False),  # 47.952
     FpsSpec(48.0, 1, 48, 48, False, False),
     FpsSpec(50.0, 1, 50, 50, False, False),
     FpsSpec(60000 / 1001, 1001, 60000, 60, True, True),    # 59.94 DF
     FpsSpec(60.0, 1, 60, 60, False, False),
+    FpsSpec(100.0, 1, 100, 100, False, False),
+    FpsSpec(120000 / 1001, 1001, 120000, 120, True, False),  # 119.88
+    FpsSpec(120.0, 1, 120, 120, False, False),
 ]
 
 
-def snap_fps(fps: float) -> Optional[FpsSpec]:
-    """Snap a probed/user rate to the nearest supported spec (2% tolerance)."""
+def snap_fps(fps: float, drop_frame: Optional[bool] = None) -> Optional[FpsSpec]:
+    """Snap a probed/user rate to the nearest supported spec (2% tolerance;
+    the nearest wins, so 24 and 23.976 never swap).
+
+    29.97 and 59.94 come back drop-frame unless `drop_frame` is False (fork):
+    non-drop-frame material (its timecode written with ':') keeps every
+    frame number. `drop_frame` has no effect at other rates."""
     best = min(FPS_TABLE, key=lambda s: abs(s.fps - fps))
     if abs(best.fps - fps) > 0.02 * best.fps:
         return None
+    if drop_frame is False and best.drop_frame:
+        return replace(best, drop_frame=False)
     return best
 
 
+def drop_label_is_valid(tc: str, spec: FpsSpec) -> bool:
+    """False for drop-frame labels that don't exist (fork): ;00–;01 (;00–;03
+    at 59.94) at the start of a minute, except every tenth minute."""
+    parts = re.split(r"[:;]", tc)
+    if len(parts) != 4 or ";" not in tc or not spec.drop_frame:
+        return True
+    _hh, mm, ss, ff = (int(p) for p in parts)
+    drop = 2 if spec.timebase == 30 else 4
+    return not (ss == 0 and ff < drop and mm % 10 != 0)
+
+
+# A hair under a frame's start, from float rounding, still counts as that
+# frame (fork): far under a frame (1e-6 of one), far over float error.
+_FRAME_EPS = 1e-6
+
+
+def _frames_exact(seconds: float, spec: FpsSpec) -> float:
+    """Seconds as frames at the exact rate (den/num, not a rounded float)."""
+    return seconds * spec.frame_dur_den / spec.frame_dur_num
+
+
 def seconds_to_frames(seconds: float, spec: FpsSpec) -> int:
-    return round(seconds * spec.fps)
+    """The frame a time is in (fork), as the viewer counts: frame n runs
+    from n/fps up to (n+1)/fps, so a comment left on a paused frame (stored
+    at or near its middle, (n + 0.5)/fps) is frame n. It used to round to
+    the nearest frame boundary, which put every frame-middle comment on the
+    frame after it half the time (24 fps: frame 1 -> 2, 101 -> 102)."""
+    return math.floor(_frames_exact(seconds, spec) + _FRAME_EPS)
+
+
+def end_to_frames(seconds: float, spec: FpsSpec) -> int:
+    """A range's end as an exclusive frame (fork): the frame it is in is
+    included, as the viewer shows the range ending on it; an end exactly on
+    a frame's start (an out point on a boundary) stops before that frame."""
+    f = _frames_exact(seconds, spec)
+    inside = seconds_to_frames(seconds, spec)
+    return inside if abs(f - round(f)) <= _FRAME_EPS else inside + 1
+
+
+def duration_to_frames(seconds: float, spec: FpsSpec) -> int:
+    """A length in whole frames (a timeline's length): to the nearest."""
+    return round(_frames_exact(seconds, spec))
+
+
+def frame_middle_seconds(frame: int, spec: FpsSpec) -> float:
+    """Where frame n shows (fork): its middle, so a seek there is that frame."""
+    return (frame + 0.5) * spec.frame_dur_num / spec.frame_dur_den
 
 
 def frames_to_tc(frames: int, spec: FpsSpec) -> str:
@@ -74,7 +131,8 @@ def frames_to_tc(frames: int, spec: FpsSpec) -> str:
         mm_total, ss = divmod(ss_total, 60)
         hh, mm = divmod(mm_total, 60)
     sep = ";" if spec.drop_frame else ":"
-    return f"{hh:02d}:{mm:02d}:{ss:02d}{sep}{ff:02d}"
+    # From 100 fps, frame numbers have three digits.
+    return f"{hh:02d}:{mm:02d}:{ss:02d}{sep}{ff:0{3 if tb > 99 else 2}d}"
 
 
 def tc_to_frames(tc: str, spec: FpsSpec) -> int:
@@ -153,7 +211,7 @@ def build_markers(rows: list[CommentRow], spec: FpsSpec, include_resolved: bool 
                 authors.append(top.author_name)
             notes.extend(f"— {r.author_name}: {r.body}" for r in replies)
             if top.timecode_end is not None and top.timecode_end > top.timecode_start:
-                durations.append(max(1, seconds_to_frames(top.timecode_end, spec) - frames))
+                durations.append(max(1, end_to_frames(top.timecode_end, spec) - frames))
             else:
                 durations.append(1)
             resolved_flags.append(top.resolved)

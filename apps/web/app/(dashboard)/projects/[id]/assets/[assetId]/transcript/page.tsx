@@ -11,6 +11,7 @@ import { ShareAsLink } from '@/components/editorial/share-as-link'
 import * as React from 'react'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
+import { useKeepReview } from '@/components/editorial/keep-review'
 import useSWR from 'swr'
 import { ArrowLeft, Share2 } from 'lucide-react'
 import { ToolbarMenu } from '@/components/editorial/tracker-toolbar'
@@ -42,6 +43,7 @@ export default function TranscriptPage({ params }: { params: Promise<{ id: strin
   // An older cut (fork, ?cut= from Cut history): its own video's transcript.
   // A transcript belongs to its video, so it's that video's, editable.
   const search = useSearchParams()
+  const { keep: keepRev, replace: revReplace } = useKeepReview()
   const cutId = search.get('cut')
   useLiveCutRedirect(projectId, cutId, 'transcript')
   const cuts = useEditHistory(cutId ? projectId : undefined)
@@ -113,7 +115,7 @@ export default function TranscriptPage({ params }: { params: Promise<{ id: strin
             <span className="min-w-0 flex-1">
               The transcript of {cutLabel(cut).title}{cut.version_number ? ` (v${cut.version_number})` : ''}, an older cut. It belongs to that video, so changes here are kept with it.
             </span>
-            <Link href={`/projects/${projectId}/assets/${assetId}/transcript`} className="shrink-0 font-medium text-amber-100 hover:underline">
+            <Link href={keepRev(`/projects/${projectId}/assets/${assetId}/transcript`)} replace={revReplace} className="shrink-0 font-medium text-amber-100 hover:underline">
               Go to current
             </Link>
           </div>

@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { stepFrames } from "@/lib/frame-rate";
+import { CLEAR_CORNER } from "@/lib/dock-state";
 import { renderedMediaBox } from "@/lib/media-frame";
 import { api } from "@/lib/api";
 import { useReviewStore, type TimeFormat } from "@/stores/review-store";
@@ -706,7 +707,9 @@ export function VideoPlayer({
           // than growing the row.
           compact ? "min-h-12 gap-1 px-3" : "h-12 px-4",
         )}
-        style={compact ? { paddingBottom: "env(safe-area-inset-bottom)" } : undefined}
+        // Its right end stops short of the corner Chat/Sounds buttons when a
+        // page says they are there (--ff-corner-w, the Review page).
+        style={compact ? { paddingBottom: "env(safe-area-inset-bottom)" } : isFullscreen ? undefined : CLEAR_CORNER}
       >
         {/* Left: Play, Loop, Speed, Volume */}
         <div className="flex items-center gap-2">

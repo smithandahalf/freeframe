@@ -16,9 +16,10 @@ import { OlderVersionBar } from '@/components/editorial/older-version-bar'
 import { useReviewStore } from '@/stores/review-store'
 import { useReviewSourceBase } from '@/lib/use-display-time'
 import { clockNote } from '@/lib/record-clock'
+import { OpenWorkspaceButton, useReviewTools } from '@/components/review/tools-menu'
 import { duration, frameToSeconds, recordClock, timecode, useCueSheet, type CueSheet } from '@/lib/cue-sheet'
 import { frameDuration } from '@/lib/frame-rate'
-import { NAV_ROW, usePanelNav } from '@/components/review/panel-nav'
+import { ROW_CLASS, rowProps, usePanelNav } from '@/components/review/panel-nav'
 import type { NavItem } from '@/lib/panel-nav'
 import { ImportAafButton, TrackPicker } from '@/components/editorial/edit-import-controls'
 import { cn } from '@/lib/utils'
@@ -43,7 +44,7 @@ export function CuePanel({
   const { sheet: liveSheet, mutate, isLoading } = useCueSheet(assetId)
   // The picture side (rate, own timecode, sync, length): lib/record-clock.
   const tcBase = useReviewSourceBase()
-  const playheadTime = useReviewStore((s) => s.playheadTime)
+  const reviewTools = useReviewTools()
   const seekTo = useReviewStore((s) => s.seekTo)
   const liveImp = liveSheet?.import ?? null
   // The cut that goes with the version in the viewer (fork).
@@ -68,7 +69,7 @@ export function CuePanel({
         return { key: c.id, start, end: frameToSeconds(c.record_out, imp, tcBase), seek: start + frame / 2 }
       })
   }, [sheet, imp, tcBase, frame])
-  const { navKey, mark } = usePanelNav({ items: navItems, frame, listRef })
+  const { mark, selected } = usePanelNav({ items: navItems, frame, listRef })
 
   if ((isLoading && !liveSheet) || which.mode === 'loading' || (olderId && !olderSheet)) {
     return <p className="px-4 py-6 text-sm text-text-tertiary">Loading…</p>
@@ -120,12 +121,6 @@ export function CuePanel({
   }
 
   const fps = imp.fps || 24
-  const playing = sheet!.cues.filter((c) => {
-    const a = frameToSeconds(c.record_in, imp, tcBase)
-    const b = frameToSeconds(c.record_out, imp, tcBase)
-    return playheadTime >= a && playheadTime < b
-  })
-  const playingIds = new Set(playing.map((c) => c.id))
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -137,12 +132,18 @@ export function CuePanel({
         <p className="min-w-0 flex-1 truncate text-xs text-text-tertiary" title={imp.file_name}>
           {sheet!.cues.filter((c) => !c.hidden).length} cues · {imp.reels.length || 1} reel{imp.reels.length === 1 ? '' : 's'} · {imp.file_name}
         </p>
-        <Link
-          href={`/projects/${projectId}/assets/${assetId}/cue-sheet${older ? `?cut=${older.id}` : ''}`}
-          className="inline-flex items-center gap-1 text-xs text-accent hover:underline"
-        >
-          Full sheet <ExternalLink className="h-3 w-3" />
-        </Link>
+        {/* The full workspace at this frame, with Back to Review (fork);
+            the plain link where the viewer's tools aren't there. */}
+        {reviewTools ? (
+          <OpenWorkspaceButton tool="cue-sheet" />
+        ) : (
+          <Link
+            href={`/projects/${projectId}/assets/${assetId}/cue-sheet${older ? `?cut=${older.id}` : ''}`}
+            className="inline-flex items-center gap-1 text-xs text-accent hover:underline"
+          >
+            Full sheet <ExternalLink className="h-3 w-3" />
+          </Link>
+        )}
       </div>
       {older && <OlderVersionBar number={versionNumber ?? older.version_number} liveNumber={liveImp?.version_number} onCurrent={toCurrent} />}
       {canEdit && (
@@ -167,11 +168,10 @@ export function CuePanel({
                 mark(c.id, t)
                 seekTo(t)
               }}
-              className={cn(
-                'flex w-full items-start gap-3 rounded-lg px-2 py-2 text-left transition-colors hover:bg-white/5',
-                playingIds.has(c.id) && 'bg-accent/15 hover:bg-accent/20',
-                navKey === c.id && NAV_ROW,
-              )}
+              // One row lit (fork): the cue picked, or else the one playing;
+              // overlapping cues never light up together.
+              {...rowProps(selected === c.id)}
+              className={cn(ROW_CLASS, 'flex w-full items-start gap-3 rounded-lg px-2 py-2 text-left')}
             >
               <span className="w-12 shrink-0 font-mono text-xs text-text-tertiary">{c.cue_number}</span>
               <span className="min-w-0 flex-1">

@@ -18,6 +18,7 @@ import { InfoTip } from '@/components/ui/info-tip'
 import { ShareAsLink } from '@/components/editorial/share-as-link'
 import * as React from 'react'
 import Link from 'next/link'
+import { useKeepReview } from '@/components/editorial/keep-review'
 import { useSearchParams } from 'next/navigation'
 import useSWR from 'swr'
 import { ArrowLeft, Download, Maximize2, Share2 } from 'lucide-react'
@@ -55,12 +56,13 @@ const PAGE = 150
 /** Cut list | Opticals (fork): the two views of the Cut list tool. */
 function CutListSwitch({ projectId, assetId, view }: { projectId: string; assetId: string; view: 'cuts' | 'opticals' }) {
   const cut = useSearchParams().get('cut')
+  const { keep, replace } = useKeepReview()
   const href = (v: 'cuts' | 'opticals') => {
     const q = new URLSearchParams()
     if (v === 'opticals') q.set('view', 'opticals')
     if (cut) q.set('cut', cut)
     const s = q.toString()
-    return `/projects/${projectId}/assets/${assetId}/sync${s ? `?${s}` : ''}`
+    return keep(`/projects/${projectId}/assets/${assetId}/sync${s ? `?${s}` : ''}`)
   }
   return (
     <div className="inline-flex rounded-lg border border-border bg-bg-secondary p-0.5" role="tablist" aria-label="Cut list view">
@@ -68,6 +70,7 @@ function CutListSwitch({ projectId, assetId, view }: { projectId: string; assetI
         <Link
           key={v}
           href={href(v)}
+          replace={replace}
           role="tab"
           aria-selected={view === v}
           className={cn(
