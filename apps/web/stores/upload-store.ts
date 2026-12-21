@@ -1946,7 +1946,13 @@ const COMPLETE_RETRY_AFTER_CAP_MS = 30_000
  */
 function stoppedByNetwork(err: unknown): boolean {
   if (err instanceof ApiError) return err.apiMissing === true || err.status >= 500 || err.status === 429 || err.status === 408
-  return err instanceof TypeError || err instanceof PartStalledError || (err instanceof Error && /fail|stall|timeout|network|abort/i.test(err.message) && !(err instanceof UploadAccessGoneError))
+  // A file that changed or moved, access that is gone, a refused part (4xx):
+  // none of these comes right by trying again.
+  if (err instanceof FileUnreadableError || err instanceof UploadAccessGoneError) return false
+  if ((err as PartUploadError | null)?.permanent === true) return false
+  // No answer (TypeError), a stall, or a part storage answered with a 5xx
+  // after every retry.
+  return err instanceof TypeError || err instanceof PartStalledError || (err instanceof Error && /^Part \d+ failed/.test(err.message))
 }
 
 function isTransientCompletionFailure(err: unknown): boolean {
@@ -4578,6 +4584,7 @@ if (typeof window !== 'undefined' && typeof BroadcastChannel !== 'undefined') {
  * run hanging would otherwise hold places in the next test's queue.
  */
 export const __uploadQueueTesting = {
+  stoppedByNetwork,
   /** Whether this tab holds the `File` of a row (fork: kept for auto-resume). */
   holdsFile(id: string): boolean {
     return fileRefs.has(id)
