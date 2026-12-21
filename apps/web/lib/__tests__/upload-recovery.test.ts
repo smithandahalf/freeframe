@@ -24,7 +24,7 @@ describe('one recovery for events that arrive together', () => {
 
   it('never runs twice at once: events during a run make exactly one more run after it', async () => {
     let finish = () => {}
-    const run = vi.fn(() => new Promise<void>((r) => (finish = r)))
+    const run = vi.fn((_reasons: ReadonlySet<string>) => new Promise<void>((r) => (finish = r)))
     const c = createRecoveryCoordinator(run, 100)
     c.request('wake')
     await vi.advanceTimersByTimeAsync(150)
