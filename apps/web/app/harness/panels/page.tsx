@@ -10,10 +10,11 @@
 import * as React from 'react'
 import { notFound } from 'next/navigation'
 import { useVideoPlayer } from '@/hooks/use-video-player'
-import { NAV_ROW, PanelNavProvider, usePanelNav, type PanelNav } from '@/components/review/panel-nav'
+import { PanelNavProvider, ROW_CLASS, rowProps, usePanelNav, type PanelNav } from '@/components/review/panel-nav'
 import { reviewArrow, type ReviewTab } from '@/lib/review-keys'
 import type { NavItem } from '@/lib/panel-nav'
 import { cn } from '@/lib/utils'
+import { useReviewStore } from '@/stores/review-store'
 
 const FPS = 24000 / 1001
 const at = (frame: number) => frame / FPS
@@ -87,12 +88,25 @@ function Cues() {
       CUES.filter((c) => !c.hidden).map((c) => ({ key: c.id, start: at(c.in), end: at(c.out), seek: at(c.in) + 0.5 / FPS })),
     [],
   )
-  const { navKey } = usePanelNav({ items, frame: 1 / FPS, listRef })
+  const { navKey, selected, mark } = usePanelNav({ items, frame: 1 / FPS, listRef })
   return (
     <ul ref={listRef} data-testid="cues" className="h-24 overflow-y-auto">
       {CUES.filter((c) => !c.hidden).map((c) => (
-        <li key={c.id} data-nav-key={c.id} data-on={navKey === c.id ? '1' : undefined} className={cn('py-3', navKey === c.id && NAV_ROW)}>
-          {c.id}
+        <li key={c.id} data-nav-key={c.id} data-on={navKey === c.id ? '1' : undefined}>
+          {/* The viewer's shared row (fork): lit edge to edge, one at a time. */}
+          <button
+            type="button"
+            data-testid={`row-${c.id}`}
+            {...rowProps(selected === c.id)}
+            className={cn(ROW_CLASS, 'block w-full rounded-lg px-2 py-3 text-left text-text-secondary')}
+            onClick={() => {
+              const t = at(c.in) + 0.5 / FPS
+              mark(c.id, t)
+              useReviewStore.getState().seekTo(t)
+            }}
+          >
+            {c.id}
+          </button>
         </li>
       ))}
     </ul>

@@ -302,7 +302,11 @@ export function VideoPlayer({
   const placeKey = rememberPlace ? playheadKey(assetId, currentVersion?.id) : null;
   const startAt = useCallback(() => (restorePlace ? rememberedSeconds(placeKey) : null), [restorePlace, placeKey]);
   const player = useVideoPlayer(streamUrl, { startAt });
-  usePlayheadMemory(player.videoRef, placeKey, STEP_FPS, streamUrl, restorePlace);
+  // The Universal Playhead keeps frames at the picture's own rate (fork):
+  // the source timecode's, once known. A guessed 24 put a 23.976 moment
+  // near a frame's end into the next frame for the editorial tools.
+  const mediaFps = useReviewStore((s) => s.tcBase?.fps) ?? STEP_FPS;
+  usePlayheadMemory(player.videoRef, placeKey, mediaFps, streamUrl, restorePlace);
   // The cut's own timecode (01:00:00:00...), for the time display, the scrub
   // bar and comments (lib/use-display-time). Signed-in viewers only.
   useSourceTimecode(
