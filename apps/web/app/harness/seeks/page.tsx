@@ -17,12 +17,12 @@ export default function SeeksHarness() {
 
 function Harness() {
   const ref = React.useRef<HTMLVideoElement>(null)
-  const [cfg, setCfg] = React.useState<{ clip: string; engine: string; start: number; hole: number | null; fix: boolean } | null>(null)
+  const [cfg, setCfg] = React.useState<{ clip: string; engine: string; start: number; hole: number | null; fix: boolean; prefetch: boolean } | null>(null)
   React.useEffect(() => {
     const t = setTimeout(() => {
       const q = new URLSearchParams(window.location.search)
       setCfg({ clip: q.get('clip') ?? 'rate-clips/r25', engine: q.get('engine') ?? 'hlsjs', start: Number(q.get('start') ?? '0'),
-        hole: q.get('hole') === null ? null : Number(q.get('hole')), fix: q.get('fix') === '1' })
+        hole: q.get('hole') === null ? null : Number(q.get('hole')), fix: q.get('fix') === '1', prefetch: q.get('prefetch') === '1' })
     }, 0)
     return () => clearTimeout(t)
   }, [])
@@ -42,6 +42,7 @@ function Harness() {
       hls.loadSource(src)
       hls.attachMedia(v)
       if (cfg.fix) guardPresentedFrame(v, hls)
+      if (cfg.prefetch) seekWhenBuffered(v, hls)
     }
     v.addEventListener('loadeddata', () => { w.__ready = true }, { once: true })
     return () => hls?.destroy()
@@ -86,4 +87,34 @@ function guardPresentedFrame(v: HTMLVideoElement, hls: Hls) {
     })
   })
   hls.on(Hls.Events.FRAG_BUFFERED, present)
+}
+
+/**
+ * The other candidate (fork, #386): never let the element seek to a time
+ * whose fragment isn't buffered. hls.js loads it first (`startLoad`), and
+ * the element seeks once it is there, so the browser can't settle the seek
+ * on the next buffered keyframe instead. `window.__seek(t)`.
+ */
+function seekWhenBuffered(v: HTMLVideoElement, hls: Hls) {
+  const covered = (t: number) => {
+    for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) <= t + 1e-6 && t < v.buffered.end(i)) return true
+    return false
+  }
+  let want: number | null = null
+  const go = () => {
+    if (want === null || !covered(want)) return
+    const t = want
+    want = null
+    v.currentTime = t
+  }
+  hls.on(Hls.Events.FRAG_BUFFERED, go)
+  ;(window as unknown as { __seek?: (t: number) => void }).__seek = (t: number) => {
+    if (covered(t)) {
+      want = null
+      v.currentTime = t
+      return
+    }
+    want = t
+    hls.startLoad(t)
+  }
 }

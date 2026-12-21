@@ -22,7 +22,7 @@ const CLIPS: Clip[] = [
 const mid = (c: Clip, f: number) => ((f + 0.5) * c.den) / c.num
 
 async function open(page: Page, c: Clip, engine: string, start: number, hole: string) {
-  await page.goto(`/harness/seeks?clip=${c.path}&engine=${engine}&start=${start}${hole === 'fix' ? '&fix=1' : hole === 'default' ? '' : `&hole=${hole}`}`)
+  await page.goto(`/harness/seeks?clip=${c.path}&engine=${engine}&start=${start}${hole === 'fix' ? '&fix=1' : hole === 'prefetch' ? '&prefetch=1' : hole === 'default' ? '' : `&hole=${hole}`}`)
   await expect.poll(() => page.evaluate(() => (window as unknown as { __ready?: boolean }).__ready === true), { timeout: 20_000 }).toBe(true)
   return page.evaluate(() => (window as unknown as { __engine?: string }).__engine)
 }
@@ -39,7 +39,9 @@ async function seekAndRead(page: Page, t: number) {
       : Promise.resolve()
     await new Promise<void>((r) => {
       v.addEventListener('seeked', () => r(), { once: true })
-      v.currentTime = time
+      const seek = (window as unknown as { __seek?: (t: number) => void }).__seek
+      if (seek) seek(time)
+      else v.currentTime = time
     })
     // Wait for a presented frame where the engine reports one (bounded: a
     // paused element may present nothing new if the frame didn't change).
@@ -67,7 +69,7 @@ async function seekAndRead(page: Page, t: number) {
   }, t)
 }
 
-const CASES: [string, string][] = [['native', 'default'], ['hlsjs', 'default'], ['hlsjs', 'fix']]
+const CASES: [string, string][] = [['native', 'default'], ['hlsjs', 'default'], ['hlsjs', 'fix'], ['hlsjs', 'prefetch']]
 for (const c of CLIPS) {
   for (const [engine, hole] of CASES) {
     for (const startFrame of [0, null]) {
