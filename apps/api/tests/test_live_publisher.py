@@ -36,6 +36,9 @@ class FakeRedis:
     def delete(self, key):
         self.kv.pop(key, None)
 
+    def exists(self, key):
+        return int(key in self.kv)
+
     def expire(self, key, seconds):
         return True
 
@@ -312,16 +315,19 @@ def test_no_ask_no_turn(r):
     assert live._ask("camera", 0, 0) is None
 
 
-def test_the_budget_is_the_configured_upload(r):
+def test_the_budget_is_the_rooms_upload_estimate(r):
     # Nobody watching HD yet: HD is charged LIVE_HD_KBPS (8,000) less Data
     # saver's 1,600 = 6,400; 1.2x = 7,680.
     session(r, "u1", "device-11111111", down=20_000)
     s = live._sessions(PID)
     room = live._room_upload(PID, s)
+    assert room["budget_kbps"] == 20_000 and room["estimate"]["why"] == "start"
     assert live._upgrade(PID, "u2", B, ask("program", 0, 4400), False, s, room)["status"] == "wait"  # 17,000 limit
-    with patch.object(live.settings, "live_upload_kbps", 35_000):
-        # 35,000 x 0.85 = 29,750: 20,000 + 7,680 = 27,680 fits.
-        assert live._upgrade(PID, "u2", B, ask("program", 0, 4400), False, s, room)["status"] == "granted"
+    # A host fixes it at 35,000: 35,000 x 0.85 = 29,750, and 20,000 + 7,680 = 27,680 fits.
+    r.set(live.UPLOAD_OVERRIDE_KEY, "35000")
+    room = live._room_upload(PID, s)
+    assert room["budget_kbps"] == 35_000 and room["estimate"]["manual"]
+    assert live._upgrade(PID, "u2", B, ask("program", 0, 4400), False, s, room)["status"] == "granted"
 
 
 def test_a_poll_answers_publisher_room_and_upgrade(r):
@@ -343,8 +349,9 @@ def test_an_hd_upgrade_is_charged_obs_real_bitrate_once_measured_steadily(r):
     room = live._room_upload(PID, s)
     out = live._upgrade(PID, "u2", B, ask("program", 0, 4400), False, s, room)
     assert out["status"] == "wait"  # 17,000 limit
-    with patch.object(live.settings, "live_upload_kbps", 35_000):
-        out = live._upgrade(PID, "u2", B, ask("program", 0, 4400), False, s, room)
+    r.set(live.UPLOAD_OVERRIDE_KEY, "35000")
+    room = live._room_upload(PID, s)
+    out = live._upgrade(PID, "u2", B, ask("program", 0, 4400), False, s, room)
     assert out["status"] == "granted"
     assert live._reserved(PID)["kbps"] == round(live._hd_kbps(s) - live.LITE_KBPS)
 
@@ -386,3 +393,164 @@ def test_a_takeover_is_stamped_so_a_stale_poll_can_be_told_apart(r):
     with patch.object(live, "_streams_and_ok", return_value=([], True)):
         out = live._poll_answer(PID, None, UID, "Mike", False, "live", "live", "on", A, None, None)
     assert out["publisher"] == "elsewhere" and out["publisher_since"] == second["since"]
+
+
+# ── The upload estimate (services/live_upload) ─────────────────────────────
+
+
+def test_health_carries_strain_and_what_a_session_wants():
+    h = live._health({"down": 1000, "strained": True, "wants": "program", "level": 1})
+    assert h["strained"] is True and h["wants"] == "program"
+    assert "wants" not in live._health({"down": 1, "wants": "everything"})
+
+
+def test_shared_congestion_lowers_the_rooms_budget_below_the_start(r):
+    for i in range(4):
+        session(r, f"p{i}", f"device-0000000{i}", down=3500, loss=9 if i < 3 else 0)
+    room = live._room_upload(PID, live._sessions(PID))
+    assert room["budget_kbps"] < 20_000
+    assert room["estimate"]["why"] == "congested" and room["estimate"]["start_kbps"] == 20_000
+    assert room["estimate"]["max_kbps"] == 35_000
+    assert room["squeeze"] == 2  # congested now: the program sheds too
+
+
+def test_trouble_at_home_as_well_leaves_the_budget_alone(r):
+    for i in range(3):
+        session(r, f"p{i}", f"device-0000000{i}", down=3500, loss=9)
+    session(r, "h", "device-0000000h", down=9000, lan=True, strained=True)
+    room = live._room_upload(PID, live._sessions(PID))
+    assert room["budget_kbps"] == 20_000
+
+
+def test_over_the_ceiling_one_webcam_is_asked_to_shed_first_not_everyone(r):
+    session(r, "host", "device-cccccccc", lan=True, cam_profile="standard", up=400)
+    for i in range(4):
+        session(r, f"p{i}", f"device-0000000{i}", down=4500, level=0)  # 18,000: over 85% of 20,000
+    room = live._room_upload(PID, live._sessions(PID))
+    assert room["squeeze"] == 0  # no room-wide downgrade
+    assert live._shed_for("device-cccccccc")["kind"] == "camera"
+    assert all(live._shed_for(f"device-0000000{i}") is None for i in range(4))
+
+
+def test_with_no_webcam_to_shed_one_program_feed_outside_steps_down(r):
+    for i in range(4):
+        session(r, f"p{i}", f"device-0000000{i}", down=4500 + i, level=0)
+    live._room_upload(PID, live._sessions(PID))
+    asked = [i for i in range(4) if live._shed_for(f"device-0000000{i}")]
+    assert asked == [3]  # the heaviest, alone
+    assert live._shed_for("device-00000003")["kind"] == "program"
+
+
+def test_severe_congestion_still_sheds_everything_at_once(r):
+    for i in range(4):
+        session(r, f"p{i}", f"device-0000000{i}", down=5500, loss=12, level=0)
+    room = live._room_upload(PID, live._sessions(PID))
+    assert room["squeeze"] == 2
+
+
+def test_rooms_share_one_home_upload(r):
+    other = uuid.uuid4()
+    live._record_health(other, "x", "device-xxxxxxxx", {"down": 9000})
+    session(r, "u1", "device-11111111", down=6000)
+    s = live._sessions(PID)
+    room = live._room_upload(PID, s)
+    assert room["upload_kbps"] == 15_000 and room["rooms"] == 2
+    # 15,000 at home in all: this room's 6,000 alone would have had room.
+    assert live._upgrade(PID, "u2", B, ask("program", 1, 2000), False, s, room)["status"] == "wait"
+
+
+def test_one_upgrade_turn_for_the_whole_home_upload(r):
+    other = uuid.uuid4()
+    session(r, "u1", "device-11111111", down=1000)
+    s = live._sessions(PID)
+    room = live._room_upload(PID, s)
+    assert live._upgrade(PID, "u2", B, ask("program", 1, 600), False, s, room)["status"] == "granted"
+    # Another room's ask waits for this turn.
+    assert live._upgrade(other, "u3", "device-33333333", ask("program", 1, 600), False, s, room)["status"] == "wait"
+
+
+def test_the_shed_answer_reaches_the_window_in_its_poll(r):
+    session(r, "host", A, lan=True, cam_profile="high", up=1500)
+    for i in range(4):
+        session(r, f"p{i}", f"device-0000000{i}", down=4600, level=0)
+    with patch.object(live, "_streams_and_ok", return_value=([], True)):
+        out = live._poll_answer(PID, None, UID, "Mike", False, "off", "live", "on", A, {"lan": True, "cam_profile": "high", "up": 1500}, None)
+    assert out["shed"]["kind"] == "camera"
+
+
+def test_the_program_comes_back_before_webcams(r):
+    session(r, "viewer", "device-vvvvvvvv", down=1600, level=1, wants="program")
+    session(r, UID, A, down=1000)
+    s = live._sessions(PID)
+    room = live._room_upload(PID, s)
+    assert live._upgrade(PID, UID, A, ask("camera", 0, 400), False, s, room)["status"] == "wait"
+    # Once nobody outside wants their program back, the camera may come up.
+    session(r, "viewer", "device-vvvvvvvv", down=1600, level=1)
+    s = live._sessions(PID)
+    assert live._upgrade(PID, UID, A, ask("camera", 0, 400), False, s, room)["status"] == "granted"
+
+
+def test_a_refusal_for_room_tells_the_estimate_the_room_wants_more(r):
+    session(r, "u1", "device-11111111", down=16_000)
+    s = live._sessions(PID)
+    room = live._room_upload(PID, s)
+    assert live._upgrade(PID, "u2", B, ask("program", 1, 1200), False, s, room)["status"] == "wait"
+    # With what it would cost, so a probe can be sized for it.
+    assert float(r.get(live.UPLOAD_WANTED_KEY)) == 1200
+
+
+def test_a_fixed_figure_wins_and_clearing_it_returns_to_the_estimate(r):
+    r.set(live.UPLOAD_OVERRIDE_KEY, "28000")
+    room = live._room_upload(PID, [])
+    assert room["budget_kbps"] == 28_000 and room["estimate"]["why"] == "manual"
+    r.delete(live.UPLOAD_OVERRIDE_KEY)
+    assert live._room_upload(PID, [])["budget_kbps"] == 20_000
+
+
+def test_a_lowered_maximum_applies_to_the_saved_estimate_at_once(r):
+    from apps.api.services import live_upload
+
+    saved = live_upload.fresh(20_000)
+    saved.update(confirmed=24_000, why="learned")
+    r.set(live.UPLOAD_KEY, json.dumps(saved))
+    with patch.object(live.settings, "live_upload_max_kbps", 21_000):
+        assert live._room_upload(PID, [])["budget_kbps"] == 21_000
+
+
+def test_a_webcam_in_one_room_is_not_shed_for_another_rooms_viewer(r):
+    other = uuid.uuid4()
+    session(r, "host", "device-cccccccc", lan=True, cam_profile="high", up=1500)
+    live._record_health(other, "far", "device-ffffffff", {"down": 18_000, "level": 0})
+    live._room_upload(PID, live._sessions(PID))
+    assert live._shed_for("device-cccccccc") is None
+    assert live._shed_for("device-ffffffff")["kind"] == "program"
+
+
+# ── The signed-in poll itself (the HTTP endpoint) ──────────────────────────
+
+
+def test_a_signed_in_poll_reports_strain_and_what_it_wants_as_a_guest_poll_does(r, client, auth_headers, test_user):
+    """Codex's case: the member endpoint dropped strained and wants."""
+    sample = {
+        "cam": "off", "watch": "live", "video": "on", "device": "device-vvvvvvvv",
+        "level": "1", "down": "1600", "loss": "0.4", "strained": "1", "wants": "program",
+    }
+    with (
+        patch.object(live, "_require_enabled"),
+        patch.object(live, "require_project_role"),
+        patch.object(live, "_streams_and_ok", return_value=([], True)),
+    ):
+        res = client.get(f"/projects/{PID}/live/streams", params=sample, headers=auth_headers)
+    assert res.status_code == 200, res.text
+    mine = next(s for s in live._sessions(PID) if s["device"] == "device-vvvvvvvv")
+    assert mine["who"] == str(test_user.id)
+    assert mine["h"]["strained"] is True and mine["h"]["wants"] == "program"
+    # The same numbers as a guest's poll would record.
+    assert mine["h"] == live._health({k: v for k, v in sample.items() if k in ("level", "down", "loss", "strained", "wants")})
+    # And the program comes back before webcams: someone's camera upgrade
+    # waits (no upgrade turn is held: it's the priority that holds it).
+    assert live._reserved() is None
+    session(r, "host", A, down=500)
+    s = live._sessions(PID)
+    room = live._room_upload(PID, s)
+    assert live._upgrade(PID, "host", A, ask("camera", 0, 400), False, s, room)["status"] == "wait"

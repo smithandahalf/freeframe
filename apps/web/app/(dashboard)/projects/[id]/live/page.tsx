@@ -255,6 +255,14 @@ export default function LiveRoomPage() {
       }}
       onRenew={() => void renewRoom()}
       poll={polled}
+      setUpload={
+        room?.can_manage
+          ? async (kbps) => {
+              await api.post(`/projects/${projectId}/live/upload`, { kbps });
+              await refreshPoll();
+            }
+          : undefined
+      }
       claimCamera={async (take) => {
         try {
           const r = await api.post<{ publisher: string; since?: number }>(`/projects/${projectId}/live/publisher`, { device: DEVICE_ID, take });

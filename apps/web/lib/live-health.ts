@@ -26,6 +26,19 @@ export interface Health {
   /** The program alone, kbps, and how long it has played steadily (s). */
   program_kbps?: number
   steady_s?: number
+  /** The program's Auto saw trouble in its last sample (loss, a growing
+   *  buffer, freezes): shared congestion is several of these at once. */
+  strained?: boolean
+  /** What this session is asking the room to step up. */
+  wants?: 'program' | 'camera'
+}
+
+/** Why the room plans with the upload it does (services/live_upload). */
+export interface UploadEstimate {
+  why: 'start' | 'probing' | 'learned' | 'congested' | 'recovering' | 'manual'
+  start_kbps: number
+  max_kbps: number
+  manual: boolean
 }
 
 /** The room's use of the home upload, from the server. */
@@ -36,6 +49,38 @@ export interface RoomUpload {
   reporting: number
   /** Held by an upgrade turn in progress. */
   reserved_kbps?: number
+  estimate?: UploadEstimate
+  /** Severe congestion (2): everything sheds a step at once, sound never.
+   *  Otherwise the server asks one window at a time (PollExtras.shed). */
+  squeeze?: 0 | 1 | 2
+  /** Live rooms sharing the home upload right now. */
+  rooms?: number
+}
+
+/** One plain line on why the room plans with this upload. */
+export function explainEstimate(room: RoomUpload): string {
+  const e = room.estimate
+  const mbps = (k: number) => `${Math.round(k / 100) / 10} Mbps`
+  if (!e) return `Planning with ${mbps(room.budget_kbps)} of upload.`
+  const shared = (room.rooms ?? 1) > 1 ? ` Shared by ${room.rooms} live rooms.` : ''
+  return explainWhy(e, room, mbps) + shared
+}
+
+function explainWhy(e: UploadEstimate, room: RoomUpload, mbps: (k: number) => string): string {
+  switch (e.why) {
+    case 'manual':
+      return `Fixed by a host at ${mbps(room.budget_kbps)}.`
+    case 'probing':
+      return `Allowing up to ${mbps(room.budget_kbps)} for a moment: kept only if the extra is carried smoothly.`
+    case 'learned':
+      return `Learned from smooth viewing: ${mbps(room.budget_kbps)} (up to ${mbps(e.max_kbps)}).`
+    case 'congested':
+      return `Lowered to ${mbps(room.budget_kbps)}: several people outside the home had trouble at once.`
+    case 'recovering':
+      return `Coming back up toward ${mbps(e.start_kbps)} now things are smooth.`
+    default:
+      return `Starting at ${mbps(room.budget_kbps)}; it rises (up to ${mbps(e.max_kbps)}) only while viewing stays smooth.`
+  }
 }
 
 const isPrivate = (ip: string) =>
@@ -118,4 +163,66 @@ export function roomChecks(prev: RoomChecks, poll: PollExtras | null | undefined
  *  be older; never while it's not yet known (the starting quality holds). */
 export function roomAllowsUp(checks: RoomChecks, granted: boolean): boolean {
   return checks === 'legacy' || (checks === 'yes' && granted)
+}
+
+/**
+ * The program's playback, as Room Health reports it (fork): measured the
+ * same whether the quality is Auto or picked by hand, since the server
+ * learns the home upload from everyone. Only Auto acts on it.
+ */
+export interface ProgramSample {
+  /** When it was measured (ms). */
+  at: number
+  loss: number
+  strained: boolean
+  /** Playing cleanly this moment (no new freezes, loss under 1%, frames). */
+  clean: boolean
+  /** The freeze count, to tell new freezes next time. */
+  freezes: number
+}
+
+/** Stats older than this say nothing about now (a feed gone quiet). */
+export const STATS_FRESH_MS = 8_000
+
+export function sampleProgram(
+  st: { lossPct: number; videoBufferMs: number; freezes: number; fps: number },
+  prevFreezes: number | null,
+  at: number,
+): ProgramSample {
+  // A freeze count from another feed (a switch) isn't new freezes.
+  const fresh = prevFreezes === null || st.freezes < prevFreezes ? 0 : st.freezes - prevFreezes
+  return {
+    at,
+    loss: st.lossPct,
+    strained: st.lossPct > 3 || st.videoBufferMs > 1200 || fresh > 0,
+    clean: fresh === 0 && st.lossPct < 1 && st.fps > 0,
+    freezes: st.freezes,
+  }
+}
+
+/**
+ * When continuous steady playback began, after this sample: from this
+ * sample if the run is new (the first sample, stats that went quiet longer
+ * than STATS_FRESH_MS, or counters that started over, i.e. a reconnect),
+ * carried on if it continues, none if this sample isn't clean.
+ */
+export function nextSteadySince(prev: ProgramSample | null, since: number | null, sample: ProgramSample): number | null {
+  if (!sample.clean) return null
+  const broken = !prev || sample.at - prev.at > STATS_FRESH_MS || sample.freezes < prev.freezes
+  return broken || since === null ? sample.at : since
+}
+
+/** The program's part of a health report: loss, strain and steady time,
+ *  only from fresh stats of the feed playing now; nothing otherwise. */
+export function programHealth(
+  last: ProgramSample | null,
+  steadySince: number | null,
+  now: number,
+): Pick<Health, 'loss' | 'strained' | 'steady_s'> {
+  if (!last || now - last.at > STATS_FRESH_MS) return { steady_s: 0 }
+  return {
+    loss: Math.round(last.loss * 10) / 10,
+    strained: last.strained,
+    steady_s: steadySince !== null ? Math.round((now - steadySince) / 1000) : 0,
+  }
 }

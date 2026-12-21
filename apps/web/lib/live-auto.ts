@@ -257,3 +257,14 @@ export function autoInterrupted(s: AutoState): AutoState {
   if (s.calmSince === null && s.calmSamples === 0 && s.strain === 0) return s
   return { ...s, calmSince: null, calmSamples: 0, strain: 0 }
 }
+
+/**
+ * The room asks this session to shed one step (Room Health: the home
+ * upload is over its ceiling, and this feed was picked): one level down at
+ * once, unless already at the floor or mid-switch. Auto comes back up later
+ * in the usual way, with the room's go-ahead.
+ */
+export function autoShed(s: AutoState, now: number, cfg: AutoConfig, random = Math.random): AutoState {
+  if (s.pending || s.level >= s.floor) return s
+  return { ...move(s, s.level + 1, false, now, cfg, random), admitting: false }
+}

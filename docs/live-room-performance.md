@@ -63,6 +63,51 @@ These figures are worked out from the code. The script above measures the real o
 - **Camera off:** the camera's track is disabled, not removed, so the browser keeps sending a black picture. (PR B fixes this.)
 - **Stats:** each shown stream reads its connection stats once a second. The jitter buffer is averaged over the whole session; loss and bitrate are per interval.
 
+## The home upload estimate
+
+Every live room on the server plans its upgrades against one figure for the
+home upload, kept under 85% of it, learned from the rooms themselves and
+never from a speed test (`apps/api/services/live_upload.py`):
+
+- **Start:** `LIVE_UPLOAD_KBPS` (20,000). **Most:** `LIVE_UPLOAD_MAX_KBPS` (35,000).
+- **One upload, every room:** traffic, the upgrade turn and the evidence
+  come from all active rooms together; the figure and a host's fixed figure
+  apply to all of them.
+- **Confirmed vs provisional:** when an upgrade is refused for room after a
+  clean minute, a probe allows enough more for that upgrade (a quality step
+  is a jump: HD is about 6.4 Mbps more), at least 10% and at most 30% over
+  the confirmed figure. The higher figure is confirmed only once at least
+  1 Mbps (or 5%) more traffic has actually been carried cleanly for a minute
+  of fresh observations, and what's confirmed is what was carried (divided
+  by 0.85), not what was allowed. If the extra never comes within three
+  minutes of observation, the probe lapses: nothing learned.
+- **Counted in observations, not time:** reports more than 10 s apart, an
+  empty room or stale reports end a probe and restart the calm count. A
+  stretch of trouble restarts a probe's count; one good sample confirms
+  nothing.
+- **A probe fails** on congestion judged against the confirmed figure (so a
+  one-to-one director session at 14 Mbps fails a probe that would otherwise
+  hide it), or on anyone outside in trouble while the extra is in flight:
+  straight back, and the next try waits twice as long (2 → 30 minutes).
+- **Down at once on shared congestion:** at least two people outside the
+  home (people, not windows: one person's two windows are one piece of
+  evidence), and at least half of them, in trouble together; or the only
+  person outside in trouble while the rooms send 70% of the figure or more.
+  Below the start if need be (never under 4,000), then holds, and climbs
+  back 1,000 per 30 s of observed calm.
+- **Not the upload:** one person in trouble among several; people at home
+  in trouble too (the source: OBS, the encoder, the NAS).
+- **Shedding, one step at a time:** over 85%, the server asks one thing to
+  step down and gives the measurements 10 s to show it before asking the
+  next: the webcam costing the upload most first, then the heaviest program
+  feed outside the home, never the same window again within a minute.
+  Severe congestion (most people outside in trouble, or over the figure
+  while congested) still steps everything down at once. Sound never sheds.
+  Coming back, the program first: a webcam upgrade waits while anyone
+  outside wants their program back up.
+- **By hand:** a host can fix the figure in Room Health (Home upload, all
+  live rooms), or go back to Auto.
+
 ## MediaMTX version
 
 `docker-compose.live.yml` names `bluenviron/mediamtx:latest-ffmpeg`. `nas-update.sh` builds and runs `up -d` without pulling, so the image on the NAS stays whatever was first pulled. It changes only if that image is removed, or if someone pulls by hand.

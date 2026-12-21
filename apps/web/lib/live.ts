@@ -85,6 +85,9 @@ export interface PollExtras {
   upgrade?: { kind: UpgradeAsk['kind']; level: number; status: 'granted' | 'wait'; expires_in?: number }
   /** When the window that now holds my camera took it (server ms). */
   publisher_since?: number
+  /** The home upload is over its ceiling and this window was picked to
+   *  step down once: its webcam, or its program. id: once per ask. */
+  shed?: { kind: 'camera' | 'program'; id: number }
 }
 
 export interface LiveRoom {

@@ -51,6 +51,7 @@ from ..database import get_db
 from ..middleware.auth import get_current_user
 from ..models.project import Project, ProjectRole
 from ..models.user import User, UserStatus
+from ..services import live_upload
 from ..services.permissions import require_project_role
 from ..services.redis_service import get_redis
 
@@ -470,13 +471,15 @@ def _health(raw: dict | None) -> dict | None:
     lvl = raw.get("level")
     if lvl in (0, 1, 2, "0", "1", "2"):
         out["level"] = int(lvl)
-    for k in ("lan", "relay", "cams_off"):
+    for k in ("lan", "relay", "cams_off", "strained"):
         v = raw.get(k)
         if v in (True, False, "1", "0", "true", "false"):
             out[k] = v in (True, "1", "true")
     cam = raw.get("cam_profile")
     if cam in ("high", "standard", "economy"):
         out["cam_profile"] = cam
+    if raw.get("wants") in ("program", "camera"):
+        out["wants"] = raw["wants"]
     return out or None
 
 
@@ -487,6 +490,8 @@ def _record_health(project_id, who: str, device: str | None, health: dict | None
         r = get_redis()
         r.hset(_health_key(project_id), f"{who}|{device}", json.dumps({"who": who, "h": health, "at": time.time()}))
         r.expire(_health_key(project_id), 3600)
+        r.hset(ACTIVE_KEY, str(project_id), str(time.time()))
+        r.expire(ACTIVE_KEY, 3600)
     except Exception:
         pass
 
@@ -518,34 +523,146 @@ def _sessions(project_id) -> list[dict]:
     return out
 
 
-def _reserved(project_id) -> dict | None:
+# One upgrade turn for the whole home upload, whichever room it's in.
+UPGRADE_KEY = "live:upgrade"
+
+
+def _reserved(project_id=None) -> dict | None:
     try:
-        raw = get_redis().get(f"live:upgrade:{project_id}")
+        raw = get_redis().get(UPGRADE_KEY)
         return json.loads(raw) if raw else None
     except Exception:
         return None
 
 
-def _room_upload(project_id, sessions: list[dict]) -> dict:
-    """The room's estimated use of the home upload: what every session
-    outside the home network receives (unknown network counts as outside),
-    plus an upgrade turn's reservation."""
-    used = 0.0
-    remote = 0
-    for s in sessions:
-        h = s["h"]
-        if h.get("lan"):
+UPLOAD_KEY = "live:upload"  # the learned estimate (one home upload)
+UPLOAD_OVERRIDE_KEY = "live:upload-override"  # a host's fixed figure
+UPLOAD_WANTED_KEY = "live:upload-wanted"  # an upgrade refused for room, lately
+
+
+ACTIVE_KEY = "live:active"  # project id -> when its room last reported
+SHED_KEY = "live:shed"  # the one thing asked to shed, lately
+SHED_RECENT_KEY = "live:shed-recent"  # device -> when last asked
+
+
+def _all_sessions() -> list[dict]:
+    """Every active room's sessions, each with its project ("pid"): the home
+    upload is one, whichever room the traffic belongs to."""
+    try:
+        r = get_redis()
+        active = r.hgetall(ACTIVE_KEY) or {}
+    except Exception:
+        return []
+    now = time.time()
+    out, gone = [], []
+    for pid, at in active.items():
+        try:
+            if now - float(at) > HEALTH_TTL:
+                gone.append(pid)
+                continue
+        except (TypeError, ValueError):
+            gone.append(pid)
             continue
-        used += h.get("down", 0)
-        remote += 1
+        for sess in _sessions(pid):
+            out.append({**sess, "pid": str(pid)})
+    if gone:
+        try:
+            r.hdel(ACTIVE_KEY, *gone)
+        except Exception:
+            pass
+    return out
+
+
+def _estimate(home: list[dict]) -> dict:
+    """The home upload the rooms may plan with (services/live_upload):
+    {kbps, why, start, max, manual, obs}. A host's fixed figure (for the
+    whole home upload, every room) wins; otherwise the learned estimate,
+    from every active room's sessions together, stepped at most once every
+    2 s by whichever poll gets there first. Redis trouble: the start."""
+    start, top = settings.live_upload_kbps, max(settings.live_upload_kbps, settings.live_upload_max_kbps)
+    now = time.time()
+    obs = live_upload.observe(home, now)
+    base = {"start": start, "max": top, "obs": obs}
+    try:
+        r = get_redis()
+        fixed = r.get(UPLOAD_OVERRIDE_KEY)
+        if fixed:
+            return {**base, "kbps": int(fixed), "why": "manual", "manual": True}
+        raw = r.get(UPLOAD_KEY)
+        state = json.loads(raw) if raw else live_upload.fresh(start)
+        if r.set(f"{UPLOAD_KEY}:step", "1", nx=True, ex=2):
+            want = r.get(UPLOAD_WANTED_KEY)
+            state = live_upload.step(state, obs, now, start, top, float(want) if want else None)
+            r.set(UPLOAD_KEY, json.dumps(state), ex=7 * 86400)
+        # Today's settings apply at once (a lowered maximum, too).
+        state = live_upload.clamp(state, start, top)
+    except Exception:
+        return {**base, "kbps": start, "why": "start", "manual": False}
+    return {**base, "kbps": int(live_upload.budget(state)), "why": state.get("why", "start"), "manual": False}
+
+
+def _shed(home: list[dict], obs: dict, kbps: float) -> None:
+    """Over the ceiling: ask one thing to step down, webcams first, then a
+    program feed outside the home, one step every few seconds and reassessed
+    each time (services/live_upload.choose_shed). The target finds out from
+    its next poll."""
+    try:
+        r = get_redis()
+        raw = r.get(SHED_KEY)
+        prev = json.loads(raw) if raw else None
+        recent = {k: float(v) for k, v in (r.hgetall(SHED_RECENT_KEY) or {}).items()}
+        now = time.time()
+        pick = live_upload.choose_shed(home, obs, kbps, now, prev, recent)
+        if pick:
+            r.set(SHED_KEY, json.dumps(pick), ex=30)
+            r.hset(SHED_RECENT_KEY, pick["device"], str(now))
+            r.expire(SHED_RECENT_KEY, 600)
+    except Exception:
+        pass
+
+
+def _shed_for(device: str | None) -> dict | None:
+    """Whether this window was asked to shed a step: {kind, id}."""
+    if not device:
+        return None
+    try:
+        raw = get_redis().get(SHED_KEY)
+        pick = json.loads(raw) if raw else None
+    except Exception:
+        return None
+    if not pick or pick.get("device") != device or time.time() - float(pick.get("at", 0)) > 20:
+        return None
+    return {"kind": pick["kind"], "id": pick["id"]}
+
+
+def _room_upload(project_id, sessions: list[dict]) -> dict:
+    """The home upload in use (every active room: what every session outside
+    the home network receives, unknown network counting as outside, plus an
+    upgrade turn's reservation), and the upload the rooms may plan with.
+    remote and reporting are this room's."""
+    home = _all_sessions()
+    # This room's own sessions count even before the active list has them.
+    seen = {(x.get("pid"), x["device"]) for x in home}
+    home += [{**x, "pid": str(project_id)} for x in sessions if (str(project_id), x["device"]) not in seen]
+    used = sum(float(x["h"].get("down", 0) or 0) for x in home if not x["h"].get("lan"))
+    remote = sum(1 for x in sessions if not x["h"].get("lan"))
+    rooms = len({x.get("pid") for x in home})
     turn = _reserved(project_id)
     reserved = float(turn.get("kbps", 0)) if turn else 0.0
+    est = _estimate(home)
+    obs = est["obs"]
+    _shed(home, obs, est["kbps"])
     return {
         "upload_kbps": round(used + reserved),
-        "budget_kbps": settings.live_upload_kbps,
+        "budget_kbps": est["kbps"],
         "remote": remote,
         "reporting": len(sessions),
         "reserved_kbps": round(reserved),
+        "rooms": rooms,
+        "estimate": {"why": est["why"], "start_kbps": est["start"], "max_kbps": est["max"], "manual": est["manual"]},
+        # Severe congestion only: everything sheds at once (sound never).
+        # Otherwise shedding is one thing at a time (_shed).
+        "squeeze": 2 if live_upload.severe(obs, est["kbps"]) else 0,
     }
 
 
@@ -611,16 +728,27 @@ def _upgrade(project_id, who: str, device: str | None, ask: dict | None, lan: bo
     # course (its upgrade may not show in the measurements yet): wait.
     if turn and not same:
         return {**answer, "status": "wait"}
+    # The program comes back before webcams: a camera waits while someone
+    # outside the home network wants their program back up.
+    if kind == "camera" and any(
+        s["h"].get("wants") == "program" and not s["h"].get("lan") and s["device"] != device for s in sessions
+    ):
+        return {**answer, "status": "wait"}
     # Without my own reservation (reused, or replaced by this ask).
     used = room["upload_kbps"] - (float(turn.get("kbps", 0)) if mine else 0)
-    if settings.live_upload_kbps * 0.85 - used < cost * 1.2:
+    if room.get("budget_kbps", settings.live_upload_kbps) * 0.85 - used < cost * 1.2:
+        # Refused for room: the estimate may try enough higher for this.
+        try:
+            get_redis().set(UPLOAD_WANTED_KEY, str(round(cost)), ex=30)
+        except Exception:
+            pass
         return {**answer, "status": "wait"}
     value = (
         json.dumps(turn, sort_keys=True)
         if same
         else json.dumps({"who": who, "device": device, "kind": kind, "level": level, "kbps": round(cost)}, sort_keys=True)
     )
-    key = f"live:upgrade:{project_id}"
+    key = UPGRADE_KEY
     try:
         r = get_redis()
         if same:
@@ -782,6 +910,8 @@ def live_streams(
     cams_off: str | None = None,
     program_kbps: float | None = None,
     steady_s: float | None = None,
+    strained: str | None = None,
+    wants: str | None = None,
     want_program: float | None = None,
     want_program_level: int | None = None,
     want_camera: float | None = None,
@@ -798,6 +928,7 @@ def live_streams(
         {
             "level": level, "down": down, "up": up, "loss": loss, "rtt": rtt, "lan": lan, "relay": relay,
             "cam_profile": cam_profile, "cams_off": cams_off, "program_kbps": program_kbps, "steady_s": steady_s,
+            "strained": strained, "wants": wants,
         }
     )
     ask = _ask("program", want_program_level, want_program) or _ask("camera", want_camera_level, want_camera)
@@ -833,6 +964,9 @@ def _poll_answer(project_id, db, who, name, guest, cam, watch, video, device, he
     turn = _upgrade(project_id, who, device, ask, bool((health or {}).get("lan")), sessions, room)
     if turn:
         out["upgrade"] = turn
+    shed = _shed_for(device)
+    if shed:
+        out["shed"] = shed
     return out
 
 
@@ -873,6 +1007,32 @@ def live_publisher(
     _require_enabled()
     require_project_role(db, project_id, user, ProjectRole.viewer)
     return _publisher_answer(project_id, str(user.id), body)
+
+
+class _UploadSet(BaseModel):
+    # None: back to the learned estimate.
+    kbps: int | None = Field(default=None, ge=1_000, le=10_000_000)
+
+
+@router.post("/projects/{project_id}/live/upload")
+def live_set_upload(
+    project_id: uuid.UUID,
+    body: _UploadSet,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Fix the home upload the rooms plan with, or (kbps null) go back to
+    the learned estimate (fork). Editors and owners only. The figure is for
+    the whole home upload: every live room on this server uses it, not just
+    this project's."""
+    _require_enabled()
+    require_project_role(db, project_id, user, ProjectRole.editor)
+    r = get_redis()
+    if body.kbps is None:
+        r.delete(UPLOAD_OVERRIDE_KEY)
+    else:
+        r.set(UPLOAD_OVERRIDE_KEY, str(body.kbps), ex=30 * 86400)
+    return {"kbps": body.kbps, "scope": "home"}
 
 
 @router.post("/projects/{project_id}/live/obs-key")
