@@ -271,6 +271,8 @@ function answer(w: World, method: string, path: string, q: URLSearchParams): unk
     case '/notifications': case '/notifications/unread-count': return path.endsWith('count') ? { count: 0 } : []
     case '/chat/channels': return []
   }
+  // Each version's source timecode, as the server reads it from the file.
+  if (/^\/assets\/[^/]+\/versions\/v\d\/timecode$/.test(path)) return { start_tc: '01:00:00:00', fps: FPS, drop_frame: false, sync_offset: 0 }
   const tr = /^\/assets\/[^/]+\/versions\/(v\d)\/transcript$/.exec(path)
   if (tr) return w.transcript(tr[1])
   return undefined
