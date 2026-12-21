@@ -724,6 +724,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
         <div className="flex items-center bg-bg-tertiary rounded-lg p-0.5">
           <button
             onClick={() => setActiveTab('comments')}
+            aria-pressed={activeTab === 'comments'}
             className={cn(
               'flex-1 py-1.5 text-[13px] font-medium rounded-md transition-all',
               activeTab === 'comments'
@@ -735,6 +736,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
           </button>
           <button
             onClick={() => setActiveTab('fields')}
+            aria-pressed={activeTab === 'fields'}
             className={cn(
               'flex-1 py-1.5 text-[13px] font-medium rounded-md transition-all',
               activeTab === 'fields'
@@ -747,6 +749,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
           {hasTimeline && (
             <button
               onClick={() => setActiveTab('transcript')}
+              aria-pressed={activeTab === 'transcript'}
               title="↑ ↓ previous / next line · ⌥↑ ↓ previous / next file"
               className={cn(
                 'flex-1 py-1.5 text-[13px] font-medium rounded-md transition-all',
@@ -761,6 +764,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
           {hasTimeline && (
             <button
               onClick={() => setActiveTab('cues')}
+              aria-pressed={activeTab === 'cues'}
               title="↑ ↓ previous / next cue · ⌥↑ ↓ previous / next file"
               className={cn(
                 'flex-1 py-1.5 text-[13px] font-medium rounded-md transition-all',
@@ -775,6 +779,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
           {asset?.asset_type === 'video' && (
             <button
               onClick={() => setActiveTab('vfx')}
+              aria-pressed={activeTab === 'vfx'}
               title="↑ ↓ previous / next shot · ⌥↑ ↓ previous / next file"
               className={cn(
                 'flex-1 py-1.5 text-[13px] font-medium rounded-md transition-all',
