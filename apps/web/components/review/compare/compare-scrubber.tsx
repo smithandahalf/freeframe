@@ -4,6 +4,7 @@ import * as React from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronLeft, ChevronRight, Pause, Play, RotateCcw } from 'lucide-react'
 import { cn, formatTimecode } from '@/lib/utils'
+import { CLEAR_CORNER } from '@/lib/dock-state'
 import { frameStep, markerPosition, type SideTiming } from '@/lib/compare-time'
 import { getAvatarColor } from '@/components/review/progress-bar'
 import { Avatar } from '@/components/shared/avatar'
@@ -242,7 +243,7 @@ export function CompareScrubber(props: CompareScrubberProps) {
   )
 
   return (
-    <div className="flex items-center gap-4 border-t border-border bg-bg-primary px-4 py-2">
+    <div className="flex items-center gap-4 border-t border-border bg-bg-primary px-4 py-2" style={CLEAR_CORNER}>
       <div className="flex items-center gap-0.5">
         {onStepFrame && (
           <button

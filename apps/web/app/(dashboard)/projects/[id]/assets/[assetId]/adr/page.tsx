@@ -27,6 +27,7 @@ import { originOf, type ZoomOrigin } from '@/lib/zoom-origin'
 import { ShotPreview } from '@/components/editorial/shot-preview'
 import { VfxThumb } from '@/components/editorial/vfx-thumb'
 import { CutPicker, OlderCutBanner, useLiveCutRedirect } from '@/components/editorial/cut-history'
+import { useEditHistory } from '@/lib/edit-history'
 import { useSearchParams } from 'next/navigation'
 import { StageGrip, useStageHeight } from '@/lib/stage-height'
 import { MarkPlayer, type MarkPlayerHandle, type Marks } from '@/components/editorial/mark-player'
@@ -59,7 +60,11 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
   const adrCols = colOrder.ordered(ADR_COLS)
   const colDrag = (k: string) => reorderProps(k, (from, to, side) => colOrder.move(ADR_COLS, from, to, side))
   const { list, mutate, isLoading } = useAdr(assetId, cutId)
-  const versionId = cutId ? list?.cut?.version_id ?? undefined : asset?.latest_version?.id
+  // The current cut's own video (fork, Codex): a newer upload without an AAF
+  // isn't what these lines were spotted against.
+  const cutsHere = useEditHistory(cutId ? undefined : projectId)
+  const currentCut = cutsHere?.find((c) => c.asset_id === assetId && c.current) ?? cutsHere?.find((c) => c.asset_id === assetId)
+  const versionId = cutId ? list?.cut?.version_id ?? undefined : currentCut?.version_id ?? (cutsHere ? asset?.latest_version?.id : undefined)
   const source = useSourceBase(assetId, versionId, null)
   // The Avid sequence's timecode (fork): the picture's sync against its AAF
   // taken off, as the viewer shows it (same request as useSourceBase).

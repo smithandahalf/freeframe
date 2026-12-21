@@ -146,6 +146,31 @@
 
 @layer components {
 
+  /*
+   * One row of the viewer's lists (fork: Transcript, Cues, VFX): the pointer
+   * lifts it, selection fills it edge to edge in the theme's muted accent
+   * (each palette's own), and nothing else marks it: no left bar, no outline,
+   * no inset shadow. Keyboard focus on a row shows as the same lift, so it
+   * never draws the browser's blue rectangle; the controls inside a row keep
+   * their own focus rings.
+   */
+  .ff-row {
+    outline: none;
+    box-shadow: none;
+  }
+  .ff-row:hover,
+  .ff-row:focus-visible {
+    background-color: var(--bg-hover);
+  }
+  .ff-row[data-selected] {
+    background-color: var(--accent-muted);
+    color: var(--text-primary);
+  }
+  .ff-row[data-selected]:hover,
+  .ff-row[data-selected]:focus-visible {
+    background-color: color-mix(in srgb, var(--accent-muted) 85%, var(--accent));
+  }
+
   /* Smooth focus ring for interactive elements */
   .focus-ring {
     @apply outline-none ring-0 transition-shadow duration-150;
