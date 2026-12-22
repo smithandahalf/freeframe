@@ -13,6 +13,8 @@ const PUBLIC_PREFIXES = ['/invite/', '/share/', '/s/', '/live/', '/u/', '/t/', '
 // The players' test page and its test video (fork, CI only): open when the
 // app was built with NEXT_PUBLIC_PLAYER_HARNESS=1, which no release is.
 if (process.env.NEXT_PUBLIC_PLAYER_HARNESS === '1') PUBLIC_PREFIXES.push('/harness/')
+// The preview build's pause test page and its generated clips: no film, no account data.
+if (process.env.NEXT_PUBLIC_PLAYBACK_DIAGNOSTICS === '1') PUBLIC_PREFIXES.push('/lab/')
 
 // Server-to-server address, shared with the branding fetch and the
 // short-share-link lookup so the fallback order lives in one place

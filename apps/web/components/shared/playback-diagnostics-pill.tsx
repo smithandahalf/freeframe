@@ -8,6 +8,7 @@
  * If the label isn't there, the page isn't the preview.
  */
 import * as React from 'react'
+import Link from 'next/link'
 import {
   clearPlaybackDiagnostics,
   PLAYBACK_DIAGNOSTICS,
@@ -68,6 +69,7 @@ function Pill() {
       <button type="button" className="text-accent hover:underline" onClick={copy}>
         {said ?? 'Copy'}
       </button>
+      <Link href="/lab/pause" className="hover:underline">Lab</Link>
       <button type="button" className="hover:underline" onClick={clearPlaybackDiagnostics}>
         Clear
       </button>

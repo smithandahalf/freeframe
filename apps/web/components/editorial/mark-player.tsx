@@ -10,12 +10,10 @@ import { setDiagnosticsFps } from '@/lib/playback-diagnostics'
 import { displayedFrame } from '@/lib/displayed-frame'
 import { isPausing, pausePicture, playPicture } from '@/lib/pause-picture'
 import * as React from 'react'
-import useSWR from 'swr'
 import { ChevronLeft, ChevronRight, Info, Loader2, Pause, Play, X, ZoomIn, ZoomOut } from 'lucide-react'
-import { api } from '@/lib/api'
-import { API_URL } from '@/lib/auth-transport'
 import { usePlayheadMemory } from '@/hooks/use-playhead-memory'
 import { playheadKey, rememberedSeconds } from '@/lib/playhead'
+import { streamPath, useAssetStream } from '@/hooks/use-asset-stream'
 import { useVideoPlayer } from '@/hooks/use-video-player'
 import { HoverFrame } from '@/components/editorial/hover-frame'
 import { cn } from '@/lib/utils'
@@ -77,9 +75,8 @@ export const MarkPlayer = React.forwardRef<
     restore?: boolean
   }
 >(function MarkPlayer({ assetId, versionId, fps: fpsGiven, tc, marks, onMarks, ranges, picked, onPick, action, noMarks = false, ticks = false, tall = false, maxHeight, stageHeight, info, zoomable = false, src: given, onTime, remember, restore = true }, ref) {
-  const path = versionId ? `/assets/${assetId}/stream?version_id=${versionId}` : `/assets/${assetId}/stream`
-  const { data } = useSWR<{ url: string }>(given === undefined ? path : null, (k: string) => api.get<{ url: string }>(k), { revalidateOnFocus: false })
-  const src = given !== undefined ? given : data?.url ? (data.url.startsWith('/') ? `${API_URL}${data.url}` : data.url) : null
+  const own = useAssetStream(given === undefined ? streamPath(assetId, versionId) : null)
+  const src = given !== undefined ? given : own
   // The cut's own video at its exact rate (fork): 23.976 where the AAF says
   // "24"; a clip shown in its place at the rate given.
   const fps = usePictureRate(assetId, given === undefined ? versionId : null, fpsGiven)

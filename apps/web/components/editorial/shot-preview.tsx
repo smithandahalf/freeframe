@@ -15,9 +15,8 @@ import { frameClock } from '@/lib/frame-time'
 import { cancelPause, isPausing, pausePicture, setPictureRate } from '@/lib/pause-picture'
 import { canFollowFrames, cancelFrame, requestFrame } from '@/lib/video-frames'
 import * as Dialog from '@radix-ui/react-dialog'
-import useSWR from 'swr'
 import { ArrowLeftToLine, ArrowRightToLine, ChevronLeft, ChevronRight, Loader2, Pause, Play, Repeat, RotateCcw, Volume2, VolumeX, X } from 'lucide-react'
-import { api } from '@/lib/api'
+import { streamPath, useAssetStream } from '@/hooks/use-asset-stream'
 import { useVideoPlayer } from '@/hooks/use-video-player'
 import { useQuickLookPref, useQuickLookSource } from '@/lib/quick-look-quality'
 import { QualityPicker } from '@/components/editorial/quality-picker'
@@ -30,7 +29,6 @@ import { zoomStyle, type ZoomOrigin } from '@/lib/zoom-origin'
 import { usePictureRate } from '@/lib/vfx'
 import { FALLBACK_FPS } from '@/lib/frame-rate'
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
 /** A little of the cut either side, so the shot isn't cut off mid-frame. */
 
 export interface PreviewShot {
@@ -104,9 +102,8 @@ export function ShotPreview({
   onNext?: () => void
   onClose: () => void
 }) {
-  const path = srcOverride ? null : versionId ? `/assets/${assetId}/stream?version_id=${versionId}` : `/assets/${assetId}/stream`
-  const { data } = useSWR<{ url: string }>(path, (k: string) => api.get<{ url: string }>(k), { revalidateOnFocus: false, dedupingInterval: 30000 })
-  const master = srcOverride ?? (data?.url ? (data.url.startsWith('/') ? `${API_URL}${data.url}` : data.url) : null)
+  const own = useAssetStream(srcOverride ? null : streamPath(assetId, versionId))
+  const master = srcOverride ?? own
   // Two rates (fork): the picture's own, for its frames (steps, the shared
   // playhead): 23.976 where the AAF says "24", 25 for a 25 fps copy; and the
   // cut's frames per second of picture, as the page gives it (lib/record-

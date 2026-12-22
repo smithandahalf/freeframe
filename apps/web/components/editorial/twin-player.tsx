@@ -7,14 +7,12 @@
  * pauses both, ← → step both a frame. Each side's timecode shows under it.
  */
 import * as React from 'react'
-import useSWR from 'swr'
 import { ChevronLeft, ChevronRight, Info, Pause, Play, Repeat, Volume2, VolumeX } from 'lucide-react'
-import { api } from '@/lib/api'
-import { API_URL } from '@/lib/auth-transport'
 import { timecode } from '@/lib/cue-sheet'
 import { useCutRate, usePictureRate } from '@/lib/vfx'
 import { usePlayheadMemory } from '@/hooks/use-playhead-memory'
 import { playheadKey, rememberedSeconds } from '@/lib/playhead'
+import { streamPath, useAssetStream } from '@/hooks/use-asset-stream'
 import { useVideoPlayer } from '@/hooks/use-video-player'
 import { HoverFrame } from '@/components/editorial/hover-frame'
 import { cn } from '@/lib/utils'
@@ -92,9 +90,8 @@ const Pane = React.forwardRef<
   }
 >(
   function Pane({ side, muted, onToggleMute, onClick, range, marks, showInfo, onRec, onBar, stageHeight }, ref) {
-    const path = side.versionId ? `/assets/${side.assetId}/stream?version_id=${side.versionId}` : `/assets/${side.assetId}/stream`
-    const { data } = useSWR<{ url: string }>(side.src === undefined ? path : null, (k: string) => api.get<{ url: string }>(k), { revalidateOnFocus: false })
-    const src = side.src !== undefined ? side.src : data?.url ? (data.url.startsWith('/') ? `${API_URL}${data.url}` : data.url) : null
+    const own = useAssetStream(side.src === undefined ? streamPath(side.assetId, side.versionId) : null)
+    const src = side.src !== undefined ? side.src : own
     // The universal playhead (fork): this cut's own place, or where the
     // other cut's place falls in it.
     const placeKey = side.remember && side.src === undefined ? playheadKey(side.assetId, side.versionId) : null
