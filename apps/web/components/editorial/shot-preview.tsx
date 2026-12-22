@@ -25,6 +25,10 @@ import { HoverFrame } from '@/components/editorial/hover-frame'
 import { previewTime } from '@/lib/quick-look-seek'
 import { zoomStyle, type ZoomOrigin } from '@/lib/zoom-origin'
 
+/** Seconds before the shot's end that it pauses, by the clock: a pause takes a
+ *  refresh or two to hold. The last frame is then shown by a seek. */
+const STOP_AHEAD = 0.045
+
 /** A little of the cut either side, so the shot isn't cut off mid-frame. */
 
 export interface PreviewShot {
@@ -178,6 +182,7 @@ export function ShotPreview({
     [givenShot, nudge, f1],
   )
   const cancelStart = React.useRef<() => void>(() => {})
+  const beginRef = React.useRef<() => void>(() => {})
   const delayed = React.useRef<ReturnType<typeof setTimeout> | null>(null)
   const interrupt = React.useCallback(() => {
     cancelStart.current()
@@ -276,16 +281,27 @@ export function ShotPreview({
       // left, and Chrome goes straight to the next one: the first frame was
       // never seen. Held uncovered for the half that's gone by, it's on
       // screen for as long as any other frame.
+      // Too short to play and stop in time (two frames, or a few at 60 a
+      // second): its first frame for as long as it lasts, then its last.
+      const last = shotRef.current.end - f + padRef.current
+      const tooShort = last + f - STOP_AHEAD - target < 0.02
+      const wait = (tooShort ? last - (target - f / 2) : f / 2) * 1000 - 2
       const shown = performance.now()
       let hold = 0
       let refreshed = 0
       const start = () => {
-        if (++refreshed < 2 || performance.now() - shown < (f * 1000) / 2 - 2) {
+        if (++refreshed < 2 || performance.now() - shown < wait) {
           hold = requestAnimationFrame(start)
           return
         }
         cancelStart.current()
         lastFrameRef.current = performance.now()
+        if (tooShort) {
+          if (!v.paused) return
+          v.currentTime = last + f / 2
+          if (loopRef.current) delayed.current = setTimeout(() => beginRef.current(), 2 * f * 1000)
+          return
+        }
         // The Mac app (fork) won't start a video with sound that wasn't
         // started by a click. Refused, it stays on the shot's first frame,
         // ready for Play.
@@ -323,6 +339,9 @@ export function ShotPreview({
     }
   }, [videoRef, cover, interrupt])
   const replay = begin
+  React.useEffect(() => {
+    beginRef.current = begin
+  })
 
   React.useEffect(() => {
     const v = videoRef.current
@@ -340,6 +359,20 @@ export function ShotPreview({
       return { first: Math.max(0, s.start - f / 2 - p), last: s.end - f + p, f }
     }
     const clock = frameClock(v)
+    const stopOnLast = (onLast: boolean) => {
+      const { last, f } = bounds()
+      const settle = () => {
+        // Even when the last frame was the one reported: Chrome reports a
+        // frame before it's drawn, and a pause then can leave the one before.
+        if (v.paused && !starting.current) v.currentTime = last + f / 2
+      }
+      v.addEventListener('pause', settle, { once: true })
+      v.pause()
+      if (loopRef.current) {
+        interrupt()
+        delayed.current = setTimeout(begin, Math.max(0, (onLast ? 1 : 2) * f * 1000))
+      }
+    }
     const onFrame = (_now: number, meta: { mediaTime: number }) => {
       lastFrameRef.current = performance.now()
       if (v.seeking) {
@@ -378,43 +411,20 @@ export function ShotPreview({
       }
       moved.prev = t
       const step = Math.max(1, ...moved.recent)
-      if (!v.paused && t + step * f >= last - f / 4) {
-        const onLast = Math.abs(t - last) <= f / 4
-        const settle = () => {
-          // Even when the last frame was the one reported: Chrome reports a
-          // frame before it's drawn, and a pause then can leave the one before.
-          if (v.paused && !starting.current) v.currentTime = last + f / 2
-        }
-        v.addEventListener('pause', settle, { once: true })
-        v.pause()
-        if (loopRef.current) {
-          interrupt()
-          delayed.current = setTimeout(begin, Math.max(0, (onLast ? 1 : 2) * f * 1000))
-        }
-      }
+      if (!v.paused && t + step * f >= last - f / 4) stopOnLast(Math.abs(t - last) <= f / 4)
       vfc = (v as HTMLVideoElement & { requestVideoFrameCallback: (cb: typeof onFrame) => number }).requestVideoFrameCallback(onFrame)
     }
     if (frameAccurate) {
       vfc = (v as HTMLVideoElement & { requestVideoFrameCallback: (cb: typeof onFrame) => number }).requestVideoFrameCallback(onFrame)
     }
     const tick = () => {
-      // Frames stopped being reported while playing (a browser that skips
-      // them): stop and loop by the clock instead.
-      const stale = frameAccurate && !v.paused && performance.now() - lastFrameRef.current > 400
-      if (!frameAccurate || stale) {
-        // Older browsers: stop or loop by the clock.
-        cover(false)
-        const s = shotRef.current
-        const stop = s.end + padRef.current
-        if (v.currentTime >= stop - 0.01) {
-          if (loopRef.current) {
-            v.currentTime = Math.max(0, s.start - padRef.current)
-            if (v.paused) void v.play().catch(() => {})
-          } else if (!v.paused) {
-            v.pause()
-            v.currentTime = Math.max(0, stop - 0.04)
-          }
-        }
+      // Frames stopped being reported while playing: nothing to cover for.
+      if (!frameAccurate || (!v.paused && performance.now() - lastFrameRef.current > 400)) cover(false)
+      // By the clock too: the first report after it starts can come several
+      // frames in, and a short shot was over by then.
+      if (!v.paused && !v.seeking && !starting.current) {
+        const { last, f } = bounds()
+        if (v.currentTime >= last + f - STOP_AHEAD) stopOnLast(false)
       }
       // Never stuck black (fork): the cover only hides a frame or two either
       // side of the shot. Up for over a second with the video showing the
