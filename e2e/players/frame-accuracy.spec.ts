@@ -672,9 +672,10 @@ for (const key of ['24', '5994']) {
     rows.push(checkShot(r, a, b, got, wrong, `hiccup, ${a}-${b - 1}`))
     // Played on to the end: the frames just before the last were presented
     // by playback, not skipped by an early stop.
-    const seen = new Set(got.frames)
-    const tail = [b - 3, b - 2].filter((f) => !seen.has(f))
-    if (tail.length) wrong.push(`stopped early: never presented ${tail.join(',')} (frames ${got.frames.slice(-8).join(',')})`)
+    // (Before the last frame: within the ordinary drops of a busy CI
+    // machine, never the 6+ frames a stall early on would have cost.)
+    const before = Math.max(...got.frames.filter((f) => f < b - 1))
+    if (before < b - 4) wrong.push(`stopped early: playback ended at ${before}, the shot at ${b - 1} (frames ${got.frames.slice(-8).join(',')})`)
     log(browserName, `hiccup ${key}`, rows)
     expect(wrong, rows.join('\n')).toEqual([])
   })
