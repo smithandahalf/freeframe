@@ -128,8 +128,8 @@ async function seekTo(page: Page, r: Rate, f: number, pane = 0) {
  * way. A canvas gets the frame Safari last reported, which on a paused seek
  * can be one behind the one on screen (seen on a Mac, compared by pixels).
  */
-async function onScreen(page: Page, pane = 0): Promise<number> {
-  const png = (await page.locator(`[data-testid="video-${pane}"]`).screenshot()).toString('base64')
+async function onScreen(page: Page, pane = 0, video = `[data-testid="video-${pane}"]`): Promise<number> {
+  const png = (await page.locator(video).screenshot()).toString('base64')
   return page.evaluate(async (b64) => {
     const img = new Image()
     img.src = `data:image/png;base64,${b64}`
@@ -775,9 +775,12 @@ for (const key of ['24', '23976', '25', '5994']) {
     const wrong: string[] = []
     for (const [a, z] of [[S, S + 11], [2 * S - 1, 2 * S + 5], [S + 7, S + 8], [3 * S - 4, 3 * S - 1], [S + 20, S + 20]]) {
       const seen = await quickLook(page, r, a, z)
-      const row = `${a}-${z}: ${seen.join(',')}`
+      // Where it rests is read off the screen: a canvas in Safari can be a
+      // frame or more behind it once paused.
+      const rest = await onScreen(page, 0, '[role="dialog"] video')
+      const row = `${a}-${z}: ${seen.join(',')} rest ${rest}`
       rows.push(row)
-      if (seen[0] !== a || seen[seen.length - 1] !== z || seen.some((f) => f < a || f > z)) wrong.push(row)
+      if (seen[0] !== a || rest !== z || seen.some((f) => f < a || f > z)) wrong.push(row)
     }
     log(browserName, `quick look ${key}`, rows)
     expect(wrong, rows.join('\n')).toEqual([])
