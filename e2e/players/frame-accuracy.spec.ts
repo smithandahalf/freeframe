@@ -119,6 +119,16 @@ async function seekTo(page: Page, r: Rate, f: number, pane = 0) {
   return settle(page, f, pane)
 }
 
+/** The frame guard's last few checks (hls.js only), for a wrong seek's report. */
+const guardLog = (page: Page) =>
+  page.evaluate(() => {
+    const w = window as unknown as { __ffFrameChecks?: { target: number; presented: number; wrong: boolean; corrected: boolean; gaveUp: boolean }[] }
+    const v = document.querySelector<HTMLVideoElement>('[data-testid="video-0"]')!
+    const b = [...Array(v.buffered.length)].map((_, i) => `${v.buffered.start(i).toFixed(3)}-${v.buffered.end(i).toFixed(3)}`).join(',')
+    const checks = (w.__ffFrameChecks ?? []).slice(-3).map((c) => `t ${c.target.toFixed(4)} p ${c.presented.toFixed(4)}${c.wrong ? ' WRONG' : ''}${c.corrected ? ' corrected' : ''}${c.gaveUp ? ' gaveUp' : ''}`)
+    return `${checks.join('; ') || 'no checks'} | time ${v.currentTime.toFixed(4)} buffered ${b} seeking ${v.seeking}`
+  })
+
 async function ready(page: Page, pane = 0) {
   await expect
     .poll(() => page.evaluate((i) => {
@@ -152,7 +162,10 @@ for (const r of RATES) {
     for (const f of targets) {
       const got = await seekTo(page, r, f)
       rows.push(`${got.shown === f ? 'ok   ' : 'WRONG'} want ${f} shown ${got.shown} in ${got.ms === null ? '-' : got.ms.toFixed(0)} ms${got.seen.length ? ` (also saw ${got.seen.join(',')})` : ''}`)
-      if (got.shown !== f) wrong.push(`want ${f} shown ${got.shown}`)
+      if (got.shown !== f) {
+        wrong.push(`want ${f} shown ${got.shown}`)
+        rows.push(`      guard: ${await guardLog(page)}`)
+      }
     }
     log(browserName, `seeks ${r.key}`, rows)
     expect(wrong, rows.join('\n')).toEqual([])
@@ -177,7 +190,10 @@ for (const key of ['23976', '24', '25']) {
     for (const f of [S - 2, S - 1, S, S + 1, S - 2, 3, S + 22, S - 1]) {
       const got = await seekTo(page, r, f)
       rows.push(`${got.shown === f ? 'ok   ' : 'WRONG'} want ${f} shown ${got.shown}${got.seen.length ? ` (also saw ${got.seen.join(',')})` : ''}`)
-      if (got.shown !== f) wrong.push(`want ${f} shown ${got.shown}`)
+      if (got.shown !== f) {
+        wrong.push(`want ${f} shown ${got.shown}`)
+        rows.push(`      guard: ${await guardLog(page)}`)
+      }
     }
     log(browserName, `#386 ${key}`, rows)
     expect(wrong, rows.join('\n')).toEqual([])
@@ -412,7 +428,10 @@ test('24: Quick Look opens on its frame and seeks back correctly', async ({ page
   for (const f of [3 * r.seg - 1, 2 * r.seg - 2, 3 * r.seg + 4]) {
     const got = await seekTo(page, r, f)
     rows.push(`want ${f} shown ${got.shown}`)
-    if (got.shown !== f) wrong.push(`want ${f} shown ${got.shown}`)
+    if (got.shown !== f) {
+      wrong.push(`want ${f} shown ${got.shown}`)
+      rows.push(`      guard: ${await guardLog(page)}`)
+    }
   }
   log(browserName, 'quick look 24', rows)
   expect(wrong, rows.join('\n')).toEqual([])
@@ -514,8 +533,13 @@ for (const key of ['24', '23976', '25']) {
 async function playShot(page: Page, r: Rate, a: number, b: number, opts: { clicks?: boolean } = {}) {
   return page.evaluate(
     ({ a, b, num, den, clicks }) =>
-      new Promise<{ frames: number[]; rest: number; restTime: number; paused: boolean }>((resolve) => {
+      new Promise<{ frames: number[]; rest: number; restTime: number; paused: boolean; events: string[] }>((resolve) => {
         const v = document.querySelector<HTMLVideoElement>('[data-testid="video-0"]')!
+        const events: string[] = []
+        const t0 = performance.now()
+        const note = (e: Event) => events.push(`${(performance.now() - t0).toFixed(0)} ${e.type} ${v.currentTime.toFixed(4)}`)
+        const kinds = ['seeking', 'seeked', 'play', 'playing', 'pause']
+        for (const k of kinds) v.addEventListener(k, note)
         const api = (window as unknown as { __pb: { seek: (t: number) => void; section: (a: number, b: number, fps: number) => void }[] }).__pb[0]
         const c = document.createElement('canvas')
         c.width = 384
@@ -555,7 +579,8 @@ async function playShot(page: Page, r: Rate, a: number, b: number, opts: { click
           if (settled || performance.now() - started > 15000) {
             setTimeout(() => {
               done = true
-              resolve({ frames, rest: read(), restTime: v.currentTime, paused: v.paused })
+              for (const k of kinds) v.removeEventListener(k, note)
+              resolve({ frames, rest: read(), restTime: v.currentTime, paused: v.paused, events })
             }, 250)
             return
           }
@@ -567,7 +592,8 @@ async function playShot(page: Page, r: Rate, a: number, b: number, opts: { click
   )
 }
 
-function checkShot(r: Rate, a: number, b: number, got: { frames: number[]; rest: number; restTime: number; paused: boolean }, wrong: string[], label: string) {
+function checkShot(r: Rate, a: number, b: number, got: { frames: number[]; rest: number; restTime: number; paused: boolean; events: string[] }, wrong: string[], label: string) {
+  const before = wrong.length
   const seen = got.frames.filter((f, i) => i === 0 || f !== got.frames[i - 1])
   const outside = seen.filter((f) => f < a || f >= b)
   if (seen[0] !== a) wrong.push(`${label}: first frame presented ${seen[0]}, want ${a}`)
@@ -575,7 +601,9 @@ function checkShot(r: Rate, a: number, b: number, got: { frames: number[]; rest:
   if (got.rest !== b - 1) wrong.push(`${label}: rests on ${got.rest}, want ${b - 1}`)
   if (Math.floor((got.restTime * r.num) / r.den + 1e-6) !== b - 1) wrong.push(`${label}: rests at time ${got.restTime.toFixed(4)}, not in frame ${b - 1}`)
   if (!got.paused) wrong.push(`${label}: still playing`)
-  return `${label}: ${seen.slice(0, 4).join(',')}${seen.length > 8 ? ' … ' : ','}${seen.slice(-3).join(',')} rest ${got.rest}`
+  const line = `${label}: ${seen.slice(0, 4).join(',')}${seen.length > 8 ? ' … ' : ','}${seen.slice(-3).join(',')} rest ${got.rest}`
+  // When it's wrong, everything: each frame presented and the element's events.
+  return wrong.length > before ? `${line}\n      frames ${got.frames.join(',')}\n      events ${got.events.join(' | ')}` : line
 }
 
 for (const key of ['24', '23976', '25', '5994']) {

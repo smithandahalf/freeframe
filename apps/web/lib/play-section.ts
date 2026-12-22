@@ -74,8 +74,12 @@ export function playSection(
   }
   stop = end
 
-  // Where the picture is: the frame index from the section's start.
+  // Frame indexes from the section's start. A time (the element's, aimed at
+  // a frame's middle) is in the frame it falls in; a presented frame's media
+  // time is that frame's start, which engines round (Chrome to the
+  // microsecond, a hair before the frame), so it's the nearest start.
   const frameOf = (t: number) => Math.floor((t - a) / f + 1e-6)
+  const presentedFrame = (mediaTime: number) => Math.round((mediaTime - a) / f)
   const lastFrame = frameOf(lastStart)
 
   const finish = () => {
@@ -94,7 +98,7 @@ export function playSection(
   const onFrame: FrameCb = (_now, meta) => {
     handle = null
     if (ended) return
-    const shown = frameOf(clock(meta.mediaTime))
+    const shown = presentedFrame(clock(meta.mediaTime))
     // Seeked away by hand: leave it be.
     if (shown < 0 || shown > lastFrame + Math.ceil(0.75 / f)) return end()
     if (prev !== null && shown > prev) step = Math.max(step, shown - prev)
@@ -147,7 +151,7 @@ export function playSection(
       }
       // Not the first frame (hls.js presented a later one; lib/frame-guard
       // re-presents it): wait for the frame that is.
-      if (frameOf(clock(meta.mediaTime)) !== 0) return watchFirst()
+      if (presentedFrame(clock(meta.mediaTime)) !== 0) return watchFirst()
       go()
     })
   }
