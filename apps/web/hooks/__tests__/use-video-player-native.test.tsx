@@ -74,6 +74,7 @@ function mount(startAt?: () => number | null) {
   })
   video.play = play
   return {
+    unmount: view.unmount,
     video,
     seeks,
     play,
@@ -94,6 +95,7 @@ beforeEach(() => {
   window.localStorage.clear()
   Object.defineProperty(window.navigator, 'userAgent', { configurable: true, get: () => SAFARI })
   vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockImplementation((t: string) => (t === 'application/vnd.apple.mpegurl' ? 'maybe' : ''))
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {})
   vi.stubGlobal('fetch', vi.fn(async () => new Response(MASTER, { status: 200 })))
 })
 
@@ -197,6 +199,15 @@ describe('useVideoPlayer in Safari: its own HLS', () => {
     const src = m.video.src
     await act(async () => player.setQuality(1))
     expect(m.video.src).toBe(src)
+  })
+
+  it('lets go of the stream when the player closes', async () => {
+    const m = mount()
+    await flush()
+    expect(m.video.getAttribute('src')).toBe(MASTER_URL)
+    m.unmount()
+    expect(m.video.hasAttribute('src')).toBe(false)
+    expect(HTMLMediaElement.prototype.load).toHaveBeenCalled()
   })
 
   it('the previous path keeps hls.js in Safari (temporary rollback)', async () => {
