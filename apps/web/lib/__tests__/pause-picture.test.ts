@@ -43,14 +43,15 @@ describe('waitForFrame', () => {
       const t = (100 + p) / 24
       const w = waitForFrame(t, f24, 1, 1 / 60)
       expect(w).toBeGreaterThan(0)
-      expect(w).toBeLessThan(0.021)
-      expect(Math.floor((t + w) * 24)).toBe(101) // just into the next frame
-      expect(((t + w) * 24) % 1).toBeLessThan(0.05)
+      expect(w).toBeLessThan(0.032)
+      expect(Math.floor((t + w) * 24)).toBe(101) // the next frame,
+      expect(((t + w) * 24) % 1).toBeGreaterThan(0.2) // clear of its start
+      expect(((t + w) * 24) % 1).toBeLessThan(0.35) // and of its end
     }
   })
-  it('at every rate, never longer than a refresh or so; none where frames are as short as the refresh', () => {
+  it('at every rate, never longer than two refreshes; none where frames are as short as the refresh', () => {
     for (const r of [{ num: 24000, den: 1001 }, { num: 25, den: 1 }, { num: 30000, den: 1001 }]) {
-      for (let p = 0; p < 1; p += 0.01) expect(waitForFrame(((50 + p) * r.den) / r.num, r, 1, 1 / 60)).toBeLessThan(0.021)
+      for (let p = 0; p < 1; p += 0.01) expect(waitForFrame(((50 + p) * r.den) / r.num, r, 1, 1 / 60)).toBeLessThan(0.0334)
     }
     for (const r of [{ num: 60000, den: 1001 }, { num: 50, den: 1 }]) {
       for (let p = 0; p < 1; p += 0.01) expect(waitForFrame(((50 + p) * r.den) / r.num, r, 1, 1 / 60)).toBe(0)
@@ -69,7 +70,7 @@ describe('pausePicture in Safari', () => {
     pausePicture(el(v))
     expect(v.pause).toHaveBeenCalledTimes(1)
   })
-  it('late in one: at the start of the next, and a step waits for it', () => {
+  it('late in one: inside the next, and a step waits for it', () => {
     const v = video(100.8 / 24)
     setPictureRate(el(v), 24)
     const step = vi.fn(() => expect(v.paused).toBe(true))
@@ -77,7 +78,7 @@ describe('pausePicture in Safari', () => {
     pausePicture(el(v), step)
     expect(v.pause).not.toHaveBeenCalled()
     expect(isPausing(el(v))).toBe(true)
-    vi.advanceTimersByTime(15)
+    vi.advanceTimersByTime(22)
     expect(v.pause).toHaveBeenCalledTimes(1)
     expect(step).toHaveBeenCalledTimes(1)
     expect(Math.floor(v.currentTime * 24)).toBe(101)

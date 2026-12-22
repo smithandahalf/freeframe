@@ -12,9 +12,12 @@ import { rateOf, type Rate } from '@/lib/frame-rate'
  * frame, and none was earlier in one. Nothing the page can read tells the two
  * apart, and seeking to one of them moves the picture when it's the wrong one.
  *
- * So a pause asked for in those moments waits for the next frame to begin,
- * a few milliseconds, and stops there, where time and picture are the same
- * frame. No seek, nothing moved. Earlier in a frame it's immediate, and so it
+ * So a pause asked for in those moments waits for the next frame, and stops in
+ * the part of it where time and picture are the same frame: well inside it,
+ * not at its first moment, because the time Safari stops at can be a little
+ * before the time it said (stopping 1 ms into the next frame, every pause that
+ * waited fell back into the frame before, with the next one on screen). No
+ * seek, nothing moved. Earlier in a frame it's immediate, and so it
  * is wherever a frame is about as short as the screen's own refresh (50 or 60
  * fps on a 60 Hz screen), where there's no such moment to wait for.
  *
@@ -86,7 +89,8 @@ export function waitForFrame(time: number, r: Rate, speed: number, screen: numbe
   if (frame <= lead * 1.5) return 0
   const into = (((time + 1e-6) * r.num) / r.den) % 1
   const left = (1 - into) * frame
-  return left < lead ? (left + 0.001) / speed : 0
+  // The middle of the part before those moments come round again.
+  return left < lead ? (left + (frame - lead) / 2) / speed : 0
 }
 
 interface Pending {
