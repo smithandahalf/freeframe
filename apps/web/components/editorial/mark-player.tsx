@@ -7,7 +7,6 @@
  * click one to go to it.
  */
 import { displayedFrame } from '@/lib/displayed-frame'
-import { isPausing, pausePicture, playPicture } from '@/lib/pause-picture'
 import * as React from 'react'
 import useSWR from 'swr'
 import { ChevronLeft, ChevronRight, Info, Loader2, Pause, Play, X, ZoomIn, ZoomOut } from 'lucide-react'
@@ -146,8 +145,8 @@ export const MarkPlayer = React.forwardRef<
   const toggle = () => {
     const v = videoRef.current
     if (!v) return
-    if (v.paused || isPausing(v)) void playPicture(v).catch(() => {})
-    else pausePicture(v)
+    if (v.paused) void v.play().catch(() => {})
+    else v.pause()
   }
   // Marks sit on frame boundaries, like an NLE, around the frame on screen
   // (lib/displayed-frame): In at its start, so the range starts with it;
@@ -175,7 +174,8 @@ export const MarkPlayer = React.forwardRef<
     if (!v) return
     // From the frame on screen (lib/displayed-frame), not the element's time:
     // after a pause they can differ, and a step then skipped or repeated one.
-    pausePicture(v, () => seek((displayedFrame(v, fps || 24) + frames) * f1 + f1 / 2))
+    v.pause()
+    seek((displayedFrame(v, fps || 24) + frames) * f1 + f1 / 2)
   }
   React.useImperativeHandle(ref, () => ({ seek, toggle, time: () => videoRef.current?.currentTime ?? 0, duration: () => {
     const d = videoRef.current?.duration

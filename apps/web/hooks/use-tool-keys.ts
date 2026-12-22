@@ -18,7 +18,6 @@
  * passes what it has; keys for what it doesn't have do nothing (and don't
  * take the key from the browser).
  */
-import { pausePicture } from '@/lib/pause-picture'
 import * as React from 'react'
 import { shuttle, stopShuttle } from '@/lib/shuttle'
 
@@ -84,7 +83,7 @@ export function useToolKeys(keys: ToolKeys) {
           e.preventDefault()
           stopShuttle()
           if (k.pause) k.pause()
-          else for (const v of vids()) pausePicture(v)
+          else for (const v of vids()) v.pause()
           return
         case 'j':
         case 'l':

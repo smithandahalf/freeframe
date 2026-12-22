@@ -1,6 +1,6 @@
 import { canFollowFrames, cancelFrame, requestFrame, type FrameCb } from '@/lib/video-frames'
 import { frameClock } from '@/lib/frame-time'
-import { measureRefresh, pauseMode, screenRefresh } from '@/lib/pause-picture'
+import { isWebKitOnly } from '@/lib/hls-bandwidth'
 import { frameAt, frameMiddle, rateOr, type Rate } from '@/lib/frame-rate'
 
 /**
@@ -21,9 +21,13 @@ import { frameAt, frameMiddle, rateOr, type Rate } from '@/lib/frame-rate'
  * the element's own time is old, and the time is used.
  *
  * Safari's reports can't be used for this: they come a frame late, or not at
- * all, while another frame is on screen. There the pause itself is made at a
- * moment when the time and the picture are the same frame
- * (lib/pause-picture), and the time decides.
+ * all, while another frame is on screen. There the element's time decides. A
+ * pause in the middle of playing can leave the next frame on its screen: on a
+ * Mac Studio, 9 pauses in 50 with hls.js and 15 in 50 with Safari's own HLS,
+ * always by one frame. Waiting a few milliseconds for a better moment to
+ * pause was tried twice and didn't help (20 in 50), so a pause is simply
+ * immediate. A frame gone to on purpose (a step, a seek, a click on a shot)
+ * is exact.
  *
  * It's read synchronously, so a comment begun the instant after pausing
  * already gets the frame on screen, before anything asynchronous happens.
@@ -47,7 +51,6 @@ const tracks = new WeakMap<HTMLVideoElement, Track>()
 export function trackDisplayedFrame(video: HTMLVideoElement, onChange?: () => void): () => void {
   let t = tracks.get(video)
   if (!t) {
-    measureRefresh()
     // Made at the first report: only then is it known what's playing
     // (Safari's own player reports the stream's clock, not the element's).
     let clock: ((t: number) => number) | null = null
@@ -118,18 +121,12 @@ const NEAR = 4
 /** The frame on screen, as a frame index at the version's rate. */
 export function displayedFrame(video: HTMLVideoElement, fps: number | Rate | null | undefined): number {
   const r = rateOr(fps)
-  const mode = pauseMode()
-  // Safari's reports run a frame behind its screen as often as not (measured
-  // on a Mac Studio, by pixels), and a pause there is made where its time is
-  // right (lib/pause-picture): the time is the picture.
-  const p = mode === 'reported' ? tracks.get(video)?.presented : null
+  const p = isWebKitOnly() ? null : tracks.get(video)?.presented
   // A presented frame's media time is its start (engines round it: Chrome to
   // the microsecond, a hair early), so the nearest frame; a time is in the
   // frame it falls in (lib/frame-rate).
   if (p !== null && p !== undefined && !video.seeking && Math.abs(p - video.currentTime) * r.num <= NEAR * r.den) return Math.max(0, Math.round((p * r.num) / r.den))
-  // Tried in preview builds only: the next frame, when it may be up already.
-  const ahead = mode === 'forward' && video.paused && !video.seeking && !!tracks.get(video)?.played ? screenRefresh() : 0
-  return frameAt(video.currentTime + ahead, r)
+  return frameAt(video.currentTime, r)
 }
 
 /** The middle of the frame on screen, in seconds: where the players aim at a frame. */
