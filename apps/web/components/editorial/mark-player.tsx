@@ -10,7 +10,7 @@ import * as React from 'react'
 import { ChevronLeft, ChevronRight, Info, Loader2, Pause, Play, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { usePlayheadMemory } from '@/hooks/use-playhead-memory'
 import { playheadKey, rememberedSeconds } from '@/lib/playhead'
-import { streamPath, useAssetStream } from '@/hooks/use-asset-stream'
+import { streamPath, useAssetStream, useStreamRecovery } from '@/hooks/use-asset-stream'
 import { useVideoPlayer } from '@/hooks/use-video-player'
 import { HoverFrame } from '@/components/editorial/hover-frame'
 import { cn } from '@/lib/utils'
@@ -72,13 +72,14 @@ export const MarkPlayer = React.forwardRef<
   }
 >(function MarkPlayer({ assetId, versionId, fps, tc, marks, onMarks, ranges, picked, onPick, action, noMarks = false, ticks = false, tall = false, maxHeight, stageHeight, info, zoomable = false, src: given, onTime, remember, restore = true }, ref) {
   const own = useAssetStream(given === undefined ? streamPath(assetId, versionId) : null)
-  const src = given !== undefined ? given : own
+  const src = given !== undefined ? given : own.url
   // Where you are in the film, shared with the other tools and Review (fork):
   // the cut's own video only, not a clip shown in its place.
   const placeKey = (remember ?? given === undefined) ? playheadKey(assetId, versionId) : null
   const startAt = React.useCallback(() => (restore ? rememberedSeconds(placeKey) : null), [restore, placeKey])
   const player = useVideoPlayer(src, { detached: true, startAt })
   const { videoRef } = player
+  useStreamRecovery(own, videoRef, player.error)
   usePlayheadMemory(videoRef, placeKey, fps || 24, src, restore)
   const [now, setNow] = React.useState(0)
   const [dur, setDur] = React.useState(0)

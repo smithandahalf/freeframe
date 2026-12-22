@@ -11,7 +11,7 @@ import { ChevronLeft, ChevronRight, Info, Pause, Play, Repeat, Volume2, VolumeX 
 import { timecode } from '@/lib/cue-sheet'
 import { usePlayheadMemory } from '@/hooks/use-playhead-memory'
 import { playheadKey, rememberedSeconds } from '@/lib/playhead'
-import { streamPath, useAssetStream } from '@/hooks/use-asset-stream'
+import { streamPath, useAssetStream, useStreamRecovery } from '@/hooks/use-asset-stream'
 import { useVideoPlayer } from '@/hooks/use-video-player'
 import { HoverFrame } from '@/components/editorial/hover-frame'
 import { cn } from '@/lib/utils'
@@ -87,13 +87,14 @@ const Pane = React.forwardRef<
 >(
   function Pane({ side, muted, onToggleMute, onClick, range, marks, showInfo, onRec, onBar, stageHeight }, ref) {
     const own = useAssetStream(side.src === undefined ? streamPath(side.assetId, side.versionId) : null)
-    const src = side.src !== undefined ? side.src : own
+    const src = side.src !== undefined ? side.src : own.url
     // The universal playhead (fork): this cut's own place, or where the
     // other cut's place falls in it.
     const placeKey = side.remember && side.src === undefined ? playheadKey(side.assetId, side.versionId) : null
     const sideStart = side.startAt ?? null
     const startAt = React.useCallback(() => sideStart ?? (placeKey ? rememberedSeconds(placeKey) : null), [sideStart, placeKey])
-    const { videoRef } = useVideoPlayer(src, { detached: true, startAt })
+    const { videoRef, error } = useVideoPlayer(src, { detached: true, startAt })
+    useStreamRecovery(own, videoRef, error)
     usePlayheadMemory(videoRef, placeKey, side.fps || 24, src)
     const [now, setNow] = React.useState(0)
     const [dur, setDur] = React.useState(0)

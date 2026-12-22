@@ -14,7 +14,7 @@ import * as React from 'react'
 import { frameClock } from '@/lib/frame-time'
 import * as Dialog from '@radix-ui/react-dialog'
 import { ArrowLeftToLine, ArrowRightToLine, ChevronLeft, ChevronRight, Loader2, Pause, Play, Repeat, RotateCcw, Volume2, VolumeX, X } from 'lucide-react'
-import { streamPath, useAssetStream } from '@/hooks/use-asset-stream'
+import { streamPath, useAssetStream, useStreamRecovery } from '@/hooks/use-asset-stream'
 import { useVideoPlayer } from '@/hooks/use-video-player'
 import { useQuickLookPref, useQuickLookSource } from '@/lib/quick-look-quality'
 import { QualityPicker } from '@/components/editorial/quality-picker'
@@ -99,7 +99,7 @@ export function ShotPreview({
   onClose: () => void
 }) {
   const own = useAssetStream(srcOverride ? null : streamPath(assetId, versionId))
-  const master = srcOverride ?? own
+  const master = srcOverride ?? own.url
   // One rung for the whole quick look, the best unless picked otherwise (fork).
   const [qualityPref, setQualityPref] = useQuickLookPref()
   const { src, variants } = useQuickLookSource(master, qualityPref)
@@ -123,6 +123,7 @@ export function ShotPreview({
     startAt: () => Math.max(0, givenShot.start + offset / (fps || 24) - pad),
   })
   const { videoRef } = player
+  useStreamRecovery(own, videoRef, player.error)
   const setVideo = React.useCallback(
     (el: HTMLVideoElement | null) => {
       ;(videoRef as React.MutableRefObject<HTMLVideoElement | null>).current = el
