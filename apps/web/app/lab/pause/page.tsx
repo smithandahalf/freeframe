@@ -30,6 +30,8 @@ interface Row {
   i: number
   /** How far through a frame the pause was asked for. */
   asked: number
+  /** The player's time in frames: when asked, the instant it was paused, and settled. */
+  at?: number[]
   /** ms from asking to the player being paused. */
   latency: number
   /** The frame the app says is on screen, once settled. */
@@ -80,7 +82,9 @@ const Cell = React.forwardRef<{ run: (test: Test) => Promise<Row> }, { i: number
           last = v.currentTime
         }
         const t0 = performance.now()
-        const asked = ((v.currentTime * r.num) / r.den) % 1
+        const frames = () => Number(((v.currentTime * r.num) / r.den).toFixed(3))
+        const at = [frames()]
+        const asked = at[0] % 1
         let paused = 0
         let saidAtOnce = -1
         let from: number | undefined
@@ -88,6 +92,7 @@ const Cell = React.forwardRef<{ run: (test: Test) => Promise<Row> }, { i: number
         await new Promise<void>((done) => {
           pausePicture(v, () => {
             paused = performance.now()
+            at.push(frames())
             last = v.currentTime
             saidAtOnce = displayedFrame(v, r)
             if (test === 'step') {
@@ -102,8 +107,10 @@ const Cell = React.forwardRef<{ run: (test: Test) => Promise<Row> }, { i: number
         v.removeEventListener('timeupdate', onTime)
         v.removeEventListener('seeking', onSeeking)
         const says = displayedFrame(v, r)
+        at.push(frames())
         out = {
           i,
+          at,
           asked: Number(asked.toFixed(3)),
           latency: Number((paused - t0).toFixed(1)),
           says,
@@ -164,7 +171,10 @@ function Lab() {
   }
   const copy = () => {
     const ta = document.createElement('textarea')
-    ta.value = JSON.stringify(results.current)
+    // Short, one line a run: asked frame, paused, settled / ms / at once > says / moves.
+    ta.value = (results.current as { test: string; rate: string; mode: string; engine: string; refreshMs: number; rows: Row[] }[])
+      .map((x) => `${x.test} ${x.rate} ${x.mode} ${x.engine} ${x.refreshMs}: ${x.rows.map((o) => `${(o.at ?? [o.asked]).join(',')}/${Math.round(o.latency)}/${o.saidAtOnce}>${o.says}${o.moves.map((m) => `/${m.join('-')}`).join('')}`).join(' ')}`)
+      .join('\n')
     document.body.appendChild(ta)
     ta.select()
     document.execCommand('copy')
