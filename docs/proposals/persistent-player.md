@@ -1,6 +1,6 @@
 # Proposal: one player that stays while you change workspaces
 
-Status: **proposal, for review**. No code yet. Separate from the playback
+Status: **implementation plan, for review**. No code yet. Separate from the playback
 fixes (#389, #391, #393) and from the playlist work (#392).
 
 ## The problem
@@ -92,17 +92,62 @@ its own player exactly as today, so a wrong match can't show the wrong picture.
    or Music. It is released on leaving the film or changing version.
 10. **Both engines.** The host doesn't care which engine plays; both must pass.
 
-## Steps
+## Implementation plan
 
-Each is its own pull request, and each can be turned off.
+### What gets built
 
-1. **Measure again** after #392, on the Studio. Decide whether to go on.
-2. **Host and slot, behind a setting that is off.** Only Cut list and Opticals,
-   which use the same mark player and sit next to each other.
-3. **Transcript, ADR, Continuity.**
-4. **Review.** Last, because of comments, annotations and the review store.
-5. **On by default**, after a Studio check of every pair of workspaces. The
-   setting stays as the way back for one release.
+| Part | What it does |
+|---|---|
+| `components/player/film-player-host.tsx` | Mounted by the film page's layout, outside the part that swaps with the workspace. Makes one `<video>`, runs `useVideoPlayer` and `usePlayheadMemory` on it, and keeps a hidden holder for it. Keyed by film and version. |
+| `components/player/film-player-slot.tsx` | The box in a workspace. As the workspace mounts it puts the host's `<video>` in the box, before the page is painted; as it unmounts it gives it back to the holder, in the same step, so the element is never out of the document. |
+| `hooks/use-film-player.ts` | What a workspace's player asks: "is there a shared player for this film and version?" Gives back the same controls `useVideoPlayer` does, or null. |
+
+**The workspaces themselves don't change.** `MarkPlayer` asks for the shared
+player; with one, it draws a slot instead of its own `<video>` and uses the
+shared controls. With none (a linked picture, another version, a share link)
+it does exactly what it does today. Cut List, Opticals, Transcript, ADR and
+Continuity all go through `MarkPlayer` and its handle (`seek`, `toggle`,
+`step`, `video()`), so none of them needs editing. Review's `VideoPlayer` gets
+the same treatment, last.
+
+### What has to change first in `useVideoPlayer`
+
+- `detached` (whether it writes to Review's shared time) is part of the effect
+  that opens the stream, so changing it today would reload the film. It becomes
+  something read when needed, set by the slot that has the player.
+- The same for the start position and the picture's rate, which already are.
+- Listeners a workspace adds to the element are removed when it leaves. They
+  are today; a test will hold it.
+
+### Pull requests
+
+Each stands on its own and can be reverted on its own. The setting is off until
+the last.
+
+1. **`useVideoPlayer` can change hands without reloading.** No visible change.
+2. **Host, slot, and `MarkPlayer` using them**, behind a setting. This covers
+   Cut List, Opticals, Transcript, ADR and Continuity at once. VFX and Music
+   keep the player waiting in the holder, paused.
+3. **Review joins.** Comments, annotations, the review store, audio meters,
+   fullscreen and the live "watch together" are checked here.
+4. **On by default**, after the Studio check. The setting stays for a release.
+
+### It goes on only if
+
+- switching shows the same frame, with no black and no request for media, in
+  every pair of workspaces;
+- opening a film is no slower than before;
+- sound, meters, volume and quality carry on unchanged;
+- closing a film lets go of its stream and memory;
+- turning the setting off gives exactly today's behaviour.
+
+### Which engine
+
+Either works: the host doesn't care. The plan assumes hls.js for the film's
+player, with Safari's own player kept for Quick Look, which is how the
+"previous" engine already divides them. hls.js also keeps the audio meters
+working: they can't read the stream when Safari's own player is opened the
+fast way #389 added.
 
 ## How it would be tested
 
@@ -132,6 +177,5 @@ Each is its own pull request, and each can be turned off.
 
 ## Recommendation
 
-Merge nothing for this yet. Take step 1 once #392 is approved and deployed. If
-switching is still over about a second, go on with step 2 alone and judge it on
-the Studio before the rest.
+Go on with it after #392 is in use and timed. Pull request 1 is safe to prepare
+now. Judge 2 on the Studio, with a feature-length film, before starting 3.
