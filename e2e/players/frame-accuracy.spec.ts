@@ -62,9 +62,9 @@ async function open(page: Page, r: Rate, opts: { start?: number; panes?: number;
  * has stopped changing, or 8 s pass. Returns the last frame read, the time
  * from the start to the right frame, and any other frames seen on the way.
  */
-async function settle(page: Page, want: number | null, pane = 0) {
+async function settle(page: Page, want: number | null, pane = 0, cap = 8000) {
   return page.evaluate(
-    ({ want, pane }) => {
+    ({ want, pane, cap }) => {
       const v = document.querySelector<HTMLVideoElement>(`[data-testid="video-${pane}"]`)!
       const c = document.createElement('canvas')
       c.width = 384
@@ -92,7 +92,7 @@ async function settle(page: Page, want: number | null, pane = 0) {
           last = shown
           if (want !== null && shown === want && rightAt === null) rightAt = performance.now() - started
           const done = !v.seeking && stable >= 6 && (want === null || shown === want)
-          if (done || performance.now() - started > 8000) {
+          if (done || performance.now() - started > cap) {
             resolve({ shown, ms: rightAt, seen: seen.filter((f) => f !== want), time: v.currentTime, paused: v.paused })
             return
           }
@@ -101,7 +101,7 @@ async function settle(page: Page, want: number | null, pane = 0) {
         tick()
       })
     },
-    { want, pane },
+    { want, pane, cap },
   )
 }
 
@@ -514,10 +514,11 @@ for (const key of ['24', '23976', '25']) {
     let midWrong: string[] = []
     for (const f of [13, 40, 47, 52, 95, 141, 190, 233, 271]) {
       await pb(page, 0, 'seek', (f * r.den) / r.num)
-      const e = await settle(page, f)
+      // A measurement: 1.5 s each at most, so a wrong frame doesn't time it out.
+      const e = await settle(page, f, 0, 1500)
       if (e.shown !== f) edgeWrong.push(`${f}→${e.shown}`)
       await pb(page, 0, 'seek', mid(r, f))
-      const m = await settle(page, f)
+      const m = await settle(page, f, 0, 1500)
       if (m.shown !== f) midWrong.push(`${f}→${m.shown}`)
     }
     console.log(`BOUNDARY [${browserName}] [${ENGINE}] ${key}: at the edit point wrong ${edgeWrong.length}/9 (${edgeWrong.join(' ') || '-'}); at the middle wrong ${midWrong.length}/9 (${midWrong.join(' ') || '-'})`)
