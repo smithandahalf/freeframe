@@ -35,7 +35,6 @@ import { frameAt, frameMiddle, rateOr, type Rate } from '@/lib/frame-rate'
 
 interface Track {
   users: number
-  played: boolean // since the last seek (or since it opened)
   presented: number | null // element-clock time of the last frame played
   stop: () => void
   listeners: Set<() => void>
@@ -56,7 +55,7 @@ export function trackDisplayedFrame(video: HTMLVideoElement, onChange?: () => vo
     let clock: ((t: number) => number) | null = null
     let handle: number | null = null
     let stopped = false
-    const track: Track = { users: 0, played: false, presented: null, stop: () => {}, listeners: new Set() }
+    const track: Track = { users: 0, presented: null, stop: () => {}, listeners: new Set() }
     // Paused where a seek put it, not played since: the seek's frame is the picture.
     let sought = true
     const loop: FrameCb = (_n, meta) => {
@@ -71,20 +70,10 @@ export function trackDisplayedFrame(video: HTMLVideoElement, onChange?: () => vo
     // A seek: its own time is the frame, until it plays on from there.
     const onSeeking = () => {
       track.presented = null
-      track.played = false
       sought = true
-    }
-    const onPlaying = () => {
-      track.played = true
-    }
-    // A seek made while playing (or as it starts) ends without a new `playing`.
-    const onTime = () => {
-      if (!video.paused && !video.seeking) track.played = true
     }
     if (canFollowFrames(video)) handle = requestFrame(video, loop)
     video.addEventListener('seeking', onSeeking)
-    video.addEventListener('playing', onPlaying)
-    video.addEventListener('timeupdate', onTime)
     // A new source: nothing presented yet, and its own clock.
     const onEmptied = () => {
       clock = null
@@ -95,8 +84,6 @@ export function trackDisplayedFrame(video: HTMLVideoElement, onChange?: () => vo
       stopped = true
       if (handle !== null) cancelFrame(video, handle)
       video.removeEventListener('seeking', onSeeking)
-      video.removeEventListener('playing', onPlaying)
-      video.removeEventListener('timeupdate', onTime)
       video.removeEventListener('emptied', onEmptied)
     }
     tracks.set(video, track)
