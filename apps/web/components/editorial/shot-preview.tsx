@@ -12,6 +12,7 @@ import { MusicStrip } from '@/components/editorial/music-strip'
 import { nextHear, useHear } from '@/lib/music-solo'
 import * as React from 'react'
 import { frameClock } from '@/lib/frame-time'
+import { cancelPause, isPausing, pausePicture, setPictureRate } from '@/lib/pause-picture'
 import { canFollowFrames, cancelFrame, requestFrame } from '@/lib/video-frames'
 import * as Dialog from '@radix-ui/react-dialog'
 import useSWR from 'swr'
@@ -219,6 +220,7 @@ export function ShotPreview({
   const fpsRef = React.useRef(fps)
   React.useEffect(() => {
     fpsRef.current = fps
+    setPictureRate(videoRef.current, fps)
   })
 
   // Plays from the shot's first frame (hidden until a frame of the shot is
@@ -371,10 +373,11 @@ export function ShotPreview({
     interrupt()
     const v = videoRef.current
     if (!v) return
-    if (v.paused) {
+    if (v.paused || isPausing(v)) {
+      cancelPause(v)
       if (v.currentTime >= end - 0.05 || v.currentTime < start - 0.05) replay()
       else void v.play().catch(() => {})
-    } else v.pause()
+    } else pausePicture(v)
   }
   const toggleMuted = () => {
     const next = !muted
@@ -400,7 +403,9 @@ export function ShotPreview({
     interrupt()
     const v = videoRef.current
     if (!v) return
-    v.pause()
+    pausePicture(v, () => stepPaused(v, by))
+  }
+  const stepPaused = (v: HTMLVideoElement, by: number) => {
     const f = 1 / (fps || 24)
     const ex = extraRef.current * f
     const first = Math.max(0, shotRef.current.start - f / 2 - padRef.current - ex)

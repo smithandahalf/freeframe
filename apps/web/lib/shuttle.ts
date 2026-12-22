@@ -4,6 +4,8 @@
  * way (a video can't play backwards, so it steps back each frame); K stops.
  * Several videos move together (Picture changes).
  */
+import { pausePicture, playPicture } from '@/lib/pause-picture'
+
 const RATES = [1, 2, 4, 8]
 const next = (r: number) => RATES.find((x) => x > r) ?? RATES[RATES.length - 1]
 
@@ -16,8 +18,10 @@ function stop(st: State, videos: HTMLVideoElement[]) {
   st.dir = 0
   st.rate = 1
   for (const v of videos) {
-    v.pause()
-    v.playbackRate = 1
+    // On the frame showing (lib/pause-picture); the speed goes back once paused.
+    pausePicture(v, () => {
+      v.playbackRate = 1
+    })
   }
 }
 
@@ -38,7 +42,7 @@ export function shuttle(videos: HTMLVideoElement[], dir: 1 | -1 | 0) {
   if (dir === 1) {
     for (const v of videos) {
       v.playbackRate = rate
-      void v.play().catch(() => {})
+      void playPicture(v).catch(() => {})
     }
     return
   }

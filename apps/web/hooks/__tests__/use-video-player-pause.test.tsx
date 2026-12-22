@@ -1,8 +1,14 @@
 import * as React from 'react'
 import { act, render } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useReviewStore } from '@/stores/review-store'
 import { useVideoPlayer, type UseVideoPlayerReturn } from '../use-video-player'
+
+Object.defineProperty(window.navigator, 'userAgent', {
+  configurable: true,
+  // Reports are what decides where the browser gives them as frames are presented.
+  get: () => 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36',
+})
 
 /**
  * A pause settles on the frame on screen (fork): the timecode and the shared
@@ -137,32 +143,22 @@ describe('useVideoPlayer: a pause settles on the frame on screen', () => {
     expect(m.seeks).toEqual([])
   })
 
-  it("no frames reported by Safari's own player: the end of a frame counts as the next, already on screen", async () => {
-    const m = mount(24)
-    m.video.dataset.engine = 'native'
-    m.setPaused(false)
-    await m.fire('play')
-    await m.fire('playing')
-    m.setTime(60.9 / 24)
-    m.setPaused(true)
-    await m.fire('pause')
-    expect(useReviewStore.getState().playheadTime).toBeCloseTo(61.5 / 24, 9)
-    await m.refreshed()
-    expect(m.seeks).toEqual([61.5 / 24])
-  })
-
-  it("no frames reported, paused early in a frame: that frame, and no seek", async () => {
-    const m = mount(24)
-    m.video.dataset.engine = 'native'
-    m.setPaused(false)
-    await m.fire('play')
-    await m.fire('playing')
-    m.setTime(60.3 / 24)
-    m.setPaused(true)
-    await m.fire('pause')
-    await m.refreshed()
-    expect(useReviewStore.getState().playheadTime).toBeCloseTo(60.5 / 24, 9)
-    expect(m.seeks).toEqual([])
+  it('in Safari: its reports, a frame late, are not followed; the time is the picture, and nothing is moved', async () => {
+    const ua = vi.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)')
+    try {
+      const m = mount(24)
+      m.setPaused(false)
+      await m.fire('play')
+      m.present(59 / 24)
+      m.setTime(60.3 / 24)
+      m.setPaused(true)
+      await m.fire('pause')
+      await m.refreshed()
+      expect(useReviewStore.getState().playheadTime).toBeCloseTo(60.5 / 24, 9)
+      expect(m.seeks).toEqual([])
+    } finally {
+      ua.mockRestore()
+    }
   })
 
   it('a pause made by a seek is left to the seek', async () => {

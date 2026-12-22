@@ -21,6 +21,7 @@ import {
 import { cn } from "@/lib/utils";
 import { stepFrames } from "@/lib/frame-rate";
 import { displayedTime } from "@/lib/displayed-frame";
+import { pausePicture } from "@/lib/pause-picture";
 import { CLEAR_CORNER } from "@/lib/dock-state";
 import { renderedMediaBox } from "@/lib/media-frame";
 import { api } from "@/lib/api";
@@ -467,6 +468,14 @@ export function VideoPlayer({
     currentTimeRef.current = currentTime;
   }, [currentTime]);
   useEffect(() => {
+    // A frame from the picture showing, once it's paused on it (lib/pause-picture).
+    const stepFrom = (by: -1 | 1) => {
+      pause();
+      const v = videoRef.current;
+      const go = () => seek(stepFrames(v ? displayedTime(v, mediaFps) : currentTimeRef.current, by, mediaFps, player.duration));
+      if (v) pausePicture(v, go);
+      else go();
+    };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (
         e.target instanceof HTMLInputElement ||
@@ -499,8 +508,7 @@ export function VideoPlayer({
           if (e.shiftKey) {
             seek(currentTimeRef.current + dir * 5);
           } else {
-            pause();
-            seek(stepFrames(videoRef.current ? displayedTime(videoRef.current, mediaFps) : currentTimeRef.current, dir, mediaFps, player.duration));
+            stepFrom(dir);
           }
           break;
         }
@@ -524,10 +532,9 @@ export function VideoPlayer({
         case "Period":
           if (e.metaKey || e.ctrlKey || e.altKey) break;
           e.preventDefault();
-          pause();
           // From the element's own time, which a step moves at once: held keys
           // step frame by frame rather than repeating a frame not yet shown.
-          seek(stepFrames(videoRef.current ? displayedTime(videoRef.current, mediaFps) : currentTimeRef.current, e.code === "Comma" ? -1 : 1, mediaFps, player.duration));
+          stepFrom(e.code === "Comma" ? -1 : 1);
           break;
         case "KeyM":
           if (shuttleKey) toggleMute();
