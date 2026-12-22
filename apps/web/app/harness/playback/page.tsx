@@ -15,6 +15,7 @@
  *   &mark=1                              an editorial tools' player instead
  *                                        (MarkPlayer: steps, In/Out, the
  *                                        Universal Playhead), `window.__mp`
+ *   &look=<first>-<last>                 a quick look of those frames, alone
  *
  * `window.__pb[i]` drives pane i: seek, play, pause, setQuality, setPlaybackRate,
  * setVolume, and section(a, b, fps): a double-clicked row in the Cut List,
@@ -23,6 +24,7 @@
  */
 import * as React from 'react'
 import { notFound } from 'next/navigation'
+import { ShotPreview } from '@/components/editorial/shot-preview'
 import { useVideoPlayer } from '@/hooks/use-video-player'
 import { MarkPlayer, type MarkPlayerHandle } from '@/components/editorial/mark-player'
 import { useReviewStore } from '@/stores/review-store'
@@ -45,7 +47,7 @@ export default function PlaybackHarness() {
   return <Harness />
 }
 
-type Cfg = { rate: string; start: number | null; panes: number; steady: boolean; mark: boolean }
+type Cfg = { rate: string; start: number | null; panes: number; steady: boolean; mark: boolean; look: [number, number] | null }
 
 function Harness() {
   const [cfg, setCfg] = React.useState<Cfg | null>(null)
@@ -60,6 +62,7 @@ function Harness() {
         panes: Number(q.get('panes') ?? '1'),
         steady: q.get('steady') === '1',
         mark: q.get('mark') === '1',
+        look: q.get('look') ? (q.get('look')!.split('-').map(Number) as [number, number]) : null,
       })
     }, 0)
     ;(window as unknown as { __pbMount?: (on: boolean) => void }).__pbMount = setMounted
@@ -67,6 +70,20 @@ function Harness() {
   }, [])
   if (!cfg || !mounted) return <div data-testid="closed" />
   if (cfg.mark) return <MarkPane cfg={cfg} />
+  if (cfg.look) {
+    const [num, den] = RATES[cfg.rate] ?? RATES['24']
+    const [a, z] = cfg.look
+    return (
+      <ShotPreview
+        assetId=""
+        versionId={undefined}
+        src={`/harness/ladder/r${cfg.rate}/master.m3u8`}
+        fps={num / den}
+        shot={{ key: `${a}`, title: 'Shot', start: ((a + 0.5) * den) / num, end: ((z + 1) * den) / num, frames: z + 1 - a }}
+        onClose={() => {}}
+      />
+    )
+  }
   return (
     <div className="flex flex-col gap-4 p-6">
       {Array.from({ length: cfg.panes }, (_, i) => (

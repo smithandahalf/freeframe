@@ -281,9 +281,31 @@ export function ShotPreview({
       cancelStart.current()
       cover(false)
       lastFrameRef.current = performance.now()
-      // The Mac app (fork) won't start a video with sound that wasn't started
-      // by a click. Refused, it stays on the shot's first frame, ready for Play.
-      if (!single) void v.play().catch(() => {})
+      if (single) return
+      // It's parked at the frame's middle, so playback has half a frame of it
+      // left, and Chrome goes straight to the next one: the first frame was
+      // never seen. Held uncovered for the half that's gone by, it's on
+      // screen for as long as any other frame.
+      const shown = performance.now()
+      let hold = 0
+      let refreshed = 0
+      const start = () => {
+        if (++refreshed < 2 || performance.now() - shown < (f * 1000) / 2 - 2) {
+          hold = requestAnimationFrame(start)
+          return
+        }
+        cancelStart.current()
+        lastFrameRef.current = performance.now()
+        // The Mac app (fork) won't start a video with sound that wasn't
+        // started by a click. Refused, it stays on the shot's first frame,
+        // ready for Play.
+        if (v.paused) void v.play().catch(() => {})
+      }
+      hold = requestAnimationFrame(start)
+      cancelStart.current = () => {
+        cancelAnimationFrame(hold)
+        cancelStart.current = () => {}
+      }
     }
     // Each refresh: is the shot's first frame on screen? A frame reported
     // there says so. Safari doesn't always report one while paused, and can
@@ -369,7 +391,9 @@ export function ShotPreview({
       if (!v.paused && t + step * f >= last - f / 4) {
         const onLast = Math.abs(t - last) <= f / 4
         const settle = () => {
-          if (v.paused && !starting.current && !onLast) v.currentTime = last + f / 2
+          // Even when the last frame was the one reported: Chrome reports a
+          // frame before it's drawn, and a pause then can leave the one before.
+          if (v.paused && !starting.current) v.currentTime = last + f / 2
         }
         v.addEventListener('pause', settle, { once: true })
         v.pause()
