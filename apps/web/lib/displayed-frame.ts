@@ -11,13 +11,16 @@ import { frameAt, frameMiddle, rateOr, type Rate } from '@/lib/frame-rate'
  * stops between presented frames, or one more frame is presented after it).
  * The picture is what the person saw, so it decides.
  *
- * Tracked directly: every presented frame's media time
- * (requestVideoFrameCallback), on the element's clock (lib/frame-time takes
- * off Safari's stream offset). A frame presented since the last seek finished
- * (or since playback started) is the one on screen. Right after a seek,
- * before any frame has been presented for it, the seek's own time is (our
- * seeks aim at a frame's middle and land on that frame). Where frames can't
- * be followed at all, the element's time is used, as before.
+ * While it plays, and as it pauses, the picture is the last frame presented:
+ * its media time (requestVideoFrameCallback), on the element's clock
+ * (lib/frame-time takes off Safari's stream offset). After a seek on a paused
+ * player, it's the frame the seek asked for, and reports made then are not
+ * believed: Safari's own player can report the frame before it, late, or
+ * nothing at all, while the right frame is on screen (checked pixel by pixel
+ * on the Mac Studio), and hls.js can present a later frame first, which
+ * lib/frame-guard puts right. A report far from the element's own time is old
+ * (Safari can stop reporting altogether): then, and where frames can't be
+ * followed at all, the element's time is used, as before.
  *
  * It's read synchronously, so a comment begun the instant after pausing
  * already gets the frame on screen, before anything asynchronous happens.
@@ -28,7 +31,7 @@ type VF = HTMLVideoElement & { requestVideoFrameCallback?: (cb: FrameCb) => numb
 
 interface Track {
   users: number
-  presented: number | null // element-clock time of the frame on screen
+  presented: number | null // element-clock time of the last frame played
   stop: () => void
   listeners: Set<() => void>
 }
@@ -48,19 +51,21 @@ export function trackDisplayedFrame(video: HTMLVideoElement, onChange?: () => vo
     let handle: number | null = null
     let stopped = false
     const track: Track = { users: 0, presented: null, stop: () => {}, listeners: new Set() }
+    // Paused where a seek put it, not played since: the seek's frame is the picture.
+    let sought = true
     const loop: FrameCb = (_n, meta) => {
       if (stopped) return
       handle = v.requestVideoFrameCallback!(loop)
-      // Mid-seek frames aren't the seek's (an earlier picture can still be
-      // presented then); the seek's own time stands for it meanwhile.
-      if (video.seeking) return
+      if (video.seeking || (sought && video.paused)) return
+      sought = false
       const before = track.presented
       track.presented = clock(meta.mediaTime)
       if (video.paused && before !== track.presented) for (const fn of track.listeners) fn()
     }
-    // A seek: until a frame is presented for it, its own time is the frame.
+    // A seek: its own time is the frame, until it plays on from there.
     const onSeeking = () => {
       track.presented = null
+      sought = true
     }
     if (typeof v.requestVideoFrameCallback === 'function') handle = v.requestVideoFrameCallback(loop)
     video.addEventListener('seeking', onSeeking)
@@ -87,6 +92,10 @@ export function trackDisplayedFrame(video: HTMLVideoElement, onChange?: () => vo
   }
 }
 
+/** A pause leaves the picture and the time a frame or two apart; a report
+ *  further off than this many frames is an old one. */
+const NEAR = 4
+
 /** The frame on screen, as a frame index at the version's rate. */
 export function displayedFrame(video: HTMLVideoElement, fps: number | Rate | null | undefined): number {
   const r = rateOr(fps)
@@ -94,7 +103,7 @@ export function displayedFrame(video: HTMLVideoElement, fps: number | Rate | nul
   // A presented frame's media time is its start (engines round it: Chrome to
   // the microsecond, a hair early), so the nearest frame; a time is in the
   // frame it falls in (lib/frame-rate).
-  if (p !== null && p !== undefined && !video.seeking) return Math.max(0, Math.round((p * r.num) / r.den))
+  if (p !== null && p !== undefined && !video.seeking && Math.abs(p - video.currentTime) * r.num <= NEAR * r.den) return Math.max(0, Math.round((p * r.num) / r.den))
   return frameAt(video.currentTime, r)
 }
 

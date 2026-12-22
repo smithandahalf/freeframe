@@ -44,6 +44,8 @@ describe('displayedFrame', () => {
   it("rounds a presented frame's start to the nearest frame (Chrome's microseconds)", () => {
     const v = fakeVideo()
     trackDisplayedFrame(el(v))
+    v.paused = false
+    v.currentTime = 48.1 / 24
     v.present(Math.floor((48 / 24) * 1e6 - 1) / 1e6) // a hair before frame 48
     expect(displayedFrame(el(v), 24)).toBe(48)
   })
@@ -59,8 +61,25 @@ describe('displayedFrame', () => {
     v.present(10 / 24) // the old picture presented again mid-seek: ignored
     v.seeking = false
     expect(displayedFrame(el(v), 24)).toBe(100)
-    v.present(100 / 24)
+    v.present(99 / 24) // the seek is done; Safari reports the frame before, late
     expect(displayedFrame(el(v), 24)).toBe(100)
+    v.paused = false // played on from there: reports count again
+    v.currentTime = 102.2 / 24
+    v.present(102 / 24)
+    v.currentTime = 101.9 / 24
+    v.paused = true
+    expect(displayedFrame(el(v), 24)).toBe(102)
+  })
+
+  it('an old report (Safari stopped reporting) gives way to the time', () => {
+    const v = fakeVideo()
+    trackDisplayedFrame(el(v))
+    v.paused = false
+    v.currentTime = 10.2 / 24
+    v.present(10 / 24)
+    v.currentTime = 60.5 / 24 // played on, nothing reported
+    v.paused = true
+    expect(displayedFrame(el(v), 24)).toBe(60)
   })
 
   it('without frame callbacks, the frame the time is in, as before', () => {
@@ -72,6 +91,8 @@ describe('displayedFrame', () => {
     for (const [fps, n] of [[24000 / 1001, 1000], [24, 1000], [25, 1000], [30000 / 1001, 1000], [30, 1000], [60000 / 1001, 1000], [60, 1000]] as const) {
       const v = fakeVideo()
       trackDisplayedFrame(el(v))
+      v.paused = false
+      v.currentTime = n / fps
       v.present(n / fps)
       expect(displayedFrame(el(v), fps)).toBe(n)
     }
@@ -81,6 +102,8 @@ describe('displayedFrame', () => {
     const v = fakeVideo()
     let told = 0
     const release = trackDisplayedFrame(el(v), () => told++)
+    v.paused = false
+    v.present(2 / 24)
     v.paused = true
     v.present(3 / 24)
     expect(told).toBe(1)
