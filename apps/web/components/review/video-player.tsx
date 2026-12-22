@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { stepFrames } from "@/lib/frame-rate";
+import { displayedTime } from "@/lib/displayed-frame";
 import { CLEAR_CORNER } from "@/lib/dock-state";
 import { renderedMediaBox } from "@/lib/media-frame";
 import { api } from "@/lib/api";
@@ -304,7 +305,7 @@ export function VideoPlayer({
   // Where you are in the film, shared with the editorial tools (fork).
   const placeKey = rememberPlace ? playheadKey(assetId, currentVersion?.id) : null;
   const startAt = useCallback(() => (restorePlace ? rememberedSeconds(placeKey) : null), [restorePlace, placeKey]);
-  const player = useVideoPlayer(streamUrl, { startAt });
+  const player = useVideoPlayer(streamUrl, { startAt, fps: mediaFps });
   usePlayheadMemory(player.videoRef, placeKey, mediaFps, streamUrl, restorePlace);
   // The cut's own timecode (01:00:00:00...), for the time display, the scrub
   // bar and comments (lib/use-display-time). Signed-in viewers only.
@@ -499,7 +500,7 @@ export function VideoPlayer({
             seek(currentTimeRef.current + dir * 5);
           } else {
             pause();
-            seek(stepFrames(videoRef.current?.currentTime ?? currentTimeRef.current, dir, mediaFps, player.duration));
+            seek(stepFrames(videoRef.current ? displayedTime(videoRef.current, mediaFps) : currentTimeRef.current, dir, mediaFps, player.duration));
           }
           break;
         }
@@ -526,7 +527,7 @@ export function VideoPlayer({
           pause();
           // From the element's own time, which a step moves at once: held keys
           // step frame by frame rather than repeating a frame not yet shown.
-          seek(stepFrames(videoRef.current?.currentTime ?? currentTimeRef.current, e.code === "Comma" ? -1 : 1, mediaFps, player.duration));
+          seek(stepFrames(videoRef.current ? displayedTime(videoRef.current, mediaFps) : currentTimeRef.current, e.code === "Comma" ? -1 : 1, mediaFps, player.duration));
           break;
         case "KeyM":
           if (shuttleKey) toggleMute();
