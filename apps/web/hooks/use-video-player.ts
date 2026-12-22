@@ -6,7 +6,7 @@ import { useReviewStore } from '@/stores/review-store'
 import { hlsStartConfig, isWebKitOnly, saveBandwidth, steadyLevel } from '@/lib/hls-bandwidth'
 import { frameClock } from '@/lib/frame-time'
 import { attachFrameGuard, type FrameGuardStats } from '@/lib/frame-guard'
-import { parseMaster, qualityLabel, variantForPicture, type MasterVariant } from '@/lib/hls-master'
+import { type MasterVariant, lastNativeHeight, noteNativeHeight, openingMaster, parseMaster, playlistDataUrl, qualityLabel, variantForPicture } from '@/lib/hls-master'
 import { playbackEngine, usesNativeHls } from '@/lib/playback-engine'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -284,13 +284,18 @@ export function useVideoPlayer(
     let disposed = false
     const showing = () => {
       if (disposed || selectedQualityRef.current !== -1) return
-      setCurrentQuality(variantForPicture(state.variants, video.videoWidth, video.videoHeight))
+      const shown = variantForPicture(state.variants, video.videoWidth, video.videoHeight)
+      if (shown !== -1) noteNativeHeight(state.variants[shown].height)
+      setCurrentQuality(shown)
     }
     video.addEventListener('resize', showing)
     // Where to open (the universal playhead), once the stream's length is known.
     const startAt = startAtRef.current?.() ?? null
     const onMeta = () => {
-      if (startAt !== null && startAt > 0) video.currentTime = Math.min(startAt, video.duration || startAt)
+      if (startAt === null || !(startAt > 0)) return
+      const to = Math.min(startAt, video.duration || startAt)
+      // Opened there already (EXT-X-START): no seek.
+      if (Math.abs(video.currentTime - to) > 0.001) video.currentTime = to
     }
     video.addEventListener('loadedmetadata', onMeta, { once: true })
     // Asked for metadata only, Safari's own player stops there and has no
@@ -298,13 +303,40 @@ export function useVideoPlayer(
     // start stayed blank. `auto` lets it load the first frame (Safari buffers
     // a little ahead, not the film).
     video.preload = 'auto'
-    video.src = src
+    // Opened straight at its place, on the rendition last shown (lib/hls-master),
+    // once the master is here; anything wrong with that, the stream as it is.
+    const height = lastNativeHeight()
+    const direct = (startAt !== null && startAt > 0) || height !== null
+    let started = false
+    const plain = () => {
+      if (disposed) return
+      started = true
+      video.removeEventListener('error', onDirectError)
+      video.src = src
+    }
+    const onDirectError = () => {
+      if (disposed || nativeRef.current !== state || selectedQualityRef.current !== -1) return
+      setError(null)
+      setIsLoading(true)
+      plain()
+    }
+    const opened = () => video.removeEventListener('error', onDirectError)
+    if (direct) video.addEventListener('loadedmetadata', opened, { once: true })
+    else video.src = src
     const ac = new AbortController()
     fetch(master, { signal: ac.signal })
       .then((r) => (r.ok ? r.text() : ''))
       .then((text) => {
         if (disposed) return
         state.variants = parseMaster(text, master)
+        if (direct && !started) {
+          const playlist = openingMaster(text, master, startAt, height)
+          if (playlist) {
+            started = true
+            video.addEventListener('error', onDirectError)
+            video.src = playlistDataUrl(playlist)
+          } else plain()
+        }
         setQualityLevels(
           state.variants.map((v, index) => ({
             index,
@@ -317,12 +349,16 @@ export function useVideoPlayer(
         setCurrentQuality(-1)
         showing()
       })
-      .catch(() => {})
+      .catch(() => {
+        if (direct && !started) plain()
+      })
     return () => {
       disposed = true
       ac.abort()
       video.removeEventListener('resize', showing)
       video.removeEventListener('loadedmetadata', onMeta)
+      video.removeEventListener('loadedmetadata', opened)
+      video.removeEventListener('error', onDirectError)
       // Let go of the stream, as hls.js does when it's destroyed. Left on, a
       // closed player kept its stream and decoder until it was collected,
       // while the next one opened the same film.

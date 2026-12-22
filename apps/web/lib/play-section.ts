@@ -1,4 +1,4 @@
-import { frameClock } from '@/lib/frame-time'
+import { frameClock, isPlaylistSrc } from '@/lib/frame-time'
 
 /**
  * Play one stretch of the cut and stop on its last frame (fork): a
@@ -200,7 +200,7 @@ export function playSection(
   // one presented while seeking is not. With no new frame once the seek is
   // done (it came before `seeked`, or the picture didn't change), what's on
   // screen decides after the display has refreshed a few times.
-  const exact = !/\.m3u8/i.test(v.currentSrc || v.src || '')
+  const exact = !isPlaylistSrc(v)
   let seekDone = false
   let seeked = false // a seek of this section's (or its clicks') finished
   let last: number | null = null
