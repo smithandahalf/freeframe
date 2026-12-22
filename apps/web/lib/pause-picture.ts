@@ -38,14 +38,12 @@ export function pauseMode(): PauseMode {
   return isWebKitOnly() ? 'delayed' : 'reported'
 }
 
-const rates = new WeakMap<HTMLVideoElement, Rate>()
+type Given = number | Rate | null | undefined
+const rates = new WeakMap<HTMLVideoElement, () => Given>()
 
-/** The rate of the picture `video` plays, for pausing it. Null: not known, paused at once. */
-export function setPictureRate(video: HTMLVideoElement | null, fps: number | Rate | null | undefined): void {
-  const r = rateOf(fps)
-  if (!video) return
-  if (r) rates.set(video, r)
-  else rates.delete(video)
+/** The rate of the picture `video` plays, for pausing it (or how to read it, when it can come later). Null: not known, paused at once. */
+export function setPictureRate(video: HTMLVideoElement | null, fps: Given | (() => Given)): void {
+  if (video) rates.set(video, typeof fps === 'function' ? fps : () => fps)
 }
 
 /** The screen's refresh, in seconds: 60 Hz until measured. */
@@ -120,7 +118,7 @@ export function pausePicture(video: HTMLVideoElement, then?: () => void): void {
     if (then) waiting.then.push(then)
     return
   }
-  const r = rates.get(video)
+  const r = rateOf(rates.get(video)?.())
   const wait =
     !video.paused && !video.seeking && !video.ended && r && pauseMode() === 'delayed'
       ? waitForFrame(video.currentTime, r, video.playbackRate || 1, refresh)

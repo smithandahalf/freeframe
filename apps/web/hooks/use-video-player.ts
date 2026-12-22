@@ -94,7 +94,6 @@ export function useVideoPlayer(
   useEffect(() => {
     startAtRef.current = options?.startAt ?? null
     fpsRef.current = options?.fps && options.fps > 0 ? options.fps : null
-    setPictureRate(videoRef.current, fpsRef.current)
   })
   const videoRef = useRef<HTMLVideoElement>(null)
   const hlsRef = useRef<Hls | null>(null)
@@ -487,7 +486,7 @@ export function useVideoPlayer(
       cancelPause(video)
       cancelAnimationFrame(settleRaf)
     }
-    setPictureRate(video, fpsRef.current)
+    setPictureRate(video, () => fpsRef.current)
     video.addEventListener('seeking', endSettle)
     video.addEventListener('play', endSettle)
     // A frame presented just after the pause (Safari shows one more): that's
