@@ -8,6 +8,7 @@
  */
 import { InfoTip } from '@/components/ui/info-tip'
 import { ShareAsLink } from '@/components/editorial/share-as-link'
+import { WorkspaceLoading } from '@/components/editorial/workspace-loading'
 import * as React from 'react'
 import { CutBadge } from '@/components/editorial/cut-badge'
 import Link from 'next/link'
@@ -90,7 +91,8 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
   const { keep: keepRev, replace: revReplace } = useKeepReview()
   useLiveCutRedirect(projectId, cutId, 'vfx')
   const canEdit = (role === 'owner' || role === 'editor') && !cutId
-  const { list: currentList, mutate, isLoading: loadingCurrent } = useVfx(assetId)
+  // An older cut is all there is to load when one is open (fork).
+  const { list: currentList, mutate, isLoading: loadingCurrent } = useVfx(cutId ? undefined : assetId)
   const { data: older, isLoading: loadingOlder, mutate: mutateOlder } = useSWR<VfxList>(cutId ? `/edit-history/${cutId}/vfx` : null, (k: string) => api.get<VfxList>(k))
   const list = cutId ? older : currentList
   const isLoading = cutId ? loadingOlder : loadingCurrent
@@ -639,6 +641,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
           <ChangesSummary changes={changes} fps={fps} noun={['shot', 'shots']} filter={changeFilter} onFilter={setChangeFilter} listHref={`/projects/${projectId}/assets/${assetId}/changes`} />
         )}
 
+        {!imp && isLoading && <WorkspaceLoading layout="table" />}
         {!imp && !isLoading && (
           <div className="mt-10 rounded-xl border border-dashed border-border p-10 text-center text-sm text-text-tertiary">
             No VFX list yet. Import the AAF for this cut: each SubCap on your VFX label track becomes a shot, named by its
