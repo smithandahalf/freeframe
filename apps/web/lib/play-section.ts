@@ -11,10 +11,13 @@ import { frameClock } from '@/lib/frame-time'
  * frame of the previous shot, and played from there. Chrome rounded it the
  * other way. A frame's middle is that frame in every engine.
  *
- * Playback starts only once the first frame is on screen: when the seek's
- * frame has been presented (requestVideoFrameCallback, watched from the
- * seek's start, since the frame can come just before `seeked` as well as
- * after it). Nothing is waited for beyond the seek itself.
+ * With hls.js (Chrome), playback starts only once the first frame is on
+ * screen: the frame presented after the seek, read from its media time,
+ * whichever side of `seeked` it comes (hls.js can present a later frame,
+ * which lib/frame-guard puts right). With Safari's own player (Safari, the
+ * Mac app), whose seeks land on the frame asked for, it seeks and plays in
+ * the double-click itself, as Safari only lets a video with sound start
+ * there; playback starts from that frame.
  *
  * It ends on the shot's last frame without presenting the next shot's
  * first: each frame presented while it plays is checked. It pauses as the
@@ -116,6 +119,11 @@ export function playSection(
   const onFrame: FrameCb = (_now, meta) => {
     handle = null
     if (ended) return
+    // The seek still landing (Safari plays from it): not playback yet.
+    if (v.seeking) {
+      handle = v.requestVideoFrameCallback!(onFrame)
+      return
+    }
     lastFrameAt = performance.now()
     const shown = presentedFrame(clock(meta.mediaTime))
     // Seeked away by hand: leave it be.
@@ -235,6 +243,16 @@ export function playSection(
   // At (or on its way to) the first frame's middle, where I and a click
   // put it. Not the edit point: that's where Safari shows the frame before.
   const there = Math.abs(v.currentTime - first) < f / 4
+  if (!exact) {
+    // Safari's own player lands its seeks on the frame asked for (every
+    // seek test), and plays from where the seek lands; and Safari lets a
+    // video with sound start only within the click itself. So: the seek,
+    // and play() now, in the double-click.
+    if (!there) seek(first)
+    seekDone = true
+    go()
+    return
+  }
   watchFirst()
   v.addEventListener('seeked', onSeeked)
   if (!there) seek(first)
