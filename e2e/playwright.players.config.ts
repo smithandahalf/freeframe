@@ -20,6 +20,6 @@ export default defineConfig({
   projects: [
     { name: 'webkit', use: { ...devices['Desktop Safari'] } },
     // Chrome too (fork): the universal playhead's frame accuracy in both engines.
-    { name: 'chromium', use: { ...devices['Desktop Chrome'] }, testMatch: /(playhead|panel-keys|rates)\.spec\.ts/ },
+    { name: 'chromium', use: { ...devices['Desktop Chrome'] }, testMatch: /(playhead|panel-keys|rates|frame-accuracy)\.spec\.ts/ },
   ],
 })
