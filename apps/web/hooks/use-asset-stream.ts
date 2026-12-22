@@ -63,10 +63,30 @@ export interface AssetStream {
 
 /** The address to play for `path` (streamPath); null asks for nothing. */
 export function useAssetStream(path: string | null): AssetStream {
-  const { data, isValidating, mutate } = useSWR<Answer>(path, fetchStream, { revalidateOnFocus: false, dedupingInterval: 30000 })
+  const { data, mutate } = useSWR<Answer>(path, fetchStream, { revalidateOnFocus: false, dedupingInterval: 30000 })
   const [held, setHeld] = React.useState<Held | null>(null)
   const next = path && data?.url ? data.url : null
-  if (path && next && held?.path !== path && (!isValidating || stillGood(expiresAt(next)))) setHeld(take(path, next))
+  // The answer another player left behind, if there was one as this one
+  // opened. It will do if it's known to work; otherwise the server is asked,
+  // and what's there after that is taken, whatever it says (or doesn't) of
+  // its age.
+  const [found, setFound] = React.useState<{ path: string | null; answer: Answer | undefined }>({ path, answer: data })
+  if (found.path !== path) setFound({ path, answer: data })
+  const leftBehind = !!data && found.path === path && data === found.answer
+  const waiting = !!next && held?.path !== path && leftBehind && !stillGood(expiresAt(next))
+  if (path && next && held?.path !== path && found.path === path && !waiting) setHeld(take(path, next))
+  React.useEffect(() => {
+    if (!waiting) return
+    let gone = false
+    const ask = async () => {
+      await mutate().catch(() => undefined)
+      if (!gone) setFound((f) => (f.path === path ? { path, answer: undefined } : f))
+    }
+    void ask()
+    return () => {
+      gone = true
+    }
+  }, [waiting, path, mutate])
 
   const asked = React.useRef<{ path: string; at: number } | null>(null)
   const renew = React.useCallback(async () => {
