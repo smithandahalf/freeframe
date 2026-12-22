@@ -135,6 +135,27 @@ describe('useVideoPlayer in Safari: its own HLS', () => {
     expect(m.seeks).toEqual([42.5])
   })
 
+  it('opens the film straight at the place; no seek when it did', async () => {
+    const m = mount(() => 42.5)
+    expect(m.video.src).toBe('')
+    await flush()
+    expect(m.video.src).toMatch(/^data:application\/vnd\.apple\.mpegurl;base64,/)
+    expect(atob(m.video.src.split(',')[1])).toContain('#EXT-X-START:TIME-OFFSET=42.500000,PRECISE=YES')
+    m.setTime(42.5)
+    await fire(m.video, 'loadedmetadata')
+    expect(m.seeks).toEqual([])
+  })
+
+  it('if that fails to open, plays the stream as it is', async () => {
+    const m = mount(() => 42.5)
+    await flush()
+    await fire(m.video, 'error')
+    expect(m.video.src).toBe(MASTER_URL)
+    expect(player.error).toBeNull()
+    await fire(m.video, 'loadedmetadata')
+    expect(m.seeks).toEqual([42.5])
+  })
+
   it('a manual quality plays that rendition, back on the same frame, still paused', async () => {
     const m = mount()
     await flush()

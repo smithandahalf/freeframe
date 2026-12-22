@@ -46,12 +46,15 @@ function mount(fps?: number) {
     pending = []
     for (const cb of due) cb(0, { mediaTime })
   }
+  /** Two refreshes of the display: the time is moved into the picture's frame after them. */
+  const refreshed = () => act(async () => { for (let i = 0; i < 3; i++) await new Promise((r) => requestAnimationFrame(r)) })
   const fire = (type: string) => act(async () => { video.dispatchEvent(new Event(type)) })
   return {
     video,
     seeks,
     present,
     fire,
+    refreshed,
     setTime: (t: number) => { time = t },
     setPaused: (p: boolean) => { paused = p },
     setSeeking: (s: boolean) => { seeking = s },
@@ -88,6 +91,7 @@ describe('useVideoPlayer: a pause settles on the frame on screen', () => {
     await m.fire('pause')
     expect(useReviewStore.getState().playheadTime).toBeCloseTo(61.5 / 24, 9)
     expect(player.currentTime).toBeCloseTo(61.5 / 24, 9)
+    await m.refreshed()
     expect(m.seeks).toEqual([61.5 / 24])
   })
 
@@ -99,6 +103,7 @@ describe('useVideoPlayer: a pause settles on the frame on screen', () => {
     m.setTime(61.3 / 24)
     m.setPaused(true)
     await m.fire('pause')
+    await m.refreshed()
     expect(m.seeks).toEqual([])
     expect(useReviewStore.getState().playheadTime).toBeCloseTo(61.5 / 24, 9)
   })
@@ -114,7 +119,50 @@ describe('useVideoPlayer: a pause settles on the frame on screen', () => {
     expect(m.seeks).toEqual([])
     await act(async () => m.present(61 / 24))
     expect(useReviewStore.getState().playheadTime).toBeCloseTo(61.5 / 24, 9)
+    await m.refreshed()
     expect(m.seeks).toEqual([61.5 / 24])
+  })
+
+  it('playing again at once: no seek at all', async () => {
+    const m = mount(24)
+    m.setPaused(false)
+    await m.fire('play')
+    m.present(61 / 24)
+    m.setTime(60.9 / 24)
+    m.setPaused(true)
+    await m.fire('pause')
+    m.setPaused(false)
+    await m.fire('play')
+    await m.refreshed()
+    expect(m.seeks).toEqual([])
+  })
+
+  it("no frames reported by Safari's own player: the end of a frame counts as the next, already on screen", async () => {
+    const m = mount(24)
+    m.video.dataset.engine = 'native'
+    m.setPaused(false)
+    await m.fire('play')
+    await m.fire('playing')
+    m.setTime(60.9 / 24)
+    m.setPaused(true)
+    await m.fire('pause')
+    expect(useReviewStore.getState().playheadTime).toBeCloseTo(61.5 / 24, 9)
+    await m.refreshed()
+    expect(m.seeks).toEqual([61.5 / 24])
+  })
+
+  it("no frames reported, paused early in a frame: that frame, and no seek", async () => {
+    const m = mount(24)
+    m.video.dataset.engine = 'native'
+    m.setPaused(false)
+    await m.fire('play')
+    await m.fire('playing')
+    m.setTime(60.3 / 24)
+    m.setPaused(true)
+    await m.fire('pause')
+    await m.refreshed()
+    expect(useReviewStore.getState().playheadTime).toBeCloseTo(60.5 / 24, 9)
+    expect(m.seeks).toEqual([])
   })
 
   it('a pause made by a seek is left to the seek', async () => {

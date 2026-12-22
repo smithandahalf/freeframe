@@ -1,3 +1,4 @@
+import { canFollowFrames, cancelFrame, requestFrame, type FrameCb } from '@/lib/video-frames'
 import { frameClock } from '@/lib/frame-time'
 import { frameAt, frameMiddle, rateOr, type Rate } from '@/lib/frame-rate'
 
@@ -26,11 +27,9 @@ import { frameAt, frameMiddle, rateOr, type Rate } from '@/lib/frame-rate'
  * already gets the frame on screen, before anything asynchronous happens.
  */
 
-type FrameCb = (now: number, meta: { mediaTime: number }) => void
-type VF = HTMLVideoElement & { requestVideoFrameCallback?: (cb: FrameCb) => number; cancelVideoFrameCallback?: (h: number) => void }
-
 interface Track {
   users: number
+  played: boolean // since the last seek (or since it opened)
   presented: number | null // element-clock time of the last frame played
   stop: () => void
   listeners: Set<() => void>
@@ -46,36 +45,53 @@ const tracks = new WeakMap<HTMLVideoElement, Track>()
 export function trackDisplayedFrame(video: HTMLVideoElement, onChange?: () => void): () => void {
   let t = tracks.get(video)
   if (!t) {
-    const v = video as VF
-    const clock = frameClock(video)
+    // Made at the first report: only then is it known what's playing
+    // (Safari's own player reports the stream's clock, not the element's).
+    let clock: ((t: number) => number) | null = null
     let handle: number | null = null
     let stopped = false
-    const track: Track = { users: 0, presented: null, stop: () => {}, listeners: new Set() }
+    const track: Track = { users: 0, played: false, presented: null, stop: () => {}, listeners: new Set() }
     // Paused where a seek put it, not played since: the seek's frame is the picture.
     let sought = true
     const loop: FrameCb = (_n, meta) => {
       if (stopped) return
-      handle = v.requestVideoFrameCallback!(loop)
+      handle = requestFrame(video, loop)
       if (video.seeking || (sought && video.paused)) return
       sought = false
       const before = track.presented
-      track.presented = clock(meta.mediaTime)
+      track.presented = (clock ??= frameClock(video))(meta.mediaTime)
       if (video.paused && before !== track.presented) for (const fn of track.listeners) fn()
     }
     // A seek: its own time is the frame, until it plays on from there.
     const onSeeking = () => {
       track.presented = null
+      track.played = false
       sought = true
     }
-    if (typeof v.requestVideoFrameCallback === 'function') handle = v.requestVideoFrameCallback(loop)
+    const onPlaying = () => {
+      track.played = true
+    }
+    // A seek made while playing (or as it starts) ends without a new `playing`.
+    const onTime = () => {
+      if (!video.paused && !video.seeking) track.played = true
+    }
+    if (canFollowFrames(video)) handle = requestFrame(video, loop)
     video.addEventListener('seeking', onSeeking)
-    // A new source: nothing presented yet.
-    video.addEventListener('emptied', onSeeking)
+    video.addEventListener('playing', onPlaying)
+    video.addEventListener('timeupdate', onTime)
+    // A new source: nothing presented yet, and its own clock.
+    const onEmptied = () => {
+      clock = null
+      onSeeking()
+    }
+    video.addEventListener('emptied', onEmptied)
     track.stop = () => {
       stopped = true
-      if (handle !== null) v.cancelVideoFrameCallback?.(handle)
+      if (handle !== null) cancelFrame(video, handle)
       video.removeEventListener('seeking', onSeeking)
-      video.removeEventListener('emptied', onSeeking)
+      video.removeEventListener('playing', onPlaying)
+      video.removeEventListener('timeupdate', onTime)
+      video.removeEventListener('emptied', onEmptied)
     }
     tracks.set(video, track)
     t = track
@@ -104,7 +120,22 @@ export function displayedFrame(video: HTMLVideoElement, fps: number | Rate | nul
   // the microsecond, a hair early), so the nearest frame; a time is in the
   // frame it falls in (lib/frame-rate).
   if (p !== null && p !== undefined && !video.seeking && Math.abs(p - video.currentTime) * r.num <= NEAR * r.den) return Math.max(0, Math.round((p * r.num) / r.den))
-  return frameAt(video.currentTime, r)
+  return frameAt(video.currentTime + (aheadOfTime(video) ? AHEAD : 0), r)
+}
+
+/**
+ * How far the picture runs ahead of the time in Safari's own player: one
+ * refresh of a 60 Hz display. It hands the screen its next picture before
+ * that picture's time comes, so a pause in the last moments of a frame leaves
+ * the next one showing (seen on the Mac Studio at 24 fps: paused 0.82 and
+ * 0.97 through a frame, the next was on screen; at 0.16 and 0.40 it wasn't).
+ * Only for a pause from playing whose frames weren't reported; a time a seek
+ * put there is exact, and nothing stored is ever moved by it.
+ */
+const AHEAD = 1 / 60
+
+function aheadOfTime(video: HTMLVideoElement): boolean {
+  return video.paused && !video.seeking && video.dataset?.engine === 'native' && !!tracks.get(video)?.played
 }
 
 /** The middle of the frame on screen, in seconds: where the players aim at a frame. */

@@ -178,7 +178,7 @@ export function watchPlayback(video: HTMLVideoElement, about: () => { engine: st
   }
   // Each picture size as it comes: when the full-quality picture is there.
   const onSize = () => pdiag(`picture  ${video.videoWidth}x${video.videoHeight} at ${(performance.now() - opened).toFixed(0)} ms after opening ${tag()}`)
-  const onSrc = () => (opening ? step('length known') : pdiag(`load     ${tag()}`))
+  const onSrc = () => (opening ? step(`length known${video.currentSrc.startsWith('data:') ? ' (opened straight at its place)' : ''}, time ${f4(video.currentTime)},`) : pdiag(`load     ${tag()}`))
   video.addEventListener('seeking', onSeeking)
   video.addEventListener('seeked', onSeeked)
   video.addEventListener('pause', onPause)

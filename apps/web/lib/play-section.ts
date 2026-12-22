@@ -1,5 +1,6 @@
-import { frameClock } from '@/lib/frame-time'
 import { diagSectionEnd, diagSectionStart } from '@/lib/playback-diagnostics'
+import { canFollowFrames, cancelFrame, requestFrame, type FrameCb } from '@/lib/video-frames'
+import { frameClock, isPlaylistSrc } from '@/lib/frame-time'
 
 /**
  * Play one stretch of the cut and stop on its last frame (fork): a
@@ -31,11 +32,6 @@ import { diagSectionEnd, diagSectionStart } from '@/lib/playback-diagnostics'
  * the watch.
  */
 
-type FrameCb = (now: number, meta: { mediaTime: number }) => void
-type VideoWithFrames = HTMLVideoElement & {
-  requestVideoFrameCallback?: (cb: FrameCb) => number
-  cancelVideoFrameCallback?: (handle: number) => void
-}
 
 let stop: (() => void) | null = null
 
@@ -61,8 +57,8 @@ export function playSection(
     seek(first)
     return
   }
-  const v = video as VideoWithFrames
-  const frames = typeof v.requestVideoFrameCallback === 'function'
+  const v = video
+  const frames = canFollowFrames(v)
   let ended = false
   let handle: number | null = null
   // The fallbacks' clock: half a frame. Timers, not animation frames: a page
@@ -74,7 +70,7 @@ export function playSection(
   const end = () => {
     if (!ended) diagSectionEnd(v, a, b, 1 / f, why)
     ended = true
-    if (handle !== null) v.cancelVideoFrameCallback?.(handle)
+    if (handle !== null) cancelFrame(v, handle)
     handle = null
     clearTimeout(timer)
     v.removeEventListener('seeked', onSeeked)
@@ -125,7 +121,7 @@ export function playSection(
     if (ended) return
     // The seek still landing (Safari plays from it): not playback yet.
     if (v.seeking) {
-      handle = v.requestVideoFrameCallback!(onFrame)
+      handle = requestFrame(v, onFrame)
       return
     }
     lastFrameAt = performance.now()
@@ -146,7 +142,7 @@ export function playSection(
     // The next presentation would skip past the last frame: stop now and
     // show the last frame, rather than let the next shot's be presented.
     if (shown + step >= lastFrame) return finish(false)
-    handle = v.requestVideoFrameCallback!(onFrame)
+    handle = requestFrame(v, onFrame)
   }
   // The element's time, every animation frame: where presented frames can't
   // be followed at all, and as a safety net where their callbacks stop
@@ -169,7 +165,7 @@ export function playSection(
     if (ended || playing) return
     playing = true
     v.removeEventListener('seeked', onSeeked)
-    if (handle !== null) v.cancelVideoFrameCallback?.(handle)
+    if (handle !== null) cancelFrame(v, handle)
     handle = null
     clearTimeout(timer)
     if (lastFrame === 0) {
@@ -180,7 +176,7 @@ export function playSection(
     v.addEventListener('pause', onPause)
     void v.play().catch(() => end())
     lastFrameAt = performance.now()
-    if (frames) handle = v.requestVideoFrameCallback!(onFrame)
+    if (frames) handle = requestFrame(v, onFrame)
     timer = setTimeout(tick, half)
   }
   // Paused by hand once it plays: leave it be. Not the pause this section
@@ -204,7 +200,7 @@ export function playSection(
   // one presented while seeking is not. With no new frame once the seek is
   // done (it came before `seeked`, or the picture didn't change), what's on
   // screen decides after the display has refreshed a few times.
-  const exact = !/\.m3u8/i.test(v.currentSrc || v.src || '')
+  const exact = !isPlaylistSrc(v)
   let seekDone = false
   let seeked = false // a seek of this section's (or its clicks') finished
   let last: number | null = null
@@ -212,7 +208,7 @@ export function playSection(
   const firstOk = (mediaTime: number) => !exact || presentedFrame(mediaTime) === 0
   const watchFirst = () => {
     if (!frames) return
-    handle = v.requestVideoFrameCallback!((_now, meta) => {
+    handle = requestFrame(v, (_now, meta) => {
       handle = null
       if (ended || playing) return
       last = meta.mediaTime

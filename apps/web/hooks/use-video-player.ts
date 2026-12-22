@@ -6,10 +6,11 @@ import { useReviewStore } from '@/stores/review-store'
 import { hlsStartConfig, isWebKitOnly, saveBandwidth, steadyLevel } from '@/lib/hls-bandwidth'
 import { frameClock } from '@/lib/frame-time'
 import { attachFrameGuard, type FrameGuardStats } from '@/lib/frame-guard'
-import { parseMaster, qualityLabel, variantForPicture, type MasterVariant } from '@/lib/hls-master'
+import { type MasterVariant, lastNativeHeight, noteNativeHeight, openingMaster, parseMaster, playlistDataUrl, qualityLabel, variantForPicture } from '@/lib/hls-master'
 import { playbackEngine, usesNativeHls } from '@/lib/playback-engine'
 import { watchPlayback } from '@/lib/playback-diagnostics'
 import { displayedTime, timeMatchesPicture, trackDisplayedFrame } from '@/lib/displayed-frame'
+import { canFollowFrames, cancelFrame, requestFrame } from '@/lib/video-frames'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -176,25 +177,22 @@ export function useVideoPlayer(
   // would re-render both panes once per frame for nothing.
   useEffect(() => {
     if (!isPlaying || detached) return
-    const video = videoRef.current as (HTMLVideoElement & {
-      requestVideoFrameCallback?: (cb: (now: number, meta: { mediaTime: number }) => void) => number
-      cancelVideoFrameCallback?: (handle: number) => void
-    }) | null
+    const video = videoRef.current
     if (!video) return
     let stopped = false
-    if (typeof video.requestVideoFrameCallback === 'function') {
+    if (canFollowFrames(video)) {
       let handle = 0
       const clock = frameClock(video)
       const onFrame = (_now: number, meta: { mediaTime: number }) => {
         if (stopped) return
         lastFrameRef.current = performance.now()
         setCurrentTime(clock(meta.mediaTime))
-        handle = video.requestVideoFrameCallback!(onFrame)
+        handle = requestFrame(video, onFrame)
       }
-      handle = video.requestVideoFrameCallback(onFrame)
+      handle = requestFrame(video, onFrame)
       return () => {
         stopped = true
-        video.cancelVideoFrameCallback?.(handle)
+        cancelFrame(video, handle)
       }
     }
     let raf = 0
@@ -291,13 +289,18 @@ export function useVideoPlayer(
     let disposed = false
     const showing = () => {
       if (disposed || selectedQualityRef.current !== -1) return
-      setCurrentQuality(variantForPicture(state.variants, video.videoWidth, video.videoHeight))
+      const shown = variantForPicture(state.variants, video.videoWidth, video.videoHeight)
+      if (shown !== -1) noteNativeHeight(state.variants[shown].height)
+      setCurrentQuality(shown)
     }
     video.addEventListener('resize', showing)
     // Where to open (the universal playhead), once the stream's length is known.
     const startAt = startAtRef.current?.() ?? null
     const onMeta = () => {
-      if (startAt !== null && startAt > 0) video.currentTime = Math.min(startAt, video.duration || startAt)
+      if (startAt === null || !(startAt > 0)) return
+      const to = Math.min(startAt, video.duration || startAt)
+      // Opened there already (EXT-X-START): no seek.
+      if (Math.abs(video.currentTime - to) > 0.001) video.currentTime = to
     }
     video.addEventListener('loadedmetadata', onMeta, { once: true })
     // Asked for metadata only, Safari's own player stops there and has no
@@ -305,13 +308,40 @@ export function useVideoPlayer(
     // start stayed blank. `auto` lets it load the first frame (Safari buffers
     // a little ahead, not the film).
     video.preload = 'auto'
-    video.src = src
+    // Opened straight at its place, on the rendition last shown (lib/hls-master),
+    // once the master is here; anything wrong with that, the stream as it is.
+    const height = lastNativeHeight()
+    const direct = (startAt !== null && startAt > 0) || height !== null
+    let started = false
+    const plain = () => {
+      if (disposed) return
+      started = true
+      video.removeEventListener('error', onDirectError)
+      video.src = src
+    }
+    const onDirectError = () => {
+      if (disposed || nativeRef.current !== state || selectedQualityRef.current !== -1) return
+      setError(null)
+      setIsLoading(true)
+      plain()
+    }
+    const opened = () => video.removeEventListener('error', onDirectError)
+    if (direct) video.addEventListener('loadedmetadata', opened, { once: true })
+    else video.src = src
     const ac = new AbortController()
     fetch(master, { signal: ac.signal })
       .then((r) => (r.ok ? r.text() : ''))
       .then((text) => {
         if (disposed) return
         state.variants = parseMaster(text, master)
+        if (direct && !started) {
+          const playlist = openingMaster(text, master, startAt, height)
+          if (playlist) {
+            started = true
+            video.addEventListener('error', onDirectError)
+            video.src = playlistDataUrl(playlist)
+          } else plain()
+        }
         setQualityLevels(
           state.variants.map((v, index) => ({
             index,
@@ -324,12 +354,16 @@ export function useVideoPlayer(
         setCurrentQuality(-1)
         showing()
       })
-      .catch(() => {})
+      .catch(() => {
+        if (direct && !started) plain()
+      })
     return () => {
       disposed = true
       ac.abort()
       video.removeEventListener('resize', showing)
       video.removeEventListener('loadedmetadata', onMeta)
+      video.removeEventListener('loadedmetadata', opened)
+      video.removeEventListener('error', onDirectError)
       // Let go of the stream, as hls.js does when it's destroyed. Left on, a
       // closed player kept its stream and decoder until it was collected,
       // while the next one opened the same film.
@@ -415,13 +449,25 @@ export function useVideoPlayer(
     // (and hls.js can briefly present a later one, which lib/frame-guard
     // puts right; settling on it would undo that).
     let afterPause = false
+    let settleRaf = 0
     const settleOnPicture = () => {
       if (!afterPause || switchRef.current || !video.paused || video.seeking) return
       const fps = fpsRef.current
       const t = fps ? displayedTime(video, fps) : video.currentTime
       setCurrentTime(t)
       if (!detached) setPlayheadTime(t)
-      if (fps && !timeMatchesPicture(video, fps)) video.currentTime = t
+      if (!fps || timeMatchesPicture(video, fps)) return
+      // Its time is in another frame than the picture: moved into it, once
+      // the display has refreshed, so a quick play again or a step comes
+      // first and there's no seek at all. Everything that reads the frame
+      // meanwhile already has the picture's.
+      cancelAnimationFrame(settleRaf)
+      settleRaf = requestAnimationFrame(() => {
+        settleRaf = requestAnimationFrame(() => {
+          if (!afterPause || switchRef.current || !video.paused || video.seeking || timeMatchesPicture(video, fps)) return
+          video.currentTime = displayedTime(video, fps)
+        })
+      })
     }
     const onPause = () => {
       if (switchRef.current) return
@@ -436,6 +482,7 @@ export function useVideoPlayer(
     // seek itself included: by then it's settled).
     const endSettle = () => {
       afterPause = false
+      cancelAnimationFrame(settleRaf)
     }
     video.addEventListener('seeking', endSettle)
     video.addEventListener('play', endSettle)
@@ -587,6 +634,7 @@ export function useVideoPlayer(
       disposeNative?.()
       stopDiag()
       releaseDisplayed()
+      cancelAnimationFrame(settleRaf)
       video.removeEventListener('seeking', endSettle)
       video.removeEventListener('play', endSettle)
       nativeRef.current = null
