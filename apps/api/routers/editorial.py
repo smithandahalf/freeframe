@@ -14,6 +14,7 @@ carries to every use and to the next cut's import.
 """
 import csv
 import io
+import json
 import os
 import tempfile
 import re
@@ -36,7 +37,8 @@ from ..models.editorial import EditImport, EditImportSnapshot, MusicCue, MusicSo
 from ..models.project import ProjectRole
 from ..models.user import User
 from ..services import picture_sync, vfx_previews
-from ..services import aaf_import, cut_changes, cut_diff, import_jobs
+from ..services.big_json import big_json
+from ..services import aaf_import, cut_cache, cut_changes, cut_diff, import_jobs
 from ..services.tracker_log import Who, log_change
 from ..services.permissions import (
     require_asset_access, require_project_role, validate_asset_in_share, validate_share_link_with_session,
@@ -207,9 +209,7 @@ def _hidden_sources(db: Session, project_id: uuid.UUID) -> set[str]:
 
 def _hidden_in(db: Session, asset: Asset, imp: EditImport) -> list[str]:
     """Hidden music that this cut uses on its chosen tracks, to show again."""
-    hidden = _hidden_sources(db, asset.project_id)
-    music = {t["name"] for t in imp.tracks if t.get("music")}
-    return sorted({u["source"] for u in (imp.uses or []) if u["track"] in music and u["source"] in hidden})
+    return sorted(_music_names(imp) & _hidden_sources(db, asset.project_id))
 
 
 def _latest_version_id(db: Session, asset_id: uuid.UUID):
@@ -287,6 +287,10 @@ def _snapshot_for(db: Session, asset_id: uuid.UUID, version_id) -> Optional[Edit
         .order_by(EditImportSnapshot.created_at.desc())
         .first()
     )
+
+
+#: The newest snapshot wasn't handed over: look for it.
+_UNKNOWN = object()
 
 
 def _latest_snapshot(db: Session, asset_id: uuid.UUID) -> Optional[EditImportSnapshot]:
@@ -383,12 +387,11 @@ def _compare_info(db: Session, snap: Optional[EditImportSnapshot]) -> Optional[d
 
 
 def _snap_shots(snap) -> list[dict]:
-    return aaf_import.build_shots(snap.shots or [], snap.reels or [], [t["name"] for t in snap.tracks or [] if t.get("vfx")])
+    return _shot_list(snap)[1]
 
 
 def _snap_cues(snap, hidden: set[str]) -> list[dict]:
-    uses = [u for u in (snap.uses or []) if u["source"] not in hidden]
-    return aaf_import.build_cues(uses, snap.reels or [], [t["name"] for t in snap.tracks or [] if t.get("music")])
+    return _cue_list(snap, hidden)[1]
 
 
 def _version_label(snap: EditImportSnapshot) -> tuple[str, Optional[int]]:
@@ -421,8 +424,38 @@ def _version_label(snap: EditImportSnapshot) -> tuple[str, Optional[int]]:
         return "", None
 
 
-def _snap_info(snap: EditImportSnapshot, asset_name: str = "") -> dict:
-    version_name, version_number = _version_label(snap)
+def _version_labels(db: Session, snaps: list) -> dict:
+    """_version_label for many cuts at once (fork): {snapshot id: label}. A
+    cut left out is looked up on its own."""
+    try:
+        from ..models.asset import MediaFile
+
+        vids = {s.version_id for s in snaps if s.version_id}
+        if not vids:
+            return {}
+        numbers = dict(db.query(AssetVersion.id, AssetVersion.version_number).filter(AssetVersion.id.in_(vids)).all())
+        files: dict = {}
+        for vid, name in db.query(MediaFile.version_id, MediaFile.original_filename).filter(MediaFile.version_id.in_(vids)).all():
+            files.setdefault(vid, []).append(name or "")
+        stacked = dict(
+            db.query(AssetVersion.asset_id, func.count(AssetVersion.id))
+            .filter(AssetVersion.asset_id.in_({s.asset_id for s in snaps}), AssetVersion.deleted_at.is_(None))
+            .group_by(AssetVersion.asset_id).all())
+        out = {}
+        for s in snaps:
+            # More than one file (a carousel): which is named is
+            # _version_label's to say.
+            if s.version_id and len(files.get(s.version_id, [])) <= 1:
+                name = (files.get(s.version_id) or [""])[0]
+                out[s.id] = (name.rsplit(".", 1)[0] if "." in name else name,
+                             numbers.get(s.version_id) if stacked.get(s.asset_id, 0) > 1 else None)
+        return out
+    except Exception:  # noqa: BLE001 - one at a time instead
+        return {}
+
+
+def _snap_info(snap: EditImportSnapshot, asset_name: str = "", label: Optional[tuple] = None) -> dict:
+    version_name, version_number = label or _version_label(snap)
     return {
         "version_name": version_name,
         "version_number": version_number,
@@ -458,11 +491,15 @@ def _changes_or_raise(db: Session, snap: Optional[EditImportSnapshot], kind: str
     pairs = (getattr(snap, "use_pairs", None) or {}).get(str(prev.id)) or {}
     fps = int(getattr(snap, "fps", 24) or 24)
     if kind == "vfx":
-        out = cut_changes.match(_snap_shots(prev), _snap_shots(snap), "shot_id", sync=sync, fps=fps, pairs=pairs)
+        (was, before), (now, after), name = _shot_list(prev), _shot_list(snap), "shot_id"
     else:
         hidden = _hidden_sources(db, snap.project_id)
-        out = cut_changes.match(_snap_cues(prev, hidden), _snap_cues(snap, hidden), "source_name",
-                                sync=sync, fps=fps, pairs=pairs)
+        (was, before), (now, after), name = _cue_list(prev, hidden), _cue_list(snap, hidden), "source_name"
+    # Kept until either cut changes, a use is paired by hand or music is
+    # hidden (cut_cache).
+    out = cut_cache.together(
+        "changes", (was, now), lambda: cut_changes.match(before, after, name, sync=sync, fps=fps, pairs=pairs),
+        extra=(kind, fps, _sync_stamp(prev, snap), sync is None, json.dumps(pairs, sort_keys=True), None if kind == "vfx" else frozenset(hidden)))
     prev_asset = db.query(Asset).filter(Asset.id == prev.asset_id).first()
     return {"since": _snap_info(prev, getattr(prev_asset, "name", "") or ""), "cut": str(snap.id), **out}
 
@@ -556,6 +593,14 @@ def _cut_rows(picture: list, tracks: list, graphics: bool) -> list:
               and t.get("pull", True) and not t.get("muted")}
     return [p for p in picture or [] if (not chosen or p.get("track") in chosen)
             and (p.get("src") is not None or (graphics and (p.get("clip") or p.get("file"))))]
+
+
+def cut_list(picture: list, tracks: list, limit: int = 2000, graphics: bool = False) -> dict:
+    """picture_cuts, picture_cut_names and picture_cut_sources together, from
+    one look at the picture (fork)."""
+    cuts = _picture_cut_list(_cut_rows(picture, tracks, graphics), over=graphics)[:limit]
+    return {"cut_points": [c["frame"] for c in cuts], "cut_clips": [c["clip"] for c in cuts],
+            "cut_src": [[c["src"], c["src_fps"]] if c["src"] is not None else None for c in cuts]}
 
 
 def picture_cuts(picture: list, tracks: list, limit: int = 2000, graphics: bool = False) -> list[int]:
@@ -852,35 +897,68 @@ def keep_aaf(path: str, asset: Asset, file_name: Optional[str]) -> Optional[str]
         return None
 
 
-def _summary(imp: Optional[EditImport]) -> Optional[dict]:
+def _picture_lists(row) -> dict:
+    """What the pages show of a cut's picture (fork): its cuts, dissolves and
+    fades, opticals and the plates under its VFX shots. Kept until the AAF is
+    imported again, its tracks are chosen or a shot is hidden (cut_cache):
+    don't change what comes back."""
+    def make(c) -> dict:
+        picture, tracks, shots = getattr(c, "picture", None) or [], c.tracks or [], c.shots or []
+        opticals, fps = getattr(c, "opticals", None) or [], int(c.fps or 24)
+        return {
+            **cut_list(picture, tracks, graphics=True),
+            "picture_fx": picture_fx(picture, tracks),
+            "opticals": opticals_view(opticals, tracks, picture=picture, shots=shots, fps=fps),
+            "vfx_plates": vfx_plates(picture, shots, tracks, getattr(c, "hidden_shots", None) or [], fps, opticals=opticals),
+            "shot_count": len(shots),
+            "picture_clips": len(picture),
+        }
+    columns = ("picture", "opticals", "shots", "tracks", "fps") + (("hidden_shots",) if hasattr(type(row), "hidden_shots") else ())
+    return cut_cache.derived(row, "picture lists", columns, make)
+
+
+def _shot_list(row) -> tuple:
+    """(the row's version, its VFX shots from the AAF's labels), kept as
+    _picture_lists."""
+    return cut_cache.derived_with_version(row, "shots", ("shots", "reels", "tracks"), lambda c: aaf_import.build_shots(
+        c.shots or [], c.reels or [], [t["name"] for t in c.tracks or [] if t.get("vfx")]))
+
+
+def _cue_list(row, hidden: set[str]) -> tuple:
+    """(the row's version, its music cues without the hidden music), kept as
+    _picture_lists."""
+    return cut_cache.derived_with_version(row, "cues", ("uses", "reels", "tracks"), lambda c: aaf_import.build_cues(
+        [u for u in (c.uses or []) if u["source"] not in hidden], c.reels or [],
+        [t["name"] for t in c.tracks or [] if t.get("music")]), extra=frozenset(hidden))
+
+
+def _music_names(row) -> frozenset:
+    """The music on a cut's chosen tracks, by its source name, kept as
+    _picture_lists."""
+    def make(c) -> frozenset:
+        music = {t["name"] for t in c.tracks or [] if t.get("music")}
+        return frozenset(u["source"] for u in (c.uses or []) if u["track"] in music)
+    return cut_cache.derived(row, "music names", ("uses", "tracks"), make)
+
+
+def _summary(imp: Optional[EditImport], latest: object = _UNKNOWN) -> Optional[dict]:
     if imp is None:
         return None
     return {
-        "cut_points": picture_cuts(getattr(imp, "picture", None) or [], imp.tracks or [], graphics=True),
-        "cut_clips": picture_cut_names(getattr(imp, "picture", None) or [], imp.tracks or [], graphics=True),
-        "cut_src": picture_cut_sources(getattr(imp, "picture", None) or [], imp.tracks or [], graphics=True),
-        "picture_fx": picture_fx(getattr(imp, "picture", None) or [], imp.tracks or []),
-        "opticals": opticals_view(getattr(imp, "opticals", None) or [], imp.tracks or [],
-                                  picture=getattr(imp, "picture", None) or [], shots=imp.shots or [],
-                                  fps=int(imp.fps or 24)),
-        "vfx_plates": vfx_plates(getattr(imp, "picture", None) or [], imp.shots or [], imp.tracks or [],
-                                 getattr(imp, "hidden_shots", None) or [], int(imp.fps or 24),
-                                 opticals=getattr(imp, "opticals", None) or []),
+        **_picture_lists(imp),
         "file_name": imp.file_name,
         "sequence_name": imp.sequence_name,
         "fps": imp.fps,
         "start_frame": imp.start_frame,
         "reels": imp.reels or [],
         "tracks": imp.tracks or [],
-        "shot_count": len(imp.shots or []),
         "updated_at": imp.updated_at.isoformat() if imp.updated_at else None,
         "frame_offset": getattr(imp, "frame_offset", None),
-        "picture_clips": len(getattr(imp, "picture", None) or []),
-        **_aaf_video(imp),
+        **_aaf_video(imp, latest),
     }
 
 
-def _aaf_video(imp: EditImport) -> dict:
+def _aaf_video(imp: EditImport, latest: object = _UNKNOWN) -> dict:
     """Which video in the stack the current AAF goes with, and the newest
     video (fork). When a newer video was stacked and its AAF isn't imported
     yet, the trackers show the AAF's own video and say so."""
@@ -896,7 +974,7 @@ def _aaf_video(imp: EditImport) -> dict:
             .order_by(AssetVersion.version_number.desc())
             .first()
         )
-        snap = _latest_snapshot(db, imp.asset_id)
+        snap = _latest_snapshot(db, imp.asset_id) if latest is _UNKNOWN else latest
         vid = getattr(snap, "version_id", None) if isinstance(snap, EditImportSnapshot) else None
         mine = db.query(AssetVersion).filter(AssetVersion.id == vid).first() if vid else None
     except Exception:  # noqa: BLE001 - extra detail only
@@ -1288,18 +1366,20 @@ def get_cue_sheet(
     asset_id: uuid.UUID,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    request: Request = None,
 ):
-    return cue_payload(db, _asset(db, asset_id, current_user))
+    return big_json(cue_payload(db, _asset(db, asset_id, current_user)), request)
 
 
 def cue_payload(db: Session, asset: Asset) -> dict:
     imp = db.query(EditImport).filter(EditImport.asset_id == asset.id).first()
+    latest = _latest_snapshot(db, asset.id) if imp else None
     return {
-        "import": _summary(imp),
+        "import": _summary(imp, latest),
         "cues": _cue_rows(db, asset) if imp else [],
         "hidden": _hidden_in(db, asset, imp) if imp else [],
-        "changes": _changes(db, _latest_snapshot(db, asset.id), "music") if imp else None,
-        "compare": _compare_info(db, _latest_snapshot(db, asset.id)) if imp else None,
+        "changes": _changes(db, latest, "music") if imp else None,
+        "compare": _compare_info(db, latest) if imp else None,
     }
 
 
@@ -1490,21 +1570,17 @@ def get_vfx(
     asset_id: uuid.UUID,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    request: Request = None,
 ):
     """Where each VFX shot is in this cut (from the AAF's labels), with what
     the project knows about it."""
-    return vfx_payload(db, _asset(db, asset_id, current_user))
+    return big_json(vfx_payload(db, _asset(db, asset_id, current_user)), request)
 
 
-def vfx_payload(db: Session, asset: Asset) -> dict:
-    imp = db.query(EditImport).filter(EditImport.asset_id == asset.id).first()
-    settings_row = db.query(VfxSettings).filter(VfxSettings.project_id == asset.project_id).first()
-    columns = list(settings_row.columns or []) if settings_row else []
-    handles = settings_row.handles if settings_row else 8
-    if imp is None:
-        return {"import": None, "shots": [], "columns": columns, "handles": handles}
-    vfx = [t["name"] for t in imp.tracks if t.get("vfx")]
-    shots = aaf_import.build_shots(imp.shots or [], imp.reels or [], vfx)
+def tracker_rows(db: Session, asset: Asset, imp: EditImport) -> list[dict]:
+    """The VFX tracker's rows: each place a shot is cut in, with what the
+    project knows about it now. Without its pull (vfx_payload adds it)."""
+    _version, shots = _shot_list(imp)
     hidden_here = {int(x) for x in (getattr(imp, "hidden_shots", None) or [])}
     ids = {s["shot_id"] for s in shots}
     info = {}
@@ -1528,22 +1604,43 @@ def vfx_payload(db: Session, asset: Asset) -> dict:
             "handles": r.handles if r else None,
             "extra": dict(r.extra or {}) if r else {},
         })
-    # What each shot's pull would be (fork), from the picture under it.
-    picture = list(getattr(imp, "picture", None) or [])
-    has_picture = bool(picture) and isinstance(imp.tracks, list)
+    return rows
+
+
+def vfx_payload(db: Session, asset: Asset) -> dict:
+    imp = db.query(EditImport).filter(EditImport.asset_id == asset.id).first()
+    settings_row = db.query(VfxSettings).filter(VfxSettings.project_id == asset.project_id).first()
+    columns = list(settings_row.columns or []) if settings_row else []
+    handles = settings_row.handles if settings_row else 8
+    if imp is None:
+        return {"import": None, "shots": [], "columns": columns, "handles": handles}
+    vfx = [t["name"] for t in imp.tracks if t.get("vfx")]
+    lists = _picture_lists(imp)
+    rows = tracker_rows(db, asset, imp)
+    # What each shot's pull would be (fork), from the picture under it. Kept
+    # while the AAF, the shots shown and their handles stay the same.
+    has_picture = bool(lists["picture_clips"]) and isinstance(imp.tracks, list)
     if has_picture:
         try:
             from ..services import vfx_pulls
-            events = vfx_pulls.join_plates(vfx_pulls.build_pulls(
-                [r for r in rows if not r["hidden"]], _pull_picture(imp, picture), imp.tracks, vfx, int(handles or 8)))
-            pulls = vfx_pulls.summary(events, int(imp.fps or 24))
+            seen = [{"key": r["key"], "shot_id": r["shot_id"], "record_in": r["record_in"], "record_out": r["record_out"],
+                     "handles": r["handles"]} for r in rows if not r["hidden"]]
+
+            def pulls_of(c) -> dict:
+                events = vfx_pulls.join_plates(vfx_pulls.build_pulls(
+                    seen, _pull_picture(c, list(c.picture or [])), c.tracks, vfx, int(handles or 8)))
+                return vfx_pulls.summary(events, int(c.fps or 24))
+
+            pulls = cut_cache.derived(imp, "pulls", ("picture", "tracks", "fps"), pulls_of,
+                                      extra=(int(handles or 8), tuple(tuple(r.values()) for r in seen)))
             for r in rows:
                 r["source"] = pulls.get(r["key"]) or ({"missing": True, "plates": 0} if not r["hidden"] else None)
         except Exception:  # noqa: BLE001 - the list still shows without it
             pass
-    return {"import": _summary(imp), "shots": rows, "columns": columns, "handles": handles,
-            "changes": _changes(db, _latest_snapshot(db, asset.id), "vfx"),
-            "compare": _compare_info(db, _latest_snapshot(db, asset.id)),
+    latest = _latest_snapshot(db, asset.id)
+    return {"import": _summary(imp, latest), "shots": rows, "columns": columns, "handles": handles,
+            "changes": _changes(db, latest, "vfx"),
+            "compare": _compare_info(db, latest),
             "previews": vfx_previews.public_state(asset.id), "has_picture": has_picture}
 
 
@@ -1693,13 +1790,14 @@ def edit_history(
                 currents[snap.asset_id] = latest.id if isinstance(latest, EditImportSnapshot) else None
             except Exception:  # noqa: BLE001 - the list still shows
                 currents[snap.asset_id] = None
+    labels = _version_labels(db, [snap for snap, _ in rows])
     out = []
     for snap, name in rows:
         out.append({
-            **_snap_info(snap, name or ""),
+            **_snap_info(snap, name or "", labels.get(snap.id)),
             "current": currents.get(snap.asset_id) == snap.id,
             "shot_count": len(_snap_shots(snap)),
-            "music_count": len({u["source"] for u in (snap.uses or []) if u["track"] in {t["name"] for t in snap.tracks or [] if t.get("music")}}),
+            "music_count": len(_music_names(snap)),
         })
     return out
 
@@ -1764,6 +1862,7 @@ def cut_diff_list(
     to: Optional[uuid.UUID] = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    request: Request = None,
 ):
     """The picture change list (fork): what's seen in this cut against an
     earlier one (by default the cut imported before it), event by event,
@@ -1777,7 +1876,7 @@ def cut_diff_list(
         raise HTTPException(status_code=404, detail="There's no earlier cut to compare with")
     if old_snap.project_id != new_snap.project_id:
         raise HTTPException(status_code=400, detail="Those cuts are in different projects")
-    return cut_diff_body(db, old_snap, new_snap)
+    return big_json(cut_diff_body(db, old_snap, new_snap), request)
 
 
 @router.get("/assets/{asset_id}/cut-diff/sound")
@@ -1818,21 +1917,32 @@ def cut_diff_sound(
 def cut_diff_body(db: Session, old_snap: EditImportSnapshot, new_snap: EditImportSnapshot) -> dict:
     """The change list between two cuts (fork): for the page and for a
     tracker link."""
-    new_pic, new_tracks = _snap_picture(db, new_snap)
-    old_pic, old_tracks = _snap_picture(db, old_snap)
     names = {a.id: a.name for a in db.query(Asset).filter(Asset.id.in_([new_snap.asset_id, old_snap.asset_id])).all()}
     body = {
         "from": {**_snap_info(old_snap, names.get(old_snap.asset_id, "")), "fps": old_snap.fps, "start_frame": old_snap.start_frame,
                  "frame_offset": int(getattr(old_snap, "frame_offset", 0) or 0)},
         "to": {**_snap_info(new_snap, names.get(new_snap.asset_id, "")), "fps": new_snap.fps, "start_frame": new_snap.start_frame,
                  "frame_offset": int(getattr(new_snap, "frame_offset", 0) or 0)},
-        "missing": [w for w, pic in (("from", old_pic), ("to", new_pic)) if not pic],
-        "changes": [], "counts": {}, "events": {"old": 0, "new": 0},
     }
-    if body["missing"]:
-        return body
-    out = cut_diff.compare_cuts(old_pic, old_tracks, new_pic, new_tracks)
     hidden = _hidden_sources(db, new_snap.project_id)
+    # Kept until either cut changes or music is hidden (cut_cache). Not for a
+    # cut imported before pictures were kept: it borrows the video's import.
+    versions = tuple(cut_cache.version(x) for x in (old_snap, new_snap))
+    if None not in versions and db.query(EditImportSnapshot.id).filter(
+            EditImportSnapshot.id.in_([old_snap.id, new_snap.id]),
+            func.jsonb_array_length(EditImportSnapshot.picture) == 0).first() is not None:
+        versions = (None,)
+    return {**body, **cut_cache.together("change list", versions, lambda: _cut_diff_lists(db, old_snap, new_snap, hidden),
+                                         extra=frozenset(hidden))}
+
+
+def _cut_diff_lists(db: Session, old_snap: EditImportSnapshot, new_snap: EditImportSnapshot, hidden: set[str]) -> dict:
+    new_pic, new_tracks = _snap_picture(db, new_snap)
+    old_pic, old_tracks = _snap_picture(db, old_snap)
+    missing = [w for w, pic in (("from", old_pic), ("to", new_pic)) if not pic]
+    if missing:
+        return {"missing": missing, "changes": [], "counts": {}, "events": {"old": 0, "new": 0}}
+    out = cut_diff.compare_cuts(old_pic, old_tracks, new_pic, new_tracks)
     cut_diff.affected(out["changes"], _snap_shots(new_snap), _snap_shots(old_snap), _snap_cues(new_snap, hidden))
 
     def shots_of(pic: list, tracks: list) -> list:
@@ -1852,7 +1962,7 @@ def cut_diff_body(db: Session, old_snap: EditImportSnapshot, new_snap: EditImpor
         "old": {"span": span(old_pic), "cuts": picture_cuts(old_pic, old_tracks, limit=4000), "shots": shots_of(old_pic, old_tracks)},
         "new": {"span": span(new_pic), "cuts": picture_cuts(new_pic, new_tracks, limit=4000), "shots": shots_of(new_pic, new_tracks)},
     }
-    return {**body, **out}
+    return {"missing": [], **out}
 
 
 def _snapshot(db: Session, snapshot_id: uuid.UUID, user: User) -> tuple[EditImportSnapshot, Asset]:
@@ -1864,19 +1974,11 @@ def _snapshot(db: Session, snapshot_id: uuid.UUID, user: User) -> tuple[EditImpo
 
 
 def _snap_import(snap: EditImportSnapshot) -> dict:
+    lists = {k: v for k, v in _picture_lists(snap).items() if k != "picture_clips"}
     return {
-        "cut_points": picture_cuts(getattr(snap, "picture", None) or [], snap.tracks or [], graphics=True),
-        "cut_clips": picture_cut_names(getattr(snap, "picture", None) or [], snap.tracks or [], graphics=True),
-        "cut_src": picture_cut_sources(getattr(snap, "picture", None) or [], snap.tracks or [], graphics=True),
-        "picture_fx": picture_fx(getattr(snap, "picture", None) or [], snap.tracks or []),
-        "opticals": opticals_view(getattr(snap, "opticals", None) or [], snap.tracks or [],
-                                  picture=getattr(snap, "picture", None) or [], shots=snap.shots or [],
-                                  fps=int(snap.fps or 24)),
-        "vfx_plates": vfx_plates(getattr(snap, "picture", None) or [], snap.shots or [], snap.tracks or [],
-                                 [], int(snap.fps or 24), opticals=getattr(snap, "opticals", None) or []),
+        **lists,
         "file_name": snap.file_name, "sequence_name": snap.sequence_name, "fps": snap.fps,
         "start_frame": snap.start_frame, "reels": snap.reels or [], "tracks": snap.tracks or [],
-        "shot_count": len(snap.shots or []),
         "updated_at": (getattr(snap, "imported_at", None) or snap.created_at).isoformat() if (getattr(snap, "imported_at", None) or snap.created_at) else None,
         "frame_offset": getattr(snap, "frame_offset", None),
     }
@@ -1887,10 +1989,11 @@ def history_vfx(
     snapshot_id: uuid.UUID,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    request: Request = None,
 ):
     """An older cut's VFX list, read-only, with today's details for each shot."""
     snap, asset = _snapshot(db, snapshot_id, current_user)
-    return history_vfx_payload(db, snap, asset)
+    return big_json(history_vfx_payload(db, snap, asset), request)
 
 
 def history_vfx_payload(db: Session, snap: EditImportSnapshot, asset: Asset) -> dict:
@@ -1933,11 +2036,12 @@ def history_cues(
     snapshot_id: uuid.UUID,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    request: Request = None,
 ):
     """An older cut's cue sheet, read-only, with today's details for each
     piece of music."""
     snap, asset = _snapshot(db, snapshot_id, current_user)
-    return history_cue_payload(db, snap, asset)
+    return big_json(history_cue_payload(db, snap, asset), request)
 
 
 def history_cue_payload(db: Session, snap: EditImportSnapshot, asset: Asset) -> dict:

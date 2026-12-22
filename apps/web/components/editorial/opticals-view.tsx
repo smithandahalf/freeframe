@@ -15,6 +15,7 @@ import { byRecord, KIND_COLOR, opticalName, opticalSrc, vfxRowsOf } from '@/lib/
 import { ToolsToggle } from '@/components/shared/tools-toggle'
 import { playSection } from '@/lib/play-section'
 import { shotAt, shotsTouched } from '@/lib/shot-at'
+import { WorkspaceLoading } from '@/components/editorial/workspace-loading'
 import { CutPicker, OlderCutBanner } from '@/components/editorial/cut-history'
 import * as React from 'react'
 import Link from 'next/link'
@@ -58,7 +59,8 @@ export function OpticalsView({ projectId, assetId, switcher }: { projectId: stri
   const role = effectiveProjectRole(members?.find((m) => m.user_id === user?.id)?.role, isSuperAdmin) ?? 'viewer'
   const canEdit = role === 'owner' || role === 'editor'
   const cutId = useSearchParams().get('cut')
-  const { list: currentList, mutate, isLoading: loadingCurrent } = useVfx(assetId)
+  // An older cut is all there is to load when one is open (fork).
+  const { list: currentList, mutate, isLoading: loadingCurrent } = useVfx(cutId ? undefined : assetId)
   const { data: older, isLoading: loadingOlder } = useSWR<VfxList>(cutId ? `/edit-history/${cutId}/vfx` : null, (k: string) =>
     api.get<VfxList>(k),
   )
@@ -299,6 +301,7 @@ export function OpticalsView({ projectId, assetId, switcher }: { projectId: stri
           )}
         </div>
 
+        {!imp && isLoading && <WorkspaceLoading layout="player" />}
         {imp && (
           <div className="mt-3 flex min-h-0 flex-1 flex-col gap-3 lg:flex-row">
             <div className="min-w-0 lg:flex-1">

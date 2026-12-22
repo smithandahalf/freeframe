@@ -79,6 +79,9 @@ export const MarkPlayer = React.forwardRef<
   // The cut's own video at its exact rate (fork): 23.976 where the AAF says
   // "24"; a clip shown in its place at the rate given.
   const fps = usePictureRate(assetId, given === undefined ? versionId : null, fpsGiven)
+>(function MarkPlayer({ assetId, versionId, fps, tc, marks, onMarks, ranges, picked, onPick, action, noMarks = false, ticks = false, tall = false, maxHeight, stageHeight, info, zoomable = false, src: given, onTime, remember, restore = true }, ref) {
+  const own = useAssetStream(given === undefined ? streamPath(assetId, versionId) : null)
+  const src = given !== undefined ? given : own.url
   // Where you are in the film, shared with the other tools and Review (fork):
   // the cut's own video only, not a clip shown in its place.
   const placeKey = (remember ?? given === undefined) ? playheadKey(assetId, versionId) : null

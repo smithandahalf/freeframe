@@ -100,6 +100,7 @@ const Pane = React.forwardRef<
     const { videoRef, error } = useVideoPlayer(src, { detached: true, startAt })
     useStreamRecovery(own, videoRef, error)
     usePlayheadMemory(videoRef, placeKey, side.pictureFps || side.fps || 24, src)
+    usePlayheadMemory(videoRef, placeKey, side.fps || 24, src)
     const [now, setNow] = React.useState(0)
     const [dur, setDur] = React.useState(0)
     const [hover, setHover] = React.useState<{ t: number; pct: number } | null>(null)
