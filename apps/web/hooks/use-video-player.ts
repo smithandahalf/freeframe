@@ -434,8 +434,9 @@ export function useVideoPlayer(
     video.addEventListener('seeking', endSettle)
     video.addEventListener('play', endSettle)
     // A frame presented just after the pause (Safari shows one more): that's
-    // the picture now.
-    const releaseDisplayed = trackDisplayedFrame(video, settleOnPicture)
+    // the picture now. Followed only for a player told its rate (Review, the
+    // editorial tools); others keep the element's time, as before.
+    const releaseDisplayed = fpsRef.current ? trackDisplayedFrame(video, settleOnPicture) : () => {}
     const onWaiting = () => setIsLoading(true)
     const onCanPlay = () => setIsLoading(false)
     const onVolumeChange = () => {
