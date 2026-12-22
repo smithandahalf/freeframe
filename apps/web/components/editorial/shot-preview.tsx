@@ -25,9 +25,11 @@ import { HoverFrame } from '@/components/editorial/hover-frame'
 import { previewTime } from '@/lib/quick-look-seek'
 import { zoomStyle, type ZoomOrigin } from '@/lib/zoom-origin'
 
-/** Seconds before the shot's end that it pauses, by the clock: a pause takes a
- *  refresh or two to hold. The last frame is then shown by a seek. */
-const STOP_AHEAD = 0.045
+/** Seconds before the shot's end that it pauses, by the clock: a frame and a
+ *  half, and never less than a pause takes to hold (a refresh or two, more on
+ *  a busy computer). The last frame is then shown by a seek, which takes about
+ *  as long as was left, so it comes up on time. */
+const stopAhead = (f: number) => Math.max(0.045, 1.5 * f)
 
 /** A little of the cut either side, so the shot isn't cut off mid-frame. */
 
@@ -233,10 +235,10 @@ export function ShotPreview({
   // Getting to the shot's first frame, covered: nothing reported now is
   // playback yet.
   const starting = React.useRef(false)
-  // A frame reported since that seek landed, on the shot's first frame.
-  const firstShown = React.useRef(false)
   // How many frames each picture moved on by, lately (see onFrame).
   const steps = React.useRef<{ prev: number | null; recent: number[] }>({ prev: null, recent: [] })
+  // A frame reported since that seek landed, on the shot's first frame.
+  const firstShown = React.useRef(false)
   /**
    * To the shot's first frame, and play from it. It used to play at once and
    * uncover on the first frame reported while playing, which in Safari (the
@@ -250,13 +252,13 @@ export function ShotPreview({
     interrupt()
     cover(true)
     lastFrameRef.current = performance.now()
-    steps.current = { prev: null, recent: [] }
     const f = 1 / (fpsRef.current || 24)
     const target = Math.max(0, shotRef.current.start - padRef.current)
     const single = shotRef.current.end + padRef.current - target < f
     // Nothing on screen yet (just opened): no older picture to wait out.
     const blank = v.readyState < 2
     if (!v.paused) v.pause()
+    steps.current = { prev: null, recent: [] }
     starting.current = true
     firstShown.current = false
     v.currentTime = target
@@ -284,7 +286,7 @@ export function ShotPreview({
       // Too short to play and stop in time (two frames, or a few at 60 a
       // second): its first frame for as long as it lasts, then its last.
       const last = shotRef.current.end - f + padRef.current
-      const tooShort = last + f - STOP_AHEAD - target < 0.02
+      const tooShort = last + f - stopAhead(f) - target < 0.02
       const wait = (tooShort ? last - (target - f / 2) : f / 2) * 1000 - 2
       const shown = performance.now()
       let hold = 0
@@ -359,18 +361,17 @@ export function ShotPreview({
       return { first: Math.max(0, s.start - f / 2 - p), last: s.end - f + p, f }
     }
     const clock = frameClock(v)
-    const stopOnLast = (onLast: boolean) => {
+    // Pauses, then shows the last frame by a seek: never the next shot's first.
+    const stopOnLast = () => {
       const { last, f } = bounds()
       const settle = () => {
-        // Even when the last frame was the one reported: Chrome reports a
-        // frame before it's drawn, and a pause then can leave the one before.
         if (v.paused && !starting.current) v.currentTime = last + f / 2
       }
       v.addEventListener('pause', settle, { once: true })
       v.pause()
       if (loopRef.current) {
         interrupt()
-        delayed.current = setTimeout(begin, Math.max(0, (onLast ? 1 : 2) * f * 1000))
+        delayed.current = setTimeout(begin, stopAhead(f) * 1000)
       }
     }
     const onFrame = (_now: number, meta: { mediaTime: number }) => {
@@ -399,19 +400,21 @@ export function ShotPreview({
       // On the element clock a parked frame can be half a frame past its PTS.
       const parked = v.paused && t >= first - ex && t < last + ex + f
       cover(!parked && (before || after))
-      // Stops on the last frame without the next shot's first being shown, as
-      // a double-clicked shot does (lib/play-section). A pause takes effect
-      // after the next picture has gone out where frames are short (50 fps and
-      // up), so it pauses when the next one would be the last, or past it, and
-      // shows the last by a seek inside the shot.
+      // The frame before the last, in Chrome: it reports a frame just before
+      // it's drawn, so this is the earliest word there is. (More than one
+      // frame before when frames are being dropped.) Safari's own player
+      // reports late, and a pause made from its report didn't always redraw
+      // on the seek after it: there the clock (tick) decides, and this only
+      // catches a frame past the end.
       const moved = steps.current
       if (moved.prev !== null && t > moved.prev) {
         moved.recent.push(Math.round((t - moved.prev) / f))
         if (moved.recent.length > 12) moved.recent.shift()
       }
       moved.prev = t
-      const step = Math.max(1, ...moved.recent)
-      if (!v.paused && t + step * f >= last - f / 4) stopOnLast(Math.abs(t - last) <= f / 4)
+      const own = /\.m3u8|^data:/i.test(v.currentSrc || v.src || '')
+      const next = own ? 0 : Math.max(1, ...moved.recent)
+      if (!v.paused && t + next * f >= last - f / 4) stopOnLast()
       vfc = (v as HTMLVideoElement & { requestVideoFrameCallback: (cb: typeof onFrame) => number }).requestVideoFrameCallback(onFrame)
     }
     if (frameAccurate) {
@@ -420,11 +423,11 @@ export function ShotPreview({
     const tick = () => {
       // Frames stopped being reported while playing: nothing to cover for.
       if (!frameAccurate || (!v.paused && performance.now() - lastFrameRef.current > 400)) cover(false)
-      // By the clock too: the first report after it starts can come several
-      // frames in, and a short shot was over by then.
+      // By the clock too: the first report can come several frames
+      // after it starts, and a short shot was over by then.
       if (!v.paused && !v.seeking && !starting.current) {
         const { last, f } = bounds()
-        if (v.currentTime >= last + f - STOP_AHEAD) stopOnLast(false)
+        if (v.currentTime >= last + f - stopAhead(f)) stopOnLast()
       }
       // Never stuck black (fork): the cover only hides a frame or two either
       // side of the shot. Up for over a second with the video showing the
