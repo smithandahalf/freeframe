@@ -84,7 +84,12 @@ say "Building the preview web image (a few minutes)"
   -t "$IMAGE" "$WT/apps/web"
 
 say "Starting the preview at /preview"
-"${DOCKER[@]}" rm -f "$NAME" >/dev/null 2>&1 || true
+# The build can outlast sudo's memory of the password: asked for once, here,
+# until it's right. Then a removal that fails says so.
+if [ "${DOCKER[0]}" = sudo ]; then until sudo -v; do :; done; fi
+if [ -n "$("${DOCKER[@]}" ps -aq --filter "name=^/$NAME\$")" ]; then
+  "${DOCKER[@]}" rm -f "$NAME" >/dev/null || fail "couldn't remove the old preview container; production is unaffected. Run this again."
+fi
 "${DOCKER[@]}" run -d --name "$NAME" \
   --network "$NET" \
   --env-file .env.prod \
