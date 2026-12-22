@@ -5,6 +5,7 @@
  * the bar), add it, then fill in who says it and why. Rows pick, highlight
  * and preview like the other trackers (click, ↑/↓, Space).
  */
+import { playSection } from '@/lib/play-section'
 import { InfoTip } from '@/components/ui/info-tip'
 import { ShareAsLink } from '@/components/editorial/share-as-link'
 import * as React from 'react'
@@ -177,20 +178,17 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
     escape: () => setPicked(null),
     markIn: () => player.current?.markIn(),
     markOut: () => player.current?.markOut(),
-    goIn: () => marks.in !== null && player.current?.seek(marks.in),
-    goOut: () => marks.out !== null && player.current?.seek(marks.out),
+    // The same frames as ever (In's first frame; the frame that starts at
+    // Out), aimed at their middles: a seek to a frame's exact start can land
+    // on the frame before it in Safari (fork, #389).
+    goIn: () => marks.in !== null && player.current?.seek(marks.in + 0.5 / fps),
+    goOut: () => marks.out !== null && player.current?.seek(marks.out + 0.5 / fps),
     clearMarks: () => setMarks({ in: null, out: null }),
+    // Plays the marked frames, first to last, as a double-clicked shot does
+    // (lib/play-section).
     playInOut: () => {
       if (marks.in === null || marks.out === null) return
-      const v = player.current?.video()
-      player.current?.seek(marks.in, true)
-      const stopAt = marks.out
-      const watch = () => {
-        if (!v || v.paused) return
-        if (v.currentTime >= stopAt) v.pause()
-        else requestAnimationFrame(watch)
-      }
-      requestAnimationFrame(watch)
+      playSection(player.current?.video(), (t) => player.current?.seek(t), marks.in, marks.out, fps)
     },
   })
 

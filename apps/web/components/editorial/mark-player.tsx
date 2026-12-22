@@ -6,6 +6,7 @@
  * Shift held to mark it in one go. The ADR list's lines show on the bar;
  * click one to go to it.
  */
+import { displayedFrame } from '@/lib/displayed-frame'
 import * as React from 'react'
 import useSWR from 'swr'
 import { ChevronLeft, ChevronRight, Info, Loader2, Pause, Play, X, ZoomIn, ZoomOut } from 'lucide-react'
@@ -17,6 +18,7 @@ import { useVideoPlayer } from '@/hooks/use-video-player'
 import { HoverFrame } from '@/components/editorial/hover-frame'
 import { cn } from '@/lib/utils'
 import { useClipInfo } from '@/lib/clip-info'
+import { usePictureRate } from '@/lib/vfx'
 
 export type Marks = { in: number | null; out: number | null }
 
@@ -72,15 +74,18 @@ export const MarkPlayer = React.forwardRef<
     /** False when the page is about to put it somewhere itself. */
     restore?: boolean
   }
->(function MarkPlayer({ assetId, versionId, fps, tc, marks, onMarks, ranges, picked, onPick, action, noMarks = false, ticks = false, tall = false, maxHeight, stageHeight, info, zoomable = false, src: given, onTime, remember, restore = true }, ref) {
+>(function MarkPlayer({ assetId, versionId, fps: fpsGiven, tc, marks, onMarks, ranges, picked, onPick, action, noMarks = false, ticks = false, tall = false, maxHeight, stageHeight, info, zoomable = false, src: given, onTime, remember, restore = true }, ref) {
   const path = versionId ? `/assets/${assetId}/stream?version_id=${versionId}` : `/assets/${assetId}/stream`
   const { data } = useSWR<{ url: string }>(given === undefined ? path : null, (k: string) => api.get<{ url: string }>(k), { revalidateOnFocus: false })
   const src = given !== undefined ? given : data?.url ? (data.url.startsWith('/') ? `${API_URL}${data.url}` : data.url) : null
+  // The cut's own video at its exact rate (fork): 23.976 where the AAF says
+  // "24"; a clip shown in its place at the rate given.
+  const fps = usePictureRate(assetId, given === undefined ? versionId : null, fpsGiven)
   // Where you are in the film, shared with the other tools and Review (fork):
   // the cut's own video only, not a clip shown in its place.
   const placeKey = (remember ?? given === undefined) ? playheadKey(assetId, versionId) : null
   const startAt = React.useCallback(() => (restore ? rememberedSeconds(placeKey) : null), [restore, placeKey])
-  const player = useVideoPlayer(src, { detached: true, startAt })
+  const player = useVideoPlayer(src, { detached: true, startAt, fps: fps || 24 })
   const { videoRef } = player
   usePlayheadMemory(videoRef, placeKey, fps || 24, src, restore)
   const [now, setNow] = React.useState(0)
@@ -129,7 +134,11 @@ export const MarkPlayer = React.forwardRef<
   const seek = (t: number, play = false) => {
     const v = videoRef.current
     if (!v) return
-    v.currentTime = Math.max(0, Math.min(dur || t, t))
+    const to = Math.max(0, Math.min(dur || t, t))
+    // The same time again, paused or already on its way there (a
+    // double-click's two clicks, fork): nothing to do. Playing, the time has
+    // moved on, so it's a real seek back.
+    if (!(Math.abs(v.currentTime - to) < 1e-9 && (v.paused || v.seeking))) v.currentTime = to
     setNow(v.currentTime)
     if (play) void v.play().catch(() => {})
   }
@@ -139,24 +148,34 @@ export const MarkPlayer = React.forwardRef<
     if (v.paused) void v.play().catch(() => {})
     else v.pause()
   }
-  // Marks sit on frame starts, like an NLE.
-  const onFrame = (t: number) => Math.max(0, Math.round(t / f1) * f1)
+  // Marks sit on frame boundaries, like an NLE, around the frame on screen
+  // (lib/displayed-frame): In at its start, so the range starts with it;
+  // Out at its end (the next frame's start), so the range ends with it. The
+  // marked stretch is [In, Out). They used to round the element's time to
+  // the nearest boundary: on a frame's middle (where every seek and step
+  // lands) In then went to the next frame's start, a frame late, and after a
+  // pause the time could be in another frame than the picture.
+  // A stretch dragged on the bar: the frame boundaries nearest the ends.
+  const onBoundary = (t: number) => Math.max(0, Math.round(t / f1) * f1)
+  const shownFrame = () => {
+    const v = videoRef.current
+    return v ? displayedFrame(v, fps || 24) : Math.floor(now / f1 + 1e-6)
+  }
   const markIn = () => {
-    const t = onFrame(videoRef.current?.currentTime ?? now)
+    const t = shownFrame() * f1
     onMarks({ in: t, out: marks.out !== null && marks.out > t ? marks.out : null })
   }
   const markOut = () => {
-    const t = onFrame(videoRef.current?.currentTime ?? now)
+    const t = (shownFrame() + 1) * f1
     onMarks({ in: marks.in !== null && marks.in < t ? marks.in : null, out: t })
   }
   const step = (frames: number) => {
     const v = videoRef.current
     if (!v) return
+    // From the frame on screen (lib/displayed-frame), not the element's time:
+    // after a pause they can differ, and a step then skipped or repeated one.
     v.pause()
-    // The frame on screen is the one the time is in (fork): rounding took a
-    // time half a frame in to the next frame, and a step skipped one.
-    const shown = Math.floor(v.currentTime / f1 + 1e-6) * f1
-    seek(shown + frames * f1 + f1 / 2)
+    seek((displayedFrame(v, fps || 24) + frames) * f1 + f1 / 2)
   }
   React.useImperativeHandle(ref, () => ({ seek, toggle, time: () => videoRef.current?.currentTime ?? 0, duration: () => {
     const d = videoRef.current?.duration
@@ -196,7 +215,7 @@ export const MarkPlayer = React.forwardRef<
           const { p, t } = at(e)
           const d = drag.current
           if (d && e.buttons) {
-            if (d.marking) onMarks({ in: onFrame(Math.min(d.from, t)), out: onFrame(Math.max(d.from, t)) })
+            if (d.marking) onMarks({ in: onBoundary(Math.min(d.from, t)), out: onBoundary(Math.max(d.from, t)) })
             seek(t)
             setHover(null)
           } else setHover({ t, pct: p * 100 })

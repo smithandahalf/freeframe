@@ -13,7 +13,9 @@
  * a variable, no React), because by the time the page's effects are undone
  * the stream may already be detached and the video's own time gone.
  */
+import { displayedTime, trackDisplayedFrame } from '@/lib/displayed-frame'
 import * as React from 'react'
+import { canFollowFrames, cancelFrame, requestFrame } from '@/lib/video-frames'
 import { flushPlayhead, rememberedSeconds, writePlayhead } from '@/lib/playhead'
 
 export function usePlayheadMemory(
@@ -36,14 +38,9 @@ export function usePlayheadMemory(
     // The time last seen on screen, kept through the stream being torn down.
     let last = 0
     let frameCb = 0
-    type VideoWithFrames = HTMLVideoElement & {
-      requestVideoFrameCallback?: (cb: (now: number, meta: { mediaTime: number }) => void) => number
-      cancelVideoFrameCallback?: (id: number) => void
-    }
-    const vf = v as VideoWithFrames
     const watch = () => {
-      if (!vf.requestVideoFrameCallback) return
-      frameCb = vf.requestVideoFrameCallback((_n, meta) => {
+      if (!canFollowFrames(v)) return
+      frameCb = requestFrame(v, (_n, meta) => {
         if (ready) last = meta.mediaTime
         if (!v.paused) watch()
       })
@@ -61,7 +58,9 @@ export function usePlayheadMemory(
     }
     const save = (persist: boolean) => {
       if (!ready) return
-      last = v.currentTime
+      // Paused: the frame on screen (lib/displayed-frame), which a pause can
+      // leave a frame away from the element's time.
+      last = v.paused && !v.seeking ? displayedTime(v, fps) : v.currentTime
       writePlayhead(key, last, fps, persist)
     }
     const onSeeked = () => save(true)
@@ -69,7 +68,8 @@ export function usePlayheadMemory(
     const onPlay = () => watch()
     const onTime = () => {
       if (v.paused || !ready) return
-      if (!vf.requestVideoFrameCallback) last = v.currentTime
+      // Safari's own player can stop reporting frames; its time still moves.
+      last = v.currentTime
       const now = performance.now()
       if (now - lastWrite < 1000) return
       lastWrite = now
@@ -82,6 +82,10 @@ export function usePlayheadMemory(
       writePlayhead(key, t, fps, false)
       flushPlayhead(key)
     }
+    // One more frame presented just after the pause: that's the place now.
+    const untrack = trackDisplayedFrame(v, () => {
+      if (v.paused && !v.seeking) save(true)
+    })
     if (v.readyState >= 1) start()
     v.addEventListener('loadedmetadata', start)
     v.addEventListener('seeked', onSeeked)
@@ -91,7 +95,8 @@ export function usePlayheadMemory(
     window.addEventListener('pagehide', onHide)
     return () => {
       onHide()
-      if (frameCb) vf.cancelVideoFrameCallback?.(frameCb)
+      untrack()
+      if (frameCb) cancelFrame(v, frameCb)
       v.removeEventListener('play', onPlay)
       v.removeEventListener('loadedmetadata', start)
       v.removeEventListener('seeked', onSeeked)
