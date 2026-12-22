@@ -179,8 +179,14 @@ export function playSection(
     if (frames) handle = v.requestVideoFrameCallback!(onFrame)
     timer = setTimeout(tick, half)
   }
-  // Paused by hand once it plays: leave it be.
+  // Paused by hand once it plays: leave it be. Not the pause this section
+  // made itself as it started (its event arrives later, as events do).
+  let ownPause = false
   function onPause() {
+    if (ownPause) {
+      ownPause = false
+      return
+    }
     if (!ended) end()
   }
 
@@ -239,7 +245,10 @@ export function playSection(
     timer = setTimeout(waitQuiet, half)
   }
 
-  if (!v.paused) v.pause()
+  if (!v.paused) {
+    ownPause = true
+    v.pause()
+  }
   // At (or on its way to) the first frame's middle, where I and a click
   // put it. Not the edit point: that's where Safari shows the frame before.
   const there = Math.abs(v.currentTime - first) < f / 4
