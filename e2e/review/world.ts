@@ -40,7 +40,16 @@ export interface WorldOptions {
    *  frames from 01:00:00:00, so it's too short to be the cut at running
    *  time (4.17 s). The AAF says 24, as the server stores it. */
   conformed25?: boolean
+  /** v3 is true 24.000 fps (the frame-numbered ladder, 288 frames, 12 s,
+   *  two renditions) and its AAF is 24 too (fork, #389: Cut List double-click). */
+  true24?: boolean
 }
+
+/** The 24.000 fps frame-numbered ladder (e2e/players/fixtures/ladder). */
+export const CLIP24 = `${APP}/harness/ladder/r24/master.m3u8`
+/** The true-24 cut's edit points, in frames from 01:00:00:00: shots on and
+ *  across the 2 s (48-frame) segment boundaries, a one-frame shot, the end. */
+export const CUTS24 = [0, 30, 47, 48, 50, 96, 97, 120, 141, 191, 250, 288]
 
 /** The 25 fps frame-numbered clip (e2e/players/fixtures/rate-clips). */
 export const CLIP25 = `${APP}/harness/rate-clips/r25/frames.m3u8`
@@ -61,7 +70,7 @@ export function makeWorld(opts: WorldOptions = {}) {
   }
   const version = (n: number, status: string, day: string) => ({
     id: `v${n}`, asset_id: A, version_number: n, processing_status: status, created_by: ME, created_at: iso(day), deleted_at: null,
-    files: (opts.conformed25 && n === 3 ? [{ fps: 25, duration_seconds: 4.0 }] : []) as { fps: number; duration_seconds: number }[],
+    files: (opts.conformed25 && n === 3 ? [{ fps: 25, duration_seconds: 4.0 }] : opts.true24 && n === 3 ? [{ fps: 24, duration_seconds: 12.0 }] : []) as { fps: number; duration_seconds: number }[],
     is_current: false,
   })
   const versions = [
@@ -82,7 +91,8 @@ export function makeWorld(opts: WorldOptions = {}) {
   // ── The cut (c3, v3) ─────────────────────────────────────────────────
   const tcFrames = (f: number) => START + f
   const imp = (version_id: string, version_number: number, file: string) => ({
-    file_name: file, sequence_name: 'NL_104_DC', fps: opts.conformed25 ? 24 : FPS, start_frame: START, reels: [{ reel: 1, frame: START }],
+    file_name: file, sequence_name: 'NL_104_DC', fps: opts.conformed25 || opts.true24 ? 24 : FPS, start_frame: START, reels: [{ reel: 1, frame: START }],
+    ...(opts.true24 ? { cut_points: CUTS24.map(tcFrames), cut_clips: CUTS24.map((_, i) => `B${String(i + 1).padStart(3, '0')}C001`) } : {}),
     ...(opts.conformed25
       ? { cut_points: [0, 24, 48, 72, 100].map(tcFrames), cut_clips: ['A001C001', 'A001C002', 'A002C001', 'A002C004', 'A003C002'] }
       : {}),
@@ -267,7 +277,7 @@ function answer(w: World, method: string, path: string, q: URLSearchParams): unk
     case `/assets/${A}/stream`: {
       const v = versionOf(q.get('version_id')) ?? w.asset.latest_version
       if (v && v.processing_status !== 'ready') return undefined
-      return { url: w.opts.conformed25 && v?.id === 'v3' ? CLIP25 : CLIP, thumbnail_url: null, version_id: v?.id }
+      return { url: w.opts.conformed25 && v?.id === 'v3' ? CLIP25 : w.opts.true24 && v?.id === 'v3' ? CLIP24 : CLIP, thumbnail_url: null, version_id: v?.id }
     }
     case `/assets/${A}/verdicts`: return []
     case `/assets/${A}/cue-sheet`: return w.sheet(null, 'v3', 3, 'NL_104_DC_v3.aaf')
@@ -286,7 +296,7 @@ function answer(w: World, method: string, path: string, q: URLSearchParams): unk
   }
   // Each version's source timecode, as the server reads it from the file.
   if (/^\/assets\/[^/]+\/versions\/v\d\/timecode$/.test(path)) {
-    const fps = w.opts.conformed25 && path.includes('/v3/') ? 25 : FPS
+    const fps = w.opts.conformed25 && path.includes('/v3/') ? 25 : w.opts.true24 && path.includes('/v3/') ? 24 : FPS
     return { start_tc: '01:00:00:00', fps, drop_frame: false, sync_offset: 0 }
   }
   const tr = /^\/assets\/[^/]+\/versions\/(v\d)\/transcript$/.exec(path)
