@@ -530,9 +530,9 @@ for (const key of ['24', '23976', '25']) {
  * presented from that seek until it pauses (the picture read at each
  * requestVideoFrameCallback), then the frame it rests on.
  */
-async function playShot(page: Page, r: Rate, a: number, b: number, opts: { clicks?: boolean } = {}) {
+async function playShot(page: Page, r: Rate, a: number, b: number, opts: { clicks?: boolean; hiccupAt?: number } = {}) {
   return page.evaluate(
-    ({ a, b, num, den, clicks }) =>
+    ({ a, b, num, den, clicks, hiccupAt }) =>
       new Promise<{ frames: number[]; rest: number; restTime: number; paused: boolean; events: string[] }>((resolve) => {
         const v = document.querySelector<HTMLVideoElement>('[data-testid="video-0"]')!
         const events: string[] = []
@@ -574,6 +574,16 @@ async function playShot(page: Page, r: Rate, a: number, b: number, opts: { click
         ;(v as VF).requestVideoFrameCallback(onFrame)
         api.section(startA, endB, fps)
         const started = performance.now()
+        // A transient stall early in the shot: the page busy for 250 ms,
+        // so frames are dropped, then normal playback again.
+        if (hiccupAt !== undefined) {
+          setTimeout(() => {
+            const until = performance.now() + 250
+            while (performance.now() < until) {
+              /* busy */
+            }
+          }, hiccupAt)
+        }
         const wait = () => {
           const settled = v.paused && !v.seeking && performance.now() - started > 300
           if (settled || performance.now() - started > 15000) {
@@ -588,7 +598,7 @@ async function playShot(page: Page, r: Rate, a: number, b: number, opts: { click
         }
         requestAnimationFrame(wait)
       }),
-    { a, b, num: r.num, den: r.den, clicks: !!opts.clicks },
+    { a, b, num: r.num, den: r.den, clicks: !!opts.clicks, hiccupAt: opts.hiccupAt },
   )
 }
 
@@ -647,3 +657,25 @@ test('24: switching shots rapidly: the last one plays, alone', async ({ page, br
   log(browserName, 'section switching 24', rows)
   expect(wrong, rows.join('\n')).toEqual([])
 })
+
+for (const key of ['24', '5994']) {
+  test(`${key}: a hiccup early in a long shot doesn't cut its end short`, async ({ page, browserName }) => {
+    const r = rate(key)
+    const S = r.seg
+    await open(page, r, { start: 10 })
+    await ready(page)
+    const rows: string[] = []
+    const wrong: string[] = []
+    const a = S
+    const b = 4 * S // three segments: 6 s
+    const got = await playShot(page, r, a, b, { clicks: true, hiccupAt: 400 })
+    rows.push(checkShot(r, a, b, got, wrong, `hiccup, ${a}-${b - 1}`))
+    // Played on to the end: the frames just before the last were presented
+    // by playback, not skipped by an early stop.
+    const seen = new Set(got.frames)
+    const tail = [b - 3, b - 2].filter((f) => !seen.has(f))
+    if (tail.length) wrong.push(`stopped early: never presented ${tail.join(',')} (frames ${got.frames.slice(-8).join(',')})`)
+    log(browserName, `hiccup ${key}`, rows)
+    expect(wrong, rows.join('\n')).toEqual([])
+  })
+}
