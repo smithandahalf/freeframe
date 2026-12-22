@@ -24,7 +24,7 @@ const RATES: Record<string, { num: number; den: number }> = {
   r25: { num: 25, den: 1 },
   r5994: { num: 60000, den: 1001 },
 }
-const HOW = ['click', 'double-click', 'opened after it', 'rapid', 'quick look'] as const
+const HOW = ['click', 'double-click', 'opened after it', 'rapid', 'quick look', 'quick look, next'] as const
 type How = (typeof HOW)[number]
 const LENGTHS = [1, 2, 3, 7, 13, 26]
 const SHOTS = 36
@@ -138,15 +138,25 @@ function Lab() {
         setState(`${how}: ${i + 1} of ${SHOTS}`)
         const { a, b } = shotAt(i, seg)
         const played = how !== 'click'
-        if (how === 'quick look') {
+        if (how === 'quick look' || how === 'quick look, next') {
+          const next = how === 'quick look, next'
           const find = () => document.querySelector<HTMLVideoElement>('[role="dialog"] video')
           const covered = () => Number((find()?.nextElementSibling as HTMLElement | null)?.style.opacity || 0) > 0.5
           const w = watchPicture(find, covered)
           const t0 = Math.round(performance.now())
-          setLook({ i, a, b })
+          setLook({ i: next ? 0 : i + 1, a, b })
           await wait(1600 + secs(b - a) * 1000)
           w.stop()
           used = find()?.dataset.engine ?? '?'
+          if (next) {
+            // The same quick look, moved on to another shot: what was on
+            // screen before the cover came down is the last one's.
+            const covered0 = w.seen.findIndex((x) => x.n === 0)
+            if (covered0 > 0) w.seen.splice(0, covered0)
+            results.push(judge(w.seen, -1, a, b, t0, true))
+            if (i === SHOTS - 1) setLook(null)
+            continue
+          }
           results.push(judge(w.seen, 0, a, b, t0, true))
           setLook(null)
           await wait(120)
@@ -271,7 +281,7 @@ function Lab() {
           versionId={undefined}
           src={src}
           fps={fps}
-          shot={{ key: String(look.i), title: `Frames ${look.a} to ${look.b - 1}`, start: (look.a + 0.5) / fps, end: look.b / fps, frames: look.b - look.a }}
+          shot={{ key: `${look.i}-${look.a}`, title: `Frames ${look.a} to ${look.b - 1}`, start: (look.a + 0.5) / fps, end: look.b / fps, frames: look.b - look.a }}
           onClose={() => setLook(null)}
         />
       )}
