@@ -102,8 +102,7 @@ export function ShotPreview({
   onClose: () => void
 }) {
   const own = useAssetStream(srcOverride ? null : streamPath(assetId, versionId))
-<<<<<<< HEAD
-  const master = srcOverride ?? own
+  const master = srcOverride ?? own.url
   // Two rates (fork): the picture's own, for its frames (steps, the shared
   // playhead): 23.976 where the AAF says "24", 25 for a 25 fps copy; and the
   // cut's frames per second of picture, as the page gives it (lib/record-
@@ -111,9 +110,6 @@ export function ShotPreview({
   // place (a link's) plays at the rate given with it.
   const fps = usePictureRate(assetId || undefined, srcOverride ? null : versionId, fpsGiven)
   const cutFps = fpsGiven || FALLBACK_FPS
-=======
-  const master = srcOverride ?? own.url
->>>>>>> fix/keep-the-player
   // One rung for the whole quick look, the best unless picked otherwise (fork).
   const [qualityPref, setQualityPref] = useQuickLookPref()
   const { src, variants } = useQuickLookSource(master, qualityPref)
