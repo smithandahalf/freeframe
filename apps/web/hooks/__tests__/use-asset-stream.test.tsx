@@ -18,9 +18,9 @@ beforeEach(() => {
 /** One page's shared answers, asked again whenever something opens. */
 function page() {
   const cache = new Map()
-  return ({ children }: { children: React.ReactNode }) => (
-    <SWRConfig value={{ provider: () => cache as never, dedupingInterval: 0 }}>{children}</SWRConfig>
-  )
+  return function Page({ children }: { children: React.ReactNode }) {
+    return <SWRConfig value={{ provider: () => cache as never, dedupingInterval: 0 }}>{children}</SWRConfig>
+  }
 }
 
 describe('useAssetStream', () => {
