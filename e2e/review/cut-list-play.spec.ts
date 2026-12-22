@@ -156,3 +156,34 @@ test('Cut List, true 24: a double-clicked row plays its shot exactly, paused, pl
   console.log(`CUTLIST [${browserName}]\n  ${rows.join('\n  ')}`)
   expect(wrong, rows.join('\n')).toEqual([])
 })
+
+/**
+ * Cut List ↔ Opticals keep the place (fork, found on the Mac Studio): with
+ * Safari's own HLS, Opticals opened at the start of the film instead of the
+ * Cut List's frame, though the place was still remembered. Read from the
+ * picture, several times over, since each switch builds a new player.
+ */
+test('Cut List ↔ Opticals: each opens on the frame the other was on', async ({ page, browserName }) => {
+  let ws = await openCutList(page)
+  const rows: string[] = []
+  const wrong: string[] = []
+  const state = (v: Locator) =>
+    v.evaluate((e: HTMLVideoElement) => ({ t: e.currentTime, seeking: e.seeking, ready: e.readyState, net: e.networkState, engine: e.dataset.engine, videos: document.querySelectorAll('video').length }))
+  for (const i of [8, 4, 6]) {
+    await page.locator(`[data-cut-row="${i}"]`).click()
+    await expect.poll(() => frameOf(ws)).toBe(CUTS24[i])
+    for (const [tab, name] of [['Opticals', 'Opticals'], ['Cut list', 'Cut List']] as const) {
+      await page.getByRole('tab', { name: tab }).click()
+      await expect(page.getByRole('tab', { name: tab })).toHaveAttribute('aria-selected', 'true')
+      ws = await mainVideo(page)
+      const t0 = Date.now()
+      let shown = -1
+      while (Date.now() - t0 < 6000 && shown !== CUTS24[i]) shown = await frameOf(ws)
+      const s = await state(ws)
+      rows.push(`${name} from frame ${CUTS24[i]}: shows ${shown} after ${Date.now() - t0} ms  ${JSON.stringify(s)}`)
+      if (shown !== CUTS24[i]) wrong.push(`${name}: shows ${shown}, want ${CUTS24[i]}`)
+    }
+  }
+  console.log(`PLACE [${browserName}]\n  ${rows.join('\n  ')}`)
+  expect(wrong, rows.join('\n')).toEqual([])
+})
