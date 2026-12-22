@@ -719,3 +719,63 @@ for (const key of ['24', '5994']) {
     expect(wrong, rows.join('\n')).toEqual([])
   })
 }
+
+/**
+ * A quick look, as opened: every frame seen from the moment it's uncovered
+ * (the picture read at each refresh of the display, not only the frames the
+ * browser says it presented) until it has stopped.
+ */
+async function quickLook(page: Page, r: Rate, a: number, z: number) {
+  // Sound off, so playing isn't refused for want of a click.
+  await page.addInitScript(() => window.localStorage.setItem('ff:vfx-preview-muted', '1'))
+  if (ENGINE === 'previous') await page.addInitScript(() => window.localStorage.setItem('ff-playback-engine', 'previous'))
+  await page.goto(`/harness/playback?rate=${r.key}&look=${a}-${z}`)
+  const seen = await page.evaluate(
+    ({ playMs }) =>
+      new Promise<number[]>((resolve) => {
+        const c = document.createElement('canvas')
+        c.width = 384
+        c.height = 64
+        const g = c.getContext('2d', { willReadFrequently: true })!
+        const seen: number[] = []
+        const t0 = performance.now()
+        let since = 0
+        const tick = () => {
+          const v = document.querySelector<HTMLVideoElement>('[role="dialog"] video')
+          const cover = v?.nextElementSibling as HTMLElement | null
+          if (v && v.readyState >= 2 && Number(cover?.style.opacity || 0) < 0.5) {
+            g.drawImage(v, 0, 0, 384, 64)
+            const px = g.getImageData(0, 24, 384, 1).data
+            let n = 0
+            for (let b = 0; b < 12; b++) if (px[Math.floor((b + 0.5) * 32) * 4] > 128) n |= 1 << b
+            if (seen[seen.length - 1] !== n) seen.push(n)
+            // The very first refreshes can come before there's a cover at all.
+            if (n === 0 && seen.length === 1) seen.length = 0
+            else if (!since) since = performance.now()
+          }
+          if ((since && performance.now() - since > playMs + 1200) || performance.now() - t0 > 20_000) resolve(seen)
+          else requestAnimationFrame(tick)
+        }
+        requestAnimationFrame(tick)
+      }),
+    { playMs: ((z + 1 - a) * r.den * 1000) / r.num },
+  )
+  return seen
+}
+
+for (const key of ['24', '23976', '25', '5994']) {
+  test(`${key}: a quick look shows its first frame and its last, and nothing of the shots either side`, async ({ page, browserName }) => {
+    const r = rate(key)
+    const S = r.seg
+    const rows: string[] = []
+    const wrong: string[] = []
+    for (const [a, z] of [[S, S + 11], [2 * S - 1, 2 * S + 5], [S + 7, S + 8], [3 * S - 4, 3 * S - 1], [S + 20, S + 20]]) {
+      const seen = await quickLook(page, r, a, z)
+      const row = `${a}-${z}: ${seen.join(',')}`
+      rows.push(row)
+      if (seen[0] !== a || seen[seen.length - 1] !== z || seen.some((f) => f < a || f > z)) wrong.push(row)
+    }
+    log(browserName, `quick look ${key}`, rows)
+    expect(wrong, rows.join('\n')).toEqual([])
+  })
+}
