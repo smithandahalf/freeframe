@@ -13,9 +13,8 @@ import { nextHear, useHear } from '@/lib/music-solo'
 import * as React from 'react'
 import { frameClock } from '@/lib/frame-time'
 import * as Dialog from '@radix-ui/react-dialog'
-import useSWR from 'swr'
 import { ArrowLeftToLine, ArrowRightToLine, ChevronLeft, ChevronRight, Loader2, Pause, Play, Repeat, RotateCcw, Volume2, VolumeX, X } from 'lucide-react'
-import { api } from '@/lib/api'
+import { streamPath, useAssetStream } from '@/hooks/use-asset-stream'
 import { useVideoPlayer } from '@/hooks/use-video-player'
 import { useQuickLookPref, useQuickLookSource } from '@/lib/quick-look-quality'
 import { QualityPicker } from '@/components/editorial/quality-picker'
@@ -26,7 +25,6 @@ import { HoverFrame } from '@/components/editorial/hover-frame'
 import { previewTime } from '@/lib/quick-look-seek'
 import { zoomStyle, type ZoomOrigin } from '@/lib/zoom-origin'
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
 /** A little of the cut either side, so the shot isn't cut off mid-frame. */
 
 export interface PreviewShot {
@@ -100,9 +98,8 @@ export function ShotPreview({
   onNext?: () => void
   onClose: () => void
 }) {
-  const path = srcOverride ? null : versionId ? `/assets/${assetId}/stream?version_id=${versionId}` : `/assets/${assetId}/stream`
-  const { data } = useSWR<{ url: string }>(path, (k: string) => api.get<{ url: string }>(k), { revalidateOnFocus: false, dedupingInterval: 30000 })
-  const master = srcOverride ?? (data?.url ? (data.url.startsWith('/') ? `${API_URL}${data.url}` : data.url) : null)
+  const own = useAssetStream(srcOverride ? null : streamPath(assetId, versionId))
+  const master = srcOverride ?? own
   // One rung for the whole quick look, the best unless picked otherwise (fork).
   const [qualityPref, setQualityPref] = useQuickLookPref()
   const { src, variants } = useQuickLookSource(master, qualityPref)

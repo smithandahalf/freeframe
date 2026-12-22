@@ -11,7 +11,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 
-const { v1, v2, asset, replace, nav, providerProps, overlayProps } = vi.hoisted(() => {
+const { v1, v2, asset, push, replace, back, nav, providerProps, overlayProps } = vi.hoisted(() => {
   const v1 = { id: 'v1', version_number: 1, processing_status: 'ready' }
   const v2 = { id: 'v2', version_number: 2, processing_status: 'ready' }
   return {
@@ -25,7 +25,9 @@ const { v1, v2, asset, replace, nav, providerProps, overlayProps } = vi.hoisted(
       folder_id: null as string | null,
       latest_version: v2,
     },
+    push: vi.fn(),
     replace: vi.fn(),
+    back: vi.fn(),
     nav: { query: '' },
     providerProps: [] as Array<Record<string, unknown>>,
     overlayProps: [] as Array<{ onClose(): void }>,
@@ -33,7 +35,7 @@ const { v1, v2, asset, replace, nav, providerProps, overlayProps } = vi.hoisted(
 })
 
 vi.mock('next/navigation', () => ({
-  useRouter: () => ({ push: vi.fn(), replace }),
+  useRouter: () => ({ push, replace, back }),
   usePathname: () => '/projects/p1/assets/a2',
   useSearchParams: () => new URLSearchParams(nav.query),
 }))
@@ -136,7 +138,9 @@ function renderPage() {
 const lastReplace = () => new URL(replace.mock.calls.at(-1)?.[0], 'http://x').searchParams
 
 beforeEach(() => {
+  push.mockClear()
   replace.mockClear()
+  back.mockClear()
   providerProps.length = 0
   overlayProps.length = 0
   nav.query = ''
@@ -146,8 +150,25 @@ describe('the compare URL names the right pane', () => {
   it('opening compare writes the shown version as the right pane', () => {
     renderPage()
     fireEvent.click(screen.getByTitle('Compare versions'))
-    expect(lastReplace().get('compare')).toBe('v1')
-    expect(lastReplace().get('right')).toBe('v2')
+    // Pushed (fork): Back closes Compare rather than leaving the review page.
+    const p = new URL(push.mock.calls.at(-1)?.[0], 'http://x').searchParams
+    expect(p.get('compare')).toBe('v1')
+    expect(p.get('right')).toBe('v2')
+    expect(replace).not.toHaveBeenCalled()
+  })
+
+  it('closed again, Compare opened from the page goes back to it: no second copy in the history', () => {
+    const view = renderPage()
+    fireEvent.click(screen.getByTitle('Compare versions'))
+    nav.query = 'compare=v1&right=v2'
+    view.rerender(
+      <ToastProvider>
+        <ReviewPage params={fulfilledParams} />
+      </ToastProvider>,
+    )
+    overlayProps.at(-1)?.onClose()
+    expect(back).toHaveBeenCalledTimes(1)
+    expect(replace).not.toHaveBeenCalled()
   })
 
   it('closing compare removes the right pane with the other compare params', () => {
