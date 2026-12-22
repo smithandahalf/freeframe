@@ -14,12 +14,14 @@
  *   &steady=1                            the quick look's options
  *
  * `window.__pb[i]` drives pane i: seek, play, pause, setQuality, setPlaybackRate,
- * setVolume; `window.__pbState[i]` is its state. `window.__pbMount(false)`
+ * setVolume, and section(a, b, fps): a double-clicked row in the Cut List,
+ * Opticals or Picture tabs (lib/play-section); `window.__pbState[i]` is its state. `window.__pbMount(false)`
  * closes the players and `(true)` opens them again.
  */
 import * as React from 'react'
 import { notFound } from 'next/navigation'
 import { useVideoPlayer } from '@/hooks/use-video-player'
+import { playSection } from '@/lib/play-section'
 
 const RATES: Record<string, [number, number]> = {
   '23976': [24000, 1001],
@@ -76,8 +78,9 @@ function Pane({ index, cfg }: { index: number; cfg: Cfg }) {
   const { videoRef, seek, play, pause, setQuality, setPlaybackRate, setVolume } = p
   React.useEffect(() => {
     const w = window as unknown as { __pb?: unknown[] }
-    ;(w.__pb ??= [])[index] = { seek, play, pause, setQuality, setPlaybackRate, setVolume }
-  }, [index, seek, play, pause, setQuality, setPlaybackRate, setVolume])
+    const section = (a: number, b: number, fps: number) => playSection(videoRef.current, (t) => seek(t), a, b, fps)
+    ;(w.__pb ??= [])[index] = { seek, play, pause, setQuality, setPlaybackRate, setVolume, section }
+  }, [index, seek, play, pause, setQuality, setPlaybackRate, setVolume, videoRef])
   React.useEffect(() => {
     const w = window as unknown as { __pbState?: unknown[] }
     ;(w.__pbState ??= [])[index] = {

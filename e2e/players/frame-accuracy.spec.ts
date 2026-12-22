@@ -119,6 +119,16 @@ async function seekTo(page: Page, r: Rate, f: number, pane = 0) {
   return settle(page, f, pane)
 }
 
+/** The frame guard's last few checks (hls.js only), for a wrong seek's report. */
+const guardLog = (page: Page) =>
+  page.evaluate(() => {
+    const w = window as unknown as { __ffFrameChecks?: { target: number; presented: number; wrong: boolean; corrected: boolean; gaveUp: boolean }[] }
+    const v = document.querySelector<HTMLVideoElement>('[data-testid="video-0"]')!
+    const b = [...Array(v.buffered.length)].map((_, i) => `${v.buffered.start(i).toFixed(3)}-${v.buffered.end(i).toFixed(3)}`).join(',')
+    const checks = (w.__ffFrameChecks ?? []).slice(-3).map((c) => `t ${c.target.toFixed(4)} p ${c.presented.toFixed(4)}${c.wrong ? ' WRONG' : ''}${c.corrected ? ' corrected' : ''}${c.gaveUp ? ' gaveUp' : ''}`)
+    return `${checks.join('; ') || 'no checks'} | time ${v.currentTime.toFixed(4)} buffered ${b} seeking ${v.seeking}`
+  })
+
 async function ready(page: Page, pane = 0) {
   await expect
     .poll(() => page.evaluate((i) => {
@@ -152,7 +162,10 @@ for (const r of RATES) {
     for (const f of targets) {
       const got = await seekTo(page, r, f)
       rows.push(`${got.shown === f ? 'ok   ' : 'WRONG'} want ${f} shown ${got.shown} in ${got.ms === null ? '-' : got.ms.toFixed(0)} ms${got.seen.length ? ` (also saw ${got.seen.join(',')})` : ''}`)
-      if (got.shown !== f) wrong.push(`want ${f} shown ${got.shown}`)
+      if (got.shown !== f) {
+        wrong.push(`want ${f} shown ${got.shown}`)
+        rows.push(`      guard: ${await guardLog(page)}`)
+      }
     }
     log(browserName, `seeks ${r.key}`, rows)
     expect(wrong, rows.join('\n')).toEqual([])
@@ -177,7 +190,10 @@ for (const key of ['23976', '24', '25']) {
     for (const f of [S - 2, S - 1, S, S + 1, S - 2, 3, S + 22, S - 1]) {
       const got = await seekTo(page, r, f)
       rows.push(`${got.shown === f ? 'ok   ' : 'WRONG'} want ${f} shown ${got.shown}${got.seen.length ? ` (also saw ${got.seen.join(',')})` : ''}`)
-      if (got.shown !== f) wrong.push(`want ${f} shown ${got.shown}`)
+      if (got.shown !== f) {
+        wrong.push(`want ${f} shown ${got.shown}`)
+        rows.push(`      guard: ${await guardLog(page)}`)
+      }
     }
     log(browserName, `#386 ${key}`, rows)
     expect(wrong, rows.join('\n')).toEqual([])
@@ -412,7 +428,10 @@ test('24: Quick Look opens on its frame and seeks back correctly', async ({ page
   for (const f of [3 * r.seg - 1, 2 * r.seg - 2, 3 * r.seg + 4]) {
     const got = await seekTo(page, r, f)
     rows.push(`want ${f} shown ${got.shown}`)
-    if (got.shown !== f) wrong.push(`want ${f} shown ${got.shown}`)
+    if (got.shown !== f) {
+      wrong.push(`want ${f} shown ${got.shown}`)
+      rows.push(`      guard: ${await guardLog(page)}`)
+    }
   }
   log(browserName, 'quick look 24', rows)
   expect(wrong, rows.join('\n')).toEqual([])
@@ -476,3 +495,188 @@ test('24: measurements (first frame, restored start, requests, open/close)', asy
   expect(restored.shown).toBe(4 * r.seg + 3)
   expect(videos).toBe(0)
 })
+
+// ── Double-clicked rows: playSection (Cut List, Opticals, Picture tabs) ─────
+
+/**
+ * Probe (logged, not asserted): a paused seek to an edit point itself, the
+ * frame's exact start as the Cut List computes it (frame / fps), against a
+ * seek to the frame's middle. The old double-click seeked to the edit point.
+ */
+for (const key of ['24', '23976', '25']) {
+  test(`${key}: probe: a seek to the edit point itself vs the frame's middle`, async ({ page, browserName }) => {
+    const r = rate(key)
+    await open(page, r, { start: 3 })
+    await ready(page)
+    let edgeWrong: string[] = []
+    let midWrong: string[] = []
+    for (const f of [13, 40, 47, 52, 95, 141, 190, 233, 271]) {
+      await pb(page, 0, 'seek', (f * r.den) / r.num)
+      const e = await settle(page, f)
+      if (e.shown !== f) edgeWrong.push(`${f}→${e.shown}`)
+      await pb(page, 0, 'seek', mid(r, f))
+      const m = await settle(page, f)
+      if (m.shown !== f) midWrong.push(`${f}→${m.shown}`)
+    }
+    console.log(`BOUNDARY [${browserName}] [${ENGINE}] ${key}: at the edit point wrong ${edgeWrong.length}/9 (${edgeWrong.join(' ') || '-'}); at the middle wrong ${midWrong.length}/9 (${midWrong.join(' ') || '-'})`)
+    edgeWrong = []
+    midWrong = []
+  })
+}
+
+/**
+ * Double-clicks a row: two clicks (each a seek to the shot's first frame's
+ * middle, as a click on a row is), then the section. Records every frame
+ * presented from that seek until it pauses (the picture read at each
+ * requestVideoFrameCallback), then the frame it rests on.
+ */
+async function playShot(page: Page, r: Rate, a: number, b: number, opts: { clicks?: boolean; hiccupAt?: number } = {}) {
+  return page.evaluate(
+    ({ a, b, num, den, clicks, hiccupAt }) =>
+      new Promise<{ frames: number[]; rest: number; restTime: number; paused: boolean; events: string[] }>((resolve) => {
+        const v = document.querySelector<HTMLVideoElement>('[data-testid="video-0"]')!
+        const events: string[] = []
+        const t0 = performance.now()
+        const note = (e: Event) => events.push(`${(performance.now() - t0).toFixed(0)} ${e.type} ${v.currentTime.toFixed(4)}`)
+        const kinds = ['seeking', 'seeked', 'play', 'playing', 'pause']
+        for (const k of kinds) v.addEventListener(k, note)
+        const api = (window as unknown as { __pb: { seek: (t: number) => void; section: (a: number, b: number, fps: number) => void }[] }).__pb[0]
+        const c = document.createElement('canvas')
+        c.width = 384
+        c.height = 64
+        const g = c.getContext('2d', { willReadFrequently: true })!
+        const read = () => {
+          g.drawImage(v, 0, 0, 384, 64)
+          const px = g.getImageData(0, 24, 384, 1).data
+          let n = 0
+          for (let bit = 0; bit < 12; bit++) if (px[Math.floor(((bit + 0.5) * 384) / 12) * 4] > 128) n |= 1 << bit
+          return n
+        }
+        type VF = HTMLVideoElement & { requestVideoFrameCallback: (cb: () => void) => number }
+        const frames: number[] = []
+        let done = false
+        const onFrame = () => {
+          if (done) return
+          frames.push(read())
+          ;(v as VF).requestVideoFrameCallback(onFrame)
+        }
+        const fps = num / den
+        const startA = (a * den) / num
+        const endB = (b * den) / num
+        // A double-click: two clicks (each picks the row: a seek to its first
+        // frame's middle), then the double-click itself.
+        if (clicks) {
+          api.seek(startA + 0.5 / fps)
+          api.seek(startA + 0.5 / fps)
+        }
+        // From the double-click's seek on: every frame presented after it
+        // (a frame can be presented before `seeked`, so from now).
+        ;(v as VF).requestVideoFrameCallback(onFrame)
+        api.section(startA, endB, fps)
+        const started = performance.now()
+        // A transient stall early in the shot: the page busy for 250 ms,
+        // so frames are dropped, then normal playback again.
+        if (hiccupAt !== undefined) {
+          setTimeout(() => {
+            const until = performance.now() + 250
+            while (performance.now() < until) {
+              /* busy */
+            }
+          }, hiccupAt)
+        }
+        const wait = () => {
+          const settled = v.paused && !v.seeking && performance.now() - started > 300
+          if (settled || performance.now() - started > 15000) {
+            setTimeout(() => {
+              done = true
+              for (const k of kinds) v.removeEventListener(k, note)
+              resolve({ frames, rest: read(), restTime: v.currentTime, paused: v.paused, events })
+            }, 250)
+            return
+          }
+          requestAnimationFrame(wait)
+        }
+        requestAnimationFrame(wait)
+      }),
+    { a, b, num: r.num, den: r.den, clicks: !!opts.clicks, hiccupAt: opts.hiccupAt },
+  )
+}
+
+function checkShot(r: Rate, a: number, b: number, got: { frames: number[]; rest: number; restTime: number; paused: boolean; events: string[] }, wrong: string[], label: string) {
+  const before = wrong.length
+  const seen = got.frames.filter((f, i) => i === 0 || f !== got.frames[i - 1])
+  const outside = seen.filter((f) => f < a || f >= b)
+  if (seen[0] !== a) wrong.push(`${label}: first frame presented ${seen[0]}, want ${a}`)
+  if (outside.length) wrong.push(`${label}: showed frames outside [${a}, ${b - 1}]: ${outside.join(',')}`)
+  if (got.rest !== b - 1) wrong.push(`${label}: rests on ${got.rest}, want ${b - 1}`)
+  if (Math.floor((got.restTime * r.num) / r.den + 1e-6) !== b - 1) wrong.push(`${label}: rests at time ${got.restTime.toFixed(4)}, not in frame ${b - 1}`)
+  if (!got.paused) wrong.push(`${label}: still playing`)
+  const line = `${label}: ${seen.slice(0, 4).join(',')}${seen.length > 8 ? ' … ' : ','}${seen.slice(-3).join(',')} rest ${got.rest}`
+  // When it's wrong, everything: each frame presented and the element's events.
+  return wrong.length > before ? `${line}\n      frames ${got.frames.join(',')}\n      events ${got.events.join(' | ')}` : line
+}
+
+for (const key of ['24', '23976', '25', '5994']) {
+  test(`${key}: a double-clicked shot plays from its first frame to its last, and no further`, async ({ page, browserName }) => {
+    const r = rate(key)
+    const S = r.seg
+    await open(page, r, { start: 3 * S + 7 })
+    await ready(page)
+    const rows: string[] = []
+    const wrong: string[] = []
+    // Shots: one across a segment boundary, one starting on a boundary (the
+    // previous shot's last frame is the previous segment's), one starting
+    // just after one, and a one-frame shot.
+    const shots: [number, number][] = [[S - 10, S + 12], [2 * S, 2 * S + 15], [S + 1, S + 9], [4 * S + 3, 4 * S + 4]]
+    for (const [a, b] of shots) {
+      rows.push(checkShot(r, a, b, await playShot(page, r, a, b, { clicks: true }), wrong, `paused, ${a}-${b - 1}`))
+    }
+    // While playing: double-click another shot.
+    await pb(page, 0, 'play')
+    await page.waitForTimeout(300)
+    rows.push(checkShot(r, 3 * S, 3 * S + 10, await playShot(page, r, 3 * S, 3 * S + 10, { clicks: true }), wrong, `playing, ${3 * S}-${3 * S + 9}`))
+    log(browserName, `section ${key}`, rows)
+    expect(wrong, rows.join('\n')).toEqual([])
+  })
+}
+
+test('24: switching shots rapidly: the last one plays, alone', async ({ page, browserName }) => {
+  const r = rate('24')
+  const S = r.seg
+  await open(page, r, { start: 10 })
+  await ready(page)
+  // Three double-clicks in quick succession; only the last shot plays.
+  await page.evaluate(({ S }) => {
+    const api = (window as unknown as { __pb: { section: (a: number, b: number, fps: number) => void }[] }).__pb[0]
+    api.section(S / 24, (S + 20) / 24, 24)
+    api.section((3 * S) / 24, (3 * S + 20) / 24, 24)
+  }, { S })
+  const rows: string[] = []
+  const wrong: string[] = []
+  rows.push(checkShot(r, 2 * S, 2 * S + 12, await playShot(page, r, 2 * S, 2 * S + 12, { clicks: true }), wrong, `last of three, ${2 * S}-${2 * S + 11}`))
+  log(browserName, 'section switching 24', rows)
+  expect(wrong, rows.join('\n')).toEqual([])
+})
+
+for (const key of ['24', '5994']) {
+  test(`${key}: a hiccup early in a long shot doesn't cut its end short`, async ({ page, browserName }) => {
+    const r = rate(key)
+    const S = r.seg
+    await open(page, r, { start: 10 })
+    await ready(page)
+    const rows: string[] = []
+    const wrong: string[] = []
+    const a = S
+    const b = 4 * S // three segments: 6 s
+    const got = await playShot(page, r, a, b, { clicks: true, hiccupAt: 400 })
+    rows.push(checkShot(r, a, b, got, wrong, `hiccup, ${a}-${b - 1}`))
+    // Played on to the end: the frames just before the last were presented
+    // by playback, not skipped by an early stop.
+    // (Before the last frame: within the ordinary drops of a busy CI
+    // machine, never the 6+ frames a stall early on would have cost.)
+    const before = Math.max(...got.frames.filter((f) => f < b - 1))
+    if (before < b - 4) wrong.push(`stopped early: playback ended at ${before}, the shot at ${b - 1} (frames ${got.frames.slice(-8).join(',')})`)
+    log(browserName, `hiccup ${key}`, rows)
+    expect(wrong, rows.join('\n')).toEqual([])
+  })
+}
