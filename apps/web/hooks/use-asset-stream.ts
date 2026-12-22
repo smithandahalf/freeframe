@@ -25,7 +25,7 @@
  * access is checked as often as it was.
  */
 import * as React from 'react'
-import useSWR, { useSWRConfig } from 'swr'
+import useSWR from 'swr'
 import { api } from '@/lib/api'
 import { API_URL } from '@/lib/auth-transport'
 import { expiresAt, stillGood } from '@/lib/stream-expiry'
@@ -63,8 +63,7 @@ export interface AssetStream {
 
 /** The address to play for `path` (streamPath); null asks for nothing. */
 export function useAssetStream(path: string | null): AssetStream {
-  const { data, isValidating } = useSWR<Answer>(path, fetchStream, { revalidateOnFocus: false, dedupingInterval: 30000 })
-  const { mutate } = useSWRConfig()
+  const { data, isValidating, mutate } = useSWR<Answer>(path, fetchStream, { revalidateOnFocus: false, dedupingInterval: 30000 })
   const [held, setHeld] = React.useState<Held | null>(null)
   const next = path && data?.url ? data.url : null
   if (path && next && held?.path !== path && (!isValidating || stillGood(expiresAt(next)))) setHeld(take(path, next))
@@ -76,7 +75,7 @@ export function useAssetStream(path: string | null): AssetStream {
     if (asked.current?.path === path && now - asked.current.at < RENEW_EVERY_MS) return false
     asked.current = { path, at: now }
     try {
-      const answer = await mutate<Answer>(path, fetchStream(path), { revalidate: false })
+      const answer = await mutate(fetchStream(path), { revalidate: false })
       if (!answer?.url) return false
       // On another film by now: that one keeps its own.
       setHeld((h) => (h && h.path !== path ? h : take(path, answer.url)))

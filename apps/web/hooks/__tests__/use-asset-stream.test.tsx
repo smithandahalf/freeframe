@@ -177,20 +177,20 @@ describe('an address running out', () => {
   })
 
   it('a player opening does not start on a remembered address that has run out', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'] })
     try {
       get.mockImplementation(async () => file())
       const path = streamPath('f', 'v6')
       const wrapper = page()
       const first = renderHook(() => useAssetStream(path).url, { wrapper })
-      await act(async () => void (await vi.advanceTimersByTimeAsync(10)))
+      await act(async () => void (await vi.advanceTimersByTimeAsync(50)))
       expect(first.result.current).toContain('n=1')
       first.unmount()
       now += 2 * HOUR
       await vi.advanceTimersByTimeAsync(31_000) // past SWR's half minute
       const urls: (string | null)[] = []
       renderHook(() => urls.push(useAssetStream(path).url), { wrapper })
-      await act(async () => void (await vi.advanceTimersByTimeAsync(10)))
+      await act(async () => void (await vi.advanceTimersByTimeAsync(50)))
       expect(get).toHaveBeenCalledTimes(2)
       expect(urls[0]).toBeNull()
       expect(urls.filter(Boolean).every((u) => u?.includes('n=2'))).toBe(true)
