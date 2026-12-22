@@ -743,6 +743,8 @@ async function quickLook(page: Page, r: Rate, a: number, z: number) {
         const tick = () => {
           const v = document.querySelector<HTMLVideoElement>('[role="dialog"] video')
           const cover = v?.nextElementSibling as HTMLElement | null
+          // Covered again once it has begun: a blink of black, -1.
+          if (since && Number(cover?.style.opacity || 0) >= 0.5 && seen[seen.length - 1] !== -1) seen.push(-1)
           if (v && v.readyState >= 2 && Number(cover?.style.opacity || 0) < 0.5) {
             g.drawImage(v, 0, 0, 384, 64)
             const px = g.getImageData(0, 24, 384, 1).data
