@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseMaster, qualityLabel, variantForPicture } from '@/lib/hls-master'
+import { openingMaster, parseMaster, qualityLabel, variantForPicture } from '@/lib/hls-master'
 
 // As the API's HLS proxy serves our ladder: relative rendition playlists with the token.
 const MASTER = `#EXTM3U
@@ -59,5 +59,37 @@ describe('variantForPicture', () => {
     expect(variantForPicture(v, 1440, 1080)).toBe(-1)
     const twins = [...v, { ...v[1], url: 'x' }]
     expect(variantForPicture(twins, 1280, 720)).toBe(-1)
+  })
+})
+
+describe('openingMaster', () => {
+  const URL_ = 'https://nas.test/api/stream/hls/master.m3u8?token=t'
+  const M = `#EXTM3U
+#EXT-X-VERSION:7
+#EXT-X-STREAM-INF:BANDWIDTH=9000000,RESOLUTION=1920x1080,CODECS="avc1.640028,mp4a.40.2"
+0/playlist.m3u8?token=t
+
+#EXT-X-STREAM-INF:BANDWIDTH=3000000,RESOLUTION=1280x720
+1/playlist.m3u8?token=t
+`
+  it('opens at the place, with every address absolute', () => {
+    expect(openingMaster(M, URL_, 983.8958333333, null)).toBe(`#EXTM3U
+#EXT-X-VERSION:7
+#EXT-X-START:TIME-OFFSET=983.895833,PRECISE=YES
+#EXT-X-STREAM-INF:BANDWIDTH=9000000,RESOLUTION=1920x1080,CODECS="avc1.640028,mp4a.40.2"
+https://nas.test/api/stream/hls/0/playlist.m3u8?token=t
+#EXT-X-STREAM-INF:BANDWIDTH=3000000,RESOLUTION=1280x720
+https://nas.test/api/stream/hls/1/playlist.m3u8?token=t
+`)
+  })
+  it('puts the rendition last shown first, and opens at the start without a place', () => {
+    const out = openingMaster(M, URL_, null, 720)!
+    expect(out).not.toContain('EXT-X-START')
+    expect(out.indexOf('1280x720')).toBeLessThan(out.indexOf('1920x1080'))
+    expect(parseMaster(out, URL_).map((v) => v.height)).toEqual([720, 1080])
+  })
+  it('leaves a playlist it cannot rewrite for certain alone', () => {
+    expect(openingMaster('#EXTM3U\n#EXTINF:2,\nseg.m4s\n', URL_, 5, null)).toBeNull()
+    expect(openingMaster(M.replace('#EXT-X-VERSION:7', '#EXT-X-MEDIA:TYPE=AUDIO,URI="a.m3u8"'), URL_, 5, null)).toBeNull()
   })
 })

@@ -12,7 +12,7 @@ test('bare video: frames reported by when the request was made (measurement)', a
   test.skip(browserName !== 'webkit', "Safari's own HLS")
   await page.goto('/harness/playback?rate=24')
   const rows: string[] = []
-  for (const mode of ['early', 'early, then afresh', 'late']) {
+  for (const mode of ['early', 'early, a second as it plays', 'early, then afresh', 'late']) {
     for (let run = 0; run < 3; run++) {
       const n = await page.evaluate(
         (mode) =>
@@ -33,6 +33,10 @@ test('bare video: frames reported by when the request was made (measurement)', a
             if (mode !== 'late') h = v.requestVideoFrameCallback(loop)
             v.addEventListener('playing', () => {
               if (mode === 'late') h = v.requestVideoFrameCallback(loop)
+              if (mode === 'early, a second as it plays') {
+                const other = () => v.requestVideoFrameCallback(other)
+                other()
+              }
               if (mode === 'early, then afresh') {
                 v.cancelVideoFrameCallback(h)
                 h = v.requestVideoFrameCallback(loop)

@@ -13,7 +13,7 @@
  * a variable, no React), because by the time the page's effects are undone
  * the stream may already be detached and the video's own time gone.
  */
-import { displayedTime } from '@/lib/displayed-frame'
+import { displayedTime, trackDisplayedFrame } from '@/lib/displayed-frame'
 import * as React from 'react'
 import { canFollowFrames, cancelFrame, requestFrame } from '@/lib/video-frames'
 import { flushPlayhead, rememberedSeconds, writePlayhead } from '@/lib/playhead'
@@ -82,6 +82,10 @@ export function usePlayheadMemory(
       writePlayhead(key, t, fps, false)
       flushPlayhead(key)
     }
+    // One more frame presented just after the pause: that's the place now.
+    const untrack = trackDisplayedFrame(v, () => {
+      if (v.paused && !v.seeking) save(true)
+    })
     if (v.readyState >= 1) start()
     v.addEventListener('loadedmetadata', start)
     v.addEventListener('seeked', onSeeked)
@@ -91,6 +95,7 @@ export function usePlayheadMemory(
     window.addEventListener('pagehide', onHide)
     return () => {
       onHide()
+      untrack()
       if (frameCb) cancelFrame(v, frameCb)
       v.removeEventListener('play', onPlay)
       v.removeEventListener('loadedmetadata', start)
