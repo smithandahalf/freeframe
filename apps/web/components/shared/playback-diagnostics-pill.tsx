@@ -70,6 +70,7 @@ function Pill() {
         {said ?? 'Copy'}
       </button>
       <Link href="/lab/pause" className="hover:underline">Lab</Link>
+      <Link href="/lab/shots" className="hover:underline">Shots</Link>
       <button type="button" className="hover:underline" onClick={clearPlaybackDiagnostics}>
         Clear
       </button>

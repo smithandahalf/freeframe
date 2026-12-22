@@ -25,7 +25,7 @@ const RATES: Record<string, { num: number; den: number }> = {
   r25: { num: 25, den: 1 },
   r5994: { num: 60000, den: 1001 },
 }
-type Test = 'pause' | 'step' | 'one frame'
+type Test = 'pause' | 'step' | 'one frame' | 'shot end'
 interface Row {
   i: number
   /** How far through a frame the pause was asked for. */
@@ -68,7 +68,15 @@ const Cell = React.forwardRef<{ run: (test: Test) => Promise<Row> }, { i: number
       const frame = (t: number) => Math.floor((t * r.num) / r.den + 1e-6)
       const moves: number[][] = []
       let out: Row
-      if (test === 'one frame') {
+      if (test === 'shot end') {
+        // Shots of several lengths, on and around segment edges: the last frame stays.
+        const seg = Math.round(r.num / r.den) * 2
+        const a = i % 2 ? seg * (1 + (i % 4)) - (i % 3) : 13 + ((i * 53) % (seg * 4))
+        const b = a + [2, 3, 6, 12, 25][i % 5]
+        playSection(v, (t) => seek(t), (a * r.den) / r.num, (b * r.den) / r.num, r.num / r.den)
+        await wait(1100 + ((b - a) * 1000 * r.den) / r.num)
+        out = { i, asked: a, latency: 0, says: b - 1, saidAtOnce: b - 1, time: frame(v.currentTime), moves, marks: [a, b], reports: frameReports(v).reported }
+      } else if (test === 'one frame') {
         const f = 20 + ((i * 37) % 220)
         playSection(v, (t) => seek(t), (f * r.den) / r.num, ((f + 1) * r.den) / r.num, r.num / r.den)
         await wait(1200)
@@ -200,6 +208,7 @@ function Lab() {
         <button type="button" className={button} onClick={() => void run('pause')}>Pause 25</button>
         <button type="button" className={button} onClick={() => void run('step')}>Step 25</button>
         <button type="button" className={button} onClick={() => void run('one frame')}>One-frame 25</button>
+        <button type="button" className={button} onClick={() => void run('shot end')}>Ends 25</button>
         <button type="button" className={button} onClick={copy}>Copy</button>
         <span className="font-mono text-xs text-white">{state}</span>
       </div>
