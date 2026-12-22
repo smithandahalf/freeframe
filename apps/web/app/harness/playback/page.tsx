@@ -28,6 +28,7 @@ import { MarkPlayer, type MarkPlayerHandle } from '@/components/editorial/mark-p
 import { useReviewStore } from '@/stores/review-store'
 import { playheadKey, rememberedSeconds } from '@/lib/playhead'
 import { playSection } from '@/lib/play-section'
+import { frameReports } from '@/lib/video-frames'
 
 const RATES: Record<string, [number, number]> = {
   '23976': [24000, 1001],
@@ -87,7 +88,7 @@ function Pane({ index, cfg }: { index: number; cfg: Cfg }) {
   React.useEffect(() => {
     const w = window as unknown as { __pb?: unknown[] }
     const section = (a: number, b: number, fps: number) => playSection(videoRef.current, (t) => seek(t), a, b, fps)
-    ;(w.__pb ??= [])[index] = { seek, play, pause, setQuality, setPlaybackRate, setVolume, section }
+    ;(w.__pb ??= [])[index] = { seek, play, pause, setQuality, setPlaybackRate, setVolume, section, frames: () => (videoRef.current ? frameReports(videoRef.current) : null) }
   }, [index, seek, play, pause, setQuality, setPlaybackRate, setVolume, videoRef])
   React.useEffect(() => {
     const w = window as unknown as { __pbState?: unknown[] }

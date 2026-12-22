@@ -9,6 +9,7 @@ import { attachFrameGuard, type FrameGuardStats } from '@/lib/frame-guard'
 import { parseMaster, qualityLabel, variantForPicture, type MasterVariant } from '@/lib/hls-master'
 import { playbackEngine, usesNativeHls } from '@/lib/playback-engine'
 import { displayedTime, timeMatchesPicture, trackDisplayedFrame } from '@/lib/displayed-frame'
+import { canFollowFrames, cancelFrame, requestFrame } from '@/lib/video-frames'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -175,25 +176,22 @@ export function useVideoPlayer(
   // would re-render both panes once per frame for nothing.
   useEffect(() => {
     if (!isPlaying || detached) return
-    const video = videoRef.current as (HTMLVideoElement & {
-      requestVideoFrameCallback?: (cb: (now: number, meta: { mediaTime: number }) => void) => number
-      cancelVideoFrameCallback?: (handle: number) => void
-    }) | null
+    const video = videoRef.current
     if (!video) return
     let stopped = false
-    if (typeof video.requestVideoFrameCallback === 'function') {
+    if (canFollowFrames(video)) {
       let handle = 0
       const clock = frameClock(video)
       const onFrame = (_now: number, meta: { mediaTime: number }) => {
         if (stopped) return
         lastFrameRef.current = performance.now()
         setCurrentTime(clock(meta.mediaTime))
-        handle = video.requestVideoFrameCallback!(onFrame)
+        handle = requestFrame(video, onFrame)
       }
-      handle = video.requestVideoFrameCallback(onFrame)
+      handle = requestFrame(video, onFrame)
       return () => {
         stopped = true
-        video.cancelVideoFrameCallback?.(handle)
+        cancelFrame(video, handle)
       }
     }
     let raf = 0
@@ -414,13 +412,25 @@ export function useVideoPlayer(
     // (and hls.js can briefly present a later one, which lib/frame-guard
     // puts right; settling on it would undo that).
     let afterPause = false
+    let settleRaf = 0
     const settleOnPicture = () => {
       if (!afterPause || switchRef.current || !video.paused || video.seeking) return
       const fps = fpsRef.current
       const t = fps ? displayedTime(video, fps) : video.currentTime
       setCurrentTime(t)
       if (!detached) setPlayheadTime(t)
-      if (fps && !timeMatchesPicture(video, fps)) video.currentTime = t
+      if (!fps || timeMatchesPicture(video, fps)) return
+      // Its time is in another frame than the picture: moved into it, once
+      // the display has refreshed, so a quick play again or a step comes
+      // first and there's no seek at all. Everything that reads the frame
+      // meanwhile already has the picture's.
+      cancelAnimationFrame(settleRaf)
+      settleRaf = requestAnimationFrame(() => {
+        settleRaf = requestAnimationFrame(() => {
+          if (!afterPause || switchRef.current || !video.paused || video.seeking || timeMatchesPicture(video, fps)) return
+          video.currentTime = displayedTime(video, fps)
+        })
+      })
     }
     const onPause = () => {
       if (switchRef.current) return
@@ -435,6 +445,7 @@ export function useVideoPlayer(
     // seek itself included: by then it's settled).
     const endSettle = () => {
       afterPause = false
+      cancelAnimationFrame(settleRaf)
     }
     video.addEventListener('seeking', endSettle)
     video.addEventListener('play', endSettle)
@@ -580,6 +591,7 @@ export function useVideoPlayer(
       guard?.detach()
       disposeNative?.()
       releaseDisplayed()
+      cancelAnimationFrame(settleRaf)
       video.removeEventListener('seeking', endSettle)
       video.removeEventListener('play', endSettle)
       nativeRef.current = null

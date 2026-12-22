@@ -12,6 +12,7 @@ import { MusicStrip } from '@/components/editorial/music-strip'
 import { nextHear, useHear } from '@/lib/music-solo'
 import * as React from 'react'
 import { frameClock } from '@/lib/frame-time'
+import { canFollowFrames, cancelFrame, requestFrame } from '@/lib/video-frames'
 import * as Dialog from '@radix-ui/react-dialog'
 import useSWR from 'swr'
 import { ArrowLeftToLine, ArrowRightToLine, ChevronLeft, ChevronRight, Loader2, Pause, Play, Repeat, RotateCcw, Volume2, VolumeX, X } from 'lucide-react'
@@ -285,7 +286,7 @@ export function ShotPreview({
     else v.addEventListener('loadedmetadata', begin, { once: true })
     let raf = 0
     let vfc = 0
-    const frameAccurate = typeof (v as { requestVideoFrameCallback?: unknown }).requestVideoFrameCallback === 'function'
+    const frameAccurate = canFollowFrames(v)
     const bounds = () => {
       const s = shotRef.current
       const f = 1 / (fpsRef.current || 24)
@@ -298,7 +299,7 @@ export function ShotPreview({
       lastFrameRef.current = performance.now()
       if (v.seeking) {
         // A frame from before the jump to the shot (fork): wait for the real ones.
-        vfc = (v as HTMLVideoElement & { requestVideoFrameCallback: (cb: typeof onFrame) => number }).requestVideoFrameCallback(onFrame)
+        vfc = requestFrame(v, onFrame)
         return
       }
       const { first, last, f } = bounds()
@@ -321,10 +322,10 @@ export function ShotPreview({
           delayed.current = setTimeout(begin, Math.max(0, f * 1000))
         }
       }
-      vfc = (v as HTMLVideoElement & { requestVideoFrameCallback: (cb: typeof onFrame) => number }).requestVideoFrameCallback(onFrame)
+      vfc = requestFrame(v, onFrame)
     }
     if (frameAccurate) {
-      vfc = (v as HTMLVideoElement & { requestVideoFrameCallback: (cb: typeof onFrame) => number }).requestVideoFrameCallback(onFrame)
+      vfc = requestFrame(v, onFrame)
     }
     const tick = () => {
       // Frames stopped being reported while playing (a browser that skips
@@ -360,7 +361,7 @@ export function ShotPreview({
     raf = requestAnimationFrame(tick)
     return () => {
       cancelAnimationFrame(raf)
-      if (frameAccurate) (v as HTMLVideoElement & { cancelVideoFrameCallback: (h: number) => void }).cancelVideoFrameCallback(vfc)
+      if (frameAccurate) cancelFrame(v, vfc)
       interrupt()
       v.removeEventListener('loadedmetadata', begin)
     }
