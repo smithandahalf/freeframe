@@ -83,7 +83,15 @@ def main(bind=None) -> None:
     db.close()
     print(f"film: {size[0]} picture clips, {size[1]} opticals, {size[2]} labels; {len(cuts)} cuts kept, KB each: {stored}")
 
+    try:
+        from apps.api.services import cut_cache
+    except ImportError:  # a server without it
+        cut_cache = None
+    print("keeps results between requests: " + ("yes" if cut_cache else "no"))
+
     def run(name, fn, profile=False):
+        if cut_cache:  # `first` is the first opening after a restart
+            cut_cache.clear()
         best = None
         first = None
         for i in range(3):
