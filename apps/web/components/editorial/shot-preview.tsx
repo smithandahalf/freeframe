@@ -22,7 +22,7 @@ import { useScrub } from '@/hooks/use-scrub'
 import { cn } from '@/lib/utils'
 import { timecode } from '@/lib/cue-sheet'
 import { HoverFrame } from '@/components/editorial/hover-frame'
-import { previewTime } from '@/lib/quick-look-seek'
+import { previewTime, seekOncePaused } from '@/lib/quick-look-seek'
 import { zoomStyle, type ZoomOrigin } from '@/lib/zoom-origin'
 
 /** Seconds before the shot's end that it pauses, by the clock: a frame and a
@@ -186,8 +186,17 @@ export function ShotPreview({
   const cancelStart = React.useRef<() => void>(() => {})
   const beginRef = React.useRef<() => void>(() => {})
   const delayed = React.useRef<ReturnType<typeof setTimeout> | null>(null)
+  // A seek waiting for its pause to take (the end of the shot, seekOncePaused).
+  const cancelSettle = React.useRef<() => void>(() => {})
+  /**
+   * Drops everything it was about to do by itself: the opening (and the play
+   * after it), the seek to the last frame, the next loop. Whatever the user
+   * does calls this first, and so does moving on to another shot, so nothing
+   * of the old plan can move the picture afterwards.
+   */
   const interrupt = React.useCallback(() => {
     cancelStart.current()
+    cancelSettle.current()
     if (delayed.current !== null) clearTimeout(delayed.current)
     delayed.current = null
   }, [])
@@ -235,6 +244,10 @@ export function ShotPreview({
   // Getting to the shot's first frame, covered: nothing reported now is
   // playback yet.
   const starting = React.useRef(false)
+  // From opening until it plays: paused, but about to. And whether it still
+  // should: a pause pressed meanwhile leaves it on the first frame.
+  const opening = React.useRef(false)
+  const thenPlay = React.useRef(true)
   // How many frames each picture moved on by, lately (see onFrame).
   const steps = React.useRef<{ prev: number | null; recent: number[] }>({ prev: null, recent: [] })
   // A frame reported since that seek landed, on the shot's first frame.
@@ -260,6 +273,8 @@ export function ShotPreview({
     if (!v.paused) v.pause()
     steps.current = { prev: null, recent: [] }
     starting.current = true
+    opening.current = true
+    thenPlay.current = true
     firstShown.current = false
     v.currentTime = target
     // Safari's engine (the Mac app) can drop that first seek: the stream
@@ -298,8 +313,8 @@ export function ShotPreview({
         }
         cancelStart.current()
         lastFrameRef.current = performance.now()
+        if (!thenPlay.current || !v.paused) return
         if (tooShort) {
-          if (!v.paused) return
           v.currentTime = last + f / 2
           if (loopRef.current) delayed.current = setTimeout(() => beginRef.current(), 2 * f * 1000)
           return
@@ -307,10 +322,12 @@ export function ShotPreview({
         // The Mac app (fork) won't start a video with sound that wasn't
         // started by a click. Refused, it stays on the shot's first frame,
         // ready for Play.
-        if (v.paused) void v.play().catch(() => {})
+        void v.play().catch(() => {})
       }
       hold = requestAnimationFrame(start)
+      opening.current = true
       cancelStart.current = () => {
+        opening.current = false
         cancelAnimationFrame(hold)
         cancelStart.current = () => {}
       }
@@ -332,6 +349,7 @@ export function ShotPreview({
     const anyway = setTimeout(go, 4000)
     cancelStart.current = () => {
       starting.current = false
+      opening.current = false
       cancelAnimationFrame(raf)
       clearTimeout(early)
       clearTimeout(late)
@@ -364,15 +382,9 @@ export function ShotPreview({
     // Pauses, then shows the last frame by a seek: never the next shot's first.
     const stopOnLast = () => {
       const { last, f } = bounds()
-      const settle = () => {
-        if (v.paused && !starting.current) v.currentTime = last + f / 2
-      }
-      v.addEventListener('pause', settle, { once: true })
-      v.pause()
-      if (loopRef.current) {
-        interrupt()
-        delayed.current = setTimeout(begin, stopAhead(f) * 1000)
-      }
+      interrupt()
+      cancelSettle.current = seekOncePaused(v, last + f / 2)
+      if (loopRef.current) delayed.current = setTimeout(begin, stopAhead(f) * 1000)
     }
     const onFrame = (_now: number, meta: { mediaTime: number }) => {
       lastFrameRef.current = performance.now()
@@ -451,11 +463,18 @@ export function ShotPreview({
   }, [videoRef, videoEl, src, shot.key, begin, cover, interrupt])
 
   const toggle = () => {
+    // Pressed while it opens: about to play, so this is a pause. It still
+    // goes to its first frame.
+    if (opening.current) {
+      thenPlay.current = !thenPlay.current
+      return
+    }
     interrupt()
     const v = videoRef.current
     if (!v) return
     if (v.paused) {
-      if (v.currentTime >= end - 0.05 || v.currentTime < start - 0.05) replay()
+      // At its end, or stopped just short of it on the way to its last frame.
+      if (v.currentTime >= end - Math.max(0.05, stopAhead(f1) + 0.01) || v.currentTime < start - 0.05) replay()
       else void v.play().catch(() => {})
     } else v.pause()
   }
@@ -507,6 +526,16 @@ export function ShotPreview({
     cover(false)
   }
 
+  // On to another shot: nothing planned for this one happens after the press.
+  const goPrev = onPrev && (() => {
+    interrupt()
+    onPrev()
+  })
+  const goNext = onNext && (() => {
+    interrupt()
+    onNext()
+  })
+
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === ' ' || e.key === 'k' || e.key === 'K') {
       e.preventDefault()
@@ -528,12 +557,12 @@ export function ShotPreview({
       e.preventDefault()
       jumpTo('last')
     }
-    else if (e.key === 'ArrowUp' && onPrev) {
+    else if (e.key === 'ArrowUp' && goPrev) {
       e.preventDefault()
-      onPrev()
-    } else if (e.key === 'ArrowDown' && onNext) {
+      goPrev()
+    } else if (e.key === 'ArrowDown' && goNext) {
       e.preventDefault()
-      onNext()
+      goNext()
     } else if (e.key === 'ArrowLeft') {
       e.preventDefault()
       stepFrame(-1)
@@ -732,7 +761,7 @@ export function ShotPreview({
           })()}
           {/* No focus boxes on these: the keys drive the player, not the buttons. */}
           <div className="flex flex-wrap items-center gap-1 px-3 py-2 [&_button]:outline-none [&_button:focus-visible]:outline-none">
-            <button type="button" className={iconBtn} onClick={onPrev} disabled={!onPrev} title="Previous shot (↑)">
+            <button type="button" className={iconBtn} onClick={goPrev} disabled={!goPrev} title="Previous shot (↑)">
               <ChevronLeft className="h-4 w-4" />
             </button>
             <button type="button" className={iconBtn} onClick={toggle} title="Play / pause (Space, K, or click the picture)">
@@ -756,7 +785,7 @@ export function ShotPreview({
             >
               <Repeat className="h-4 w-4" />
             </button>
-            <button type="button" className={iconBtn} onClick={onNext} disabled={!onNext} title="Next shot (↓)">
+            <button type="button" className={iconBtn} onClick={goNext} disabled={!goNext} title="Next shot (↓)">
               <ChevronRight className="h-4 w-4" />
             </button>
             <button
