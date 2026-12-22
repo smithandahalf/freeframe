@@ -328,7 +328,7 @@ for (const key of ['24', '25', '5994']) {
 for (const key of ['24', '25']) {
   test(`${key}: switching quality keeps the frame, play state, rate and volume`, async ({ page, browserName }) => {
     const r = rate(key)
-    await open(page, r, { start: r.seg + 7 })
+    const opened = await open(page, r, { start: r.seg + 7 })
     await ready(page)
     const rows: string[] = []
     const wrong: string[] = []
@@ -367,7 +367,9 @@ for (const key of ['24', '25']) {
     if (s.rate !== 1.5) wrong.push(`rate ${s.rate}`)
     if (Math.abs(s.volume - 0.4) > 1e-6 || !s.muted) wrong.push(`volume ${s.volume} muted ${s.muted}`)
     if (s.selectedQuality !== low) wrong.push(`selected ${s.selectedQuality}`)
-    await expect.poll(async () => (await state()).h, { timeout: 10_000 }).toBe(32)
+    // Safari's own player redraws the paused frame from the new rendition;
+    // hls.js shows it from the next frame presented (checked below, playing).
+    if (opened.engine === 'native') await expect.poll(async () => (await state()).h, { timeout: 10_000 }).toBe(32)
     // Back to Auto, then a switch while playing.
     await pb(page, 0, 'setQuality', -1)
     got = await settle(page, f)
@@ -554,6 +556,9 @@ async function playShot(page: Page, r: Rate, a: number, b: number, opts: { click
         }
         type VF = HTMLVideoElement & { requestVideoFrameCallback: (cb: () => void) => number }
         const frames: number[] = []
+        // The picture before the clicks: it may be presented again until
+        // the first new frame (not a frame of the shot's, nor a flash).
+        const before = read()
         let done = false
         const onFrame = () => {
           if (done) return
@@ -590,7 +595,9 @@ async function playShot(page: Page, r: Rate, a: number, b: number, opts: { click
             setTimeout(() => {
               done = true
               for (const k of kinds) v.removeEventListener(k, note)
-              resolve({ frames, rest: read(), restTime: v.currentTime, paused: v.paused, events })
+              let i = 0
+              while (i < frames.length && frames[i] === before && before !== a) i++
+              resolve({ frames: frames.slice(i), rest: read(), restTime: v.currentTime, paused: v.paused, events })
             }, 250)
             return
           }

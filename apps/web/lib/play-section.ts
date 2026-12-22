@@ -120,7 +120,10 @@ export function playSection(
       if (recent.length > span) recent.shift()
     }
     prev = shown
-    const step = Math.max(1, ...recent)
+    // Dropping frames now: allow one more, so a longer skip than the last
+    // ones still can't reach the next shot.
+    const worst = Math.max(1, ...recent)
+    const step = worst > 1 ? worst + 1 : 1
     // On the last frame: stop here. Past it (frames dropped): back to it.
     if (shown >= lastFrame) return finish(shown === lastFrame)
     // The next presentation would skip past the last frame: stop now and
@@ -171,6 +174,7 @@ export function playSection(
   // screen decides after the display has refreshed a few times.
   const exact = !/\.m3u8/i.test(v.currentSrc || v.src || '')
   let seekDone = false
+  let seeked = false // a seek of this section's (or its clicks') finished
   let last: number | null = null
   let quiet = 0
   const firstOk = (mediaTime: number) => !exact || presentedFrame(mediaTime) === 0
@@ -181,12 +185,18 @@ export function playSection(
       if (ended || playing) return
       last = meta.mediaTime
       if (seekDone && !v.seeking && firstOk(meta.mediaTime)) return go()
+      if (seekDone && !v.seeking && !exact) return go()
       watchFirst()
     })
   }
+  // Safari's own player can take a few frames' time to draw a seek's frame,
+  // re-presenting the old picture meanwhile, so there a seek to another
+  // frame waits for a frame presented after it; the bound (about half a
+  // second of display refreshes) only keeps a picture that never redraws
+  // from holding playback forever.
   const waitQuiet = () => {
     if (ended || playing || v.seeking) return
-    if (++quiet < 4) {
+    if (++quiet < (exact || !seeked ? 4 : 30)) {
       raf = requestAnimationFrame(waitQuiet)
       return
     }
@@ -198,6 +208,9 @@ export function playSection(
   function onSeeked() {
     if (ended || v.seeking) return
     seekDone = true
+    seeked = true
+    // Frames presented before this were the old picture (Safari).
+    if (!exact) last = null
     if (!frames) return go()
     quiet = 0
     cancelAnimationFrame(raf)
