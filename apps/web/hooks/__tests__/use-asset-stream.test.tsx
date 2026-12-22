@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { SWRConfig } from 'swr'
+import { SWRConfig, useSWRConfig } from 'swr'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, renderHook, waitFor } from '@testing-library/react'
 
@@ -15,7 +15,19 @@ beforeEach(() => {
   get.mockImplementation(async () => ({ url: `https://nas.test/master.m3u8?token=${++n}` }))
 })
 
-/** One page's shared answers, asked again whenever something opens. */
+/**
+ * The server asked again now, as a player opening half a minute or more after
+ * the last one does (SWR answers sooner ones itself, without asking).
+ */
+async function askAgain(mutate: (key: string) => Promise<unknown>, path: string) {
+  const asked = get.mock.calls.length
+  await act(async () => {
+    await mutate(path)
+  })
+  expect(get.mock.calls.length).toBe(asked + 1)
+}
+
+/** One page's shared answers. */
 function page() {
   const cache = new Map()
   return function Page({ children }: { children: React.ReactNode }) {
@@ -30,7 +42,8 @@ describe('useAssetStream', () => {
       ({ look }: { look: boolean }) => {
         const main = useAssetStream(streamPath('a', 'v1'))
         const quick = useAssetStream(look ? streamPath('a', 'v1') : null)
-        return { main, quick }
+        const { mutate } = useSWRConfig()
+        return { main, quick, mutate }
       },
       { wrapper, initialProps: { look: false } },
     )
@@ -39,10 +52,7 @@ describe('useAssetStream', () => {
     both.rerender({ look: true })
     seen.add(both.result.current.main)
     await waitFor(() => expect(both.result.current.quick).not.toBeNull())
-    await act(async () => {
-      window.dispatchEvent(new Event('online')) // the connection back: asked again too
-      await new Promise((r) => setTimeout(r, 50))
-    })
+    await askAgain(both.result.current.mutate, streamPath('a', 'v1'))
     seen.add(both.result.current.main)
     both.rerender({ look: false })
     seen.add(both.result.current.main)
@@ -62,22 +72,12 @@ describe('useAssetStream', () => {
     const start = 1_800_000_000_000
     clock.mockReturnValue(start)
     try {
-      const both = renderHook(
-        ({ look }: { look: boolean }) => {
-          const main = useAssetStream(streamPath('a', 'v9'))
-          useAssetStream(look ? streamPath('a', 'v9') : null)
-          return main
-        },
-        { wrapper: page(), initialProps: { look: false } },
-      )
-      await waitFor(() => expect(both.result.current).toContain('token=1'))
+      const path = streamPath('a', 'v9')
+      const h = renderHook(() => ({ url: useAssetStream(path), mutate: useSWRConfig().mutate }), { wrapper: page() })
+      await waitFor(() => expect(h.result.current.url).toContain('token=1'))
       clock.mockReturnValue(start + 13 * 60 * 60 * 1000)
-      await act(async () => {
-        window.dispatchEvent(new Event('online')) // asked again, as an opening player does
-        both.rerender({ look: true })
-        await new Promise((r) => setTimeout(r, 50))
-      })
-      await waitFor(() => expect(both.result.current).toContain('token=2'))
+      await askAgain(h.result.current.mutate, path)
+      await waitFor(() => expect(h.result.current.url).toContain('token=2'))
     } finally {
       clock.mockRestore()
     }
