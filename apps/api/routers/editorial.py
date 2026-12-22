@@ -15,6 +15,7 @@ carries to every use and to the next cut's import.
 import csv
 import io
 import json
+import logging
 import os
 import tempfile
 import re
@@ -44,6 +45,7 @@ from ..services.permissions import (
     require_asset_access, require_project_role, validate_asset_in_share, validate_share_link_with_session,
 )
 
+log = logging.getLogger(__name__)
 router = APIRouter(tags=["editorial"])
 
 MAX_AAF_BYTES = 200 * 1024 * 1024
@@ -143,7 +145,8 @@ def _cues_came_from(olds: list, cues: list[dict], before_cut: Optional[dict], fp
 
 
 def _pull_picture(picture: list, tracks: list) -> list:
-    """The picture clips on the tracks VFX pulls read from (as _snap_picture)."""
+    """The picture clips on the tracks chosen for pulls, never the label track
+    (as _snap_picture)."""
     chosen = {t["name"] for t in tracks or [] if t.get("pull", t.get("kind") == "picture" and not t.get("vfx")) and not t.get("vfx")}
     return [p for p in picture or [] if p.get("track") in chosen]
 
@@ -157,6 +160,8 @@ def picture_edit(old_picture: list, old_tracks: list, new_picture: list, new_tra
             return None
         return cut_diff.compare_cuts(old_pic, old_tracks or [], new_pic, new_tracks or [])["sync"]
     except Exception:  # noqa: BLE001 - matched on position alone
+        # Said in the log: failing quietly, it once did so on every import.
+        log.warning("could not work out the picture edit between two cuts", exc_info=True)
         return None
 
 
@@ -1628,7 +1633,7 @@ def vfx_payload(db: Session, asset: Asset) -> dict:
 
             def pulls_of(c) -> dict:
                 events = vfx_pulls.join_plates(vfx_pulls.build_pulls(
-                    seen, _pull_picture(c, list(c.picture or [])), c.tracks, vfx, int(handles or 8)))
+                    seen, _pull_picture(c.picture or [], c.tracks), c.tracks, vfx, int(handles or 8)))
                 return vfx_pulls.summary(events, int(c.fps or 24))
 
             pulls = cut_cache.derived(imp, "pulls", ("picture", "tracks", "fps"), pulls_of,
@@ -1642,13 +1647,6 @@ def vfx_payload(db: Session, asset: Asset) -> dict:
             "changes": _changes(db, latest, "vfx"),
             "compare": _compare_info(db, latest),
             "previews": vfx_previews.public_state(asset.id), "has_picture": has_picture}
-
-
-def _pull_picture(imp, picture: list) -> list:
-    """The picture clips on the tracks chosen for pulls (never the label track)."""
-    chosen = {t["name"] for t in imp.tracks
-              if t.get("pull", t.get("kind") == "picture" and not t.get("vfx")) and not t.get("vfx")}
-    return [p for p in picture if p["track"] in chosen]
 
 
 class VfxEdit(BaseModel):
@@ -2503,7 +2501,7 @@ def vfx_pulls(
         shots = [s for s in shots if (s.get("vendor") or "").strip().lower() == vendor.strip().lower()]
     vfx_tracks = [t["name"] for t in imp.tracks if t.get("vfx")]
     in_aaf = bool(picture)
-    picture = _pull_picture(imp, picture)
+    picture = _pull_picture(picture, imp.tracks)
     events = vp.build_pulls(shots, picture, imp.tracks or [], vfx_tracks, int(payload.get("handles") or 8))
     if join:
         events = vp.join_plates(events)
