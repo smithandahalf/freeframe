@@ -1,12 +1,12 @@
 import * as React from 'react'
 import { SWRConfig, useSWRConfig } from 'swr'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, renderHook, waitFor } from '@testing-library/react'
 
 const get = vi.fn()
 vi.mock('@/lib/api', () => ({ api: { get: (...a: unknown[]) => get(...a) } }))
 
-import { streamPath, useAssetStream } from '../use-asset-stream'
+import { streamPath, useAssetStream, useStreamRecovery } from '../use-asset-stream'
 
 let n = 0
 beforeEach(() => {
@@ -40,8 +40,8 @@ describe('useAssetStream', () => {
     const wrapper = page()
     const both = renderHook(
       ({ look }: { look: boolean }) => {
-        const main = useAssetStream(streamPath('a', 'v1'))
-        const quick = useAssetStream(look ? streamPath('a', 'v1') : null)
+        const main = useAssetStream(streamPath('a', 'v1')).url
+        const quick = useAssetStream(look ? streamPath('a', 'v1') : null).url
         const { mutate } = useSWRConfig()
         return { main, quick, mutate }
       },
@@ -60,31 +60,160 @@ describe('useAssetStream', () => {
   })
 
   it('another version is another address', async () => {
-    const h = renderHook(({ v }: { v: string }) => useAssetStream(streamPath('a', v)), { wrapper: page(), initialProps: { v: 'v1' } })
+    const h = renderHook(({ v }: { v: string }) => useAssetStream(streamPath('a', v)).url, { wrapper: page(), initialProps: { v: 'v1' } })
     await waitFor(() => expect(h.result.current).toContain('token=1'))
     h.rerender({ v: 'v2' })
     expect(h.result.current).toBeNull()
     await waitFor(() => expect(h.result.current).toContain('token=2'))
   })
 
-  it('an address running out is replaced when a new one comes', async () => {
-    const clock = vi.spyOn(Date, 'now')
-    const start = 1_800_000_000_000
-    clock.mockReturnValue(start)
+  it('no film, no request', () => {
+    expect(renderHook(() => useAssetStream(null).url, { wrapper: page() }).result.current).toBeNull()
+    expect(get).not.toHaveBeenCalled()
+  })
+})
+
+describe('an address running out', () => {
+  const HOUR = 60 * 60 * 1000
+  const start = Date.UTC(2026, 11, 22, 17)
+  let now = start
+  beforeEach(() => {
+    now = start
+    vi.spyOn(Date, 'now').mockImplementation(() => now)
+  })
+  afterEach(() => vi.restoreAllMocks())
+
+  const stamp = (t: number) => new Date(t).toISOString().replace(/[-:]|\.\d+/g, '')
+  /** A plain file, as the server signs it: an hour. */
+  const file = () => ({ url: `https://nas.test/film.mp4?X-Amz-Date=${stamp(now)}&X-Amz-Expires=3600&n=${++n}` })
+  /** A stream: a day. */
+  const hls = () => ({ url: `https://nas.test/master.m3u8?n=${++n}&token=h.${btoa(JSON.stringify({ exp: (now + 24 * HOUR) / 1000 }))}.s` })
+  /** One that doesn't say. */
+  const plain = () => ({ url: `https://nas.test/film.mp4?n=${++n}` })
+
+  function player(path: string, playing = false, wrapper = page()) {
+    const video = document.createElement('video')
+    let paused = !playing
+    Object.defineProperty(video, 'paused', { get: () => paused })
+    video.play = vi.fn(async () => {
+      paused = false
+    })
+    const h = renderHook(
+      ({ error }: { error: string | null }) => {
+        const stream = useAssetStream(path)
+        useStreamRecovery(stream, { current: video }, error)
+        return { url: stream.url, mutate: useSWRConfig().mutate }
+      },
+      { wrapper, initialProps: { error: null as string | null } },
+    )
+    return { h, video, wrapper }
+  }
+  const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 30))))
+  const comeBack = async () => {
+    act(() => void window.dispatchEvent(new Event('focus')))
+    await settle()
+  }
+
+  it('a file (an hour): a failed player gets a new address, at the same place, playing on', async () => {
+    get.mockImplementation(async () => file())
+    const { h, video } = player(streamPath('f', 'v1'), true)
+    await waitFor(() => expect(h.result.current.url).toContain('n=1'))
+    video.currentTime = 1234.5
+    now += HOUR + 1000 // well inside the twelve hours once assumed
+    h.rerender({ error: 'Video playback error' })
+    await waitFor(() => expect(h.result.current.url).toContain('n=2'))
+    video.currentTime = 0 // opened again
+    video.dispatchEvent(new Event('canplay'))
+    expect(video.currentTime).toBe(1234.5)
+    expect(video.play).toHaveBeenCalledTimes(1)
+  })
+
+  it('an address of unknown age: kept while it works, replaced when the player fails', async () => {
+    get.mockImplementation(async () => plain())
+    const { h } = player(streamPath('f', 'v2'))
+    await waitFor(() => expect(h.result.current.url).toContain('n=1'))
+    now += 100 * HOUR
+    await askAgain(h.result.current.mutate, streamPath('f', 'v2'))
+    await comeBack()
+    expect(h.result.current.url).toContain('n=1')
+    h.rerender({ error: 'HLS error: networkError' })
+    await waitFor(() => expect(h.result.current.url).toContain('n=3'))
+  })
+
+  it('its age is never forgotten, however many films were opened since', async () => {
+    get.mockImplementation(async () => file())
+    const { h, wrapper } = player(streamPath('f', 'v3'))
+    await waitFor(() => expect(h.result.current.url).toContain('n=1'))
+    const others = renderHook(({ i }: { i: number }) => useAssetStream(streamPath('other', `v${i}`)).url, { wrapper, initialProps: { i: 0 } })
+    for (let i = 1; i <= 210; i++) others.rerender({ i })
+    await settle()
+    now += HOUR + 1000
+    const before = h.result.current.url
+    await comeBack()
+    await waitFor(() => expect(h.result.current.url).not.toBe(before))
+    expect(h.result.current.url).toContain('film.mp4')
+  })
+
+  it('playing on an address that has run out: not reloaded by a new answer, nor by coming back', async () => {
+    get.mockImplementation(async () => file())
+    const { h } = player(streamPath('f', 'v4'), true)
+    await waitFor(() => expect(h.result.current.url).toContain('n=1'))
+    now += 2 * HOUR
+    await askAgain(h.result.current.mutate, streamPath('f', 'v4'))
+    await comeBack()
+    expect(h.result.current.url).toContain('n=1')
+  })
+
+  it('come back to it paused: renewed once it has run out, not before', async () => {
+    get.mockImplementation(async () => hls())
+    const { h } = player(streamPath('f', 'v5'))
+    await waitFor(() => expect(h.result.current.url).toContain('n=1'))
+    now += 20 * HOUR
+    await comeBack()
+    expect(h.result.current.url).toContain('n=1')
+    now += 5 * HOUR
+    await comeBack()
+    await waitFor(() => expect(h.result.current.url).toContain('n=2'))
+  })
+
+  it('a player opening does not start on a remembered address that has run out', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
-      const path = streamPath('a', 'v9')
-      const h = renderHook(() => ({ url: useAssetStream(path), mutate: useSWRConfig().mutate }), { wrapper: page() })
-      await waitFor(() => expect(h.result.current.url).toContain('token=1'))
-      clock.mockReturnValue(start + 13 * 60 * 60 * 1000)
-      await askAgain(h.result.current.mutate, path)
-      await waitFor(() => expect(h.result.current.url).toContain('token=2'))
+      get.mockImplementation(async () => file())
+      const path = streamPath('f', 'v6')
+      const wrapper = page()
+      const first = renderHook(() => useAssetStream(path).url, { wrapper })
+      await act(async () => void (await vi.advanceTimersByTimeAsync(10)))
+      expect(first.result.current).toContain('n=1')
+      first.unmount()
+      now += 2 * HOUR
+      await vi.advanceTimersByTimeAsync(31_000) // past SWR's half minute
+      const urls: (string | null)[] = []
+      renderHook(() => urls.push(useAssetStream(path).url), { wrapper })
+      await act(async () => void (await vi.advanceTimersByTimeAsync(10)))
+      expect(get).toHaveBeenCalledTimes(2)
+      expect(urls[0]).toBeNull()
+      expect(urls.filter(Boolean).every((u) => u?.includes('n=2'))).toBe(true)
+      expect(urls[urls.length - 1]).toContain('n=2')
     } finally {
-      clock.mockRestore()
+      vi.useRealTimers()
     }
   })
 
-  it('no film, no request', () => {
-    expect(renderHook(() => useAssetStream(null), { wrapper: page() }).result.current).toBeNull()
-    expect(get).not.toHaveBeenCalled()
+  it('a fault that is not the address is left alone; one that keeps failing is not asked for over and over', async () => {
+    get.mockImplementation(async () => file())
+    const good = player(streamPath('f', 'v7'))
+    await waitFor(() => expect(good.h.result.current.url).toContain('n=1'))
+    good.h.rerender({ error: 'Video playback error' })
+    await settle()
+    expect(get).toHaveBeenCalledTimes(1)
+
+    get.mockImplementation(async () => plain())
+    const bad = player(streamPath('f', 'v8'))
+    await waitFor(() => expect(bad.h.result.current.url).toContain('n=2'))
+    bad.h.rerender({ error: 'Video playback error' })
+    await waitFor(() => expect(bad.h.result.current.url).toContain('n=3'))
+    await settle()
+    expect(get).toHaveBeenCalledTimes(3)
   })
 })

@@ -15,7 +15,7 @@ import { frameClock } from '@/lib/frame-time'
 import { canFollowFrames, cancelFrame, requestFrame } from '@/lib/video-frames'
 import * as Dialog from '@radix-ui/react-dialog'
 import { ArrowLeftToLine, ArrowRightToLine, ChevronLeft, ChevronRight, Loader2, Pause, Play, Repeat, RotateCcw, Volume2, VolumeX, X } from 'lucide-react'
-import { streamPath, useAssetStream } from '@/hooks/use-asset-stream'
+import { streamPath, useAssetStream, useStreamRecovery } from '@/hooks/use-asset-stream'
 import { useVideoPlayer } from '@/hooks/use-video-player'
 import { useQuickLookPref, useQuickLookSource } from '@/lib/quick-look-quality'
 import { QualityPicker } from '@/components/editorial/quality-picker'
@@ -102,6 +102,7 @@ export function ShotPreview({
   onClose: () => void
 }) {
   const own = useAssetStream(srcOverride ? null : streamPath(assetId, versionId))
+<<<<<<< HEAD
   const master = srcOverride ?? own
   // Two rates (fork): the picture's own, for its frames (steps, the shared
   // playhead): 23.976 where the AAF says "24", 25 for a 25 fps copy; and the
@@ -110,6 +111,9 @@ export function ShotPreview({
   // place (a link's) plays at the rate given with it.
   const fps = usePictureRate(assetId || undefined, srcOverride ? null : versionId, fpsGiven)
   const cutFps = fpsGiven || FALLBACK_FPS
+=======
+  const master = srcOverride ?? own.url
+>>>>>>> fix/keep-the-player
   // One rung for the whole quick look, the best unless picked otherwise (fork).
   const [qualityPref, setQualityPref] = useQuickLookPref()
   const { src, variants } = useQuickLookSource(master, qualityPref)
@@ -133,6 +137,7 @@ export function ShotPreview({
     startAt: () => Math.max(0, givenShot.start + offset / cutFps - pad),
   })
   const { videoRef } = player
+  useStreamRecovery(own, videoRef, player.error)
   const setVideo = React.useCallback(
     (el: HTMLVideoElement | null) => {
       ;(videoRef as React.MutableRefObject<HTMLVideoElement | null>).current = el

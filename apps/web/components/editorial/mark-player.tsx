@@ -12,7 +12,7 @@ import * as React from 'react'
 import { ChevronLeft, ChevronRight, Info, Loader2, Pause, Play, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { usePlayheadMemory } from '@/hooks/use-playhead-memory'
 import { playheadKey, rememberedSeconds } from '@/lib/playhead'
-import { streamPath, useAssetStream } from '@/hooks/use-asset-stream'
+import { streamPath, useAssetStream, useStreamRecovery } from '@/hooks/use-asset-stream'
 import { useVideoPlayer } from '@/hooks/use-video-player'
 import { HoverFrame } from '@/components/editorial/hover-frame'
 import { cn } from '@/lib/utils'
@@ -75,16 +75,21 @@ export const MarkPlayer = React.forwardRef<
   }
 >(function MarkPlayer({ assetId, versionId, fps: fpsGiven, tc, marks, onMarks, ranges, picked, onPick, action, noMarks = false, ticks = false, tall = false, maxHeight, stageHeight, info, zoomable = false, src: given, onTime, remember, restore = true }, ref) {
   const own = useAssetStream(given === undefined ? streamPath(assetId, versionId) : null)
+<<<<<<< HEAD
   const src = given !== undefined ? given : own
   // The cut's own video at its exact rate (fork): 23.976 where the AAF says
   // "24"; a clip shown in its place at the rate given.
   const fps = usePictureRate(assetId, given === undefined ? versionId : null, fpsGiven)
+=======
+  const src = given !== undefined ? given : own.url
+>>>>>>> fix/keep-the-player
   // Where you are in the film, shared with the other tools and Review (fork):
   // the cut's own video only, not a clip shown in its place.
   const placeKey = (remember ?? given === undefined) ? playheadKey(assetId, versionId) : null
   const startAt = React.useCallback(() => (restore ? rememberedSeconds(placeKey) : null), [restore, placeKey])
   const player = useVideoPlayer(src, { detached: true, startAt, fps: fps || 24 })
   const { videoRef } = player
+  useStreamRecovery(own, videoRef, player.error)
   usePlayheadMemory(videoRef, placeKey, fps || 24, src, restore)
   // Preview builds only: the rate the playback diagnostics count frames at.
   React.useEffect(() => {

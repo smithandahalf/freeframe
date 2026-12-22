@@ -2,53 +2,142 @@
 
 /**
  * A film's stream address for a player (fork), kept for as long as the player
- * is on that film.
+ * is on that film and the address works.
  *
- * Every request for it returns a new address for the same film (a new token).
- * Players on one page share the answer, so when a quick look opened and asked,
- * the viewer behind it was handed the new address too, took it for another
- * film, and loaded the whole thing again. A connection coming back did the
- * same. So the first good address is held: a newer one is only taken for
- * another film or version, or once the held one is old enough that its token
- * (24 hours) is running out.
+ * Every request for it returns a new address for the same film. Players on one
+ * page share the answer, so when a quick look opened and asked, the viewer
+ * behind it was handed the new address too, took it for another film, and
+ * loaded the whole thing again. A connection coming back did the same. So a
+ * player holds the address it opened with, whatever answers come later.
+ *
+ * Addresses run out: an hour for a plain file, a day for a stream
+ * (lib/stream-expiry). A player that's working is never reloaded for that. A
+ * new address is taken only:
+ *
+ * - when the player has failed, and its address has run out or doesn't say
+ *   how long it lasts (`useStreamRecovery`);
+ * - when someone comes back to the page with it paused on an address that is
+ *   known to have run out, so that pressing Play works;
+ * - by a player opening: it doesn't start on a remembered answer that has run
+ *   out, or doesn't say, while a new one is on its way.
  *
  * The request itself is still made each time a player opens, as before, so
  * access is checked as often as it was.
  */
 import * as React from 'react'
-import useSWR from 'swr'
+import useSWR, { useSWRConfig } from 'swr'
 import { api } from '@/lib/api'
 import { API_URL } from '@/lib/auth-transport'
+import { expiresAt, stillGood } from '@/lib/stream-expiry'
 
-const GOOD_FOR_MS = 12 * 60 * 60 * 1000
+type Answer = { url: string }
+const fetchStream = (path: string) => api.get<Answer>(path)
 
-/** When each address was given, to tell one that's running out. */
-const givenAt = new Map<string, number>()
-
-async function fetchStream(path: string): Promise<{ url: string }> {
-  const answer = await api.get<{ url: string }>(path)
-  if (answer?.url) {
-    givenAt.set(answer.url, Date.now())
-    if (givenAt.size > 200) givenAt.delete(givenAt.keys().next().value as string)
-  }
-  return answer
-}
-
-function stillGood(url: string): boolean {
-  const at = givenAt.get(url)
-  return at === undefined || Date.now() - at < GOOD_FOR_MS
-}
+/** Not asked for again on its own sooner than this: a new address that fails too isn't the address's fault. */
+const RENEW_EVERY_MS = 60 * 1000
 
 export function streamPath(assetId: string, versionId: string | undefined | null): string {
   return versionId ? `/assets/${assetId}/stream?version_id=${versionId}` : `/assets/${assetId}/stream`
 }
 
-/** The address to play for `path` (streamPath), or null: none asked for, or not here yet. */
-export function useAssetStream(path: string | null): string | null {
-  const { data } = useSWR<{ url: string }>(path, fetchStream, { revalidateOnFocus: false, dedupingInterval: 30000 })
-  const [held, setHeld] = React.useState<{ path: string; url: string } | null>(null)
+interface Held {
+  path: string
+  url: string
+  expires: number | null
+}
+
+/** An answer taken. One just given that reads as over means this computer's clock is wrong: then its expiry says nothing. */
+function take(path: string, url: string): Held {
+  const expires = expiresAt(url)
+  return { path, url, expires: stillGood(expires) ? expires : null }
+}
+
+export interface AssetStream {
+  /** The address to play, or null: none asked for, or not here yet. */
+  url: string | null
+  /** When it stops working (ms since 1970), or null: not known. */
+  expires: number | null
+  /** Ask for a new address and play that. False: not now, or no answer. */
+  renew: () => Promise<boolean>
+}
+
+/** The address to play for `path` (streamPath); null asks for nothing. */
+export function useAssetStream(path: string | null): AssetStream {
+  const { data, isValidating } = useSWR<Answer>(path, fetchStream, { revalidateOnFocus: false, dedupingInterval: 30000 })
+  const { mutate } = useSWRConfig()
+  const [held, setHeld] = React.useState<Held | null>(null)
   const next = path && data?.url ? data.url : null
-  if (path && next && (held?.path !== path || (held.url !== next && !stillGood(held.url)))) setHeld({ path, url: next })
-  const url = held && held.path === path ? held.url : null
-  return url ? (url.startsWith('/') ? `${API_URL}${url}` : url) : null
+  if (path && next && held?.path !== path && (!isValidating || stillGood(expiresAt(next)))) setHeld(take(path, next))
+
+  const asked = React.useRef<{ path: string; at: number } | null>(null)
+  const renew = React.useCallback(async () => {
+    if (!path) return false
+    const now = Date.now()
+    if (asked.current?.path === path && now - asked.current.at < RENEW_EVERY_MS) return false
+    asked.current = { path, at: now }
+    try {
+      const answer = await mutate<Answer>(path, fetchStream(path), { revalidate: false })
+      if (!answer?.url) return false
+      // On another film by now: that one keeps its own.
+      setHeld((h) => (h && h.path !== path ? h : take(path, answer.url)))
+      return true
+    } catch {
+      asked.current = null // no answer at all (offline): may ask again
+      return false
+    }
+  }, [path, mutate])
+
+  const mine = held && held.path === path ? held : null
+  return {
+    url: mine ? (mine.url.startsWith('/') ? `${API_URL}${mine.url}` : mine.url) : null,
+    expires: mine?.expires ?? null,
+    renew,
+  }
+}
+
+/** Moves the player to a new address, then puts it back where it was, playing if it was. */
+async function renewInPlace(renew: () => Promise<boolean>, v: HTMLVideoElement | null): Promise<void> {
+  const at = v?.currentTime ?? 0
+  const playing = !!v && !v.paused
+  if (!(await renew()) || !v) return
+  v.addEventListener(
+    'canplay',
+    () => {
+      // Mostly it opens there itself (the remembered place).
+      if (at > 0 && Math.abs(v.currentTime - at) > 0.5) v.currentTime = at
+      if (playing) void v.play().catch(() => {})
+    },
+    { once: true },
+  )
+}
+
+/**
+ * Gets a player going again when its address has run out, at the same place.
+ * `error`: the player's, from useVideoPlayer.
+ */
+export function useStreamRecovery(stream: AssetStream, videoRef: React.RefObject<HTMLVideoElement | null>, error: string | null): void {
+  const { url, expires, renew } = stream
+
+  React.useEffect(() => {
+    if (!url || !error || stillGood(expires)) return
+    const recover = () => void renewInPlace(renew, videoRef.current)
+    recover()
+    window.addEventListener('online', recover)
+    return () => window.removeEventListener('online', recover)
+  }, [url, error, expires, renew, videoRef])
+
+  React.useEffect(() => {
+    if (!url || expires === null) return
+    const back = () => {
+      if (document.visibilityState === 'hidden' || stillGood(expires)) return
+      if (videoRef.current && !videoRef.current.paused) return
+      void renewInPlace(renew, videoRef.current)
+    }
+    window.addEventListener('focus', back)
+    document.addEventListener('visibilitychange', back)
+    return () => {
+      window.removeEventListener('focus', back)
+      document.removeEventListener('visibilitychange', back)
+    }
+  }, [url, expires, renew, videoRef])
 }

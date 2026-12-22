@@ -16,6 +16,7 @@ import { ShotPreview } from '@/components/editorial/shot-preview'
 import { withBasePath } from '@/lib/base-path'
 import { playSection } from '@/lib/play-section'
 import { setPlaybackEngine } from '@/lib/playback-engine'
+import { playheadKey, writePlayhead } from '@/lib/playhead'
 
 const RATES: Record<string, { num: number; den: number }> = {
   r24: { num: 24, den: 1 },
@@ -23,7 +24,7 @@ const RATES: Record<string, { num: number; den: number }> = {
   r25: { num: 25, den: 1 },
   r5994: { num: 60000, den: 1001 },
 }
-const HOW = ['click', 'double-click', 'rapid', 'quick look'] as const
+const HOW = ['click', 'double-click', 'opened after it', 'rapid', 'quick look'] as const
 type How = (typeof HOW)[number]
 const LENGTHS = [1, 2, 3, 7, 13, 26]
 const SHOTS = 36
@@ -152,12 +153,19 @@ function Lab() {
           continue
         }
         // A player just opened, for two of every three.
-        if (i % 3 !== 2) {
+        // Opened after it: at a place in the segment after the shot, as the
+        // remembered place does, and double-clicked as soon as there's a
+        // picture, so the shot's own segment isn't loaded and the next one is
+        // (what used to leave the next segment's first frame on screen).
+        const behind = how === 'opened after it'
+        const place = behind ? (Math.floor(a / seg) + 1) * seg + 5 : 0
+        if (behind || i % 3 !== 2) {
+          writePlayhead(playheadKey('lab', 'lab'), secs(place + 0.5), fps)
           setRound((n) => n + 1)
-          await wait(700)
+          await wait(behind ? 40 : 700)
         }
         const until = performance.now() + 8000
-        while ((player.current?.video()?.readyState ?? 0) < 2 && performance.now() < until) await wait(30)
+        while (((player.current?.video()?.readyState ?? 0) < 2 || player.current?.video()?.seeking) && performance.now() < until) await wait(behind ? 5 : 30)
         const v = player.current?.video()
         if (!v) continue
         v.muted = true
@@ -230,7 +238,7 @@ function Lab() {
         <span className="w-3" />
         {pick(['current', 'previous', 'guarded'] as const, engine, setEngine)}
         <span className="w-3" />
-        <button type="button" className={button} onClick={() => void all()}>All four</button>
+        <button type="button" className={button} onClick={() => void all()}>All</button>
         {HOW.map((how) => (
           <button key={how} type="button" className={button} onClick={() => void run(how)}>{how}</button>
         ))}
@@ -244,6 +252,7 @@ function Lab() {
           assetId="lab"
           versionId="lab"
           src={src}
+          remember
           fps={fps}
           tc={(t) => String(Math.floor(t * fps + 1e-6))}
           marks={{ in: null, out: null }}
