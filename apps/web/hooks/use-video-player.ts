@@ -323,6 +323,11 @@ export function useVideoPlayer(
       ac.abort()
       video.removeEventListener('resize', showing)
       video.removeEventListener('loadedmetadata', onMeta)
+      // Let go of the stream, as hls.js does when it's destroyed. Left on, a
+      // closed player kept its stream and decoder until it was collected,
+      // while the next one opened the same film.
+      video.removeAttribute('src')
+      video.load()
     }
   }, [])
 

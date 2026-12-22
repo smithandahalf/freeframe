@@ -69,7 +69,8 @@ export function usePlayheadMemory(
     const onPlay = () => watch()
     const onTime = () => {
       if (v.paused || !ready) return
-      if (!vf.requestVideoFrameCallback) last = v.currentTime
+      // Safari's own player can stop reporting frames; its time still moves.
+      last = v.currentTime
       const now = performance.now()
       if (now - lastWrite < 1000) return
       lastWrite = now

@@ -395,17 +395,6 @@ jobs:
           pnpm exec playwright install webkit chromium
           pnpm exec playwright test -c playwright.players.config.ts
 
-      # The same frame-accuracy checks on the previous playback path (fork,
-      # #386), for the before/after figures in the log (PLAYBACK lines). Its
-      # failures are the bug the current path fixes, so they don't fail CI.
-      - name: Frame accuracy on the previous path (measurements only)
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        working-directory: e2e
-        env:
-          PLAYBACK_ENGINE: previous
-        run: pnpm exec playwright test -c playwright.players.config.ts frame-accuracy --retries=0
-
       - name: Keep the traces
         if: failure()
         uses: actions/upload-artifact@v4
