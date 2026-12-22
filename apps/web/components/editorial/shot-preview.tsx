@@ -235,6 +235,8 @@ export function ShotPreview({
   // Getting to the shot's first frame, covered: nothing reported now is
   // playback yet.
   const starting = React.useRef(false)
+  // How many frames each picture moved on by, lately (see onFrame).
+  const steps = React.useRef<{ prev: number | null; recent: number[] }>({ prev: null, recent: [] })
   // A frame reported since that seek landed, on the shot's first frame.
   const firstShown = React.useRef(false)
   /**
@@ -256,6 +258,7 @@ export function ShotPreview({
     // Nothing on screen yet (just opened): no older picture to wait out.
     const blank = v.readyState < 2
     if (!v.paused) v.pause()
+    steps.current = { prev: null, recent: [] }
     starting.current = true
     firstShown.current = false
     v.currentTime = target
@@ -397,9 +400,21 @@ export function ShotPreview({
       // On the element clock a parked frame can be half a frame past its PTS.
       const parked = v.paused && t >= first - ex && t < last + ex + f
       cover(!parked && (before || after))
-      // On its last frame or past it, and still playing: the clock (tick) got
-      // there late.
-      if (!v.paused && t >= last - f / 4) stopOnLast()
+      // The frame before the last, in Chrome: it reports a frame just before
+      // it's drawn, so this is the earliest word there is. (More than one
+      // frame before when frames are being dropped.) Safari's own player
+      // reports late, and a pause made from its report didn't always redraw
+      // on the seek after it: there the clock (tick) decides, and this only
+      // catches a frame past the end.
+      const moved = steps.current
+      if (moved.prev !== null && t > moved.prev) {
+        moved.recent.push(Math.round((t - moved.prev) / f))
+        if (moved.recent.length > 12) moved.recent.shift()
+      }
+      moved.prev = t
+      const own = /\.m3u8|^data:/i.test(v.currentSrc || v.src || '')
+      const next = own ? 0 : Math.max(1, ...moved.recent)
+      if (!v.paused && t + next * f >= last - f / 4) stopOnLast()
       vfc = (v as HTMLVideoElement & { requestVideoFrameCallback: (cb: typeof onFrame) => number }).requestVideoFrameCallback(onFrame)
     }
     if (frameAccurate) {
@@ -408,7 +423,7 @@ export function ShotPreview({
     const tick = () => {
       // Frames stopped being reported while playing: nothing to cover for.
       if (!frameAccurate || (!v.paused && performance.now() - lastFrameRef.current > 400)) cover(false)
-      // By the clock, not the frame reports: the first can come several frames
+      // By the clock too: the first report can come several frames
       // after it starts, and a short shot was over by then.
       if (!v.paused && !v.seeking && !starting.current) {
         const { last, f } = bounds()
