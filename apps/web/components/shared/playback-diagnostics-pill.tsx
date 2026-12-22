@@ -46,9 +46,9 @@ function Pill() {
   const count = React.useSyncExternalStore(subscribePlaybackDiagnostics, playbackDiagnosticsCount, () => 0)
   const [said, setSaid] = React.useState<string | null>(null)
   const engine = React.useSyncExternalStore(subscribePlaybackEngine, playbackEngine, () => 'current' as const)
-  // The other engine, on a reload (a player picks its engine as it opens).
+  // The next engine, on a reload (a player picks its engine as it opens).
   const flip = () => {
-    setPlaybackEngine(engine === 'current' ? 'previous' : 'current')
+    setPlaybackEngine(engine === 'current' ? 'previous' : engine === 'previous' ? 'guarded' : 'current')
     window.location.reload()
   }
   const copy = () => {
@@ -64,7 +64,7 @@ function Pill() {
     <div className="fixed bottom-2 left-2 z-[9999] flex items-center gap-2 rounded-md border border-border bg-bg-secondary/95 px-2 py-1 text-2xs text-text-secondary shadow">
       <span title={process.env.NEXT_PUBLIC_PREVIEW_LABEL}>Preview · playback diagnostics ({count})</span>
       <button type="button" className="hover:underline" onClick={flip} title="Reloads the page">
-        {engine === 'current' ? 'Engine: new' : 'Engine: previous'}
+        {engine === 'current' ? 'Engine: new' : `Engine: ${engine}`}
       </button>
       <button type="button" className="text-accent hover:underline" onClick={copy}>
         {said ?? 'Copy'}

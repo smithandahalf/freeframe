@@ -8,14 +8,18 @@ import { isWebKitOnly } from '@/lib/hls-bandwidth'
  * - `previous`: the path before it, unchanged: hls.js everywhere except the
  *   quick look in WebKit. A temporary way back (Settings › Appearance), kept
  *   until the current path has been checked on the Mac Studio.
+ * - `guarded` (preview branch only, an experiment): the previous path in
+ *   WebKit too, with the frame guard on it. The guard needs Safari's frame
+ *   reports, which work since the players share one follower (lib/video-frames).
  */
-export type PlaybackEngine = 'current' | 'previous'
+export type PlaybackEngine = 'current' | 'previous' | 'guarded'
 
 const KEY = 'ff-playback-engine'
 
 export function playbackEngine(): PlaybackEngine {
   try {
-    return window.localStorage.getItem(KEY) === 'previous' ? 'previous' : 'current'
+    const kept = window.localStorage.getItem(KEY)
+    return kept === 'previous' || kept === 'guarded' ? kept : 'current'
   } catch {
     return 'current'
   }
@@ -25,7 +29,7 @@ const CHANGED = 'ff-playback-engine-changed'
 
 export function setPlaybackEngine(engine: PlaybackEngine): void {
   try {
-    if (engine === 'previous') window.localStorage.setItem(KEY, 'previous')
+    if (engine !== 'current') window.localStorage.setItem(KEY, engine)
     else window.localStorage.removeItem(KEY)
   } catch {
     // Storage blocked: stays on the current path.

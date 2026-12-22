@@ -137,7 +137,7 @@ export default function PauseLab() {
 function Lab() {
   const [rate, setRate] = React.useState('r24')
   const [mode, setMode] = React.useState<PauseMode>('delayed')
-  const [engine, setEngine] = React.useState<'current' | 'previous'>('current')
+  const [engine, setEngine] = React.useState<'current' | 'previous' | 'guarded'>('current')
   const [round, setRound] = React.useState(0)
   const [state, setState] = React.useState('ready')
   const cells = React.useRef<({ run: (test: Test) => Promise<Row> } | null)[]>([])
@@ -185,7 +185,7 @@ function Lab() {
         <span className="w-3" />
         {pick(['delayed', 'immediate', 'reported', 'forward'] as const, mode, setMode)}
         <span className="w-3" />
-        {pick(['current', 'previous'] as const, engine, setEngine)}
+        {pick(['current', 'previous', 'guarded'] as const, engine, setEngine)}
         <span className="w-3" />
         <button type="button" className={button} onClick={() => void run('pause')}>Pause 25</button>
         <button type="button" className={button} onClick={() => void run('step')}>Step 25</button>

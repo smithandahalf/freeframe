@@ -19,6 +19,10 @@ export default defineConfig({
   },
   projects: [
     { name: 'webkit', use: { ...devices['Desktop Safari'] } },
+    // Preview branch only: the same accuracy tests on hls.js in WebKit, as it
+    // was and with the frame guard, to compare with Safari's own player.
+    { name: 'webkit-previous', use: { ...devices['Desktop Safari'] }, testMatch: /frame-accuracy\.spec\.ts/, metadata: { engine: 'previous' }, retries: 0 },
+    { name: 'webkit-guarded', use: { ...devices['Desktop Safari'] }, testMatch: /frame-accuracy\.spec\.ts/, metadata: { engine: 'guarded' }, retries: 0 },
     // Chrome too (fork): the universal playhead's frame accuracy in both engines.
     { name: 'chromium', use: { ...devices['Desktop Chrome'] }, testMatch: /(playhead|panel-keys|rates|frame-accuracy|pause-accuracy|switching)\.spec\.ts/ },
   ],

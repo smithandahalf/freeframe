@@ -47,12 +47,12 @@ const untilThere = (page: Page) =>
     { t: (FRAME + 0.5) / 24 },
   )
 
-for (const engine of ['current', 'previous']) {
+for (const engine of ['current', 'previous', 'guarded']) {
   test(`switching workspaces, ${engine} engine: opening again against keeping the player`, async ({ page, browserName }) => {
     const net = await counting()
     try {
       await page.addInitScript((e) => {
-        if (e === 'previous') localStorage.setItem('ff-playback-engine', 'previous')
+        if (e !== 'current') localStorage.setItem('ff-playback-engine', e)
       }, engine)
       const rows: string[] = []
       const row = (what: string, ms: number) => rows.push(`${what.padEnd(26)} ${ms.toFixed(0).padStart(6)} ms  ${String(net.seen.requests).padStart(3)} requests  ${(net.seen.bytes / 1024).toFixed(0).padStart(6)} KB`)

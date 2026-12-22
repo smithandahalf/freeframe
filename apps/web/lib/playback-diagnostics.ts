@@ -58,7 +58,7 @@ export function clearPlaybackDiagnostics() {
 export function playbackDiagnosticsText(): string {
   let engine = 'current'
   try {
-    engine = window.localStorage.getItem('ff-playback-engine') === 'previous' ? 'previous' : 'current'
+    engine = window.localStorage.getItem('ff-playback-engine') ?? 'current'
   } catch {}
   return [
     `Playback diagnostics, preview ${process.env.NEXT_PUBLIC_PREVIEW_LABEL ?? '(unlabelled)'}`,

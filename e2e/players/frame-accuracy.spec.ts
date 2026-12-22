@@ -27,11 +27,15 @@ const rate = (key: string) => RATES.find((r) => r.key === key)!
 /** The middle of frame f: where the players aim a seek. */
 const mid = (r: Rate, f: number) => ((f + 0.5) * r.den) / r.num
 
-const ENGINE = process.env.PLAYBACK_ENGINE === 'previous' ? 'previous' : 'current'
+/** The project's engine (playwright.players.config.ts), or PLAYBACK_ENGINE. */
+let ENGINE = 'current'
+test.beforeEach(({}, info) => {
+  ENGINE = (info.project.metadata.engine as string | undefined) ?? process.env.PLAYBACK_ENGINE ?? 'current'
+})
 
 async function open(page: Page, r: Rate, opts: { start?: number; panes?: number; steady?: boolean } = {}) {
-  if (ENGINE === 'previous') {
-    await page.addInitScript(() => window.localStorage.setItem('ff-playback-engine', 'previous'))
+  if (ENGINE !== 'current') {
+    await page.addInitScript((e) => window.localStorage.setItem('ff-playback-engine', e), ENGINE)
   }
   const q = new URLSearchParams({ rate: r.key })
   if (opts.start !== undefined) q.set('start', String(opts.start))
