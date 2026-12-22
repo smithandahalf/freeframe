@@ -62,12 +62,22 @@ describe('useAssetStream', () => {
     const start = 1_800_000_000_000
     clock.mockReturnValue(start)
     try {
-      const wrapper = page()
-      const main = renderHook(() => useAssetStream(streamPath('a', 'v9')), { wrapper })
-      await waitFor(() => expect(main.result.current).toContain('token=1'))
+      const both = renderHook(
+        ({ look }: { look: boolean }) => {
+          const main = useAssetStream(streamPath('a', 'v9'))
+          useAssetStream(look ? streamPath('a', 'v9') : null)
+          return main
+        },
+        { wrapper: page(), initialProps: { look: false } },
+      )
+      await waitFor(() => expect(both.result.current).toContain('token=1'))
       clock.mockReturnValue(start + 13 * 60 * 60 * 1000)
-      renderHook(() => useAssetStream(streamPath('a', 'v9')), { wrapper })
-      await waitFor(() => expect(main.result.current).toContain('token=2'))
+      await act(async () => {
+        window.dispatchEvent(new Event('online')) // asked again, as an opening player does
+        both.rerender({ look: true })
+        await new Promise((r) => setTimeout(r, 50))
+      })
+      await waitFor(() => expect(both.result.current).toContain('token=2'))
     } finally {
       clock.mockRestore()
     }
