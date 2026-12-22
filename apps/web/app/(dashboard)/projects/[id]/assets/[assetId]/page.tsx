@@ -373,7 +373,16 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
   const fromParam = searchParams.get('from')
   const backFrom = fromParam && fromParam.startsWith('/') && !fromParam.startsWith('//') ? fromParam : null
   const compareOpen = Boolean(searchParams.get('compare'))
+  // Opened from this page, Compare is a page of its own in the history (fork),
+  // so Back (a two-finger swipe in the Mac app) closes it. It used to take the
+  // review page's place, and Back left for whatever came before.
+  const openedCompare = useRef(false)
   const closeCompare = useCallback(() => {
+    if (openedCompare.current) {
+      openedCompare.current = false
+      router.back()
+      return
+    }
     const p = new URLSearchParams(searchParams.toString())
     p.delete('compare'); p.delete('right'); p.delete('mode'); p.delete('offA'); p.delete('offB'); p.delete('offFor')
     router.replace(`${pathname}?${p.toString()}`, { scroll: false })
@@ -483,7 +492,8 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
     const p = new URLSearchParams(searchParams.toString())
     p.set('compare', prev.id)
     p.set('right', cur.id)
-    router.replace(`${pathname}?${p.toString()}`, { scroll: false })
+    openedCompare.current = true
+    router.push(`${pathname}?${p.toString()}`, { scroll: false })
   }
 
   // The team's verdicts on the version shown: one Review ▾ in the top bar
