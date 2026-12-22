@@ -200,6 +200,31 @@ describe('an address running out', () => {
     }
   })
 
+  it('one that never says: the server is asked, and its answer taken even when it is the same', async () => {
+    get.mockImplementation(async () => ({ url: 'https://nas.test/open/film.mp4' }))
+    const path = streamPath('f', 'v9')
+    const wrapper = page()
+    const first = renderHook(() => useAssetStream(path).url, { wrapper })
+    await waitFor(() => expect(first.result.current).toBe('https://nas.test/open/film.mp4'))
+    const second = renderHook(() => useAssetStream(path).url, { wrapper })
+    expect(second.result.current).toBeNull()
+    await waitFor(() => expect(second.result.current).toBe('https://nas.test/open/film.mp4'))
+    expect(get).toHaveBeenCalledTimes(2)
+  })
+
+  it('no answer from the server: the one left behind is tried', async () => {
+    get.mockImplementation(async () => plain())
+    const path = streamPath('f', 'v10')
+    const wrapper = page()
+    const first = renderHook(() => useAssetStream(path).url, { wrapper })
+    await waitFor(() => expect(first.result.current).toContain('n=1'))
+    get.mockImplementation(async () => {
+      throw new Error('offline')
+    })
+    const second = renderHook(() => useAssetStream(path).url, { wrapper })
+    await waitFor(() => expect(second.result.current).toContain('n=1'))
+  })
+
   it('a fault that is not the address is left alone; one that keeps failing is not asked for over and over', async () => {
     get.mockImplementation(async () => file())
     const good = player(streamPath('f', 'v7'))
