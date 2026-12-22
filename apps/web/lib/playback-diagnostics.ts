@@ -18,6 +18,9 @@
  * difference, and the raw times are there too.
  */
 
+import { canFollowFrames, cancelFrame, frameReports, requestFrame, type FrameCb } from '@/lib/video-frames'
+import { displayedFrame } from '@/lib/displayed-frame'
+
 export const PLAYBACK_DIAGNOSTICS = process.env.NEXT_PUBLIC_PLAYBACK_DIAGNOSTICS === '1'
 
 const MAX = 600
@@ -70,9 +73,6 @@ export function playbackDiagnosticsText(): string {
 
 // ── Per player ──────────────────────────────────────────────────────────────
 
-type FrameCb = (now: number, meta: { mediaTime: number }) => void
-type VF = HTMLVideoElement & { requestVideoFrameCallback?: (cb: FrameCb) => number; cancelVideoFrameCallback?: (h: number) => void }
-
 interface Watch {
   fps: number | null
   last: number | null // media time of the last frame presented
@@ -104,7 +104,6 @@ const f4 = (t: number) => t.toFixed(4)
  */
 export function watchPlayback(video: HTMLVideoElement, about: () => { engine: string; quality: string }): () => void {
   if (!PLAYBACK_DIAGNOSTICS) return () => {}
-  const v = video as VF
   const w: Watch = watches.get(video) ?? { fps: null, last: null, trace: null }
   watches.set(video, w)
   const id = idOf(video)
@@ -131,9 +130,9 @@ export function watchPlayback(video: HTMLVideoElement, about: () => { engine: st
       const late = bad && video.paused && video.dataset.engine === 'native'
       pdiag(`${late ? 'late rpt' : bad ? 'MISMATCH' : 'seek    '} asked frame ${want ?? '?'} (t ${f4(asked)})  presented frame ${got ?? '?'} (media ${f4(meta.mediaTime)})  time ${f4(video.currentTime)}  ${video.paused ? 'paused' : 'playing'} ${tag()}`)
     }
-    if (typeof v.requestVideoFrameCallback === 'function') handle = v.requestVideoFrameCallback(loop)
+    handle = requestFrame(video, loop)
   }
-  if (typeof v.requestVideoFrameCallback === 'function') handle = v.requestVideoFrameCallback(loop)
+  if (canFollowFrames(video)) handle = requestFrame(video, loop)
   else pdiag(`player ${id}: no requestVideoFrameCallback; presented frames can't be read`)
 
   const onSeeking = () => {
@@ -145,7 +144,13 @@ export function watchPlayback(video: HTMLVideoElement, about: () => { engine: st
   const opened = performance.now()
   let opening = true
   const step = (what: string) => pdiag(`open     ${what} at ${(performance.now() - opened).toFixed(0)} ms ${tag()}`)
-  const onData = () => opening && step(`first data (time ${f4(video.currentTime)})`)
+  const onData = () => {
+    if (!opening) return
+    step(`first data (time ${f4(video.currentTime)} = frame ${frame(video.currentTime, w.fps) ?? '?'})`)
+    // What the page itself fetched to open it (hls.js; Safari's own player loads outside the page and isn't listed).
+    const media = (performance.getEntriesByType('resource') as PerformanceResourceTiming[]).filter((e) => e.startTime >= opened - 5 && /\.m3u8|\.m4s|\.ts(\?|$)|init.*\.mp4/i.test(e.name))
+    for (const e of media.slice(0, 12)) pdiag(`  net    ${e.name.split('?')[0].split('/').slice(-2).join('/')}  from ${(e.startTime - opened).toFixed(0)} ms, took ${e.duration.toFixed(0)} ms, ${(e.transferSize / 1024).toFixed(0)} KB (0: cached or not told)`)
+  }
   const onSeeked = () => {
     awaiting = true
     if (opening) {
@@ -155,9 +160,24 @@ export function watchPlayback(video: HTMLVideoElement, about: () => { engine: st
   }
   const onPause = () => {
     const t = video.currentTime
-    pdiag(`pause    time ${f4(t)} = frame ${frame(t, w.fps) ?? '?'}  last presented frame ${w.last === null ? '?' : presented(w.last, w.fps) ?? '?'} ${tag()}`)
+    const r = frameReports(video)
+    const through = w.fps ? ((t * w.fps) % 1).toFixed(2) : '?'
+    pdiag(`pause    time ${f4(t)} = frame ${frame(t, w.fps) ?? '?'} (${through} through it)  last reported frame ${w.last === null ? 'none' : presented(w.last, w.fps) ?? '?'}  taken as on screen ${w.fps ? displayedFrame(video, w.fps) : '?'}  reports while playing ${r.reported - atPlay.reported}, asked afresh ${r.revived - atPlay.revived} ${tag()}`)
+    // A moment later: a report after the pause, and the settling seek if there was one.
+    setTimeout(() => {
+      if (stopped || !video.paused) return
+      const u = video.currentTime
+      pdiag(`settled  time ${f4(u)} = frame ${frame(u, w.fps) ?? '?'}  last reported frame ${w.last === null ? 'none' : presented(w.last, w.fps) ?? '?'}  ${u === t ? 'no seek' : 'moved into the frame'}`)
+    }, 300)
   }
-  const onPlay = () => pdiag(`play     time ${f4(video.currentTime)} = frame ${frame(video.currentTime, w.fps) ?? '?'} ${tag()}`)
+  let atPlay = { reported: 0, revived: 0 }
+  const onPlay = () => {
+    atPlay = frameReports(video)
+    w.last = null
+    pdiag(`play     time ${f4(video.currentTime)} = frame ${frame(video.currentTime, w.fps) ?? '?'} ${tag()}`)
+  }
+  // Each picture size as it comes: when the full-quality picture is there.
+  const onSize = () => pdiag(`picture  ${video.videoWidth}x${video.videoHeight} at ${(performance.now() - opened).toFixed(0)} ms after opening ${tag()}`)
   const onSrc = () => (opening ? step('length known') : pdiag(`load     ${tag()}`))
   video.addEventListener('seeking', onSeeking)
   video.addEventListener('seeked', onSeeked)
@@ -165,15 +185,17 @@ export function watchPlayback(video: HTMLVideoElement, about: () => { engine: st
   video.addEventListener('play', onPlay)
   video.addEventListener('loadedmetadata', onSrc)
   video.addEventListener('loadeddata', onData)
+  video.addEventListener('resize', onSize)
   return () => {
     stopped = true
-    if (handle !== null) v.cancelVideoFrameCallback?.(handle)
+    if (handle !== null) cancelFrame(video, handle)
     video.removeEventListener('seeking', onSeeking)
     video.removeEventListener('seeked', onSeeked)
     video.removeEventListener('pause', onPause)
     video.removeEventListener('play', onPlay)
     video.removeEventListener('loadedmetadata', onSrc)
     video.removeEventListener('loadeddata', onData)
+    video.removeEventListener('resize', onSize)
   }
 }
 
