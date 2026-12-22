@@ -96,11 +96,7 @@ export function attachFrameGuard(video: HTMLVideoElement, opts: FrameGuardOption
   let ownSeek: number | null = null // the time of the correction in flight
   let pending: { gen: number; t: number } | null = null
   let frameHandle: number | null = null
-
-  const cancelFrame = () => {
-    if (frameHandle !== null) v.cancelVideoFrameCallback?.(frameHandle)
-    frameHandle = null
-  }
+  let raf = 0
 
   const tryCorrect = () => {
     const p = pending
@@ -118,11 +114,6 @@ export function attachFrameGuard(video: HTMLVideoElement, opts: FrameGuardOption
     v.currentTime = ownSeek
   }
 
-  // What a seek presented, judged as soon as it's known. The frame can be
-  // presented just before `seeked` fires as well as after it, so the watch
-  // starts at `seeking`: a frame presented mid-seek is remembered and judged
-  // at `seeked`; one presented after it is judged as it comes.
-  let presented: number | null = null
   const judge = (mediaTime: number) => {
     const g = gen
     const t = target
@@ -142,27 +133,48 @@ export function attachFrameGuard(video: HTMLVideoElement, opts: FrameGuardOption
     }
     opts.onResult?.({ target: t, presented: mediaTime, wrong, corrected: correctedThisSeek, gaveUp })
   }
-  const watch = () => {
-    cancelFrame()
-    const g = gen
-    frameHandle = v.requestVideoFrameCallback!((_now, meta) => {
-      frameHandle = null
-      if (g !== gen) return
-      if (v.seeking) {
-        presented = meta.mediaTime
-        watch()
-        return
-      }
-      presented = null
+
+  // Every frame presented, all the time (it costs nothing while nothing is
+  // presented). A seek's frame can be presented before the `seeking` event
+  // is even dispatched (events are queued tasks), so a watch started there
+  // misses it; this one doesn't. `awaiting`: a finished seek whose frame
+  // hasn't been judged yet.
+  let last: number | null = null
+  let awaiting = false
+  let quiet = 0
+  let detached = false
+  const loop: FrameCallback = (_now, meta) => {
+    if (detached) return
+    last = meta.mediaTime
+    frameHandle = v.requestVideoFrameCallback!(loop)
+    // After the seek: the frame it presented.
+    if (awaiting && !v.seeking) {
+      awaiting = false
+      cancelAnimationFrame(raf)
       judge(meta.mediaTime)
-    })
+    }
+  }
+  frameHandle = v.requestVideoFrameCallback(loop)
+
+  // No new frame once a seek is done: it was presented before `seeked` (or
+  // the picture didn't change). Then what's on screen is judged, once the
+  // display has refreshed a few times without a new frame, so a frame that
+  // is merely about to be presented isn't taken for a wrong one.
+  const waitQuiet = () => {
+    if (!awaiting || v.seeking) return
+    if (++quiet < 4) {
+      raf = requestAnimationFrame(waitQuiet)
+      return
+    }
+    awaiting = false
+    if (last !== null) judge(last)
   }
 
   const onSeeking = () => {
-    presented = null
+    awaiting = false
+    cancelAnimationFrame(raf)
     if (ownSeek !== null && same(v.currentTime, ownSeek)) {
       ownSeek = null
-      watch()
       return
     }
     ownSeek = null
@@ -170,18 +182,14 @@ export function attachFrameGuard(video: HTMLVideoElement, opts: FrameGuardOption
     target = v.currentTime
     correctedThisSeek = false
     pending = null
-    watch()
   }
 
   const onSeeked = () => {
     if (v.seeking) return
-    // Presented while it was still seeking: that's the seek's frame.
-    if (presented !== null) {
-      const t = presented
-      presented = null
-      cancelFrame()
-      judge(t)
-    }
+    awaiting = true
+    quiet = 0
+    cancelAnimationFrame(raf)
+    raf = requestAnimationFrame(waitQuiet)
   }
 
   v.addEventListener('seeking', onSeeking)
@@ -190,10 +198,14 @@ export function attachFrameGuard(video: HTMLVideoElement, opts: FrameGuardOption
   return {
     stats,
     detach: () => {
+      detached = true
       v.removeEventListener('seeking', onSeeking)
       v.removeEventListener('seeked', onSeeked)
       unsubscribe()
-      cancelFrame()
+      if (frameHandle !== null) v.cancelVideoFrameCallback?.(frameHandle)
+      frameHandle = null
+      cancelAnimationFrame(raf)
+      awaiting = false
       pending = null
     },
   }

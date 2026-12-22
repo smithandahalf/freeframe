@@ -129,7 +129,11 @@ export const MarkPlayer = React.forwardRef<
   const seek = (t: number, play = false) => {
     const v = videoRef.current
     if (!v) return
-    v.currentTime = Math.max(0, Math.min(dur || t, t))
+    const to = Math.max(0, Math.min(dur || t, t))
+    // The same time again, paused or already on its way there (a
+    // double-click's two clicks, fork): nothing to do. Playing, the time has
+    // moved on, so it's a real seek back.
+    if (!(Math.abs(v.currentTime - to) < 1e-9 && (v.paused || v.seeking))) v.currentTime = to
     setNow(v.currentTime)
     if (play) void v.play().catch(() => {})
   }

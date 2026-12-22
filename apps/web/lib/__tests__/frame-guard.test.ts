@@ -54,6 +54,19 @@ function fakeVideo() {
   return v
 }
 
+// The display's refreshes, by hand.
+let rafs: (() => void)[] = []
+globalThis.requestAnimationFrame = ((cb: () => void) => rafs.push(cb)) as unknown as typeof requestAnimationFrame
+globalThis.cancelAnimationFrame = (() => {}) as typeof cancelAnimationFrame
+/** n display refreshes with no new frame. */
+function refresh(n = 5) {
+  for (let i = 0; i < n; i++) {
+    const due = rafs
+    rafs = []
+    for (const cb of due) cb()
+  }
+}
+
 function setup() {
   const v = fakeVideo()
   const buffered = new Set<() => void>()
@@ -166,12 +179,27 @@ describe('attachFrameGuard', () => {
     v.present = nextKeyframe
     v.currentTime = mid(46)
     v.finishSeekFrameFirst()
+    // Not judged until the display has refreshed with nothing newer coming.
+    expect(g.stats.checked).toBe(0)
+    refresh()
     expect(g.stats).toMatchObject({ checked: 1, wrong: 1 })
     v.present = (t) => Math.floor(t * 24) / 24
     arrive([0, 2])
     expect(v.seeks).toEqual([mid(46), mid(46) + REPRESENT_AFTER])
     v.finishSeekFrameFirst()
+    refresh()
     expect(g.stats).toMatchObject({ checked: 2, wrong: 1, corrected: 1, gaveUp: 0 })
+  })
+
+  it('a frame presented just after seeked is judged, not the one before', () => {
+    const { v, g } = setup()
+    v.ranges = [[0, 4]]
+    v.present = (t) => Math.floor(t * 24) / 24
+    v.currentTime = mid(10)
+    v.finishSeek()
+    expect(g.stats).toMatchObject({ checked: 1, wrong: 0 })
+    refresh()
+    expect(g.stats.checked).toBe(1)
   })
 
   it('stops listening when detached', () => {
