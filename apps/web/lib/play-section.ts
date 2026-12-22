@@ -61,13 +61,16 @@ export function playSection(
   const frames = typeof v.requestVideoFrameCallback === 'function'
   let ended = false
   let handle: number | null = null
-  let raf = 0
+  // The fallbacks' clock: half a frame. Timers, not animation frames: a page
+  // can stop rendering (seen in WebKit) while the video still plays.
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const half = Math.max(4, 500 * f)
   let playing = false
   const end = () => {
     ended = true
     if (handle !== null) v.cancelVideoFrameCallback?.(handle)
     handle = null
-    cancelAnimationFrame(raf)
+    clearTimeout(timer)
     v.removeEventListener('seeked', onSeeked)
     v.removeEventListener('pause', onPause)
     if (stop === end) stop = null
@@ -122,15 +125,15 @@ export function playSection(
       if (recent.length > span) recent.shift()
     }
     prev = shown
-    // Dropping frames now: allow one more, so a longer skip than the last
-    // ones still can't reach the next shot.
-    const worst = Math.max(1, ...recent)
-    const step = worst > 1 ? worst + 1 : 1
+    // One frame of margin, and more while frames are being dropped: it
+    // pauses a frame (or a skip) before the last and shows the last by a
+    // seek inside the shot, so a skip can't present the next shot's first.
+    const step = Math.max(1, ...recent)
     // On the last frame: stop here. Past it (frames dropped): back to it.
     if (shown >= lastFrame) return finish(shown === lastFrame)
     // The next presentation would skip past the last frame: stop now and
     // show the last frame, rather than let the next shot's be presented.
-    if (shown + step > lastFrame) return finish(false)
+    if (shown + step >= lastFrame) return finish(false)
     handle = v.requestVideoFrameCallback!(onFrame)
   }
   // The element's time, every animation frame: where presented frames can't
@@ -140,14 +143,14 @@ export function playSection(
   const tick = () => {
     if (ended) return
     if (frames && performance.now() - lastFrameAt < 3000 * f) {
-      raf = requestAnimationFrame(tick)
+      timer = setTimeout(tick, half)
       return
     }
     const shown = frameOf(v.currentTime)
     if (shown < 0 || shown > lastFrame + Math.ceil(0.75 / f)) return end()
     // One frame early: the element's time can run ahead of the picture.
     if (shown + 1 >= lastFrame) return finish(shown === lastFrame)
-    raf = requestAnimationFrame(tick)
+    timer = setTimeout(tick, half)
   }
 
   const go = () => {
@@ -156,7 +159,7 @@ export function playSection(
     v.removeEventListener('seeked', onSeeked)
     if (handle !== null) v.cancelVideoFrameCallback?.(handle)
     handle = null
-    cancelAnimationFrame(raf)
+    clearTimeout(timer)
     if (lastFrame === 0) {
       // A one-frame shot: it's on screen.
       finish(true)
@@ -166,7 +169,7 @@ export function playSection(
     void v.play().catch(() => end())
     lastFrameAt = performance.now()
     if (frames) handle = v.requestVideoFrameCallback!(onFrame)
-    raf = requestAnimationFrame(tick)
+    timer = setTimeout(tick, half)
   }
   // Paused by hand once it plays: leave it be.
   function onPause() {
@@ -208,7 +211,7 @@ export function playSection(
   const waitQuiet = () => {
     if (ended || playing || v.seeking) return
     if (++quiet < (exact || !seeked ? 4 : 30)) {
-      raf = requestAnimationFrame(waitQuiet)
+      timer = setTimeout(waitQuiet, half)
       return
     }
     // Still on another frame (hls.js; lib/frame-guard re-presents it, and
@@ -224,8 +227,8 @@ export function playSection(
     if (!exact) last = null
     if (!frames) return go()
     quiet = 0
-    cancelAnimationFrame(raf)
-    raf = requestAnimationFrame(waitQuiet)
+    clearTimeout(timer)
+    timer = setTimeout(waitQuiet, half)
   }
 
   if (!v.paused) v.pause()
@@ -239,6 +242,6 @@ export function playSection(
     // Already there and settled: what's on screen decides.
     seekDone = true
     quiet = 0
-    raf = requestAnimationFrame(waitQuiet)
+    timer = setTimeout(waitQuiet, half)
   }
 }
