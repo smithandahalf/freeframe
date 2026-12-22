@@ -62,11 +62,19 @@ def under(picture: list[dict], a: int, b: int, skip: set[str], order: dict[str, 
         return []
     edges = sorted({a, b, *(max(a, p["in"]) for p in pieces), *(min(b, p["out"]) for p in pieces)})
     out: list[tuple[int, int, dict]] = []
+    # One pass along the cut (fork), holding the clips that are on.
+    coming = sorted(range(len(pieces)), key=lambda i: pieces[i]["in"])
+    at = 0
+    live: list[int] = []
     for x, y in zip(edges, edges[1:]):
-        live = [p for p in pieces if p["in"] <= x < p["out"]]
+        live = [i for i in live if pieces[i]["out"] > x]
+        while at < len(coming) and pieces[coming[at]]["in"] <= x:
+            if pieces[coming[at]]["out"] > x:
+                live.append(coming[at])
+            at += 1
         if not live:
             continue
-        top = max(live, key=lambda p: order.get(p["track"], -1))
+        top = pieces[max(live, key=lambda i: (order.get(pieces[i]["track"], -1), -i))]
         if out and out[-1][2] is top and out[-1][1] == x:
             out[-1] = (out[-1][0], y, top)
         else:

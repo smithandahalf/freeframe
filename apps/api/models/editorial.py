@@ -21,6 +21,9 @@ except ImportError:
     from database import Base
 
 
+#: `deferred` below: the columns that hold a whole cut's clips, a megabyte or
+#: more a row, are read when something looks at them, not with every row
+#: (fork). Finding a stack's newest AAF read every cut's in full.
 class EditImport(Base):
     __tablename__ = "edit_imports"
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -40,17 +43,17 @@ class EditImport(Base):
     #: [{"name": "MX 01", "kind": "sound", "muted": false, "clips": 12, "music": true, "vfx": false}]
     tracks: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
     #: [{"track": "MX 01", "source": "…", "in": 86400, "out": 87600}]
-    uses: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    uses: Mapped[list] = mapped_column(JSONB, deferred=True, nullable=False, default=list)
     #: Picture clips with their sources (master clip, tape, source TC), for
     #: VFX pulls. Empty when the AAF had no picture tracks exported.
-    picture: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
+    picture: Mapped[list] = mapped_column(JSONB, deferred=True, nullable=False, default=list, server_default="[]")
     #: Opticals (fork, services/aaf_import EditData.opticals).
-    opticals: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
+    opticals: Mapped[list] = mapped_column(JSONB, deferred=True, nullable=False, default=list, server_default="[]")
     #: The AAF file itself, kept on the server (fork): for a turnover export
     #: that reuses its clips and effects. None for imports before it was kept.
     aaf_key: Mapped[Optional[str]] = mapped_column(String(1000), nullable=True)
     #: [{"track": "VFX ID", "text": "DDD_001_010", "in": …, "out": …}]
-    shots: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    shots: Mapped[list] = mapped_column(JSONB, deferred=True, nullable=False, default=list)
     #: VFX labels hidden one by one in this cut (fork), by where they start
     #: (record in, frames); other places the same shot is cut in stay.
     hidden_shots: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
@@ -87,12 +90,12 @@ class EditImportSnapshot(Base):
     start_frame: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     reels: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
     tracks: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
-    uses: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
-    shots: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    uses: Mapped[list] = mapped_column(JSONB, deferred=True, nullable=False, default=list)
+    shots: Mapped[list] = mapped_column(JSONB, deferred=True, nullable=False, default=list)
     #: The picture clips, as edit_imports.picture: for the picture change list.
-    picture: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
+    picture: Mapped[list] = mapped_column(JSONB, deferred=True, nullable=False, default=list, server_default="[]")
     #: Opticals, as edit_imports.opticals (fork).
-    opticals: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
+    opticals: Mapped[list] = mapped_column(JSONB, deferred=True, nullable=False, default=list, server_default="[]")
     #: The AAF file itself, as edit_imports.aaf_key (fork).
     aaf_key: Mapped[Optional[str]] = mapped_column(String(1000), nullable=True)
     #: Frames this cut's picture runs late against its AAF (fork): each cut
@@ -117,7 +120,7 @@ class EditImportSnapshot(Base):
     #: The picture edit from another cut to this one, worked out once (fork):
     #: {other cut's id: {"stamp": both cuts' import times, "sync": [[new in,
     #: new out, old frame at new in]] or null}}.
-    picture_edits: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict, server_default="{}")
+    picture_edits: Mapped[dict] = mapped_column(JSONB, deferred=True, nullable=False, default=dict, server_default="{}")
 
 
 class MusicSource(Base):
