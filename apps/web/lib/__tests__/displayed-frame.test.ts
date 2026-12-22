@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { displayedFrame, displayedTime, timeMatchesPicture, trackDisplayedFrame } from '@/lib/displayed-frame'
 
+Object.defineProperty(window.navigator, 'userAgent', {
+  configurable: true,
+  // Reports are what decides where the browser gives them as frames are presented.
+  get: () => 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36',
+})
+
 /** A video element with presented frames by hand (element-clock media times, as hls.js gives). */
 function fakeVideo() {
   const listeners: Record<string, Set<() => void>> = {}

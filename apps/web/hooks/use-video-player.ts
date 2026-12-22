@@ -10,6 +10,7 @@ import { type MasterVariant, lastNativeHeight, noteNativeHeight, openingMaster, 
 import { playbackEngine, usesNativeHls } from '@/lib/playback-engine'
 import { watchPlayback } from '@/lib/playback-diagnostics'
 import { displayedTime, timeMatchesPicture, trackDisplayedFrame } from '@/lib/displayed-frame'
+import { cancelPause, isPausing, pausePicture, playPicture, setPictureRate } from '@/lib/pause-picture'
 import { canFollowFrames, cancelFrame, requestFrame } from '@/lib/video-frames'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -93,6 +94,7 @@ export function useVideoPlayer(
   useEffect(() => {
     startAtRef.current = options?.startAt ?? null
     fpsRef.current = options?.fps && options.fps > 0 ? options.fps : null
+    setPictureRate(videoRef.current, fpsRef.current)
   })
   const videoRef = useRef<HTMLVideoElement>(null)
   const hlsRef = useRef<Hls | null>(null)
@@ -482,8 +484,10 @@ export function useVideoPlayer(
     // seek itself included: by then it's settled).
     const endSettle = () => {
       afterPause = false
+      cancelPause(video)
       cancelAnimationFrame(settleRaf)
     }
+    setPictureRate(video, fpsRef.current)
     video.addEventListener('seeking', endSettle)
     video.addEventListener('play', endSettle)
     // A frame presented just after the pause (Safari shows one more): that's
@@ -634,6 +638,7 @@ export function useVideoPlayer(
       disposeNative?.()
       stopDiag()
       releaseDisplayed()
+      cancelPause(video)
       cancelAnimationFrame(settleRaf)
       video.removeEventListener('seeking', endSettle)
       video.removeEventListener('play', endSettle)
@@ -649,14 +654,14 @@ export function useVideoPlayer(
   // ─── Controls ───────────────────────────────────────────────────────────────
 
   const play = useCallback(() => {
-    videoRef.current?.play().catch(() => {
+    if (videoRef.current) playPicture(videoRef.current).catch(() => {
       // Autoplay may be blocked; ignore
     })
   }, [])
 
   const pause = useCallback(() => {
     cancelPlayRetry()
-    videoRef.current?.pause()
+    if (videoRef.current) pausePicture(videoRef.current)
   }, [cancelPlayRetry])
 
   const togglePlay = useCallback(() => {
@@ -665,9 +670,9 @@ export function useVideoPlayer(
     // Every toggle supersedes the previous one: never two listeners, and a
     // toggle to pause takes the retry with it.
     cancelPlayRetry()
-    if (video.paused) {
+    if (video.paused || isPausing(video)) {
       const intent = playIntentRef.current
-      video.play().catch(() => {
+      playPicture(video).catch(() => {
         // Paused, re-toggled, or moved to another source while play() was
         // still pending: this rejection is not a first tap that needs a retry.
         if (intent !== playIntentRef.current) return
@@ -683,7 +688,7 @@ export function useVideoPlayer(
         hlsRef.current?.startLoad()
       })
     } else {
-      video.pause()
+      pausePicture(video)
     }
   }, [cancelPlayRetry])
 

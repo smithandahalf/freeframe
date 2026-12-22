@@ -1,5 +1,6 @@
 import { canFollowFrames, cancelFrame, requestFrame, type FrameCb } from '@/lib/video-frames'
 import { frameClock } from '@/lib/frame-time'
+import { measureRefresh, pauseMode, screenRefresh } from '@/lib/pause-picture'
 import { frameAt, frameMiddle, rateOr, type Rate } from '@/lib/frame-rate'
 
 /**
@@ -12,16 +13,17 @@ import { frameAt, frameMiddle, rateOr, type Rate } from '@/lib/frame-rate'
  * stops between presented frames, or one more frame is presented after it).
  * The picture is what the person saw, so it decides.
  *
- * While it plays, and as it pauses, the picture is the last frame presented:
- * its media time (requestVideoFrameCallback), on the element's clock
- * (lib/frame-time takes off Safari's stream offset). After a seek on a paused
- * player, it's the frame the seek asked for, and reports made then are not
- * believed: Safari's own player can report the frame before it, late, or
- * nothing at all, while the right frame is on screen (checked pixel by pixel
- * on the Mac Studio), and hls.js can present a later frame first, which
- * lib/frame-guard puts right. A report far from the element's own time is old
- * (Safari can stop reporting altogether): then, and where frames can't be
- * followed at all, the element's time is used, as before.
+ * Where the browser reports each frame as it's presented (Chrome, Firefox:
+ * requestVideoFrameCallback), the last one reported decides, on the element's
+ * clock (lib/frame-time). After a seek on a paused player it's the frame the
+ * seek asked for, and reports made then are not believed: hls.js can present
+ * a later frame first, which lib/frame-guard puts right. A report far from
+ * the element's own time is old, and the time is used.
+ *
+ * Safari's reports can't be used for this: they come a frame late, or not at
+ * all, while another frame is on screen. There the pause itself is made at a
+ * moment when the time and the picture are the same frame
+ * (lib/pause-picture), and the time decides.
  *
  * It's read synchronously, so a comment begun the instant after pausing
  * already gets the frame on screen, before anything asynchronous happens.
@@ -45,6 +47,7 @@ const tracks = new WeakMap<HTMLVideoElement, Track>()
 export function trackDisplayedFrame(video: HTMLVideoElement, onChange?: () => void): () => void {
   let t = tracks.get(video)
   if (!t) {
+    measureRefresh()
     // Made at the first report: only then is it known what's playing
     // (Safari's own player reports the stream's clock, not the element's).
     let clock: ((t: number) => number) | null = null
@@ -115,27 +118,18 @@ const NEAR = 4
 /** The frame on screen, as a frame index at the version's rate. */
 export function displayedFrame(video: HTMLVideoElement, fps: number | Rate | null | undefined): number {
   const r = rateOr(fps)
-  const p = tracks.get(video)?.presented
+  const mode = pauseMode()
+  // Safari's reports run a frame behind its screen as often as not (measured
+  // on a Mac Studio, by pixels), and a pause there is made where its time is
+  // right (lib/pause-picture): the time is the picture.
+  const p = mode === 'reported' ? tracks.get(video)?.presented : null
   // A presented frame's media time is its start (engines round it: Chrome to
   // the microsecond, a hair early), so the nearest frame; a time is in the
   // frame it falls in (lib/frame-rate).
   if (p !== null && p !== undefined && !video.seeking && Math.abs(p - video.currentTime) * r.num <= NEAR * r.den) return Math.max(0, Math.round((p * r.num) / r.den))
-  return frameAt(video.currentTime + (aheadOfTime(video) ? AHEAD : 0), r)
-}
-
-/**
- * How far the picture runs ahead of the time in Safari's own player: one
- * refresh of a 60 Hz display. It hands the screen its next picture before
- * that picture's time comes, so a pause in the last moments of a frame leaves
- * the next one showing (seen on the Mac Studio at 24 fps: paused 0.82 and
- * 0.97 through a frame, the next was on screen; at 0.16 and 0.40 it wasn't).
- * Only for a pause from playing whose frames weren't reported; a time a seek
- * put there is exact, and nothing stored is ever moved by it.
- */
-const AHEAD = 1 / 60
-
-function aheadOfTime(video: HTMLVideoElement): boolean {
-  return video.paused && !video.seeking && video.dataset?.engine === 'native' && !!tracks.get(video)?.played
+  // Tried in preview builds only: the next frame, when it may be up already.
+  const ahead = mode === 'forward' && video.paused && !video.seeking && !!tracks.get(video)?.played ? screenRefresh() : 0
+  return frameAt(video.currentTime + ahead, r)
 }
 
 /** The middle of the frame on screen, in seconds: where the players aim at a frame. */
