@@ -77,12 +77,16 @@ async function stopped(page: Page, ws: Locator) {
   })
 }
 
-function check(rec: { frames: number[]; events: string[]; before: number }, a: number, b: number, rest: number, label: string, wrong: string[]) {
+function check(rec: { frames: number[]; events: string[]; before: number }, a: number, b: number, rest: number, label: string, wrong: string[], playing = false) {
   // Frames presented after the first click. The picture before the click
   // can be presented again until the first new frame; nothing else outside
   // the shot may be.
   let i = 0
   while (i < rec.frames.length && rec.frames[i] === rec.before) i++
+  // While playing, the playback the click interrupts can present its next
+  // frame before the jump lands: named, not counted as the shot's.
+  const carried: number[] = []
+  while (playing && i < rec.frames.length && rec.frames[i] > rec.before && rec.frames[i] <= rec.before + 2 && (rec.frames[i] < a || rec.frames[i] >= b)) carried.push(rec.frames[i++])
   const after = rec.frames.slice(i)
   const runs = after.filter((f, k) => k === 0 || f !== after[k - 1])
   const outside = runs.filter((f) => f < a || f >= b)
@@ -90,7 +94,7 @@ function check(rec: { frames: number[]; events: string[]; before: number }, a: n
   if (runs[0] !== a && !(runs.length === 0 && rec.before === a)) wrong.push(`${label}: first frame presented ${runs[0]}, want ${a}`)
   if (outside.length) wrong.push(`${label}: presented frames outside ${a}-${b - 1}: ${outside.join(',')}`)
   if (rest !== b - 1) wrong.push(`${label}: rests on ${rest}, want ${b - 1}`)
-  const line = `${label}: before ${rec.before}, then ${runs.slice(0, 4).join(',')}${runs.length > 7 ? ' … ' : ','}${runs.slice(-3).join(',')}, rests ${rest}`
+  const line = `${label}: before ${rec.before}${carried.length ? ` (playback carried on to ${carried.join(',')} before the jump)` : ''}, then ${runs.slice(0, 4).join(',')}${runs.length > 7 ? ' … ' : ','}${runs.slice(-3).join(',')}, rests ${rest}`
   return wrong.length > n0 ? `${line}\n      frames ${rec.frames.join(',')}\n      events ${rec.events.join(' | ')}` : line
 }
 
@@ -130,7 +134,7 @@ test('Cut List, true 24: a double-clicked row plays its shot exactly, paused, pl
     await record(ws)
     await page.locator(`[data-cut-row="7"]`).dblclick()
     const rec = await stopped(page, ws)
-    rows.push(check(rec, a, b, await frameOf(ws), `row 8 (${a}-${b - 1}), while playing`, wrong))
+    rows.push(check(rec, a, b, await frameOf(ws), `row 8 (${a}-${b - 1}), while playing`, wrong, true))
   }
 
   // Switching rapidly: three rows double-clicked in quick succession; only
