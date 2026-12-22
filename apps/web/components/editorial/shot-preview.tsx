@@ -527,14 +527,10 @@ export function ShotPreview({
   }
 
   // On to another shot: nothing planned for this one happens after the press.
-  const goPrev = onPrev && (() => {
+  const moveOn = (to?: () => void) => {
     interrupt()
-    onPrev()
-  })
-  const goNext = onNext && (() => {
-    interrupt()
-    onNext()
-  })
+    to?.()
+  }
 
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === ' ' || e.key === 'k' || e.key === 'K') {
@@ -557,12 +553,12 @@ export function ShotPreview({
       e.preventDefault()
       jumpTo('last')
     }
-    else if (e.key === 'ArrowUp' && goPrev) {
+    else if (e.key === 'ArrowUp' && onPrev) {
       e.preventDefault()
-      goPrev()
-    } else if (e.key === 'ArrowDown' && goNext) {
+      moveOn(onPrev)
+    } else if (e.key === 'ArrowDown' && onNext) {
       e.preventDefault()
-      goNext()
+      moveOn(onNext)
     } else if (e.key === 'ArrowLeft') {
       e.preventDefault()
       stepFrame(-1)
@@ -761,7 +757,7 @@ export function ShotPreview({
           })()}
           {/* No focus boxes on these: the keys drive the player, not the buttons. */}
           <div className="flex flex-wrap items-center gap-1 px-3 py-2 [&_button]:outline-none [&_button:focus-visible]:outline-none">
-            <button type="button" className={iconBtn} onClick={goPrev} disabled={!goPrev} title="Previous shot (↑)">
+            <button type="button" className={iconBtn} onClick={() => moveOn(onPrev)} disabled={!onPrev} title="Previous shot (↑)">
               <ChevronLeft className="h-4 w-4" />
             </button>
             <button type="button" className={iconBtn} onClick={toggle} title="Play / pause (Space, K, or click the picture)">
@@ -785,7 +781,7 @@ export function ShotPreview({
             >
               <Repeat className="h-4 w-4" />
             </button>
-            <button type="button" className={iconBtn} onClick={goNext} disabled={!goNext} title="Next shot (↓)">
+            <button type="button" className={iconBtn} onClick={() => moveOn(onNext)} disabled={!onNext} title="Next shot (↓)">
               <ChevronRight className="h-4 w-4" />
             </button>
             <button
