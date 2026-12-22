@@ -119,6 +119,29 @@ async function seekTo(page: Page, r: Rate, f: number, pane = 0) {
   return settle(page, f, pane)
 }
 
+/**
+ * The frame on the actual screen: a screenshot of the player, read the same
+ * way. A canvas gets the frame Safari last reported, which on a paused seek
+ * can be one behind the one on screen (seen on a Mac, compared by pixels).
+ */
+async function onScreen(page: Page, pane = 0): Promise<number> {
+  const png = (await page.locator(`[data-testid="video-${pane}"]`).screenshot()).toString('base64')
+  return page.evaluate(async (b64) => {
+    const img = new Image()
+    img.src = `data:image/png;base64,${b64}`
+    await img.decode()
+    const c = document.createElement('canvas')
+    c.width = 384
+    c.height = 64
+    const g = c.getContext('2d')!
+    g.drawImage(img, 0, 0, 384, 64)
+    const px = g.getImageData(0, 24, 384, 1).data
+    let n = 0
+    for (let b = 0; b < 12; b++) if (px[Math.floor(((b + 0.5) * 384) / 12) * 4] > 128) n |= 1 << b
+    return n
+  }, png)
+}
+
 /** The frame guard's last few checks (hls.js only), for a wrong seek's report. */
 const guardLog = (page: Page) =>
   page.evaluate(() => {
@@ -535,9 +558,10 @@ for (const key of ['24', '23976', '25']) {
  * requestVideoFrameCallback), then the frame it rests on.
  */
 async function playShot(page: Page, r: Rate, a: number, b: number, opts: { clicks?: boolean; hiccupAt?: number } = {}) {
-  return page.evaluate(
+  const before = await onScreen(page)
+  const got = await page.evaluate(
     ({ a, b, num, den, clicks, hiccupAt }) =>
-      new Promise<{ frames: number[]; rest: number; restMs: number; restTime: number; paused: boolean; events: string[] }>((resolve) => {
+      new Promise<{ frames: number[]; restTime: number; paused: boolean; events: string[] }>((resolve) => {
         const v = document.querySelector<HTMLVideoElement>('[data-testid="video-0"]')!
         const events: string[] = []
         const t0 = performance.now()
@@ -558,9 +582,6 @@ async function playShot(page: Page, r: Rate, a: number, b: number, opts: { click
         }
         type VF = HTMLVideoElement & { requestVideoFrameCallback: (cb: () => void) => number }
         const frames: number[] = []
-        // The picture before the clicks: it may be presented again until
-        // the first new frame (not a frame of the shot's, nor a flash).
-        const before = read()
         let done = false
         const onFrame = () => {
           if (done) return
@@ -594,29 +615,11 @@ async function playShot(page: Page, r: Rate, a: number, b: number, opts: { click
         const wait = () => {
           const settled = v.paused && !v.seeking && performance.now() - started > 300
           if (settled || performance.now() - started > 15000) {
-            // The picture it rests on, as every seek here is read: once it
-            // shows the last frame, or 2 s on, whatever it shows (Safari can
-            // draw a paused seek a little after `seeked`). Nothing is seeked
-            // here, and every picture seen on the way is kept in `frames`, so
-            // a flash of a neighbouring shot still fails. The wait is logged.
-            const from = performance.now()
-            const rest = () => {
-              const n = read()
-              if (n !== frames[frames.length - 1]) frames.push(n)
-              if (n !== b - 1 && performance.now() - from < 2000) {
-                setTimeout(rest, 16)
-                return
-              }
-              const restMs = performance.now() - from
-              setTimeout(() => {
-                done = true
-                for (const k of kinds) v.removeEventListener(k, note)
-                let i = 0
-                while (i < frames.length && frames[i] === before && before !== a) i++
-                resolve({ frames: frames.slice(i), rest: read(), restMs, restTime: v.currentTime, paused: v.paused, events })
-              }, 250)
-            }
-            rest()
+            setTimeout(() => {
+              done = true
+              for (const k of kinds) v.removeEventListener(k, note)
+              resolve({ frames, restTime: v.currentTime, paused: v.paused, events })
+            }, 250)
             return
           }
           requestAnimationFrame(wait)
@@ -625,9 +628,20 @@ async function playShot(page: Page, r: Rate, a: number, b: number, opts: { click
       }),
     { a, b, num: r.num, den: r.den, clicks: !!opts.clicks, hiccupAt: opts.hiccupAt },
   )
+  const rest = await onScreen(page)
+  // The picture from before the clicks can be reported again until the
+  // shot's first: not a frame of the shot's, nor a flash of another.
+  let i = 0
+  // (A canvas can read it one frame behind the screen; never skipped where
+  // that would be the frame just before the shot, the flash being tested for.)
+  const old = (f: number) => (f === before || f === before - 1) && f !== a && f !== a - 1
+  while (i < got.frames.length && old(got.frames[i])) i++
+  const frames = got.frames.slice(i)
+  // A one-frame shot can have nothing newly reported: what's on screen is its frame.
+  return { ...got, frames: frames.length ? frames : [rest], rest }
 }
 
-function checkShot(r: Rate, a: number, b: number, got: { frames: number[]; rest: number; restMs: number; restTime: number; paused: boolean; events: string[] }, wrong: string[], label: string) {
+function checkShot(r: Rate, a: number, b: number, got: { frames: number[]; rest: number; restTime: number; paused: boolean; events: string[] }, wrong: string[], label: string) {
   const before = wrong.length
   const seen = got.frames.filter((f, i) => i === 0 || f !== got.frames[i - 1])
   const outside = seen.filter((f) => f < a || f >= b)
@@ -636,7 +650,7 @@ function checkShot(r: Rate, a: number, b: number, got: { frames: number[]; rest:
   if (got.rest !== b - 1) wrong.push(`${label}: rests on ${got.rest}, want ${b - 1}`)
   if (Math.floor((got.restTime * r.num) / r.den + 1e-6) !== b - 1) wrong.push(`${label}: rests at time ${got.restTime.toFixed(4)}, not in frame ${b - 1}`)
   if (!got.paused) wrong.push(`${label}: still playing`)
-  const line = `${label}: ${seen.slice(0, 4).join(',')}${seen.length > 8 ? ' … ' : ','}${seen.slice(-3).join(',')} rest ${got.rest} (after ${got.restMs.toFixed(0)} ms)`
+  const line = `${label}: ${seen.slice(0, 4).join(',')}${seen.length > 8 ? ' … ' : ','}${seen.slice(-3).join(',')} rest ${got.rest}`
   // When it's wrong, everything: each frame presented and the element's events.
   return wrong.length > before ? `${line}\n      frames ${got.frames.join(',')}\n      events ${got.events.join(' | ')}` : line
 }
