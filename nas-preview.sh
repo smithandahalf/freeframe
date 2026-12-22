@@ -56,10 +56,13 @@ fi
 
 say "Fetching $BRANCH (production's checkout stays as it is)"
 git fetch origin "$BRANCH"
+# By its id: FETCH_HEAD belongs to this folder, and the preview's own folder
+# has none (a second run failed on it).
+NEW="$(git rev-parse FETCH_HEAD)"
 if [ -d "$WT" ]; then
-  git -C "$WT" checkout --quiet --force --detach FETCH_HEAD
+  git -C "$WT" checkout --quiet --force --detach "$NEW"
 else
-  git worktree add --quiet --detach "$WT" FETCH_HEAD
+  git worktree add --quiet --detach "$WT" "$NEW"
 fi
 SHA="$(git -C "$WT" rev-parse --short HEAD)"
 say "Preview code: $BRANCH at $SHA"
