@@ -32,6 +32,7 @@ import { usePageTitle } from '@/hooks/use-page-title'
 import { SHARE_ASSETS_PAGE_SIZE } from '@/lib/share-page'
 import { Avatar } from '@/components/shared/avatar'
 import { CommentBody } from '@/lib/linkify'
+import { usesNativeHls } from '@/lib/playback-engine'
 import type {
   SharePermission,
   ShareLinkAppearance,
@@ -553,15 +554,19 @@ function HlsVideo({ src, className }: { src: string; className?: string }) {
     const video = videoRef.current
     if (!video || !src) return
 
+    let cancelled = false
+    let destroy: (() => void) | undefined
     if (src.includes('.m3u8')) {
-      // HLS stream — use HLS.js
+      // HLS stream: hls.js, except Safari and the Mac app (fork, #386), where
+      // Safari's own HLS shows the frame a seek asks for.
       import('hls.js').then(({ default: Hls }) => {
-        if (Hls.isSupported()) {
+        if (cancelled) return
+        if (Hls.isSupported() && !usesNativeHls(video, false)) {
           const hls = new Hls()
           hls.loadSource(src)
           hls.attachMedia(video)
           hls.on(Hls.Events.MANIFEST_PARSED, () => video.play().catch(() => {}))
-          return () => hls.destroy()
+          destroy = () => hls.destroy()
         } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
           video.src = src
           video.play().catch(() => {})
@@ -570,6 +575,10 @@ function HlsVideo({ src, className }: { src: string; className?: string }) {
     } else {
       video.src = src
       video.play().catch(() => {})
+    }
+    return () => {
+      cancelled = true
+      destroy?.()
     }
   }, [src])
 

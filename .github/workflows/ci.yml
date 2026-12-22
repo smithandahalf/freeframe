@@ -333,7 +333,7 @@ jobs:
                 apps/web/components/editorial/mark-player.tsx | apps/web/components/editorial/twin-player.tsx | \
                 apps/web/components/editorial/shot-preview.tsx | apps/web/components/editorial/cut-timeline.tsx | \
                 apps/web/components/editorial/change-map.tsx | apps/web/lib/shuttle.ts | apps/web/lib/play-heads.ts | \
-                apps/web/lib/gang.ts | apps/web/lib/hls* | apps/web/lib/playhead* | apps/web/hooks/use-playhead* | apps/web/stores/review-store* | apps/web/app/harness/*/* | \
+                apps/web/lib/gang.ts | apps/web/lib/hls* | apps/web/lib/frame-guard* | apps/web/lib/playback-engine* | apps/web/lib/frame-time* | apps/web/lib/playhead* | apps/web/lib/frame-rate* | apps/web/lib/use-display-time* | apps/web/lib/utils.ts | apps/web/hooks/use-playhead* | apps/web/stores/review-store* | apps/web/app/harness/*/* | \
                 e2e/players/* | e2e/playwright.players.config.ts | e2e/package.json | apps/web/package.json | \
                 apps/web/next.config.js | apps/web/proxy.ts | pnpm-lock.yaml | apps/web/pnpm-lock.yaml | .github/workflows/ci.yml)
                   echo "  $f (players)"
@@ -352,7 +352,7 @@ jobs:
     # Intel: GitHub's Apple-silicon Macs are often short of capacity, and a
     # job waiting for one is cancelled unrun. Safari's engine is the same.
     runs-on: macos-15-intel
-    timeout-minutes: 30
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v7
 
@@ -370,7 +370,7 @@ jobs:
       - name: The test video
         run: |
           mkdir -p apps/web/public/harness
-          cp e2e/players/fixtures/* apps/web/public/harness/
+          cp -R e2e/players/fixtures/* apps/web/public/harness/
 
       - name: Build the app with the harness
         working-directory: apps/web
@@ -395,6 +395,17 @@ jobs:
           pnpm exec playwright install webkit chromium
           pnpm exec playwright test -c playwright.players.config.ts
 
+      # The same frame-accuracy checks on the previous playback path (fork,
+      # #386), for the before/after figures in the log (PLAYBACK lines). Its
+      # failures are the bug the current path fixes, so they don't fail CI.
+      - name: Frame accuracy on the previous path (measurements only)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        working-directory: e2e
+        env:
+          PLAYBACK_ENGINE: previous
+        run: pnpm exec playwright test -c playwright.players.config.ts frame-accuracy --retries=0
+
       - name: Keep the traces
         if: failure()
         uses: actions/upload-artifact@v4
@@ -407,6 +418,126 @@ jobs:
   # off and on, microphone-only joins and watching without cameras, checked
   # by the real connections' byte counters in Chrome with a fake camera.
   # Runs when a change touches the Live Room or what it's built on.
+  review-ui-changes:
+    name: Review Interface Gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      run: ${{ steps.gate.outputs.run }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Does this change touch the review interface?
+        id: gate
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          run=false
+          if [ -z "$BASE" ] || [ "$BASE" = 0000000000000000000000000000000000000000 ] || ! files=$(git diff --name-only "$BASE" HEAD); then
+            echo "::warning::Could not list the changed files (${BASE:-none}), so the Safari check runs."
+            run=true
+          else
+            while IFS= read -r f; do
+              [ -n "$f" ] || continue
+              case $f in
+                apps/web/components/review/* | apps/web/components/editorial/* | apps/web/components/shared/item-menu* | \
+                apps/web/lib/review-* | apps/web/lib/panel-* | apps/web/lib/playhead* | apps/web/lib/edit-history* | \
+                apps/web/app/\(dashboard\)/* | apps/web/app/globals.css | apps/web/stores/review-store* | \
+                e2e/review/* | e2e/playwright.review.config.ts | e2e/players/fixtures/* | e2e/package.json | \
+                apps/web/package.json | apps/web/proxy.ts | pnpm-lock.yaml | apps/web/pnpm-lock.yaml | .github/workflows/ci.yml)
+                  echo "  $f (review interface)"
+                  run=true
+                  ;;
+              esac
+            done <<<"$files"
+          fi
+          echo "Safari players check: $run"
+          echo "run=$run" >>"$GITHUB_OUTPUT"
+
+
+  review-ui:
+    name: Review Interface (Chromium, WebKit)
+    needs: review-ui-changes
+    if: needs.review-ui-changes.outputs.run == 'true'
+    # Intel: GitHub's Apple-silicon Macs are often short of capacity, and a
+    # job waiting for one is cancelled unrun. Safari's engine is the same.
+    runs-on: macos-15-intel
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+
+      # The test video (fMP4 HLS, no B-frames, like the server's) is kept in
+      # the repo (fork): Homebrew builds ffmpeg from source on Intel Macs,
+      # which takes longer than the whole test.
+      - name: The test video
+        run: |
+          mkdir -p apps/web/public/harness
+          cp -R e2e/players/fixtures/* apps/web/public/harness/
+
+      - name: Build the app with the harness
+        working-directory: apps/web
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+        env:
+          NEXT_PUBLIC_API_URL: http://localhost:8000
+          NEXT_PUBLIC_PLAYER_HARNESS: "1"
+
+      - name: Start it
+        working-directory: apps/web
+        run: |
+          (pnpm start -p 3000 > "$RUNNER_TEMP/next.log" 2>&1 &)
+          for _ in $(seq 1 60); do [ "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/harness/players)" = 200 ] && exit 0; sleep 2; done
+          cat "$RUNNER_TEMP/next.log"; exit 1
+
+      - name: Round trips and screenshots, Chromium and WebKit
+        working-directory: e2e
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install webkit chromium
+          pnpm exec playwright test -c playwright.review.config.ts
+
+      - name: Screenshots, Chromium
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: review-screens-chromium
+          path: e2e/review-shots/chromium
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Screenshots, WebKit
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: review-screens-webkit
+          path: e2e/review-shots/webkit
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Keep the traces
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: review-ui-traces
+          path: e2e/test-results
+          retention-days: 7
+
   live-room-changes:
     name: Live Room Gate
     runs-on: ubuntu-24.04

@@ -8,7 +8,7 @@ import { defineConfig, devices } from '@playwright/test'
 export default defineConfig({
   testDir: './players',
   workers: 1,
-  retries: 1,
+  retries: process.env.SEEKS_NO_RETRY ? 0 : 1,
   timeout: 60_000,
   expect: { timeout: 15_000 },
   reporter: [['list']],
@@ -20,6 +20,6 @@ export default defineConfig({
   projects: [
     { name: 'webkit', use: { ...devices['Desktop Safari'] } },
     // Chrome too (fork): the universal playhead's frame accuracy in both engines.
-    { name: 'chromium', use: { ...devices['Desktop Chrome'] }, testMatch: /(playhead|panel-keys)\.spec\.ts/ },
+    { name: 'chromium', use: { ...devices['Desktop Chrome'] }, testMatch: /(playhead|panel-keys|rates|frame-accuracy)\.spec\.ts/ },
   ],
 })

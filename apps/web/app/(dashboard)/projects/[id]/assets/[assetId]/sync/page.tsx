@@ -9,6 +9,7 @@
  * picture cuts there; the quick look (⤢) shows the frames either side and
  * nudges the sync a frame either way for every tracker.
  */
+import { clockNote, recordClock as placeCut } from '@/lib/record-clock'
 import { CutPicker, OlderCutBanner } from '@/components/editorial/cut-history'
 import { followingPlayhead } from '@/lib/playhead'
 import { BackToPlayhead } from '@/components/editorial/back-to-playhead'
@@ -40,7 +41,8 @@ import { shotAt } from '@/lib/shot-at'
 import { useClipInfo } from '@/lib/clip-info'
 import { ShotPreview } from '@/components/editorial/shot-preview'
 import { ImportAafButton } from '@/components/editorial/edit-import-controls'
-import { frameToSeconds, reelTimecode, timecode } from '@/lib/cue-sheet'
+import { frameToSeconds, recordClock, recordFrameAt, reelTimecode, timecode } from '@/lib/cue-sheet'
+import { FALLBACK_FPS } from '@/lib/frame-rate'
 import { shotSeconds, useSourceBase, useVfx, type VfxList } from '@/lib/vfx'
 import { originOf, type ZoomOrigin } from '@/lib/zoom-origin'
 import { cn } from '@/lib/utils'
@@ -117,7 +119,9 @@ function CutListView({ projectId, assetId, switcher }: { projectId: string; asse
       ? imp.version_id
       : asset?.latest_version?.id
   const sourceBase = useSourceBase(mediaAsset, mediaVersion, imp)
-  const fps = imp?.fps || 24
+  // The AAF's frames at the picture's exact rate (fork): 23.976 where the
+  // AAF says "24"; true 24 stays 24.
+  const fps = imp ? recordClock(imp, sourceBase).rate : FALLBACK_FPS
   const [shown, setShown] = React.useState(PAGE)
   const [current, setCurrent] = React.useState<number | null>(null)
   // The tools above the list, folded away on a phone (fork).
@@ -135,7 +139,9 @@ function CutListView({ projectId, assetId, switcher }: { projectId: string; asse
   const offset = imp?.frame_offset ?? 0
 
   const names = imp?.cut_clips ?? []
-  const startFrames = sourceBase?.startFrames ?? imp?.start_frame ?? 0
+  // The record frame at a time in the picture (lib/record-clock: rates and
+  // timecode origins kept apart), with this tool's nudge.
+  const recAt = (t: number) => (imp ? recordFrameAt(t, imp, sourceBase, offset) : 0)
   // Where each AAF cut plays in the video: its record frame, plus the frames
   // the picture runs late.
   const cutSeconds = React.useMemo(
@@ -154,15 +160,15 @@ function CutListView({ projectId, assetId, switcher }: { projectId: string; asse
   }, [imp, offset, sourceBase])
   const playerTime = React.useCallback(() => playerRef.current?.time() ?? 0, [])
   const playerDuration = React.useCallback(() => playerRef.current?.duration() ?? 0, [])
-  const tcOf = (t: number) => timecode(startFrames + Math.floor(t * fps + 1e-6) - offset, fps)
+  const tcOf = (t: number) => timecode(recAt(t), fps)
   const [focus, setFocus] = React.useState<{ a: number; b: number; key: number } | null>(null)
-  const goTo = (i: number) => {
+  const goTo = (i: number, move = true) => {
     if (i < 0 || i >= cuts.length) return
     setCurrent(i)
     setFocus(null)
     if (i >= shown) setShown(Math.ceil((i + 1) / PAGE) * PAGE)
     // Half a frame in: the cut's first frame on screen.
-    playerRef.current?.seek(cutSeconds[i] + 0.5 / fps)
+    if (move) playerRef.current?.seek(cutSeconds[i] + 0.5 / fps)
     requestAnimationFrame(() => revealIn(listRef.current, listRef.current?.querySelector(`[data-cut-row="${i}"]`)))
   }
   // The same keys as every tool (hooks/use-tool-keys).
@@ -172,11 +178,13 @@ function CutListView({ projectId, assetId, switcher }: { projectId: string; asse
   // plays through once.
   const playRow = (i: number) => {
     if (i < 0 || i >= cuts.length) return
-    goTo(i)
+    // Picked without a seek of its own: playSection makes the one seek, to
+    // the same frame I lands on.
+    goTo(i, false)
     const a = cutSeconds[i]
     const b = cutSeconds[i + 1] ?? a + 4
     setFocus((f) => ({ a, b, key: (f?.key ?? 0) + 1 }))
-    playSection(playerRef.current?.video(), (t, p) => playerRef.current?.seek(t, p), a, b)
+    playSection(playerRef.current?.video(), (t) => playerRef.current?.seek(t), a, b, fps)
   }
   // I and O (fork): the head or the tail (its last frame) of the shot picked
   // in the list, or of the one playing when none is.
@@ -274,6 +282,7 @@ function CutListView({ projectId, assetId, switcher }: { projectId: string; asse
               name={cutId ? older?.cut?.version_name || older?.cut?.asset_name || asset?.name : asset?.name}
               href={`/projects/${projectId}/assets/${assetId}`}
               aaf={imp?.sequence_name}
+              note={imp ? clockNote(placeCut(imp, sourceBase), sourceBase) : null}
               older={!!cutId}
             />
             <CutPicker projectId={projectId} assetId={assetId} page="sync" selected={cutId} canEdit={canEdit} />
@@ -366,7 +375,7 @@ function CutListView({ projectId, assetId, switcher }: { projectId: string; asse
                     const src = imp.cut_src?.[i]
                     const into = Math.floor((t - cutSeconds[i]) * fps + 1e-6)
                     // Under the longplay timecode: the reel's, then the clip (fork).
-                    const frame = startFrames + Math.floor(t * fps + 1e-6) - offset
+                    const frame = recAt(t)
                     return (
                       <>
                         {imp.reels?.length > 0 && (

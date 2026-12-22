@@ -17,6 +17,7 @@ export function CutBadge({
   aaf,
   older = false,
   from,
+  note,
   className,
 }: {
   projectId: string
@@ -29,6 +30,9 @@ export function CutBadge({
   older?: boolean
   /** This page's own address: the cut's back arrow returns here. */
   from?: string
+  /** What couldn't be established placing the cut in its picture (fork,
+   *  lib/record-clock clockNote): shown under the name. */
+  note?: string | null
   className?: string
 }) {
   const { data: current } = useSWR<{ asset_id: string | null }>(
@@ -61,6 +65,7 @@ export function CutBadge({
           <span className="truncate">{aaf}</span>
         </span>
       )}
+      {note && <span data-testid="clock-note" className="basis-full text-xs text-text-tertiary">{note}</span>}
     </span>
   )
 }

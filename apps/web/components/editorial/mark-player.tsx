@@ -17,6 +17,7 @@ import { useVideoPlayer } from '@/hooks/use-video-player'
 import { HoverFrame } from '@/components/editorial/hover-frame'
 import { cn } from '@/lib/utils'
 import { useClipInfo } from '@/lib/clip-info'
+import { usePictureRate } from '@/lib/vfx'
 
 export type Marks = { in: number | null; out: number | null }
 
@@ -72,10 +73,13 @@ export const MarkPlayer = React.forwardRef<
     /** False when the page is about to put it somewhere itself. */
     restore?: boolean
   }
->(function MarkPlayer({ assetId, versionId, fps, tc, marks, onMarks, ranges, picked, onPick, action, noMarks = false, ticks = false, tall = false, maxHeight, stageHeight, info, zoomable = false, src: given, onTime, remember, restore = true }, ref) {
+>(function MarkPlayer({ assetId, versionId, fps: fpsGiven, tc, marks, onMarks, ranges, picked, onPick, action, noMarks = false, ticks = false, tall = false, maxHeight, stageHeight, info, zoomable = false, src: given, onTime, remember, restore = true }, ref) {
   const path = versionId ? `/assets/${assetId}/stream?version_id=${versionId}` : `/assets/${assetId}/stream`
   const { data } = useSWR<{ url: string }>(given === undefined ? path : null, (k: string) => api.get<{ url: string }>(k), { revalidateOnFocus: false })
   const src = given !== undefined ? given : data?.url ? (data.url.startsWith('/') ? `${API_URL}${data.url}` : data.url) : null
+  // The cut's own video at its exact rate (fork): 23.976 where the AAF says
+  // "24"; a clip shown in its place at the rate given.
+  const fps = usePictureRate(assetId, given === undefined ? versionId : null, fpsGiven)
   // Where you are in the film, shared with the other tools and Review (fork):
   // the cut's own video only, not a clip shown in its place.
   const placeKey = (remember ?? given === undefined) ? playheadKey(assetId, versionId) : null
@@ -129,7 +133,11 @@ export const MarkPlayer = React.forwardRef<
   const seek = (t: number, play = false) => {
     const v = videoRef.current
     if (!v) return
-    v.currentTime = Math.max(0, Math.min(dur || t, t))
+    const to = Math.max(0, Math.min(dur || t, t))
+    // The same time again, paused or already on its way there (a
+    // double-click's two clicks, fork): nothing to do. Playing, the time has
+    // moved on, so it's a real seek back.
+    if (!(Math.abs(v.currentTime - to) < 1e-9 && (v.paused || v.seeking))) v.currentTime = to
     setNow(v.currentTime)
     if (play) void v.play().catch(() => {})
   }
