@@ -1,4 +1,5 @@
 import { frameClock } from '@/lib/frame-time'
+import { diagSectionEnd, diagSectionStart } from '@/lib/playback-diagnostics'
 
 /**
  * Play one stretch of the cut and stop on its last frame (fork): a
@@ -69,7 +70,9 @@ export function playSection(
   let timer: ReturnType<typeof setTimeout> | undefined
   const half = Math.max(4, 500 * f)
   let playing = false
+  let why = 'left: another shot, a seek away or a pause by hand'
   const end = () => {
+    if (!ended) diagSectionEnd(v, a, b, 1 / f, why)
     ended = true
     if (handle !== null) v.cancelVideoFrameCallback?.(handle)
     handle = null
@@ -94,6 +97,7 @@ export function playSection(
   // by a seek, made once the pause has taken: in Safari a seek made in the
   // same moment as the pause completed without redrawing the picture.
   const finish = (onLast: boolean) => {
+    why = onLast ? 'ended: paused on its last frame' : 'ended: paused before a skip, last frame shown by a seek'
     end()
     const settle = () => {
       if (Math.abs(v.currentTime - rest) > 1e-6) v.currentTime = rest
@@ -252,6 +256,7 @@ export function playSection(
   // At (or on its way to) the first frame's middle, where I and a click
   // put it. Not the edit point: that's where Safari shows the frame before.
   const there = Math.abs(v.currentTime - first) < f / 4
+  diagSectionStart(v, a, b, 1 / f, exact ? 'hls.js: plays once the first frame is presented' : "Safari's own HLS: seek and play in the double-click")
   if (!exact) {
     // Safari's own player lands its seeks on the frame asked for (every
     // seek test), and plays from where the seek lands; and Safari lets a

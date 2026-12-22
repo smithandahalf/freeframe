@@ -1,0 +1,198 @@
+/**
+ * Temporary playback diagnostics (fork, #389 preview on the Mac Studio).
+ *
+ * Built in only when NEXT_PUBLIC_PLAYBACK_DIAGNOSTICS=1 (the preview build);
+ * everywhere else every function here returns at once and nothing is kept.
+ *
+ * For each seek: the frame asked for, the frame actually presented (the
+ * frame's media time from requestVideoFrameCallback), the player's time, the
+ * engine and the picture's size and chosen quality, and whether the picture
+ * differs from what was asked. For each double-clicked shot: its first and
+ * last frames, every frame presented while it played, and where it rested.
+ * For each pause: the player's time and the frame on screen.
+ *
+ * Frames are counted at the rate the player was told (the version's own); a
+ * player that wasn't told says so. Safari's own player reports media time on
+ * the stream's clock: for streams that start at 0 (ours since the fMP4
+ * change) that is the same; otherwise every line shows the same constant
+ * difference, and the raw times are there too.
+ */
+
+export const PLAYBACK_DIAGNOSTICS = process.env.NEXT_PUBLIC_PLAYBACK_DIAGNOSTICS === '1'
+
+const MAX = 600
+const lines: string[] = []
+const listeners = new Set<() => void>()
+const t0 = typeof performance !== 'undefined' ? performance.now() : 0
+
+function stamp() {
+  return ((performance.now() - t0) / 1000).toFixed(3).padStart(8)
+}
+
+export function pdiag(line: string) {
+  if (!PLAYBACK_DIAGNOSTICS) return
+  lines.push(`${stamp()}  ${line}`)
+  if (lines.length > MAX) lines.splice(0, lines.length - MAX)
+  for (const fn of listeners) fn()
+}
+
+export function subscribePlaybackDiagnostics(fn: () => void) {
+  listeners.add(fn)
+  return () => {
+    listeners.delete(fn)
+  }
+}
+
+export function playbackDiagnosticsCount() {
+  return lines.length
+}
+
+export function clearPlaybackDiagnostics() {
+  lines.length = 0
+  for (const fn of listeners) fn()
+}
+
+export function playbackDiagnosticsText(): string {
+  let engine = 'current'
+  try {
+    engine = window.localStorage.getItem('ff-playback-engine') === 'previous' ? 'previous' : 'current'
+  } catch {}
+  return [
+    `Playback diagnostics, preview ${process.env.NEXT_PUBLIC_PREVIEW_LABEL ?? '(unlabelled)'}`,
+    `Engine setting: ${engine}`,
+    `Browser: ${navigator.userAgent}`,
+    `Page: ${window.location.pathname}`,
+    `Copied: ${new Date().toISOString()}`,
+    '',
+    ...lines,
+  ].join('\n')
+}
+
+// ── Per player ──────────────────────────────────────────────────────────────
+
+type FrameCb = (now: number, meta: { mediaTime: number }) => void
+type VF = HTMLVideoElement & { requestVideoFrameCallback?: (cb: FrameCb) => number; cancelVideoFrameCallback?: (h: number) => void }
+
+interface Watch {
+  fps: number | null
+  last: number | null // media time of the last frame presented
+  trace: { label: string; frames: number[] } | null
+}
+const watches = new WeakMap<HTMLVideoElement, Watch>()
+let nextId = 1
+const ids = new WeakMap<HTMLVideoElement, number>()
+const idOf = (v: HTMLVideoElement) => {
+  let id = ids.get(v)
+  if (!id) ids.set(v, (id = nextId++))
+  return id
+}
+
+/** The rate a player counts frames at (the version's own). */
+export function setDiagnosticsFps(video: HTMLVideoElement | null | undefined, fps: number | null | undefined) {
+  if (!PLAYBACK_DIAGNOSTICS || !video) return
+  const w = watches.get(video)
+  if (w && fps && fps > 0) w.fps = fps
+}
+
+const frame = (t: number, fps: number | null) => (fps ? Math.floor(t * fps + 1e-6) : null)
+const presented = (mt: number, fps: number | null) => (fps ? Math.round(mt * fps) : null)
+const f4 = (t: number) => t.toFixed(4)
+
+/**
+ * Follows one player: its seeks, presented frames and pauses. `about` says
+ * the engine and the quality chosen. Returns the cleanup.
+ */
+export function watchPlayback(video: HTMLVideoElement, about: () => { engine: string; quality: string }): () => void {
+  if (!PLAYBACK_DIAGNOSTICS) return () => {}
+  const v = video as VF
+  const w: Watch = watches.get(video) ?? { fps: null, last: null, trace: null }
+  watches.set(video, w)
+  const id = idOf(video)
+  const tag = () => {
+    const a = about()
+    return `[player ${id} ${a.engine} ${a.quality} ${video.videoWidth}x${video.videoHeight}${w.fps ? ` ${w.fps.toFixed(3)} fps` : ' (rate not told: frames at ?)'}]`
+  }
+  let asked: number | null = null
+  let awaiting = false
+  let handle: number | null = null
+  let stopped = false
+  const loop: FrameCb = (_n, meta) => {
+    if (stopped) return
+    w.last = meta.mediaTime
+    if (w.trace) w.trace.frames.push(presented(meta.mediaTime, w.fps) ?? -1)
+    if (awaiting && !video.seeking && asked !== null) {
+      awaiting = false
+      const want = frame(asked, w.fps)
+      const got = presented(meta.mediaTime, w.fps)
+      const bad = want !== null && got !== null && want !== got
+      pdiag(`${bad ? 'MISMATCH' : 'seek    '} asked frame ${want ?? '?'} (t ${f4(asked)})  presented frame ${got ?? '?'} (media ${f4(meta.mediaTime)})  time ${f4(video.currentTime)}  ${video.paused ? 'paused' : 'playing'} ${tag()}`)
+    }
+    if (typeof v.requestVideoFrameCallback === 'function') handle = v.requestVideoFrameCallback(loop)
+  }
+  if (typeof v.requestVideoFrameCallback === 'function') handle = v.requestVideoFrameCallback(loop)
+  else pdiag(`player ${id}: no requestVideoFrameCallback; presented frames can't be read`)
+
+  const onSeeking = () => {
+    asked = video.currentTime
+    awaiting = false
+  }
+  const onSeeked = () => {
+    awaiting = true
+  }
+  const onPause = () => {
+    const t = video.currentTime
+    pdiag(`pause    time ${f4(t)} = frame ${frame(t, w.fps) ?? '?'}  last presented frame ${w.last === null ? '?' : presented(w.last, w.fps) ?? '?'} ${tag()}`)
+  }
+  const onPlay = () => pdiag(`play     time ${f4(video.currentTime)} = frame ${frame(video.currentTime, w.fps) ?? '?'} ${tag()}`)
+  const onSrc = () => pdiag(`load     ${tag()}`)
+  video.addEventListener('seeking', onSeeking)
+  video.addEventListener('seeked', onSeeked)
+  video.addEventListener('pause', onPause)
+  video.addEventListener('play', onPlay)
+  video.addEventListener('loadedmetadata', onSrc)
+  return () => {
+    stopped = true
+    if (handle !== null) v.cancelVideoFrameCallback?.(handle)
+    video.removeEventListener('seeking', onSeeking)
+    video.removeEventListener('seeked', onSeeked)
+    video.removeEventListener('pause', onPause)
+    video.removeEventListener('play', onPlay)
+    video.removeEventListener('loadedmetadata', onSrc)
+  }
+}
+
+/** A double-clicked shot starts: its first and last frames (lib/play-section). */
+export function diagSectionStart(video: HTMLVideoElement, a: number, b: number, fps: number, how: string) {
+  if (!PLAYBACK_DIAGNOSTICS) return
+  const w = watches.get(video)
+  const first = Math.round(a * fps)
+  const last = Math.round(b * fps) - 1
+  if (w) {
+    if (!w.fps) w.fps = fps
+    w.trace = { label: `shot ${first}-${last}`, frames: [] }
+  }
+  pdiag(`SHOT     first frame ${first}  last frame ${last}  (${how})  time ${f4(video.currentTime)}`)
+}
+
+/** It ended (or was left): every frame presented meanwhile, and where it rests. */
+export function diagSectionEnd(video: HTMLVideoElement, a: number, b: number, fps: number, why: string) {
+  if (!PLAYBACK_DIAGNOSTICS) return
+  const w = watches.get(video)
+  const first = Math.round(a * fps)
+  const last = Math.round(b * fps) - 1
+  const frames = w?.trace?.frames ?? []
+  if (w) w.trace = null
+  const runs = frames.filter((f, i) => i === 0 || f !== frames[i - 1])
+  const outside = runs.filter((f) => f < first || f > last)
+  pdiag(
+    `${outside.length || (runs.length && runs[0] !== first) ? 'SHOT BAD' : 'SHOT ok '} ${first}-${last} ${why}: presented ${runs.join(',') || '(none reported)'}` +
+      `${outside.length ? `  OUTSIDE THE SHOT: ${outside.join(',')}` : ''}${runs.length && runs[0] !== first ? `  FIRST WAS ${runs[0]}` : ''}  time now ${f4(video.currentTime)}`,
+  )
+  // Where it settles once any last seek lands.
+  const settle = () => {
+    const t = video.currentTime
+    const lastShown = w?.last == null ? null : Math.round(w.last * fps)
+    pdiag(`${lastShown !== null && lastShown !== last ? 'REST BAD' : 'rest    '} shot ${first}-${last} rests at time ${f4(t)} = frame ${Math.floor(t * fps + 1e-6)}, picture frame ${lastShown ?? '?'}`)
+  }
+  setTimeout(settle, 600)
+}

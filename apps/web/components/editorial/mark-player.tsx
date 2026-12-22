@@ -6,6 +6,7 @@
  * Shift held to mark it in one go. The ADR list's lines show on the bar;
  * click one to go to it.
  */
+import { setDiagnosticsFps } from '@/lib/playback-diagnostics'
 import * as React from 'react'
 import useSWR from 'swr'
 import { ChevronLeft, ChevronRight, Info, Loader2, Pause, Play, X, ZoomIn, ZoomOut } from 'lucide-react'
@@ -87,6 +88,10 @@ export const MarkPlayer = React.forwardRef<
   const player = useVideoPlayer(src, { detached: true, startAt })
   const { videoRef } = player
   usePlayheadMemory(videoRef, placeKey, fps || 24, src, restore)
+  // Preview builds only: the rate the playback diagnostics count frames at.
+  React.useEffect(() => {
+    setDiagnosticsFps(videoRef.current, fps || 24)
+  })
   const [now, setNow] = React.useState(0)
   const [dur, setDur] = React.useState(0)
   const [paused, setPaused] = React.useState(true)

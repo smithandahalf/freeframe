@@ -30,6 +30,7 @@ import { useMediaQuery, MEDIA_SM } from "@/hooks/use-media-query";
 import { useReview } from "./review-provider";
 import { useWatchReport } from "@/lib/watch-report";
 import { useDisplayTime, useMediaFps, useSourceTimecode } from "@/lib/use-display-time";
+import { setDiagnosticsFps } from "@/lib/playback-diagnostics";
 import { ProgressBar } from "./progress-bar";
 import { AudioMeters } from "./audio-meters";
 import { WatchTogether } from "./watch-together";
@@ -196,6 +197,10 @@ export function VideoPlayer({
   // are different rates), from the timecode answer or the file's details;
   // 24 only while neither has said. Frame steps and the shared playhead use it.
   const mediaFps = useMediaFps();
+  // Preview builds only: the rate the playback diagnostics count frames at.
+  useEffect(() => {
+    setDiagnosticsFps(videoRef.current, mediaFps);
+  });
   const saveStill = () => {
     const video = videoRef.current;
     if (video) void downloadStill(video, currentAsset?.name ?? "frame", mediaFps);

@@ -8,6 +8,7 @@ import { frameClock } from '@/lib/frame-time'
 import { attachFrameGuard, type FrameGuardStats } from '@/lib/frame-guard'
 import { parseMaster, qualityLabel, variantForPicture, type MasterVariant } from '@/lib/hls-master'
 import { playbackEngine, usesNativeHls } from '@/lib/playback-engine'
+import { watchPlayback } from '@/lib/playback-diagnostics'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -518,6 +519,11 @@ export function useVideoPlayer(
       video.dataset.engine = 'file'
       video.src = src
     }
+    // Preview builds only (lib/playback-diagnostics): nothing otherwise.
+    const stopDiag = watchPlayback(video, () => ({
+      engine: `${video.dataset.engine === 'native' ? "Safari's own HLS" : video.dataset.engine === 'hlsjs' ? 'hls.js' : 'file'} (${engine} path)`,
+      quality: selectedQualityRef.current === -1 ? 'Auto' : `chosen rendition ${selectedQualityRef.current}`,
+    }))
 
     return () => {
       // The element outlives this source, so a retry armed for it must not.
@@ -535,6 +541,7 @@ export function useVideoPlayer(
 
       guard?.detach()
       disposeNative?.()
+      stopDiag()
       nativeRef.current = null
       switchRef.current = null
       if (hlsRef.current) {
