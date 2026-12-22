@@ -13,6 +13,7 @@
  * a variable, no React), because by the time the page's effects are undone
  * the stream may already be detached and the video's own time gone.
  */
+import { displayedTime } from '@/lib/displayed-frame'
 import * as React from 'react'
 import { flushPlayhead, rememberedSeconds, writePlayhead } from '@/lib/playhead'
 
@@ -61,7 +62,9 @@ export function usePlayheadMemory(
     }
     const save = (persist: boolean) => {
       if (!ready) return
-      last = v.currentTime
+      // Paused: the frame on screen (lib/displayed-frame), which a pause can
+      // leave a frame away from the element's time.
+      last = v.paused && !v.seeking ? displayedTime(v, fps) : v.currentTime
       writePlayhead(key, last, fps, persist)
     }
     const onSeeked = () => save(true)
@@ -69,7 +72,8 @@ export function usePlayheadMemory(
     const onPlay = () => watch()
     const onTime = () => {
       if (v.paused || !ready) return
-      if (!vf.requestVideoFrameCallback) last = v.currentTime
+      // Safari's own player can stop reporting frames; its time still moves.
+      last = v.currentTime
       const now = performance.now()
       if (now - lastWrite < 1000) return
       lastWrite = now

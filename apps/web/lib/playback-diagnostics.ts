@@ -125,7 +125,11 @@ export function watchPlayback(video: HTMLVideoElement, about: () => { engine: st
       const want = frame(asked, w.fps)
       const got = presented(meta.mediaTime, w.fps)
       const bad = want !== null && got !== null && want !== got
-      pdiag(`${bad ? 'MISMATCH' : 'seek    '} asked frame ${want ?? '?'} (t ${f4(asked)})  presented frame ${got ?? '?'} (media ${f4(meta.mediaTime)})  time ${f4(video.currentTime)}  ${video.paused ? 'paused' : 'playing'} ${tag()}`)
+      // Safari's own player reports a paused seek's frame late, one behind, or
+      // not at all, while the right one is on screen (checked by pixels): a
+      // difference there is its report, not a wrong picture.
+      const late = bad && video.paused && video.dataset.engine === 'native'
+      pdiag(`${late ? 'late rpt' : bad ? 'MISMATCH' : 'seek    '} asked frame ${want ?? '?'} (t ${f4(asked)})  presented frame ${got ?? '?'} (media ${f4(meta.mediaTime)})  time ${f4(video.currentTime)}  ${video.paused ? 'paused' : 'playing'} ${tag()}`)
     }
     if (typeof v.requestVideoFrameCallback === 'function') handle = v.requestVideoFrameCallback(loop)
   }
@@ -136,20 +140,31 @@ export function watchPlayback(video: HTMLVideoElement, about: () => { engine: st
     asked = video.currentTime
     awaiting = false
   }
+  // How long it takes to open: from the stream being set to each step, and to
+  // the first seek landing (a remembered place), which is the picture shown.
+  const opened = performance.now()
+  let opening = true
+  const step = (what: string) => pdiag(`open     ${what} at ${(performance.now() - opened).toFixed(0)} ms ${tag()}`)
+  const onData = () => opening && step(`first data (time ${f4(video.currentTime)})`)
   const onSeeked = () => {
     awaiting = true
+    if (opening) {
+      opening = false
+      step(`on its place (time ${f4(video.currentTime)} = frame ${frame(video.currentTime, w.fps) ?? '?'})`)
+    }
   }
   const onPause = () => {
     const t = video.currentTime
     pdiag(`pause    time ${f4(t)} = frame ${frame(t, w.fps) ?? '?'}  last presented frame ${w.last === null ? '?' : presented(w.last, w.fps) ?? '?'} ${tag()}`)
   }
   const onPlay = () => pdiag(`play     time ${f4(video.currentTime)} = frame ${frame(video.currentTime, w.fps) ?? '?'} ${tag()}`)
-  const onSrc = () => pdiag(`load     ${tag()}`)
+  const onSrc = () => (opening ? step('length known') : pdiag(`load     ${tag()}`))
   video.addEventListener('seeking', onSeeking)
   video.addEventListener('seeked', onSeeked)
   video.addEventListener('pause', onPause)
   video.addEventListener('play', onPlay)
   video.addEventListener('loadedmetadata', onSrc)
+  video.addEventListener('loadeddata', onData)
   return () => {
     stopped = true
     if (handle !== null) v.cancelVideoFrameCallback?.(handle)
@@ -158,6 +173,7 @@ export function watchPlayback(video: HTMLVideoElement, about: () => { engine: st
     video.removeEventListener('pause', onPause)
     video.removeEventListener('play', onPlay)
     video.removeEventListener('loadedmetadata', onSrc)
+    video.removeEventListener('loadeddata', onData)
   }
 }
 
@@ -192,7 +208,7 @@ export function diagSectionEnd(video: HTMLVideoElement, a: number, b: number, fp
   const settle = () => {
     const t = video.currentTime
     const lastShown = w?.last == null ? null : Math.round(w.last * fps)
-    pdiag(`${lastShown !== null && lastShown !== last ? 'REST BAD' : 'rest    '} shot ${first}-${last} rests at time ${f4(t)} = frame ${Math.floor(t * fps + 1e-6)}, picture frame ${lastShown ?? '?'}`)
+    pdiag(`${Math.floor(video.currentTime * fps + 1e-6) !== last ? 'REST BAD' : lastShown !== null && lastShown !== last ? 'late rpt' : 'rest    '} shot ${first}-${last} rests at time ${f4(t)} = frame ${Math.floor(t * fps + 1e-6)}, last reported frame ${lastShown ?? '?'}`)
   }
   setTimeout(settle, 600)
 }

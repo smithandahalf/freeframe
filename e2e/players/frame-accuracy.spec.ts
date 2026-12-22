@@ -456,6 +456,7 @@ test('24: measurements (first frame, restored start, requests, open/close)', asy
   const restored = await (async () => {
     const t0 = Date.now()
     await page.goto(`/harness/playback?rate=24&start=${4 * r.seg + 3}`)
+    await page.locator('[data-testid="video-0"]').waitFor({ state: 'attached' })
     const got = await settle(page, 4 * r.seg + 3)
     return { ms: Date.now() - t0, shown: got.shown }
   })()
@@ -536,7 +537,7 @@ for (const key of ['24', '23976', '25']) {
 async function playShot(page: Page, r: Rate, a: number, b: number, opts: { clicks?: boolean; hiccupAt?: number } = {}) {
   return page.evaluate(
     ({ a, b, num, den, clicks, hiccupAt }) =>
-      new Promise<{ frames: number[]; rest: number; restTime: number; paused: boolean; events: string[] }>((resolve) => {
+      new Promise<{ frames: number[]; rest: number; restMs: number; restTime: number; paused: boolean; events: string[] }>((resolve) => {
         const v = document.querySelector<HTMLVideoElement>('[data-testid="video-0"]')!
         const events: string[] = []
         const t0 = performance.now()
@@ -593,13 +594,29 @@ async function playShot(page: Page, r: Rate, a: number, b: number, opts: { click
         const wait = () => {
           const settled = v.paused && !v.seeking && performance.now() - started > 300
           if (settled || performance.now() - started > 15000) {
-            setTimeout(() => {
-              done = true
-              for (const k of kinds) v.removeEventListener(k, note)
-              let i = 0
-              while (i < frames.length && frames[i] === before && before !== a) i++
-              resolve({ frames: frames.slice(i), rest: read(), restTime: v.currentTime, paused: v.paused, events })
-            }, 250)
+            // The picture it rests on, as every seek here is read: once it
+            // shows the last frame, or 2 s on, whatever it shows (Safari can
+            // draw a paused seek a little after `seeked`). Nothing is seeked
+            // here, and every picture seen on the way is kept in `frames`, so
+            // a flash of a neighbouring shot still fails. The wait is logged.
+            const from = performance.now()
+            const rest = () => {
+              const n = read()
+              if (n !== frames[frames.length - 1]) frames.push(n)
+              if (n !== b - 1 && performance.now() - from < 2000) {
+                setTimeout(rest, 16)
+                return
+              }
+              const restMs = performance.now() - from
+              setTimeout(() => {
+                done = true
+                for (const k of kinds) v.removeEventListener(k, note)
+                let i = 0
+                while (i < frames.length && frames[i] === before && before !== a) i++
+                resolve({ frames: frames.slice(i), rest: read(), restMs, restTime: v.currentTime, paused: v.paused, events })
+              }, 250)
+            }
+            rest()
             return
           }
           requestAnimationFrame(wait)
@@ -610,7 +627,7 @@ async function playShot(page: Page, r: Rate, a: number, b: number, opts: { click
   )
 }
 
-function checkShot(r: Rate, a: number, b: number, got: { frames: number[]; rest: number; restTime: number; paused: boolean; events: string[] }, wrong: string[], label: string) {
+function checkShot(r: Rate, a: number, b: number, got: { frames: number[]; rest: number; restMs: number; restTime: number; paused: boolean; events: string[] }, wrong: string[], label: string) {
   const before = wrong.length
   const seen = got.frames.filter((f, i) => i === 0 || f !== got.frames[i - 1])
   const outside = seen.filter((f) => f < a || f >= b)
@@ -619,7 +636,7 @@ function checkShot(r: Rate, a: number, b: number, got: { frames: number[]; rest:
   if (got.rest !== b - 1) wrong.push(`${label}: rests on ${got.rest}, want ${b - 1}`)
   if (Math.floor((got.restTime * r.num) / r.den + 1e-6) !== b - 1) wrong.push(`${label}: rests at time ${got.restTime.toFixed(4)}, not in frame ${b - 1}`)
   if (!got.paused) wrong.push(`${label}: still playing`)
-  const line = `${label}: ${seen.slice(0, 4).join(',')}${seen.length > 8 ? ' … ' : ','}${seen.slice(-3).join(',')} rest ${got.rest}`
+  const line = `${label}: ${seen.slice(0, 4).join(',')}${seen.length > 8 ? ' … ' : ','}${seen.slice(-3).join(',')} rest ${got.rest} (after ${got.restMs.toFixed(0)} ms)`
   // When it's wrong, everything: each frame presented and the element's events.
   return wrong.length > before ? `${line}\n      frames ${got.frames.join(',')}\n      events ${got.events.join(' | ')}` : line
 }

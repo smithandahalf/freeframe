@@ -9,6 +9,7 @@ import { attachFrameGuard, type FrameGuardStats } from '@/lib/frame-guard'
 import { parseMaster, qualityLabel, variantForPicture, type MasterVariant } from '@/lib/hls-master'
 import { playbackEngine, usesNativeHls } from '@/lib/playback-engine'
 import { watchPlayback } from '@/lib/playback-diagnostics'
+import { displayedTime, timeMatchesPicture, trackDisplayedFrame } from '@/lib/displayed-frame'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -75,6 +76,9 @@ export interface UseVideoPlayerOptions {
    *  to its own start once the stream's loaded, so a seek made sooner is
    *  undone; this is its start. Asked when the stream's set up. */
   startAt?: () => number | null
+  /** The version's own frame rate (fork): with it, a pause settles on the
+   *  frame on screen (lib/displayed-frame). Without it, on the element's time. */
+  fps?: number | null
 }
 
 export function useVideoPlayer(
@@ -84,8 +88,10 @@ export function useVideoPlayer(
   const detached = options?.detached === true
   const steady = options?.steady === true
   const startAtRef = useRef<(() => number | null) | null>(null)
+  const fpsRef = useRef<number | null>(null)
   useEffect(() => {
     startAtRef.current = options?.startAt ?? null
+    fpsRef.current = options?.fps && options.fps > 0 ? options.fps : null
   })
   const videoRef = useRef<HTMLVideoElement>(null)
   const hlsRef = useRef<Hls | null>(null)
@@ -324,6 +330,11 @@ export function useVideoPlayer(
       ac.abort()
       video.removeEventListener('resize', showing)
       video.removeEventListener('loadedmetadata', onMeta)
+      // Let go of the stream, as hls.js does when it's destroyed. Left on, a
+      // closed player kept its stream and decoder until it was collected,
+      // while the next one opened the same film.
+      video.removeAttribute('src')
+      video.load()
     }
   }, [])
 
@@ -393,12 +404,45 @@ export function useVideoPlayer(
     // a frame of the picture, so a comment written now is anchored there
     // rather than wherever a later update lands. The player's own store sync
     // is throttled and can drop this last value.
+    // Paused: the frame on screen is where it is (lib/displayed-frame). The
+    // timecode and the shared playhead (comments, annotations, the tools) are
+    // set to it at once, so a comment begun the instant after pausing gets
+    // it. If the element's own time is in another frame (it stops between
+    // presented frames), it's moved into the frame on screen, so playing on,
+    // stepping and everything reading the time agree with the picture. Only
+    // then, and the picture doesn't change: it's the same frame, paused.
+    // Only a pause from playing: after a seek the seek's frame is the target
+    // (and hls.js can briefly present a later one, which lib/frame-guard
+    // puts right; settling on it would undo that).
+    let afterPause = false
+    const settleOnPicture = () => {
+      if (!afterPause || switchRef.current || !video.paused || video.seeking) return
+      const fps = fpsRef.current
+      const t = fps ? displayedTime(video, fps) : video.currentTime
+      setCurrentTime(t)
+      if (!detached) setPlayheadTime(t)
+      if (fps && !timeMatchesPicture(video, fps)) video.currentTime = t
+    }
     const onPause = () => {
       if (switchRef.current) return
       setIsPlaying(false)
-      setCurrentTime(video.currentTime)
-      if (!detached) setPlayheadTime(video.currentTime)
+      // Paused by a seek that's landing (a comment's time, a panel row):
+      // that seek's frame is where it is.
+      if (video.seeking) return
+      afterPause = true
+      settleOnPicture()
     }
+    // A seek or playing again ends that pause's settling (the settling
+    // seek itself included: by then it's settled).
+    const endSettle = () => {
+      afterPause = false
+    }
+    video.addEventListener('seeking', endSettle)
+    video.addEventListener('play', endSettle)
+    // A frame presented just after the pause (Safari shows one more): that's
+    // the picture now. Followed only for a player told its rate (Review, the
+    // editorial tools); others keep the element's time, as before.
+    const releaseDisplayed = fpsRef.current ? trackDisplayedFrame(video, settleOnPicture) : () => {}
     const onWaiting = () => setIsLoading(true)
     const onCanPlay = () => setIsLoading(false)
     const onVolumeChange = () => {
@@ -542,6 +586,9 @@ export function useVideoPlayer(
       guard?.detach()
       disposeNative?.()
       stopDiag()
+      releaseDisplayed()
+      video.removeEventListener('seeking', endSettle)
+      video.removeEventListener('play', endSettle)
       nativeRef.current = null
       switchRef.current = null
       if (hlsRef.current) {
