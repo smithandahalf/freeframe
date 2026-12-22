@@ -109,9 +109,11 @@ export function playSection(
   let prev: number | null = null
   const recent: number[] = []
   const span = Math.max(3, Math.round(1 / f / 4))
+  let lastFrameAt = 0
   const onFrame: FrameCb = (_now, meta) => {
     handle = null
     if (ended) return
+    lastFrameAt = performance.now()
     const shown = presentedFrame(clock(meta.mediaTime))
     // Seeked away by hand: leave it be.
     if (shown < 0 || shown > lastFrame + Math.ceil(0.75 / f)) return end()
@@ -131,12 +133,20 @@ export function playSection(
     if (shown + step > lastFrame) return finish(false)
     handle = v.requestVideoFrameCallback!(onFrame)
   }
-  // Where frames can't be followed: the element's time, every animation frame.
+  // The element's time, every animation frame: where presented frames can't
+  // be followed at all, and as a safety net where their callbacks stop
+  // coming (seen in WebKit on some pages: the section then never ended).
+  // It only acts when no frame has been reported for a few frames' time.
   const tick = () => {
     if (ended) return
+    if (frames && performance.now() - lastFrameAt < 3000 * f) {
+      raf = requestAnimationFrame(tick)
+      return
+    }
     const shown = frameOf(v.currentTime)
     if (shown < 0 || shown > lastFrame + Math.ceil(0.75 / f)) return end()
-    if (shown >= lastFrame) return finish(shown === lastFrame)
+    // One frame early: the element's time can run ahead of the picture.
+    if (shown + 1 >= lastFrame) return finish(shown === lastFrame)
     raf = requestAnimationFrame(tick)
   }
 
@@ -154,8 +164,9 @@ export function playSection(
     }
     v.addEventListener('pause', onPause)
     void v.play().catch(() => end())
+    lastFrameAt = performance.now()
     if (frames) handle = v.requestVideoFrameCallback!(onFrame)
-    else raf = requestAnimationFrame(tick)
+    raf = requestAnimationFrame(tick)
   }
   // Paused by hand once it plays: leave it be.
   function onPause() {
