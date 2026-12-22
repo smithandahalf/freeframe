@@ -13,7 +13,6 @@ import { notFound } from 'next/navigation'
 import { useVideoPlayer } from '@/hooks/use-video-player'
 import { displayedFrame, displayedTime } from '@/lib/displayed-frame'
 import { frameReports } from '@/lib/video-frames'
-import { pauseMode, pausePicture, screenRefresh, type PauseMode } from '@/lib/pause-picture'
 import { playSection } from '@/lib/play-section'
 import { playbackEngine, setPlaybackEngine } from '@/lib/playback-engine'
 import { withBasePath } from '@/lib/base-path'
@@ -98,17 +97,16 @@ const Cell = React.forwardRef<{ run: (test: Test) => Promise<Row> }, { i: number
         let from: number | undefined
         const onSeeking = () => moves.push([frame(last), frame(v.currentTime)])
         await new Promise<void>((done) => {
-          pausePicture(v, () => {
-            paused = performance.now()
-            at.push(frames())
-            last = v.currentTime
-            saidAtOnce = displayedFrame(v, r)
-            if (test === 'step') {
-              from = saidAtOnce
-              seek(((from + 1.5) * r.den) / r.num)
-            } else v.addEventListener('seeking', onSeeking)
-            done()
-          })
+          v.pause()
+          paused = performance.now()
+          at.push(frames())
+          last = v.currentTime
+          saidAtOnce = displayedFrame(v, r)
+          if (test === 'step') {
+            from = saidAtOnce
+            seek(((from + 1.5) * r.den) / r.num)
+          } else v.addEventListener('seeking', onSeeking)
+          done()
         })
         v.addEventListener('timeupdate', onTime)
         await wait(450)
@@ -151,7 +149,6 @@ export default function PauseLab() {
 
 function Lab() {
   const [rate, setRate] = React.useState('r24')
-  const [mode, setMode] = React.useState<PauseMode>('delayed')
   const [engine, setEngine] = React.useState<'current' | 'previous' | 'guarded'>('current')
   const [round, setRound] = React.useState(0)
   const [state, setState] = React.useState('ready')
@@ -159,11 +156,6 @@ function Lab() {
   const results = React.useRef<object[]>([])
   const run = async (test: Test) => {
     setState('loading')
-    try {
-      localStorage.setItem('ff-pause-mode', mode)
-    } catch {
-      // the usual way then
-    }
     setPlaybackEngine(engine)
     cells.current = []
     setRound((n) => n + 1)
@@ -174,14 +166,14 @@ function Lab() {
       const c = cells.current[i]
       if (c) rows.push(await c.run(test))
     }
-    results.current.push({ test, rate, mode: pauseMode(), engine: playbackEngine(), used: document.querySelector('video')?.dataset.engine, refreshMs: Number((screenRefresh() * 1000).toFixed(2)), rows })
-    setState(`done ${results.current.length}: ${test}, ${rate}, ${mode}, ${engine}`)
+    results.current.push({ test, rate, engine: playbackEngine(), used: document.querySelector('video')?.dataset.engine, rows })
+    setState(`done ${results.current.length}: ${test}, ${rate}, ${engine}`)
   }
   const copy = () => {
     const ta = document.createElement('textarea')
     // Short, one line a run: asked frame, paused, settled / ms / at once > says / moves.
-    ta.value = (results.current as { test: string; rate: string; mode: string; engine: string; refreshMs: number; rows: Row[] }[])
-      .map((x) => `${x.test} ${x.rate} ${x.mode} ${x.engine} ${x.refreshMs}: ${x.rows.map((o) => `${(o.at ?? [o.asked]).join(',')}/${Math.round(o.latency)}/${o.saidAtOnce}>${o.says}${o.moves.map((m) => `/${m.join('-')}`).join('')}`).join(' ')}`)
+    ta.value = (results.current as { test: string; rate: string; engine: string; rows: Row[] }[])
+      .map((x) => `${x.test} ${x.rate} ${x.engine}: ${x.rows.map((o) => `${(o.at ?? [o.asked]).join(',')}/${Math.round(o.latency)}/${o.saidAtOnce}>${o.says}${o.moves.map((m) => `/${m.join('-')}`).join('')}`).join(' ')}`)
       .join('\n')
     document.body.appendChild(ta)
     ta.select()
@@ -200,8 +192,6 @@ function Lab() {
     <main className="fixed inset-0 z-50 overflow-hidden bg-black">
       <div className="absolute left-5 top-4 flex w-[1300px] items-center gap-2">
         {pick(['r24', 'r23976', 'r25', 'r5994'] as const, rate as 'r24', setRate)}
-        <span className="w-3" />
-        {pick(['delayed', 'immediate', 'reported', 'forward'] as const, mode, setMode)}
         <span className="w-3" />
         {pick(['current', 'previous', 'guarded'] as const, engine, setEngine)}
         <span className="w-3" />
