@@ -99,12 +99,12 @@ describe('an address running out', () => {
       paused = false
     })
     const h = renderHook(
-      ({ error }: { error: string | null }) => {
-        const stream = useAssetStream(path)
+      ({ error, on }: { error: string | null; on?: string }) => {
+        const stream = useAssetStream(on ?? path)
         useStreamRecovery(stream, { current: video }, error)
         return { url: stream.url, mutate: useSWRConfig().mutate }
       },
-      { wrapper, initialProps: { error: null as string | null } },
+      { wrapper, initialProps: { error: null } as { error: string | null; on?: string } },
     )
     return { h, video, wrapper }
   }
@@ -223,6 +223,86 @@ describe('an address running out', () => {
     })
     const second = renderHook(() => useAssetStream(path).url, { wrapper })
     await waitFor(() => expect(second.result.current).toContain('n=1'))
+  })
+
+  it.each([0.02, 0.3, 0.49])('recovery is on the very frame: opened %s s away, it is put back exactly', async (off) => {
+    get.mockImplementation(async () => file())
+    const { h, video } = player(streamPath('f', 'x1'))
+    await waitFor(() => expect(h.result.current.url).toContain('n=1'))
+    const frame = 23598.5 / 24 // the middle of a frame
+    video.currentTime = frame
+    now += HOUR + 1000
+    h.rerender({ error: 'Video playback error' })
+    await waitFor(() => expect(h.result.current.url).toContain('n=2'))
+    video.currentTime = frame + off
+    video.dispatchEvent(new Event('canplay'))
+    expect(video.currentTime).toBe(frame)
+    expect(video.play).not.toHaveBeenCalled() // it was paused
+    // Once: moved by hand after that, it stays.
+    video.currentTime = 5
+    video.dispatchEvent(new Event('canplay'))
+    expect(video.currentTime).toBe(5)
+  })
+
+  it('scrubbed while the new address was on its way: put back where it was left', async () => {
+    get.mockImplementation(async () => file())
+    const { h, video } = player(streamPath('f', 'x2'))
+    await waitFor(() => expect(h.result.current.url).toContain('n=1'))
+    let answer = () => {}
+    get.mockImplementation(() => new Promise((r) => (answer = () => r(file()))))
+    video.currentTime = 100
+    now += HOUR + 1000
+    h.rerender({ error: 'Video playback error' })
+    video.currentTime = 200
+    await act(async () => answer())
+    await waitFor(() => expect(h.result.current.url).toContain('n=2'))
+    video.currentTime = 0
+    video.dispatchEvent(new Event('canplay'))
+    expect(video.currentTime).toBe(200)
+  })
+
+  it('a late answer, after moving to another version: that one keeps its address and its place', async () => {
+    get.mockImplementation(async () => file())
+    const { h, video } = player(streamPath('f', 'x3'), true)
+    await waitFor(() => expect(h.result.current.url).toContain('n=1'))
+    let answer = () => {}
+    get.mockImplementation(() => new Promise((r) => (answer = () => r(file()))))
+    video.currentTime = 1234.5
+    now += HOUR + 1000
+    h.rerender({ error: 'Video playback error' }) // asks
+    const late = answer
+    get.mockImplementation(async () => file())
+    h.rerender({ error: null, on: streamPath('f', 'x4') })
+    await waitFor(() => expect(h.result.current.url).toContain('n=2'))
+    video.currentTime = 7
+    await act(async () => late())
+    await settle()
+    video.dispatchEvent(new Event('canplay'))
+    expect(h.result.current.url).toContain('n=2')
+    expect(video.currentTime).toBe(7)
+    expect(video.play).not.toHaveBeenCalled()
+    // Nor on coming back to the first: its old place is not put on it.
+    h.rerender({ error: null, on: streamPath('f', 'x3') })
+    await waitFor(() => expect(h.result.current.url).not.toBeNull())
+    video.currentTime = 9
+    video.dispatchEvent(new Event('canplay'))
+    expect(video.currentTime).toBe(9)
+  })
+
+  it('moved to another film after the renewal, before it could play: the other is not moved', async () => {
+    get.mockImplementation(async () => file())
+    const { h, video } = player(streamPath('f', 'x5'), true)
+    await waitFor(() => expect(h.result.current.url).toContain('n=1'))
+    video.currentTime = 1234.5
+    now += HOUR + 1000
+    h.rerender({ error: 'Video playback error' })
+    await waitFor(() => expect(h.result.current.url).toContain('n=2'))
+    h.rerender({ error: null, on: streamPath('g', 'x5') })
+    await waitFor(() => expect(h.result.current.url).toContain('n=3'))
+    video.currentTime = 7
+    video.dispatchEvent(new Event('canplay'))
+    expect(video.currentTime).toBe(7)
+    expect(video.play).not.toHaveBeenCalled()
   })
 
   it('a fault that is not the address is left alone; one that keeps failing is not asked for over and over', async () => {

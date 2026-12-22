@@ -57,9 +57,16 @@ export interface AssetStream {
   url: string | null
   /** When it stops working (ms since 1970), or null: not known. */
   expires: number | null
-  /** Ask for a new address and play that. False: not now, or no answer. */
-  renew: () => Promise<boolean>
+  /**
+   * Ask for a new address and play that. Gives it back; null when there's
+   * none (not now, no answer), or when the player has moved to another film
+   * or version since: that one is left alone. `before` runs just before the
+   * change, with the old stream still on the player.
+   */
+  renew: (before?: () => void) => Promise<string | null>
 }
+
+const playable = (url: string) => (url.startsWith('/') ? `${API_URL}${url}` : url)
 
 /** The address to play for `path` (streamPath); null asks for nothing. */
 export function useAssetStream(path: string | null): AssetStream {
@@ -88,69 +95,111 @@ export function useAssetStream(path: string | null): AssetStream {
     }
   }, [waiting, path, mutate])
 
+  // Counts the films and versions this player has been on (and its end), so
+  // an answer that comes after it has moved on is known for what it is, even
+  // when it has come back to the same film.
+  const visit = React.useRef(0)
+  React.useEffect(
+    () => () => {
+      visit.current++
+    },
+    [path],
+  )
   const asked = React.useRef<{ path: string; at: number } | null>(null)
-  const renew = React.useCallback(async () => {
-    if (!path) return false
-    const now = Date.now()
-    if (asked.current?.path === path && now - asked.current.at < RENEW_EVERY_MS) return false
-    asked.current = { path, at: now }
-    try {
-      const answer = await mutate(fetchStream(path), { revalidate: false })
-      if (!answer?.url) return false
-      // On another film by now: that one keeps its own.
-      setHeld((h) => (h && h.path !== path ? h : take(path, answer.url)))
-      return true
-    } catch {
-      asked.current = null // no answer at all (offline): may ask again
-      return false
-    }
-  }, [path, mutate])
+  const renew = React.useCallback(
+    async (before?: () => void) => {
+      if (!path) return null
+      const now = Date.now()
+      if (asked.current?.path === path && now - asked.current.at < RENEW_EVERY_MS) return null
+      asked.current = { path, at: now }
+      const started = visit.current
+      try {
+        const answer = await mutate(fetchStream(path), { revalidate: false })
+        if (!answer?.url || visit.current !== started) return null
+        before?.()
+        setHeld(take(path, answer.url))
+        return playable(answer.url)
+      } catch {
+        if (visit.current === started) asked.current = null // no answer at all (offline): may ask again
+        return null
+      }
+    },
+    [path, mutate],
+  )
 
   const mine = held && held.path === path ? held : null
   return {
-    url: mine ? (mine.url.startsWith('/') ? `${API_URL}${mine.url}` : mine.url) : null,
+    url: mine ? playable(mine.url) : null,
     expires: mine?.expires ?? null,
     renew,
   }
 }
 
-/** Moves the player to a new address, then puts it back where it was, playing if it was. */
-async function renewInPlace(renew: () => Promise<boolean>, v: HTMLVideoElement | null): Promise<void> {
-  const at = v?.currentTime ?? 0
-  const playing = !!v && !v.paused
-  if (!(await renew()) || !v) return
-  v.addEventListener(
-    'canplay',
-    () => {
-      // Mostly it opens there itself (the remembered place).
-      if (at > 0 && Math.abs(v.currentTime - at) > 0.5) v.currentTime = at
-      if (playing) void v.play().catch(() => {})
-    },
-    { once: true },
-  )
+/** Where a player was, to be put back there on its new address, and only on that. */
+interface Place {
+  url: string
+  at: number
+  playing: boolean
 }
 
 /**
- * Gets a player going again when its address has run out, at the same place.
- * `error`: the player's, from useVideoPlayer.
+ * Gets a player going again when its address has run out, on the very frame
+ * it was on, and playing if it was. `error`: the player's, from useVideoPlayer.
  */
 export function useStreamRecovery(stream: AssetStream, videoRef: React.RefObject<HTMLVideoElement | null>, error: string | null): void {
   const { url, expires, renew } = stream
+  const [place, setPlace] = React.useState<Place | null>(null)
+  const spent = React.useRef<Place | null>(null)
+
+  const recover = React.useCallback(async () => {
+    let at = 0
+    let playing = false
+    // Read as the address changes, not when it was asked for: it may have
+    // been scrubbed while the answer was on its way.
+    const to = await renew(() => {
+      at = videoRef.current?.currentTime ?? 0
+      playing = !!videoRef.current && !videoRef.current.paused
+    })
+    if (to) setPlace({ url: to, at, playing })
+  }, [renew, videoRef])
+
+  // Put back once the new address can play. The wait belongs to that address:
+  // it ends with it, so another film or version loaded since is never moved.
+  React.useEffect(() => {
+    if (!place || spent.current === place) return
+    const v = videoRef.current
+    if (!v || url !== place.url) {
+      spent.current = place
+      return
+    }
+    const ready = () => {
+      spent.current = place
+      // The same time, so the same frame. It has mostly opened on the
+      // remembered frame by itself; any difference at all is put right.
+      if (Math.abs(v.currentTime - place.at) > 1e-6) v.currentTime = place.at
+      if (place.playing) void v.play().catch(() => {})
+    }
+    v.addEventListener('canplay', ready, { once: true })
+    return () => {
+      spent.current = place
+      v.removeEventListener('canplay', ready)
+    }
+  }, [place, url, videoRef])
 
   React.useEffect(() => {
     if (!url || !error || stillGood(expires)) return
-    const recover = () => void renewInPlace(renew, videoRef.current)
-    recover()
-    window.addEventListener('online', recover)
-    return () => window.removeEventListener('online', recover)
-  }, [url, error, expires, renew, videoRef])
+    const again = () => void recover()
+    again()
+    window.addEventListener('online', again)
+    return () => window.removeEventListener('online', again)
+  }, [url, error, expires, recover])
 
   React.useEffect(() => {
     if (!url || expires === null) return
     const back = () => {
       if (document.visibilityState === 'hidden' || stillGood(expires)) return
       if (videoRef.current && !videoRef.current.paused) return
-      void renewInPlace(renew, videoRef.current)
+      void recover()
     }
     window.addEventListener('focus', back)
     document.addEventListener('visibilitychange', back)
@@ -158,5 +207,5 @@ export function useStreamRecovery(stream: AssetStream, videoRef: React.RefObject
       window.removeEventListener('focus', back)
       document.removeEventListener('visibilitychange', back)
     }
-  }, [url, expires, renew, videoRef])
+  }, [url, expires, recover, videoRef])
 }
