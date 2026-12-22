@@ -21,7 +21,6 @@ import {
 import { cn } from "@/lib/utils";
 import { stepFrames } from "@/lib/frame-rate";
 import { displayedTime } from "@/lib/displayed-frame";
-import { pausePicture } from "@/lib/pause-picture";
 import { CLEAR_CORNER } from "@/lib/dock-state";
 import { renderedMediaBox } from "@/lib/media-frame";
 import { api } from "@/lib/api";
@@ -473,13 +472,11 @@ export function VideoPlayer({
     currentTimeRef.current = currentTime;
   }, [currentTime]);
   useEffect(() => {
-    // A frame from the picture showing, once it's paused on it (lib/pause-picture).
+    // A frame on from the picture showing.
     const stepFrom = (by: -1 | 1) => {
       pause();
       const v = videoRef.current;
-      const go = () => seek(stepFrames(v ? displayedTime(v, mediaFps) : currentTimeRef.current, by, mediaFps, player.duration));
-      if (v) pausePicture(v, go);
-      else go();
+      seek(stepFrames(v ? displayedTime(v, mediaFps) : currentTimeRef.current, by, mediaFps, player.duration));
     };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (
