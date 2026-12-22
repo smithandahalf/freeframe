@@ -37,6 +37,9 @@ function shotAt(i: number, seg: number): { a: number; b: number } {
   return { a, b: a + LENGTHS[(i * 5 + (i >> 2)) % LENGTHS.length] }
 }
 
+/** Refreshes seen and the longest wait for one, in the run: a covered window is slowed right down, and its results mean nothing. */
+const pace = { n: 0, last: 0, ms: 0, worst: 0 }
+
 /** Reads the picture's own number at every refresh. 0: nothing there yet. */
 function watchPicture(find: () => HTMLVideoElement | null, covered: () => boolean) {
   const c = document.createElement('canvas')
@@ -48,6 +51,13 @@ function watchPicture(find: () => HTMLVideoElement | null, covered: () => boolea
   const look = () => {
     if (!on) return
     requestAnimationFrame(look)
+    const now = performance.now()
+    if (pace.last) {
+      pace.n++
+      pace.ms += now - pace.last
+      pace.worst = Math.max(pace.worst, now - pace.last)
+    }
+    pace.last = now
     const v = find()
     if (!g || !v || v.readyState < 2) return
     let n = 0
@@ -63,6 +73,7 @@ function watchPicture(find: () => HTMLVideoElement | null, covered: () => boolea
     seen,
     stop: () => {
       on = false
+      pace.last = 0
     },
   }
 }
@@ -128,6 +139,7 @@ function Lab() {
     setPlaybackEngine(engine)
     const seg = Math.round(fps) * 2
     const results: Result[] = []
+    Object.assign(pace, { n: 0, last: 0, ms: 0, worst: 0 })
     const secs = (f: number) => (f * r.den) / r.num
     let used = ''
     // Quick looks play without sound here, so none is refused; put back after.
@@ -214,7 +226,7 @@ function Lab() {
     }
     const firsts = results.map((x) => x.first).filter((x) => x >= 0).sort((x, y) => x - y)
     const bad = results.filter((x) => !x.ok)
-    const line = `${how} ${rate} ${engine} (${used}): ${results.length} shots, flash ${results.filter((x) => x.flashes.length).length}, black ${results.filter((x) => x.black).length}, not right ${bad.length}, first picture ${firsts[firsts.length >> 1] ?? -1} ms (worst ${firsts[firsts.length - 1] ?? -1})`
+    const line = `${how} ${rate} ${engine} (${used}): ${results.length} shots, flash ${results.filter((x) => x.flashes.length).length}, black ${results.filter((x) => x.black).length}, not right ${bad.length}, first picture ${firsts[firsts.length >> 1] ?? -1} ms (worst ${firsts[firsts.length - 1] ?? -1}), ${Math.round((pace.n * 1000) / (pace.ms || 1))} refreshes/s (longest gap ${Math.round(pace.worst)} ms)`
     const detail = bad.map((x) => `${x.shot}: ${x.from}>${x.to}${x.flashes.length ? ` flash ${x.flashes.map((y) => y.join('@')).join(',')}` : ''}${x.black ? ` black ${x.black}` : ''}`).join(' | ')
     copyText.current.push(line + (detail ? `\n  ${detail}` : ''))
     setLog((l) => [...l, line, ...(detail ? [`  ${detail}`] : [])])
