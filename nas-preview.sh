@@ -40,6 +40,11 @@ DOCKER=(docker)
 if ! docker info >/dev/null 2>&1; then
   DOCKER=(sudo docker)
   sudo -v
+  # The build outlasts sudo's memory of the password: keep it fresh, so it
+  # isn't asked for again, unattended, at the end.
+  ( while sudo -n -v 2>/dev/null; do sleep 45; done ) &
+  KEEP=$!
+  trap 'kill "$KEEP" 2>/dev/null || true' EXIT
 fi
 
 if [ "${1:-}" = "remove" ]; then
