@@ -31,6 +31,11 @@ export function fragmentAt(fragments: readonly Pick<Fragment, 'start' | 'duratio
   return fragments.findIndex((f) => f.start <= t && t < f.start + f.duration)
 }
 
+const say = (m: string) => {
+  const w = window as unknown as { __sharp?: string[] }
+  ;(w.__sharp ??= []).push(`${Math.round(performance.now())} ${m}`)
+}
+
 export function sharpWhenPaused(
   video: HTMLVideoElement,
   hls: Hls,
@@ -58,6 +63,7 @@ export function sharpWhenPaused(
   // moved on to the rung it would pick now; its playlist then brings us back.
   const moveUp = () => {
     const next = hls.nextAutoLevel
+    say(`moveUp? next ${next} load ${hls.loadLevel} est ${Math.round(hls.bandwidthEstimate)} still ${still()}`)
     if (!still() || next <= hls.loadLevel || !softer(hls.levels[next])) return false
     hls.nextLoadLevel = next
     return true
@@ -78,6 +84,7 @@ export function sharpWhenPaused(
   const sharpen = async () => {
     if (moveUp()) return
     const s = soft()
+    say(`sharpen soft ${s ? s.level + ':' + s.frag.sn : null} load ${hls.loadLevel} tried ${[...tried]}`)
     if (!s) return
     const ctl = new AbortController()
     fetching = ctl
@@ -88,23 +95,26 @@ export function sharpWhenPaused(
     } catch {
       return
     }
-    if (ctl.signal.aborted) return
+    if (ctl.signal.aborted) return say('fetch aborted')
     fetching = null
     const now = soft()
     if (!now || now.level !== s.level || now.frag.sn !== s.frag.sn || now.t !== s.t) return check()
     tried.add(`${s.level}:${s.frag.sn}`)
     redraw = { t: s.t, end: s.frag.start + s.frag.duration }
     // The soft segment out; hls.js fills the gap at the rung it's on.
+    say(`flush ${s.level}:${s.frag.sn}`)
     hls.trigger(E.BUFFER_FLUSHING, { startOffset: s.frag.start, endOffset: redraw.end, type: null })
   }
 
   const check = () => {
     stop()
+    say(`check redraw ${!!redraw} still ${still()} paused ${video.paused} seeking ${video.seeking} rs ${video.readyState} vh ${video.videoHeight} load ${hls.loadLevel} next ${hls.nextAutoLevel} est ${Math.round(hls.bandwidthEstimate)}`)
     if (redraw || !still() || (!soft() && !softer(hls.levels[hls.nextAutoLevel]))) return
     timer = setTimeout(() => void sharpen(), STILL_MS)
   }
 
-  const onBuffered = () => {
+  const onBuffered = (_e?: unknown, d?: { frag?: { sn: unknown; level: number } }) => {
+    say(`buffered ${d?.frag?.level}:${String(d?.frag?.sn)}`)
     if (!redraw) return check()
     const { t } = redraw
     const b = video.buffered
@@ -117,7 +127,8 @@ export function sharpWhenPaused(
       return
     }
   }
-  const moved = () => {
+  const moved = (e?: Event) => {
+    say(`moved ${e?.type}`)
     stop()
     redraw = null
   }

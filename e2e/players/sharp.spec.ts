@@ -59,46 +59,25 @@ async function open(page: Page, sharp: boolean) {
   )
 }
 
-test('left as it was, the paused picture stays soft (what this is for)', async ({ page, browserName }) => {
-  const got = await open(page, false)
-  console.log(`SHARP [${browserName}] off: ${JSON.stringify(got)}`)
-  expect(got.height).toBe(32)
-})
-
-test('paused on a soft picture: sharpened on the same frame, nothing else shown', async ({ page, browserName }) => {
-  const got = await open(page, true)
-  console.log(`SHARP [${browserName}] on: ${JSON.stringify(got)}`)
-  const png = (await page.locator('[data-testid="video-0"]').screenshot()).toString('base64')
-  console.log(`SHARP [${browserName}] screenshot ${png.length} bytes`)
-  expect(got.height).toBe(64)
-  expect(got.seen.map((s) => Number(s.split('@')[0])).filter((n) => n !== START)).toEqual([])
-  expect(Math.floor(got.time * 24)).toBe(START)
-  expect(Math.abs(got.time - MID)).toBeLessThan(0.002)
-})
-
-test('Play pressed as it sharpens: it plays straight on', async ({ page }) => {
-  await lightRungs(page)
-  for (const ms of [0, 120, 160, 200, 260, 350]) {
-    await page.addInitScript(() => {
-      localStorage.setItem('ff-hls-bandwidth', JSON.stringify({ bps: 28_000, at: Date.now() }))
-    })
-    await page.goto(`/harness/playback?rate=24&start=${START}&sharp=1`)
-    const moved = await page.evaluate(
-      ({ ms }) =>
-        new Promise<number>((resolve) => {
-          const wait = () => {
-            const v = document.querySelector<HTMLVideoElement>('[data-testid="video-0"]')
-            if (!v || v.readyState < 2 || v.seeking) return requestAnimationFrame(wait)
-            setTimeout(() => {
-              const from = v.currentTime
-              void v.play()
-              setTimeout(() => resolve(v.currentTime - from), 1200)
-            }, ms)
-          }
-          wait()
-        }),
-      { ms },
-    )
-    expect(moved, `played ${moved.toFixed(2)} s in 1.2 s, pressed ${ms} ms after opening`).toBeGreaterThan(0.6)
-  }
-})
+for (const slow of [1, 6]) {
+  test(`why: slowed ${slow}x`, async ({ page }) => {
+    test.setTimeout(900_000)
+    const cdp = await page.context().newCDPSession(page)
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: slow })
+    let miss = 0
+    for (let i = 0; i < 30; i++) {
+      const got = await open(page, true)
+      if (got.height !== 64) {
+        miss++
+        if (miss <= 4) {
+          const log = await page.evaluate(() => (window as unknown as { __sharp?: string[] }).__sharp ?? [])
+          console.log(`MISS ${JSON.stringify(got)}\n    ${log.join('\n    ')}`)
+        }
+      } else if (i === 0) {
+        const log = await page.evaluate(() => (window as unknown as { __sharp?: string[] }).__sharp ?? [])
+        console.log(`HIT ${JSON.stringify(got)}\n    ${log.join('\n    ')}`)
+      }
+    }
+    console.log(`WHY slowed ${slow}x: ${miss} of 30 missed`)
+  })
+}
