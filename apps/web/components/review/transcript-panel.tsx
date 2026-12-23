@@ -804,8 +804,10 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
           </p>
         )}
       </div>
-      {canRequest && !partial && (selected.size > 0 || selectMode) && (
-        <div className="mx-2 mb-1 flex items-center gap-1.5 rounded-md border border-accent/40 bg-accent/10 px-2 py-1.5 text-xs shrink-0">
+      {/* A first click must not move the row out from under the second click.
+          Use the language footer's space for a stable status/actions strip. */}
+      {canRequest && !partial && (selected.size > 0 || selectMode ? (
+        <div className="mx-2 mb-1 flex h-9 shrink-0 items-center gap-1.5 rounded-md border border-accent/40 bg-accent/10 px-2 text-xs">
           <span className="font-medium text-text-primary">
             {selected.size > 0 ? `${selected.size} selected` : 'Click lines to select'}
           </span>
@@ -815,7 +817,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
             onChange={(e) => e.target.value && speakerForSelected(e.target.value)}
             aria-label="Set speaker for the selected lines"
             disabled={selected.size === 0}
-            className="h-6 disabled:opacity-40 rounded bg-bg-tertiary border border-border px-1 text-xs text-text-primary"
+            className="h-6 min-w-0 max-w-[45%] disabled:opacity-40 rounded bg-bg-tertiary border border-border px-1 text-xs text-text-primary"
           >
             <option value="">Set speaker…</option>
             {speakers.map((n) => <option key={n} value={n}>{n}</option>)}
@@ -829,7 +831,12 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
             <X className="h-3.5 w-3.5" />
           </button>
         </div>
-      )}
+      ) : (
+        <div className="mx-2 mb-1 flex h-9 shrink-0 items-center justify-between px-2 text-xs text-text-tertiary">
+          <span>{shown.length} {shown.length === 1 ? 'line' : 'lines'}</span>
+          {data?.language && <span>Language: {data.language.toUpperCase()}</span>}
+        </div>
+      ))}
       <div ref={listRef} className="ff-dock-room min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain px-2 pb-4">
         <TranscriptRows
           rows={shown}
@@ -985,7 +992,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
         {shown.length === 0 && <p className="text-xs text-text-tertiary text-center py-6">Nothing matches.</p>}
         {!query && <BackToPlayhead listRef={listRef} selector={active >= 0 ? `[data-seg="${active}"]` : null} />}
       </div>
-      {data?.language && (
+      {(!canRequest || partial) && data?.language && (
         <p className="px-4 py-2 text-[10px] text-text-tertiary border-t border-border shrink-0">
           Language: {data.language.toUpperCase()}
         </p>
