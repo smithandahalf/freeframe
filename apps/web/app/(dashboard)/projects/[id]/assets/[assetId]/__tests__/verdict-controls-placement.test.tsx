@@ -1,7 +1,7 @@
 /**
  * Where the verdict controls sit on the asset page, and what keeps them live.
  *
- * One Review ▾ menu in the top bar at every width (fork): the word folds to
+ * One Verdict ▾ menu in the top bar at every width (fork): the word folds to
  * an icon under `lg`, and there is no row of verdict buttons under the bar.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
@@ -159,10 +159,10 @@ describe('the verdict controls on the asset page', () => {
       expect(screen.queryByTestId('verdict-row')).not.toBeInTheDocument()
     })
 
-    it('are one quiet Review menu for an editor, holding the three verdicts', async () => {
+    it('are one quiet Verdict menu for an editor, holding the three verdicts', async () => {
       renderPage()
 
-      const review = screen.getByRole('button', { name: 'Review' })
+      const review = screen.getByRole('button', { name: 'Verdict' })
       expect(topBar().contains(review)).toBe(true)
       // No permanent Approve / Changes needed / Reject buttons.
       expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument()
@@ -179,11 +179,11 @@ describe('the verdict controls on the asset page', () => {
       screenState.wide = false
     })
 
-    it('stay one Review menu in the top bar: no row of their own, no three buttons', () => {
+    it('stay one Verdict menu in the top bar: no row of their own, no three buttons', () => {
       renderPage()
 
       expect(screen.queryByTestId('verdict-row')).not.toBeInTheDocument()
-      const review = screen.getByRole('button', { name: 'Review' })
+      const review = screen.getByRole('button', { name: 'Verdict' })
       expect(topBar().contains(review)).toBe(true)
       expect(screen.queryByRole('group', { name: 'Your verdict' })).not.toBeInTheDocument()
       // Compact: the word folds away under lg, the icon stays.
@@ -196,7 +196,7 @@ describe('the verdict controls on the asset page', () => {
       renderPage()
 
       expect(topBar().contains(controls())).toBe(true)
-      expect(screen.queryByRole('button', { name: 'Review' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Verdict' })).not.toBeInTheDocument()
     })
   })
 
@@ -212,7 +212,7 @@ describe('the verdict controls on the asset page', () => {
       renderPage()
 
       expect(screen.queryByRole('group', { name: 'Your verdict' })).not.toBeInTheDocument()
-      expect(screen.queryByRole('button', { name: 'Review' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Verdict' })).not.toBeInTheDocument()
     })
   })
 

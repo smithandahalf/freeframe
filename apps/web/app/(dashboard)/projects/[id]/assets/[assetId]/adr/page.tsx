@@ -283,20 +283,20 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
           <table className="w-full min-w-[1200px] border-collapse text-left">
             <thead className="sticky top-0 z-10 bg-bg-secondary text-[11px] uppercase tracking-wide text-text-tertiary">
               <tr>
-                <th className="w-[8.5rem] px-2 py-2" />
+                <th className="w-[6rem] px-2 py-2" />
                 {adrCols.map((k) => ({
                   number: <th key="number" {...colDrag('number')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-20 px-2 py-2">#</th>,
                   in: <th key="in" {...colDrag('in')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-28 px-2 py-2">TC In</th>,
                   out: <th key="out" {...colDrag('out')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-28 px-2 py-2">TC Out</th>,
                   dur: <th key="dur" {...colDrag('dur')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-14 px-2 py-2">Dur</th>,
-                  character: <th key="character" {...colDrag('character')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-40 px-2 py-2">Character</th>,
-                  actor: <th key="actor" {...colDrag('actor')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-40 px-2 py-2">Actor</th>,
-                  line: <th key="line" {...colDrag('line')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] px-2 py-2">Line</th>,
+                  character: <th key="character" {...colDrag('character')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-28 px-2 py-2">Character</th>,
+                  actor: <th key="actor" {...colDrag('actor')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-28 px-2 py-2">Actor</th>,
+                  line: <th key="line" {...colDrag('line')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] min-w-[15rem] px-2 py-2">Line</th>,
                   reason: <th key="reason" {...colDrag('reason')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-32 px-2 py-2">Reason</th>,
-                  scene: <th key="scene" {...colDrag('scene')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-44 px-2 py-2">Scene</th>,
+                  scene: <th key="scene" {...colDrag('scene')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-20 px-2 py-2">Scene</th>,
                   status: <th key="status" {...colDrag('status')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-28 px-2 py-2">Status</th>,
                   priority: <th key="priority" {...colDrag('priority')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-24 px-2 py-2">Priority</th>,
-                  notes: <th key="notes" {...colDrag('notes')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-56 px-2 py-2">Notes</th>,
+                  notes: <th key="notes" {...colDrag('notes')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-32 px-2 py-2">Notes</th>,
                 } as Record<string, React.ReactNode>)[k])}
                 <th className="w-9" />
               </tr>
@@ -346,7 +346,7 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
                         }}
                         aria-label={`Preview ${x.number}`}
                         title="Preview (or pick the row and press Space)"
-                        className="group relative block aspect-video w-[7.5rem] overflow-hidden rounded-md bg-black/40"
+                        className="group relative block aspect-video w-20 overflow-hidden rounded-md bg-black/40"
                       >
                         <VfxThumb assetId={assetId} versionId={versionId} seconds={x.thumb_t ?? Math.min(x.t_out, x.t_in + 0.5)} className="h-full w-full" />
                         <span className="absolute inset-0 flex items-center justify-center bg-black/0 group-hover:bg-black/40">
@@ -386,7 +386,7 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
                         <td key="actor" className={cell}><Field value={x.actor} list="adr-actors" placeholder={list?.cast[x.character] || 'Actor'} disabled={!canEdit} onSave={(v) => save(x, { actor: v })} /></td>
                       ),
                       line: (
-                        <td key="line" className={cell}><Field value={x.line} placeholder="The line, as it should be said" disabled={!canEdit} long onSave={(v) => save(x, { line: v })} /></td>
+                        <td key="line" className={cn(cell,'min-w-[15rem]')}><Field value={x.line} placeholder="The line, as it should be said" disabled={!canEdit} long onSave={(v) => save(x, { line: v })} /></td>
                       ),
                       reason: (
                         <td key="reason" className={cell}>

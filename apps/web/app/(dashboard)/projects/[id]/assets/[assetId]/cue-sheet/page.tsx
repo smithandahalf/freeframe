@@ -67,7 +67,7 @@ import { MusicFilesCell } from '@/components/editorial/music-files'
 import { ResizableTh, useTableColumns } from '@/lib/table-columns'
 
 const CUE_COLUMNS = {
-  cue: 72, title: 280, music: 220, composer: 200, publisher: 200, pro: 120, usage: 110, scene: 300,
+  cue: 64, title: 208, music: 156, composer: 152, publisher: 152, pro: 96, usage: 94, scene: 194,
   in: 120, out: 120, reel_in: 120, reel_out: 120, dur: 72, licence: 140, notes: 260,
 } as const
 type CueColumn = keyof typeof CUE_COLUMNS
@@ -451,9 +451,9 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
         </div>
         {imp && (
           <div ref={playListRef} className="ff-dock-room ff-work-scroll mt-2 flex-1 overflow-auto overscroll-contain rounded-lg border border-border print:overflow-visible">
-            <table className="min-w-full table-fixed border-collapse text-sm" style={{ width: cols.total + 172 }}>
+            <table className="min-w-full table-fixed border-collapse text-sm" style={{ width: cols.total + 116 }}>
               <colgroup>
-                <col style={{ width: 172 }} />
+                <col style={{ width: 116 }} />
                 {cueCols.map((k) => (
                   <col key={k} style={{ width: cols.widths[k] }} />
                 ))}
@@ -516,7 +516,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
                           }}
                           title="Preview this cue, 5 s either side (or click the row and press Space)"
                           aria-label={`Preview cue ${c.cue_number}`}
-                          className="group relative block aspect-video w-[7.5rem] overflow-hidden rounded-md bg-black/40"
+                          className="group relative block aspect-video w-20 overflow-hidden rounded-md bg-black/40"
                         >
                           {imp && (
                             <VfxThumb

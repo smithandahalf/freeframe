@@ -7,6 +7,8 @@
  * can show one.
  */
 import * as React from 'react'
+import { PoweredByBadge } from '@/components/shared/powered-by-badge'
+import { Search, FolderOpen } from 'lucide-react'
 import Link from 'next/link'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { cn } from '@/lib/utils'
@@ -159,7 +161,14 @@ export function ToolTabs({ projectId, assetId, review }: { projectId: string; as
           <Link key={t.seg} {...attrs} href={target.href} replace={Boolean(ctx)}>{label}</Link>
         )
       })}
-      <span className="ml-auto hidden shrink-0 px-2 text-xs text-text-tertiary xl:block" title="Workspace preview · edits are saved to the real project">Preview</span>
+      <div className="ml-auto flex shrink-0 items-center gap-1 pl-2 text-xs text-text-tertiary">
+        {!review && <>
+          <PoweredByBadge className="mr-2 hidden xl:flex" />
+          <Link href={`/projects/${projectId}`} className="rounded p-2 hover:bg-bg-hover" aria-label="Open project" title="Open project"><FolderOpen size={15} /></Link>
+          <button type="button" className="rounded p-2 hover:bg-bg-hover" aria-label="Search project" title="Search project" onClick={() => window.dispatchEvent(new Event('ff:search-everywhere'))}><Search size={15} /></button>
+        </>}
+        <span className="hidden px-2 xl:block" title="Workspace preview · edits are saved to the real project">Preview</span>
+      </div>
     </nav>
   )
 }

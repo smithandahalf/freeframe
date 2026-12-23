@@ -261,7 +261,10 @@ function answer(w: World, method: string, path: string, q: URLSearchParams): unk
     case `/assets/${A}/cue-sheet`: return w.sheet(null, 'v3', 3, 'NL_104_DC_v3.aaf')
     case `/assets/${A}/vfx`: return w.vfx(null, 'v3', 3, 'NL_104_DC_v3.aaf')
     case `/assets/${A}/adr`: return q.get('cut') === 'c2' ? { ...w.adr, cut: w.cuts[1], read_only: true } : w.adr
-    case `/assets/${A}/continuity/sheet`: return { rows: [], shots: [], shots_from: 'aaf', cast: [], proposed_at: null, version_id: 'v3', duration: 10, timeline: {fps: 24, start_frame: 86400, offset:0}, has:{aaf:true,transcript:true,scripts:true},job:{},ai:false }
+    case `/assets/${A}/continuity/sheet`: return { rows: Array.from({length:12},(_,i)=>({
+      id:'row'+i, start:i*0.8,end:(i+1)*0.8, number:String(i+1),int_ext:'INT',location:'Station',dn:'NIGHT',
+      characters:['Astrid'],description:'Astrid waits for the train.',notes:'',script_key:null,by:{},
+    })), shots: [], shots_from: 'aaf', cast: [], proposed_at: null, version_id: 'v3', duration: 10, timeline: {fps: 24, start_frame: 86400, offset:0}, has:{aaf:true,transcript:true,scripts:true},job:{},ai:false }
     case `/assets/${A}/conform`: return { checks: [], import: null }
     case `/assets/${A}/continuity/versions`: return { current: 'v3', history: [{ id: 'h2', version_number: 2 }] }
     case `/assets/${A}/continuity`: return w.continuityDoc('v3', 3)

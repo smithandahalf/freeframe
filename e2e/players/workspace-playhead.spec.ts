@@ -50,6 +50,7 @@ test('full width tracker actions and scrollable lists on short and wide windows'
   }
   await page.setViewportSize({width:1440,height:900})
   await expect(page.locator('[data-review-media] video')).toBeAttached()
+  await page.waitForFunction(()=> (document.querySelector<HTMLVideoElement>('[data-review-media] video')?.readyState ?? 0)>=2)
   await screenshot('review')
   for(const tab of ['vfx','cue-sheet','adr','continuity','sync','opticals','transcript']) {
     await nav.locator('button[data-tab="'+tab+'"],a[data-tab="'+tab+'"]').click()
@@ -61,7 +62,7 @@ test('full width tracker actions and scrollable lists on short and wide windows'
       await page.setViewportSize({width,height})
       await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))))
       const metrics = await page.evaluate(table=>{
-        const panel=document.querySelector<HTMLElement>(table?'.ff-work-scroll':'.ff-work-split .ff-dock-room')!
+        const panel=document.querySelector<HTMLElement>(table?'.ff-work-scroll':'.ff-trans-split > :last-child, .ff-work-split .ff-dock-room')!
         const actions=document.querySelector<HTMLElement>('.ff-work-actions')
         const stage=document.querySelector<HTMLElement>('[data-workspace-picture] [data-stage]')!
         const box=panel.getBoundingClientRect()
@@ -72,6 +73,7 @@ test('full width tracker actions and scrollable lists on short and wide windows'
       },table)
       console.log('FIT',info.project.name,tab,width,JSON.stringify(metrics))
       await screenshot(tab+'-'+width)
+      if(tab==='adr') expect.soft(metrics.row).toBeLessThan(100)
       expect.soft(metrics.overflow).toBeLessThanOrEqual(2)
       if(metrics.controls) expect.soft(metrics.controls).toBeGreaterThan(width*0.7)
       expect.soft(metrics.list).toBeGreaterThan(150)

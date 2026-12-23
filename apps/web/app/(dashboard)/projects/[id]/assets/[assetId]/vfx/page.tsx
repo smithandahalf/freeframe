@@ -58,7 +58,7 @@ import { LatestDelivery, VfxDeliveries } from '@/components/editorial/vfx-delive
 import { byShot, useDeliveries } from '@/lib/vfx-deliveries'
 
 const VFX_COLUMNS = {
-  still: 150, shot: 170, description: 280, status: 150, vendor: 170, due: 150, in: 120, reel_tc: 130, frames: 130, source: 230, pull: 200, notes: 260,
+  still: 96, shot: 138, description: 194, status: 138, vendor: 130, due: 144, in: 110, reel_tc: 110, frames: 104, source: 176, pull: 160, notes: 190,
 } as const
 type VfxColumn = keyof typeof VFX_COLUMNS
 const VFX_LABELS: Record<VfxColumn, string> = {
