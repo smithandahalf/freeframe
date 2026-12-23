@@ -73,6 +73,30 @@ export function rideIn(f: number, gap: number, seen: number): boolean {
 }
 export const RIDE = 0.45
 
+/** How the page has been keeping up while something plays: the longest wait
+ *  between its last dozen refreshes, and how many there have been. */
+export function watchPace(): { gap: () => number; seen: () => number; stop: () => void } {
+  const gaps: number[] = []
+  let at = 0
+  let seen = 0
+  let raf = 0
+  const look = () => {
+    const now = performance.now()
+    if (seen++) {
+      gaps.push(now - at)
+      if (gaps.length > 12) gaps.shift()
+    }
+    at = now
+    raf = requestAnimationFrame(look)
+  }
+  raf = requestAnimationFrame(look)
+  return {
+    gap: () => Math.max(0, ...gaps, performance.now() - at),
+    seen: () => seen,
+    stop: () => cancelAnimationFrame(raf),
+  }
+}
+
 export interface EndNote {
   how: 'ride' | 'early'
   /** Frames into the last frame (negative: before it) when paused, once the pause took, and a moment later. */
