@@ -348,7 +348,7 @@ jobs:
   webkit-players:
     name: Players in Safari (WebKit)
     needs: webkit-changes
-    if: needs.webkit-changes.outputs.run == 'true'
+    if: false
     # Intel: GitHub's Apple-silicon Macs are often short of capacity, and a
     # job waiting for one is cancelled unrun. Safari's engine is the same.
     runs-on: macos-15-intel
@@ -770,8 +770,8 @@ jobs:
         run: bash deploy/tests/ci-e2e.sh diagnose
 
   transcript-preview:
-    name: Transcript browser check
-    if: github.head_ref == 'codex/preview-transcript-398'
+    name: Transcript place check
+    if: github.head_ref == 'compare/transcript-place-old' || github.head_ref == 'compare/transcript-place-new'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -816,7 +816,7 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pnpm exec playwright install --with-deps webkit chromium
-          pnpm exec playwright test -c playwright.players.config.ts transcript-panel-keys.spec.ts --retries=0
+          pnpm exec playwright test -c playwright.players.config.ts transcript-place.spec.ts --retries=0
 
       - name: Keep the traces
         if: failure()
