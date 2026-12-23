@@ -9,9 +9,10 @@
  */
 import * as React from 'react'
 import { notFound } from 'next/navigation'
-import { ShotPreview } from '@/components/editorial/shot-preview'
+import { ShotPreview as After } from '@/components/editorial/shot-preview'
+import { ShotPreview as Before } from '@/components/editorial/shot-preview-before'
 
-const F = 1001 / 24000
+const F = 1 / 24
 
 export default function LookHarness() {
   if (process.env.NEXT_PUBLIC_PLAYER_HARNESS !== '1') notFound()
@@ -29,11 +30,12 @@ function Look() {
   }, [])
   if (!shot) return null
   const [a, z] = shot
+  const ShotPreview = new URLSearchParams(window.location.search).get('ui') === 'before' ? Before : After
   return (
     <ShotPreview
       assetId=""
       versionId={undefined}
-      src="/harness/frames.m3u8"
+      src="/harness/ladder/r24/master.m3u8"
       fps={1 / F}
       shot={{ key: `${a}`, title: `Frames ${a} to ${z}`, start: (a + 0.5) * F, end: (z + 1) * F, frames: z + 1 - a }}
       onClose={() => {}}

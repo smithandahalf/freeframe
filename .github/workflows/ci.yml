@@ -370,7 +370,7 @@ jobs:
       - name: The test video
         run: |
           mkdir -p apps/web/public/harness
-          cp e2e/players/fixtures/* apps/web/public/harness/
+          cp -r e2e/players/fixtures/* apps/web/public/harness/
 
       - name: Build the app with the harness
         working-directory: apps/web
