@@ -9,6 +9,7 @@
 import * as React from 'react'
 import { ChevronLeft, ChevronRight, Info, Loader2, Pause, Play, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { usePlayheadMemory } from '@/hooks/use-playhead-memory'
+import { setDiagnosticsFps } from '@/lib/playback-diagnostics'
 import { playheadKey, rememberedSeconds, useRememberedSeconds } from '@/lib/playhead'
 import { streamPath, useAssetStream, useStreamRecovery } from '@/hooks/use-asset-stream'
 import { useVideoPlayer } from '@/hooks/use-video-player'
@@ -87,6 +88,10 @@ export const MarkPlayer = React.forwardRef<
   usePlayheadMemory(videoRef, placeKey, fps || 24, src, restore)
   const [at0, setNow] = React.useState(0)
   const [dur, setDur] = React.useState(0)
+  // Preview builds only: the rate the playback diagnostics count frames at.
+  React.useEffect(() => {
+    setDiagnosticsFps(videoRef.current, fps || 24)
+  })
   // While it loads: the place it's about to open on, not the head of the film.
   const place = useRememberedSeconds(restore ? placeKey : null)
   const [loaded, setLoaded] = React.useState(false)

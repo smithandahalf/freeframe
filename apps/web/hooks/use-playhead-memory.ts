@@ -21,6 +21,7 @@
  * place isn't overwritten by a start nobody chose.
  */
 import * as React from 'react'
+import { diagPlace } from '@/lib/playback-diagnostics'
 import { flushPlayhead, rememberedSeconds, writePlayhead } from '@/lib/playhead'
 import { canFollowFrames, cancelFrame, requestFrame } from '@/lib/video-frames'
 
@@ -73,6 +74,7 @@ export function usePlayheadMemory(
       if (ready) return
       ready = true
       const t = rememberedSeconds(key)
+      diagPlace('arrived', v, t ?? 0, null)
       // Already put somewhere (a deep link, a row clicked while loading): that wins.
       if (restoreRef.current && t !== null && v.currentTime < 0.001 && v.paused) {
         const d = Number.isFinite(v.duration) ? v.duration : t
@@ -111,6 +113,7 @@ export function usePlayheadMemory(
     const save = (persist: boolean) => {
       if (!ready || dropped()) return
       last = v.currentTime
+      diagPlace('saved', v, last, rememberedSeconds(key))
       writePlayhead(key, last, fps, persist)
     }
     const onSeeked = () => save(true)
@@ -131,6 +134,7 @@ export function usePlayheadMemory(
       // Playing: its own time is the latest. Not if it has lost its place.
       const own = v.readyState >= 1 && !v.paused && !v.seeking && restoring === null ? v.currentTime : last
       const t = own < 0.05 && last > 0.5 ? last : own
+      diagPlace('left', v, t, rememberedSeconds(key))
       writePlayhead(key, t, fps, false)
       flushPlayhead(key)
     }

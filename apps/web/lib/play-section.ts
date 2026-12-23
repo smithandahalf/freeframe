@@ -1,3 +1,4 @@
+import { diagSectionEnd, diagSectionStart } from '@/lib/playback-diagnostics'
 import { stopAhead } from '@/lib/quick-look-seek'
 import { canFollowFrames, cancelFrame, requestFrame, type FrameCb } from '@/lib/video-frames'
 import { frameClock, isPlaylistSrc } from '@/lib/frame-time'
@@ -60,6 +61,7 @@ export function playSection(
   const v = video
   const frames = canFollowFrames(v)
   let ended = false
+  let why = 'left: another shot, a seek away or a pause by hand'
   let handle: number | null = null
   // The fallbacks' clock: half a frame. Timers, not animation frames: a page
   // can stop rendering (seen in WebKit) while the video still plays.
@@ -70,6 +72,7 @@ export function playSection(
   const exact = !isPlaylistSrc(v)
   let stopTimer: ReturnType<typeof setTimeout> | undefined
   const end = () => {
+    if (!ended) diagSectionEnd(v, a, b, 1 / f, why)
     ended = true
     if (handle !== null) cancelFrame(v, handle)
     handle = null
@@ -95,6 +98,7 @@ export function playSection(
   // by a seek, made once the pause has taken: in Safari a seek made in the
   // same moment as the pause completed without redrawing the picture.
   const finish = (onLast: boolean) => {
+    why = onLast ? 'played to its last frame' : 'stopped just before its last frame, then shown'
     end()
     const settle = () => {
       if (Math.abs(v.currentTime - rest) > 1e-6) v.currentTime = rest
@@ -274,6 +278,7 @@ export function playSection(
   // At (or on its way to) the first frame's middle, where I and a click
   // put it. Not the edit point: that's where Safari shows the frame before.
   const there = Math.abs(v.currentTime - first) < f / 4
+  diagSectionStart(v, a, b, 1 / f, v.paused && !ownPause ? 'from paused' : 'while playing')
   if (!exact) {
     // Safari's own player lands its seeks on the frame asked for (every
     // seek test), and plays from where the seek lands; and Safari lets a
