@@ -25,6 +25,12 @@ describe('quick look quality (fork)', () => {
     expect(pickVariant(v, '240')?.height).toBe(360)
     expect(pickVariant(v, 'auto')).toBeNull()
   })
+  it('finds them when the master is at a path on this server (/api), as in production', () => {
+    const at = parseMaster(MASTER, '/api/stream/hls/master.m3u8?token=t')
+    expect(at.map((x) => x.height)).toEqual([1080, 720, 360])
+    expect(at[0].url).toBe(`${window.location.origin}/api/stream/hls/processed/abc/hls/1080p/playlist.m3u8?token=t`)
+    expect(pickVariant(at, 'best')?.height).toBe(1080)
+  })
   it('names a portrait rung by its short side', () => {
     const p = parseMaster('#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=1080x1920\na.m3u8\n', BASE)
     expect(p[0].height).toBe(1080)
