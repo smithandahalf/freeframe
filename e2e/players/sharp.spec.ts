@@ -14,7 +14,7 @@ const MID = (START + 0.5) / 24
 async function lightRungs(page: Page) {
   await page.route('**/master.m3u8*', async (route) => {
     const res = await route.fetch()
-    await route.fulfill({ response: res, body: (await res.text()).replace('BANDWIDTH=220000', 'BANDWIDTH=120000').replace('BANDWIDTH=66000', 'BANDWIDTH=40000') })
+    await route.fulfill({ response: res, body: (await res.text()).replace('BANDWIDTH=220000', 'BANDWIDTH=30000').replace('BANDWIDTH=66000', 'BANDWIDTH=15000') })
   })
 }
 
@@ -22,7 +22,7 @@ async function open(page: Page, sharp: boolean) {
   await lightRungs(page)
   // A slow connection remembered, so Auto opens on the low rung.
   await page.addInitScript(() => {
-    localStorage.setItem('ff-hls-bandwidth', JSON.stringify({ bps: 80_000, at: Date.now() }))
+    localStorage.setItem('ff-hls-bandwidth', JSON.stringify({ bps: 28_000, at: Date.now() }))
   })
   await page.goto(`/harness/playback?rate=24&start=${START}${sharp ? '&sharp=1' : ''}`)
   // Every picture from the first on, until it has been still a while.
@@ -80,7 +80,7 @@ test('Play pressed as it sharpens: it plays straight on', async ({ page }) => {
   await lightRungs(page)
   for (const ms of [0, 120, 160, 200, 260, 350]) {
     await page.addInitScript(() => {
-      localStorage.setItem('ff-hls-bandwidth', JSON.stringify({ bps: 80_000, at: Date.now() }))
+      localStorage.setItem('ff-hls-bandwidth', JSON.stringify({ bps: 28_000, at: Date.now() }))
     })
     await page.goto(`/harness/playback?rate=24&start=${START}&sharp=1`)
     const moved = await page.evaluate(
