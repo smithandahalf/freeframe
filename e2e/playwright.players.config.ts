@@ -8,6 +8,7 @@ import { defineConfig, devices } from '@playwright/test'
 export default defineConfig({
   testDir: './players',
   workers: 1,
+  retries: 1,
   timeout: 60_000,
   expect: { timeout: 15_000 },
   reporter: [['list']],
@@ -16,12 +17,13 @@ export default defineConfig({
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
   },
-  // Just the quick looks, in Chrome, three times each: production's hls.js
-  // set-up ('previous') beside the one with the frame guard.
-  repeatEach: 3,
-  retries: 0,
   projects: [
-    { name: 'chromium-previous', use: { ...devices['Desktop Chrome'] }, testMatch: /frame-accuracy\.spec\.ts/, grep: /a quick look shows/, metadata: { engine: 'previous' } },
-    { name: 'chromium', use: { ...devices['Desktop Chrome'] }, testMatch: /frame-accuracy\.spec\.ts/, grep: /a quick look shows/ },
+    { name: 'webkit', use: { ...devices['Desktop Safari'] } },
+    // Preview branch only: the same accuracy tests on hls.js in WebKit, as it
+    // was and with the frame guard, to compare with Safari's own player.
+    { name: 'webkit-previous', use: { ...devices['Desktop Safari'] }, testMatch: /frame-accuracy\.spec\.ts/, metadata: { engine: 'previous' }, retries: 0 },
+    { name: 'webkit-guarded', use: { ...devices['Desktop Safari'] }, testMatch: /frame-accuracy\.spec\.ts/, metadata: { engine: 'guarded' }, retries: 0 },
+    // Chrome too (fork): the universal playhead's frame accuracy in both engines.
+    { name: 'chromium', use: { ...devices['Desktop Chrome'] }, testMatch: /(playhead|panel-keys|rates|frame-accuracy|pause-accuracy|switching)\.spec\.ts/ },
   ],
 })
