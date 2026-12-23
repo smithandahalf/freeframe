@@ -24,7 +24,7 @@ import { timecode } from '@/lib/cue-sheet'
 import { HoverFrame } from '@/components/editorial/hover-frame'
 import { firstFrame, ownPlayer } from '@/lib/first-frame'
 import { canFollowFrames, cancelFrame, requestFrame } from '@/lib/video-frames'
-import { previewTime, seekOncePaused, stopAhead } from '@/lib/quick-look-seek'
+import { RIDE, endsEarly, noteEnd, previewTime, rideIn, seekOncePaused, stopAhead } from '@/lib/quick-look-seek'
 import { zoomStyle, type ZoomOrigin } from '@/lib/zoom-origin'
 import { usePictureRate } from '@/lib/vfx'
 import { FALLBACK_FPS } from '@/lib/frame-rate'
@@ -116,7 +116,7 @@ export function ShotPreview({
   const cutFps = fpsGiven || FALLBACK_FPS
   // One rung for the whole quick look, the best unless picked otherwise (fork).
   const [qualityPref, setQualityPref] = useQuickLookPref()
-  const { src: picked, variants } = useQuickLookSource(master, qualityPref)
+  const { src: picked, variants, opening: rungMaster } = useQuickLookSource(master, qualityPref)
   // Try again: the same stream, loaded afresh (a part after # isn't sent).
   const [reload, setReload] = React.useState(0)
   const src = picked && reload ? `${picked}#again-${reload}` : picked
@@ -136,6 +136,8 @@ export function ShotPreview({
   const player = useVideoPlayer(videoEl ? src : null, {
     detached: true,
     steady: true,
+    // Safari's own player opens the rung straight at the shot.
+    openingMaster: rungMaster,
     // Ask hls.js for the shot's segment first. Native HLS still seeks on metadata.
     startAt: () => Math.max(0, givenShot.start + offset / cutFps - pad),
   })
@@ -447,12 +449,22 @@ export function ShotPreview({
       return { first: Math.max(0, s.start - f / 2 - p), last: s.end - f + p, f }
     }
     const clock = frameClock(v)
+    // How the page has been keeping up since it began to play: the waits
+    // between its last refreshes, newest last.
+    const early = endsEarly()
+    let gaps: number[] = []
+    let refreshedAt = 0
+    let refreshes = 0
+    const worstGap = () => Math.max(0, ...gaps, performance.now() - refreshedAt)
+    const rides = (f: number) => ownPlayer(v) && !early && (v.playbackRate || 1) === 1 && rideIn(f, worstGap(), refreshes)
     // Pauses, then shows the last frame by a seek: never the next shot's first.
     const stopOnLast = () => {
       const { last, f } = bounds()
       interrupt()
+      const left = last + f - v.currentTime
+      noteEnd(v, left < f ? 'ride' : 'early', last, f, worstGap())
       cancelSettle.current = seekOncePaused(v, last + f / 2)
-      if (loopRef.current) delayed.current = setTimeout(begin, stopAhead(f) * 1000)
+      if (loopRef.current) delayed.current = setTimeout(begin, Math.max(0, left) * 1000)
     }
     const onFrame = (_now: number, meta: { mediaTime: number }) => {
       lastFrameRef.current = performance.now()
@@ -494,26 +506,39 @@ export function ShotPreview({
       }
       moved.prev = t
       const next = ownPlayer(v) ? 0 : Math.max(1, ...moved.recent)
-      if (!v.paused && t + next * f >= last - f / 4) stopOnLast()
+      // Safari's own: only past the end; the clock stops it on its last frame.
+      const due = ownPlayer(v) && rides(f) ? last + f : last
+      if (!v.paused && t + next * f >= due - f / 4) stopOnLast()
       vfc = requestFrame(v, onFrame)
     }
     if (frameAccurate) {
       vfc = requestFrame(v, onFrame)
     }
-    // By the clock: at each refresh, and in Chrome by a timer for the moment
-    // itself, since a busy computer refreshes only every 50 ms or so and the
-    // next refresh could be past the end. (Safari's own player keeps to the
-    // refresh, as checked on a Mac.)
+    // By the clock: at each refresh, and by a timer for the moment itself,
+    // since a busy computer refreshes only every 50 ms or so and the next
+    // refresh could be past the end. Safari's own player plays into the last
+    // frame where there's time to stop on it (rideIn), asked again at the
+    // early stop's moment, so a page that has just fallen behind stops there.
     let stopTimer: ReturnType<typeof setTimeout> | undefined
     const stopByClock = () => {
       clearTimeout(stopTimer)
       if (v.paused || v.seeking || starting.current) return
       const { last, f } = bounds()
-      const left = last + f - stopAhead(f) - v.currentTime
+      const soon = last + f - stopAhead(f) - v.currentTime
+      const left = soon <= 0 && rides(f) ? last + RIDE * f - v.currentTime : soon
       if (left <= 0) stopOnLast()
-      else if (left < 0.25 && !ownPlayer(v)) stopTimer = setTimeout(stopByClock, Math.max(1, (left * 1000) / (v.playbackRate || 1)))
+      else if (left < 0.25) stopTimer = setTimeout(stopByClock, Math.max(1, (left * 1000) / (v.playbackRate || 1)))
     }
     const tick = () => {
+      const now = performance.now()
+      if (v.paused || v.seeking || starting.current) {
+        gaps = []
+        refreshes = 0
+      } else if (refreshes++) {
+        gaps.push(now - refreshedAt)
+        if (gaps.length > 30) gaps.shift()
+      }
+      refreshedAt = now
       // Frames stopped being reported while playing: nothing to cover for.
       const opens = openedAt.current
       if (!opens && (!frameAccurate || (!v.paused && performance.now() - lastFrameRef.current > 400))) cover(false)

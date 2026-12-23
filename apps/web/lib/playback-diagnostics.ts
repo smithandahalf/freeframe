@@ -177,8 +177,50 @@ export function watchPlayback(video: HTMLVideoElement, about: () => { engine: st
       pdiag(`settled  time ${f4(u)} = frame ${frame(u, w.fps) ?? '?'}  last reported frame ${w.last === null ? 'none' : presented(w.last, w.fps) ?? '?'}  ${u === t ? 'no seek' : 'moved into the frame'}`)
     }, 300)
   }
+  // A quick look on a real film (no numbers in its frames): when the picture
+  // itself changed, at each refresh, so a frame held too long at the end
+  // shows. Only where the picture may be read back.
+  const changes: { at: number; time: number }[] = []
+  let sampling = 0
+  let shrunk: CanvasRenderingContext2D | null = null
+  const sample = () => {
+    cancelAnimationFrame(sampling)
+    if (video.dataset.engine !== 'native' || !video.closest('[role="dialog"]')) return
+    shrunk ??= Object.assign(document.createElement('canvas'), { width: 64, height: 36 }).getContext('2d', { willReadFrequently: true })
+    let was = ''
+    let stopAt = 0
+    changes.length = 0
+    const look = () => {
+      if (stopped || !shrunk) return
+      const now = performance.now()
+      if (video.paused && !stopAt) stopAt = now + 500
+      if (stopAt && now > stopAt) {
+        const c = changes.slice(-7)
+        const end = c[c.length - 1]
+        if (end) pdiag(`end      each picture's time on screen, ms: ${c.slice(0, -1).map((x, i) => Math.round(c[i + 1].at - x.at)).join(' ')} then the last (${changes.length} pictures; ${video.videoWidth}x${video.videoHeight})`)
+        return
+      }
+      try {
+        shrunk.drawImage(video, 0, 0, 64, 36)
+        const px = shrunk.getImageData(0, 0, 64, 36).data
+        let h = 0
+        for (let i = 0; i < px.length; i += 4) h = (h * 31 + px[i] * 7 + px[i + 1]) | 0
+        if (String(h) !== was) {
+          was = String(h)
+          changes.push({ at: now, time: video.currentTime })
+          if (changes.length > 400) changes.shift()
+        }
+      } catch {
+        pdiag('end      this film\'s picture can\'t be read back here')
+        return
+      }
+      sampling = requestAnimationFrame(look)
+    }
+    sampling = requestAnimationFrame(look)
+  }
   let atPlay = { reported: 0, revived: 0 }
   const onPlay = () => {
+    sample()
     atPlay = frameReports(video)
     w.last = null
     pdiag(`play     time ${f4(video.currentTime)} = frame ${frame(video.currentTime, w.fps) ?? '?'} ${tag()}`)
@@ -195,6 +237,7 @@ export function watchPlayback(video: HTMLVideoElement, about: () => { engine: st
   video.addEventListener('resize', onSize)
   return () => {
     stopped = true
+    cancelAnimationFrame(sampling)
     if (handle !== null) cancelFrame(video, handle)
     video.removeEventListener('seeking', onSeeking)
     video.removeEventListener('seeked', onSeeked)

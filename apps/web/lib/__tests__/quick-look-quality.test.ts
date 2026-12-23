@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { parseMaster, pickVariant } from '../quick-look-quality'
+import { openingMaster } from '../hls-master'
+import { parseMaster, pickVariant, rungMaster } from '../quick-look-quality'
 
 const MASTER = `#EXTM3U
 #EXT-X-VERSION:7
@@ -24,6 +25,18 @@ describe('quick look quality (fork)', () => {
     expect(pickVariant(v, '900')?.height).toBe(720)
     expect(pickVariant(v, '240')?.height).toBe(360)
     expect(pickVariant(v, 'auto')).toBeNull()
+  })
+  it('finds them when the master is at a path on this server (/api), as in production', () => {
+    const at = parseMaster(MASTER, '/api/stream/hls/master.m3u8?token=t')
+    expect(at.map((x) => x.height)).toEqual([1080, 720, 360])
+    expect(at[0].url).toBe(`${window.location.origin}/api/stream/hls/processed/abc/hls/1080p/playlist.m3u8?token=t`)
+    expect(pickVariant(at, 'best')?.height).toBe(1080)
+  })
+  it("gives Safari's own player a master of that rung alone, opened at the shot", () => {
+    const top = pickVariant(v, 'best')!
+    const m = openingMaster(rungMaster(top), BASE, 12.5, null)!
+    expect(m).toContain('#EXT-X-START:TIME-OFFSET=12.500000,PRECISE=YES')
+    expect(parseMaster(m, BASE).map((x) => x.url)).toEqual([top.url])
   })
   it('names a portrait rung by its short side', () => {
     const p = parseMaster('#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=1080x1920\na.m3u8\n', BASE)

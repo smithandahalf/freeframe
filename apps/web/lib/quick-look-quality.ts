@@ -17,12 +17,22 @@ export interface Variant {
   width: number
   bandwidth: number
   url: string
+  /** Its line in the master (EXT-X-STREAM-INF). */
+  info: string
 }
 
 const KEY = 'ff:quick-look-quality'
 
-/** The rungs a master playlist lists, best first, with absolute URLs. */
-export function parseMaster(text: string, base: string): Variant[] {
+/**
+ * The rungs a master playlist lists, best first, with absolute URLs.
+ *
+ * `base` is the master's own address, which on a server with its API at /api
+ * is a path, not a full URL. `new URL(rung, '/api/...')` throws, so every rung
+ * was dropped, the picker hid itself, and "Best" quietly played the master:
+ * Auto. In Safari's engine Auto drops to a low rung on every replay.
+ */
+export function parseMaster(text: string, masterUrl: string): Variant[] {
+  const base = typeof window === 'undefined' ? masterUrl : new URL(masterUrl, window.location.href).toString()
   const lines = text.split(/\r?\n/)
   const out: Variant[] = []
   for (let i = 0; i < lines.length; i++) {
@@ -41,7 +51,7 @@ export function parseMaster(text: string, base: string): Variant[] {
     const w = res ? Number(res[1]) : 0
     const h = res ? Number(res[2]) : 0
     // Named by the short side, as the player names its rungs.
-    out.push({ width: w, height: w && h ? Math.min(w, h) : h, bandwidth: bw ? Number(bw[1]) : 0, url })
+    out.push({ width: w, height: w && h ? Math.min(w, h) : h, bandwidth: bw ? Number(bw[1]) : 0, url, info: line.trim() })
   }
   return out.sort((a, b) => b.height - a.height || b.bandwidth - a.bandwidth)
 }
@@ -87,10 +97,15 @@ export function useQuickLookPref(): [QualityPref, (p: QualityPref) => void] {
   return [pref, change]
 }
 
+/** A master with just that rung: Safari's own player can be told where to open in one (openingMaster in lib/hls-master). */
+export function rungMaster(v: Variant): string {
+  return ['#EXTM3U', v.info, v.url, ''].join('\n')
+}
+
 /** A quick look's source at the picked quality: the rung's own playlist, or
  *  the master in Auto (or while the master's being read, or when it isn't
  *  HLS). Its rungs too, for the picker. */
-export function useQuickLookSource(master: string | null, pref: QualityPref): { src: string | null; variants: Variant[]; ready: boolean } {
+export function useQuickLookSource(master: string | null, pref: QualityPref): { src: string | null; variants: Variant[]; ready: boolean; opening?: string } {
   const hls = !!master && master.includes('.m3u8')
   const { data, error } = useSWR<Variant[]>(hls ? ['quick-look-master', master] : null, async () => {
     // A stalled quality lookup must not leave a playable video waiting forever.
@@ -109,5 +124,6 @@ export function useQuickLookSource(master: string | null, pref: QualityPref): { 
   // start in Auto and reload a moment later.
   if (!hls || pref === 'auto' || (error && !data)) return { src: master, variants, ready: true }
   if (!data) return { src: null, variants, ready: false }
-  return { src: pickVariant(variants, pref)?.url ?? master, variants, ready: true }
+  const v = pickVariant(variants, pref)
+  return { src: v?.url ?? master, variants, ready: true, opening: v ? rungMaster(v) : undefined }
 }

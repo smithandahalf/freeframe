@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { previewDrag, previewTime, seekOncePaused } from '../quick-look-seek'
+import { previewDrag, previewTime, seekOncePaused, rideIn } from '../quick-look-seek'
 
 function setup() {
   const video = Object.assign(new EventTarget(), { seeking: false })
@@ -108,5 +108,16 @@ describe('the seek to the last frame', () => {
     v.pause()
     await Promise.resolve()
     expect(v.currentTime).toBe(7.9)
+  })
+})
+
+describe('running into the last frame (rideIn)', () => {
+  it('only up to 30 frames a second, and only while the page keeps up', () => {
+    expect(rideIn(1 / 24, 17, 30)).toBe(true)
+    expect(rideIn(1001 / 30000, 17, 30)).toBe(true)
+    expect(rideIn(1 / 60, 17, 30)).toBe(false)
+    expect(rideIn(1 / 24, 50, 30)).toBe(false)
+    // Just begun: nothing to go by yet.
+    expect(rideIn(1 / 24, 17, 3)).toBe(false)
   })
 })

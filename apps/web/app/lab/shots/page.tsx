@@ -24,7 +24,7 @@ const RATES: Record<string, { num: number; den: number }> = {
   r25: { num: 25, den: 1 },
   r5994: { num: 60000, den: 1001 },
 }
-const HOW = ['between shots', 'click', 'double-click', 'opened after it', 'rapid', 'quick look', 'quick look, next'] as const
+const HOW = ['between shots', 'click', 'double-click', 'opened after it', 'rapid', 'quick look', 'quick look, next', 'last frames', 'replays'] as const
 type How = (typeof HOW)[number]
 const LENGTHS = [1, 2, 3, 7, 13, 26]
 const SHOTS = 36
@@ -141,7 +141,81 @@ function Lab() {
   const fps = r.num / r.den
   const src = withBasePath(`/lab/${rate}/master.m3u8`)
 
+  // How long each of the last frames stays up, for the two ways a quick look
+  // can end; and what size the picture is on a first play and its replays.
+  const timed = async (how: 'last frames' | 'replays') => {
+    setPlaybackEngine(engine)
+    const seg = Math.round(fps) * 2
+    const secs = (f: number) => (f * r.den) / r.num
+    const find = () => document.querySelector<HTMLVideoElement>('[role="dialog"] video')
+    const covered = () => Number((find()?.nextElementSibling as HTMLElement | null)?.style.opacity || 0) > 0.5
+    const space = () => find()?.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }))
+    const kept = ['ff:vfx-preview-muted', 'ff:quick-look-quality', 'ff-end'].map((k) => [k, localStorage.getItem(k)] as const)
+    localStorage.setItem('ff:vfx-preview-muted', '1')
+    const mid = (x: number[]) => [...x].sort((a, b) => a - b)[x.length >> 1] ?? -1
+    const say = (line: string) => {
+      copyText.current.push(line)
+      setLog((l) => [...l, line])
+    }
+    let key = 0
+    try {
+      for (const way of how === 'last frames' ? ['ride', 'early'] : ['best', '32', 'auto']) {
+        localStorage.setItem(how === 'last frames' ? 'ff-end' : 'ff:quick-look-quality', way)
+        const holds: number[][] = [[], [], [], [], []]
+        const outside: number[] = []
+        const ends: string[] = []
+        const sizes: string[] = []
+        let rested = 0
+        let plays = 0
+        Object.assign(pace, { n: 0, last: 0, ms: 0, worst: 0 })
+        for (let i = 0; i < (how === 'last frames' ? 6 : 3); i++) {
+          const a = [seg, seg - 20, 2 * seg + 7, 3 * seg - 30, 70, 2 * seg - 1][i]
+          const b = a + 36
+          setState(`${how} ${way}: ${i + 1}`)
+          for (let play = 0; play < 4; play++) {
+            const heights: number[] = []
+            const w = watchPicture(find, covered)
+            const look = setInterval(() => {
+              const v = find()
+              if (v && !covered() && v.readyState >= 2 && heights[heights.length - 1] !== v.videoHeight) heights.push(v.videoHeight)
+            }, 8)
+            const t0 = performance.now()
+            if (play) space()
+            else setLook({ i: 1000 + key++, a, b })
+            await wait((play ? 700 : 1500) + secs(36) * 1000)
+            clearInterval(look)
+            w.stop()
+            plays++
+            if (play) w.seen.splice(0, Math.max(0, w.seen.findIndex((x) => x.n === 0)))
+            const seen = w.seen.filter((x) => x.n > 0)
+            seen.forEach((x, k) => {
+              if (x.n < a || x.n >= b) outside.push(x.n - b + 1)
+              const from = b - 1 - x.n
+              if (from >= 1 && from <= 5 && seen[k + 1]) holds[from - 1].push(seen[k + 1].at - x.at)
+            })
+            if (seen[seen.length - 1]?.n === b - 1) rested++
+            const e = (window as unknown as { __ffEnds?: { how: string; asked: number; took: number | null }[] }).__ffEnds?.slice(-1)[0]
+            if (e) ends.push(`${e.how[0]}${e.asked}/${e.took}`)
+            sizes.push(`${play ? 'replay' : 'first'} ${heights.join('>')} (${Math.round((seen[0]?.at ?? t0) - t0)} ms)`)
+          }
+          setLook(null)
+          await wait(150)
+        }
+        const pacing = `${Math.round((pace.n * 1000) / (pace.ms || 1))} refreshes/s, longest gap ${Math.round(pace.worst)} ms`
+        if (how === 'last frames') {
+          say(`${how} ${rate} ${way}: ${plays} plays, one frame = ${Math.round(secs(1) * 1000)} ms. On screen, ms (middle, longest): ${[5, 4, 3, 2, 1].map((n) => `-${n}: ${Math.round(mid(holds[n - 1]))}, ${Math.round(Math.max(-1, ...holds[n - 1]))}`).join(' | ')}. Rested on the last frame ${rested}/${plays}. Outside the shot: ${outside.length ? outside.join(',') : 'none'}. ${pacing}`)
+          say(`  paused at/took, frames into the last: ${ends.join(' ')}`)
+        } else say(`${how} ${rate} ${way}: picture height, then ms to the first picture: ${sizes.join(' | ')}. ${pacing}`)
+      }
+    } finally {
+      for (const [k, v] of kept) if (v === null) localStorage.removeItem(k)
+        else localStorage.setItem(k, v)
+    }
+    setState('done')
+  }
+
   const run = async (how: How) => {
+    if (how === 'last frames' || how === 'replays') return timed(how)
     setPlaybackEngine(engine)
     const seg = Math.round(fps) * 2
     const results: Result[] = []

@@ -45,6 +45,8 @@ function copyText(text: string): boolean {
 function Pill() {
   const count = React.useSyncExternalStore(subscribePlaybackDiagnostics, playbackDiagnosticsCount, () => 0)
   const [said, setSaid] = React.useState<string | null>(null)
+  // The newest lines, to read here.
+  const [open, setOpen] = React.useState(false)
   const engine = React.useSyncExternalStore(subscribePlaybackEngine, playbackEngine, () => 'current' as const)
   // The next engine, on a reload (a player picks its engine as it opens).
   const flip = () => {
@@ -61,7 +63,13 @@ function Pill() {
     else done(copyText(text))
   }
   return (
-    <div className="fixed bottom-2 left-2 z-[9999] flex items-center gap-2 rounded-md border border-border bg-bg-secondary/95 px-2 py-1 text-2xs text-text-secondary shadow">
+    <>
+    {open && (
+      <pre key={count} className="pointer-events-none fixed bottom-10 left-2 z-[9999] max-h-[60vh] max-w-[96vw] overflow-hidden rounded-md border border-border bg-black/90 p-2 font-mono text-[11px] leading-4 text-white">
+        {playbackDiagnosticsText().split('\n').slice(6).slice(-40).join('\n')}
+      </pre>
+    )}
+    <div className="pointer-events-auto fixed bottom-2 left-2 z-[9999] flex items-center gap-2 rounded-md border border-border bg-bg-secondary/95 px-2 py-1 text-2xs text-text-secondary shadow">
       <span title={process.env.NEXT_PUBLIC_PREVIEW_LABEL}>Preview · playback diagnostics ({count})</span>
       <button type="button" className="hover:underline" onClick={flip} title="Reloads the page">
         {engine === 'current' ? 'Engine: new' : engine === 'safari' ? "Engine: Safari's own" : 'Engine: previous'}
@@ -69,10 +77,14 @@ function Pill() {
       <button type="button" className="text-accent hover:underline" onClick={copy}>
         {said ?? 'Copy'}
       </button>
+      <button type="button" className="hover:underline" onClick={() => setOpen(!open)}>
+        {open ? 'Hide' : 'Show'}
+      </button>
       <Link href="/lab/shots" className="hover:underline">Shots</Link>
       <button type="button" className="hover:underline" onClick={clearPlaybackDiagnostics}>
         Clear
       </button>
     </div>
+    </>
   )
 }
