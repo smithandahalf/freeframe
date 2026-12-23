@@ -156,8 +156,20 @@ export function usePanelNav({
 
   // The one row lit (lib/panel-nav selectedKey): the pick while the
   // playhead is on it, else what's playing.
-  const playhead = useReviewStore((st) => st.playheadTime)
-  const selected = React.useMemo(() => selectedKey(ordered, playhead, navKey, frame), [ordered, playhead, navKey, frame])
+  // Subscribe to a change of row, not every clock tick. Cache the scan
+  // across unrelated store updates and React's repeated snapshot reads.
+  const selectRow = React.useMemo(() => {
+    let time = NaN
+    let key: string | null = null
+    return (st: { playheadTime: number }) => {
+      if (time !== st.playheadTime) {
+        time = st.playheadTime
+        key = selectedKey(ordered, time, navKey, frame)
+      }
+      return key
+    }
+  }, [ordered, navKey, frame])
+  const selected = useReviewStore(selectRow)
 
   return { navKey, mark, selected }
 }
