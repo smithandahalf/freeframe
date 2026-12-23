@@ -9,6 +9,7 @@ import { clockNote, recordClock as placeCut } from '@/lib/record-clock'
 import { RowGrip, RowHeight, onRowEdge, useRowHeights } from '@/lib/row-heights'
 import { InfoTip } from '@/components/ui/info-tip'
 import { ShareAsLink } from '@/components/editorial/share-as-link'
+import { WorkspaceLoading } from '@/components/editorial/workspace-loading'
 import * as React from 'react'
 import { CutBadge } from '@/components/editorial/cut-badge'
 import Link from 'next/link'
@@ -96,7 +97,8 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
   const cutId = useSearchParams().get('cut')
   useLiveCutRedirect(projectId, cutId, 'cue-sheet')
   const canEdit = (role === 'owner' || role === 'editor') && !cutId
-  const { sheet: currentSheet, mutate, isLoading: loadingCurrent } = useCueSheet(assetId)
+  // An older cut is all there is to load when one is open (fork).
+  const { sheet: currentSheet, mutate, isLoading: loadingCurrent } = useCueSheet(cutId ? undefined : assetId)
   // Live: who else is here, and fetch again when anyone saves.
   const { people } = useCollab({ kind: 'music', projectId, assetId, enabled: !cutId, onChanged: () => void mutate() })
   const { data: older, isLoading: loadingOlder } = useSWR<CueSheet>(cutId ? `/edit-history/${cutId}/cues` : null, (k: string) => api.get<CueSheet>(k))
@@ -379,6 +381,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
           <ChangesSummary changes={changes} fps={fps} noun={['cue', 'cues']} filter={changeFilter} onFilter={setChangeFilter} listHref={`/projects/${projectId}/assets/${assetId}/changes`} />
         )}
 
+        {!imp && isLoading && <WorkspaceLoading layout="table" />}
         {!imp && !isLoading && (
           <div className="mt-10 rounded-xl border border-dashed border-border p-10 text-center text-sm text-text-tertiary">
             No cue sheet yet. Export an AAF from Avid for this cut (File › Export › AAF, link to media) and import it here.

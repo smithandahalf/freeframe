@@ -19,6 +19,7 @@ export default function PlayerHarness() {
 
 function Harness() {
   const [look, setLook] = React.useState(false)
+  const [shot, setShot] = React.useState<'a' | 'b'>('a')
   const mark = React.useRef<MarkPlayerHandle>(null)
   const framesRef = React.useRef<MarkPlayerHandle>(null)
   React.useEffect(() => {
@@ -80,7 +81,9 @@ function Harness() {
           versionId={undefined}
           src={SRC}
           fps={24}
-          shot={{ key: 'a', title: 'Shot A', start: 4, end: 8 }}
+          shot={shot === 'a' ? { key: 'a', title: 'Shot A', start: 4, end: 8 } : { key: 'b', title: 'Shot B', start: 1, end: 3 }}
+          onNext={() => setShot('b')}
+          onPrev={() => setShot('a')}
           onClose={() => setLook(false)}
         />
       )}

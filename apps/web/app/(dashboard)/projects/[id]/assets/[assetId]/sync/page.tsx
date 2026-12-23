@@ -10,6 +10,7 @@
  * nudges the sync a frame either way for every tracker.
  */
 import { clockNote, recordClock as placeCut } from '@/lib/record-clock'
+import { WorkspaceLoading } from '@/components/editorial/workspace-loading'
 import { CutPicker, OlderCutBanner } from '@/components/editorial/cut-history'
 import { followingPlayhead } from '@/lib/playhead'
 import { BackToPlayhead } from '@/components/editorial/back-to-playhead'
@@ -104,7 +105,8 @@ function CutListView({ projectId, assetId, switcher }: { projectId: string; asse
   const role = effectiveProjectRole(members?.find((m) => m.user_id === user?.id)?.role, isSuperAdmin) ?? 'viewer'
   const canEdit = role === 'owner' || role === 'editor'
   const cutId = useSearchParams().get('cut')
-  const { list: currentList, mutate, isLoading: loadingCurrent } = useVfx(assetId)
+  // An older cut is all there is to load when one is open (fork).
+  const { list: currentList, mutate, isLoading: loadingCurrent } = useVfx(cutId ? undefined : assetId)
   const { data: older, mutate: mutateOlder, isLoading: loadingOlder } = useSWR<VfxList>(
     cutId ? `/edit-history/${cutId}/vfx` : null,
     (k: string) => api.get<VfxList>(k),
@@ -345,6 +347,7 @@ function CutListView({ projectId, assetId, switcher }: { projectId: string; asse
           )}
         </div>
 
+        {!imp && isLoading && <WorkspaceLoading layout="player" />}
         {imp && (
           // The picture and the cut list side by side on a wide window (fork),
           // one above the other on a narrow one, so the list always has room.
