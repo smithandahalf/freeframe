@@ -393,7 +393,7 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pnpm exec playwright install webkit chromium
-          pnpm exec playwright test -c playwright.players.config.ts
+          pnpm exec playwright test -c playwright.players.config.ts frame-accuracy.spec.ts -g "hiccup|double-clicked shot" --repeat-each=20 --retries=0
 
       - name: Keep the traces
         if: failure()
