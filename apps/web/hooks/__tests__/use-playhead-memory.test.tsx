@@ -26,7 +26,6 @@ function setup({ remembered }: { remembered?: number } = {}) {
     return (
       <video
         ref={(v) => {
-          // eslint-disable-next-line react-hooks/immutability
           ref.current = v
           if (!v || Object.prototype.hasOwnProperty.call(v, 'paused')) return
           Object.defineProperties(v, {
