@@ -114,5 +114,5 @@ test('while it loads, the timecode is the place it opens on, never the head', as
         tick()
       }),
   )
-  expect(seen).toEqual([(100.5 / FPS).toFixed(3)])
+  expect(seen).toEqual([(100.1 / FPS).toFixed(3)])
 })

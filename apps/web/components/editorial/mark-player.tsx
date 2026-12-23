@@ -96,6 +96,9 @@ export const MarkPlayer = React.forwardRef<
   const place = useRememberedSeconds(restore ? placeKey : null)
   const [loaded, setLoaded] = React.useState(false)
   const now = loaded || place === null ? at0 : place
+  // The playhead's timecode: a parked player is at its frame's middle, which
+  // a tool that rounds read as the next frame. From just inside its start.
+  const readout = (Math.floor(now * (fps || 24) + 1e-6) + 0.1) / (fps || 24)
   const [paused, setPaused] = React.useState(true)
   const [hover, setHover] = React.useState<{ t: number; pct: number } | null>(null)
   const drag = React.useRef<{ from: number; marking: boolean; wasPlaying: boolean } | null>(null)
@@ -206,7 +209,7 @@ export const MarkPlayer = React.forwardRef<
           <Loader2 className="absolute left-1/2 top-1/2 h-6 w-6 -translate-x-1/2 -translate-y-1/2 animate-spin text-white/60" />
         )}
         <div className="pointer-events-none absolute left-3 top-3 flex flex-col items-start gap-1">
-          <span className="rounded bg-black/65 px-2 py-0.5 font-mono text-[13px] text-white">{tc(now)}</span>
+          <span className="rounded bg-black/65 px-2 py-0.5 font-mono text-[13px] text-white">{tc(readout)}</span>
           {showInfo && info?.(now)}
         </div>
       </div>

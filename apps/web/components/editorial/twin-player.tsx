@@ -167,7 +167,8 @@ const Pane = React.forwardRef<
     React.useEffect(() => {
       if (videoRef.current) videoRef.current.muted = muted
     }, [videoRef, muted, src])
-    const rec = side.startFrame - side.frameOffset + Math.round(now * side.fps)
+    // The frame it's in: parked at its middle, rounding read the next one.
+    const rec = recAt(now)
     return (
       <div className={cn('min-w-0 flex-1 overflow-hidden rounded-xl border bg-black', muted ? 'border-border' : 'border-accent ring-1 ring-accent/50')}>
         <div
