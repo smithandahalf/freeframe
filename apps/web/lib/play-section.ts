@@ -1,6 +1,6 @@
 import { diagSectionEnd, diagSectionStart } from '@/lib/playback-diagnostics'
 import { isWebKitOnly } from '@/lib/hls-bandwidth'
-import { stopAhead } from '@/lib/quick-look-seek'
+import { RIDE, endsEarly, noteEnd, rideIn, stopAhead, watchPace } from '@/lib/quick-look-seek'
 import { canFollowFrames, cancelFrame, requestFrame, type FrameCb } from '@/lib/video-frames'
 import { frameClock, isPlaylistSrc } from '@/lib/frame-time'
 
@@ -29,6 +29,11 @@ import { frameClock, isPlaylistSrc } from '@/lib/frame-time'
  * last frame (frames being dropped: judged from the last quarter second, so
  * an early hiccup doesn't cut a long shot short), it pauses a frame or two
  * early and shows the last frame by a seek inside the shot.
+ *
+ * In WebKit (the Mac app) that seek takes about 0.2 s on a feature, with the
+ * frame before the last on screen meanwhile: the picture catches just before
+ * the end. So there, where there's time for it, it plays into the last frame
+ * and pauses on it by the clock (rideIn in lib/quick-look-seek).
  *
  * One section at a time: a new one, a seek away, or a pause by hand ends
  * the watch.
@@ -73,7 +78,10 @@ export function playSection(
   const exact = !isPlaylistSrc(v)
   const webkit = isWebKitOnly()
   let stopTimer: ReturnType<typeof setTimeout> | undefined
+  let pace: ReturnType<typeof watchPace> | null = null
   const end = () => {
+    pace?.stop()
+    pace = null
     if (!ended) diagSectionEnd(v, a, b, 1 / f, why)
     ended = true
     if (handle !== null) cancelFrame(v, handle)
@@ -103,6 +111,7 @@ export function playSection(
   // same moment as the pause completed without redrawing the picture.
   const finish = (onLast: boolean) => {
     why = onLast ? 'played to its last frame' : 'stopped just before its last frame, then shown'
+    if (webkit) noteEnd(v, v.currentTime >= lastStart ? 'ride' : 'early', lastStart, f, pace?.gap() ?? 0)
     end()
     const settle = () => {
       if (Math.abs(v.currentTime - rest) > 1e-6) v.currentTime = rest
@@ -149,6 +158,11 @@ export function playSection(
     // pauses a frame (or a skip) before the last and shows the last by a
     // seek inside the shot, so a skip can't present the next shot's first.
     const step = Math.max(1, ...recent)
+    // Playing into the last frame: the clock stops it there.
+    if (rides() && shown <= lastFrame && v.currentTime < lastStart + RIDE * f) {
+      handle = requestFrame(v, onFrame)
+      return
+    }
     // On the last frame: stop here. Past it (frames dropped): back to it.
     if (shown >= lastFrame) return finish(shown === lastFrame)
     // The next presentation would skip past the last frame: stop now and
@@ -179,10 +193,14 @@ export function playSection(
   // then shown by the seek, as long after as was left. A shot of two or three
   // frames is given more of its time.
   const ahead = lastFrame > 2 ? stopAhead(f) : 0.75 * f
+  // No frame skipped lately, and the page keeping up.
+  const never = !webkit || !exact || endsEarly()
+  const rides = () => !never && (v.playbackRate || 1) === 1 && recent.every((n) => n === 1) && !!pace && rideIn(f, pace.gap(), pace.seen())
   const stopByClock = () => {
     clearTimeout(stopTimer)
     if (ended || !exact) return
-    const left = lastStart + f - ahead - v.currentTime
+    const soon = lastStart + f - ahead - v.currentTime
+    const left = soon <= 0 && rides() ? lastStart + RIDE * f - v.currentTime : soon
     if (!v.seeking && !v.paused && left <= 0) {
       // Well past it: moved there by hand, which the frames see to.
       if (left > -0.5) finish(false)
@@ -205,6 +223,7 @@ export function playSection(
     }
     v.addEventListener('pause', onPause)
     void v.play().catch(() => end())
+    if (webkit && exact) pace = watchPace()
     stopByClock()
     lastFrameAt = performance.now()
     if (frames) handle = requestFrame(v, onFrame)
