@@ -56,21 +56,22 @@ export const stopAhead = (f: number) => Math.max(0.045, 1.5 * f)
 /**
  * Where to pause instead when the shot can be let run into its last frame
  * (fork): Safari's own player, the Mac app. Pausing `stopAhead` early leaves
- * the frame before the last on screen until the seek has landed, longer than
- * a frame: the picture seems to catch just before the end. Paused a quarter
- * into the last frame instead, that frame comes up by playing, on time, and
- * the seek after it only confirms what's already there.
+ * the frame before the last on screen until the seek has landed, which on a
+ * feature at 1080p takes about 0.2 s (Mac Studio) where a frame is 0.04: the
+ * picture catches just before the end. Paused inside the last frame instead,
+ * that frame comes up by playing, on time, and the seek after it only
+ * confirms what's already there.
  *
- * That leaves three quarters of a frame for the pause to take, so only where
- * it's enough: up to 30 frames a second, and while the page has been keeping
- * up. `gap` is the longest wait between refreshes lately, `seen` how many
+ * Far enough in that the display has refreshed since it began (RIDE), and
+ * half a frame before the next shot's. That's only time enough up to 30
+ * frames a second, and while the page has been keeping up. `gap` is the longest wait between refreshes lately, `seen` how many
  * there have been since it began to play. Otherwise the early stop: a held
  * frame is better than the next shot's.
  */
 export function rideIn(f: number, gap: number, seen: number): boolean {
   return f >= 1 / 31 && seen >= 8 && gap <= 0.6 * f * 1000 + 1
 }
-export const RIDE = 0.25
+export const RIDE = 0.45
 
 export interface EndNote {
   how: 'ride' | 'early'
