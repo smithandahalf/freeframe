@@ -16,6 +16,18 @@ import { useReviewStore } from '@/stores/review-store'
 import { revealIn } from '@/lib/scroll-follow'
 import { navOrder, navStep, landAt, selectedKey, type NavItem, type NavMark } from '@/lib/panel-nav'
 
+function rowSelector(ordered: readonly NavItem[], navKey: string | null, frame: number) {
+  let time = NaN
+  let key: string | null = null
+  return (st: { playheadTime: number }) => {
+    if (time !== st.playheadTime) {
+      time = st.playheadTime
+      key = selectedKey(ordered, time, navKey, frame)
+    }
+    return key
+  }
+}
+
 export interface PanelNav {
   /** Step to the next (1) or previous (-1) item; false when there's none. */
   step: (dir: 1 | -1) => boolean
@@ -156,8 +168,10 @@ export function usePanelNav({
 
   // The one row lit (lib/panel-nav selectedKey): the pick while the
   // playhead is on it, else what's playing.
-  const playhead = useReviewStore((st) => st.playheadTime)
-  const selected = React.useMemo(() => selectedKey(ordered, playhead, navKey, frame), [ordered, playhead, navKey, frame])
+  // Subscribe to a change of row, not every clock tick. Cache the scan
+  // across unrelated store updates and React's repeated snapshot reads.
+  const selectRow = React.useMemo(() => rowSelector(ordered, navKey, frame), [ordered, navKey, frame])
+  const selected = useReviewStore(selectRow)
 
   return { navKey, mark, selected }
 }
