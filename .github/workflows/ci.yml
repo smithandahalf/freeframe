@@ -351,7 +351,7 @@ jobs:
     if: needs.webkit-changes.outputs.run == 'true'
     # Intel: GitHub's Apple-silicon Macs are often short of capacity, and a
     # job waiting for one is cancelled unrun. Safari's engine is the same.
-    runs-on: macos-15-intel
+    runs-on: ubuntu-latest
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v7
@@ -392,7 +392,7 @@ jobs:
         working-directory: e2e
         run: |
           pnpm install --frozen-lockfile
-          pnpm exec playwright install webkit chromium
+          pnpm exec playwright install --with-deps webkit chromium
           pnpm exec playwright test -c playwright.players.config.ts
 
       - name: Keep the traces
