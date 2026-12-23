@@ -271,8 +271,9 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
     if (!list || !row) return
     const bounds = list.getBoundingClientRect()
     const line = row.getBoundingClientRect()
-    const far = line.top >= bounds.bottom + bounds.height / 2 ||
-      line.bottom <= bounds.top - bounds.height / 2
+    // Hidden panels have no usable target geometry until layout.
+    const far = bounds.height > 0 && (line.top > bounds.bottom + bounds.height / 2 ||
+      line.bottom < bounds.top - bounds.height / 2)
     if (!far) {
       revealIn(list, row, { smooth: true })
       return
