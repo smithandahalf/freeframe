@@ -34,3 +34,15 @@ export function previewDrag(video: HTMLVideoElement, seek: (time: number) => voi
 export function previewTime(frameStart: number, out: number, frameDuration: number) {
   return Math.max(0, Math.min(frameStart + frameDuration / 2, out - frameDuration / 2))
 }
+
+/** Pauses, then goes to `t` once the pause has taken: in Safari a seek made in
+ *  the same moment as the pause can finish without redrawing the picture.
+ *  Returns a cancel, for when something else has moved the picture meanwhile. */
+export function seekOncePaused(video: HTMLVideoElement, t: number): () => void {
+  const settle = () => {
+    if (video.paused) video.currentTime = t
+  }
+  video.addEventListener('pause', settle, { once: true })
+  video.pause()
+  return () => video.removeEventListener('pause', settle)
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { previewDrag, previewTime } from '../quick-look-seek'
+import { previewDrag, previewTime, seekOncePaused } from '../quick-look-seek'
 
 function setup() {
   const video = Object.assign(new EventTarget(), { seeking: false })
@@ -52,5 +52,61 @@ describe('Quick Look scrubbing', () => {
     const f = 1001 / 24000
     expect(previewTime(100 * f, 100 * f, f)).toBeCloseTo(99.5 * f, 8)
     expect(previewTime(5 * f, 100 * f, f)).toBeCloseTo(5.5 * f, 8)
+  })
+})
+
+describe('the seek to the last frame', () => {
+  // A pause's event comes in a later task, as in a browser.
+  function player() {
+    const v = Object.assign(new EventTarget(), {
+      paused: false,
+      currentTime: 7.9,
+      pause() {
+        if (v.paused) return
+        v.paused = true
+        queueMicrotask(() => v.dispatchEvent(new Event('pause')))
+      },
+    })
+    return v
+  }
+
+  it('waits for the pause to take', async () => {
+    const v = player()
+    seekOncePaused(v as unknown as HTMLVideoElement, 7.98)
+    expect([v.paused, v.currentTime]).toEqual([true, 7.9])
+    await Promise.resolve()
+    expect(v.currentTime).toBe(7.98)
+  })
+
+  it('never lands on top of a scrub made in between', async () => {
+    const v = player()
+    const cancel = seekOncePaused(v as unknown as HTMLVideoElement, 7.98)
+    cancel()
+    v.currentTime = 4.5
+    await Promise.resolve()
+    expect(v.currentTime).toBe(4.5)
+  })
+
+  it('can be cancelled by another listener to the same pause', async () => {
+    const v = player()
+    let cancel = () => {}
+    v.addEventListener('pause', () => {
+      cancel()
+      v.currentTime = 4.5
+    })
+    cancel = seekOncePaused(v as unknown as HTMLVideoElement, 7.98)
+    await Promise.resolve()
+    expect(v.currentTime).toBe(4.5)
+  })
+
+  it('moves nothing once it plays again, and only ever once', async () => {
+    const v = player()
+    seekOncePaused(v as unknown as HTMLVideoElement, 7.98)
+    v.paused = false
+    await Promise.resolve()
+    expect(v.currentTime).toBe(7.9)
+    v.pause()
+    await Promise.resolve()
+    expect(v.currentTime).toBe(7.9)
   })
 })

@@ -22,8 +22,18 @@ import { useScrub } from '@/hooks/use-scrub'
 import { cn } from '@/lib/utils'
 import { timecode } from '@/lib/cue-sheet'
 import { HoverFrame } from '@/components/editorial/hover-frame'
-import { previewTime } from '@/lib/quick-look-seek'
+import { firstFrame, ownPlayer } from '@/lib/first-frame'
+import { previewTime, seekOncePaused } from '@/lib/quick-look-seek'
 import { zoomStyle, type ZoomOrigin } from '@/lib/zoom-origin'
+
+/** Seconds before the shot's end that it pauses, by the clock: a frame and a
+ *  half, and never less than a pause takes to hold (a refresh or two, more on
+ *  a busy computer). The last frame is then shown by a seek, which takes about
+ *  as long as was left, so it comes up on time. */
+const stopAhead = (f: number) => Math.max(0.045, 1.5 * f)
+
+/** How long the first frame may take before it says so and offers to load again. */
+const GIVE_UP = 15_000
 
 /** A little of the cut either side, so the shot isn't cut off mid-frame. */
 
@@ -102,7 +112,10 @@ export function ShotPreview({
   const master = srcOverride ?? own.url
   // One rung for the whole quick look, the best unless picked otherwise (fork).
   const [qualityPref, setQualityPref] = useQuickLookPref()
-  const { src, variants } = useQuickLookSource(master, qualityPref)
+  const { src: picked, variants } = useQuickLookSource(master, qualityPref)
+  // Try again: the same stream, loaded afresh (a part after # isn't sent).
+  const [reload, setReload] = React.useState(0)
+  const src = picked && reload ? `${picked}#again-${reload}` : picked
   // The quick look opens in a dialog, whose picture is put on the page a
   // moment after the first render (fork). The player hooks the stream to the
   // video when the stream's address arrives; when that address was already
@@ -178,9 +191,19 @@ export function ShotPreview({
     [givenShot, nudge, f1],
   )
   const cancelStart = React.useRef<() => void>(() => {})
+  const beginRef = React.useRef<() => void>(() => {})
   const delayed = React.useRef<ReturnType<typeof setTimeout> | null>(null)
+  // A seek waiting for its pause to take (the end of the shot, seekOncePaused).
+  const cancelSettle = React.useRef<() => void>(() => {})
+  /**
+   * Drops everything it was about to do by itself: the opening (and the play
+   * after it), the seek to the last frame, the next loop. Whatever the user
+   * does calls this first, and so does moving on to another shot, so nothing
+   * of the old plan can move the picture afterwards.
+   */
   const interrupt = React.useCallback(() => {
     cancelStart.current()
+    cancelSettle.current()
     if (delayed.current !== null) clearTimeout(delayed.current)
     delayed.current = null
   }, [])
@@ -225,51 +248,188 @@ export function ShotPreview({
     if (!on) coveredSince.current = 0
     else if (!coveredSince.current) coveredSince.current = performance.now()
   }, [])
+  // Getting to the shot's first frame, covered: nothing reported now is
+  // playback yet.
+  const starting = React.useRef(false)
+  // From opening until it plays: paused, but about to. And whether it still
+  // should: a pause pressed meanwhile leaves it on the first frame.
+  const opening = React.useRef(false)
+  const thenPlay = React.useRef(true)
+  // How many frames each picture moved on by, lately (see onFrame).
+  // Where the user has gone (the bar, a step, I/O) while it was still covered:
+  // uncovered once it's there, not on the picture it's leaving.
+  const uncoverThere = (v: HTMLVideoElement) => {
+    if (!coveredSince.current) return
+    const there = () => {
+      if (v.seeking) return
+      v.removeEventListener('seeked', there)
+      if (!openedAt.current) cover(false)
+    }
+    v.addEventListener('seeked', there)
+  }
+  const steps = React.useRef<{ prev: number | null; recent: number[] }>({ prev: null, recent: [] })
+  // The start of the last frame reported since it was asked for the shot's first.
+  const reported = React.useRef<number | null>(null)
+  // When it began to open; 0 once its first frame is up (or it's given over
+  // to the user). While it's set nothing but that frame lifts the cover.
+  const openedAt = React.useRef(0)
+  const [waiting, setWaiting] = React.useState<'no' | 'slow' | 'stuck'>('no')
+  /**
+   * To the shot's first frame, and play from it. It used to play at once and
+   * uncover on the first frame reported while playing, which in Safari (the
+   * Mac app) was mostly the shot's second: the first went by under the cover.
+   * Now it goes there paused, uncovers once that frame is on screen, and only
+   * then plays.
+   */
   const begin = React.useCallback(() => {
     const v = videoRef.current
     if (!v) return
+    // Opened already, waiting for the film's first bytes: a pause pressed
+    // since still holds.
+    if (!opening.current) thenPlay.current = true
     interrupt()
     cover(true)
     lastFrameRef.current = performance.now()
+    const f = 1 / (fpsRef.current || 24)
     const target = Math.max(0, shotRef.current.start - padRef.current)
+    const single = shotRef.current.end + padRef.current - target < f
+    // Nothing on screen yet (just opened): no older picture to wait out.
+    const blank = v.readyState < 2
+    openedAt.current = performance.now()
+    if (!v.paused) v.pause()
+    steps.current = { prev: null, recent: [] }
+    starting.current = true
+    opening.current = true
+    reported.current = null
     v.currentTime = target
     // Safari's engine (the Mac app) can drop that first seek: the stream
     // player starts the video at 0 once it has loaded, after we jumped to the
     // shot. Left there, the picture sat before the shot under the black cover
     // for good. Jump again once it can play, while it's still short of the shot.
     const again = () => {
-      if (v.currentTime < target - 0.25 && performance.now() - lastFrameRef.current < 4000) v.currentTime = target
+      if (starting.current && v.currentTime < target - 0.25) v.currentTime = target
     }
     v.addEventListener('canplay', again, { once: true })
-    v.addEventListener('playing', again, { once: true })
     const early = setTimeout(again, 500)
     const late = setTimeout(again, 1500)
-    let active = true
-    const lift = () => cover(false)
+    let raf = 0
+    let refreshes = 0
+    const go = () => {
+      cancelStart.current()
+      cover(false)
+      lastFrameRef.current = performance.now()
+      if (single) return
+      // It's parked at the frame's middle, so playback has half a frame of it
+      // left, and Chrome goes straight to the next one: the first frame was
+      // never seen. Held uncovered for the half that's gone by, it's on
+      // screen for as long as any other frame.
+      // Too short to play and stop in time (two frames, or a few at 60 a
+      // second): its first frame for as long as it lasts, then its last.
+      const last = shotRef.current.end - f + padRef.current
+      const tooShort = last + f - stopAhead(f) - target < 0.02
+      const wait = (tooShort ? last - (target - f / 2) : f / 2) * 1000 - 2
+      const shown = performance.now()
+      let hold = 0
+      let refreshed = 0
+      const start = () => {
+        if (++refreshed < 2 || performance.now() - shown < wait) {
+          hold = requestAnimationFrame(start)
+          return
+        }
+        cancelStart.current()
+        lastFrameRef.current = performance.now()
+        if (!thenPlay.current || !v.paused) return
+        // Moved meanwhile (a stream that started over): from the top, covered.
+        if (v.seeking || Math.abs(v.currentTime - target) > f / 2) return beginRef.current()
+        if (tooShort) {
+          v.currentTime = last + f / 2
+          if (loopRef.current) delayed.current = setTimeout(() => beginRef.current(), 2 * f * 1000)
+          return
+        }
+        // The Mac app (fork) won't start a video with sound that wasn't
+        // started by a click. Refused, it stays on the shot's first frame,
+        // ready for Play.
+        void v.play().catch(() => {})
+      }
+      hold = requestAnimationFrame(start)
+      opening.current = true
+      cancelStart.current = () => {
+        opening.current = false
+        cancelAnimationFrame(hold)
+        cancelStart.current = () => {}
+      }
+    }
+    // Each refresh: is the shot's first frame on screen (lib/first-frame)? A
+    // frame reported there says so. Safari doesn't always report one while
+    // paused, and can show the old picture for a few refreshes after a seek
+    // has landed: then a few refreshes, more when there was an old picture.
+    // However slow it is, it stays covered until then: a slow connection
+    // shows the wait, never another shot's frame.
+    let asked = 0
+    let askedAt = 0
+    let perhapsSince = 0
+    const look = (drawn: boolean) => {
+      const is = firstFrame(v, { target, f, reported: reported.current, asked })
+      if (is === 'yes') return go()
+      if (is === 'wrong' && asked < 3 && performance.now() - askedAt > 250) {
+        // Asked for again, 0.1 ms on: the same frame, but Chrome skips a seek
+        // to the time it's already at.
+        asked++
+        askedAt = performance.now()
+        reported.current = null
+        v.currentTime = target + asked * 0.0001
+      }
+      if (is !== 'perhaps') {
+        refreshes = 0
+        perhapsSince = 0
+        return
+      }
+      if (!perhapsSince) perhapsSince = performance.now()
+      if (drawn ? ++refreshes >= (blank ? 3 : 10) : performance.now() - perhapsSince > 1000) go()
+    }
+    const watch = () => {
+      raf = requestAnimationFrame(watch)
+      look(true)
+    }
+    raf = requestAnimationFrame(watch)
+    // A page that isn't being drawn has no refreshes: the same question, by
+    // the clock. And a few more tries, 4 s apart, if it's left somewhere
+    // else; after that it only waits (and says so).
+    let tries = 0
+    const steady = setInterval(() => {
+      look(false)
+      if (starting.current && tries < 3 && performance.now() - openedAt.current > 4000 * (tries + 1)) {
+        tries++
+        if (!v.seeking && Math.abs(v.currentTime - target) > f / 2) v.currentTime = target
+      }
+    }, 250)
     cancelStart.current = () => {
-      active = false
+      starting.current = false
+      opening.current = false
+      cancelAnimationFrame(raf)
       clearTimeout(early)
       clearTimeout(late)
+      clearInterval(steady)
+      openedAt.current = 0
       v.removeEventListener('canplay', again)
-      v.removeEventListener('playing', again)
-      v.removeEventListener('seeked', lift)
+      cancelStart.current = () => {}
     }
-    // The Mac app (fork) won't start a video with sound that wasn't started
-    // by a click: the quick look opens, seeks, and play is refused. It was
-    // then left paused under the black cover, which only lifts on a frame
-    // played. Refused: lift the cover on the shot's first frame, ready for
-    // Play (a click, which it allows).
-    void v.play().catch(() => {
-      if (!active) return
-      if (v.seeking) v.addEventListener('seeked', lift, { once: true })
-      else lift()
-    })
   }, [videoRef, cover, interrupt])
-  const replay = begin
+  const replay = () => {
+    thenPlay.current = true
+    begin()
+  }
+  React.useEffect(() => {
+    beginRef.current = begin
+  })
 
   React.useEffect(() => {
     const v = videoRef.current
     if (!v || !videoEl || !src) return
+    openedAt.current = performance.now()
+    opening.current = true
+    thenPlay.current = true
+    cover(true)
     if (v.readyState >= 1) begin()
     else v.addEventListener('loadedmetadata', begin, { once: true })
     let raf = 0
@@ -283,14 +443,29 @@ export function ShotPreview({
       return { first: Math.max(0, s.start - f / 2 - p), last: s.end - f + p, f }
     }
     const clock = frameClock(v)
+    // Pauses, then shows the last frame by a seek: never the next shot's first.
+    const stopOnLast = () => {
+      const { last, f } = bounds()
+      interrupt()
+      cancelSettle.current = seekOncePaused(v, last + f / 2)
+      if (loopRef.current) delayed.current = setTimeout(begin, stopAhead(f) * 1000)
+    }
     const onFrame = (_now: number, meta: { mediaTime: number }) => {
       lastFrameRef.current = performance.now()
       if (v.seeking) {
-        // A frame from before the jump to the shot (fork): wait for the real ones.
+        // A frame from before the jump to the shot (fork): wait for the real
+        // ones. (The jump's own can come just before it's said to be done.)
+        if (starting.current) reported.current = clock(meta.mediaTime)
         vfc = (v as HTMLVideoElement & { requestVideoFrameCallback: (cb: typeof onFrame) => number }).requestVideoFrameCallback(onFrame)
         return
       }
       const { first, last, f } = bounds()
+      if (starting.current) {
+        // Under the cover: only whether it's the shot's first frame matters.
+        reported.current = clock(meta.mediaTime)
+        vfc = (v as HTMLVideoElement & { requestVideoFrameCallback: (cb: typeof onFrame) => number }).requestVideoFrameCallback(onFrame)
+        return
+      }
       // The frame's own time, unless it's on another clock than the
       // element's (fork: Safari's engine fed by hls.js reported times that
       // didn't match, and every frame looked "outside the shot", black).
@@ -302,47 +477,47 @@ export function ShotPreview({
       // On the element clock a parked frame can be half a frame past its PTS.
       const parked = v.paused && t >= first - ex && t < last + ex + f
       cover(!parked && (before || after))
-      if (!v.paused && t >= last - f / 4) {
-        v.pause()
-        if (t > last + f / 4) v.currentTime = last + f / 2
-        if (loopRef.current) {
-          interrupt()
-          delayed.current = setTimeout(begin, Math.max(0, f * 1000))
-        }
+      // The frame before the last, in Chrome: it reports a frame just before
+      // it's drawn, so this is the earliest word there is. (More than one
+      // frame before when frames are being dropped.) Safari's own player
+      // reports late, and a pause made from its report didn't always redraw
+      // on the seek after it: there the clock (tick) decides, and this only
+      // catches a frame past the end.
+      const moved = steps.current
+      if (moved.prev !== null && t > moved.prev) {
+        moved.recent.push(Math.round((t - moved.prev) / f))
+        if (moved.recent.length > 12) moved.recent.shift()
       }
+      moved.prev = t
+      const next = ownPlayer(v) ? 0 : Math.max(1, ...moved.recent)
+      if (!v.paused && t + next * f >= last - f / 4) stopOnLast()
       vfc = (v as HTMLVideoElement & { requestVideoFrameCallback: (cb: typeof onFrame) => number }).requestVideoFrameCallback(onFrame)
     }
     if (frameAccurate) {
       vfc = (v as HTMLVideoElement & { requestVideoFrameCallback: (cb: typeof onFrame) => number }).requestVideoFrameCallback(onFrame)
     }
     const tick = () => {
-      // Frames stopped being reported while playing (a browser that skips
-      // them): stop and loop by the clock instead.
-      const stale = frameAccurate && !v.paused && performance.now() - lastFrameRef.current > 400
-      if (!frameAccurate || stale) {
-        // Older browsers: stop or loop by the clock.
-        cover(false)
-        const s = shotRef.current
-        const stop = s.end + padRef.current
-        if (v.currentTime >= stop - 0.01) {
-          if (loopRef.current) {
-            v.currentTime = Math.max(0, s.start - padRef.current)
-            if (v.paused) void v.play().catch(() => {})
-          } else if (!v.paused) {
-            v.pause()
-            v.currentTime = Math.max(0, stop - 0.04)
-          }
-        }
+      // Frames stopped being reported while playing: nothing to cover for.
+      const opens = openedAt.current
+      if (!opens && (!frameAccurate || (!v.paused && performance.now() - lastFrameRef.current > 400))) cover(false)
+      // By the clock too: the first report can come several frames
+      // after it starts, and a short shot was over by then.
+      if (!v.paused && !v.seeking && !starting.current) {
+        const { last, f } = bounds()
+        if (v.currentTime >= last + f - stopAhead(f)) stopOnLast()
       }
       // Never stuck black (fork): the cover only hides a frame or two either
       // side of the shot. Up for over a second with the video showing the
       // shot (or not moving at all), it comes off, whatever the frame
-      // reports say. The Mac app's WebKit could leave it up for good.
-      if (coveredSince.current && performance.now() - coveredSince.current > 1000 && !v.seeking && v.readyState >= 2) {
+      // reports say. The Mac app's WebKit could leave it up for good. Not
+      // while it opens: then only its first frame lifts it.
+      if (!opens && coveredSince.current && performance.now() - coveredSince.current > 1000 && !v.seeking && v.readyState >= 2) {
         const s = shotRef.current
         const inside = v.currentTime >= s.start - padRef.current - 0.1 && v.currentTime <= s.end + padRef.current + 0.1
         if (inside || v.paused) cover(false)
       }
+      const waited = opens ? performance.now() - opens : 0
+      setWaiting(waited < 600 ? 'no' : waited < GIVE_UP ? 'slow' : 'stuck')
       setTime(v.currentTime)
       raf = requestAnimationFrame(tick)
     }
@@ -351,16 +526,24 @@ export function ShotPreview({
       cancelAnimationFrame(raf)
       if (frameAccurate) (v as HTMLVideoElement & { cancelVideoFrameCallback: (h: number) => void }).cancelVideoFrameCallback(vfc)
       interrupt()
+      opening.current = false
       v.removeEventListener('loadedmetadata', begin)
     }
   }, [videoRef, videoEl, src, shot.key, begin, cover, interrupt])
 
   const toggle = () => {
+    // Pressed while it opens: about to play, so this is a pause. It still
+    // goes to its first frame.
+    if (opening.current) {
+      thenPlay.current = !thenPlay.current
+      return
+    }
     interrupt()
     const v = videoRef.current
     if (!v) return
     if (v.paused) {
-      if (v.currentTime >= end - 0.05 || v.currentTime < start - 0.05) replay()
+      // At its end, or stopped just short of it on the way to its last frame.
+      if (v.currentTime >= end - Math.max(0.05, stopAhead(f1) + 0.01) || v.currentTime < start - 0.05) replay()
       else void v.play().catch(() => {})
     } else v.pause()
   }
@@ -396,11 +579,16 @@ export function ShotPreview({
     // Land mid-frame so rounding never shows the neighbour.
     const cur = Math.round((v.currentTime - f / 2) / f) * f + f / 2
     v.currentTime = Math.min(last + f / 2, Math.max(first + f / 2, cur + by * f))
-    cover(false)
+    uncoverThere(v)
   }
 
   // The shot's first or last frame, paused there (fork): I / O, or the buttons.
   const jumpTo = (which: 'first' | 'last') => {
+    // Already on its way there: it just doesn't play on.
+    if (which === 'first' && opening.current) {
+      thenPlay.current = false
+      return
+    }
     interrupt()
     const v = videoRef.current
     if (!v) return
@@ -409,7 +597,13 @@ export function ShotPreview({
     // Half a frame into the frame (start already is), as the stepping keys
     // land: on a boundary a player may show either frame (fork).
     v.currentTime = which === 'first' ? s.start : Math.max(s.start, s.end - f1 / 2)
-    cover(false)
+    uncoverThere(v)
+  }
+
+  // On to another shot: nothing planned for this one happens after the press.
+  const moveOn = (to?: () => void) => {
+    interrupt()
+    to?.()
   }
 
   const onKey = (e: React.KeyboardEvent) => {
@@ -435,10 +629,10 @@ export function ShotPreview({
     }
     else if (e.key === 'ArrowUp' && onPrev) {
       e.preventDefault()
-      onPrev()
+      moveOn(onPrev)
     } else if (e.key === 'ArrowDown' && onNext) {
       e.preventDefault()
-      onNext()
+      moveOn(onNext)
     } else if (e.key === 'ArrowLeft') {
       e.preventDefault()
       stepFrame(-1)
@@ -466,7 +660,7 @@ export function ShotPreview({
     const v = videoRef.current
     if (!v) return
     v.currentTime = t
-    cover(false)
+    uncoverThere(v)
   }
   const exSec = extraFrames * f1
   // The bar starts on a frame edge: `start` is half a frame into the first
@@ -539,7 +733,23 @@ export function ShotPreview({
                 {rel < 0 ? 'Before the shot' : 'After the shot'}
               </div>
             )}
-            {(!src || player.isLoading) && (
+            {waiting !== 'no' && (waiting === 'stuck' || player.error) ? (
+              // Still covered: the connection is slow or gone. It opens by
+              // itself if the picture comes after all.
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-sm text-white/80" role="status">
+                <p>This shot is taking a long time to load.</p>
+                <button
+                  type="button"
+                  className="rounded-lg bg-white/15 px-3 py-1.5 text-white hover:bg-white/25"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    setReload((n) => n + 1)
+                  }}
+                >
+                  Try again
+                </button>
+              </div>
+            ) : (!src || player.isLoading || waiting !== 'no') && (
               <Loader2 className="absolute left-1/2 top-1/2 h-6 w-6 -translate-x-1/2 -translate-y-1/2 animate-spin text-white/70" />
             )}
           </div>
@@ -637,7 +847,7 @@ export function ShotPreview({
           })()}
           {/* No focus boxes on these: the keys drive the player, not the buttons. */}
           <div className="flex flex-wrap items-center gap-1 px-3 py-2 [&_button]:outline-none [&_button:focus-visible]:outline-none">
-            <button type="button" className={iconBtn} onClick={onPrev} disabled={!onPrev} title="Previous shot (↑)">
+            <button type="button" className={iconBtn} onClick={() => moveOn(onPrev)} disabled={!onPrev} title="Previous shot (↑)">
               <ChevronLeft className="h-4 w-4" />
             </button>
             <button type="button" className={iconBtn} onClick={toggle} title="Play / pause (Space, K, or click the picture)">
@@ -661,7 +871,7 @@ export function ShotPreview({
             >
               <Repeat className="h-4 w-4" />
             </button>
-            <button type="button" className={iconBtn} onClick={onNext} disabled={!onNext} title="Next shot (↓)">
+            <button type="button" className={iconBtn} onClick={() => moveOn(onNext)} disabled={!onNext} title="Next shot (↓)">
               <ChevronRight className="h-4 w-4" />
             </button>
             <button
