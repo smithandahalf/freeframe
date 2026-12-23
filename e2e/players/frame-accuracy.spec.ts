@@ -709,6 +709,25 @@ test('24: switching shots rapidly: the last one plays, alone', async ({ page, br
   expect(wrong, rows.join('\n')).toEqual([])
 })
 
+/**
+ * How far before a shot's last frame playback ended, and how far it may have.
+ * Three frames always. More only on a machine dropping frames as the shot
+ * ends: the player then stops a skip early, so that the next one can't show
+ * the following shot. So the most it skipped in one go in the last half
+ * second it played, read off the frames it presented, and never more than
+ * 200 ms (4 frames at 24, 11 at 59.94), less than the 250 ms stall made early
+ * in the shot, which is outside that half second and must be forgotten.
+ */
+function endOfPlay(r: Rate, b: number, frames: number[]) {
+  const fps = r.num / r.den
+  const played = frames.filter((f, i) => f < b - 1 && (i === 0 || f !== frames[i - 1]))
+  const before = Math.max(...played)
+  const tail = played.filter((f) => f >= before - Math.round(fps / 2))
+  const skipped = Math.max(0, ...tail.slice(1).map((f, i) => f - tail[i]))
+  const cap = Math.floor(0.2 * fps)
+  return { before, short: b - 1 - before, skipped, cap, allowed: Math.max(3, Math.min(skipped, cap)) }
+}
+
 for (const key of ['24', '5994']) {
   test(`${key}: a hiccup early in a long shot doesn't cut its end short`, async ({ page, browserName }) => {
     const r = rate(key)
@@ -723,10 +742,9 @@ for (const key of ['24', '5994']) {
     rows.push(checkShot(r, a, b, got, wrong, `hiccup, ${a}-${b - 1}`))
     // Played on to the end: the frames just before the last were presented
     // by playback, not skipped by an early stop.
-    // (Before the last frame: within the ordinary drops of a busy CI
-    // machine, never the 6+ frames a stall early on would have cost.)
-    const before = Math.max(...got.frames.filter((f) => f < b - 1))
-    if (before < b - 4) wrong.push(`stopped early: playback ended at ${before}, the shot at ${b - 1} (frames ${got.frames.slice(-8).join(',')})`)
+    const e = endOfPlay(r, b, got.frames)
+    rows.push(`end: played to ${e.before}, ${e.short} before the last; the machine skipped up to ${e.skipped} near the end, allowed ${e.allowed} (cap ${e.cap})${e.short > 3 ? ' ALLOWANCE USED' : ''}`)
+    if (e.short > e.allowed) wrong.push(`stopped early: playback ended at ${e.before}, the shot at ${b - 1}, allowed ${e.allowed} (frames ${got.frames.slice(-8).join(',')})`)
     log(browserName, `hiccup ${key}`, rows)
     expect(wrong, rows.join('\n')).toEqual([])
   })
