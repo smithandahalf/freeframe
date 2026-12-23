@@ -13,6 +13,7 @@
  *   &panes=2                             two players, as Compare has
  *   &steady=1                            the quick look's options
  *   &look=<first>-<last>                 a quick look of those frames, alone
+ *   &from=<port>                         its stream from a server of the test's own on this machine
  *
  * `window.__pb[i]` drives pane i: seek, play, pause, setQuality, setPlaybackRate,
  * setVolume, and section(a, b, fps): a double-clicked row in the Cut List,
@@ -40,7 +41,7 @@ export default function PlaybackHarness() {
   return <Harness />
 }
 
-type Cfg = { rate: string; start: number | null; panes: number; steady: boolean; look: [number, number] | null }
+type Cfg = { rate: string; start: number | null; panes: number; steady: boolean; look: [number, number] | null; from: string }
 
 function Harness() {
   const [cfg, setCfg] = React.useState<Cfg | null>(null)
@@ -54,6 +55,7 @@ function Harness() {
         start: start === null ? null : Number(start),
         panes: Number(q.get('panes') ?? '1'),
         steady: q.get('steady') === '1',
+        from: /^\d+$/.test(q.get('from') ?? '') ? `http://localhost:${q.get('from')}` : '',
         look: q.get('look') ? (q.get('look')!.split('-').map(Number) as [number, number]) : null,
       })
     }, 0)
@@ -68,7 +70,7 @@ function Harness() {
       <ShotPreview
         assetId=""
         versionId={undefined}
-        src={`/harness/ladder/r${cfg.rate}/master.m3u8`}
+        src={`${cfg.from}/harness/ladder/r${cfg.rate}/master.m3u8`}
         fps={num / den}
         shot={{ key: `${a}`, title: 'Shot', start: ((a + 0.5) * den) / num, end: ((z + 1) * den) / num, frames: z + 1 - a }}
         onClose={() => {}}

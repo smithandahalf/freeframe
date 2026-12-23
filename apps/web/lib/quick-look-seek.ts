@@ -52,3 +52,52 @@ export function seekOncePaused(video: HTMLVideoElement, t: number): () => void {
  *  a busy computer). The last frame is then shown by a seek, which takes about
  *  as long as was left, so it comes up on time. */
 export const stopAhead = (f: number) => Math.max(0.045, 1.5 * f)
+
+/**
+ * Where to pause instead when the shot can be let run into its last frame
+ * (fork): Safari's own player, the Mac app. Pausing `stopAhead` early leaves
+ * the frame before the last on screen until the seek has landed, longer than
+ * a frame: the picture seems to catch just before the end. Paused a quarter
+ * into the last frame instead, that frame comes up by playing, on time, and
+ * the seek after it only confirms what's already there.
+ *
+ * That leaves three quarters of a frame for the pause to take, so only where
+ * it's enough: up to 30 frames a second, and while the page has been keeping
+ * up. `gap` is the longest wait between refreshes lately, `seen` how many
+ * there have been since it began to play. Otherwise the early stop: a held
+ * frame is better than the next shot's.
+ */
+export function rideIn(f: number, gap: number, seen: number): boolean {
+  return f >= 1 / 31 && seen >= 8 && gap <= 0.6 * f * 1000 + 1
+}
+export const RIDE = 0.25
+
+export interface EndNote {
+  how: 'ride' | 'early'
+  /** Frames into the last frame (negative: before it) when paused, once the pause took, and a moment later. */
+  asked: number
+  took: number | null
+  gap: number
+}
+
+const NOTES = process.env.NEXT_PUBLIC_PLAYER_HARNESS === '1' || process.env.NEXT_PUBLIC_PLAYBACK_DIAGNOSTICS === '1'
+
+/** For the tests and the preview: how each quick look ended (`window.__ffEnds`). */
+export function noteEnd(video: HTMLVideoElement, how: EndNote['how'], last: number, f: number, gap: number): void {
+  if (!NOTES) return
+  const into = () => Math.round(((video.currentTime - last) / f) * 100) / 100
+  const note: EndNote = { how, asked: into(), took: null, gap: Math.round(gap) }
+  const w = window as unknown as { __ffEnds?: EndNote[] }
+  ;(w.__ffEnds ??= []).push(note)
+  video.addEventListener('pause', () => (note.took = into()), { once: true, capture: true })
+}
+
+/** The tests and the preview can ask for the early stop, to compare. */
+export function endsEarly(): boolean {
+  if (!NOTES) return false
+  try {
+    return window.localStorage.getItem('ff-end') === 'early'
+  } catch {
+    return false
+  }
+}

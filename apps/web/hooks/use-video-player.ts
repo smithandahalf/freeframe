@@ -75,6 +75,10 @@ export interface UseVideoPlayerOptions {
    *  to its own start once the stream's loaded, so a seek made sooner is
    *  undone; this is its start. Asked when the stream's set up. */
   startAt?: () => number | null
+  /** The master playlist for `src`, when it's one rung and the page has it
+   *  already (a quick look): Safari's own player opens that at `startAt`,
+   *  rather than loading the rung's head and jumping. */
+  openingMaster?: string
 }
 
 export function useVideoPlayer(
@@ -84,8 +88,10 @@ export function useVideoPlayer(
   const detached = options?.detached === true
   const steady = options?.steady === true
   const startAtRef = useRef<(() => number | null) | null>(null)
+  const givenMasterRef = useRef<string | null>(null)
   useEffect(() => {
     startAtRef.current = options?.startAt ?? null
+    givenMasterRef.current = options?.openingMaster ?? null
   })
   const videoRef = useRef<HTMLVideoElement>(null)
   const hlsRef = useRef<Hls | null>(null)
@@ -303,7 +309,8 @@ export function useVideoPlayer(
     video.preload = 'auto'
     // Opened straight at its place, on the rendition last shown (lib/hls-master),
     // once the master is here; anything wrong with that, the stream as it is.
-    const height = lastNativeHeight()
+    const given = givenMasterRef.current
+    const height = given ? null : lastNativeHeight()
     const direct = (startAt !== null && startAt > 0) || height !== null
     let started = false
     const plain = () => {
@@ -322,11 +329,12 @@ export function useVideoPlayer(
     if (direct) video.addEventListener('loadedmetadata', opened, { once: true })
     else video.src = src
     const ac = new AbortController()
-    fetch(master, { signal: ac.signal })
-      .then((r) => (r.ok ? r.text() : ''))
+    const text = given ? Promise.resolve(given) : fetch(master, { signal: ac.signal }).then((r) => (r.ok ? r.text() : ''))
+    text
       .then((text) => {
         if (disposed) return
-        state.variants = parseMaster(text, master)
+        // One rung given: nothing to choose from, and not Auto's to remember.
+        state.variants = given ? [] : parseMaster(text, master)
         if (direct && !started) {
           const playlist = openingMaster(text, master, startAt, height)
           if (playlist) {
