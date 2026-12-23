@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- The playhead's timecode in the ADR list, Continuity and Picture changes read one frame high while parked (fork). It's the frame on screen now, as in the other tools; marks and saved lines are unchanged.
 - Universal playhead (fork): switching tools keeps your place in the Mac app. Leaving a tool, mostly while it played (a Transcript line double-clicked), could put the next one at the head of the film: the place was saved after the stream had been taken off the player, when its time can already read 0. It's saved before that now, and a restore that Safari's engine drops is asked again instead of 0 being remembered. While a tool or a video loads, its timecode is the place it's about to open on, not 01:00:00:00.
 - Long transcripts open with fewer controls and update the highlighted line without rebuilding the list on every playback tick, in both Review and the Transcript workspace.
 - Quick look (fork): it stops on the shot's last frame in Chrome (it could stop one early) and in the Mac app (the next shot's first frame could flash), however short the shot, and its first frame is on screen as long as any other.
