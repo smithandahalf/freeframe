@@ -9,7 +9,7 @@
 import * as React from 'react'
 import { ChevronLeft, ChevronRight, Info, Loader2, Pause, Play, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { usePlayheadMemory } from '@/hooks/use-playhead-memory'
-import { playheadKey, rememberedSeconds } from '@/lib/playhead'
+import { playheadKey, rememberedSeconds, useRememberedSeconds } from '@/lib/playhead'
 import { streamPath, useAssetStream, useStreamRecovery } from '@/hooks/use-asset-stream'
 import { useVideoPlayer } from '@/hooks/use-video-player'
 import { HoverFrame } from '@/components/editorial/hover-frame'
@@ -81,8 +81,11 @@ export const MarkPlayer = React.forwardRef<
   const { videoRef } = player
   useStreamRecovery(own, videoRef, player.error)
   usePlayheadMemory(videoRef, placeKey, fps || 24, src, restore)
-  const [now, setNow] = React.useState(0)
+  const [at0, setNow] = React.useState(0)
   const [dur, setDur] = React.useState(0)
+  // While it loads: the place it's about to open on, not the head of the film.
+  const place = useRememberedSeconds(restore ? placeKey : null)
+  const now = dur > 0 || place === null ? at0 : place
   const [paused, setPaused] = React.useState(true)
   const [hover, setHover] = React.useState<{ t: number; pct: number } | null>(null)
   const drag = React.useRef<{ from: number; marking: boolean; wasPlaying: boolean } | null>(null)
@@ -105,7 +108,10 @@ export const MarkPlayer = React.forwardRef<
       setNow(v.currentTime)
       latestOnTime.current?.(v.currentTime)
     }
-    const meta = () => setDur(Number.isFinite(v.duration) ? v.duration : 0)
+    const meta = () => {
+      setDur(Number.isFinite(v.duration) ? v.duration : 0)
+      setNow(v.currentTime) // already put on its place (usePlayheadMemory)
+    }
     const play = () => setPaused(false)
     const pause = () => setPaused(true)
     v.addEventListener('timeupdate', tick)

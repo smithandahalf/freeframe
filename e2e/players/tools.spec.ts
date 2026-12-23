@@ -95,3 +95,24 @@ test('a place chosen as it loads wins over the remembered one, the head included
   expect(Math.floor((await now(page)) * FPS)).toBe(0)
   expect(await saved(page)).toBe(0)
 })
+
+test('while it loads, the timecode is the place it opens on, never the head', async ({ page }) => {
+  await open(page, 100)
+  // Every timecode shown from the first render until it's there.
+  const seen = await page.evaluate(
+    () =>
+      new Promise<string[]>((resolve) => {
+        const seen: string[] = []
+        const t0 = performance.now()
+        ;(window as unknown as W).__tool('a')
+        const tick = () => {
+          const tc = document.querySelector('[data-testid="tools"] [data-stage] span')?.textContent ?? ''
+          if (tc && seen[seen.length - 1] !== tc) seen.push(tc)
+          if (performance.now() - t0 > 2500) resolve(seen)
+          else requestAnimationFrame(tick)
+        }
+        tick()
+      }),
+  )
+  expect(seen).toEqual([(100.5 / FPS).toFixed(3)])
+})
