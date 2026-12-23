@@ -536,7 +536,7 @@ export function ShotPreview({
         refreshes = 0
       } else if (refreshes++) {
         gaps.push(now - refreshedAt)
-        if (gaps.length > 30) gaps.shift()
+        if (gaps.length > 12) gaps.shift()
       }
       refreshedAt = now
       // Frames stopped being reported while playing: nothing to cover for.
