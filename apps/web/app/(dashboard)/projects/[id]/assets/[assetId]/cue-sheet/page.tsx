@@ -1,5 +1,8 @@
 'use client'
 
+import { TrackerPicture } from '@/components/editorial/workspace-player'
+import type { MarkPlayerHandle } from '@/components/editorial/mark-player'
+
 /**
  * A video's music cue sheet, editable (fork). Built from the AAF imported for
  * it; title, composer, publisher, PRO and licence are kept per piece of music
@@ -180,6 +183,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
   const [listen, setListen] = React.useState<{ id: string; clock: AudioClock } | null>(null)
   const [hear, setHear] = useHear()
   const listenTo = (c: { id: string; record_in: number; record_out: number }) => {
+    monitor.current?.video()?.pause()
     if (listen?.id === c.id) {
       if (listen.clock.paused) listen.clock.play()
       else listen.clock.pause()
@@ -197,6 +201,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
   // The universal playhead (fork): the rows at the shared frame, every
   // overlapping one, marked and kept in view; picking a row moves it there.
   const playListRef = React.useRef<HTMLDivElement>(null)
+  const monitor = React.useRef<MarkPlayerHandle>(null)
   const playKey = playheadKey(mediaAsset, mediaVersion)
   const playOffset = imp?.frame_offset ?? 0
   const playRows = cues.map((r) => ({ in: r.record_in, out: r.record_out }))
@@ -212,11 +217,15 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
   const playTo = (r: { record_in: number; record_out: number }) => {
     if (!imp || (playAt !== null && playAt >= r.record_in && playAt < r.record_out)) return
     const f = sourceBase?.fps || fps
-    writePlayhead(playKey, frameToSeconds(r.record_in + playOffset, imp, sourceBase) + 0.5 / f, f)
+    const t = frameToSeconds(r.record_in + playOffset, imp, sourceBase) + 0.5 / f
+    monitor.current?.video()?.pause()
+    monitor.current?.seek(t)
+    writePlayhead(playKey, t, f)
   }
   // A double-click previews (the quick look), which leaves the playhead be:
   // so a click moves it only once it's clear it wasn't the first of two.
   const playTimer = React.useRef(0)
+  React.useEffect(() => () => window.clearTimeout(playTimer.current), [playKey])
   const playToSoon = (r: { record_in: number; record_out: number }) => {
     window.clearTimeout(playTimer.current)
     playTimer.current = window.setTimeout(() => playTo(r), 280)
@@ -252,6 +261,8 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
       } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault()
         const j = Math.max(0, Math.min(cues.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))
+        keepPlayhead()
+        playTo(cues[j])
         setPicked(cues[j].id)
         document.querySelector(`[data-cue-row="${j}"]`)?.scrollIntoView({ block: 'nearest' })
       } else if (e.key === 'Escape') setPicked(null)
@@ -294,6 +305,23 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
   return (
     <div className="ff-cue-sheet absolute inset-0 flex flex-col bg-bg-primary print:static print:block">
       <div className="mx-auto flex min-h-0 w-full max-w-[1600px] flex-1 flex-col px-3 py-3 sm:px-6 sm:py-5 print:block">
+        <TrackerPicture player={monitor} assetId={mediaAsset} versionId={imp ? mediaVersion : undefined}
+          paused={preview !== null} fps={sourceBase?.fps || fps}
+          tc={(t) => imp ? timecode(recordFrameAt(t, imp, sourceBase, playOffset), fps) : ''}
+          picked={picked}
+          ranges={imp ? cues.map(r => ({
+            id: r.id, label: r.source_name,
+            t_in: frameToSeconds(r.record_in + playOffset, imp, sourceBase),
+            t_out: frameToSeconds(r.record_out + playOffset, imp, sourceBase),
+          })) : []}
+          onPick={(id) => {
+            const index = cues.findIndex(r => r.id === id)
+            if (index < 0) return
+            keepPlayhead()
+            setPicked(id)
+            playTo(cues[index])
+            playListRef.current?.querySelector('[data-cue-row="' + index + '"]')?.scrollIntoView({ block: 'nearest' })
+          }}>
         <TrackerToolbar
           title="Music cue sheet"
           cut={<CutPicker projectId={projectId} assetId={assetId} page="cue-sheet" selected={cutId} canEdit={role === 'owner' || role === 'editor'} />}
@@ -417,6 +445,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
           </>
         )}
 
+        </TrackerPicture>
         {imp && (
           <div ref={playListRef} className="ff-dock-room mt-4 min-h-[12rem] flex-1 overflow-auto overscroll-contain rounded-xl border border-border max-lg:min-h-[70dvh] print:overflow-visible">
             <table className="table-fixed border-collapse text-sm" style={{ width: cols.total + 80 }}>

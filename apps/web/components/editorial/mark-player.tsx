@@ -94,7 +94,8 @@ export const MarkPlayer = React.forwardRef<
   const [showInfo, toggleInfo] = useClipInfo()
   // The bar's zoom (fork): 1 is the whole cut; above it the bar shows a
   // window that long, paged to hold the playhead.
-  const [zoom, setZoom] = React.useState(1)
+  const [storedZoom, setZoom] = React.useState(1)
+  const zoom = zoomable ? storedZoom : 1
   const viewLen = dur / zoom
   const viewStart = zoom > 1 && viewLen > 0 ? Math.min(Math.max(0, dur - viewLen), Math.floor(now / viewLen) * viewLen) : 0
 

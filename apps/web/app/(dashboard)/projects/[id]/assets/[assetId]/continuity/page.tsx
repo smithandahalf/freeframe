@@ -1,5 +1,9 @@
 'use client'
 
+import { timecode } from '@/lib/cue-sheet'
+import { TrackerPicture } from '@/components/editorial/workspace-player'
+import type { MarkPlayerHandle } from '@/components/editorial/mark-player'
+
 /**
  * Continuity (fork): the editor's scene-by-scene list for this cut, in cut
  * order: number, heading, day/night, a one-line summary, story day, page
@@ -101,6 +105,8 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
     }
   }
   const [look, setLook] = React.useState<Row | null>(null)
+  const monitor = React.useRef<MarkPlayerHandle>(null)
+  const rate = doc?.import?.fps || 24
   const playable = (doc?.rows ?? []).filter((r) => r.start !== null).sort((a, b) => (a.start ?? 0) - (b.start ?? 0))
   const edit = async (row: Row, change: Partial<Row['edit']> & { number?: string; heading?: string; scene_ref?: string }) => {
     // A scene of the cut's own keeps its words on the group (fork).
@@ -201,6 +207,16 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
   return (
     <div className="absolute inset-0 flex flex-col bg-bg-primary print:static print:block">
       <div className="mx-auto flex min-h-0 w-full max-w-[1500px] flex-1 flex-col px-4 py-5 sm:px-6 print:block">
+        <TrackerPicture player={monitor} assetId={assetId} versionId={doc?.version_id ?? undefined}
+          paused={!!look} fps={rate} picked={null}
+          tc={(t) => timecode((doc?.import?.start_frame ?? 0) + Math.floor(t * rate), rate)}
+          ranges={playable.map(r => ({ id: r.key, label: r.heading, t_in: r.start!, t_out: r.end ?? r.start! }))}
+          onPick={(id) => {
+            const row = playable.find(r => r.key === id)
+            if (row?.start == null) return
+            monitor.current?.video()?.pause()
+            monitor.current?.seek(row.start + 0.5 / rate)
+          }}>
         <div className="mb-3 flex flex-wrap items-center gap-2 print:hidden">
           <div className="flex-1" />
           <PresenceBar people={people} />
@@ -289,8 +305,10 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
           </div>
         )}
 
+        </TrackerPicture>
         {doc && doc.rows.length > 0 && (
           <ContinuityTable
+            onLocate={(t) => { monitor.current?.video()?.pause(); monitor.current?.seek(t + 0.5 / rate) }}
             lookup={{ projectId, assetId }}
             doc={doc}
             canEdit={canEdit}

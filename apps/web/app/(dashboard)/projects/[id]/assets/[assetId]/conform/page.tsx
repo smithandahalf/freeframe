@@ -1,5 +1,8 @@
 'use client'
 
+import { TrackerPicture } from '@/components/editorial/workspace-player'
+import type { MarkPlayerHandle } from '@/components/editorial/mark-player'
+
 /**
  * Conform check (fork): does the online match the locked cut? Bring the
  * online editor's AAF (clip by clip: source, source timecode, speed) or a
@@ -69,18 +72,29 @@ const TONE: Record<Issue['kind'], string> = {
 export default function ConformPage({ params }: { params: Promise<{ id: string; assetId: string }> }) {
   const { id: projectId, assetId } = React.use(params)
   useTrackerCrumbs(projectId)
-  const { data: asset } = useSWR<{ id: string; name: string }>(`/assets/${assetId}`, (k: string) => api.get<{ id: string; name: string }>(k))
+  const { data: asset } = useSWR<{ id: string; name: string; latest_version?: { id: string } }>(`/assets/${assetId}`, (k: string) => api.get<{ id: string; name: string }>(k))
   const { data, mutate } = useSWR<Data>(`/assets/${assetId}/conform`, (k: string) => api.get<Data>(k), {
     // Every few seconds while a check is running.
     refreshInterval: (d?: Data) => (d?.checks.some((c) => c.status === 'queued' || c.status === 'running') ? 2500 : 0),
   })
   const checks = data?.checks ?? []
   const [open, setOpen] = React.useState<string | null>(null)
+  const monitor = React.useRef<MarkPlayerHandle>(null)
   const shown = checks.find((c) => c.id === open) ?? checks[0] ?? null
+  const rate = shown?.result?.fps || data?.import?.fps || 24
+  const base = (shown?.result?.start_frame ?? data?.import?.start_frame ?? 0) - (shown?.result?.frame_offset ?? data?.import?.frame_offset ?? 0)
+  const spans = (shown?.result?.issues ?? []).map((i,n) => ({
+    id: String(n), label: WHAT[i.kind], t_in: i.t ?? (i.in - base) / rate,
+    t_out: (i.t ?? (i.in - base) / rate) + Math.max(1, i.out - i.in) / rate,
+  }))
   const [error, setError] = React.useState<string | null>(null)
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-6">
+        <TrackerPicture player={monitor} assetId={assetId} versionId={shown ? shown.version_id ?? undefined : asset?.latest_version?.id}
+          fps={rate} tc={t => timecode(base + Math.floor(t * rate), rate)}
+          picked={null} ranges={spans}
+          onPick={id => { monitor.current?.video()?.pause(); monitor.current?.seek(spans[Number(id)].t_in + 0.5 / rate) }}>
       <div className="mb-5 flex flex-wrap items-center gap-3">
         <ScanEye className="h-5 w-5 text-text-tertiary" />
         <div className="min-w-0 flex-1">
@@ -103,6 +117,7 @@ export default function ConformPage({ params }: { params: Promise<{ id: string; 
         <PictureCard assetId={assetId} projectId={projectId} onDone={(c) => { void mutate(); setOpen(c.id) }} onError={setError} />
       </div>
 
+        </TrackerPicture>
       {checks.length > 0 && (
         <div className="mt-6 flex flex-wrap gap-2">
           {checks.map((c) => (

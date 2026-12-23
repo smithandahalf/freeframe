@@ -1,5 +1,8 @@
 'use client'
 
+import { TrackerPicture } from '@/components/editorial/workspace-player'
+import type { MarkPlayerHandle } from '@/components/editorial/mark-player'
+
 /**
  * A cut's VFX list, editable (fork). The shots and where they are come from
  * the AAF's label track; description, status, vendor, due date and notes are
@@ -291,6 +294,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
   // The universal playhead (fork): the rows at the shared frame, every
   // overlapping one, marked and kept in view; picking a row moves it there.
   const playListRef = React.useRef<HTMLDivElement>(null)
+  const monitor = React.useRef<MarkPlayerHandle>(null)
   const playKey = playheadKey(mediaAsset, mediaVersion)
   const playOffset = imp?.frame_offset ?? 0
   const playRows = shots.map((r) => ({ in: r.record_in, out: r.record_out }))
@@ -306,11 +310,15 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
   const playTo = (r: { record_in: number; record_out: number }) => {
     if (!imp || (playAt !== null && playAt >= r.record_in && playAt < r.record_out)) return
     const f = sourceBase?.fps || fps
-    writePlayhead(playKey, frameToSeconds(r.record_in + playOffset, imp, sourceBase) + 0.5 / f, f)
+    const t = frameToSeconds(r.record_in + playOffset, imp, sourceBase) + 0.5 / f
+    monitor.current?.video()?.pause()
+    monitor.current?.seek(t)
+    writePlayhead(playKey, t, f)
   }
   // A double-click previews (the quick look), which leaves the playhead be:
   // so a click moves it only once it's clear it wasn't the first of two.
   const playTimer = React.useRef(0)
+  React.useEffect(() => () => window.clearTimeout(playTimer.current), [playKey])
   const playToSoon = (r: { record_in: number; record_out: number }) => {
     window.clearTimeout(playTimer.current)
     playTimer.current = window.setTimeout(() => playTo(r), 280)
@@ -347,6 +355,8 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
       } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault()
         const j = Math.max(0, Math.min(shots.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))
+        keepPlayhead()
+        playTo(shots[j])
         setPicked(shots[j].key)
         document.querySelector(`[data-shot-row="${j}"]`)?.scrollIntoView({ block: 'nearest' })
       } else if (e.key === 'Escape') setPicked(null)
@@ -539,6 +549,23 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
         onShotStatus={() => void mutate()}
       />
       <div className="mx-auto flex min-h-0 w-full max-w-[1600px] flex-1 flex-col px-3 py-3 sm:px-6 sm:py-5 print:block">
+        <TrackerPicture player={monitor} assetId={mediaAsset} versionId={imp ? mediaVersion : undefined}
+          paused={preview !== null || reviewing !== null} fps={sourceBase?.fps || fps}
+          tc={(t) => imp ? timecode(recordFrameAt(t, imp, sourceBase, playOffset), fps) : ''}
+          picked={picked}
+          ranges={imp ? shots.map(r => ({
+            id: r.key, label: r.shot_id,
+            t_in: frameToSeconds(r.record_in + playOffset, imp, sourceBase),
+            t_out: frameToSeconds(r.record_out + playOffset, imp, sourceBase),
+          })) : []}
+          onPick={(id) => {
+            const index = shots.findIndex(r => r.key === id)
+            if (index < 0) return
+            keepPlayhead()
+            setPicked(id)
+            playTo(shots[index])
+            playListRef.current?.querySelector('[data-shot-row="' + index + '"]')?.scrollIntoView({ block: 'nearest' })
+          }}>
         <TrackerToolbar
           title="VFX shots"
           cut={<CutPicker projectId={projectId} assetId={assetId} page="vfx" selected={cutId} canEdit={role === 'owner' || role === 'editor'} />}
@@ -715,6 +742,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
           ))}
         </datalist>
 
+        </TrackerPicture>
         {imp && (
           <div ref={playListRef} className="ff-dock-room mt-4 min-h-[12rem] flex-1 overflow-auto overscroll-contain rounded-xl border border-border max-lg:min-h-[70dvh] print:overflow-visible">
             <table className="table-fixed border-collapse text-sm" style={{ width: tableWidth }}>

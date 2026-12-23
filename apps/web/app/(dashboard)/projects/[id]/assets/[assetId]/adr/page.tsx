@@ -30,7 +30,8 @@ import { CutPicker, OlderCutBanner, useLiveCutRedirect } from '@/components/edit
 import { useEditHistory } from '@/lib/edit-history'
 import { useSearchParams } from 'next/navigation'
 import { StageGrip, useStageHeight } from '@/lib/stage-height'
-import { MarkPlayer, type MarkPlayerHandle, type Marks } from '@/components/editorial/mark-player'
+import { WorkspacePlayer as MarkPlayer } from '@/components/editorial/workspace-player'
+import { type MarkPlayerHandle, type Marks } from '@/components/editorial/mark-player'
 import { useToolKeys } from '@/hooks/use-tool-keys'
 import { AvidMarkersButton } from '@/components/editorial/avid-markers-button'
 import {

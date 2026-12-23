@@ -106,6 +106,7 @@ export function ToolTabs({ projectId, assetId }: { projectId: string; assetId: s
       aria-label="Tools for this cut"
       className="flex shrink-0 gap-1 overflow-x-auto border-b border-border bg-bg-primary px-3 pt-2 [scrollbar-width:none] sm:px-6 print:hidden"
     >
+      <span className="mr-2 self-center whitespace-nowrap pb-2 text-xs text-text-tertiary" title="Workspace preview · edits are saved to the real project">Preview</span>
       {ret && (
         <button
           type="button"

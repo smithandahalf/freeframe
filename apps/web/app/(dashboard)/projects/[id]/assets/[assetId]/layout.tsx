@@ -7,6 +7,7 @@
  */
 import * as React from 'react'
 import { usePathname } from 'next/navigation'
+import { WorkspaceHost } from '@/components/editorial/workspace-player'
 import { ToolTabs, TOOL_TABS } from '@/components/editorial/tool-tabs'
 
 export default function CutLayout({
@@ -25,7 +26,9 @@ export default function CutLayout({
       <React.Suspense fallback={null}>
         <ToolTabs projectId={projectId} assetId={assetId} />
       </React.Suspense>
-      <div className="relative min-h-0 flex-1 overflow-y-auto print:static print:overflow-visible">{children}</div>
+      <div className="relative min-h-0 flex-1 overflow-y-auto print:static print:overflow-visible">
+        {seg === 'changes' ? children : <WorkspaceHost key={assetId}>{children}</WorkspaceHost>}
+      </div>
     </div>
   )
 }

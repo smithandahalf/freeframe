@@ -768,3 +768,61 @@ jobs:
       - name: Diagnostics
         if: failure() || cancelled()
         run: bash deploy/tests/ci-e2e.sh diagnose
+
+  workspace-preview:
+    name: Workspace browser check
+    if: github.head_ref == 'codex/preview-workspace'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+
+      # The test video (fMP4 HLS, no B-frames, like the server's) is kept in
+      # the repo (fork): Homebrew builds ffmpeg from source on Intel Macs,
+      # which takes longer than the whole test.
+      - name: The test video
+        run: |
+          mkdir -p apps/web/public/harness
+          cp e2e/players/fixtures/* apps/web/public/harness/
+
+      - name: Build the app with the harness
+        working-directory: apps/web
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+        env:
+          NEXT_PUBLIC_API_URL: http://localhost:8000
+          NEXT_PUBLIC_PLAYER_HARNESS: "1"
+
+      - name: Start it
+        working-directory: apps/web
+        run: |
+          (pnpm start -p 3000 > "$RUNNER_TEMP/next.log" 2>&1 &)
+          for _ in $(seq 1 60); do [ "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/harness/players)" = 200 ] && exit 0; sleep 2; done
+          cat "$RUNNER_TEMP/next.log"; exit 1
+
+      - name: Test the players in WebKit
+        working-directory: e2e
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps webkit chromium
+          pnpm exec playwright test -c playwright.players.config.ts workspace-playhead.spec.ts --retries=0
+
+      - name: Keep the traces
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: workspace-traces
+          path: e2e/test-results
+          retention-days: 7
+
