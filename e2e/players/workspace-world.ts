@@ -78,6 +78,8 @@ export function makeWorld(opts: WorldOptions = {}) {
       { name: 'V1', kind: 'picture', muted: false, clips: 412, music: false, vfx: true },
       { name: 'A5', kind: 'sound', muted: false, clips: 38, music: true, vfx: false },
     ],
+    cut_points: Array.from({length:24},(_,i)=>tcFrames(i*9)),
+    cut_clips: Array.from({length:24},(_,i)=>`A012C${100+i}_230611_R2KD`),
     frame_offset: 0, shot_count: 412, updated_at: iso('11'), version_id, version_number,
     newest_version_id: 'v4', newest_version_number: 4, newer_video_without_aaf: version_id === 'v3',
     opticals: {

@@ -356,7 +356,7 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
                     </td>
                     {adrCols.map((k) => ({
                       number: (
-                        <td key="number" className={cell}><Field value={x.number} disabled={!canEdit} mono onSave={(v) => save(x, { number: v })} /></td>
+                        <td key="number" className={cn(cell,'min-w-[86px]')}><Field value={x.number} disabled={!canEdit} mono onSave={(v) => save(x, { number: v })} /></td>
                       ),
                       in: (
                         <td key="in" className="px-2 py-2 font-mono text-xs text-text-secondary">
@@ -380,16 +380,16 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
                         <td key="dur" className="px-2 py-2 font-mono text-xs text-text-tertiary">{(x.t_out - x.t_in).toFixed(1)}s</td>
                       ),
                       character: (
-                        <td key="character" className={cell}><Field value={x.character} list="adr-characters" placeholder="CHARACTER" disabled={!canEdit} onSave={(v) => save(x, { character: v })} /></td>
+                        <td key="character" className={cn(cell,'min-w-[104px]')}><Field value={x.character} list="adr-characters" placeholder="CHARACTER" disabled={!canEdit} onSave={(v) => save(x, { character: v })} /></td>
                       ),
                       actor: (
-                        <td key="actor" className={cell}><Field value={x.actor} list="adr-actors" placeholder={list?.cast[x.character] || 'Actor'} disabled={!canEdit} onSave={(v) => save(x, { actor: v })} /></td>
+                        <td key="actor" className={cn(cell,'min-w-[112px]')}><Field value={x.actor} list="adr-actors" placeholder={list?.cast[x.character] || 'Actor'} disabled={!canEdit} onSave={(v) => save(x, { actor: v })} /></td>
                       ),
                       line: (
                         <td key="line" className={cn(cell,'min-w-[15rem]')}><Field value={x.line} placeholder="The line, as it should be said" disabled={!canEdit} long onSave={(v) => save(x, { line: v })} /></td>
                       ),
                       reason: (
-                        <td key="reason" className={cell}>
+                        <td key="reason" className={cn(cell,'min-w-[132px]')}>
                         {canEdit ? (
                           <select value={x.reason} onChange={(e) => save(x, { reason: e.target.value })} className={sel}>
                             {['', ...(list?.reasons ?? [])].map((r) => <option key={r} value={r}>{REASON_LABEL[r] ?? r}</option>)}
@@ -398,10 +398,10 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
                       </td>
                       ),
                       scene: (
-                        <td key="scene" className={cell}><Field value={x.scene} placeholder="Scene" disabled={!canEdit} onSave={(v) => save(x, { scene: v })} /></td>
+                        <td key="scene" className={cn(cell,'min-w-[68px]')}><Field value={x.scene} placeholder="Scene" disabled={!canEdit} onSave={(v) => save(x, { scene: v })} /></td>
                       ),
                       status: (
-                        <td key="status" className={cell}>
+                        <td key="status" className={cn(cell,'min-w-[114px]')}>
                         {canEdit ? (
                           <select value={x.status} onChange={(e) => save(x, { status: e.target.value })} className={cn('w-full rounded-full border-0 px-2.5 py-1 text-xs outline-none', st.className)}>
                             {(list?.statuses ?? Object.keys(STATUS_LABEL)).map((s) => <option key={s} value={s} className="bg-bg-elevated text-text-primary">{STATUS_LABEL[s]?.label ?? s}</option>)}
@@ -410,7 +410,7 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
                       </td>
                       ),
                       priority: (
-                        <td key="priority" className={cell}>
+                        <td key="priority" className={cn(cell,'min-w-[96px]')}>
                         {canEdit ? (
                           <select value={x.priority} onChange={(e) => save(x, { priority: e.target.value })} className={cn(sel, x.priority === 'high' && 'text-amber-300')}>
                             {(list?.priorities ?? Object.keys(PRIORITY_LABEL)).map((p) => <option key={p} value={p}>{PRIORITY_LABEL[p] ?? p}</option>)}
@@ -419,7 +419,7 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
                       </td>
                       ),
                       notes: (
-                        <td key="notes" className={cell}><Field value={x.notes} placeholder="Notes" disabled={!canEdit} long onSave={(v) => save(x, { notes: v })} /></td>
+                        <td key="notes" className={cn(cell,'min-w-[100px]')}><Field value={x.notes} placeholder="Notes" disabled={!canEdit} long onSave={(v) => save(x, { notes: v })} /></td>
                       ),
                     } as Record<string, React.ReactNode>)[k])}
                     <td className="px-1 py-1.5">

@@ -56,7 +56,8 @@ test('full width tracker actions and scrollable lists on short and wide windows'
     await nav.locator('button[data-tab="'+tab+'"],a[data-tab="'+tab+'"]').click()
     await expect(nav.locator('[aria-current="page"]')).toHaveAttribute('data-tab',tab)
     const selector:Record<string,string>={vfx:'[data-shot-row]', 'cue-sheet':'[data-cue-row]',adr:'[data-adr-row]',continuity:'.ff-work-scroll',sync:'[data-cut-row]',opticals:'[data-optical-row]',transcript:'[data-seg]'}
-    await expect(page.locator(selector[tab]).first()).toBeVisible()
+    await screenshot(tab+'-entry')
+    await expect.soft(page.locator(selector[tab]).first()).toBeVisible()
     const table=['vfx','cue-sheet','adr','continuity'].includes(tab)
     for(const [width,height] of sizes){
       await page.setViewportSize({width,height})
