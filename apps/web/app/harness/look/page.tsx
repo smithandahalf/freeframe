@@ -10,6 +10,7 @@
 import * as React from 'react'
 import { notFound } from 'next/navigation'
 import { ShotPreview as After } from '@/components/editorial/shot-preview'
+import { ShotPreview as Tested } from '@/components/editorial/shot-preview-tested'
 import { ShotPreview as Before } from '@/components/editorial/shot-preview-before'
 
 const F = 1 / 24
@@ -30,7 +31,8 @@ function Look() {
   }, [])
   if (!shot) return null
   const [a, z] = shot
-  const ShotPreview = new URLSearchParams(window.location.search).get('ui') === 'before' ? Before : After
+  const ui = new URLSearchParams(window.location.search).get('ui')
+  const ShotPreview = ui === 'before' ? Before : ui === 'tested' ? Tested : After
   return (
     <ShotPreview
       assetId=""

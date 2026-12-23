@@ -51,21 +51,21 @@ async function one(page: Page, ui: string, a: number, z: number): Promise<Row> {
   }
 }
 
-for (const cpu of [1, 4]) {
+for (const cpu of [1]) {
   test(`before and after, processor slowed ${cpu}x`, async ({ page }) => {
     test.setTimeout(20 * 60_000)
     await page.addInitScript(() => localStorage.setItem('ff:vfx-preview-muted', '1'))
-    const cdp = await page.context().newCDPSession(page)
-    await cdp.send('Emulation.setCPUThrottlingRate', { rate: cpu })
     const rows: (Row & { a: number; z: number })[] = []
     let turn = 0
     for (let round = 0; round < 5; round++) {
       for (const [a, z] of SHOTS) {
-        const order = turn++ % 2 ? ['after', 'before'] : ['before', 'after']
-        for (const ui of order) rows.push({ ...(await one(page, ui, a, z)), a, z })
+        const all = ['before', 'tested', 'after ']
+        const k = turn++ % 3
+        const order = [...all.slice(k), ...all.slice(0, k)]
+        for (const ui of order) rows.push({ ...(await one(page, ui.trim(), a, z)), ui, a, z })
       }
     }
-    for (const ui of ['before', 'after']) {
+    for (const ui of ['before', 'tested', 'after ']) {
       const mine = rows.filter((r) => r.ui === ui)
       const n = (f: (r: (typeof rows)[number]) => boolean) => mine.filter(f).length
       const pace = mine.map((r) => r.pace).sort((x, y) => x - y)[mine.length >> 1]

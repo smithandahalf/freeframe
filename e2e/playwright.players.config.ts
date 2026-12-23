@@ -17,5 +17,5 @@ export default defineConfig({
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
   },
-  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] }, testMatch: /compare\.spec\.ts/ }],
+  projects: [{ name: 'webkit', use: { ...devices['Desktop Safari'] }, testMatch: /compare\.spec\.ts/ }],
 })
