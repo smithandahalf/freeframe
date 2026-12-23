@@ -1,4 +1,5 @@
 import { diagSectionEnd, diagSectionStart } from '@/lib/playback-diagnostics'
+import { isWebKitOnly } from '@/lib/hls-bandwidth'
 import { stopAhead } from '@/lib/quick-look-seek'
 import { canFollowFrames, cancelFrame, requestFrame, type FrameCb } from '@/lib/video-frames'
 import { frameClock, isPlaylistSrc } from '@/lib/frame-time'
@@ -70,6 +71,7 @@ export function playSection(
   let playing = false
   // hls.js or a file: the presented frames' times are on the element's clock.
   const exact = !isPlaylistSrc(v)
+  const webkit = isWebKitOnly()
   let stopTimer: ReturnType<typeof setTimeout> | undefined
   const end = () => {
     if (!ended) diagSectionEnd(v, a, b, 1 / f, why)
@@ -255,8 +257,17 @@ export function playSection(
       return
     }
     // Still on another frame (hls.js; lib/frame-guard re-presents it, and
-    // the watch takes the frame that comes): wait for it.
-    if (exact && last !== null && !firstOk(last)) return
+    // the watch takes the frame that comes): wait for it. In WebKit too, for
+    // the data to be there; but it reports no frame for a paused seek, or an
+    // older picture's late, and what it last reported mustn't hold playback
+    // for good: with the data there, half a second and it plays.
+    if (exact && webkit) {
+      const there = [...Array(v.buffered.length).keys()].some((i) => v.buffered.start(i) <= v.currentTime && v.currentTime < v.buffered.end(i))
+      if (!there || (last !== null && !firstOk(last) && quiet < 30)) {
+        timer = setTimeout(waitQuiet, half)
+        return
+      }
+    } else if (exact && last !== null && !firstOk(last)) return
     if (frameOf(v.currentTime) === 0) go()
   }
   function onSeeked() {
@@ -264,7 +275,7 @@ export function playSection(
     seekDone = true
     seeked = true
     // Frames presented before this were the old picture (Safari).
-    if (!exact) last = null
+    if (!exact || webkit) last = null
     if (!frames) return go()
     quiet = 0
     clearTimeout(timer)
