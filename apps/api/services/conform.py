@@ -42,12 +42,29 @@ def visible(picture: list[dict], over: bool = False) -> list[dict]:
     if not over:
         picture = [p for p in picture if not p.get("over")]
     cuts = sorted({int(p["in"]) for p in picture} | {int(p["out"]) for p in picture})
+    # One pass along the cut (fork), holding the clips that are on: looking
+    # through every clip at every cut took most of a second on a feature.
+    spans = [(int(p["in"]), int(p["out"])) for p in picture]
+    layers: dict = {}
+    coming = sorted(range(len(picture)), key=lambda i: spans[i][0])
+    at = 0
+    on: list[int] = []
     out: list[dict] = []
     for a, b in zip(cuts, cuts[1:]):
-        if b <= a:
-            continue
-        on = [p for p in picture if int(p["in"]) <= a < int(p["out"])]
-        top = max(on, key=lambda p: (_layer(p.get("track", "")), int(p["in"]))) if on else None
+        on = [i for i in on if spans[i][1] > a]
+        while at < len(coming) and spans[coming[at]][0] <= a:
+            if spans[coming[at]][1] > a:
+                on.append(coming[at])
+            at += 1
+        top = None
+        if on:
+            for i in on:
+                track = picture[i].get("track", "")
+                if track not in layers:
+                    layers[track] = _layer(track)
+            # The highest track, then the one that started last; the first
+            # listed when both are the same.
+            top = picture[max(on, key=lambda i: (layers[picture[i].get("track", "")], spans[i][0], -i))]
         if out and out[-1]["clip"] is top and out[-1]["out"] == a:
             out[-1]["out"] = b
         else:
