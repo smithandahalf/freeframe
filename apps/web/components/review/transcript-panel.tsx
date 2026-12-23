@@ -264,10 +264,48 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
   const handsOn = useHandsOn(listRef)
   // Follow Playhead (fork), the switch at the foot of every following list.
   const [following] = useFollowPlayhead()
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
     if (query || active < 0 || handsOn() || !following) return
-    revealIn(listRef.current, listRef.current?.querySelector<HTMLElement>(`[data-seg="${active}"]`), { smooth: true })
-  }, [active, query, handsOn, following])
+    const list = listRef.current
+    const row = list?.querySelector<HTMLElement>(`[data-seg="${active}"]`)
+    if (!list || !row) return
+    const bounds = list.getBoundingClientRect()
+    const line = row.getBoundingClientRect()
+    const far = line.top >= bounds.bottom + bounds.height / 2 ||
+      line.bottom <= bounds.top - bounds.height / 2
+    if (!far) {
+      revealIn(list, row, { smooth: true })
+      return
+    }
+
+    // Don't animate through hundreds of unmeasured groups. Center the
+    // pinned line before paint, then accommodate newly wrapped neighbours.
+    revealIn(list, row, { block: 'center' })
+    const content = list.firstElementChild
+    if (!content || typeof ResizeObserver === 'undefined') return
+    const watch = new ResizeObserver(() => {
+      if (handsOn() || !list.contains(row)) {
+        watch.disconnect()
+        return
+      }
+      const box = list.getBoundingClientRect()
+      const target = row.getBoundingClientRect()
+      if (target.top < box.top - 1 || target.bottom > box.bottom + 1) {
+        revealIn(list, row, { block: 'center' })
+      }
+    })
+    watch.observe(content)
+    watch.observe(list)
+    // Any manual navigation ends this follow operation, even if the
+    // remaining measurements arrive after the hands-on grace period.
+    const stop = () => watch.disconnect()
+    const events = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const
+    for (const event of events) list.addEventListener(event, stop, { passive: true })
+    return () => {
+      stop()
+      for (const event of events) list.removeEventListener(event, stop)
+    }
+  }, [active, query, speakerFilter, handsOn, following])
 
   async function request(fresh = false) {
     if (fresh && !window.confirm('Start from scratch? Speakers you set, words you corrected, lines you deleted and speakers you removed are forgotten for this file.')) return

@@ -817,7 +817,7 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pnpm exec playwright install --with-deps webkit chromium
-          WORKSPACE_PREFIX=/workspace-preview pnpm exec playwright test -c playwright.players.config.ts workspace-playhead.spec.ts --retries=0
+          WORKSPACE_PREFIX=/workspace-preview pnpm exec playwright test -c playwright.players.config.ts workspace-playhead.spec.ts transcript-playhead.spec.ts --retries=0
 
       - name: Keep the traces
         if: failure()
