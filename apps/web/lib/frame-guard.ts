@@ -38,7 +38,7 @@ import { canFollowFrames, cancelFrame, requestFrame, type FrameCb } from '@/lib/
  * The same frame, asked for 0.1 ms later than the first time: Chromium skips
  * a seek to the time a paused element is already at (it knows that frame is
  * presented, though here it isn't), so the very same time would do nothing.
- * 0.1 ms is well inside the frame: our seeks aim at a frame's middle, and
+ * 0.1 ms (1.5 in WebKit) is well inside the frame: our seeks aim at a frame's middle, and
  * half a frame is 4 ms or more at every rate up to 120 fps. The check after it
  * confirms the frame; if it's still wrong, the guard leaves it (no loop).
  *
@@ -64,6 +64,9 @@ const AFTER = 0.001
 const BEFORE = 0.25
 /** How much later the re-presentation asks (see above): far less than half a frame. */
 export const REPRESENT_AFTER = 0.0001
+/** In WebKit: it takes a seek of under a millisecond for one that's already
+ *  there, says it's done and redraws nothing. Still well inside the frame. */
+export const REPRESENT_AFTER_WEBKIT = 0.0015
 
 export function presentsWrongFrame(mediaTime: number, target: number): boolean {
   return mediaTime > target + AFTER || mediaTime < target - BEFORE
@@ -95,6 +98,8 @@ export function attachFrameGuard(video: HTMLVideoElement, opts: FrameGuardOption
     return { detach: () => {}, stats }
   }
 
+  // WebKit: no frame reports for paused seeks (see above).
+  const silent = isWebKitOnly()
   let gen = 0 // bumped by every seek that isn't our own correction
   let target = 0
   let correctedThisSeek = false
@@ -114,7 +119,7 @@ export function attachFrameGuard(video: HTMLVideoElement, opts: FrameGuardOption
     if (v.seeking || !covers(v.buffered, p.t)) return
     pending = null
     correctedThisSeek = true
-    ownSeek = p.t + REPRESENT_AFTER
+    ownSeek = p.t + (silent ? REPRESENT_AFTER_WEBKIT : REPRESENT_AFTER)
     stats.corrected++
     v.currentTime = ownSeek
   }
@@ -151,7 +156,6 @@ export function attachFrameGuard(video: HTMLVideoElement, opts: FrameGuardOption
   // WebKit: a frame reported since the last seek; an older report is of an
   // older picture. (Chromium reports every seek's frame, if at times before
   // `seeking` is heard.)
-  const silent = isWebKitOnly()
   let heard = false
   /** The seek finished with its time not buffered. */
   let missing = false

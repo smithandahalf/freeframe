@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { attachFrameGuard, presentsWrongFrame, REPRESENT_AFTER } from '@/lib/frame-guard'
+import { attachFrameGuard, presentsWrongFrame, REPRESENT_AFTER, REPRESENT_AFTER_WEBKIT } from '@/lib/frame-guard'
 
 /**
  * A paused element as hls.js leaves it: setting currentTime fires seeking,
@@ -236,7 +236,7 @@ describe('attachFrameGuard', () => {
       refresh()
       expect(v.seeks).toEqual([mid(46)]) // nothing until the data is there
       arrive([0, 2])
-      expect(v.seeks).toEqual([mid(46), mid(46) + REPRESENT_AFTER])
+      expect(v.seeks).toEqual([mid(46), mid(46) + REPRESENT_AFTER_WEBKIT])
       v.finishSeekSilently()
       refresh()
       arrive([4, 6])
