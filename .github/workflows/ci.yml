@@ -771,7 +771,7 @@ jobs:
 
   transcript-preview:
     name: Transcript place check
-    if: github.head_ref == 'compare/transcript-place-old' || github.head_ref == 'compare/transcript-place-new'
+    if: github.head_ref == 'compare/transcript-398-fixed'
     runs-on: ubuntu-latest
     permissions:
       contents: read
