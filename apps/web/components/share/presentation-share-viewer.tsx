@@ -21,6 +21,7 @@ import { cn, formatTime } from '@/lib/utils'
 import { ProgressBar } from '@/components/review/progress-bar'
 import { useShareAppearance } from '@/hooks/use-share-appearance'
 import type { ShareBranding, ShareLinkAppearance, SharePermission } from '@/types'
+import { guardHls } from '@/lib/frame-guard'
 import { usesNativeHls } from '@/lib/playback-engine'
 import { hlsStartConfig } from '@/lib/hls-bandwidth'
 
@@ -99,16 +100,19 @@ function StageVideo({ src, audio, autoPlay, onEnded }: { src: string; audio?: bo
       // HLS only where it doesn't (older iOS). Chrome now answers "maybe" to
       // canPlayType for HLS, and its native player stalls on these streams, so
       // asking canPlayType first left the reel and presentation pages black.
-      // Safari and the Mac app (fork, #386): Safari's own HLS, which shows
-      // the frame a seek asks for; hls.js there can show the next segment's.
+      // With the frame guard (fork, #386): a seek shows the frame asked for.
       import('hls.js').then(({ default: Hls }) => {
         if (cancelled) return
         if (Hls.isSupported() && !usesNativeHls(media, false)) {
           const hls = new Hls({ enableWorker: true, ...hlsStartConfig() })
           hls.loadSource(src)
           hls.attachMedia(media)
+          const unguard = guardHls(media, hls, Hls.Events.FRAG_BUFFERED)
           hls.on(Hls.Events.MANIFEST_PARSED, play)
-          destroy = () => hls.destroy()
+          destroy = () => {
+            unguard()
+            hls.destroy()
+          }
         } else {
           media.src = src
           play()

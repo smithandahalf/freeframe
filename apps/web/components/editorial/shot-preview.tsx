@@ -23,6 +23,7 @@ import { cn } from '@/lib/utils'
 import { timecode } from '@/lib/cue-sheet'
 import { HoverFrame } from '@/components/editorial/hover-frame'
 import { firstFrame, ownPlayer } from '@/lib/first-frame'
+import { canFollowFrames, cancelFrame, requestFrame } from '@/lib/video-frames'
 import { previewTime, seekOncePaused } from '@/lib/quick-look-seek'
 import { zoomStyle, type ZoomOrigin } from '@/lib/zoom-origin'
 
@@ -434,7 +435,7 @@ export function ShotPreview({
     else v.addEventListener('loadedmetadata', begin, { once: true })
     let raf = 0
     let vfc = 0
-    const frameAccurate = typeof (v as { requestVideoFrameCallback?: unknown }).requestVideoFrameCallback === 'function'
+    const frameAccurate = canFollowFrames(v)
     const bounds = () => {
       const s = shotRef.current
       const f = 1 / (fpsRef.current || 24)
@@ -456,14 +457,14 @@ export function ShotPreview({
         // A frame from before the jump to the shot (fork): wait for the real
         // ones. (The jump's own can come just before it's said to be done.)
         if (starting.current) reported.current = clock(meta.mediaTime)
-        vfc = (v as HTMLVideoElement & { requestVideoFrameCallback: (cb: typeof onFrame) => number }).requestVideoFrameCallback(onFrame)
+        vfc = requestFrame(v, onFrame)
         return
       }
       const { first, last, f } = bounds()
       if (starting.current) {
         // Under the cover: only whether it's the shot's first frame matters.
         reported.current = clock(meta.mediaTime)
-        vfc = (v as HTMLVideoElement & { requestVideoFrameCallback: (cb: typeof onFrame) => number }).requestVideoFrameCallback(onFrame)
+        vfc = requestFrame(v, onFrame)
         return
       }
       // The frame's own time, unless it's on another clock than the
@@ -491,10 +492,10 @@ export function ShotPreview({
       moved.prev = t
       const next = ownPlayer(v) ? 0 : Math.max(1, ...moved.recent)
       if (!v.paused && t + next * f >= last - f / 4) stopOnLast()
-      vfc = (v as HTMLVideoElement & { requestVideoFrameCallback: (cb: typeof onFrame) => number }).requestVideoFrameCallback(onFrame)
+      vfc = requestFrame(v, onFrame)
     }
     if (frameAccurate) {
-      vfc = (v as HTMLVideoElement & { requestVideoFrameCallback: (cb: typeof onFrame) => number }).requestVideoFrameCallback(onFrame)
+      vfc = requestFrame(v, onFrame)
     }
     const tick = () => {
       // Frames stopped being reported while playing: nothing to cover for.
@@ -524,7 +525,7 @@ export function ShotPreview({
     raf = requestAnimationFrame(tick)
     return () => {
       cancelAnimationFrame(raf)
-      if (frameAccurate) (v as HTMLVideoElement & { cancelVideoFrameCallback: (h: number) => void }).cancelVideoFrameCallback(vfc)
+      if (frameAccurate) cancelFrame(v, vfc)
       interrupt()
       opening.current = false
       v.removeEventListener('loadedmetadata', begin)

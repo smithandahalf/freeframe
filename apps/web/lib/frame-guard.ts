@@ -1,3 +1,7 @@
+import type { Events } from 'hls.js'
+import { playbackEngine } from '@/lib/playback-engine'
+import { canFollowFrames, cancelFrame, requestFrame, type FrameCb } from '@/lib/video-frames'
+
 /**
  * Frame guard (fork, #386): after a seek, check the picture actually
  * presented, and put it right once if it's the wrong frame.
@@ -47,12 +51,6 @@ export interface FrameGuardStats {
   gaveUp: number
 }
 
-type FrameCallback = (now: number, meta: { mediaTime: number }) => void
-type VideoWithFrames = HTMLVideoElement & {
-  requestVideoFrameCallback?: (cb: FrameCallback) => number
-  cancelVideoFrameCallback?: (handle: number) => void
-}
-
 /** The presented frame starts more than this after the time asked for: a later frame. */
 const AFTER = 0.001
 /** ...or more than this before it: an earlier frame than any rate we play would show. */
@@ -84,9 +82,9 @@ export function attachFrameGuard(video: HTMLVideoElement, opts: FrameGuardOption
   detach: () => void
   stats: FrameGuardStats
 } {
-  const v = video as VideoWithFrames
+  const v = video
   const stats: FrameGuardStats = { checked: 0, wrong: 0, corrected: 0, gaveUp: 0 }
-  if (typeof v.requestVideoFrameCallback !== 'function') {
+  if (!canFollowFrames(v)) {
     return { detach: () => {}, stats }
   }
 
@@ -143,10 +141,10 @@ export function attachFrameGuard(video: HTMLVideoElement, opts: FrameGuardOption
   let awaiting = false
   let quiet = 0
   let detached = false
-  const loop: FrameCallback = (_now, meta) => {
+  const loop: FrameCb = (_now, meta) => {
     if (detached) return
     last = meta.mediaTime
-    frameHandle = v.requestVideoFrameCallback!(loop)
+    frameHandle = requestFrame(v, loop)
     // After the seek: the frame it presented.
     if (awaiting && !v.seeking) {
       awaiting = false
@@ -154,7 +152,7 @@ export function attachFrameGuard(video: HTMLVideoElement, opts: FrameGuardOption
       judge(meta.mediaTime)
     }
   }
-  frameHandle = v.requestVideoFrameCallback(loop)
+  frameHandle = requestFrame(v, loop)
 
   // No new frame once a seek is done: it was presented before `seeked` (or
   // the picture didn't change). Then what's on screen is judged, once the
@@ -202,11 +200,26 @@ export function attachFrameGuard(video: HTMLVideoElement, opts: FrameGuardOption
       v.removeEventListener('seeking', onSeeking)
       v.removeEventListener('seeked', onSeeked)
       unsubscribe()
-      if (frameHandle !== null) v.cancelVideoFrameCallback?.(frameHandle)
+      if (frameHandle !== null) cancelFrame(v, frameHandle)
       frameHandle = null
       cancelAnimationFrame(raf)
       awaiting = false
       pending = null
     },
   }
+}
+
+/** The guard on an hls.js player set up by hand (the share pages); returns its detach. */
+export function guardHls(
+  video: HTMLVideoElement,
+  hls: { on: (e: Events.FRAG_BUFFERED, fn: () => void) => void; off: (e: Events.FRAG_BUFFERED, fn: () => void) => void },
+  buffered: Events.FRAG_BUFFERED,
+): () => void {
+  if (playbackEngine() === 'previous') return () => {}
+  return attachFrameGuard(video, {
+    onBuffered: (fn) => {
+      hls.on(buffered, fn)
+      return () => hls.off(buffered, fn)
+    },
+  }).detach
 }

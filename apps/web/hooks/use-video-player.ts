@@ -8,6 +8,7 @@ import { frameClock } from '@/lib/frame-time'
 import { attachFrameGuard, type FrameGuardStats } from '@/lib/frame-guard'
 import { type MasterVariant, lastNativeHeight, noteNativeHeight, openingMaster, parseMaster, playlistDataUrl, qualityLabel, variantForPicture } from '@/lib/hls-master'
 import { playbackEngine, usesNativeHls } from '@/lib/playback-engine'
+import { canFollowFrames, cancelFrame, requestFrame } from '@/lib/video-frames'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -169,25 +170,22 @@ export function useVideoPlayer(
   // would re-render both panes once per frame for nothing.
   useEffect(() => {
     if (!isPlaying || detached) return
-    const video = videoRef.current as (HTMLVideoElement & {
-      requestVideoFrameCallback?: (cb: (now: number, meta: { mediaTime: number }) => void) => number
-      cancelVideoFrameCallback?: (handle: number) => void
-    }) | null
+    const video = videoRef.current
     if (!video) return
     let stopped = false
-    if (typeof video.requestVideoFrameCallback === 'function') {
+    if (canFollowFrames(video)) {
       let handle = 0
       const clock = frameClock(video)
       const onFrame = (_now: number, meta: { mediaTime: number }) => {
         if (stopped) return
         lastFrameRef.current = performance.now()
         setCurrentTime(clock(meta.mediaTime))
-        handle = video.requestVideoFrameCallback!(onFrame)
+        handle = requestFrame(video, onFrame)
       }
-      handle = video.requestVideoFrameCallback(onFrame)
+      handle = requestFrame(video, onFrame)
       return () => {
         stopped = true
-        video.cancelVideoFrameCallback?.(handle)
+        cancelFrame(video, handle)
       }
     }
     let raf = 0
@@ -479,11 +477,11 @@ export function useVideoPlayer(
     let guard: { detach: () => void; stats: FrameGuardStats } | null = null
     let disposeNative: (() => void) | null = null
 
-    // Safari's engine (fork, #386): Safari's own HLS, not hls.js. Fed by
-    // hls.js (MSE) there, a seek back into a segment not yet buffered showed
-    // the next segment's first frame, and a short player showed garbled green
-    // frames. Safari's own player presents the frame asked for. `previous`
-    // (Settings › Appearance) keeps the old path: only the quick look native.
+    // Safari's engine (fork, #386): hls.js there too, with the frame guard: a
+    // seek back into a segment not yet buffered could show the next one's
+    // first frame. The quick look plays in Safari's own player (short players
+    // on hls.js could show garbled green frames). Settings › Appearance has
+    // the ways back: hls.js without the guard, or Safari's own everywhere.
     const native = isHlsSource && (usesNativeHls(video, steady, engine) || !Hls.isSupported())
     if (isHlsSource && !native) {
       video.dataset.engine = 'hlsjs'
@@ -497,7 +495,7 @@ export function useVideoPlayer(
       hlsRef.current = hls
       hls.loadSource(src)
       hls.attachMedia(video)
-      if (engine === 'current') {
+      if (engine !== 'previous') {
         guard = attachFrameGuard(video, {
           onBuffered: (fn) => {
             hls.on(Hls.Events.FRAG_BUFFERED, fn)

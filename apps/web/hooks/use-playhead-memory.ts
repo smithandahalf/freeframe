@@ -15,6 +15,7 @@
  */
 import * as React from 'react'
 import { flushPlayhead, rememberedSeconds, writePlayhead } from '@/lib/playhead'
+import { canFollowFrames, cancelFrame, requestFrame } from '@/lib/video-frames'
 
 export function usePlayheadMemory(
   videoRef: React.RefObject<HTMLVideoElement | null>,
@@ -36,14 +37,9 @@ export function usePlayheadMemory(
     // The time last seen on screen, kept through the stream being torn down.
     let last = 0
     let frameCb = 0
-    type VideoWithFrames = HTMLVideoElement & {
-      requestVideoFrameCallback?: (cb: (now: number, meta: { mediaTime: number }) => void) => number
-      cancelVideoFrameCallback?: (id: number) => void
-    }
-    const vf = v as VideoWithFrames
     const watch = () => {
-      if (!vf.requestVideoFrameCallback) return
-      frameCb = vf.requestVideoFrameCallback((_n, meta) => {
+      if (!canFollowFrames(v)) return
+      frameCb = requestFrame(v, (_n, meta) => {
         if (ready) last = meta.mediaTime
         if (!v.paused) watch()
       })
@@ -92,7 +88,7 @@ export function usePlayheadMemory(
     window.addEventListener('pagehide', onHide)
     return () => {
       onHide()
-      if (frameCb) vf.cancelVideoFrameCallback?.(frameCb)
+      if (frameCb) cancelFrame(v, frameCb)
       v.removeEventListener('play', onPlay)
       v.removeEventListener('loadedmetadata', start)
       v.removeEventListener('seeked', onSeeked)
