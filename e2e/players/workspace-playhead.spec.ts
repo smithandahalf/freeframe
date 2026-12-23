@@ -4,9 +4,10 @@ import { makeWorld, review, serveApi } from './workspace-world'
 test('same paused picture across live tracker controls and Review handoff', async ({page}) => {
   test.setTimeout(120000)
   const w = makeWorld()
+  page.on('console', m => { if(m.type()==='error') console.log('App error', m.text().slice(0,180)) })
   await serveApi(page,w)
   page.on('pageerror',e=>console.log('Workspace error',e.message))
-  await page.goto(review('?version=v3'))
+  await page.goto((process.env.WORKSPACE_PREFIX ?? '') + review('?version=v3'))
   await page.getByRole('button',{name:'Tools'}).click()
   await page.getByRole('menuitem',{name:/^VFX/}).click()
   const selector='[data-workspace-picture] [data-stage] video'

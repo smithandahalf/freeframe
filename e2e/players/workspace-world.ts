@@ -20,7 +20,7 @@ import type { Page, Route } from '@playwright/test'
 
 export const API = process.env.E2E_API_URL ?? 'http://localhost:8000'
 export const APP = process.env.E2E_BASE_URL ?? 'http://localhost:3000'
-export const CLIP = `${APP}/harness/frames.m3u8`
+export const CLIP = `${APP}${process.env.WORKSPACE_PREFIX ?? ""}/harness/frames.m3u8`
 
 export const FPS = 24000 / 1001
 export const START = 86400 // 01:00:00:00 at 24
