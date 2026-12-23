@@ -33,6 +33,17 @@ async function open(page: Page, r: Rate, opts: { start?: number; panes?: number;
   if (ENGINE === 'previous') {
     await page.addInitScript(() => window.localStorage.setItem('ff-playback-engine', 'previous'))
   }
+  // For a wrong seek's report: when it finished, and whether its data was there.
+  await page.addInitScript(() => {
+    const list: string[] = ((window as unknown as { __seekLog: string[] }).__seekLog = [])
+    for (const type of ['seeking', 'seeked']) {
+      document.addEventListener(type, (e) => {
+        const v = e.target as HTMLVideoElement
+        const has = [...Array(v.buffered.length)].some((_, i) => v.buffered.start(i) <= v.currentTime && v.currentTime < v.buffered.end(i))
+        list.push(`${type}@${v.currentTime.toFixed(4)}${has ? '' : '(no data)'}+${Math.round(performance.now())}`)
+      }, true)
+    }
+  })
   const q = new URLSearchParams({ rate: r.key })
   if (opts.start !== undefined) q.set('start', String(opts.start))
   if (opts.panes) q.set('panes', String(opts.panes))
@@ -149,7 +160,8 @@ const guardLog = (page: Page) =>
     const v = document.querySelector<HTMLVideoElement>('[data-testid="video-0"]')!
     const b = [...Array(v.buffered.length)].map((_, i) => `${v.buffered.start(i).toFixed(3)}-${v.buffered.end(i).toFixed(3)}`).join(',')
     const checks = (w.__ffFrameChecks ?? []).slice(-3).map((c) => `t ${c.target.toFixed(4)} p ${c.presented.toFixed(4)}${c.wrong ? ' WRONG' : ''}${c.corrected ? ' corrected' : ''}${c.gaveUp ? ' gaveUp' : ''}`)
-    return `${checks.join('; ') || 'no checks'} | time ${v.currentTime.toFixed(4)} buffered ${b} seeking ${v.seeking}`
+    const events = ((window as unknown as { __seekLog?: string[] }).__seekLog ?? []).slice(-8).join(' ')
+    return `${checks.join('; ') || 'no checks'} | ${events} | time ${v.currentTime.toFixed(4)} buffered ${b} seeking ${v.seeking}`
   })
 
 async function ready(page: Page, pane = 0) {

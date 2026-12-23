@@ -497,16 +497,26 @@ export function ShotPreview({
     if (frameAccurate) {
       vfc = requestFrame(v, onFrame)
     }
+    // By the clock: at each refresh, and in Chrome by a timer for the moment
+    // itself, since a busy computer refreshes only every 50 ms or so and the
+    // next refresh could be past the end. (Safari's own player keeps to the
+    // refresh, as checked on a Mac.)
+    let stopTimer: ReturnType<typeof setTimeout> | undefined
+    const stopByClock = () => {
+      clearTimeout(stopTimer)
+      if (v.paused || v.seeking || starting.current) return
+      const { last, f } = bounds()
+      const left = last + f - stopAhead(f) - v.currentTime
+      if (left <= 0) stopOnLast()
+      else if (left < 0.25 && !ownPlayer(v)) stopTimer = setTimeout(stopByClock, Math.max(1, (left * 1000) / (v.playbackRate || 1)))
+    }
     const tick = () => {
       // Frames stopped being reported while playing: nothing to cover for.
       const opens = openedAt.current
       if (!opens && (!frameAccurate || (!v.paused && performance.now() - lastFrameRef.current > 400))) cover(false)
       // By the clock too: the first report can come several frames
       // after it starts, and a short shot was over by then.
-      if (!v.paused && !v.seeking && !starting.current) {
-        const { last, f } = bounds()
-        if (v.currentTime >= last + f - stopAhead(f)) stopOnLast()
-      }
+      stopByClock()
       // Never stuck black (fork): the cover only hides a frame or two either
       // side of the shot. Up for over a second with the video showing the
       // shot (or not moving at all), it comes off, whatever the frame
@@ -525,6 +535,7 @@ export function ShotPreview({
     raf = requestAnimationFrame(tick)
     return () => {
       cancelAnimationFrame(raf)
+      clearTimeout(stopTimer)
       if (frameAccurate) cancelFrame(v, vfc)
       interrupt()
       opening.current = false
