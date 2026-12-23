@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- Quick look quality (fork): Best plays the best rung again, and the quality menu is back. Where the API is at a path on the same server (/api, the production setup) the rungs' addresses couldn't be worked out, so every quick look had been playing in Auto since the menu was added, with no menu shown; in Safari and the Mac app Auto starts soft again on each replay.
 - Long transcripts open with fewer controls and update the highlighted line without rebuilding the list on every playback tick, in both Review and the Transcript workspace.
 - Quick look (fork): it stops on the shot's last frame in Chrome (it could stop one early) and in the Mac app (the next shot's first frame could flash), however short the shot, and its first frame is on screen as long as any other.
 - A new AAF over an old one (fork): notes on music cues and VFX labels hidden one by one follow the picture they were on. The picture edit they're traced through failed on every import (a second function of the same name had replaced the first), so they were matched on position alone and could land on a neighbouring use after a recut.
