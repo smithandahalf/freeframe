@@ -77,7 +77,7 @@ export const MarkPlayer = React.forwardRef<
   // the cut's own video only, not a clip shown in its place.
   const placeKey = (remember ?? given === undefined) ? playheadKey(assetId, versionId) : null
   const startAt = React.useCallback(() => (restore ? rememberedSeconds(placeKey) : null), [restore, placeKey])
-  const player = useVideoPlayer(src, { detached: true, startAt })
+  const player = useVideoPlayer(src, { detached: true, sharp: true, measures: true, startAt })
   const { videoRef } = player
   useStreamRecovery(own, videoRef, player.error)
   usePlayheadMemory(videoRef, placeKey, fps || 24, src, restore)

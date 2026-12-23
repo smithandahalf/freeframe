@@ -8,6 +8,7 @@ import { frameClock } from '@/lib/frame-time'
 import { attachFrameGuard, type FrameGuardStats } from '@/lib/frame-guard'
 import { type MasterVariant, lastNativeHeight, noteNativeHeight, openingMaster, parseMaster, playlistDataUrl, qualityLabel, variantForPicture } from '@/lib/hls-master'
 import { playbackEngine, usesNativeHls } from '@/lib/playback-engine'
+import { sharpWhenPaused } from '@/lib/sharp-when-paused'
 import { canFollowFrames, cancelFrame, requestFrame } from '@/lib/video-frames'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -71,6 +72,11 @@ export interface UseVideoPlayerOptions {
   /** One quality for the whole play in Safari's engine (fork): a quick
    *  look. Switching rendition mid-play there flashes green frames. */
   steady?: boolean
+  /** Paused in Auto on a soft first segment, sharpen it (lib/sharp-when-paused). */
+  sharp?: boolean
+  /** A detached player that has the connection to itself (fork): what it
+   *  measures is kept for the next one, as Review's is. */
+  measures?: boolean
   /** Where to open (fork: the universal playhead), in seconds. hls.js seeks
    *  to its own start once the stream's loaded, so a seek made sooner is
    *  undone; this is its start. Asked when the stream's set up. */
@@ -83,6 +89,8 @@ export function useVideoPlayer(
 ): UseVideoPlayerReturn {
   const detached = options?.detached === true
   const steady = options?.steady === true
+  const sharp = options?.sharp === true
+  const measures = options?.measures === true || !detached
   const startAtRef = useRef<(() => number | null) | null>(null)
   useEffect(() => {
     startAtRef.current = options?.startAt ?? null
@@ -474,6 +482,7 @@ export function useVideoPlayer(
     nativeRef.current = null
     switchRef.current = null
     selectedQualityRef.current = -1
+    let stopSharp: (() => void) | null = null
     let guard: { detach: () => void; stats: FrameGuardStats } | null = null
     let disposeNative: (() => void) | null = null
 
@@ -503,6 +512,10 @@ export function useVideoPlayer(
           },
           onResult: noteFrameCheck,
         })
+      }
+
+      if (sharp && !steady) {
+        stopSharp = sharpWhenPaused(video, hls, Hls.Events, () => selectedQualityRef.current === -1)
       }
 
       hls.on(Hls.Events.MANIFEST_PARSED, (_event, data) => {
@@ -545,7 +558,7 @@ export function useVideoPlayer(
       // Compare panes don't save: two players share the link, so each measures
       // about half of it, and whichever saved last would win.
       hls.on(Hls.Events.FRAG_BUFFERED, (_event, { frag }) => {
-        if (detached) return
+        if (!measures) return
         if (frag.type !== 'main' || frag.sn === 'initSegment' || frag.stats.aborted) return
         saveBandwidth(hls.bandwidthEstimate)
       })
@@ -573,6 +586,7 @@ export function useVideoPlayer(
       video.removeEventListener('progress', onProgress)
 
       guard?.detach()
+      stopSharp?.()
       disposeNative?.()
       nativeRef.current = null
       switchRef.current = null
@@ -581,7 +595,7 @@ export function useVideoPlayer(
         hlsRef.current = null
       }
     }
-  }, [src, setPlayheadTime, cancelPlayRetry, detached, steady, startNative])
+  }, [src, setPlayheadTime, cancelPlayRetry, detached, steady, sharp, measures, startNative])
 
   // ─── Controls ───────────────────────────────────────────────────────────────
 

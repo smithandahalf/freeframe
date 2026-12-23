@@ -42,8 +42,8 @@ vi.mock('hls.js', async () => {
   return { default: FakeHls, Events }
 })
 
-function Harness({ detached = false }: { detached?: boolean }) {
-  const player = useVideoPlayer('http://example.test/video.m3u8', { detached })
+function Harness({ detached = false, measures }: { detached?: boolean; measures?: boolean }) {
+  const player = useVideoPlayer('http://example.test/video.m3u8', { detached, measures })
   return <video ref={player.videoRef} />
 }
 
@@ -94,6 +94,14 @@ describe('useVideoPlayer starting quality', () => {
     })
 
     expect(savedBandwidth()).toBeUndefined()
+  })
+
+  it('saves from an editorial tool’s player, detached but alone on the link', () => {
+    render(<Harness detached measures />)
+    const instance = hls.instances[0]
+    instance.bandwidthEstimate = 18_000_000
+    act(() => instance.emit(hls.Events.FRAG_BUFFERED, frag()))
+    expect(savedBandwidth()).toBe(18_000_000)
   })
 
   it('does not save from a compare pane, which measures only its share of the link', () => {

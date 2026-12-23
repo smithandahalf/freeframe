@@ -301,7 +301,7 @@ export function VideoPlayer({
   // Where you are in the film, shared with the editorial tools (fork).
   const placeKey = rememberPlace ? playheadKey(assetId, currentVersion?.id) : null;
   const startAt = useCallback(() => (restorePlace ? rememberedSeconds(placeKey) : null), [restorePlace, placeKey]);
-  const player = useVideoPlayer(streamUrl, { startAt });
+  const player = useVideoPlayer(streamUrl, { startAt, sharp: true });
   // The Universal Playhead keeps frames at the picture's own rate (fork):
   // the source timecode's, once known. A guessed 24 put a 23.976 moment
   // near a frame's end into the next frame for the editorial tools.
