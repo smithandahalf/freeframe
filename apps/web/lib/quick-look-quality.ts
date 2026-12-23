@@ -21,8 +21,16 @@ export interface Variant {
 
 const KEY = 'ff:quick-look-quality'
 
-/** The rungs a master playlist lists, best first, with absolute URLs. */
-export function parseMaster(text: string, base: string): Variant[] {
+/**
+ * The rungs a master playlist lists, best first, with absolute URLs.
+ *
+ * `base` is the master's own address, which on a server with its API at /api
+ * is a path, not a full URL. `new URL(rung, '/api/...')` throws, so every rung
+ * was dropped, the picker hid itself, and "Best" quietly played the master:
+ * Auto. In Safari's engine Auto drops to a low rung on every replay.
+ */
+export function parseMaster(text: string, masterUrl: string): Variant[] {
+  const base = typeof window === 'undefined' ? masterUrl : new URL(masterUrl, window.location.href).toString()
   const lines = text.split(/\r?\n/)
   const out: Variant[] = []
   for (let i = 0; i < lines.length; i++) {

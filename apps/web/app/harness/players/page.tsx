@@ -14,7 +14,62 @@ const SRC = '/harness/clip.m3u8'
 
 export default function PlayerHarness() {
   if (process.env.NEXT_PUBLIC_PLAYER_HARNESS !== '1') notFound()
-  return <Harness />
+  return <Which />
+}
+
+function Which() {
+  const tools = React.useSyncExternalStore(() => () => {}, () => window.location.search.includes('tools'), () => null)
+  return tools === null ? null : tools ? <Tools /> : <Harness />
+}
+
+/**
+ * Two tools on one film (fork), as switching between them does it: one
+ * player taken down, another put up, the place kept by the Universal
+ * Playhead. `?tools`. `window.__tool(name)` switches (null: neither);
+ * `window.__teardown` is what the video said each time its stream had been
+ * taken off.
+ */
+function Tools() {
+  const [tool, setTool] = React.useState<string | null>(null)
+  const ref = React.useRef<MarkPlayerHandle>(null)
+  React.useEffect(() => {
+    const w = window as unknown as Record<string, unknown>
+    w.__tool = setTool
+    w.__player = () => ref.current
+    w.__teardown = []
+  }, [])
+  return (
+    <div data-testid="tools" data-tool={tool ?? ''} className="max-w-xl p-6">
+      {tool && <Tool key={tool} player={ref} />}
+    </div>
+  )
+}
+
+function Tool({ player }: { player: React.RefObject<MarkPlayerHandle | null> }) {
+  React.useEffect(() => {
+    const v = player.current?.video()
+    return () => {
+      const list = (window as unknown as { __teardown?: string[] }).__teardown
+      if (v) list?.push(`rs${v.readyState} ${v.paused ? 'paused' : 'playing'} ${v.currentTime.toFixed(3)}`)
+    }
+  }, [player])
+  return (
+    <MarkPlayer
+      ref={player}
+      remember
+      assetId="harness"
+      versionId="tools"
+      src="/harness/frames.m3u8"
+      fps={24000 / 1001}
+      tc={(t) => t.toFixed(3)}
+      marks={{ in: null, out: null }}
+      onMarks={() => {}}
+      noMarks
+      ranges={[]}
+      picked={null}
+      onPick={() => {}}
+    />
+  )
 }
 
 function Harness() {
