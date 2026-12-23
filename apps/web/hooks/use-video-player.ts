@@ -9,7 +9,7 @@ import { attachFrameGuard, type FrameGuardStats } from '@/lib/frame-guard'
 import { type MasterVariant, lastNativeHeight, noteNativeHeight, openingMaster, parseMaster, playlistDataUrl, qualityLabel, variantForPicture } from '@/lib/hls-master'
 import { playbackEngine, usesNativeHls } from '@/lib/playback-engine'
 import { watchPlayback } from '@/lib/playback-diagnostics'
-import { displayedTime, timeMatchesPicture, trackDisplayedFrame } from '@/lib/displayed-frame'
+import { sharpWhenPaused } from '@/lib/sharp-when-paused'
 import { canFollowFrames, cancelFrame, requestFrame } from '@/lib/video-frames'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -73,13 +73,15 @@ export interface UseVideoPlayerOptions {
   /** One quality for the whole play in Safari's engine (fork): a quick
    *  look. Switching rendition mid-play there flashes green frames. */
   steady?: boolean
+  /** Paused in Auto on a soft first segment, sharpen it (lib/sharp-when-paused). */
+  sharp?: boolean
+  /** A detached player that has the connection to itself (fork): what it
+   *  measures is kept for the next one, as Review's is. */
+  measures?: boolean
   /** Where to open (fork: the universal playhead), in seconds. hls.js seeks
    *  to its own start once the stream's loaded, so a seek made sooner is
    *  undone; this is its start. Asked when the stream's set up. */
   startAt?: () => number | null
-  /** The version's own frame rate (fork): with it, a pause settles on the
-   *  frame on screen (lib/displayed-frame). Without it, on the element's time. */
-  fps?: number | null
 }
 
 export function useVideoPlayer(
@@ -88,11 +90,11 @@ export function useVideoPlayer(
 ): UseVideoPlayerReturn {
   const detached = options?.detached === true
   const steady = options?.steady === true
+  const sharp = options?.sharp === true
+  const measures = options?.measures === true || !detached
   const startAtRef = useRef<(() => number | null) | null>(null)
-  const fpsRef = useRef<number | null>(null)
   useEffect(() => {
     startAtRef.current = options?.startAt ?? null
-    fpsRef.current = options?.fps && options.fps > 0 ? options.fps : null
   })
   const videoRef = useRef<HTMLVideoElement>(null)
   const hlsRef = useRef<Hls | null>(null)
@@ -411,6 +413,9 @@ export function useVideoPlayer(
     const onLoadedMetadata = () => {
       video.playbackRate = playbackRateRef.current
       setDuration(video.duration)
+      // Where it opens (the universal playhead), rather than 0 until it's there.
+      const opens = startAtRef.current?.() ?? null
+      if (opens !== null && opens > 0 && video.paused && video.currentTime < 0.001) setCurrentTime(Math.min(opens, video.duration || opens))
       setIsLoading(false)
     }
 
@@ -438,58 +443,12 @@ export function useVideoPlayer(
     // a frame of the picture, so a comment written now is anchored there
     // rather than wherever a later update lands. The player's own store sync
     // is throttled and can drop this last value.
-    // Paused: the frame on screen is where it is (lib/displayed-frame). The
-    // timecode and the shared playhead (comments, annotations, the tools) are
-    // set to it at once, so a comment begun the instant after pausing gets
-    // it. If the element's own time is in another frame (it stops between
-    // presented frames), it's moved into the frame on screen, so playing on,
-    // stepping and everything reading the time agree with the picture. Only
-    // then, and the picture doesn't change: it's the same frame, paused.
-    // Only a pause from playing: after a seek the seek's frame is the target
-    // (and hls.js can briefly present a later one, which lib/frame-guard
-    // puts right; settling on it would undo that).
-    let afterPause = false
-    let settleRaf = 0
-    const settleOnPicture = () => {
-      if (!afterPause || switchRef.current || !video.paused || video.seeking) return
-      const fps = fpsRef.current
-      const t = fps ? displayedTime(video, fps) : video.currentTime
-      setCurrentTime(t)
-      if (!detached) setPlayheadTime(t)
-      if (!fps || timeMatchesPicture(video, fps)) return
-      // Its time is in another frame than the picture: moved into it, once
-      // the display has refreshed, so a quick play again or a step comes
-      // first and there's no seek at all. Everything that reads the frame
-      // meanwhile already has the picture's.
-      cancelAnimationFrame(settleRaf)
-      settleRaf = requestAnimationFrame(() => {
-        settleRaf = requestAnimationFrame(() => {
-          if (!afterPause || switchRef.current || !video.paused || video.seeking || timeMatchesPicture(video, fps)) return
-          video.currentTime = displayedTime(video, fps)
-        })
-      })
-    }
     const onPause = () => {
       if (switchRef.current) return
       setIsPlaying(false)
-      // Paused by a seek that's landing (a comment's time, a panel row):
-      // that seek's frame is where it is.
-      if (video.seeking) return
-      afterPause = true
-      settleOnPicture()
+      setCurrentTime(video.currentTime)
+      if (!detached) setPlayheadTime(video.currentTime)
     }
-    // A seek or playing again ends that pause's settling (the settling
-    // seek itself included: by then it's settled).
-    const endSettle = () => {
-      afterPause = false
-      cancelAnimationFrame(settleRaf)
-    }
-    video.addEventListener('seeking', endSettle)
-    video.addEventListener('play', endSettle)
-    // A frame presented just after the pause (Safari shows one more): that's
-    // the picture now. Followed only for a player told its rate (Review, the
-    // editorial tools); others keep the element's time, as before.
-    const releaseDisplayed = fpsRef.current ? trackDisplayedFrame(video, settleOnPicture) : () => {}
     const onWaiting = () => setIsLoading(true)
     const onCanPlay = () => setIsLoading(false)
     const onVolumeChange = () => {
@@ -527,14 +486,15 @@ export function useVideoPlayer(
     nativeRef.current = null
     switchRef.current = null
     selectedQualityRef.current = -1
+    let stopSharp: (() => void) | null = null
     let guard: { detach: () => void; stats: FrameGuardStats } | null = null
     let disposeNative: (() => void) | null = null
 
-    // Safari's engine (fork, #386): Safari's own HLS, not hls.js. Fed by
-    // hls.js (MSE) there, a seek back into a segment not yet buffered showed
-    // the next segment's first frame, and a short player showed garbled green
-    // frames. Safari's own player presents the frame asked for. `previous`
-    // (Settings › Appearance) keeps the old path: only the quick look native.
+    // Safari's engine (fork, #386): hls.js there too, with the frame guard: a
+    // seek back into a segment not yet buffered could show the next one's
+    // first frame. The quick look plays in Safari's own player (short players
+    // on hls.js could show garbled green frames). Settings › Appearance has
+    // the ways back: hls.js without the guard, or Safari's own everywhere.
     const native = isHlsSource && (usesNativeHls(video, steady, engine) || !Hls.isSupported())
     if (isHlsSource && !native) {
       video.dataset.engine = 'hlsjs'
@@ -548,7 +508,7 @@ export function useVideoPlayer(
       hlsRef.current = hls
       hls.loadSource(src)
       hls.attachMedia(video)
-      if (engine === 'current') {
+      if (engine !== 'previous') {
         guard = attachFrameGuard(video, {
           onBuffered: (fn) => {
             hls.on(Hls.Events.FRAG_BUFFERED, fn)
@@ -556,6 +516,10 @@ export function useVideoPlayer(
           },
           onResult: noteFrameCheck,
         })
+      }
+
+      if (sharp && !steady) {
+        stopSharp = sharpWhenPaused(video, hls, Hls.Events, () => selectedQualityRef.current === -1)
       }
 
       hls.on(Hls.Events.MANIFEST_PARSED, (_event, data) => {
@@ -598,7 +562,7 @@ export function useVideoPlayer(
       // Compare panes don't save: two players share the link, so each measures
       // about half of it, and whichever saved last would win.
       hls.on(Hls.Events.FRAG_BUFFERED, (_event, { frag }) => {
-        if (detached) return
+        if (!measures) return
         if (frag.type !== 'main' || frag.sn === 'initSegment' || frag.stats.aborted) return
         saveBandwidth(hls.bandwidthEstimate)
       })
@@ -631,12 +595,9 @@ export function useVideoPlayer(
       video.removeEventListener('progress', onProgress)
 
       guard?.detach()
+      stopSharp?.()
       disposeNative?.()
       stopDiag()
-      releaseDisplayed()
-      cancelAnimationFrame(settleRaf)
-      video.removeEventListener('seeking', endSettle)
-      video.removeEventListener('play', endSettle)
       nativeRef.current = null
       switchRef.current = null
       if (hlsRef.current) {
@@ -644,19 +605,19 @@ export function useVideoPlayer(
         hlsRef.current = null
       }
     }
-  }, [src, setPlayheadTime, cancelPlayRetry, detached, steady, startNative])
+  }, [src, setPlayheadTime, cancelPlayRetry, detached, steady, sharp, measures, startNative])
 
   // ─── Controls ───────────────────────────────────────────────────────────────
 
   const play = useCallback(() => {
-    if (videoRef.current) videoRef.current.play().catch(() => {
+    videoRef.current?.play().catch(() => {
       // Autoplay may be blocked; ignore
     })
   }, [])
 
   const pause = useCallback(() => {
     cancelPlayRetry()
-    if (videoRef.current) videoRef.current.pause()
+    videoRef.current?.pause()
   }, [cancelPlayRetry])
 
   const togglePlay = useCallback(() => {

@@ -1,7 +1,8 @@
 "use client";
 
 import { usePlayheadMemory } from '@/hooks/use-playhead-memory';
-import { playheadKey, rememberedSeconds } from '@/lib/playhead';
+import { setDiagnosticsFps } from "@/lib/playback-diagnostics";
+import { playheadKey, rememberedSeconds, useRememberedSeconds } from '@/lib/playhead';
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Maximize,
@@ -20,7 +21,6 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { stepFrames } from "@/lib/frame-rate";
-import { displayedTime } from "@/lib/displayed-frame";
 import { CLEAR_CORNER } from "@/lib/dock-state";
 import { renderedMediaBox } from "@/lib/media-frame";
 import { api } from "@/lib/api";
@@ -31,7 +31,6 @@ import { useMediaQuery, MEDIA_SM } from "@/hooks/use-media-query";
 import { useReview } from "./review-provider";
 import { useWatchReport } from "@/lib/watch-report";
 import { useDisplayTime, useMediaFps, useSourceTimecode } from "@/lib/use-display-time";
-import { setDiagnosticsFps } from "@/lib/playback-diagnostics";
 import { ProgressBar } from "./progress-bar";
 import { AudioMeters } from "./audio-meters";
 import { WatchTogether } from "./watch-together";
@@ -198,10 +197,6 @@ export function VideoPlayer({
   // are different rates), from the timecode answer or the file's details;
   // 24 only while neither has said. Frame steps and the shared playhead use it.
   const mediaFps = useMediaFps();
-  // Preview builds only: the rate the playback diagnostics count frames at.
-  useEffect(() => {
-    setDiagnosticsFps(videoRef.current, mediaFps);
-  });
   const saveStill = () => {
     const video = videoRef.current;
     if (video) void downloadStill(video, currentAsset?.name ?? "frame", mediaFps);
@@ -310,7 +305,11 @@ export function VideoPlayer({
   // Where you are in the film, shared with the editorial tools (fork).
   const placeKey = rememberPlace ? playheadKey(assetId, currentVersion?.id) : null;
   const startAt = useCallback(() => (restorePlace ? rememberedSeconds(placeKey) : null), [restorePlace, placeKey]);
-  const player = useVideoPlayer(streamUrl, { startAt, fps: mediaFps });
+  const player = useVideoPlayer(streamUrl, { startAt, sharp: true });
+  // Preview builds only: the rate the playback diagnostics count frames at.
+  useEffect(() => {
+    setDiagnosticsFps(player.videoRef.current, mediaFps);
+  });
   usePlayheadMemory(player.videoRef, placeKey, mediaFps, streamUrl, restorePlace);
   // The cut's own timecode (01:00:00:00...), for the time display, the scrub
   // bar and comments (lib/use-display-time). Signed-in viewers only.
@@ -333,7 +332,7 @@ export function VideoPlayer({
   const {
     videoRef,
     isPlaying,
-    currentTime,
+    currentTime: playerTime,
     duration,
     buffered,
     volume,
@@ -351,6 +350,9 @@ export function VideoPlayer({
     toggleMute,
     toggleFullscreen,
   } = player;
+  // While it loads: the place it's about to open on, not the head of the film.
+  const place = useRememberedSeconds(restorePlace ? placeKey : null);
+  const currentTime = duration > 0 || place === null ? playerTime : place;
 
   // The poster is for a first look only. A <video> keeps showing it until it
   // plays or seeks, not until it loads, so a reviewer who comments, draws or
@@ -472,12 +474,6 @@ export function VideoPlayer({
     currentTimeRef.current = currentTime;
   }, [currentTime]);
   useEffect(() => {
-    // A frame on from the picture showing.
-    const stepFrom = (by: -1 | 1) => {
-      pause();
-      const v = videoRef.current;
-      seek(stepFrames(v ? displayedTime(v, mediaFps) : currentTimeRef.current, by, mediaFps, player.duration));
-    };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (
         e.target instanceof HTMLInputElement ||
@@ -510,7 +506,8 @@ export function VideoPlayer({
           if (e.shiftKey) {
             seek(currentTimeRef.current + dir * 5);
           } else {
-            stepFrom(dir);
+            pause();
+            seek(stepFrames(videoRef.current?.currentTime ?? currentTimeRef.current, dir, mediaFps, player.duration));
           }
           break;
         }
@@ -534,9 +531,10 @@ export function VideoPlayer({
         case "Period":
           if (e.metaKey || e.ctrlKey || e.altKey) break;
           e.preventDefault();
+          pause();
           // From the element's own time, which a step moves at once: held keys
           // step frame by frame rather than repeating a frame not yet shown.
-          stepFrom(e.code === "Comma" ? -1 : 1);
+          seek(stepFrames(videoRef.current?.currentTime ?? currentTimeRef.current, e.code === "Comma" ? -1 : 1, mediaFps, player.duration));
           break;
         case "KeyM":
           if (shuttleKey) toggleMute();

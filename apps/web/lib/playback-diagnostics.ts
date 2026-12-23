@@ -19,7 +19,6 @@
  */
 
 import { canFollowFrames, cancelFrame, frameReports, requestFrame, type FrameCb } from '@/lib/video-frames'
-import { displayedFrame } from '@/lib/displayed-frame'
 
 export const PLAYBACK_DIAGNOSTICS = process.env.NEXT_PUBLIC_PLAYBACK_DIAGNOSTICS === '1'
 
@@ -69,6 +68,14 @@ export function playbackDiagnosticsText(): string {
     '',
     ...lines,
   ].join('\n')
+}
+
+/** The Universal Playhead: a place opened on, saved or left at. Said loudly
+ *  when a film well under way is about to be remembered at its head. */
+export function diagPlace(what: string, video: HTMLVideoElement, seconds: number, was: number | null) {
+  if (!PLAYBACK_DIAGNOSTICS) return
+  const lost = seconds < 0.5 && was !== null && was > 5
+  pdiag(`${lost ? 'PLACE 0! ' : 'place   '} ${what} at ${f4(seconds)}${was === null ? '' : ` (was ${f4(was)})`}  time ${f4(video.currentTime)} ready ${video.readyState}${video.seeking ? ' seeking' : ''} ${video.paused ? 'paused' : 'playing'}  ${window.location.pathname.split('/').pop()}`)
 }
 
 // ── Per player ──────────────────────────────────────────────────────────────
@@ -162,7 +169,7 @@ export function watchPlayback(video: HTMLVideoElement, about: () => { engine: st
     const t = video.currentTime
     const r = frameReports(video)
     const through = w.fps ? ((t * w.fps) % 1).toFixed(2) : '?'
-    pdiag(`pause    time ${f4(t)} = frame ${frame(t, w.fps) ?? '?'} (${through} through it)  last reported frame ${w.last === null ? 'none' : presented(w.last, w.fps) ?? '?'}  taken as on screen ${w.fps ? displayedFrame(video, w.fps) : '?'}  reports while playing ${r.reported - atPlay.reported}, asked afresh ${r.revived - atPlay.revived} ${tag()}`)
+    pdiag(`pause    time ${f4(t)} = frame ${frame(t, w.fps) ?? '?'} (${through} through it)  last reported frame ${w.last === null ? 'none' : presented(w.last, w.fps) ?? '?'}  reports while playing ${r.reported - atPlay.reported}, asked afresh ${r.revived - atPlay.revived} ${tag()}`)
     // A moment later: a report after the pause, and the settling seek if there was one.
     setTimeout(() => {
       if (stopped || !video.paused) return

@@ -27,16 +27,23 @@ const rate = (key: string) => RATES.find((r) => r.key === key)!
 /** The middle of frame f: where the players aim a seek. */
 const mid = (r: Rate, f: number) => ((f + 0.5) * r.den) / r.num
 
-/** The project's engine (playwright.players.config.ts), or PLAYBACK_ENGINE. */
-let ENGINE = 'current'
-test.beforeEach(({}, info) => {
-  ENGINE = (info.project.metadata.engine as string | undefined) ?? process.env.PLAYBACK_ENGINE ?? 'current'
-})
+const ENGINE = process.env.PLAYBACK_ENGINE === 'previous' ? 'previous' : 'current'
 
 async function open(page: Page, r: Rate, opts: { start?: number; panes?: number; steady?: boolean } = {}) {
-  if (ENGINE !== 'current') {
-    await page.addInitScript((e) => window.localStorage.setItem('ff-playback-engine', e), ENGINE)
+  if (ENGINE === 'previous') {
+    await page.addInitScript(() => window.localStorage.setItem('ff-playback-engine', 'previous'))
   }
+  // For a wrong seek's report: when it finished, and whether its data was there.
+  await page.addInitScript(() => {
+    const list: string[] = ((window as unknown as { __seekLog: string[] }).__seekLog = [])
+    for (const type of ['seeking', 'seeked']) {
+      document.addEventListener(type, (e) => {
+        const v = e.target as HTMLVideoElement
+        const has = [...Array(v.buffered.length)].some((_, i) => v.buffered.start(i) <= v.currentTime && v.currentTime < v.buffered.end(i))
+        list.push(`${type}@${v.currentTime.toFixed(4)}${has ? '' : '(no data)'}+${Math.round(performance.now())}`)
+      }, true)
+    }
+  })
   const q = new URLSearchParams({ rate: r.key })
   if (opts.start !== undefined) q.set('start', String(opts.start))
   if (opts.panes) q.set('panes', String(opts.panes))
@@ -153,7 +160,8 @@ const guardLog = (page: Page) =>
     const v = document.querySelector<HTMLVideoElement>('[data-testid="video-0"]')!
     const b = [...Array(v.buffered.length)].map((_, i) => `${v.buffered.start(i).toFixed(3)}-${v.buffered.end(i).toFixed(3)}`).join(',')
     const checks = (w.__ffFrameChecks ?? []).slice(-3).map((c) => `t ${c.target.toFixed(4)} p ${c.presented.toFixed(4)}${c.wrong ? ' WRONG' : ''}${c.corrected ? ' corrected' : ''}${c.gaveUp ? ' gaveUp' : ''}`)
-    return `${checks.join('; ') || 'no checks'} | time ${v.currentTime.toFixed(4)} buffered ${b} seeking ${v.seeking}`
+    const events = ((window as unknown as { __seekLog?: string[] }).__seekLog ?? []).slice(-8).join(' ')
+    return `${checks.join('; ') || 'no checks'} | ${events} | time ${v.currentTime.toFixed(4)} buffered ${b} seeking ${v.seeking}`
   })
 
 async function ready(page: Page, pane = 0) {
@@ -701,6 +709,25 @@ test('24: switching shots rapidly: the last one plays, alone', async ({ page, br
   expect(wrong, rows.join('\n')).toEqual([])
 })
 
+/**
+ * How far before a shot's last frame playback ended, and how far it may have.
+ * Three frames always. More only on a machine dropping frames as the shot
+ * ends: the player then stops a skip early, so that the next one can't show
+ * the following shot. So the most it skipped in one go in the last half
+ * second it played, read off the frames it presented, and never more than
+ * 200 ms (4 frames at 24, 11 at 59.94), less than the 250 ms stall made early
+ * in the shot, which is outside that half second and must be forgotten.
+ */
+function endOfPlay(r: Rate, b: number, frames: number[]) {
+  const fps = r.num / r.den
+  const played = frames.filter((f, i) => f < b - 1 && (i === 0 || f !== frames[i - 1]))
+  const before = Math.max(...played)
+  const tail = played.filter((f) => f >= before - Math.round(fps / 2))
+  const skipped = Math.max(0, ...tail.slice(1).map((f, i) => f - tail[i]))
+  const cap = Math.floor(0.2 * fps)
+  return { before, short: b - 1 - before, skipped, cap, allowed: Math.max(3, Math.min(skipped, cap)) }
+}
+
 for (const key of ['24', '5994']) {
   test(`${key}: a hiccup early in a long shot doesn't cut its end short`, async ({ page, browserName }) => {
     const r = rate(key)
@@ -715,10 +742,9 @@ for (const key of ['24', '5994']) {
     rows.push(checkShot(r, a, b, got, wrong, `hiccup, ${a}-${b - 1}`))
     // Played on to the end: the frames just before the last were presented
     // by playback, not skipped by an early stop.
-    // (Before the last frame: within the ordinary drops of a busy CI
-    // machine, never the 6+ frames a stall early on would have cost.)
-    const before = Math.max(...got.frames.filter((f) => f < b - 1))
-    if (before < b - 4) wrong.push(`stopped early: playback ended at ${before}, the shot at ${b - 1} (frames ${got.frames.slice(-8).join(',')})`)
+    const e = endOfPlay(r, b, got.frames)
+    rows.push(`end: played to ${e.before}, ${e.short} before the last; the machine skipped up to ${e.skipped} near the end, allowed ${e.allowed} (cap ${e.cap})${e.short > 3 ? ' ALLOWANCE USED' : ''}`)
+    if (e.short > e.allowed) wrong.push(`stopped early: playback ended at ${e.before}, the shot at ${b - 1}, allowed ${e.allowed} (frames ${got.frames.slice(-8).join(',')})`)
     log(browserName, `hiccup ${key}`, rows)
     expect(wrong, rows.join('\n')).toEqual([])
   })

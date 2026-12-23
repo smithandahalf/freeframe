@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { attachFrameGuard, presentsWrongFrame, REPRESENT_AFTER } from '@/lib/frame-guard'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { attachFrameGuard, presentsWrongFrame, REPRESENT_AFTER, REPRESENT_AFTER_WEBKIT } from '@/lib/frame-guard'
 
 /**
  * A paused element as hls.js leaves it: setting currentTime fires seeking,
@@ -47,12 +47,24 @@ function fakeVideo() {
       const pending = frames.splice(0)
       for (const cb of pending) cb(0, { mediaTime: v.present(time) })
     },
+    /** As WebKit with a seek made while paused: done, and no frame reported. */
+    finishSeekSilently() {
+      v.seeking = false
+      fire('seeked')
+    },
   }
   function fire(e: string) {
     for (const fn of [...(listeners[e] ?? [])]) fn()
   }
   return v
 }
+
+const CHROME = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36'
+const SAFARI = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15'
+const realUA = navigator.userAgent
+const browser = (ua: string) => Object.defineProperty(window.navigator, 'userAgent', { configurable: true, get: () => ua })
+beforeEach(() => browser(CHROME))
+afterEach(() => browser(realUA))
 
 // The display's refreshes, by hand.
 let rafs: (() => void)[] = []
@@ -211,5 +223,57 @@ describe('attachFrameGuard', () => {
     v.currentTime = mid(46)
     v.finishSeek()
     expect(g.stats.checked).toBe(0)
+  })
+
+  describe('in WebKit, which reports no frame for a seek made while paused', () => {
+    beforeEach(() => browser(SAFARI))
+
+    it('asks again, once, for a seek that finished without its data', () => {
+      const { v, g, arrive } = setup()
+      v.ranges = [[2, 4]]
+      v.currentTime = mid(46)
+      v.finishSeekSilently()
+      refresh()
+      expect(v.seeks).toEqual([mid(46)]) // nothing until the data is there
+      arrive([0, 2])
+      expect(v.seeks).toEqual([mid(46), mid(46) + REPRESENT_AFTER_WEBKIT])
+      v.finishSeekSilently()
+      refresh()
+      arrive([4, 6])
+      expect(v.seeks.length).toBe(2)
+      expect(g.stats).toMatchObject({ corrected: 1, gaveUp: 0 })
+    })
+
+    it('leaves a seek that had its data alone, whatever was reported before it', () => {
+      const { v, arrive } = setup()
+      v.ranges = [[0, 4]]
+      v.present = () => 3.5
+      v.currentTime = mid(84)
+      v.finishSeek() // a frame reported, for an older picture
+      v.currentTime = mid(10)
+      v.finishSeekSilently()
+      refresh()
+      arrive([4, 6])
+      expect(v.seeks).toEqual([mid(84), mid(10)])
+    })
+
+    it('never over a newer seek, nor once playing', () => {
+      const { v, arrive } = setup()
+      v.ranges = [[2, 4]]
+      v.currentTime = mid(46)
+      v.finishSeekSilently()
+      refresh()
+      v.currentTime = mid(60)
+      v.finishSeekSilently()
+      refresh()
+      arrive([0, 1])
+      expect(v.seeks).toEqual([mid(46), mid(60)])
+      v.currentTime = mid(46)
+      v.finishSeekSilently()
+      refresh()
+      v.paused = false
+      arrive([1, 2])
+      expect(v.seeks.length).toBe(3)
+    })
   })
 })

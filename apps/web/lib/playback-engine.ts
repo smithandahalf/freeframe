@@ -3,23 +3,22 @@ import { isWebKitOnly } from '@/lib/hls-bandwidth'
 /**
  * Which playback path the players use (fork, #386), per browser.
  *
- * - `current`: Safari's own HLS player wherever the engine is WebKit
- *   (Safari, the Review Mac app), and hls.js with the frame guard elsewhere.
- * - `previous`: the path before it, unchanged: hls.js everywhere except the
- *   quick look in WebKit. A temporary way back (Settings › Appearance), kept
- *   until the current path has been checked on the Mac Studio.
- * - `guarded` (preview branch only, an experiment): the previous path in
- *   WebKit too, with the frame guard on it. The guard needs Safari's frame
- *   reports, which work since the players share one follower (lib/video-frames).
+ * - `current`: hls.js with the frame guard, everywhere. Only the quick look
+ *   plays in Safari's own HLS player where the engine is WebKit (Safari, the
+ *   Review Mac app): checked on the Mac Studio, it opens and stops on the
+ *   right frames there, and the audio meters need hls.js in the main players.
+ * - `previous`: the same without the guard, as before #389. A way back.
+ * - `safari`: Safari's own HLS player for every player in WebKit; elsewhere
+ *   the same as `current`. Kept to compare with.
  */
-export type PlaybackEngine = 'current' | 'previous' | 'guarded'
+export type PlaybackEngine = 'current' | 'previous' | 'safari'
 
 const KEY = 'ff-playback-engine'
 
 export function playbackEngine(): PlaybackEngine {
   try {
     const kept = window.localStorage.getItem(KEY)
-    return kept === 'previous' || kept === 'guarded' ? kept : 'current'
+    return kept === 'previous' || kept === 'safari' ? kept : 'current'
   } catch {
     return 'current'
   }
@@ -57,5 +56,5 @@ export function subscribePlaybackEngine(fn: () => void): () => void {
  */
 export function usesNativeHls(video: HTMLVideoElement, steady: boolean, engine: PlaybackEngine = playbackEngine()): boolean {
   if (!isWebKitOnly() || !video.canPlayType('application/vnd.apple.mpegurl')) return false
-  return engine === 'current' ? true : steady
+  return engine === 'safari' || steady
 }

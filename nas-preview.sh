@@ -2,8 +2,8 @@
 # ============================================================
 # nas-preview.sh - a preview of the web app beside production (fork)
 # ============================================================
-# Serves the branch preview/playback (#384 + #389, with temporary playback
-# diagnostics) at  http://<your server>/preview , next to the normal app at
+# Serves the branch preview/playback (#384, #389, #399 and #401 on main, with
+# temporary playback diagnostics) at  http://<your server>/preview , next to the normal app at
 # http://<your server>/ . Run it from the FreeFrame folder on the NAS:
 #
 #   bash nas-preview.sh           # build (or rebuild) and start the preview
@@ -18,7 +18,7 @@
 #   - production's containers are not rebuilt, restarted or changed; no
 #     database migration; media are not touched
 #
-# The preview is only the web app (both PRs change nothing else): it talks to
+# The preview is only the web app (the PRs change nothing else): it talks to
 # the same API, database and media as production. Watching and seeking only
 # read; a comment, mark or setting made in the preview is saved for real,
 # exactly as in production.

@@ -12,7 +12,6 @@ import { MusicStrip } from '@/components/editorial/music-strip'
 import { nextHear, useHear } from '@/lib/music-solo'
 import * as React from 'react'
 import { frameClock } from '@/lib/frame-time'
-import { canFollowFrames, cancelFrame, requestFrame } from '@/lib/video-frames'
 import * as Dialog from '@radix-ui/react-dialog'
 import { ArrowLeftToLine, ArrowRightToLine, ChevronLeft, ChevronRight, Loader2, Pause, Play, Repeat, RotateCcw, Volume2, VolumeX, X } from 'lucide-react'
 import { streamPath, useAssetStream, useStreamRecovery } from '@/hooks/use-asset-stream'
@@ -23,16 +22,15 @@ import { useScrub } from '@/hooks/use-scrub'
 import { cn } from '@/lib/utils'
 import { timecode } from '@/lib/cue-sheet'
 import { HoverFrame } from '@/components/editorial/hover-frame'
-import { previewTime, seekOncePaused } from '@/lib/quick-look-seek'
+import { firstFrame, ownPlayer } from '@/lib/first-frame'
+import { canFollowFrames, cancelFrame, requestFrame } from '@/lib/video-frames'
+import { previewTime, seekOncePaused, stopAhead } from '@/lib/quick-look-seek'
 import { zoomStyle, type ZoomOrigin } from '@/lib/zoom-origin'
 import { usePictureRate } from '@/lib/vfx'
 import { FALLBACK_FPS } from '@/lib/frame-rate'
 
-/** Seconds before the shot's end that it pauses, by the clock: a frame and a
- *  half, and never less than a pause takes to hold (a refresh or two, more on
- *  a busy computer). The last frame is then shown by a seek, which takes about
- *  as long as was left, so it comes up on time. */
-const stopAhead = (f: number) => Math.max(0.045, 1.5 * f)
+/** How long the first frame may take before it says so and offers to load again. */
+const GIVE_UP = 15_000
 
 /** A little of the cut either side, so the shot isn't cut off mid-frame. */
 
@@ -118,7 +116,10 @@ export function ShotPreview({
   const cutFps = fpsGiven || FALLBACK_FPS
   // One rung for the whole quick look, the best unless picked otherwise (fork).
   const [qualityPref, setQualityPref] = useQuickLookPref()
-  const { src, variants } = useQuickLookSource(master, qualityPref)
+  const { src: picked, variants } = useQuickLookSource(master, qualityPref)
+  // Try again: the same stream, loaded afresh (a part after # isn't sent).
+  const [reload, setReload] = React.useState(0)
+  const src = picked && reload ? `${picked}#again-${reload}` : picked
   // The quick look opens in a dialog, whose picture is put on the page a
   // moment after the first render (fork). The player hooks the stream to the
   // video when the stream's address arrives; when that address was already
@@ -259,9 +260,24 @@ export function ShotPreview({
   const opening = React.useRef(false)
   const thenPlay = React.useRef(true)
   // How many frames each picture moved on by, lately (see onFrame).
+  // Where the user has gone (the bar, a step, I/O) while it was still covered:
+  // uncovered once it's there, not on the picture it's leaving.
+  const uncoverThere = (v: HTMLVideoElement) => {
+    if (!coveredSince.current) return
+    const there = () => {
+      if (v.seeking) return
+      v.removeEventListener('seeked', there)
+      if (!openedAt.current) cover(false)
+    }
+    v.addEventListener('seeked', there)
+  }
   const steps = React.useRef<{ prev: number | null; recent: number[] }>({ prev: null, recent: [] })
-  // A frame reported since that seek landed, on the shot's first frame.
-  const firstShown = React.useRef(false)
+  // The start of the last frame reported since it was asked for the shot's first.
+  const reported = React.useRef<number | null>(null)
+  // When it began to open; 0 once its first frame is up (or it's given over
+  // to the user). While it's set nothing but that frame lifts the cover.
+  const openedAt = React.useRef(0)
+  const [waiting, setWaiting] = React.useState<'no' | 'slow' | 'stuck'>('no')
   /**
    * To the shot's first frame, and play from it. It used to play at once and
    * uncover on the first frame reported while playing, which in Safari (the
@@ -272,6 +288,9 @@ export function ShotPreview({
   const begin = React.useCallback(() => {
     const v = videoRef.current
     if (!v) return
+    // Opened already, waiting for the film's first bytes: a pause pressed
+    // since still holds.
+    if (!opening.current) thenPlay.current = true
     interrupt()
     cover(true)
     lastFrameRef.current = performance.now()
@@ -280,12 +299,12 @@ export function ShotPreview({
     const single = shotRef.current.end + padRef.current - target < f
     // Nothing on screen yet (just opened): no older picture to wait out.
     const blank = v.readyState < 2
+    openedAt.current = performance.now()
     if (!v.paused) v.pause()
     steps.current = { prev: null, recent: [] }
     starting.current = true
     opening.current = true
-    thenPlay.current = true
-    firstShown.current = false
+    reported.current = null
     v.currentTime = target
     // Safari's engine (the Mac app) can drop that first seek: the stream
     // player starts the video at 0 once it has loaded, after we jumped to the
@@ -324,6 +343,8 @@ export function ShotPreview({
         cancelStart.current()
         lastFrameRef.current = performance.now()
         if (!thenPlay.current || !v.paused) return
+        // Moved meanwhile (a stream that started over): from the top, covered.
+        if (v.seeking || Math.abs(v.currentTime - target) > f / 2) return beginRef.current()
         if (tooShort) {
           v.currentTime = last + f / 2
           if (loopRef.current) delayed.current = setTimeout(() => beginRef.current(), 2 * f * 1000)
@@ -342,33 +363,66 @@ export function ShotPreview({
         cancelStart.current = () => {}
       }
     }
-    // Each refresh: is the shot's first frame on screen? A frame reported
-    // there says so. Safari doesn't always report one while paused, and can
-    // show the old picture for a few refreshes after a seek has landed: then
-    // a few refreshes with the seek done, more when there was an old picture.
-    const look = () => {
-      raf = requestAnimationFrame(look)
-      if (v.seeking || v.readyState < 2 || Math.abs(v.currentTime - target) > f / 2) {
+    // Each refresh: is the shot's first frame on screen (lib/first-frame)? A
+    // frame reported there says so. Safari doesn't always report one while
+    // paused, and can show the old picture for a few refreshes after a seek
+    // has landed: then a few refreshes, more when there was an old picture.
+    // However slow it is, it stays covered until then: a slow connection
+    // shows the wait, never another shot's frame.
+    let asked = 0
+    let askedAt = 0
+    let perhapsSince = 0
+    const look = (drawn: boolean) => {
+      const is = firstFrame(v, { target, f, reported: reported.current, asked })
+      if (is === 'yes') return go()
+      if (is === 'wrong' && asked < 3 && performance.now() - askedAt > 250) {
+        // Asked for again, 0.1 ms on: the same frame, but Chrome skips a seek
+        // to the time it's already at.
+        asked++
+        askedAt = performance.now()
+        reported.current = null
+        v.currentTime = target + asked * 0.0001
+      }
+      if (is !== 'perhaps') {
         refreshes = 0
+        perhapsSince = 0
         return
       }
-      if (firstShown.current || ++refreshes >= (blank ? 3 : 10)) go()
+      if (!perhapsSince) perhapsSince = performance.now()
+      if (drawn ? ++refreshes >= (blank ? 3 : 10) : performance.now() - perhapsSince > 1000) go()
     }
-    raf = requestAnimationFrame(look)
-    // A page that isn't being drawn has no refreshes.
-    const anyway = setTimeout(go, 4000)
+    const watch = () => {
+      raf = requestAnimationFrame(watch)
+      look(true)
+    }
+    raf = requestAnimationFrame(watch)
+    // A page that isn't being drawn has no refreshes: the same question, by
+    // the clock. And a few more tries, 4 s apart, if it's left somewhere
+    // else; after that it only waits (and says so).
+    let tries = 0
+    const steady = setInterval(() => {
+      look(false)
+      if (starting.current && tries < 3 && performance.now() - openedAt.current > 4000 * (tries + 1)) {
+        tries++
+        if (!v.seeking && Math.abs(v.currentTime - target) > f / 2) v.currentTime = target
+      }
+    }, 250)
     cancelStart.current = () => {
       starting.current = false
       opening.current = false
       cancelAnimationFrame(raf)
       clearTimeout(early)
       clearTimeout(late)
-      clearTimeout(anyway)
+      clearInterval(steady)
+      openedAt.current = 0
       v.removeEventListener('canplay', again)
       cancelStart.current = () => {}
     }
   }, [videoRef, cover, interrupt])
-  const replay = begin
+  const replay = () => {
+    thenPlay.current = true
+    begin()
+  }
   React.useEffect(() => {
     beginRef.current = begin
   })
@@ -376,6 +430,10 @@ export function ShotPreview({
   React.useEffect(() => {
     const v = videoRef.current
     if (!v || !videoEl || !src) return
+    openedAt.current = performance.now()
+    opening.current = true
+    thenPlay.current = true
+    cover(true)
     if (v.readyState >= 1) begin()
     else v.addEventListener('loadedmetadata', begin, { once: true })
     let raf = 0
@@ -399,15 +457,16 @@ export function ShotPreview({
     const onFrame = (_now: number, meta: { mediaTime: number }) => {
       lastFrameRef.current = performance.now()
       if (v.seeking) {
-        // A frame from before the jump to the shot (fork): wait for the real ones.
+        // A frame from before the jump to the shot (fork): wait for the real
+        // ones. (The jump's own can come just before it's said to be done.)
+        if (starting.current) reported.current = clock(meta.mediaTime)
         vfc = requestFrame(v, onFrame)
         return
       }
       const { first, last, f } = bounds()
       if (starting.current) {
         // Under the cover: only whether it's the shot's first frame matters.
-        const at = clock(meta.mediaTime)
-        if (at > first - f / 4 && at < first + f * 0.75) firstShown.current = true
+        reported.current = clock(meta.mediaTime)
         vfc = requestFrame(v, onFrame)
         return
       }
@@ -434,40 +493,55 @@ export function ShotPreview({
         if (moved.recent.length > 12) moved.recent.shift()
       }
       moved.prev = t
-      const own = /\.m3u8|^data:/i.test(v.currentSrc || v.src || '')
-      const next = own ? 0 : Math.max(1, ...moved.recent)
+      const next = ownPlayer(v) ? 0 : Math.max(1, ...moved.recent)
       if (!v.paused && t + next * f >= last - f / 4) stopOnLast()
       vfc = requestFrame(v, onFrame)
     }
     if (frameAccurate) {
       vfc = requestFrame(v, onFrame)
     }
+    // By the clock: at each refresh, and in Chrome by a timer for the moment
+    // itself, since a busy computer refreshes only every 50 ms or so and the
+    // next refresh could be past the end. (Safari's own player keeps to the
+    // refresh, as checked on a Mac.)
+    let stopTimer: ReturnType<typeof setTimeout> | undefined
+    const stopByClock = () => {
+      clearTimeout(stopTimer)
+      if (v.paused || v.seeking || starting.current) return
+      const { last, f } = bounds()
+      const left = last + f - stopAhead(f) - v.currentTime
+      if (left <= 0) stopOnLast()
+      else if (left < 0.25 && !ownPlayer(v)) stopTimer = setTimeout(stopByClock, Math.max(1, (left * 1000) / (v.playbackRate || 1)))
+    }
     const tick = () => {
       // Frames stopped being reported while playing: nothing to cover for.
-      if (!frameAccurate || (!v.paused && performance.now() - lastFrameRef.current > 400)) cover(false)
+      const opens = openedAt.current
+      if (!opens && (!frameAccurate || (!v.paused && performance.now() - lastFrameRef.current > 400))) cover(false)
       // By the clock too: the first report can come several frames
       // after it starts, and a short shot was over by then.
-      if (!v.paused && !v.seeking && !starting.current) {
-        const { last, f } = bounds()
-        if (v.currentTime >= last + f - stopAhead(f)) stopOnLast()
-      }
+      stopByClock()
       // Never stuck black (fork): the cover only hides a frame or two either
       // side of the shot. Up for over a second with the video showing the
       // shot (or not moving at all), it comes off, whatever the frame
-      // reports say. The Mac app's WebKit could leave it up for good.
-      if (coveredSince.current && performance.now() - coveredSince.current > 1000 && !v.seeking && v.readyState >= 2) {
+      // reports say. The Mac app's WebKit could leave it up for good. Not
+      // while it opens: then only its first frame lifts it.
+      if (!opens && coveredSince.current && performance.now() - coveredSince.current > 1000 && !v.seeking && v.readyState >= 2) {
         const s = shotRef.current
         const inside = v.currentTime >= s.start - padRef.current - 0.1 && v.currentTime <= s.end + padRef.current + 0.1
         if (inside || v.paused) cover(false)
       }
+      const waited = opens ? performance.now() - opens : 0
+      setWaiting(waited < 600 ? 'no' : waited < GIVE_UP ? 'slow' : 'stuck')
       setTime(v.currentTime)
       raf = requestAnimationFrame(tick)
     }
     raf = requestAnimationFrame(tick)
     return () => {
       cancelAnimationFrame(raf)
+      clearTimeout(stopTimer)
       if (frameAccurate) cancelFrame(v, vfc)
       interrupt()
+      opening.current = false
       v.removeEventListener('loadedmetadata', begin)
     }
   }, [videoRef, videoEl, src, shot.key, begin, cover, interrupt])
@@ -513,9 +587,6 @@ export function ShotPreview({
     const v = videoRef.current
     if (!v) return
     v.pause()
-    stepPaused(v, by)
-  }
-  const stepPaused = (v: HTMLVideoElement, by: number) => {
     const f = 1 / (fps || 24)
     const ex = extraRef.current * f
     const first = Math.max(0, shotRef.current.start - f / 2 - padRef.current - ex)
@@ -523,11 +594,16 @@ export function ShotPreview({
     // Land mid-frame so rounding never shows the neighbour.
     const cur = Math.round((v.currentTime - f / 2) / f) * f + f / 2
     v.currentTime = Math.min(last + f / 2, Math.max(first + f / 2, cur + by * f))
-    cover(false)
+    uncoverThere(v)
   }
 
   // The shot's first or last frame, paused there (fork): I / O, or the buttons.
   const jumpTo = (which: 'first' | 'last') => {
+    // Already on its way there: it just doesn't play on.
+    if (which === 'first' && opening.current) {
+      thenPlay.current = false
+      return
+    }
     interrupt()
     const v = videoRef.current
     if (!v) return
@@ -536,7 +612,7 @@ export function ShotPreview({
     // Half a frame into the frame (start already is), as the stepping keys
     // land: on a boundary a player may show either frame (fork).
     v.currentTime = which === 'first' ? s.start : Math.max(s.start, s.end - f1 / 2)
-    cover(false)
+    uncoverThere(v)
   }
 
   // On to another shot: nothing planned for this one happens after the press.
@@ -599,7 +675,7 @@ export function ShotPreview({
     const v = videoRef.current
     if (!v) return
     v.currentTime = t
-    cover(false)
+    uncoverThere(v)
   }
   const exSec = extraFrames * f1
   // The bar starts on a frame edge: `start` is half a frame into the first
@@ -673,7 +749,23 @@ export function ShotPreview({
                 {rel < 0 ? 'Before the shot' : 'After the shot'}
               </div>
             )}
-            {(!src || player.isLoading) && (
+            {waiting !== 'no' && (waiting === 'stuck' || player.error) ? (
+              // Still covered: the connection is slow or gone. It opens by
+              // itself if the picture comes after all.
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-sm text-white/80" role="status">
+                <p>This shot is taking a long time to load.</p>
+                <button
+                  type="button"
+                  className="rounded-lg bg-white/15 px-3 py-1.5 text-white hover:bg-white/25"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    setReload((n) => n + 1)
+                  }}
+                >
+                  Try again
+                </button>
+              </div>
+            ) : (!src || player.isLoading || waiting !== 'no') && (
               <Loader2 className="absolute left-1/2 top-1/2 h-6 w-6 -translate-x-1/2 -translate-y-1/2 animate-spin text-white/70" />
             )}
           </div>

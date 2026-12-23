@@ -1,3 +1,6 @@
+import type { Events } from 'hls.js'
+import { isWebKitOnly } from '@/lib/hls-bandwidth'
+import { playbackEngine } from '@/lib/playback-engine'
 import { canFollowFrames, cancelFrame, requestFrame, type FrameCb } from '@/lib/video-frames'
 
 /**
@@ -26,14 +29,20 @@ import { canFollowFrames, cancelFrame, requestFrame, type FrameCb } from '@/lib/
  *   and a correction there would be a visible jump of its own;
  * - with no delays: as soon as its data is there.
  *
+ * WebKit reports no frame for a seek made while paused, so there the check is
+ * of the cause itself: a seek done while its time isn't in what's buffered
+ * (WebKit takes data starting up to a twelfth of a second later for it) can't
+ * have shown that frame. Its silence otherwise says nothing, and nothing is
+ * done.
+ *
  * The same frame, asked for 0.1 ms later than the first time: Chromium skips
  * a seek to the time a paused element is already at (it knows that frame is
  * presented, though here it isn't), so the very same time would do nothing.
- * 0.1 ms is well inside the frame: our seeks aim at a frame's middle, and
+ * 0.1 ms (1.5 in WebKit) is well inside the frame: our seeks aim at a frame's middle, and
  * half a frame is 4 ms or more at every rate up to 120 fps. The check after it
  * confirms the frame; if it's still wrong, the guard leaves it (no loop).
  *
- * Safari's own HLS player (the path WebKit uses now) presents the right frame
+ * Safari's own HLS player (the quick look's, in WebKit) presents the right frame
  * and reports media time on the stream's clock, not the element's, so the
  * guard is only attached to hls.js.
  */
@@ -55,6 +64,9 @@ const AFTER = 0.001
 const BEFORE = 0.25
 /** How much later the re-presentation asks (see above): far less than half a frame. */
 export const REPRESENT_AFTER = 0.0001
+/** In WebKit: it takes a seek of under a millisecond for one that's already
+ *  there, says it's done and redraws nothing. Still well inside the frame. */
+export const REPRESENT_AFTER_WEBKIT = 0.0015
 
 export function presentsWrongFrame(mediaTime: number, target: number): boolean {
   return mediaTime > target + AFTER || mediaTime < target - BEFORE
@@ -86,6 +98,8 @@ export function attachFrameGuard(video: HTMLVideoElement, opts: FrameGuardOption
     return { detach: () => {}, stats }
   }
 
+  // WebKit: no frame reports for paused seeks (see above).
+  const silent = isWebKitOnly()
   let gen = 0 // bumped by every seek that isn't our own correction
   let target = 0
   let correctedThisSeek = false
@@ -105,7 +119,7 @@ export function attachFrameGuard(video: HTMLVideoElement, opts: FrameGuardOption
     if (v.seeking || !covers(v.buffered, p.t)) return
     pending = null
     correctedThisSeek = true
-    ownSeek = p.t + REPRESENT_AFTER
+    ownSeek = p.t + (silent ? REPRESENT_AFTER_WEBKIT : REPRESENT_AFTER)
     stats.corrected++
     v.currentTime = ownSeek
   }
@@ -139,9 +153,16 @@ export function attachFrameGuard(video: HTMLVideoElement, opts: FrameGuardOption
   let awaiting = false
   let quiet = 0
   let detached = false
+  // WebKit: a frame reported since the last seek; an older report is of an
+  // older picture. (Chromium reports every seek's frame, if at times before
+  // `seeking` is heard.)
+  let heard = false
+  /** The seek finished with its time not buffered. */
+  let missing = false
   const loop: FrameCb = (_now, meta) => {
     if (detached) return
     last = meta.mediaTime
+    heard = true
     frameHandle = requestFrame(v, loop)
     // After the seek: the frame it presented.
     if (awaiting && !v.seeking) {
@@ -163,11 +184,17 @@ export function attachFrameGuard(video: HTMLVideoElement, opts: FrameGuardOption
       return
     }
     awaiting = false
+    if (silent && !heard) {
+      // Asked again already, or it had its data: right as far as can be told.
+      if (missing) judge(Infinity)
+      return
+    }
     if (last !== null) judge(last)
   }
 
   const onSeeking = () => {
     awaiting = false
+    heard = false
     cancelAnimationFrame(raf)
     if (ownSeek !== null && same(v.currentTime, ownSeek)) {
       ownSeek = null
@@ -183,6 +210,7 @@ export function attachFrameGuard(video: HTMLVideoElement, opts: FrameGuardOption
   const onSeeked = () => {
     if (v.seeking) return
     awaiting = true
+    missing = !covers(v.buffered, v.currentTime)
     quiet = 0
     cancelAnimationFrame(raf)
     raf = requestAnimationFrame(waitQuiet)
@@ -205,4 +233,19 @@ export function attachFrameGuard(video: HTMLVideoElement, opts: FrameGuardOption
       pending = null
     },
   }
+}
+
+/** The guard on an hls.js player set up by hand (the share pages); returns its detach. */
+export function guardHls(
+  video: HTMLVideoElement,
+  hls: { on: (e: Events.FRAG_BUFFERED, fn: () => void) => void; off: (e: Events.FRAG_BUFFERED, fn: () => void) => void },
+  buffered: Events.FRAG_BUFFERED,
+): () => void {
+  if (playbackEngine() === 'previous') return () => {}
+  return attachFrameGuard(video, {
+    onBuffered: (fn) => {
+      hls.on(buffered, fn)
+      return () => hls.off(buffered, fn)
+    },
+  }).detach
 }

@@ -11,10 +11,8 @@
  *   ?rate=24|23976|25|2997|30|5994|60   which ladder
  *   &start=<frame>                       open there (a restored playhead)
  *   &panes=2                             two players, as Compare has
+ *   &sharp=1                             sharpened when paused (lib/sharp-when-paused)
  *   &steady=1                            the quick look's options
- *   &mark=1                              an editorial tools' player instead
- *                                        (MarkPlayer: steps, In/Out, the
- *                                        Universal Playhead), `window.__mp`
  *   &look=<first>-<last>                 a quick look of those frames, alone
  *
  * `window.__pb[i]` drives pane i: seek, play, pause, setQuality, setPlaybackRate,
@@ -26,11 +24,7 @@ import * as React from 'react'
 import { notFound } from 'next/navigation'
 import { ShotPreview } from '@/components/editorial/shot-preview'
 import { useVideoPlayer } from '@/hooks/use-video-player'
-import { MarkPlayer, type MarkPlayerHandle } from '@/components/editorial/mark-player'
-import { useReviewStore } from '@/stores/review-store'
-import { playheadKey, rememberedSeconds } from '@/lib/playhead'
 import { playSection } from '@/lib/play-section'
-import { frameReports } from '@/lib/video-frames'
 
 const RATES: Record<string, [number, number]> = {
   '23976': [24000, 1001],
@@ -47,7 +41,7 @@ export default function PlaybackHarness() {
   return <Harness />
 }
 
-type Cfg = { rate: string; start: number | null; panes: number; steady: boolean; mark: boolean; look: [number, number] | null }
+type Cfg = { rate: string; start: number | null; panes: number; steady: boolean; sharp: boolean; look: [number, number] | null }
 
 function Harness() {
   const [cfg, setCfg] = React.useState<Cfg | null>(null)
@@ -61,7 +55,7 @@ function Harness() {
         start: start === null ? null : Number(start),
         panes: Number(q.get('panes') ?? '1'),
         steady: q.get('steady') === '1',
-        mark: q.get('mark') === '1',
+        sharp: q.get('sharp') === '1',
         look: q.get('look') ? (q.get('look')!.split('-').map(Number) as [number, number]) : null,
       })
     }, 0)
@@ -69,7 +63,6 @@ function Harness() {
     return () => clearTimeout(t)
   }, [])
   if (!cfg || !mounted) return <div data-testid="closed" />
-  if (cfg.mark) return <MarkPane cfg={cfg} />
   if (cfg.look) {
     const [num, den] = RATES[cfg.rate] ?? RATES['24']
     const [a, z] = cfg.look
@@ -100,12 +93,12 @@ function Pane({ index, cfg }: { index: number; cfg: Cfg }) {
     () => (cfg.start === null ? null : ((cfg.start + 0.5) * den) / num),
     [cfg.start, num, den],
   )
-  const p = useVideoPlayer(src, { detached: cfg.panes > 1 || cfg.steady, steady: cfg.steady, startAt, fps: num / den })
+  const p = useVideoPlayer(src, { detached: cfg.panes > 1 || cfg.steady, steady: cfg.steady, sharp: cfg.sharp, startAt })
   const { videoRef, seek, play, pause, setQuality, setPlaybackRate, setVolume } = p
   React.useEffect(() => {
     const w = window as unknown as { __pb?: unknown[] }
     const section = (a: number, b: number, fps: number) => playSection(videoRef.current, (t) => seek(t), a, b, fps)
-    ;(w.__pb ??= [])[index] = { seek, play, pause, setQuality, setPlaybackRate, setVolume, section, frames: () => (videoRef.current ? frameReports(videoRef.current) : null) }
+    ;(w.__pb ??= [])[index] = { seek, play, pause, setQuality, setPlaybackRate, setVolume, section }
   }, [index, seek, play, pause, setQuality, setPlaybackRate, setVolume, videoRef])
   React.useEffect(() => {
     const w = window as unknown as { __pbState?: unknown[] }
@@ -119,7 +112,6 @@ function Pane({ index, cfg }: { index: number; cfg: Cfg }) {
       volume: p.volume,
       error: p.error,
     }
-    ;(window as unknown as { __playhead?: () => number }).__playhead = () => useReviewStore.getState().playheadTime
   })
   return (
     <video
@@ -130,37 +122,5 @@ function Pane({ index, cfg }: { index: number; cfg: Cfg }) {
       preload="metadata"
       style={{ width: 384, height: 64, background: '#000' }}
     />
-  )
-}
-
-/** The editorial tools' player on the ladder, its marks and its remembered place. */
-function MarkPane({ cfg }: { cfg: Cfg }) {
-  const [num, den] = RATES[cfg.rate] ?? RATES['24']
-  const ref = React.useRef<MarkPlayerHandle | null>(null)
-  const [marks, setMarks] = React.useState<{ in: number | null; out: number | null }>({ in: null, out: null })
-  React.useEffect(() => {
-    const w = window as unknown as Record<string, unknown>
-    w.__mp = ref.current
-    w.__marks = marks
-    w.__remembered = () => rememberedSeconds(playheadKey('pbh', `r${cfg.rate}`))
-  })
-  return (
-    <div className="max-w-xl p-6">
-      <MarkPlayer
-        ref={ref}
-        remember
-        restore={false}
-        assetId="pbh"
-        versionId={`r${cfg.rate}`}
-        src={`/harness/ladder/r${cfg.rate}/master.m3u8`}
-        fps={num / den}
-        tc={(t) => t.toFixed(4)}
-        marks={marks}
-        onMarks={setMarks}
-        ranges={[]}
-        picked={null}
-        onPick={() => {}}
-      />
-    </div>
   )
 }

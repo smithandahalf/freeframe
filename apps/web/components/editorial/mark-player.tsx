@@ -6,12 +6,11 @@
  * Shift held to mark it in one go. The ADR list's lines show on the bar;
  * click one to go to it.
  */
-import { setDiagnosticsFps } from '@/lib/playback-diagnostics'
-import { displayedFrame } from '@/lib/displayed-frame'
 import * as React from 'react'
 import { ChevronLeft, ChevronRight, Info, Loader2, Pause, Play, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { usePlayheadMemory } from '@/hooks/use-playhead-memory'
-import { playheadKey, rememberedSeconds } from '@/lib/playhead'
+import { setDiagnosticsFps } from '@/lib/playback-diagnostics'
+import { playheadKey, rememberedSeconds, useRememberedSeconds } from '@/lib/playhead'
 import { streamPath, useAssetStream, useStreamRecovery } from '@/hooks/use-asset-stream'
 import { useVideoPlayer } from '@/hooks/use-video-player'
 import { HoverFrame } from '@/components/editorial/hover-frame'
@@ -83,16 +82,20 @@ export const MarkPlayer = React.forwardRef<
   // the cut's own video only, not a clip shown in its place.
   const placeKey = (remember ?? given === undefined) ? playheadKey(assetId, versionId) : null
   const startAt = React.useCallback(() => (restore ? rememberedSeconds(placeKey) : null), [restore, placeKey])
-  const player = useVideoPlayer(src, { detached: true, startAt, fps: fps || 24 })
+  const player = useVideoPlayer(src, { detached: true, sharp: true, measures: true, startAt })
   const { videoRef } = player
   useStreamRecovery(own, videoRef, player.error)
   usePlayheadMemory(videoRef, placeKey, fps || 24, src, restore)
+  const [at0, setNow] = React.useState(0)
+  const [dur, setDur] = React.useState(0)
   // Preview builds only: the rate the playback diagnostics count frames at.
   React.useEffect(() => {
     setDiagnosticsFps(videoRef.current, fps || 24)
   })
-  const [now, setNow] = React.useState(0)
-  const [dur, setDur] = React.useState(0)
+  // While it loads: the place it's about to open on, not the head of the film.
+  const place = useRememberedSeconds(restore ? placeKey : null)
+  const [loaded, setLoaded] = React.useState(false)
+  const now = loaded || place === null ? at0 : place
   const [paused, setPaused] = React.useState(true)
   const [hover, setHover] = React.useState<{ t: number; pct: number } | null>(null)
   const drag = React.useRef<{ from: number; marking: boolean; wasPlaying: boolean } | null>(null)
@@ -116,18 +119,24 @@ export const MarkPlayer = React.forwardRef<
       latestOnTime.current?.(v.currentTime)
     }
     const meta = () => setDur(Number.isFinite(v.duration) ? v.duration : 0)
+    // Already put on its place (usePlayheadMemory). The duration comes first.
+    const opened = () => {
+      meta()
+      setNow(v.currentTime)
+      setLoaded(true)
+    }
     const play = () => setPaused(false)
     const pause = () => setPaused(true)
     v.addEventListener('timeupdate', tick)
     v.addEventListener('seeked', tick)
-    v.addEventListener('loadedmetadata', meta)
+    v.addEventListener('loadedmetadata', opened)
     v.addEventListener('durationchange', meta)
     v.addEventListener('play', play)
     v.addEventListener('pause', pause)
     return () => {
       v.removeEventListener('timeupdate', tick)
       v.removeEventListener('seeked', tick)
-      v.removeEventListener('loadedmetadata', meta)
+      v.removeEventListener('loadedmetadata', opened)
       v.removeEventListener('durationchange', meta)
       v.removeEventListener('play', play)
       v.removeEventListener('pause', pause)
@@ -151,34 +160,24 @@ export const MarkPlayer = React.forwardRef<
     if (v.paused) void v.play().catch(() => {})
     else v.pause()
   }
-  // Marks sit on frame boundaries, like an NLE, around the frame on screen
-  // (lib/displayed-frame): In at its start, so the range starts with it;
-  // Out at its end (the next frame's start), so the range ends with it. The
-  // marked stretch is [In, Out). They used to round the element's time to
-  // the nearest boundary: on a frame's middle (where every seek and step
-  // lands) In then went to the next frame's start, a frame late, and after a
-  // pause the time could be in another frame than the picture.
-  // A stretch dragged on the bar: the frame boundaries nearest the ends.
-  const onBoundary = (t: number) => Math.max(0, Math.round(t / f1) * f1)
-  const shownFrame = () => {
-    const v = videoRef.current
-    return v ? displayedFrame(v, fps || 24) : Math.floor(now / f1 + 1e-6)
-  }
+  // Marks sit on frame starts, like an NLE.
+  const onFrame = (t: number) => Math.max(0, Math.round(t / f1) * f1)
   const markIn = () => {
-    const t = shownFrame() * f1
+    const t = onFrame(videoRef.current?.currentTime ?? now)
     onMarks({ in: t, out: marks.out !== null && marks.out > t ? marks.out : null })
   }
   const markOut = () => {
-    const t = (shownFrame() + 1) * f1
+    const t = onFrame(videoRef.current?.currentTime ?? now)
     onMarks({ in: marks.in !== null && marks.in < t ? marks.in : null, out: t })
   }
   const step = (frames: number) => {
     const v = videoRef.current
     if (!v) return
-    // From the frame on screen (lib/displayed-frame), not the element's time:
-    // after a pause they can differ, and a step then skipped or repeated one.
     v.pause()
-    seek((displayedFrame(v, fps || 24) + frames) * f1 + f1 / 2)
+    // The frame on screen is the one the time is in (fork): rounding took a
+    // time half a frame in to the next frame, and a step skipped one.
+    const shown = Math.floor(v.currentTime / f1 + 1e-6) * f1
+    seek(shown + frames * f1 + f1 / 2)
   }
   React.useImperativeHandle(ref, () => ({ seek, toggle, time: () => videoRef.current?.currentTime ?? 0, duration: () => {
     const d = videoRef.current?.duration
@@ -218,7 +217,7 @@ export const MarkPlayer = React.forwardRef<
           const { p, t } = at(e)
           const d = drag.current
           if (d && e.buttons) {
-            if (d.marking) onMarks({ in: onBoundary(Math.min(d.from, t)), out: onBoundary(Math.max(d.from, t)) })
+            if (d.marking) onMarks({ in: onFrame(Math.min(d.from, t)), out: onFrame(Math.max(d.from, t)) })
             seek(t)
             setHover(null)
           } else setHover({ t, pct: p * 100 })

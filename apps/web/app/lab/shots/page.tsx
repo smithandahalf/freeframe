@@ -24,7 +24,7 @@ const RATES: Record<string, { num: number; den: number }> = {
   r25: { num: 25, den: 1 },
   r5994: { num: 60000, den: 1001 },
 }
-const HOW = ['click', 'double-click', 'opened after it', 'rapid', 'quick look', 'quick look, next'] as const
+const HOW = ['between shots', 'click', 'double-click', 'opened after it', 'rapid', 'quick look', 'quick look, next'] as const
 type How = (typeof HOW)[number]
 const LENGTHS = [1, 2, 3, 7, 13, 26]
 const SHOTS = 36
@@ -82,8 +82,9 @@ interface Result {
   shot: string
   /** Pictures of another shot: [number, ms after the click]. */
   flashes: number[][]
-  /** Black after the shot had begun to show. */
+  /** Black after the shot had begun to show, and between the click and then (ms). */
   black: number
+  blackFirst: number
   /** ms from the click to the shot's first picture; -1 never. */
   first: number
   /** The first of the shot's frames shown, and the last. */
@@ -93,14 +94,17 @@ interface Result {
 }
 
 /** What was seen, held against the shot. `old`: on screen before the click. */
-function judge(seen: { n: number; at: number }[], old: number, a: number, b: number, t0: number, played: boolean): Result {
+function judge(seen: { n: number; at: number }[], old: number, a: number, b: number, t0: number, played: boolean, moving = false): Result {
   const flashes: number[][] = []
   let begun = false
   let black = 0
   let first = -1
   let from = -1
   let to = -1
-  for (const { n, at } of seen) {
+  let blackFirst = 0
+  // Playing as it's clicked: the film's own next frames, until the shot shows.
+  let was = old
+  seen.forEach(({ n, at }, i) => {
     const inside = n >= a && n < b
     if (inside) {
       if (!begun) {
@@ -111,10 +115,12 @@ function judge(seen: { n: number; at: number }[], old: number, a: number, b: num
       to = n
     } else if (n === 0) {
       if (begun) black++
-    } else if (begun || n !== old) flashes.push([n, at - t0])
-  }
+      else if (old > 0) blackFirst += (seen[i + 1]?.at ?? at) - at
+    } else if (!begun && moving && n >= was && n <= was + 6) was = n
+    else if (begun || n !== old) flashes.push([n, at - t0])
+  })
   const end = seen[seen.length - 1]?.n ?? -1
-  return { shot: `${a}-${b - 1}`, flashes, black, first, from, to, ok: !flashes.length && !black && from === a && end === (played ? b - 1 : a) }
+  return { shot: `${a}-${b - 1}`, flashes, black, blackFirst, first, from, to, ok: !flashes.length && !black && !blackFirst && from === a && end === (played ? b - 1 : a) }
 }
 
 export default function ShotLab() {
@@ -124,7 +130,7 @@ export default function ShotLab() {
 
 function Lab() {
   const [rate, setRate] = React.useState('r24')
-  const [engine, setEngine] = React.useState<'current' | 'previous' | 'guarded'>('previous')
+  const [engine, setEngine] = React.useState<'current' | 'previous' | 'safari'>('current')
   const [round, setRound] = React.useState(0)
   const [look, setLook] = React.useState<{ i: number; a: number; b: number } | null>(null)
   const [state, setState] = React.useState('ready')
@@ -181,7 +187,7 @@ function Lab() {
         // (what used to leave the next segment's first frame on screen).
         const behind = how === 'opened after it'
         const place = behind ? (Math.floor(a / seg) + 1) * seg + 5 : 0
-        if (behind || i % 3 !== 2) {
+        if (behind || (how !== 'between shots' && i % 3 !== 2) || (how === 'between shots' && i === 0)) {
           writePlayhead(playheadKey('lab', 'lab'), secs(place + 0.5), fps)
           setRound((n) => n + 1)
           await wait(behind ? 40 : 700)
@@ -193,7 +199,18 @@ function Lab() {
         v.muted = true
         used = v.dataset.engine ?? '?'
         const w = watchPicture(() => player.current?.video() ?? null, () => false)
-        await wait(80)
+        // Another shot playing as this one's double-clicked, as when jumping
+        // from one to the next: far from it, or the one just before.
+        const between = how === 'between shots'
+        if (between) {
+          const s = shotAt(i + 5, seg)
+          const from = i % 2 ? s.a : Math.max(0, a - 14)
+          playSection(v, (t) => player.current?.seek(t), secs(from), secs(from + 40), fps)
+          const go = performance.now() + 1500
+          while ((v.paused || v.seeking) && performance.now() < go) await wait(10)
+          await wait(250 + (i % 4) * 60)
+        }
+        await wait(between ? 0 : 80)
         const old = w.seen[w.seen.length - 1]?.n ?? 0
         w.seen.length = 0
         const t0 = Math.round(performance.now())
@@ -218,7 +235,7 @@ function Lab() {
           if (begun > 0) w.seen.splice(0, begun)
           was = -1
         }
-        results.push(judge(w.seen, was, a, b, t0, played))
+        results.push(judge(w.seen, was, a, b, t0, played, between))
       }
     } finally {
       if (muted === null) localStorage.removeItem('ff:vfx-preview-muted')
@@ -226,8 +243,8 @@ function Lab() {
     }
     const firsts = results.map((x) => x.first).filter((x) => x >= 0).sort((x, y) => x - y)
     const bad = results.filter((x) => !x.ok)
-    const line = `${how} ${rate} ${engine} (${used}): ${results.length} shots, flash ${results.filter((x) => x.flashes.length).length}, black ${results.filter((x) => x.black).length}, not right ${bad.length}, first picture ${firsts[firsts.length >> 1] ?? -1} ms (worst ${firsts[firsts.length - 1] ?? -1}), ${Math.round((pace.n * 1000) / (pace.ms || 1))} refreshes/s (longest gap ${Math.round(pace.worst)} ms)`
-    const detail = bad.map((x) => `${x.shot}: ${x.from}>${x.to}${x.flashes.length ? ` flash ${x.flashes.map((y) => y.join('@')).join(',')}` : ''}${x.black ? ` black ${x.black}` : ''}`).join(' | ')
+    const line = `${how} ${rate} ${engine} (${used}): ${results.length} shots, flash ${results.filter((x) => x.flashes.length).length}, black ${results.filter((x) => x.black).length}, black at the start ${results.filter((x) => x.blackFirst).length}, not right ${bad.length}, first picture ${firsts[firsts.length >> 1] ?? -1} ms (worst ${firsts[firsts.length - 1] ?? -1}), ${Math.round((pace.n * 1000) / (pace.ms || 1))} refreshes/s (longest gap ${Math.round(pace.worst)} ms)`
+    const detail = bad.map((x) => `${x.shot}: ${x.from}>${x.to}${x.flashes.length ? ` flash ${x.flashes.map((y) => y.join('@')).join(',')}` : ''}${x.black ? ` black ${x.black}` : ''}${x.blackFirst ? ` black first ${x.blackFirst} ms` : ''}`).join(' | ')
     copyText.current.push(line + (detail ? `\n  ${detail}` : ''))
     setLog((l) => [...l, line, ...(detail ? [`  ${detail}`] : [])])
     setState('done')
@@ -258,7 +275,7 @@ function Lab() {
       <div className="flex items-center gap-2">
         {pick(['r24', 'r23976', 'r25', 'r5994'] as const, rate as 'r24', setRate)}
         <span className="w-3" />
-        {pick(['current', 'previous', 'guarded'] as const, engine, setEngine)}
+        {pick(['current', 'previous', 'safari'] as const, engine, setEngine)}
         <span className="w-3" />
         <button type="button" className={button} onClick={() => void all()}>All</button>
         {HOW.map((how) => (

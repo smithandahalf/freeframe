@@ -5,7 +5,8 @@ import { useReviewStore } from '@/stores/review-store'
 import { useVideoPlayer, type UseVideoPlayerReturn } from '../use-video-player'
 
 /**
- * Safari's own HLS in the players (fork, #386): WebKit plays the master
+ * Safari's own HLS in the players (fork, #386; the 'safari' path, and the
+ * quick look): WebKit plays the master
  * playlist itself; the quality menu comes from the master's renditions; a
  * manual choice plays that rendition's playlist, keeping the frame, the play
  * state and the rate, and the reload's own events don't reach the playhead.
@@ -93,6 +94,7 @@ beforeEach(() => {
   useReviewStore.getState().reset()
   hls.instances.length = 0
   window.localStorage.clear()
+  window.localStorage.setItem('ff-playback-engine', 'safari')
   Object.defineProperty(window.navigator, 'userAgent', { configurable: true, get: () => SAFARI })
   vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockImplementation((t: string) => (t === 'application/vnd.apple.mpegurl' ? 'maybe' : ''))
   vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {})
@@ -231,8 +233,8 @@ describe('useVideoPlayer in Safari: its own HLS', () => {
     expect(HTMLMediaElement.prototype.load).toHaveBeenCalled()
   })
 
-  it('the previous path keeps hls.js in Safari (temporary rollback)', async () => {
-    window.localStorage.setItem('ff-playback-engine', 'previous')
+  it.each(['current', 'previous'])("the '%s' path plays through hls.js in Safari", async (path) => {
+    window.localStorage.setItem('ff-playback-engine', path)
     const m = mount()
     await flush()
     expect(hls.instances).toHaveLength(1)

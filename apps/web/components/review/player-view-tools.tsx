@@ -5,7 +5,6 @@
  * guides (aspect masks and safe areas), zoom, and saving the frame on screen
  * as a still.
  */
-import { displayedTime } from "@/lib/displayed-frame";
 import * as React from "react";
 import { Check, Download, Frame } from "lucide-react";
 import { cn, formatTimecode } from "@/lib/utils";
@@ -87,8 +86,7 @@ export async function downloadStill(video: HTMLVideoElement, name: string, fps =
   ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
   if (!blob) return false;
-  // Named after the frame in the picture saved (lib/displayed-frame).
-  const tc = formatTimecode(displayedTime(video, fps), fps).replace(/[:;]/g, "-");
+  const tc = formatTimecode(video.currentTime, fps).replace(/[:;]/g, "-");
   const safeName = (name || "frame").replace(/\.[^.]+$/, "").replace(/[^\p{L}\p{N} ._-]+/gu, "").trim() || "frame";
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
