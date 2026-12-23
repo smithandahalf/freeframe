@@ -89,9 +89,11 @@ export function playSection(
   // Frame indexes from the section's start. A time (the element's, aimed at
   // a frame's middle) is in the frame it falls in; a presented frame's media
   // time is that frame's start, which engines round (Chrome to the
-  // microsecond, a hair before the frame), so it's the nearest start.
+  // microsecond, a hair before the frame), or in WebKit, after a seek, the
+  // time asked for, the frame's middle. Rounding to the nearest start took
+  // half of those for the next frame, and the shot never played.
   const frameOf = (t: number) => Math.floor((t - a) / f + 1e-6)
-  const presentedFrame = (mediaTime: number) => Math.round((mediaTime - a) / f)
+  const presentedFrame = (mediaTime: number) => Math.floor((mediaTime - a) / f + 0.25)
   const lastFrame = frameOf(lastStart)
 
   // Ends on the last frame. Normally that frame is on screen as it pauses,

@@ -102,7 +102,7 @@ export function setDiagnosticsFps(video: HTMLVideoElement | null | undefined, fp
 }
 
 const frame = (t: number, fps: number | null) => (fps ? Math.floor(t * fps + 1e-6) : null)
-const presented = (mt: number, fps: number | null) => (fps ? Math.round(mt * fps) : null)
+const presented = (mt: number, fps: number | null) => (fps ? Math.floor(mt * fps + 0.25) : null)
 const f4 = (t: number) => t.toFixed(4)
 
 /**
