@@ -1,5 +1,6 @@
 'use client'
 
+import { TranscriptRows } from './transcript-rows'
 import { BackToPlayhead } from '@/components/editorial/back-to-playhead'
 import { useFollowPlayhead } from '@/lib/playhead'
 import { revealIn, useHandsOn } from '@/lib/scroll-follow'
@@ -53,7 +54,6 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
     // Poll only while the worker has the job.
     refreshInterval: (latest) => (latest?.status === 'queued' ? 5000 : 0),
   })
-  const playheadTime = useReviewStore((s) => s.playheadTime)
   const seekTo = useReviewStore((s) => s.seekTo)
   const { showCaptions, setShowCaptions, transcriptLanguage, setTranscriptLanguage } = useCaptionsStore()
   const [query, setQuery] = React.useState('')
@@ -83,16 +83,26 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
   const processingRef = React.useRef(false)
   const scriptInput = React.useRef<HTMLInputElement>(null)
   const projectId = useReviewStore((s) => s.currentAsset?.project_id)
+  // Script tools need a project-wide listing. Let the transcript paint
+  // first, and skip both requests entirely when there is no script picker.
+  const [scriptsFor, setScriptsFor] = React.useState<string | null>(null)
+  const needsScripts = canRequest && data?.status === 'ready' && !!data.segments?.length
+  React.useEffect(() => {
+    if (!needsScripts || !projectId || scriptsFor === projectId) return
+    const timer = window.setTimeout(() => setScriptsFor(projectId), 100)
+    return () => window.clearTimeout(timer)
+  }, [needsScripts, projectId, scriptsFor])
+  const loadScripts = canRequest && projectId && (scriptsFor === projectId || scriptUpload)
   // PDFs in this project, to pick a script from. Fetched only for editors.
   const { data: projectAssets, mutate: mutateProjectAssets } = useSWR<AssetResponse[]>(
-    canRequest && projectId ? `/projects/${projectId}/assets` : null,
+    loadScripts ? `/projects/${projectId}/assets` : null,
     (k: string) => api.get<AssetResponse[]>(k),
     // While a script just uploaded is being read, check every 3 s.
     { refreshInterval: () => (processingRef.current ? 3000 : 0) },
   )
   // Screenplays written in FreeFrame (fork) can be picked too.
   const { data: screenplays, mutate: mutateScreenplays } = useSWR<{ id: string; title: string }[]>(
-    canRequest && projectId ? `/projects/${projectId}/screenplays` : null,
+    loadScripts ? `/projects/${projectId}/screenplays` : null,
     (k: string) => api.get<{ id: string; title: string }[]>(k),
   )
   const scripts = React.useMemo(
@@ -165,7 +175,8 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
     (data?.script_asset_ids?.length ? data.script_asset_ids : data?.script_asset_id ? [data.script_asset_id] : scripts[0] ? [scripts[0].id] : [])
   ).filter((id) => scripts.some((s) => s.id === id))
   const segments = React.useMemo(() => data?.segments ?? [], [data?.segments])
-  const active = segmentAt(segments, playheadTime)
+  // Playback within a line shouldn't re-render its speaker menu or its neighbours.
+  const active = useReviewStore((s) => segmentAt(segments, s.playheadTime))
   const shown = React.useMemo(() => {
     const q = query.trim().toLowerCase()
     return segments
@@ -187,7 +198,16 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
     () => (keyboard ? [] : shown.map((s) => ({ key: String(s.i), start: s.start, end: s.end }))),
     [keyboard, shown],
   )
+  // A distant keyboard target may have no DOM node until it is pinned.
+  const revealTarget = React.useRef<number | null>(null)
+  React.useLayoutEffect(() => {
+    const i = revealTarget.current
+    if (i === null) return
+    revealTarget.current = null
+    revealIn(listRef.current, listRef.current?.querySelector(`[data-seg="${i}"]`))
+  })
   const onLand = React.useCallback((k: string) => {
+    revealTarget.current = Number(k)
     const i = Number(k)
     setRun(false)
     setSelected(new Set([i]))
@@ -226,7 +246,9 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
       setAnchor(next)
       const line = segments[next]
       if (line) seekTo(line.start)
-      revealIn(listRef.current, listRef.current?.querySelector<HTMLElement>(`[data-seg="${next}"]`))
+      const row = listRef.current?.querySelector<HTMLElement>(`[data-seg="${next}"]`)
+      if (row) revealIn(listRef.current, row)
+      else revealTarget.current = next
     }
   })
   React.useEffect(() => {
@@ -242,10 +264,49 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
   const handsOn = useHandsOn(listRef)
   // Follow Playhead (fork), the switch at the foot of every following list.
   const [following] = useFollowPlayhead()
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
     if (query || active < 0 || handsOn() || !following) return
-    revealIn(listRef.current, listRef.current?.querySelector<HTMLElement>(`[data-seg="${active}"]`), { smooth: true })
-  }, [active, query, handsOn, following])
+    const list = listRef.current
+    const row = list?.querySelector<HTMLElement>(`[data-seg="${active}"]`)
+    if (!list || !row) return
+    const bounds = list.getBoundingClientRect()
+    const line = row.getBoundingClientRect()
+    // Hidden panels have no usable target geometry until layout.
+    const far = bounds.height > 0 && (line.top > bounds.bottom + bounds.height / 2 ||
+      line.bottom < bounds.top - bounds.height / 2)
+    if (!far) {
+      revealIn(list, row, { smooth: true })
+      return
+    }
+
+    // Don't animate through hundreds of unmeasured groups. Center the
+    // pinned line before paint, then accommodate newly wrapped neighbours.
+    revealIn(list, row, { block: 'center' })
+    const content = list.firstElementChild
+    if (!content || typeof ResizeObserver === 'undefined') return
+    const watch = new ResizeObserver(() => {
+      if (handsOn() || !list.contains(row)) {
+        watch.disconnect()
+        return
+      }
+      const box = list.getBoundingClientRect()
+      const target = row.getBoundingClientRect()
+      if (target.top < box.top - 1 || target.bottom > box.bottom + 1) {
+        revealIn(list, row, { block: 'center' })
+      }
+    })
+    watch.observe(content)
+    watch.observe(list)
+    // Any manual navigation ends this follow operation, even if the
+    // remaining measurements arrive after the hands-on grace period.
+    const stop = () => watch.disconnect()
+    const events = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const
+    for (const event of events) list.addEventListener(event, stop, { passive: true })
+    return () => {
+      stop()
+      for (const event of events) list.removeEventListener(event, stop)
+    }
+  }, [active, query, speakerFilter, handsOn, following])
 
   async function request(fresh = false) {
     if (fresh && !window.confirm('Start from scratch? Speakers you set, words you corrected, lines you deleted and speakers you removed are forgotten for this file.')) return
@@ -770,7 +831,12 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
         </div>
       )}
       <div ref={listRef} className="ff-dock-room min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain px-2 pb-4">
-        {shown.map((s) => (
+        <TranscriptRows
+          rows={shown}
+          pinned={[active, anchor, litOne, editing, swiped, dragX?.i ?? null]}
+          hasSpeakers={speakers.length > 0}
+        >
+          {(s) => (
           <div
             key={s.i}
             data-seg={s.i}
@@ -914,7 +980,8 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
             )}
             </div>
           </div>
-        ))}
+          )}
+        </TranscriptRows>
         {shown.length === 0 && <p className="text-xs text-text-tertiary text-center py-6">Nothing matches.</p>}
         {!query && <BackToPlayhead listRef={listRef} selector={active >= 0 ? `[data-seg="${active}"]` : null} />}
       </div>
