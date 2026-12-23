@@ -1,4 +1,4 @@
-import { isWebKitOnly } from '@/lib/hls-bandwidth'
+import { stopAhead } from '@/lib/quick-look-seek'
 import { canFollowFrames, cancelFrame, requestFrame, type FrameCb } from '@/lib/video-frames'
 import { frameClock, isPlaylistSrc } from '@/lib/frame-time'
 
@@ -66,11 +66,15 @@ export function playSection(
   let timer: ReturnType<typeof setTimeout> | undefined
   const half = Math.max(4, 500 * f)
   let playing = false
+  // hls.js or a file: the presented frames' times are on the element's clock.
+  const exact = !isPlaylistSrc(v)
+  let stopTimer: ReturnType<typeof setTimeout> | undefined
   const end = () => {
     ended = true
     if (handle !== null) cancelFrame(v, handle)
     handle = null
     clearTimeout(timer)
+    clearTimeout(stopTimer)
     v.removeEventListener('seeked', onSeeked)
     v.removeEventListener('pause', onPause)
     if (stop === end) stop = null
@@ -95,9 +99,10 @@ export function playSection(
     const settle = () => {
       if (Math.abs(v.currentTime - rest) > 1e-6) v.currentTime = rest
     }
-    // Chrome reports a frame just before it's drawn, and a pause made then can
-    // leave the one before on screen: there the seek is made all the same.
-    if (onLast && isWebKitOnly() && frameOf(v.currentTime) === lastFrame) {
+    // Even on the last frame: Chrome reports a frame just before it's drawn,
+    // and a pause made then can leave the one before on screen; Safari can
+    // draw one more after it. Its own player keeps still once paused.
+    if (onLast && !exact && frameOf(v.currentTime) === lastFrame) {
       v.pause()
       return
     }
@@ -160,6 +165,24 @@ export function playSection(
     timer = setTimeout(tick, half)
   }
 
+  // The end by the clock too (as the quick look's): a timer for the moment
+  // itself. The frames presented only say it's near once one comes, and on a
+  // busy computer the next can be the following shot's. The last frame is
+  // then shown by the seek, as long after as was left. A shot of two or three
+  // frames is given more of its time.
+  const ahead = lastFrame > 2 ? stopAhead(f) : 0.75 * f
+  const stopByClock = () => {
+    clearTimeout(stopTimer)
+    if (ended || !exact) return
+    const left = lastStart + f - ahead - v.currentTime
+    if (!v.seeking && !v.paused && left <= 0) {
+      // Well past it: moved there by hand, which the frames see to.
+      if (left > -0.5) finish(false)
+      return
+    }
+    stopTimer = setTimeout(stopByClock, Math.min(250, Math.max(1, (left * 1000) / (v.playbackRate || 1))))
+  }
+
   const go = () => {
     if (ended || playing) return
     playing = true
@@ -174,6 +197,7 @@ export function playSection(
     }
     v.addEventListener('pause', onPause)
     void v.play().catch(() => end())
+    stopByClock()
     lastFrameAt = performance.now()
     if (frames) handle = requestFrame(v, onFrame)
     timer = setTimeout(tick, half)
@@ -199,7 +223,6 @@ export function playSection(
   // one presented while seeking is not. With no new frame once the seek is
   // done (it came before `seeked`, or the picture didn't change), what's on
   // screen decides after the display has refreshed a few times.
-  const exact = !isPlaylistSrc(v)
   let seekDone = false
   let seeked = false // a seek of this section's (or its clicks') finished
   let last: number | null = null
