@@ -154,8 +154,9 @@ export function playSection(
     // pauses a frame (or a skip) before the last and shows the last by a
     // seek inside the shot, so a skip can't present the next shot's first.
     const step = Math.max(1, ...recent)
-    // Playing into the last frame: the clock stops it there.
-    if (rides() && shown <= lastFrame && v.currentTime < lastStart + RIDE * f) {
+    // Playing into the last frame: it stops once that's reported (on screen,
+    // as WebKit reports it) or by the clock, whichever is first.
+    if (rides() && shown < lastFrame && v.currentTime < lastStart + RIDE * f) {
       handle = requestFrame(v, onFrame)
       return
     }
