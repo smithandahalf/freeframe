@@ -8,7 +8,18 @@ import { expect, test, type Page } from '@playwright/test'
 const START = 72
 const MID = (START + 0.5) / 24
 
+/** The clip's segments are 2 KB, too small to measure a connection by (hls.js
+ *  counts at least 50 ms for each, so Auto stayed on the low rung as often as
+ *  not). The rungs say they need less, and it settles on the sharp one. */
+async function lightRungs(page: Page) {
+  await page.route('**/master.m3u8*', async (route) => {
+    const res = await route.fetch()
+    await route.fulfill({ response: res, body: (await res.text()).replace('BANDWIDTH=220000', 'BANDWIDTH=120000').replace('BANDWIDTH=66000', 'BANDWIDTH=40000') })
+  })
+}
+
 async function open(page: Page, sharp: boolean) {
+  await lightRungs(page)
   // A slow connection remembered, so Auto opens on the low rung.
   await page.addInitScript(() => {
     localStorage.setItem('ff-hls-bandwidth', JSON.stringify({ bps: 80_000, at: Date.now() }))
@@ -66,6 +77,7 @@ test('paused on a soft picture: sharpened on the same frame, nothing else shown'
 })
 
 test('Play pressed as it sharpens: it plays straight on', async ({ page }) => {
+  await lightRungs(page)
   for (const ms of [0, 120, 160, 200, 260, 350]) {
     await page.addInitScript(() => {
       localStorage.setItem('ff-hls-bandwidth', JSON.stringify({ bps: 80_000, at: Date.now() }))
