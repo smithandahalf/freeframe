@@ -1,4 +1,4 @@
-import { createServer, type Server } from 'node:http'
+import { createServer, request, type Server } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
@@ -9,8 +9,9 @@ import { expect, test, type Page } from '@playwright/test'
  * decoded. Read off the picture at every refresh of the display.
  *
  * In Safari on a Mac the quick look plays in Safari's own player, which loads
- * outside the page; so the stream comes from a small server here that counts
- * what's asked for.
+ * outside the page; so everything comes through a small server here that
+ * counts what's asked for (the page too: a picture from another address can't
+ * be read back).
  */
 
 type Sample = { n: number; h: number; at: number }
@@ -27,14 +28,20 @@ let server: Server
 let port = 0
 let asked: string[] = []
 
-test.beforeAll(async () => {
+test.beforeAll(async ({}, info) => {
+  const app = new URL(info.project.use.baseURL ?? 'http://localhost:3000')
   const root = path.join(__dirname, 'fixtures')
   server = createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://localhost')
+    if (!url.pathname.startsWith('/harness/ladder/')) {
+      const on = request({ host: app.hostname, port: app.port || 80, path: req.url, method: req.method, headers: { ...req.headers, host: app.host } }, (r) => {
+        res.writeHead(r.statusCode ?? 502, r.headers)
+        r.pipe(res)
+      })
+      on.on('error', () => res.writeHead(502).end())
+      return void req.pipe(on)
+    }
     const name = url.pathname.replace(/^\/harness\//, '')
-    res.setHeader('Access-Control-Allow-Origin', '*')
-    res.setHeader('Access-Control-Allow-Headers', '*')
-    if (req.method === 'OPTIONS' || name.includes('..')) return void res.writeHead(204).end()
     try {
       const body = await readFile(path.join(root, name))
       asked.push(name.replace(/^ladder\/r\d+\//, ''))
@@ -101,7 +108,7 @@ async function open(page: Page, key: Key, a: number, z: number, store: Record<st
     for (const [k, v] of Object.entries({ 'ff:vfx-preview-muted': '1', ...s })) localStorage.setItem(k, v)
   }, store)
   asked = []
-  await page.goto(`/harness/playback?rate=${key}&look=${a}-${z}&from=${port}`)
+  await page.goto(`http://localhost:${port}/harness/playback?rate=${key}&look=${a}-${z}`)
 }
 
 const replay = async (page: Page) => {
