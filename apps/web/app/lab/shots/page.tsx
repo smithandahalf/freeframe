@@ -162,7 +162,7 @@ function Lab() {
       for (const way of how === 'last frames' ? ['ride', 'early'] : ['best', '32', 'auto']) {
         localStorage.setItem(how === 'last frames' ? 'ff-end' : 'ff:quick-look-quality', way)
         const holds: number[][] = [[], [], [], [], []]
-        const outside: number[] = []
+        const outside: string[] = []
         const ends: string[] = []
         const sizes: string[] = []
         let rested = 0
@@ -189,7 +189,7 @@ function Lab() {
             if (play) w.seen.splice(0, Math.max(0, w.seen.findIndex((x) => x.n === 0)))
             const seen = w.seen.filter((x) => x.n > 0)
             seen.forEach((x, k) => {
-              if (x.n < a || x.n >= b) outside.push(x.n - b + 1)
+              if (x.n < a || x.n >= b) outside.push(`frame ${x.n} for ${a}-${b - 1}, play ${play + 1}, ${Math.round(x.at - t0)} ms`)
               const from = b - 1 - x.n
               if (from >= 1 && from <= 5 && seen[k + 1]) holds[from - 1].push(seen[k + 1].at - x.at)
             })

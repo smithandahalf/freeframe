@@ -122,9 +122,16 @@ export function watchPlayback(video: HTMLVideoElement, about: () => { engine: st
   let awaiting = false
   let handle: number | null = null
   let stopped = false
+  // A quick look's frames as they were reported, for how its shot ended.
+  const heard: { at: number; mt: number }[] = []
+  let pausedAt = 0
   const loop: FrameCb = (_n, meta) => {
     if (stopped) return
     w.last = meta.mediaTime
+    if (video.dataset.engine === 'native') {
+      heard.push({ at: performance.now(), mt: meta.mediaTime })
+      if (heard.length > 12) heard.shift()
+    }
     if (w.trace) w.trace.frames.push(presented(meta.mediaTime, w.fps) ?? -1)
     if (awaiting && !video.seeking && asked !== null) {
       awaiting = false
@@ -166,6 +173,15 @@ export function watchPlayback(video: HTMLVideoElement, about: () => { engine: st
     }
   }
   const onPause = () => {
+    pausedAt = performance.now()
+    if (video.dataset.engine === 'native') {
+      // Long enough for the seek after it to land on a feature.
+      setTimeout(() => {
+        if (stopped || !video.paused || !heard.length) return
+        const h = heard.slice(-8)
+        pdiag(`ended    frames reported, ms from the pause (its time): ${h.map((x) => `${Math.round(x.at - pausedAt)} (${x.mt.toFixed(3)})`).join('  ')}  rests at ${f4(video.currentTime)}`)
+      }, 700)
+    }
     const t = video.currentTime
     const r = frameReports(video)
     const through = w.fps ? ((t * w.fps) % 1).toFixed(2) : '?'

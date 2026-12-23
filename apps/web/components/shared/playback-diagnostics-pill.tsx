@@ -42,6 +42,35 @@ function copyText(text: string): boolean {
   return ok
 }
 
+/** How a quick look ends in the Mac app: the new way, or the old early stop, to compare by eye. For the next one opened. */
+function EndSwitch() {
+  const [early, setEarly] = React.useState(() => {
+    try {
+      return window.localStorage.getItem('ff-end') === 'early'
+    } catch {
+      return false
+    }
+  })
+  return (
+    <button
+      type="button"
+      className="hover:underline"
+      title="How a Quick Look ends. Used by the next one you open."
+      onClick={() => {
+        try {
+          if (early) window.localStorage.removeItem('ff-end')
+          else window.localStorage.setItem('ff-end', 'early')
+        } catch {
+          return
+        }
+        setEarly(!early)
+      }}
+    >
+      {early ? 'Shot end: old' : 'Shot end: new'}
+    </button>
+  )
+}
+
 function Pill() {
   const count = React.useSyncExternalStore(subscribePlaybackDiagnostics, playbackDiagnosticsCount, () => 0)
   const [said, setSaid] = React.useState<string | null>(null)
@@ -77,6 +106,7 @@ function Pill() {
       <button type="button" className="text-accent hover:underline" onClick={copy}>
         {said ?? 'Copy'}
       </button>
+      <EndSwitch />
       <button type="button" className="hover:underline" onClick={() => setOpen(!open)}>
         {open ? 'Hide' : 'Show'}
       </button>
