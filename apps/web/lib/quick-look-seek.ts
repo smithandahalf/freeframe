@@ -46,3 +46,9 @@ export function seekOncePaused(video: HTMLVideoElement, t: number): () => void {
   video.pause()
   return () => video.removeEventListener('pause', settle)
 }
+
+/** Seconds before the shot's end that it pauses, by the clock: a frame and a
+ *  half, and never less than a pause takes to hold (a refresh or two, more on
+ *  a busy computer). The last frame is then shown by a seek, which takes about
+ *  as long as was left, so it comes up on time. */
+export const stopAhead = (f: number) => Math.max(0.045, 1.5 * f)

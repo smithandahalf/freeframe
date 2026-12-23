@@ -24,14 +24,8 @@ import { timecode } from '@/lib/cue-sheet'
 import { HoverFrame } from '@/components/editorial/hover-frame'
 import { firstFrame, ownPlayer } from '@/lib/first-frame'
 import { canFollowFrames, cancelFrame, requestFrame } from '@/lib/video-frames'
-import { previewTime, seekOncePaused } from '@/lib/quick-look-seek'
+import { previewTime, seekOncePaused, stopAhead } from '@/lib/quick-look-seek'
 import { zoomStyle, type ZoomOrigin } from '@/lib/zoom-origin'
-
-/** Seconds before the shot's end that it pauses, by the clock: a frame and a
- *  half, and never less than a pause takes to hold (a refresh or two, more on
- *  a busy computer). The last frame is then shown by a seek, which takes about
- *  as long as was left, so it comes up on time. */
-const stopAhead = (f: number) => Math.max(0.045, 1.5 * f)
 
 /** How long the first frame may take before it says so and offers to load again. */
 const GIVE_UP = 15_000
