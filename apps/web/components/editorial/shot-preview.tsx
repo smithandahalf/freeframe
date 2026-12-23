@@ -284,6 +284,9 @@ export function ShotPreview({
   const begin = React.useCallback(() => {
     const v = videoRef.current
     if (!v) return
+    // Opened already, waiting for the film's first bytes: a pause pressed
+    // since still holds.
+    if (!opening.current) thenPlay.current = true
     interrupt()
     cover(true)
     lastFrameRef.current = performance.now()
@@ -297,7 +300,6 @@ export function ShotPreview({
     steps.current = { prev: null, recent: [] }
     starting.current = true
     opening.current = true
-    thenPlay.current = true
     reported.current = null
     v.currentTime = target
     // Safari's engine (the Mac app) can drop that first seek: the stream
@@ -413,7 +415,10 @@ export function ShotPreview({
       cancelStart.current = () => {}
     }
   }, [videoRef, cover, interrupt])
-  const replay = begin
+  const replay = () => {
+    thenPlay.current = true
+    begin()
+  }
   React.useEffect(() => {
     beginRef.current = begin
   })
@@ -422,6 +427,8 @@ export function ShotPreview({
     const v = videoRef.current
     if (!v || !videoEl || !src) return
     openedAt.current = performance.now()
+    opening.current = true
+    thenPlay.current = true
     cover(true)
     if (v.readyState >= 1) begin()
     else v.addEventListener('loadedmetadata', begin, { once: true })
@@ -519,6 +526,7 @@ export function ShotPreview({
       cancelAnimationFrame(raf)
       if (frameAccurate) (v as HTMLVideoElement & { cancelVideoFrameCallback: (h: number) => void }).cancelVideoFrameCallback(vfc)
       interrupt()
+      opening.current = false
       v.removeEventListener('loadedmetadata', begin)
     }
   }, [videoRef, videoEl, src, shot.key, begin, cover, interrupt])
