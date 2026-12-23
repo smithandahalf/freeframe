@@ -85,7 +85,8 @@ export const MarkPlayer = React.forwardRef<
   const [dur, setDur] = React.useState(0)
   // While it loads: the place it's about to open on, not the head of the film.
   const place = useRememberedSeconds(restore ? placeKey : null)
-  const now = dur > 0 || place === null ? at0 : place
+  const [loaded, setLoaded] = React.useState(false)
+  const now = loaded || place === null ? at0 : place
   const [paused, setPaused] = React.useState(true)
   const [hover, setHover] = React.useState<{ t: number; pct: number } | null>(null)
   const drag = React.useRef<{ from: number; marking: boolean; wasPlaying: boolean } | null>(null)
@@ -108,22 +109,25 @@ export const MarkPlayer = React.forwardRef<
       setNow(v.currentTime)
       latestOnTime.current?.(v.currentTime)
     }
-    const meta = () => {
-      setDur(Number.isFinite(v.duration) ? v.duration : 0)
-      setNow(v.currentTime) // already put on its place (usePlayheadMemory)
+    const meta = () => setDur(Number.isFinite(v.duration) ? v.duration : 0)
+    // Already put on its place (usePlayheadMemory). The duration comes first.
+    const opened = () => {
+      meta()
+      setNow(v.currentTime)
+      setLoaded(true)
     }
     const play = () => setPaused(false)
     const pause = () => setPaused(true)
     v.addEventListener('timeupdate', tick)
     v.addEventListener('seeked', tick)
-    v.addEventListener('loadedmetadata', meta)
+    v.addEventListener('loadedmetadata', opened)
     v.addEventListener('durationchange', meta)
     v.addEventListener('play', play)
     v.addEventListener('pause', pause)
     return () => {
       v.removeEventListener('timeupdate', tick)
       v.removeEventListener('seeked', tick)
-      v.removeEventListener('loadedmetadata', meta)
+      v.removeEventListener('loadedmetadata', opened)
       v.removeEventListener('durationchange', meta)
       v.removeEventListener('play', play)
       v.removeEventListener('pause', pause)
