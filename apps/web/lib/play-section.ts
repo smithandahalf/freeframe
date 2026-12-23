@@ -1,3 +1,4 @@
+import { isWebKitOnly } from '@/lib/hls-bandwidth'
 import { canFollowFrames, cancelFrame, requestFrame, type FrameCb } from '@/lib/video-frames'
 import { frameClock, isPlaylistSrc } from '@/lib/frame-time'
 
@@ -94,7 +95,9 @@ export function playSection(
     const settle = () => {
       if (Math.abs(v.currentTime - rest) > 1e-6) v.currentTime = rest
     }
-    if (onLast && frameOf(v.currentTime) === lastFrame) {
+    // Chrome reports a frame just before it's drawn, and a pause made then can
+    // leave the one before on screen: there the seek is made all the same.
+    if (onLast && isWebKitOnly() && frameOf(v.currentTime) === lastFrame) {
       v.pause()
       return
     }
