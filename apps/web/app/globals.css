@@ -465,3 +465,76 @@ textarea:focus-visible {
     display: none;
   }
 }
+
+/* The player can give up height before a table loses its usable rows.
+   Controls remain in normal flow, with only the rows scrolling. */
+@media screen {
+  .ff-work-table > :not(.ff-monitor, .ff-work-scroll) { flex-shrink: 0; }
+  .ff-work-context, .ff-work-filters {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 14px;
+    min-width: 0;
+  }
+  .ff-work-context:empty, .ff-work-filters:empty { display: none; }
+  .ff-work-filters > * { margin-top: 0; max-width: 100%; }
+  .ff-work-context > * { min-width: 0; }
+  .ff-work-actions h1 { font-size: 1rem; }
+  .ff-work-actions > * { max-width: 100%; }
+  .ff-work-table .ff-monitor {
+    flex: 0 1 auto;
+    min-height: 175px;
+    display: flex;
+    flex-direction: column;
+  }
+  .ff-monitor > [data-workspace-slot],
+  .ff-monitor [data-workspace-picture],
+  .ff-monitor [data-workspace-picture] > div {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    flex: 1 1 auto;
+  }
+  .ff-monitor [data-stage] { flex: 1 1 auto; min-height: 92px; }
+  .ff-monitor [data-stage] ~ *, .ff-monitor > :last-child { flex-shrink: 0; }
+  .ff-work-scroll {
+    min-height: clamp(180px, 32dvh, 370px);
+    scroll-padding-top: 42px;
+    scroll-padding-bottom: 48px;
+    scrollbar-gutter: stable;
+  }
+  .ff-work-scroll thead { background: var(--bg-secondary); }
+  .ff-work-scroll tr:is([data-cue-row],[data-shot-row]) > td:first-child,
+  .ff-cue-sheet .ff-work-scroll thead th:first-child {
+    position: sticky;
+    left: 0;
+    z-index: 2;
+    background: var(--bg-primary);
+    border-right: 1px solid var(--border);
+  }
+  .ff-cue-sheet .ff-work-scroll thead th:first-child { background: var(--bg-secondary); }
+  .ff-work-scroll tr:is([data-cue-row],[data-shot-row]):hover > td:first-child { background: var(--bg-hover); }
+  .ff-work-scroll tr[data-current] > td:first-child { background: var(--accent-muted) !important; }
+  .ff-work-scroll tr[data-current] { background: var(--accent-muted); }
+  .ff-work-scroll tr[data-cue-row] > td, .ff-work-scroll tr[data-shot-row] > td {
+    padding-block: 5px;
+  }
+}
+@media screen and (max-height: 830px) {
+  .ff-monitor [data-stage]:not([style]) { max-height: 26dvh; }
+  .ff-work-context { gap: 3px 10px; }
+  .ff-work-actions { margin-bottom: 2px; }
+}
+@media screen and (min-width: 860px) {
+  .ff-work-split { flex-direction: row; }
+  .ff-work-split > :first-child { min-width: 0; flex: 1 1 0%; }
+  .ff-work-split > :last-child { flex: 0 0 clamp(370px, 36%, 590px); min-height: 0; }
+  .ff-opt-split > :last-child { flex-basis: clamp(406px, 39%, 640px); }
+  .ff-work-split .ff-dock-room { min-height: 0; }
+}
+@media screen and (max-width: 859px) {
+  .ff-work-split { flex: 1 0 auto; }
+  .ff-work-split > :last-child { min-height: 42dvh; }
+  .ff-work-split .ff-dock-room { min-height: 14rem; }
+}

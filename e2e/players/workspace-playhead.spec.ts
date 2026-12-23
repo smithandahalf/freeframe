@@ -8,8 +8,8 @@ test('same paused picture across live tracker controls and Review handoff', asyn
   await serveApi(page,w)
   page.on('pageerror',e=>console.log('Workspace error',e.message))
   await page.goto((process.env.WORKSPACE_PREFIX ?? '') + review('?version=v3'))
-  await page.getByRole('button',{name:'Tools'}).click()
-  await page.getByRole('menuitem',{name:/^VFX/}).click()
+  await expect(page.locator('[data-tab="review"]')).toHaveAttribute('aria-current','page')
+  await page.locator('button[data-tab="vfx"]').click()
   const selector='[data-workspace-picture] [data-stage] video'
   const picture=page.locator(selector)
   await page.waitForFunction(s=>(document.querySelector<HTMLVideoElement>(s)?.readyState ?? 0)>=2,selector)
@@ -19,8 +19,7 @@ test('same paused picture across live tracker controls and Review handoff', asyn
   for(const tab of ['cue-sheet','sync','opticals','adr','continuity','transcript','vfx']) {
     const before=await picture.elementHandle()
     const oldSlot=await before.evaluateHandle(v=>v.closest('[data-workspace-slot]'))
-    if(tab==='opticals') await page.getByRole('tab',{name:'Opticals'}).click()
-    else await page.locator('[data-tab="'+tab+'"]').click()
+    await page.locator('a[data-tab="'+tab+'"]').click()
     await page.waitForFunction(s=> !s?.isConnected,oldSlot,{timeout:12000})
     await expect(picture).toHaveCount(1)
     await expect.poll(()=>picture.evaluate((v: HTMLVideoElement)=>[('workspaceOriginal' in v),v.paused,Math.round(v.currentTime*10),v.readyState>=2])).toEqual([true,true,23,true])
@@ -31,6 +30,54 @@ test('same paused picture across live tracker controls and Review handoff', asyn
   }
   await page.getByTestId('back-to-review').click()
   await expect(page.locator('[data-review-media] video')).toBeAttached()
+  await expect(page).toHaveURL(/\/assets\/[^/?]+\?version=v3$/)
+  if (process.env.WORKSPACE_PREFIX) expect(new URL(page.url()).pathname).toMatch(/^\/workspace-preview\//)
   await expect(page.locator('[data-workspace-picture]')).toHaveCount(0)
   expect(w.writes.filter(x=>/set-current|edit-history/.test(x))).toEqual([])
+})
+
+test('full width tracker actions and scrollable lists on short and wide windows', async ({page},info) => {
+  test.setTimeout(150000)
+  const w = makeWorld()
+  await serveApi(page,w)
+  await page.goto((process.env.WORKSPACE_PREFIX ?? '') + review('?version=v3'))
+  const nav=page.getByRole('navigation',{name:'Tools for this cut'})
+  await expect(nav.locator('[data-tab]')).toHaveCount(10)
+  await expect(nav.locator('[data-tab]').first()).toHaveText('Review')
+  const sizes=[[1440,900],[1280,800],[900,700],[1920,1080]]
+  const screenshot=async(name:string)=>{
+    if(process.env.WORKSPACE_PREFIX) await page.screenshot({path:'workspace-screens/'+info.project.name+'-'+name+'.jpg',quality:80})
+  }
+  await page.setViewportSize({width:1440,height:900})
+  await expect(page.locator('[data-review-media] video')).toBeAttached()
+  await screenshot('review')
+  for(const tab of ['vfx','cue-sheet','adr','continuity','sync','opticals','transcript']) {
+    await nav.locator('button[data-tab="'+tab+'"],a[data-tab="'+tab+'"]').click()
+    await expect(nav.locator('[aria-current="page"]')).toHaveAttribute('data-tab',tab)
+    const selector:Record<string,string>={vfx:'[data-shot-row]', 'cue-sheet':'[data-cue-row]',adr:'[data-adr-row]',continuity:'.ff-work-scroll',sync:'[data-cut-row]',opticals:'[data-optical-row]',transcript:'[data-seg]'}
+    await expect(page.locator(selector[tab]).first()).toBeVisible()
+    const table=['vfx','cue-sheet','adr','continuity'].includes(tab)
+    for(const [width,height] of sizes){
+      await page.setViewportSize({width,height})
+      await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))))
+      const metrics = await page.evaluate(table=>{
+        const panel=document.querySelector<HTMLElement>(table?'.ff-work-scroll':'.ff-work-split .ff-dock-room')!
+        const actions=document.querySelector<HTMLElement>('.ff-work-actions')
+        const stage=document.querySelector<HTMLElement>('[data-workspace-picture] [data-stage]')!
+        const box=panel.getBoundingClientRect()
+        const first=panel.querySelector('tbody tr,[data-cut-row],[data-optical-row],[data-seg]')
+        return {top:Math.round(box.top),bottom:Math.round(box.bottom), list:Math.round(box.height), picture:Math.round(stage.getBoundingClientRect().height),
+          row:first?.clientHeight, controls:actions?.clientWidth, overflow:actions?actions.scrollWidth-actions.clientWidth:0,
+          width:panel.clientWidth, full:panel.scrollWidth, page:document.documentElement.scrollWidth}
+      },table)
+      console.log('FIT',info.project.name,tab,width,JSON.stringify(metrics))
+      await screenshot(tab+'-'+width)
+      expect.soft(metrics.overflow).toBeLessThanOrEqual(2)
+      if(metrics.controls) expect.soft(metrics.controls).toBeGreaterThan(width*0.7)
+      expect.soft(metrics.list).toBeGreaterThan(150)
+      expect.soft(metrics.picture).toBeGreaterThan(85)
+      expect.soft(metrics.bottom).toBeLessThanOrEqual(height+2)
+      expect.soft(metrics.page).toBeLessThanOrEqual(width+1)
+    }
+  }
 })

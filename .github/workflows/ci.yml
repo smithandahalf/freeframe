@@ -819,6 +819,14 @@ jobs:
           pnpm exec playwright install --with-deps webkit chromium
           WORKSPACE_PREFIX=/workspace-preview pnpm exec playwright test -c playwright.players.config.ts workspace-playhead.spec.ts transcript-playhead.spec.ts --retries=0
 
+      - name: Keep generated workspace screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: workspace-screens
+          path: e2e/workspace-screens
+          retention-days: 3
+
       - name: Keep the traces
         if: failure()
         uses: actions/upload-artifact@v4

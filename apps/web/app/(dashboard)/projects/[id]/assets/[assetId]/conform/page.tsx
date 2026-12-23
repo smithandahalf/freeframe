@@ -90,12 +90,12 @@ export default function ConformPage({ params }: { params: Promise<{ id: string; 
   const [error, setError] = React.useState<string | null>(null)
 
   return (
-    <div className="mx-auto max-w-6xl px-4 py-6">
+    <div className="w-full px-4 py-3">
         <TrackerPicture player={monitor} assetId={assetId} versionId={shown ? shown.version_id ?? undefined : asset?.latest_version?.id}
           fps={rate} tc={t => timecode(base + Math.floor(t * rate), rate)}
           picked={null} ranges={spans}
           onPick={id => { monitor.current?.video()?.pause(); monitor.current?.seek(spans[Number(id)].t_in + 0.5 / rate) }}>
-      <div className="mb-5 flex flex-wrap items-center gap-3">
+      <div className="mb-2 flex flex-wrap items-center gap-3">
         <ScanEye className="h-5 w-5 text-text-tertiary" />
         <div className="min-w-0 flex-1">
           <h1 className="text-lg font-semibold text-text-primary">Conform check</h1>

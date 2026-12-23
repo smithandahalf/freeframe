@@ -17,10 +17,9 @@ import { shotAt, shotsTouched } from '@/lib/shot-at'
 import { WorkspaceLoading } from '@/components/editorial/workspace-loading'
 import { CutPicker, OlderCutBanner } from '@/components/editorial/cut-history'
 import * as React from 'react'
-import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import useSWR from 'swr'
-import { ArrowLeft, Download, KeyRound, Maximize2, Share2 } from 'lucide-react'
+import { Download, KeyRound, Maximize2, Share2 } from 'lucide-react'
 import { InfoTip } from '@/components/ui/info-tip'
 import { ToolbarMenu } from '@/components/editorial/tracker-toolbar'
 import { api } from '@/lib/api'
@@ -51,7 +50,7 @@ function csvCell(v: string | number) {
   return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
 }
 
-export function OpticalsView({ projectId, assetId, switcher }: { projectId: string; assetId: string; switcher: React.ReactNode }) {
+export function OpticalsView({ projectId, assetId }: { projectId: string; assetId: string }) {
   const { user, isSuperAdmin } = useAuthStore()
   const { data: asset } = useSWR<AssetInfo>(`/assets/${assetId}`, (k: string) => api.get<AssetInfo>(k))
   const { data: members } = useSWR<Member[]>(`/projects/${projectId}/members`, (k: string) => api.get<Member[]>(k))
@@ -244,13 +243,10 @@ export function OpticalsView({ projectId, assetId, switcher }: { projectId: stri
   const noOpticalsYet = !!imp && !imp.opticals
   return (
     <div className="absolute inset-0 flex flex-col bg-bg-primary">
-      <div className="mx-auto flex min-h-0 w-full max-w-[1700px] flex-1 flex-col px-3 py-4 sm:px-6 max-lg:overflow-y-auto">
+      <div className="mx-auto flex min-h-0 w-full flex-1 flex-col px-3 py-2 sm:px-4 overflow-y-auto">
         <div className="shrink-0">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-            <Link href={`/projects/${projectId}/assets/${assetId}`} className="inline-flex items-center gap-1 text-xs text-text-tertiary hover:text-text-primary">
-              <ArrowLeft className="h-3.5 w-3.5" /> Back to the cut
-            </Link>
-            {switcher}
+              <h1 className="text-lg font-semibold text-text-primary">Opticals</h1>
             <CutBadge
               projectId={projectId}
               assetId={assetId}
@@ -297,7 +293,7 @@ export function OpticalsView({ projectId, assetId, switcher }: { projectId: stri
 
         {!imp && isLoading && <WorkspaceLoading layout="player" />}
         {imp && (
-          <div className="mt-3 flex min-h-0 flex-1 flex-col gap-3 lg:flex-row">
+          <div className="ff-work-split ff-opt-split mt-2 flex min-h-0 flex-1 flex-col gap-3 lg:flex-row">
             <div className="min-w-0 lg:flex-1">
               <MarkPlayer
                 ref={playerRef}
@@ -462,7 +458,7 @@ export function OpticalsView({ projectId, assetId, switcher }: { projectId: stri
                       className={cn(
                         'flex w-full cursor-pointer select-none items-start gap-3 border-b border-border px-3 py-1.5 text-left text-sm outline-none last:border-b-0 focus:outline-none focus-visible:outline-none',
                         current === i ? 'bg-accent-muted' : 'hover:bg-bg-hover',
-                        live.includes(i) && 'shadow-[inset_2px_0_0_var(--accent)]',
+                        live.includes(i) && 'bg-accent-muted',
                       )}
                     >
                       <span className="mt-0.5 w-8 shrink-0 text-right text-xs text-text-tertiary">{i + 1}</span>

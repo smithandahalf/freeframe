@@ -182,8 +182,8 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
 
   if (!scriptView) {
     return (
-      <div className="absolute inset-0 flex flex-col bg-bg-primary print:static print:block">
-        <div className="mx-auto flex min-h-0 w-full max-w-[1700px] flex-1 flex-col px-4 py-5 sm:px-6 print:block">
+      <div className="absolute inset-0 flex flex-col overflow-y-auto bg-bg-primary print:static print:block">
+        <div className="mx-auto flex min-h-0 w-full  flex-1 flex-col px-4 py-5 sm:px-4 print:block">
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="text-lg font-semibold text-text-primary print:text-black">Continuity</h1>
             <div className="flex-1" />
@@ -205,8 +205,8 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
   }
 
   return (
-    <div className="absolute inset-0 flex flex-col bg-bg-primary print:static print:block">
-      <div className="mx-auto flex min-h-0 w-full max-w-[1500px] flex-1 flex-col px-4 py-5 sm:px-6 print:block">
+    <div className="absolute inset-0 flex flex-col overflow-y-auto bg-bg-primary print:static print:block">
+      <div className="mx-auto flex min-h-0 w-full  flex-1 flex-col px-4 py-5 sm:px-4 print:block">
         <TrackerPicture player={monitor} assetId={assetId} versionId={doc?.version_id ?? undefined}
           paused={!!look} fps={rate} picked={null}
           tc={(t) => timecode((doc?.import?.start_frame ?? 0) + Math.floor(t * rate), rate)}

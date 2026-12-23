@@ -1,6 +1,8 @@
 'use client'
 
 import * as React from 'react'
+import { usePathname } from 'next/navigation'
+import { StageGrip, useStageHeight } from '@/lib/stage-height'
 import { createPortal } from 'react-dom'
 import { MarkPlayer, type MarkPlayerHandle } from './mark-player'
 
@@ -82,22 +84,26 @@ export const WorkspacePlayer = React.forwardRef<MarkPlayerHandle, Props>(functio
 })
 
 export function TrackerPicture({ children, player, paused, ...props }: Omit<Props, 'marks' | 'onMarks' | 'noMarks'> & {
-  children: React.ReactNode
+  children?: React.ReactNode
   player: React.RefObject<MarkPlayerHandle | null>
   paused?: boolean
 }) {
   React.useEffect(() => {
     if (paused) player.current?.video()?.pause()
   }, [paused, player])
+  const name = usePathname().split('/').pop()
+  const [height, resize] = useStageHeight('preview-' + name)
+  const stage = React.useRef<HTMLDivElement>(null)
   return (
-    <div className="flex max-h-[48dvh] shrink-0 gap-4 max-lg:flex-col max-lg:overflow-auto print:block print:max-h-none">
+    <>
+      {children}
       {props.versionId && (
-        <div className="w-[40%] min-w-[360px] shrink-0 self-start max-lg:w-full max-lg:min-w-0 print:hidden">
+        <div ref={stage} className="ff-monitor mt-2 min-w-0 print:hidden">
           <WorkspacePlayer {...props} ref={player} noMarks marks={{ in: null, out: null }}
-            onMarks={() => {}} maxHeight="max-h-[min(32dvh,320px)]" />
+            onMarks={() => {}} stageHeight={height} maxHeight="max-h-[31dvh]" />
+          <StageGrip target={() => stage.current?.querySelector('[data-stage]')} onChange={resize} />
         </div>
       )}
-      <div className="min-w-0 flex-1 overflow-auto overscroll-contain max-lg:flex-none print:overflow-visible">{children}</div>
-    </div>
+    </>
   )
 }

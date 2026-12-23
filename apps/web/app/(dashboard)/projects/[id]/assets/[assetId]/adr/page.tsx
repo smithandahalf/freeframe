@@ -204,9 +204,9 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
   const sel = 'w-full rounded-md border border-transparent bg-transparent px-1.5 py-1 text-sm text-text-primary outline-none hover:border-border focus:border-border'
 
   return (
-    <div className="ff-dock-room absolute inset-0 overflow-auto bg-bg-primary">
-      <div className="mx-auto max-w-[1500px] px-4 py-4 sm:px-6">
-        <div className="mb-3 flex flex-wrap items-center gap-2">
+    <div className="absolute inset-0 overflow-auto bg-bg-primary">
+      <div className="ff-work-table flex h-full flex-col px-4 py-2">
+        <div className="mb-2 flex shrink-0 flex-wrap items-center gap-2">
           <h1 className="inline-flex items-center gap-2 text-base font-semibold text-text-primary">
             <Mic className="h-4 w-4 text-text-tertiary" /> ADR list
           </h1>
@@ -232,7 +232,7 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
             )}
           </div>
         )}
-        <div ref={stageRef}>
+        <div ref={stageRef} className="ff-monitor">
         <MarkPlayer
           ref={player}
           onTime={(t) => followLinesRef.current(t)}
@@ -279,9 +279,9 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
         <datalist id="adr-characters">{(list?.characters ?? []).map((c) => <option key={c} value={c} />)}</datalist>
         <datalist id="adr-actors">{(list?.actors ?? []).map((c) => <option key={c} value={c} />)}</datalist>
 
-        <div className="mt-4 overflow-x-auto rounded-xl border border-border">
+        <div className="ff-work-scroll ff-dock-room mt-2 flex-1 overflow-auto rounded-lg border border-border">
           <table className="w-full min-w-[1200px] border-collapse text-left">
-            <thead className="bg-bg-secondary text-[11px] uppercase tracking-wide text-text-tertiary">
+            <thead className="sticky top-0 z-10 bg-bg-secondary text-[11px] uppercase tracking-wide text-text-tertiary">
               <tr>
                 <th className="w-[8.5rem] px-2 py-2" />
                 {adrCols.map((k) => ({
@@ -333,8 +333,7 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
                     }}
                     className={cn(
                       'border-t border-border align-top hover:bg-white/[0.04]',
-                      picked === x.id && 'bg-white/[0.07] shadow-[inset_2px_0_0_var(--accent,#6366f1)] hover:bg-white/[0.07]',
-                      picked !== x.id && liveLines.split(' ').includes(x.id) && 'shadow-[inset_2px_0_0_var(--accent)]',
+                      (picked === x.id || liveLines.split(' ').includes(x.id)) && 'bg-[var(--accent-muted)] hover:bg-[var(--accent-muted)]',
                       x.status === 'omit' && 'text-text-tertiary',
                     )}
                   >

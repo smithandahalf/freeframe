@@ -23,6 +23,7 @@ import { TranscriptPanel, CaptionsOverlay } from '@/components/review/transcript
 import { PanelNavProvider, type PanelNav } from '@/components/review/panel-nav'
 import { EDITORIAL_TABS, reviewArrow } from '@/lib/review-keys'
 import type { ToolContext } from '@/lib/review-tools'
+import { ToolTabs } from '@/components/editorial/tool-tabs'
 import { ReviewToolsProvider, ToolsMenu, useReviewToolsValue, useToolLists } from '@/components/review/tools-menu'
 import { AssetFieldsEditor } from '@/components/projects/asset-fields-editor'
 import { SeenBy } from '@/components/review/seen-by'
@@ -1128,6 +1129,9 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
       className="absolute inset-0 flex flex-col overflow-hidden"
       style={cornerClear ? ({ '--ff-corner-w': `${cornerClear}px` } as CSSProperties) : undefined}
     >
+      {reviewTools && toolCtx?.assetType === 'video' && !compareOpen && (
+        <ToolTabs projectId={projectId} assetId={asset.id} review={reviewTools} />
+      )}
       {/* ─── Top bar (Frame.io style) ──────────────────────────────────── */}
       <div className="flex items-center justify-between border-b border-border px-3 h-12 bg-bg-secondary shrink-0">
         {/* Left: back, name, version. The name is the first thing the bar
@@ -1264,7 +1268,7 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
             }}
           />
           {verdictControls}
-          {reviewTools && <ToolsMenu tools={reviewTools} />}
+          {reviewTools && (toolCtx?.assetType !== 'video' || compareOpen) && <ToolsMenu tools={reviewTools} />}
           {asset && canCompare(asset.asset_type, versions) && (
             // Quiet, no outline (fork); into More when the bar is narrow.
             <button

@@ -13,7 +13,7 @@ import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { useKeepReview } from '@/components/editorial/keep-review'
 import useSWR from 'swr'
-import { ArrowLeft, Share2 } from 'lucide-react'
+import { Share2 } from 'lucide-react'
 import { ToolbarMenu } from '@/components/editorial/tracker-toolbar'
 import { api } from '@/lib/api'
 import { effectiveProjectRole } from '@/lib/project-role'
@@ -88,11 +88,8 @@ export default function TranscriptPage({ params }: { params: Promise<{ id: strin
 
   return (
     <div className="absolute inset-0 flex flex-col bg-bg-primary">
-      <div className="mx-auto flex min-h-0 w-full max-w-[1700px] flex-1 flex-col px-3 py-4 sm:px-6 max-lg:overflow-y-auto">
+      <div className="mx-auto flex min-h-0 w-full flex-1 flex-col px-3 py-2 sm:px-4 overflow-y-auto">
         <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1">
-          <Link href={`/projects/${projectId}/assets/${assetId}`} className="inline-flex items-center gap-1 text-xs text-text-tertiary hover:text-text-primary">
-            <ArrowLeft className="h-3.5 w-3.5" /> Back to the cut
-          </Link>
           <h1 className="text-lg font-semibold text-text-primary">Transcript</h1>
           <CutBadge
             projectId={projectId}
@@ -121,7 +118,7 @@ export default function TranscriptPage({ params }: { params: Promise<{ id: strin
             </Link>
           </div>
         )}
-        <div className="mt-3 flex min-h-0 flex-1 flex-col gap-3 lg:flex-row">
+        <div className="ff-work-split ff-trans-split mt-2 flex min-h-0 flex-1 flex-col gap-3 lg:flex-row">
           <div className="min-w-0 lg:flex-1">
             <MarkPlayer
               ref={player}

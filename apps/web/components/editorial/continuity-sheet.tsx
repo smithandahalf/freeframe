@@ -345,7 +345,7 @@ export function ContinuitySheet({
   const total = sheet.duration || (timeOrder.length ? timeOrder[timeOrder.length - 1].end : 0)
 
   return (
-    <div className="mt-3 flex min-h-0 flex-1 flex-col">
+    <div className="ff-work-table mt-2 flex min-h-0 flex-1 flex-col">
       {/* What it's made from, and what Claude is doing. */}
       <div className="flex flex-wrap items-center gap-2 print:hidden">
         <p className="min-w-0 flex-1 text-xs text-text-tertiary">
@@ -404,7 +404,7 @@ export function ContinuitySheet({
 
       {/* The cut, playing on top (fork): each row's stretch marked on its bar. */}
       {sheet.version_id && (
-        <div ref={stageRef} className="mt-3 shrink-0 print:hidden">
+        <div ref={stageRef} className="ff-monitor mt-2 print:hidden">
           <MarkPlayer
             ref={playerRef}
             onTime={(t) => followSceneRef.current(t)}
@@ -464,7 +464,7 @@ export function ContinuitySheet({
       )}
 
       {rows.length > 0 && (
-        <div ref={sceneListRef} className="ff-dock-room mt-3 min-h-0 flex-1 overflow-auto overscroll-contain rounded-lg border border-border max-lg:min-h-[70dvh] print:overflow-visible">
+        <div ref={sceneListRef} className="ff-dock-room ff-work-scroll mt-2 flex-1 overflow-auto overscroll-contain rounded-lg border border-border print:overflow-visible">
           <table className="w-full min-w-[1250px] border-collapse text-sm">
             <thead className="sticky top-0 z-10 bg-bg-secondary text-left text-[11px] uppercase tracking-wide text-text-tertiary">
               <tr>
@@ -522,7 +522,7 @@ export function ContinuitySheet({
                         if (dragId) reorder(dragId, r.id)
                         setDragId(null)
                       }}
-                      className={cn('cursor-default border-t border-border align-top', picked.includes(r.id) ? 'bg-accent-muted' : 'hover:bg-bg-hover', dragId === r.id && 'opacity-50', liveScene === r.id && 'shadow-[inset_2px_0_0_var(--accent)]')}
+                      className={cn('cursor-default border-t border-border align-top', picked.includes(r.id) ? 'bg-accent-muted' : 'hover:bg-bg-hover', dragId === r.id && 'opacity-50', liveScene === r.id && 'bg-accent-muted')}
                     >
                       <td className="px-1 py-2 print:hidden">
                         {canEdit && (

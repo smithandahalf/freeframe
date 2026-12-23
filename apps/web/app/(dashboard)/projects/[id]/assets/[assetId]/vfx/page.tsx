@@ -534,7 +534,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
   }
 
   return (
-    <div className="ff-cue-sheet absolute inset-0 flex flex-col bg-bg-primary print:static print:block">
+    <div className="ff-cue-sheet absolute inset-0 flex flex-col overflow-y-auto bg-bg-primary print:static print:block">
       <PullsDialog open={pullsOpen} onOpenChange={setPullsOpen} assetId={assetId} shots={list?.shots ?? []} />
       <VfxDeliveries
         projectId={projectId}
@@ -548,24 +548,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
         canEdit={canEdit}
         onShotStatus={() => void mutate()}
       />
-      <div className="mx-auto flex min-h-0 w-full max-w-[1600px] flex-1 flex-col px-3 py-3 sm:px-6 sm:py-5 print:block">
-        <TrackerPicture player={monitor} assetId={mediaAsset} versionId={imp ? mediaVersion : undefined}
-          paused={preview !== null || reviewing !== null} fps={sourceBase?.fps || fps}
-          tc={(t) => imp ? timecode(recordFrameAt(t, imp, sourceBase, playOffset), fps) : ''}
-          picked={picked}
-          ranges={imp ? shots.map(r => ({
-            id: r.key, label: r.shot_id,
-            t_in: frameToSeconds(r.record_in + playOffset, imp, sourceBase),
-            t_out: frameToSeconds(r.record_out + playOffset, imp, sourceBase),
-          })) : []}
-          onPick={(id) => {
-            const index = shots.findIndex(r => r.key === id)
-            if (index < 0) return
-            keepPlayhead()
-            setPicked(id)
-            playTo(shots[index])
-            playListRef.current?.querySelector('[data-shot-row="' + index + '"]')?.scrollIntoView({ block: 'nearest' })
-          }}>
+      <div className="ff-work-table flex h-full min-h-0 w-full flex-col px-3 py-2 sm:px-4 print:block">
         <TrackerToolbar
           title="VFX shots"
           cut={<CutPicker projectId={projectId} assetId={assetId} page="vfx" selected={cutId} canEdit={role === 'owner' || role === 'editor'} />}
@@ -621,8 +604,9 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
         </TrackerToolbar>
         <h1 className="hidden text-lg font-semibold text-black print:block">VFX shots</h1>
 
+        <div className="ff-work-context">
         <CutBadge
-          className="mt-1.5"
+          className="min-w-0 max-w-full"
           projectId={projectId}
           assetId={assetId}
           name={cutId ? list?.cut?.version_name || list?.cut?.asset_name || asset?.name : asset?.name}
@@ -631,11 +615,11 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
           older={!!cutId}
           from={`/projects/${projectId}/assets/${assetId}/vfx${cutId ? `?cut=${cutId}` : ''}`}
         />
-        <p className="mt-1 text-sm text-text-tertiary">
+        <p className="text-xs text-text-tertiary">
           {imp && `${visibleShots.length} shot${visibleShots.length === 1 ? '' : 's'} · ${defaultHandles}-frame handles`}
         </p>
         {imp && (
-          <div className="mt-1 flex flex-wrap items-center">
+          <div className="flex flex-wrap items-center">
             <PictureSync
               // Found on the worker as soon as the AAF is matched with its video.
               key={mediaVersion ?? 'newest'}
@@ -660,14 +644,10 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
         {imp && !cutId && (
           <PreviewProgress assetId={assetId} />
         )}
+        </div>
         {error && <p className="mt-3 text-sm text-status-error print:hidden">{error}</p>}
         {cutId && list?.cut && <OlderCutBanner cut={list.cut} currentHref={`/projects/${projectId}/assets/${assetId}/vfx`} canEdit={role === 'owner' || role === 'editor'} />}
         {!cutId && <NewerVideoBanner imp={list?.import} />}
-        {imp && <ComparePicker projectId={projectId} compare={list?.compare} canEdit={role === 'owner' || role === 'editor'} />}
-        {imp && (
-          <ChangesSummary changes={changes} fps={fps} noun={['shot', 'shots']} filter={changeFilter} onFilter={setChangeFilter} listHref={`/projects/${projectId}/assets/${assetId}/changes`} />
-        )}
-
         {!imp && isLoading && <WorkspaceLoading layout="table" />}
         {!imp && !isLoading && (
           <div className="mt-10 rounded-xl border border-dashed border-border p-10 text-center text-sm text-text-tertiary">
@@ -676,8 +656,31 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
           </div>
         )}
 
+        <TrackerPicture player={monitor} assetId={mediaAsset} versionId={imp ? mediaVersion : undefined}
+          paused={preview !== null || reviewing !== null} fps={sourceBase?.fps || fps}
+          tc={(t) => imp ? timecode(recordFrameAt(t, imp, sourceBase, playOffset), fps) : ''}
+          picked={picked}
+          ranges={imp ? shots.map(r => ({
+            id: r.key, label: r.shot_id,
+            t_in: frameToSeconds(r.record_in + playOffset, imp, sourceBase),
+            t_out: frameToSeconds(r.record_out + playOffset, imp, sourceBase),
+          })) : []}
+          onPick={(id) => {
+            const index = shots.findIndex(r => r.key === id)
+            if (index < 0) return
+            keepPlayhead()
+            setPicked(id)
+            playTo(shots[index])
+            playListRef.current?.querySelector('[data-shot-row="' + index + '"]')?.scrollIntoView({ block: 'nearest' })
+          }} />
+        <div className="ff-work-filters">
+        {imp && <ComparePicker projectId={projectId} compare={list?.compare} canEdit={role === 'owner' || role === 'editor'} />}
         {imp && (
-          <div className="mt-4 flex flex-wrap items-center gap-1.5 print:hidden">
+          <ChangesSummary changes={changes} fps={fps} noun={['shot', 'shots']} filter={changeFilter} onFilter={setChangeFilter} listHref={`/projects/${projectId}/assets/${assetId}/changes`} />
+        )}
+
+        {imp && (
+          <div className="flex flex-wrap items-center gap-1.5 print:hidden">
             {reels.length > 1 &&
               (['all', ...reels] as const).map((r) => (
                 <button
@@ -742,10 +745,10 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
           ))}
         </datalist>
 
-        </TrackerPicture>
+        </div>
         {imp && (
-          <div ref={playListRef} className="ff-dock-room mt-4 min-h-[12rem] flex-1 overflow-auto overscroll-contain rounded-xl border border-border max-lg:min-h-[70dvh] print:overflow-visible">
-            <table className="table-fixed border-collapse text-sm" style={{ width: tableWidth }}>
+          <div ref={playListRef} className="ff-dock-room ff-work-scroll mt-2 flex-1 overflow-auto overscroll-contain rounded-lg border border-border print:overflow-visible">
+            <table className="min-w-full table-fixed border-collapse text-sm" style={{ width: tableWidth }}>
               <colgroup>
                 <col style={{ width: PLAY_W }} />
                 {shown.map((k) => (
@@ -776,6 +779,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
                     onContextMenuCapture={keepFieldMenu}
                     style={rowH.get(s.key) ? { height: rowH.get(s.key)! } : undefined}
                     data-shot-row={i}
+                    data-current={picked === s.key || playLiveKeys.has(s.key) ? '' : undefined}
                     data-collab-row={s.key}
                     onClick={(e) => {
                       const t = e.target as HTMLElement
@@ -797,9 +801,6 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
                     className={cn(
                       'border-t border-border align-top outline-none hover:bg-white/[0.04]',
                       s.hidden && 'opacity-60',
-                      // Selected: the hover tint, kept (no outline box).
-                      picked === s.key && 'bg-white/[0.06] hover:bg-white/[0.06]',
-                      playLiveKeys.has(s.key) && 'shadow-[inset_2px_0_0_var(--accent)]',
                     )}
                   >
                     <td className="relative whitespace-nowrap px-1 py-2 print:hidden">

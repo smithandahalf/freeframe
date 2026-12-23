@@ -1,8 +1,7 @@
 'use client'
 
 /**
- * A cut's tools share a strip of tabs across the top (fork); the viewer
- * itself has none. Each tool page fills the space under the tabs, as it
+ * A cut's tools share a strip of tabs across the top (fork); Review uses the same strip with its own version-aware targets. Each tool page fills the space under the tabs, as it
  * filled the page before.
  */
 import * as React from 'react'
@@ -20,7 +19,7 @@ export default function CutLayout({
   const { id: projectId, assetId } = React.use(params)
   const pathname = usePathname()
   const seg = pathname.split('/').pop() ?? ''
-  if (!TOOL_TABS.some((t) => t.seg === seg)) return <>{children}</>
+  if (seg === 'opticals' || !TOOL_TABS.some((t) => t.seg === seg)) return <>{children}</>
   return (
     <div className="absolute inset-0 flex flex-col print:static print:block">
       <React.Suspense fallback={null}>

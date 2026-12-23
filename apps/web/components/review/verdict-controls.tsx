@@ -548,7 +548,7 @@ function ReviewMenu({
           type="button"
           disabled={busy}
           data-testid="review-menu"
-          aria-label={given ? `Review: ${given.label}` : 'Review'}
+          aria-label={given ? `Verdict: ${given.label}` : 'Verdict'}
           title={given ? `Your verdict: ${given.label}` : 'Give your verdict'}
           className={cn(
             'inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-md text-xs font-medium outline-none transition-colors',
@@ -561,7 +561,7 @@ function ReviewMenu({
           {/* Your verdict's icon; with none, a neutral one, only where the
               word has folded away (below 1024px). */}
           {Icon ? <Icon aria-hidden className="h-3.5 w-3.5" /> : <ClipboardCheck aria-hidden className="h-3.5 w-3.5 lg:hidden" />}
-          <span className="hidden lg:inline">Review</span>
+          <span className="hidden lg:inline">Verdict</span>
           <ChevronDown aria-hidden className="hidden h-3 w-3 opacity-70 lg:inline" />
         </button>
       </DropdownMenu.Trigger>

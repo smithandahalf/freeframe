@@ -303,25 +303,8 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
     )
 
   return (
-    <div className="ff-cue-sheet absolute inset-0 flex flex-col bg-bg-primary print:static print:block">
-      <div className="mx-auto flex min-h-0 w-full max-w-[1600px] flex-1 flex-col px-3 py-3 sm:px-6 sm:py-5 print:block">
-        <TrackerPicture player={monitor} assetId={mediaAsset} versionId={imp ? mediaVersion : undefined}
-          paused={preview !== null} fps={sourceBase?.fps || fps}
-          tc={(t) => imp ? timecode(recordFrameAt(t, imp, sourceBase, playOffset), fps) : ''}
-          picked={picked}
-          ranges={imp ? cues.map(r => ({
-            id: r.id, label: r.source_name,
-            t_in: frameToSeconds(r.record_in + playOffset, imp, sourceBase),
-            t_out: frameToSeconds(r.record_out + playOffset, imp, sourceBase),
-          })) : []}
-          onPick={(id) => {
-            const index = cues.findIndex(r => r.id === id)
-            if (index < 0) return
-            keepPlayhead()
-            setPicked(id)
-            playTo(cues[index])
-            playListRef.current?.querySelector('[data-cue-row="' + index + '"]')?.scrollIntoView({ block: 'nearest' })
-          }}>
+    <div className="ff-cue-sheet absolute inset-0 flex flex-col overflow-y-auto bg-bg-primary print:static print:block">
+      <div className="ff-work-table flex h-full min-h-0 w-full flex-col px-3 py-2 sm:px-4 print:block">
         <TrackerToolbar
           title="Music cue sheet"
           cut={<CutPicker projectId={projectId} assetId={assetId} page="cue-sheet" selected={cutId} canEdit={role === 'owner' || role === 'editor'} />}
@@ -380,8 +363,9 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
           )}
         </TrackerToolbar>
         <h1 className="hidden text-lg font-semibold text-black print:block">Music cue sheet</h1>
+        <div className="ff-work-context">
         <CutBadge
-          className="mt-1.5"
+          className="min-w-0 max-w-full"
           projectId={projectId}
           assetId={assetId}
           name={cutId ? sheet?.cut?.version_name || sheet?.cut?.asset_name || asset?.name : asset?.name}
@@ -390,7 +374,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
           older={!!cutId}
           from={`/projects/${projectId}/assets/${assetId}/cue-sheet${cutId ? `?cut=${cutId}` : ''}`}
         />
-        <p className="mt-1 text-sm text-text-tertiary">
+        <p className="text-xs text-text-tertiary">
           {imp && (
             <>
               {cueCountLine(sheet!.cues, cues, fps, reel !== 'all' || changeFilter !== null)}
@@ -399,14 +383,10 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
           )}
         </p>
 
+        </div>
         {error && <p className="mt-3 text-sm text-status-error print:hidden">{error}</p>}
         {cutId && sheet?.cut && <OlderCutBanner cut={sheet.cut} currentHref={`/projects/${projectId}/assets/${assetId}/cue-sheet`} canEdit={role === 'owner' || role === 'editor'} />}
         {!cutId && <NewerVideoBanner imp={sheet?.import} />}
-        {imp && <ComparePicker projectId={projectId} compare={sheet?.compare} canEdit={role === 'owner' || role === 'editor'} />}
-        {imp && (
-          <ChangesSummary changes={changes} fps={fps} noun={['cue', 'cues']} filter={changeFilter} onFilter={setChangeFilter} listHref={`/projects/${projectId}/assets/${assetId}/changes`} />
-        )}
-
         {!imp && isLoading && <WorkspaceLoading layout="table" />}
         {!imp && !isLoading && (
           <div className="mt-10 rounded-xl border border-dashed border-border p-10 text-center text-sm text-text-tertiary">
@@ -415,8 +395,31 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
           </div>
         )}
 
+        <TrackerPicture player={monitor} assetId={mediaAsset} versionId={imp ? mediaVersion : undefined}
+          paused={preview !== null} fps={sourceBase?.fps || fps}
+          tc={(t) => imp ? timecode(recordFrameAt(t, imp, sourceBase, playOffset), fps) : ''}
+          picked={picked}
+          ranges={imp ? cues.map(r => ({
+            id: r.id, label: r.source_name,
+            t_in: frameToSeconds(r.record_in + playOffset, imp, sourceBase),
+            t_out: frameToSeconds(r.record_out + playOffset, imp, sourceBase),
+          })) : []}
+          onPick={(id) => {
+            const index = cues.findIndex(r => r.id === id)
+            if (index < 0) return
+            keepPlayhead()
+            setPicked(id)
+            playTo(cues[index])
+            playListRef.current?.querySelector('[data-cue-row="' + index + '"]')?.scrollIntoView({ block: 'nearest' })
+          }} />
+        <div className="ff-work-filters">
+        {imp && <ComparePicker projectId={projectId} compare={sheet?.compare} canEdit={role === 'owner' || role === 'editor'} />}
+        {imp && (
+          <ChangesSummary changes={changes} fps={fps} noun={['cue', 'cues']} filter={changeFilter} onFilter={setChangeFilter} listHref={`/projects/${projectId}/assets/${assetId}/changes`} />
+        )}
+
         {imp && reels.length > 1 && (
-          <div className="mt-4 flex flex-wrap gap-1.5 print:hidden">
+          <div className="flex flex-wrap gap-1.5 print:hidden">
             {(['all', ...reels] as const).map((r) => (
               <button
                 key={String(r)}
@@ -445,10 +448,10 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
           </>
         )}
 
-        </TrackerPicture>
+        </div>
         {imp && (
-          <div ref={playListRef} className="ff-dock-room mt-4 min-h-[12rem] flex-1 overflow-auto overscroll-contain rounded-xl border border-border max-lg:min-h-[70dvh] print:overflow-visible">
-            <table className="table-fixed border-collapse text-sm" style={{ width: cols.total + 80 }}>
+          <div ref={playListRef} className="ff-dock-room ff-work-scroll mt-2 flex-1 overflow-auto overscroll-contain rounded-lg border border-border print:overflow-visible">
+            <table className="min-w-full table-fixed border-collapse text-sm" style={{ width: cols.total + 172 }}>
               <colgroup>
                 <col style={{ width: 172 }} />
                 {cueCols.map((k) => (
@@ -479,6 +482,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
                     onContextMenuCapture={keepFieldMenu}
                     style={rowH.get(c.id) ? { height: rowH.get(c.id)! } : undefined}
                     data-cue-row={i}
+                    data-current={picked === c.id || playLiveKeys.has(c.id) ? '' : undefined}
                     data-collab-row={c.id}
                     onClick={(e) => {
                       const t = e.target as HTMLElement
@@ -499,9 +503,6 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
                     }}
                     className={cn(
                       'border-t border-border align-top outline-none hover:bg-white/[0.04]',
-                      // Selected: the hover tint, kept (no outline box).
-                      picked === c.id && 'bg-white/[0.06] hover:bg-white/[0.06]',
-                      playLiveKeys.has(c.id) && 'shadow-[inset_2px_0_0_var(--accent)]',
                     )}
                   >
                     <td className="relative px-1 py-2 print:hidden">
@@ -654,7 +655,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
           </div>
         )}
         {imp && canEdit && (hiddenCues.length > 0 || hiddenMusic.length > 0) && (
-          <details className="mt-4 rounded-xl border border-border bg-bg-secondary/40 px-4 py-3 print:hidden">
+          <details className="mt-2 max-h-[25dvh] shrink-0 overflow-auto rounded-xl border border-border bg-bg-secondary/40 px-4 py-3 print:hidden">
             <summary className="cursor-pointer text-sm text-text-secondary">
               Hidden ({hiddenCues.length + hiddenMusic.length})
             </summary>

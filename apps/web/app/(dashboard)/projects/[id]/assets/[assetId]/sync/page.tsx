@@ -17,11 +17,9 @@ import { revealIn, useHandsOn } from '@/lib/scroll-follow'
 import { InfoTip } from '@/components/ui/info-tip'
 import { ShareAsLink } from '@/components/editorial/share-as-link'
 import * as React from 'react'
-import Link from 'next/link'
-import { useKeepReview } from '@/components/editorial/keep-review'
 import { useSearchParams } from 'next/navigation'
 import useSWR from 'swr'
-import { ArrowLeft, Download, Maximize2, Share2 } from 'lucide-react'
+import { Download, Maximize2, Share2 } from 'lucide-react'
 import { ToolbarMenu } from '@/components/editorial/tracker-toolbar'
 import { api, ApiError } from '@/lib/api'
 import { effectiveProjectRole } from '@/lib/project-role'
@@ -53,51 +51,18 @@ type AssetInfo = { id: string; name: string; latest_version?: { id: string } | n
 /** Cuts listed at a time: a feature has a thousand or more. */
 const PAGE = 150
 
-/** Cut list | Opticals (fork): the two views of the Cut list tool. */
-function CutListSwitch({ projectId, assetId, view }: { projectId: string; assetId: string; view: 'cuts' | 'opticals' }) {
-  const cut = useSearchParams().get('cut')
-  const { keep, replace } = useKeepReview()
-  const href = (v: 'cuts' | 'opticals') => {
-    const q = new URLSearchParams()
-    if (v === 'opticals') q.set('view', 'opticals')
-    if (cut) q.set('cut', cut)
-    const s = q.toString()
-    return keep(`/projects/${projectId}/assets/${assetId}/sync${s ? `?${s}` : ''}`)
-  }
-  return (
-    <div className="inline-flex rounded-lg border border-border bg-bg-secondary p-0.5" role="tablist" aria-label="Cut list view">
-      {(['cuts', 'opticals'] as const).map((v) => (
-        <Link
-          key={v}
-          href={href(v)}
-          replace={replace}
-          role="tab"
-          aria-selected={view === v}
-          className={cn(
-            'rounded-md px-3 py-1 text-sm font-semibold',
-            view === v ? 'bg-bg-tertiary text-text-primary' : 'text-text-tertiary hover:text-text-secondary',
-          )}
-        >
-          {v === 'cuts' ? 'Cut list' : 'Opticals'}
-        </Link>
-      ))}
-    </div>
-  )
-}
-
 export default function SyncPage({ params }: { params: Promise<{ id: string; assetId: string }> }) {
   const { id: projectId, assetId } = React.use(params)
   useTrackerCrumbs(projectId)
   const view = useSearchParams().get('view') === 'opticals' ? 'opticals' : 'cuts'
-  const switcher = <CutListSwitch projectId={projectId} assetId={assetId} view={view} />
   return view === 'opticals' ? (
-    <OpticalsView projectId={projectId} assetId={assetId} switcher={switcher} />
+    <OpticalsView projectId={projectId} assetId={assetId} />
   ) : (
-    <CutListView projectId={projectId} assetId={assetId} switcher={switcher} />
+    <CutListView projectId={projectId} assetId={assetId} />
   )
 }
 
-function CutListView({ projectId, assetId, switcher }: { projectId: string; assetId: string; switcher: React.ReactNode }) {
+function CutListView({ projectId, assetId }: { projectId: string; assetId: string }) {
   const { user, isSuperAdmin } = useAuthStore()
   const { data: asset } = useSWR<AssetInfo>(`/assets/${assetId}`, (k: string) => api.get<AssetInfo>(k))
   const { data: members } = useSWR<Member[]>(`/projects/${projectId}/members`, (k: string) => api.get<Member[]>(k))
@@ -264,13 +229,10 @@ function CutListView({ projectId, assetId, switcher }: { projectId: string; asse
   const until = look === null ? null : cuts[look + 1] ?? (at ?? 0) + fps * 4
   return (
     <div className="absolute inset-0 flex flex-col bg-bg-primary">
-      <div className="mx-auto flex min-h-0 w-full max-w-[1700px] flex-1 flex-col px-3 py-4 sm:px-6 max-lg:overflow-y-auto">
+      <div className="mx-auto flex min-h-0 w-full flex-1 flex-col px-3 py-2 sm:px-4 overflow-y-auto">
         <div className="shrink-0">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-            <Link href={`/projects/${projectId}/assets/${assetId}`} className="inline-flex items-center gap-1 text-xs text-text-tertiary hover:text-text-primary">
-              <ArrowLeft className="h-3.5 w-3.5" /> Back to the cut
-            </Link>
-            {switcher}
+              <h1 className="text-lg font-semibold text-text-primary">Cut List</h1>
             <CutBadge
               projectId={projectId}
               assetId={assetId}
@@ -345,7 +307,7 @@ function CutListView({ projectId, assetId, switcher }: { projectId: string; asse
         {imp && (
           // The picture and the cut list side by side on a wide window (fork),
           // one above the other on a narrow one, so the list always has room.
-          <div className="mt-3 flex min-h-0 flex-1 flex-col gap-3 lg:flex-row">
+          <div className="ff-work-split ff-sync-split mt-2 flex min-h-0 flex-1 flex-col gap-3 lg:flex-row">
               <div className="min-w-0 lg:flex-1">
                 <MarkPlayer
                   ref={playerRef}

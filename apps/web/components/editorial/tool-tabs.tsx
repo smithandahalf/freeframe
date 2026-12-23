@@ -10,7 +10,7 @@ import * as React from 'react'
 import Link from 'next/link'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { cn } from '@/lib/utils'
-import { ArrowLeft } from 'lucide-react'
+import type { ReviewTools } from '@/components/review/tools-menu'
 import { FROM_REVIEW, TOOLS, toolTarget, type ToolContext, type ToolId, type ToolTarget } from '@/lib/review-tools'
 import { useToolLists } from '@/components/review/tools-menu'
 
@@ -22,6 +22,7 @@ const TAB_TOOL: Record<string, ToolId> = {
   adr: 'adr',
   changes: 'changes',
   sync: 'cut-list',
+  opticals: 'opticals',
   transcript: 'transcript',
   conform: 'conform',
 }
@@ -47,17 +48,32 @@ export const TOOL_TABS = [
   { seg: 'sync', label: 'Cut list', history: true },
   { seg: 'transcript', label: 'Transcript', history: false },
   { seg: 'conform', label: 'Conform', history: false },
+  { seg: 'opticals', label: 'Opticals', history: true },
 ] as const
 
-export function ToolTabs({ projectId, assetId }: { projectId: string; assetId: string }) {
+// Keep the established Option-number shortcuts independent of visual order.
+const order = ['sync', 'opticals', 'transcript', 'adr', 'vfx', 'cue-sheet', 'continuity', 'changes', 'conform']
+const ordered = order.map(seg => TOOL_TABS.find(t => t.seg === seg)!)
+
+export function ToolTabs({ projectId, assetId, review }: { projectId: string; assetId: string; review?: ReviewTools }) {
   const pathname = usePathname()
   const search = useSearchParams()
   const cut = search.get('cut')
-  const here = pathname.split('/').pop() ?? ''
+  const page = pathname.split('/').pop() ?? ''
+  const here = review ? 'review' : page === 'sync' && search.get('view') === 'opticals' ? 'opticals' : page
+  const strip = React.useRef<HTMLElement>(null)
+  React.useLayoutEffect(() => {
+    const nav = strip.current
+    const selected = nav?.querySelector<HTMLElement>('[aria-current="page"]')
+    if (!nav || !selected) return
+    const box = nav.getBoundingClientRect()
+    const rect = selected.getBoundingClientRect()
+    if (rect.right > box.right || rect.left < box.left) nav.scrollLeft += rect.left - box.left - (box.width - rect.width) / 2
+  }, [here])
   const router = useRouter()
   // Opened from Review (fork): the tabs keep it so (and replace rather than
   // stack history), and Back to Review is offered.
-  const fromReview = search.get(FROM_REVIEW) === '1'
+  const fromReview = !review && search.get(FROM_REVIEW) === '1'
   const ret = useReviewReturn(fromReview ? assetId : null)
   // From Review, each tab opens for the version Review was on, by the same
   // rules as Tools ▾ (lib/review-tools), or is greyed out saying why: never
@@ -65,14 +81,16 @@ export function ToolTabs({ projectId, assetId }: { projectId: string; assetId: s
   const lists = useToolLists(projectId, assetId, Boolean(ret) && ret?.assetType === 'video')
   const ctx: ToolContext | null = ret ? { ...ret, cuts: lists.cuts, continuity: lists.continuity } : null
   const targetOf = (t: (typeof TOOL_TABS)[number]): ToolTarget => {
+    if (review) return review.target(TAB_TOOL[t.seg])
     if (ctx) {
       const tool = TOOLS.find((x) => x.id === TAB_TOOL[t.seg])
       if (tool) return toolTarget(tool, ctx)
     }
     const q = new URLSearchParams()
+    if (t.seg === 'opticals') q.set('view', 'opticals')
     if (cut && t.history) q.set('cut', cut)
     const s = q.toString()
-    return { href: `/projects/${projectId}/assets/${assetId}/${t.seg}${s ? `?${s}` : ''}` }
+    return { href: `/projects/${projectId}/assets/${assetId}/${t.seg === 'opticals' ? 'sync' : t.seg}${s ? `?${s}` : ''}` }
   }
   const hrefOf = (t: (typeof TOOL_TABS)[number]) => {
     const target = targetOf(t)
@@ -86,13 +104,15 @@ export function ToolTabs({ projectId, assetId }: { projectId: string; assetId: s
       const t = TOOL_TABS[i]
       const href = t ? hrefOf(t) : null
       if (!href) return
-      if (ctx) router.replace(href)
+      if (review && t) review.open(TAB_TOOL[t.seg])
+      else if (ctx) router.replace(href)
       else router.push(href)
     }
   })
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!e.altKey || e.metaKey || e.ctrlKey) return
+      if (!e.altKey || e.metaKey || e.ctrlKey || e.shiftKey || e.defaultPrevented) return
+      if ((e.target as HTMLElement)?.closest?.('input,textarea,select,[contenteditable=true],[role=dialog],[role=menu]')) return
       const m = /^Digit([1-9])$/.exec(e.code)
       if (!m) return
       e.preventDefault()
@@ -101,60 +121,45 @@ export function ToolTabs({ projectId, assetId }: { projectId: string; assetId: s
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [])
+  const tabClass = (key: string) => cn(
+    'inline-flex shrink-0 items-center border-b-2 px-2 lg:px-3 h-10 text-xs min-[1180px]:text-sm whitespace-nowrap focus-visible:outline-offset-[-3px]',
+    here === key ? 'border-accent font-medium text-text-primary' : 'border-transparent text-text-secondary hover:bg-bg-hover hover:text-text-primary',
+  )
   return (
-    <nav
-      aria-label="Tools for this cut"
-      className="flex shrink-0 gap-1 overflow-x-auto border-b border-border bg-bg-primary px-3 pt-2 [scrollbar-width:none] sm:px-6 print:hidden"
-    >
-      <span className="mr-2 self-center whitespace-nowrap pb-2 text-xs text-text-tertiary" title="Workspace preview · edits are saved to the real project">Preview</span>
-      {ret && (
-        <button
-          type="button"
-          data-testid="back-to-review"
-          title="Back to Review, at the frame you're on now"
+    <nav ref={strip} aria-label="Tools for this cut"
+      className="flex shrink-0 items-center overflow-x-auto border-b border-border bg-bg-primary px-2 sm:px-3 [scrollbar-width:thin] print:hidden">
+      {review ? (
+        <span data-tab="review" aria-current="page" className={tabClass('review')}>Review</span>
+      ) : (
+        <button type="button" data-tab="review" data-testid="back-to-review" title="Back to Review"
           onClick={() => {
-            if (backIsHistory(ret, window.history.length)) router.back()
-            else router.replace(ret.href)
+            if (ret && backIsHistory(ret, window.history.length)) router.back()
+            else router.replace(ret?.href ?? `/projects/${projectId}/assets/${assetId}`)
           }}
-          className="-mb-px mr-2 inline-flex shrink-0 items-center gap-1 rounded-md px-2 pb-2 pt-1 text-sm text-text-secondary outline-none hover:text-text-primary focus-visible:ring-2 focus-visible:ring-accent"
-        >
-          <ArrowLeft aria-hidden className="h-3.5 w-3.5" />
-          Back to Review
-        </button>
+          className={tabClass('review')}>Review</button>
       )}
-      {TOOL_TABS.map((t, i) => {
+      {ordered.map(t => {
         const target = targetOf(t)
-        const tabClass = cn(
-          '-mb-px shrink-0 rounded-t-md border-b-2 px-3 pb-2 pt-1 text-sm',
-          here === t.seg ? 'border-accent font-medium text-text-primary' : 'border-transparent text-text-tertiary hover:text-text-secondary',
-        )
-        if ('disabled' in target) {
-          return (
-            <span
-              key={t.seg}
-              role="link"
-              aria-disabled="true"
-              data-tab={t.seg}
-              title={`${t.label}: ${target.disabled}`}
-              className={cn(tabClass, 'cursor-not-allowed opacity-40 hover:text-text-tertiary')}
-            >
-              {t.label}
-            </span>
-          )
+        const label = t.seg === 'sync' ? 'Cut List' : t.seg === 'cue-sheet' ? 'Music Cues' : t.seg === 'changes' ? 'Picture Changes' : t.label
+        const attrs = {
+          'data-tab': t.seg,
+          'aria-current': here === t.seg ? 'page' as const : undefined,
+          className: tabClass(t.seg),
+          title: label + ' (⌥' + (TOOL_TABS.indexOf(t) + 1) + ')',
         }
-        return (
-          <Link
-            key={t.seg}
-            href={target.href}
-            replace={Boolean(ctx)}
-            data-tab={t.seg}
-            title={`${t.label} (⌥${i + 1})`}
-            className={tabClass}
-          >
-            {t.label}
-          </Link>
+        if ('disabled' in target) return (
+          <span key={t.seg} {...attrs} role="link" aria-disabled="true"
+            title={label + ' · ' + target.disabled} className={cn(attrs.className,'cursor-not-allowed opacity-40')}>
+            {label}
+          </span>
+        )
+        return review ? (
+          <button type="button" key={t.seg} {...attrs} onClick={() => review.open(TAB_TOOL[t.seg])}>{label}</button>
+        ) : (
+          <Link key={t.seg} {...attrs} href={target.href} replace={Boolean(ctx)}>{label}</Link>
         )
       })}
+      <span className="ml-auto hidden shrink-0 px-2 text-xs text-text-tertiary xl:block" title="Workspace preview · edits are saved to the real project">Preview</span>
     </nav>
   )
 }

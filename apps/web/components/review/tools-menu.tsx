@@ -75,7 +75,7 @@ export function useReviewToolsValue(ctx: ToolContext | null, panel: string): Rev
       const back = reviewHref(c.projectId, c.assetId, c.versionId, panel)
       rememberReturn({ ...returnContext(c), href: back })
       // This entry becomes the way back (the router follows a native replace).
-      window.history.replaceState(window.history.state, '', back)
+      window.history.replaceState(window.history.state, '', (process.env.NEXT_PUBLIC_BASE_PATH || '') + back)
       router.push(t.href)
     },
     [router, target, ctx, panel],
