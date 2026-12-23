@@ -11,43 +11,55 @@ const Host = React.createContext<Attach | null>(null)
 
 // The portal target never changes. Only its location in the page does.
 // Each tool still supplies its actual marks, commands, labels and playbar.
-export function WorkspaceHost({ children }: { children: React.ReactNode }) {
-  const [binding, attach] = React.useState<Binding | null>(null)
-  const [mount] = React.useState(() => typeof document === 'undefined' ? null : document.createElement('div'))
-  const slot = binding?.slot
-  const timer = React.useRef<number | undefined>(undefined)
-  const host = React.useMemo<Attach>(() => ({
-    bind(next) {
-      window.clearTimeout(timer.current)
-      attach(next)
+export class WorkspaceHost extends React.Component<{children: React.ReactNode}, {binding: Binding | null}> {
+  state: { binding: Binding | null } = { binding: null }
+  private target?: HTMLDivElement
+  private expiry?: number
+  private host: Attach = {
+    bind: binding => {
+      window.clearTimeout(this.expiry)
+      if (!this.target) {
+        this.target = document.createElement('div')
+        this.target.dataset.workspacePicture = ''
+      }
+      if (this.target.parentElement !== binding.slot) {
+        binding.slot.appendChild(this.target)
+      }
+      this.setState({binding})
     },
-    release(old) {
-      window.clearTimeout(timer.current)
-      timer.current = window.setTimeout(() => {
-        attach(prev => prev?.slot === old ? null : prev)
+    release: slot => {
+      if (this.target?.parentElement !== slot) return
+      this.target.remove()
+      window.clearTimeout(this.expiry)
+      // Don't retain a stream indefinitely on a page with no cut.
+      this.expiry = window.setTimeout(() => {
+        if (this.state.binding?.slot === slot) this.setState({binding:null})
       }, 8000)
     },
-  }), [])
-  React.useEffect(() => () => window.clearTimeout(timer.current), [])
-  React.useLayoutEffect(() => {
-    if (!slot || !mount) return
-    mount.dataset.workspacePicture = ''
-    slot.appendChild(mount)
-    return () => { mount.remove() }
-  }, [slot, mount])
-  React.useEffect(() => {
-    const video = slot?.querySelector('video')
-    if (video && video.readyState >= 1) video.dispatchEvent(new Event('timeupdate'))
-  }, [slot])
-  return (
-    <Host.Provider value={host}>
-      {children}
-      {mount && binding && createPortal(
-        <MarkPlayer key={JSON.stringify([binding.props.assetId, binding.props.versionId])}
-          {...binding.props} ref={binding.handle} />, mount,
-      )}
-    </Host.Provider>
-  )
+  }
+  componentDidUpdate(_: unknown, prev: { binding: Binding | null }) {
+    const next = this.state.binding
+    if (!next || next.slot === prev.binding?.slot) return
+    const video = this.target?.querySelector('video')
+    if (video && video.readyState >= 1) next.props.onTime?.(video.currentTime)
+  }
+  componentWillUnmount() {
+    window.clearTimeout(this.expiry)
+    this.target?.querySelector('video')?.pause()
+    this.target?.remove()
+  }
+  render() {
+    const {binding} = this.state
+    return (
+      <Host.Provider value={this.host}>
+        {this.props.children}
+        {this.target && binding && createPortal(
+          <MarkPlayer key={JSON.stringify([binding.props.assetId, binding.props.versionId])}
+            {...binding.props} ref={binding.handle} />, this.target,
+        )}
+      </Host.Provider>
+    )
+  }
 }
 
 export const WorkspacePlayer = React.forwardRef<MarkPlayerHandle, Props>(function WorkspacePlayer(props, handle) {
