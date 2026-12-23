@@ -24,7 +24,8 @@ import { CutBadge } from '@/components/editorial/cut-badge'
 import { CutPicker, useLiveCutRedirect } from '@/components/editorial/cut-history'
 import { cutLabel, useEditHistory } from '@/lib/edit-history'
 import { MarkPlayer, type MarkPlayerHandle } from '@/components/editorial/mark-player'
-import { TranscriptPanel } from '@/components/review/transcript-panel'
+import { TranscriptPanel as Original } from '@/components/review/benchmark-original'
+import { TranscriptPanel as Optimized } from '@/components/review/transcript-panel'
 import { useToolKeys } from '@/hooks/use-tool-keys'
 import { formatTimecode } from '@/lib/utils'
 import type { Asset } from '@/types'
@@ -43,6 +44,7 @@ export default function TranscriptPage({ params }: { params: Promise<{ id: strin
   // An older cut (fork, ?cut= from Cut history): its own video's transcript.
   // A transcript belongs to its video, so it's that video's, editable.
   const search = useSearchParams()
+  const TranscriptPanel = process.env.NEXT_PUBLIC_PLAYER_HARNESS === '1' && search.get('baseline') === '1' ? Original : Optimized
   const { keep: keepRev, replace: revReplace } = useKeepReview()
   const cutId = search.get('cut')
   useLiveCutRedirect(projectId, cutId, 'transcript')
