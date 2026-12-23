@@ -1,5 +1,6 @@
 'use client'
 
+import { createPortal } from 'react-dom'
 import { TranscriptRows } from './transcript-rows'
 import { BackToPlayhead } from '@/components/editorial/back-to-playhead'
 import { useFollowPlayhead } from '@/lib/playhead'
@@ -33,6 +34,7 @@ interface TranscriptPanelProps {
   /** ↑/↓ move between lines, Shift to take a run (fork): on the Transcript
    *  tool's page, where the arrows aren't the viewer's. */
   keyboard?: boolean
+  toolbar?: HTMLDivElement | null
 }
 
 function highlight(text: string, query: string): React.ReactNode {
@@ -48,7 +50,11 @@ function highlight(text: string, query: string): React.ReactNode {
   )
 }
 
-export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = false }: TranscriptPanelProps) {
+function ToolActions({ target, children }: { target?: HTMLDivElement | null; children: React.ReactNode }) {
+  return target ? createPortal(children, target) : children
+}
+
+export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keyboard = false }: TranscriptPanelProps) {
   const key = transcriptKey(assetId, versionId)
   const { data, mutate, isLoading } = useSWR<Transcript>(key, () => api.get<Transcript>(key), {
     // Poll only while the worker has the job.
@@ -553,8 +559,8 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
 
   return (
     <div className="flex-1 flex flex-col min-h-0">
-      <div className="px-4 pb-2 space-y-2 shrink-0">
-        <div className="flex items-center gap-1.5">
+      <div className={toolbar ? 'flex flex-wrap items-center gap-2 p-2 shrink-0' : 'px-4 pb-2 space-y-2 shrink-0'}>
+        <div className={cn('flex items-center gap-1.5',toolbar && 'flex-1 min-w-[10rem]')}>
           <div className="relative min-w-0 flex-1">
             <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-text-tertiary" />
             <input
@@ -594,8 +600,9 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
         )}
         {/* On a phone (fork) the tools fold away under the search, so the
             lines get the room; Tools opens them. */}
-        <div className={cn('space-y-2', !tools && 'max-md:hidden')}>
-        <div className="flex items-center gap-1.5 flex-wrap">
+        <ToolActions target={toolbar}>
+        <div className={cn(toolbar ? 'ff-trans-actions flex min-w-0 flex-wrap items-center gap-2' : 'space-y-2', !tools && 'max-md:hidden')}>
+        <div className={toolbar ? 'contents' : 'flex items-center gap-1.5 flex-wrap'}>
           <button
             type="button"
             onClick={() => setShowCaptions(!showCaptions)}
@@ -784,19 +791,21 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
             ].filter(Boolean).join(', ')}.
           </p>
         ) : null}
+        </div>
+        </ToolActions>
         {speakers.length > 0 && (
           <select
             value={speakerFilter}
             onChange={(e) => setSpeakerFilter(e.target.value)}
             aria-label="Show lines by speaker"
-            className="h-7 w-full rounded bg-bg-tertiary border border-border px-1.5 text-xs text-text-primary focus:outline-none focus:border-accent"
+            className={cn('h-7 rounded bg-bg-tertiary border border-border px-1.5 text-xs text-text-primary focus:outline-none focus:border-accent', toolbar ? 'max-w-[42%]' : 'w-full')}
           >
             <option value="">All speakers</option>
             {speakers.map((n) => <option key={n} value={n}>{n}</option>)}
             <option value="-">Unlabelled</option>
           </select>
         )}
-        </div>
+
         {error && <p className="text-xs text-red-400">{error}</p>}
         {query && (
           <p className="text-[11px] text-text-tertiary">

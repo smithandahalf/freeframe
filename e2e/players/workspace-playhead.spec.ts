@@ -77,6 +77,7 @@ test('full width tracker actions and scrollable lists on short and wide windows'
       if(tab==='adr') expect.soft(metrics.row).toBeLessThan(100)
       expect.soft(metrics.overflow).toBeLessThanOrEqual(2)
       if(metrics.controls) expect.soft(metrics.controls).toBeGreaterThan(width*0.7)
+      if(tab==='opticals'||tab==='sync') expect.soft(metrics.width).toBeLessThanOrEqual(width*0.50)
       expect.soft(metrics.list).toBeGreaterThan(150)
       expect.soft(metrics.picture).toBeGreaterThan(85)
       expect.soft(metrics.bottom).toBeLessThanOrEqual(height+2)

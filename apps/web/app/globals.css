@@ -538,3 +538,12 @@ textarea:focus-visible {
   .ff-work-split > :last-child { min-height: 42dvh; }
   .ff-work-split .ff-dock-room { min-height: 14rem; }
 }
+
+@media screen and (min-width: 860px) {
+  .ff-work-split > :last-child { min-width: 0; }
+  .ff-opt-split > :last-child { flex-basis: clamp(392px, 42%, 650px); }
+  .ff-sync-split > :first-child, .ff-opt-split > :first-child { min-height: 0; overflow-y: auto; }
+  .ff-opt-split [data-optical-row], .ff-sync-split [data-cut-row] { gap: 8px; padding-inline: 8px; }
+  .ff-opt-split [data-optical-row] > span:first-child, .ff-sync-split [data-cut-row] > span:first-child { width: 1.5rem; }
+  .ff-trans-actions > div { max-width: 100%; flex-wrap: wrap; }
+}

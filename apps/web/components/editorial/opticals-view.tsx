@@ -292,52 +292,7 @@ export function OpticalsView({ projectId, assetId }: { projectId: string; assetI
         </div>
 
         {!imp && isLoading && <WorkspaceLoading layout="player" />}
-        {imp && (
-          <div className="ff-work-split ff-opt-split mt-2 flex min-h-0 flex-1 flex-col gap-3 lg:flex-row">
-            <div className="min-w-0 lg:flex-1">
-              <MarkPlayer
-                ref={playerRef}
-                onTime={(t) => followRef.current(t)}
-                assetId={mediaAsset}
-                versionId={mediaVersion}
-                fps={fps}
-                tc={tcOf}
-                marks={{ in: null, out: null }}
-                onMarks={() => {}}
-                noMarks
-                ticks
-                zoomable
-                maxHeight="max-h-[34vh] lg:max-h-[calc(100vh-16rem)]"
-                ranges={rows.map((o, i) => ({
-                  id: String(i),
-                  t_in: secOf(o.in),
-                  t_out: secOf(o.out),
-                  label: `${o.fx.map((f) => f.label).join(', ')}${o.clip ? ` · ${o.clip}` : ''}`,
-                }))}
-                picked={current === null ? null : String(current)}
-                onPick={(id) => goTo(Number(id))}
-                action={<span className="text-[11px] text-text-tertiary max-sm:hidden">↑/↓ optical to optical · double-click a row to play it · I/O its head and tail · ←/→ a frame · Space play · Enter quick look</span>}
-              />
-              {/* The same chunky timeline as the Cut list (fork): every shot,
-                  zoomable, with dissolves and fades. */}
-              <div className={cn(!tools && 'max-md:hidden')}>
-              <CutTimeline
-                cuts={cutSeconds}
-                names={imp.cut_clips ?? []}
-                picked={null}
-                onPick={(i) => playerRef.current?.seek(cutSeconds[i] + 0.5 / fps)}
-                onSeek={(t) => playerRef.current?.seek(t)}
-                time={playerTime}
-                duration={playerDuration}
-                fx={timelineFx}
-                controls={timelineCtl}
-                focus={focus}
-                lit={current !== null && rows[current] ? [secOf(rows[current].in), secOf(rows[current].out)] : null}
-                hot={hot}
-              />
-              </div>
-            </div>
-            <div className="flex min-h-0 flex-1 flex-col lg:w-[520px] lg:flex-none">
+        {imp && <div className="ff-opt-actions mt-2 max-h-[16dvh] shrink-0 overflow-y-auto">
               {/* On a phone (fork): the filters fold away, so the list gets the room. */}
               <div className="mb-1.5 flex items-center gap-2 md:hidden">
                 <span className="min-w-0 flex-1 text-sm font-semibold text-text-primary">
@@ -419,6 +374,53 @@ export function OpticalsView({ projectId, assetId }: { projectId: string; assetI
                   {imp.opticals.standard_count.toLocaleString()} clips at the standard reframe ({imp.opticals.standard_framing}) aren&apos;t listed.
                 </p>
               )}
+        </div>}
+        {imp && (
+          <div className="ff-work-split ff-opt-split mt-2 flex min-h-0 flex-1 flex-col gap-3 lg:flex-row">
+            <div className="min-w-0 lg:flex-1">
+              <MarkPlayer
+                ref={playerRef}
+                onTime={(t) => followRef.current(t)}
+                assetId={mediaAsset}
+                versionId={mediaVersion}
+                fps={fps}
+                tc={tcOf}
+                marks={{ in: null, out: null }}
+                onMarks={() => {}}
+                noMarks
+                ticks
+                zoomable
+                maxHeight="max-h-[34vh] lg:max-h-[calc(100vh-16rem)]"
+                ranges={rows.map((o, i) => ({
+                  id: String(i),
+                  t_in: secOf(o.in),
+                  t_out: secOf(o.out),
+                  label: `${o.fx.map((f) => f.label).join(', ')}${o.clip ? ` · ${o.clip}` : ''}`,
+                }))}
+                picked={current === null ? null : String(current)}
+                onPick={(id) => goTo(Number(id))}
+                action={<span className="text-[11px] text-text-tertiary max-sm:hidden">↑/↓ optical to optical · double-click a row to play it · I/O its head and tail · ←/→ a frame · Space play · Enter quick look</span>}
+              />
+              {/* The same chunky timeline as the Cut list (fork): every shot,
+                  zoomable, with dissolves and fades. */}
+              <div className={cn(!tools && 'max-md:hidden')}>
+              <CutTimeline
+                cuts={cutSeconds}
+                names={imp.cut_clips ?? []}
+                picked={null}
+                onPick={(i) => playerRef.current?.seek(cutSeconds[i] + 0.5 / fps)}
+                onSeek={(t) => playerRef.current?.seek(t)}
+                time={playerTime}
+                duration={playerDuration}
+                fx={timelineFx}
+                controls={timelineCtl}
+                focus={focus}
+                lit={current !== null && rows[current] ? [secOf(rows[current].in), secOf(rows[current].out)] : null}
+                hot={hot}
+              />
+              </div>
+            </div>
+            <div className="flex min-h-0 flex-1 flex-col lg:w-[520px] lg:flex-none">
               {imp.opticals?.names_only && (
                 <p className="mt-1.5 text-[11px] text-amber-300">
                   This cut was imported before opticals were read: these are the effects its clips name, without settings; transitions all read as dissolves, and effects with no clip under them (keys, AniMattes) are missing. Import its AAF again for all of them.
@@ -471,7 +473,7 @@ export function OpticalsView({ projectId, assetId }: { projectId: string; assetI
                         />
                       )}
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                           {/* Longplay timecode, the reel's under it (fork). */}
                           <span className="flex shrink-0 flex-col leading-tight">
                             <span className="font-mono text-xs text-text-primary">{timecode(o.in, fps)}</span>
@@ -482,7 +484,7 @@ export function OpticalsView({ projectId, assetId }: { projectId: string; assetI
                           {o.kind !== 'vfx' && <span className="text-[11px] text-text-tertiary">{o.track}</span>}
                           <span className="text-[11px] text-text-tertiary">{o.out - o.in}f</span>
                           <span
-                            className={cn('min-w-0 flex-1 truncate text-xs', o.kind === 'vfx' ? 'font-semibold text-fuchsia-200' : 'text-text-secondary', !o.clip && 'italic')}
+                            className={cn('min-w-[7rem] flex-1 truncate text-xs', o.kind === 'vfx' ? 'font-semibold text-fuchsia-200' : 'text-text-secondary', !o.clip && 'italic')}
                             title={o.clip || (o.kind === 'effect' ? 'An effect on filler: it works on the tracks below' : undefined)}
                           >
                             {opticalName(o)}
