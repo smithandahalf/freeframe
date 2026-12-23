@@ -74,7 +74,7 @@ def _known_shots(db: Session, project_id: uuid.UUID, cut_rows: list[dict]) -> li
 
 def _cut_rows(db: Session, project_id: uuid.UUID, cut: Optional[str]) -> tuple[list[dict], Optional[float], int]:
     """The cut's VFX shots (tracker rows), its fps and the project's handles."""
-    from .editorial import current_cut_id, vfx_payload
+    from .editorial import current_cut_id, tracker_rows
     cut_id = cut or current_cut_id(db, project_id)
     settings = db.query(VfxSettings).filter(VfxSettings.project_id == project_id).first()
     handles = int(settings.handles) if isinstance(settings, VfxSettings) and settings.handles is not None else 8
@@ -84,12 +84,12 @@ def _cut_rows(db: Session, project_id: uuid.UUID, cut: Optional[str]) -> tuple[l
                                    Asset.deleted_at.is_(None)).first()
     if asset is None:
         return [], None, handles
+    imp = db.query(EditImport).filter(EditImport.asset_id == asset.id).first()
     try:
-        data = vfx_payload(db, asset)
+        rows = tracker_rows(db, asset, imp) if imp is not None else []
     except Exception:  # noqa: BLE001 - deliveries still list without the cut
         return [], None, handles
-    imp = db.query(EditImport).filter(EditImport.asset_id == asset.id).first()
-    return list(data.get("shots") or []), (float(imp.fps) if imp and imp.fps else None), handles
+    return rows, (float(imp.fps) if imp and imp.fps else None), handles
 
 
 def _register(db: Session, project_id: uuid.UUID, known: list[str]) -> None:

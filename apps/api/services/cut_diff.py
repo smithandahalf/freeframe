@@ -204,7 +204,10 @@ def compare(old: list[dict], new: list[dict]) -> dict:
     "length": frames, "shift": frames}. `head`/`tail`: frames added (+) or
     taken off (-) at that end of the shot; `shift`: how far it now sits from
     where it was in the cut (new record in minus old)."""
-    pairs = sorted(((_overlap(o, n), i, j) for i, o in enumerate(old) for j, n in enumerate(new) if o["key"] == n["key"]),
+    same: dict[str, list[int]] = {}
+    for j, n in enumerate(new):
+        same.setdefault(n["key"], []).append(j)
+    pairs = sorted(((_overlap(o, new[j]), i, j) for i, o in enumerate(old) for j in same.get(o["key"], ())),
                    key=lambda t: (-t[0], abs(old[t[1]]["rec_in"] - new[t[2]]["rec_in"])))
     old_to_new: dict[int, int] = {}
     new_to_old: dict[int, int] = {}
