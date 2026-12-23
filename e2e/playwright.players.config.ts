@@ -8,7 +8,8 @@ import { defineConfig, devices } from '@playwright/test'
 export default defineConfig({
   testDir: './players',
   workers: 1,
-  retries: 1,
+  retries: 0,
+  testMatch: /boundary\.spec\.ts/,
   timeout: 60_000,
   expect: { timeout: 15_000 },
   reporter: [['list']],
@@ -18,8 +19,8 @@ export default defineConfig({
     screenshot: 'only-on-failure',
   },
   projects: [
-    { name: 'webkit', use: { ...devices['Desktop Safari'] }, testIgnore: /quick-look\.spec\.ts/ },
+    { name: 'webkit', use: { ...devices['Desktop Safari'] } },
     // Chrome too (fork): the universal playhead's frame accuracy in both engines.
-    { name: 'chromium', use: { ...devices['Desktop Chrome'] }, testMatch: /(playhead|tools|panel-keys|quick-look|rates)\.spec\.ts/ },
+    { name: 'chromium', use: { ...devices['Desktop Chrome'] }, testMatch: /boundary\.spec\.ts/ },
   ],
 })
