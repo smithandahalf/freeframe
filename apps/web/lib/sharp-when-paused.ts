@@ -50,12 +50,25 @@ export function sharpWhenPaused(
     fetching = null
   }
 
+  const still = () => video.paused && !video.seeking && !video.ended && video.readyState >= 2 && !!video.videoHeight && auto()
+  const softer = (l: { width: number; height: number } | undefined) => !!l?.height && short(l.width, l.height) > short(video.videoWidth, video.videoHeight) * 1.05
+
+  // Everything wanted while paused may have come from the low rung before the
+  // connection was known: with nothing left to load, Auto stays there. So it's
+  // moved on to the rung it would pick now; its playlist then brings us back.
+  const moveUp = () => {
+    const next = hls.nextAutoLevel
+    if (!still() || next <= hls.loadLevel || !softer(hls.levels[next])) return false
+    hls.nextLoadLevel = next
+    return true
+  }
+
   const soft = () => {
-    if (!video.paused || video.seeking || video.ended || video.readyState < 2 || !video.videoHeight || !auto()) return null
+    if (!still()) return null
     // The rung Auto is loading at now, if it's a better one than the picture's.
     const level = hls.loadLevel
     const l = hls.levels[level]
-    if (!l?.height || !l.details || short(l.width, l.height) <= short(video.videoWidth, video.videoHeight) * 1.05) return null
+    if (!l?.details || !softer(l)) return null
     const t = video.currentTime
     const i = fragmentAt(l.details.fragments, t)
     const frag = i < 0 ? null : l.details.fragments[i]
@@ -63,6 +76,7 @@ export function sharpWhenPaused(
   }
 
   const sharpen = async () => {
+    if (moveUp()) return
     const s = soft()
     if (!s) return
     const ctl = new AbortController()
@@ -86,7 +100,7 @@ export function sharpWhenPaused(
 
   const check = () => {
     stop()
-    if (redraw || !soft()) return
+    if (redraw || !still() || (!soft() && !softer(hls.levels[hls.nextAutoLevel]))) return
     timer = setTimeout(() => void sharpen(), STILL_MS)
   }
 
@@ -108,7 +122,10 @@ export function sharpWhenPaused(
     redraw = null
   }
 
+  // The better rung's playlist, once asked for (moveUp).
+  const onLevel = () => check()
   hls.on(E.FRAG_BUFFERED, onBuffered)
+  hls.on(E.LEVEL_UPDATED, onLevel)
   video.addEventListener('seeking', moved)
   video.addEventListener('play', moved)
   video.addEventListener('seeked', check)
@@ -117,6 +134,7 @@ export function sharpWhenPaused(
   return () => {
     moved()
     hls.off(E.FRAG_BUFFERED, onBuffered)
+    hls.off(E.LEVEL_UPDATED, onLevel)
     video.removeEventListener('seeking', moved)
     video.removeEventListener('play', moved)
     video.removeEventListener('seeked', check)
