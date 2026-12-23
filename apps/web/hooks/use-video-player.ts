@@ -8,7 +8,7 @@ import { frameClock } from '@/lib/frame-time'
 import { attachFrameGuard, type FrameGuardStats } from '@/lib/frame-guard'
 import { type MasterVariant, lastNativeHeight, noteNativeHeight, openingMaster, parseMaster, playlistDataUrl, qualityLabel, variantForPicture } from '@/lib/hls-master'
 import { playbackEngine, usesNativeHls } from '@/lib/playback-engine'
-import { watchPlayback } from '@/lib/playback-diagnostics'
+import { pdiag, watchPlayback } from '@/lib/playback-diagnostics'
 import { sharpWhenPaused } from '@/lib/sharp-when-paused'
 import { canFollowFrames, cancelFrame, requestFrame } from '@/lib/video-frames'
 
@@ -560,6 +560,17 @@ export function useVideoPlayer(
         }
       })
 
+      // Preview: each segment, its rung, and what Auto knew when it chose.
+      hls.on(Hls.Events.FRAG_LOADING, (_event, { frag }) => {
+        if (frag.type !== 'main' || frag.sn === 'initSegment') return
+        const b = hls.mainForwardBufferInfo
+        pdiag(`load     segment ${frag.sn} at ${hls.levels[frag.level]?.height}p  buffered ahead ${(b?.len ?? 0).toFixed(2)} s  estimate ${(hls.bandwidthEstimate / 1e6).toFixed(1)} Mbps`)
+      })
+      hls.on(Hls.Events.FRAG_BUFFERED, (_event, { frag }) => {
+        if (frag.type !== 'main' || frag.sn === 'initSegment') return
+        const { loading: l, total } = frag.stats
+        pdiag(`loaded   segment ${frag.sn} at ${hls.levels[frag.level]?.height}p  ${(total / 1e6).toFixed(2)} MB, first byte ${Math.round(l.first - l.start)} ms, all ${Math.round(l.end - l.start)} ms${frag.stats.aborted ? ' ABORTED' : ''}  estimate now ${(hls.bandwidthEstimate / 1e6).toFixed(1)} Mbps`)
+      })
       hls.on(Hls.Events.LEVEL_SWITCHED, (_event, data) => {
         setCurrentQuality(data.level)
       })
