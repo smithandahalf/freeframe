@@ -9,6 +9,7 @@
 import * as React from 'react'
 import { ChevronLeft, ChevronRight, Info, Pause, Play, Repeat, Volume2, VolumeX } from 'lucide-react'
 import { timecode } from '@/lib/cue-sheet'
+import { useCutRate, usePictureRate } from '@/lib/vfx'
 import { usePlayheadMemory } from '@/hooks/use-playhead-memory'
 import { playheadKey, rememberedSeconds } from '@/lib/playhead'
 import { streamPath, useAssetStream, useStreamRecovery } from '@/hooks/use-asset-stream'
@@ -24,7 +25,10 @@ export interface TwinSide {
   assetId: string
   versionId: string | null
   label: string
+  /** The cut's frames per second of this picture (lib/record-clock). */
   fps: number
+  /** The picture's own rate, for its frames (fork); fps when not known. */
+  pictureFps?: number
   startFrame: number
   frameOffset: number
   /** Each picture cut: [record in, clip, source frame, source fps] (fork),
@@ -95,7 +99,7 @@ const Pane = React.forwardRef<
     const startAt = React.useCallback(() => sideStart ?? (placeKey ? rememberedSeconds(placeKey) : null), [sideStart, placeKey])
     const { videoRef, error } = useVideoPlayer(src, { detached: true, sharp: true, startAt })
     useStreamRecovery(own, videoRef, error)
-    usePlayheadMemory(videoRef, placeKey, side.fps || 24, src)
+    usePlayheadMemory(videoRef, placeKey, side.pictureFps || side.fps || 24, src)
     const [now, setNow] = React.useState(0)
     const [dur, setDur] = React.useState(0)
     const [hover, setHover] = React.useState<{ t: number; pct: number } | null>(null)
@@ -291,7 +295,17 @@ export const TwinPlayer = React.forwardRef<
     /** The pictures' height set by hand (fork, lib/stage-height), px. */
     stageHeight?: number | null
   }
->(function TwinPlayer({ from, to, preroll = 2, marks, onRecs, gang, onShot, stageHeight }, ref) {
+>(function TwinPlayer({ from: fromCut, to: toCut, preroll = 2, marks, onRecs, gang, onShot, stageHeight }, ref) {
+  // Each side at its picture's exact rate (fork): a 23.976 cut's AAF says
+  // "24", and counting its frames at 24 would drift 3.6 s an hour.
+  const cutOf = (s: TwinSide) => ({ fps: s.fps, start_frame: s.startFrame, cut_points: s.shots?.map((x) => x[0]) })
+  const fromRate = useCutRate(fromCut.assetId, fromCut.versionId, cutOf(fromCut))
+  const toRate = useCutRate(toCut.assetId, toCut.versionId, cutOf(toCut))
+  // The pictures' own rates, for their frames (steps, the shared playhead).
+  const fromPicture = usePictureRate(fromCut.assetId, fromCut.versionId, fromRate)
+  const toPicture = usePictureRate(toCut.assetId, toCut.versionId, toRate)
+  const from = React.useMemo(() => ({ ...fromCut, fps: fromRate, pictureFps: fromPicture }), [fromCut, fromRate, fromPicture])
+  const to = React.useMemo(() => ({ ...toCut, fps: toRate, pictureFps: toPicture }), [toCut, toRate, toPicture])
   const [showInfo, toggleInfo] = useClipInfo()
   const [ranges, setRanges] = React.useState<{ old: RecRange; new: RecRange }>({ old: null, new: null })
   // A picked change plays with a little either side; a marked stretch, exactly.
@@ -414,8 +428,9 @@ export const TwinPlayer = React.forwardRef<
   const step = (frames: number) => {
     play(false)
     const [va, vb] = [a.current?.video(), b.current?.video()]
-    if (va) va.currentTime = Math.max(0, va.currentTime + frames / (from.fps || 24))
-    if (vb) vb.currentTime = Math.max(0, vb.currentTime + frames / (to.fps || 24))
+    // Picture frames, at each picture's own rate.
+    if (va) va.currentTime = Math.max(0, va.currentTime + frames / (from.pictureFps || from.fps || 24))
+    if (vb) vb.currentTime = Math.max(0, vb.currentTime + frames / (to.pictureFps || to.fps || 24))
   }
   // The clip a side is on (fork): its stretch in record frames.
   const clipOn = (s: TwinSide, v: HTMLVideoElement | null | undefined): RecRange => {

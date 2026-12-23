@@ -15,6 +15,7 @@ import { useVideoPlayer } from '@/hooks/use-video-player'
 import { HoverFrame } from '@/components/editorial/hover-frame'
 import { cn } from '@/lib/utils'
 import { useClipInfo } from '@/lib/clip-info'
+import { usePictureRate } from '@/lib/vfx'
 
 export type Marks = { in: number | null; out: number | null }
 
@@ -70,9 +71,12 @@ export const MarkPlayer = React.forwardRef<
     /** False when the page is about to put it somewhere itself. */
     restore?: boolean
   }
->(function MarkPlayer({ assetId, versionId, fps, tc, marks, onMarks, ranges, picked, onPick, action, noMarks = false, ticks = false, tall = false, maxHeight, stageHeight, info, zoomable = false, src: given, onTime, remember, restore = true }, ref) {
+>(function MarkPlayer({ assetId, versionId, fps: fpsGiven, tc, marks, onMarks, ranges, picked, onPick, action, noMarks = false, ticks = false, tall = false, maxHeight, stageHeight, info, zoomable = false, src: given, onTime, remember, restore = true }, ref) {
   const own = useAssetStream(given === undefined ? streamPath(assetId, versionId) : null)
   const src = given !== undefined ? given : own.url
+  // The cut's own video at its exact rate (fork): 23.976 where the AAF says
+  // "24"; a clip shown in its place at the rate given.
+  const fps = usePictureRate(assetId, given === undefined ? versionId : null, fpsGiven)
   // Where you are in the film, shared with the other tools and Review (fork):
   // the cut's own video only, not a clip shown in its place.
   const placeKey = (remember ?? given === undefined) ? playheadKey(assetId, versionId) : null
