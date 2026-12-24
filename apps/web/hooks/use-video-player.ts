@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useReviewStore } from '@/stores/review-store'
 import { hlsStartConfig, isWebKitOnly, saveBandwidth, steadyLevel } from '@/lib/hls-bandwidth'
 import { frameClock } from '@/lib/frame-time'
+import { holdTheRung } from '@/lib/hold-the-rung'
 import { attachFrameGuard, type FrameGuardStats } from '@/lib/frame-guard'
 import { type MasterVariant, lastNativeHeight, noteNativeHeight, openingMaster, parseMaster, playlistDataUrl, qualityLabel, variantForPicture } from '@/lib/hls-master'
 import { playbackEngine, usesNativeHls } from '@/lib/playback-engine'
@@ -518,6 +519,9 @@ export function useVideoPlayer(
           onResult: noteFrameCheck,
         })
       }
+
+      // A shot started just before a segment ends stays at its rung (fork).
+      if (!steady) holdTheRung(video, hls, Hls.Events, () => hls.autoLevelEnabled)
 
       hls.on(Hls.Events.MANIFEST_PARSED, (_event, data) => {
         // Safari's engine on the previous path: pick one rung and keep it.
