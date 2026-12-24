@@ -140,7 +140,7 @@ def compare_cuts(old_pic: list[dict], old_tracks: list[dict], new_pic: list[dict
             return o["rec_in"] + (n["src_in"] - o["src_in"])
         return o["rec_in"]
     sync = sorted([n["rec_in"], n["rec_out"], old_at(o, n)] for o, n in rides)
-    return {"changes": changes, "counts": counts, "sync": sync,
+    return {"changes": changes, "counts": counts, "sync": sync, "links": base.pop("_links", []),
             "events": {"old": base["events"]["old"], "new": base["events"]["new"],
                        "overlays_old": over["events"]["old"], "overlays_new": over["events"]["new"]}}
 
@@ -307,7 +307,76 @@ def compare(old: list[dict], new: list[dict]) -> dict:
             "events": {"old": len(old), "new": len(new)},
             # Each matched pair (old event, new event): compare_cuts checks
             # overlays against the picture under them.
-            "_pairs": [(old[i], new[j]) for j, i in new_to_old.items()]}
+            "_pairs": [(old[i], new[j]) for j, i in new_to_old.items()],
+            "_links": _links(old, new, old_to_new, pieces, changes)}
+
+
+#: What a link says of its two stretches (`_links`).
+REPLACED, SAME, RETIMED = 0, 1, 2
+
+
+def _links(old: list[dict], new: list[dict], old_to_new: dict[int, int], pieces: dict[int, list[int]],
+           changes: list[dict]) -> list[list[int]]:
+    """Which stretch of each cut goes with which of the other (fork), for two
+    players kept on the same picture: [new in, new out, old in, old out, what],
+    record frames, outs exclusive, in the new cut's order.
+
+    SAME: the same picture, frame for frame (both stretches are as long).
+    RETIMED: the same shot at another speed: no frame pairs with one frame.
+    REPLACED: another shot in its place: not the same picture at all.
+    What's in none of them has nothing to go with it in the other cut.
+
+    `sync` says where a matched shot starts, not how far the other cut's shot
+    goes: a tail added to a shot ran on into the next one there. This also has
+    the other pieces of a shot broken up by one laid over it, in either cut."""
+    out: list[list[int]] = []
+
+    def same(o: dict, n: dict) -> None:
+        # The old shot's frame, counted from its head, on the new one's first.
+        at = int(round((n["src_in"] - o["src_in"]) / o["speed"]))
+        lo = max(0, -at)
+        hi = min(n["rec_out"] - n["rec_in"], o["rec_out"] - o["rec_in"] - at)
+        if hi > lo:
+            out.append([n["rec_in"] + lo, n["rec_in"] + hi, o["rec_in"] + at + lo, o["rec_in"] + at + hi, SAME])
+
+    def whole(o: dict, n: dict, what: int) -> None:
+        out.append([n["rec_in"], n["rec_out"], o["rec_in"], o["rec_out"], what])
+
+    used: set[int] = set(old_to_new)
+    for i, j in old_to_new.items():
+        o = old[i]
+        for n in (new[k] for k in pieces[i]):
+            if o["speed"] != n["speed"]:
+                whole(o, n, RETIMED)
+            elif not o["speed"]:
+                # Held on one frame in both, for as long as both hold it.
+                hold = min(n["rec_out"] - n["rec_in"], o["rec_out"] - o["rec_in"])
+                out.append([n["rec_in"], n["rec_in"] + hold, o["rec_in"], o["rec_in"] + hold, SAME])
+            elif o["src_in"] is None or n["src_in"] is None:
+                # Known by its name only: the same frames if it's as long.
+                whole(o, n, SAME if n["rec_out"] - n["rec_in"] == o["rec_out"] - o["rec_in"] else RETIMED)
+            else:
+                same(o, n)
+        if o["src_in"] is None or not o["speed"]:
+            continue
+        # The old shot's own other pieces: it ran on under something laid over
+        # it, so they sit where it would have been.
+        for k, p in enumerate(old):
+            if (k in old_to_new or p["key"] != o["key"] or p["speed"] != o["speed"] or p["src_in"] is None
+                    or p["src_in"] - o["src_in"] != int(round((p["rec_in"] - o["rec_in"]) * o["speed"]))):
+                continue
+            before = len(out)
+            for n in (new[m] for m in pieces[i]):
+                if n["src_in"] is not None and n["speed"] == p["speed"]:
+                    same(p, n)
+            if len(out) > before:
+                used.add(k)
+    taken = {(old[k]["rec_in"], old[k]["rec_out"]) for k in used}
+    for c in changes:
+        if c["kind"] == "replaced" and (c["old"]["rec_in"], c["old"]["rec_out"]) not in taken:
+            whole(c["old"], c["new"], REPLACED)
+    out.sort()
+    return out
 
 
 def affected(changes: list[dict], shots_new: list[dict], shots_old: list[dict], cues_new: list[dict]) -> None:

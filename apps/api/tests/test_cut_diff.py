@@ -133,3 +133,51 @@ def test_sync_says_where_the_same_picture_is_in_each_cut():
     later.insert(0, {"in": 0, "out": 268, "clip": "New", "tape": "New", "src": 1, "track": "V1", "effects": []})
     out = cd.compare_cuts(pic, tracks, later, tracks)
     assert out["sync"] == [[268, 368, 0], [368, 468, 100]]
+
+
+def links(old, new):
+    return cd.compare_cuts(old, T, new, T)["links"]
+
+
+def sp(clip_, speed):
+    return dict(clip_, speed=speed)
+
+
+def test_links_say_how_far_each_cuts_shot_goes():
+    """For players kept on the same picture (fork): only the frames both cuts
+    have of a shot go together."""
+    old = [c("V1", 0, 100, "A", 1000), c("V1", 100, 200, "B", 2000), c("V1", 200, 300, "C", 3000)]
+    # A loses 8 at its tail; B gains 5 at its head and 12 at its tail; C as it was.
+    new = [c("V1", 0, 92, "A", 1000), c("V1", 92, 209, "B", 1995), c("V1", 209, 309, "C", 3000)]
+    got = links(old, new)
+    assert got == [[0, 92, 0, 92, 1], [97, 197, 100, 200, 1], [209, 309, 200, 300, 1]]
+    # Frame for frame, by the source each cut plays there.
+    src = lambda cut, f: next(p["src"] + f - p["in"] for p in cut if p["in"] <= f < p["out"])
+    for a, b, o, _z, _w in got:
+        assert all(src(new, a + k) == src(old, o + k) for k in range(b - a))
+
+
+def test_links_for_a_shot_removed_added_moved_or_replaced():
+    old = [c("V1", 0, 100, "A", 1000), c("V1", 100, 150, "Gone", 2000), c("V1", 150, 250, "C", 3000), c("V1", 250, 300, "D", 4000)]
+    new = [c("V1", 0, 50, "D", 4000), c("V1", 50, 150, "A", 1000), c("V1", 150, 250, "C", 3000), c("V1", 250, 270, "In", 9000)]
+    assert links(old, new) == [[0, 50, 250, 300, 1], [50, 150, 0, 100, 1], [150, 250, 150, 250, 1]]
+    # Swapped for another: they go together, and it's said they aren't the same picture.
+    assert links([c("V1", 0, 100, "A", 1000), c("V1", 100, 150, "X", 5000), c("V1", 150, 200, "B", 2000)],
+                 [c("V1", 0, 100, "A", 1000), c("V1", 100, 180, "Y", 6000), c("V1", 180, 230, "B", 2000)]) == [
+        [0, 100, 0, 100, 1], [100, 180, 100, 150, 0], [180, 230, 150, 200, 1]]
+
+
+def test_links_keep_a_shot_together_under_a_cutaway_in_either_cut():
+    plain = [c("V1", 0, 100, "A", 1000)]
+    over = plain + [c("V2", 40, 60, "X", 9000)]
+    assert links(plain, over) == [[0, 40, 0, 40, 1], [60, 100, 60, 100, 1]]
+    assert links(over, plain) == [[0, 40, 0, 40, 1], [60, 100, 60, 100, 1]]
+
+
+def test_links_for_speed_changes_reverses_and_freezes():
+    a = c("V1", 0, 100, "A", 1000)
+    # The same speed in both: still frame for frame, a trimmed head counted at that speed.
+    assert links([sp(a, 2.0)], [sp(c("V1", 0, 90, "A", 1020), 2.0)]) == [[0, 90, 10, 100, 1]]
+    assert links([sp(a, -1.0)], [sp(c("V1", 0, 90, "A", 990), -1.0)]) == [[0, 90, 10, 100, 1]]
+    # Another speed: the same shot, but no frame for frame.
+    assert links([a], [sp(c("V1", 0, 50, "A", 1000), 2.0)]) == [[0, 50, 0, 100, 2]]

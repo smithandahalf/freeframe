@@ -21,7 +21,7 @@ import { makeHeads } from '@/lib/play-heads'
 import { ChangeMap } from '@/components/editorial/change-map'
 import { CHANGE_COLS, ChangeRow, Chip } from '@/components/editorial/change-rows'
 import { StageGrip, useStageHeight } from '@/lib/stage-height'
-import { TwinPlayer, type TwinHandle, type TwinSide } from '@/components/editorial/twin-player'
+import { NO_MAP, TwinPlayer, type TwinHandle, type TwinSide } from '@/components/editorial/twin-player'
 import { MarkPlayer, type MarkPlayerHandle } from '@/components/editorial/mark-player'
 import { cn, formatTimecode } from '@/lib/utils'
 import { TranscriptReader, type ReaderLine } from '@/components/review/transcript-reader'
@@ -105,7 +105,8 @@ export function LinkChangesTab({ token }: { token: string }) {
           to={side(data.to, data.map?.new.shots, newStream?.url)}
           marks={{ old: shown.map((c) => c.old?.rec_in ?? c.at - (c.shift || 0)), new: shown.map((c) => c.new?.rec_in ?? c.at) }}
           onRecs={heads.set}
-                  gang={gang ? data.sync ?? null : null}
+                  gang={gang ? data.sync ?? NO_MAP : null}
+          links={data.links}
         />
         <ChangeMap
           data={data}
@@ -115,7 +116,7 @@ export function LinkChangesTab({ token }: { token: string }) {
           onScrubEnd={() => twin.current?.scrubEnd()}
           onPick={(c) => show(c, changes.indexOf(c) + 1)}
           heads={heads}
-          onScrub={(o, n) => twin.current?.scrub(o, n)}
+          onScrub={(o, n, by) => twin.current?.scrub(o, n, by)}
                   zoomTick={zoomTick}
                   gang={gang}
                   onGang={setGang}
