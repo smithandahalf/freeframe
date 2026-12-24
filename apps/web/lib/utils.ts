@@ -1,5 +1,6 @@
 import { clsx, type ClassValue } from 'clsx'
 import { twMerge } from 'tailwind-merge'
+import { frameAt, framesToTimecode, timebase, timecodeToFrames } from '@/lib/frame-rate'
 
 export function cn(...inputs: ClassValue[]): string {
   return twMerge(clsx(inputs))
@@ -27,27 +28,20 @@ export function formatTime(seconds: number): string {
  * would label it as the frame before; the tolerance is far below one frame.
  */
 function frameIndex(seconds: number, fps: number): number {
-  return Math.floor(seconds * fps + 1e-3)
+  return frameAt(seconds, fps, 1e-3)
 }
 
 /**
- * Format seconds into SMPTE timecode "HH:MM:SS:FF" at 24fps
- * e.g. 83.5 → "00:01:23:12"
+ * Seconds as non-drop-frame timecode "HH:MM:SS:FF" from 00:00:00:00, at the
+ * file's real rate (24 when not known). 83.5 s at 24 → "00:01:23:12"; at
+ * 23.976 frames count at 24000/1001 a second and number 00–23 (fork: a
+ * real rate used to give fractional frame numbers).
  */
 export function formatTimecode(seconds: number, fps = 24): string {
-  const totalFrames = frameIndex(seconds, fps)
-  const frames = totalFrames % fps
-  const totalSeconds = Math.floor(totalFrames / fps)
-  const secs = totalSeconds % 60
-  const mins = Math.floor(totalSeconds / 60) % 60
-  const hrs = Math.floor(totalSeconds / 3600)
-
-  return [
-    String(hrs).padStart(2, '0'),
-    String(mins).padStart(2, '0'),
-    String(secs).padStart(2, '0'),
-    String(frames).padStart(2, '0'),
-  ].join(':')
+  const s = framesToTimecode(frameIndex(seconds, fps), fps, false)
+  // Hours past a day carry on (a running time, not a clock).
+  const hrs = Math.floor(frameIndex(seconds, fps) / timebase(fps) / 3600)
+  return hrs >= 24 ? String(hrs).padStart(2, '0') + s.slice(2) : s
 }
 
 /**
@@ -63,48 +57,23 @@ export interface TimecodeBase {
   fps: number
   startFrames: number
   dropFrame: boolean
+  /** False when the file has no start timecode of its own (fork): the
+   *  count then starts at 0, and an AAF's frames shouldn't be measured from
+   *  it (they start at the sequence's own start, 01:00:00:00 often). */
+  hasStart?: boolean
   /** Frames the picture runs late (+) against the cut's AAF (fork): taken off,
    *  the timecode shown is the Avid sequence's. */
   sync?: number
 }
 
 export function parseTimecode(tc: string, fps: number): { frames: number; dropFrame: boolean } | null {
-  const m = /^(\d{1,2})[:;](\d{2})[:;](\d{2})([:;])(\d{2})$/.exec(tc.trim())
-  if (!m) return null
-  const tb = Math.round(fps) || 24
-  const [hh, mm, ss, ff] = [m[1], m[2], m[3], m[5]].map(Number)
-  const dropFrame = m[4] === ';' && (tb === 30 || tb === 60)
-  let frames = ((hh * 60 + mm) * 60 + ss) * tb + ff
-  if (dropFrame) {
-    const drop = tb === 60 ? 4 : 2
-    const totalMinutes = hh * 60 + mm
-    frames -= drop * (totalMinutes - Math.floor(totalMinutes / 10))
-  }
-  return { frames, dropFrame }
+  return timecodeToFrames(tc, fps)
 }
 
 export function formatSourceTimecode(seconds: number, base: TimecodeBase | null | undefined): string {
   if (!base) return formatTimecode(seconds)
   const rate = base.fps > 0 ? base.fps : 24
-  const tb = Math.round(rate) || 24
-  const dayFrames = tb * 86400
-  let n = (base.startFrames + frameIndex(seconds, rate) - (base.sync ?? 0)) % dayFrames
-  if (n < 0) n += dayFrames
-  let sep = ':'
-  if (base.dropFrame && (tb === 30 || tb === 60)) {
-    // Frame count to drop-frame timecode (SMPTE 12M).
-    const drop = tb === 60 ? 4 : 2
-    const per10 = tb * 600 - drop * 9
-    const per1 = tb * 60 - drop
-    const d = Math.floor(n / per10)
-    const r = n % per10
-    n += drop * 9 * d + (r > drop ? drop * Math.floor((r - drop) / per1) : 0)
-    sep = ';'
-  }
-  const ff = n % tb
-  const totalSeconds = Math.floor(n / tb)
-  const two = (v: number) => String(v).padStart(2, '0')
-  return `${two(Math.floor(totalSeconds / 3600) % 24)}:${two(Math.floor(totalSeconds / 60) % 60)}:${two(totalSeconds % 60)}${sep}${two(ff)}`
+  return framesToTimecode(base.startFrames + frameIndex(seconds, rate) - (base.sync ?? 0), rate, base.dropFrame)
 }
 
 /**

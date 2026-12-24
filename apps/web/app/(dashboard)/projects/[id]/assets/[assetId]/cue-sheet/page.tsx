@@ -5,6 +5,7 @@
  * it; title, composer, publisher, PRO and licence are kept per piece of music
  * across the project, usage and notes per cue. Export as CSV, or print.
  */
+import { clockNote, recordClock as placeCut } from '@/lib/record-clock'
 import { RowGrip, RowHeight, onRowEdge, useRowHeights } from '@/lib/row-heights'
 import { InfoTip } from '@/components/ui/info-tip'
 import { ShareAsLink } from '@/components/editorial/share-as-link'
@@ -359,6 +360,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
           name={cutId ? sheet?.cut?.version_name || sheet?.cut?.asset_name || asset?.name : asset?.name}
           href={cutId && sheet?.cut?.version_id ? `${viewerHref}${viewerHref.includes('?') ? '&' : '?'}version=${sheet.cut.version_id}` : viewerHref}
           aaf={imp?.sequence_name}
+              note={imp ? clockNote(placeCut(imp, sourceBase), sourceBase) : null}
           older={!!cutId}
           from={`/projects/${projectId}/assets/${assetId}/cue-sheet${cutId ? `?cut=${cutId}` : ''}`}
         />
