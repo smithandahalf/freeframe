@@ -25,7 +25,7 @@ import { returnContext } from '@/lib/review-tools'
 
 export interface ReviewTools {
   target: (id: ToolId) => ToolTarget
-  open: (id: ToolId) => void
+  open: (id: ToolId, row?: string) => void
 }
 
 const ReviewToolsContext = React.createContext<ReviewTools | null>(null)
@@ -66,7 +66,7 @@ export function useReviewToolsValue(ctx: ToolContext | null, panel: string): Rev
     [ctx],
   )
   const open = React.useCallback(
-    (id: ToolId) => {
+    (id: ToolId, row?: string) => {
       const c = ctx
       if (!c) return
       const t = target(id)
@@ -78,7 +78,13 @@ export function useReviewToolsValue(ctx: ToolContext | null, panel: string): Rev
       rememberReturn({ ...returnContext(c), href: back })
       // This entry becomes the way back (the router follows a native replace).
       window.history.replaceState(window.history.state, '', (process.env.NEXT_PUBLIC_BASE_PATH || '') + back)
-      router.push(t.href)
+      if (row && (id === 'vfx' || id === 'cue-sheet')) {
+        const [path, query] = t.href.split('?')
+        const params = new URLSearchParams(query)
+        params.set('focusRow', row)
+        params.set('focusVersion', c.versionId)
+        router.push(path + '?' + params.toString())
+      } else router.push(t.href)
     },
     [router, target, ctx, panel],
   )

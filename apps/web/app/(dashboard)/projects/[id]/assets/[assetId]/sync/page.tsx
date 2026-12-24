@@ -37,6 +37,7 @@ import { CutTimeline, type TimelineFx } from '@/components/editorial/cut-timelin
 import { useToolKeys } from '@/hooks/use-tool-keys'
 import { ToolsToggle } from '@/components/shared/tools-toggle'
 import { playSection } from '@/lib/play-section'
+import { atFrame } from '@/lib/shot-info'
 import { shotAt } from '@/lib/shot-at'
 import { useClipInfo } from '@/lib/clip-info'
 import { ShotPreview } from '@/components/editorial/shot-preview'
@@ -121,7 +122,16 @@ function CutListView({ projectId, assetId }: { projectId: string; assetId: strin
       fades: pf.fades.map(([a, b, k]) => [s(a), s(b), k] as [number, number, 'in' | 'out']),
     }
   }, [imp, offset, sourceBase])
-  const playerTime = React.useCallback(() => playerRef.current?.time() ?? 0, [])
+  const followRef = React.useRef<((t?: number) => void) | null>(null)
+  // Reuse the timeline's animation clock so a short shot isn't missed
+  // between the media element's less frequent timeupdate events.
+  const playerTime = React.useCallback(() => {
+    const player = playerRef.current
+    const time = player?.time() ?? 0
+    const video = player?.video()
+    if (video && video.readyState >= 1 && !video.paused) followRef.current?.(time)
+    return time
+  }, [])
   const playerDuration = React.useCallback(() => playerRef.current?.duration() ?? 0, [])
   const tcOf = (t: number) => timecode(startFrames + Math.floor(t * fps + 1e-6) - offset, fps)
   const [focus, setFocus] = React.useState<{ a: number; b: number; key: number } | null>(null)
@@ -187,12 +197,10 @@ function CutListView({ projectId, assetId }: { projectId: string; assetId: strin
   const goToRef = React.useRef<((by: number) => void) | null>(null)
   // After a frame step: the row of the shot now on screen (fork), so ← on a
   // cut's first frame lands on the shot before's last frame, highlighted.
-  const followRef = React.useRef<((t?: number) => void) | null>(null)
   React.useEffect(() => {
     followRef.current = (at?: number) => {
       const t = at ?? playerRef.current?.time() ?? 0
-      let i = -1
-      for (let k = 0; k < cutSeconds.length && cutSeconds[k] <= t + 1e-4; k++) i = k
+      const i = atFrame(cutSeconds, t + 1e-4)
       const next = i < 0 ? null : i
       if (next === current) return
       setCurrent(next)
@@ -328,8 +336,7 @@ function CutListView({ projectId, assetId }: { projectId: string; assetId: strin
                   maxHeight="max-h-[34vh] lg:max-h-[calc(100vh-22rem)]"
                   info={(t) => {
                     // The clip on screen and its source timecode (fork).
-                    let i = -1
-                    for (let k = 0; k < cutSeconds.length && cutSeconds[k] <= t + 1e-4; k++) i = k
+                    const i = atFrame(cutSeconds, t + 1e-4)
                     if (i < 0) return null
                     const src = imp.cut_src?.[i]
                     const into = Math.floor((t - cutSeconds[i]) * fps + 1e-6)
@@ -360,6 +367,7 @@ function CutListView({ projectId, assetId }: { projectId: string; assetId: strin
                 />
                 <div className={cn(!tools && 'max-md:hidden')}>
                 <CutTimeline
+                  fitPicked
                   cuts={cutSeconds}
                   names={names}
                   picked={current}
@@ -369,7 +377,7 @@ function CutListView({ projectId, assetId }: { projectId: string; assetId: strin
                   duration={playerDuration}
                   fx={fx}
                   controls={timelineCtl}
-                  focus={focus}
+                  focus={current !== null && focus?.a === cutSeconds[current] ? focus : null}
                 />
                 </div>
               </div>
@@ -404,7 +412,7 @@ function CutListView({ projectId, assetId }: { projectId: string; assetId: strin
                 tabIndex={-1}
                 onClick={() => goTo(i)}
                 onDoubleClick={() => playRow(i)}
-                title="Double-click to zoom the timeline to it and play it"
+                title="Click to fit this shot in the timeline. Double-click to play it"
                 className={cn(
                   'flex w-full cursor-pointer select-none items-center gap-3 border-b border-border px-3 py-1.5 text-left text-sm outline-none last:border-b-0 focus:outline-none focus-visible:outline-none',
                   current === i ? 'bg-accent-muted' : 'hover:bg-bg-hover',

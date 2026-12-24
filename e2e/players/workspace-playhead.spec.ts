@@ -267,3 +267,46 @@ test('unmatched version opens Continuity setup without another version’s rows'
   await expect(page.getByText('Propose rows',{exact:true})).toHaveCount(0)
   await expect(page.locator('[data-picture-handoff]')).toHaveCount(0)
 })
+
+for (const [kind, id, text] of [
+  ['cue-sheet', 'cue-1M3', '1M3'],
+  ['vfx', 'NL104_020_010', 'NL104_020_010'],
+] as const) {
+  test('Review shot info focuses a specific overlapping row in ' + kind, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await serveApi(page, makeWorld())
+    await page.goto((process.env.WORKSPACE_PREFIX ?? '') + review('?version=v3'))
+    await page.waitForFunction(() => (document.querySelector<HTMLVideoElement>('[data-review-media] video')?.readyState ?? 0) >= 2)
+    await page.getByRole('button', { name: 'Shot info', exact: true }).click()
+    await page.locator('[data-review-media] video').evaluate((v: HTMLVideoElement) => {
+      v.pause()
+      v.currentTime = 4.19
+    })
+    const overlay = page.locator('[data-shot-info]')
+    await expect(overlay.locator('button')).toHaveCount(4)
+    await overlay.getByRole('button', { name: new RegExp(text) }).click()
+    await expect(page.locator('[data-collab-row="' + id + '"]')).toBeInViewport()
+    const bar = page.locator('.ff-monitor .ff-edit-bar')
+    await expect(bar.locator('button[data-selected]')).toHaveCount(1)
+    await expect.poll(async () => Number(await bar.getAttribute('data-zoom'))).toBeGreaterThan(1)
+    const video = page.locator('[data-workspace-picture] video').first()
+    await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.paused && Math.abs(v.currentTime - 4.19) < .06)).toBe(true)
+    await page.keyboard.press('Space')
+    await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.paused)).toBe(false)
+    await page.keyboard.press('Space')
+    await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.paused)).toBe(true)
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await page.locator('.ff-monitor').getByRole('button', { name: 'Quick Look', exact: true }).click()
+    await expect(page.getByRole('dialog')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await page.locator('a[data-tab="sync"]').click()
+    const strip = page.locator('[data-fit-shot]')
+    await expect.poll(async () => Number(await strip.getAttribute('data-zoom'))).toBeGreaterThan(1)
+    await page.getByRole('button', { name: 'Whole cut', exact: true }).last().click()
+    await expect(strip).toHaveAttribute('data-zoom', '1')
+    await page.locator('[data-cut-row="2"]').click()
+    await expect(strip).toHaveAttribute('data-fit-shot', '2')
+    await expect.poll(async () => Number(await strip.getAttribute('data-zoom'))).toBeGreaterThan(1)
+  })
+}

@@ -601,7 +601,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keybo
         {/* On a phone (fork) the tools fold away under the search, so the
             lines get the room; Tools opens them. */}
         <ToolActions target={toolbar}>
-        <div className={cn(toolbar ? 'ff-trans-actions flex min-w-0 flex-wrap items-center gap-2' : 'space-y-2', !tools && 'max-md:hidden')}>
+        <div className={cn(toolbar ? 'ff-trans-actions flex min-w-0 flex-wrap items-center gap-1.5' : 'space-y-2', !tools && 'max-md:hidden')}>
         <div className={toolbar ? 'contents' : 'flex items-center gap-1.5 flex-wrap'}>
           <button
             type="button"
@@ -753,6 +753,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keybo
         )}
         {!partial && canRequest && segments.length > 0 && (
           <SmartCleanup
+            compact={!!toolbar}
             transcriptKey={key}
             segmentCount={segments.length}
             scriptAssetIds={chosenScripts}
@@ -763,7 +764,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keybo
         {!partial && canRequest && segments.length > 0 && chosenScripts.length > 0 && projectId && (
           <a
             href={`/projects/${projectId}/assets/${assetId}/script-map?v=${versionId}&s=${chosenScripts.join(',')}`}
-            className="inline-flex items-center gap-1 self-start text-xs text-accent hover:underline"
+            className={toolbar ? 'inline-flex h-7 items-center gap-1 rounded border border-border px-2 text-xs text-text-secondary hover:bg-bg-hover' : 'inline-flex items-center gap-1 self-start text-xs text-accent hover:underline'}
             title="Where each scene of the chosen scripts plays in this cut"
           >
             <FileText className="h-3 w-3" /> Script map{chosenScripts.length > 1 ? ` (${chosenScripts.length} scripts)` : ''}
@@ -1086,7 +1087,7 @@ function SpeakerList({
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
       <Dialog.Trigger asChild>
-        <button type="button" className="inline-flex h-7 items-center gap-1 self-start rounded border border-border px-2 text-xs text-text-secondary hover:bg-bg-hover">
+        <button type="button" className="inline-flex h-7 items-center gap-1 rounded border border-border px-2 text-xs text-text-secondary hover:bg-bg-hover">
           <Users className="h-3 w-3" /> Speakers ({speakers.length})
         </button>
       </Dialog.Trigger>

@@ -87,7 +87,7 @@ export function CutViews({ assetId }: { assetId: string }) {
   )
 }
 
-export function ToolTabs({ projectId, assetId, review }: { projectId: string; assetId: string; review?: ReviewTools }) {
+export function ToolTabs({ projectId, assetId, review, info, toggleInfo }: { projectId: string; assetId: string; review?: ReviewTools; info?: boolean; toggleInfo?: () => void }) {
   const pathname = usePathname()
   const search = useSearchParams()
   const cut = search.get('cut')
@@ -182,7 +182,7 @@ export function ToolTabs({ projectId, assetId, review }: { projectId: string; as
         if ((e.target as Element).closest('[data-setup]')) return
         if (!review && tab && tab !== active) carryPicture(tab, assetId)
       }}
-      className="flex shrink-0 items-center overflow-x-auto border-b border-border bg-bg-primary px-2 sm:px-3 [scrollbar-width:thin] print:hidden">
+      className="grid grid-cols-[minmax(max-content,1fr)_max-content_minmax(max-content,1fr)] shrink-0 items-center overflow-x-auto border-b border-border bg-bg-primary px-2 sm:px-3 [scrollbar-width:thin] print:hidden">
       <dialog ref={setup} aria-label="Tool setup" onKeyDown={e=>e.stopPropagation()}
         className="fixed m-auto max-w-[90vw] rounded-xl border border-border bg-bg-secondary p-5 text-sm text-text-primary shadow-xl backdrop:bg-black/60">
         <h2 className="font-medium">{notice.name}</h2>
@@ -196,6 +196,22 @@ export function ToolTabs({ projectId, assetId, review }: { projectId: string; as
           <button type="button" onClick={()=>setup.current?.close()}>Close</button>
         </div>
       </dialog>
+      <div className="flex items-center gap-1 pr-2 text-xs text-text-tertiary">
+        {!review && <>
+          <PoweredByBadge className="mr-2 hidden xl:flex" />
+          <Link href={`/projects/${projectId}`} className="rounded p-2 hover:bg-bg-hover" aria-label="Open project" title="Open project"><FolderOpen size={15} /></Link>
+          <button type="button" className="rounded p-2 hover:bg-bg-hover" aria-label="Search project" title="Search project" onClick={() => window.dispatchEvent(new Event('ff:search-everywhere'))}><Search size={15} /></button>
+        </>}
+
+        {review && toggleInfo && (
+          <button type="button" aria-pressed={info} onClick={toggleInfo}
+            title="Show the clip, timecodes, VFX and music over the picture"
+            className={cn('whitespace-nowrap rounded-md px-2 py-1 hover:bg-bg-hover',info && 'bg-accent-muted text-accent')}>
+            Shot info
+          </button>
+        )}
+      </div>
+      <div data-workspace-tabs="" className="flex items-center">
       {review ? (
         <span data-tab="review" aria-current="page" className={tabClass('review')}>Review</span>
       ) : (
@@ -233,6 +249,7 @@ export function ToolTabs({ projectId, assetId, review }: { projectId: string; as
           <Link key={t.seg} {...attrs} href={target.href} replace={Boolean(ctx)}>{label}</Link>
         )
       })}
+      </div>
       <div className="ml-auto flex shrink-0 items-center gap-1 pl-2 text-xs text-text-tertiary">
         {page !== 'conform' && (
             <button type="button" aria-pressed={keep}
@@ -245,11 +262,6 @@ export function ToolTabs({ projectId, assetId, review }: { projectId: string; as
                 } catch { setKeep(false) }
               }}>Keep playing</button>
           )}
-        {!review && <>
-          <PoweredByBadge className="mr-2 hidden xl:flex" />
-          <Link href={`/projects/${projectId}`} className="rounded p-2 hover:bg-bg-hover" aria-label="Open project" title="Open project"><FolderOpen size={15} /></Link>
-          <button type="button" className="rounded p-2 hover:bg-bg-hover" aria-label="Search project" title="Search project" onClick={() => window.dispatchEvent(new Event('ff:search-everywhere'))}><Search size={15} /></button>
-        </>}
         <span className="hidden px-2 xl:block" title="Workspace preview · edits are saved to the real project">Preview</span>
       </div>
     </nav>

@@ -1,6 +1,7 @@
 'use client'
 
 import { timecode } from '@/lib/cue-sheet'
+import { useToolKeys } from '@/hooks/use-tool-keys'
 import { TrackerPicture } from '@/components/editorial/workspace-player'
 import type { MarkPlayerHandle } from '@/components/editorial/mark-player'
 
@@ -106,6 +107,7 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
   }
   const [look, setLook] = React.useState<Row | null>(null)
   const monitor = React.useRef<MarkPlayerHandle>(null)
+  useToolKeys({ enabled: scriptView && !!doc?.version_id && !look, toggle: () => monitor.current?.toggle() })
   const rate = doc?.import?.fps || 24
   const playable = (doc?.rows ?? []).filter((r) => r.start !== null).sort((a, b) => (a.start ?? 0) - (b.start ?? 0))
   const edit = async (row: Row, change: Partial<Row['edit']> & { number?: string; heading?: string; scene_ref?: string }) => {

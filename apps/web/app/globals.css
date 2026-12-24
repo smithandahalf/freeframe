@@ -649,3 +649,7 @@ video[data-live-handoff] {
   pointer-events: none; z-index: 35; object-fit: contain;
 }
 .ff-edit-controls .ff-playbar-zoom { margin-inline-start: auto; }
+
+/* One scrub surface, with the cue names above the matched music. */
+.ff-monitor .ff-edit-bar[data-waveform] { height: 64px; }
+.ff-monitor .ff-edit-bar[data-waveform] button { bottom: 40px; }

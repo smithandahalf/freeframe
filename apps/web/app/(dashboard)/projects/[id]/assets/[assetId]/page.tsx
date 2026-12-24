@@ -382,6 +382,14 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
   // page of this app (a path), never another site.
   const fromParam = searchParams.get('from')
   const backFrom = fromParam && fromParam.startsWith('/') && !fromParam.startsWith('//') ? fromParam : null
+  const [shotInfo, setShotInfo] = useState(false)
+  useLayoutEffect(() => {
+    try { setShotInfo(localStorage.getItem('ff.workspace.shotInfo') === 'on') } catch { /* optional */ }
+  }, [])
+  const toggleShotInfo = () => {
+    setShotInfo(!shotInfo)
+    try { localStorage.setItem('ff.workspace.shotInfo', shotInfo ? 'off' : 'on') } catch { /* session only */ }
+  }
   const [choosing, setChoosing] = useState(false)
   const peer = searchParams.get('peer')
   const canPick = asset?.asset_type === 'video' && currentVersion?.processing_status === 'ready'
@@ -646,6 +654,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
           <VideoPlayer
             assetId={asset.id}
             rememberPlace
+            shotTools={shotInfo ? reviewTools : null}
             restorePlace={!searchParams.get('t') && !searchParams.get('commentId')}
             comments={comments}
             className="flex-1 min-h-0"
@@ -1166,7 +1175,7 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
           }} />
       )}
       {reviewTools && toolCtx?.assetType === 'video' && !compareOpen && (
-        <ToolTabs projectId={projectId} assetId={asset.id} review={reviewTools} />
+        <ToolTabs projectId={projectId} assetId={asset.id} review={reviewTools} info={shotInfo} toggleInfo={toggleShotInfo} />
       )}
       {/* ─── Top bar (Frame.io style) ──────────────────────────────────── */}
       <div className="flex items-center justify-between border-b border-border px-3 h-12 bg-bg-secondary shrink-0">

@@ -16,15 +16,15 @@ import { ZoomSlider } from '@/components/editorial/zoom-slider'
 
 export type TimelineFx = { dissolves: [number, number][]; fades: [number, number, 'in' | 'out'][] }
 
-/** Zoom: 2 to the power z, from 1× (z 0) to 256× (z 8); whole numbers are
+/** Zoom: 2 to the power z, from 1× (z 0) to 4096× for Cut List; whole numbers are
  *  the slider's notches, and it zooms smoothly between them. */
-const ZMAX = 8
 const factor = (z: number) => Math.pow(2, z)
 
 export function CutTimeline({
   cuts,
   names,
   picked,
+  fitPicked = false,
   onPick,
   onSeek,
   time,
@@ -39,6 +39,7 @@ export function CutTimeline({
   cuts: number[]
   names: string[]
   picked: number | null
+  fitPicked?: boolean
   /** A shot double-clicked: go to its first frame. */
   onPick: (i: number) => void
   /** Clicked or dragged: go to this second (playing carries on). */
@@ -57,6 +58,7 @@ export function CutTimeline({
   /** Shots to draw in a bold colour (fork): those with opticals. */
   hot?: boolean[]
 }) {
+  const ZMAX = fitPicked ? 12 : 8
   const [zi, setZi] = React.useState(0)
   useNoBackSwipe()
   const [start, setStart] = React.useState(0)
@@ -64,6 +66,7 @@ export function CutTimeline({
   const [dur, setDur] = React.useState(0)
   const barRef = React.useRef<HTMLDivElement>(null)
   const drag = React.useRef(false)
+  const [scrubbing, setScrubbing] = React.useState(false)
   const pinch = React.useRef<{ pts: Map<number, number>; d0: number | null }>({ pts: new Map(), d0: null })
   const view = React.useRef({ zi, start, dur })
   React.useEffect(() => {
@@ -111,12 +114,29 @@ export function CutTimeline({
   const [seenPicked, setSeenPicked] = React.useState(picked)
   if (picked !== seenPicked) {
     setSeenPicked(picked)
-    if (picked !== null && zi > 0.001) {
+    if (!fitPicked && picked !== null && zi > 0.001) {
       const a = cuts[picked] ?? 0
       const b = cuts[picked + 1] ?? end
       if (a < v0 || b > v0 + len) setStart(clampStart((a + b) / 2 - len / 2))
     }
   }
+
+  // Keep the pointer's time mapping stable throughout a drag. Manual zoom
+  // survives until a different shot becomes current.
+  const aFit = picked === null ? undefined : cuts[picked]
+  const bFit = picked === null ? undefined : cuts[picked + 1] ?? end
+  const fitKey = fitPicked && aFit !== undefined && bFit !== undefined && bFit > aFit
+    ? JSON.stringify([picked, aFit, bFit, end]) : null
+  const fitted = React.useRef<string | null>(null)
+  React.useLayoutEffect(() => {
+    if (scrubbing || fitted.current === fitKey) return
+    fitted.current = fitKey
+    if (!fitKey || aFit === undefined || bFit === undefined) return
+    const z = Math.max(0, Math.min(ZMAX, Math.log2(end / (2 * (bFit - aFit)))))
+    const span = end / factor(z)
+    setZi(z)
+    setStart(Math.max(0, Math.min(end - span, (aFit + bFit - span) / 2)))
+  }, [scrubbing, fitKey, aFit, bFit, end, ZMAX])
 
   // A row picked in a list (fork) comes into view when zoomed.
   const litKey = lit ? `${lit[0]}-${lit[1]}` : null
@@ -233,6 +253,8 @@ export function CutTimeline({
         />
       </div>
       <div
+        data-fit-shot={fitPicked ? picked : undefined}
+        data-zoom={factor(zi)}
         ref={barRef}
         className="relative h-16 cursor-pointer touch-none overflow-hidden rounded-md bg-black/40"
         onPointerDown={(e) => {
@@ -246,6 +268,7 @@ export function CutTimeline({
             }
           }
           e.currentTarget.setPointerCapture(e.pointerId)
+          if (fitPicked) setScrubbing(true)
           drag.current = true
           onSeek(tAt(e.clientX))
         }}
@@ -264,11 +287,13 @@ export function CutTimeline({
         }}
         onPointerUp={(e) => {
           pinch.current.pts.delete(e.pointerId)
+          if (!pinch.current.pts.size) setScrubbing(false)
           if (pinch.current.pts.size < 2) pinch.current.d0 = null
           drag.current = false
         }}
         onPointerCancel={(e) => {
           pinch.current.pts.delete(e.pointerId)
+          if (!pinch.current.pts.size) setScrubbing(false)
           drag.current = false
         }}
         onDoubleClick={(e) => {

@@ -1,5 +1,7 @@
 'use client'
 
+import { useToolKeys } from '@/hooks/use-tool-keys'
+import { Expand } from 'lucide-react'
 import { TrackerPicture } from '@/components/editorial/workspace-player'
 import type { MarkPlayerHandle } from '@/components/editorial/mark-player'
 
@@ -16,6 +18,7 @@ import * as React from 'react'
 import { CutBadge } from '@/components/editorial/cut-badge'
 import Link from 'next/link'
 import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
+import { useRowFocus } from '@/components/editorial/use-row-focus'
 import { useSearchParams } from 'next/navigation'
 import { useKeepReview } from '@/components/editorial/keep-review'
 import useSWR from 'swr'
@@ -119,7 +122,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
   const [showHidden, setShowHidden] = React.useState(false)
   const [preview, setPreview] = React.useState<number | null>(null)
   const [previewOrigin, setPreviewOrigin] = React.useState<ZoomOrigin>(null)
-  // A row picked by clicking it (outside its fields); Space previews it.
+  // A row picked by clicking it (outside its fields). Space controls the monitor.
   const [picked, setPicked] = React.useState<string | null>(null)
   // The picture's own start timecode, as the viewer uses it (fork).
   const sourceBase = useSourceBase(mediaAsset, mediaVersion, list?.import ?? null)
@@ -128,13 +131,14 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
     if (!picked) return
     function onDown(e: MouseEvent) {
       const t = e.target as HTMLElement
-      if (t.closest('[data-shot-row], [role="dialog"], [role="menu"], [role="listbox"]')) return
+      if (t.closest('.ff-monitor, [data-shot-row], [role="dialog"], [role="menu"], [role="listbox"]')) return
       setPicked(null)
     }
     document.addEventListener('mousedown', onDown)
     return () => document.removeEventListener('mousedown', onDown)
   }, [picked])
   const openPreview = (i: number, from?: Element | null) => {
+    keepPlayhead()
     setPreviewOrigin(originOf(from ?? document.querySelector(`[data-shot-row="${i}"]`)))
     setPreview(i)
   }
@@ -295,6 +299,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
   // overlapping one, marked and kept in view; picking a row moves it there.
   const playListRef = React.useRef<HTMLDivElement>(null)
   const monitor = React.useRef<MarkPlayerHandle>(null)
+  useRowFocus(mediaVersion, playListRef, shots.map(s => s.key), setPicked)
   const playKey = playheadKey(mediaAsset, mediaVersion)
   const playOffset = imp?.frame_offset ?? 0
   const playRows = shots.map((r) => ({ in: r.record_in, out: r.record_out }))
@@ -321,9 +326,24 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
   React.useEffect(() => () => window.clearTimeout(playTimer.current), [playKey])
   const playToSoon = (r: { record_in: number; record_out: number }) => {
     window.clearTimeout(playTimer.current)
-    playTimer.current = window.setTimeout(() => playTo(r), 280)
+    playTimer.current = window.setTimeout(() => { playTimer.current = 0; playTo(r) }, 280)
   }
-  const keepPlayhead = () => window.clearTimeout(playTimer.current)
+  const keepPlayhead = () => {
+    window.clearTimeout(playTimer.current)
+    playTimer.current = 0
+  }
+  const selectedIndex = shots.findIndex(r => r.key === picked)
+  const quickIndex = selectedIndex >= 0 ? selectedIndex : playLive[0] ?? -1
+  useToolKeys({
+    enabled: !!mediaVersion && preview === null && reviewing === null,
+    toggle: () => {
+      if (playTimer.current && selectedIndex >= 0) {
+        keepPlayhead()
+        playTo(shots[selectedIndex])
+      }
+      monitor.current?.toggle()
+    },
+  })
   const reels = Array.from(new Set(all.map((s) => s.reel))).sort((a, b) => a - b)
   const vendors = Array.from(new Set(all.map((s) => s.vendor.trim()).filter(Boolean))).sort()
   const counts = VFX_STATUSES.map((st) => ({ ...st, n: visibleShots.filter((s) => s.status === st.value).length }))
@@ -349,10 +369,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
       if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable || t.closest('[role="dialog"], [role="menu"]')) return
       const i = shots.findIndex((s) => s.key === picked)
       if (i < 0) return
-      if (e.key === ' ') {
-        e.preventDefault()
-        openPreview(i)
-      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault()
         const j = Math.max(0, Math.min(shots.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))
         keepPlayhead()
@@ -660,6 +677,16 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
           paused={preview !== null || reviewing !== null} fps={sourceBase?.fps || fps}
           tc={(t) => imp ? timecode(recordFrameAt(t, imp, sourceBase, playOffset), fps) : ''}
           picked={picked}
+          focusRow={picked}
+          zoomKey="shot"
+          action={
+            <button type="button" disabled={quickIndex < 0}
+              title={quickIndex < 0 ? 'Select a shot to open Quick Look' : 'Open this shot in a larger player (or double-click its row)'}
+              className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-xs font-medium text-text-primary hover:bg-bg-hover disabled:opacity-50"
+              onClick={e => openPreview(quickIndex, e.currentTarget)}>
+              <Expand size={14} /> Quick Look
+            </button>
+          }
           ranges={imp ? shots.map(r => ({
             id: r.key, label: r.shot_id,
             t_in: frameToSeconds(r.record_in + playOffset, imp, sourceBase),
@@ -811,7 +838,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
                           setPicked(s.key)
                           openPreview(i, e.currentTarget)
                         }}
-                        title="Preview this shot (or click the row and press Space)"
+                        title="Preview this shot in Quick Look"
                         className="inline-flex h-7 w-7 items-center justify-center rounded-md text-text-tertiary hover:bg-bg-hover hover:text-text-primary"
                       >
                         <Play className="h-3.5 w-3.5" />

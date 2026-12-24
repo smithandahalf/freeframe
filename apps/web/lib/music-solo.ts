@@ -175,7 +175,12 @@ export function loadMusic(key: string, url: string): Promise<LoadedMusic> {
       const buffer = await audioContext().decodeAudioData(ab.slice(0))
       return { buffer, peaks: peaksOf(buffer), bwfStart }
     })()
-    p.catch(() => loaded.delete(key))
+    // Tracker selections also use this cache. Bound retained decoded audio.
+    p.catch(() => { if (loaded.get(key) === p) loaded.delete(key) })
+    if (loaded.size >= 3) {
+      const oldest = loaded.keys().next()
+      if (!oldest.done) loaded.delete(oldest.value)
+    }
     loaded.set(key, p)
   }
   return p

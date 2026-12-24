@@ -276,6 +276,7 @@ export function ContinuitySheet({
       const el = e.target as HTMLElement | null
       if (el && (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) || el.isContentEditable)) return
       if (e.metaKey || e.ctrlKey || e.altKey) return
+      if (e.defaultPrevented || el?.closest('dialog,[role="dialog"],[role="menu"],[role="listbox"],[role="slider"]')) return
       const list = rowsRef.current
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault()
@@ -298,7 +299,7 @@ export function ContinuitySheet({
         }
       } else if (e.key === ' ') {
         e.preventDefault()
-        playerRef.current?.toggle()
+        if (!e.repeat) playerRef.current?.toggle()
       }
     }
     window.addEventListener('keydown', onKey)

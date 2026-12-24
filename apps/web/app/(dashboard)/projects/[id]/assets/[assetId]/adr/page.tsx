@@ -346,7 +346,7 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
                           open(i, e.currentTarget)
                         }}
                         aria-label={`Preview ${x.number}`}
-                        title="Preview (or pick the row and press Space)"
+                        title="Open Quick Look"
                         className="group relative block aspect-video w-20 overflow-hidden rounded-md bg-black/40"
                       >
                         <VfxThumb assetId={assetId} versionId={versionId} seconds={x.thumb_t ?? Math.min(x.t_out, x.t_in + 0.5)} className="h-full w-full" />

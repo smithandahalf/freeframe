@@ -23,6 +23,8 @@ import { CLEAR_CORNER } from "@/lib/dock-state";
 import { renderedMediaBox } from "@/lib/media-frame";
 import { api } from "@/lib/api";
 import { useReviewStore, type TimeFormat } from "@/stores/review-store";
+import { ShotInfo } from "./shot-info";
+import type { ReviewTools } from "./tools-menu";
 import { WorkspaceVideo } from "@/components/editorial/workspace-video";
 import { transferredUrl } from "@/lib/workspace-transfer";
 import { useVideoPlayer } from "@/hooks/use-video-player";
@@ -47,6 +49,7 @@ interface VideoPlayerProps {
   assetId: string;
   comments?: Comment[];
   overlay?: React.ReactNode;
+  shotTools?: ReviewTools | null;
   className?: string;
   /** Pre-fetched stream URL (for share mode — skips authenticated API call) */
   initialStreamUrl?: string | null;
@@ -161,6 +164,7 @@ export function VideoPlayer({
   assetId,
   comments = [],
   overlay,
+  shotTools,
   className,
   initialStreamUrl,
   transportExtra,
@@ -471,13 +475,15 @@ export function VideoPlayer({
       if (
         e.target instanceof HTMLInputElement ||
         e.target instanceof HTMLTextAreaElement ||
-        isDrawingMode
+        e.target instanceof HTMLSelectElement ||
+        (e.target instanceof HTMLElement && e.target.isContentEditable) ||
+        e.defaultPrevented || isDrawingMode
       ) {
         return;
       }
       // Keys pressed in an open menu or dialog are theirs: Right and Left open
       // and close a submenu, Space picks an item, letters jump to one.
-      if (e.target instanceof Element && e.target.closest('[role="dialog"], [role="menu"]')) return;
+      if (e.target instanceof Element && e.target.closest('dialog,[role="dialog"],[role="menu"],[role="listbox"],[role="slider"]')) return;
 
       // Shuttle keys: each press of J or L is one step faster in that
       // direction, so a held key's auto-repeat is ignored, and so is a
@@ -486,8 +492,9 @@ export function VideoPlayer({
 
       switch (e.code) {
         case "Space":
+          if (e.metaKey || e.ctrlKey || e.altKey) return;
           e.preventDefault();
-          togglePlay();
+          if (!e.repeat) togglePlay();
           break;
         // Fork: Left / Right step a frame (as , and . do); with Shift, 5 s.
         // Up / Down move between the files in the folder (the page's).
@@ -681,6 +688,11 @@ export function VideoPlayer({
           <div className="absolute inset-0 flex items-center justify-center bg-black/60">
             <p className="text-red-400 text-sm">{error}</p>
           </div>
+        )}
+
+        {shotTools && versionId && !shareToken && !isDrawingMode && !isFullscreen && (
+          <ShotInfo key={versionId} assetId={assetId} versionId={versionId} tools={shotTools}
+            seconds={currentTime} pause={pause} />
         )}
 
         {/* Overlay slot (annotation canvas / overlay) — constrained to video frame */}

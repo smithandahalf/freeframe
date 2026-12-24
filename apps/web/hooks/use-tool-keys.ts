@@ -61,6 +61,7 @@ export function useToolKeys(keys: ToolKeys) {
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const k = latest.current
+      if (e.defaultPrevented || (e.target instanceof Element && e.target.closest('dialog,[role="dialog"],[role="menu"],[role="listbox"],[role="slider"]'))) return
       if (k.enabled === false || e.metaKey || e.ctrlKey || e.altKey || typingIn(e.target)) return
       const vids = () => (k.videos?.() ?? []).filter((v): v is HTMLVideoElement => !!v)
       const run = (fn: (() => void) | undefined) => {
@@ -73,6 +74,8 @@ export function useToolKeys(keys: ToolKeys) {
       const low = key.length === 1 ? key.toLowerCase() : key
       switch (low) {
         case ' ':
+          if (!k.toggle) return
+          if (e.repeat) { e.preventDefault(); return }
           // A button just clicked keeps focus: Space mustn't press it again.
           if ((e.target as HTMLElement | null)?.tagName === 'BUTTON') (e.target as HTMLElement).blur()
           stopShuttle()

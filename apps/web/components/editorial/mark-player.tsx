@@ -13,6 +13,7 @@ import { playheadKey, rememberedSeconds } from '@/lib/playhead'
 import { streamPath, useAssetStream, useStreamRecovery } from '@/hooks/use-asset-stream'
 import { WorkspaceVideo } from './workspace-video'
 import { useVideoPlayer } from '@/hooks/use-video-player'
+import { detailZoom } from '@/lib/shot-info'
 import { ZoomSlider } from '@/components/editorial/zoom-slider'
 import { HoverFrame } from '@/components/editorial/hover-frame'
 import { cn } from '@/lib/utils'
@@ -63,6 +64,8 @@ export const MarkPlayer = React.forwardRef<
     /** Zoom buttons for the bar (fork): it shows a stretch around the playhead. */
     zoomable?: boolean
     zoomKey?: string
+    waveform?: (from: number, length: number) => React.ReactNode
+    focusRow?: string | null
     /** A stream to play instead of the asset's (fork): a tracker link's. */
     src?: string | null
     /** Where it is now, as it plays or is moved (fork). */
@@ -73,7 +76,7 @@ export const MarkPlayer = React.forwardRef<
     /** False when the page is about to put it somewhere itself. */
     restore?: boolean
   }
->(function MarkPlayer({ assetId, versionId, fps, tc, marks, onMarks, ranges, picked, onPick, action, noMarks = false, ticks = false, tall = false, maxHeight, stageHeight, info, zoomable = false, zoomKey = 'default', src: given, onTime, remember, restore = true }, ref) {
+>(function MarkPlayer({ assetId, versionId, fps, tc, marks, onMarks, ranges, picked, onPick, action, noMarks = false, ticks = false, tall = false, maxHeight, stageHeight, info, zoomable = false, zoomKey = 'default', focusRow, waveform, src: given, onTime, remember, restore = true }, ref) {
   const own = useAssetStream(given === undefined ? streamPath(assetId, versionId) : null)
   const src = given !== undefined ? given : own.url
   // Where you are in the film, shared with the other tools and Review (fork):
@@ -98,13 +101,18 @@ export const MarkPlayer = React.forwardRef<
   // The bar's zoom (fork): 1 is the whole cut; above it the bar shows a
   // window that long, paged to hold the playhead.
   const [levels, setLevels] = React.useState<Record<string, number>>({})
-  const storedZoom = levels[zoomKey] ?? 1
+  const detail = focusRow && focusRow === picked ? ranges.find(r=>r.id === focusRow) : undefined
+  const detailKey = detail ? JSON.stringify([zoomKey, detail.id]) : zoomKey
+  const storedZoom = levels[detailKey] ?? (detail ? detailZoom(dur,detail.t_in,detail.t_out) : levels[zoomKey] ?? 1)
   const setZoom = (next: number | ((value: number) => number)) => {
-    setLevels(prev => ({ ...prev, [zoomKey]: typeof next === 'number' ? next : next(prev[zoomKey] ?? 1) }))
+    setLevels(prev => ({ ...prev, [detailKey]: typeof next === 'number' ? next : next(prev[detailKey] ?? storedZoom) }))
   }
+  const zoomLimit = detail ? 4096 : 128
   const zoom = zoomable ? storedZoom : 1
   const viewLen = dur / zoom
-  const viewStart = zoom > 1 && viewLen > 0 ? Math.min(Math.max(0, dur - viewLen), Math.floor(now / viewLen) * viewLen) : 0
+  const anchor = detail ? (detail.t_in + detail.t_out - viewLen) / 2 : 0
+  const viewStart = zoom > 1 && viewLen > 0
+    ? Math.max(0, Math.min(dur - viewLen, anchor + Math.floor((now - anchor) / viewLen) * viewLen)) : 0
 
   React.useEffect(() => {
     const v = videoRef.current
@@ -178,7 +186,7 @@ export const MarkPlayer = React.forwardRef<
   const pct = (t: number) => (viewLen ? ((t - viewStart) / viewLen) * 100 : 0)
   const inView = (a: number, b: number) => b >= viewStart && a <= viewStart + viewLen
   const btn = 'inline-flex h-8 items-center gap-1 rounded-md px-2 text-xs font-medium text-text-secondary hover:bg-white/10 hover:text-text-primary disabled:opacity-40'
-  const currentRange = ranges.find(r => r.t_in <= now && now < r.t_out)
+  const currentRange = detail && detail.t_in <= now && now < detail.t_out ? detail : ranges.find(r => r.t_in <= now && now < r.t_out)
   const contextRange = currentRange ?? ranges.find(r => r.id === picked)
   const both = marks.in !== null && marks.out !== null
 
@@ -218,6 +226,8 @@ export const MarkPlayer = React.forwardRef<
         </div>
       </div>
       <div
+        data-waveform={waveform ? true : undefined}
+        data-zoom={zoom}
         className="ff-edit-bar relative h-3 cursor-pointer touch-none select-none bg-white/10 before:absolute before:-inset-y-2 before:inset-x-0 before:content-['']"
         title="Click to go there · drag to scrub · Shift-drag to mark In to Out"
         onPointerMove={(e) => {
@@ -273,7 +283,7 @@ export const MarkPlayer = React.forwardRef<
             onPointerDown={(e) => e.stopPropagation()}
             onClick={() => onPick(r.id)}
             className={cn(
-              'pointer-events-auto',
+              detail?.id === r.id ? 'pointer-events-none' : 'pointer-events-auto',
               ticks
                 ? 'absolute inset-y-0.5 w-[2px] -translate-x-1/2'
                 : 'absolute inset-y-1 min-w-[3px] rounded-[1px]',
@@ -286,6 +296,11 @@ export const MarkPlayer = React.forwardRef<
             )}
           </button>
         ))}
+        {waveform && viewLen > 0 && (
+          <div data-cue-wave="" className="pointer-events-none absolute inset-x-0 bottom-1 h-9 bg-black/35">
+            {waveform(viewStart, viewLen)}
+          </div>
+        )}
         {/* The marked stretch */}
         {marks.in !== null && (
           <div
@@ -348,8 +363,8 @@ export const MarkPlayer = React.forwardRef<
             <button type="button" className={cn(btn, 'min-w-[2.5rem] justify-center font-mono')} onClick={() => setZoom(1)} title="The whole cut">
               {Number(zoom.toFixed(1))}×
             </button>
-            <ZoomSlider label="Zoom the playbar" max={7} value={Math.log2(zoom)} onChange={level => setZoom(2 ** level)} />
-            <button type="button" className={btn} onClick={() => setZoom((z) => Math.min(128, z * 2))} disabled={zoom >= 128} title="Zoom the bar in, around the playhead" aria-label="Zoom the bar in">
+            <ZoomSlider label="Zoom the playbar" max={Math.log2(zoomLimit)} value={Math.log2(zoom)} onChange={level => setZoom(2 ** level)} />
+            <button type="button" className={btn} onClick={() => setZoom((z) => Math.min(zoomLimit, z * 2))} disabled={zoom >= zoomLimit} title="Zoom the bar in, around the playhead" aria-label="Zoom the bar in">
               <ZoomIn className="h-4 w-4" />
             </button>
           </div>

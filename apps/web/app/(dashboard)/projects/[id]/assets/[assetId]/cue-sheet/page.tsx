@@ -1,5 +1,7 @@
 'use client'
 
+import { useToolKeys } from '@/hooks/use-tool-keys'
+import { Expand } from 'lucide-react'
 import { TrackerPicture } from '@/components/editorial/workspace-player'
 import type { MarkPlayerHandle } from '@/components/editorial/mark-player'
 
@@ -16,6 +18,7 @@ import * as React from 'react'
 import { CutBadge } from '@/components/editorial/cut-badge'
 import Link from 'next/link'
 import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
+import { useRowFocus } from '@/components/editorial/use-row-focus'
 import { useSearchParams } from 'next/navigation'
 import { ChangeBadge, ChangesSummary, ComparePicker, CutPicker, NewerVideoBanner, OlderCutBanner, passesChange, useLiveCutRedirect, UsePairPicker, type ChangeFilter } from '@/components/editorial/cut-history'
 import { changeFor } from '@/lib/edit-history'
@@ -53,7 +56,7 @@ import {
   reelTimecode,
 } from '@/lib/cue-sheet'
 import { cn } from '@/lib/utils'
-import { ListenButton, MusicStrip } from '@/components/editorial/music-strip'
+import { CueWaveform, ListenButton, MusicStrip } from '@/components/editorial/music-strip'
 import { AudioClock, useHear } from '@/lib/music-solo'
 import { BackToPlayhead } from '@/components/editorial/back-to-playhead'
 import { usePlayheadRows } from '@/hooks/use-playhead-rows'
@@ -202,6 +205,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
   // overlapping one, marked and kept in view; picking a row moves it there.
   const playListRef = React.useRef<HTMLDivElement>(null)
   const monitor = React.useRef<MarkPlayerHandle>(null)
+  useRowFocus(mediaVersion, playListRef, cues.map(c => c.id), setPicked)
   const playKey = playheadKey(mediaAsset, mediaVersion)
   const playOffset = imp?.frame_offset ?? 0
   const playRows = cues.map((r) => ({ in: r.record_in, out: r.record_out }))
@@ -228,9 +232,33 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
   React.useEffect(() => () => window.clearTimeout(playTimer.current), [playKey])
   const playToSoon = (r: { record_in: number; record_out: number }) => {
     window.clearTimeout(playTimer.current)
-    playTimer.current = window.setTimeout(() => playTo(r), 280)
+    playTimer.current = window.setTimeout(() => { playTimer.current = 0; playTo(r) }, 280)
   }
-  const keepPlayhead = () => window.clearTimeout(playTimer.current)
+  const keepPlayhead = () => {
+    window.clearTimeout(playTimer.current)
+    playTimer.current = 0
+  }
+  const selectedIndex = cues.findIndex(r => r.id === picked)
+  const quickIndex = selectedIndex >= 0 ? selectedIndex : playLive[0] ?? -1
+  useToolKeys({
+    enabled: !!mediaVersion && preview === null,
+    toggle: () => {
+      listen?.clock.pause()
+      if (playTimer.current && selectedIndex >= 0) {
+        keepPlayhead()
+        playTo(cues[selectedIndex])
+      }
+      monitor.current?.toggle()
+    },
+  })
+  const waveTime = React.useCallback((rec: number) => imp ? frameToSeconds(rec + playOffset, imp, sourceBase) : 0, [imp, sourceBase, playOffset])
+  React.useEffect(() => {
+    const video = monitor.current?.video()
+    if (!listen || !video) return
+    const stop = () => listen.clock.pause()
+    video.addEventListener('play', stop)
+    return () => video.removeEventListener('play', stop)
+  }, [listen, mediaVersion])
   // A record frame's time on the video (fork): where the music strip and
   // the music heard on its own put each piece.
   const secOfRec = React.useCallback((rec: number) => (imp ? frameToSeconds(rec, imp, sourceBase) : 0), [imp, sourceBase])
@@ -238,13 +266,15 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
     if (!picked) return
     function onDown(e: MouseEvent) {
       const t = e.target as HTMLElement
-      if (t.closest('[data-cue-row], [role="dialog"], [role="menu"], [role="listbox"]')) return
+      if (t.closest('.ff-monitor, [data-cue-row], [role="dialog"], [role="menu"], [role="listbox"]')) return
       setPicked(null)
     }
     document.addEventListener('mousedown', onDown)
     return () => document.removeEventListener('mousedown', onDown)
   }, [picked])
   const openPreview = (i: number, from?: Element | null) => {
+    keepPlayhead()
+    listen?.clock.pause()
     setPreviewOrigin(originOf(from ?? document.querySelector(`[data-cue-row="${i}"]`)))
     setPreview(i)
   }
@@ -255,10 +285,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
       if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable || t.closest('[role="dialog"], [role="menu"]')) return
       const i = cues.findIndex((c) => c.id === picked)
       if (i < 0) return
-      if (e.key === ' ') {
-        e.preventDefault()
-        openPreview(i)
-      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault()
         const j = Math.max(0, Math.min(cues.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))
         keepPlayhead()
@@ -399,6 +426,19 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
           paused={preview !== null} fps={sourceBase?.fps || fps}
           tc={(t) => imp ? timecode(recordFrameAt(t, imp, sourceBase, playOffset), fps) : ''}
           picked={picked}
+          focusRow={picked}
+          zoomKey="cue"
+          action={
+            <button type="button" disabled={quickIndex < 0}
+              title={quickIndex < 0 ? 'Select a cue to open Quick Look' : 'Open this cue in a larger player (or double-click its row)'}
+              className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-xs font-medium text-text-primary hover:bg-bg-hover disabled:opacity-50"
+              onClick={e => openPreview(quickIndex, e.currentTarget)}>
+              <Expand size={14} /> Quick Look
+            </button>
+          }
+          waveform={cutId ? undefined : (from, length) => picked && selectedIndex >= 0
+            ? <CueWaveform key={picked} assetId={assetId} cueId={picked} secOf={waveTime} view={{from, length}} />
+            : <span className="flex h-full items-center justify-center text-[11px] text-text-tertiary">Select a cue to see its waveform</span>}
           ranges={imp ? cues.map(r => ({
             id: r.id, label: r.source_name,
             t_in: frameToSeconds(r.record_in + playOffset, imp, sourceBase),
@@ -514,7 +554,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
                             setPicked(c.id)
                             openPreview(i, e.currentTarget)
                           }}
-                          title="Preview this cue, 5 s either side (or click the row and press Space)"
+                          title="Preview this cue, 5 s either side in Quick Look"
                           aria-label={`Preview cue ${c.cue_number}`}
                           className="group relative block aspect-video w-20 overflow-hidden rounded-md bg-black/40"
                         >
