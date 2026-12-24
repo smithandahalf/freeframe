@@ -310,3 +310,56 @@ for (const [kind, id, text] of [
     await expect.poll(async () => Number(await strip.getAttribute('data-zoom'))).toBeGreaterThan(1)
   })
 }
+
+test('Transcript opens on both sides of a silent gap without seeking', async ({ page }) => {
+  const w = makeWorld()
+  const original = w.transcript
+  w.transcript = id => ({
+    ...original(id),
+    segments: Array.from({length: 2000}, (_, i) => {
+      const start = i < 1000 ? i * 0.003 : 6 + (i - 1000) * 0.003
+      return { start, end: start + 0.002, speaker: 'ASTRID', text: 'Line ' + i + ' with wrapping dialogue. '.repeat(6) }
+    }),
+  })
+  await serveApi(page, w)
+  await page.goto((process.env.WORKSPACE_PREFIX ?? '') + review('?version=v3'))
+  const media = page.locator('[data-review-media] video')
+  await page.waitForFunction(() => (document.querySelector<HTMLVideoElement>('[data-review-media] video')?.readyState ?? 0) >= 2)
+  await media.evaluate((v: HTMLVideoElement) => { v.pause(); v.currentTime = 4.5 })
+  await expect.poll(() => media.evaluate((v: HTMLVideoElement) => !v.seeking && v.currentTime > 4.4)).toBe(true)
+  await page.locator('button[data-tab="transcript"]').click()
+  for (const i of [999,1000]) await expect(page.locator('[data-seg="' + i + '"]')).toBeInViewport()
+  const video = page.locator('[data-workspace-slot] [data-stage] video')
+  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.paused && Math.abs(v.currentTime - 4.5) < 0.05)).toBe(true)
+  await page.keyboard.press('ArrowDown')
+  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => Math.abs(v.currentTime - 6) < 0.08)).toBe(true)
+})
+
+test('Picture changes presets share space with the list and keep the pictures mounted', async ({page}) => {
+  await page.setViewportSize({ width:1440, height:900 })
+  await serveApi(page, makeWorld({changeRows:72}))
+  await page.goto((process.env.WORKSPACE_PREFIX ?? '') + review('?version=v3'))
+  await page.locator('button[data-tab="changes"]').click()
+  const list = page.locator('.ff-changes-list')
+  const height = () => list.evaluate(el => el.clientHeight)
+  const controls = page.getByRole('group',{name:'Picture changes layout'})
+  const choose = (name:string) => controls.getByRole('button',{name,exact:true}).click()
+  await expect(controls).toBeVisible()
+  await expect(list.locator('tbody tr')).toHaveCount(72)
+  const current = page.locator('[data-twin="current"] video')
+  await current.evaluate(el => el.setAttribute('data-mounted','yes'))
+  const balanced = await height()
+  await choose('List')
+  await expect.poll(height).toBeGreaterThan(balanced)
+  const tall = await height()
+  await choose('Expand')
+  await expect.poll(height).toBeLessThan(balanced)
+  await choose('Restore')
+  await expect.poll(height).toBe(tall)
+  const y = await current.evaluate(el => el.getBoundingClientRect().top)
+  await list.evaluate(el => { el.scrollTop = el.scrollHeight })
+  await expect(list.locator('tbody tr').last()).toBeInViewport()
+  await expect(list.locator('thead th').first()).toBeInViewport()
+  await expect(current).toHaveAttribute('data-mounted','yes')
+  expect(await current.evaluate(el => el.getBoundingClientRect().top)).toBe(y)
+})

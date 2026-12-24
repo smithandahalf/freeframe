@@ -653,3 +653,44 @@ video[data-live-handoff] {
 /* One scrub surface, with the cue names above the matched music. */
 .ff-monitor .ff-edit-bar[data-waveform] { height: 64px; }
 .ff-monitor .ff-edit-bar[data-waveform] button { bottom: 40px; }
+
+/* Picture Changes keeps both players mounted while the table scrolls. */
+.ff-changes-list { scroll-padding-bottom: 3.25rem; }
+.ff-changes-list th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background-color: var(--bg-secondary);
+}
+.ff-changes-list th, .ff-changes-list td { padding: 4px 8px; }
+.ff-changes-list td {
+  font-size: 12px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.ff-changes-list td .truncate { max-width: 100%; }
+.ff-changes-list tr[data-change-row] { scroll-margin-top: 30px; }
+.ff-changes-list tr[data-change-row]:hover:not(.bg-accent-muted) { background: var(--bg-hover); }
+.ff-change-monitors > div > div:last-child { flex-wrap: wrap; }
+@media screen and (min-width: 768px) {
+  .ff-pair [data-twin] {
+    height: var(--pair-height, auto);
+    max-height: var(--pair-height, 34vh);
+  }
+  .ff-pair [data-twin] ~ div > span.font-mono { cursor: zoom-in; user-select: none; }
+  .ff-change-monitors > div { padding: 4px; }
+  .ff-change-monitors > div > div:last-child { margin-top: 4px; }
+  .ff-change-monitors > div > div:last-child > span:last-child {
+    flex: 1;
+    min-width: 0;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    overflow: hidden;
+  }
+  .ff-pair > div:nth-child(2) { margin-top: 4px; }
+}
+@media print {
+  .ff-changes, .ff-changes > div, .ff-changes-list { display: block; height: auto; overflow: visible; }
+}

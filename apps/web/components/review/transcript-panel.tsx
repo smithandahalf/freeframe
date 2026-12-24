@@ -190,6 +190,21 @@ export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keybo
       .filter((s) => !q || s.text.toLowerCase().includes(q))
       .filter((s) => !speakerFilter || (speakerFilter === '-' ? !s.speaker : s.speaker === speakerFilter))
   }, [segments, query, speakerFilter])
+  // During silence locate the gap in the visible dialogue without
+  // manufacturing a speaking line or moving the picture.
+  const gap = useReviewStore(s => {
+    if (!keyboard || query || active >= 0 || !shown.length) return -1
+    let lo = 0, hi = shown.length
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1
+      if (shown[mid].start <= s.playheadTime) lo = mid + 1
+      else hi = mid
+    }
+    return lo
+  })
+  const beforeGap = shown[gap - 1]?.i
+  const afterGap = shown[gap]?.i
+  const followLine = active >= 0 ? active : afterGap ?? beforeGap ?? -1
   const speakers = data?.speakers ?? []
   const speakerCounts = React.useMemo(() => {
     const n = new Map<string, number>()
@@ -243,7 +258,9 @@ export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keybo
       const from = anchor ?? (active >= 0 ? active : null)
       const at = from === null ? -1 : order.indexOf(from)
       const k = at < 0 ? (e.key === 'ArrowDown' ? 0 : order.length - 1) : Math.max(0, Math.min(order.length - 1, at + (e.key === 'ArrowDown' ? 1 : -1)))
-      const next = order[k]
+      const next = from === null && gap >= 0
+        ? (e.key === 'ArrowDown' ? afterGap ?? beforeGap : beforeGap ?? afterGap) ?? order[k]
+        : order[k]
       if (e.shiftKey && canRequest) {
         setSelected((prev) => new Set(prev).add(next).add(from ?? next))
       } else if (canRequest) {
@@ -271,23 +288,33 @@ export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keybo
   // Follow Playhead (fork), the switch at the foot of every following list.
   const [following] = useFollowPlayhead()
   React.useLayoutEffect(() => {
-    if (query || active < 0 || handsOn() || !following) return
+    if (query || followLine < 0 || handsOn() || !following) return
     const list = listRef.current
-    const row = list?.querySelector<HTMLElement>(`[data-seg="${active}"]`)
+    const row = list?.querySelector<HTMLElement>(`[data-seg="${followLine}"]`)
     if (!list || !row) return
     const bounds = list.getBoundingClientRect()
     const line = row.getBoundingClientRect()
     // Hidden panels have no usable target geometry until layout.
+    const previous = beforeGap === undefined ? null : list.querySelector<HTMLElement>(`[data-seg="${beforeGap}"]`)
     const far = bounds.height > 0 && (line.top > bounds.bottom + bounds.height / 2 ||
       line.bottom < bounds.top - bounds.height / 2)
-    if (!far) {
+    if (!far && gap < 0) {
       revealIn(list, row, { smooth: true })
       return
     }
 
     // Don't animate through hundreds of unmeasured groups. Center the
     // pinned line before paint, then accommodate newly wrapped neighbours.
-    revealIn(list, row, { block: 'center' })
+    const align = () => {
+      const box = list.getBoundingClientRect()
+      const target = row.getBoundingClientRect()
+      const top = previous?.getBoundingClientRect().top ?? target.top
+      if (gap >= 0 && top >= box.top && target.bottom <= box.bottom) return
+      if (previous && previous !== row && target.bottom - top <= box.height) {
+        list.scrollTop += (top + target.bottom - box.top - box.bottom) / 2
+      } else revealIn(list, row, { block: 'center' })
+    }
+    align()
     const content = list.firstElementChild
     if (!content || typeof ResizeObserver === 'undefined') return
     const watch = new ResizeObserver(() => {
@@ -297,8 +324,8 @@ export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keybo
       }
       const box = list.getBoundingClientRect()
       const target = row.getBoundingClientRect()
-      if (target.top < box.top - 1 || target.bottom > box.bottom + 1) {
-        revealIn(list, row, { block: 'center' })
+      if ((previous?.getBoundingClientRect().top ?? target.top) < box.top - 1 || target.bottom > box.bottom + 1) {
+        align()
       }
     })
     watch.observe(content)
@@ -312,7 +339,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keybo
       stop()
       for (const event of events) list.removeEventListener(event, stop)
     }
-  }, [active, query, speakerFilter, handsOn, following])
+  }, [followLine, gap, beforeGap, query, speakerFilter, handsOn, following])
 
   async function request(fresh = false) {
     if (fresh && !window.confirm('Start from scratch? Speakers you set, words you corrected, lines you deleted and speakers you removed are forgotten for this file.')) return
@@ -848,7 +875,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keybo
       <div ref={listRef} className="ff-dock-room min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain px-2 pb-4">
         <TranscriptRows
           rows={shown}
-          pinned={[active, anchor, litOne, editing, swiped, dragX?.i ?? null]}
+          pinned={[followLine, beforeGap ?? null, anchor, litOne, editing, swiped, dragX?.i ?? null]}
           hasSpeakers={speakers.length > 0}
         >
           {(s) => (
@@ -998,7 +1025,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keybo
           )}
         </TranscriptRows>
         {shown.length === 0 && <p className="text-xs text-text-tertiary text-center py-6">Nothing matches.</p>}
-        {!query && <BackToPlayhead listRef={listRef} selector={active >= 0 ? `[data-seg="${active}"]` : null} />}
+        {!query && <BackToPlayhead listRef={listRef} selector={followLine >= 0 ? `[data-seg="${followLine}"]` : null} />}
       </div>
       {(!canRequest || partial) && data?.language && (
         <p className="px-4 py-2 text-[10px] text-text-tertiary border-t border-border shrink-0">

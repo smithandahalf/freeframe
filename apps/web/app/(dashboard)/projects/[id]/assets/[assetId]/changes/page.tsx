@@ -16,19 +16,20 @@ import { useKeepReview } from '@/components/editorial/keep-review'
 import { AlertTriangle, ArrowLeft, ArrowRight, Download, Share2 } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import { downloadAuthed } from '@/lib/tracker-export'
-import { Button } from '@/components/ui/button'
 import { cutLabel, type CutInfo } from '@/lib/edit-history'
 import { DIFF_KIND, diffCsv, eventName, type CutDiff, type DiffChange, type DiffKind } from '@/lib/cut-diff'
 import { MenuAction, ToolbarMenu } from '@/components/editorial/tracker-toolbar'
-import { reorderProps, useColumnOrder } from '@/lib/table-columns'
+import { ResizableTh, useTableColumns, useColumnOrder } from '@/lib/table-columns'
 import { ChangeMap } from '@/components/editorial/change-map'
 import { CHANGE_COLS, Chip, ChangeRow } from '@/components/editorial/change-rows'
 import { makeHeads } from '@/lib/play-heads'
-import { StageGrip, useStageHeight } from '@/lib/stage-height'
+import { useChangesLayout } from '@/components/editorial/changes-layout'
 import { playheadKey, rememberedSeconds } from '@/lib/playhead'
 import { newToOldExact } from '@/lib/gang'
 import { TwinPlayer, type TwinHandle, type TwinSide } from '@/components/editorial/twin-player'
 
+const widths: Record<string,number> = { change:110, new:120, clip:238, was:244, trim:116, shift:70, vfx:104, music:96 }
+const labels: Record<string,string> = { change:'Change', new:'New cut', clip:'Clip', was:'Was', trim:'Trim', shift:'Shift', vfx:'VFX', music:'Music' }
 type Filter = DiffKind | 'vfx' | 'music' | 'overlay' | 'picture' | null
 
 export default function ChangesPage({ params }: { params: Promise<{ id: string; assetId: string }> }) {
@@ -48,7 +49,7 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
   // Columns in the order they were dragged into (fork).
   const colOrder = useColumnOrder('ff:changes-columns')
   const cols = colOrder.ordered(CHANGE_COLS)
-  const colDrag = (k: string) => reorderProps(k, (from, to, side) => colOrder.move(CHANGE_COLS, from, to, side))
+  const columns = useTableColumns('ff:changes-widths', widths)
   const changes = Array.isArray(data?.changes) ? data!.changes : []
   // Both cuts side by side (fork): a change shows in each, playing together.
   const twin = React.useRef<TwinHandle>(null)
@@ -95,21 +96,7 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
     }, !!at)
     requestAnimationFrame(() => document.querySelector(`[data-change-row="${n}"]`)?.scrollIntoView({ block: 'nearest' }))
   }
-  // How tall the sticky players are, for the table's header to sit under.
-  const pageRef = React.useRef<HTMLDivElement>(null)
-  const playersRef = React.useRef<HTMLDivElement>(null)
-  // The pictures' height, dragged by the handle under the change map (fork).
-  const [stageH, setStageH] = useStageHeight('changes')
-  React.useEffect(() => {
-    const el = playersRef.current
-    const page = pageRef.current
-    if (!el || !page) return
-    const set = () => page.style.setProperty('--ff-players-h', `${el.offsetHeight}px`)
-    set()
-    const ro = new ResizeObserver(set)
-    ro.observe(el)
-    return () => ro.disconnect()
-  })
+  const layout = useChangesLayout(!!(data?.from && data.to && !data.missing.length && changes.length))
   const shown = changes.filter((c) =>
     !filter ? true : filter === 'vfx' ? c.vfx.length > 0 : filter === 'music' ? c.music.length > 0 : filter === 'overlay' ? !!c.overlay : filter === 'picture' ? !c.overlay : c.kind === filter,
   )
@@ -128,7 +115,7 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return
-      if (e.metaKey || e.ctrlKey || e.altKey) return
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault()
         moveRef.current(e.key === 'ArrowDown' ? 1 : -1)
@@ -157,17 +144,40 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
   ))
 
   return (
-    <div ref={pageRef} className="ff-dock-room absolute inset-0 overflow-y-auto bg-bg-primary">
-      <div className="mx-auto w-full max-w-[1600px] px-3 py-3 sm:px-6 sm:py-5">
-        <div className="mb-4 flex flex-wrap items-center gap-3">
+    <div ref={layout.page} className="ff-changes absolute inset-0 overflow-y-auto bg-bg-primary">
+      <div className="mx-auto w-full px-3 py-1.5 md:flex md:h-full md:flex-col md:[&>*]:shrink-0">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <h1 className="text-sm font-semibold text-text-primary">Picture changes</h1>
+          <div className="flex min-w-[min(100%,16rem)] flex-1 items-center gap-2 text-sm">
+          <select
+            aria-label="Earlier cut"
+            value={against || data?.from?.id || ''}
+            onChange={(e) => setAgainst(e.target.value)}
+            className="min-w-0 max-w-[22rem] flex-1 rounded-md border border-border bg-bg-tertiary px-2 py-1 text-sm text-text-primary"
+          >
+            {!cuts && data?.from && <option value={data.from.id}>{cutLabel(data.from).title}</option>}
+            {cutOptions}
+          </select>
+          <ArrowRight className="h-4 w-4 text-text-tertiary" />
+          <select
+            aria-label="Later cut"
+            value={to || data?.to?.id || ''}
+            onChange={(e) => setTo(e.target.value)}
+            className="min-w-0 max-w-[22rem] flex-1 rounded-md border border-border bg-bg-tertiary px-2 py-1 text-sm text-text-primary"
+          >
+            {!cuts && data?.to && <option value={data.to.id}>{cutLabel(data.to).title}</option>}
+            {cutOptions}
+          </select>
+          </div>
+          {changes.length > 0 && layout.controls}
           <Link href={keep(`/projects/${projectId}/assets/${assetId}/vfx`)} replace={replace} className="inline-flex items-center gap-1.5 text-sm text-text-secondary hover:text-text-primary">
             <ArrowLeft className="h-4 w-4" /> VFX tracker
           </Link>
           <Link href={keep(`/projects/${projectId}/assets/${assetId}/cue-sheet`)} replace={replace} className="text-sm text-text-secondary hover:text-text-primary">
             Music cue sheet
           </Link>
-          <div className="flex-1" />
-          <InfoTip label="About this tool">What&apos;s seen in each cut, event by event: on stacked video tracks only the top clip counts, the way it plays, and a clip covered by a cutaway still counts as one shot. VFX IDs and other SubCaps aren&apos;t picture, and titles, keyed graphics and PIPs are listed as overlays, so they don&apos;t hide the shot under them. Click a change to see it in both cuts; Loop, Old then new, and Mark work on it or a stretch you mark on the map.</InfoTip>
+
+          <InfoTip label="About this tool">What&apos;s seen in each cut, event by event: on stacked video tracks only the top clip counts, the way it plays, and a clip covered by a cutaway still counts as one shot. VFX IDs and other SubCaps aren&apos;t picture, and titles, keyed graphics and PIPs are listed as overlays, so they don&apos;t hide the shot under them. Click a change to see it in both cuts; Loop, Old then new, and Mark work on it or a stretch you mark on the map. Space plays, J/K/L shuttle, ← → step, ↑ ↓ change rows, 6 plays old then new and T shows clip info.</InfoTip>
           <ToolbarMenu label="Share & export" icon={<Share2 className="h-3.5 w-3.5" />}>
             <ShareAsLink projectId={projectId} assetId={assetId} cutName={data?.to ? cutLabel(data.to as unknown as CutInfo).title : null} tab="include_changes" />
             {data && changes.length > 0 && <MenuAction icon={<Download className="h-4 w-4" />} onClick={download}>CSV change list</MenuAction>}
@@ -189,29 +199,7 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
           </ToolbarMenu>
         </div>
 
-        <h1 className="text-lg font-semibold text-text-primary">Picture changes</h1>
 
-        <div className="mt-4 flex flex-wrap items-center gap-2 text-sm">
-          <select
-            aria-label="Earlier cut"
-            value={against || data?.from?.id || ''}
-            onChange={(e) => setAgainst(e.target.value)}
-            className="max-w-[22rem] rounded-md border border-border bg-bg-tertiary px-2 py-1.5 text-sm text-text-primary"
-          >
-            {!cuts && data?.from && <option value={data.from.id}>{cutLabel(data.from).title}</option>}
-            {cutOptions}
-          </select>
-          <ArrowRight className="h-4 w-4 text-text-tertiary" />
-          <select
-            aria-label="Later cut"
-            value={to || data?.to?.id || ''}
-            onChange={(e) => setTo(e.target.value)}
-            className="max-w-[22rem] rounded-md border border-border bg-bg-tertiary px-2 py-1.5 text-sm text-text-primary"
-          >
-            {!cuts && data?.to && <option value={data.to.id}>{cutLabel(data.to).title}</option>}
-            {cutOptions}
-          </select>
-        </div>
 
         {isLoading && <p className="mt-6 text-sm text-text-tertiary">Comparing…</p>}
         {error && <p className="mt-6 text-sm text-status-error">{error instanceof ApiError ? error.detail : "Couldn't compare the cuts"}</p>}
@@ -228,7 +216,7 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
 
         {data && data.missing.length === 0 && (
           <>
-            <div className="mt-4 flex flex-wrap items-center gap-1.5">
+            <div className="my-1 flex flex-wrap items-center gap-1.5">
               <Chip on={filter === null} onClick={() => setFilter(null)}>
                 All {changes.length}
               </Chip>
@@ -263,7 +251,10 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
             </div>
 
             {data.from && data.to && (
-              <div ref={playersRef} className="sticky top-0 z-10 mt-3 bg-bg-primary pb-2 pt-1">
+              <div ref={layout.panel} className="ff-pair bg-bg-primary">
+                <div className="ff-change-monitors" onDoubleClick={e => {
+                  if (e.target instanceof Element && e.target.closest('[data-twin] ~ div > span.font-mono')) layout.toggle()
+                }}>
                 <TwinPlayer
                   key={`${data.from.id}-${data.to.id}`}
                   ref={twin}
@@ -275,13 +266,13 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
                   }}
                   onRecs={heads.set}
                   gang={gang ? data.sync ?? null : null}
-                  stageHeight={stageH}
                   onShot={(r) => {
                     // I or O went to a clip: the picked change is let go.
                     setPlayingAt(null)
                     setShotPicked({ old: r.old && [r.old.in, r.old.out], new: r.new && [r.new.in, r.new.out] })
                   }}
                 />
+                </div>
                 <ChangeMap
                   data={data}
                   shown={shown}
@@ -344,32 +335,30 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
                     })
                   }}
                 />
-                <StageGrip target={() => playersRef.current?.querySelector('[data-stage]')} onChange={setStageH} className="mt-1" />
+                {changes.length > 0 && layout.divider}
               </div>
             )}
 
             {changes.length === 0 ? (
               <p className="mt-6 text-sm text-text-tertiary">The picture is the same in both cuts.</p>
             ) : (
-              // The header row stays under the players while the rows scroll
-              // (fork). The page scrolls, not the table: on a wide window the
-              // table doesn't scroll sideways, so its header can stick; on a
-              // phone it scrolls sideways and the header scrolls away.
-              <div className="mt-3 rounded-lg border border-border max-md:overflow-x-auto md:overflow-x-clip">
-                <table className="w-full min-w-[900px] text-sm md:[&_th]:sticky md:[&_th]:top-[var(--ff-players-h,0px)] md:[&_th]:z-[9] [&_th]:bg-bg-secondary">
+              <div ref={layout.list} className="ff-changes-list ff-dock-room min-h-[146px] flex-1 overflow-auto rounded-lg border border-border">
+                <table className="w-full table-fixed text-sm" style={{minWidth:columns.total + 48}}>
+                  <colgroup>
+                    <col style={{width:48}} />
+                    {cols.map(k => <col key={k} style={{width:columns.widths[k]}} />)}
+                  </colgroup>
                   <thead className="bg-bg-secondary text-left text-[11px] uppercase tracking-wide text-text-tertiary">
                     <tr>
                       <th className="px-3 py-2">#</th>
-                      {cols.map((k) => ({
-                        change: <th key="change" {...colDrag('change')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] px-3 py-2">Change</th>,
-                        new: <th key="new" {...colDrag('new')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] px-3 py-2">New cut</th>,
-                        clip: <th key="clip" {...colDrag('clip')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] px-3 py-2">Clip</th>,
-                        was: <th key="was" {...colDrag('was')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] px-3 py-2">Was</th>,
-                        trim: <th key="trim" {...colDrag('trim')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] px-3 py-2">Trim</th>,
-                        shift: <th key="shift" {...colDrag('shift')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] px-3 py-2">Shift</th>,
-                        vfx: <th key="vfx" {...colDrag('vfx')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] px-3 py-2">VFX</th>,
-                        music: <th key="music" {...colDrag('music')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] px-3 py-2">Music</th>,
-                      } as Record<string, React.ReactNode>)[k])}
+                      {cols.map(k => (
+                        <ResizableTh key={k} width={columns.widths[k]}
+                          onResize={(px, done) => columns.setWidth(k, px, done)}
+                          onReset={() => columns.reset(k)}
+                          reorder={{id:k, onMove:(from, to, side) => colOrder.move(CHANGE_COLS, from, to, side)}}>
+                          {labels[k]}
+                        </ResizableTh>
+                      ))}
                     </tr>
                   </thead>
                   <tbody>

@@ -32,6 +32,7 @@ const iso = (d: string) => `2026-12-${d}T10:00:00Z`
 
 export interface WorldOptions {
   /** The newest upload (v4) is still processing. */
+  changeRows?: number
   withPeer?: boolean
   v4Processing?: boolean
   /** The version set as current, if not the newest ready one. */
@@ -258,7 +259,12 @@ function answer(w: World, method: string, path: string, q: URLSearchParams): unk
     case `/assets/${A}/cut-diff`: return {
       from:{...w.cuts[1],fps:FPS,start_frame:START,frame_offset:0},
       to:{...w.cuts[0],fps:FPS,start_frame:START,frame_offset:0},
-      counts:{unchanged:1},missing:[],changes:[],sync:[[START,START+240,START]]
+      counts:{unchanged:1,added:w.opts.changeRows ?? 0},missing:[],
+      changes:Array.from({length:w.opts.changeRows ?? 0}, (_,i) => ({
+        kind:'added', at:START+i*3, old:null, head:0, tail:0, length:3, shift:0,
+        vfx:[], music:[], new:{rec_in:START+i*3, rec_out:START+i*3+3, clip:'Shot '+i, tape:'R1', file:'',
+          src_in:i*3, src_out:i*3+3, src_fps:FPS, track:'V1', speed:1, effects:[], layered:false},
+      })),sync:[[START,START+240,START]]
     }
     case `/projects/${P}/edit-history`: return w.cuts
     case `/projects/${P}/screenplays`: return []
