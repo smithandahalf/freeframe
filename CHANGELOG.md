@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- Quick frame steps and scrubs in Safari and the Mac app all count (fork): a seek asked for just as the one before it finished was dropped by the engine, ending a frame short; it's asked for again, once.
 - The playhead's timecode in the ADR list, Continuity and Picture changes read one frame high while parked (fork). It's the frame on screen now, as in the other tools; marks and saved lines are unchanged.
 - Universal playhead (fork): switching tools keeps your place in the Mac app. The next tool was seen opening at the head of the film after a Transcript line was double-clicked; the cause wasn't pinned down, so each way it could happen is closed: the place is saved while the stream is still on the player, and a restore that Safari's engine drops is asked again instead of 0 being remembered. While a tool or a video loads, its timecode is the place it's about to open on, not 01:00:00:00.
 - Quick look quality (fork): Best plays the best rung again, and the quality menu is back. Where the API is at a path on the same server (/api, the production setup) the rungs' addresses couldn't be worked out, so every quick look had been playing in Auto since the menu was added, with no menu shown; in Safari and the Mac app Auto starts soft again on each replay.

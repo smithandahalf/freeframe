@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useReviewStore } from '@/stores/review-store'
 import { hlsStartConfig, isWebKitOnly, saveBandwidth, steadyLevel } from '@/lib/hls-bandwidth'
 import { frameClock } from '@/lib/frame-time'
+import { keepSeeks } from '@/lib/keep-seeks'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -313,6 +314,8 @@ export function useVideoPlayer(
       }
     }
 
+    // Safari's engine can lose a seek; before anything else listens (fork).
+    const stopKeeping = keepSeeks(video)
     video.addEventListener('loadedmetadata', onLoadedMetadata)
     video.addEventListener('timeupdate', onTimeUpdate)
     video.addEventListener('play', onPlay)
@@ -400,6 +403,7 @@ export function useVideoPlayer(
     return () => {
       // The element outlives this source, so a retry armed for it must not.
       cancelPlayRetry()
+      stopKeeping()
       video.removeEventListener('loadedmetadata', onLoadedMetadata)
       video.removeEventListener('timeupdate', onTimeUpdate)
       video.removeEventListener('play', onPlay)
