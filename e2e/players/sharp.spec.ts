@@ -8,13 +8,24 @@ import { expect, test, type Page } from '@playwright/test'
 const START = 72
 const MID = (START + 0.5) / 24
 
-/** The clip's segments are 2 KB, too small to measure a connection by (hls.js
- *  counts at least 50 ms for each, so Auto stayed on the low rung as often as
- *  not). The rungs say they need less, and it settles on the sharp one. */
+/** The clip's segments are 2 KB. hls.js weighs what it measures by size and
+ *  time (at least 1 ms for each 100 KB), so on a quick machine all of them
+ *  together were too little to count: it kept the slow connection remembered
+ *  below and Auto stayed on the low rung. So each is padded to 250 KB (an MP4
+ *  `free` box, which players skip), nearer a real one, and the rungs say they
+ *  need little enough for Auto to settle on the sharp one. */
+const PAD = 250_000
 async function lightRungs(page: Page) {
   await page.route('**/master.m3u8*', async (route) => {
     const res = await route.fetch()
     await route.fulfill({ response: res, body: (await res.text()).replace('BANDWIDTH=220000', 'BANDWIDTH=30000').replace('BANDWIDTH=66000', 'BANDWIDTH=15000') })
+  })
+  await page.route('**/*.m4s*', async (route) => {
+    const res = await route.fetch()
+    const free = Buffer.alloc(PAD)
+    free.writeUInt32BE(PAD, 0)
+    free.write('free', 4, 'latin1')
+    await route.fulfill({ response: res, body: Buffer.concat([await res.body(), free]) })
   })
 }
 
@@ -59,25 +70,46 @@ async function open(page: Page, sharp: boolean) {
   )
 }
 
-for (const slow of [1, 6]) {
-  test(`why: slowed ${slow}x`, async ({ page }) => {
-    test.setTimeout(900_000)
-    const cdp = await page.context().newCDPSession(page)
-    await cdp.send('Emulation.setCPUThrottlingRate', { rate: slow })
-    let miss = 0
-    for (let i = 0; i < 30; i++) {
-      const got = await open(page, true)
-      if (got.height !== 64) {
-        miss++
-        if (miss <= 4) {
-          const log = await page.evaluate(() => (window as unknown as { __sharp?: string[] }).__sharp ?? [])
-          console.log(`MISS ${JSON.stringify(got)}\n    ${log.join('\n    ')}`)
-        }
-      } else if (i === 0) {
-        const log = await page.evaluate(() => (window as unknown as { __sharp?: string[] }).__sharp ?? [])
-        console.log(`HIT ${JSON.stringify(got)}\n    ${log.join('\n    ')}`)
-      }
-    }
-    console.log(`WHY slowed ${slow}x: ${miss} of 30 missed`)
-  })
-}
+test('left as it was, the paused picture stays soft (what this is for)', async ({ page, browserName }) => {
+  const got = await open(page, false)
+  console.log(`SHARP [${browserName}] off: ${JSON.stringify(got)}`)
+  expect(got.height).toBe(32)
+})
+
+for (let k = 0; k < 40; k++) test(`${k} ` + 'paused on a soft picture: sharpened on the same frame, nothing else shown', async ({ page, browserName }) => {
+  const got = await open(page, true)
+  console.log(`SHARP [${browserName}] on: ${JSON.stringify(got)}`)
+  const png = (await page.locator('[data-testid="video-0"]').screenshot()).toString('base64')
+  console.log(`SHARP [${browserName}] screenshot ${png.length} bytes`)
+  expect(got.height).toBe(64)
+  expect(got.seen.map((s) => Number(s.split('@')[0])).filter((n) => n !== START)).toEqual([])
+  expect(Math.floor(got.time * 24)).toBe(START)
+  expect(Math.abs(got.time - MID)).toBeLessThan(0.002)
+})
+
+test('Play pressed as it sharpens: it plays straight on', async ({ page }) => {
+  await lightRungs(page)
+  for (const ms of [0, 120, 160, 200, 260, 350]) {
+    await page.addInitScript(() => {
+      localStorage.setItem('ff-hls-bandwidth', JSON.stringify({ bps: 28_000, at: Date.now() }))
+    })
+    await page.goto(`/harness/playback?rate=24&start=${START}&sharp=1`)
+    const moved = await page.evaluate(
+      ({ ms }) =>
+        new Promise<number>((resolve) => {
+          const wait = () => {
+            const v = document.querySelector<HTMLVideoElement>('[data-testid="video-0"]')
+            if (!v || v.readyState < 2 || v.seeking) return requestAnimationFrame(wait)
+            setTimeout(() => {
+              const from = v.currentTime
+              void v.play()
+              setTimeout(() => resolve(v.currentTime - from), 1200)
+            }, ms)
+          }
+          wait()
+        }),
+      { ms },
+    )
+    expect(moved, `played ${moved.toFixed(2)} s in 1.2 s, pressed ${ms} ms after opening`).toBeGreaterThan(0.6)
+  }
+})
