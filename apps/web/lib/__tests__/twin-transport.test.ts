@@ -1,0 +1,404 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { makeLinks, match, type Link, type Which } from '../twin-links'
+import { makeTransport, type TwinState } from '../twin-transport'
+
+/** A player as the engines behave: it takes a while to seek and to get going. */
+class Film {
+  currentSrc = 'film'
+  readyState = 4
+  error = null
+  ended = false
+  paused = true
+  private moving = false
+  duration: number
+  private speed = 1
+  get playbackRate() {
+    return this.speed
+  }
+  /** Chrome loses a moment at each change of speed. */
+  set playbackRate(r: number) {
+    this.run()
+    if (r !== this.speed && !this.paused) this.from = Math.max(this.from, performance.now() + this.turn)
+    this.speed = r
+  }
+  turn = 0
+  seeks = 0
+  plays = 0
+  /** ms from play() to moving, and to seek. */
+  lag = 250
+  hop = 120
+  private t = 0
+  private at = 0
+  private from = 0
+  private land = 0
+  constructor(duration: number) {
+    this.duration = duration
+  }
+  private run() {
+    const now = performance.now()
+    if (this.moving && now >= this.land) this.moving = false
+    if (!this.paused && !this.moving && this.readyState >= 3) {
+      const start = Math.max(this.at, this.from)
+      if (now > start) {
+        this.t = Math.min(this.duration, this.t + ((now - start) / 1000) * this.playbackRate)
+        if (this.t >= this.duration) this.ended = this.paused = true
+      }
+    }
+    this.at = now
+  }
+  get seeking() {
+    this.run()
+    return this.moving
+  }
+  get currentTime() {
+    this.run()
+    return this.t
+  }
+  set currentTime(t: number) {
+    this.run()
+    this.t = t
+    this.ended = false
+    this.moving = true
+    this.seeks++
+    this.land = performance.now() + this.hop
+    this.from = this.land + this.lag
+  }
+  play() {
+    this.run()
+    if (this.paused) {
+      this.plays++
+      this.from = Math.max(performance.now(), this.land) + this.lag
+    }
+    this.paused = false
+    return Promise.resolve()
+  }
+  pause() {
+    this.run()
+    this.paused = true
+  }
+}
+
+const FPS = 24
+/** Which picture each cut shows at a frame: what's on screen, to hold the two against each other. */
+function world(links: Link[], opts: { fpsOld?: number } = {}) {
+  const fpsOld = opts.fpsOld ?? FPS
+  const film = { old: new Film(60), new: new Film(60) }
+  const covered: Record<Which, number | null> = { old: null, new: null }
+  const taken: Record<Which, number> = { old: 0, new: 0 }
+  let state: TwinState | null = null
+  let muted: Record<Which, boolean> = { old: true, new: false }
+  const fps = { old: fpsOld, new: FPS }
+  const frame = (w: Which) => Math.floor(film[w].currentTime * fps[w] + 1e-6)
+  const t = makeTransport({
+    cut: (w) => ({ video: film[w] as unknown as HTMLVideoElement, startFrame: 0, frameOffset: 0, fps: fps[w] }),
+    muted: (w) => muted[w],
+    grab: (w) => {
+      taken[w] = frame(w)
+    },
+    cover: (w) => {
+      covered[w] = taken[w]
+    },
+    uncover: (w) => {
+      covered[w] = null
+    },
+    changed: (s) => {
+      state = s
+    },
+  })
+  t.setLinks(links, true)
+  /** What's seen: the still, or the player. */
+  const seen = (w: Which) => covered[w] ?? frame(w)
+  /** Runs on, holding every refresh against the map; returns what was wrong. */
+  const watch = (ms: number, by: Which = 'new') => {
+    const wrong: string[] = []
+    let held = 0
+    let apart = 0
+    let n = 0
+    const it: Which = by === 'new' ? 'old' : 'new'
+    for (let k = 0; k < ms / 8; k++) {
+      vi.advanceTimersByTime(8)
+      const at = frame(by)
+      const m = match(links, by, at)
+      const other = seen(it)
+      n++
+      if (covered[it] !== null) held++
+      const d = other - m.frame
+      if (m.runs && covered[it] === null && Math.abs(d) >= 1) apart++
+      // Never a picture that goes with nothing near here: within a frame of the
+      // last few it should have shown, or still.
+      const ok = covered[it] !== null || [-1, 0, 1].some((e) => {
+        const near = match(links, by, at + e)
+        return Math.abs(other - near.frame) <= 1
+      })
+      if (!ok) wrong.push(`${by} ${at}: ${it} ${other}, not ${m.frame}`)
+    }
+    return { wrong, held, apart: apart / n }
+  }
+  return { film, t, frame, seen, watch, covered, state: () => state!, mute: (m: Record<Which, boolean>) => (muted = m) }
+}
+
+const same = (nIn: number, nOut: number, oIn: number): Link => [nIn, nOut, oIn, oIn + nOut - nIn, 1]
+const at = (f: number) => (f + 0.5) / FPS
+
+describe('the change map, for two players', () => {
+  const links = makeLinks([[0, 40, 0, 40, 1], [40, 100, 40, 100, 1], [100, 192, 108, 200, 1], [240, 300, 200, 260, 1], [300, 340, 260, 280, 0]], null)
+  it('joins what carries on in both', () => {
+    expect(links.length).toBe(4)
+    expect(links[0]).toEqual([0, 100, 0, 100, 1])
+  })
+  it('goes by the pictures, not the timecodes', () => {
+    expect(match(links, 'new', 99).frame).toBe(99)
+    expect(match(links, 'new', 100).frame).toBe(108)
+    expect(match(links, 'old', 108).frame).toBe(100)
+  })
+  it('says when nothing goes with it, and holds the last picture that did', () => {
+    expect(match(links, 'new', 200)).toEqual({ link: null, what: 'none', frame: 199, runs: false })
+    expect(match(links, 'old', 104)).toEqual({ link: null, what: 'none', frame: 99, runs: false })
+  })
+  it('says a replaced shot is one, and holds its end when it is shorter', () => {
+    expect(match(links, 'new', 305).what).toBe('replaced')
+    expect(match(links, 'new', 330)).toEqual({ link: links[3], what: 'none', frame: 279, runs: false })
+  })
+})
+
+describe('ganged', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['performance', 'requestAnimationFrame', 'cancelAnimationFrame', 'setTimeout', 'clearTimeout'] })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('the same cut twice: no seeks, and together however unevenly they start', () => {
+    const w = world([same(0, 1440, 0)])
+    w.film.old.lag = 360
+    w.film.new.lag = 220
+    w.t.play()
+    w.watch(1200)
+    const { wrong, apart } = w.watch(20000)
+    expect(wrong).toEqual([])
+    expect(apart < 0.05).toBe(true)
+    expect([w.film.old.seeks, w.film.new.seeks]).toEqual([0, 0])
+    expect(w.film.new.playbackRate).toBe(1)
+  })
+
+  it('a player that loses a moment at every change of speed still settles', () => {
+    const w = world([same(0, 1440, 0)])
+    w.film.old.lag = 360
+    w.film.old.turn = 40
+    w.t.play()
+    w.watch(4000)
+    let changes = 0
+    let was = w.film.old.playbackRate
+    for (let i = 0; i < 1000; i++) {
+      vi.advanceTimersByTime(16)
+      if (w.film.old.playbackRate !== was) changes++
+      was = w.film.old.playbackRate
+    }
+    expect(changes).toBe(0)
+    expect(w.watch(5000).apart < 0.35).toBe(true)
+  })
+
+  it('a heard cut is never sped up or slowed to match', () => {
+    const w = world([same(0, 1440, 0)])
+    w.film.new.lag = 420
+    w.t.play()
+    for (let i = 0; i < 300; i++) {
+      vi.advanceTimersByTime(16)
+      expect(w.film.new.playbackRate).toBe(1)
+    }
+  })
+
+  it('a trimmed shot: the other cut skips what was taken out, with no wrong picture', () => {
+    const links = [same(0, 100, 0), same(100, 400, 108)]
+    const w = world(links)
+    w.t.play()
+    const { wrong } = w.watch(9000)
+    expect(wrong).toEqual([])
+    expect(w.frame('old') - w.frame('new')).toBe(8)
+    expect(w.film.new.seeks).toBe(0)
+  })
+
+  it('added material: the other cut holds its last matching picture, says so, and is moving when it comes back', () => {
+    const links = [same(0, 100, 0), same(148, 400, 100)]
+    const w = world(links)
+    w.t.play()
+    while (w.frame('new') < 120) vi.advanceTimersByTime(8)
+    expect(w.seen('old')).toBe(99)
+    expect(w.state().shows.old).toBe('none')
+    const { wrong } = w.watch(3000)
+    expect(wrong).toEqual([])
+    expect(w.state().shows.old).toBe('same')
+    expect(w.frame('new') - w.frame('old')).toBe(48)
+    // Once it has learnt how long this player takes, it's there on the cut.
+    for (let i = 0; i < 4; i++) {
+      w.t.pause()
+      w.t.scrub('new', at(60))
+      w.t.scrubEnd()
+      vi.advanceTimersByTime(500)
+      w.t.play()
+      while (w.frame('new') < 151) vi.advanceTimersByTime(8)
+    }
+    expect(w.covered.old).toBe(null)
+  })
+
+  it('pausing leaves both on frames that go together', () => {
+    const links = [same(0, 100, 0), same(148, 400, 100)]
+    for (const ms of [700, 2222, 3000, 5000, 5900, 6100, 6400, 7001, 8000]) {
+      const w = world(links)
+      w.t.play()
+      vi.advanceTimersByTime(ms)
+      w.t.pause()
+      vi.advanceTimersByTime(600)
+      expect(w.film.old.paused && w.film.new.paused).toBe(true)
+      expect(w.covered.old).toBe(null)
+      expect(w.frame('old')).toBe(match(links, 'new', w.frame('new')).frame)
+      expect(w.film.old.playbackRate).toBe(1)
+    }
+  })
+
+  it('steps, held down across an edit, land together on every frame', () => {
+    const links = [same(0, 100, 0), same(100, 400, 108)]
+    const w = world(links)
+    w.t.scrub('new', at(95))
+    w.t.scrubEnd()
+    vi.advanceTimersByTime(500)
+    for (let i = 0; i < 10; i++) {
+      w.t.step(1)
+      vi.advanceTimersByTime(30)
+    }
+    vi.advanceTimersByTime(600)
+    expect([w.frame('new'), w.frame('old')]).toEqual([105, 113])
+    for (let i = 0; i < 10; i++) w.t.step(-1)
+    vi.advanceTimersByTime(600)
+    expect([w.frame('new'), w.frame('old')]).toEqual([95, 95])
+  })
+
+  it('one has to load: both wait, and go on together', () => {
+    const w = world([same(0, 1440, 0)])
+    w.t.play()
+    vi.advanceTimersByTime(3000)
+    w.film.old.readyState = 2
+    vi.advanceTimersByTime(600)
+    expect(w.film.new.paused).toBe(true)
+    expect(w.state().playing).toBe(true)
+    w.film.old.readyState = 4
+    vi.advanceTimersByTime(2000)
+    expect(w.film.new.paused).toBe(false)
+    expect(w.frame('old')).toBe(w.frame('new'))
+  })
+
+  it('J and L go together, faster with each press', () => {
+    const links = [same(0, 100, 0), same(100, 1400, 108)]
+    const w = world(links)
+    w.t.scrub('new', at(300))
+    w.t.scrubEnd()
+    vi.advanceTimersByTime(400)
+    w.t.forward()
+    w.t.forward()
+    expect(w.film.new.playbackRate).toBe(1)
+    vi.advanceTimersByTime(3000)
+    expect(w.film.new.playbackRate).toBe(2)
+    expect(w.watch(2000).wrong).toEqual([])
+    w.t.back()
+    vi.advanceTimersByTime(1500)
+    expect(w.state().playing).toBe(true)
+    w.t.pause()
+    vi.advanceTimersByTime(600)
+    expect(w.frame('old')).toBe(match(links, 'new', w.frame('new')).frame)
+  })
+
+  it('a removed shot is seen when its own cut leads', () => {
+    const links = [same(0, 100, 0), same(100, 400, 150)]
+    const w = world(links)
+    w.t.put({ old: at(70) }, 'old', true)
+    vi.advanceTimersByTime(400)
+    expect(w.frame('new')).toBe(70)
+    w.t.play()
+    while (w.frame('old') < 130) vi.advanceTimersByTime(8)
+    expect(w.seen('new')).toBe(99)
+    expect(w.state().shows.new).toBe('none')
+    const { wrong } = w.watch(3000, 'old')
+    expect(wrong).toEqual([])
+    expect(w.frame('old') - w.frame('new')).toBe(50)
+  })
+
+  it('cuts at different rates stay on the same picture', () => {
+    const w = world([same(0, 1400, 0)], { fpsOld: 24000 / 1001 })
+    w.t.play()
+    w.watch(1500)
+    expect(w.watch(30000).wrong).toEqual([])
+  })
+
+  it('no change map: they run together from where they are', () => {
+    const w = world([])
+    w.t.setLinks([], false)
+    w.film.old.currentTime = at(10)
+    w.film.new.currentTime = at(30)
+    vi.advanceTimersByTime(300)
+    w.t.play()
+    vi.advanceTimersByTime(3000)
+    expect(w.frame('new') - w.frame('old')).toBe(20)
+    expect(w.state().shows.old).toBe('same')
+  })
+})
+
+describe('independent', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['performance', 'requestAnimationFrame', 'cancelAnimationFrame', 'setTimeout', 'clearTimeout'] })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('the controls move only the cut last selected', () => {
+    const w = world([same(0, 1440, 100)])
+    w.t.setGang(false)
+    w.t.select('old')
+    w.t.play()
+    vi.advanceTimersByTime(1000)
+    expect([w.film.old.paused, w.film.new.paused]).toEqual([false, true])
+    expect(w.frame('new')).toBe(0)
+    w.t.select('new')
+    expect(w.state().playing).toBe(false)
+    w.t.step(3)
+    vi.advanceTimersByTime(300)
+    expect(w.frame('new')).toBe(3)
+    expect(w.film.old.paused).toBe(false)
+    w.t.back()
+    vi.advanceTimersByTime(100)
+    expect(w.film.old.paused).toBe(false)
+  })
+
+  it('ganged again, the other cut comes to the selected one', () => {
+    const links = [same(0, 100, 0), same(100, 1400, 108)]
+    const w = world(links)
+    w.t.setGang(false)
+    w.t.select('old')
+    w.t.step(200)
+    vi.advanceTimersByTime(300)
+    expect(w.frame('new')).toBe(0)
+    w.t.setGang(true)
+    vi.advanceTimersByTime(300)
+    expect([w.frame('old'), w.frame('new')]).toEqual([200, 192])
+    // And while it plays.
+    w.t.setGang(false)
+    w.t.play()
+    vi.advanceTimersByTime(2000)
+    w.t.setGang(true)
+    vi.advanceTimersByTime(2500)
+    expect(w.watch(2000, 'old').wrong).toEqual([])
+    expect(w.frame('old') - w.frame('new')).toBe(8)
+  })
+
+  it('let go while playing, both play on', () => {
+    const w = world([same(0, 1440, 0)])
+    w.t.play()
+    vi.advanceTimersByTime(2000)
+    w.t.setGang(false)
+    vi.advanceTimersByTime(500)
+    expect([w.film.old.paused, w.film.new.paused]).toEqual([false, false])
+    w.t.pause()
+    expect([w.film.old.paused, w.film.new.paused]).toEqual([false, true])
+  })
+})
