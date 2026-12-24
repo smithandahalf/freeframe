@@ -1,6 +1,6 @@
-/**
 /* eslint-disable */
 // @ts-nocheck
+/**
  * The transport of Picture changes' two players (fork).
  *
  * Ganged, one cut leads and the other shows the same picture, by the change
