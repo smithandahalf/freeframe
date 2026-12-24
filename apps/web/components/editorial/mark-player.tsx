@@ -9,7 +9,7 @@
 import * as React from 'react'
 import { ChevronLeft, ChevronRight, Info, Loader2, Pause, Play, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { usePlayheadMemory } from '@/hooks/use-playhead-memory'
-import { playheadKey, rememberedSeconds } from '@/lib/playhead'
+import { playheadKey, rememberedSeconds, useRememberedSeconds } from '@/lib/playhead'
 import { streamPath, useAssetStream, useStreamRecovery } from '@/hooks/use-asset-stream'
 import { useVideoPlayer } from '@/hooks/use-video-player'
 import { HoverFrame } from '@/components/editorial/hover-frame'
@@ -85,8 +85,15 @@ export const MarkPlayer = React.forwardRef<
   const { videoRef } = player
   useStreamRecovery(own, videoRef, player.error)
   usePlayheadMemory(videoRef, placeKey, fps || 24, src, restore)
-  const [now, setNow] = React.useState(0)
+  const [at0, setNow] = React.useState(0)
   const [dur, setDur] = React.useState(0)
+  // While it loads: the place it's about to open on, not the head of the film.
+  const place = useRememberedSeconds(restore ? placeKey : null)
+  const [loaded, setLoaded] = React.useState(false)
+  const now = loaded || place === null ? at0 : place
+  // The playhead's timecode: a parked player is at its frame's middle, which
+  // a tool that rounds read as the next frame. From just inside its start.
+  const readout = (Math.floor(now * (fps || 24) + 1e-6) + 0.1) / (fps || 24)
   const [paused, setPaused] = React.useState(true)
   const [hover, setHover] = React.useState<{ t: number; pct: number } | null>(null)
   const drag = React.useRef<{ from: number; marking: boolean; wasPlaying: boolean } | null>(null)
@@ -110,18 +117,24 @@ export const MarkPlayer = React.forwardRef<
       latestOnTime.current?.(v.currentTime)
     }
     const meta = () => setDur(Number.isFinite(v.duration) ? v.duration : 0)
+    // Already put on its place (usePlayheadMemory). The duration comes first.
+    const opened = () => {
+      meta()
+      setNow(v.currentTime)
+      setLoaded(true)
+    }
     const play = () => setPaused(false)
     const pause = () => setPaused(true)
     v.addEventListener('timeupdate', tick)
     v.addEventListener('seeked', tick)
-    v.addEventListener('loadedmetadata', meta)
+    v.addEventListener('loadedmetadata', opened)
     v.addEventListener('durationchange', meta)
     v.addEventListener('play', play)
     v.addEventListener('pause', pause)
     return () => {
       v.removeEventListener('timeupdate', tick)
       v.removeEventListener('seeked', tick)
-      v.removeEventListener('loadedmetadata', meta)
+      v.removeEventListener('loadedmetadata', opened)
       v.removeEventListener('durationchange', meta)
       v.removeEventListener('play', play)
       v.removeEventListener('pause', pause)
@@ -187,7 +200,7 @@ export const MarkPlayer = React.forwardRef<
           <Loader2 className="absolute left-1/2 top-1/2 h-6 w-6 -translate-x-1/2 -translate-y-1/2 animate-spin text-white/60" />
         )}
         <div className="pointer-events-none absolute left-3 top-3 flex flex-col items-start gap-1">
-          <span className="rounded bg-black/65 px-2 py-0.5 font-mono text-[13px] text-white">{tc(now)}</span>
+          <span className="rounded bg-black/65 px-2 py-0.5 font-mono text-[13px] text-white">{tc(readout)}</span>
           {showInfo && info?.(now)}
         </div>
       </div>

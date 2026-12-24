@@ -1,7 +1,7 @@
 "use client";
 
 import { usePlayheadMemory } from '@/hooks/use-playhead-memory';
-import { playheadKey, rememberedSeconds } from '@/lib/playhead';
+import { playheadKey, rememberedSeconds, useRememberedSeconds } from '@/lib/playhead';
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Maximize,
@@ -327,7 +327,7 @@ export function VideoPlayer({
   const {
     videoRef,
     isPlaying,
-    currentTime,
+    currentTime: playerTime,
     duration,
     buffered,
     volume,
@@ -345,6 +345,9 @@ export function VideoPlayer({
     toggleMute,
     toggleFullscreen,
   } = player;
+  // While it loads: the place it's about to open on, not the head of the film.
+  const place = useRememberedSeconds(restorePlace ? placeKey : null);
+  const currentTime = duration > 0 || place === null ? playerTime : place;
 
   // The poster is for a first look only. A <video> keeps showing it until it
   // plays or seeks, not until it loads, so a reviewer who comments, draws or
