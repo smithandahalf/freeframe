@@ -55,7 +55,7 @@ async function open(page: Page, rate: string, gang = true) {
   page.on('pageerror', (e) => errors.push(e.message))
   await page.goto(`/harness/twin?rate=${rate}${gang ? '' : '&gang=0'}`)
   await page.waitForFunction(() => {
-    const v = [...document.querySelectorAll('video')]
+    const v = Array.from(document.querySelectorAll('video'))
     return v.length === 2 && v.every((x) => x.readyState >= 3 && !x.seeking)
   })
   await page.evaluate(() => {
@@ -117,8 +117,8 @@ const scrub = async (page: Page, by: Side, f: number) => {
 const still = (page: Page) =>
   page.waitForFunction(
     () =>
-      [...document.querySelectorAll('video')].every((v) => v.paused && !v.seeking) &&
-      [...document.querySelectorAll<HTMLElement>('[data-still]')].every((c) => c.style.visibility !== 'visible'),
+      Array.from(document.querySelectorAll('video')).every((v) => v.paused && !v.seeking) &&
+      Array.from(document.querySelectorAll<HTMLElement>('[data-still]')).every((c) => c.style.visibility !== 'visible'),
     undefined,
     { polling: 50 },
   ).then(() => page.waitForTimeout(150))
@@ -302,7 +302,7 @@ test('looped, both go round together; Old then new plays one after the other', a
   expect(one.some((r) => r.old === CUT.old[95])).toBe(true)
   expect(one.some((r) => r.new === CUT.new[88])).toBe(true)
   expect(moved('old')).toBeLessThan(moved('new'))
-  await page.waitForFunction(() => [...document.querySelectorAll('video')].every((v) => v.paused))
+  await page.waitForFunction(() => Array.from(document.querySelectorAll('video')).every((v) => v.paused))
 })
 
 for (const slow of ['old', 'new'] as const) {
@@ -329,7 +329,7 @@ for (const slow of ['old', 'new'] as const) {
 test('independent: only the picture last clicked moves; ganged again, the other comes to it', async ({ page }) => {
   await open(page, '24', false)
   const videos = page.locator('video')
-  const paused = () => page.evaluate(() => [...document.querySelectorAll('video')].map((v) => v.paused))
+  const paused = () => page.evaluate(() => Array.from(document.querySelectorAll('video')).map((v) => v.paused))
   // Selected first; clicked again, it plays.
   await videos.nth(0).click()
   await expect(page.locator('[data-selected=true]')).toHaveCount(1)
