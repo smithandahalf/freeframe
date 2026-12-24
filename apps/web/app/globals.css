@@ -576,3 +576,62 @@ textarea:focus-visible {
   }
   .ff-list-divider:is(:hover, :focus-visible, :active)::before { background: var(--accent); }
 }
+
+/* A tracker has a wide table below a picture and a horizontal timeline.
+   The native transport and per-tool actions remain in the same player. */
+.ff-range-info, .ff-range-label { display: none; }
+.ff-monitor .ff-edit-bar { height: 30px; }
+.ff-work-split .ff-edit-bar { height: 22px; }
+.ff-monitor .ff-range-label {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  padding-inline: 5px;
+  text-align: left;
+  font-size: 11px;
+  color: #191715;
+  text-shadow: 0 0 3px #ffffff50;
+}
+.ff-monitor .ff-edit-bar button { border-radius: 3px; box-shadow: inset -1px 0 #0006; }
+.ff-monitor .ff-edit-bar button:has(.ff-range-label) { background-color: #d3ad61; }
+.ff-monitor .ff-edit-bar button:has(.ff-range-label):hover { background-color: #ffdc85; }
+@media screen and (min-width: 860px) {
+  .ff-monitor [data-workspace-picture] > .ff-edit-player {
+    display: grid;
+    grid-template-columns: minmax(0, min(52%, var(--ff-stage-width, 55dvh))) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto auto auto;
+    align-items: center;
+    background: var(--bg-secondary);
+    column-gap: 16px;
+    padding-right: 16px;
+    min-height: 154px;
+  }
+  .ff-monitor .ff-edit-player > [data-stage] {
+    grid-area: 1 / 1 / -1 / 2;
+    align-self: center;
+    max-height: 100% !important;
+    width: 100%;
+  }
+  .ff-monitor .ff-edit-player > :not([data-stage]) { grid-column: 2; min-width: 0; }
+  .ff-monitor .ff-range-info {
+    display: grid;
+    gap: 5px;
+    grid-template-columns: minmax(0, 1fr);
+    padding-block: 6px;
+  }
+  .ff-monitor .ff-edit-bar { height: clamp(32px, 5dvh, 56px); margin-block: 8px; }
+  .ff-monitor .ff-zoom-track { height: 5px; }
+  .ff-monitor .ff-edit-controls { grid-row: 4; padding-inline: 0; }
+  .ff-monitor .ff-edit-player [data-stage] > .pointer-events-none { display: none; }
+  .ff-monitor .ff-edit-player [data-stage] video { position: absolute; inset: 0; }
+}
+@media screen and (min-width: 860px) and (max-height: 825px) {
+  .ff-monitor .ff-range-info { gap: 2px; }
+  .ff-monitor .ff-range-info > :last-child { display: none; }
+  .ff-monitor .ff-edit-bar { height: 30px; margin-block: 4px; }
+}
+
+.ff-monitor .ff-edit-bar button[data-selected] { background: #ffe39c; box-shadow: inset 0 0 0 2px #fff3cd; }
+.ff-monitor .ff-edit-bar { background: repeating-linear-gradient(to right, var(--border) 0 1px, transparent 1px 5%), var(--bg-primary); }
+.ff-monitor .ff-edit-bar .ff-range-label { pointer-events: none; }

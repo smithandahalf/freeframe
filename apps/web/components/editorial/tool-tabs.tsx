@@ -57,6 +57,76 @@ export const TOOL_TABS = [
 const order = ['sync', 'opticals', 'transcript', 'adr', 'vfx', 'cue-sheet', 'continuity', 'changes', 'conform']
 const ordered = order.map(seg => TOOL_TABS.find(t => t.seg === seg)!)
 
+// Bridge the gap between routes with a local still. Never start a second
+// playback stream, persist the image, or stretch the picture to fit a panel.
+let cancelHandoff: (() => void) | undefined
+function carryPicture(tab: string, assetId: string) {
+  cancelHandoff?.()
+  if (tab === 'conform' || tab === 'changes') return
+  const source = document.querySelector<HTMLVideoElement>('[data-picture-version] video')
+  const version = source?.closest<HTMLElement>('[data-picture-version]')?.dataset.pictureVersion
+  if (!source || !version || source.readyState < 2 || source.seeking) return
+  const box = source.getBoundingClientRect()
+  if (!box.width || !box.height || !source.videoWidth) return
+  const still = document.createElement('canvas')
+  still.width = Math.min(1920, source.videoWidth)
+  still.height = Math.round(still.width * source.videoHeight / source.videoWidth)
+  const ctx = still.getContext('2d')
+  if (!ctx) return
+  try { ctx.drawImage(source, 0, 0, still.width, still.height) } catch { return }
+  source.pause()
+  const place = (b: DOMRect) => ({
+    left: b.left + 'px', top: b.top + 'px', width: b.width + 'px', height: b.height + 'px',
+  })
+  Object.assign(still.style, place(box), {
+    position: 'fixed', objectFit: 'contain', background: 'black', borderRadius: '8px',
+    zIndex: '35', pointerEvents: 'none',
+  })
+  still.setAttribute('aria-hidden', 'true')
+  still.dataset.pictureHandoff = ''
+  document.body.appendChild(still)
+  let raf = 0
+  let hidden: HTMLVideoElement | undefined
+  let previous = ''
+  let moved = false
+  let done = false
+  let ready = 0
+  const close = () => {
+    cancelAnimationFrame(raf)
+    window.clearTimeout(timer)
+    if (hidden) hidden.style.visibility = previous
+    still.remove()
+    if (cancelHandoff === close) cancelHandoff = undefined
+  }
+  const timer = window.setTimeout(close, 3500)
+  cancelHandoff = close
+  const tick = () => {
+    raf = requestAnimationFrame(tick)
+    if (!location.pathname.split('/').includes(assetId)) return close()
+    if (document.querySelector('[data-tab][aria-current="page"]')?.getAttribute('data-tab') !== tab) return
+    const video = document.querySelector<HTMLVideoElement>(tab === 'review' ? '[data-review-media] video' : '[data-workspace-picture] video')
+    if (!video) return
+    if (video.closest<HTMLElement>('[data-picture-version]')?.dataset.pictureVersion !== version) return close()
+    const dest = video.getBoundingClientRect()
+    if (!dest.width || !dest.height) return
+    if (!moved) {
+      moved = true
+      previous = video.style.visibility
+      hidden = video
+      video.style.visibility = 'hidden'
+      const duration = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 190
+      Object.assign(still.style, place(dest))
+      if (duration && typeof still.animate === 'function') {
+        still.animate([place(box), place(dest)], {duration, easing:'cubic-bezier(.2,.75,.25,1)'}).onfinish = () => { done = true }
+      } else done = true
+    }
+    if (video.error || !video.paused) return close()
+    ready = !video.seeking && video.readyState >= 2 ? ready + 1 : 0
+    if (done && ready >= 2) close()
+  }
+  raf = requestAnimationFrame(tick)
+}
+
 export function ToolTabs({ projectId, assetId, review }: { projectId: string; assetId: string; review?: ReviewTools }) {
   const pathname = usePathname()
   const search = useSearchParams()
@@ -106,6 +176,7 @@ export function ToolTabs({ projectId, assetId, review }: { projectId: string; as
       const t = TOOL_TABS[i]
       const href = t ? hrefOf(t) : null
       if (!href) return
+      if (t && t.seg !== here) carryPicture(t.seg, assetId)
       if (review && t) review.open(TAB_TOOL[t.seg])
       else if (ctx) router.replace(href)
       else router.push(href)
@@ -129,6 +200,11 @@ export function ToolTabs({ projectId, assetId, review }: { projectId: string; as
   )
   return (
     <nav ref={strip} aria-label="Tools for this cut"
+      onClickCapture={e => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return
+        const tab = (e.target as Element).closest<HTMLElement>('button[data-tab],a[data-tab]')?.dataset.tab
+        if (tab && tab !== here) carryPicture(tab, assetId)
+      }}
       className="flex shrink-0 items-center overflow-x-auto border-b border-border bg-bg-primary px-2 sm:px-3 [scrollbar-width:thin] print:hidden">
       {review ? (
         <span data-tab="review" aria-current="page" className={tabClass('review')}>Review</span>

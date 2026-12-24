@@ -1,7 +1,7 @@
 'use client'
 
 import * as React from 'react'
-import { usePathname } from 'next/navigation'
+import { usePathname, useSearchParams } from 'next/navigation'
 import { StageGrip, useStageHeight } from '@/lib/stage-height'
 import { createPortal } from 'react-dom'
 import { MarkPlayer, type MarkPlayerHandle } from './mark-player'
@@ -67,10 +67,13 @@ export class WorkspaceHost extends React.Component<{children: React.ReactNode}, 
 export const WorkspacePlayer = React.forwardRef<MarkPlayerHandle, Props>(function WorkspacePlayer(props, handle) {
   const attach = React.useContext(Host)
   const slot = React.useRef<HTMLDivElement>(null)
+  const path = usePathname()
+  const query = useSearchParams()
+  const zoomKey = query.get('view') === 'opticals' ? 'opticals' : path.split('/').pop()
   const shared = Boolean(attach && props.versionId && props.src === undefined)
   React.useLayoutEffect(() => {
-    if (shared && slot.current) attach?.bind({ slot: slot.current, props, handle })
-  }, [shared, attach, props, handle])
+    if (shared && slot.current) attach?.bind({ slot: slot.current, props: { ...props, zoomKey }, handle })
+  }, [shared, attach, props, handle, zoomKey])
   React.useLayoutEffect(() => {
     const target = slot.current
     return () => {
@@ -99,7 +102,7 @@ export function TrackerPicture({ children, player, paused, ...props }: Omit<Prop
       {children}
       {props.versionId && (
         <div ref={stage} className="ff-monitor mt-2 min-w-0 print:hidden">
-          <WorkspacePlayer {...props} ref={player} noMarks marks={{ in: null, out: null }}
+          <WorkspacePlayer {...props} ref={player} zoomable noMarks marks={{ in: null, out: null }}
             onMarks={() => {}} stageHeight={height} maxHeight="max-h-[31dvh]" />
           <StageGrip target={() => stage.current?.querySelector('[data-stage]')} onChange={resize} />
         </div>

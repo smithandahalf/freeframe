@@ -237,6 +237,7 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
           ref={player}
           onTime={(t) => followLinesRef.current(t)}
           stageHeight={stageH}
+          zoomable
           assetId={assetId}
           versionId={versionId}
           fps={fps}

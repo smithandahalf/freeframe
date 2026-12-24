@@ -1,7 +1,5 @@
 'use client'
 
-import { TrackerPicture } from '@/components/editorial/workspace-player'
-import type { MarkPlayerHandle } from '@/components/editorial/mark-player'
 
 /**
  * Conform check (fork): does the online match the locked cut? Bring the
@@ -79,22 +77,11 @@ export default function ConformPage({ params }: { params: Promise<{ id: string; 
   })
   const checks = data?.checks ?? []
   const [open, setOpen] = React.useState<string | null>(null)
-  const monitor = React.useRef<MarkPlayerHandle>(null)
   const shown = checks.find((c) => c.id === open) ?? checks[0] ?? null
-  const rate = shown?.result?.fps || data?.import?.fps || 24
-  const base = (shown?.result?.start_frame ?? data?.import?.start_frame ?? 0) - (shown?.result?.frame_offset ?? data?.import?.frame_offset ?? 0)
-  const spans = (shown?.result?.issues ?? []).map((i,n) => ({
-    id: String(n), label: WHAT[i.kind], t_in: i.t ?? (i.in - base) / rate,
-    t_out: (i.t ?? (i.in - base) / rate) + Math.max(1, i.out - i.in) / rate,
-  }))
   const [error, setError] = React.useState<string | null>(null)
 
   return (
     <div className="w-full px-4 py-3">
-        <TrackerPicture player={monitor} assetId={assetId} versionId={shown ? shown.version_id ?? undefined : asset?.latest_version?.id}
-          fps={rate} tc={t => timecode(base + Math.floor(t * rate), rate)}
-          picked={null} ranges={spans}
-          onPick={id => { monitor.current?.video()?.pause(); monitor.current?.seek(spans[Number(id)].t_in + 0.5 / rate) }}>
       <div className="mb-2 flex flex-wrap items-center gap-3">
         <ScanEye className="h-5 w-5 text-text-tertiary" />
         <div className="min-w-0 flex-1">
@@ -117,7 +104,6 @@ export default function ConformPage({ params }: { params: Promise<{ id: string; 
         <PictureCard assetId={assetId} projectId={projectId} onDone={(c) => { void mutate(); setOpen(c.id) }} onError={setError} />
       </div>
 
-        </TrackerPicture>
       {checks.length > 0 && (
         <div className="mt-6 flex flex-wrap gap-2">
           {checks.map((c) => (

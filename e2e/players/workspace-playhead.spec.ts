@@ -26,6 +26,14 @@ test('same paused picture across live tracker controls and Review handoff', asyn
     if(tab==='cue-sheet') await expect(page.locator('[data-cue-row]').first()).toBeVisible()
     if(tab==='adr') await expect(page.locator('[title="Mark In here (I)"]').first()).toBeVisible()
     if(tab==='transcript') await expect(page.locator('[data-seg]').first()).toBeVisible()
+    await expect(page.locator('[data-picture-handoff]')).toHaveCount(0)
+    if (tab === 'vfx' || tab === 'cue-sheet' || tab === 'adr') {
+      const monitor = page.locator('.ff-monitor').first()
+      await expect(monitor.locator('.ff-range-info')).toBeVisible()
+      await monitor.getByRole('button',{name:'Zoom the bar in',exact:true}).click()
+      await expect(monitor.getByTitle('The whole cut')).toHaveText('2×')
+      await monitor.getByTitle('The whole cut').click()
+    }
     console.log('Workspace retained',tab)
   }
   await page.getByTestId('back-to-review').click()
@@ -33,6 +41,9 @@ test('same paused picture across live tracker controls and Review handoff', asyn
   await expect(page).toHaveURL(/\/assets\/[^/?]+\?version=v3$/)
   if (process.env.WORKSPACE_PREFIX) expect(new URL(page.url()).pathname).toMatch(/^\/workspace-preview\//)
   await expect(page.locator('[data-workspace-picture]')).toHaveCount(0)
+  await page.goto((process.env.WORKSPACE_PREFIX ?? '') + review('/conform'))
+  await expect(page.locator('[data-tab="conform"]')).toHaveAttribute('aria-current','page')
+  await expect(page.locator('[data-workspace-picture], [data-picture-handoff]')).toHaveCount(0)
   expect(w.writes.filter(x=>/set-current|edit-history/.test(x))).toEqual([])
 })
 

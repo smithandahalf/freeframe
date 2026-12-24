@@ -1342,6 +1342,7 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
         <div
           ref={mediaRootRef}
           data-review-media=""
+          data-picture-version={currentVersion?.id}
           className="flex-1 flex flex-col bg-bg-primary overflow-hidden min-w-0"
         >
           {/* What a New Version is waiting for, over the media and not over the

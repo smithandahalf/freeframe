@@ -60,6 +60,7 @@ export const MarkPlayer = React.forwardRef<
     info?: (t: number) => React.ReactNode
     /** Zoom buttons for the bar (fork): it shows a stretch around the playhead. */
     zoomable?: boolean
+    zoomKey?: string
     /** A stream to play instead of the asset's (fork): a tracker link's. */
     src?: string | null
     /** Where it is now, as it plays or is moved (fork). */
@@ -70,7 +71,7 @@ export const MarkPlayer = React.forwardRef<
     /** False when the page is about to put it somewhere itself. */
     restore?: boolean
   }
->(function MarkPlayer({ assetId, versionId, fps, tc, marks, onMarks, ranges, picked, onPick, action, noMarks = false, ticks = false, tall = false, maxHeight, stageHeight, info, zoomable = false, src: given, onTime, remember, restore = true }, ref) {
+>(function MarkPlayer({ assetId, versionId, fps, tc, marks, onMarks, ranges, picked, onPick, action, noMarks = false, ticks = false, tall = false, maxHeight, stageHeight, info, zoomable = false, zoomKey = 'default', src: given, onTime, remember, restore = true }, ref) {
   const own = useAssetStream(given === undefined ? streamPath(assetId, versionId) : null)
   const src = given !== undefined ? given : own.url
   // Where you are in the film, shared with the other tools and Review (fork):
@@ -94,7 +95,11 @@ export const MarkPlayer = React.forwardRef<
   const [showInfo, toggleInfo] = useClipInfo()
   // The bar's zoom (fork): 1 is the whole cut; above it the bar shows a
   // window that long, paged to hold the playhead.
-  const [storedZoom, setZoom] = React.useState(1)
+  const [levels, setLevels] = React.useState<Record<string, number>>({})
+  const storedZoom = levels[zoomKey] ?? 1
+  const setZoom = (next: number | ((value: number) => number)) => {
+    setLevels(prev => ({ ...prev, [zoomKey]: typeof next === 'number' ? next : next(prev[zoomKey] ?? 1) }))
+  }
   const zoom = zoomable ? storedZoom : 1
   const viewLen = dur / zoom
   const viewStart = zoom > 1 && viewLen > 0 ? Math.min(Math.max(0, dur - viewLen), Math.floor(now / viewLen) * viewLen) : 0
@@ -170,10 +175,14 @@ export const MarkPlayer = React.forwardRef<
   const pct = (t: number) => (viewLen ? ((t - viewStart) / viewLen) * 100 : 0)
   const inView = (a: number, b: number) => b >= viewStart && a <= viewStart + viewLen
   const btn = 'inline-flex h-8 items-center gap-1 rounded-md px-2 text-xs font-medium text-text-secondary hover:bg-white/10 hover:text-text-primary disabled:opacity-40'
+  const currentRange = ranges.find(r => r.t_in <= now && now < r.t_out)
+  const contextRange = currentRange ?? ranges.find(r => r.id === picked)
   const both = marks.in !== null && marks.out !== null
 
   return (
-    <div className="overflow-hidden rounded-xl border border-border bg-black">
+    <div data-picture-version={versionId}
+      style={stageHeight ? { '--ff-stage-width': (stageHeight * 16 / 9) + 'px' } as React.CSSProperties : undefined}
+      className="ff-edit-player overflow-hidden rounded-xl border border-border bg-black">
       <div
         data-stage=""
         className={cn('relative aspect-video w-full bg-black', maxHeight ?? (tall ? 'max-h-[56vh]' : 'max-h-[46vh]'))}
@@ -188,8 +197,22 @@ export const MarkPlayer = React.forwardRef<
           {showInfo && info?.(now)}
         </div>
       </div>
+      <div className="ff-range-info">
+        <div className="flex min-w-0 items-center justify-between gap-3">
+          <span className="font-mono text-base tabular-nums text-text-primary">{tc(now)}</span>
+          <span className="truncate text-xs text-text-tertiary">{contextRange ? currentRange ? 'At playhead' : 'Selected' : 'Timeline'}</span>
+        </div>
+        <div className="truncate text-sm font-medium text-text-primary" title={contextRange?.label}>
+          {contextRange?.label || 'Between entries'}
+        </div>
+        <div className="flex gap-4 font-mono text-xs text-text-secondary">
+          <span>{contextRange ? tc(contextRange.t_in) : tc(viewStart)}</span>
+          <span>–</span>
+          <span>{contextRange ? tc(contextRange.t_out) : tc(viewStart + viewLen)}</span>
+        </div>
+      </div>
       <div
-        className="relative h-3 cursor-pointer touch-none select-none bg-white/10 before:absolute before:-inset-y-2 before:inset-x-0 before:content-['']"
+        className="ff-edit-bar relative h-3 cursor-pointer touch-none select-none bg-white/10 before:absolute before:-inset-y-2 before:inset-x-0 before:content-['']"
         title="Click to go there · drag to scrub · Shift-drag to mark In to Out"
         onPointerMove={(e) => {
           const { p, t } = at(e)
@@ -239,6 +262,8 @@ export const MarkPlayer = React.forwardRef<
             key={r.id}
             type="button"
             title={r.label}
+            aria-label={r.label}
+            data-selected={picked === r.id || undefined}
             onPointerDown={(e) => e.stopPropagation()}
             onClick={() => onPick(r.id)}
             className={cn(
@@ -249,7 +274,11 @@ export const MarkPlayer = React.forwardRef<
               picked === r.id ? 'bg-amber-300' : ticks ? 'bg-amber-300/60 hover:bg-amber-300' : 'bg-amber-300/45 hover:bg-amber-300/70',
             )}
             style={ticks ? { left: `${pct(r.t_in)}%` } : { left: `${pct(r.t_in)}%`, width: `${Math.max(0.2, pct(r.t_out) - pct(r.t_in))}%` }}
-          />
+          >
+            {!ticks && pct(r.t_out) - pct(r.t_in) >= 6 && (
+              <span className="ff-range-label">{r.label}</span>
+            )}
+          </button>
         ))}
         {/* The marked stretch */}
         {marks.in !== null && (
@@ -265,11 +294,11 @@ export const MarkPlayer = React.forwardRef<
       </div>
       {/* Where the zoomed bar is in the whole cut. */}
       {zoom > 1 && dur > 0 && (
-        <div className="relative h-1 bg-white/5">
+        <div className="ff-zoom-track relative h-1 bg-white/5">
           <div className="absolute inset-y-0 rounded-full bg-white/30" style={{ left: `${(viewStart / dur) * 100}%`, width: `${(viewLen / dur) * 100}%` }} />
         </div>
       )}
-      <div className="flex flex-wrap items-center gap-1 bg-bg-secondary px-2 py-1.5">
+      <div className="ff-edit-controls flex flex-wrap items-center gap-1 bg-bg-secondary px-2 py-1.5">
         <button type="button" className={btn} onClick={() => step(-1)} title="Back a frame (←)">
           <ChevronLeft className="h-4 w-4" />
         </button>
