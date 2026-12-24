@@ -1,5 +1,6 @@
 import type { Events } from 'hls.js'
 import { isWebKitOnly } from '@/lib/hls-bandwidth'
+import { holdSeeks } from '@/lib/hold-seek'
 import { playbackEngine } from '@/lib/playback-engine'
 import { canFollowFrames, cancelFrame, requestFrame, type FrameCb } from '@/lib/video-frames'
 
@@ -45,6 +46,10 @@ import { canFollowFrames, cancelFrame, requestFrame, type FrameCb } from '@/lib/
  * Safari's own HLS player (the quick look's, in WebKit) presents the right frame
  * and reports media time on the stream's clock, not the element's, so the
  * guard is only attached to hls.js.
+ *
+ * A paused seek that would land like that is held back in the first place
+ * (lib/hold-seek), so the wrong frame isn't shown until it's put right. The
+ * check stays for whatever gets past that.
  */
 
 export interface FrameGuardStats {
@@ -84,6 +89,8 @@ function covers(buffered: TimeRanges, t: number): boolean {
 export interface FrameGuardOptions {
   /** Subscribe to "more media was buffered" (hls.js FRAG_BUFFERED); returns an unsubscribe. */
   onBuffered: (fn: () => void) => () => void
+  /** Have hls.js look at once for what to load (see loadNow). */
+  loadNow?: () => void
   /** Told of each check's outcome (diagnostics). */
   onResult?: (r: { target: number; presented: number; wrong: boolean; corrected: boolean; gaveUp: boolean }) => void
 }
@@ -97,6 +104,8 @@ export function attachFrameGuard(video: HTMLVideoElement, opts: FrameGuardOption
   if (!canFollowFrames(v)) {
     return { detach: () => {}, stats }
   }
+
+  const stopHolding = holdSeeks(v, opts.onBuffered, opts.loadNow)
 
   // WebKit: no frame reports for paused seeks (see above).
   const silent = isWebKitOnly()
@@ -223,6 +232,7 @@ export function attachFrameGuard(video: HTMLVideoElement, opts: FrameGuardOption
     stats,
     detach: () => {
       detached = true
+      stopHolding()
       v.removeEventListener('seeking', onSeeking)
       v.removeEventListener('seeked', onSeeked)
       unsubscribe()
@@ -233,6 +243,16 @@ export function attachFrameGuard(video: HTMLVideoElement, opts: FrameGuardOption
       pending = null
     },
   }
+}
+
+/**
+ * hls.js looks for what to load every 100 ms, and at once when a seek ends or
+ * leaves what's buffered. A seek held back does neither, so it's told. It
+ * has no public call for that; without this one it finds out by itself, up
+ * to 100 ms later.
+ */
+export function loadNow(hls: unknown): void {
+  ;(hls as { streamController?: { tickImmediate?: () => void } }).streamController?.tickImmediate?.()
 }
 
 /** The guard on an hls.js player set up by hand (the share pages); returns its detach. */
@@ -247,5 +267,6 @@ export function guardHls(
       hls.on(buffered, fn)
       return () => hls.off(buffered, fn)
     },
+    loadNow: () => loadNow(hls),
   }).detach
 }
