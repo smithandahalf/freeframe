@@ -83,6 +83,7 @@ function setup() {
   const v = fakeVideo()
   const buffered = new Set<() => void>()
   const g = attachFrameGuard(v as unknown as HTMLVideoElement, {
+    loaded: () => false,
     onBuffered: (fn) => {
       buffered.add(fn)
       return () => buffered.delete(fn)

@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useReviewStore } from '@/stores/review-store'
 import { hlsStartConfig, isWebKitOnly, saveBandwidth, steadyLevel } from '@/lib/hls-bandwidth'
 import { frameClock } from '@/lib/frame-time'
-import { attachFrameGuard, type FrameGuardStats, loadNow } from '@/lib/frame-guard'
+import { attachFrameGuard, type FrameGuardStats, loadedSegments, loadNow } from '@/lib/frame-guard'
 import { type MasterVariant, lastNativeHeight, noteNativeHeight, openingMaster, parseMaster, playlistDataUrl, qualityLabel, variantForPicture } from '@/lib/hls-master'
 import { playbackEngine, usesNativeHls } from '@/lib/playback-engine'
 import { pdiag, watchPlayback } from '@/lib/playback-diagnostics'
@@ -521,11 +521,13 @@ export function useVideoPlayer(
       hls.loadSource(src)
       hls.attachMedia(video)
       if (engine !== 'previous') {
+        const loaded = loadedSegments(hls, Hls.Events)
         guard = attachFrameGuard(video, {
           onBuffered: (fn) => {
             hls.on(Hls.Events.FRAG_BUFFERED, fn)
             return () => hls.off(Hls.Events.FRAG_BUFFERED, fn)
           },
+          loaded,
           loadNow: () => loadNow(hls),
           onResult: noteFrameCheck,
         })

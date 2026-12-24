@@ -18,6 +18,10 @@
  * - The latest seek wins: a newer one replaces it, or goes straight through.
  * - play() meanwhile waits for the frame, so picture and sound start together
  *   from it; pause() takes that back.
+ * - Only for a segment that isn't in. What the browser says is playable starts
+ *   where a segment has both picture and sound, and its sound can start a
+ *   packet after its picture: its first frame then looks missing, with nothing
+ *   left to load. So the segments that came are asked (`loaded`).
  * - Only paused. A seek made while playing carries on from what's there.
  */
 
@@ -55,6 +59,8 @@ export function holdSeeks(
   video: HTMLVideoElement,
   /** Subscribe to "more media was buffered"; returns an unsubscribe. */
   onBuffered: (fn: () => void) => () => void,
+  /** The segment holding this time has been loaded. */
+  loaded: (t: number) => boolean,
   /** Have the segment loaded now rather than at the loader's next look. */
   loadNow?: () => void,
 ): () => void {
@@ -66,6 +72,7 @@ export function holdSeeks(
   const play = video.play
   const pause = video.pause
   const ask = (t: number) => time.set!.call(video, t)
+  const waits = (t: number) => showsNextSegment(video.buffered, t) && !loaded(t)
 
   let held: number | null = null
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -97,7 +104,7 @@ export function holdSeeks(
     playOn()
   }
   const check = () => {
-    if (held !== null && !showsNextSegment(video.buffered, held)) go()
+    if (held !== null && !waits(held)) go()
   }
 
   Object.defineProperty(video, 'currentTime', {
@@ -106,7 +113,7 @@ export function holdSeeks(
     get: () => (held === null ? time.get!.call(video) : held),
     set(t: number) {
       const v = Number(t)
-      if (video.paused && video.readyState >= 1 && Number.isFinite(v) && showsNextSegment(video.buffered, v)) {
+      if (video.paused && video.readyState >= 1 && Number.isFinite(v) && waits(v)) {
         const again = held === v
         drop()
         held = v

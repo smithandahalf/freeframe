@@ -566,7 +566,7 @@ function HlsVideo({ src, className }: { src: string; className?: string }) {
           const hls = new Hls()
           hls.loadSource(src)
           hls.attachMedia(video)
-          const unguard = guardHls(video, hls, Hls.Events.FRAG_BUFFERED)
+          const unguard = guardHls(video, hls, Hls.Events)
           hls.on(Hls.Events.MANIFEST_PARSED, () => video.play().catch(() => {}))
           destroy = () => {
             unguard()

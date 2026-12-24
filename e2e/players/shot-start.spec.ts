@@ -154,3 +154,60 @@ test('how long it takes, next to a seek the engine waits for by itself', async (
   console.log(`latency: held seek ${ms.edge.join(' ')} ms; a seek into the middle of the same segment ${ms.middle.join(' ')} ms`)
   expect(Math.min(...ms.edge)).toBeGreaterThan(0)
 })
+
+// A film's sound starts a little after its picture in each segment, and
+// Safari's engine counts what's before it as not playable: a loaded segment's
+// first frame looked missing, and a seek there waited for nothing.
+const S: Rate = { key: '24s', num: 24, den: 1, seg: 48 }
+test('with sound: either side of a boundary, no seek is left waiting', async ({ page }) => {
+  await open(page, S)
+  const rows = await page.evaluate(async () => {
+    const v = document.querySelector<HTMLVideoElement>('[data-testid="video-0"]')!
+    const api = (window as unknown as { __pb: { seek: (t: number) => void }[] }).__pb[0]
+    const out: { t: number; ms: number; starts: string }[] = []
+    // Just after each boundary (its segment is in), then just before (not in yet).
+    for (const at of [8, 6, 4, 2]) {
+      for (const ms of [22, 12, 2, -2, -12, -20.8]) {
+        const t = at + ms / 1000
+        const starts = [...Array(v.buffered.length).keys()].map((i) => (v.buffered.start(i) * 1000).toFixed(0)).join(',')
+        const t0 = performance.now()
+        api.seek(t)
+        while ((v.seeking || Math.abs(v.currentTime - t) > 0.003) && performance.now() - t0 < 3000) await new Promise((r) => setTimeout(r, 5))
+        out.push({ t: Math.round(t * 1000), ms: Math.round(performance.now() - t0), starts })
+      }
+    }
+    return out
+  })
+  const line = rows.map((r) => `${r.t}: ${r.ms} ms (loaded from ${r.starts})`).join('\n')
+  console.log(`BOUNDARY\n${line}`)
+  expect(rows.filter((r) => r.ms > 1500), line).toEqual([])
+})
+
+test('with sound: played backwards over the boundaries', async ({ page }) => {
+  await open(page, S)
+  const got = await page.evaluate(
+    () =>
+      new Promise<{ time: number; longest: number; where: number }>((resolve) => {
+        const v = document.querySelector<HTMLVideoElement>('[data-testid="video-0"]')!
+        const api = (window as unknown as { __pb: { seek: (t: number) => void }[] }).__pb[0]
+        const t0 = performance.now()
+        let was = t0
+        let longest = 0
+        let where = 0
+        const step = () => {
+          const now = performance.now()
+          if (now - t0 > 9000 || v.currentTime < 2.5) return resolve({ time: v.currentTime, longest: Math.round(longest), where })
+          if (!v.seeking) {
+            if (now - was > longest) [longest, where] = [now - was, v.currentTime]
+            api.seek(v.currentTime - Math.min(0.5, (now - was) / 1000))
+            was = now
+          }
+          requestAnimationFrame(step)
+        }
+        requestAnimationFrame(step)
+      }),
+  )
+  console.log(`BACKWARDS to ${got.time.toFixed(2)} s; longest wait ${got.longest} ms at ${got.where.toFixed(3)}`)
+  expect(got.time).toBeLessThan(2.5)
+  expect(got.longest).toBeLessThan(1500)
+})

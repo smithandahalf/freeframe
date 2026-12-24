@@ -33,15 +33,18 @@ function setup() {
   const events: string[] = []
   v.addEventListener('seeking', () => events.push(`seeking ${v.currentTime}`))
   let buffered = () => {}
+  // Segments of two seconds: the ones wholly in what's playable, or said to be in.
+  const segments = new Set<number>()
+  const loaded = (t: number) => segments.has(Math.floor(t / 2))
   const stop = holdSeeks(v, (fn) => {
     buffered = fn
     return () => { buffered = () => {} }
-  })
+  }, loaded)
   const arrives = (...r: [number, number][]) => {
     state.buffered = ranges(...r)
     buffered()
   }
-  return { v, events, stop, arrives }
+  return { v, events, stop, arrives, segments }
 }
 
 describe('holdSeeks', () => {
@@ -71,6 +74,17 @@ describe('holdSeeks', () => {
     arrives([2, 14])
     expect(state.asks).toEqual([T])
     expect(v.seeking).toBe(false)
+  })
+  it("not for a loaded segment's first frame, whose sound starts a little later", () => {
+    const { v, segments } = setup()
+    state.buffered = ranges([4.02, 12])
+    segments.add(2)
+    v.currentTime = 4.01
+    expect(state.asks).toEqual([4.01])
+    // The one before isn't there: held.
+    v.currentTime = 3.99
+    expect(state.asks).toEqual([4.01])
+    expect(v.seeking).toBe(true)
   })
   it('leaves every other seek alone', () => {
     const { v } = setup()
@@ -122,7 +136,7 @@ describe('holdSeeks', () => {
   it('comes off cleanly, on top of another stand-in for the time too', () => {
     const v = document.createElement('video')
     Object.defineProperty(v, 'currentTime', { configurable: true, get: () => 5, set: () => {} })
-    const stop = holdSeeks(v, () => () => {})
+    const stop = holdSeeks(v, () => () => {}, () => false)
     stop()
     expect(v.currentTime).toBe(5)
     for (const n of ['play', 'pause', 'seeking']) expect(Object.getOwnPropertyDescriptor(v, n)).toBeUndefined()
