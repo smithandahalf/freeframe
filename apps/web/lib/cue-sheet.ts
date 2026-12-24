@@ -215,39 +215,9 @@ export function cueCountLine(
   return `${shown.length} of ${n(visible.length)} · ${duration(frames(shown), fps)} filtered · ${total} total`
 }
 
-/**
- * Where a record frame falls in the video, in seconds. The video's own start
- * timecode (read from the file) wins; without it, the AAF's sequence start is
- * taken to be the video's first frame.
- */
-export function frameToSeconds(
-  frame: number,
-  imp: Pick<EditImportSummary, 'fps' | 'start_frame'>,
-  tcBase?: { fps: number; startFrames: number; sync?: number } | null,
-): number {
-  const fps = tcBase?.fps || imp.fps || 24
-  const start = tcBase ? tcBase.startFrames : imp.start_frame
-  // The viewer's base carries the cut's picture sync (fork); the trackers'
-  // own base doesn't, and they add it themselves.
-  return Math.max(0, (frame - start + (tcBase?.sync ?? 0)) / fps)
-}
-
-/**
- * The record frame on screen at a time in the video (fork): frameToSeconds
- * the other way, with the same frame rate and start, so a frame's own time
- * comes back as that frame. `offset` is the tool's nudge (frame_offset),
- * which frameToSeconds is given added to the frame.
- */
-export function recordFrameAt(
-  seconds: number,
-  imp: Pick<EditImportSummary, 'fps' | 'start_frame'>,
-  tcBase?: { fps: number; startFrames: number; sync?: number } | null,
-  offset = 0,
-): number {
-  const fps = tcBase?.fps || imp.fps || 24
-  const start = tcBase ? tcBase.startFrames : imp.start_frame
-  return start + Math.floor(seconds * fps + 1e-6) - (tcBase?.sync ?? 0) - offset
-}
+// Where a record frame falls in the video, and back (fork): lib/record-clock,
+// which keeps the cut's and the picture's rates and timecode origins apart.
+export { frameToSeconds, recordClock, recordFrameAt } from '@/lib/record-clock'
 
 export function downloadCueSheetCsv(name: string, sheet: CueSheet) {
   const fps = sheet.import?.fps || 24

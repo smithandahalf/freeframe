@@ -404,6 +404,9 @@ export function useVideoPlayer(
     const onLoadedMetadata = () => {
       video.playbackRate = playbackRateRef.current
       setDuration(video.duration)
+      // Where it opens (the universal playhead), rather than 0 until it's there.
+      const opens = startAtRef.current?.() ?? null
+      if (opens !== null && opens > 0 && video.paused && video.currentTime < 0.001) setCurrentTime(Math.min(opens, video.duration || opens))
       setIsLoading(false)
     }
 
