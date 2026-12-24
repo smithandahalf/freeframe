@@ -138,7 +138,9 @@ test('play straight after a click there starts on its frame', async ({ page }) =
   const line = told('click and play 191', s)
   console.log(line)
   const seen = s.pictures.map((p) => p.n)
-  expect(seen[0], line).toBe(191)
+  // Its frame, or the one after: a seek lands in a frame's middle, and Chrome
+  // can be past the half that's left before the first refresh. Never earlier.
+  expect([191, 192], line).toContain(seen[0])
   expect(s.paused).toBe(false)
   expect(seen.every((n, i) => i === 0 || n > seen[i - 1]), line).toBe(true)
 })

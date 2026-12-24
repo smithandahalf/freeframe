@@ -87,8 +87,8 @@ export function holdSeeks(
     wanted = []
     for (const p of w) p.no(new DOMException('The play() request was interrupted by a call to pause().', 'AbortError'))
   }
-  // Asked to play meanwhile: from this seek on. The engine starts picture and
-  // sound together from it.
+  // Asked to play meanwhile: once the seek has landed. Started with it, Chrome
+  // was past the frame before it had drawn it.
   const playOn = () => {
     const w = wanted
     wanted = []
@@ -96,12 +96,20 @@ export function holdSeeks(
     const p = play.call(video)
     for (const x of w) x.yes(p)
   }
+  const there = () => {
+    if (video.seeking) return
+    video.removeEventListener('seeked', there)
+    playOn()
+  }
+  const playOnceThere = () => {
+    if (wanted.length) video.addEventListener('seeked', there)
+  }
   const go = () => {
     if (held === null) return
     const t = held
     drop()
     ask(t)
-    playOn()
+    playOnceThere()
   }
   const check = () => {
     if (held !== null && !waits(held)) go()
@@ -130,7 +138,7 @@ export function holdSeeks(
       }
       drop()
       ask(t)
-      playOn()
+      playOnceThere()
     },
   })
   Object.defineProperty(video, 'seeking', {
@@ -163,6 +171,7 @@ export function holdSeeks(
     forget()
     unsubscribe()
     video.removeEventListener('emptied', forget)
+    video.removeEventListener('seeked', there)
     names.forEach((n, i) => {
       delete (video as unknown as Record<string, unknown>)[n]
       if (before[i]) Object.defineProperty(video, n, before[i]!)
