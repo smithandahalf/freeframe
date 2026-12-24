@@ -12,6 +12,7 @@ import { pdiag, watchPlayback } from '@/lib/playback-diagnostics'
 import { sharpWhenPaused } from '@/lib/sharp-when-paused'
 import { canFollowFrames, cancelFrame, requestFrame } from '@/lib/video-frames'
 import { keepSeeks } from '@/lib/keep-seeks'
+import { holdTheRung } from '@/lib/hold-the-rung'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -532,6 +533,9 @@ export function useVideoPlayer(
       if (sharp && !steady) {
         stopSharp = sharpWhenPaused(video, hls, Hls.Events, () => selectedQualityRef.current === -1)
       }
+
+      // A shot started just before a segment ends stays at its rung (fork).
+      if (!steady) holdTheRung(video, hls, Hls.Events, () => selectedQualityRef.current === -1)
 
       hls.on(Hls.Events.MANIFEST_PARSED, (_event, data) => {
         // Safari's engine on the previous path: pick one rung and keep it.
