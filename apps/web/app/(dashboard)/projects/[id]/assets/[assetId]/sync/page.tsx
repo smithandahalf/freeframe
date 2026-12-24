@@ -30,7 +30,7 @@ import { OpticalsView } from '@/components/editorial/opticals-view'
 import { CutBadge } from '@/components/editorial/cut-badge'
 import { PictureSync } from '@/components/editorial/sync-check'
 import { VfxThumb } from '@/components/editorial/vfx-thumb'
-import { WorkspacePlayer as MarkPlayer } from '@/components/editorial/workspace-player'
+import { WorkspaceDivider, WorkspacePlayer as MarkPlayer } from '@/components/editorial/workspace-player'
 import { type MarkPlayerHandle } from '@/components/editorial/mark-player'
 import { CutTimeline, type TimelineFx } from '@/components/editorial/cut-timeline'
 import { useToolKeys } from '@/hooks/use-tool-keys'
@@ -371,6 +371,7 @@ function CutListView({ projectId, assetId }: { projectId: string; assetId: strin
                 />
                 </div>
               </div>
+            <WorkspaceDivider tool="sync" />
             <div className="flex min-h-0 flex-1 flex-col lg:w-[440px] lg:flex-none">
               <div className="flex items-center gap-2">
                 <h2 className="min-w-0 flex-1 text-sm font-semibold text-text-primary">

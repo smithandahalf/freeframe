@@ -107,3 +107,71 @@ export function TrackerPicture({ children, player, paused, ...props }: Omit<Prop
     </>
   )
 }
+
+// Resize the list without remounting either the tracker or its player.
+export function WorkspaceDivider({ tool }: { tool: 'sync' | 'opticals' | 'transcript' }) {
+  const key = 'ff.workspace.list.' + tool
+  const grip = React.useRef<HTMLDivElement>(null)
+  const drag = React.useRef<{ id: number; x: number; width: number } | null>(null)
+
+  function apply(el: HTMLDivElement, width: number | null) {
+    const panel = el.parentElement!
+    if (width === null) panel.style.removeProperty('--list-width')
+    else panel.style.setProperty('--list-width', width + 'px')
+  }
+  function save(el: HTMLDivElement, reset = false) {
+    if (reset) apply(el, null)
+    try {
+      if (reset) localStorage.removeItem(key)
+      else localStorage.setItem(key, String(el.nextElementSibling!.getBoundingClientRect().width))
+    } catch { /* Layout still works without storage. */ }
+  }
+  React.useLayoutEffect(() => {
+    const el = grip.current!
+    const list = el.nextElementSibling!
+    try {
+      const width = Number(localStorage.getItem(key))
+      if (Number.isFinite(width) && width > 0) apply(el, width)
+    } catch { /* Use the responsive default. */ }
+    const observer = new ResizeObserver(() => {
+      const width = Math.round(list.getBoundingClientRect().width)
+      el.setAttribute('aria-valuetext', width + ' pixels of list width')
+      el.setAttribute('aria-valuenow', String(Math.round(100 * width / Math.max(1, el.parentElement!.clientWidth))))
+    })
+    observer.observe(list)
+    observer.observe(el.parentElement!)
+    return () => observer.disconnect()
+  }, [key])
+
+  return (
+    <div ref={grip} role="separator" tabIndex={0} aria-orientation="vertical"
+      aria-label="List width" aria-valuenow={0}
+      className="ff-list-divider" title="Drag to resize · Double-click to reset"
+      onDoubleClick={e => save(e.currentTarget, true)}
+      onPointerDown={e => {
+        if (!e.isPrimary || e.button !== 0) return
+        const el = e.currentTarget
+        el.setPointerCapture(e.pointerId)
+        drag.current = { id: e.pointerId, x: e.clientX, width: el.nextElementSibling!.getBoundingClientRect().width }
+      }}
+      onPointerMove={e => {
+        const d = drag.current
+        if (d && d.id === e.pointerId) apply(e.currentTarget, Math.max(0, d.width + d.x - e.clientX))
+      }}
+      onLostPointerCapture={e => {
+        if (drag.current?.id !== e.pointerId) return
+        drag.current = null
+        save(e.currentTarget)
+      }}
+      onKeyDown={e => {
+        if (!['ArrowLeft', 'ArrowRight', 'Enter'].includes(e.key)) return
+        e.stopPropagation()
+        e.preventDefault()
+        const el = e.currentTarget
+        const width = el.nextElementSibling!.getBoundingClientRect().width
+        if (e.key !== 'Enter') apply(el, width + (e.key === 'ArrowLeft' ? 24 : -24))
+        save(el, e.key === 'Enter')
+      }}
+    />
+  )
+}

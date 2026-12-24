@@ -547,3 +547,32 @@ textarea:focus-visible {
   .ff-opt-split [data-optical-row] > span:first-child, .ff-sync-split [data-cut-row] > span:first-child { width: 1.5rem; }
   .ff-trans-actions > div { max-width: 100%; flex-wrap: wrap; }
 }
+
+.ff-list-divider { display: none; }
+@media screen and (min-width: 860px) {
+  .ff-work-split:has(> .ff-list-divider) { gap: 0; }
+  .ff-work-split:has(> .ff-list-divider) > :last-child {
+    flex-basis: clamp(360px, var(--list-width, clamp(370px, 36%, 590px)), min(60%, 100% - 440px));
+    min-height: 0;
+  }
+  .ff-opt-split:has(> .ff-list-divider) > :last-child {
+    flex-basis: clamp(392px, var(--list-width, clamp(392px, 42%, 650px)), min(60%, 100% - 440px));
+  }
+  .ff-list-divider {
+    display: grid;
+    flex: 0 0 12px;
+    place-items: center;
+    cursor: col-resize;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .ff-list-divider::before {
+    content: "";
+    width: 3px;
+    height: 44px;
+    border-radius: 3px;
+    background: var(--border);
+  }
+  .ff-list-divider:is(:hover, :focus-visible, :active)::before { background: var(--accent); }
+}

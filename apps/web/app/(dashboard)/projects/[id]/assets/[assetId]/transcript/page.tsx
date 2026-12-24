@@ -23,7 +23,7 @@ import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
 import { CutBadge } from '@/components/editorial/cut-badge'
 import { CutPicker, useLiveCutRedirect } from '@/components/editorial/cut-history'
 import { cutLabel, useEditHistory } from '@/lib/edit-history'
-import { WorkspacePlayer as MarkPlayer } from '@/components/editorial/workspace-player'
+import { WorkspaceDivider, WorkspacePlayer as MarkPlayer } from '@/components/editorial/workspace-player'
 import { type MarkPlayerHandle } from '@/components/editorial/mark-player'
 import { TranscriptPanel } from '@/components/review/transcript-panel'
 import { useToolKeys } from '@/hooks/use-tool-keys'
@@ -137,6 +137,7 @@ export default function TranscriptPage({ params }: { params: Promise<{ id: strin
               maxHeight="max-h-[40vh] lg:max-h-[calc(100vh-12rem)]"
             />
           </div>
+          <WorkspaceDivider tool="transcript" />
           <div className="flex min-h-[60dvh] flex-col overflow-hidden rounded-xl border border-border bg-bg-secondary lg:min-h-0 lg:w-[480px] lg:flex-none">
             {versionId ? (
               <TranscriptPanel toolbar={toolbar} key={versionId} assetId={assetId} versionId={versionId} canRequest={canEdit} keyboard />

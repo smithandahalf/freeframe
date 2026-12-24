@@ -27,7 +27,7 @@ import { effectiveProjectRole } from '@/lib/project-role'
 import { useAuthStore } from '@/stores/auth-store'
 import { CutBadge } from '@/components/editorial/cut-badge'
 import { VfxThumb } from '@/components/editorial/vfx-thumb'
-import { WorkspacePlayer as MarkPlayer } from '@/components/editorial/workspace-player'
+import { WorkspaceDivider, WorkspacePlayer as MarkPlayer } from '@/components/editorial/workspace-player'
 import { type MarkPlayerHandle } from '@/components/editorial/mark-player'
 import { useToolKeys } from '@/hooks/use-tool-keys'
 import { useClipInfo } from '@/lib/clip-info'
@@ -420,6 +420,7 @@ export function OpticalsView({ projectId, assetId }: { projectId: string; assetI
               />
               </div>
             </div>
+            <WorkspaceDivider tool="opticals" />
             <div className="flex min-h-0 flex-1 flex-col lg:w-[520px] lg:flex-none">
               {imp.opticals?.names_only && (
                 <p className="mt-1.5 text-[11px] text-amber-300">
