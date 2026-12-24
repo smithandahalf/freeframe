@@ -52,6 +52,9 @@ export interface TwinHost {
   cover: (w: Which) => void
   uncover: (w: Which) => void
   changed: (s: TwinState) => void
+  /** Small errors are made up by speed (see `keep`); false: only by moving
+   *  again, under a still. */
+  trims?: () => boolean | undefined
 }
 
 export interface TwinState {
@@ -137,6 +140,8 @@ export function makeTransport(host: TwinHost) {
   /** Just put back to its own speed: left alone until then, and then looked at. */
   let calm = 0
   let turned = false
+  /** Started again in this stretch, so many times. */
+  let tries = 0
   const turn: Record<Which, number> = { old: 0, new: 0 }
   let slow: Record<Which, number> = { old: 0, new: 0 }
   const seenAt: Record<Which, number> = { old: -1, new: -1 }
@@ -383,8 +388,9 @@ export function makeTransport(host: TwinHost) {
     phase = 'run'
     trim = 0
     slow = { old: 0, new: 0 }
-    calm = performance.now() + STEADY_MS
+    calm = performance.now() + runsIn()
     turned = false
+    tries = 0
     setRate(L.video, rate)
     const m = matchAt(lead, now(L))
     if (F && m.link && m.runs) {
@@ -435,6 +441,7 @@ export function makeTransport(host: TwinHost) {
     const m = matchAt(lead, fL, l)
     const end = linkEnd(l, lead)
     const next = m.link && m.link !== l && m.runs ? m.link : end - fL < 3 * Math.max(1, rate) ? links.find((x) => linkStart(x, lead) === end) ?? null : null
+    tries = 0
     if (next) {
       const from = Math.max(fL, linkStart(next, lead))
       const soon = (pace[w].seek + pace[w].start) * rate * L.fps
@@ -549,7 +556,7 @@ export function makeTransport(host: TwinHost) {
     const fF = now(F)
     if (fF >= lastOf(j.link, w) + 0.9) return hold(F, w, lastOf(j.link, w), j.link)
     const off = fF - need
-    if (fF <= Math.floor(j.at) + 0.75 || took < STEADY_MS) return
+    if (fF <= Math.floor(j.at) + 0.75 || took < runsIn()) return
     if (!j.learnt) {
       // How late or early it got going this time: so much the other way next.
       j.learnt = true
@@ -557,7 +564,8 @@ export function makeTransport(host: TwinHost) {
     }
     ;(globalThis as any).__tw?.push(`run off ${off.toFixed(2)} took ${took.toFixed(0)} ${j.drawn} ${trim.toFixed(2)}`)
     keep(L, F, w, off, rate, base)
-    if (fL >= linkStart(j.link, lead) && (j.drawn || took > 500) && (Math.abs(off) < 0.6 * Math.max(1, rate) || took > 1500)) {
+    if (follow !== j) return
+    if (fL >= linkStart(j.link, lead) && (j.drawn || took > 500) && (Math.abs(off) < (trims() ? 0.6 : 0.6 + 0.45 * tries) * Math.max(1, rate) || took > 1500)) {
       uncover(w)
       follow = { is: 'with', link: j.link }
     }
@@ -570,11 +578,29 @@ export function makeTransport(host: TwinHost) {
     trim = 0
     landed = 0
     edging = null
+    tries = 0
     follow = { is: 'hold', spent }
     // Even if the clock says it's there: the picture under the still can be
     // the one after.
     sure[w] = true
     want = { ...want, [w]: middle(F, frame) }
+  }
+
+  // Safari's engine stands still for some 250 ms at every change of speed, so
+  // there it isn't made up that way. Its two clocks don't part once they run:
+  // what's off is off from the start, and it's started again, under its still,
+  // with what was learnt from this time. Nearer isn't asked for each time.
+  const runsIn = () => (trims() ? STEADY_MS : 350)
+  const trims = () => host.trims?.() ?? !isWebKitOnly()
+  const again = (F: Cut, w: Which, off: number, rate: number, at: number) => {
+    const l = follow.is === 'hold' ? null : follow.link
+    if (!l || Math.abs(off) < (0.6 + 0.45 * tries) * Math.max(1, rate)) return
+    const L = cutOf(lead)
+    if (!L) return
+    tries++
+    const need = linkStart(l, w) + now(L) - linkStart(l, lead)
+    if (follow.is === 'with') pace[w].start = Math.min(0.6, Math.max(0, pace[w].start))
+    jump(F, w, l, need + (pace[w].seek + pace[w].start) * rate * L.fps, at)
   }
 
   /** `off`: frames the follower is ahead. The silent one makes it up. A
@@ -584,6 +610,7 @@ export function makeTransport(host: TwinHost) {
   const keep = (L: Cut, F: Cut, w: Which, off: number, rate: number, base: number) => {
     const at = performance.now()
     if (at < calm) return
+    if (!trims()) return again(F, w, off, rate, at)
     const scale = Math.max(1, rate)
     const quiet = host.muted(w) ? w : host.muted(lead) ? lead : null
     const mine = quiet === lead ? lead : w
