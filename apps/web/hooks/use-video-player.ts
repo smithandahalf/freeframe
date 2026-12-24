@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useReviewStore } from '@/stores/review-store'
 import { hlsStartConfig, isWebKitOnly, saveBandwidth, steadyLevel } from '@/lib/hls-bandwidth'
 import { frameClock } from '@/lib/frame-time'
-import { attachFrameGuard, type FrameGuardStats } from '@/lib/frame-guard'
+import { attachFrameGuard, type FrameGuardStats, loadedSegments, loadNow } from '@/lib/frame-guard'
 import { type MasterVariant, lastNativeHeight, noteNativeHeight, openingMaster, parseMaster, playlistDataUrl, qualityLabel, variantForPicture } from '@/lib/hls-master'
 import { playbackEngine, usesNativeHls } from '@/lib/playback-engine'
 import { canFollowFrames, cancelFrame, requestFrame } from '@/lib/video-frames'
@@ -510,11 +510,14 @@ export function useVideoPlayer(
       hls.loadSource(src)
       hls.attachMedia(video)
       if (engine !== 'previous') {
+        const loaded = loadedSegments(hls, Hls.Events)
         guard = attachFrameGuard(video, {
           onBuffered: (fn) => {
             hls.on(Hls.Events.FRAG_BUFFERED, fn)
             return () => hls.off(Hls.Events.FRAG_BUFFERED, fn)
           },
+          loaded,
+          loadNow: () => loadNow(hls),
           onResult: noteFrameCheck,
         })
       }
@@ -575,6 +578,9 @@ export function useVideoPlayer(
     return () => {
       // The element outlives this source, so a retry armed for it must not.
       cancelPlayRetry()
+      // Before the lost seeks' watch: both stand in for the element's time, and
+      // the last put on comes off first.
+      guard?.detach()
       stopKeeping()
       video.removeEventListener('loadedmetadata', onLoadedMetadata)
       video.removeEventListener('timeupdate', onTimeUpdate)
@@ -587,7 +593,6 @@ export function useVideoPlayer(
       video.removeEventListener('error', onError)
       video.removeEventListener('progress', onProgress)
 
-      guard?.detach()
       disposeNative?.()
       nativeRef.current = null
       switchRef.current = null
