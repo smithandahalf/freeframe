@@ -1,4 +1,5 @@
-import type { Events } from 'hls.js'
+import type Hls from 'hls.js'
+import type { Events, Fragment } from 'hls.js'
 import { isWebKitOnly } from '@/lib/hls-bandwidth'
 import { holdSeeks } from '@/lib/hold-seek'
 import { playbackEngine } from '@/lib/playback-engine'
@@ -89,6 +90,8 @@ function covers(buffered: TimeRanges, t: number): boolean {
 export interface FrameGuardOptions {
   /** Subscribe to "more media was buffered" (hls.js FRAG_BUFFERED); returns an unsubscribe. */
   onBuffered: (fn: () => void) => () => void
+  /** The segment holding this time has been loaded (loadedSegments). */
+  loaded: (t: number) => boolean
   /** Have hls.js look at once for what to load (see loadNow). */
   loadNow?: () => void
   /** Told of each check's outcome (diagnostics). */
@@ -105,7 +108,7 @@ export function attachFrameGuard(video: HTMLVideoElement, opts: FrameGuardOption
     return { detach: () => {}, stats }
   }
 
-  const stopHolding = holdSeeks(v, opts.onBuffered, opts.loadNow)
+  const stopHolding = holdSeeks(v, opts.onBuffered, opts.loaded, opts.loadNow)
 
   // WebKit: no frame reports for paused seeks (see above).
   const silent = isWebKitOnly()
@@ -255,18 +258,40 @@ export function loadNow(hls: unknown): void {
   ;(hls as { streamController?: { tickImmediate?: () => void } }).streamController?.tickImmediate?.()
 }
 
+/**
+ * Which segments hls.js has put in, and not taken out again. To be set up
+ * before anything that asks as one comes in. (Told one is there when it isn't,
+ * a seek goes straight to the engine, as it always did.)
+ */
+export function loadedSegments(hls: Pick<Hls, 'on'>, E: typeof Events): (t: number) => boolean {
+  const segments = new Map<number, Fragment>()
+  hls.on(E.FRAG_BUFFERED, (_e, { frag }) => {
+    if (frag.type === 'main' && typeof frag.sn === 'number') segments.set(frag.sn, frag)
+  })
+  hls.on(E.BUFFER_FLUSHING, (_e, { startOffset, endOffset }) => {
+    for (const [sn, f] of segments) if (f.end > startOffset && f.start < endOffset) segments.delete(sn)
+  })
+  hls.on(E.MANIFEST_LOADING, () => segments.clear())
+  return (t) => {
+    for (const f of segments.values()) if (f.start <= t && t < f.end) return true
+    return false
+  }
+}
+
 /** The guard on an hls.js player set up by hand (the share pages); returns its detach. */
 export function guardHls(
   video: HTMLVideoElement,
-  hls: { on: (e: Events.FRAG_BUFFERED, fn: () => void) => void; off: (e: Events.FRAG_BUFFERED, fn: () => void) => void },
-  buffered: Events.FRAG_BUFFERED,
+  hls: Pick<Hls, 'on' | 'off'>,
+  E: typeof Events,
 ): () => void {
   if (playbackEngine() === 'previous') return () => {}
+  const loaded = loadedSegments(hls, E)
   return attachFrameGuard(video, {
     onBuffered: (fn) => {
-      hls.on(buffered, fn)
-      return () => hls.off(buffered, fn)
+      hls.on(E.FRAG_BUFFERED, fn)
+      return () => hls.off(E.FRAG_BUFFERED, fn)
     },
+    loaded,
     loadNow: () => loadNow(hls),
   }).detach
 }
