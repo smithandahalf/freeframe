@@ -21,6 +21,7 @@ import { makeHeads } from '@/lib/play-heads'
 import { ChangeMap } from '@/components/editorial/change-map'
 import { CHANGE_COLS, ChangeRow, Chip } from '@/components/editorial/change-rows'
 import { StageGrip, useStageHeight } from '@/lib/stage-height'
+import { linksOf } from '@/lib/twin-links'
 import { NO_MAP, TwinPlayer, type TwinHandle, type TwinSide } from '@/components/editorial/twin-player'
 import { MarkPlayer, type MarkPlayerHandle } from '@/components/editorial/mark-player'
 import { cn, formatTimecode } from '@/lib/utils'
@@ -59,6 +60,7 @@ export function LinkChangesTab({ token }: { token: string }) {
   const [zoomTick, setZoomTick] = React.useState(0)
   // Gang (fork): the change map's switch, which the players' own bars follow too.
   const [gang, setGang] = React.useState(true)
+  const links = React.useMemo(() => linksOf(data), [data])
 
   if (error) return <p className="text-sm text-status-error">{error}</p>
   if (!data) return <p className="flex items-center gap-2 text-sm text-text-tertiary"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>
@@ -106,7 +108,7 @@ export function LinkChangesTab({ token }: { token: string }) {
           marks={{ old: shown.map((c) => c.old?.rec_in ?? c.at - (c.shift || 0)), new: shown.map((c) => c.new?.rec_in ?? c.at) }}
           onRecs={heads.set}
                   gang={gang ? data.sync ?? NO_MAP : null}
-          links={data.links}
+          links={links}
         />
         <ChangeMap
           data={data}
