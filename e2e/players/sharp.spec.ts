@@ -25,7 +25,8 @@ async function lightRungs(page: Page) {
     const free = Buffer.alloc(PAD)
     free.writeUInt32BE(PAD, 0)
     free.write('free', 4, 'latin1')
-    await route.fulfill({ response: res, body: Buffer.concat([await res.body(), free]) })
+    const body = Buffer.concat([await res.body(), free])
+    await route.fulfill({ response: res, headers: { ...res.headers(), 'content-length': String(body.length) }, body })
   })
 }
 
