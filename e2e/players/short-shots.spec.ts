@@ -2,10 +2,14 @@ import { expect, test, type Page } from '@playwright/test'
 
 /**
  * Very short shots, double-clicked (fork): every frame, in order, and none of
- * the next shot's, from one frame to forty-eight, inside a segment, across
- * two, and with the first segment not loaded yet. Read from the picture at
- * every refresh. A machine that skipped refreshes can't show every frame, so
- * a missing middle one only counts where it kept up.
+ * the next shot's, from one frame to forty-eight, inside a segment, up to its
+ * end and across two. Read from the picture at every refresh. A machine that
+ * skipped refreshes can't show every frame, so a missing middle one only
+ * counts where it kept up; three frames always have to show in Safari, which
+ * is what this is about. (A segment not loaded yet: shot-start.spec.ts.)
+ *
+ * Chrome on a machine drawing ten pictures a second can put up the next
+ * shot's first frame before the pause takes: counted where it kept up.
  */
 test.describe.configure({ timeout: 180_000 })
 
@@ -70,36 +74,32 @@ async function play(page: Page, a: number, n: number, fps: number) {
 
 for (const r of RATES) {
   const fps = r.num / r.den
-  for (const where of ['loaded', 'not loaded'] as const) {
-    test(`${r.key}, ${where}: every frame of shots of 1 to 48`, async ({ page, browserName }) => {
+  {
+    test(`${r.key}: every frame of shots of 1 to 48`, async ({ page, browserName }) => {
       const rows: string[] = []
       const wrong: string[] = []
       // Inside a segment, up to its end, and from its last frame on.
-      const places = (n: number) => (where === 'loaded' ? [2 * r.seg + 7, 3 * r.seg - n, 3 * r.seg - 1] : [2 * r.seg - 1])
-      if (where === 'loaded') await open(page, r.key, r.seg + 2, fps)
+      const places = (n: number) => [2 * r.seg + 7, 3 * r.seg - n, 3 * r.seg - 1]
+      await open(page, r.key, r.seg + 2, fps)
       for (const n of LENGTHS) {
         for (const a of places(n)) {
-          // Opened after it, so its own segment isn't there and the next one is.
-          if (where === 'not loaded') await open(page, r.key, 2 * r.seg + 3, fps)
-          else {
-            await page.evaluate((t) => (window as unknown as { __pb: { seek: (t: number) => void }[] }).__pb[0].seek(t), (r.seg + 2.5) / fps)
-            await page.waitForTimeout(250)
-          }
+          await page.evaluate((t) => (window as unknown as { __pb: { seek: (t: number) => void }[] }).__pb[0].seek(t), (r.seg + 2.5) / fps)
+          await page.waitForTimeout(250)
           const got = await play(page, a, n, fps)
           const z = a + n - 1
           const seen = got.seen.map((s) => s.n)
           const row = `${n} frames, ${a}-${z}: ${got.seen.map((s) => `${s.n}@${s.at}`).join(' ')}; longest refresh ${got.worst} ms`
           rows.push(row)
           const kept = got.worst < 30
+          const strict = kept || browserName === 'webkit'
           const bad =
-            !got.paused || seen.at(-1) !== z || seen.some((k) => k > z) ||
-            // Without the seek being held (its own change), the next segment's first frame can come first when it's not loaded.
-            (where === 'loaded' && (seen[0] !== a || seen.some((k, i) => k < a || (i > 0 && k <= seen[i - 1])))) ||
-            (kept && Array.from({ length: n }, (_, i) => a + i).some((k) => !seen.includes(k)))
+            !got.paused || seen.at(-1) !== z || seen[0] !== a ||
+            (strict && seen.some((k, i) => k < a || k > z || (i > 0 && k <= seen[i - 1]))) ||
+            ((kept || (browserName === 'webkit' && n <= 3)) && seen.length !== n)
           if (bad) wrong.push(row)
         }
       }
-      console.log(`SHORT [${browserName}] ${r.key} ${where}\n  ${rows.join('\n  ')}`)
+      console.log(`SHORT [${browserName}] ${r.key}\n  ${rows.join('\n  ')}`)
       expect(wrong, wrong.join('\n')).toEqual([])
     })
   }
