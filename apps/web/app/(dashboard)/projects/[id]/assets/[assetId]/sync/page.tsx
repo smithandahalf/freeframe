@@ -164,13 +164,13 @@ function CutListView({ projectId, assetId, switcher }: { projectId: string; asse
   const playerDuration = React.useCallback(() => playerRef.current?.duration() ?? 0, [])
   const tcOf = (t: number) => timecode(recAt(t), fps)
   const [focus, setFocus] = React.useState<{ a: number; b: number; key: number } | null>(null)
-  const goTo = (i: number) => {
+  const goTo = (i: number, move = true) => {
     if (i < 0 || i >= cuts.length) return
     setCurrent(i)
     setFocus(null)
     if (i >= shown) setShown(Math.ceil((i + 1) / PAGE) * PAGE)
     // Half a frame in: the cut's first frame on screen.
-    playerRef.current?.seek(cutSeconds[i] + 0.5 / fps)
+    if (move) playerRef.current?.seek(cutSeconds[i] + 0.5 / fps)
     requestAnimationFrame(() => revealIn(listRef.current, listRef.current?.querySelector(`[data-cut-row="${i}"]`)))
   }
   // The same keys as every tool (hooks/use-tool-keys).
@@ -180,11 +180,13 @@ function CutListView({ projectId, assetId, switcher }: { projectId: string; asse
   // plays through once.
   const playRow = (i: number) => {
     if (i < 0 || i >= cuts.length) return
-    goTo(i)
+    // Picked without a seek of its own: playSection makes the one seek, to
+    // the same frame I lands on.
+    goTo(i, false)
     const a = cutSeconds[i]
     const b = cutSeconds[i + 1] ?? a + 4
     setFocus((f) => ({ a, b, key: (f?.key ?? 0) + 1 }))
-    playSection(playerRef.current?.video(), (t, p) => playerRef.current?.seek(t, p), a, b)
+    playSection(playerRef.current?.video(), (t) => playerRef.current?.seek(t), a, b, fps)
   }
   // I and O (fork): the head or the tail (its last frame) of the shot picked
   // in the list, or of the one playing when none is.
