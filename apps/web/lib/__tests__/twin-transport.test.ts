@@ -94,6 +94,7 @@ function world(links: Link[], opts: { fpsOld?: number } = {}) {
     muted: (w) => muted[w],
     grab: (w) => {
       taken[w] = frame(w)
+      return true
     },
     cover: (w) => {
       covered[w] = taken[w]

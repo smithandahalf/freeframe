@@ -125,8 +125,9 @@ const still = (page: Page) =>
 const until = (page: Page, by: Side, f: number, fps: number) =>
   page.waitForFunction(([i, t]) => document.querySelectorAll('video')[i].currentTime >= t, [by === 'old' ? 0 : 1, f / fps] as const, { timeout: 40_000 })
 
-/** What was seen, against the map. */
-function judge(seen: Row[], by: Side) {
+/** What was seen, against the map. Playing, a refresh counts as together within
+ *  a frame, or a thirtieth of a second at 59.94 (a frame there is one refresh). */
+function judge(seen: Row[], by: Side, fps = 24) {
   const it: Side = by === 'new' ? 'old' : 'new'
   // Every picture the other cut may show, in the order it comes to them.
   const order: number[] = []
@@ -158,7 +159,7 @@ function judge(seen: Row[], by: Side) {
     }
     if (!r.held[it]) apart.push(Math.abs(i - order.indexOf(goesWith(by, f).picture)))
   }
-  const near = apart.filter((x) => x <= 1).length / (apart.length || 1)
+  const near = apart.filter((x) => x <= Math.max(1, Math.round(fps / 30))).length / (apart.length || 1)
   return { wrong, near, held: seen.filter((r) => r.held[it]).length / (seen.length || 1) }
 }
 
@@ -180,7 +181,7 @@ for (const { key, fps } of RATES) {
     await until(page, 'new', 545, fps)
     await page.keyboard.press(' ')
     await watch(page, false)
-    const got = judge(await rows(page), 'new')
+    const got = judge(await rows(page), 'new', fps)
     console.log(`${browserName} ${key}: within a frame ${(got.near * 100).toFixed(1)}% of refreshes, a still up ${(got.held * 100).toFixed(1)}%`)
     expect(got.wrong).toEqual([])
     expect(got.near).toBeGreaterThan(0.8)
