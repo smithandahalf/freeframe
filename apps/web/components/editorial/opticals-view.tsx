@@ -25,6 +25,7 @@ import { ToolbarMenu } from '@/components/editorial/tracker-toolbar'
 import { api } from '@/lib/api'
 import { effectiveProjectRole } from '@/lib/project-role'
 import { useAuthStore } from '@/stores/auth-store'
+import { CutViews } from '@/components/editorial/tool-tabs'
 import { CutBadge } from '@/components/editorial/cut-badge'
 import { VfxThumb } from '@/components/editorial/vfx-thumb'
 import { WorkspaceDivider, WorkspacePlayer as MarkPlayer } from '@/components/editorial/workspace-player'
@@ -246,7 +247,8 @@ export function OpticalsView({ projectId, assetId }: { projectId: string; assetI
       <div className="mx-auto flex min-h-0 w-full flex-1 flex-col px-3 py-2 sm:px-4 overflow-y-auto">
         <div className="shrink-0">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-              <h1 className="text-lg font-semibold text-text-primary">Opticals</h1>
+              <h1 className="sr-only">Opticals</h1>
+              <CutViews assetId={assetId} />
             <CutBadge
               projectId={projectId}
               assetId={assetId}

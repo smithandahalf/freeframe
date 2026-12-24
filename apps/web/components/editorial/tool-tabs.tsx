@@ -54,7 +54,7 @@ export const TOOL_TABS = [
 ] as const
 
 // Keep the established Option-number shortcuts independent of visual order.
-const order = ['sync', 'opticals', 'transcript', 'adr', 'vfx', 'cue-sheet', 'continuity', 'changes', 'conform']
+const order = ['vfx', 'cue-sheet', 'changes', 'sync', 'transcript', 'continuity', 'adr', 'conform']
 const ordered = order.map(seg => TOOL_TABS.find(t => t.seg === seg)!)
 
 // Bridge the gap between routes with a local still. Never start a second
@@ -62,7 +62,7 @@ const ordered = order.map(seg => TOOL_TABS.find(t => t.seg === seg)!)
 let cancelHandoff: (() => void) | undefined
 function carryPicture(tab: string, assetId: string) {
   cancelHandoff?.()
-  if (tab === 'conform' || tab === 'changes') return
+  if (tab === 'conform') return
   const source = document.querySelector<HTMLVideoElement>('[data-picture-version] video')
   const version = source?.closest<HTMLElement>('[data-picture-version]')?.dataset.pictureVersion
   if (!source || !version || source.readyState < 2 || source.seeking) return
@@ -74,7 +74,11 @@ function carryPicture(tab: string, assetId: string) {
   const ctx = still.getContext('2d')
   if (!ctx) return
   try { ctx.drawImage(source, 0, 0, still.width, still.height) } catch { return }
+  const frameTime = source.currentTime
   source.pause()
+  if (source.closest('[data-twin="current"]')) {
+    document.querySelector<HTMLVideoElement>('[data-twin="previous"] video')?.pause()
+  }
   const place = (b: DOMRect) => ({
     left: b.left + 'px', top: b.top + 'px', width: b.width + 'px', height: b.height + 'px',
   })
@@ -86,15 +90,22 @@ function carryPicture(tab: string, assetId: string) {
   still.dataset.pictureHandoff = ''
   document.body.appendChild(still)
   let raf = 0
-  let hidden: HTMLVideoElement | undefined
-  let previous = ''
+  // Keep the incoming video composited. Hiding the element while it seeks
+  // can leave an unpainted frame when the cover is removed in WebKit.
+  let destination: HTMLVideoElement | undefined
+  const cover = document.createElement('div')
+  cover.setAttribute('aria-hidden', 'true')
+  Object.assign(cover.style, { position: 'fixed', zIndex: '34', background: 'black', pointerEvents: 'none', borderRadius: '8px' })
+  const motion = !matchMedia('(prefers-reduced-motion: reduce)').matches && typeof still.animate === 'function'
+  const target = tab === 'review' ? '[data-review-media] video' :
+    tab === 'changes' ? '[data-twin="current"] video' : '[data-workspace-picture] video'
   let moved = false
   let done = false
   let ready = 0
   const close = () => {
     cancelAnimationFrame(raf)
     window.clearTimeout(timer)
-    if (hidden) hidden.style.visibility = previous
+    cover.remove()
     still.remove()
     if (cancelHandoff === close) cancelHandoff = undefined
   }
@@ -103,18 +114,21 @@ function carryPicture(tab: string, assetId: string) {
   const tick = () => {
     raf = requestAnimationFrame(tick)
     if (!location.pathname.split('/').includes(assetId)) return close()
-    if (document.querySelector('[data-tab][aria-current="page"]')?.getAttribute('data-tab') !== tab) return
-    const video = document.querySelector<HTMLVideoElement>(tab === 'review' ? '[data-review-media] video' : '[data-workspace-picture] video')
+    const active = document.querySelector('[data-tab][aria-current="page"]')?.getAttribute('data-tab')
+    if (active !== (tab === 'opticals' ? 'sync' : tab)) return
+    if ((tab === 'opticals' || tab === 'sync') && !document.querySelector('[data-cut-view="' + tab + '"][aria-current="page"]')) return
+    const video = document.querySelector<HTMLVideoElement>(target)
     if (!video) return
+    if (destination && destination !== video) return close()
     if (video.closest<HTMLElement>('[data-picture-version]')?.dataset.pictureVersion !== version) return close()
     const dest = video.getBoundingClientRect()
     if (!dest.width || !dest.height) return
     if (!moved) {
       moved = true
-      previous = video.style.visibility
-      hidden = video
-      video.style.visibility = 'hidden'
-      const duration = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 190
+      destination = video
+      const duration = motion ? 190 : 0
+      Object.assign(cover.style, place(dest))
+      document.body.appendChild(cover)
       Object.assign(still.style, place(dest))
       if (duration && typeof still.animate === 'function') {
         still.animate([place(box), place(dest)], {duration, easing:'cubic-bezier(.2,.75,.25,1)'}).onfinish = () => { done = true }
@@ -122,9 +136,48 @@ function carryPicture(tab: string, assetId: string) {
     }
     if (video.error || !video.paused) return close()
     ready = !video.seeking && video.readyState >= 2 ? ready + 1 : 0
-    if (done && ready >= 2) close()
+    if (done) {
+      Object.assign(still.style, place(dest))
+      cover.remove()
+    }
+    if (done && ready >= 3) {
+      cancelAnimationFrame(raf)
+      // Blend only the cover away over an already visible, opaque video.
+      if (motion && Math.abs(video.currentTime - frameTime) < 0.003) {
+        still.animate([{opacity:1}, {opacity:0}], {duration:65, fill:'forwards'}).onfinish = close
+      } else close()
+    }
   }
   raf = requestAnimationFrame(tick)
+}
+
+// Keep the same cut, version and return path while switching views.
+export function CutViews({ assetId }: { assetId: string }) {
+  const pathname = usePathname()
+  const params = useSearchParams()
+  const opticals = params.get('view') === 'opticals'
+  return (
+    <div role="group" aria-label="Cut List view" className="inline-flex shrink-0 rounded-lg border border-border bg-bg-secondary p-0.5 text-xs">
+      {['Cuts', 'Opticals'].map((label, i) => {
+        const next = new URLSearchParams(params.toString())
+        if (i) next.set('view', 'opticals')
+        else next.delete('view')
+        const chosen = Boolean(i) === opticals
+        const key = i ? 'opticals' : 'sync'
+        const style = 'rounded-md px-3 py-1.5 font-medium'
+        return chosen ? (
+          <span key={key} data-cut-view={key} aria-current="page" className={cn(style, 'bg-accent-muted text-accent')}>{label}</span>
+        ) : (
+          <Link key={key} replace scroll={false} data-cut-view={key}
+            href={pathname + (next.toString() ? '?' + next.toString() : '')}
+            onClick={e => {
+              if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) carryPicture(key, assetId)
+            }}
+            className={cn(style, 'text-text-secondary hover:bg-bg-hover hover:text-text-primary')}>{label}</Link>
+        )
+      })}
+    </div>
+  )
 }
 
 export function ToolTabs({ projectId, assetId, review }: { projectId: string; assetId: string; review?: ReviewTools }) {
@@ -133,6 +186,7 @@ export function ToolTabs({ projectId, assetId, review }: { projectId: string; as
   const cut = search.get('cut')
   const page = pathname.split('/').pop() ?? ''
   const here = review ? 'review' : page === 'sync' && search.get('view') === 'opticals' ? 'opticals' : page
+  const active = here === 'opticals' ? 'sync' : here
   const strip = React.useRef<HTMLElement>(null)
   React.useLayoutEffect(() => {
     const nav = strip.current
@@ -196,14 +250,14 @@ export function ToolTabs({ projectId, assetId, review }: { projectId: string; as
   }, [])
   const tabClass = (key: string) => cn(
     'inline-flex shrink-0 items-center border-b-2 px-2 lg:px-3 h-10 text-xs min-[1180px]:text-sm whitespace-nowrap focus-visible:outline-offset-[-3px]',
-    here === key ? 'border-accent font-medium text-text-primary' : 'border-transparent text-text-secondary hover:bg-bg-hover hover:text-text-primary',
+    active === key ? 'border-accent font-medium text-text-primary' : 'border-transparent text-text-secondary hover:bg-bg-hover hover:text-text-primary',
   )
   return (
     <nav ref={strip} aria-label="Tools for this cut"
       onClickCapture={e => {
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return
         const tab = (e.target as Element).closest<HTMLElement>('button[data-tab],a[data-tab]')?.dataset.tab
-        if (tab && tab !== here) carryPicture(tab, assetId)
+        if (tab && tab !== active) carryPicture(tab, assetId)
       }}
       className="flex shrink-0 items-center overflow-x-auto border-b border-border bg-bg-primary px-2 sm:px-3 [scrollbar-width:thin] print:hidden">
       {review ? (
@@ -218,10 +272,10 @@ export function ToolTabs({ projectId, assetId, review }: { projectId: string; as
       )}
       {ordered.map(t => {
         const target = targetOf(t)
-        const label = t.seg === 'sync' ? 'Cut List' : t.seg === 'cue-sheet' ? 'Music Cues' : t.seg === 'changes' ? 'Picture Changes' : t.label
+        const label = t.seg === 'sync' ? 'Cut List' : t.seg === 'cue-sheet' ? 'Music' : t.seg === 'changes' ? 'Picture Changes' : t.label
         const attrs = {
           'data-tab': t.seg,
-          'aria-current': here === t.seg ? 'page' as const : undefined,
+          'aria-current': active === t.seg ? 'page' as const : undefined,
           className: tabClass(t.seg),
           title: label + ' (⌥' + (TOOL_TABS.indexOf(t) + 1) + ')',
         }
@@ -230,6 +284,9 @@ export function ToolTabs({ projectId, assetId, review }: { projectId: string; as
             title={label + ' · ' + target.disabled} className={cn(attrs.className,'cursor-not-allowed opacity-40')}>
             {label}
           </span>
+        )
+        if (t.seg === 'sync' && here === 'opticals') return (
+          <span key={t.seg} {...attrs}>{label}</span>
         )
         return review ? (
           <button type="button" key={t.seg} {...attrs} onClick={() => review.open(TAB_TOOL[t.seg])}>{label}</button>

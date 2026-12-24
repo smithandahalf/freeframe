@@ -19,7 +19,7 @@ test('same paused picture across live tracker controls and Review handoff', asyn
   for(const tab of ['cue-sheet','sync','opticals','adr','continuity','transcript','vfx']) {
     const before=await picture.elementHandle()
     const oldSlot=await before.evaluateHandle(v=>v.closest('[data-workspace-slot]'))
-    await page.locator('a[data-tab="'+tab+'"]').click()
+    await page.locator(tab === 'opticals' ? 'a[data-cut-view="opticals"]' : 'a[data-tab="'+tab+'"]').click()
     await page.waitForFunction(s=> !s?.isConnected,oldSlot,{timeout:12000})
     await expect(picture).toHaveCount(1)
     await expect.poll(()=>picture.evaluate((v: HTMLVideoElement)=>[('workspaceOriginal' in v),v.paused,Math.round(v.currentTime*10),v.readyState>=2])).toEqual([true,true,23,true])
@@ -32,7 +32,12 @@ test('same paused picture across live tracker controls and Review handoff', asyn
       await expect(monitor.locator('.ff-range-info')).toBeVisible()
       await monitor.getByRole('button',{name:'Zoom the bar in',exact:true}).click()
       await expect(monitor.getByTitle('The whole cut')).toHaveText('2×')
+      const slider = monitor.getByRole('slider', {name:'Zoom the playbar'})
+      await expect(slider).toHaveValue('1')
+      await slider.fill('3')
+      await expect(monitor.getByTitle('The whole cut')).toHaveText('8×')
       await monitor.getByTitle('The whole cut').click()
+      await expect(slider).toHaveValue('0')
     }
     console.log('Workspace retained',tab)
   }
@@ -53,7 +58,8 @@ test('full width tracker actions and scrollable lists on short and wide windows'
   await serveApi(page,w)
   await page.goto((process.env.WORKSPACE_PREFIX ?? '') + review('?version=v3'))
   const nav=page.getByRole('navigation',{name:'Tools for this cut'})
-  await expect(nav.locator('[data-tab]')).toHaveCount(10)
+  expect(await nav.locator('[data-tab]').evaluateAll(nodes => nodes.map(n => n.getAttribute('data-tab'))))
+    .toEqual(['review','vfx','cue-sheet','changes','sync','transcript','continuity','adr','conform'])
   await expect(nav.locator('[data-tab]').first()).toHaveText('Review')
   const sizes=[[1440,900],[1280,800],[900,700],[1920,1080]]
   const screenshot=async(name:string)=>{
@@ -64,8 +70,13 @@ test('full width tracker actions and scrollable lists on short and wide windows'
   await page.waitForFunction(()=> (document.querySelector<HTMLVideoElement>('[data-review-media] video')?.readyState ?? 0)>=2)
   await screenshot('review')
   for(const tab of ['vfx','cue-sheet','adr','continuity','sync','opticals','transcript']) {
-    await nav.locator('button[data-tab="'+tab+'"],a[data-tab="'+tab+'"]').click()
-    await expect(nav.locator('[aria-current="page"]')).toHaveAttribute('data-tab',tab)
+    if (tab === 'opticals') {
+      await page.locator('a[data-cut-view="opticals"]').click()
+      await expect(page.locator('[data-cut-view="opticals"]')).toHaveAttribute('aria-current','page')
+    } else {
+      await nav.locator('button[data-tab="'+tab+'"],a[data-tab="'+tab+'"]').click()
+    }
+    await expect(nav.locator('[aria-current="page"]')).toHaveAttribute('data-tab',tab === 'opticals' ? 'sync' : tab)
     const selector:Record<string,string>={vfx:'[data-shot-row]', 'cue-sheet':'[data-cue-row]',adr:'[data-adr-row]',continuity:'.ff-work-scroll',sync:'[data-cut-row]',opticals:'[data-optical-row]',transcript:'[data-seg]'}
     await screenshot(tab+'-entry')
     await expect.soft(page.locator(selector[tab]).first()).toBeVisible()
@@ -128,4 +139,26 @@ test('list width follows the tool, preserves the picture and resets', async ({pa
   await expect.poll(width).toBe(initial)
   await page.setViewportSize({width:800,height:800})
   await expect(grip).toBeHidden()
+})
+
+test('Review remembers an explicitly opened or closed sidebar across reloads and tools', async ({page}) => {
+  await page.setViewportSize({width:1440,height:900})
+  await serveApi(page,makeWorld())
+  await page.goto((process.env.WORKSPACE_PREFIX ?? '') + review('?version=v3'))
+  const toggle = page.getByTitle('Toggle sidebar',{exact:true})
+  await expect(toggle).toHaveAttribute('aria-expanded','true')
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-expanded','false')
+  await page.locator('button[data-tab="sync"]').click()
+  await page.locator('a[data-cut-view="opticals"]').click()
+  await expect(page.locator('[data-optical-row]').first()).toBeVisible()
+  await page.locator('a[data-cut-view="sync"]').click()
+  await expect(page.locator('[data-cut-row]').first()).toBeVisible()
+  await page.getByTestId('back-to-review').click()
+  await expect(toggle).toHaveAttribute('aria-expanded','false')
+  await page.reload()
+  await expect(toggle).toHaveAttribute('aria-expanded','false')
+  await toggle.click()
+  await page.reload()
+  await expect(toggle).toHaveAttribute('aria-expanded','true')
 })

@@ -168,10 +168,19 @@ const Pane = React.forwardRef<
       <div className={cn('min-w-0 flex-1 overflow-hidden rounded-xl border bg-black', muted ? 'border-border' : 'border-accent ring-1 ring-accent/50')}>
         <div
           data-stage=""
+          data-twin={side.remember ? 'current' : 'previous'}
+          data-picture-version={side.remember ? side.versionId ?? undefined : undefined}
           className="relative mx-auto aspect-video max-h-[34vh] w-full bg-black"
           style={stageHeight ? { maxHeight: stageHeight, height: stageHeight } : undefined}
         >
-          <video ref={videoRef} playsInline onClick={onClick} className="h-full w-full cursor-pointer object-contain" />
+          <video ref={videoRef}
+            onLoadedData={e => {
+              const video = e.currentTarget
+              if (side.remember || side.src !== undefined || !video.paused || !video.animate ||
+                  matchMedia('(prefers-reduced-motion: reduce)').matches) return
+              video.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 210, easing: 'ease-out' })
+            }}
+            playsInline onClick={onClick} className="h-full w-full cursor-pointer object-contain" />
           {/* Which side you're hearing (fork). */}
           <button
             type="button"

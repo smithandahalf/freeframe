@@ -1,6 +1,6 @@
 'use client'
 
-import { use, useState, useEffect, useRef, useCallback, useMemo, useSyncExternalStore, type CSSProperties } from 'react'
+import { use, useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useSyncExternalStore, type CSSProperties } from 'react'
 import { CORNER_STRIP, cornerWidth, getCorner, getCornerServer, subscribeCorner } from '@/lib/dock-state'
 import { useRouter, usePathname, useSearchParams } from 'next/navigation'
 import useSWR, { mutate as globalMutate } from 'swr'
@@ -125,12 +125,19 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
     const p = searchParams.get('panel')
     return p === 'fields' || p === 'transcript' || p === 'cues' || p === 'vfx' ? p : 'comments'
   })
-  // Open on a desktop-width viewport, closed on a phone. A 360px sidebar on a
-  // 390px screen left roughly 30px for the video (#331). The share screen has
-  // always done this; the project page never did.
-  const [sidebarOpen, setSidebarOpen] = useState(
-    () => typeof window === 'undefined' || window.matchMedia('(min-width: 768px)').matches,
-  )
+  // Persist explicit choices only. Mobile sheet gestures and comment links
+  // must not overwrite the user's desktop layout.
+  const [sidebarOpen, setSidebarOpen] = useState(true)
+  const sidebarKey = 'ff.workspace.review.sidebar'
+  useLayoutEffect(() => {
+    let saved: string | null = null
+    try { saved = localStorage.getItem(sidebarKey) } catch { /* private browsing */ }
+    setSidebarOpen(saved === 'open' || (saved !== 'closed' && window.matchMedia('(min-width: 768px)').matches))
+  }, [])
+  const toggleSidebar = () => {
+    setSidebarOpen(!sidebarOpen)
+    try { localStorage.setItem(sidebarKey, sidebarOpen ? 'closed' : 'open') } catch { /* session only */ }
+  }
 
   // Below `md` the comment panel becomes a bottom sheet so the video stays in
   // view while reading or writing. A landscape phone keeps the side-by-side
@@ -347,6 +354,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
     const target = comments.find((c: any) => c.id === commentId)
     if (!target) return
     deepLinkApplied.current = true
+    setSidebarOpen(true)
     setFocusedCommentId(commentId)
     setActiveTab('comments')
     if ((target as any).timecode_start !== null && (target as any).timecode_start !== undefined) {
@@ -1310,7 +1318,7 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
             // sheet. Toggling `sidebarOpen` there would do nothing visible,
             // since the sidebar is suppressed and the sheet never reads it.
             onClick={() =>
-              useSheet ? setSheetState((st) => (st === 'peek' ? 'half' : 'peek')) : setSidebarOpen((p) => !p)
+              useSheet ? setSheetState((st) => (st === 'peek' ? 'half' : 'peek')) : toggleSidebar()
             }
             className={cn(
               'flex items-center justify-center h-8 w-8 rounded-md transition-colors',
@@ -1318,6 +1326,7 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
                 ? 'bg-bg-hover text-text-primary'
                 : 'text-text-tertiary hover:text-text-primary hover:bg-bg-hover',
             )}
+            aria-expanded={useSheet ? sheetState !== 'peek' : sidebarOpen}
             title="Toggle sidebar"
           >
             <Columns2 className="h-4 w-4" />

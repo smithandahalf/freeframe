@@ -27,6 +27,7 @@ import { useAuthStore } from '@/stores/auth-store'
 import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
 import { TurnoverExport } from '@/components/editorial/turnover-export'
 import { OpticalsView } from '@/components/editorial/opticals-view'
+import { CutViews } from '@/components/editorial/tool-tabs'
 import { CutBadge } from '@/components/editorial/cut-badge'
 import { PictureSync } from '@/components/editorial/sync-check'
 import { VfxThumb } from '@/components/editorial/vfx-thumb'
@@ -232,7 +233,8 @@ function CutListView({ projectId, assetId }: { projectId: string; assetId: strin
       <div className="mx-auto flex min-h-0 w-full flex-1 flex-col px-3 py-2 sm:px-4 overflow-y-auto">
         <div className="shrink-0">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-              <h1 className="text-lg font-semibold text-text-primary">Cut List</h1>
+              <h1 className="sr-only">Cut List</h1>
+              <CutViews assetId={assetId} />
             <CutBadge
               projectId={projectId}
               assetId={assetId}

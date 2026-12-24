@@ -12,6 +12,7 @@ import { usePlayheadMemory } from '@/hooks/use-playhead-memory'
 import { playheadKey, rememberedSeconds } from '@/lib/playhead'
 import { streamPath, useAssetStream, useStreamRecovery } from '@/hooks/use-asset-stream'
 import { useVideoPlayer } from '@/hooks/use-video-player'
+import { ZoomSlider } from '@/components/editorial/zoom-slider'
 import { HoverFrame } from '@/components/editorial/hover-frame'
 import { cn } from '@/lib/utils'
 import { useClipInfo } from '@/lib/clip-info'
@@ -329,18 +330,19 @@ export const MarkPlayer = React.forwardRef<
         </>
         )}
         {zoomable && (
-          <>
+          <div className="flex max-w-full items-center gap-1">
             <span className="mx-1 h-5 w-px bg-border" />
             <button type="button" className={btn} onClick={() => setZoom((z) => Math.max(1, z / 2))} disabled={zoom <= 1} title="Zoom the bar out" aria-label="Zoom the bar out">
               <ZoomOut className="h-4 w-4" />
             </button>
             <button type="button" className={cn(btn, 'min-w-[2.5rem] justify-center font-mono')} onClick={() => setZoom(1)} title="The whole cut">
-              {zoom}×
+              {Number(zoom.toFixed(1))}×
             </button>
+            <ZoomSlider label="Zoom the playbar" max={7} value={Math.log2(zoom)} onChange={level => setZoom(2 ** level)} />
             <button type="button" className={btn} onClick={() => setZoom((z) => Math.min(128, z * 2))} disabled={zoom >= 128} title="Zoom the bar in, around the playhead" aria-label="Zoom the bar in">
               <ZoomIn className="h-4 w-4" />
             </button>
-          </>
+          </div>
         )}
         {info && (
           <button type="button" className={cn(btn, showInfo && 'text-accent')} onClick={toggleInfo} aria-pressed={showInfo} title="Show the clip and its source timecode on the picture">
