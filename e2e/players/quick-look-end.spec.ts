@@ -179,3 +179,33 @@ for (const pref of ['best', '64', '32', 'auto'] as const) {
     if (pref !== 'auto') await expect(page.getByLabel('Quality')).toHaveValue(pref)
   })
 }
+
+for (const key of ['24', '23976'] as const) {
+  test(`${key}: played again, a quick look never goes black`, async ({ page, browserName }) => {
+    const r = RATES[key]
+    const [a, z] = [2 * r.seg - 5, 2 * r.seg + 18]
+    await open(page, key, a, z)
+    await watch(page, 500)
+    const press = async (keys: string[], gap: number) => {
+      const seeing = watch(page, 700)
+      for (const k of keys) {
+        await page.keyboard.press(k)
+        if (gap) await page.waitForTimeout(gap)
+      }
+      return (await seeing).seen
+    }
+    const rows: string[] = []
+    const wrong: string[] = []
+    for (const [name, keys, gap] of [['R', ['r'], 0], ['R again', ['r'], 0], ['Space', [' '], 0], ['R three times at once', ['r', 'r', 'r'], 0], ['R while it plays', ['r', 'r', 'r'], 300], ['R, paused while it starts', ['r', ' '], 0]] as const) {
+      const seen = await press([...keys], gap)
+      const t = seen[0].at
+      const row = `${name}: ${seen.map((s) => `${s.n}@${Math.round(s.at - t)}`).join(' ')}`
+      rows.push(row)
+      const stopped = name.startsWith('R, paused')
+      const first = seen.findIndex((s) => s.n === a)
+      if (seen.some((s) => s.n < a || s.n > z) || first < 0 || first > 1 || (!stopped && seen[seen.length - 1].n !== z) || (stopped && seen[seen.length - 1].n > a + 2)) wrong.push(row)
+    }
+    console.log(`AGAIN [${browserName}] ${key}\n  ${rows.join('\n  ')}`)
+    expect(wrong, rows.join('\n')).toEqual([])
+  })
+}

@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- Quick look (fork): playing the shot again (R, Space or the loop) no longer blinks to black. Its last frame stays until its first is on screen.
 - A shot that starts on the last frame or two of a video segment (fork): clicked or double-clicked from further on, before that segment had loaded, it showed the frame after its first for about a tenth of a second and then stepped back. The picture before it now stays until the shot's own first frame can be shown, and picture and sound start from it together. A newer click takes over from one still waiting.
 - A paused picture is sharp (fork): opening a tool or a video could leave a very low-resolution picture until you pressed Play. The editorial tools now keep the connection speed they measure, so the next one opens at full quality, and when the first piece did come soft it's replaced with a sharp one while paused, on the same frame.
 - Quick look (fork): it stops on the shot's last frame in Chrome (it could stop one early) and in the Mac app (the next shot's first frame could flash), and its first frame is on screen as long as any other.
