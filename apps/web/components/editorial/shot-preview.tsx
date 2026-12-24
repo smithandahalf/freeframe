@@ -285,7 +285,7 @@ export function ShotPreview({
    * uncover on the first frame reported while playing, which in Safari (the
    * Mac app) was mostly the shot's second: the first went by under the cover.
    * Now it goes there paused, uncovers once that frame is on screen, and only
-   * then plays.
+   * then plays. Played again, it isn't covered at all: see `showing`.
    */
   const begin = React.useCallback(() => {
     const v = videoRef.current
@@ -294,10 +294,16 @@ export function ShotPreview({
     // since still holds.
     if (!opening.current) thenPlay.current = true
     interrupt()
-    cover(true)
     lastFrameRef.current = performance.now()
     const f = 1 / (fpsRef.current || 24)
     const target = Math.max(0, shotRef.current.start - padRef.current)
+    // Played again (R, Space, the loop): what's on screen is a frame of this
+    // very shot, uncovered, and stays until its first one is there. Covered,
+    // every replay went black for a sixth of a second. Anything else (just
+    // opened, another shot, a handle, a seek under way) is covered.
+    const t = v.currentTime
+    const showing = !coveredSince.current && !openedAt.current && v.readyState >= 2 && !v.seeking && t >= target - f / 2 && t < shotRef.current.end + padRef.current
+    if (!showing) cover(true)
     const single = shotRef.current.end + padRef.current - target < f
     // Nothing on screen yet (just opened): no older picture to wait out.
     const blank = v.readyState < 2
