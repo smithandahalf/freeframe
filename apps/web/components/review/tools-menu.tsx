@@ -8,6 +8,7 @@
  * to Review, which returns to this asset, version and panel, at wherever the
  * playhead is by then, paused.
  */
+import { carryPicture } from '@/components/editorial/picture-handoff'
 import * as React from 'react'
 import { useRouter } from 'next/navigation'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
@@ -71,6 +72,7 @@ export function useReviewToolsValue(ctx: ToolContext | null, panel: string): Rev
       const t = target(id)
       if (!('href' in t)) return
       // The frame on screen, kept for the workspace (Universal Playhead).
+      if (c.assetType === 'video') carryPicture(id === 'cut-list' ? 'sync' : id, c.assetId)
       flushPlayhead(playheadKey(c.assetId, c.versionId))
       const back = reviewHref(c.projectId, c.assetId, c.versionId, panel)
       rememberReturn({ ...returnContext(c), href: back })

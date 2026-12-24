@@ -95,6 +95,41 @@ const Pane = React.forwardRef<
     const startAt = React.useCallback(() => sideStart ?? (placeKey ? rememberedSeconds(placeKey) : null), [sideStart, placeKey])
     const { videoRef, error } = useVideoPlayer(src, { detached: true, startAt })
     useStreamRecovery(own, videoRef, error)
+    // Reveal the older cut once, after its opening seek and the current cut's move.
+    React.useLayoutEffect(() => {
+      const v = videoRef.current
+      if (!v || side.remember || side.src !== undefined || !v.animate ||
+          matchMedia('(prefers-reduced-motion: reduce)').matches) return
+      let raf = 0
+      let stable = 0
+      let last = -1
+      let fade: Animation | undefined
+      const show = () => {
+        cancelAnimationFrame(raf)
+        window.clearTimeout(timeout)
+        fade?.cancel()
+        v.style.removeProperty('opacity')
+      }
+      const timeout = window.setTimeout(show, 8000)
+      v.style.opacity = '0'
+      const tick = () => {
+        if (!v.paused || v.error) return show()
+        stable = v.readyState >= 2 && !v.seeking && last === v.currentTime ? stable + 1 : 0
+        last = v.currentTime
+        if (stable < 4 || (stable < 60 && document.querySelector('[data-picture-handoff]'))) {
+          raf = requestAnimationFrame(tick)
+          return
+        }
+        show()
+        fade = v.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 330, easing: 'ease-in-out' })
+      }
+      v.addEventListener('play', show)
+      raf = requestAnimationFrame(tick)
+      return () => {
+        v.removeEventListener('play', show)
+        show()
+      }
+    }, [videoRef, side.remember, side.versionId, side.src])
     usePlayheadMemory(videoRef, placeKey, side.fps || 24, src)
     const [now, setNow] = React.useState(0)
     const [dur, setDur] = React.useState(0)
@@ -174,12 +209,6 @@ const Pane = React.forwardRef<
           style={stageHeight ? { maxHeight: stageHeight, height: stageHeight } : undefined}
         >
           <video ref={videoRef}
-            onLoadedData={e => {
-              const video = e.currentTarget
-              if (side.remember || side.src !== undefined || !video.paused || !video.animate ||
-                  matchMedia('(prefers-reduced-motion: reduce)').matches) return
-              video.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 210, easing: 'ease-out' })
-            }}
             playsInline onClick={onClick} className="h-full w-full cursor-pointer object-contain" />
           {/* Which side you're hearing (fork). */}
           <button

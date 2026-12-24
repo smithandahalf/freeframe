@@ -25,17 +25,30 @@ export class WorkspaceHost extends React.Component<{children: React.ReactNode}, 
         this.target.dataset.workspacePicture = ''
       }
       if (this.target.parentElement !== binding.slot) {
-        binding.slot.appendChild(this.target)
+        const target = this.target
+        const slot = binding.slot as HTMLDivElement & { moveBefore?: (node: Node, before: Node | null) => void }
+        if (target.isConnected && slot.isConnected && slot.moveBefore) slot.moveBefore(target, null)
+        else slot.appendChild(target)
+        delete target.dataset.parked
       }
       this.setState({binding})
     },
     release: slot => {
       if (this.target?.parentElement !== slot) return
-      this.target.remove()
+      // Keep the shared picture connected while the next tracker fetches its rows.
+      if (this.target.querySelector('video[data-live-handoff]')) {
+        this.target.dataset.parked = ''
+        const body = document.body as HTMLElement & { moveBefore?: (node: Node, before: Node | null) => void }
+        if (body.moveBefore && this.target.isConnected) body.moveBefore(this.target, null)
+        else body.appendChild(this.target)
+      } else this.target.remove()
       window.clearTimeout(this.expiry)
       // Don't retain a stream indefinitely on a page with no cut.
       this.expiry = window.setTimeout(() => {
-        if (this.state.binding?.slot === slot) this.setState({binding:null})
+        if (this.state.binding?.slot === slot) {
+          this.target?.remove()
+          this.setState({binding:null})
+        }
       }, 8000)
     },
   }
@@ -77,7 +90,8 @@ export const WorkspacePlayer = React.forwardRef<MarkPlayerHandle, Props>(functio
   React.useLayoutEffect(() => {
     const target = slot.current
     return () => {
-      target?.querySelector('video')?.pause()
+      const video = target?.querySelector('video')
+      if (video && video.dataset.continuePlaying === undefined) video.pause()
       if (target) attach?.release(target)
     }
   }, [shared, attach])

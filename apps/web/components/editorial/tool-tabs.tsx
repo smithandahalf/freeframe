@@ -11,6 +11,7 @@ import { PoweredByBadge } from '@/components/shared/powered-by-badge'
 import { Search, FolderOpen } from 'lucide-react'
 import Link from 'next/link'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
+import { carryPicture, playAcrossKey } from './picture-handoff'
 import { cn } from '@/lib/utils'
 import type { ReviewTools } from '@/components/review/tools-menu'
 import { FROM_REVIEW, TOOLS, toolTarget, type ToolContext, type ToolId, type ToolTarget } from '@/lib/review-tools'
@@ -57,100 +58,6 @@ export const TOOL_TABS = [
 const order = ['vfx', 'cue-sheet', 'changes', 'sync', 'transcript', 'continuity', 'adr', 'conform']
 const ordered = order.map(seg => TOOL_TABS.find(t => t.seg === seg)!)
 
-// Bridge the gap between routes with a local still. Never start a second
-// playback stream, persist the image, or stretch the picture to fit a panel.
-let cancelHandoff: (() => void) | undefined
-function carryPicture(tab: string, assetId: string) {
-  cancelHandoff?.()
-  if (tab === 'conform') return
-  const source = document.querySelector<HTMLVideoElement>('[data-picture-version] video')
-  const version = source?.closest<HTMLElement>('[data-picture-version]')?.dataset.pictureVersion
-  if (!source || !version || source.readyState < 2 || source.seeking) return
-  const box = source.getBoundingClientRect()
-  if (!box.width || !box.height || !source.videoWidth) return
-  const still = document.createElement('canvas')
-  still.width = Math.min(1920, source.videoWidth)
-  still.height = Math.round(still.width * source.videoHeight / source.videoWidth)
-  const ctx = still.getContext('2d')
-  if (!ctx) return
-  try { ctx.drawImage(source, 0, 0, still.width, still.height) } catch { return }
-  const frameTime = source.currentTime
-  source.pause()
-  if (source.closest('[data-twin="current"]')) {
-    document.querySelector<HTMLVideoElement>('[data-twin="previous"] video')?.pause()
-  }
-  const place = (b: DOMRect) => ({
-    left: b.left + 'px', top: b.top + 'px', width: b.width + 'px', height: b.height + 'px',
-  })
-  Object.assign(still.style, place(box), {
-    position: 'fixed', objectFit: 'contain', background: 'black', borderRadius: '8px',
-    zIndex: '35', pointerEvents: 'none',
-  })
-  still.setAttribute('aria-hidden', 'true')
-  still.dataset.pictureHandoff = ''
-  document.body.appendChild(still)
-  let raf = 0
-  // Keep the incoming video composited. Hiding the element while it seeks
-  // can leave an unpainted frame when the cover is removed in WebKit.
-  let destination: HTMLVideoElement | undefined
-  const cover = document.createElement('div')
-  cover.setAttribute('aria-hidden', 'true')
-  Object.assign(cover.style, { position: 'fixed', zIndex: '34', background: 'black', pointerEvents: 'none', borderRadius: '8px' })
-  const motion = !matchMedia('(prefers-reduced-motion: reduce)').matches && typeof still.animate === 'function'
-  const target = tab === 'review' ? '[data-review-media] video' :
-    tab === 'changes' ? '[data-twin="current"] video' : '[data-workspace-picture] video'
-  let moved = false
-  let done = false
-  let ready = 0
-  const close = () => {
-    cancelAnimationFrame(raf)
-    window.clearTimeout(timer)
-    cover.remove()
-    still.remove()
-    if (cancelHandoff === close) cancelHandoff = undefined
-  }
-  const timer = window.setTimeout(close, 3500)
-  cancelHandoff = close
-  const tick = () => {
-    raf = requestAnimationFrame(tick)
-    if (!location.pathname.split('/').includes(assetId)) return close()
-    const active = document.querySelector('[data-tab][aria-current="page"]')?.getAttribute('data-tab')
-    if (active !== (tab === 'opticals' ? 'sync' : tab)) return
-    if ((tab === 'opticals' || tab === 'sync') && !document.querySelector('[data-cut-view="' + tab + '"][aria-current="page"]')) return
-    const video = document.querySelector<HTMLVideoElement>(target)
-    if (!video) return
-    if (destination && destination !== video) return close()
-    if (video.closest<HTMLElement>('[data-picture-version]')?.dataset.pictureVersion !== version) return close()
-    const dest = video.getBoundingClientRect()
-    if (!dest.width || !dest.height) return
-    if (!moved) {
-      moved = true
-      destination = video
-      const duration = motion ? 190 : 0
-      Object.assign(cover.style, place(dest))
-      document.body.appendChild(cover)
-      Object.assign(still.style, place(dest))
-      if (duration && typeof still.animate === 'function') {
-        still.animate([place(box), place(dest)], {duration, easing:'cubic-bezier(.2,.75,.25,1)'}).onfinish = () => { done = true }
-      } else done = true
-    }
-    if (video.error || !video.paused) return close()
-    ready = !video.seeking && video.readyState >= 2 ? ready + 1 : 0
-    if (done) {
-      Object.assign(still.style, place(dest))
-      cover.remove()
-    }
-    if (done && ready >= 3) {
-      cancelAnimationFrame(raf)
-      // Blend only the cover away over an already visible, opaque video.
-      if (motion && Math.abs(video.currentTime - frameTime) < 0.003) {
-        still.animate([{opacity:1}, {opacity:0}], {duration:65, fill:'forwards'}).onfinish = close
-      } else close()
-    }
-  }
-  raf = requestAnimationFrame(tick)
-}
-
 // Keep the same cut, version and return path while switching views.
 export function CutViews({ assetId }: { assetId: string }) {
   const pathname = usePathname()
@@ -187,6 +94,10 @@ export function ToolTabs({ projectId, assetId, review }: { projectId: string; as
   const page = pathname.split('/').pop() ?? ''
   const here = review ? 'review' : page === 'sync' && search.get('view') === 'opticals' ? 'opticals' : page
   const active = here === 'opticals' ? 'sync' : here
+  const [keep, setKeep] = React.useState(true)
+  React.useLayoutEffect(() => {
+    try { setKeep(localStorage.getItem(playAcrossKey) !== 'off') } catch { setKeep(false) }
+  }, [here])
   const strip = React.useRef<HTMLElement>(null)
   React.useLayoutEffect(() => {
     const nav = strip.current
@@ -230,7 +141,7 @@ export function ToolTabs({ projectId, assetId, review }: { projectId: string; as
       const t = TOOL_TABS[i]
       const href = t ? hrefOf(t) : null
       if (!href) return
-      if (t && t.seg !== here) carryPicture(t.seg, assetId)
+      if (!review && t && t.seg !== here) carryPicture(t.seg, assetId)
       if (review && t) review.open(TAB_TOOL[t.seg])
       else if (ctx) router.replace(href)
       else router.push(href)
@@ -257,7 +168,7 @@ export function ToolTabs({ projectId, assetId, review }: { projectId: string; as
       onClickCapture={e => {
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return
         const tab = (e.target as Element).closest<HTMLElement>('button[data-tab],a[data-tab]')?.dataset.tab
-        if (tab && tab !== active) carryPicture(tab, assetId)
+        if (!review && tab && tab !== active) carryPicture(tab, assetId)
       }}
       className="flex shrink-0 items-center overflow-x-auto border-b border-border bg-bg-primary px-2 sm:px-3 [scrollbar-width:thin] print:hidden">
       {review ? (
@@ -296,6 +207,17 @@ export function ToolTabs({ projectId, assetId, review }: { projectId: string; as
       })}
       <div className="ml-auto flex shrink-0 items-center gap-1 pl-2 text-xs text-text-tertiary">
         {!review && <>
+          {page !== 'conform' && page !== 'changes' && (
+            <button type="button" aria-pressed={keep}
+              title="Keep playing between trackers using the same video. Review and Picture Changes pause."
+              className={cn('rounded-md px-2 py-1 hover:bg-bg-hover', keep && 'bg-accent-muted text-accent')}
+              onClick={() => {
+                try {
+                  localStorage.setItem(playAcrossKey, keep ? 'off' : 'on')
+                  setKeep(!keep)
+                } catch { setKeep(false) }
+              }}>Keep playing</button>
+          )}
           <PoweredByBadge className="mr-2 hidden xl:flex" />
           <Link href={`/projects/${projectId}`} className="rounded p-2 hover:bg-bg-hover" aria-label="Open project" title="Open project"><FolderOpen size={15} /></Link>
           <button type="button" className="rounded p-2 hover:bg-bg-hover" aria-label="Search project" title="Search project" onClick={() => window.dispatchEvent(new Event('ff:search-everywhere'))}><Search size={15} /></button>

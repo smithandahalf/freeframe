@@ -162,3 +162,50 @@ test('Review remembers an explicitly opened or closed sidebar across reloads and
   await page.reload()
   await expect(toggle).toHaveAttribute('aria-expanded','true')
 })
+
+test('full-width Review animates and shared trackers can keep playing', async ({page}) => {
+  test.setTimeout(60000)
+  await page.setViewportSize({width:1440,height:900})
+  await page.emulateMedia({reducedMotion:'no-preference'})
+  await serveApi(page,makeWorld())
+  await page.goto((process.env.WORKSPACE_PREFIX ?? '') + review('?version=v3'))
+  const panel = page.getByTitle('Toggle sidebar',{exact:true})
+  await expect(panel).toBeVisible()
+  if (await panel.getAttribute('aria-expanded') === 'true') await panel.click()
+  await page.waitForFunction(() => (document.querySelector<HTMLVideoElement>('[data-review-media] video')?.readyState ?? 0) >= 2)
+  await page.evaluate(() => {
+    const observer = new MutationObserver(() => {
+      if (!document.querySelector('canvas[data-picture-handoff="moving"]')) return
+      document.body.dataset.sawMove = 'yes'
+      observer.disconnect()
+    })
+    observer.observe(document.body,{subtree:true,attributes:true,attributeFilter:['data-picture-handoff']})
+  })
+  await page.locator('button[data-tab="sync"]').click()
+  await expect(page.locator('body')).toHaveAttribute('data-saw-move','yes',{timeout:10000})
+  await expect(page.locator('[data-picture-handoff]')).toHaveCount(0)
+  const player = page.locator('[data-workspace-slot] [data-stage] video')
+  const toggle = page.getByRole('button',{name:'Keep playing',exact:true})
+  await expect(toggle).toHaveAttribute('aria-pressed','true')
+  await player.evaluate(async (v:HTMLVideoElement) => {
+    v.muted = true
+    await v.play()
+    v.addEventListener('pause', () => { v.dataset.interrupted = 'yes' })
+    v.dataset.original = 'yes'
+  })
+  await page.locator('a[data-tab="transcript"]').click()
+  await expect(page.locator('[data-seg]').first()).toBeVisible()
+  await expect(page.locator('[data-picture-handoff]')).toHaveCount(0)
+  await expect(player).toHaveAttribute('data-original','yes')
+  const time = await player.evaluate((v:HTMLVideoElement)=>v.currentTime)
+  await expect.poll(()=>player.evaluate((v:HTMLVideoElement)=>v.currentTime)).toBeGreaterThan(time)
+  await expect(player).not.toHaveAttribute('data-interrupted','yes')
+  await toggle.click()
+  await page.locator('a[data-tab="vfx"]').click()
+  await expect(page.locator('[data-shot-row]').first()).toBeVisible()
+  await expect(toggle).toHaveAttribute('aria-pressed','false')
+  await expect.poll(()=>player.evaluate((v:HTMLVideoElement)=>v.paused)).toBe(true)
+  const zoom = page.locator('.ff-monitor .ff-playbar-zoom').first()
+  await expect(zoom).toBeVisible()
+  expect(await zoom.evaluate(el=>Math.abs(el.parentElement!.getBoundingClientRect().right-el.getBoundingClientRect().right))).toBeLessThan(24)
+})

@@ -329,9 +329,14 @@ export const MarkPlayer = React.forwardRef<
         )}
         </>
         )}
+        {info && (
+          <button type="button" className={cn(btn, showInfo && 'text-accent')} onClick={toggleInfo} aria-pressed={showInfo} title="Show the clip and its source timecode on the picture">
+            <Info className="h-4 w-4" /> Clip info
+          </button>
+        )}
+        {action}
         {zoomable && (
-          <div className="flex max-w-full items-center gap-1">
-            <span className="mx-1 h-5 w-px bg-border" />
+          <div className="ff-playbar-zoom ml-auto flex max-w-full shrink-0 items-center gap-1">
             <button type="button" className={btn} onClick={() => setZoom((z) => Math.max(1, z / 2))} disabled={zoom <= 1} title="Zoom the bar out" aria-label="Zoom the bar out">
               <ZoomOut className="h-4 w-4" />
             </button>
@@ -344,13 +349,6 @@ export const MarkPlayer = React.forwardRef<
             </button>
           </div>
         )}
-        {info && (
-          <button type="button" className={cn(btn, showInfo && 'text-accent')} onClick={toggleInfo} aria-pressed={showInfo} title="Show the clip and its source timecode on the picture">
-            <Info className="h-4 w-4" /> Clip info
-          </button>
-        )}
-        <span className="flex-1" />
-        {action}
       </div>
     </div>
   )

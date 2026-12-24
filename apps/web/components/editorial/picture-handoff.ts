@@ -1,0 +1,153 @@
+'use client'
+
+// Shared editorial pages move the video itself. Review and Changes own
+// different players, so only those transitions need a temporary still.
+export const playAcrossKey = 'ff.workspace.playAcross'
+const shared = new Set(['vfx','cue-sheet','adr','continuity','transcript','opticals','sync'])
+let stop: (() => void) | undefined
+
+function visibleVideo(selector: string) {
+  return Array.from(document.querySelectorAll<HTMLVideoElement>(selector))
+    .filter(v => !v.closest('[data-parked]') && v.getBoundingClientRect().width > 0)
+    .sort((a,b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0]
+}
+function place(el: HTMLElement, rect: DOMRect, live: boolean) {
+  if (live) {
+    for (const [k, n] of Object.entries({ x: rect.left, y: rect.top, w: rect.width, h: rect.height })) {
+      el.style.setProperty('--ff-' + k, n + 'px')
+    }
+  } else {
+    Object.assign(el.style, {left:rect.left+'px',top:rect.top+'px',width:rect.width+'px',height:rect.height+'px'})
+  }
+}
+
+export function carryPicture(tab: string, assetId: string) {
+  const source = visibleVideo('[data-picture-version] video')
+  const box = source?.getBoundingClientRect()
+  stop?.()
+  if (!source || !box?.width || !box.height || tab === 'conform') return
+  const version = source.closest<HTMLElement>('[data-picture-version]')?.dataset.pictureVersion
+  if (!version) return
+  const origin = source.closest('[data-workspace-slot]')
+  const live = shared.has(tab) && !!origin
+  const motion = !matchMedia('(prefers-reduced-motion: reduce)').matches
+  let keepPlaying = false
+  try { keepPlaying = live && localStorage.getItem(playAcrossKey) !== 'off' } catch { /* pause */ }
+  if (!keepPlaying) source.pause()
+  if (source.closest('[data-twin="current"]')) {
+    document.querySelector<HTMLVideoElement>('[data-twin="previous"] video')?.pause()
+  }
+  const frameTime = source.currentTime
+  const still = live ? null : document.createElement('canvas')
+  const layer = still ?? source
+  const mask = document.createElement('div')
+  const surface = {position:'fixed', background:'black', borderRadius:'8px', pointerEvents:'none'}
+  Object.assign(mask.style, surface, {zIndex:'34'})
+  mask.setAttribute('aria-hidden','true')
+  place(layer, box, live)
+  if (still) {
+    Object.assign(still.style, surface, {objectFit:'contain', zIndex:'35'})
+    still.setAttribute('aria-hidden','true')
+  } else {
+    source.dataset.liveHandoff = ''
+    if (keepPlaying && !source.paused) source.dataset.continuePlaying = ''
+  }
+  layer.dataset.pictureHandoff = ''
+  let captured = live
+  const capture = () => {
+    if (!still || captured || !source.videoWidth || source.readyState < 2) return
+    const ctx = still.getContext('2d')
+    if (!ctx) return
+    still.width = Math.min(2560, source.videoWidth)
+    still.height = Math.round(still.width * source.videoHeight / source.videoWidth)
+    try { ctx.drawImage(source, 0, 0, still.width, still.height) } catch { return }
+    captured = true
+  }
+  capture()
+  let raf = 0
+  let entered = false
+  let oldFrames = 0
+  let enteredSlot = false
+  let started = -1
+  let ready = 0
+  let last: DOMRect | undefined
+  let stable = 0
+  const close = () => {
+    if (stop !== close) return
+    stop = undefined
+    cancelAnimationFrame(raf)
+    window.clearTimeout(timer)
+    mask.remove()
+    still?.remove()
+    delete layer.dataset.pictureHandoff
+    if (live) {
+      if (source.closest('[data-parked]')) source.pause()
+      delete source.dataset.liveHandoff
+      delete source.dataset.continuePlaying
+      for (const k of ['x','y','w','h']) source.style.removeProperty('--ff-' + k)
+    }
+  }
+  stop = close
+  const timer = window.setTimeout(close, 7500)
+  const target = tab === 'review' ? '[data-review-media] video' :
+    tab === 'changes' ? '[data-twin="current"] video' : '[data-workspace-slot] [data-workspace-picture] video'
+  const tick = (now: number) => {
+    raf = requestAnimationFrame(tick)
+    if (!location.pathname.split('/').includes(assetId)) return close()
+    if (!captured) capture()
+    if (still && captured && !still.isConnected && (!source.isConnected || !source.getClientRects().length)) {
+      document.body.appendChild(still)
+    }
+    const active = document.querySelector('[data-tab][aria-current="page"]')?.getAttribute('data-tab')
+    if (active !== (tab === 'opticals' ? 'sync' : tab)) {
+      if (entered) close()
+      return
+    }
+    entered = true
+    if ((tab === 'opticals' || tab === 'sync') && !document.querySelector('[data-cut-view="' + tab + '"][aria-current="page"]')) return
+    const video = visibleVideo(target)
+    if (!video) return
+    if (live && video.closest('[data-workspace-slot]') === origin && !enteredSlot && origin?.isConnected) {
+      // The tab strip can update before the old page is replaced.
+      if (++oldFrames < 6) return
+    }
+    enteredSlot = true
+    const incoming = video.closest<HTMLElement>('[data-picture-version]')?.dataset.pictureVersion
+    if (!incoming) return
+    if (incoming !== version || (live && source !== video)) {
+      source.pause()
+      return close()
+    }
+    if (video.error || (still && !video.paused)) return close()
+    if (!captured) return close()
+    const dest = (live ? video.closest('[data-stage]') : video)?.getBoundingClientRect()
+    if (!dest?.width || !dest.height) return
+    if (still && !still.isConnected) document.body.appendChild(still)
+    if (still && started < 0) {
+      place(mask,dest,false)
+      if (!mask.isConnected) document.body.appendChild(mask)
+    }
+    stable = last && Math.abs(last.width-dest.width)+Math.abs(last.height-dest.height)+
+      Math.abs(last.left-dest.left)+Math.abs(last.top-dest.top) < 1 ? stable + 1 : 0
+    last = dest
+    if (started < 0) {
+      if (motion && stable < 2) return
+      started = now
+      layer.dataset.pictureHandoff = 'moving'
+    }
+    const t = motion ? Math.min(1,(now-started)/(tab === 'changes' ? 300 : 245)) : 1
+    const mix = (a: number,b: number) => a + (b-a) * (t*t*(3-2*t))
+    place(layer,new DOMRect(mix(box.left,dest.left),mix(box.top,dest.top),mix(box.width,dest.width),mix(box.height,dest.height)),live)
+    if (mask.isConnected) place(mask,dest,false)
+    if (t < 1) return
+    if (!still) return close()
+    mask.remove()
+    ready = !video.seeking && video.readyState >= 2 && stable >= 2 ? ready+1 : 0
+    if (ready < 3) return
+    cancelAnimationFrame(raf)
+    if (motion && still.animate && Math.abs(video.currentTime-frameTime)<0.003) {
+      still.animate([{opacity:1},{opacity:0}],{duration:100,fill:'forwards'}).onfinish=close
+    } else close()
+  }
+  raf = requestAnimationFrame(tick)
+}
