@@ -212,7 +212,7 @@ export function makeTransport(host: TwinHost) {
     edging = mine
     // A page that isn't looked after every frame (a slow machine, a cut at 60)
     // hears of the last one too late at times: the one before it, then.
-    const soon = beat > 0.7 / (F.fps * Math.max(1, F.video.playbackRate)) ? 1 : 0
+    const soon = () => (beat > 0.7 / (F.fps * Math.max(1, F.video.playbackRate)) ? 1 : 0)
     const drawn = (_n: number, meta: { mediaTime: number; expectedDisplayTime?: number }) => {
       if (edging !== mine || follow.is !== 'with' || phase !== 'run' || closed) return
       // Not on this player's clock (Safari, at times): no use.
@@ -220,13 +220,13 @@ export function makeTransport(host: TwinHost) {
       const t = meta.mediaTime + 0.5 / F.fps
       const frame = Math.floor(recAt(F, t))
       // Heard of late: by now what's on screen may be the one after it.
-      const late = mine.seen > 0 && (now(F) >= frame + 1 || performance.now() - (meta.expectedDisplayTime ?? Infinity) > 500 / F.fps)
+      const late = mine.seen > 0 && (now(F) >= frame + 1 || performance.now() - (meta.expectedDisplayTime ?? Infinity) > 100 / F.fps)
       if (frame <= last && !late) {
         host.grab(w, t)
         grabbed = true
         mine.seen++
       }
-      if (frame >= last - soon) atEdge(F, w, performance.now())
+      if (frame >= last - soon()) atEdge(F, w, performance.now())
       else requestFrame(F.video, drawn)
     }
     requestFrame(F.video, drawn)
@@ -544,7 +544,7 @@ export function makeTransport(host: TwinHost) {
       learn.start = Math.min(0.6, Math.max(0, learn.start - (0.7 * off) / (F.fps * rate)))
     }
     keep(L, F, w, off, rate, base)
-    if (fL >= linkStart(j.link, lead) && (j.drawn || took > 500) && ((Math.abs(off) < 0.6 * Math.max(1, rate) && at >= calm && trim === 0) || took > 1500)) {
+    if (fL >= linkStart(j.link, lead) && (j.drawn || took > 500) && (Math.abs(off) < 0.6 * Math.max(1, rate) || took > 1500)) {
       uncover(w)
       follow = { is: 'with', link: j.link }
     }
@@ -580,7 +580,8 @@ export function makeTransport(host: TwinHost) {
       turned = false
       turn[mine] = Math.min(0.1, Math.max(0, turn[mine] - (0.7 * falls * off) / (F.fps * scale)))
     }
-    const allowed = Math.max(OFF, SLACK * F.fps) * scale
+    // Nor is less than a change of speed itself would put it off by.
+    const allowed = Math.max(OFF, SLACK * F.fps, Math.min(0.6, 0.6 * turn[mine] * F.fps)) * scale
     if (trim === 0 && Math.abs(off) < allowed) return
     const over = off - falls * turn[mine] * F.fps * scale
     if (trim !== 0 && (Math.abs(over) < RIGHT * scale || Math.sign(over) !== Math.sign(trim))) {
