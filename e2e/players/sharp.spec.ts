@@ -8,13 +8,24 @@ import { expect, test, type Page } from '@playwright/test'
 const START = 72
 const MID = (START + 0.5) / 24
 
-/** The clip's segments are 2 KB, too small to measure a connection by (hls.js
- *  counts at least 50 ms for each, so Auto stayed on the low rung as often as
- *  not). The rungs say they need less, and it settles on the sharp one. */
+/** The clip's segments are 2 KB. hls.js weighs what it measures by size and
+ *  time (at least 1 ms for each 100 KB), so on a quick machine all of them
+ *  together were too little to count: it kept the slow connection remembered
+ *  below and Auto stayed on the low rung. So each is padded to 250 KB (an MP4
+ *  `free` box, which players skip), nearer a real one, and the rungs say they
+ *  need little enough for Auto to settle on the sharp one. */
+const PAD = 250_000
 async function lightRungs(page: Page) {
   await page.route('**/master.m3u8*', async (route) => {
     const res = await route.fetch()
     await route.fulfill({ response: res, body: (await res.text()).replace('BANDWIDTH=220000', 'BANDWIDTH=30000').replace('BANDWIDTH=66000', 'BANDWIDTH=15000') })
+  })
+  await page.route('**/*.m4s*', async (route) => {
+    const res = await route.fetch()
+    const free = Buffer.alloc(PAD)
+    free.writeUInt32BE(PAD, 0)
+    free.write('free', 4, 'latin1')
+    await route.fulfill({ response: res, body: Buffer.concat([await res.body(), free]) })
   })
 }
 
