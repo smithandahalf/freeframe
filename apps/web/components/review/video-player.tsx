@@ -305,7 +305,7 @@ export function VideoPlayer({
   // Where you are in the film, shared with the editorial tools (fork).
   const placeKey = rememberPlace ? playheadKey(assetId, currentVersion?.id) : null;
   const startAt = useCallback(() => (restorePlace ? rememberedSeconds(placeKey) : null), [restorePlace, placeKey]);
-  const player = useVideoPlayer(streamUrl, { startAt, sharp: true });
+  const player = useVideoPlayer(streamUrl, { startAt });
   // Preview builds only: the rate the playback diagnostics count frames at.
   useEffect(() => {
     setDiagnosticsFps(player.videoRef.current, mediaFps);

@@ -97,7 +97,7 @@ const Pane = React.forwardRef<
     const placeKey = side.remember && side.src === undefined ? playheadKey(side.assetId, side.versionId) : null
     const sideStart = side.startAt ?? null
     const startAt = React.useCallback(() => sideStart ?? (placeKey ? rememberedSeconds(placeKey) : null), [sideStart, placeKey])
-    const { videoRef, error } = useVideoPlayer(src, { detached: true, sharp: true, startAt })
+    const { videoRef, error } = useVideoPlayer(src, { detached: true, startAt })
     useStreamRecovery(own, videoRef, error)
     usePlayheadMemory(videoRef, placeKey, side.pictureFps || side.fps || 24, src)
     const [now, setNow] = React.useState(0)
