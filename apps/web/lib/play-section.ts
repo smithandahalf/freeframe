@@ -40,6 +40,9 @@ import { frameClock, isPlaylistSrc } from '@/lib/frame-time'
  */
 
 
+/** How long a player may take to show its first new picture, ms. */
+const START_MS = 1000
+
 let stop: (() => void) | null = null
 
 /** For tests: end any section being watched. */
@@ -147,6 +150,7 @@ export function playSection(
     }
     lastFrameAt = performance.now()
     const shown = presentedFrame(clock(meta.mediaTime))
+    if (shown > 0) moved = true
     // Seeked away by hand: leave it be.
     if (shown < 0 || shown > lastFrame + Math.ceil(0.75 / f)) return end()
     if (prev !== null && shown > prev) {
@@ -175,9 +179,14 @@ export function playSection(
   // be followed at all, and as a safety net where their callbacks stop
   // coming (seen in WebKit on some pages: the section then never ended).
   // It only acts when no frame has been reported for a few frames' time.
+  // Not while it's only starting: WebKit takes 0.2-0.4 s from `playing` to
+  // the first new picture, with its time running a little before that. Taken
+  // for silence, that ended a three-frame shot there, and its middle frame
+  // was never shown. The clock below still ends it on time.
+  let moved = false
   const tick = () => {
     if (ended) return
-    if (frames && performance.now() - lastFrameAt < 3000 * f) {
+    if (frames && performance.now() - lastFrameAt < (exact && !moved ? Math.max(START_MS, 3000 * f) : 3000 * f)) {
       timer = setTimeout(tick, half)
       return
     }
