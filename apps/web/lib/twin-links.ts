@@ -5,6 +5,7 @@
  * exclusive. Nothing here guesses: a frame in none of them has nothing to go
  * with it, and is said to have nothing.
  */
+import type { CutDiff } from '@/lib/cut-diff'
 import type { Sync } from '@/lib/gang'
 
 export type Which = 'old' | 'new'
@@ -34,6 +35,30 @@ export function makeLinks(links: Link[] | undefined, sync: Sync | null | undefin
     if (p && l[4] === SAME && p[4] === SAME && p[1] === l[0] && p[3] === l[2]) out[out.length - 1] = [p[0], l[1], p[2], l[3], SAME]
     else if (l[1] > l[0] && l[3] > l[2]) out.push(l)
   }
+  return out
+}
+
+/** The change list's links; from a server that doesn't send them yet, put
+ *  together from its changes: how far a trimmed shot goes in the old cut, a
+ *  change of speed, what replaced what. (The other pieces of a shot under a
+ *  cutaway aren't told there, and show as having no match.) */
+export function linksOf(d: Pick<CutDiff, 'links' | 'sync' | 'changes'> | undefined): Link[] | undefined {
+  if (!d || d.links || !d.sync) return d?.links
+  const picture = d.changes.filter((c) => !c.overlay)
+  const at = new Map(picture.filter((c) => c.new && c.old && c.kind !== 'replaced').map((c) => [c.new!.rec_in, c]))
+  const out: Link[] = []
+  for (const [a, b, o] of d.sync) {
+    const c = at.get(a)
+    const old = c?.old
+    if (!c || !old) out.push([a, b, o, o + b - a, SAME])
+    else if (old.speed !== c.new!.speed) out.push([a, b, old.rec_in, old.rec_out, RETIMED])
+    else {
+      const from = Math.max(0, old.rec_in - o)
+      const to = Math.min(b - a, old.rec_out - o)
+      if (to > from) out.push([a + from, a + to, o + from, o + to, SAME])
+    }
+  }
+  for (const c of picture) if (c.kind === 'replaced' && c.new && c.old) out.push([c.new.rec_in, c.new.rec_out, c.old.rec_in, c.old.rec_out, REPLACED])
   return out
 }
 

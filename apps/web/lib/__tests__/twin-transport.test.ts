@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { makeLinks, match, type Link, type Which } from '../twin-links'
+import { linksOf, makeLinks, match, type Link, type Which } from '../twin-links'
 import { makeTransport, type TwinState } from '../twin-transport'
 
 /** A player as the engines behave: it takes a while to seek and to get going. */
@@ -156,6 +156,21 @@ describe('the change map, for two players', () => {
   it('says when nothing goes with it, and holds the last picture that did', () => {
     expect(match(links, 'new', 200)).toEqual({ link: null, what: 'none', frame: 199, runs: false })
     expect(match(links, 'old', 104)).toEqual({ link: null, what: 'none', frame: 99, runs: false })
+  })
+  it('puts them together from the changes for a server that does not send them', () => {
+    const ev = (rec_in: number, rec_out: number, speed = 1) => ({ rec_in, rec_out, speed })
+    const change = (kind: string, n: object, o: object, more = {}) => ({ kind, new: n, old: o, ...more })
+    const d = {
+      // Extended by 10 at the head and 5 at the tail; the same; faster now.
+      sync: [[0, 65, -10], [65, 100, 50], [100, 120, 90]],
+      changes: [
+        change('trimmed', ev(0, 65), ev(0, 50)),
+        change('trimmed', ev(100, 120, 2), ev(90, 130)),
+        change('replaced', ev(120, 150), ev(130, 140)),
+        change('replaced', ev(5, 9), ev(5, 9), { overlay: true }),
+      ],
+    } as unknown as Parameters<typeof linksOf>[0]
+    expect(linksOf(d)).toEqual([[10, 60, 0, 50, 1], [65, 100, 50, 85, 1], [100, 120, 90, 130, 2], [120, 150, 130, 140, 0]])
   })
   it('says a replaced shot is one, and holds its end when it is shorter', () => {
     expect(match(links, 'new', 305).what).toBe('replaced')
