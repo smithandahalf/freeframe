@@ -42,7 +42,7 @@ export function makeLinks(links: Link[] | undefined, sync: Sync | null | undefin
  *  together from its changes: how far a trimmed shot goes in the old cut, a
  *  change of speed, what replaced what. (The other pieces of a shot under a
  *  cutaway aren't told there, and show as having no match.) */
-export function linksOf(d: Pick<CutDiff, 'links' | 'sync' | 'changes'> | undefined): Link[] | undefined {
+export function linksOf(d: Pick<CutDiff, 'links' | 'sync' | 'changes'> | null | undefined): Link[] | undefined {
   if (!d || d.links || !d.sync) return d?.links
   const picture = d.changes.filter((c) => !c.overlay)
   const at = new Map(picture.filter((c) => c.new && c.old && c.kind !== 'replaced').map((c) => [c.new!.rec_in, c]))
