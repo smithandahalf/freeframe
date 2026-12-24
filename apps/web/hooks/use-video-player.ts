@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useReviewStore } from '@/stores/review-store'
 import { hlsStartConfig, isWebKitOnly, saveBandwidth, steadyLevel } from '@/lib/hls-bandwidth'
 import { frameClock } from '@/lib/frame-time'
+import { holdTheRung } from '@/lib/hold-the-rung'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -342,6 +343,9 @@ export function useVideoPlayer(
       hlsRef.current = hls
       hls.loadSource(src)
       hls.attachMedia(video)
+
+      // A shot started just before a segment ends stays at its rung (fork).
+      if (!steady) holdTheRung(video, hls, Hls.Events, () => selectedQualityRef.current === -1)
 
       hls.on(Hls.Events.MANIFEST_PARSED, (_event, data) => {
         // Safari's engine (fork): pick one rung and keep it, no switching.
