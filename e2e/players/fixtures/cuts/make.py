@@ -21,6 +21,8 @@ for name, (num, den) in RATES.items():
             '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '32', '-pix_fmt', 'yuv420p', '-bf', '0', '-force_key_frames', 'expr:gte(t,n_forced*2)',
             '-c:a', 'aac', '-ac', '1', '-b:a', '24k',
             '-f', 'hls', '-hls_time', '2', '-hls_playlist_type', 'vod', '-hls_segment_type', 'fmp4', '-hls_flags', 'independent_segments',
+            # As the server does: without it the picture starts 21 ms late, after the sound's priming.
+            '-hls_segment_options', 'movflags=+negative_cts_offsets:use_editlist=0',
             '-hls_segment_filename', os.path.join(d, 'seg_%02d.m4s'), os.path.join(d, 'cut.m3u8')], stdin=subprocess.PIPE)
         band = W // 12
         for f in frames:
