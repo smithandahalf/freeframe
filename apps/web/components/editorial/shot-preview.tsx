@@ -23,16 +23,11 @@ import { cn } from '@/lib/utils'
 import { timecode } from '@/lib/cue-sheet'
 import { HoverFrame } from '@/components/editorial/hover-frame'
 import { firstFrame, ownPlayer } from '@/lib/first-frame'
-import { previewTime, seekOncePaused } from '@/lib/quick-look-seek'
+import { canFollowFrames, cancelFrame, requestFrame } from '@/lib/video-frames'
+import { previewTime, seekOncePaused, stopAhead } from '@/lib/quick-look-seek'
 import { zoomStyle, type ZoomOrigin } from '@/lib/zoom-origin'
 import { usePictureRate } from '@/lib/vfx'
 import { FALLBACK_FPS } from '@/lib/frame-rate'
-
-/** Seconds before the shot's end that it pauses, by the clock: a frame and a
- *  half, and never less than a pause takes to hold (a refresh or two, more on
- *  a busy computer). The last frame is then shown by a seek, which takes about
- *  as long as was left, so it comes up on time. */
-const stopAhead = (f: number) => Math.max(0.045, 1.5 * f)
 
 /** How long the first frame may take before it says so and offers to load again. */
 const GIVE_UP = 15_000
@@ -443,7 +438,7 @@ export function ShotPreview({
     else v.addEventListener('loadedmetadata', begin, { once: true })
     let raf = 0
     let vfc = 0
-    const frameAccurate = typeof (v as { requestVideoFrameCallback?: unknown }).requestVideoFrameCallback === 'function'
+    const frameAccurate = canFollowFrames(v)
     const bounds = () => {
       const s = shotRef.current
       const f = 1 / (fpsRef.current || 24)
@@ -465,14 +460,14 @@ export function ShotPreview({
         // A frame from before the jump to the shot (fork): wait for the real
         // ones. (The jump's own can come just before it's said to be done.)
         if (starting.current) reported.current = clock(meta.mediaTime)
-        vfc = (v as HTMLVideoElement & { requestVideoFrameCallback: (cb: typeof onFrame) => number }).requestVideoFrameCallback(onFrame)
+        vfc = requestFrame(v, onFrame)
         return
       }
       const { first, last, f } = bounds()
       if (starting.current) {
         // Under the cover: only whether it's the shot's first frame matters.
         reported.current = clock(meta.mediaTime)
-        vfc = (v as HTMLVideoElement & { requestVideoFrameCallback: (cb: typeof onFrame) => number }).requestVideoFrameCallback(onFrame)
+        vfc = requestFrame(v, onFrame)
         return
       }
       // The frame's own time, unless it's on another clock than the
@@ -500,10 +495,23 @@ export function ShotPreview({
       moved.prev = t
       const next = ownPlayer(v) ? 0 : Math.max(1, ...moved.recent)
       if (!v.paused && t + next * f >= last - f / 4) stopOnLast()
-      vfc = (v as HTMLVideoElement & { requestVideoFrameCallback: (cb: typeof onFrame) => number }).requestVideoFrameCallback(onFrame)
+      vfc = requestFrame(v, onFrame)
     }
     if (frameAccurate) {
-      vfc = (v as HTMLVideoElement & { requestVideoFrameCallback: (cb: typeof onFrame) => number }).requestVideoFrameCallback(onFrame)
+      vfc = requestFrame(v, onFrame)
+    }
+    // By the clock: at each refresh, and in Chrome by a timer for the moment
+    // itself, since a busy computer refreshes only every 50 ms or so and the
+    // next refresh could be past the end. (Safari's own player keeps to the
+    // refresh, as checked on a Mac.)
+    let stopTimer: ReturnType<typeof setTimeout> | undefined
+    const stopByClock = () => {
+      clearTimeout(stopTimer)
+      if (v.paused || v.seeking || starting.current) return
+      const { last, f } = bounds()
+      const left = last + f - stopAhead(f) - v.currentTime
+      if (left <= 0) stopOnLast()
+      else if (left < 0.25 && !ownPlayer(v)) stopTimer = setTimeout(stopByClock, Math.max(1, (left * 1000) / (v.playbackRate || 1)))
     }
     const tick = () => {
       // Frames stopped being reported while playing: nothing to cover for.
@@ -511,10 +519,7 @@ export function ShotPreview({
       if (!opens && (!frameAccurate || (!v.paused && performance.now() - lastFrameRef.current > 400))) cover(false)
       // By the clock too: the first report can come several frames
       // after it starts, and a short shot was over by then.
-      if (!v.paused && !v.seeking && !starting.current) {
-        const { last, f } = bounds()
-        if (v.currentTime >= last + f - stopAhead(f)) stopOnLast()
-      }
+      stopByClock()
       // Never stuck black (fork): the cover only hides a frame or two either
       // side of the shot. Up for over a second with the video showing the
       // shot (or not moving at all), it comes off, whatever the frame
@@ -533,7 +538,8 @@ export function ShotPreview({
     raf = requestAnimationFrame(tick)
     return () => {
       cancelAnimationFrame(raf)
-      if (frameAccurate) (v as HTMLVideoElement & { cancelVideoFrameCallback: (h: number) => void }).cancelVideoFrameCallback(vfc)
+      clearTimeout(stopTimer)
+      if (frameAccurate) cancelFrame(v, vfc)
       interrupt()
       opening.current = false
       v.removeEventListener('loadedmetadata', begin)

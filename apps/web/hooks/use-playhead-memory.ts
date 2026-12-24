@@ -22,6 +22,7 @@
  */
 import * as React from 'react'
 import { flushPlayhead, rememberedSeconds, writePlayhead } from '@/lib/playhead'
+import { canFollowFrames, cancelFrame, requestFrame } from '@/lib/video-frames'
 
 export function usePlayheadMemory(
   videoRef: React.RefObject<HTMLVideoElement | null>,
@@ -60,14 +61,9 @@ export function usePlayheadMemory(
       mine++
       v.currentTime = t
     }
-    type VideoWithFrames = HTMLVideoElement & {
-      requestVideoFrameCallback?: (cb: (now: number, meta: { mediaTime: number }) => void) => number
-      cancelVideoFrameCallback?: (id: number) => void
-    }
-    const vf = v as VideoWithFrames
     const watch = () => {
-      if (!vf.requestVideoFrameCallback) return
-      frameCb = vf.requestVideoFrameCallback((_n, meta) => {
+      if (!canFollowFrames(v)) return
+      frameCb = requestFrame(v, (_n, meta) => {
         // Safari can report it on another clock than the video's.
         if (ready) last = Math.abs(meta.mediaTime - v.currentTime) < 0.25 ? meta.mediaTime : v.currentTime
         if (!v.paused) watch()
@@ -157,7 +153,7 @@ export function usePlayheadMemory(
     leave.current = onLeave
     return () => {
       onLeave()
-      if (frameCb) vf.cancelVideoFrameCallback?.(frameCb)
+      if (frameCb) cancelFrame(v, frameCb)
       v.removeEventListener('play', onPlay)
       v.removeEventListener('loadedmetadata', start)
       v.removeEventListener('seeking', onSeeking)
