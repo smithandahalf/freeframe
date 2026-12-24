@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- J plays backwards in ADR, Transcript, Continuity and Picture changes (fork): it went back a frame and stopped, because a step still loading was taken for the start of the film. It now waits for each step, both pictures together in Picture changes, and J again goes faster.
 - Quick look (fork): in Safari and the Mac app the last frame comes up on time. It paused a frame and a half early and jumped to the last frame, so the one before it stayed up too long and the picture seemed to catch just before the end; now it plays into the last frame and stops there, wherever there's time to (up to 30 frames a second, on a computer that's keeping up). A shot double-clicked in the Cut List, Opticals or Picture Changes ends the same way there. A quick look also opens straight at the shot on the rung picked.
 - Quick look (fork): it stops on the shot's last frame in Chrome (it could stop one early) and in the Mac app (the next shot's first frame could flash), and its first frame is on screen as long as any other.
 - Quick looks show the whole shot and nothing else (fork): the shot's first frame is on screen before it plays (in Safari and the Mac app it mostly went by under the black cover, so a shot began on its second frame), and it stops on its last frame without the next shot's first appearing, which happened at 50 fps and up.
