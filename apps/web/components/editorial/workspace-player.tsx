@@ -60,7 +60,8 @@ export class WorkspaceHost extends React.Component<{children: React.ReactNode}, 
   }
   componentWillUnmount() {
     window.clearTimeout(this.expiry)
-    this.target?.querySelector('video')?.pause()
+    const v = this.target?.querySelector('video')
+    if (v?.dataset.liveHandoff === undefined) v?.pause()
     this.target?.remove()
   }
   render() {

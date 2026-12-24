@@ -8,6 +8,7 @@
  * overwritten), rows can be split at a shot, merged, and dragged into any
  * order. Saved as you type.
  */
+import Link from 'next/link'
 import * as React from 'react'
 import useSWR from 'swr'
 import * as Popover from '@radix-ui/react-popover'
@@ -105,16 +106,21 @@ const byTime = (rows: SheetRow[]) => [...rows].sort((a, b) => a.start - b.start)
 export function ContinuitySheet({
   projectId,
   assetId,
-  canEdit,
+  canEdit, requestedVersion, requestedNumber, history,
 }: {
+  requestedVersion?: string | null
+  requestedNumber?: number
+  history?: {id:string; version_number:number|null}[]
   projectId: string
   assetId: string
   canEdit: boolean
 }) {
   const key = `/assets/${assetId}/continuity/sheet`
-  const { data: sheet, mutate } = useSWR<Sheet>(key, (k: string) => api.get<Sheet>(k), {
+  const { data: response, mutate, error: loadError } = useSWR<Sheet>(key, (k: string) => api.get<Sheet>(k), {
     refreshInterval: (s) => (['running', 'queued', 'stopping'].includes(s?.job?.state ?? '') ? 2500 : 0),
   })
+  const mismatch = !!requestedVersion && !!response && response.version_id !== requestedVersion
+  const sheet = mismatch ? undefined : response
   useCollab({ kind: 'continuity', projectId, assetId, enabled: true, onChanged: () => void mutate() })
   // What's on screen while it's being typed and saved; the server's otherwise.
   const [draft, setDraft] = React.useState<SheetRow[] | null>(null)
@@ -333,6 +339,20 @@ export function ContinuitySheet({
     URL.revokeObjectURL(a.href)
   }
 
+  if (loadError) return <button data-no-picture="" className="mt-6 text-accent" onClick={() => void mutate()}>Couldn’t load Continuity. Retry</button>
+  if (mismatch) {
+    const earlier = history?.find(h => requestedNumber && h.version_number === requestedNumber)
+    const base = `/projects/${projectId}/assets/${assetId}`
+    return <div data-no-picture="" className="mt-6 rounded-xl border border-border p-5 text-sm text-text-secondary">
+      <p>{earlier ? 'A saved Continuity build is available for this version.' :
+        'There’s no matching scene sheet for this version. New rows can only be proposed on the active sheet.'}</p>
+      <div className="mt-3 flex gap-4 text-accent">
+        {earlier && <Link href={base + '/continuity?review=1&history=' + encodeURIComponent(earlier.id)} replace>Open saved build</Link>}
+        {response?.version_id && <Link href={base + '?version=' + encodeURIComponent(response.version_id)}>Review the sheet’s version</Link>}
+        <Link href={base + '?version=' + encodeURIComponent(requestedVersion!)} replace>Return to this version</Link>
+      </div>
+    </div>
+  }
   if (!sheet) return <p className="mt-8 text-sm text-text-tertiary">Loading…</p>
 
   const castAll = Array.from(new Set([...sheet.cast, ...rows.flatMap((r) => r.characters)]))
@@ -346,6 +366,10 @@ export function ContinuitySheet({
 
   return (
     <div className="ff-work-table mt-2 flex min-h-0 flex-1 flex-col">
+      {!rows.length && !working && <p className="mb-2 text-sm text-text-secondary">
+        {canEdit ? 'Use Propose rows to start the scene sheet from this picture. An AAF, script and transcript can help identify scenes.' :
+          'No scenes yet. A project editor can propose the first rows.'}
+      </p>}
       {/* What it's made from, and what Claude is doing. */}
       <div className="flex flex-wrap items-center gap-2 print:hidden">
         <p className="min-w-0 flex-1 text-xs text-text-tertiary">

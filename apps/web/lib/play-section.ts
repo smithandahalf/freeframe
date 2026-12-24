@@ -4,6 +4,8 @@
  */
 let stop: (() => void) | null = null
 
+export function clearSectionStop() { stop?.() }
+
 export function playSection(video: HTMLVideoElement | null | undefined, seek: (t: number, play?: boolean) => void, a: number, b: number) {
   stop?.()
   seek(a, true)

@@ -4,6 +4,7 @@ import Hls, { type Level } from 'hls.js'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useReviewStore } from '@/stores/review-store'
 import { hlsStartConfig, isWebKitOnly, saveBandwidth, steadyLevel } from '@/lib/hls-bandwidth'
+import { trackMedia, releaseMedia, takeMedia } from '@/lib/workspace-transfer'
 import { frameClock } from '@/lib/frame-time'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -321,6 +322,8 @@ export function useVideoPlayer(
     video.addEventListener('error', onError)
     video.addEventListener('progress', onProgress)
 
+    const transferred = takeMedia(video)
+    let unsubscribe: (() => void) | undefined
     const isHlsSource = src.includes('.m3u8')
 
     // A quick look in Safari's engine (fork): Safari's own HLS, not hls.js.
@@ -328,19 +331,21 @@ export function useVideoPlayer(
     // and reported frame times off the element's clock, so the quick look
     // sat black under its cover with a frame flashing through.
     const native = steady && isWebKitOnly() && !!video.canPlayType('application/vnd.apple.mpegurl')
-    if (isHlsSource && Hls.isSupported() && !native) {
+    if (transferred?.hls || (!transferred && isHlsSource && Hls.isSupported() && !native)) {
       const startAt = startAtRef.current?.() ?? null
-      const hls = new Hls({
+      const hls = transferred?.hls ?? new Hls({
         enableWorker: true,
         lowLatencyMode: false,
         ...hlsStartConfig(),
         ...(startAt !== null && startAt > 0 ? { startPosition: startAt } : {}),
       })
       hlsRef.current = hls
-      hls.loadSource(src)
-      hls.attachMedia(video)
+      if (!transferred) {
+        hls.loadSource(src)
+        hls.attachMedia(video)
+      }
 
-      hls.on(Hls.Events.MANIFEST_PARSED, (_event, data) => {
+      const manifest = (_event: unknown, data: {levels: Level[]}) => {
         // Safari's engine (fork): pick one rung and keep it, no switching.
         if (steady && isWebKitOnly()) {
           const lvl = steadyLevel(data.levels.map((l: Level) => l.bitrate))
@@ -363,35 +368,57 @@ export function useVideoPlayer(
         setCurrentQuality(-1) // wait for the first active rung
         setSelectedQuality(-1) // each new manifest starts in auto mode
         setIsLoading(false)
-      })
+      }
 
-      hls.on(Hls.Events.ERROR, (_event, data) => {
+      const fatal = (_event: unknown, data: {fatal:boolean; type:string}) => {
         if (data.fatal) {
           setError(`HLS error: ${data.type}`)
           setIsLoading(false)
         }
-      })
+      }
 
-      hls.on(Hls.Events.LEVEL_SWITCHED, (_event, data) => {
+      const switched = (_event: unknown, data: {level:number}) => {
         setCurrentQuality(data.level)
-      })
+      }
 
       // Remember the measured bandwidth so the next video starts at the right
       // rung. hls.js samples on the same fragments, in a listener registered
       // before this one, so the estimate here already includes this fragment.
       // Compare panes don't save: two players share the link, so each measures
       // about half of it, and whichever saved last would win.
-      hls.on(Hls.Events.FRAG_BUFFERED, (_event, { frag }) => {
+      const sampled = (_event: unknown, { frag }: {frag:{type:string; sn:number|string; stats:{aborted:boolean}}}) => {
         if (detached) return
         if (frag.type !== 'main' || frag.sn === 'initSegment' || frag.stats.aborted) return
         saveBandwidth(hls.bandwidthEstimate)
-      })
-    } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
-      // Safari native HLS
+      }
+      hls.on(Hls.Events.MANIFEST_PARSED, manifest)
+      hls.on(Hls.Events.ERROR, fatal)
+      hls.on(Hls.Events.LEVEL_SWITCHED, switched)
+      hls.on(Hls.Events.FRAG_BUFFERED, sampled)
+      unsubscribe = () => {
+        hls.off(Hls.Events.MANIFEST_PARSED, manifest)
+        hls.off(Hls.Events.ERROR, fatal)
+        hls.off(Hls.Events.LEVEL_SWITCHED, switched)
+        hls.off(Hls.Events.FRAG_BUFFERED, sampled)
+      }
+      if (transferred) {
+        manifest(null, {levels:hls.levels})
+        setCurrentQuality(hls.currentLevel)
+        setSelectedQuality(hls.autoLevelEnabled ? -1 : hls.loadLevel)
+      }
+    } else if (!transferred) {
       video.src = src
-    } else {
-      // Direct URL (mp4, mp3, etc.)
-      video.src = src
+    }
+    trackMedia(video, {hls:hlsRef.current, url:transferred?.url ?? src})
+    if (transferred) {
+      playbackRateRef.current = video.playbackRate
+      setPlaybackRateState(video.playbackRate)
+      setDuration(video.duration)
+      setIsLoading(video.readyState < 2)
+      setIsPlaying(!video.paused)
+      onVolumeChange()
+      onTimeUpdate()
+      if (!detached) setPlayheadTime(video.currentTime)
     }
 
     return () => {
@@ -408,10 +435,9 @@ export function useVideoPlayer(
       video.removeEventListener('error', onError)
       video.removeEventListener('progress', onProgress)
 
-      if (hlsRef.current) {
-        hlsRef.current.destroy()
-        hlsRef.current = null
-      }
+      unsubscribe?.()
+      if (!releaseMedia(video)) hlsRef.current?.destroy()
+      hlsRef.current = null
     }
   }, [src, setPlayheadTime, cancelPlayRetry, detached, steady])
 

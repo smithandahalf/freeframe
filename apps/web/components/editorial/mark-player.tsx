@@ -11,6 +11,7 @@ import { ChevronLeft, ChevronRight, Info, Loader2, Pause, Play, X, ZoomIn, ZoomO
 import { usePlayheadMemory } from '@/hooks/use-playhead-memory'
 import { playheadKey, rememberedSeconds } from '@/lib/playhead'
 import { streamPath, useAssetStream, useStreamRecovery } from '@/hooks/use-asset-stream'
+import { WorkspaceVideo } from './workspace-video'
 import { useVideoPlayer } from '@/hooks/use-video-player'
 import { ZoomSlider } from '@/components/editorial/zoom-slider'
 import { HoverFrame } from '@/components/editorial/hover-frame'
@@ -115,6 +116,7 @@ export const MarkPlayer = React.forwardRef<
     const meta = () => setDur(Number.isFinite(v.duration) ? v.duration : 0)
     const play = () => setPaused(false)
     const pause = () => setPaused(true)
+    if (v.readyState >= 1) { meta(); tick(); setPaused(v.paused) }
     v.addEventListener('timeupdate', tick)
     v.addEventListener('seeked', tick)
     v.addEventListener('loadedmetadata', meta)
@@ -189,7 +191,10 @@ export const MarkPlayer = React.forwardRef<
         className={cn('relative aspect-video w-full bg-black', maxHeight ?? (tall ? 'max-h-[56vh]' : 'max-h-[46vh]'))}
         style={stageHeight ? { maxHeight: stageHeight, height: stageHeight } : undefined}
       >
-        <video ref={videoRef} playsInline onClick={toggle} className="h-full w-full cursor-pointer object-contain" />
+        {given === undefined && versionId ? (
+          <WorkspaceVideo videoRef={videoRef} mediaKey={assetId + '/' + versionId} onClick={toggle}
+            className="h-full w-full cursor-pointer object-contain" />
+        ) : <video ref={videoRef} playsInline onClick={toggle} className="h-full w-full cursor-pointer object-contain" />}
         {(!src || player.isLoading) && (
           <Loader2 className="absolute left-1/2 top-1/2 h-6 w-6 -translate-x-1/2 -translate-y-1/2 animate-spin text-white/60" />
         )}

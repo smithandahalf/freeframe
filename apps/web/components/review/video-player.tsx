@@ -23,6 +23,8 @@ import { CLEAR_CORNER } from "@/lib/dock-state";
 import { renderedMediaBox } from "@/lib/media-frame";
 import { api } from "@/lib/api";
 import { useReviewStore, type TimeFormat } from "@/stores/review-store";
+import { WorkspaceVideo } from "@/components/editorial/workspace-video";
+import { transferredUrl } from "@/lib/workspace-transfer";
 import { useVideoPlayer } from "@/hooks/use-video-player";
 import { useShuttle } from "@/hooks/use-shuttle";
 import { useMediaQuery, MEDIA_SM } from "@/hooks/use-media-query";
@@ -266,6 +268,11 @@ export function VideoPlayer({
     // requests, and without this a slower earlier response could land last and leave
     // the player on the wrong version's stream.
     let ignore = false;
+    const carried = transferredUrl(videoRef.current);
+    if (carried && videoRef.current?.dataset.workspaceKey === assetId + '/' + versionId) {
+      setStreamUrl(carried);
+      return;
+    }
     setStreamUrl(null);
     if (initialStreamUrl) {
       const resolved = initialStreamUrl.startsWith("/")
@@ -371,7 +378,7 @@ export function VideoPlayer({
     const video = videoRef.current;
     // Without a seek the browser keeps the poster up even once the attribute
     // is gone. HAVE_METADATA is enough for a seek.
-    if (video && video.readyState >= 1) video.currentTime = video.currentTime;
+    if (video && video.readyState >= 1 && video.dataset.inherited === undefined) video.currentTime = video.currentTime;
   }, [posterTouched, videoRef]);
 
   // J/K/L shuttle. Its togglePlay and pause also stop reverse playback, so
@@ -610,6 +617,7 @@ export function VideoPlayer({
           // only job is to stop a vertical source pushing the controls off.
           "max-md:portrait:max-h-[var(--ff-stage-max,70dvh)]",
         )}
+        data-review-stage=""
         style={{ "--stage-aspect": String(mediaAspect) } as React.CSSProperties}
         onClick={handleContainerClick}
         onMouseMove={zoom > 1 ? (e) => {
@@ -617,7 +625,12 @@ export function VideoPlayer({
           setZoomOrigin(`${((e.clientX - r.left) / r.width) * 100}% ${((e.clientY - r.top) / r.height) * 100}%`);
         } : undefined}
       >
-        <video
+        {rememberPlace && !shareToken ? (
+          <WorkspaceVideo videoRef={videoRef} mediaKey={versionId ? assetId + '/' + versionId : ''}
+            className={cn("absolute inset-0 w-full h-full object-contain", isDrawingMode && "pointer-events-none")}
+            style={zoom > 1 ? { transform: `scale(${zoom})`, transformOrigin: zoomOrigin } : undefined}
+            preload="metadata" poster={showPoster ? poster ?? undefined : undefined} />
+        ) : <video
           ref={videoRef}
           className={cn(
             "absolute inset-0 w-full h-full object-contain transition-transform duration-150",
@@ -627,7 +640,7 @@ export function VideoPlayer({
           playsInline
           preload="metadata"
           poster={showPoster ? poster : undefined}
-        />
+        />}
 
         {/* Framing guides sit on the picture's own box; hidden while zoomed,
             where they would no longer line up with the frame. */}

@@ -1,7 +1,8 @@
 'use client'
 
-// Shared editorial pages move the video itself. Review and Changes own
-// different players, so only those transitions need a temporary still.
+import { clearSectionStop } from '@/lib/play-section'
+import { offerMedia, finishTransfer, transferredUrl } from '@/lib/workspace-transfer'
+
 export const playAcrossKey = 'ff.workspace.playAcross'
 const shared = new Set(['vfx','cue-sheet','adr','continuity','transcript','opticals','sync'])
 let stop: (() => void) | undefined
@@ -22,17 +23,27 @@ function place(el: HTMLElement, rect: DOMRect, live: boolean) {
 }
 
 export function carryPicture(tab: string, assetId: string) {
-  const source = visibleVideo('[data-picture-version] video')
+  const source = visibleVideo('[data-picture-version] video[data-workspace-key]') ?? visibleVideo('[data-picture-version] video')
   const box = source?.getBoundingClientRect()
   stop?.()
-  if (!source || !box?.width || !box.height || tab === 'conform') return
+  if (!source || !box?.width || !box.height) return
+  if (tab === 'conform') {
+    source.pause()
+    document.querySelector<HTMLVideoElement>('[data-twin="previous"] video')?.pause()
+    return
+  }
   const version = source.closest<HTMLElement>('[data-picture-version]')?.dataset.pictureVersion
   if (!version) return
   const origin = source.closest('[data-workspace-slot]')
-  const live = shared.has(tab) && !!origin
+  clearSectionStop()
+  const sameHost = shared.has(tab) && !!origin
   const motion = !matchMedia('(prefers-reduced-motion: reduce)').matches
-  let keepPlaying = false
-  try { keepPlaying = live && localStorage.getItem(playAcrossKey) !== 'off' } catch { /* pause */ }
+  let enabled = false
+  try { enabled = localStorage.getItem(playAcrossKey) !== 'off' } catch { /* independent players */ }
+  const transferring = !sameHost && enabled && (shared.has(tab) || tab === 'review' || tab === 'changes')
+    && offerMedia(source)
+  const live = sameHost || transferring
+  const keepPlaying = live && enabled
   if (!keepPlaying) source.pause()
   if (source.closest('[data-twin="current"]')) {
     document.querySelector<HTMLVideoElement>('[data-twin="previous"] video')?.pause()
@@ -81,6 +92,7 @@ export function carryPicture(tab: string, assetId: string) {
     still?.remove()
     delete layer.dataset.pictureHandoff
     if (live) {
+      if (transferring) finishTransfer(source)
       if (source.closest('[data-parked]')) source.pause()
       delete source.dataset.liveHandoff
       delete source.dataset.continuePlaying
@@ -104,6 +116,7 @@ export function carryPicture(tab: string, assetId: string) {
       return
     }
     entered = true
+    if (document.querySelector('[data-no-picture]')) return close()
     if ((tab === 'opticals' || tab === 'sync') && !document.querySelector('[data-cut-view="' + tab + '"][aria-current="page"]')) return
     const video = visibleVideo(target)
     if (!video) return
@@ -120,7 +133,7 @@ export function carryPicture(tab: string, assetId: string) {
     }
     if (video.error || (still && !video.paused)) return close()
     if (!captured) return close()
-    const dest = (live ? video.closest('[data-stage]') : video)?.getBoundingClientRect()
+    const dest = (live ? video.closest('[data-stage], [data-review-stage]') : video)?.getBoundingClientRect()
     if (!dest?.width || !dest.height) return
     if (still && !still.isConnected) document.body.appendChild(still)
     if (still && started < 0) {
@@ -140,7 +153,10 @@ export function carryPicture(tab: string, assetId: string) {
     place(layer,new DOMRect(mix(box.left,dest.left),mix(box.top,dest.top),mix(box.width,dest.width),mix(box.height,dest.height)),live)
     if (mask.isConnected) place(mask,dest,false)
     if (t < 1) return
-    if (!still) return close()
+    if (!still) {
+      if (transferring && transferredUrl(video)) return
+      return close()
+    }
     mask.remove()
     ready = !video.seeking && video.readyState >= 2 && stable >= 2 ? ready+1 : 0
     if (ready < 3) return

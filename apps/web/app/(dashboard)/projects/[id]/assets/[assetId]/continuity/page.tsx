@@ -198,7 +198,9 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
             <CutBadge projectId={projectId} assetId={assetId} name={asset?.name} href={viewer} from={base} />
             {cutHistory}
           </div>
-          <ContinuitySheet projectId={projectId} assetId={assetId} canEdit={canEdit} />
+          <ContinuitySheet projectId={projectId} assetId={assetId} canEdit={canEdit}
+            requestedVersion={search.get('sheetVersion')} requestedNumber={Number(search.get('number'))}
+            history={history} />
         </div>
       </div>
     )

@@ -32,6 +32,7 @@ const iso = (d: string) => `2026-12-${d}T10:00:00Z`
 
 export interface WorldOptions {
   /** The newest upload (v4) is still processing. */
+  withPeer?: boolean
   v4Processing?: boolean
   /** The version set as current, if not the newest ready one. */
   pinned?: 'v3' | null
@@ -239,6 +240,8 @@ function answer(w: World, method: string, path: string, q: URLSearchParams): unk
     if (path.endsWith('/presence') || path.includes('/views') || path.includes('/seen')) return {}
     return undefined
   }
+  const alternate = {...w.versions[0], id:'peer-v1', asset_id:'alternate'}
+  const peer = {...w.asset, name:'Alternate cut.mov', id:'alternate', latest_version:alternate}
   switch (path) {
     case '/setup/status': return { needs_setup: false }
     case '/auth/me': return w.user
@@ -247,7 +250,16 @@ function answer(w: World, method: string, path: string, q: URLSearchParams): unk
     case `/projects/${P}/members`:
       return w.people.map((p, i) => ({ id: `m${i}`, project_id: P, user_id: p.id, role: i === 0 ? 'owner' : 'editor', invited_by: null, invited_at: null, deleted_at: null, user: { id: p.id, name: p.name, email: `${p.name.split(' ')[0].toLowerCase()}@northernlights.film`, avatar_url: null, avatar_color: null } }))
     case `/projects/${P}/folder-tree`: return []
-    case `/projects/${P}/assets`: return [w.asset]
+    case `/projects/${P}/assets`: return w.opts.withPeer ? [w.asset,peer] : [w.asset]
+    case '/assets/alternate': return peer
+    case '/assets/alternate/versions': return [alternate]
+    case '/assets/alternate/comments': return []
+    case '/assets/alternate/stream': return {url:CLIP, version_id:alternate.id}
+    case `/assets/${A}/cut-diff`: return {
+      from:{...w.cuts[1],fps:FPS,start_frame:START,frame_offset:0},
+      to:{...w.cuts[0],fps:FPS,start_frame:START,frame_offset:0},
+      counts:{unchanged:1},missing:[],changes:[],sync:[[START,START+240,START]]
+    }
     case `/projects/${P}/edit-history`: return w.cuts
     case `/projects/${P}/screenplays`: return []
     case `/assets/${A}`: return w.asset

@@ -32,6 +32,7 @@ import { ShareDialog } from '@/components/review/share-dialog'
 import { SendMomentButton } from '@/components/chat/send-moment'
 import { ThumbnailMenu, withThumbnailChoice } from '@/components/review/thumbnail-menu'
 import { videoPoster, type PosterAfterChange } from '@/lib/video-poster'
+import { ProjectVideo } from '@/components/review/compare/project-video'
 import { CompareOverlay } from '@/components/review/compare/compare-overlay'
 import { useReviewStore } from '@/stores/review-store'
 import { useAuthStore } from '@/stores/auth-store'
@@ -381,6 +382,9 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
   // page of this app (a path), never another site.
   const fromParam = searchParams.get('from')
   const backFrom = fromParam && fromParam.startsWith('/') && !fromParam.startsWith('//') ? fromParam : null
+  const [choosing, setChoosing] = useState(false)
+  const peer = searchParams.get('peer')
+  const canPick = asset?.asset_type === 'video' && currentVersion?.processing_status === 'ready'
   const compareOpen = Boolean(searchParams.get('compare'))
   // Opened from this page, Compare is a page of its own in the history (fork),
   // so Back (a two-finger swipe in the Mac app) closes it. It used to take the
@@ -393,7 +397,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
       return
     }
     const p = new URLSearchParams(searchParams.toString())
-    p.delete('compare'); p.delete('right'); p.delete('mode'); p.delete('offA'); p.delete('offB'); p.delete('offFor')
+    p.delete('peer'); p.delete('compare'); p.delete('right'); p.delete('mode'); p.delete('offA'); p.delete('offB'); p.delete('offFor')
     router.replace(`${pathname}?${p.toString()}`, { scroll: false })
   }, [router, pathname, searchParams])
 
@@ -491,14 +495,20 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
   // Compare, from the bar or from More (fork): the version before the one
   // shown, against it.
   const openCompare = () => {
+    if (compareOpen && canPick) { setChoosing(true); return }
     const readyVersions = versions
       .filter((v) => v.processing_status === 'ready')
       .sort((a, b) => a.version_number - b.version_number)
     const cur = currentVersion ?? readyVersions[readyVersions.length - 1]
+    if (!cur) return
     const prev = [...readyVersions].reverse().find((v) => v.version_number < cur.version_number)
       ?? readyVersions.find((v) => v.id !== cur.id)
-    if (!prev) return
+    if (!prev) {
+      if (canPick) setChoosing(true)
+      return
+    }
     const p = new URLSearchParams(searchParams.toString())
+    p.delete('peer')
     p.set('compare', prev.id)
     p.set('right', cur.id)
     openedCompare.current = true
@@ -1137,6 +1147,24 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
       className="absolute inset-0 flex flex-col overflow-hidden"
       style={cornerClear ? ({ '--ff-corner-w': `${cornerClear}px` } as CSSProperties) : undefined}
     >
+      {choosing && canPick && currentVersion && (
+        <ProjectVideo asset={asset} right={currentVersion} tree={folderTree} onClose={() => setChoosing(false)}
+          choose={(other, version) => {
+            const p = new URLSearchParams(searchParams.toString())
+            if (other === asset.id) p.delete('peer')
+            else p.set('peer', other)
+            for (const key of ['offA','offB','offFor']) p.delete(key)
+            p.set('compare', version)
+            p.set('right', currentVersion.id)
+            setChoosing(false)
+            const href = pathname + '?' + p.toString()
+            if (compareOpen) router.replace(href, {scroll:false})
+            else {
+              openedCompare.current = true
+              router.push(href, {scroll:false})
+            }
+          }} />
+      )}
       {reviewTools && toolCtx?.assetType === 'video' && !compareOpen && (
         <ToolTabs projectId={projectId} assetId={asset.id} review={reviewTools} />
       )}
@@ -1277,7 +1305,7 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
           />
           {verdictControls}
           {reviewTools && (toolCtx?.assetType !== 'video' || compareOpen) && <ToolsMenu tools={reviewTools} />}
-          {asset && canCompare(asset.asset_type, versions) && (
+          {asset && (canPick || canCompare(asset.asset_type, versions)) && (
             // Quiet, no outline (fork); into More when the bar is narrow.
             <button
               onClick={openCompare}
@@ -1291,7 +1319,7 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
           {(asset.asset_type === 'video' || asset.asset_type === 'audio') && <SendMomentButton assetId={asset.id} projectId={projectId} />}
           {/* More (fork): what the bar has no room for. Only when there is
               something to put in it: today, Compare on a narrow window. */}
-          {asset && canCompare(asset.asset_type, versions) && (
+          {asset && (canPick || canCompare(asset.asset_type, versions)) && (
             <DropdownMenu.Root>
               <DropdownMenu.Trigger asChild>
                 <button
@@ -1335,8 +1363,8 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
       </div>
 
       {/* ─── Main content: viewer + sidebar ────────────────────────────── */}
-      {compareOpen && asset && currentVersion && canCompare(asset.asset_type, versions) ? (
-        <CompareOverlay asset={asset} versions={versions} rightVersion={currentVersion} onClose={closeCompare} canComment={canComment} canModerate={canModerate} />
+      {compareOpen && asset && currentVersion && ((canPick && peer) || canCompare(asset.asset_type, versions)) ? (
+        <CompareOverlay peerId={peer} chooseVideo={() => setChoosing(true)} asset={asset} versions={versions} rightVersion={currentVersion} onClose={closeCompare} canComment={canComment} canModerate={canModerate} />
       ) : (
       <>
       {/* pb-14 (3.5rem = PEEK_PX) reserves the sheet's peek band so the

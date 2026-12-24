@@ -98,6 +98,12 @@ export function ToolTabs({ projectId, assetId, review }: { projectId: string; as
   React.useLayoutEffect(() => {
     try { setKeep(localStorage.getItem(playAcrossKey) !== 'off') } catch { setKeep(false) }
   }, [here])
+  const setup = React.useRef<HTMLDialogElement>(null)
+  const [notice, setNotice] = React.useState({name:'', reason:''})
+  const explain = (name:string, reason:string) => {
+    setNotice({name,reason})
+    setup.current?.showModal()
+  }
   const strip = React.useRef<HTMLElement>(null)
   React.useLayoutEffect(() => {
     const nav = strip.current
@@ -140,6 +146,11 @@ export function ToolTabs({ projectId, assetId, review }: { projectId: string; as
     go.current = (i) => {
       const t = TOOL_TABS[i]
       const href = t ? hrefOf(t) : null
+      if (!href && t) {
+        const target = targetOf(t)
+        if ('disabled' in target) explain(t.label, target.disabled)
+        return
+      }
       if (!href) return
       if (!review && t && t.seg !== here) carryPicture(t.seg, assetId)
       if (review && t) review.open(TAB_TOOL[t.seg])
@@ -168,9 +179,23 @@ export function ToolTabs({ projectId, assetId, review }: { projectId: string; as
       onClickCapture={e => {
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return
         const tab = (e.target as Element).closest<HTMLElement>('button[data-tab],a[data-tab]')?.dataset.tab
+        if ((e.target as Element).closest('[data-setup]')) return
         if (!review && tab && tab !== active) carryPicture(tab, assetId)
       }}
       className="flex shrink-0 items-center overflow-x-auto border-b border-border bg-bg-primary px-2 sm:px-3 [scrollbar-width:thin] print:hidden">
+      <dialog ref={setup} aria-label="Tool setup" onKeyDown={e=>e.stopPropagation()}
+        className="fixed m-auto max-w-[90vw] rounded-xl border border-border bg-bg-secondary p-5 text-sm text-text-primary shadow-xl backdrop:bg-black/60">
+        <h2 className="font-medium">{notice.name}</h2>
+        <p className="mt-2 text-text-secondary">{notice.reason}</p>
+        <p className="mt-1 max-w-sm text-text-secondary">{notice.reason.includes('AAF')
+          ? 'A project editor can import the matching AAF from Cut List. Check the video version before importing.'
+          : 'Choose the supported version in Review to open this tool.'}</p>
+        <div className="mt-4 flex justify-end gap-4">
+          {notice.reason.includes('AAF') && <Link className="text-accent" onClick={()=>setup.current?.close()}
+            href={`/projects/${projectId}/assets/${assetId}/sync`}>Open current Cut List</Link>}
+          <button type="button" onClick={()=>setup.current?.close()}>Close</button>
+        </div>
+      </dialog>
       {review ? (
         <span data-tab="review" aria-current="page" className={tabClass('review')}>Review</span>
       ) : (
@@ -190,11 +215,14 @@ export function ToolTabs({ projectId, assetId, review }: { projectId: string; as
           className: tabClass(t.seg),
           title: label + ' (⌥' + (TOOL_TABS.indexOf(t) + 1) + ')',
         }
+        if ('disabled' in target && target.disabled.startsWith('Checking')) return (
+          <span key={t.seg} {...attrs} role="link" aria-busy="true" title={target.disabled}>{label}</span>
+        )
         if ('disabled' in target) return (
-          <span key={t.seg} {...attrs} role="link" aria-disabled="true"
-            title={label + ' · ' + target.disabled} className={cn(attrs.className,'cursor-not-allowed opacity-40')}>
+          <button type="button" key={t.seg} {...attrs} data-setup="" aria-haspopup="dialog"
+            title={label + ' · ' + target.disabled} onClick={() => explain(label, target.disabled)}>
             {label}
-          </span>
+          </button>
         )
         if (t.seg === 'sync' && here === 'opticals') return (
           <span key={t.seg} {...attrs}>{label}</span>
@@ -206,10 +234,9 @@ export function ToolTabs({ projectId, assetId, review }: { projectId: string; as
         )
       })}
       <div className="ml-auto flex shrink-0 items-center gap-1 pl-2 text-xs text-text-tertiary">
-        {!review && <>
-          {page !== 'conform' && page !== 'changes' && (
+        {page !== 'conform' && (
             <button type="button" aria-pressed={keep}
-              title="Keep playing between trackers using the same video. Review and Picture Changes pause."
+              title="Keep playing the same video across workspaces. Turn off for separate Review and Picture Changes players."
               className={cn('rounded-md px-2 py-1 hover:bg-bg-hover', keep && 'bg-accent-muted text-accent')}
               onClick={() => {
                 try {
@@ -218,6 +245,7 @@ export function ToolTabs({ projectId, assetId, review }: { projectId: string; as
                 } catch { setKeep(false) }
               }}>Keep playing</button>
           )}
+        {!review && <>
           <PoweredByBadge className="mr-2 hidden xl:flex" />
           <Link href={`/projects/${projectId}`} className="rounded p-2 hover:bg-bg-hover" aria-label="Open project" title="Open project"><FolderOpen size={15} /></Link>
           <button type="button" className="rounded p-2 hover:bg-bg-hover" aria-label="Search project" title="Search project" onClick={() => window.dispatchEvent(new Event('ff:search-everywhere'))}><Search size={15} /></button>

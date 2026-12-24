@@ -175,7 +175,7 @@ test('full-width Review animates and shared trackers can keep playing', async ({
   await page.waitForFunction(() => (document.querySelector<HTMLVideoElement>('[data-review-media] video')?.readyState ?? 0) >= 2)
   await page.evaluate(() => {
     const observer = new MutationObserver(() => {
-      if (!document.querySelector('canvas[data-picture-handoff="moving"]')) return
+      if (!document.querySelector('[data-picture-handoff="moving"]')) return
       document.body.dataset.sawMove = 'yes'
       observer.disconnect()
     })
@@ -208,4 +208,62 @@ test('full-width Review animates and shared trackers can keep playing', async ({
   const zoom = page.locator('.ff-monitor .ff-playbar-zoom').first()
   await expect(zoom).toBeVisible()
   expect(await zoom.evaluate(el=>Math.abs(el.parentElement!.getBoundingClientRect().right-el.getBoundingClientRect().right))).toBeLessThan(24)
+})
+
+test('one playing decoder from Review through Cut List and Changes and back', async ({page}) => {
+  test.setTimeout(60000)
+  const w = makeWorld()
+  await serveApi(page,w)
+  await page.goto((process.env.WORKSPACE_PREFIX ?? '') + review('?version=v3'))
+  const main = '[data-review-media] video[data-workspace-key]'
+  await page.waitForFunction(s => (document.querySelector<HTMLVideoElement>(s)?.readyState ?? 0)>=2, main)
+  await page.locator(main).evaluate(async (v: HTMLVideoElement) => {
+    v.muted = true
+    v.playbackRate = 0.5
+    v.dataset.original = 'true'
+    await v.play()
+    v.addEventListener('pause',()=>{v.dataset.halted='true'})
+    v.addEventListener('emptied',()=>{v.dataset.halted='true'})
+  })
+  for (const [tool, target] of [
+    ['sync','[data-workspace-slot] video[data-workspace-key]'],
+    ['changes','[data-twin="current"] video'],
+    ['review',main],
+  ]) {
+    await page.locator('[data-tab="'+tool+'"]').click()
+    const v = page.locator(target)
+    await expect(v).toHaveAttribute('data-original','true')
+    await expect(page.locator('[data-picture-handoff]')).toHaveCount(0)
+    const t = await v.evaluate((v:HTMLVideoElement)=>v.currentTime)
+    await expect.poll(()=>v.evaluate((v:HTMLVideoElement)=>v.currentTime)).toBeGreaterThan(t)
+    await expect(v).not.toHaveAttribute('data-halted','true')
+    expect(await v.evaluate((v:HTMLVideoElement)=>v.muted)).toBe(true)
+  }
+})
+
+test('compare another file, restore it on reload and keep Review on the right asset',async ({page})=>{
+  const w = makeWorld({withPeer:true})
+  await serveApi(page,w)
+  await page.setViewportSize({width:1440,height:900})
+  await page.goto((process.env.WORKSPACE_PREFIX ?? '')+review('?version=v3'))
+  await page.getByTitle('Compare versions',{exact:true}).click()
+  await page.getByTitle('Compare another project video').click()
+  await page.getByRole('button',{name:'Alternate cut.mov'}).click()
+  await page.getByRole('button',{name:'Compare v1',exact:true}).click()
+  await expect(page).toHaveURL(/peer=alternate/)
+  await expect.poll(()=>w.requests.some(r=>r.includes('/assets/alternate/stream?version_id=peer-v1'))).toBe(true)
+  await page.reload()
+  await expect(page.getByTitle('Compare another project video')).toContainText('Alternate cut.mov')
+  await page.getByRole('button',{name:'Close compare'}).click()
+  await expect(page).not.toHaveURL(/peer=/)
+  await expect(page.locator('[data-review-media]')).toHaveAttribute('data-picture-version','v3')
+})
+
+test('unmatched version opens Continuity setup without another version’s rows',async ({page})=>{
+  await serveApi(page,makeWorld())
+  await page.goto((process.env.WORKSPACE_PREFIX ?? '')+review('?version=v4'))
+  await page.locator('button[data-tab="continuity"]').click()
+  await expect(page.getByText(/no matching scene sheet/)).toBeVisible()
+  await expect(page.getByText('Propose rows',{exact:true})).toHaveCount(0)
+  await expect(page.locator('[data-picture-handoff]')).toHaveCount(0)
 })

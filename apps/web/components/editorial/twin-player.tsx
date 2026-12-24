@@ -12,13 +12,14 @@ import { timecode } from '@/lib/cue-sheet'
 import { usePlayheadMemory } from '@/hooks/use-playhead-memory'
 import { playheadKey, rememberedSeconds } from '@/lib/playhead'
 import { streamPath, useAssetStream, useStreamRecovery } from '@/hooks/use-asset-stream'
+import { WorkspaceVideo } from './workspace-video'
 import { useVideoPlayer } from '@/hooks/use-video-player'
 import { HoverFrame } from '@/components/editorial/hover-frame'
 import { cn } from '@/lib/utils'
 import { useClipInfo } from '@/lib/clip-info'
 import { useToolKeys } from '@/hooks/use-tool-keys'
 import { seekSmooth } from '@/lib/play-heads'
-import { newToOld, oldToNew, type Sync } from '@/lib/gang'
+import { newToOldExact, newToOld, oldToNew, type Sync } from '@/lib/gang'
 
 export interface TwinSide {
   assetId: string
@@ -131,6 +132,7 @@ const Pane = React.forwardRef<
       }
     }, [videoRef, side.remember, side.versionId, side.src])
     usePlayheadMemory(videoRef, placeKey, side.fps || 24, src)
+    const muteReady = React.useRef(false)
     const [now, setNow] = React.useState(0)
     const [dur, setDur] = React.useState(0)
     const [hover, setHover] = React.useState<{ t: number; pct: number } | null>(null)
@@ -170,6 +172,7 @@ const Pane = React.forwardRef<
       v.addEventListener('seeked', tick)
       v.addEventListener('loadedmetadata', meta)
       v.addEventListener('durationchange', meta)
+      if (v.readyState >= 1) { meta(); tick(); if (!v.paused) onPlay() }
       return () => {
         cancelAnimationFrame(raf)
         v.removeEventListener('play', onPlay)
@@ -196,7 +199,9 @@ const Pane = React.forwardRef<
     }
     const recAt = (t: number) => side.startFrame - side.frameOffset + Math.floor(t * side.fps + 1e-6)
     React.useEffect(() => {
-      if (videoRef.current) videoRef.current.muted = muted
+      const v = videoRef.current
+      if (v && !(v.dataset.inherited !== undefined && v.muted && !muted && !muteReady.current)) v.muted = muted
+      muteReady.current = true
     }, [videoRef, muted, src])
     const rec = side.startFrame - side.frameOffset + Math.round(now * side.fps)
     return (
@@ -208,8 +213,10 @@ const Pane = React.forwardRef<
           className="relative mx-auto aspect-video max-h-[34vh] w-full bg-black"
           style={stageHeight ? { maxHeight: stageHeight, height: stageHeight } : undefined}
         >
-          <video ref={videoRef}
-            playsInline onClick={onClick} className="h-full w-full cursor-pointer object-contain" />
+          {side.remember && side.src === undefined && side.versionId ? (
+            <WorkspaceVideo videoRef={videoRef} mediaKey={side.assetId + '/' + side.versionId}
+              onClick={onClick} className="h-full w-full cursor-pointer object-contain" />
+          ) : <video ref={videoRef} playsInline onClick={onClick} className="h-full w-full cursor-pointer object-contain" />}
           {/* Which side you're hearing (fork). */}
           <button
             type="button"
@@ -367,6 +374,46 @@ export const TwinPlayer = React.forwardRef<
   // The new cut speaks; the old one is quiet until asked.
   const [muteA, setMuteA] = React.useState(true)
   const [muteB, setMuteB] = React.useState(false)
+  const [awaitingMatch, setAwaitingMatch] = React.useState(false)
+  // Only join a transfer that was already playing. Sample the new picture
+  // when the earlier cut is ready, not when its playlist was requested.
+  React.useEffect(() => {
+    const current = b.current?.video()
+    const previous = a.current?.video()
+    if (!current || !previous || current.dataset.inherited === undefined) return
+    setMuteB(current.muted)
+    if (current.paused) return
+    setPlaying(true)
+    const join = () => {
+      if (current.paused || !previous.paused) return
+      const frame = to.startFrame - to.frameOffset + Math.floor(current.currentTime * (to.fps || 24))
+      const mapped = newToOldExact(gang ?? undefined, frame)
+      if (gang?.length && mapped === null) {
+        setAwaitingMatch(true)
+        current.addEventListener('timeupdate', join)
+        return
+      }
+      current.removeEventListener('timeupdate', join)
+      setAwaitingMatch(false)
+      if (mapped !== null) previous.currentTime = Math.max(0, (mapped - from.startFrame + from.frameOffset + 0.5) / (from.fps || 24))
+      previous.playbackRate = current.playbackRate
+      void previous.play().catch(() => {})
+    }
+    const cancel = () => {
+      previous.removeEventListener('canplay', join)
+      current.removeEventListener('timeupdate', join)
+      setAwaitingMatch(false)
+    }
+    if (previous.readyState >= 3) join()
+    else previous.addEventListener('canplay', join, {once:true})
+    current.addEventListener('pause', cancel, {once:true})
+    current.addEventListener('seeking', cancel, {once:true})
+    return () => {
+      cancel()
+      current.removeEventListener('pause', cancel)
+      current.removeEventListener('seeking', cancel)
+    }
+  }, [from.versionId, from.fps, from.frameOffset, from.startFrame, to.versionId, to.fps, to.frameOffset, to.startFrame, gang])
   // Sound from one side at a time; its own button again silences it.
   const hear = (side: 'a' | 'b') => {
     const on = side === 'a' ? muteA : muteB
@@ -570,6 +617,7 @@ export const TwinPlayer = React.forwardRef<
           {playing ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
           {playing ? 'Pause both' : 'Play both'}
         </button>
+        {awaitingMatch && <span role="status">Earlier cut held until the next match</span>}
         {/* Loop the change (or the marked stretch), and play the old cut then
             the new, each with its own sound (fork). */}
         <button

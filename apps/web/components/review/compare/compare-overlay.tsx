@@ -1,5 +1,7 @@
 'use client'
 
+import useSWR from 'swr'
+import { api } from '@/lib/api'
 import * as React from 'react'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { Columns2, FlipHorizontal2, MessageSquare, Volume2, VolumeX, X } from 'lucide-react'
@@ -23,6 +25,8 @@ import { CommentInput } from '@/components/review/comment-input'
 import type { AssetResponse, AssetVersion } from '@/types'
 
 interface CompareOverlayProps {
+  peerId?: string | null
+  chooseVideo?: () => void
   asset: AssetResponse
   versions: AssetVersion[]
   rightVersion: AssetVersion
@@ -34,6 +38,7 @@ interface CompareOverlayProps {
 }
 
 interface CompareCommentPanelProps {
+  exportAsset?: AssetResponse
   assetId: string
   versionId: string
   side: 'a' | 'b'
@@ -50,7 +55,7 @@ interface CompareCommentPanelProps {
 // the composer, but its rAF clock must not reconcile the whole comment tree.
 // Only pane configuration changes and actual comment updates enter.
 const CompareCommentPanel = React.memo(function CompareCommentPanel({
-  assetId, versionId, side, currentUserId, canModerate, offset,
+  exportAsset, assetId, versionId, side, currentUserId, canModerate, offset,
   seekTo, pause, showAnnotation,
 }: CompareCommentPanelProps) {
   const comments = useComments(assetId, versionId)
@@ -72,6 +77,7 @@ const CompareCommentPanel = React.memo(function CompareCommentPanel({
         if (shouldPause) pause()
       }}
       onShowAnnotation={(drawing) => showAnnotation(side, drawing)}
+      exportAsset={exportAsset}
       exportVersionId={versionId}
     />
   )
@@ -84,7 +90,30 @@ function mediaOf(v: AssetVersion | null | undefined): { fps?: number | null; dur
 }
 
 /** Fullscreen two-version compare. Chrome: select A, (image mode toggle), select B, close. */
-export function CompareOverlay({ asset, versions, rightVersion, onClose, canComment = true, canModerate = false }: CompareOverlayProps) {
+export function CompareOverlay(props: CompareOverlayProps) {
+  const id = props.peerId
+  const version = useSearchParams().get('compare')
+  const eligible = !!id && /^[a-zA-Z0-9_-]+$/.test(id) && props.asset.asset_type === 'video'
+  const file = useSWR<AssetResponse>(eligible ? '/assets/' + id : null, (k: string) => api.get<AssetResponse>(k))
+  const peer = file.data
+  const valid = peer && peer.id === id && peer.asset_type === 'video' && !peer.deleted_at &&
+    peer.project_id === props.asset.project_id
+  const list = useSWR<AssetVersion[]>(valid ? '/assets/' + id + '/versions' : null, (k: string) => api.get<AssetVersion[]>(k))
+  if (!id) return <Pair {...props} />
+  const options = list.data?.filter(v=>v.asset_id === id && !v.deleted_at && v.processing_status === 'ready')
+  if (valid && peer && options?.some(v=>v.id === version) && !file.error && !list.error) {
+    return <Pair key={id} {...props} peer={peer} options={options} />
+  }
+  const waiting = eligible && (file.isLoading || (valid && list.isLoading))
+  return <div className="fixed inset-0 z-50 flex items-center justify-center gap-4 bg-bg-primary text-sm">
+    {waiting ? 'Opening comparison…' : 'This video or version is unavailable.'}
+    {!waiting && <button className="text-accent" onClick={props.chooseVideo}>Choose video</button>}
+    <button onClick={props.onClose}>Close compare</button>
+  </div>
+}
+
+function Pair({ asset, versions, rightVersion, onClose, canComment = true, canModerate = false, chooseVideo, peer, options }: CompareOverlayProps & {peer?: AssetResponse; options?: AssetVersion[]}) {
+  const leftAsset = peer ?? asset
   const router = useRouter()
   const pathname = usePathname()
   const searchParams = useSearchParams()
@@ -125,7 +154,7 @@ export function CompareOverlay({ asset, versions, rightVersion, onClose, canComm
   // store's current version; ?right= names it so a reload restores it (#299).
   const compareParam = searchParams.get('compare')
   const leftFor = (r: AssetVersion) =>
-    ready.find((v) => v.id === compareParam) ??
+    (options ?? ready).find((v) => v.id === compareParam) ??
     [...ready].reverse().find((v) => v.version_number < r.version_number) ??
     ready.find((v) => v.id !== r.id) ?? null
   const left = leftFor(rightVersion)
@@ -189,7 +218,7 @@ export function CompareOverlay({ asset, versions, rightVersion, onClose, canComm
   }, [rightParam, urlRight, right.id, writeParams, setCurrentVersion])
 
   // Streams
-  const { url: urlA, error: errA } = useStreamUrl(asset.id, left?.id ?? null)
+  const { url: urlA, error: errA } = useStreamUrl(leftAsset.id, left?.id ?? null)
   const { url: urlB, error: errB } = useStreamUrl(asset.id, right.id)
 
   // Timings — ONE source shared by the transport, scrubber, localTime and markers.
@@ -250,7 +279,7 @@ export function CompareOverlay({ asset, versions, rightVersion, onClose, canComm
   }, [isVideo, urlA, urlB, videoRefA, videoRefB])
 
   // Per-side comments
-  const sideA = useComments(asset.id, left?.id ?? null)
+  const sideA = useComments(leftAsset.id, left?.id ?? null)
   const sideB = useComments(asset.id, right.id)
   const [panelAOpen, setPanelAOpen] = React.useState(false)
   const [panelBOpen, setPanelBOpen] = React.useState(true)
@@ -450,10 +479,14 @@ export function CompareOverlay({ asset, versions, rightVersion, onClose, canComm
     <div className="fixed inset-0 z-50 flex flex-col bg-bg-primary">
       {/* Top bar — minimalist chrome only */}
       <div className="flex items-center gap-3 border-b border-border px-4 py-2">
-        <div className="shrink-0">
+        <div className="flex min-w-0 items-center gap-2">
+          {isVideo && chooseVideo && <button type="button" title="Compare another project video" onClick={chooseVideo}
+            className="max-w-[18vw] truncate rounded-md bg-bg-secondary px-2 py-1 text-xs text-text-secondary hover:text-text-primary">
+            {peer ? peer.name : 'Other video'} ▾
+          </button>}
           <CompareVersionSelect
             testId="compare-select-a"
-            versions={versions}
+            versions={options ?? versions}
             value={left.id}
             excludeId={right.id}
             accentClass="text-sky-400"
@@ -503,7 +536,8 @@ export function CompareOverlay({ asset, versions, rightVersion, onClose, canComm
           {panelAOpen && (
             <div className="flex h-full flex-col">
               <CompareCommentPanel
-                assetId={asset.id}
+                exportAsset={leftAsset}
+                assetId={leftAsset.id}
                 versionId={left.id}
                 side="a"
                 currentUserId={user?.id}
@@ -515,7 +549,7 @@ export function CompareOverlay({ asset, versions, rightVersion, onClose, canComm
               />
               {canComment && (
               <CommentInput
-                assetId={asset.id}
+                assetId={leftAsset.id}
                 projectId={asset.project_id}
                 assetType={asset.asset_type}
                 playheadTimeOverride={isVideo ? localTime(transport.t, timingA) : undefined}
