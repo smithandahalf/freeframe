@@ -42,9 +42,11 @@ export interface Cut {
 export interface TwinHost {
   cut: (w: Which) => Cut | null
   muted: (w: Which) => boolean
-  /** Take a still of what's on this player's screen, `t` its time; put the
-   *  last one taken up over the player; and take it away. */
-  grab: (w: Which, t: number) => void
+  /** Take a still of what's on this player's screen, `t` its time, unless the
+   *  picture turns out to be from `before` or later: then false, and the one
+   *  taken before is kept. Put the last one taken up over the player; and take
+   *  it away. */
+  grab: (w: Which, t: number, before?: number) => boolean
   cover: (w: Which) => void
   uncover: (w: Which) => void
   changed: (s: TwinState) => void
@@ -166,6 +168,8 @@ export function makeTransport(host: TwinHost) {
   /** The record frame at a time, with how far into it. */
   const recAt = (c: Cut, t: number) => c.startFrame - c.frameOffset + t * c.fps + 1e-6
   const now = (c: Cut) => recAt(c, c.video.currentTime)
+  /** A record frame's start, s. */
+  const clockOf = (c: Cut, f: number) => (f - c.startFrame + c.frameOffset) / c.fps
   /** A record frame's middle, s, inside the film. */
   const middle = (c: Cut, f: number) => clamp(c, (f - c.startFrame + c.frameOffset + 0.5) / c.fps)
   const clamp = (c: Cut, t: number) => {
@@ -222,9 +226,12 @@ export function makeTransport(host: TwinHost) {
       // Heard of late: by now what's on screen may be the one after it.
       const late = mine.seen > 0 && (now(F) >= frame + 1 || performance.now() - (meta.expectedDisplayTime ?? Infinity) > 100 / F.fps)
       if (frame <= last && !late) {
-        host.grab(w, t)
-        grabbed = true
-        mine.seen++
+        // Its own time is asked: between being told of a frame and copying it,
+        // the player can have gone on to the next.
+        if (host.grab(w, t, clockOf(F, last + 1))) {
+          grabbed = true
+          mine.seen++
+        }
       }
       if (frame >= last - soon()) atEdge(F, w, performance.now())
       else requestFrame(F.video, drawn)

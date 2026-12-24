@@ -77,7 +77,7 @@ type PaneHandle = {
   video: () => HTMLVideoElement | null
   /** Take a still of the picture on screen (`t`: its time); put it up over the
    *  player; take it off. */
-  grab: (t: number) => void
+  grab: (t: number, before?: number) => boolean
   cover: () => void
   uncover: () => void
 }
@@ -131,16 +131,31 @@ const Pane = React.forwardRef<
     const showRef = React.useRef(() => {})
     React.useImperativeHandle(ref, () => ({
       video: () => videoRef.current,
-      grab: (t) => {
+      grab: (t, before) => {
         const v = videoRef.current
         const c = still.current
-        if (!v || !c || v.readyState < 2 || !v.videoWidth) return
+        if (!v || !c || v.readyState < 2 || !v.videoWidth) return false
+        // A VideoFrame knows its own time, where the browser has them.
+        let frame: VideoFrame | null = null
+        try {
+          if (before !== undefined && typeof VideoFrame === 'function') frame = new VideoFrame(v)
+        } catch {
+          frame = null
+        }
+        const own = frame ? frame.timestamp / 1e6 : null
+        // On this player's clock, and past the last one wanted.
+        if (frame && own !== null && Math.abs(own - t) < 0.25 && own > (before ?? 0) - 0.002) {
+          frame.close()
+          return false
+        }
         if (c.width !== v.videoWidth || c.height !== v.videoHeight) {
           c.width = v.videoWidth
           c.height = v.videoHeight
         }
-        c.getContext('2d')?.drawImage(v, 0, 0)
+        c.getContext('2d')?.drawImage(frame ?? v, 0, 0, c.width, c.height)
+        frame?.close()
         taken.current = t
+        return true
       },
       cover: () => {
         if (still.current) still.current.style.visibility = 'visible'
@@ -379,7 +394,7 @@ export const TwinPlayer = React.forwardRef<
         return video ? { video, startFrame: s.startFrame, frameOffset: s.frameOffset, fps: s.fps || 24, pictureFps: s.pictureFps } : null
       },
       muted: (w) => (w === 'old' ? sides.current.muteA : sides.current.muteB),
-      grab: (w, t) => pane(w)?.grab(t),
+      grab: (w, t, before) => pane(w)?.grab(t, before) ?? false,
       cover: (w) => pane(w)?.cover(),
       uncover: (w) => pane(w)?.uncover(),
       changed: setMoving,
