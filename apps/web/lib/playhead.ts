@@ -16,6 +16,7 @@
  */
 
 import * as React from 'react'
+import { frameAt, frameMiddle, rateOr } from '@/lib/frame-rate'
 
 export interface Playhead {
   frame: number
@@ -50,28 +51,13 @@ export function playheadKey(assetId: string | null | undefined, versionId: strin
   return assetId && versionId ? `${assetId}:${versionId}` : null
 }
 
-/** A frame rate as an exact fraction: the NTSC rates (23.976, 29.97,
- *  47.952, 59.94, 119.88) as n×1000/1001, whole rates over 1, anything else
- *  to the thousandth. */
+/** A frame rate as an exact fraction (lib/frame-rate). */
 export function rationalFps(fps: number): { num: number; den: number } {
-  for (const base of [24, 30, 48, 60, 120]) {
-    if (Math.abs(fps - (base * 1000) / 1001) < 0.005) return { num: base * 1000, den: 1001 }
-  }
-  if (Math.abs(fps - Math.round(fps)) < 0.001) return { num: Math.round(fps), den: 1 }
-  return { num: Math.round(fps * 1000), den: 1000 }
+  return rateOr(fps)
 }
 
-/** The frame a time is in (a hair under a boundary counts as it). */
-export function frameAt(seconds: number, fps: number): number {
-  const { num, den } = rationalFps(fps)
-  return Math.max(0, Math.floor((seconds * num) / den + 1e-6))
-}
-
-/** The middle of a frame, in seconds: where to seek to show it. */
-export function frameMiddle(frame: number, fps: number): number {
-  const { num, den } = rationalFps(fps)
-  return ((frame + 0.5) * den) / num
-}
+// The frame a time is in, and a frame's middle: lib/frame-rate's, exactly.
+export { frameAt, frameMiddle }
 
 export function readPlayhead(key: string | null): Playhead | null {
   if (!key) return null

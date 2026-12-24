@@ -26,6 +26,8 @@ import { firstFrame, ownPlayer } from '@/lib/first-frame'
 import { canFollowFrames, cancelFrame, requestFrame } from '@/lib/video-frames'
 import { RIDE, endsEarly, noteEnd, previewTime, rideIn, seekOncePaused, stopAhead } from '@/lib/quick-look-seek'
 import { zoomStyle, type ZoomOrigin } from '@/lib/zoom-origin'
+import { usePictureRate } from '@/lib/vfx'
+import { FALLBACK_FPS } from '@/lib/frame-rate'
 
 /** How long the first frame may take before it says so and offers to load again. */
 const GIVE_UP = 15_000
@@ -49,7 +51,7 @@ export function ShotPreview({
   onPrev,
   onNext,
   onClose,
-  fps = 24,
+  fps: fpsGiven = FALLBACK_FPS,
   origin = null,
   simple = false,
   pad = 0,
@@ -105,6 +107,13 @@ export function ShotPreview({
 }) {
   const own = useAssetStream(srcOverride ? null : streamPath(assetId, versionId))
   const master = srcOverride ?? own.url
+  // Two rates (fork): the picture's own, for its frames (steps, the shared
+  // playhead): 23.976 where the AAF says "24", 25 for a 25 fps copy; and the
+  // cut's frames per second of picture, as the page gives it (lib/record-
+  // clock), for record frames and their timecode. A clip given in its
+  // place (a link's) plays at the rate given with it.
+  const fps = usePictureRate(assetId || undefined, srcOverride ? null : versionId, fpsGiven)
+  const cutFps = fpsGiven || FALLBACK_FPS
   // One rung for the whole quick look, the best unless picked otherwise (fork).
   const [qualityPref, setQualityPref] = useQuickLookPref()
   const { src: picked, variants, opening: rungMaster } = useQuickLookSource(master, qualityPref)
@@ -130,7 +139,7 @@ export function ShotPreview({
     // Safari's own player opens the rung straight at the shot.
     openingMaster: rungMaster,
     // Ask hls.js for the shot's segment first. Native HLS still seeks on metadata.
-    startAt: () => Math.max(0, givenShot.start + offset / (fps || 24) - pad),
+    startAt: () => Math.max(0, givenShot.start + offset / cutFps - pad),
   })
   const { videoRef } = player
   useStreamRecovery(own, videoRef, player.error)
@@ -717,7 +726,8 @@ export function ShotPreview({
   const nowFrame = frameStartAt(time)
   const progress = Math.max(0, Math.min(1, (nowFrame - viewStart) / viewLength))
   // Which frame of the shot is on screen (0 = its first), for the overlay.
-  const rel = Math.round((time - shot.start) / f1)
+  // Record frames into the shot: counted at the cut's rate.
+  const rel = Math.round((time - shot.start) * cutFps)
   const shotFrames = givenShot.frames ?? Math.max(1, Math.round((givenShot.end - givenShot.start) / f1 + 0.5))
   const outside = rel < 0 || rel >= shotFrames
   const iconBtn = 'inline-flex h-9 w-9 items-center justify-center rounded-lg text-text-secondary outline-none hover:bg-white/10 hover:text-text-primary focus-visible:outline-none disabled:opacity-30'
@@ -753,7 +763,7 @@ export function ShotPreview({
             <div ref={coverRef} aria-hidden className="pointer-events-none absolute inset-0 bg-black" style={{ opacity: 0 }} />
             {overlay && (
               <div className="pointer-events-none absolute left-3 top-3 rounded-md bg-black/65 px-2 py-1 font-mono text-[13px] leading-tight text-white">
-                {recordIn !== undefined && <div>{timecode(recordIn + rel, Math.round(fps || 24))}</div>}
+                {recordIn !== undefined && <div>{timecode(recordIn + rel, Math.round(cutFps))}</div>}
                 {!simple && <div className={cn('text-[11px]', outside ? 'text-amber-300' : 'text-white/70')}>
                   {rel < 0 ? `${-rel} before the shot` : rel >= shotFrames ? `${rel - shotFrames + 1} after the shot` : `frame ${rel + 1} / ${shotFrames}`}
                 </div>}
@@ -797,7 +807,7 @@ export function ShotPreview({
               time={hover?.t ?? null}
               pct={hover?.pct ?? 0}
               fps={fps}
-              label={hover && recordIn !== undefined ? timecode(recordIn + Math.round((hover.t - shot.start) / f1), Math.round(fps || 24)) : undefined}
+              label={hover && recordIn !== undefined ? timecode(recordIn + Math.round((hover.t - shot.start) * cutFps), Math.round(cutFps)) : undefined}
             />
             {extraFrames > 0 && (
               <>
