@@ -158,39 +158,51 @@ async function state(page: Page): Promise<State> {
   )
 }
 
-for (const how of ['stepped from 0', 'sought to 46, then stepped'] as const) {
-  test(`boundary: ${how}`, async ({ page, browserName }) => {
-    test.setTimeout(900_000)
+for (const soon of [true, false]) {
+  test(`lost: a step ${soon ? 'right after' : 'well after'} a seek`, async ({ page, browserName }) => {
+    test.setTimeout(1_500_000)
     const c = CASES.find((x) => x.rate === '24')!
     await page.addInitScript(() => {
       sessionStorage.clear()
       const log: string[] = []
       ;(window as unknown as { __log: string[] }).__log = log
-      for (const e of ['seeking', 'seeked', 'waiting']) {
-        document.addEventListener(e, (ev) => { const v = ev.target as HTMLVideoElement; log.push(`${e}@${(v.currentTime * 24).toFixed(2)}/${Math.round(performance.now())}`) }, true)
+      const say = (m: string) => log.push(`${Math.round(performance.now())} ${m}`)
+      const d = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'currentTime')!
+      Object.defineProperty(HTMLMediaElement.prototype, 'currentTime', {
+        configurable: true,
+        get: d.get,
+        set(this: HTMLMediaElement, t: number) {
+          const was = d.get!.call(this)
+          const seeking = this.seeking
+          d.set!.call(this, t)
+          say(`SET ${(t * 24).toFixed(2)} was ${(was * 24).toFixed(2)} seeking ${seeking} reads ${(d.get!.call(this) * 24).toFixed(2)}`)
+        },
+      })
+      window.addEventListener('keydown', (e) => say(`KEY ${e.code} focus ${document.activeElement?.tagName} prevented ${e.defaultPrevented}`), true)
+      for (const e of ['seeking', 'seeked', 'loadedmetadata', 'canplay', 'durationchange', 'emptied']) {
+        document.addEventListener(e, (ev) => say(`${e}@${((ev.target as HTMLVideoElement).currentTime * 24).toFixed(2)}`), true)
       }
     })
     const bad: string[] = []
-    const runs = how === 'stepped from 0' ? 24 : 40
+    const runs = 60
+    let steps = 0
     for (let i = 0; i < runs; i++) {
       await open(page, c)
       await page.mouse.click(4, 4)
-      if (how !== 'stepped from 0') await page.evaluate((t) => (window as unknown as { __seekTo: (t: number) => void }).__seekTo(t), mid(c, 46))
-      else await at(page, c, 0)
-      if (how !== 'stepped from 0') await expect.poll(() => video(page).evaluate((v: HTMLVideoElement) => Math.floor(v.currentTime * 24 + 1e-6))).toBe(46)
-      await press(page, 'Period', how === 'stepped from 0' ? 48 : 2)
-      const s = await state(page)
-      const ok = s.pic[s.pic.length - 1] === 48
-      if (!ok) bad.push(JSON.stringify(s))
-      // Does it stay, and does the next step put it right?
-      if (!ok) {
-        await page.waitForTimeout(3000)
-        const later = await state(page)
-        await press(page, 'Period', 1)
-        const next = await state(page)
-        bad.push(`   later ${JSON.stringify(later.pic)}; a step on: time ${next.time} pic ${JSON.stringify(next.pic)}`)
+      await page.evaluate((t) => (window as unknown as { __seekTo: (t: number) => void }).__seekTo(t), mid(c, 46))
+      if (!soon) await at(page, c, 46)
+      let want = 46
+      for (let k = 0; k < 6; k++) {
+        await page.evaluate((w) => (window as unknown as { __log: string[] }).__log.push(`-- press for ${w}`), want + 1)
+        await page.keyboard.press('Period')
+        want++
+        steps++
+        if (!soon) await page.waitForTimeout(150)
       }
+      await page.waitForTimeout(600)
+      const got = await video(page).evaluate((v: HTMLVideoElement) => Math.floor(v.currentTime * 24 + 1e-6))
+      if (got !== want) bad.push(`run ${i}: at ${got}, wanted ${want}\n      ${(await page.evaluate(() => (window as unknown as { __log: string[] }).__log)).slice(-45).join('\n      ')}`)
     }
-    console.log(`BOUNDARY [${browserName}] ${how}: ${bad.filter((b) => b[0] === '{').length} of ${runs} wrong\n  ${bad.join('\n  ')}`)
+    console.log(`LOST [${browserName}] ${soon ? 'right after' : 'well after'}: ${bad.length} of ${runs} runs (${steps} steps)\n    ${bad.slice(0, 4).join('\n    ')}`)
   })
 }
