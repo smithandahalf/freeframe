@@ -303,13 +303,14 @@ export function ShotPreview({
     lastFrameRef.current = timeNow()
     const f = 1 / (fpsRef.current || 24)
     const target = Math.max(0, shotRef.current.start - padRef.current)
-    // Played again (R, Space, the loop; R again before it's there): what's on screen is a frame of this
-    // very shot, uncovered, and stays until its first one is there. Covered,
+    // Played again (R, Space, the loop; R again before it's there): what's on
+    // screen is a frame of this very shot, uncovered, and stays until its first
+    // one is there (also while seeking, when Chrome has it down as not ready). Covered,
     // every replay went black for a sixth of a second. Anything else (just
     // opened, another shot, a handle, a seek elsewhere) is covered.
     const t = v.currentTime
-    const inside = v.seeking ? keeping.current : t >= target - f / 2 && t < shotRef.current.end + padRef.current
-    keeping.current = !coveredSince.current && v.readyState >= 2 && inside
+    const inside = v.seeking ? keeping.current : v.readyState >= 2 && t >= target - f / 2 && t < shotRef.current.end + padRef.current
+    keeping.current = !coveredSince.current && inside
     if (!keeping.current) cover(true)
     const single = shotRef.current.end + padRef.current - target < f
     // Nothing on screen yet (just opened): no older picture to wait out.
