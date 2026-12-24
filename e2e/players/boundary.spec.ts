@@ -163,6 +163,7 @@ for (const how of ['stepped from 0', 'sought to 46, then stepped'] as const) {
     test.setTimeout(900_000)
     const c = CASES.find((x) => x.rate === '24')!
     await page.addInitScript(() => {
+      sessionStorage.clear()
       const log: string[] = []
       ;(window as unknown as { __log: string[] }).__log = log
       for (const e of ['seeking', 'seeked', 'waiting']) {
