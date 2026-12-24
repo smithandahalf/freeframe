@@ -66,9 +66,9 @@ test.afterAll(() => {
 })
 
 /** Watches from now until the picture has been still for `rest` ms. */
-async function watch(page: Page, rest: number, cap = 20_000): Promise<{ seen: Sample[]; worst: number; engine: string }> {
+async function watch(page: Page, rest: number, cap = 20_000, again = false): Promise<{ seen: Sample[]; worst: number; engine: string }> {
   return page.evaluate(
-    ({ rest, cap }) =>
+    ({ rest, cap, again }) =>
       new Promise<{ seen: Sample[]; worst: number; engine: string }>((resolve) => {
         const c = document.createElement('canvas')
         c.width = 384
@@ -83,7 +83,14 @@ async function watch(page: Page, rest: number, cap = 20_000): Promise<{ seen: Sa
           const v = document.querySelector<HTMLVideoElement>('[role="dialog"] video')
           const cover = v?.nextElementSibling as HTMLElement | null
           let n = -1
-          if (v && v.readyState >= 2 && Number(cover?.style.opacity || 0) < 0.5) {
+          const open = Number(cover?.style.opacity || 0) < 0.5
+          // Played again, Chrome isn't "ready" during the seek, with the picture
+          // before still up: nothing to read, and not black. Covered is.
+          if (again && v && open && v.readyState < 2) {
+            requestAnimationFrame(tick)
+            return
+          }
+          if (v && v.readyState >= 2 && open) {
             g.drawImage(v, 0, 0, 384, 64)
             const px = g.getImageData(0, 24, 384, 1).data
             n = 0
@@ -99,7 +106,7 @@ async function watch(page: Page, rest: number, cap = 20_000): Promise<{ seen: Sa
         }
         requestAnimationFrame(tick)
       }),
-    { rest, cap },
+    { rest, cap, again },
   )
 }
 
@@ -187,7 +194,7 @@ for (const key of ['24', '23976'] as const) {
     await open(page, key, a, z)
     await watch(page, 500)
     const press = async (keys: string[], gap: number) => {
-      const seeing = watch(page, 700)
+      const seeing = watch(page, 700, 20_000, true)
       for (const k of keys) {
         await page.keyboard.press(k)
         if (gap) await page.waitForTimeout(gap)
