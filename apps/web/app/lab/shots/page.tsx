@@ -91,6 +91,34 @@ interface Result {
   from: number
   to: number
   ok: boolean
+  /** What the player was doing, when the shot began on a later frame of its own. */
+  how?: string
+}
+
+/** What the player does from now on: its events and the frames it reports, in ms and frames. */
+function watchPlayer(v: HTMLVideoElement, fps: number, old: number) {
+  const buffered = () => [...Array(v.buffered.length).keys()].map((i) => `${(v.buffered.start(i) * fps).toFixed(1)}-${(v.buffered.end(i) * fps).toFixed(1)}`).join(',')
+  const t0 = performance.now()
+  const log = [`from ${old} at ${(v.currentTime * fps).toFixed(2)} ${v.videoWidth}px [${buffered()}]`]
+  const say = (x: string) => {
+    if (log.length < 24) log.push(`${Math.round(performance.now() - t0)} ${x}`)
+  }
+  const note = (e: Event) => say(`${e.type} ${(v.currentTime * fps).toFixed(3)}${e.type === 'seeked' ? ` [${buffered()}]` : ''}`)
+  const kinds = ['seeking', 'seeked', 'play', 'playing', 'pause', 'waiting', 'resize']
+  for (const k of kinds) v.addEventListener(k, note)
+  let on = true
+  const f = v as HTMLVideoElement & { requestVideoFrameCallback?: (cb: (n: number, m: { mediaTime: number }) => void) => number }
+  const frame = (_n: number, m: { mediaTime: number }) => {
+    if (!on) return
+    say(`frame ${(m.mediaTime * fps).toFixed(2)}`)
+    f.requestVideoFrameCallback?.(frame)
+  }
+  f.requestVideoFrameCallback?.(frame)
+  return () => {
+    on = false
+    for (const k of kinds) v.removeEventListener(k, note)
+    return log.join('; ')
+  }
 }
 
 /** What was seen, held against the shot. `old`: on screen before the click. */
@@ -289,9 +317,13 @@ function Lab() {
         w.seen.length = 0
         const t0 = Math.round(performance.now())
         const seek = (t: number) => player.current?.seek(t)
+        const told = watchPlayer(v, fps, old)
         if (how === 'rapid') {
           // Two other shots first, one after another; the last is the one asked for.
-          for (const k of [i + 7, i + 13]) {
+          // Neither with frames of its own in this one: its pictures would be
+          // taken for this shot's (47-72 after 48-48 read as starting late).
+          for (let k of [i + 7, i + 13]) {
+            while (shotAt(k, seg).a < b + 1 && shotAt(k, seg).b > a - 1) k++
             const s = shotAt(k, seg)
             playSection(v, seek, secs(s.a), secs(s.b), fps)
             await wait(70)
@@ -302,6 +334,8 @@ function Lab() {
         else playSection(v, seek, secs(a), secs(b), fps)
         await wait(900 + (played ? secs(b - a) * 1000 : 0))
         w.stop()
+        const doing = told()
+        const pictures = w.seen.slice(0, 8).map((x) => `${x.n}@${x.at - t0}`).join(',')
         let was = old
         if (how === 'rapid') {
           // Pictures of the shots clicked before may still be arriving.
@@ -309,7 +343,9 @@ function Lab() {
           if (begun > 0) w.seen.splice(0, begun)
           was = -1
         }
-        results.push(judge(w.seen, was, a, b, t0, played, between))
+        const res = judge(w.seen, was, a, b, t0, played, between)
+        if (!res.ok) res.how = `shot ${i}, ${i % 3 !== 2 ? 'just opened' : 'used'}; pictures ${pictures}; ${doing}`
+        results.push(res)
       }
     } finally {
       if (muted === null) localStorage.removeItem('ff:vfx-preview-muted')
@@ -318,10 +354,16 @@ function Lab() {
     const firsts = results.map((x) => x.first).filter((x) => x >= 0).sort((x, y) => x - y)
     const bad = results.filter((x) => !x.ok)
     const line = `${how} ${rate} ${engine} (${used}): ${results.length} shots, flash ${results.filter((x) => x.flashes.length).length}, black ${results.filter((x) => x.black).length}, black at the start ${results.filter((x) => x.blackFirst).length}, not right ${bad.length}, first picture ${firsts[firsts.length >> 1] ?? -1} ms (worst ${firsts[firsts.length - 1] ?? -1}), ${Math.round((pace.n * 1000) / (pace.ms || 1))} refreshes/s (longest gap ${Math.round(pace.worst)} ms)`
-    const detail = bad.map((x) => `${x.shot}: ${x.from}>${x.to}${x.flashes.length ? ` flash ${x.flashes.map((y) => y.join('@')).join(',')}` : ''}${x.black ? ` black ${x.black}` : ''}${x.blackFirst ? ` black first ${x.blackFirst} ms` : ''}`).join(' | ')
+    const detail = bad.map((x) => `${x.shot}: ${x.from}>${x.to}${x.flashes.length ? ` flash ${x.flashes.map((y) => y.join('@')).join(',')}` : ''}${x.black ? ` black ${x.black}` : ''}${x.blackFirst ? ` black first ${x.blackFirst} ms` : ''}${x.how ? `\n    ${x.how}` : ''}`).join('\n  ')
     copyText.current.push(line + (detail ? `\n  ${detail}` : ''))
     setLog((l) => [...l, line, ...(detail ? [`  ${detail}`] : [])])
     setState('done')
+  }
+
+  // Only the ways a shot is begun in a player, three times over.
+  const starts = async () => {
+    for (let k = 0; k < 3; k++) for (const how of ['click', 'double-click', 'rapid'] as const) await run(how)
+    setState('all done')
   }
 
   const all = async () => {
@@ -355,6 +397,7 @@ function Lab() {
         {HOW.map((how) => (
           <button key={how} type="button" className={button} onClick={() => void run(how)}>{how}</button>
         ))}
+        <button type="button" className={button} onClick={() => void starts()}>Starts</button>
         <button type="button" className={button} onClick={copy}>Copy</button>
       </div>
       <p className="mt-2 font-mono text-xs text-white">{state}</p>
