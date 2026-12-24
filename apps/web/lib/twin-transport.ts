@@ -562,7 +562,6 @@ export function makeTransport(host: TwinHost) {
       j.learnt = true
       learn.start = Math.min(0.6, Math.max(0, learn.start - (0.7 * off) / (F.fps * rate)))
     }
-    ;(globalThis as any).__tw?.push(`run off ${off.toFixed(2)} took ${took.toFixed(0)} ${j.drawn} ${trim.toFixed(2)}`)
     keep(L, F, w, off, rate, base)
     if (follow !== j) return
     if (fL >= linkStart(j.link, lead) && (j.drawn || took > 500) && (Math.abs(off) < (trims() ? 0.6 : 0.6 + 0.45 * tries) * Math.max(1, rate) || took > 1500)) {
