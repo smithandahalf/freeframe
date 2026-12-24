@@ -398,6 +398,8 @@ export const TwinPlayer = React.forwardRef<
       cover: (w) => pane(w)?.cover(),
       uncover: (w) => pane(w)?.uncover(),
       changed: setMoving,
+      // Preview only: the lab tries both ways.
+      trims: () => (window as unknown as { __ffTrims?: boolean }).__ffTrims,
     })
   })
   const pairs = React.useMemo(() => (gang === null ? null : makeLinks(links, gang)), [gang, links])

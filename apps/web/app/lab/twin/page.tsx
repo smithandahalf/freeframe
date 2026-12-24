@@ -37,6 +37,8 @@ const SCRIPTS: Record<string, string> = {
   'speed, silent': 'x4 a.seek=300 b.seek=300 wait=400 a.play b.play wait=1200 a.rate=1.05 wait=500 a.rate=1 wait=700 a.rate=1.25 wait=400 a.rate=1 wait=700 a.pause b.pause wait=300',
   'speed, slower': 'x4 a.seek=300 b.seek=300 wait=400 a.play b.play wait=1200 a.rate=0.95 wait=500 a.rate=1 wait=700 a.rate=0.75 wait=400 a.rate=1 wait=700 a.pause b.pause wait=300',
   'speed, heard': 'x4 a.seek=300 b.seek=300 a.sound wait=400 a.play b.play wait=1200 a.rate=1.02 wait=600 a.rate=1 wait=700 a.pause b.pause wait=300',
+  'speed, pitch let go': 'x4 a.seek=300 b.seek=300 a.pitch=0 wait=400 a.play b.play wait=1200 a.rate=1.05 wait=700 a.rate=1 wait=700 a.rate=1.25 wait=500 a.rate=1 wait=700 a.pause b.pause wait=300',
+  'started one by one': 'x6 a.seek=300 b.seek=300 wait=400 b.play wait=800 a.play wait=1200 a.pause b.pause wait=300',
   'seek, playing': 'x6 a.seek=300 b.seek=300 wait=400 a.play b.play wait=1200 a.jump=360 wait=1200 a.pause b.pause wait=300',
   'seek, stopped and started': 'x6 a.seek=300 b.seek=300 wait=400 a.play b.play wait=1200 a.pause a.seek=360 a.play wait=1200 a.pause b.pause wait=300',
 }
@@ -156,6 +158,7 @@ function Lab() {
         else if (verb === 'pause') v.pause()
         else if (verb === 'rate') v.playbackRate = Number(value)
         else if (verb === 'sound') v.muted = false
+        else if (verb === 'pitch') v.preservesPitch = value !== '0'
         else if (verb === 'jump') v.currentTime = (Number(value) + 0.5) / fps
         else if (verb === 'seek') {
           v.currentTime = (Number(value) + 0.5) / fps
@@ -167,6 +170,7 @@ function Lab() {
       for (const v of [a, b]) {
         v.pause()
         v.playbackRate = 1
+        v.preservesPitch = true
       }
       say(`  ${k + 1}. ${line.join(' || ')}`)
     }
@@ -188,7 +192,9 @@ function Lab() {
   }
 
   /** The film through, held against the map; then stopped all over it. */
-  const ganged = async () => {
+  const ganged = async (trims: boolean) => {
+    ;(window as unknown as { __ffTrims?: boolean }).__ffTrims = trims
+    say(trims ? 'gang, by speed' : 'gang, started again')
     setGang(true)
     await wait(300)
     for (let k = 0; k < 2; k++) {
@@ -270,7 +276,8 @@ function Lab() {
 
   const all = async () => {
     for (const [name, text] of Object.entries(SCRIPTS)) await drive(name, text)
-    await ganged()
+    await ganged(false)
+    await ganged(true)
     setState('all done')
   }
   const copy = () => {
@@ -291,7 +298,8 @@ function Lab() {
         ))}
         <button type="button" onClick={() => setGang((g) => !g)} className={`h-7 rounded px-2 text-xs ${gang ? 'bg-accent text-white' : 'bg-white/10 text-text-secondary'}`}>Gang</button>
         <button type="button" className={button} onClick={() => void all()}>All</button>
-        <button type="button" className={button} onClick={() => void ganged()}>Gang test</button>
+        <button type="button" className={button} onClick={() => void ganged(false)}>Gang test</button>
+        <button type="button" className={button} onClick={() => void ganged(true)}>Gang test, by speed</button>
         {Object.entries(SCRIPTS).map(([name, text]) => (
           <button key={name} type="button" className={button} onClick={() => void drive(name, text)}>{name}</button>
         ))}
