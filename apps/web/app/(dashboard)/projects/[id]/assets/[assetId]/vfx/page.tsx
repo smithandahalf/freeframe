@@ -43,7 +43,7 @@ import {
 } from '@/lib/vfx'
 import { BackToPlayhead } from '@/components/editorial/back-to-playhead'
 import { usePlayheadRows } from '@/hooks/use-playhead-rows'
-import { playheadKey, writePlayhead } from '@/lib/playhead'
+import { playheadKey } from '@/lib/playhead'
 import { ShotPreview } from '@/components/editorial/shot-preview'
 import { originOf, type ZoomOrigin } from '@/lib/zoom-origin'
 import { useSourceBase } from '@/lib/vfx'
@@ -126,19 +126,13 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
   const [picked, setPicked] = React.useState<string | null>(null)
   // The picture's own start timecode, as the viewer uses it (fork).
   const sourceBase = useSourceBase(mediaAsset, mediaVersion, list?.import ?? null)
-  // Click anywhere outside the rows to let go of the picked one.
-  React.useEffect(() => {
-    if (!picked) return
-    function onDown(e: MouseEvent) {
-      const t = e.target as HTMLElement
-      if (t.closest('.ff-monitor, [data-shot-row], [role="dialog"], [role="menu"], [role="listbox"]')) return
-      setPicked(null)
-    }
-    document.addEventListener('mousedown', onDown)
-    return () => document.removeEventListener('mousedown', onDown)
-  }, [picked])
+  // Merely following a shot, including a link from Review, never starts it.
+  const [selection, setSelection] = React.useState<{ key: string; version: string | undefined; serial: number } | null>(null)
+  const serial = React.useRef(0)
   const openPreview = (i: number, from?: Element | null) => {
     keepPlayhead()
+    monitor.current?.video()?.pause()
+    setSelection(null)
     setPreviewOrigin(originOf(from ?? document.querySelector(`[data-shot-row="${i}"]`)))
     setPreview(i)
   }
@@ -303,45 +297,57 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
   const playKey = playheadKey(mediaAsset, mediaVersion)
   const playOffset = imp?.frame_offset ?? 0
   const playRows = shots.map((r) => ({ in: r.record_in, out: r.record_out }))
-  const { live: playLive, at: playAt, selector: playSelector } = usePlayheadRows({
+  const { live: playLive, selector: playSelector } = usePlayheadRows({
     playKey,
     rows: playRows,
+    monitor,
     frameAt: (t) => (imp ? recordFrameAt(t, imp, sourceBase, playOffset) : null),
     listRef: playListRef,
     rowSelector: (i) => `[data-shot-row="${i}"]`,
   })
   const playLiveKeys = new Set(playLive.map((i) => shots[i]?.key))
-  /** A row picked on purpose: the playhead goes to its first frame, unless it's already in it. */
-  const playTo = (r: { record_in: number; record_out: number }) => {
-    if (!imp || (playAt !== null && playAt >= r.record_in && playAt < r.record_out)) return
-    const f = sourceBase?.fps || fps
-    const t = frameToSeconds(r.record_in + playOffset, imp, sourceBase) + 0.5 / f
-    monitor.current?.video()?.pause()
-    monitor.current?.seek(t)
-    writePlayhead(playKey, t, f)
-  }
-  // A double-click previews (the quick look), which leaves the playhead be:
-  // so a click moves it only once it's clear it wasn't the first of two.
+  const selectedIndex = shots.findIndex(r => r.key === picked)
+  const inlineIndex = selection && selection.version === mediaVersion && selection.key === picked && preview === null && reviewing === null ? selectedIndex : -1
+  const inline = shots[inlineIndex]
+  const quickIndex = selectedIndex >= 0 ? selectedIndex : playLive[0] ?? -1
   const playTimer = React.useRef(0)
-  React.useEffect(() => () => window.clearTimeout(playTimer.current), [playKey])
-  const playToSoon = (r: { record_in: number; record_out: number }) => {
-    window.clearTimeout(playTimer.current)
-    playTimer.current = window.setTimeout(() => { playTimer.current = 0; playTo(r) }, 280)
-  }
+  const pending = React.useRef<VfxShot | null>(null)
   const keepPlayhead = () => {
     window.clearTimeout(playTimer.current)
     playTimer.current = 0
+    pending.current = null
   }
-  const selectedIndex = shots.findIndex(r => r.key === picked)
-  const quickIndex = selectedIndex >= 0 ? selectedIndex : playLive[0] ?? -1
+  const leaveShot = () => {
+    keepPlayhead()
+    monitor.current?.video()?.pause()
+    setSelection(null)
+    setPicked(null)
+  }
+  const selectShot = (row: VfxShot, reveal = false) => {
+    keepPlayhead()
+    const i = shots.findIndex(s => s.key === row.key)
+    if (!imp || i < 0) return
+    setPicked(row.key)
+    setSelection({key:row.key, version:mediaVersion, serial:++serial.current})
+    if (reveal) playListRef.current?.querySelector('[data-shot-row="' + i + '"]')?.scrollIntoView({block:'nearest'})
+  }
+  React.useEffect(() => () => window.clearTimeout(playTimer.current), [playKey])
+  React.useEffect(() => {
+    if (selection && inlineIndex < 0) leaveShot()
+    if (pending.current && (reviewing !== null || !shots.some(s => s.key === pending.current?.key))) keepPlayhead()
+  })
+  // Preserve double-click to expand without starting two players.
+  const playToSoon = (row: VfxShot) => {
+    keepPlayhead()
+    monitor.current?.video()?.pause()
+    pending.current = row
+    playTimer.current = window.setTimeout(() => selectShot(row), 280)
+  }
   useToolKeys({
-    enabled: !!mediaVersion && preview === null && reviewing === null,
+    enabled: !!mediaVersion && !inline && preview === null && reviewing === null,
     toggle: () => {
-      if (playTimer.current && selectedIndex >= 0) {
-        keepPlayhead()
-        playTo(shots[selectedIndex])
-      }
-      monitor.current?.toggle()
+      if (pending.current) selectShot(pending.current)
+      else monitor.current?.toggle()
     },
   })
   const reels = Array.from(new Set(all.map((s) => s.reel))).sort((a, b) => a - b)
@@ -364,18 +370,15 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
 
   React.useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (preview !== null || e.metaKey || e.ctrlKey || e.altKey) return
+      if (inline || reviewing !== null || preview !== null || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return
       const t = e.target as HTMLElement
       if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable || t.closest('[role="dialog"], [role="menu"]')) return
-      const i = shots.findIndex((s) => s.key === picked)
+      const i = quickIndex
       if (i < 0) return
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault()
         const j = Math.max(0, Math.min(shots.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))
-        keepPlayhead()
-        playTo(shots[j])
-        setPicked(shots[j].key)
-        document.querySelector(`[data-shot-row="${j}"]`)?.scrollIntoView({ block: 'nearest' })
+        selectShot(shots[j], true)
       } else if (e.key === 'Escape') setPicked(null)
     }
     document.addEventListener('keydown', onKey)
@@ -676,7 +679,29 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
         <TrackerPicture player={monitor} assetId={mediaAsset} versionId={imp ? mediaVersion : undefined}
           paused={preview !== null || reviewing !== null} fps={sourceBase?.fps || fps}
           tc={(t) => imp ? timecode(recordFrameAt(t, imp, sourceBase, playOffset), fps) : ''}
-          picked={picked}
+          onTime={() => {
+            if (!selection && picked && monitor.current?.video()?.paused === false) setPicked(null)
+          }}
+          picked={picked ?? shots[playLive[0]]?.key ?? null}
+          shotMode={inline && selection && imp ? {
+            assetId: mediaAsset, versionId: mediaVersion,
+            shot: {
+              key: inline.key + ':' + selection.serial,
+              title: inline.shot_id,
+              subtitle: [inline.description, timecode(inline.record_in, fps), (inline.record_out - inline.record_in) + 'f'].filter(Boolean).join(' · '),
+              start: shotSeconds(inline.record_in, imp, sourceBase),
+              end: frameToSeconds(inline.record_out, imp, sourceBase),
+              frames: inline.record_out - inline.record_in,
+            },
+            fps: sourceBase?.fps || fps,
+            handles: shotFrames(inline, defaultHandles).handles,
+            recordIn: inline.record_in,
+            offset: playOffset,
+            onOffset: canEdit ? (n) => void saveOffset(n) : undefined,
+            onPrev: inlineIndex > 0 ? () => selectShot(shots[inlineIndex - 1], true) : undefined,
+            onNext: inlineIndex + 1 < shots.length ? () => selectShot(shots[inlineIndex + 1], true) : undefined,
+            onClose: leaveShot,
+          } : undefined}
           focusRow={picked}
           zoomKey="shot"
           action={
@@ -695,10 +720,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
           onPick={(id) => {
             const index = shots.findIndex(r => r.key === id)
             if (index < 0) return
-            keepPlayhead()
-            setPicked(id)
-            playTo(shots[index])
-            playListRef.current?.querySelector('[data-shot-row="' + index + '"]')?.scrollIntoView({ block: 'nearest' })
+            selectShot(shots[index], true)
           }} />
         <div className="ff-work-filters">
         {imp && <ComparePicker projectId={projectId} compare={list?.compare} canEdit={role === 'owner' || role === 'editor'} />}
@@ -810,20 +832,17 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
                     data-collab-row={s.key}
                     onClick={(e) => {
                       const t = e.target as HTMLElement
-                      if (t.closest('button, a')) return
-                      if (!t.closest('input, textarea, select')) {
-                        ;(document.activeElement as HTMLElement | null)?.blur?.()
-                        if (e.detail === 1) playToSoon(s)
-                        else keepPlayhead()
-                      }
-                      setPicked(s.key)
+                      if (t.closest('button, a, input, textarea, select, [contenteditable], [role="combobox"], [role="separator"]')) return
+                      ;(document.activeElement as HTMLElement | null)?.blur?.()
+                      if (e.detail <= 1) playToSoon(s)
+                      else keepPlayhead()
                     }}
                     onDoubleClick={(e) => {
                       const t = e.target as HTMLElement
                       keepPlayhead()
                       // A double-click on the row's edge resets its height (fork).
                       if (onRowEdge()) return
-                      if (!t.closest('input, textarea, select, button, a')) openPreview(i)
+                      if (!t.closest('input, textarea, select, button, a, [contenteditable], [role="combobox"]')) openPreview(i)
                     }}
                     className={cn(
                       'border-t border-border align-top outline-none hover:bg-white/[0.04]',

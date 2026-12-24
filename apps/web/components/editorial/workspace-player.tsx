@@ -35,6 +35,10 @@ export class WorkspaceHost extends React.Component<{children: React.ReactNode}, 
     },
     release: slot => {
       if (this.target?.parentElement !== slot) return
+      // A parked player can outlive the tracker for several seconds. Retire
+      // the shot loop now so it cannot seek during a live handoff.
+      if (this.state.binding?.props.shotMode) this.setState(({binding}) =>
+        binding?.slot === slot ? { binding: { ...binding, props: { ...binding.props, shotMode: undefined } } } : null)
       // Keep the shared picture connected while the next tracker fetches its rows.
       if (this.target.querySelector('video[data-live-handoff]')) {
         this.target.dataset.parked = ''

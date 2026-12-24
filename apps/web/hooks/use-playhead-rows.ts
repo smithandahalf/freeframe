@@ -9,6 +9,7 @@
  */
 import * as React from 'react'
 import { activeRows, followingPlayhead, useRememberedSeconds } from '@/lib/playhead'
+import { atFrame } from '@/lib/shot-info'
 import { revealIn, useHandsOn } from '@/lib/scroll-follow'
 
 export function usePlayheadRows({
@@ -17,6 +18,7 @@ export function usePlayheadRows({
   frameAt,
   listRef,
   rowSelector,
+  monitor,
 }: {
   /** The film's key (lib/playhead), or null: nothing to follow. */
   playKey: string | null
@@ -26,12 +28,45 @@ export function usePlayheadRows({
   /** Where a time in the video falls, in the rows' units; null: can't tell. */
   frameAt: (seconds: number) => number | null
   listRef: React.RefObject<HTMLElement | null>
+  monitor?: React.RefObject<{ video: () => HTMLVideoElement | null } | null>
   rowSelector: (index: number) => string
 }): { live: number[]; at: number | null; selector: string | null } {
   const t = useRememberedSeconds(playKey)
-  const at = t === null ? null : frameAt(t)
+  // A longplay arriving from another workspace can cross an entire short
+  // shot between playhead saves. Read the clock without rendering each frame.
+  const [liveTime, setLiveTime] = React.useState<{ key: string | null; time: number } | null>(null)
+  const latest = React.useRef(frameAt)
+  React.useLayoutEffect(() => { latest.current = frameAt })
+  const boundaries = monitor ? rows.map(r => r.in + ':' + r.out).join(',') : ''
+  React.useEffect(() => {
+    if (!monitor) return
+    const edges = boundaries.split(/[:,]/).map(Number).sort((a,b) => a - b)
+    let lastTime: number | undefined
+    let raf = 0
+    const tick = () => {
+      const v = monitor.current?.video()
+      if (v && v.readyState >= 1 && !v.seeking) {
+        const frame = latest.current(v.currentTime)
+        if (frame !== null) {
+          const bucket = atFrame(edges,frame)
+          const previous = lastTime === undefined ? null : latest.current(lastTime)
+          if (previous === null || bucket !== atFrame(edges, previous)) {
+            lastTime = v.currentTime
+            setLiveTime({key:playKey, time:v.currentTime})
+          }
+        }
+      }
+      raf = requestAnimationFrame(tick)
+    }
+    tick()
+    return () => cancelAnimationFrame(raf)
+  }, [monitor, boundaries, playKey])
+  const seconds = monitor && liveTime && liveTime.key === playKey ? liveTime.time : t
+  const at = seconds === null ? null : frameAt(seconds)
   const live = at === null ? [] : activeRows(rows, at)
-  const first = live.length ? live[0] : null
+  // If a second shot begins inside a longer one, reveal that new row too.
+  const first = !live.length ? null : !monitor ? live[0] :
+    live.reduce((last, i) => rows[i].in > rows[last].in ? i : last)
   const selector = first === null ? null : rowSelector(first)
   const handsOn = useHandsOn(listRef)
   React.useEffect(() => {

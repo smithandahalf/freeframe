@@ -12,6 +12,8 @@ import { MusicStrip } from '@/components/editorial/music-strip'
 import { nextHear, useHear } from '@/lib/music-solo'
 import * as React from 'react'
 import { frameClock } from '@/lib/frame-time'
+import { createPortal } from 'react-dom'
+import type { UseVideoPlayerReturn } from '@/hooks/use-video-player'
 import * as Dialog from '@radix-ui/react-dialog'
 import { ArrowLeftToLine, ArrowRightToLine, ChevronLeft, ChevronRight, Loader2, Pause, Play, Repeat, RotateCcw, Volume2, VolumeX, X } from 'lucide-react'
 import { streamPath, useAssetStream, useStreamRecovery } from '@/hooks/use-asset-stream'
@@ -47,28 +49,7 @@ export interface PreviewShot {
   frames?: number
 }
 
-export function ShotPreview({
-  assetId,
-  versionId,
-  shot: givenShot,
-  onPrev,
-  onNext,
-  onClose,
-  fps = 24,
-  origin = null,
-  simple = false,
-  pad = 0,
-  section,
-  note = 'Cut length · no handles',
-  offset = 0,
-  onOffset,
-  handles,
-  recordIn,
-  src: srcOverride,
-  onPickFrame,
-  pickLabel = 'Use this frame',
-  music,
-}: {
+export type ShotPreviewProps = {
   assetId: string
   versionId: string | undefined
   shot: PreviewShot
@@ -107,7 +88,10 @@ export function ShotPreview({
   onPrev?: () => void
   onNext?: () => void
   onClose: () => void
-}) {
+}
+
+export function ShotPreview(options: ShotPreviewProps) {
+  const { assetId, versionId, src: srcOverride, shot: givenShot, offset = 0, fps = 24, pad = 0 } = options
   const own = useAssetStream(srcOverride ? null : streamPath(assetId, versionId))
   const master = srcOverride ?? own.url
   // One rung for the whole quick look, the best unless picked otherwise (fork).
@@ -124,11 +108,6 @@ export function ShotPreview({
   // good (the Mac app, found by the Safari test). So the address goes to the
   // player once the video is there.
   const [videoEl, setVideoEl] = React.useState<HTMLVideoElement | null>(null)
-  // What's heard with a cue's music (fork): the cut's sound, or the music
-  // on its own once it's loaded (the picture's sound goes off then).
-  const [hear, setHear] = useHear()
-  const [musicReady, setMusicReady] = React.useState(false)
-  const silent = !!music && hear !== 'cut' && musicReady
   const player = useVideoPlayer(videoEl ? src : null, {
     detached: true,
     steady: true,
@@ -144,6 +123,49 @@ export function ShotPreview({
     },
     [videoRef],
   )
+  return <ShotTransport options={options} player={player} src={src ?? null} videoEl={videoEl} setVideo={setVideo}
+    retry={() => setReload(n => n + 1)}
+    quality={variants.length > 1 && <QualityPicker pref={qualityPref} variants={variants} onPick={setQualityPref} />} />
+}
+
+// The shared monitor already owns a stream. Borrow its element and run
+// exactly the same first-frame, stop, replay and handle controls as the dialog.
+export function ShotTransport({ options, player, src, videoEl, setVideo, retry, quality, stage, expand }: {
+  options: ShotPreviewProps
+  player: UseVideoPlayerReturn
+  src: string | null
+  videoEl: HTMLVideoElement | null
+  setVideo?: React.RefCallback<HTMLVideoElement>
+  retry: () => void
+  quality?: React.ReactNode
+  stage?: HTMLElement
+  expand?: React.ReactNode
+}) {
+  const {
+    shot: givenShot,
+    onPrev,
+    onNext,
+    onClose,
+    fps = 24,
+    origin = null,
+    simple = false,
+    pad = 0,
+    section,
+    note = 'Cut length · no handles',
+    offset = 0,
+    onOffset,
+    handles,
+    recordIn,
+    onPickFrame,
+    pickLabel = 'Use this frame',
+    music,
+  } = options
+  const { videoRef } = player
+  // What's heard with a cue's music (fork): the cut's sound, or the music
+  // on its own once it's loaded (the picture's sound goes off then).
+  const [hear, setHear] = useHear()
+  const [musicReady, setMusicReady] = React.useState(false)
+  const silent = !!music && hear !== 'cut' && musicReady
   const [loop, setLoop] = React.useState(() => {
     try {
       return localStorage.getItem('ff:vfx-preview-loop') === '1'
@@ -606,7 +628,7 @@ export function ShotPreview({
     to?.()
   }
 
-  const onKey = (e: React.KeyboardEvent) => {
+  const onKey = (e: React.KeyboardEvent | KeyboardEvent) => {
     if (e.key === ' ' || e.key === 'k' || e.key === 'K') {
       e.preventDefault()
       toggle()
@@ -691,34 +713,40 @@ export function ShotPreview({
   const outside = rel < 0 || rel >= shotFrames
   const iconBtn = 'inline-flex h-9 w-9 items-center justify-center rounded-lg text-text-secondary outline-none hover:bg-white/10 hover:text-text-primary focus-visible:outline-none disabled:opacity-30'
 
-  return (
-    <Dialog.Root open onOpenChange={(o) => !o && onClose()}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 animate-fade-in bg-black/70 backdrop-blur-sm" />
-        <Dialog.Content
-          onKeyDown={onKey}
-          aria-describedby={undefined}
-          tabIndex={-1}
-          // Focus the preview itself, not the close button (no ring on open).
-          onOpenAutoFocus={(e) => {
-            e.preventDefault()
-            ;(e.currentTarget as HTMLElement | null)?.focus?.()
-          }}
-          style={zoomStyle(origin)}
-          className="fixed left-1/2 top-1/2 z-50 w-[min(960px,96vw)] max-h-[96dvh] overflow-y-auto -translate-x-1/2 -translate-y-1/2 animate-zoom-open overflow-hidden rounded-2xl border border-white/10 bg-[#141418] shadow-2xl outline-none"
-        >
-          <div className="flex items-center gap-3 px-4 py-2.5">
-            <div className="min-w-0 flex-1">
-              <Dialog.Title className="truncate font-mono text-sm text-text-primary">{shot.title}</Dialog.Title>
-              {shot.subtitle && <p className="truncate text-xs text-text-tertiary">{shot.subtitle}</p>}
-            </div>
-            {variants.length > 1 && <QualityPicker pref={qualityPref} variants={variants} onPick={setQualityPref} />}
-            <Dialog.Close className={iconBtn} aria-label="Close">
-              <X className="h-4 w-4" />
-            </Dialog.Close>
-          </div>
-          <div className="relative aspect-video w-full bg-black" onClick={toggle}>
-            <video ref={setVideo} preload="auto" playsInline muted={muted || silent} className="block h-full w-full object-contain" />
+
+  React.useLayoutEffect(() => {
+    if (!stage || !videoEl) return
+    const wasMuted = videoEl.muted
+    const speed = videoEl.playbackRate
+    videoEl.playbackRate = 1
+    return () => {
+      videoEl.muted = wasMuted
+      videoEl.playbackRate = speed
+    }
+  }, [stage, videoEl])
+  React.useLayoutEffect(() => {
+    if (stage && videoEl) videoEl.muted = muted
+  }, [stage, videoEl, muted])
+
+  React.useEffect(() => {
+    if (!stage) return
+    const handle = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return
+      if (e.target instanceof HTMLElement && (e.target.isContentEditable ||
+        e.target.closest('input,textarea,select,dialog,[role="dialog"],[role="menu"],[role="listbox"],[role="slider"]'))) return
+      if (e.key === 'Escape') { e.preventDefault(); onClose(); return }
+      if (e.repeat && [' ', 'l', 'm', 't', 'h', 'k'].includes(e.key.toLowerCase())) {
+        e.preventDefault()
+        return
+      }
+      onKey(e)
+    }
+    document.addEventListener('keydown', handle)
+    return () => document.removeEventListener('keydown', handle)
+  })
+
+  const layers = (
+    <>
             <div ref={coverRef} aria-hidden className="pointer-events-none absolute inset-0 bg-black" style={{ opacity: 0 }} />
             {overlay && (
               <div className="pointer-events-none absolute left-3 top-3 rounded-md bg-black/65 px-2 py-1 font-mono text-[13px] leading-tight text-white">
@@ -743,7 +771,7 @@ export function ShotPreview({
                   className="rounded-lg bg-white/15 px-3 py-1.5 text-white hover:bg-white/25"
                   onClick={(e) => {
                     e.stopPropagation()
-                    setReload((n) => n + 1)
+                    retry()
                   }}
                 >
                   Try again
@@ -752,7 +780,10 @@ export function ShotPreview({
             ) : (!src || player.isLoading || waiting !== 'no') && (
               <Loader2 className="absolute left-1/2 top-1/2 h-6 w-6 -translate-x-1/2 -translate-y-1/2 animate-spin text-white/70" />
             )}
-          </div>
+    </>
+  )
+  const transport = (
+    <>
           <div
             data-testid="preview-scrub"
             className="group/bar relative h-1.5 cursor-pointer touch-none bg-white/10 before:absolute before:-inset-y-2 before:inset-x-0 before:content-['']"
@@ -928,6 +959,55 @@ export function ShotPreview({
               </span>
             </span>
           </div>
+    </>
+  )
+  if (stage) return (
+    <div className="ff-shot-controls min-w-0" data-inline-shot={shot.key}>
+      {createPortal(<div className="absolute inset-0 z-10 cursor-pointer" onClick={toggle}>{layers}</div>, stage)}
+      <div className="flex items-center gap-2 text-xs">
+        <div className="min-w-0 flex-1">
+          <div className="truncate font-mono text-text-primary">{shot.title}</div>
+          <div className="truncate text-text-tertiary" title={shot.subtitle}>{shot.subtitle}</div>
+        </div>
+        {quality}
+        <button type="button" className="rounded border border-border px-2 py-1 hover:bg-bg-hover"
+          title="Return to the full timeline (Esc)" onClick={onClose}>Longplay</button>
+        {expand}
+      </div>
+      {transport}
+    </div>
+  )
+  return (
+    <Dialog.Root open onOpenChange={(o) => !o && onClose()}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-50 animate-fade-in bg-black/70 backdrop-blur-sm" />
+        <Dialog.Content
+          onKeyDown={onKey}
+          aria-describedby={undefined}
+          tabIndex={-1}
+          // Focus the preview itself, not the close button (no ring on open).
+          onOpenAutoFocus={(e) => {
+            e.preventDefault()
+            ;(e.currentTarget as HTMLElement | null)?.focus?.()
+          }}
+          style={zoomStyle(origin)}
+          className="fixed left-1/2 top-1/2 z-50 w-[min(960px,96vw)] max-h-[96dvh] overflow-y-auto -translate-x-1/2 -translate-y-1/2 animate-zoom-open overflow-hidden rounded-2xl border border-white/10 bg-[#141418] shadow-2xl outline-none"
+        >
+          <div className="flex items-center gap-3 px-4 py-2.5">
+            <div className="min-w-0 flex-1">
+              <Dialog.Title className="truncate font-mono text-sm text-text-primary">{shot.title}</Dialog.Title>
+              {shot.subtitle && <p className="truncate text-xs text-text-tertiary">{shot.subtitle}</p>}
+            </div>
+            {quality}
+            <Dialog.Close className={iconBtn} aria-label="Close">
+              <X className="h-4 w-4" />
+            </Dialog.Close>
+          </div>
+          <div className="relative aspect-video w-full bg-black" onClick={toggle}>
+            <video ref={setVideo} preload="auto" playsInline muted={muted || silent} className="block h-full w-full object-contain" />
+            {layers}
+          </div>
+          {transport}
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

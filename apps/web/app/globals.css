@@ -694,3 +694,12 @@ video[data-live-handoff] {
 @media print {
   .ff-changes, .ff-changes > div, .ff-changes-list { display: block; height: auto; overflow: visible; }
 }
+
+.ff-shot-controls { padding: 8px; color: var(--text-secondary); }
+.ff-shot-controls [data-testid="preview-scrub"] { height: clamp(26px, 4dvh, 44px); margin-block: 12px; border-radius: 3px; }
+.ff-shot-controls > div:last-child { padding: 0; gap: 2px; }
+.ff-shot-controls > div:last-child button { height: 28px; }
+.ff-shot-controls > div:last-child button.w-9 { width: 28px; }
+@media screen and (min-width: 860px) {
+  .ff-monitor .ff-edit-player > .ff-shot-controls { grid-row: 1 / -1; padding-inline: 0; }
+}

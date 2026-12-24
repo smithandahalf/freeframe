@@ -14,6 +14,7 @@ import { streamPath, useAssetStream, useStreamRecovery } from '@/hooks/use-asset
 import { WorkspaceVideo } from './workspace-video'
 import { useVideoPlayer } from '@/hooks/use-video-player'
 import { detailZoom } from '@/lib/shot-info'
+import { ShotTransport, type ShotPreviewProps } from './shot-preview'
 import { ZoomSlider } from '@/components/editorial/zoom-slider'
 import { HoverFrame } from '@/components/editorial/hover-frame'
 import { cn } from '@/lib/utils'
@@ -48,6 +49,7 @@ export const MarkPlayer = React.forwardRef<
     picked: string | null
     onPick: (id: string) => void
     /** Shown beside the marks when both are set (Add line). */
+    shotMode?: ShotPreviewProps
     action?: React.ReactNode
     /** Without In and Out (fork): just play, scrub and step (picture sync). */
     noMarks?: boolean
@@ -76,7 +78,7 @@ export const MarkPlayer = React.forwardRef<
     /** False when the page is about to put it somewhere itself. */
     restore?: boolean
   }
->(function MarkPlayer({ assetId, versionId, fps, tc, marks, onMarks, ranges, picked, onPick, action, noMarks = false, ticks = false, tall = false, maxHeight, stageHeight, info, zoomable = false, zoomKey = 'default', focusRow, waveform, src: given, onTime, remember, restore = true }, ref) {
+>(function MarkPlayer({ assetId, versionId, fps, tc, marks, onMarks, ranges, picked, onPick, action, shotMode, noMarks = false, ticks = false, tall = false, maxHeight, stageHeight, info, zoomable = false, zoomKey = 'default', focusRow, waveform, src: given, onTime, remember, restore = true }, ref) {
   const own = useAssetStream(given === undefined ? streamPath(assetId, versionId) : null)
   const src = given !== undefined ? given : own.url
   // Where you are in the film, shared with the other tools and Review (fork):
@@ -87,6 +89,8 @@ export const MarkPlayer = React.forwardRef<
   const { videoRef } = player
   useStreamRecovery(own, videoRef, player.error)
   usePlayheadMemory(videoRef, placeKey, fps || 24, src, restore)
+  const [stage, setStage] = React.useState<HTMLDivElement | null>(null)
+  const [attempt, retry] = React.useReducer((n: number) => n + 1, 0)
   const [now, setNow] = React.useState(0)
   const [dur, setDur] = React.useState(0)
   const [paused, setPaused] = React.useState(true)
@@ -195,7 +199,7 @@ export const MarkPlayer = React.forwardRef<
       style={stageHeight ? { '--ff-stage-width': (stageHeight * 16 / 9) + 'px' } as React.CSSProperties : undefined}
       className="ff-edit-player overflow-hidden rounded-xl border border-border bg-black">
       <div
-        data-stage=""
+        data-stage="" ref={setStage}
         className={cn('relative aspect-video w-full bg-black', maxHeight ?? (tall ? 'max-h-[56vh]' : 'max-h-[46vh]'))}
         style={stageHeight ? { maxHeight: stageHeight, height: stageHeight } : undefined}
       >
@@ -211,6 +215,17 @@ export const MarkPlayer = React.forwardRef<
           {showInfo && info?.(now)}
         </div>
       </div>
+      {shotMode && stage ? (
+        <ShotTransport key={attempt} stage={stage} options={shotMode} player={player}
+          videoEl={videoRef.current} src={src ?? null} retry={retry} expand={action}
+          quality={player.qualityLevels.length > 1 && (
+            <select aria-label="Shot quality" className="max-w-24 rounded bg-bg-tertiary p-1 text-xs"
+              value={player.selectedQuality} onChange={e => player.setQuality(Number(e.target.value))}>
+              <option value={-1}>Auto</option>
+              {player.qualityLevels.map(q => <option key={q.index} value={q.index}>{q.label}</option>)}
+            </select>
+          )} />
+      ) : <>
       <div className="ff-range-info">
         <div className="flex min-w-0 items-center justify-between gap-3">
           <span className="font-mono text-base tabular-nums text-text-primary">{tc(now)}</span>
@@ -370,6 +385,7 @@ export const MarkPlayer = React.forwardRef<
           </div>
         )}
       </div>
+      </>}
     </div>
   )
 })
