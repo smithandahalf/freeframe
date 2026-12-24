@@ -345,7 +345,7 @@ export function useVideoPlayer(
       hls.attachMedia(video)
 
       // A shot started just before a segment ends stays at its rung (fork).
-      if (!steady) holdTheRung(video, hls, Hls.Events, () => selectedQualityRef.current === -1)
+      if (!steady) holdTheRung(video, hls, Hls.Events, () => hls.autoLevelEnabled)
 
       hls.on(Hls.Events.MANIFEST_PARSED, (_event, data) => {
         // Safari's engine (fork): pick one rung and keep it, no switching.
