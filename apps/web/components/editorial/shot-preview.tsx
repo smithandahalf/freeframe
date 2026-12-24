@@ -44,6 +44,9 @@ export interface PreviewShot {
   frames?: number
 }
 
+/** The page's clock, ms. Read by what a key, a click or the video sets off, never while rendering. */
+const timeNow = () => performance.now()
+
 export function ShotPreview({
   assetId,
   versionId,
@@ -248,6 +251,8 @@ export function ShotPreview({
   const lastFrameRef = React.useRef(0)
   // When the cover went on (0: off), for the watchdog below.
   const coveredSince = React.useRef(0)
+  // Playing again, uncovered: the picture on screen is a frame of this shot.
+  const keeping = React.useRef(false)
   const cover = React.useCallback((on: boolean) => {
     const opacity = on ? '1' : '0'
     if (coverRef.current && coverRef.current.style.opacity !== opacity) coverRef.current.style.opacity = opacity
@@ -280,8 +285,6 @@ export function ShotPreview({
   // When it began to open; 0 once its first frame is up (or it's given over
   // to the user). While it's set nothing but that frame lifts the cover.
   const openedAt = React.useRef(0)
-  // Playing again, uncovered: the picture on screen is a frame of this shot.
-  const keeping = React.useRef(false)
   const [waiting, setWaiting] = React.useState<'no' | 'slow' | 'stuck'>('no')
   /**
    * To the shot's first frame, and play from it. It used to play at once and
@@ -297,7 +300,7 @@ export function ShotPreview({
     // since still holds.
     if (!opening.current) thenPlay.current = true
     interrupt()
-    lastFrameRef.current = performance.now()
+    lastFrameRef.current = timeNow()
     const f = 1 / (fpsRef.current || 24)
     const target = Math.max(0, shotRef.current.start - padRef.current)
     // Played again (R, Space, the loop; R again before it's there): what's on screen is a frame of this
@@ -311,7 +314,7 @@ export function ShotPreview({
     const single = shotRef.current.end + padRef.current - target < f
     // Nothing on screen yet (just opened): no older picture to wait out.
     const blank = v.readyState < 2
-    openedAt.current = performance.now()
+    openedAt.current = timeNow()
     if (!v.paused) v.pause()
     steps.current = { prev: null, recent: [] }
     starting.current = true
