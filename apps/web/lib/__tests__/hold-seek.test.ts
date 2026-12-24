@@ -114,6 +114,8 @@ describe('holdSeeks', () => {
     const played = v.play()
     expect(state.plays).toBe(0)
     arrives([2, 14])
+    expect(state.plays).toBe(0)
+    v.dispatchEvent(new Event('seeked'))
     await played
     expect([state.asks, state.plays]).toEqual([[T], 1])
 
@@ -124,6 +126,7 @@ describe('holdSeeks', () => {
     v.pause()
     await expect(stopped).rejects.toThrow()
     arrives([2, 14])
+    v.dispatchEvent(new Event('seeked'))
     expect(state.plays).toBe(1)
   })
   it("doesn't wait for a segment that never comes", () => {
