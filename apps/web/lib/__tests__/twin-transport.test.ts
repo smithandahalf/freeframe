@@ -80,7 +80,7 @@ class Film {
 
 const FPS = 24
 /** Which picture each cut shows at a frame: what's on screen, to hold the two against each other. */
-function world(links: Link[], opts: { fpsOld?: number } = {}) {
+function world(links: Link[], opts: { fpsOld?: number; trims?: boolean } = {}) {
   const fpsOld = opts.fpsOld ?? FPS
   const film = { old: new Film(60), new: new Film(60) }
   const covered: Record<Which, number | null> = { old: null, new: null }
@@ -92,6 +92,7 @@ function world(links: Link[], opts: { fpsOld?: number } = {}) {
   const t = makeTransport({
     cut: (w) => ({ video: film[w] as unknown as HTMLVideoElement, startFrame: 0, frameOffset: 0, fps: fps[w] }),
     muted: (w) => muted[w],
+    trims: () => opts.trims ?? true,
     grab: (w) => {
       taken[w] = frame(w)
       return true
@@ -198,6 +199,24 @@ describe('ganged', () => {
     }
     expect(changes).toBe(0)
     expect(w.watch(5000).apart < 0.35).toBe(true)
+  })
+
+  it('where a change of speed costs too much, it starts again under its still, and the speed is never touched', () => {
+    const w = world([same(0, 100, 0), same(100, 1440, 108)], { trims: false })
+    w.film.old.lag = 330
+    w.film.new.lag = 240
+    w.t.play()
+    let rate = false
+    const { wrong } = w.watch(3000)
+    for (let i = 0; i < 500; i++) {
+      vi.advanceTimersByTime(16)
+      if (w.film.old.playbackRate !== 1) rate = true
+    }
+    expect(wrong).toEqual([])
+    expect(rate).toBe(false)
+    expect(w.covered.old).toBe(null)
+    const { apart } = w.watch(3000)
+    expect(apart < 0.65).toBe(true)
   })
 
   it('a heard cut is never sped up or slowed to match', () => {

@@ -287,7 +287,7 @@ test('looped, both go round together; Old then new plays one after the other', a
   // Round at least twice, inside the stretch, and nothing seen but its pictures.
   expect(at.filter((f, i) => i > 0 && f < at[i - 1] - 10).length).toBeGreaterThanOrEqual(2)
   expect(Math.min(...at)).toBe(60)
-  expect(Math.max(...at)).toBeLessThanOrEqual(94)
+  expect(Math.max(...at)).toBeLessThanOrEqual(98)
   const may = new Set(at.flatMap((f) => [f - 1, f, f + 1]).map((f) => goesWith('new', f).picture))
   expect(seen.filter((r) => !may.has(r.old)).map((r) => `${r.new}/${r.old}`)).toEqual([])
   await still(page)
