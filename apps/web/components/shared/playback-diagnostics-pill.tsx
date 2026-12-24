@@ -111,6 +111,7 @@ function Pill() {
         {open ? 'Hide' : 'Show'}
       </button>
       <Link href="/lab/shots" className="hover:underline">Shots</Link>
+      <Link href="/lab/twin" className="hover:underline">Two players</Link>
       <button type="button" className="hover:underline" onClick={clearPlaybackDiagnostics}>
         Clear
       </button>

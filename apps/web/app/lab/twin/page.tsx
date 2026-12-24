@@ -1,0 +1,317 @@
+'use client'
+
+/**
+ * The two-player lab (preview builds only): Picture Changes' own players on
+ * two numbered cuts of one film, measured off the screen at every refresh.
+ *
+ * - Scripts drive the two bare players (Gang off): how unevenly they start,
+ *   what a change of speed or a seek costs. One line of commands, a = earlier,
+ *   b = later: `a.play b.play wait=1500 b.rate=1.05 a.seek=300 a.pause`;
+ *   `x8` first repeats it.
+ * - Gang plays the film through and stops all over it, and every picture seen
+ *   is held against the change map.
+ *
+ * Nothing from a film or an account.
+ */
+import * as React from 'react'
+import { notFound } from 'next/navigation'
+import { NO_MAP, TwinPlayer, type TwinHandle, type TwinSide } from '@/components/editorial/twin-player'
+import { withBasePath } from '@/lib/base-path'
+import { makeLinks, match, type Link } from '@/lib/twin-links'
+
+const RATES: Record<string, number> = { '24': 24, '23976': 24000 / 1001, '5994': 60000 / 1001 }
+const OLD = 86400
+const NEW = 90100
+const run = (a: number, n: number) => Array.from({ length: n }, (_, i) => a + i)
+const CUT = {
+  old: [...run(1000, 80), ...run(2000, 70), ...run(100, 100), ...run(500, 40), ...run(700, 120), ...run(1500, 30), ...run(2500, 100)],
+  new: [...run(1000, 72), ...run(2000, 70), ...run(3000, 48), ...run(100, 100), ...run(700, 120), ...run(1600, 50), ...run(2500, 100)],
+}
+const PLAIN: Link[] = [[0, 72, 0, 72, 1], [72, 142, 80, 150, 1], [190, 290, 150, 250, 1], [290, 410, 290, 410, 1], [410, 460, 410, 440, 0], [460, 560, 440, 540, 1]]
+const LINKS = PLAIN.map(([a, b, c, d, w]): Link => [a + NEW, b + NEW, c + OLD, d + OLD, w])
+const GOES = makeLinks(PLAIN, null)
+
+const SCRIPTS: Record<string, string> = {
+  starts: 'x12 a.seek=300 b.seek=300 wait=400 a.play b.play wait=1500 a.pause b.pause wait=300',
+  'starts, rate 0 first': 'x8 a.seek=300 b.seek=300 wait=400 a.rate=0 b.rate=0 a.play b.play wait=700 a.rate=1 b.rate=1 wait=1200 a.pause b.pause wait=300',
+  'speed, silent': 'x4 a.seek=300 b.seek=300 wait=400 a.play b.play wait=1200 a.rate=1.05 wait=500 a.rate=1 wait=700 a.rate=1.25 wait=400 a.rate=1 wait=700 a.pause b.pause wait=300',
+  'speed, slower': 'x4 a.seek=300 b.seek=300 wait=400 a.play b.play wait=1200 a.rate=0.95 wait=500 a.rate=1 wait=700 a.rate=0.75 wait=400 a.rate=1 wait=700 a.pause b.pause wait=300',
+  'speed, heard': 'x4 a.seek=300 b.seek=300 a.sound wait=400 a.play b.play wait=1200 a.rate=1.02 wait=600 a.rate=1 wait=700 a.pause b.pause wait=300',
+  'seek, playing': 'x6 a.seek=300 b.seek=300 wait=400 a.play b.play wait=1200 a.jump=360 wait=1200 a.pause b.pause wait=300',
+  'seek, stopped and started': 'x6 a.seek=300 b.seek=300 wait=400 a.play b.play wait=1200 a.pause a.seek=360 a.play wait=1200 a.pause b.pause wait=300',
+}
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+interface Seen {
+  at: number
+  a: number
+  b: number
+  ta: number
+  tb: number
+  heldA: boolean
+  note: string
+}
+
+export default function TwinLab() {
+  if (process.env.NEXT_PUBLIC_PLAYBACK_DIAGNOSTICS !== '1') notFound()
+  return <Lab />
+}
+
+function Lab() {
+  const [rate, setRate] = React.useState('24')
+  const [gang, setGang] = React.useState(true)
+  const [script, setScript] = React.useState(SCRIPTS.starts)
+  const [state, setState] = React.useState('ready')
+  const [log, setLog] = React.useState<string[]>([])
+  const twin = React.useRef<TwinHandle>(null)
+  const kept = React.useRef<string[]>([])
+  const fps = RATES[rate]
+  const sides = React.useMemo(() => {
+    const side = (cut: 'old' | 'new'): TwinSide => ({
+      assetId: '', versionId: null, label: cut === 'old' ? 'Earlier cut' : 'Later cut', fps: RATES[rate],
+      startFrame: cut === 'old' ? OLD : NEW, frameOffset: 0, src: withBasePath(`/lab/cuts/${cut}${rate}/cut.m3u8`),
+    })
+    return { old: side('old'), new: side('new') }
+  }, [rate])
+  const say = (line: string) => {
+    kept.current.push(line)
+    setLog((l) => [...l, line])
+  }
+  const films = () => [...document.querySelectorAll<HTMLVideoElement>('main [data-stage] video')]
+
+  /** What both show, at every refresh. */
+  const watch = () => {
+    const c = document.createElement('canvas')
+    c.width = 384
+    c.height = 64
+    const g = c.getContext('2d', { willReadFrequently: true })!
+    const read = (pic: CanvasImageSource) => {
+      g.drawImage(pic, 0, 0, 384, 64)
+      const px = g.getImageData(0, 32, 384, 1).data
+      let n = 0
+      for (let b = 0; b < 12; b++) if (px[(b * 32 + 16) * 4] > 128) n |= 1 << b
+      return n
+    }
+    const seen: Seen[] = []
+    let on = true
+    const stages = [...document.querySelectorAll('main [data-stage]')]
+    const look = () => {
+      if (!on) return
+      requestAnimationFrame(look)
+      const [a, b] = films()
+      if (!a || !b) return
+      const still = stages[0].querySelector<HTMLCanvasElement>('[data-still]')
+      const heldA = still?.style.visibility === 'visible'
+      seen.push({ at: performance.now(), a: read(heldA ? still! : a), b: read(b), ta: a.currentTime * fps, tb: b.currentTime * fps, heldA, note: stages[0].querySelector('[role=status]')?.textContent ?? '' })
+    }
+    requestAnimationFrame(look)
+    return { seen, stop: () => (on = false) }
+  }
+
+  const drive = async (name: string, text: string) => {
+    setGang(false)
+    await wait(300)
+    const times = Number(/^x(\d+)\s/.exec(text)?.[1] ?? 1)
+    const words = text.replace(/^x\d+\s+/, '').trim().split(/\s+/)
+    say(`${name} ${rate}: ${text}`)
+    say('  after each step: clocks apart a-b, frames | ms to the first new picture a,b | longest a picture stayed a,b, ms')
+    const sound = films().map((v) => v.muted)
+    for (let k = 0; k < times; k++) {
+      setState(`${name}: ${k + 1} of ${times}`)
+      const [a, b] = films()
+      a.muted = b.muted = true
+      const w = watch()
+      const line: string[] = []
+      let label = ''
+      for (const word of words) {
+        const [what, value] = word.split('=')
+        const [who, verb] = what.split('.')
+        const v = who === 'a' ? a : b
+        if (what === 'wait') {
+          const from = w.seen.length
+          const t0 = performance.now()
+          await wait(Number(value))
+          const part = w.seen.slice(from)
+          const first = (s: 'a' | 'b') => Math.round((part.find((x) => x[s] !== (w.seen[from - 1] ?? part[0])?.[s])?.at ?? t0 - 1) - t0)
+          const longest = (s: 'a' | 'b') => {
+            let was = t0
+            let most = 0
+            part.forEach((x, i) => {
+              if (i && x[s] !== part[i - 1][s]) {
+                most = Math.max(most, x.at - was)
+                was = x.at
+              }
+            })
+            return Math.round(most)
+          }
+          const end = part.slice(-12)
+          const mid = end.map((x) => x.ta - x.tb).sort((x, y) => x - y)[end.length >> 1] ?? 0
+          const pics = end.filter((x) => CUT.old.indexOf(x.a) - CUT.new.indexOf(x.b) !== 0).length
+          if (/play|rate|jump/.test(label)) line.push(`${label.trim()}: ${mid.toFixed(2)} | ${first('a')},${first('b')} | ${longest('a')},${longest('b')}${a.paused || b.paused ? '' : ` | pictures apart ${pics}/${end.length}`}`)
+          label = ''
+          continue
+        }
+        label += ` ${word}`
+        if (verb === 'play') void v.play().catch((e: Error) => say(`  play refused: ${e.name}`))
+        else if (verb === 'pause') v.pause()
+        else if (verb === 'rate') v.playbackRate = Number(value)
+        else if (verb === 'sound') v.muted = false
+        else if (verb === 'jump') v.currentTime = (Number(value) + 0.5) / fps
+        else if (verb === 'seek') {
+          v.currentTime = (Number(value) + 0.5) / fps
+          const until = performance.now() + 5000
+          while ((v.seeking || v.readyState < 3) && performance.now() < until) await wait(4)
+        }
+      }
+      w.stop()
+      for (const v of [a, b]) {
+        v.pause()
+        v.playbackRate = 1
+      }
+      say(`  ${k + 1}. ${line.join(' || ')}`)
+    }
+    films().forEach((v, i) => (v.muted = sound[i]))
+    setState('done')
+  }
+
+  const key = (k: string) => window.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }))
+  const settled = async () => {
+    const until = performance.now() + 5000
+    const busy = () => films().some((v) => !v.paused || v.seeking) || [...document.querySelectorAll<HTMLElement>('main [data-still]')].some((c) => c.style.visibility === 'visible')
+    while (busy() && performance.now() < until) await wait(20)
+    await wait(250)
+  }
+  const goTo = async (by: 'old' | 'new', f: number) => {
+    twin.current?.scrub(by === 'old' ? f + OLD : null, by === 'new' ? f + NEW : null, by)
+    twin.current?.scrubEnd()
+    await settled()
+  }
+
+  /** The film through, held against the map; then stopped all over it. */
+  const ganged = async () => {
+    setGang(true)
+    await wait(300)
+    for (let k = 0; k < 2; k++) {
+      setState(`gang: through, ${k + 1}`)
+      await goTo('new', 0)
+      const w = watch()
+      const t0 = performance.now()
+      key(' ')
+      const until = t0 + ((560 / fps) * 1000 + 6000)
+      while (performance.now() < until && films()[1].currentTime * fps < 548) await wait(50)
+      const going = twin.current?.isPlaying()
+      if (going) key(' ')
+      w.stop()
+      const order: number[] = []
+      CUT.new.forEach((_, f) => {
+        const p = CUT.old[match(GOES, 'new', f).frame]
+        if (order[order.length - 1] !== p) order.push(p)
+      })
+      const wrong: string[] = []
+      const stills: string[] = []
+      let was = -1
+      let near = 0
+      let n = 0
+      let from = 0
+      let worst = 0
+      w.seen.forEach((x, i) => {
+        const f = CUT.new.indexOf(x.b)
+        const at = order.indexOf(x.a)
+        const before = w.seen[i - 1]
+        if (i) worst = Math.max(worst, x.at - before.at)
+        if (at < 0 || at < was - (x.heldA ? 1 : 0)) wrong.push(`${x.b}/${x.a}${x.heldA ? '*' : ''} at ${Math.round(x.at - t0)}`)
+        if (at >= 0) was = at
+        if (x.heldA && !before?.heldA) from = x.at
+        if (!x.heldA && before?.heldA) stills.push(`${Math.round(x.at - from)} (${before.b}>${x.b})`)
+        if (!x.heldA && f >= 0) {
+          n++
+          if (Math.abs(at - order.indexOf(CUT.old[match(GOES, 'new', f).frame])) <= 1) near++
+        }
+      })
+      say(`gang ${rate}, through ${k + 1}: ${w.seen.length} refreshes (longest gap ${Math.round(worst)} ms), wrong pictures ${wrong.length ? wrong.slice(0, 12).join(', ') : 'none'}; within a frame ${((near / (n || 1)) * 100).toFixed(1)}%; stills, ms: ${stills.join(', ')}${going ? '' : '; it stopped by itself'}`)
+      await settled()
+    }
+    const bad: string[] = []
+    let stops = 0
+    const check = (what: string) => {
+      const w = watch()
+      return wait(60).then(() => {
+        w.stop()
+        const x = w.seen[w.seen.length - 1]
+        const f = CUT.new.indexOf(x.b)
+        const want = CUT.old[match(GOES, 'new', f).frame]
+        stops++
+        if (x.a !== want) bad.push(`${what}: ${x.b}/${x.a}, not ${want}`)
+      })
+    }
+    setState('gang: stops')
+    await goTo('new', 20)
+    for (let i = 0; i < 24; i++) {
+      if (i === 14) await goTo('new', 420)
+      key(' ')
+      await wait(420 + ((i * 137) % 700))
+      key(' ')
+      await settled()
+      await check(`stop ${i + 1}`)
+    }
+    setState('gang: steps')
+    await goTo('new', 66)
+    for (let i = 0; i < 12; i++) {
+      key('ArrowRight')
+      await settled()
+      await check(`step ${i + 1}`)
+    }
+    key('ArrowLeft'); key('ArrowLeft'); key('ArrowLeft'); key('ArrowLeft'); key('ArrowLeft')
+    await settled()
+    await check('five back at once')
+    say(`gang ${rate}, stopped and stepped ${stops} times: ${bad.length ? `wrong ${bad.length}: ${bad.join('; ')}` : 'every one on the same picture'}`)
+    setState('done')
+  }
+
+  const all = async () => {
+    for (const [name, text] of Object.entries(SCRIPTS)) await drive(name, text)
+    await ganged()
+    setState('all done')
+  }
+  const copy = () => {
+    const ta = document.createElement('textarea')
+    ta.value = kept.current.join('\n')
+    document.body.appendChild(ta)
+    ta.select()
+    document.execCommand('copy')
+    ta.remove()
+    setState('copied')
+  }
+  const button = 'h-7 rounded bg-white/20 px-3 text-xs text-white'
+  return (
+    <main className="fixed inset-0 z-40 overflow-auto bg-black p-5">
+      <div className="flex flex-wrap items-center gap-2">
+        {Object.keys(RATES).map((x) => (
+          <button key={x} type="button" onClick={() => setRate(x)} className={`h-7 rounded px-2 text-xs ${x === rate ? 'bg-accent text-white' : 'bg-white/10 text-text-secondary'}`}>{x}</button>
+        ))}
+        <button type="button" onClick={() => setGang((g) => !g)} className={`h-7 rounded px-2 text-xs ${gang ? 'bg-accent text-white' : 'bg-white/10 text-text-secondary'}`}>Gang</button>
+        <button type="button" className={button} onClick={() => void all()}>All</button>
+        <button type="button" className={button} onClick={() => void ganged()}>Gang test</button>
+        {Object.entries(SCRIPTS).map(([name, text]) => (
+          <button key={name} type="button" className={button} onClick={() => void drive(name, text)}>{name}</button>
+        ))}
+        <button type="button" className={button} onClick={copy}>Copy</button>
+      </div>
+      <form
+        className="mt-2 flex gap-2"
+        onSubmit={(e) => {
+          e.preventDefault()
+          void drive('script', script)
+        }}
+      >
+        <input value={script} onChange={(e) => setScript(e.target.value)} aria-label="Script" className="h-7 w-[900px] rounded bg-white/10 px-2 font-mono text-xs text-white" />
+        <button type="submit" className={button}>Run</button>
+      </form>
+      <p className="mt-2 font-mono text-xs text-white">{state}</p>
+      <div className="mt-3 w-[900px]">
+        <TwinPlayer key={rate} ref={twin} from={sides.old} to={sides.new} gang={gang ? NO_MAP : null} links={gang ? LINKS : undefined} stageHeight={90} />
+      </div>
+      <div className="mt-3 max-w-[1500px] whitespace-pre-wrap break-words font-mono text-[12px] leading-5 text-white">{log.join('\n')}</div>
+    </main>
+  )
+}
