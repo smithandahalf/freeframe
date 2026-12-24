@@ -218,3 +218,24 @@ test('versions at different rates: each steps at its own', async ({ page }) => {
   await press(page, 'Comma', 5)
   await at(page, c24, n - 5)
 })
+
+/** Quick steps right behind a seek: WebKit can lose the seek asked for just
+ *  as the one before it finishes (lib/keep-seeks), which ended a frame short
+ *  about once in 20 of these on a Mac. */
+test('quick steps: none is lost', async ({ page }) => {
+  test.setTimeout(300_000)
+  const c = CASES.find((x) => x.rate === '24')!
+  await page.addInitScript(() => sessionStorage.clear())
+  const lost: string[] = []
+  for (let i = 0; i < 60; i++) {
+    await open(page, c)
+    await page.mouse.click(4, 4)
+    await page.evaluate((t) => (window as unknown as { __seekTo: (t: number) => void }).__seekTo(t), mid(c, 46))
+    for (let k = 0; k < 6; k++) await page.keyboard.press('Period')
+    await page.waitForTimeout(500)
+    const got = await video(page).evaluate((v: HTMLVideoElement) => Math.floor(v.currentTime * 24 + 1e-6))
+    if (got !== 52) lost.push(`run ${i}: ${got}`)
+  }
+  expect(lost).toEqual([])
+  await at(page, c, 52)
+})
