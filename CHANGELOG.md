@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- J plays backwards in ADR, Transcript, Continuity and Picture changes (fork): it went back a frame and stopped, because a step still loading was taken for the start of the film. It now waits for each step, both pictures together in Picture changes, and J again goes faster.
 - A double-clicked shot of three frames shows all three in Safari and the Mac app (fork): it went from the first straight to the last. The player there takes a moment to start moving, and the shot was ended in the meantime.
 - Quick look (fork): playing the shot again (R, Space or the loop) no longer blinks to black. Its last frame stays until its first is on screen.
 - A shot that starts on the last frame or two of a video segment (fork): clicked or double-clicked from further on, before that segment had loaded, it showed the frame after its first for about a tenth of a second and then stepped back. The picture before it now stays until the shot's own first frame can be shown, and picture and sound start from it together. A newer click takes over from one still waiting.
