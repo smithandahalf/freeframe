@@ -304,7 +304,7 @@ export function VideoPlayer({
   // Where you are in the film, shared with the editorial tools (fork).
   const placeKey = rememberPlace ? playheadKey(assetId, currentVersion?.id) : null;
   const startAt = useCallback(() => (restorePlace ? rememberedSeconds(placeKey) : null), [restorePlace, placeKey]);
-  const player = useVideoPlayer(streamUrl, { startAt });
+  const player = useVideoPlayer(streamUrl, { startAt, sharp: true });
   usePlayheadMemory(player.videoRef, placeKey, mediaFps, streamUrl, restorePlace);
   // The cut's own timecode (01:00:00:00...), for the time display, the scrub
   // bar and comments (lib/use-display-time). Signed-in viewers only.
