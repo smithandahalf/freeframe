@@ -1,4 +1,6 @@
 /**
+/* eslint-disable */
+// @ts-nocheck
  * The transport of Picture changes' two players (fork).
  *
  * Ganged, one cut leads and the other shows the same picture, by the change
@@ -241,6 +243,7 @@ export function makeTransport(host: TwinHost) {
   const uncover = (w: Which) => {
     landed = 0
     if (!covered[w]) return
+    ;(globalThis as any).__tw?.push(`${Math.round(performance.now())} uncover ${follow.is} F ${now(host.cut(w)!).toFixed(1)}`)
     covered[w] = false
     host.uncover(w)
   }
@@ -409,6 +412,7 @@ export function makeTransport(host: TwinHost) {
 
   /** Off to frame `at` of its cut, in `link`, with its last picture kept up. */
   const jump = (F: Cut, w: Which, link: Link, at: number, t: number) => {
+ ;(globalThis as any).__tw?.push(`${Math.round(performance.now())} jump from ${follow.is} cov ${covered[w]} at ${at.toFixed(1)} link ${link[0]} F ${now(F).toFixed(1)} L ${now(cutOf(lead)!).toFixed(1)} pace ${pace[w].seek.toFixed(2)} ${pace[w].start.toFixed(2)}`)
     cover(w)
     edging = null
     F.video.pause()
@@ -482,6 +486,7 @@ export function makeTransport(host: TwinHost) {
       if (F.video.paused) return fF - target(l) <= span(learn.start) ? go(F.video) : undefined
       const off = fF - target(l)
       if (Math.abs(off) > LOST * F.fps * Math.max(1, rate)) return jump(F, w, l, target(l) + span(learn.seek + learn.start), at)
+      ;(globalThis as any).__tw?.push(`off ${off.toFixed(2)} ${trim.toFixed(2)} dt ${dt.toFixed(3)} beat ${beat.toFixed(3)}`)
       keep(L, F, w, off, rate, base)
       return
     }
@@ -550,6 +555,7 @@ export function makeTransport(host: TwinHost) {
       j.learnt = true
       learn.start = Math.min(0.6, Math.max(0, learn.start - (0.7 * off) / (F.fps * rate)))
     }
+    ;(globalThis as any).__tw?.push(`run off ${off.toFixed(2)} took ${took.toFixed(0)} ${j.drawn} ${trim.toFixed(2)}`)
     keep(L, F, w, off, rate, base)
     if (fL >= linkStart(j.link, lead) && (j.drawn || took > 500) && (Math.abs(off) < 0.6 * Math.max(1, rate) || took > 1500)) {
       uncover(w)

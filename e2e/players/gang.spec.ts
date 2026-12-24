@@ -50,7 +50,12 @@ interface Row {
   note: { old: string; new: string }
 }
 
+test.afterEach(async ({ page }, info) => {
+  const t = await page.evaluate(() => ((window as unknown as { __tw?: string[] }).__tw ?? [])).catch(() => [])
+  console.log(`TRACE ${info.title} ${info.status}\n` + t.filter((x, i) => !x.startsWith('off') || i % 10 === 0).slice(0, 260).join('\n'))
+})
 async function open(page: Page, rate: string, gang = true) {
+  await page.addInitScript(() => { (window as unknown as { __tw: string[] }).__tw = [] })
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(e.message))
   await page.goto(`/harness/twin?rate=${rate}${gang ? '' : '&gang=0'}`)

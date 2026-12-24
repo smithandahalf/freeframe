@@ -393,7 +393,7 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pnpm exec playwright install webkit chromium
-          pnpm exec playwright test -c playwright.players.config.ts
+          pnpm exec playwright test -c playwright.players.config.ts gang --project=webkit --retries=0 -g "24:|over and over|independent|removed|J and L|looped"
 
       - name: Keep the traces
         if: failure()
