@@ -30,7 +30,7 @@ export function usePlayheadRows({
   listRef: React.RefObject<HTMLElement | null>
   monitor?: React.RefObject<{ video: () => HTMLVideoElement | null } | null>
   rowSelector: (index: number) => string
-}): { live: number[]; at: number | null; selector: string | null } {
+}): { live: number[]; at: number | null; selector: string | null; first: number | null } {
   const t = useRememberedSeconds(playKey)
   // A longplay arriving from another workspace can cross an entire short
   // shot between playhead saves. Read the clock without rendering each frame.
