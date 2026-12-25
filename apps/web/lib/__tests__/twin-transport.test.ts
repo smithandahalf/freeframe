@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { linksOf, makeLinks, match, type Link, type Which } from '../twin-links'
 import { makeTransport, type TwinState } from '../twin-transport'
 
+const beats = new Set<number>()
 /** A player as the engines behave: it takes a while to seek and to get going. */
 class Film {
   currentSrc = 'film'
@@ -24,6 +25,17 @@ class Film {
   turn = 0
   seeks = 0
   plays = 0
+  /** Safari's engine: it starts on the beat of the sound output, s, and two
+   *  never on the same one. */
+  beat = 0
+  private go(from: number) {
+    if (!this.beat) return from
+    const g = this.beat * 1000
+    let n = Math.ceil(from / g - 1e-9)
+    if (beats.has(n)) n++
+    beats.add(n)
+    return n * g
+  }
   /** ms from play() to moving, and to seek. */
   lag = 250
   hop = 120
@@ -61,13 +73,13 @@ class Film {
     this.moving = true
     this.seeks++
     this.land = performance.now() + this.hop
-    this.from = this.land + this.lag
+    this.from = this.paused ? this.land : this.go(this.land + this.lag)
   }
   play() {
     this.run()
     if (this.paused) {
       this.plays++
-      this.from = Math.max(performance.now(), this.land) + this.lag
+      this.from = this.go(Math.max(performance.now(), this.land) + this.lag)
     }
     this.paused = false
     return Promise.resolve()
@@ -216,23 +228,41 @@ describe('ganged', () => {
     expect(w.watch(5000).apart < 0.35).toBe(true)
   })
 
-  it('where a change of speed costs too much, it starts again under its still, and the speed is never touched', () => {
-    const w = world([same(0, 100, 0), same(100, 1440, 108)], { trims: false })
-    w.film.old.lag = 300
-    w.film.new.lag = 240
-    w.t.play()
-    let rate = false
-    const { wrong } = w.watch(3000)
-    for (let i = 0; i < 500; i++) {
-      vi.advanceTimersByTime(16)
-      if (w.film.old.playbackRate !== 1) rate = true
-    }
-    expect(wrong).toEqual([])
-    expect(rate).toBe(false)
-    expect(w.covered.old).toBe(null)
-    const { apart } = w.watch(3000)
-    expect(apart < 0.65).toBe(true)
-  })
+  for (const [name, beat] of [['48', 4096 / 48000], ['44.1', 4096 / 44100]] as const) {
+    it(`starting on the beat of the sound output, as Safari's engine does (${name} kHz): exact, at its first go, its speed never touched`, () => {
+      for (const lag of [180, 233, 271]) {
+        beats.clear()
+        const w = world([same(0, 100, 0), same(100, 300, 108), same(348, 1440, 308)], { trims: false })
+        w.film.old.beat = w.film.new.beat = beat
+        w.film.old.lag = w.film.new.lag = lag
+        const wrong: string[] = []
+        // The first times it learns how long this machine takes.
+        for (let i = 0; i < 3; i++) {
+          w.t.scrub('new', at(0))
+          w.t.scrubEnd()
+          vi.advanceTimersByTime(500)
+          w.t.play()
+          wrong.push(...w.watch(16000).wrong)
+          w.t.pause()
+          vi.advanceTimersByTime(500)
+        }
+        expect(wrong).toEqual([])
+        w.t.scrub('new', at(0))
+        w.t.scrubEnd()
+        vi.advanceTimersByTime(500)
+        const seeks = w.film.old.seeks
+        w.t.play()
+        const got = w.watch(16000)
+        expect(got.wrong).toEqual([])
+        // Three moves (the start and two changed cuts), one go each, and under a
+        // still for a second and a half in all, beside the material it lacks.
+        expect(w.film.old.seeks - seeks <= 5).toBe(true)
+        expect(got.held * 8 < 1500 + 2000).toBe(true)
+        expect(got.apart < 0.05).toBe(true)
+        expect([w.film.old.playbackRate, w.film.new.playbackRate]).toEqual([1, 1])
+      }
+    })
+  }
 
   it('a heard cut is never sped up or slowed to match', () => {
     const w = world([same(0, 1440, 0)])

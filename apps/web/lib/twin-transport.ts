@@ -99,6 +99,11 @@ const RETRIES = 3
 /** Moving to where it goes with the leader for this long, ms, with no picture:
  *  the leader waits for it. */
 const JOIN_MS = 1000
+/** Safari's engine starts a player on the beat of the sound output, one buffer of
+ *  4096 samples: measured on the Mac Studio, two players' clocks were always
+ *  whole beats apart (85.3 ms at 48 kHz), start after start, and never drifted.
+ *  So where the second is put decides whether it can be right at all. */
+const BEATS = [4096 / 48000, 4096 / 44100]
 /** Refreshes after a stop before it's settled which frame was drawn last: one
  *  already on its way to the screen still comes. */
 const REST = 3
@@ -119,7 +124,7 @@ type Follow =
   /** `spent`: the link it has shown all of, the leader maybe not quite yet. */
   | { is: 'hold'; spent?: Link }
   /** Moving to `at` (a frame of its own cut) in `link`, under its still. */
-  | { is: 'jump'; link: Link; at: number; step: 'seek' | 'ready' | 'run'; since: number; drawn: boolean; learnt: boolean }
+  | { is: 'jump'; link: Link; at: number; step: 'seek' | 'ready' | 'run'; since: number; drawn: boolean; learnt: boolean; was: number; still: number; first?: boolean }
 
 interface Solo {
   dir: 0 | 1 | -1
@@ -143,7 +148,7 @@ export function makeTransport(host: TwinHost) {
     new: { dir: 0, rate: 1, shuttled: false, last: 0 },
   }
   // Where it starts from: Safari's engine is slower to get going.
-  const first = (): Pace => ({ start: isWebKitOnly() ? 0.25 : 0.06, seek: 0.1 })
+  const first = (): Pace => ({ start: isWebKitOnly() ? 0.29 : 0.06, seek: 0.1 })
   const pace: Record<Which, Pace> = { old: first(), new: first() }
   /** Ganged: `start` waits for both, then `run`. */
   let phase: 'still' | 'start' | 'run' = 'still'
@@ -168,6 +173,11 @@ export function makeTransport(host: TwinHost) {
   let turned = false
   /** Started again in this stretch, so many times. */
   let tries = 0
+  /** Safari's engine: its beat, s, and a time of the leader's on it. */
+  let beat0 = BEATS[0]
+  let onBeat = 0
+  /** Beats the second to start comes after the first. */
+  let behind = 1
   const turn: Record<Which, number> = { old: 0, new: 0 }
   let slow: Record<Which, number> = { old: 0, new: 0 }
   const seenAt: Record<Which, number> = { old: -1, new: -1 }
@@ -257,14 +267,14 @@ export function makeTransport(host: TwinHost) {
     // A page that isn't looked after every frame (a slow machine, a cut at 60)
     // hears of the last one too late at times: the one before it, then.
     const soon = () => (beat > 0.7 / (F.fps * Math.max(1, F.video.playbackRate)) ? 1 : 0)
-    const drawn = (_n: number, meta: { mediaTime: number; expectedDisplayTime?: number }) => {
+    const drawn = (_n: number, meta: { mediaTime: number }) => {
       if (edging !== mine || follow.is !== 'with' || phase !== 'run' || closed) return
       // Not on this player's clock (Safari, at times): no use.
       if (Math.abs(meta.mediaTime - F.video.currentTime) > 0.25) return
       const t = meta.mediaTime + 0.5 / F.fps
       const frame = Math.floor(recAt(F, t))
       // Heard of late: by now what's on screen may be the one after it.
-      const late = mine.seen > 0 && (now(F) >= frame + 1 || performance.now() - (meta.expectedDisplayTime ?? Infinity) > 100 / F.fps)
+      const late = mine.seen > 0 && now(F) >= last + 1
       if (frame <= last && !late) {
         // Its own time is asked: between being told of a frame and copying it,
         // the player can have gone on to the next.
@@ -462,8 +472,20 @@ export function makeTransport(host: TwinHost) {
     const m = matchAt(lead, now(L))
     if (m.link && m.runs) {
       setRate(F.video, (rate * L.fps) / F.fps)
+      const w = other(lead)
+      if (!trims()) {
+        // Started together, the second comes a beat behind the first, always. So
+        // it's put that much further on, under a still of the picture it has up
+        // (nothing is seen of it), and is right once it moves.
+        onBeat = L.video.currentTime
+        go(L.video)
+        follows(lead)
+        jump(F, w, m.link, linkStart(m.link, w) + now(L) + behind * beat0 * rate * L.fps - linkStart(m.link, lead), at)
+        ;(follow as { first?: boolean }).first = true
+        return
+      }
       follow = { is: 'with', link: m.link }
-      if (covered[other(lead)]) uncover(other(lead))
+      if (covered[w]) uncover(w)
       // Ahead, after a wait: it lets the leader catch up first.
       if (now(F) - (linkStart(m.link, other(lead)) + now(L) - linkStart(m.link, lead)) < 1) go(F.video)
     } else follow = { is: 'hold' }
@@ -489,8 +511,22 @@ export function makeTransport(host: TwinHost) {
     edging = null
     F.video.pause()
     if (!left) left = t
-    follow = { is: 'jump', link, at: Math.min(Math.max(at, linkStart(link, w)), linkEnd(link, w) - 1), step: 'seek', since: t, drawn: false, learnt: false }
-    F.video.currentTime = middle(F, Math.floor(follow.at))
+    const to = Math.min(Math.max(at, linkStart(link, w)), linkEnd(link, w) - 1)
+    follow = { is: 'jump', link, at: to, step: 'seek', since: t, drawn: false, learnt: false, was: NaN, still: 0 }
+    // To the beat, where that's how it starts: not to the middle of a frame.
+    F.video.currentTime = trims() ? middle(F, Math.floor(to)) : clamp(F, clockOf(F, to))
+  }
+  /** The frame of the other cut to have it start on, so that it's right as it
+   *  starts: where the leader will be by the time it's there and going, and
+   *  `more` s later; not before the link does. */
+  const aim = (l: Link, w: Which, more = 0) => {
+    const L = cutOf(lead)
+    if (!L) return linkStart(l, w)
+    const { rate } = solo[lead]
+    const soon = L.video.currentTime + (pace[w].seek + pace[w].start + more) * rate
+    let t = Math.max(soon, clockOf(L, linkStart(l, lead)))
+    if (!trims()) t = onBeat + Math.ceil((t - onBeat) / (beat0 * rate) - 1e-6) * beat0 * rate
+    return linkStart(l, w) + recAt(L, t) - linkStart(l, lead)
   }
 
   /** The last frame of its cut that goes with the leader in a link. */
@@ -510,9 +546,7 @@ export function makeTransport(host: TwinHost) {
     const next = m.link && m.link !== l && m.runs ? m.link : end - fL < 3 * Math.max(1, rate) ? links.find((x) => linkStart(x, lead) === end) ?? null : null
     tries = 0
     if (next) {
-      const from = Math.max(fL, linkStart(next, lead))
-      const soon = (pace[w].seek + pace[w].start) * rate * L.fps
-      return jump(F, w, next, linkStart(next, w) + from - linkStart(next, lead) + soon, at)
+      return jump(F, w, next, aim(next, w), at)
     }
     cover(w)
     hold(F, w, lastOf(l, w), l)
@@ -569,7 +603,7 @@ export function makeTransport(host: TwinHost) {
       if (m.link !== l || F.video.ended || left < (told ? -0.5 : 1 + 1.6 * dt * rate * F.fps)) return atEdge(F, w, at)
       if (F.video.paused) return fF - target(l) <= span(learn.start) ? go(F.video) : undefined
       const off = fF - target(l)
-      if (Math.abs(off) > LOST * F.fps * Math.max(1, rate)) return jump(F, w, l, target(l) + span(learn.seek + learn.start), at)
+      if (Math.abs(off) > LOST * F.fps * Math.max(1, rate)) return jump(F, w, l, aim(l, w), at)
       keep(L, F, w, off, rate, base)
       return
     }
@@ -584,8 +618,7 @@ export function makeTransport(host: TwinHost) {
         return
       }
       const coming = linkStart(link, lead) - fL
-      if (coming <= 0) return jump(F, w, link, target(link) + span(learn.seek + learn.start), at)
-      if (coming < span(1.5)) return jump(F, w, link, linkStart(link, w), at)
+      if (coming < span(1.5)) return jump(F, w, link, aim(link, w), at)
       rested(F, w)
       return
     }
@@ -595,7 +628,7 @@ export function makeTransport(host: TwinHost) {
     const need = target(j.link)
     if (fL >= linkEnd(j.link, lead)) {
       // The leader has been through it already (a shot shorter than the move).
-      if (m.link && m.runs) return jump(F, w, m.link, target(m.link) + span(learn.seek + learn.start), at)
+      if (m.link && m.runs) return jump(F, w, m.link, aim(m.link, w), at)
       return hold(F, w, m.frame)
     }
     if (j.step === 'seek') {
@@ -608,10 +641,10 @@ export function makeTransport(host: TwinHost) {
         // Still loading, and the leader has gone by: further on, then.
         // Further each time: chased a second at a time, a slow stream would
         // never have a piece in before it's asked for another.
-        if (need > j.at + span(1)) jump(F, w, j.link, need + span(learn.seek + learn.start + Math.min(6, 0.5 * 2 ** missed++)), at)
+        if (need > j.at + span(1)) jump(F, w, j.link, aim(j.link, w, Math.min(6, 0.5 * 2 ** missed++)), at)
         return
       }
-      if (need + span(learn.start) < j.at) return
+      if (!j.first && need + span(learn.start) < j.at) return
       setRate(F.video, base)
       calm = 0
       turned = false
@@ -634,11 +667,23 @@ export function makeTransport(host: TwinHost) {
     const fF = now(F)
     if (fF >= lastOf(j.link, w) + 0.9) return hold(F, w, lastOf(j.link, w), j.link)
     const off = fF - need
-    if (fF <= Math.floor(j.at) + 0.75 || took < runsIn()) return
-    if (!j.learnt) {
-      // How late or early it got going this time: so much the other way next.
-      j.learnt = true
-      learn.start = Math.min(0.6, Math.max(0, learn.start - (0.7 * off) / (F.fps * rate)))
+    if (trims()) {
+      if (fF <= Math.floor(j.at) + 0.75 || took < STEADY_MS) return
+      if (!j.learnt) {
+        // How late or early it got going this time: so much the other way next.
+        j.learnt = true
+        learn.start = Math.min(0.6, Math.max(0, learn.start - (0.7 * off) / (F.fps * rate)))
+      }
+    } else {
+      // Both clocks running, and no longer parting: that's what it will be.
+      const fixed = Math.abs(off - j.was) < 0.1
+      j.was = off
+      j.still = fixed && fF > j.at + 0.5 ? j.still + 1 : 0
+      if (j.still < 3 || fL <= recAt(L, onBeat) + 0.5) return
+      if (!j.learnt) {
+        j.learnt = true
+        learnBeat(L, F, j, off, rate, learn)
+      }
     }
     keep(L, F, w, off, rate, base)
     if (follow !== j) return
@@ -680,15 +725,31 @@ export function makeTransport(host: TwinHost) {
   // with what was learnt from this time. Nearer isn't asked for each time.
   const runsIn = () => (trims() ? STEADY_MS : 350)
   const trims = () => host.trims?.() ?? !isWebKitOnly()
+  /** A start seen through in Safari's engine: off by whole beats if the leader's
+   *  beat is known, and then so many fewer or more the next time. */
+  const learnBeat = (L: Cut, F: Cut, j: { at: number; first?: boolean }, off: number, rate: number, learn: Pace) => {
+    const early = off / (F.fps * rate)
+    if (j.first) {
+      // How long after the leader it really came: whole beats, of one length or
+      // the other.
+      const gap = behind * beat0 - early
+      const rest = (g: number) => Math.abs(gap - Math.round(gap / g) * g)
+      beat0 = BEATS.reduce((x, g) => (rest(g) < rest(x) - 0.002 ? g : x), beat0)
+      behind = Math.min(6, Math.max(0, Math.round(gap / beat0)))
+    } else {
+      // Asked half a beat clear of where it went wrong: a hair either way of the
+      // beat, it would be right one time and wrong the next.
+      const beats = Math.round(early / beat0)
+      if (beats) learn.start = Math.min(0.9, Math.max(0, learn.start - (beats - Math.sign(beats) / 2) * beat0))
+    }
+    // Where the leader was as this one started: a beat, whatever was thought.
+    onBeat = L.video.currentTime - ((now(F) - j.at) / L.fps)
+  }
   const again = (F: Cut, w: Which, off: number, rate: number, at: number) => {
     const l = follow.is === 'hold' ? null : follow.link
     if (!l || Math.abs(off) < (0.6 + 0.45 * tries) * Math.max(1, rate)) return
-    const L = cutOf(lead)
-    if (!L) return
     tries++
-    const need = linkStart(l, w) + now(L) - linkStart(l, lead)
-    if (follow.is === 'with') pace[w].start = Math.min(0.6, Math.max(0, pace[w].start))
-    jump(F, w, l, need + (pace[w].seek + pace[w].start) * rate * L.fps, at)
+    jump(F, w, l, aim(l, w), at)
   }
 
   /** `off`: frames the follower is ahead. The silent one makes it up. A
