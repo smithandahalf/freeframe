@@ -360,7 +360,7 @@ function CutListView({ projectId, assetId }: { projectId: string; assetId: strin
                   picked={current === null ? null : String(current)}
                   onPick={(id) => goTo(Number(id))}
                   action={
-                    <span className="text-[11px] text-text-tertiary max-sm:hidden">
+                    <span className="order-last basis-full text-[11px] text-text-tertiary max-sm:hidden">
                       ↑/↓ cut to cut · double-click a row to play it · I/O its head and tail · ←/→ a frame (into the next or previous shot) · Space play. On a cut, the new shot should be on screen.
                     </span>
                   }

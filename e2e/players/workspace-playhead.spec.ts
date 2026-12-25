@@ -96,6 +96,15 @@ test('full width tracker actions and scrollable lists on short and wide windows'
       },table)
       console.log('FIT',info.project.name,tab,width,JSON.stringify(metrics))
       await screenshot(tab+'-'+width)
+      if (tab === 'sync') {
+        const controls = page.locator('.ff-sync-split .ff-edit-controls')
+        const clip = await controls.getByRole('button', { name: 'Clip info' }).boundingBox()
+        const zoom = await controls.getByRole('slider', { name: 'Zoom the playbar' }).boundingBox()
+        expect(clip).toBeTruthy()
+        expect(zoom).toBeTruthy()
+        expect.soft(zoom!.x).toBeGreaterThan(clip!.x + clip!.width)
+        expect.soft(Math.abs(zoom!.y + zoom!.height / 2 - clip!.y - clip!.height / 2)).toBeLessThan(2)
+      }
       if(tab==='adr') expect.soft(metrics.row).toBeLessThan(100)
       expect.soft(metrics.overflow).toBeLessThanOrEqual(2)
       if(metrics.controls) expect.soft(metrics.controls).toBeGreaterThan(width*0.7)
