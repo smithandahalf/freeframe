@@ -399,7 +399,7 @@ test('Transcript opens on both sides of a silent gap without seeking', async ({ 
       const color = getComputedStyle(el).backgroundColor
       return color === getComputedStyle(dot).backgroundColor &&
         color !== 'rgba(0, 0, 0, 0)' && color !== 'transparent' &&
-        rect.width > 20 && rect.height >= 1.9
+        rect.width > 20 && Math.abs(rect.height - 1) < 0.1 && getComputedStyle(el).opacity === '0.8'
     })).toBe(true)
   }
   await page.waitForFunction(() => (document.querySelector<HTMLVideoElement>('[data-review-media] video')?.readyState ?? 0) >= 2)
