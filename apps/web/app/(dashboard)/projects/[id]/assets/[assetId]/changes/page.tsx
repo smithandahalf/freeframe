@@ -165,7 +165,6 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
         <div className="ff-tool-head flex flex-wrap items-center gap-x-3 gap-y-1">
           <h1 className="text-sm font-semibold text-text-primary">Picture Changes</h1>
           <span className="flex-1" />
-          {changes.length > 0 && layout.controls}
 
           <div className="ff-tool-actions">
             <InfoTip label="About this tool">What&apos;s seen in each cut, event by event: on stacked video tracks only the top clip counts, the way it plays, and a clip covered by a cutaway still counts as one shot. VFX IDs and other SubCaps aren&apos;t picture, and titles, keyed graphics and PIPs are listed as overlays, so they don&apos;t hide the shot under them. Click a change to see it in both cuts; Loop, Old then new, and Mark work on it or a stretch you mark on the map. Space plays, J/K/L shuttle, ← → step, ↑ ↓ change rows, 6 plays old then new and T shows clip info.</InfoTip>
@@ -235,7 +234,7 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
 
         {data && data.missing.length === 0 && (
           <>
-            <div className="my-1 flex flex-wrap items-center gap-1.5">
+            <div className="ff-change-filters my-1 flex flex-wrap items-center gap-1.5">
               <Chip on={filter === null} onClick={() => setFilter(null)}>
                 All {changes.length}
               </Chip>
@@ -270,10 +269,8 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
             </div>
 
             {data.from && data.to && (
-              <div ref={layout.panel} className="ff-pair bg-bg-primary">
-                <div className="ff-change-monitors" onDoubleClick={e => {
-                  if (e.target instanceof Element && e.target.closest('[data-twin] ~ div > span.font-mono')) layout.toggle()
-                }}>
+              <div ref={layout.panel} className="ff-pair bg-bg-primary" data-has-map={data.map ? "" : undefined}>
+                <div className="ff-change-monitors">
                 <TwinPlayer
                   key={`${data.from.id}-${data.to.id}`}
                   ref={twin}

@@ -10,7 +10,7 @@ import * as React from 'react'
 import { PoweredByBadge } from '@/components/shared/powered-by-badge'
 import { Search, FolderOpen } from 'lucide-react'
 import Link from 'next/link'
-import { Maximize, Minimize, PanelRight } from 'lucide-react'
+import { Maximize, Minimize, List, PanelRight } from 'lucide-react'
 import { useWorkspacePref } from '@/hooks/use-workspace-pref'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { carryPicture, playAcrossKey } from './picture-handoff'
@@ -135,12 +135,16 @@ export function ToolTabs({ projectId, assetId, review, info, toggleInfo, onListF
   const focusVersion = search.get('version')
   const [focused, setFocused] = React.useState<HTMLElement | null>(null)
   const [listFocus, setListFocus] = React.useState(false)
+  const [cycleList, setCycleList] = React.useState(false)
   const before = React.useRef(new Map<HTMLElement, DOMRect>())
   const inReview = !!review
   const toggleList = React.useCallback(() => {
     const root = strip.current?.parentElement
     if (!root || !window.matchMedia('(min-width: 860px)').matches) return
-    if (!listFocus && !inReview && !root.querySelector('.ff-work-split, .ff-changes-list, .ff-work-scroll')) return
+    if (!listFocus && !inReview && !root.querySelector('.ff-work-split, .ff-changes-list, .ff-work-scroll')) {
+      setFocused(null)
+      return
+    }
     before.current.clear()
     if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches && !root.querySelector('[data-picture-handoff]')) {
       for (const el of Array.from(root.querySelectorAll<HTMLElement>('[data-stage], [data-review-stage]'))) {
@@ -214,14 +218,25 @@ export function ToolTabs({ projectId, assetId, review, info, toggleInfo, onListF
       for (const name of ['top','left','width']) focused.style.removeProperty('--focus-' + name)
     }
   }, [focused])
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
     if (here === 'conform') return
     const owner = strip.current?.parentElement
     const wide = window.matchMedia('(min-width: 860px)')
-    const narrow = () => { if (!wide.matches) setListFocus(false) }
+    const syncViewport = () => {
+      if (!wide.matches) setListFocus(false)
+      setCycleList(!!focused && wide.matches && (inReview ||
+        !!owner?.querySelector('.ff-work-split, .ff-changes-list, .ff-work-scroll')))
+    }
+    syncViewport()
     const grip = (e: Event) => e.target instanceof Element && e.target.closest('[data-list-grip]')
     const dbl = (e: MouseEvent) => {
-      if (!wide.matches || e.button || e.ctrlKey || e.metaKey || !grip(e)) return
+      if (e.button || e.ctrlKey || e.metaKey) return
+      if (here === 'changes' && e.target instanceof Element && e.target.closest('[data-twin] ~ div > span.font-mono')) {
+        e.preventDefault()
+        toggleFocus()
+        return
+      }
+      if (!wide.matches || !grip(e)) return
       if (e.altKey) { setListFocus(false); return }
       e.preventDefault()
       e.stopPropagation()
@@ -231,7 +246,7 @@ export function ToolTabs({ projectId, assetId, review, info, toggleInfo, onListF
       if (listFocus && grip(e)) { e.stopPropagation() }
     }
     const chooseLayout = (e: MouseEvent) => {
-      if (listFocus && e.target instanceof Element && e.target.closest('.ff-layout-presets, [data-exit-list]')) setListFocus(false)
+      if (listFocus && e.target instanceof Element && e.target.closest('[data-exit-list]')) setListFocus(false)
     }
     const key = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || document.fullscreenElement) return
@@ -245,19 +260,19 @@ export function ToolTabs({ projectId, assetId, review, info, toggleInfo, onListF
       if (listKey || (listFocus && e.key === 'Escape')) toggleList()
       else toggleFocus()
     }
-    wide.addEventListener('change', narrow)
+    wide.addEventListener('change', syncViewport)
     owner?.addEventListener('dblclick', dbl, true)
     owner?.addEventListener('pointerdown', down, true)
     owner?.addEventListener('click', chooseLayout, true)
     window.addEventListener('keydown', key, true)
     return () => {
-      wide.removeEventListener('change', narrow)
+      wide.removeEventListener('change', syncViewport)
       owner?.removeEventListener('dblclick', dbl, true)
       owner?.removeEventListener('pointerdown', down, true)
       owner?.removeEventListener('click', chooseLayout, true)
       window.removeEventListener('keydown', key, true)
     }
-  }, [focused, listFocus, here, toggleFocus, toggleList])
+  }, [focused, listFocus, here, inReview, toggleFocus, toggleList])
   // Opened from Review (fork): the tabs keep it so (and replace rather than
   // stack history), and Back to Review is offered.
   const fromReview = !review && search.get(FROM_REVIEW) === '1'
@@ -314,6 +329,12 @@ export function ToolTabs({ projectId, assetId, review, info, toggleInfo, onListF
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [])
+  const nextView = listFocus ? 'restore' : !focused ? 'picture' : cycleList ? 'list' : 'restore'
+  const viewLabel = nextView === 'picture' ? 'Focus picture' : nextView === 'list' ? 'Focus list' : 'Restore layout'
+  const cycleView = () => {
+    if (listFocus || nextView === 'list') toggleList()
+    else toggleFocus()
+  }
   const tabClass = (key: string) => cn(
     'inline-flex shrink-0 items-center border-b-2 px-2 lg:px-3 h-10 text-xs min-[1180px]:text-sm whitespace-nowrap focus-visible:outline-offset-[-3px]',
     active === key ? 'border-accent font-medium text-text-primary' : 'border-transparent text-text-secondary hover:bg-bg-hover hover:text-text-primary',
@@ -348,9 +369,11 @@ export function ToolTabs({ projectId, assetId, review, info, toggleInfo, onListF
         </>}
 
         {here !== 'conform' && (
-          <button type="button" className="rounded p-2 hover:bg-bg-hover" title="Focus picture (Shift+F) · Focus list (Shift+L) · Esc to restore"
-            aria-label="Focus picture" aria-pressed={!!focused} onClick={toggleFocus}>
-            {focused ? <Minimize size={16} /> : <Maximize size={16} />}
+          <button type="button" data-cycle-view={nextView}
+            className={cn('rounded p-2 hover:bg-bg-hover', (focused || listFocus) && 'text-accent')}
+            title={viewLabel + ' · Cycle views · Shift+F picture · Shift+L list · Esc restore'}
+            aria-label={viewLabel} onClick={cycleView}>
+            {nextView === 'picture' ? <Maximize size={16} /> : nextView === 'list' ? <List size={16} /> : <Minimize size={16} />}
           </button>
         )}
         {split && <button type="button" className="hidden min-[860px]:block rounded p-2 hover:bg-bg-hover"
