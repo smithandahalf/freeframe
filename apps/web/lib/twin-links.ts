@@ -107,10 +107,12 @@ export const linkStart = from
 export const linkEnd = to
 
 /** Said on the picture that isn't the same as the other's. */
-export const NOTE: Record<Match['what'], string | null> = {
+export const NOTE: Record<Match['what'] | 'loading' | 'failed', string | null> = {
   same: null,
   together: null,
   none: 'No matching picture',
   replaced: 'Replaced, no matching picture',
   retimed: 'Same shot, another speed',
+  loading: 'Loading\u2026',
+  failed: 'Not loaded. Play to try again',
 }

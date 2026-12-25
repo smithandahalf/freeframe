@@ -17,9 +17,10 @@ anyone building on them (the persistent player, #405).
 - **Ganged**, one cut leads and is never seeked or corrected while it plays. The heard one leads if both are on the same picture; otherwise the one last moved (its bar, its lane, a removed shot picked).
 - The other follows the map. While its picture carries on, only the *silent* side's speed is trimmed. Where its picture carries on elsewhere, a still of its last matching frame stays up while it moves; it comes back moving, on the right frame.
 - No correspondence is made up: a frame with none holds the last that matched, with "No matching picture". A replaced shot's own replacement plays beside it, labelled as such. A shot at another speed too.
-- Both start when both are ready, and both wait if either has to load.
-- Stopped, both are put on the exact middle of frames that go together, by the frame last drawn, not the clock.
-- **Independent**, transport goes to the cut last selected.
+- Both start when both are ready, and both wait if either has to load, for as long as it takes. Neither ever starts because the other is late. After 0.4 s the one waited for says "Loading…" (`shows: 'loading'`); every 8 s it's asked for again; after three more goes both stop and it says "Not loaded. Play to try again" (`'failed'`), and Play starts afresh.
+- Speed is only used in Chrome. Safari's engine stands still for some 200 ms at each change of speed, and starts a player only on the beat of the sound output (4096 samples, 85.3 ms at 48 kHz): measured on the Mac Studio, two players are whole beats apart at every start, and then don't drift. So there the second is put on the frame that is right for the beat it will start on.
+- Stopped, both are put on the exact middle of frames that go together, by the frame last drawn, not the clock (read three refreshes after the stop, as one may still be on its way).
+- **Independent**, transport goes to the cut last selected. Dragged both at once (the middle of the map), each cut goes back to what it was doing itself, at its own speed, and the selection stays.
 
 ## What changed in shared files
 
@@ -32,14 +33,21 @@ anyone building on them (the persistent player, #405).
 
 `use-tool-keys.ts`: optional `back` and `forward` take J and L from the shared shuttle.
 
-`video-frames.ts`: the callback's type has `expectedDisplayTime`. No change in behaviour.
-
 `use-video-player.ts` and `play-section.ts`: **not changed here.** They are in the separate playback PRs: #421 (a seek waits for its segment), #423 (`play-section`'s safety timer) and #419 (keeping the quality level).
 
 ## For the persistent player
 
-- The transport takes elements at each refresh from `host.cut()`, so a video handed over while playing works if `cut()` returns it. Its place, `playbackRate` and paused state are then the transport's.
-- #405 starts the earlier cut itself on a handover ("held until the next match"). `transport.setGang(true)`, or `play()` with the inherited cut selected, does that: it holds, waits for the next match and joins on the right frame. The two shouldn't both do it.
+`transport.adopt(which)` takes over a picture that is already playing.
+
+- Call it once the inherited `<video>` is what `host.cut(which)` returns, after `setLinks`. Ganged is the state a transport starts in, so `setGang(true)` does nothing at that point; `adopt` works in either mode.
+- Nothing is done to the inherited element: no `play()`, `pause()`, seek, `playbackRate` or `muted`. Its speed is read from it and kept.
+- It leads. The other cut needn't have a stream yet: it shows "Loading…" over a still (black if it never had a picture), and joins on the right frame, moving, when it's ready. Until that first join the leader is never made to wait, however long the other takes; after it, the usual rules apply.
+- Where the other cut has nothing to match, it goes to its last matching picture and says so.
+- It returns `false`, and only selects the cut, if the element isn't playing.
+- Independent, only that cut's own transport takes it.
+- `close()` doesn't touch the elements, so a picture can be handed on again while it plays. `release()` stops both.
+
+#405 starts the earlier cut itself on a handover ("Earlier cut held until the next match"): `adopt` replaces that; the two shouldn't both do it.
 
 ## Tests
 

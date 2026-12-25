@@ -18,7 +18,7 @@ import { isWebKitOnly } from '@/lib/hls-bandwidth'
  * has moved on for a quarter of a second with no frame reported.
  */
 
-export type FrameCb = (now: number, meta: { mediaTime: number; expectedDisplayTime?: number }) => void
+export type FrameCb = (now: number, meta: { mediaTime: number }) => void
 type VF = HTMLVideoElement & {
   requestVideoFrameCallback?: (cb: FrameCb) => number
   cancelVideoFrameCallback?: (handle: number) => void

@@ -2,11 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { linksOf, makeLinks, match, type Link, type Which } from '../twin-links'
 import { makeTransport, type TwinState } from '../twin-transport'
 
+const beats = new Set<number>()
 /** A player as the engines behave: it takes a while to seek and to get going. */
 class Film {
   currentSrc = 'film'
   readyState = 4
-  error = null
+  error: { code: number } | null = null
   ended = false
   paused = true
   private moving = false
@@ -24,6 +25,17 @@ class Film {
   turn = 0
   seeks = 0
   plays = 0
+  /** Safari's engine: it starts on the beat of the sound output, s, and two
+   *  never on the same one. */
+  beat = 0
+  private go(from: number) {
+    if (!this.beat) return from
+    const g = this.beat * 1000
+    let n = Math.ceil(from / g - 1e-9)
+    if (beats.has(n)) n++
+    beats.add(n)
+    return n * g
+  }
   /** ms from play() to moving, and to seek. */
   lag = 250
   hop = 120
@@ -61,13 +73,13 @@ class Film {
     this.moving = true
     this.seeks++
     this.land = performance.now() + this.hop
-    this.from = this.land + this.lag
+    this.from = this.paused ? this.land : this.go(this.land + this.lag)
   }
   play() {
     this.run()
     if (this.paused) {
       this.plays++
-      this.from = Math.max(performance.now(), this.land) + this.lag
+      this.from = this.go(Math.max(performance.now(), this.land) + this.lag)
     }
     this.paused = false
     return Promise.resolve()
@@ -216,23 +228,41 @@ describe('ganged', () => {
     expect(w.watch(5000).apart < 0.35).toBe(true)
   })
 
-  it('where a change of speed costs too much, it starts again under its still, and the speed is never touched', () => {
-    const w = world([same(0, 100, 0), same(100, 1440, 108)], { trims: false })
-    w.film.old.lag = 330
-    w.film.new.lag = 240
-    w.t.play()
-    let rate = false
-    const { wrong } = w.watch(3000)
-    for (let i = 0; i < 500; i++) {
-      vi.advanceTimersByTime(16)
-      if (w.film.old.playbackRate !== 1) rate = true
-    }
-    expect(wrong).toEqual([])
-    expect(rate).toBe(false)
-    expect(w.covered.old).toBe(null)
-    const { apart } = w.watch(3000)
-    expect(apart < 0.65).toBe(true)
-  })
+  for (const [name, beat] of [['48', 4096 / 48000], ['44.1', 4096 / 44100]] as const) {
+    it(`starting on the beat of the sound output, as Safari's engine does (${name} kHz): exact, at its first go, its speed never touched`, () => {
+      for (const lag of [180, 233, 271]) {
+        beats.clear()
+        const w = world([same(0, 100, 0), same(100, 300, 108), same(348, 1440, 308)], { trims: false })
+        w.film.old.beat = w.film.new.beat = beat
+        w.film.old.lag = w.film.new.lag = lag
+        const wrong: string[] = []
+        // The first times it learns how long this machine takes.
+        for (let i = 0; i < 3; i++) {
+          w.t.scrub('new', at(0))
+          w.t.scrubEnd()
+          vi.advanceTimersByTime(500)
+          w.t.play()
+          wrong.push(...w.watch(16000).wrong)
+          w.t.pause()
+          vi.advanceTimersByTime(500)
+        }
+        expect(wrong).toEqual([])
+        w.t.scrub('new', at(0))
+        w.t.scrubEnd()
+        vi.advanceTimersByTime(500)
+        const seeks = w.film.old.seeks
+        w.t.play()
+        const got = w.watch(16000)
+        expect(got.wrong).toEqual([])
+        // Three moves (the start and two changed cuts), one go each, and under a
+        // still for a second and a half in all, beside the material it lacks.
+        expect(w.film.old.seeks - seeks <= 5).toBe(true)
+        expect(got.held * 8 < 1500 + 2000).toBe(true)
+        expect(got.apart < 0.05).toBe(true)
+        expect([w.film.old.playbackRate, w.film.new.playbackRate]).toEqual([1, 1])
+      }
+    })
+  }
 
   it('a heard cut is never sped up or slowed to match', () => {
     const w = world([same(0, 1440, 0)])
@@ -323,6 +353,82 @@ describe('ganged', () => {
     expect(w.frame('old')).toBe(w.frame('new'))
   })
 
+  it('one that never loads: neither starts alone, it is said, and Play tries afresh', () => {
+    for (const bad of ['old', 'new'] as const) {
+      const w = world([same(0, 1440, 0)])
+      w.t.play()
+      vi.advanceTimersByTime(3000)
+      w.film[bad].readyState = 2
+      const good = bad === 'old' ? 'new' : 'old'
+      vi.advanceTimersByTime(1000)
+      expect(w.film[good].paused).toBe(true)
+      expect(w.state().shows[bad]).toBe('loading')
+      const plays = [w.film.old.plays, w.film.new.plays]
+      const seeks = w.film[bad].seeks
+      // Long past where it used to give up and start the other by itself.
+      vi.advanceTimersByTime(20000)
+      expect([w.film.old.plays, w.film.new.plays]).toEqual(plays)
+      expect(w.film[bad].seeks > seeks).toBe(true)
+      vi.advanceTimersByTime(20000)
+      expect([w.film.old.plays, w.film.new.plays]).toEqual(plays)
+      expect([w.state().playing, w.state().shows[bad], w.state().shows[good]]).toEqual([false, 'failed', 'same'])
+      // Tried again, still not there: still neither.
+      w.t.play()
+      vi.advanceTimersByTime(10000)
+      expect([w.film.old.plays, w.film.new.plays]).toEqual(plays)
+      expect(w.state().shows[bad]).toBe('loading')
+      w.film[bad].readyState = 4
+      vi.advanceTimersByTime(3000)
+      expect([w.film.old.paused, w.film.new.paused, w.state().shows[bad]]).toEqual([false, false, 'same'])
+      expect(w.watch(3000).wrong).toEqual([])
+    }
+  })
+
+  it('buffering on and off: every start is of both', () => {
+    const w = world([same(0, 1440, 0)])
+    w.t.play()
+    vi.advanceTimersByTime(2000)
+    for (let i = 0; i < 6; i++) {
+      w.film.old.readyState = 2
+      vi.advanceTimersByTime(7000)
+      expect(w.film.new.paused).toBe(true)
+      w.film.old.readyState = 4
+      vi.advanceTimersByTime(900)
+      expect([w.film.old.paused, w.film.new.paused]).toEqual([false, false])
+    }
+    expect([w.film.old.plays, w.film.new.plays]).toEqual([7, 7])
+  })
+
+  it('its picture gone while it plays: both wait, and it comes back', () => {
+    const w = world([same(0, 1440, 0)])
+    w.t.play()
+    vi.advanceTimersByTime(2000)
+    w.film.old.error = { code: 2 }
+    vi.advanceTimersByTime(12000)
+    expect(w.film.new.paused).toBe(true)
+    expect(w.state().shows.old).toBe('loading')
+    w.film.old.error = null
+    vi.advanceTimersByTime(2000)
+    expect(w.film.new.paused).toBe(false)
+    expect(w.watch(2000).wrong).toEqual([])
+  })
+
+  it('at a changed cut with nothing loaded there: the leader waits for it', () => {
+    const w = world([same(0, 100, 0), same(100, 1400, 150)])
+    w.t.play()
+    while (w.frame('new') < 98) vi.advanceTimersByTime(8)
+    while (!w.film.old.seeking) vi.advanceTimersByTime(8)
+    w.film.old.readyState = 1
+    vi.advanceTimersByTime(3000)
+    expect(w.film.new.paused).toBe(true)
+    // Its still, of the last that matched (by the clock, up to one short).
+    expect([98, 99].includes(w.seen('old'))).toBe(true)
+    w.film.old.readyState = 4
+    vi.advanceTimersByTime(2500)
+    expect(w.film.new.paused).toBe(false)
+    expect(w.watch(2000).wrong).toEqual([])
+  })
+
   it('J and L go together, faster with each press', () => {
     const links = [same(0, 100, 0), same(100, 1400, 108)]
     const w = world(links)
@@ -378,6 +484,82 @@ describe('ganged', () => {
   })
 })
 
+describe('taking over a picture that is already playing', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['performance', 'requestAnimationFrame', 'cancelAnimationFrame', 'setTimeout', 'clearTimeout'] })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('it plays on untouched, and the other cut joins it on the right frame', () => {
+    const w = world([same(0, 100, 0), same(100, 1400, 108)])
+    w.film.new.currentTime = at(130)
+    vi.advanceTimersByTime(300)
+    void w.film.new.play()
+    vi.advanceTimersByTime(700)
+    const [plays, seeks, from] = [w.film.new.plays, w.film.new.seeks, w.film.new.currentTime]
+    // Gang was on from the start: turning it on does nothing.
+    w.t.setGang(true)
+    expect(w.t.adopt('new')).toBe(true)
+    expect(w.state().playing).toBe(true)
+    expect(w.state().shows.old).toBe('loading')
+    vi.advanceTimersByTime(2500)
+    expect([w.film.new.plays, w.film.new.seeks, w.film.new.playbackRate]).toEqual([plays, seeks, 1])
+    expect(Math.abs(w.film.new.currentTime - from - 2.5) < 0.01).toBe(true)
+    expect([w.film.old.paused, w.covered.old, w.state().shows.old]).toEqual([false, null, 'same'])
+    expect(w.watch(4000).wrong).toEqual([])
+    w.t.pause()
+    vi.advanceTimersByTime(600)
+    expect(w.frame('old') - w.frame('new')).toBe(8)
+  })
+
+  it('at its own speed, and never stopped while the other loads', () => {
+    const w = world([same(0, 1440, 0)])
+    w.film.new.playbackRate = 1.5
+    void w.film.new.play()
+    vi.advanceTimersByTime(700)
+    w.film.old.readyState = 0
+    w.t.adopt('new')
+    const [plays, from] = [w.film.new.plays, w.film.new.currentTime]
+    vi.advanceTimersByTime(15000)
+    expect([w.film.new.paused, w.film.new.plays, w.film.new.playbackRate]).toEqual([false, plays, 1.5])
+    expect(Math.abs(w.film.new.currentTime - from - 22.5) < 0.01).toBe(true)
+    expect(w.state().shows.old).toBe('loading')
+    w.film.old.readyState = 4
+    vi.advanceTimersByTime(14000)
+    expect([w.film.old.paused, w.covered.old]).toEqual([false, null])
+    expect(Math.abs(w.frame('old') - w.frame('new')) <= 1).toBe(true)
+  })
+
+  it('in material the other cut does not have: it holds until they meet', () => {
+    const w = world([same(0, 100, 0), same(200, 1400, 100)])
+    w.film.new.currentTime = at(120)
+    vi.advanceTimersByTime(300)
+    void w.film.new.play()
+    vi.advanceTimersByTime(500)
+    w.t.adopt('new')
+    vi.advanceTimersByTime(600)
+    expect([w.seen('old'), w.state().shows.old]).toEqual([99, 'none'])
+    vi.advanceTimersByTime(4000)
+    expect(w.frame('new') - w.frame('old')).toBe(100)
+  })
+
+  it('stopped, it is only selected; independent, only it is taken', () => {
+    const w = world([same(0, 1440, 0)])
+    expect(w.t.adopt('old')).toBe(false)
+    expect([w.state().active, w.state().playing]).toEqual(['old', false])
+    w.t.setGang(false)
+    void w.film.new.play()
+    vi.advanceTimersByTime(500)
+    expect(w.t.adopt('new')).toBe(true)
+    expect([w.state().active, w.state().playing, w.film.old.paused]).toEqual(['new', true, true])
+    w.t.pause()
+    vi.advanceTimersByTime(300)
+    expect(w.film.new.paused).toBe(true)
+  })
+})
+
 describe('independent', () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['performance', 'requestAnimationFrame', 'cancelAnimationFrame', 'setTimeout', 'clearTimeout'] })
@@ -403,6 +585,46 @@ describe('independent', () => {
     w.t.back()
     vi.advanceTimersByTime(100)
     expect(w.film.old.paused).toBe(false)
+  })
+
+  it('both dragged at once, each goes back to what it was doing', () => {
+    for (const going of ['old', 'new'] as const) {
+      const other = going === 'old' ? 'new' : 'old'
+      for (const selected of ['old', 'new'] as const) {
+        const w = world([same(0, 1440, 0)])
+        w.t.setGang(false)
+        w.t.select(going)
+        w.t.forward()
+        w.t.forward()
+        w.t.select(selected)
+        vi.advanceTimersByTime(1500)
+        // The middle of the map: the lanes in either order, moved several times.
+        for (let i = 0; i < 5; i++) {
+          w.t.scrub('old', at(200 + i), false)
+          w.t.scrub('new', at(300 + i), false)
+          vi.advanceTimersByTime(30)
+        }
+        expect([w.film.old.paused, w.film.new.paused]).toEqual([true, true])
+        vi.advanceTimersByTime(500)
+        w.t.scrubEnd()
+        vi.advanceTimersByTime(1500)
+        expect([w.film[going].paused, w.film[other].paused, w.film[going].playbackRate]).toEqual([false, true, 2])
+        expect(w.frame(other)).toBe(other === 'old' ? 204 : 304)
+        expect(w.state().active).toBe(selected)
+      }
+    }
+  })
+
+  it('one dragged alone leaves the other as it was', () => {
+    const w = world([same(0, 1440, 0)])
+    w.t.setGang(false)
+    w.t.select('old')
+    w.t.play()
+    vi.advanceTimersByTime(1000)
+    w.t.scrub('new', at(300))
+    w.t.scrubEnd()
+    vi.advanceTimersByTime(500)
+    expect([w.film.old.paused, w.film.new.paused, w.state().active]).toEqual([false, true, 'new'])
   })
 
   it('ganged again, the other cut comes to the selected one', () => {
