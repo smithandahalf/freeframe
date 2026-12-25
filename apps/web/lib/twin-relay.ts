@@ -33,7 +33,7 @@ export interface RelayEnv {
   rate: () => number
   /** Starts fall on the beat of the sound output; its length, s, or 0. */
   beat: () => number
-  /** This player's sound track is off: in Safari's engine it then starts at
+  /** This player was given no sound: in Safari's engine it then starts at
    *  once, on no beat, and its clock can be believed from the first. */
   free?: (i: number) => boolean
   /** This player on screen (null: what's there stays under its still). */
@@ -77,6 +77,8 @@ interface Deck {
   agreed: boolean
   /** Started with the leader, at Play. */
   first: boolean
+  /** On screen, and its pictures not going with the leader's, since, ms. */
+  astray: number
 }
 
 /** Verified this long before it's wanted, s. */
@@ -88,6 +90,8 @@ const TRUE_MS = 450
  *  first taken to be this long, s, then learnt; and this much on top. */
 const PICTURE = 0.3
 const SPARE_S = 0.15
+const ASTRAY_MS = 150
+const SHUN_MS = 3000
 const STEADY_MS = 140
 /** Its clock can take longer to come back to the truth: a start on the beat is
  *  a whole number of beats out, or none, and until it reads so it isn't there
@@ -126,6 +130,8 @@ export function makeRelay(env: RelayEnv) {
   /** Stretches given up on, so they aren't tried for ever. */
   let missed = new Set<Link>()
   let wantedSince = 0
+  /** Players whose pictures went astray, and when, ms: others first. */
+  let shunned: number[] = []
   /** One waits, put for a start from here, s; and nothing has been shown yet. */
   let cued: number | null = null
   let blank = false
@@ -136,7 +142,7 @@ export function makeRelay(env: RelayEnv) {
   /** It has been seen to move since it was started. */
   let moved = false
 
-  const fresh = (): Deck => ({ on: null, step: 'idle', x: 0, t: 0, since: 0, known: false, ok: false, drawn: -Infinity, cb: 0, was: NaN, same: 0, top: -Infinity, trim: 0, trims: 0, beaten: false, agreed: false, first: false })
+  const fresh = (): Deck => ({ on: null, step: 'idle', x: 0, t: 0, since: 0, known: false, ok: false, drawn: -Infinity, cb: 0, was: NaN, same: 0, top: -Infinity, trim: 0, trims: 0, beaten: false, agreed: false, first: false, astray: 0 })
   const videos = () => env.decks()
   const isFree = (i: number) => env.free?.(i) ?? false
   const beatOf = (i: number) => (isFree(i) ? 0 : env.beat())
@@ -331,7 +337,7 @@ export function makeRelay(env: RelayEnv) {
           if (k !== i && o.on && (o.step === 'seek' || o.step === 'ready') && !give(k, o.on, at)) drop(k)
         })
       }
-    } else if (isFree(i)) quick = Math.min(0.1, Math.max(0, quick - 0.4 * early))
+    } else if (isFree(i) && !d.trims) quick = Math.min(0.1, Math.max(0, quick - 0.4 * early))
     else if (!d.trims) start = Math.min(0.6, Math.max(-0.1, start - 0.7 * early))
     if (d.trims) turn = Math.min(0.15, Math.max(0, turn - 0.7 * early))
     d.ok = Math.abs(off) < near
@@ -491,6 +497,19 @@ export function makeRelay(env: RelayEnv) {
           }
         }
       }
+      // On screen, but its pictures have stopped, or gone astray: the last
+      // one stays, as a still, and another player is found.
+      if (f && vf && !still && f.step === 'run' && f.on && f.on.b > fL && Number.isFinite(f.drawn) && !agrees(f, f.on)) {
+        f.astray ||= at
+        if (at - f.astray > ASTRAY_MS) {
+          env.told?.(`deck ${front} astray on ${f.on.a}-${f.on.b}: draws ${f.drawn}`)
+          take(vf.currentTime)
+          cover()
+          wantedSince = f.astray
+          shunned[front] = at
+          drop(front)
+        }
+      } else if (f) f.astray = 0
       // Holding by itself: its still can come off once it's there and drawn.
       if (f && vf && f.step === 'held' && still && !vf.seeking && vf.readyState >= 2 && ++f.since > 4) {
         still = false
@@ -512,11 +531,11 @@ export function makeRelay(env: RelayEnv) {
       }
       // Each stretch that's coming to a player that's free. (Where there are
       // some without sound, only they: the others are for Play, and for rest.)
-      const silent = vs.some((_v, i) => isFree(i) && ready2(vs[i]))
+      const silent = env.beat() > 0 && vs.some((_v, i) => isFree(i) && ready2(vs[i]))
       for (const s of next) {
         if (missed.has(s.link) || decks.some((d) => d.on?.link === s.link && d.step !== 'held')) continue
-        const free = decks.findIndex((d, i) => d.step === 'idle' && (!silent || isFree(i)) && ready2(vs[i]) && (i !== front || still))
-        const i = free >= 0 ? free : -1
+        const can = decks.flatMap((d, i) => (d.step === 'idle' && (!silent || isFree(i)) && ready2(vs[i]) && (i !== front || still) ? [i] : []))
+        const i = can.find((k) => !(at - shunned[k] < SHUN_MS)) ?? can[0] ?? -1
         if (i < 0) break
         if (!give(i, s, at)) missed.add(s.link)
       }

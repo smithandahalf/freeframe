@@ -295,7 +295,7 @@ const Pane = React.forwardRef<
               }}
               src={src}
               level={currentQuality}
-              // (The first keeps it: it starts with the leader, on the beat.)
+              // (The first keeps its sound: it starts with the leader, on the beat.)
               silent={i > 0}
               onReady={() => onSpare?.()}
               onClick={onClick}

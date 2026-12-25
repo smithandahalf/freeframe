@@ -8,8 +8,26 @@
  * first on a slow line.
  */
 import * as React from 'react'
-import Hls from 'hls.js'
+import Hls, { type FragmentLoaderConstructor, type LoaderCallbacks, type LoaderConfiguration, type LoaderContext } from 'hls.js'
 import { hlsStartConfig } from '@/lib/hls-bandwidth'
+import { withoutSound } from '@/lib/without-sound'
+
+/** Loads a film's segments without their sound, and says so once it has. */
+function soundless(told: () => void): FragmentLoaderConstructor {
+  const sound = new Set<number>()
+  const Base = Hls.DefaultConfig.loader
+  return class extends Base {
+    load(context: LoaderContext, config: LoaderConfiguration, callbacks: LoaderCallbacks<LoaderContext>) {
+      super.load(context, config, {
+        ...callbacks,
+        onSuccess: (response, stats, c, details) => {
+          if (response.data instanceof ArrayBuffer && withoutSound(response.data, sound)) told()
+          callbacks.onSuccess(response, stats, c, details)
+        },
+      })
+    }
+  } as unknown as FragmentLoaderConstructor
+}
 
 export const SpareVideo = React.forwardRef<HTMLVideoElement, { src: string; level: number; silent?: boolean; onReady: () => void; onClick: () => void }>(function SpareVideo(
   { src, level, silent = false, onReady, onClick },
@@ -27,7 +45,7 @@ export const SpareVideo = React.forwardRef<HTMLVideoElement, { src: string; leve
   React.useEffect(() => {
     const v = own.current
     if (!v || !Hls.isSupported()) return
-    const h = new Hls({ enableWorker: true, lowLatencyMode: false, ...hlsStartConfig(), maxBufferLength: 6, maxMaxBufferLength: 8, backBufferLength: 6 })
+    const h = new Hls({ enableWorker: true, lowLatencyMode: false, ...hlsStartConfig(), ...(silent ? { fLoader: soundless(() => (v.dataset.silent = '1')) } : {}), maxBufferLength: 6, maxMaxBufferLength: 8, backBufferLength: 6 })
     hls.current = h
     h.on(Hls.Events.MANIFEST_PARSED, () => {
       const l = latest.current.level
@@ -36,23 +54,11 @@ export const SpareVideo = React.forwardRef<HTMLVideoElement, { src: string; leve
     const ready = () => latest.current.onReady()
     v.muted = true
     v.addEventListener('loadeddata', ready)
-    // Without its sound track where the engine lets it go (Safari's): even
-    // silent, it starts and keeps time by the sound output, some 250 ms and on
-    // the beat; without, at once.
-    const tracks = silent ? (v as unknown as { audioTracks?: EventTarget & ArrayLike<{ enabled: boolean }> }).audioTracks : undefined
-    const off = () => {
-      if (!tracks) return
-      for (let i = 0; i < tracks.length; i++) tracks[i].enabled = false
-      if (tracks.length) v.dataset.silent = '1'
-    }
-    tracks?.addEventListener('addtrack', off)
-    v.addEventListener('loadedmetadata', off)
+    h.on(Hls.Events.MANIFEST_LOADING, () => delete v.dataset.silent)
     h.loadSource(src)
     h.attachMedia(v)
     return () => {
       v.removeEventListener('loadeddata', ready)
-      tracks?.removeEventListener('addtrack', off)
-      v.removeEventListener('loadedmetadata', off)
       delete v.dataset.silent
       hls.current = null
       h.destroy()
