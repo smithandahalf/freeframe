@@ -196,27 +196,6 @@ function Lab() {
     await settled()
   }
 
-  /** Everything, at every rate; and at 24 with parts of it left out. */
-  const [queue, setQueue] = React.useState<string[]>([])
-  const running = React.useRef('')
-  React.useEffect(() => {
-    const job = queue[0]
-    if (!job || running.current === job) return
-    const [r, ...without] = job.split(' ')
-    if (rate !== r) {
-      const t = setTimeout(() => setRate(r), 0)
-      return () => clearTimeout(t)
-    }
-    running.current = job
-    void wait(1500)
-      .then(() => ganged(false, without, without.length > 0))
-      .then(() => {
-        running.current = ''
-        setQueue((q) => q.slice(1))
-        if (queue.length === 1) setState('every one done')
-      })
-  })
-
   /** The film through, held against the map; then stopped all over it. */
   const ganged = async (trims: boolean, without: string[] = [], short = false) => {
     const trace: string[] = []
@@ -331,7 +310,10 @@ function Lab() {
       while ((!up() || other.paused) && performance.now() - t0 < 12000) await wait(8)
       const took = performance.now() - t0
       await wait(700)
-      const off = (films()[0].currentTime - films()[1].currentTime) * fps
+      // By the map: past an edit the two aren't on the same number.
+      const n = films()[1].currentTime * fps
+      const l = PLAIN.find((y) => y[0] <= n && n < y[1])
+      const off = films()[0].currentTime * fps - (l ? l[2] + n - l[0] : n)
       joined.push(`${by} leads: ${Math.round(took)} ms, then ${off.toFixed(2)} apart, leader ${Math.abs(lead.currentTime - from - (performance.now() - t0) / 1000) < 0.06 && !lead.paused ? 'untouched' : 'DISTURBED'}`)
       key(' ')
       await settled()
@@ -360,6 +342,27 @@ function Lab() {
     say(`gang ${rate}, stopped and stepped ${stops} times: ${bad.length ? `wrong ${bad.length}: ${bad.join('; ')}` : 'every one on the same picture'}`)
     setState('done')
   }
+
+  /** Everything, at every rate; and at 24 with parts of it left out. */
+  const [queue, setQueue] = React.useState<string[]>([])
+  const running = React.useRef('')
+  React.useEffect(() => {
+    const job = queue[0]
+    if (!job || running.current === job) return
+    const [r, ...without] = job.split(' ')
+    if (rate !== r) {
+      const t = setTimeout(() => setRate(r), 0)
+      return () => clearTimeout(t)
+    }
+    running.current = job
+    void wait(1500)
+      .then(() => ganged(false, without, without.length > 0))
+      .then(() => {
+        running.current = ''
+        setQueue((q) => q.slice(1))
+        if (queue.length === 1) setState('every one done')
+      })
+  })
 
   const all = async () => {
     for (const [name, text] of Object.entries(SCRIPTS)) await drive(name, text)
