@@ -560,6 +560,131 @@ describe('taking over a picture that is already playing', () => {
   })
 })
 
+describe("Safari's engine: what a leader is timed by belongs to that leader, there", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['performance', 'requestAnimationFrame', 'cancelAnimationFrame', 'setTimeout', 'clearTimeout'] })
+    beats.clear()
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+  const safari = (links: Link[]) => {
+    const w = world(links, { trims: false })
+    w.film.old.beat = w.film.new.beat = 4096 / 48000
+    return w
+  }
+  const ms = (n: number) => vi.advanceTimersByTime(n)
+  /** ms until the other cut is up and moving with the leader. */
+  const joins = (w: ReturnType<typeof world>, it: Which) => {
+    for (let t = 0; t < 40000; t += 16) {
+      if (w.covered[it] === null && !w.film[it].paused && w.state().shows[it] === 'same') return t
+      ms(16)
+    }
+    return Infinity
+  }
+  const IDENTICAL = [same(0, 1440, 0)]
+
+  it('back in Gang further back than it was left: joined at once, not when the leader gets to where it had been', () => {
+    for (const by of ['new', 'old'] as const) {
+      const it: Which = by === 'new' ? 'old' : 'new'
+      const w = safari(IDENTICAL)
+      w.t.scrub('new', at(720))
+      w.t.scrubEnd()
+      ms(500)
+      w.t.play()
+      ms(3000)
+      w.t.pause()
+      ms(500)
+      w.t.setGang(false)
+      w.t.select(by)
+      w.t.scrub(by, at(48))
+      w.t.scrubEnd()
+      ms(500)
+      w.t.play()
+      ms(1000)
+      const seeks = w.film[by].seeks
+      w.t.setGang(true)
+      expect(joins(w, it) < 2000).toBe(true)
+      expect(w.film[by].seeks).toBe(seeks)
+      const got = w.watch(4000, by)
+      expect(got.wrong).toEqual([])
+      expect(got.apart < 0.6).toBe(true)
+    }
+  })
+
+  it('taken over further back than anything played before, either cut', () => {
+    for (const by of ['new', 'old'] as const) {
+      const it: Which = by === 'new' ? 'old' : 'new'
+      const w = safari(IDENTICAL)
+      w.t.scrub('new', at(900))
+      w.t.scrubEnd()
+      ms(500)
+      w.t.play()
+      ms(3000)
+      w.t.pause()
+      ms(500)
+      w.film[by].currentTime = at(48)
+      ms(300)
+      void w.film[by].play()
+      ms(1000)
+      const [seeks, plays] = [w.film[by].seeks, w.film[by].plays]
+      expect(w.t.adopt(by)).toBe(true)
+      expect(joins(w, it) < 2000).toBe(true)
+      expect([w.film[by].seeks, w.film[by].plays]).toEqual([seeks, plays])
+      expect(w.watch(4000, by).wrong).toEqual([])
+    }
+  })
+
+  it('the other cut leading, whose timecodes are far from the last one: joined at once each time', () => {
+    // The same picture sits 600 frames earlier in the old cut.
+    const w = safari([same(600, 1440, 0)])
+    for (let i = 0; i < 4; i++) {
+      const by: Which = i % 2 ? 'old' : 'new'
+      const it: Which = by === 'new' ? 'old' : 'new'
+      w.t.setGang(false)
+      w.t.select(by)
+      w.t.scrub(by, at(by === 'new' ? 900 - 40 * i : 300 - 40 * i))
+      w.t.scrubEnd()
+      ms(500)
+      w.t.play()
+      ms(1000)
+      w.t.setGang(true)
+      expect(joins(w, it) < 2000).toBe(true)
+      expect(w.watch(2500, by).wrong).toEqual([])
+      w.t.pause()
+      ms(500)
+      expect(w.frame('new') - w.frame('old')).toBe(600)
+    }
+  })
+
+  it('looped back, and played again from further back: joined at once', () => {
+    const w = safari(IDENTICAL)
+    w.t.scrub('new', at(900))
+    w.t.scrubEnd()
+    ms(500)
+    w.t.play()
+    ms(3000)
+    w.t.again('new', at(100))
+    ms(100)
+    expect(joins(w, 'old') < 2000).toBe(true)
+    w.t.scrub('new', at(20))
+    w.t.scrubEnd()
+    ms(100)
+    expect(joins(w, 'old') < 2000).toBe(true)
+    expect(w.watch(3000).wrong).toEqual([])
+  })
+
+  it('L pressed again as it plays: together again at the new speed', () => {
+    const w = safari(IDENTICAL)
+    w.t.forward()
+    ms(3000)
+    w.t.forward()
+    ms(3000)
+    expect([w.film.new.playbackRate, w.film.old.playbackRate, w.covered.old]).toEqual([2, 2, null])
+    expect(w.watch(4000).wrong).toEqual([])
+  })
+})
+
 describe('independent', () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['performance', 'requestAnimationFrame', 'cancelAnimationFrame', 'setTimeout', 'clearTimeout'] })
