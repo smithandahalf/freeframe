@@ -65,6 +65,25 @@ function DialogueGap({ next }: { next?: number }) {
   </span>
 }
 
+// Only the gap rule follows each playhead tick. Scaling from the right leaves
+// the marker, row geometry and scroll position untouched.
+function GapCountdown({ start, end }: { start: number; end: number }) {
+  const rule = React.useRef<HTMLSpanElement>(null)
+  React.useLayoutEffect(() => {
+    const node = rule.current
+    if (!node || !(end > start)) return
+    const draw = (time: number) => {
+      const remaining = Math.max(0, Math.min(1, (end - time) / (end - start)))
+      node.style.transform = `scaleX(${remaining})`
+    }
+    draw(useReviewStore.getState().playheadTime)
+    return useReviewStore.subscribe((state, previous) => {
+      if (state.playheadTime !== previous.playheadTime) draw(state.playheadTime)
+    })
+  }, [start, end])
+  return <span ref={rule} data-gap-countdown="" className="h-px origin-right flex-1 bg-accent/80 motion-reduce:!transform-none" />
+}
+
 export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keyboard = false }: TranscriptPanelProps) {
   const key = transcriptKey(assetId, versionId)
   const { data, mutate, isLoading } = useSWR<Transcript>(key, () => api.get<Transcript>(key), {
@@ -975,8 +994,10 @@ export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keybo
                 style={{ color: 'color-mix(in srgb, var(--accent) 72%, var(--text-primary))' }}
                 className={cn('pointer-events-none absolute inset-x-1 z-10 flex h-2 flex-row items-center text-accent',
                   afterGap === undefined ? 'bottom-0' : 'top-0')}>
-                <span className="h-[3px] flex-1 rounded-l-full bg-current" />
-                <span className="-ml-px h-2 w-2 shrink-0 rounded-full bg-current" />
+                {afterGap !== undefined && (
+                  <GapCountdown start={shown[gap - 1]?.end ?? 0} end={s.start} />
+                )}
+                <span className="ml-auto h-2 w-2 shrink-0 rounded-full bg-current" />
               </span>
             )}
             {editable && (swiped === s.i || dragX?.i === s.i) && (
