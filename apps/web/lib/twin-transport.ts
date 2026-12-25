@@ -290,10 +290,13 @@ export function makeTransport(host: TwinHost) {
   const turns = () => ganged && mapped && !!host.decks && relay.can()
   /** The turns end: the cut's own player comes under what's on screen, to
    *  where it goes, and then it's the one shown. */
+  let kept = false
   const endTurns = () => {
     if (!relay.on()) return
     const w = other(lead)
     const up = relay.covered()
+    const seen = relay.up()
+    kept = seen >= 0
     relay.stop()
     if (!up) return
     covered[w] = true
@@ -302,7 +305,10 @@ export function makeTransport(host: TwinHost) {
     const F = cutOf(w)
     if (L && F) {
       sure[w] = true
-      want = { ...want, [w]: middle(F, matchAt(lead, now(L)).frame) }
+      // (The picture up can be a little further on than the leader's clock, as
+      // the leader's own is: it stays, rather than go back.)
+      const f = matchAt(lead, now(L)).frame
+      want = { ...want, [w]: middle(F, seen > f && seen < f + 4 && matchAt(lead, now(L) + seen - f).frame === seen ? seen : f) }
     }
   }
 
@@ -556,10 +562,15 @@ export function makeTransport(host: TwinHost) {
     setRate(L.video, rate)
     if (turns()) {
       follow = { is: 'hold' }
-      if (covered[other(lead)]) uncover(other(lead))
+      const w = other(lead)
+      // After a wait for film the still stays until one is going: the picture
+      // on it may be a frame further on than this one's.
+      const under = covered[w] && kept
+      if (under) covered[w] = false
+      else if (covered[w]) uncover(w)
       go(L.video)
       follows(lead)
-      relay.begin(at, pace[other(lead)].start)
+      relay.begin(at, pace[w].start, under)
       return
     }
     const m = matchAt(lead, now(L))
@@ -660,8 +671,9 @@ export function makeTransport(host: TwinHost) {
   }
 
   const hang = (L: Cut, F: Cut | null, at: number) => {
+    // (After turns the other is where it goes already.)
+    const moving = follow.is !== 'with' && !relay.on()
     endTurns()
-    const moving = follow.is !== 'with'
     L.video.pause()
     F?.video.pause()
     waitForBoth(at)

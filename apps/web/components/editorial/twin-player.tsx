@@ -131,9 +131,9 @@ const Pane = React.forwardRef<
     const spare = React.useRef<(HTMLVideoElement | null)[]>([])
     const shown = React.useRef(0)
     const quiet = React.useRef(muted)
-    const all = () => [videoRef.current, ...spare.current].filter((v): v is HTMLVideoElement => !!v)
+    const all = React.useCallback(() => [videoRef.current, ...spare.current].filter((v): v is HTMLVideoElement => !!v), [videoRef])
     /** The one on screen. */
-    const onTop = () => all()[shown.current] ?? videoRef.current
+    const onTop = React.useCallback(() => all()[shown.current] ?? videoRef.current, [all, videoRef])
     useStreamRecovery(own, videoRef, error)
     usePlayheadMemory(videoRef, placeKey, side.pictureFps || side.fps || 24, src)
     const [now, setNow] = React.useState(0)
@@ -146,6 +146,7 @@ const Pane = React.forwardRef<
     const held = React.useRef<number | null>(null)
     const taken = React.useRef<number | null>(null)
     const showRef = React.useRef(() => {})
+    const movingRef = React.useRef<(on: boolean) => unknown>(() => {})
     React.useImperativeHandle(ref, () => ({
       video: () => videoRef.current,
       decks: all,
@@ -155,6 +156,7 @@ const Pane = React.forwardRef<
           v.style.zIndex = k === i ? '' : '-1'
           v.muted = quiet.current || k !== i
         })
+        movingRef.current(i > 0)
         showRef.current()
       },
       grab: (t, before) => {
@@ -219,17 +221,27 @@ const Pane = React.forwardRef<
       }
       showRef.current = tick
       // While playing, the map's line moves every frame, not four times a second.
+      // (Whichever of its players is up; only its own says when it moves on.)
       let raf = 0
-      const frame = () => {
+      let last = 0
+      const frame = (at: number) => {
         const { side: s, onRec: report } = latest.current
-        report?.(recordFrame(s, held.current ?? (onTop() ?? v).currentTime))
+        const t = held.current ?? (onTop() ?? v).currentTime
+        report?.(recordFrame(s, t))
+        if (shown.current && at - last > 250) {
+          last = at
+          setNow(t)
+        }
         raf = requestAnimationFrame(frame)
       }
       const onPlay = () => {
         cancelAnimationFrame(raf)
         raf = requestAnimationFrame(frame)
       }
-      const onStop = () => cancelAnimationFrame(raf)
+      movingRef.current = (on) => (on ? onPlay() : v.paused && cancelAnimationFrame(raf))
+      const onStop = () => {
+        if (!shown.current) cancelAnimationFrame(raf)
+      }
       v.addEventListener('play', onPlay)
       v.addEventListener('pause', onStop)
       v.addEventListener('ended', onStop)
@@ -248,7 +260,7 @@ const Pane = React.forwardRef<
         v.removeEventListener('loadedmetadata', meta)
         v.removeEventListener('durationchange', meta)
       }
-    }, [videoRef, src])
+    }, [videoRef, src, onTop])
     const sec = (rec: number) => (rec - side.startFrame + side.frameOffset) / (side.fps || 24)
     const pct = (t: number) => (dur ? Math.max(0, Math.min(100, (t / dur) * 100)) : 0)
     const at = (e: React.PointerEvent<HTMLDivElement>) => {

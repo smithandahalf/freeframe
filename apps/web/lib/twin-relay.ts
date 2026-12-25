@@ -102,6 +102,12 @@ export function makeRelay(env: RelayEnv) {
   /** One waits, put for a start from here, s; and nothing has been shown yet. */
   let cued: number | null = null
   let blank = false
+  /** The leader's clock at the last refresh, and for how many it's stood. */
+  let clock = NaN
+  let stood = 0
+  let stalled = false
+  /** It has been seen to move since it was started. */
+  let moved = false
 
   const fresh = (): Deck => ({ on: null, step: 'idle', x: 0, t: 0, since: 0, known: false, ok: false, drawn: -Infinity, cb: 0, was: NaN, same: 0, top: -Infinity, trim: 0, trims: 0 })
   const videos = () => env.decks()
@@ -239,8 +245,18 @@ export function makeRelay(env: RelayEnv) {
     env.told?.(`deck ${i} ${d.on.a}-${d.on.b}: off ${off.toFixed(2)}, seek ${seek.toFixed(3)} start ${start.toFixed(3)}`)
     if (beat) {
       const beats = Math.round(early / beat)
-      if (beats) start = Math.min(0.9, Math.max(0, start - (beats - Math.sign(beats) / 2) * beat))
+      // (Not from where the beat itself was guessed.)
+      if (beats && Math.abs(early / beat - beats) < 0.25) start = Math.min(0.9, Math.max(0, start - (beats - Math.sign(beats) / 2) * beat))
+      const was = onBeat
       onBeat = now - (fD - d.x) / L.fps
+      const by = was === null ? 0.5 : (onBeat - was) / (beat * rate)
+      if (Math.abs(by - Math.round(by)) > 0.08) {
+        // The beat isn't where it was thought to be: those waiting to start
+        // are put right for it.
+        decks.forEach((o, k) => {
+          if (k !== i && o.on && (o.step === 'seek' || o.step === 'ready') && !give(k, o.on, at)) drop(k)
+        })
+      }
     } else if (!d.trims) start = Math.min(0.6, Math.max(-0.1, start - 0.7 * early))
     if (d.trims) turn = Math.min(0.15, Math.max(0, turn - 0.7 * early))
     d.ok = Math.abs(off) < near
@@ -262,6 +278,12 @@ export function makeRelay(env: RelayEnv) {
     }
   }
 
+  /** A copy of what's on screen; and which frame it is. */
+  let up = -1
+  const take = (t: number) => {
+    up = Math.floor(env.at(t) + 1e-6)
+    env.grab(t)
+  }
   const cover = () => {
     if (still) return
     still = true
@@ -274,7 +296,7 @@ export function makeRelay(env: RelayEnv) {
     on: () => on,
     /** The leader has just been started; the follower's own player is paused on
      *  the picture that goes with it, and is on screen. */
-    begin: (at: number, startsIn: number) => {
+    begin: (at: number, startsIn: number, under = false) => {
       on = true
       if (!start) start = startsIn
       const L = env.leader()
@@ -282,13 +304,16 @@ export function makeRelay(env: RelayEnv) {
       const waiting = cued !== null && Math.abs(cued - from) < 1e-3 && decks[1]?.on && ready2(videos()[1]) && ready(videos()[1]) ? decks[1] : null
       cued = null
       decks = videos().map((_v, i) => (i === 1 && waiting ? waiting : fresh()))
-      front = 0
-      still = false
+      moved = false
+      clock = from
+      if (!under) front = 0
+      still = under
+      stalled = false
       blank = false
       missed = new Set()
       wantedSince = at
       onBeat = from
-      decks[0].step = 'held'
+      if (!under) decks[0].step = 'held'
       if (waiting) go(1, at)
     },
     /** Stopped, and settled: one is put where it has to be to start with the
@@ -311,6 +336,8 @@ export function makeRelay(env: RelayEnv) {
     join: (at: number, startsIn: number, hold: number) => {
       on = true
       cued = null
+      moved = false
+      clock = NaN
       blank = true
       if (!start) start = startsIn
       decks = videos().map(fresh)
@@ -319,7 +346,7 @@ export function makeRelay(env: RelayEnv) {
       wantedSince = at
       onBeat = env.leader()?.video.currentTime ?? null
       const v = videos()[front]
-      if (v) env.grab(v.currentTime)
+      if (v) take(v.currentTime)
       cover()
       // On what goes with the leader here, until one is going.
       if (v && v.readyState >= 1) {
@@ -332,6 +359,31 @@ export function makeRelay(env: RelayEnv) {
       if (!on || !L) return
       const vs = videos()
       while (decks.length < vs.length) decks.push(fresh())
+      // The leader stands (it has to load): so does the picture that goes with
+      // it, at once, rather than run on ahead. As it goes on they come again.
+      stood = L.video.currentTime === clock ? stood + 1 : 0
+      if (!stood && !Number.isNaN(clock)) moved = true
+      clock = L.video.currentTime
+      if (moved && stood && (stood > 3 || L.video.readyState < 3)) {
+        const v = vs[front]
+        if (v && !still && !v.paused) {
+          v.pause()
+          take(v.currentTime)
+          cover()
+        }
+        decks.forEach((d, i) => {
+          if (i !== front && d.step !== 'held' && d.on) drop(i)
+        })
+        wantedSince = 0
+        hits = 0
+        stalled = true
+        return
+      }
+      if (stalled) {
+        stalled = false
+        onBeat = null
+        if (decks[front].step === 'run') drop(front)
+      }
       const fL = env.leadAt(L.video.currentTime)
       const next = coming(fL)
       const here = next[0] && next[0].a <= fL ? next[0] : null
@@ -347,7 +399,7 @@ export function makeRelay(env: RelayEnv) {
         const left = Math.min(f.on.f + (f.on.b - f.on.a) - env.at(vf.currentTime), f.on.b - fL)
         // (Chrome can have the next picture up a frame before its clock says.)
         const lead = env.beat() ? seenF : 1 + seenF
-        if (left < 2 + lead && left > 0) env.grab(vf.currentTime)
+        if (left < 2 + lead && left > 0) take(vf.currentTime)
         if (left < lead) {
           cover()
           wantedSince = at
@@ -416,6 +468,9 @@ export function makeRelay(env: RelayEnv) {
      *  and whether that's for want of film. */
     late: (at: number) => (wantedSince && !videos().every(ready2) ? at - wantedSince : 0),
     covered: () => still || front !== 0,
+    /** The frame on the still, or -1: by what the player said it drew, as
+     *  Chrome's can be a frame or two ahead of its clock. */
+    up: () => (still ? (stalled ? Math.max(up, decks[front]?.drawn ?? -1) : up) : -1),
     /** Something moving is up. */
     live: () => on && !still && decks[front]?.step === 'run',
     blank: () => on && blank,
