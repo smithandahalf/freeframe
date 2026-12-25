@@ -8,7 +8,7 @@ import { beats, Film } from './film'
 const at = (f: number, fps: number) => (f + 0.5) / fps
 
 /** The earlier cut with `spares` more players of itself. */
-function world(links: Link[], { fps = 24, spares = 3, safari = true, uneven = 30 } = {}) {
+function world(links: Link[], { fps = 24, spares = 3, safari = true, uneven = 30, settles = 0, slow = 0 } = {}) {
   beats.clear()
   const long = 200
   const decks = Array.from({ length: spares + 1 }, () => new Film(long))
@@ -20,6 +20,8 @@ function world(links: Link[], { fps = 24, spares = 3, safari = true, uneven = 30
     if (safari) {
       v.beat = 4096 / 48000
       v.boast = 420
+      v.settles = settles
+      v.slow = v === lead ? 0 : slow
     }
     v.tells = fps
     v.listen()
@@ -111,6 +113,18 @@ describe('players taking turns', () => {
         expect([w.lead.seeks, w.lead.plays, w.lead.playbackRate]).toEqual([seeks, 1, 1])
       })
     }
+  }
+
+  for (const fps of [24, 60000 / 1001]) {
+    it(`${fps.toFixed(2)}: clocks that are slow to come back to the truth, and starts that are now and then late`, () => {
+      const w = world(QUICK, { fps, settles: 700, slow: 80 })
+      vi.advanceTimersByTime(800)
+      w.t.play()
+      const got = w.watch((805 / fps) * 1000 - 300)
+      expect(got.wrong).toEqual([])
+      expect(got.moving > 0.7).toBe(true)
+      expect(got.longest < 1500).toBe(true)
+    })
   }
 
   for (const ms of [300, 1040, 1780, 2890, 4000, 5480, 6960, 8810]) {
