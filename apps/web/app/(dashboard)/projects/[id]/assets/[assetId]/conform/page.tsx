@@ -20,6 +20,8 @@ import { Button } from '@/components/ui/button'
 import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
 import { AvidMarkersButton } from '@/components/editorial/avid-markers-button'
 import { VfxThumb } from '@/components/editorial/vfx-thumb'
+import { useCutRate } from '@/lib/vfx'
+import { FALLBACK_FPS, frameAt, frameStart } from '@/lib/frame-rate'
 
 type Issue = {
   kind: 'slip' | 'source' | 'speed' | 'missing' | 'extra' | 'picture'
@@ -268,19 +270,21 @@ function PictureCard({ assetId, projectId, onDone, onError }: { assetId: string;
 
 function Result({ check, projectId, assetId, onDelete }: { check: Check; projectId: string; assetId: string; onDelete: () => void }) {
   const r = check.result
-  const fps = r.fps || 24
+  // The AAF's frames at the checked picture's exact rate (fork): 23.976
+  // where the check says "24"; true 24 stays 24.
+  const fps = useCutRate(assetId, check.version_id, { fps: r.fps || FALLBACK_FPS, start_frame: r.start_frame ?? 0 })
   const issues = r.issues ?? []
   // The issues at the universal playhead (fork), marked, in this cut's frames.
   const markRef = React.useRef<HTMLDivElement>(null)
   const { live: playLive } = usePlayheadRows({
     playKey: playheadKey(assetId, check.version_id),
     rows: issues.map((i) => ({ in: i.in, out: Math.max(i.out, i.in + 1) })),
-    frameAt: (t) => (r.start_frame ?? 0) - (r.frame_offset ?? 0) + Math.floor(t * fps + 1e-6),
+    frameAt: (t) => (r.start_frame ?? 0) - (r.frame_offset ?? 0) + frameAt(t, fps),
     listRef: markRef,
     rowSelector: (n) => `[data-issue-row="${n}"]`,
   })
   const counts = issues.reduce((a, i) => ({ ...a, [i.kind]: (a[i.kind] ?? 0) + 1 }), {} as Record<string, number>)
-  const tOf = (i: Issue) => (i.t != null ? i.t : (i.in - (r.start_frame ?? 0) + (r.frame_offset ?? 0)) / fps)
+  const tOf = (i: Issue) => (i.t != null ? i.t : frameStart(i.in - (r.start_frame ?? 0) + (r.frame_offset ?? 0), fps))
   const remove = async () => {
     if (!window.confirm('Delete this check?')) return
     await api.delete(`/conform/${check.id}`)

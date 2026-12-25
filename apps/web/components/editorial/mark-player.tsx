@@ -6,12 +6,14 @@
  * Shift held to mark it in one go. The ADR list's lines show on the bar;
  * click one to go to it.
  */
+import { useWorkspacePref } from '@/hooks/use-workspace-pref'
+import { TimelineRuler } from './timeline-ruler'
 import * as React from 'react'
 import { FilmOverview } from './film-overview'
 import { useBarPan } from './use-bar-pan'
 import { ArrowLeftToLine, ArrowRightToLine, ChevronLeft, ChevronRight, Info, LocateFixed, Loader2, Pause, Play, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { usePlayheadMemory } from '@/hooks/use-playhead-memory'
-import { playheadKey, rememberedSeconds } from '@/lib/playhead'
+import { playheadKey, rememberedSeconds, useRememberedSeconds } from '@/lib/playhead'
 import { streamPath, useAssetStream, useStreamRecovery } from '@/hooks/use-asset-stream'
 import { WorkspaceVideo } from './workspace-video'
 import { useVideoPlayer } from '@/hooks/use-video-player'
@@ -21,6 +23,7 @@ import { ZoomSlider } from '@/components/editorial/zoom-slider'
 import { HoverFrame } from '@/components/editorial/hover-frame'
 import { cn } from '@/lib/utils'
 import { useClipInfo } from '@/lib/clip-info'
+import { usePictureRate } from '@/lib/vfx'
 
 export type Marks = { in: number | null; out: number | null }
 
@@ -81,9 +84,12 @@ export const MarkPlayer = React.forwardRef<
     /** False when the page is about to put it somewhere itself. */
     restore?: boolean
   }
->(function MarkPlayer({ assetId, versionId, fps, tc, marks, onMarks, ranges, picked, onPick, action, shotMode, noMarks = false, ticks = false, tall = false, maxHeight, stageHeight, info, zoomable = false, zoomKey = 'default', focusRow, onEdge, waveform, src: given, onTime, remember, restore = true }, ref) {
+>(function MarkPlayer({ assetId, versionId, fps: fpsGiven, tc, marks, onMarks, ranges, picked, onPick, action, shotMode, noMarks = false, ticks = false, tall = false, maxHeight, stageHeight, info, zoomable = false, zoomKey = 'default', focusRow, onEdge, waveform, src: given, onTime, remember, restore = true }, ref) {
   const own = useAssetStream(given === undefined ? streamPath(assetId, versionId) : null)
   const src = given !== undefined ? given : own.url
+  // The cut's own video at its exact rate (fork): 23.976 where the AAF says
+  // "24"; a clip shown in its place at the rate given.
+  const fps = usePictureRate(assetId, given === undefined ? versionId : null, fpsGiven)
   // Where you are in the film, shared with the other tools and Review (fork):
   // the cut's own video only, not a clip shown in its place.
   const placeKey = (remember ?? given === undefined) ? playheadKey(assetId, versionId) : null
@@ -94,8 +100,15 @@ export const MarkPlayer = React.forwardRef<
   usePlayheadMemory(videoRef, placeKey, fps || 24, src, restore)
   const [stage, setStage] = React.useState<HTMLDivElement | null>(null)
   const [attempt, retry] = React.useReducer((n: number) => n + 1, 0)
-  const [now, setNow] = React.useState(0)
+  const [at0, setNow] = React.useState(0)
   const [dur, setDur] = React.useState(0)
+  // While it loads: the place it's about to open on, not the head of the film.
+  const place = useRememberedSeconds(restore ? placeKey : null)
+  const [loaded, setLoaded] = React.useState(false)
+  const now = loaded || place === null ? at0 : place
+  // The playhead's timecode: a parked player is at its frame's middle, which
+  // a tool that rounds read as the next frame. From just inside its start.
+  const readout = (Math.floor(now * (fps || 24) + 1e-6) + 0.1) / (fps || 24)
   const [paused, setPaused] = React.useState(true)
   const [hover, setHover] = React.useState<{ t: number; pct: number } | null>(null)
   const drag = React.useRef<{ from: number; marking: boolean; wasPlaying: boolean } | null>(null)
@@ -107,11 +120,16 @@ export const MarkPlayer = React.forwardRef<
   const [showInfo, toggleInfo] = useClipInfo()
   // The bar's zoom (fork): 1 is the whole cut; above it the bar shows a
   // window that long, paged to hold the playhead.
+  const [manualLevel, setManualLevel] = useWorkspacePref<number>(zoomKey + ':playbar', 0, 7)
   const [levels, setLevels] = React.useState<Record<string, number>>({})
   const detail = focusRow && focusRow === picked ? ranges.find(r=>r.id === focusRow) : undefined
   const detailKey = detail ? JSON.stringify([zoomKey, detail.id]) : zoomKey
-  const storedZoom = levels[detailKey] ?? (detail ? detailZoom(dur,detail.t_in,detail.t_out) : levels[zoomKey] ?? 1)
+  const storedZoom = levels[detailKey] ?? (detail ? detailZoom(dur,detail.t_in,detail.t_out) : 2 ** manualLevel)
   const setZoom = (next: number | ((value: number) => number)) => {
+    if (!detail) {
+      setManualLevel(prev => Math.log2(Math.max(1, Math.min(128, typeof next === 'number' ? next : next(2 ** prev)))))
+      return
+    }
     setLevels(prev => ({ ...prev, [detailKey]: typeof next === 'number' ? next : next(prev[detailKey] ?? storedZoom) }))
   }
   const zoomLimit = detail ? 4096 : 128
@@ -133,19 +151,25 @@ export const MarkPlayer = React.forwardRef<
       latestOnTime.current?.(v.currentTime)
     }
     const meta = () => setDur(Number.isFinite(v.duration) ? v.duration : 0)
+    // Already put on its place (usePlayheadMemory). The duration comes first.
+    const opened = () => {
+      meta()
+      setNow(v.currentTime)
+      setLoaded(true)
+    }
     const play = () => { setPaused(false); follow() }
     const pause = () => setPaused(true)
-    if (v.readyState >= 1) { meta(); tick(); setPaused(v.paused) }
+    if (v.readyState >= 1) { opened(); tick(); setPaused(v.paused) }
     v.addEventListener('timeupdate', tick)
     v.addEventListener('seeked', tick)
-    v.addEventListener('loadedmetadata', meta)
+    v.addEventListener('loadedmetadata', opened)
     v.addEventListener('durationchange', meta)
     v.addEventListener('play', play)
     v.addEventListener('pause', pause)
     return () => {
       v.removeEventListener('timeupdate', tick)
       v.removeEventListener('seeked', tick)
-      v.removeEventListener('loadedmetadata', meta)
+      v.removeEventListener('loadedmetadata', opened)
       v.removeEventListener('durationchange', meta)
       v.removeEventListener('play', play)
       v.removeEventListener('pause', pause)
@@ -156,7 +180,11 @@ export const MarkPlayer = React.forwardRef<
     const v = videoRef.current
     if (!v) return
     if (!drag.current) follow()
-    v.currentTime = Math.max(0, Math.min(dur || t, t))
+    const to = Math.max(0, Math.min(dur || t, t))
+    // The same time again, paused or already on its way there (a
+    // double-click's two clicks, fork): nothing to do. Playing, the time has
+    // moved on, so it's a real seek back.
+    if (!(Math.abs(v.currentTime - to) < 1e-9 && (v.paused || v.seeking))) v.currentTime = to
     setNow(v.currentTime)
     if (play) void v.play().catch(() => {})
   }
@@ -221,12 +249,12 @@ export const MarkPlayer = React.forwardRef<
           <Loader2 className="absolute left-1/2 top-1/2 h-6 w-6 -translate-x-1/2 -translate-y-1/2 animate-spin text-white/60" />
         )}
         <div className="pointer-events-none absolute left-3 top-3 flex flex-col items-start gap-1">
-          <span className="rounded bg-black/65 px-2 py-0.5 font-mono text-[13px] text-white">{tc(now)}</span>
+          <span className="rounded bg-black/65 px-2 py-0.5 font-mono text-[13px] text-white">{tc(readout)}</span>
           {showInfo && info?.(now)}
         </div>
       </div>
       {shotMode && stage ? (
-        <ShotTransport key={attempt} stage={stage} options={shotMode} player={player}
+        <ShotTransport pictureRate={fps} key={attempt} stage={stage} options={shotMode} player={player}
           videoEl={videoRef.current} src={src ?? null} retry={retry} expand={action}
           quality={player.qualityLevels.length > 1 && (
             <select aria-label="Shot quality" className="max-w-24 rounded bg-bg-tertiary p-1 text-xs"
@@ -238,7 +266,7 @@ export const MarkPlayer = React.forwardRef<
       ) : <>
       <div className="ff-range-info">
         <div className="flex min-w-0 items-center justify-between gap-3">
-          <span className="font-mono text-base tabular-nums text-text-primary">{tc(now)}</span>
+          <span className="font-mono text-base tabular-nums text-text-primary">{tc(readout)}</span>
           <span className="truncate text-xs text-text-tertiary">{contextRange ? contextRange === currentRange ? 'At playhead' : 'Selected' : 'Timeline'}</span>
         </div>
         <div className="truncate text-sm font-medium text-text-primary" title={contextRange?.label}>
@@ -251,6 +279,7 @@ export const MarkPlayer = React.forwardRef<
         </div>
       </div>
       <div
+        style={zoom > 1 ? { marginTop: 20 } : undefined}
         data-waveform={waveform ? true : undefined}
         data-zoom={zoom}
         data-view-start={viewStart}
@@ -284,6 +313,7 @@ export const MarkPlayer = React.forwardRef<
           drag.current = null
         }}
       >
+        {zoom > 1 && <TimelineRuler start={viewStart} span={viewLen} fps={fps} tc={tc} />}
         <HoverFrame src={src} time={hover?.t ?? null} pct={hover?.pct ?? 0} label={hover ? tc(hover.t) : undefined} />
         {/* Clipped to the bar, so a zoomed bar hides what's outside it. */}
         <div className="pointer-events-none absolute -inset-y-1 inset-x-0 overflow-hidden">

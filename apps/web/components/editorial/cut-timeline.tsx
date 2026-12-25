@@ -9,6 +9,8 @@
  * shot to go to its first frame. It follows the playhead as it plays. A row
  * double-clicked in a list (`focus`) zooms to fit and is lit.
  */
+import { useWorkspacePref } from '@/hooks/use-workspace-pref'
+import { TimelineRuler } from './timeline-ruler'
 import * as React from 'react'
 import { cn } from '@/lib/utils'
 import { isSideways, useNoBackSwipe } from '@/lib/no-back-swipe'
@@ -24,6 +26,7 @@ export function CutTimeline({
   cuts,
   names,
   picked,
+  fps = 24, tc,
   fitPicked = false,
   onPick,
   onSeek,
@@ -39,6 +42,8 @@ export function CutTimeline({
   cuts: number[]
   names: string[]
   picked: number | null
+  fps?: number
+  tc?: (seconds: number) => string
   fitPicked?: boolean
   /** A shot double-clicked: go to its first frame. */
   onPick: (i: number) => void
@@ -59,7 +64,9 @@ export function CutTimeline({
   hot?: boolean[]
 }) {
   const ZMAX = fitPicked ? 12 : 8
-  const [zi, setZi] = React.useState(0)
+  const [manual, saveZoom] = useWorkspacePref<number>('opticals:zoom', 0, 8)
+  const [fittedLevel, setFittedLevel] = React.useState(0)
+  const [zi, setZi] = fitPicked ? [fittedLevel, setFittedLevel] as const : [manual, saveZoom] as const
   useNoBackSwipe()
   const [start, setStart] = React.useState(0)
   const [now, setNow] = React.useState(0)
@@ -152,7 +159,7 @@ export function CutTimeline({
   if ((focus?.key ?? null) !== seenFocus) {
     setSeenFocus(focus?.key ?? null)
     if (focus) {
-      const span = Math.max(1 / 24, focus.b - focus.a)
+      const span = Math.max(1 / fps, focus.b - focus.a)
       const z = Math.max(0, Math.min(ZMAX, Math.log2(end / (span * 2))))
       const l2 = end / factor(z)
       setZi(z)
@@ -220,10 +227,10 @@ export function CutTimeline({
   const shots = cuts.map((a, i) => ({ i, a, b: cuts[i + 1] ?? end })).filter((s) => inView(s.a, s.b))
 
   return (
-    <div className="mt-2 rounded-xl border border-border bg-bg-secondary px-2 pb-2 pt-1.5 select-none">
+    <div className="ff-cut-strip mt-2 rounded-xl border border-border bg-bg-secondary px-2 pb-2 pt-1.5 select-none">
       <div className="mb-1 flex flex-wrap items-center gap-2 text-[11px] text-text-tertiary">
         <span className="font-medium text-text-secondary">Timeline</span>
-        <span className="max-sm:hidden">click to go there · double-click a shot for its first frame · ⌘-scroll to zoom · scroll sideways to move</span>
+        <span className="ff-cut-help truncate">Double-click for first frame · ⌘-scroll to zoom</span>
         {fx && (fx.dissolves.length > 0 || fx.fades.length > 0) && (
           <span className="inline-flex items-center gap-2">
             <span className="inline-flex items-center gap-1"><span className="h-2 w-3 rounded-sm bg-sky-400/60" /> dissolve</span>
@@ -252,6 +259,7 @@ export function CutTimeline({
           }}
         />
       </div>
+      {zi > 0.001 && tc && <TimelineRuler start={v0} span={len} fps={fps} tc={tc} />}
       <div
         data-fit-shot={fitPicked ? picked : undefined}
         data-zoom={factor(zi)}

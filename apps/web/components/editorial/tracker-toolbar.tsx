@@ -38,7 +38,7 @@ export function TrackerToolbar({
   return (
     // On a phone the title takes its own line, and the rest fits the second.
     <div className={cn('ff-work-actions mb-1 flex shrink-0 min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5 print:hidden', className)}>
-      <h1 className="inline-flex min-w-0 shrink-0 items-center gap-2 truncate text-lg font-semibold text-text-primary max-sm:basis-full">
+      <h1 className="inline-flex min-w-0 max-w-full items-center gap-2 truncate text-lg font-semibold text-text-primary max-sm:basis-full">
         {icon}
         <span className="truncate">{title}</span>
       </h1>
@@ -55,7 +55,7 @@ export function TrackerToolbar({
           </div>
         </>
       )}
-      <div className="flex flex-wrap items-center gap-2">{children}</div>
+      <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">{children}</div>
     </div>
   )
 }

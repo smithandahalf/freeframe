@@ -40,7 +40,7 @@ export function carryPicture(tab: string, assetId: string) {
   const motion = !matchMedia('(prefers-reduced-motion: reduce)').matches
   let enabled = false
   try { enabled = localStorage.getItem(playAcrossKey) !== 'off' } catch { /* independent players */ }
-  const transferring = !sameHost && enabled && (shared.has(tab) || tab === 'review' || tab === 'changes')
+  const transferring = !sameHost && (shared.has(tab) || tab === 'review' || tab === 'changes')
     && offerMedia(source)
   const live = sameHost || transferring
   const keepPlaying = live && enabled
@@ -48,7 +48,6 @@ export function carryPicture(tab: string, assetId: string) {
   if (source.closest('[data-twin="current"]')) {
     document.querySelector<HTMLVideoElement>('[data-twin="previous"] video')?.pause()
   }
-  const frameTime = source.currentTime
   const still = live ? null : document.createElement('canvas')
   const layer = still ?? source
   const mask = document.createElement('div')
@@ -157,13 +156,10 @@ export function carryPicture(tab: string, assetId: string) {
       if (transferring && transferredUrl(video)) return
       return close()
     }
-    mask.remove()
     ready = !video.seeking && video.readyState >= 2 && stable >= 2 ? ready+1 : 0
     if (ready < 3) return
-    cancelAnimationFrame(raf)
-    if (motion && still.animate && Math.abs(video.currentTime-frameTime)<0.003) {
-      still.animate([{opacity:1},{opacity:0}],{duration:100,fill:'forwards'}).onfinish=close
-    } else close()
+    // Swap only after the destination is stable to avoid a brightness dip.
+    close()
   }
   raf = requestAnimationFrame(tick)
 }

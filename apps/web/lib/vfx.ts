@@ -10,13 +10,15 @@ import { api } from '@/lib/api'
 import { parseTimecode } from '@/lib/utils'
 import type { EditImportSummary } from '@/lib/cue-sheet'
 import type { CompareInfo, CutChanges, CutInfo } from '@/lib/edit-history'
-import { duration, frameToSeconds, recordFrameAt, reelTimecode, timecode } from '@/lib/cue-sheet'
+import { duration, frameToSeconds, recordClock, recordFrameAt, reelTimecode, timecode } from '@/lib/cue-sheet'
+import { FALLBACK_FPS, frameDuration } from '@/lib/frame-rate'
+import type { CutSide, SourceBase } from '@/lib/record-clock'
 
 /** Same frame centres as Quick Look. Read the live clock at keydown, even
  * between row notifications. Prefer an explicit selection across overlaps. */
 export function trackerEdge<T extends { record_in: number; record_out: number }>(
   rows: readonly T[], selection: T | undefined, seconds: number, last: boolean,
-  imp: Pick<EditImportSummary, 'fps' | 'start_frame'>,
+  imp: CutSide,
   base: Parameters<typeof shotSeconds>[2], offset: number,
 ) {
   const at = recordFrameAt(seconds, imp, base, offset)
@@ -111,9 +113,8 @@ export type VfxEdit = Partial<Pick<VfxShot, 'description' | 'status' | 'vendor' 
  * Where to put the playhead for a shot's first frame: half a frame in, so
  * rounding never lands on the frame before it.
  */
-export function shotSeconds(frame: number, imp: Pick<EditImportSummary, 'fps' | 'start_frame'>, tcBase?: { fps: number; startFrames: number; sync?: number } | null) {
-  const fps = tcBase?.fps || imp.fps || 24
-  return frameToSeconds(frame, imp, tcBase) + 0.5 / fps
+export function shotSeconds(frame: number, imp: CutSide, tcBase?: SourceBase | null) {
+  return frameToSeconds(frame, imp, tcBase) + frameDuration(recordClock(imp, tcBase).rate) / 2
 }
 
 export async function setVfxSettings(projectId: string, change: { columns?: VfxCustomColumn[]; handles?: number }) {
@@ -199,11 +200,51 @@ export function useSourceBase(
     (k: string) => api.get<{ start_tc: string | null; fps: number | null }>(k),
     { revalidateOnFocus: false, shouldRetryOnError: false },
   )
+  // Its length, from the version's file details: the same field Review's
+  // panels read (useReviewSourceBase), so both decide running time against
+  // speed-conformed from the same evidence.
+  const { data: versions } = useSWR<{ id: string; files?: { duration_seconds?: number | null }[] }[]>(
+    assetId && versionId ? `/assets/${assetId}/versions` : null,
+    (k: string) => api.get<{ id: string; files?: { duration_seconds?: number | null }[] }[]>(k),
+    { revalidateOnFocus: false, shouldRetryOnError: false },
+  )
   if (!data?.fps || data.fps <= 0) return null
+  // The picture's rate and its own start timecode as they are: whether that
+  // start is the cut's timeline (a leader before 01:00:00:00 is; a review
+  // copy reset to 00:00:00:00 isn't) is lib/record-clock's to say, the same
+  // rule as Review's panels.
+  void imp
   const parsed = data.start_tc ? parseTimecode(data.start_tc, data.fps) : null
-  if (!parsed) return null
-  // A file stamped far from the AAF's start (00:00:00:00 on a review copy,
-  // say) isn't the same timeline: keep the AAF's start then.
-  if (imp && Math.abs(parsed.frames - imp.start_frame) > (imp.fps || 24) * 10) return null
-  return { fps: data.fps, startFrames: parsed.frames }
+  const duration = versions?.find((v) => v.id === versionId)?.files?.[0]?.duration_seconds ?? null
+  return { fps: data.fps, startFrames: parsed?.frames ?? 0, hasStart: !!parsed, duration } satisfies SourceBase
+}
+
+/**
+ * This version's picture's own frame rate (fork): its file's, exactly
+ * (24000/1001, 24, 25…), for the picture's own frames: stepping, the shared
+ * playhead, frame middles. Never the AAF's rate: a 25 fps copy of a 24 cut
+ * steps and remembers in 25ths. `fallback` until the answer arrives, or
+ * where there is no version (a link's clip).
+ */
+export function usePictureRate(assetId: string | undefined, versionId: string | null | undefined, fallback: number | null | undefined): number {
+  const { data } = useSWR<{ start_tc: string | null; fps: number | null }>(
+    assetId && versionId ? `/assets/${assetId}/versions/${versionId}/timecode` : null,
+    (k: string) => api.get<{ start_tc: string | null; fps: number | null }>(k),
+    { revalidateOnFocus: false, shouldRetryOnError: false },
+  )
+  return data?.fps && data.fps > 0 ? data.fps : fallback || FALLBACK_FPS
+}
+
+/**
+ * The cut's frames per second of this version's picture (fork), for tools
+ * that count the cut from the picture's first frame (Conform, Continuity,
+ * the picture-change player): lib/record-clock's rate, with the same
+ * evidence as everywhere (the picture's rate and length): the picture's own
+ * rate on the same timecode base or speed-conformed; the cut's where running
+ * time is kept.
+ */
+export function useCutRate(assetId: string | undefined, versionId: string | null | undefined, cut: CutSide | null): number {
+  const base = useSourceBase(assetId, versionId ?? undefined, null)
+  if (!cut) return base?.fps || FALLBACK_FPS
+  return recordClock(cut, base ? { ...base, hasStart: false, startFrames: 0 } : null).rate
 }

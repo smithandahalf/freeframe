@@ -12,6 +12,7 @@
  * player, along the later one's to move that one, in the space between to
  * move both. Each player's place is drawn on its lane.
  */
+import { useWorkspacePref } from '@/hooks/use-workspace-pref'
 import * as React from 'react'
 import type { CutDiff, DiffChange, DiffKind } from '@/lib/cut-diff'
 import { cn } from '@/lib/utils'
@@ -138,7 +139,7 @@ function ChangeMapBody({
   // Zoom (fork): a step of HALVES, around (first that applies) where you
   // pointed (⌘-scroll, pinch, the strip), the stretch you marked, the picked
   // change, or where the players are.
-  const [level, setLevel] = React.useState(0)
+  const [level, setLevel] = useWorkspacePref<number>('changes:zoom', 0, HALVES.length - 1)
   const [custom, setCustom] = React.useState<{ old: number | null; new: number } | null>(null)
   const pinch = React.useRef<{ pts: Map<number, { x: number; y: number }>; d0: number | null }>({ pts: new Map(), d0: null })
   const wheelAcc = React.useRef(0)

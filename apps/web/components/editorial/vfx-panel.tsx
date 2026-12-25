@@ -14,8 +14,11 @@ import { api } from '@/lib/api'
 import { usePanelCut } from '@/lib/panel-cut'
 import { OlderVersionBar } from '@/components/editorial/older-version-bar'
 import { useReviewStore } from '@/stores/review-store'
+import { useReviewSourceBase } from '@/lib/use-display-time'
+import { clockNote } from '@/lib/record-clock'
 import { OpenWorkspaceButton, useReviewTools } from '@/components/review/tools-menu'
-import { frameToSeconds, timecode } from '@/lib/cue-sheet'
+import { frameToSeconds, recordClock, timecode } from '@/lib/cue-sheet'
+import { frameDuration } from '@/lib/frame-rate'
 import { shotSeconds, statusStyle, useVfx, type VfxList } from '@/lib/vfx'
 import { ImportAafButton, TrackPicker } from '@/components/editorial/edit-import-controls'
 import { VfxThumb } from '@/components/editorial/vfx-thumb'
@@ -41,7 +44,8 @@ export function VfxPanel({
   onShowVersion?: (versionId: string) => void
 }) {
   const { list: liveList, mutate, isLoading } = useVfx(assetId)
-  const tcBase = useReviewStore((s) => s.tcBase)
+  // The picture side (rate, own timecode, sync, length): lib/record-clock.
+  const tcBase = useReviewSourceBase()
   const reviewTools = useReviewTools()
   const seekTo = useReviewStore((s) => s.seekTo)
   const liveImp = liveList?.import ?? null
@@ -56,10 +60,11 @@ export function VfxPanel({
 
   // ↑ / ↓ (fork): the shots shown, in time order, landing where a click does.
   const listRef = React.useRef<HTMLUListElement>(null)
-  const frame = 1 / (imp?.fps || 24)
+  // A frame of the picture, at its own rate (23.976 or true 24…).
+  const frame = imp ? frameDuration(recordClock(imp, tcBase).rate) : frameDuration(null)
   const navItems = React.useMemo<NavItem[]>(() => {
     if (!list || !imp) return []
-    const f = imp.fps || 24
+    const f = recordClock(imp, tcBase).rate
     return list.shots
       .filter((s) => !s.hidden)
       .map((s) => ({
@@ -127,6 +132,10 @@ export function VfxPanel({
   const shots = list!.shots.filter((s) => !s.hidden)
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      {/* What couldn't be established about the picture against the cut. */}
+      {clockNote(recordClock(imp, tcBase), tcBase) && (
+        <p data-testid="clock-note" className="px-4 pb-1 text-xs text-text-tertiary">{clockNote(recordClock(imp, tcBase), tcBase)}</p>
+      )}
       <div className="flex flex-wrap items-center gap-2 px-4 pb-2">
         <p className="min-w-0 flex-1 truncate text-xs text-text-tertiary">
           {shots.length} shot{shots.length === 1 ? '' : 's'} · {imp.file_name}

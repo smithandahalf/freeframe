@@ -10,6 +10,7 @@ import type { MarkPlayerHandle } from '@/components/editorial/mark-player'
  * it; title, composer, publisher, PRO and licence are kept per piece of music
  * across the project, usage and notes per cue. Export as CSV, or print.
  */
+import { clockNote, recordClock as placeCut } from '@/lib/record-clock'
 import { RowGrip, RowHeight, onRowEdge, useRowHeights } from '@/lib/row-heights'
 import { InfoTip } from '@/components/ui/info-tip'
 import { ShareAsLink } from '@/components/editorial/share-as-link'
@@ -222,7 +223,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
   const playTo = (r: { record_in: number; record_out: number }) => {
     if (!imp || (playAt !== null && playAt >= r.record_in && playAt < r.record_out)) return
     const f = sourceBase?.fps || fps
-    const t = frameToSeconds(r.record_in + playOffset, imp, sourceBase) + 0.5 / f
+    const t = shotSeconds(r.record_in + playOffset, imp, sourceBase)
     monitor.current?.video()?.pause()
     monitor.current?.seek(t)
     writePlayhead(playKey, t, f)
@@ -411,6 +412,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
           name={cutId ? sheet?.cut?.version_name || sheet?.cut?.asset_name || asset?.name : asset?.name}
           href={cutId && sheet?.cut?.version_id ? `${viewerHref}${viewerHref.includes('?') ? '&' : '?'}version=${sheet.cut.version_id}` : viewerHref}
           aaf={imp?.sequence_name}
+              note={imp ? clockNote(placeCut(imp, sourceBase), sourceBase) : null}
           older={!!cutId}
           from={`/projects/${projectId}/assets/${assetId}/cue-sheet${cutId ? `?cut=${cutId}` : ''}`}
         />
@@ -741,7 +743,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
         <ShotPreview
           assetId={mediaAsset}
           versionId={mediaVersion}
-          fps={sourceBase?.fps || fps}
+          fps={placeCut(imp, sourceBase).rate}
           pad={5}
           recordIn={previewCue.record_in}
           onPickFrame={canEdit && !cutId ? (t) => void save(previewCue, { thumb_t: Number(t.toFixed(3)) }) : undefined}

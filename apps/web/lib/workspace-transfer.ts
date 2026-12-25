@@ -32,7 +32,7 @@ export function finishTransfer(v: HTMLVideoElement) {
 }
 export function offerMedia(v: HTMLVideoElement) {
   const media = attached.get(v)
-  if (!media || !v.dataset.workspaceKey || media.key !== v.dataset.workspaceKey || v.error || v.readyState < 2) return false
+  if (v.dataset.engine === 'native' || !media || !v.dataset.workspaceKey || media.key !== v.dataset.workspaceKey || v.error || v.readyState < 2) return false
   if (pending) finishTransfer(pending)
   pending = v
   retained.set(v, media)

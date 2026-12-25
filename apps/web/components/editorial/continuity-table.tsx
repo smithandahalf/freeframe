@@ -15,6 +15,8 @@ import { BackToPlayhead } from '@/components/editorial/back-to-playhead'
 import { usePlayheadRows } from '@/hooks/use-playhead-rows'
 import { playheadKey } from '@/lib/playhead'
 import { cn } from '@/lib/utils'
+import { useCutRate } from '@/lib/vfx'
+import { FALLBACK_FPS } from '@/lib/frame-rate'
 
 export type Status = 'in_cut' | 'omitted' | 'reshoot' | 'new' | 'not_in_cut' | 'unplaced' | 'moved'
 export interface Row {
@@ -165,9 +167,10 @@ export function combineRows(list: { row: Row; moved: boolean }[], groups: Group[
 }
 
 /** Totals for the header line: scenes playing, running time, omitted, reels. */
-export function continuityTotals(doc: Doc, hideOmitted: boolean) {
+export function continuityTotals(doc: Doc, hideOmitted: boolean, pictureFps?: number) {
   const imp = doc.import
-  const fps = imp?.fps || 24
+  // The picture's exact rate when known (23.976 where the AAF says "24").
+  const fps = pictureFps || imp?.fps || FALLBACK_FPS
   const reelAt = (t: number | null) => {
     if (t === null || !imp?.reels?.length) return null
     const frame = imp.start_frame + Math.round(t * fps) - (imp.frame_offset ?? 0)
@@ -242,9 +245,11 @@ export function ContinuityTable({
   onCombine?: (keys: string[]) => Promise<void> | void
   onUncombine?: (groupId: string) => void
 }) {
-  const { reelAt, statusOf, shown } = continuityTotals(doc, hideOmitted)
   const imp = doc.import
-  const fps = imp?.fps || 24
+  // Scene times are the picture's seconds: counted back to the AAF's frames
+  // at the picture's exact rate (fork), 23.976 where the AAF says "24".
+  const fps = useCutRate(lookup?.assetId, lookup ? doc.version_id : null, imp ? { fps: imp.fps || FALLBACK_FPS, start_frame: imp.start_frame } : null)
+  const { reelAt, statusOf, shown } = continuityTotals(doc, hideOmitted, fps)
   const tcOf = (t: number) => (imp ? timecode(imp.start_frame + Math.round(t * fps), Math.round(fps)) : mmss(t))
   const historyId = historyView
   const save = (row: Row, change: Partial<Row['edit']> & { number?: string; heading?: string; scene_ref?: string }) => edit?.(row, change)

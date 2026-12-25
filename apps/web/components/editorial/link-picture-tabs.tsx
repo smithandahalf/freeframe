@@ -190,21 +190,21 @@ export function LinkCutListTab({ token }: { token: string }) {
   const rows = React.useMemo(() => (imp ? opticalRows(imp.opticals?.rows ?? [], imp.vfx_plates ?? []) : []), [imp])
   const list = view === 'cuts' ? cuts.map((c) => c.t) : rows.map((o) => tOf(o.in))
   const [focus, setFocus] = React.useState<{ a: number; b: number; key: number } | null>(null)
-  const goTo = (i: number) => {
+  const goTo = (i: number, move = true) => {
     if (i < 0 || i >= list.length) return
     setCurrent(i)
     setFocus(null)
-    player.current?.seek(list[i] + 0.5 / fps)
+    if (move) player.current?.seek(list[i] + 0.5 / fps)
     requestAnimationFrame(() => revealIn(listRef.current, listRef.current?.querySelector(`[data-cut-row="${i}"]`)))
   }
   // Double-click a row (fork): the timeline zooms to it, lit, and it plays.
   const playRow = (i: number) => {
     if (i < 0 || i >= list.length) return
-    goTo(i)
+    goTo(i, false)
     const a = view === 'cuts' ? cuts[i].t : tOf(rows[i].in)
     const b = view === 'cuts' ? cuts[i + 1]?.t ?? a + 4 : tOf(rows[i].out)
     setFocus((f) => ({ a, b, key: (f?.key ?? 0) + 1 }))
-    playSection(player.current?.video(), (t, p) => player.current?.seek(t, p), a, b)
+    playSection(player.current?.video(), (t) => player.current?.seek(t), a, b, fps)
   }
   const at = (t: number) => {
     let i = -1

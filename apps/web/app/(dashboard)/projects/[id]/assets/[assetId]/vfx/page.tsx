@@ -11,6 +11,7 @@ import type { MarkPlayerHandle } from '@/components/editorial/mark-player'
  * kept per shot ID for the whole project, so a shot recut in two places, or
  * carried into the next cut, keeps them.
  */
+import { clockNote, recordClock as placeCut } from '@/lib/record-clock'
 import { InfoTip } from '@/components/ui/info-tip'
 import { ShareAsLink } from '@/components/editorial/share-as-link'
 import { WorkspaceLoading } from '@/components/editorial/workspace-loading'
@@ -36,7 +37,8 @@ import { exportAsset } from '@/lib/tracker-export'
 import { ImportAafButton, TrackPicker } from '@/components/editorial/edit-import-controls'
 import { RowGrip, RowHeight, onRowEdge, useRowHeights } from '@/lib/row-heights'
 import { VfxThumb } from '@/components/editorial/vfx-thumb'
-import { frameToSeconds, recordFrameAt, timecode, reelTimecode } from '@/lib/cue-sheet'
+import { frameToSeconds, recordClock, recordFrameAt, timecode, reelTimecode } from '@/lib/cue-sheet'
+import { FALLBACK_FPS } from '@/lib/frame-rate'
 import {
   VFX_STATUSES, downloadVfxCsv, editVfxShot, setVfxSettings, shotFrames, shotSeconds, trackerEdge, statusStyle, useVfx,
   type VfxCustomColumn, type VfxEdit, type VfxShot,
@@ -146,7 +148,9 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
   // Live: who else is here, and fetch again when anyone saves.
   const { people } = useCollab({ kind: 'vfx', projectId, assetId, enabled: !cutId, onChanged: () => void mutate() })
   const imp = list?.import ?? null
-  const fps = imp?.fps || 24
+  // The AAF's frames at the picture's exact rate (fork): 23.976 where the
+  // AAF says "24"; true 24 stays 24.
+  const fps = imp ? recordClock(imp, sourceBase).rate : FALLBACK_FPS
   const defaultHandles = list?.handles ?? 8
   const viewerHref = `/projects/${projectId}/assets/${assetId}`
 
@@ -643,6 +647,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
           name={cutId ? list?.cut?.version_name || list?.cut?.asset_name || asset?.name : asset?.name}
           href={cutId && list?.cut?.version_id ? `${viewerHref}${viewerHref.includes('?') ? '&' : '?'}version=${list.cut.version_id}` : viewerHref}
           aaf={imp?.sequence_name}
+              note={imp ? clockNote(placeCut(imp, sourceBase), sourceBase) : null}
           older={!!cutId}
           from={`/projects/${projectId}/assets/${assetId}/vfx${cutId ? `?cut=${cutId}` : ''}`}
         />
@@ -709,7 +714,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
               end: frameToSeconds(inline.record_out, imp, sourceBase),
               frames: inline.record_out - inline.record_in,
             },
-            fps: sourceBase?.fps || fps,
+            fps,
             handles: shotFrames(inline, defaultHandles).handles,
             recordIn: inline.record_in,
             offset: playOffset,
@@ -916,7 +921,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
             end: frameToSeconds(previewShot.record_out, imp, sourceBase),
             frames: previewShot.record_out - previewShot.record_in,
           }}
-          fps={sourceBase?.fps || fps}
+          fps={fps}
           origin={previewOrigin}
           offset={imp.frame_offset ?? 0}
           handles={shotFrames(previewShot, defaultHandles).handles}
