@@ -334,7 +334,19 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
     if (!imp || i < 0) return
     setPicked(row.key)
     setSelection({key:row.key, version:mediaVersion, serial:++serial.current})
-    if (reveal) playListRef.current?.querySelector('[data-shot-row="' + i + '"]')?.scrollIntoView({block:'nearest'})
+    // Reveal in the table only. scrollIntoView also pans the outer page
+    // (and a wide table horizontally), moving the controls under the cursor.
+    const list = playListRef.current
+    if (reveal && list) {
+      const rowEl = list.querySelector('[data-shot-row="' + i + '"]')
+      if (!rowEl) return
+      const box = list.getBoundingClientRect()
+      const top = box.top + list.clientTop + (list.querySelector('thead')?.offsetHeight ?? 0)
+      const bottom = box.top + list.clientTop + list.clientHeight
+      const rect = rowEl.getBoundingClientRect()
+      if (rect.top < top || rect.height > bottom - top) list.scrollTop += rect.top - top
+      else if (rect.bottom > bottom) list.scrollTop += rect.bottom - bottom
+    }
   }
   React.useEffect(() => () => window.clearTimeout(playTimer.current), [playKey])
   React.useEffect(() => {

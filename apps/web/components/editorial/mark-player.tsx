@@ -90,20 +90,32 @@ export const MarkPlayer = React.forwardRef<
   }
 >(function MarkPlayer({ assetId, versionId, fps: fpsGiven, tc, marks, onMarks, ranges, picked, onPick, entryKind, reelTc, action, shotMode, noMarks = false, ticks = false, tall = false, maxHeight, stageHeight, info, zoomable = false, zoomKey = 'default', focusRow, onEdge, waveform, src: given, onTime, remember, restore = true }, ref) {
   const own = useAssetStream(given === undefined ? streamPath(assetId, versionId) : null)
-  const src = given !== undefined ? given : own.url
+  const source = given !== undefined ? given : own.url
+  // Keep the decoder on ordinary navigation. Only a stalled shot needs a fresh
+  // stream, as in Quick Look. The fragment never changes the signed request.
+  const [attempt, retry] = React.useReducer((n: number) => n + 1, 0)
+  const src = attempt && source ? source.split('#')[0] + '#shot-retry-' + attempt : source
+  const recovered = React.useRef<string | null>(null)
+  const recoverShot = React.useCallback((key: string) => {
+    if (recovered.current === key) return
+    recovered.current = key
+    retry()
+  }, [])
   // The cut's own video at its exact rate (fork): 23.976 where the AAF says
   // "24"; a clip shown in its place at the rate given.
   const fps = usePictureRate(assetId, given === undefined ? versionId : null, fpsGiven)
   // Where you are in the film, shared with the other tools and Review (fork):
   // the cut's own video only, not a clip shown in its place.
   const placeKey = (remember ?? given === undefined) ? playheadKey(assetId, versionId) : null
-  const startAt = React.useCallback(() => (restore ? rememberedSeconds(placeKey) : null), [restore, placeKey])
+  React.useEffect(() => { recovered.current = null }, [shotMode?.shot.key, placeKey])
+  const startAt = React.useCallback(() => shotMode
+    ? Math.max(0, shotMode.shot.start + (shotMode.offset ?? 0) / (shotMode.fps || 24) - (shotMode.pad ?? 0))
+    : restore ? rememberedSeconds(placeKey) : null, [restore, placeKey, shotMode])
   const player = useVideoPlayer(src, { detached: true, startAt })
   const { videoRef } = player
   useStreamRecovery(own, videoRef, player.error)
-  usePlayheadMemory(videoRef, placeKey, fps || 24, src, restore)
+  usePlayheadMemory(videoRef, placeKey, fps || 24, src, restore && !shotMode)
   const [stage, setStage] = React.useState<HTMLDivElement | null>(null)
-  const [attempt, retry] = React.useReducer((n: number) => n + 1, 0)
   const [at0, setNow] = React.useState(0)
   const [dur, setDur] = React.useState(0)
   // While it loads: the place it's about to open on, not the head of the film.
@@ -242,11 +254,14 @@ export const MarkPlayer = React.forwardRef<
   const currentIndex = entryKind && currentRange ? ranges.indexOf(currentRange) : -1
   const neighbor = (direction: -1 | 1) => {
     const i = adjacentRow(ranges, r => [r.t_in, r.t_out], currentIndex, now, direction)
+    // During a seek, position still belongs to the previous shot.
     const row = ranges[i]
+    const stepShot = direction < 0 ? shotMode?.onPrev : shotMode?.onNext
+    const move = shotMode ? stepShot : row ? () => onPick(row.id) : undefined
     const label = (direction < 0 ? 'Previous ' : 'Next ') + entryKind
     const Icon = direction < 0 ? ChevronLeft : ChevronRight
-    return <button type="button" aria-label={label} disabled={!row} title={row ? label + ' · ' + row.label : label}
-      onClick={() => { if (row) onPick(row.id) }}
+    return <button type="button" aria-label={label} disabled={!move} title={!shotMode && row ? label + ' · ' + row.label : label}
+      onClick={move}
       className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded text-text-secondary hover:bg-bg-hover hover:text-text-primary disabled:opacity-30">
       <Icon size={16} />
     </button>
@@ -274,9 +289,19 @@ export const MarkPlayer = React.forwardRef<
           {showInfo && info?.(now)}
         </div>
       </div>
+      {entryKind === 'shot' && (
+        <div className="ff-entry-row ff-shot-nav flex min-w-0 items-center gap-1">
+          {neighbor(-1)}
+          {neighbor(1)}
+          <span className="min-w-0 flex-1 truncate text-sm font-medium text-text-primary">
+            {shotMode?.shot.title || contextRange?.label || 'Between entries'}
+          </span>
+          {action}
+        </div>
+      )}
       {shotMode && stage ? (
         <ShotTransport pictureRate={fps} key={attempt} stage={stage} options={shotMode} reelTc={reelTc} player={player}
-          videoEl={videoRef.current} src={src ?? null} retry={retry} expand={action}
+          videoEl={videoRef.current} src={src ?? null} retry={retry} recover={recoverShot}
           quality={player.qualityLevels.length > 1 && (
             <select aria-label="Shot quality" className="max-w-24 rounded bg-bg-tertiary p-1 text-xs"
               value={player.selectedQuality} onChange={e => player.setQuality(Number(e.target.value))}>
@@ -293,13 +318,13 @@ export const MarkPlayer = React.forwardRef<
           </span>
           <span className="truncate text-xs text-text-tertiary">{contextRange ? contextRange === currentRange ? 'At playhead' : 'Selected' : 'Timeline'}</span>
         </div>
-        <div className="ff-entry-row flex min-w-0 items-center gap-1">
+        {entryKind !== 'shot' && <div className="ff-entry-row flex min-w-0 items-center gap-1">
           {entryKind && neighbor(-1)}
           <span className="min-w-0 flex-1 truncate text-sm font-medium text-text-primary" title={contextRange?.label}>
             {contextRange?.label || 'Between entries'}
           </span>
           {entryKind && neighbor(1)}
-        </div>
+        </div>}
         <div className="flex gap-4 font-mono text-xs text-text-secondary">
           <span>{contextRange ? tc(contextRange.t_in) : tc(viewStart)}</span>
           <span>–</span>
@@ -445,7 +470,7 @@ export const MarkPlayer = React.forwardRef<
             <Info className="h-4 w-4" /> Clip info
           </button>
         )}
-        {action}
+        {entryKind !== 'shot' && action}
         {zoomable && (
           <div className="ff-playbar-zoom ml-auto flex max-w-full shrink-0 items-center gap-1">
             {(zoom > 1 || onEdge) && <button type="button" className={cn(btn, panned && 'text-accent')} disabled={!panned} onClick={follow} title="Return to playhead" aria-label="Return to playhead">

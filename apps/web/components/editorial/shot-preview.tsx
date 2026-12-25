@@ -137,7 +137,7 @@ export function ShotPreview(options: ShotPreviewProps) {
 
 // The shared monitor already owns a stream. Borrow its element and run
 // exactly the same first-frame, stop, replay and handle controls as the dialog.
-export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, videoEl, setVideo, retry, quality, stage, expand }: {
+export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, videoEl, setVideo, retry, quality, stage, recover }: {
   reelTc?: (t: number) => string
   pictureRate: number
   options: ShotPreviewProps
@@ -148,7 +148,7 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
   retry: () => void
   quality?: React.ReactNode
   stage?: HTMLElement
-  expand?: React.ReactNode
+  recover?: (key: string) => void
 }) {
   const {
     shot: givenShot,
@@ -338,7 +338,12 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
     // shot. Left there, the picture sat before the shot under the black cover
     // for good. Jump again once it can play, while it's still short of the shot.
     const again = () => {
-      if (starting.current && v.currentTime < target - 0.25) v.currentTime = target
+      if (!starting.current) return
+      if (stage && !v.seeking && Math.abs(v.currentTime - target) > f / 2) {
+        // A dropped backward seek can leave us *after* the target too.
+        reported.current = null
+        v.currentTime = target
+      } else if (v.currentTime < target - 0.25) v.currentTime = target
     }
     v.addEventListener('canplay', again, { once: true })
     const early = setTimeout(again, 500)
@@ -445,7 +450,7 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
       v.removeEventListener('canplay', again)
       cancelStart.current = () => {}
     }
-  }, [videoRef, cover, interrupt])
+  }, [videoRef, cover, interrupt, stage])
   const replay = () => {
     thenPlay.current = true
     begin()
@@ -457,12 +462,20 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
   React.useEffect(() => {
     const v = videoRef.current
     if (!v || !videoEl || !src) return
+    setWaiting('no')
     openedAt.current = performance.now()
     opening.current = true
     thenPlay.current = true
     cover(true)
     if (v.readyState >= 1) begin()
     else v.addEventListener('loadedmetadata', begin, { once: true })
+    // Only the workspace reuses a longplay stream across shots. A hung
+    // seek can still read the requested time while no picture ever arrives.
+    // Reopen once on the selected shot. Never lift the first-frame cover here.
+    const recovery = recover && window.setTimeout(() => {
+      if (opening.current && thenPlay.current && openedAt.current && videoRef.current === v &&
+          performance.now() - openedAt.current >= 3000) recover(shot.key)
+    }, 3500)
     let raf = 0
     let vfc = 0
     const frameAccurate = canFollowFrames(v)
@@ -587,6 +600,7 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
     }
     raf = requestAnimationFrame(tick)
     return () => {
+      window.clearTimeout(recovery)
       cancelAnimationFrame(raf)
       clearTimeout(stopTimer)
       if (frameAccurate) cancelFrame(v, vfc)
@@ -594,7 +608,7 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
       opening.current = false
       v.removeEventListener('loadedmetadata', begin)
     }
-  }, [videoRef, videoEl, src, shot.key, begin, cover, interrupt])
+  }, [videoRef, videoEl, src, shot.key, begin, cover, interrupt, recover])
 
   const toggle = () => {
     // Pressed while it opens: about to play, so this is a pause. It still
@@ -942,9 +956,9 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
           })()}
           {/* No focus boxes on these: the keys drive the player, not the buttons. */}
           <div className="flex flex-wrap items-center gap-1 px-3 py-2 [&_button]:outline-none [&_button:focus-visible]:outline-none">
-            <button type="button" className={iconBtn} onClick={() => moveOn(onPrev)} disabled={!onPrev} title="Previous shot (↑)">
+            {!stage && <button type="button" className={iconBtn} onClick={() => moveOn(onPrev)} disabled={!onPrev} title="Previous shot (↑)">
               <ChevronLeft className="h-4 w-4" />
-            </button>
+            </button>}
             <button type="button" className={iconBtn} onClick={toggle} title="Play / pause (Space, K, or click the picture)">
               {player.isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
             </button>
@@ -966,9 +980,9 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
             >
               <Repeat className="h-4 w-4" />
             </button>
-            <button type="button" className={iconBtn} onClick={() => moveOn(onNext)} disabled={!onNext} title="Next shot (↓)">
+            {!stage && <button type="button" className={iconBtn} onClick={() => moveOn(onNext)} disabled={!onNext} title="Next shot (↓)">
               <ChevronRight className="h-4 w-4" />
-            </button>
+            </button>}
             <button
               type="button"
               className={cn(iconBtn, muted && 'text-text-tertiary')}
@@ -1015,7 +1029,7 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
                 {pickLabel}
               </button>
             )}
-            <span className="ml-auto text-right font-mono text-xs text-text-tertiary max-sm:w-full">
+            <span className="ff-shot-duration ml-auto text-right font-mono text-xs text-text-tertiary max-sm:w-full">
               {Math.max(0, time - start).toFixed(1)}s / {length.toFixed(1)}s
               {shot.frames !== undefined && !simple && <span className="ml-1.5">· {shot.frames}f</span>}
               <span className="block font-sans text-[10px] uppercase tracking-wider text-text-tertiary/70">
@@ -1030,15 +1044,16 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
       {createPortal(<div className="absolute inset-0 z-10 cursor-pointer" onClick={toggle}>{layers}</div>, stage)}
       <div className="flex items-center gap-2 text-xs">
         <div className="min-w-0 flex-1">
-          <div className="truncate font-mono text-text-primary">{shot.title}</div>
+          <div className="truncate font-mono tabular-nums text-text-primary">
+            {recordIn !== undefined ? timecode(recordIn + rel, Math.round(cutFps)) : shot.title}
+          </div>
           <div className="truncate text-text-tertiary" title={shot.subtitle}>{shot.subtitle}</div>
         </div>
         {quality}
         <button type="button" className="rounded border border-border px-2 py-1 hover:bg-bg-hover"
           title="Return to the full timeline (Esc)" onClick={onClose}>Longplay</button>
-        {expand}
       </div>
-      <div className="flex flex-wrap items-center gap-x-3 text-xs">
+      <div className="ff-shot-zoom flex items-center gap-x-3 text-xs">
         {reelTc && <span className="font-mono" title="Reel timecode">Reel {reelTc(time)}</span>}
         {maxZoom > 0 && <TimelineZoom label="Zoom the shot" level={level} max={maxZoom} change={setShotZoom} follow={windowed.panned ? windowed.follow : undefined}/>}
       </div>

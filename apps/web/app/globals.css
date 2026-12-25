@@ -887,3 +887,46 @@ input[data-timeline-zoom]:focus-visible { background-color: var(--bg-hover); bor
 @media screen and (min-width: 1580px) {
   .ff-layout-presets button span { display: inline; }
 }
+
+/* VFX keeps the same navigation strip in longplay and shot playback. */
+.ff-monitor .ff-edit-player .ff-shot-nav {
+  flex: none; align-self: stretch; height: 36px; margin: 0;
+  padding-inline: 8px; background: var(--bg-secondary);
+}
+.ff-monitor .ff-shot-nav > span { text-align: left; }
+.ff-monitor .ff-edit-player:has(> .ff-shot-nav) .ff-range-info {
+  display: grid; grid-template-columns: minmax(0, 1fr);
+}
+@media screen and (max-width: 859px) {
+  .ff-monitor .ff-edit-player:has(> .ff-shot-nav) .ff-range-info { padding: 4px 10px; }
+  .ff-monitor .ff-edit-player:has(> .ff-shot-nav) .ff-range-info > :last-child { display: none; }
+}
+.ff-shot-controls { container-type: inline-size; }
+.ff-shot-controls .ff-shot-zoom { min-height: 28px; }
+.ff-shot-zoom > span { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ff-shot-controls .ff-shot-duration {
+  width: 12rem; max-width: 100%; white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.ff-shot-controls > div:last-child { align-content: start; }
+.ff-shot-controls > div:last-child > button { flex: none; }
+@media screen and (min-width: 860px) {
+  .ff-monitor .ff-edit-player:has(> .ff-shot-nav) {
+    grid-template-rows: 36px minmax(0,1fr) auto auto auto;
+    min-height: 214px;
+  }
+  .ff-monitor .ff-edit-player .ff-shot-nav { grid-row: 1; padding-inline: 0; }
+  .ff-monitor .ff-edit-player:has(> .ff-shot-nav) > .ff-shot-controls {
+    grid-row: 2 / -1; align-self: start; padding-block: 2px;
+  }
+  .ff-monitor .ff-edit-player:has(> .ff-shot-nav) > .ff-edit-controls { grid-row: 5; }
+  .ff-shot-controls [data-testid="preview-scrub"] { margin-block: 8px; }
+}
+@container (max-width: 570px) {
+  .ff-shot-controls .ff-shot-duration { width: 100%; display: flex; gap: 6px; align-items: center; }
+  .ff-shot-controls .ff-shot-duration > span:last-child { margin-left: auto; }
+  .ff-shot-zoom .ff-playbar-zoom > div { width: clamp(48px, 16cqw, 96px); }
+}
+@container (max-width: 390px) {
+  .ff-shot-zoom { flex-wrap: wrap; }
+  .ff-shot-controls .ff-shot-duration > span:last-child { display: none; }
+}
