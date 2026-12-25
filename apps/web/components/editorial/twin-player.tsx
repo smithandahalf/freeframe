@@ -22,7 +22,7 @@ import { useClipInfo } from '@/lib/clip-info'
 import type { MapWindows } from './change-map'
 import { useToolKeys } from '@/hooks/use-tool-keys'
 import { seekSmooth } from '@/lib/play-heads'
-import { newToOldExact, newToOld, oldToNew, type Sync } from '@/lib/gang'
+import { newToOldExact, newToOld, oldToNew, recordFrame, type Sync } from '@/lib/gang'
 
 export interface TwinSide {
   assetId: string
@@ -157,13 +157,13 @@ const Pane = React.forwardRef<
       const tick = () => {
         setNow(v.currentTime)
         const { side: s, onRec: report } = latest.current
-        report?.(s.startFrame - s.frameOffset + Math.round(v.currentTime * s.fps))
+        report?.(recordFrame(s, v.currentTime))
       }
       // While playing, the map's line moves every frame, not four times a second.
       let raf = 0
       const frame = () => {
         const { side: s, onRec: report } = latest.current
-        report?.(s.startFrame - s.frameOffset + Math.round(v.currentTime * s.fps))
+        report?.(recordFrame(s, v.currentTime))
         raf = requestAnimationFrame(frame)
       }
       const onPlay = () => {
@@ -214,7 +214,7 @@ const Pane = React.forwardRef<
       v.currentTime = Math.max(0, Math.min(dur || t, t))
       setNow(v.currentTime)
     }
-    const recAt = (t: number) => side.startFrame - side.frameOffset + Math.floor(t * side.fps + 1e-6)
+    const recAt = (t: number) => recordFrame(side, t)
     React.useEffect(() => {
       const v = videoRef.current
       if (v && !(v.dataset.inherited !== undefined && v.muted && !muted && !muteReady.current)) v.muted = muted
@@ -424,7 +424,7 @@ export const TwinPlayer = React.forwardRef<
     setPlaying(true)
     const join = () => {
       if (current.paused || !previous.paused) return
-      const frame = to.startFrame - to.frameOffset + Math.floor(current.currentTime * (to.fps || 24))
+      const frame = recordFrame(to, current.currentTime)
       const mapped = newToOldExact(gang ?? undefined, frame)
       if (gang?.length && mapped === null) {
         setAwaitingMatch(true)
@@ -545,7 +545,7 @@ export const TwinPlayer = React.forwardRef<
   const clipOn = (s: TwinSide, v: HTMLVideoElement | null | undefined): RecRange => {
     if (!v || !s.shots?.length) return null
     const fps = s.fps || 24
-    const rec = Math.floor(v.currentTime * fps + 1e-6) + s.startFrame - s.frameOffset
+    const rec = recordFrame(s, v.currentTime)
     let i = -1
     for (let k = 0; k < s.shots.length && s.shots[k][0] <= rec; k++) i = k
     if (i < 0) return null
