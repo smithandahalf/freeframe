@@ -1,0 +1,169 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import quick from '@/app/harness/twin/quick.json'
+import { linksFor } from '../twin-coverage'
+import { makeLinks, match, type Link, type Which } from '../twin-links'
+import { makeTransport, type TwinState } from '../twin-transport'
+import { beats, Film } from './film'
+
+const at = (f: number, fps: number) => (f + 0.5) / fps
+
+/** The earlier cut with `spares` more players of itself. */
+function world(links: Link[], { fps = 24, spares = 3, safari = true, uneven = 30 } = {}) {
+  beats.clear()
+  const long = 200
+  const decks = Array.from({ length: spares + 1 }, () => new Film(long))
+  const lead = new Film(long)
+  for (const v of [lead, ...decks]) {
+    v.lag = safari ? 240 : 40
+    v.hop = 100
+    v.uneven = uneven
+    if (safari) {
+      v.beat = 4096 / 48000
+      v.boast = 420
+    }
+    v.tells = fps
+    v.listen()
+  }
+  let front = 0
+  let still: number | null = null
+  let taken = 0
+  let state: TwinState | null = null
+  const told: string[] = []
+  const frame = (v: Film) => Math.floor(v.currentTime * fps + 1e-6)
+  const t = makeTransport({
+    cut: (w) => ({ video: (w === 'old' ? decks[0] : lead) as unknown as HTMLVideoElement, startFrame: 0, frameOffset: 0, fps }),
+    muted: (w) => w === 'old',
+    grab: () => {
+      taken = Math.floor(decks[front].picture * fps + 1e-6)
+      return true
+    },
+    cover: () => (still = taken),
+    uncover: () => (still = null),
+    changed: (s) => (state = s),
+    trims: () => !safari,
+    decks: (w) => (w === 'old' ? (decks as unknown as HTMLVideoElement[]) : []),
+    front: (_w, i) => (front = i),
+    told: (x) => told.push(`${Math.round(performance.now())} ${x}`),
+  })
+  t.setLinks(links, true)
+  t.look()
+  const drawn = (v: Film) => Math.floor(v.picture * fps + 1e-6)
+  const seen = () => still ?? drawn(decks[front])
+  /** Runs on, and says what was seen. */
+  const watch = (ms: number) => {
+    const wrong: string[] = []
+    let should = 0
+    let does = 0
+    let hold = 0
+    let longest = 0
+    const met = new Set<Link>()
+    const shown = new Set<Link>()
+    for (let k = 0; k < ms / 4; k++) {
+      vi.advanceTimersByTime(4)
+      const n = drawn(lead)
+      const m = match(links, 'new', n)
+      const o = seen()
+      const live = still === null && !decks[front].paused
+      if (m.link && m.runs) {
+        // (Come to from its start: else it was half gone before the count began.)
+        if (k > 0 && n <= m.link[0] + 2) met.add(m.link)
+        should++
+        if (live && Math.abs(o - m.frame) <= 1) {
+          does++
+          shown.add(m.link)
+          longest = Math.max(longest, hold)
+          hold = 0
+        } else hold += 4
+      } else hold = 0
+      // Nothing seen but what goes with the leader near here, or the last that did.
+      const near = [-3, -2, -1, 0, 1].some((e) => Math.abs(match(links, 'new', n + e).frame - o) <= 1)
+      if (live && !near) wrong.push(`${n}: ${o}, not ${m.frame}`)
+    }
+    return { wrong, moving: does / (should || 1), longest: Math.max(longest, hold), skipped: [...met].filter((l) => !shown.has(l)).length, of: met.size }
+  }
+  return { t, lead, decks, seen, watch, told, frame, state: () => state!, front: () => front, still: () => still }
+}
+
+const same = (nIn: number, nOut: number, oIn: number): Link => [nIn, nOut, oIn, oIn + nOut - nIn, 1]
+const QUICK = makeLinks(linksFor(quick.old as [number, number][], quick.new as [number, number][]), null)
+
+describe('players taking turns', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['performance', 'requestAnimationFrame', 'cancelAnimationFrame', 'setTimeout', 'clearTimeout'] })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  for (const safari of [true, false]) {
+    for (const fps of [24, 24000 / 1001, 60000 / 1001]) {
+      it(`${safari ? 'Safari' : 'Chrome'}, ${fps.toFixed(2)}: a quickly cut scene is followed with hardly a hold, and no wrong picture`, () => {
+        const w = world(QUICK, { fps, safari })
+        vi.advanceTimersByTime(800)
+        w.t.play()
+        vi.advanceTimersByTime(2500)
+        const seeks = w.lead.seeks
+        const got = w.watch(((805 - 2.5 * fps) / fps) * 1000 - 300)
+        expect(got.wrong).toEqual([])
+        expect(got.skipped).toBe(0)
+        expect(got.moving > 0.8).toBe(true)
+        expect(got.longest < 250).toBe(true)
+        expect([w.lead.seeks, w.lead.plays, w.lead.playbackRate]).toEqual([seeks, 1, 1])
+      })
+    }
+  }
+
+  it('stopped anywhere: its own player is up, on the frame that goes with the leader', () => {
+    for (let ms = 300; ms < 9000; ms += 370) {
+      const w = world(QUICK)
+      vi.advanceTimersByTime(800)
+      w.t.play()
+      vi.advanceTimersByTime(ms)
+      w.t.pause()
+      vi.advanceTimersByTime(900)
+      expect([w.front(), w.still(), w.decks.every((d) => d.paused), w.lead.paused]).toEqual([0, null, true, true])
+      expect(w.frame(w.decks[0])).toBe(match(QUICK, 'new', w.frame(w.lead)).frame)
+    }
+  })
+
+  it('where there is nothing to match, the last picture that did stays, and it is there as the match comes back', () => {
+    const w = world([same(0, 100, 0), same(148, 400, 100)])
+    vi.advanceTimersByTime(800)
+    w.t.play()
+    vi.advanceTimersByTime(3000)
+    while (w.frame(w.lead) < 125) vi.advanceTimersByTime(4)
+    expect(w.seen()).toBe(99)
+    expect(w.state().shows.old).toBe('none')
+    const got = w.watch(4000)
+    expect(got.wrong).toEqual([])
+    expect(got.longest < 130).toBe(true)
+  })
+
+  it('back in Gang as it plays, and let go again', () => {
+    const w = world(QUICK)
+    w.t.setGang(false)
+    w.t.play()
+    vi.advanceTimersByTime(3000)
+    const [seeks, plays] = [w.lead.seeks, w.lead.plays]
+    w.t.setGang(true)
+    vi.advanceTimersByTime(1500)
+    const got = w.watch(6000)
+    expect(got.wrong).toEqual([])
+    expect(got.moving > 0.75).toBe(true)
+    expect([w.lead.seeks, w.lead.plays]).toEqual([seeks, plays])
+    w.t.setGang(false)
+    vi.advanceTimersByTime(1200)
+    expect([w.front(), w.still(), w.lead.paused]).toEqual([0, null, false])
+    expect(w.decks.slice(1).every((d) => d.paused)).toBe(true)
+  })
+
+  it('a player that has no film yet: the old way, until it has', () => {
+    const w = world([same(0, 100, 0), same(100, 700, 108)])
+    for (const d of w.decks.slice(1)) d.readyState = 0
+    vi.advanceTimersByTime(500)
+    w.t.play()
+    vi.advanceTimersByTime(7000)
+    expect(w.front()).toBe(0)
+    expect(w.frame(w.decks[0]) - w.frame(w.lead)).toBe(8)
+  })
+})

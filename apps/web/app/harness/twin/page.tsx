@@ -7,6 +7,7 @@
  * unless the app was built with NEXT_PUBLIC_PLAYER_HARNESS=1.
  *
  *   ?rate=24|23976|25|2997|5994   &gang=0: independent
+ *   &quick=1: a quickly cut scene (fixtures/cuts/quick.py)   &spares=<n>
  *
  * The cuts start at different timecodes. `window.__twin` is the player's
  * handle, `__twinGang(on)` the Gang switch.
@@ -15,6 +16,8 @@ import * as React from 'react'
 import { notFound } from 'next/navigation'
 import { NO_MAP, TwinPlayer, type TwinHandle, type TwinSide } from '@/components/editorial/twin-player'
 import type { Link } from '@/lib/twin-links'
+import { linksFor, type Shot } from '@/lib/twin-coverage'
+import quick from './quick.json'
 
 const RATES: Record<string, number> = { '23976': 24000 / 1001, '24': 24, '25': 25, '2997': 30000 / 1001, '5994': 60000 / 1001 }
 const OLD = 86400
@@ -30,20 +33,22 @@ const LINKS = (
   ] as Link[]
 ).map(([a, b, c, d, w]): Link => [a + NEW, b + NEW, c + OLD, d + OLD, w])
 
+const QUICK = linksFor(quick.old as Shot[], quick.new as Shot[]).map(([a, b, c, d, w]): Link => [a + NEW, b + NEW, c + OLD, d + OLD, w])
+
 export default function TwinHarness() {
   if (process.env.NEXT_PUBLIC_PLAYER_HARNESS !== '1') notFound()
   return <Harness />
 }
 
 function Harness() {
-  const [cfg, setCfg] = React.useState<{ rate: string } | null>(null)
+  const [cfg, setCfg] = React.useState<{ rate: string; quick: boolean; spares?: number } | null>(null)
   const [gang, setGang] = React.useState(true)
   const twin = React.useRef<TwinHandle>(null)
   React.useEffect(() => {
     const t = setTimeout(() => {
       const q = new URLSearchParams(window.location.search)
       setGang(q.get('gang') !== '0')
-      setCfg({ rate: q.get('rate') ?? '24' })
+      setCfg({ rate: q.get('rate') ?? '24', quick: q.get('quick') === '1', spares: q.get('spares') === null ? undefined : Number(q.get('spares')) })
     }, 0)
     const w = window as unknown as { __twin?: () => TwinHandle | null; __twinGang?: (on: boolean) => void }
     w.__twin = () => twin.current
@@ -54,14 +59,14 @@ function Harness() {
     if (!cfg) return null
     const side = (cut: 'old' | 'new'): TwinSide => ({
       assetId: '', versionId: null, label: cut === 'old' ? 'Earlier cut' : 'Later cut', fps: RATES[cfg.rate] ?? 24,
-      startFrame: cut === 'old' ? OLD : NEW, frameOffset: 0, src: `/harness/cuts/${cut}${cfg.rate}/cut.m3u8`,
+      startFrame: cut === 'old' ? OLD : NEW, frameOffset: 0, src: `/harness/cuts/${cfg.quick ? 'q' : ''}${cut}${cfg.rate}/cut.m3u8`,
     })
     return { old: side('old'), new: side('new') }
   }, [cfg])
-  if (!sides) return null
+  if (!sides || !cfg) return null
   return (
     <div className="p-4">
-      <TwinPlayer ref={twin} from={sides.old} to={sides.new} gang={gang ? NO_MAP : null} links={gang ? LINKS : undefined} />
+      <TwinPlayer ref={twin} from={sides.old} to={sides.new} gang={gang ? NO_MAP : null} links={gang ? (cfg.quick ? QUICK : LINKS) : undefined} spares={cfg.spares} />
     </div>
   )
 }

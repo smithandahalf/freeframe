@@ -17,6 +17,7 @@ import { usePlayheadMemory } from '@/hooks/use-playhead-memory'
 import { playheadKey, rememberedSeconds } from '@/lib/playhead'
 import { streamPath, useAssetStream, useStreamRecovery } from '@/hooks/use-asset-stream'
 import { useVideoPlayer } from '@/hooks/use-video-player'
+import { SpareVideo } from '@/components/editorial/spare-video'
 import { HoverFrame } from '@/components/editorial/hover-frame'
 import { cn } from '@/lib/utils'
 import { useClipInfo } from '@/lib/clip-info'
@@ -27,6 +28,10 @@ import { makeTransport, type TwinState } from '@/lib/twin-transport'
 
 /** Ganged, and no change map to go by. */
 export const NO_MAP: Sync = []
+
+/** Measured on the simulated players: a second makes the difference, a third
+ *  hardly any. */
+const SPARES = 2
 
 export interface TwinSide {
   assetId: string
@@ -80,6 +85,9 @@ type PaneHandle = {
   grab: (t: number, before?: number) => boolean
   cover: () => void
   uncover: () => void
+  /** Its players, the pane's own first; and the one to show. */
+  decks: () => HTMLVideoElement[]
+  front: (i: number) => void
 }
 
 const Pane = React.forwardRef<
@@ -106,9 +114,12 @@ const Pane = React.forwardRef<
     selected?: boolean | null
     /** The picture's height set by hand (fork), px. */
     stageHeight?: number | null
+    /** Further players of this cut, to take turns (lib/twin-relay). */
+    spares?: number
+    onSpare?: () => void
   }
 >(
-  function Pane({ side, muted, onToggleMute, onClick, range, marks, showInfo, onRec, onBar, note, selected = null, stageHeight }, ref) {
+  function Pane({ side, muted, onToggleMute, onClick, range, marks, showInfo, onRec, onBar, note, selected = null, stageHeight, spares = 0, onSpare }, ref) {
     const own = useAssetStream(side.src === undefined ? streamPath(side.assetId, side.versionId) : null)
     const src = side.src !== undefined ? side.src : own.url
     // The universal playhead (fork): this cut's own place, or where the
@@ -116,7 +127,13 @@ const Pane = React.forwardRef<
     const placeKey = side.remember && side.src === undefined ? playheadKey(side.assetId, side.versionId) : null
     const sideStart = side.startAt ?? null
     const startAt = React.useCallback(() => sideStart ?? (placeKey ? rememberedSeconds(placeKey) : null), [sideStart, placeKey])
-    const { videoRef, error } = useVideoPlayer(src, { detached: true, startAt })
+    const { videoRef, error, currentQuality } = useVideoPlayer(src, { detached: true, startAt })
+    const spare = React.useRef<(HTMLVideoElement | null)[]>([])
+    const shown = React.useRef(0)
+    const quiet = React.useRef(muted)
+    const all = () => [videoRef.current, ...spare.current].filter((v): v is HTMLVideoElement => !!v)
+    /** The one on screen. */
+    const onTop = () => all()[shown.current] ?? videoRef.current
     useStreamRecovery(own, videoRef, error)
     usePlayheadMemory(videoRef, placeKey, side.pictureFps || side.fps || 24, src)
     const [now, setNow] = React.useState(0)
@@ -131,8 +148,17 @@ const Pane = React.forwardRef<
     const showRef = React.useRef(() => {})
     React.useImperativeHandle(ref, () => ({
       video: () => videoRef.current,
+      decks: all,
+      front: (i) => {
+        shown.current = i
+        all().forEach((v, k) => {
+          v.style.zIndex = k === i ? '' : '-1'
+          v.muted = quiet.current || k !== i
+        })
+        showRef.current()
+      },
       grab: (t, before) => {
-        const v = videoRef.current
+        const v = onTop()
         const c = still.current
         if (!c) return false
         if (!v || v.readyState < 2 || !v.videoWidth) {
@@ -186,7 +212,7 @@ const Pane = React.forwardRef<
       const v = videoRef.current
       if (!v) return
       const tick = () => {
-        const t = held.current ?? v.currentTime
+        const t = held.current ?? (onTop() ?? v).currentTime
         setNow(t)
         const { side: s, onRec: report } = latest.current
         report?.(recordFrame(s, t))
@@ -196,7 +222,7 @@ const Pane = React.forwardRef<
       let raf = 0
       const frame = () => {
         const { side: s, onRec: report } = latest.current
-        report?.(recordFrame(s, held.current ?? v.currentTime))
+        report?.(recordFrame(s, held.current ?? (onTop() ?? v).currentTime))
         raf = requestAnimationFrame(frame)
       }
       const onPlay = () => {
@@ -236,7 +262,9 @@ const Pane = React.forwardRef<
     }
     const recAt = (t: number) => recordFrame(side, t)
     React.useEffect(() => {
-      if (videoRef.current) videoRef.current.muted = muted
+      quiet.current = muted
+      const top = onTop()
+      for (const v of all()) v.muted = muted || v !== top
     }, [videoRef, muted, src])
     // The frame it's in: parked at its middle, rounding read the next one.
     const rec = recAt(now)
@@ -244,10 +272,22 @@ const Pane = React.forwardRef<
       <div className={cn('min-w-0 flex-1 overflow-hidden rounded-xl border bg-black', (selected ?? !muted) ? 'border-accent ring-1 ring-accent/50' : 'border-border')} data-selected={selected ?? undefined}>
         <div
           data-stage=""
-          className="relative mx-auto aspect-video max-h-[34vh] w-full bg-black"
+          className="relative isolate mx-auto aspect-video max-h-[34vh] w-full bg-black"
           style={stageHeight ? { maxHeight: stageHeight, height: stageHeight } : undefined}
         >
           <video ref={videoRef} playsInline onClick={onClick} className="h-full w-full cursor-pointer object-contain" />
+          {src && Array.from({ length: spares }, (_, i) => (
+            <SpareVideo
+              key={`${src}-${i}`}
+              ref={(v) => {
+                spare.current[i] = v
+              }}
+              src={src}
+              level={currentQuality}
+              onReady={() => onSpare?.()}
+              onClick={onClick}
+            />
+          ))}
           <canvas ref={still} data-still="" className="pointer-events-none absolute inset-0 h-full w-full object-contain" style={{ visibility: 'hidden' }} />
           {note && (
             <span role="status" className="pointer-events-none absolute right-2 top-2 rounded-full bg-black/65 px-2 py-0.5 text-[11px] font-medium text-white backdrop-blur">
@@ -361,8 +401,10 @@ export const TwinPlayer = React.forwardRef<
     onShot?: (ranges: { old: RecRange; new: RecRange }) => void
     /** The pictures' height set by hand (fork, lib/stage-height), px. */
     stageHeight?: number | null
+    /** Further players for the cut that follows (lib/twin-relay). */
+    spares?: number
   }
->(function TwinPlayer({ from: fromCut, to: toCut, preroll = 2, marks, onRecs, gang = NO_MAP, links, onShot, stageHeight }, ref) {
+>(function TwinPlayer({ from: fromCut, to: toCut, preroll = 2, marks, onRecs, gang = NO_MAP, links, onShot, stageHeight, spares = SPARES }, ref) {
   // Each side at its picture's exact rate (fork): a 23.976 cut's AAF says
   // "24", and counting its frames at 24 would drift 3.6 s an hour.
   const cutOf = (s: TwinSide) => ({ fps: s.fps, start_frame: s.startFrame, cut_points: s.shots?.map((x) => x[0]) })
@@ -407,6 +449,8 @@ export const TwinPlayer = React.forwardRef<
       grab: (w, t, before) => pane(w)?.grab(t, before) ?? false,
       cover: (w) => pane(w)?.cover(),
       uncover: (w) => pane(w)?.uncover(),
+      decks: (w) => pane(w)?.decks() ?? [],
+      front: (w, i) => pane(w)?.front(i),
       changed: setMoving,
       // Preview only: the lab tries both ways.
       trims: () => (window as unknown as { __ffTrims?: boolean }).__ffTrims,
@@ -656,8 +700,8 @@ export const TwinPlayer = React.forwardRef<
   return (
     <div className="rounded-xl border border-border bg-bg-secondary p-2">
       <div className="flex flex-col gap-2 md:flex-row">
-        <Pane ref={a} side={from} muted={muteA} onToggleMute={() => hear('a')} onClick={press('old')} note={ab ? null : NOTE[moving.shows.old]} selected={ganged ? null : moving.active === 'old'} range={ranges.old} marks={marks?.old ?? []} showInfo={showInfo} onRec={onRecs && ((r) => onRecs('old', r))} onBar={bar('old')} stageHeight={stageHeight} />
-        <Pane ref={b} side={to} muted={muteB} onToggleMute={() => hear('b')} onClick={press('new')} note={ab ? null : NOTE[moving.shows.new]} selected={ganged ? null : moving.active === 'new'} range={ranges.new} marks={marks?.new ?? []} showInfo={showInfo} onRec={onRecs && ((r) => onRecs('new', r))} onBar={bar('new')} stageHeight={stageHeight} />
+        <Pane ref={a} side={from} muted={muteA} onToggleMute={() => hear('a')} onClick={press('old')} note={ab ? null : NOTE[moving.shows.old]} selected={ganged ? null : moving.active === 'old'} range={ranges.old} marks={marks?.old ?? []} showInfo={showInfo} onRec={onRecs && ((r) => onRecs('old', r))} onBar={bar('old')} stageHeight={stageHeight} spares={ganged && muteA && (pairs?.length ?? 0) > 1 ? spares : 0} onSpare={transport.look} />
+        <Pane ref={b} side={to} muted={muteB} onToggleMute={() => hear('b')} onClick={press('new')} note={ab ? null : NOTE[moving.shows.new]} selected={ganged ? null : moving.active === 'new'} range={ranges.new} marks={marks?.new ?? []} showInfo={showInfo} onRec={onRecs && ((r) => onRecs('new', r))} onBar={bar('new')} stageHeight={stageHeight} spares={ganged && muteB && !muteA && (pairs?.length ?? 0) > 1 ? spares : 0} onSpare={transport.look} />
       </div>
       <div className="mt-2 flex items-center gap-2 px-1 text-xs text-text-tertiary">
         <button
