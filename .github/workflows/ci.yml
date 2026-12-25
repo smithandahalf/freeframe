@@ -351,7 +351,9 @@ jobs:
     if: needs.webkit-changes.outputs.run == 'true'
     # Intel: GitHub's Apple-silicon Macs are often short of capacity, and a
     # job waiting for one is cancelled unrun. Safari's engine is the same.
-    runs-on: macos-15-intel
+    # (Here, on the preview-only branch: Apple silicon, as the Intel ones are
+    # what is short just now. Not for main.)
+    runs-on: macos-15
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v7
