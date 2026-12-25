@@ -19,7 +19,7 @@ import { cn } from '@/lib/utils'
 import { useClipInfo } from '@/lib/clip-info'
 import { useToolKeys } from '@/hooks/use-tool-keys'
 import { seekSmooth } from '@/lib/play-heads'
-import { newToOld, oldToNew, type Sync } from '@/lib/gang'
+import { newToOld, oldToNew, recordFrame, type Sync } from '@/lib/gang'
 
 export interface TwinSide {
   assetId: string
@@ -117,13 +117,13 @@ const Pane = React.forwardRef<
       const tick = () => {
         setNow(v.currentTime)
         const { side: s, onRec: report } = latest.current
-        report?.(s.startFrame - s.frameOffset + Math.round(v.currentTime * s.fps))
+        report?.(recordFrame(s, v.currentTime))
       }
       // While playing, the map's line moves every frame, not four times a second.
       let raf = 0
       const frame = () => {
         const { side: s, onRec: report } = latest.current
-        report?.(s.startFrame - s.frameOffset + Math.round(v.currentTime * s.fps))
+        report?.(recordFrame(s, v.currentTime))
         raf = requestAnimationFrame(frame)
       }
       const onPlay = () => {
@@ -163,7 +163,7 @@ const Pane = React.forwardRef<
       v.currentTime = Math.max(0, Math.min(dur || t, t))
       setNow(v.currentTime)
     }
-    const recAt = (t: number) => side.startFrame - side.frameOffset + Math.floor(t * side.fps + 1e-6)
+    const recAt = (t: number) => recordFrame(side, t)
     React.useEffect(() => {
       if (videoRef.current) videoRef.current.muted = muted
     }, [videoRef, muted, src])
@@ -437,7 +437,7 @@ export const TwinPlayer = React.forwardRef<
   const clipOn = (s: TwinSide, v: HTMLVideoElement | null | undefined): RecRange => {
     if (!v || !s.shots?.length) return null
     const fps = s.fps || 24
-    const rec = Math.floor(v.currentTime * fps + 1e-6) + s.startFrame - s.frameOffset
+    const rec = recordFrame(s, v.currentTime)
     let i = -1
     for (let k = 0; k < s.shots.length && s.shots[k][0] <= rec; k++) i = k
     if (i < 0) return null

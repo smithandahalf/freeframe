@@ -37,3 +37,11 @@ export function newToOldExact(sync: Sync | undefined, f: number): number | null 
   for (const s of sync ?? []) if (s[0] <= f && f < s[1]) return s[2] + (f - s[0])
   return null
 }
+
+/** The cut's record frame on screen at `t` seconds into its picture (fork):
+ *  the frame that time is in. A player parks on a frame's middle, and rounding
+ *  that named the next one: the change map's line stood a frame past the
+ *  timecode under the picture. Everything that names a frame uses this. */
+export function recordFrame(cut: { startFrame: number; frameOffset: number; fps: number }, t: number): number {
+  return cut.startFrame - cut.frameOffset + Math.floor(t * (cut.fps || 24) + 1e-6)
+}
