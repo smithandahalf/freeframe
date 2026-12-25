@@ -84,7 +84,7 @@ function Lab() {
   const [rate, setRate] = React.useState('24')
   const [gang, setGang] = React.useState(true)
   const [clip, setClip] = React.useState<Clip>('first')
-  const [spares, setSpares] = React.useState(2)
+  const [spares, setSpares] = React.useState(3)
   const [script, setScript] = React.useState(SCRIPTS.starts)
   const [state, setState] = React.useState('ready')
   const [log, setLog] = React.useState<string[]>([])
@@ -409,7 +409,7 @@ function Lab() {
     const q1 = films()[1].getVideoPlaybackQuality?.()
     if (twin.current?.isPlaying()) key(' ')
     w.stop()
-    const silent = (window as unknown as { __ffSilent?: boolean }).__ffSilent
+    const silent = document.querySelectorAll('main video[data-silent]').length
     const seen = w.seen.map((x): Shown => ({ at: x.at, lead: cut.new.indexOf(x.b), other: cut.old.indexOf(x.a), live: x.going }))
     const from = Math.max(1, seen.findIndex((x) => x.lead > 0))
     const c = coverage(seen.slice(from - 1), plain)
@@ -428,7 +428,7 @@ function Lab() {
       was = seen[i].at
       missed += Math.max(0, seen[i].lead - seen[i - 1].lead - 1)
     }
-    say(`holds ${rate}, ${clip}, ${spares} further${silent ? ' without sound tracks' : ''}: ${said(c)}; wrong pictures ${wrong.length ? wrong.slice(0, 8).map((x) => `${x.lead}/${x.other}`).join(', ') : 'none'}; leader: a picture stayed ${Math.round(most)} ms at most, ${missed} frames not seen by the page, ${q0 && q1 ? `${q1.droppedVideoFrames - q0.droppedVideoFrames} of ${q1.totalVideoFrames - q0.totalVideoFrames} dropped by the player` : 'drops not told'}; page held up ${Math.round(gap)} ms at most; refreshes ${seen.length}`)
+    say(`holds ${rate}, ${clip}, ${spares} further${silent ? `, ${silent} without sound` : ''}: ${said(c)}; wrong pictures ${wrong.length ? wrong.slice(0, 8).map((x) => `${x.lead}/${x.other}`).join(', ') : 'none'}; leader: a picture stayed ${Math.round(most)} ms at most, ${missed} frames not seen by the page, ${q0 && q1 ? `${q1.droppedVideoFrames - q0.droppedVideoFrames} of ${q1.totalVideoFrames - q0.totalVideoFrames} dropped by the player` : 'drops not told'}; page held up ${Math.round(gap)} ms at most; refreshes ${seen.length}`)
     say(`  ${trace.filter((x) => !/ for /.test(x)).map((x) => x.replace(/^\d+/, (m) => String(Number(m) - Math.round(t0)))).join(' | ')}`)
     await settled()
     const at = watch()
@@ -451,10 +451,8 @@ function Lab() {
     const [r, ...without] = hold ? parts.slice(1) : parts
     const film: Clip = hold ? (parts[2] as Clip) : 'first'
     const more = hold ? Number(parts[3]) : spares
-    const quiet = parts[4] === 'silent'
     if (rate !== r || clip !== film || spares !== more) {
       const t = setTimeout(() => {
-        Object.assign(window, { __ffSilent: quiet })
         setRate(r)
         setClip(film)
         setSpares(more)
@@ -496,10 +494,9 @@ function Lab() {
         <button type="button" className={button} onClick={() => void all()}>All</button>
         <button type="button" className={button} onClick={() => void ganged(false)}>Gang test</button>
         <button type="button" className={button} onClick={() => setQueue(['24', '23976', '5994'])}>Every Gang test</button>
-        <button type="button" className={button} onClick={() => setQueue(['24', '23976', '5994'].flatMap((r) => (['quick', 'first'] as const).flatMap((f) => [2, 0, 3].map((n) => `holds ${r} ${f} ${n}`))))}>Holds</button>
-        <button type="button" className={button} onClick={() => setQueue(['24', '23976', '5994'].flatMap((r) => (['quick', 'first'] as const).flatMap((f) => [2, 3].map((n) => `holds ${r} ${f} ${n} silent`))))}>Holds, no sound tracks</button>
+        <button type="button" className={button} onClick={() => setQueue(['24', '23976', '5994'].flatMap((r) => (['quick', 'first'] as const).flatMap((f) => [3, 0, 4].map((n) => `holds ${r} ${f} ${n}`))))}>Holds</button>
         <button type="button" className={button} onClick={() => setClip((c) => (c === 'quick' ? 'first' : 'quick'))}>Cuts: {clip}</button>
-        <button type="button" className={button} onClick={() => setSpares((n) => (n + 1) % 4)}>Further players: {spares}</button>
+        <button type="button" className={button} onClick={() => setSpares((n) => (n + 1) % 5)}>Further players: {spares}</button>
         <button type="button" className={button} onClick={() => void ganged(true)}>Gang test, by speed</button>
         {Object.entries(SCRIPTS).map(([name, text]) => (
           <button key={name} type="button" className={button} onClick={() => void drive(name, text)}>{name}</button>
