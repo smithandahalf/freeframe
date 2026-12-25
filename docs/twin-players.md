@@ -35,6 +35,21 @@ anyone building on them (the persistent player, #405).
 
 `use-video-player.ts` and `play-section.ts`: **not changed here.** They are in the separate playback PRs: #421 (a seek waits for its segment), #423 (`play-section`'s safety timer) and #419 (keeping the quality level).
 
+## Being tried: further players for the cut that follows
+
+Preview only (`explore/spare-player`), and off wherever `host.decks` isn't given or `spares` is 0: then everything above holds as it stands.
+
+One player can't be at two places, so at each edit the cut that follows held its last matching picture while it moved: 0.5 to 0.7 s in Safari's engine, and a shot shorter than that wasn't seen at all. `lib/twin-relay.ts` gives that cut two more players of the same film (`spare-video.tsx`), silent and under the pane's own picture.
+
+- Each is given the next stretch of the map up to 4 s before it comes, put in the film ahead of it, started so that it runs in step with the leader, and checked against the leader's clock at least 0.2 s before the edit. It's then on the right frame, moving, as the edit comes.
+- It's shown only once it has drawn a picture of its own stretch. Until then the still of the last matching picture is up: a frame or two. One that is out of step is never shown; if none is ready, the still stays, as before.
+- The leader isn't touched, and its film is loaded first: the others load only some 6 s ahead, at the quality the pane's own player has.
+- Stopped, the pane's own player is put on the frame and shown, and the others stop. Stepping, scrubbing, J/K/L and Independent never use them.
+- They are only made for the pane that is silent in Gang. Where the silent cut leads (a removed shot picked in it), the old way is used.
+- `Pane`'s handle has `decks()` and `front(i)`; the pane's `video()` is always its own player, `data-spare` marks the others. **Anything that takes "the" `<video>` of a pane must not take one of those** (`video:not([data-spare])`).
+
+`lib/twin-coverage.ts` says how much was seen together, for the tests and the lab: of the time played, how long the picture that belongs there was up (within a frame), the longest it wasn't, and the matching shots never shown moving.
+
 ## For the persistent player
 
 `transport.adopt(which)` takes over a picture that is already playing.
@@ -51,6 +66,6 @@ anyone building on them (the persistent player, #405).
 
 ## Tests
 
-`lib/__tests__/twin-transport.test.ts` (simulated players) and
+`lib/__tests__/twin-transport.test.ts` and `twin-relay.test.ts` (simulated players), and
 `e2e/players/gang.spec.ts` (Chrome and WebKit), which reads the picture numbers
 off both screens at every refresh.

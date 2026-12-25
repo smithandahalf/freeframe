@@ -157,6 +157,25 @@ describe('players taking turns', () => {
     expect(w.decks.slice(1).every((d) => d.paused)).toBe(true)
   })
 
+  for (const ms of [120, 2500]) {
+    it(`the leader has to load, ${ms} ms: what goes with it stands too, and comes again`, () => {
+      const w = world(QUICK)
+      vi.advanceTimersByTime(800)
+      w.t.play()
+      vi.advanceTimersByTime(5200)
+      const was = w.frame(w.lead)
+      w.lead.readyState = 2
+      vi.advanceTimersByTime(ms)
+      expect(w.frame(w.lead)).toBe(was)
+      expect(Math.abs(w.seen() - match(QUICK, 'new', was).frame) <= 1).toBe(true)
+      w.lead.readyState = 4
+      vi.advanceTimersByTime(1500)
+      const got = w.watch(5000)
+      expect(got.wrong).toEqual([])
+      expect(got.moving > 0.85).toBe(true)
+    })
+  }
+
   it('a player that has no film yet: the old way, until it has', () => {
     const w = world([same(0, 100, 0), same(100, 700, 108)])
     for (const d of w.decks.slice(1)) d.readyState = 0
