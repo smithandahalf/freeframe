@@ -277,7 +277,6 @@ function Lab() {
   const all = async () => {
     for (const [name, text] of Object.entries(SCRIPTS)) await drive(name, text)
     await ganged(false)
-    await ganged(true)
     setState('all done')
   }
   const copy = () => {
