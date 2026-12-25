@@ -1375,6 +1375,7 @@ export function makeTransport(host: TwinHost) {
       closed = true
       cancelAnimationFrame(raf)
       raf = 0
+      relay.stop()
     },
   }
 }

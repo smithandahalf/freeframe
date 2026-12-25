@@ -91,6 +91,11 @@ const TRUE_MS = 450
 const PICTURE = 0.3
 const SPARE_S = 0.15
 const ASTRAY_MS = 150
+/** Fewer frames than this can't be shown as it plays: a picture has to be drawn
+ *  before it's put up, and be covered before its last goes. No player is kept
+ *  from what follows for them; the last picture stays. (Stopped on one, it's
+ *  shown exactly, by the pane's own player.) */
+const fewest = (fps: number) => 1.2 + 0.07 * fps
 const SHUN_MS = 3000
 const STEADY_MS = 140
 /** Its clock can take longer to come back to the truth: a start on the beat is
@@ -163,7 +168,7 @@ export function makeRelay(env: RelayEnv) {
     const out: Stretch[] = []
     for (const l of env.links()) {
       const s = stretch(l)
-      if (s.b > fL && s.a < far) out.push(s)
+      if (s.b > fL && s.a < far && s.b - s.a >= fewest(env.fps())) out.push(s)
     }
     return out.sort((p, q) => p.a - q.a).slice(0, 8)
   }

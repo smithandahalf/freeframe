@@ -6,6 +6,7 @@
  */
 import { expect, test, type Page } from '@playwright/test'
 import quick from '../../apps/web/app/harness/twin/quick.json'
+import tiny from '../../apps/web/app/harness/twin/tiny.json'
 import { coverage, linksFor, said, type Shot } from '../../apps/web/lib/twin-coverage'
 
 const RATES = [
@@ -418,3 +419,125 @@ for (const [key, fps, tries] of [['24', 24, [0, 3]], ['23976', 24000 / 1001, [3]
     })
   }
 }
+
+/** Shots of one to eight frames (fixtures/cuts/tiny.py). */
+const T = { old: pictures(tiny.old as Shot[]), new: pictures(tiny.new as Shot[]) }
+const TLINKS = linksFor(tiny.old as Shot[], tiny.new as Shot[])
+
+for (const [key, fps] of [['24', 24], ['5994', 60000 / 1001]] as const) {
+  test(`${key}: shots of one to eight frames: exact on every frame when stopped, and nothing wrong as they play`, async ({ page, browserName }) => {
+    test.setTimeout(200_000)
+    await open(page, key, true, '&tiny=1')
+    await page.waitForTimeout(700)
+    // Every frame of the short ones, and one each side.
+    const at = new Set<number>()
+    for (const l of TLINKS) if (l[1] - l[0] <= 8) for (let f = l[0] - 1; f <= l[1]; f++) at.add(f)
+    const wrong: string[] = []
+    for (const f of [...at].sort((a, b) => a - b)) {
+      await scrub(page, 'new', f)
+      await still(page)
+      const r = await read(page)
+      const l = TLINKS.find((x) => f >= x[0] && f < x[1])
+      const [n, o] = [T.new.indexOf(r.new), T.old.indexOf(r.old)]
+      if (n !== f || (l && o !== f - l[0] + l[2])) wrong.push(`${f}: on ${n}, with ${o}, not ${l ? f - l[0] + l[2] : 'any'}`)
+      if (!l && !r.note.old) wrong.push(`${f}: nothing goes with it, and it doesn't say so`)
+    }
+    expect(wrong).toEqual([])
+    await scrub(page, 'new', 0)
+    await still(page)
+    await page.waitForTimeout(500)
+    await watch(page, true)
+    await page.keyboard.press(' ')
+    await until(page, 'new', T.new.length - 6, fps)
+    await page.keyboard.press(' ')
+    await watch(page, false)
+    const got = (await rows(page)).map((r) => ({ at: r.at, lead: T.new.indexOf(r.new), other: T.old.indexOf(r.old), live: r.going.old }))
+    const stood = Math.max(...got.slice(1).map((g, i) => g.at - got[i].at))
+    const slow = browserName === 'chromium' && stood > 80
+    const by = Math.max(2, Math.round(fps / 12)) + (slow ? Math.ceil((stood * fps) / 1000) : 0)
+    const off = got.filter((g) => g.live && g.lead >= 0 && !TLINKS.some((l) => g.lead >= l[0] - by && g.lead < l[1] + by && Math.abs(g.other - (g.lead - l[0] + l[2])) <= by && g.other >= l[2] && g.other < l[3]))
+    expect(off.slice(0, 8)).toEqual([])
+    const seen = TLINKS.map((l) => `${l[1] - l[0]}${got.some((g) => g.live && g.lead >= l[0] && g.lead < l[1] && Math.abs(g.other - (g.lead - l[0] + l[2])) <= 1) ? '' : ' not'}`)
+    console.log(`${browserName} ${key}: matching shots, frames, seen as it played: ${seen.join(', ')}`)
+  })
+}
+
+test('taken off the page and put back over and over: every player lets go of its film', async ({ page, browserName }) => {
+  test.setTimeout(120_000)
+  await page.addInitScript(() => {
+    const w = window as unknown as Record<string, unknown> & { __made: { sources: MediaSource[]; videos: WeakRef<HTMLVideoElement>[]; asked: number } }
+    w.__made = { sources: [], videos: [], asked: 0 }
+    for (const name of ['MediaSource', 'ManagedMediaSource']) {
+      const Base = w[name] as typeof MediaSource | undefined
+      if (!Base) continue
+      w[name] = class extends Base {
+        constructor() {
+          super()
+          w.__made.sources.push(this)
+        }
+      }
+    }
+    const make = document.createElement.bind(document)
+    document.createElement = ((tag: string, o?: ElementCreationOptions) => {
+      const el = make(tag, o)
+      if (tag === 'video') w.__made.videos.push(new WeakRef(el as HTMLVideoElement))
+      return el
+    }) as typeof document.createElement
+    const ask = XMLHttpRequest.prototype.send
+    XMLHttpRequest.prototype.send = function (...a) {
+      w.__made.asked++
+      return ask.apply(this, a)
+    }
+  })
+  await open(page, '24', true, '&quick=1')
+  const shown = (on: boolean) => page.evaluate((x) => (window as unknown as { __twinShown: (on: boolean) => void }).__twinShown(x), on)
+  const now = () =>
+    page.evaluate(() => {
+      const m = (window as unknown as { __made: { sources: MediaSource[]; videos: WeakRef<HTMLVideoElement>[]; asked: number } }).__made
+      const v = m.videos.map((x) => x.deref()).filter((x): x is HTMLVideoElement => !!x)
+      return {
+        open: m.sources.filter((s) => s.readyState !== 'closed').length,
+        made: m.sources.length,
+        going: v.filter((x) => !x.paused).length,
+        holding: v.filter((x) => !!x.currentSrc && !!x.getAttribute('src')).length,
+        kept: v.length,
+        asked: m.asked,
+      }
+    })
+  const five = await now()
+  expect(five.open).toBe(5)
+  for (let k = 0; k < 12; k++) {
+    // Left while playing, stopped, as it had just started, and before it had loaded.
+    if (k % 4 < 2) await page.waitForFunction(() => Array.from(document.querySelectorAll('video')).length === 5 && Array.from(document.querySelectorAll('video')).every((v) => v.readyState >= 3))
+    if (k % 4 === 0) {
+      await page.keyboard.press(' ')
+      await page.waitForTimeout(1500)
+    }
+    if (k % 4 === 2) await page.waitForTimeout(60)
+    await shown(false)
+    await page.waitForFunction(() => !document.querySelector('video'))
+    const left = await now()
+    expect({ k, open: left.open, going: left.going, holding: left.holding }).toEqual({ k, open: 0, going: 0, holding: 0 })
+    if (k === 0) {
+      await page.waitForTimeout(1500)
+      expect((await now()).asked).toBe(left.asked)
+    }
+    await shown(true)
+    await page.waitForFunction(() => document.querySelectorAll('video').length === 5)
+  }
+  await page.waitForFunction(() => Array.from(document.querySelectorAll('video')).every((v) => v.readyState >= 3))
+  expect((await now()).open).toBe(5)
+  await shown(false)
+  await page.waitForFunction(() => !document.querySelector('video'))
+  if (browserName === 'chromium') {
+    const c = await page.context().newCDPSession(page)
+    for (let k = 0; k < 3; k++) {
+      await c.send('HeapProfiler.collectGarbage')
+      await page.waitForTimeout(200)
+    }
+  }
+  const end = await now()
+  console.log(`${browserName}: ${end.made} players made in all; left at the end: ${end.open} open, ${end.kept} elements not yet collected`)
+  expect(end.open).toBe(0)
+  if (browserName === 'chromium') expect(end.kept).toBeLessThanOrEqual(5)
+})
