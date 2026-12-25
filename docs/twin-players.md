@@ -48,7 +48,7 @@ One player can't be at two places, so at each edit the cut that follows held its
 - If a player's pictures stop going with the leader's while it's on screen, a still takes over after 150 ms, and another player.
 - The leader isn't touched, and its film is loaded first: the others load only some 6 s ahead, at the quality the pane's own player has.
 - Stopped, the pane's own player is put on the frame and shown, and the others stop. Stepping, scrubbing, J/K/L and Independent never use them.
-- They are only made for the pane that is silent in Gang. Where the silent cut leads (a removed shot picked in it), the old way is used.
+- They are only made for the pane that is silent in Gang, and kept while it's Independent, so that they're there as it's ganged again. Where the silent cut leads (a removed shot picked in it), the old way is used.
 - `Pane`'s handle has `decks()` and `front(i)`; the pane's `video()` is always its own player, `data-spare` marks the others. **Anything that takes "the" `<video>` of a pane must not take one of those** (`video:not([data-spare])`).
 
 `lib/twin-coverage.ts` says how much was seen together, for the tests and the lab: of the time played, how long the picture that belongs there was up (within a frame), the longest it wasn't, and the matching shots never shown moving.

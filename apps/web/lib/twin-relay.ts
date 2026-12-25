@@ -141,6 +141,7 @@ export function makeRelay(env: RelayEnv) {
   let stalled = false
   /** It has been seen to move since it was started. */
   let moved = false
+  let began = -Infinity
 
   const fresh = (): Deck => ({ on: null, step: 'idle', x: 0, t: 0, since: 0, known: false, ok: false, drawn: -Infinity, cb: 0, was: NaN, same: 0, top: -Infinity, trim: 0, trims: 0, beaten: false, agreed: false, first: false, astray: 0 })
   const videos = () => env.decks()
@@ -380,6 +381,7 @@ export function makeRelay(env: RelayEnv) {
      *  the picture that goes with it, and is on screen. */
     begin: (at: number, startsIn: number, under = false) => {
       on = true
+      began = at
       if (!start) start = startsIn
       const L = env.leader()
       const from = L?.video.currentTime ?? 0
@@ -447,7 +449,11 @@ export function makeRelay(env: RelayEnv) {
       stood = L.video.currentTime === clock ? stood + 1 : 0
       if (!stood && !Number.isNaN(clock)) moved = true
       clock = L.video.currentTime
-      if (moved && stood && (stood > 3 || L.video.readyState < 3)) {
+      // (Just after a start Safari's clock stands for a beat by itself, as it
+      // comes back to the truth.)
+      const enough = env.beat() > 0 && at - began < SETTLED_MS ? 12 : L.video.readyState < 3 ? 1 : 4
+      if (moved && stood >= enough) {
+        if (!stalled) env.told?.(`the leader stands (${stood} refreshes, ready ${L.video.readyState})`)
         const v = vs[front]
         if (v && !still && !v.paused) {
           v.pause()

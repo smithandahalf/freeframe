@@ -468,6 +468,11 @@ export const TwinPlayer = React.forwardRef<
     })
   })
   const pairs = React.useMemo(() => (gang === null ? null : makeLinks(links, gang)), [gang, links])
+  // Which cut has further players: the silent one, in Gang. They're kept while
+  // it's let go, so that they're there as it comes back.
+  const [spared, setSpared] = React.useState<Which | null>(null)
+  const sparing: Which | null = !pairs ? spared : pairs.length < 2 ? null : muteA ? 'old' : muteB ? 'new' : null
+  if (sparing !== spared) setSpared(sparing)
   React.useEffect(() => {
     if (pairs) transport.setLinks(pairs, pairs.length > 0)
     transport.setGang(pairs !== null)
@@ -709,8 +714,8 @@ export const TwinPlayer = React.forwardRef<
   return (
     <div className="rounded-xl border border-border bg-bg-secondary p-2">
       <div className="flex flex-col gap-2 md:flex-row">
-        <Pane ref={a} side={from} muted={muteA} onToggleMute={() => hear('a')} onClick={press('old')} note={ab ? null : NOTE[moving.shows.old]} selected={ganged ? null : moving.active === 'old'} range={ranges.old} marks={marks?.old ?? []} showInfo={showInfo} onRec={onRecs && ((r) => onRecs('old', r))} onBar={bar('old')} stageHeight={stageHeight} spares={ganged && muteA && (pairs?.length ?? 0) > 1 ? spares : 0} onSpare={transport.look} />
-        <Pane ref={b} side={to} muted={muteB} onToggleMute={() => hear('b')} onClick={press('new')} note={ab ? null : NOTE[moving.shows.new]} selected={ganged ? null : moving.active === 'new'} range={ranges.new} marks={marks?.new ?? []} showInfo={showInfo} onRec={onRecs && ((r) => onRecs('new', r))} onBar={bar('new')} stageHeight={stageHeight} spares={ganged && muteB && !muteA && (pairs?.length ?? 0) > 1 ? spares : 0} onSpare={transport.look} />
+        <Pane ref={a} side={from} muted={muteA} onToggleMute={() => hear('a')} onClick={press('old')} note={ab ? null : NOTE[moving.shows.old]} selected={ganged ? null : moving.active === 'old'} range={ranges.old} marks={marks?.old ?? []} showInfo={showInfo} onRec={onRecs && ((r) => onRecs('old', r))} onBar={bar('old')} stageHeight={stageHeight} spares={spared === 'old' ? spares : 0} onSpare={transport.look} />
+        <Pane ref={b} side={to} muted={muteB} onToggleMute={() => hear('b')} onClick={press('new')} note={ab ? null : NOTE[moving.shows.new]} selected={ganged ? null : moving.active === 'new'} range={ranges.new} marks={marks?.new ?? []} showInfo={showInfo} onRec={onRecs && ((r) => onRecs('new', r))} onBar={bar('new')} stageHeight={stageHeight} spares={spared === 'new' ? spares : 0} onSpare={transport.look} />
       </div>
       <div className="mt-2 flex items-center gap-2 px-1 text-xs text-text-tertiary">
         <button

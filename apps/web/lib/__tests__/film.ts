@@ -87,7 +87,16 @@ export class Film {
     return this.t
   }
   private told = 0
+  /** What the clock last read: it stands, rather than go back, as it comes back
+   *  to the truth. */
+  waits = false
+  private read = -1
   get currentTime() {
+    const t = this.reading()
+    if (this.waits && !this.paused && this.boast && !this.silent && t < this.read && this.read - t <= this.beat * 1.01) return this.read
+    return (this.read = t)
+  }
+  private reading() {
     this.run()
     const now = performance.now()
     if (this.silent) return this.t
@@ -102,6 +111,7 @@ export class Film {
   }
   set currentTime(t: number) {
     this.run()
+    this.read = -1
     this.t = t
     this.ended = false
     this.moving = true

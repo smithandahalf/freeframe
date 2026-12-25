@@ -399,15 +399,18 @@ for (const [key, fps, tries] of [['24', 24, [0, 3]], ['23976', 24000 / 1001, [3]
       const c = coverage(got.slice(got.findIndex((g) => g.lead > 0)), QLINKS)
       const stood = Math.max(...got.slice(1).map((g, i) => g.at - got[i].at))
       console.log(`${browserName} ${key}, ${spares} further: ${said(c)}; the page stood still ${Math.round(stood)} ms at most`)
+      const slow = browserName === 'chromium' && stood > 80
       // Moving, it shows nothing but what goes with the leader about here.
       const off = got.filter((g) => {
         if (!g.live || g.lead < 0) return false
-        const by = Math.max(2, Math.round(fps / 12))
+        // (Chrome on a virtual Mac without a graphics card: its page can stand for
+        // 0.1 to 0.2 s, so that the two pictures aren't read at one moment.)
+        const by = Math.max(2, Math.round(fps / 12)) + (slow ? Math.ceil((stood * fps) / 1000) : 0)
         return !QLINKS.some((l) => g.lead >= l[0] - by && g.lead < l[1] + by && Math.abs(g.other - (g.lead - l[0] + l[2])) <= by && g.other >= l[2] && g.other < l[3])
       })
       expect(off.slice(0, 8)).toEqual([])
       // (One, for a page that stood still through it; none on a quick machine.)
-      if (spares) expect(c.skipped.length).toBeLessThanOrEqual(1)
+      if (spares && !slow) expect(c.skipped.length).toBeLessThanOrEqual(1)
       await still(page)
       const r = await read(page)
       const m = QLINKS.find((l) => Q.new.indexOf(r.new) >= l[0] && Q.new.indexOf(r.new) < l[1])
