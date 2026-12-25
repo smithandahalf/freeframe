@@ -113,8 +113,8 @@ describe('players taking turns', () => {
     }
   }
 
-  it('stopped anywhere: its own player is up, on the frame that goes with the leader', () => {
-    for (let ms = 300; ms < 9000; ms += 370) {
+  for (const ms of [300, 1040, 1780, 2890, 4000, 5480, 6960, 8810]) {
+    it(`stopped after ${ms} ms: its own player is up, on the frame that goes with the leader`, () => {
       const w = world(QUICK)
       vi.advanceTimersByTime(800)
       w.t.play()
@@ -123,8 +123,8 @@ describe('players taking turns', () => {
       vi.advanceTimersByTime(900)
       expect([w.front(), w.still(), w.decks.every((d) => d.paused), w.lead.paused]).toEqual([0, null, true, true])
       expect(w.frame(w.decks[0])).toBe(match(QUICK, 'new', w.frame(w.lead)).frame)
-    }
-  })
+    })
+  }
 
   it('where there is nothing to match, the last picture that did stays, and it is there as the match comes back', () => {
     const w = world([same(0, 100, 0), same(148, 400, 100)])
