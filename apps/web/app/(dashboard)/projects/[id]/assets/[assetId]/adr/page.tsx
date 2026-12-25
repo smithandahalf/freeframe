@@ -32,6 +32,9 @@ import { useSearchParams } from 'next/navigation'
 import { StageGrip, useStageHeight } from '@/lib/stage-height'
 import { WorkspacePlayer as MarkPlayer } from '@/components/editorial/workspace-player'
 import { type MarkPlayerHandle, type Marks } from '@/components/editorial/mark-player'
+import { followingPlayhead } from '@/lib/playhead'
+import { revealIn, useHandsOn } from '@/lib/scroll-follow'
+import { adjacentRow, edgeTime } from '@/lib/tracker-navigation'
 import { useToolKeys } from '@/hooks/use-tool-keys'
 import { AvidMarkersButton } from '@/components/editorial/avid-markers-button'
 import {
@@ -126,13 +129,20 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
       void mutate()
     }
   }
-  // The lines at the playhead (fork: the universal playhead), every
-  // overlapping one, marked. The page scrolls as one (the picture with it),
-  // so they're marked, not scrolled to.
+  const lineList = React.useRef<HTMLDivElement>(null)
+  const handsOn = useHandsOn(lineList)
+  // Reveal within the list only. Never displace the player or fight an edit.
   const [liveLines, setLiveLines] = React.useState<string>('')
   const followLines = (t: number) => {
     const ids = lines.filter((l) => l.t_in <= t + 1e-4 && t < l.t_out).map((l) => l.id).join(' ')
-    if (ids !== liveLines) setLiveLines(ids)
+    if (ids === liveLines) return
+    setLiveLines(ids)
+    if (ids && followingPlayhead() && !handsOn()) {
+      const list = lineList.current
+      if (list && !list.contains(document.activeElement)) {
+        revealIn(list, list.querySelector('[data-adr-row="' + CSS.escape(ids.split(' ')[0]) + '"]'))
+      }
+    }
   }
   const followLinesRef = React.useRef(followLines)
   React.useEffect(() => {
@@ -142,12 +152,13 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
     setPicked(id)
     const x = lines.find((l) => l.id === id)
     if (x && seek) {
-      player.current?.seek(x.t_in)
+      player.current?.seek(edgeTime(x.t_in, x.t_out, fps, false))
       setMarks({ in: x.t_in, out: x.t_out })
     }
     document.querySelector(`[data-adr-row="${id}"]`)?.scrollIntoView({ block: 'nearest' })
   }
   const open = (i: number, from?: Element | null) => {
+    player.current?.video()?.pause()
     setOrigin(originOf(from ?? document.querySelector(`[data-adr-row="${lines[i]?.id}"]`)))
     setPreview(i)
   }
@@ -159,8 +170,8 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
   const pickedAt = () => lines.findIndex((l) => l.id === picked)
   const move = (by: 1 | -1) => {
     if (!lines.length || inDialog()) return
-    const i = pickedAt()
-    pick(lines[Math.max(0, Math.min(lines.length - 1, i < 0 ? 0 : i + by))].id)
+    const i = adjacentRow(lines, line => [line.t_in, line.t_out], pickedAt(), player.current?.time() ?? 0, by)
+    if (lines[i]) pick(lines[i].id)
   }
   useToolKeys({
     enabled: preview === null,
@@ -241,7 +252,7 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
           assetId={assetId}
           versionId={versionId}
           fps={fps}
-          tc={tc}
+          tc={t => tc(Math.floor(t * fps + 1e-6) / fps)}
           marks={marks}
           onMarks={setMarks}
           ranges={lines.map((l) => ({ id: l.id, t_in: l.t_in, t_out: l.t_out, label: `${l.number} ${l.character} ${l.line}`.trim() }))}
@@ -280,7 +291,7 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
         <datalist id="adr-characters">{(list?.characters ?? []).map((c) => <option key={c} value={c} />)}</datalist>
         <datalist id="adr-actors">{(list?.actors ?? []).map((c) => <option key={c} value={c} />)}</datalist>
 
-        <div className="ff-work-scroll ff-dock-room mt-2 flex-1 overflow-auto rounded-lg border border-border">
+        <div ref={lineList} className="ff-work-scroll ff-dock-room mt-2 flex-1 overflow-auto rounded-lg border border-border">
           <table className="w-full min-w-[1200px] border-collapse text-left">
             <thead className="sticky top-0 z-10 bg-bg-secondary text-[11px] uppercase tracking-wide text-text-tertiary">
               <tr>

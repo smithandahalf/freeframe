@@ -7,6 +7,7 @@
  * click one to go to it.
  */
 import * as React from 'react'
+import { FilmOverview } from './film-overview'
 import { useBarPan } from './use-bar-pan'
 import { ArrowLeftToLine, ArrowRightToLine, ChevronLeft, ChevronRight, Info, LocateFixed, Loader2, Pause, Play, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { usePlayheadMemory } from '@/hooks/use-playhead-memory'
@@ -120,7 +121,7 @@ export const MarkPlayer = React.forwardRef<
   const automatic = zoom > 1 && viewLen > 0
     ? Math.max(0, Math.min(dur - viewLen, anchor + Math.floor((now - anchor) / viewLen) * viewLen)) : 0
 
-  const { root, start: viewStart, panned, follow } = useBarPan(
+  const { root, start: viewStart, panned, follow, panTo } = useBarPan(
     JSON.stringify([detailKey, !!shotMode, versionId]), dur, viewLen, automatic,
   )
 
@@ -340,9 +341,8 @@ export const MarkPlayer = React.forwardRef<
       </div>
       {/* Where the zoomed bar is in the whole cut. */}
       {zoom > 1 && dur > 0 && (
-        <div className="ff-zoom-track relative h-1 bg-white/5">
-          <div className="absolute inset-y-0 rounded-full bg-white/30" style={{ left: `${(viewStart / dur) * 100}%`, width: `${(viewLen / dur) * 100}%` }} />
-        </div>
+        <FilmOverview duration={dur} span={viewLen} start={viewStart} time={now}
+          ranges={ranges} tc={tc} pan={panTo} follow={follow} />
       )}
       <div data-edge-controls={onEdge ? true : undefined} className="ff-edit-controls flex flex-wrap items-center gap-1 bg-bg-secondary px-2 py-1.5">
         <button type="button" className={btn} onClick={() => step(-1)} title="Back a frame (←)">

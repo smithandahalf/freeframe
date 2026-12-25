@@ -31,7 +31,8 @@ import { api, ApiError } from '@/lib/api'
 import { effectiveProjectRole } from '@/lib/project-role'
 import { useAuthStore } from '@/stores/auth-store'
 import { Button } from '@/components/ui/button'
-import { ContinuitySummary, ContinuityTable, type Doc, type Row } from '@/components/editorial/continuity-table'
+import { adjacentRow, edgeTime } from '@/lib/tracker-navigation'
+import { ContinuitySummary, ContinuityTable, continuityTotals, type Doc, type Row } from '@/components/editorial/continuity-table'
 import { ContinuitySheet } from '@/components/editorial/continuity-sheet'
 import { MenuAction, ToolbarMenu } from '@/components/editorial/tracker-toolbar'
 import { VfxThumb } from '@/components/editorial/vfx-thumb'
@@ -107,9 +108,34 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
   }
   const [look, setLook] = React.useState<Row | null>(null)
   const monitor = React.useRef<MarkPlayerHandle>(null)
-  useToolKeys({ enabled: scriptView && !!doc?.version_id && !look, toggle: () => monitor.current?.toggle() })
   const rate = doc?.import?.fps || 24
-  const playable = (doc?.rows ?? []).filter((r) => r.start !== null).sort((a, b) => (a.start ?? 0) - (b.start ?? 0))
+  const playable = React.useMemo(() => scriptView && doc
+    ? continuityTotals(doc, hideOmitted).shown.map(o => o.row).filter(r => r.start !== null)
+    : [], [doc, hideOmitted, scriptView])
+  const locate = (row: Row, last = false) => {
+    if (row.start == null) return
+    monitor.current?.video()?.pause()
+    monitor.current?.seek(edgeTime(row.start, row.end ?? row.start, rate, last))
+    document.querySelector('[data-collab-row="' + CSS.escape(row.key) + '"]')?.scrollIntoView({ block: 'nearest' })
+  }
+  const changeScene = (dir: 1 | -1) => {
+    const i = adjacentRow(playable, r => [r.start!, r.end ?? r.start! + 1/rate], -1, monitor.current?.time() ?? 0, dir)
+    if (playable[i]) locate(playable[i])
+  }
+  const sceneEdge = (last: boolean) => {
+    const t = monitor.current?.time() ?? 0
+    const row = playable.find(r => r.start! <= t && t < (r.end ?? r.start! + 1/rate))
+    if (row) locate(row, last)
+  }
+  useToolKeys({
+    enabled: scriptView && !!doc?.version_id && !look,
+    toggle: () => monitor.current?.toggle(),
+    videos: () => [monitor.current?.video()],
+    step: frames => monitor.current?.step(frames),
+    prev: () => changeScene(-1), next: () => changeScene(1), edge: sceneEdge,
+    home: () => monitor.current?.seek(0),
+    end: () => monitor.current?.seek(Math.max(0, (monitor.current?.duration() ?? 0) - 0.5 / rate)),
+  })
   const edit = async (row: Row, change: Partial<Row['edit']> & { number?: string; heading?: string; scene_ref?: string }) => {
     // A scene of the cut's own keeps its words on the group (fork).
     if (row.group) {
@@ -212,14 +238,12 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
     <div className="absolute inset-0 flex flex-col overflow-y-auto bg-bg-primary print:static print:block">
       <div className="mx-auto flex min-h-0 w-full flex-1 flex-col px-4 py-2 print:block">
         <TrackerPicture player={monitor} assetId={assetId} versionId={doc?.version_id ?? undefined}
-          paused={!!look} fps={rate} picked={null}
+          paused={!!look} onEdge={sceneEdge} fps={rate} picked={null}
           tc={(t) => timecode((doc?.import?.start_frame ?? 0) + Math.floor(t * rate), rate)}
           ranges={playable.map(r => ({ id: r.key, label: r.heading, t_in: r.start!, t_out: r.end ?? r.start! }))}
           onPick={(id) => {
             const row = playable.find(r => r.key === id)
-            if (row?.start == null) return
-            monitor.current?.video()?.pause()
-            monitor.current?.seek(row.start + 0.5 / rate)
+            if (row) locate(row)
           }}>
         <div className="mb-3 flex flex-wrap items-center gap-2 print:hidden">
           <div className="flex-1" />
@@ -312,6 +336,7 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
         </TrackerPicture>
         {doc && doc.rows.length > 0 && (
           <ContinuityTable
+            monitor={monitor}
             onLocate={(t) => { monitor.current?.video()?.pause(); monitor.current?.seek(t + 0.5 / rate) }}
             lookup={{ projectId, assetId }}
             doc={doc}

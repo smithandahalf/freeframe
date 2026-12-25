@@ -20,7 +20,7 @@ import { cutLabel, type CutInfo } from '@/lib/edit-history'
 import { DIFF_KIND, diffCsv, eventName, type CutDiff, type DiffChange, type DiffKind } from '@/lib/cut-diff'
 import { MenuAction, ToolbarMenu } from '@/components/editorial/tracker-toolbar'
 import { ResizableTh, useTableColumns, useColumnOrder } from '@/lib/table-columns'
-import { ChangeMap } from '@/components/editorial/change-map'
+import { ChangeMap, type MapWindows } from '@/components/editorial/change-map'
 import { CHANGE_COLS, Chip, ChangeRow } from '@/components/editorial/change-rows'
 import { makeHeads } from '@/lib/play-heads'
 import { useChangesLayout } from '@/components/editorial/changes-layout'
@@ -56,6 +56,7 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
   // Bumped to zoom the map in on a change picked from the list (fork).
   const [zoomTick, setZoomTick] = React.useState(0)
   // Gang (fork): the change map's switch, which the players' own bars follow too.
+  const [windows, setWindows] = React.useState<MapWindows | null>(null)
   const [gang, setGang] = React.useState(true)
   const [playingAt, setPlayingAt] = React.useState<number | null>(null)
   // A shot picked that isn't a change (fork): double-clicked on the map, or
@@ -265,6 +266,7 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
                     new: shown.map((c) => c.new?.rec_in ?? c.at),
                   }}
                   onRecs={heads.set}
+                  windows={gang && data.map ? windows : null}
                   gang={gang ? data.sync ?? null : null}
                   onShot={(r) => {
                     // I or O went to a clip: the picked change is let go.
@@ -286,6 +288,7 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
                   }}
                   heads={heads}
                   onScrub={(o, n) => twin.current?.scrub(o, n)}
+                  onWindows={setWindows}
                   zoomTick={zoomTick}
                   gang={gang}
                   onGang={setGang}

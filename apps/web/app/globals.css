@@ -712,3 +712,23 @@ video[data-live-handoff] {
   [data-edge-controls] .ff-playbar-zoom { gap: 1px; }
   [data-edge-controls] .ff-playbar-zoom > div { width: clamp(64px, 21cqw, 112px); }
 }
+
+.ff-edit-player .ff-zoom-track.ff-film-overview { height: 14px; margin-block: 4px; }
+.ff-film-overview input::-webkit-slider-thumb {
+  appearance: none;
+  box-sizing: border-box;
+  width: max(12px, var(--window-width));
+  height: 14px;
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--accent) 25%, transparent);
+}
+.ff-film-overview input::-moz-range-thumb {
+  appearance: none;
+  box-sizing: border-box;
+  width: max(12px, var(--window-width));
+  height: 14px;
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--accent) 25%, transparent);
+}

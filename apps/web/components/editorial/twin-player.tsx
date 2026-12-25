@@ -17,6 +17,7 @@ import { useVideoPlayer } from '@/hooks/use-video-player'
 import { HoverFrame } from '@/components/editorial/hover-frame'
 import { cn } from '@/lib/utils'
 import { useClipInfo } from '@/lib/clip-info'
+import type { MapWindows } from './change-map'
 import { useToolKeys } from '@/hooks/use-tool-keys'
 import { seekSmooth } from '@/lib/play-heads'
 import { newToOldExact, newToOld, oldToNew, type Sync } from '@/lib/gang'
@@ -68,6 +69,7 @@ const Pane = React.forwardRef<
   PaneHandle,
   {
     side: TwinSide
+    lane?: MapWindows['old']
     muted: boolean
     onToggleMute: () => void
     onClick: () => void
@@ -86,7 +88,7 @@ const Pane = React.forwardRef<
     stageHeight?: number | null
   }
 >(
-  function Pane({ side, muted, onToggleMute, onClick, range, marks, showInfo, onRec, onBar, stageHeight }, ref) {
+  function Pane({ side, lane, muted, onToggleMute, onClick, range, marks, showInfo, onRec, onBar, stageHeight }, ref) {
     const own = useAssetStream(side.src === undefined ? streamPath(side.assetId, side.versionId) : null)
     const src = side.src !== undefined ? side.src : own.url
     // The universal playhead (fork): this cut's own place, or where the
@@ -185,11 +187,21 @@ const Pane = React.forwardRef<
       }
     }, [videoRef, src])
     const sec = (rec: number) => (rec - side.startFrame + side.frameOffset) / (side.fps || 24)
-    const pct = (t: number) => (dur ? Math.max(0, Math.min(100, (t / dur) * 100)) : 0)
+    const lo = lane ? Math.max(0, sec(lane.lo)) : 0
+    const hi = lane ? Math.min(dur, sec(lane.hi)) : dur
+    const left = hi > lo ? lo : 0
+    const right = hi > lo ? hi : dur
+    const span = right - left
+    const pct = (t: number) => span ? Math.max(0, Math.min(100, (t - left) / span * 100)) : 0
+    const visible = (t: number) => t >= left && t < right
+    const dragSpan = React.useRef<{ left: number; span: number } | null>(null)
     const at = (e: React.PointerEvent<HTMLDivElement>) => {
       const r = e.currentTarget.getBoundingClientRect()
       const p = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width))
-      return { p, t: p * dur }
+      const view = dragSpan.current ?? { left, span }
+      const seconds = view.left + p * view.span
+      const t = lane ? Math.max(view.left, Math.min(view.left + view.span - 0.5 / (side.fps || 24), seconds)) : seconds
+      return { p, t }
     }
     const seek = (t: number) => {
       const v = videoRef.current
@@ -249,6 +261,10 @@ const Pane = React.forwardRef<
         {/* The cut's own bar (fork): the change's stretch highlighted, every
             change faint, click or drag to go there. */}
         <div
+          data-linked-bar={lane ? side.versionId : undefined}
+          data-bar-start={left}
+          data-bar-span={span}
+          title={lane ? 'Zoom follows the change map' : 'Whole cut'}
           className="relative h-3 cursor-pointer touch-none select-none bg-white/10 before:absolute before:-inset-y-2 before:inset-x-0 before:content-['']"
           onPointerMove={(e) => {
             const { p, t } = at(e)
@@ -262,6 +278,7 @@ const Pane = React.forwardRef<
           onPointerDown={(e) => {
             e.preventDefault()
             e.currentTarget.setPointerCapture(e.pointerId)
+            dragSpan.current = { left, span }
             dragging.current = true
             const t = at(e).t
             if (onBar) {
@@ -278,21 +295,23 @@ const Pane = React.forwardRef<
             seek(t)
           }}
           onPointerUp={() => {
+            dragSpan.current = null
             dragging.current = false
             if (onBar) onBar('end', 0)
             else if (wasPlaying.current) void videoRef.current?.play().catch(() => {})
             wasPlaying.current = false
           }}
           onPointerCancel={() => {
+            dragSpan.current = null
             dragging.current = false
             if (onBar) onBar('end', 0)
           }}
         >
           <HoverFrame src={src} time={hover?.t ?? null} pct={hover?.pct ?? 0} fps={side.fps} />
-          {marks.map((m) => (
+          {marks.filter(m => visible(sec(m))).map((m) => (
             <span key={m} className="pointer-events-none absolute inset-y-0 w-px bg-white/30" style={{ left: `${pct(sec(m))}%` }} />
           ))}
-          {range && (
+          {range && sec(range.in) < right && sec(range.out) >= left && (
             range.out > range.in ? (
               <span
                 className="pointer-events-none absolute -inset-y-0.5 rounded-sm bg-amber-400/70 ring-1 ring-amber-300"
@@ -302,7 +321,7 @@ const Pane = React.forwardRef<
               <span className="pointer-events-none absolute -inset-y-1 w-[3px] -translate-x-1/2 bg-amber-400" style={{ left: `${pct(sec(range.in))}%` }} />
             )
           )}
-          <span className="pointer-events-none absolute -inset-y-1 w-px bg-white" style={{ left: `${pct(now)}%` }} />
+          {(!lane || visible(now)) && <span className="pointer-events-none absolute -inset-y-1 w-px bg-white" style={{ left: `${pct(now)}%` }} />}
         </div>
         <div className="flex items-center gap-2 bg-bg-secondary px-2.5 py-1.5 text-xs">
           <span className="min-w-0 flex-1 truncate text-text-secondary" title={side.label}>
@@ -329,6 +348,7 @@ export const TwinPlayer = React.forwardRef<
     onRecs?: (side: 'old' | 'new', rec: number) => void
     /** Ganged (fork): where the same picture is in each cut. Moving one
      *  cut's bar then moves the other to the same picture. */
+    windows?: MapWindows | null
     gang?: Sync | null
     /** I or O took both cuts to a clip's head or tail (fork): the clip's
      *  stretch in each, so the page can let go of the picked change. */
@@ -336,7 +356,7 @@ export const TwinPlayer = React.forwardRef<
     /** The pictures' height set by hand (fork, lib/stage-height), px. */
     stageHeight?: number | null
   }
->(function TwinPlayer({ from, to, preroll = 2, marks, onRecs, gang, onShot, stageHeight }, ref) {
+>(function TwinPlayer({ from, to, preroll = 2, marks, onRecs, gang, windows, onShot, stageHeight }, ref) {
   const [showInfo, toggleInfo] = useClipInfo()
   const [ranges, setRanges] = React.useState<{ old: RecRange; new: RecRange }>({ old: null, new: null })
   // A picked change plays with a little either side; a marked stretch, exactly.
@@ -605,8 +625,8 @@ export const TwinPlayer = React.forwardRef<
   return (
     <div className="rounded-xl border border-border bg-bg-secondary p-2">
       <div className="flex flex-col gap-2 md:flex-row">
-        <Pane ref={a} side={from} muted={muteA} onToggleMute={() => hear('a')} onClick={() => play(!playing)} range={ranges.old} marks={marks?.old ?? []} showInfo={showInfo} onRec={onRecs && ((r) => onRecs('old', r))} onBar={bar('old')} stageHeight={stageHeight} />
-        <Pane ref={b} side={to} muted={muteB} onToggleMute={() => hear('b')} onClick={() => play(!playing)} range={ranges.new} marks={marks?.new ?? []} showInfo={showInfo} onRec={onRecs && ((r) => onRecs('new', r))} onBar={bar('new')} stageHeight={stageHeight} />
+        <Pane ref={a} lane={windows?.old} side={from} muted={muteA} onToggleMute={() => hear('a')} onClick={() => play(!playing)} range={ranges.old} marks={marks?.old ?? []} showInfo={showInfo} onRec={onRecs && ((r) => onRecs('old', r))} onBar={bar('old')} stageHeight={stageHeight} />
+        <Pane ref={b} lane={windows?.new} side={to} muted={muteB} onToggleMute={() => hear('b')} onClick={() => play(!playing)} range={ranges.new} marks={marks?.new ?? []} showInfo={showInfo} onRec={onRecs && ((r) => onRecs('new', r))} onBar={bar('new')} stageHeight={stageHeight} />
       </div>
       <div className="mt-2 flex items-center gap-2 px-1 text-xs text-text-tertiary">
         <button

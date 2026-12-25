@@ -306,18 +306,21 @@ export function CutTimeline({
         {shots.map(({ i, a, b }) => (
           <div
             key={i}
+            data-current-cut={i === picked ? i : undefined}
             className={cn(
               'pointer-events-none absolute inset-y-0 overflow-hidden border-l border-black/60 px-1 pt-1 text-[10px] leading-tight',
               i === picked
-                ? 'bg-amber-400/35 text-amber-100 ring-1 ring-inset ring-amber-300'
+                ? 'bg-amber-400/50 text-white shadow-[inset_0_3px_0_#fcd34d]'
                 : hot?.[i]
                   ? i % 2 ? 'bg-violet-500/50 text-violet-50' : 'bg-violet-500/40 text-violet-50'
                   : i % 2 ? 'bg-white/[0.09] text-text-secondary' : 'bg-white/[0.05] text-text-secondary',
             )}
             style={{ left: `${pct(a)}%`, width: `${Math.max(0.05, pct(b) - pct(a))}%` }}
           >
-            <span className="block truncate">{names[i] || ''}</span>
-            <span className={cn('block truncate', hot?.[i] && i !== picked ? 'text-violet-200/80' : 'text-text-tertiary')}>{i + 1}</span>
+            <span className={cn('block truncate', i === picked && 'font-semibold')}>{names[i] || ''}</span>
+            <span className={cn('block truncate', i === picked ? 'mt-1 font-medium text-amber-100' : hot?.[i] ? 'text-violet-200/80' : 'text-text-tertiary')}>
+              {i === picked ? 'Cut ' + (i + 1) + ' · ' + (b - a).toFixed(2) + 's' : i + 1}
+            </span>
           </div>
         ))}
         {/* Dissolves across their cuts, fades from or to black. */}

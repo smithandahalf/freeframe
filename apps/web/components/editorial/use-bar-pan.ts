@@ -37,5 +37,6 @@ export function useBarPan(key: string, duration: number, span: number, automatic
     el.addEventListener('wheel', wheel, { passive: false })
     return () => el.removeEventListener('wheel', wheel)
   }, [])
-  return { root, follow, panned: pan !== null, start: pan ?? automatic }
+  const panTo = (start: number) => setPan(Math.max(0, Math.min(duration - span, start)))
+  return { root, follow, panTo, panned: pan !== null, start: pan ?? automatic }
 }

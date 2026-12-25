@@ -692,7 +692,7 @@ export function VideoPlayer({
 
         {shotTools && versionId && !shareToken && !isDrawingMode && !isFullscreen && (
           <ShotInfo key={versionId} assetId={assetId} versionId={versionId} tools={shotTools}
-            seconds={currentTime} pause={pause} />
+            seconds={currentTime} pause={pause} seek={seek} />
         )}
 
         {/* Overlay slot (annotation canvas / overlay) — constrained to video frame */}

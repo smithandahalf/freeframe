@@ -20,6 +20,8 @@ import {
 import { api, ApiError } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { VfxThumb } from '@/components/editorial/vfx-thumb'
+import { useToolKeys } from '@/hooks/use-tool-keys'
+import { adjacentRow, edgeTime } from '@/lib/tracker-navigation'
 import { StageGrip, useStageHeight } from '@/lib/stage-height'
 import { BackToPlayhead } from '@/components/editorial/back-to-playhead'
 import { followingPlayhead } from '@/lib/playhead'
@@ -262,49 +264,52 @@ export function ContinuitySheet({
     const r = rows.find((x) => x.id === id)
     if (go && r) playerRef.current?.seek(r.start + 0.5 / (sheet?.timeline?.fps || 24))
   }
-  const rowsRef = React.useRef(rows)
-  React.useEffect(() => {
-    rowsRef.current = rows
-  })
-  const pickRef = React.useRef(pick)
-  React.useEffect(() => {
-    pickRef.current = pick
-  })
-  // ↑/↓ scene to scene, ←/→ a frame (the row follows), Space play: unless typing.
-  React.useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const el = e.target as HTMLElement | null
-      if (el && (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) || el.isContentEditable)) return
-      if (e.metaKey || e.ctrlKey || e.altKey) return
-      if (e.defaultPrevented || el?.closest('dialog,[role="dialog"],[role="menu"],[role="listbox"],[role="slider"]')) return
-      const list = rowsRef.current
-      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-        e.preventDefault()
-        const i = list.findIndex((r) => r.id === anchor.current)
-        const n = Math.max(0, Math.min(list.length - 1, i < 0 ? 0 : i + (e.key === 'ArrowDown' ? 1 : -1)))
-        if (list[n]) {
-          pickRef.current(list[n].id, { shiftKey: e.shiftKey })
-          if (!e.shiftKey) anchor.current = list[n].id
-          document.getElementById(`crow-${list[n].id}`)?.scrollIntoView({ block: 'nearest' })
-        }
-      } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-        e.preventDefault()
-        playerRef.current?.step(e.key === 'ArrowRight' ? 1 : -1)
-        const t = playerRef.current?.time() ?? 0
-        const here = list.find((r) => r.start <= t + 1e-4 && t < r.end)
-        if (here && here.id !== anchor.current) {
-          anchor.current = here.id
-          setPicked([here.id])
-          document.getElementById(`crow-${here.id}`)?.scrollIntoView({ block: 'nearest' })
-        }
-      } else if (e.key === ' ') {
-        e.preventDefault()
-        if (!e.repeat) playerRef.current?.toggle()
+  const sceneRate = sheet?.timeline?.fps || 24
+  const moveScene = (direction: 1 | -1, extend: boolean) => {
+    const selected = rows.findIndex(r => r.id === anchor.current)
+    const i = extend && selected >= 0 ? selected + direction : adjacentRow(rows,
+      r => [r.start, r.end], selected, playerRef.current?.time() ?? 0, direction)
+    const row = rows[i]
+    if (!row) return
+    if (extend && selected >= 0) {
+      const base = rows.findIndex(r => r.id === picked[0])
+      if (base >= 0) {
+        const origin = selected === base ? rows.findIndex(r => r.id === picked[picked.length - 1]) : base
+        setPicked(rows.slice(Math.min(i, origin), Math.max(i, origin) + 1).map(r => r.id))
+        anchor.current = row.id
       }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [])
+    } else pick(row.id)
+    document.getElementById('crow-' + row.id)?.scrollIntoView({ block: 'nearest' })
+  }
+  const sceneEdge = (last: boolean) => {
+    const player = playerRef.current
+    if (!player) return
+    const time = player.time()
+    const row = (picked.length === 1 && rows.find(r => r.id === picked[0])) ||
+      rows.find(r => r.start <= time && time < r.end)
+    if (!row) return
+    player.video()?.pause()
+    player.seek(edgeTime(row.start, row.end, sceneRate, last))
+  }
+  useToolKeys({
+    enabled: !!sheet?.version_id,
+    videos: () => [playerRef.current?.video()],
+    toggle: () => playerRef.current?.toggle(),
+    step: frames => {
+      playerRef.current?.step(frames)
+      const t = playerRef.current?.time() ?? 0
+      const here = rows.find(r => r.start <= t && t < r.end)
+      if (here && here.id !== anchor.current) {
+        pick(here.id, undefined, false)
+        document.getElementById('crow-' + here.id)?.scrollIntoView({ block: 'nearest' })
+      }
+    },
+    prev: extend => moveScene(-1, extend),
+    next: extend => moveScene(1, extend),
+    edge: sceneEdge,
+    home: () => playerRef.current?.seek(0),
+    end: () => playerRef.current?.seek(Math.max(0, (playerRef.current?.duration() ?? 0) - 0.5 / sceneRate)),
+  })
 
   const [liveScene, setLiveScene] = React.useState<string | null>(null)
   const sceneListRef = React.useRef<HTMLDivElement>(null)
@@ -437,10 +442,10 @@ export function ContinuitySheet({
             assetId={assetId}
             versionId={sheet.version_id}
             fps={sheet.timeline?.fps || 24}
-            tc={(t) => tc(t, sheet)}
+            tc={(t) => tc(Math.floor(t * sceneRate + 1e-6) / sceneRate, sheet)}
             marks={{ in: null, out: null }}
             onMarks={() => {}}
-            noMarks
+            noMarks zoomable onEdge={sceneEdge}
             maxHeight="max-h-[34vh]"
             ranges={timeOrder.map((r) => ({ id: r.id, t_in: r.start, t_out: r.end, label: `${r.number ? `Sc. ${r.number} · ` : ''}${r.location || 'Row'}` }))}
             picked={picked.length === 1 ? picked[0] : null}
@@ -449,8 +454,8 @@ export function ContinuitySheet({
               document.getElementById(`crow-${id}`)?.scrollIntoView({ block: 'nearest' })
             }}
             action={
-              <span className="text-[11px] text-text-tertiary">
-                ↑/↓ scene to scene · ←/→ a frame · Space play · Shift/⌘-click rows to pick several · right-click to combine
+              <span className="order-last basis-full text-[11px] text-text-tertiary">
+                ↑/↓ scene · ←/→ frame · I/O first/last · Space play · Shift/⌘-click rows to pick several · right-click to combine
               </span>
             }
           />

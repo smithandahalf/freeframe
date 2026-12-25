@@ -5,15 +5,16 @@ import useSWR from 'swr'
 import { api } from '@/lib/api'
 import { atFrame, indexRows } from '@/lib/shot-info'
 import { timecode, reelTimecode, recordFrameAt, type CueSheet } from '@/lib/cue-sheet'
-import { useSourceBase, type VfxList } from '@/lib/vfx'
+import { shotSeconds, useSourceBase, type VfxList } from '@/lib/vfx'
 import type { ReviewTools } from './tools-menu'
 
-export function ShotInfo({assetId, versionId, tools, seconds, pause}: {
+export function ShotInfo({assetId, versionId, tools, seconds, pause, seek}: {
   assetId: string
   versionId: string
   tools: ReviewTools
   seconds: number
   pause: () => void
+  seek: (seconds: number) => void
 }) {
   // Use the very same cut the workspace opens, including read-only history.
   const target = tools.target('vfx')
@@ -25,6 +26,10 @@ export function ShotInfo({assetId, versionId, tools, seconds, pause}: {
   const source = useSourceBase(assetId,versionId,picture)
   const shots = React.useMemo(()=>indexRows(vfx.data?.shots ?? []),[vfx.data])
   const cues = React.useMemo(()=>indexRows(music.data?.cues ?? []),[music.data])
+  const tracks = React.useMemo(() => [
+    { name: 'VFX', starts: [...new Set((vfx.data?.shots ?? []).map(r => r.record_in))].sort((a,b) => a-b) },
+    { name: 'Music', starts: [...new Set((music.data?.cues ?? []).map(r => r.record_in))].sort((a,b) => a-b) },
+  ], [vfx.data, music.data])
   const blocked = 'disabled' in target ? target.disabled :
     [vfx.data?.import,music.data?.import].some(imp=>imp?.version_id && imp.version_id !== versionId) ? 'Cut does not match this version' : null
   if (blocked || !picture) return <div className="pointer-events-none absolute left-3 top-3 z-10 rounded-md bg-black/75 px-3 py-2 text-xs text-white/80">
@@ -56,9 +61,30 @@ export function ShotInfo({assetId, versionId, tools, seconds, pause}: {
           {sourceTC && <span className="shrink-0 font-mono text-white/75">{sourceTC}</span>}
         </div>}
       </div>
+      <div className="mt-1 flex flex-wrap gap-1">
+        {tracks.map(({name, starts}) => {
+          if (!starts.length) return null
+          const index = atFrame(starts, frame)
+          const previous = starts[index] === frame ? index - 1 : index
+          const jump = (n: number) => {
+            pause()
+            seek(shotSeconds(starts[n] + (picture.frame_offset ?? 0), picture, source))
+          }
+          return <div key={name} className="pointer-events-auto inline-flex items-center rounded-md bg-black/75 text-white/80"
+            onClick={e => e.stopPropagation()} onDoubleClick={e => e.stopPropagation()}>
+            <button type="button" disabled={previous < 0} onClick={() => jump(previous)}
+              aria-label={'Previous ' + name + ' start'} title={'Previous ' + name + ' start'}
+              className="h-7 w-7 rounded hover:bg-white/15 disabled:opacity-30">‹</button>
+            <span className="text-[11px]">{name}</span>
+            <button type="button" disabled={index + 1 >= starts.length} onClick={() => jump(index + 1)}
+              aria-label={'Next ' + name + ' start'} title={'Next ' + name + ' start'}
+              className="h-7 w-7 rounded hover:bg-white/15 disabled:opacity-30">›</button>
+          </div>
+        })}
+      </div>
       {!!items.length && <div className="pointer-events-auto mt-1 flex max-h-[min(22vh,10rem)] w-fit max-w-full flex-col gap-1 overflow-y-auto overscroll-contain"
         onClick={e=>e.stopPropagation()} onDoubleClick={e=>e.stopPropagation()}>
-        {items.map(item=><button type="button" key={item.kind + '/' + item.id}
+        {items.map(item=><button type="button" data-active-entry="" key={item.kind + '/' + item.id}
           title={'Open ' + item.label + ' in ' + (item.kind === 'vfx' ? 'VFX' : 'Music') + ' · ' + item.extra}
           className="flex w-fit max-w-[min(25rem,70vw)] shrink-0 items-center gap-2 rounded-md bg-black/75 px-3 py-1.5 text-left hover:bg-bg-secondary focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
           onClick={() => { pause(); tools.open(item.kind,item.id) }}>

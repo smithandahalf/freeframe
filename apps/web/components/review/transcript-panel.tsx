@@ -54,6 +54,14 @@ function ToolActions({ target, children }: { target?: HTMLDivElement | null; chi
   return target ? createPortal(children, target) : children
 }
 
+// Subscribe only while between lines. Keep the virtual rows and toolbar fixed.
+function DialogueGap({ next }: { next?: number }) {
+  const left = useReviewStore(s => next == null ? 0 : Math.max(0, Math.ceil(next - s.playheadTime)))
+  return <span data-dialogue-gap="" className="pointer-events-none absolute inset-y-1 right-1 z-10 flex max-w-[calc(100%-2.25rem)] items-center truncate rounded bg-bg-tertiary px-2 text-[11px] tabular-nums text-text-secondary group-focus-within/search:hidden">
+    {next == null ? 'After last line' : 'Next line in ' + (left >= 60 ? Math.floor(left / 60) + 'm ' : '') + (left % 60) + 's'}
+  </span>
+}
+
 export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keyboard = false }: TranscriptPanelProps) {
   const key = transcriptKey(assetId, versionId)
   const { data, mutate, isLoading } = useSWR<Transcript>(key, () => api.get<Transcript>(key), {
@@ -588,12 +596,13 @@ export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keybo
     <div className="flex-1 flex flex-col min-h-0">
       <div className={toolbar ? 'flex flex-wrap items-center gap-2 p-2 shrink-0' : 'px-4 pb-2 space-y-2 shrink-0'}>
         <div className={cn('flex items-center gap-1.5',toolbar && 'flex-1 min-w-[10rem]')}>
-          <div className="relative min-w-0 flex-1">
+          <div className="group/search relative min-w-0 flex-1">
+            {gap >= 0 && !speakerFilter && <DialogueGap next={shown[gap]?.start} />}
             <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-text-tertiary" />
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search the transcript"
+              placeholder={gap >= 0 && !speakerFilter ? 'Search' : 'Search the transcript'}
               aria-label="Search the transcript"
               className="w-full h-8 pl-8 pr-2 rounded-md bg-bg-tertiary border border-border text-xs text-text-primary placeholder:text-text-tertiary focus:outline-none focus:border-accent"
             />
