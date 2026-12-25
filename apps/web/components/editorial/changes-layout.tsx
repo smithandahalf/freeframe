@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { Maximize2, Minimize2 } from 'lucide-react'
 
 const storageKey = 'ff.workspace.picture-changes.split'
 const presets = { Picture: 1, Balanced: 0.44, List: 0 }
@@ -56,16 +57,22 @@ export function useChangesLayout(enabled: boolean) {
   }, [enabled, ratio, expanded])
 
   const controls = (
-    <div role="group" aria-label="Picture changes layout" className="hidden shrink-0 items-center rounded-md border border-border p-0.5 text-xs md:inline-flex">
+    <div role="group" aria-label="Picture changes layout" className="ff-layout-presets hidden shrink-0 items-center gap-0.5 md:inline-flex">
       {Object.entries(presets).map(([name, value]) => (
         <button type="button" key={name} aria-pressed={!expanded && value === ratio}
-          className="rounded px-2 py-1 text-text-secondary hover:bg-bg-hover aria-pressed:bg-accent-muted aria-pressed:text-accent"
-          onClick={() => choose(value)}>{name}</button>
+          aria-label={name} title={name === 'Picture' ? 'More room for the pictures' : name === 'List' ? 'More room for the list' : 'Balance pictures and list'}
+          onClick={() => choose(value)}>
+          <svg aria-hidden="true" width="18" height="16" viewBox="0 0 18 16" fill="currentColor">
+            <rect x="1" y="1" width="7.3" height={4 + value * 6} rx="1" />
+            <rect x="9.7" y="1" width="7.3" height={4 + value * 6} rx="1" />
+            {[0,1,2].slice(0, value === 1 ? 1 : value === 0 ? 3 : 2).map(n => <rect key={n} x="1" y={7 + value * 6 + n * 3} width="16" height="1.4" rx=".6" />)}
+          </svg>
+          <span>{name}</span>
+        </button>
       ))}
-      <button type="button" aria-pressed={expanded} onClick={() => setExpanded(v => !v)}
-        title="Temporarily enlarge both pictures · double-click either timecode to toggle"
-        className="ml-1 rounded border-l border-border px-2 py-1 text-text-secondary hover:bg-bg-hover aria-pressed:text-accent">
-        {expanded ? 'Restore' : 'Expand'}
+      <button type="button" aria-label={expanded ? 'Restore' : 'Expand'} aria-pressed={expanded} onClick={() => setExpanded(v => !v)}
+        title={expanded ? 'Restore layout' : 'Expand both pictures · double-click either timecode to toggle'}>
+        {expanded ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
       </button>
     </div>
   )

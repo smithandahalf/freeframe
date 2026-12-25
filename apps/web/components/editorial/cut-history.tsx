@@ -314,7 +314,7 @@ const KIND: Record<ChangeKind, { label: string; className: string }> = {
 /** What changed since the cut before: counts, and what's gone. */
 /** Compare with… (fork): the version below in a stack by default, any
  *  other cut of the project, or nothing. */
-export function ComparePicker({ projectId, compare, canEdit }: { projectId: string; compare?: CompareInfo | null; canEdit: boolean }) {
+export function ComparePicker({ projectId, compare, canEdit, compact = false }: { compact?: boolean; projectId: string; compare?: CompareInfo | null; canEdit: boolean }) {
   const cuts = useEditHistory(projectId)
   const [busy, setBusy] = React.useState(false)
   if (!compare) return null
@@ -326,11 +326,12 @@ export function ComparePicker({ projectId, compare, canEdit }: { projectId: stri
     return `${l.title} · ${l.detail}`
   }
   return (
-    <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-text-tertiary print:hidden">
-      <span>Compared with</span>
+    <div className={compact ? 'ff-compare-control' : 'mt-3 flex flex-wrap items-center gap-2 text-xs text-text-tertiary print:hidden'}>
+      <span>{compact ? 'Compare' : 'Compared with'}</span>
       {canEdit ? (
         <select
           aria-label="Compare this cut with"
+          title={shown ? label(shown) : 'Choose a comparison cut'}
           disabled={busy}
           value={value}
           onChange={async (e) => {
@@ -345,7 +346,8 @@ export function ComparePicker({ projectId, compare, canEdit }: { projectId: stri
           className="max-w-[28rem] rounded border border-border bg-bg-tertiary px-2 py-1 text-xs text-text-primary"
         >
           <option value="">
-            {compare.mode === 'auto' && shown ? `The version below in this stack: ${label(shown)}` : 'The version below in this stack (none here)'}
+            {compact ? (compare.mode === 'auto' && shown ? 'Auto · ' + label(shown) : 'Auto · previous in stack') :
+              compare.mode === 'auto' && shown ? `The version below in this stack: ${label(shown)}` : 'The version below in this stack (none here)'}
           </option>
           <option value="none">Nothing: don&apos;t compare</option>
           {others.map((c) => (
@@ -355,7 +357,7 @@ export function ComparePicker({ projectId, compare, canEdit }: { projectId: stri
           ))}
         </select>
       ) : (
-        <span className="text-text-secondary">{shown ? label(shown) : 'nothing'}</span>
+        <span className="truncate text-text-secondary" title={shown ? label(shown) : undefined}>{shown ? label(shown) : 'nothing'}</span>
       )}
     </div>
   )
@@ -542,5 +544,57 @@ export function UsePairPicker({
       ))}
       <option value="new">new in this cut</option>
     </select>
+  )
+}
+
+/** Local filters never change the project's comparison choice. */
+export function TrackerFilters({ projectId, compare, canEdit, changes, noun, fps, listHref,
+  filter, onFilter, reels, reel, onReel, children, active, reset }: React.ComponentProps<typeof ChangesSummary> & {
+  projectId: string
+  compare?: CompareInfo | null
+  canEdit: boolean
+  reels: number[]
+  reel: number | 'all'
+  onReel: (reel: number | 'all') => void
+  children?: React.ReactNode
+  active?: boolean
+  reset?: () => void
+}) {
+  const [open, setOpen] = React.useState(false)
+  const changed = changes ? Object.values(changes.items).filter(item => item.kind !== 'same').length : 0
+  const selected = filter === 'changed' ? 'Changed' : filter === 'check' ? 'To check' : filter ? KIND[filter].label : null
+  const filtered = active || filter !== null || reel !== 'all'
+  return (
+    <div className="ff-filter-strip print:hidden">
+      <ComparePicker compact projectId={projectId} compare={compare} canEdit={canEdit} />
+      {changes && (
+        <Popover.Root open={open} onOpenChange={setOpen}>
+          <Popover.Trigger asChild>
+            <button type="button" data-filtered={filter ? '' : undefined} aria-label="Change filters"
+              className="ff-filter-trigger" title={'Changes since ' + cutLabel(changes.since).title}>
+              {selected ?? <>{changed} changed{changes.removed.length > 0 && ' · ' + changes.removed.length + ' removed'}</>}
+              <ChevronDown size={13} />
+            </button>
+          </Popover.Trigger>
+          <Popover.Portal>
+            <Popover.Content align="start" sideOffset={6} collisionPadding={10} aria-label="Changes since comparison cut"
+              className="z-[90] max-h-[min(65vh,var(--radix-popover-content-available-height))] w-[min(34rem,94vw)] overflow-auto rounded-xl bg-bg-secondary shadow-xl [&>div]:mt-0">
+              <ChangesSummary changes={changes} noun={noun} fps={fps} listHref={listHref} filter={filter}
+                onFilter={next => { onFilter(next); setOpen(false) }} />
+            </Popover.Content>
+          </Popover.Portal>
+        </Popover.Root>
+      )}
+      {(reels.length > 1 || reel !== 'all') && (
+        <select aria-label="Filter by reel" value={reel} data-filtered={reel !== 'all' ? '' : undefined}
+          onChange={e => onReel(e.target.value === 'all' ? 'all' : Number(e.target.value))}>
+          <option value="all">All reels</option>
+          {reels.map(r => <option key={r} value={r}>Reel {r}</option>)}
+        </select>
+      )}
+      {children}
+      {filtered && <button type="button" className="ff-filter-clear" title="Keep comparison cut and clear list filters"
+        onClick={() => { onReel('all'); onFilter(null); reset?.() }}>Clear filters</button>}
+    </div>
   )
 }

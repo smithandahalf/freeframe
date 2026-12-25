@@ -146,12 +146,13 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
       <div className="mx-auto w-full px-3 py-1.5 md:flex md:h-full md:flex-col md:[&>*]:shrink-0">
         <div className="ff-tool-head flex flex-wrap items-center gap-x-3 gap-y-1">
           <h1 className="text-sm font-semibold text-text-primary">Picture changes</h1>
-          <div className="flex min-w-[min(100%,16rem)] flex-1 items-center gap-2 text-sm">
+          <div className="ff-cut-comparison flex min-w-[min(100%,20rem)] flex-1 items-center gap-2 text-sm">
           <select
             aria-label="Earlier cut"
+            title={data?.from ? 'Earlier cut · ' + cutLabel(data.from).title + ' · ' + cutLabel(data.from).detail : 'Earlier cut'}
             value={against || data?.from?.id || ''}
             onChange={(e) => setAgainst(e.target.value)}
-            className="min-w-0 max-w-[22rem] flex-1 rounded-md border border-border bg-bg-tertiary px-2 py-1 text-sm text-text-primary"
+            className="min-w-0 w-0 flex-1 rounded-md border border-border bg-bg-tertiary px-2 py-1 text-sm text-text-primary"
           >
             {!cuts && data?.from && <option value={data.from.id}>{cutLabel(data.from).title}</option>}
             {cutOptions}
@@ -159,9 +160,10 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
           <ArrowRight className="h-4 w-4 text-text-tertiary" />
           <select
             aria-label="Later cut"
+            title={data?.to ? 'Later cut · ' + cutLabel(data.to).title + ' · ' + cutLabel(data.to).detail : 'Later cut'}
             value={to || data?.to?.id || ''}
             onChange={(e) => setTo(e.target.value)}
-            className="min-w-0 max-w-[22rem] flex-1 rounded-md border border-border bg-bg-tertiary px-2 py-1 text-sm text-text-primary"
+            className="min-w-0 w-0 flex-1 rounded-md border border-border bg-bg-tertiary px-2 py-1 text-sm text-text-primary"
           >
             {!cuts && data?.to && <option value={data.to.id}>{cutLabel(data.to).title}</option>}
             {cutOptions}

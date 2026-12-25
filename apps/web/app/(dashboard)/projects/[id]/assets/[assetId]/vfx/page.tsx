@@ -55,7 +55,7 @@ import { PreviewPrep, PreviewProgress } from '@/components/editorial/vfx-preview
 import { PullsDialog } from '@/components/editorial/pulls-dialog'
 import { PresenceBar } from '@/components/shared/presence-bar'
 import { useCollab } from '@/lib/collab'
-import { ChangeBadge, ChangesSummary, ComparePicker, CutPicker, NewerVideoBanner, OlderCutBanner, passesChange, useLiveCutRedirect, UsePairPicker, type ChangeFilter } from '@/components/editorial/cut-history'
+import { ChangeBadge, TrackerFilters, CutPicker, NewerVideoBanner, OlderCutBanner, passesChange, useLiveCutRedirect, UsePairPicker, type ChangeFilter } from '@/components/editorial/cut-history'
 import { changeFor } from '@/lib/edit-history'
 import type { VfxList } from '@/lib/vfx'
 import { cn } from '@/lib/utils'
@@ -737,71 +737,32 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
             selectShot(shots[index], true)
           }} />
         <div className="ff-work-filters">
-        {imp && <ComparePicker projectId={projectId} compare={list?.compare} canEdit={role === 'owner' || role === 'editor'} />}
         {imp && (
-          <ChangesSummary changes={changes} fps={fps} noun={['shot', 'shots']} filter={changeFilter} onFilter={setChangeFilter} listHref={`/projects/${projectId}/assets/${assetId}/changes`} />
-        )}
-
-        {imp && (
-          <div className="flex flex-wrap items-center gap-1.5 print:hidden">
-            {reels.length > 1 &&
-              (['all', ...reels] as const).map((r) => (
-                <button
-                  key={`r${r}`}
-                  type="button"
-                  onClick={() => setReel(r)}
-                  className={cn(
-                    'rounded-full px-3 py-1 text-xs transition-colors',
-                    reel === r ? 'bg-accent text-text-inverse' : 'bg-bg-tertiary text-text-secondary hover:bg-bg-hover',
-                  )}
-                >
-                  {r === 'all' ? 'All reels' : `Reel ${r}`}
-                </button>
-              ))}
-            <span className="mx-2 h-4 w-px bg-border" />
-            <button
-              type="button"
-              onClick={() => {
-                setStatus('all')
-                setShowHidden(false)
-              }}
-              className={cn('rounded-full px-3 py-1 text-xs', status === 'all' && !showHidden ? 'bg-accent text-text-inverse' : 'bg-bg-tertiary text-text-secondary hover:bg-bg-hover')}
-            >
-              All
-            </button>
-            {counts
-              .filter((c) => c.n > 0)
-              .map((c) => (
-                <button
-                  key={c.value || 'none'}
-                  type="button"
-                  onClick={() => {
-                    setStatus(c.value)
-                    setShowHidden(false)
-                  }}
-                  className={cn('rounded-full px-3 py-1 text-xs', c.className, status === c.value && !showHidden && 'ring-1 ring-white/60')}
-                >
+          <TrackerFilters projectId={projectId} compare={list?.compare} canEdit={role === 'owner' || role === 'editor'}
+            reels={reels} reel={reel} onReel={setReel}
+            changes={changes} fps={fps} noun={['shot', 'shots']} filter={changeFilter} onFilter={setChangeFilter} listHref={`/projects/${projectId}/assets/${assetId}/changes`}
+            active={showHidden || status !== 'all'} reset={() => { setStatus('all'); setShowHidden(false) }}>
+            <select aria-label="Filter by shot status" data-filtered={showHidden || status !== 'all' ? '' : undefined}
+              value={showHidden ? 'hidden' : status} onChange={e => {
+                setShowHidden(e.target.value === 'hidden')
+                setStatus(e.target.value === 'hidden' ? 'all' : e.target.value)
+              }}>
+              <option value="all">All statuses ({visibleShots.length})</option>
+              {counts.filter(c => c.n || c.value === status).map(c =>
+                <option key={c.value} value={c.value}>{c.label} ({c.n})</option>)}
+              {(hiddenCount > 0 || showHidden) && <option value="hidden">Hidden ({hiddenCount})</option>}
+            </select>
+            <div className="ff-status-counts">
+              {counts.filter(c => c.n > 0).sort((a,b) => b.n - a.n).slice(0, 4).map(c => (
+                <button key={c.value} type="button" className={c.className}
+                  aria-pressed={!showHidden && status === c.value}
+                  onClick={() => { setShowHidden(false); setStatus(status === c.value ? 'all' : c.value) }}>
                   {c.label} {c.n}
                 </button>
               ))}
-            {hiddenCount > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  setShowHidden((v) => !v)
-                  setStatus('all')
-                }}
-                className={cn(
-                  'ml-1 inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs',
-                  showHidden ? 'bg-accent text-text-inverse' : 'bg-bg-tertiary text-text-tertiary hover:bg-bg-hover',
-                )}
-              >
-                <EyeOff className="h-3 w-3" /> Hidden {hiddenCount}
-              </button>
-            )}
-          </div>
+            </div>
+          </TrackerFilters>
         )}
-
         <datalist id="ff-vfx-vendor">
           {vendors.map((v) => (
             <option key={v} value={v} />

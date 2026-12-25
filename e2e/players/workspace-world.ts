@@ -31,6 +31,7 @@ export const ME = 'u-maya'
 const iso = (d: string) => `2026-12-${d}T10:00:00Z`
 
 export interface WorldOptions {
+  trackerFilters?: boolean
   /** The newest upload (v4) is still processing. */
   changeRows?: number
   linkedMap?: boolean
@@ -143,11 +144,18 @@ export function makeWorld(opts: WorldOptions = {}) {
     cutInfo('c3', 'v3', 3, true, 'NL_104_DC_v3.aaf', '11'),
     cutInfo('c2', 'v2', 2, false, 'NL_104_DC_v2.aaf', '06'),
   ]
+  const comparison = (name: string) => opts.trackerFilters ? {
+    compare: { snapshot_id: 'c3', mode: 'chosen', to: 'c2' },
+    changes: { since: cuts[1], items: { [name]: { kind: 'new', delta: 0 } },
+      unchanged: 11, removed: [{name: 'Previous entry', frames: 36}] },
+  } : {}
   const sheet = (cut: (typeof cuts)[number] | null, vid: string, vn: number, file: string) => ({
-    import: imp(vid, vn, file), cues, hidden: [], ...(cut ? { cut } : {}),
+    ...comparison(cues[0].source_name),
+    import: imp(vid, vn, file), cues: opts.trackerFilters ? cues.map((row,i) => ({...row,reel:i<5?1:2})) : cues, hidden: [], ...(cut ? { cut } : {}),
   })
   const vfx = (cut: (typeof cuts)[number] | null, vid: string, vn: number, file: string) => ({
-    import: imp(vid, vn, file), shots, columns: [], handles: 8, has_picture: true, ...(cut ? { cut } : {}),
+    ...comparison(shots[0].shot_id),
+    import: imp(vid, vn, file), shots: opts.trackerFilters ? shots.map((row,i) => ({...row,reel:i<5?1:2})) : shots, columns: [], handles: 8, has_picture: true, ...(cut ? { cut } : {}),
   })
 
   // ── Transcript (any version: it's the version's own) ────────────────

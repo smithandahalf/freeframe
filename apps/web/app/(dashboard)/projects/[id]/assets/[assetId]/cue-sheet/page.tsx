@@ -22,7 +22,7 @@ import Link from 'next/link'
 import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
 import { useRowFocus } from '@/components/editorial/use-row-focus'
 import { useSearchParams } from 'next/navigation'
-import { ChangeBadge, ChangesSummary, ComparePicker, CutPicker, NewerVideoBanner, OlderCutBanner, passesChange, useLiveCutRedirect, UsePairPicker, type ChangeFilter } from '@/components/editorial/cut-history'
+import { ChangeBadge, TrackerFilters, CutPicker, NewerVideoBanner, OlderCutBanner, passesChange, useLiveCutRedirect, UsePairPicker, type ChangeFilter } from '@/components/editorial/cut-history'
 import { changeFor } from '@/lib/edit-history'
 import useSWR from 'swr'
 import { AlertTriangle, Copy, Download, Eye, EyeOff, FileUp, Headphones, MoreHorizontal, Music, Play, Printer, ScanLine, Share2 } from 'lucide-react'
@@ -477,29 +477,11 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
           })) : []}
           onPick={id => pickCue(cues.findIndex(r => r.id === id))} />
         <div className="ff-work-filters">
-        {imp && <ComparePicker projectId={projectId} compare={sheet?.compare} canEdit={role === 'owner' || role === 'editor'} />}
         {imp && (
-          <ChangesSummary changes={changes} fps={fps} noun={['cue', 'cues']} filter={changeFilter} onFilter={setChangeFilter} listHref={`/projects/${projectId}/assets/${assetId}/changes`} />
+          <TrackerFilters projectId={projectId} compare={sheet?.compare} canEdit={role === 'owner' || role === 'editor'}
+            reels={reels} reel={reel} onReel={setReel}
+            changes={changes} fps={fps} noun={['cue', 'cues']} filter={changeFilter} onFilter={setChangeFilter} listHref={`/projects/${projectId}/assets/${assetId}/changes`} />
         )}
-
-        {imp && reels.length > 1 && (
-          <div className="flex flex-wrap gap-1.5 print:hidden">
-            {(['all', ...reels] as const).map((r) => (
-              <button
-                key={String(r)}
-                type="button"
-                onClick={() => setReel(r)}
-                className={cn(
-                  'rounded-full px-3 py-1 text-xs transition-colors',
-                  reel === r ? 'bg-accent text-text-inverse' : 'bg-bg-tertiary text-text-secondary hover:bg-bg-hover',
-                )}
-              >
-                {r === 'all' ? 'All reels' : `Reel ${r}`}
-              </button>
-            ))}
-          </div>
-        )}
-
         {imp && (
           <>
             {(['composer', 'publisher', 'pro'] as const).map((f) => (
