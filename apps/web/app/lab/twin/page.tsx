@@ -193,7 +193,8 @@ function Lab() {
 
   /** The film through, held against the map; then stopped all over it. */
   const ganged = async (trims: boolean) => {
-    ;(window as unknown as { __ffTrims?: boolean }).__ffTrims = trims
+    const trace: string[] = []
+    Object.assign(window, { __ffTrims: trims, __ffTold: trace })
     say(trims ? 'gang, by speed' : 'gang, started again')
     setGang(true)
     await wait(300)
@@ -201,6 +202,7 @@ function Lab() {
       setState(`gang: through, ${k + 1}`)
       await goTo('new', 0)
       const w = watch()
+      trace.length = 0
       const t0 = performance.now()
       key(' ')
       const until = t0 + ((560 / fps) * 1000 + 6000)
@@ -243,6 +245,15 @@ function Lab() {
         }
       })
       say(`gang ${rate}, through ${k + 1}: ${w.seen.length} refreshes (longest gap ${Math.round(worst)} ms), wrong pictures ${wrong.length ? wrong.slice(0, 12).join(', ') : 'none'}; within a frame ${((near / (n || 1)) * 100).toFixed(1)}%; stills, ms: ${stills.join(', ')}${going ? '' : '; it stopped by itself'}`)
+      const lag = new Map<number, number>()
+      const gaps: string[] = []
+      w.seen.forEach((x, i) => {
+        if (i && x.at - w.seen[i - 1].at > 40) gaps.push(`${Math.round(x.at - w.seen[i - 1].at)} at ${Math.round(x.at - t0)}`)
+        const d = CUT.new.indexOf(x.b) - Math.floor(x.tb + 1e-6)
+        lag.set(d, (lag.get(d) ?? 0) + 1)
+      })
+      say(`  picture less clock, leader: ${[...lag].sort((p, q) => p[0] - q[0]).map(([d, c]) => `${d}: ${c}`).join(', ')}; page held up, ms: ${gaps.join(', ') || 'never'}`)
+      say(`  ${trace.map((x) => x.replace(/^\d+/, (m) => String(Number(m) - Math.round(t0)))).join(' | ')}`)
       clocks.sort((p, q) => p - q)
       const c = (p: number) => (clocks[Math.min(clocks.length - 1, Math.floor(p * clocks.length))] ?? 0).toFixed(2)
       say(`  clocks apart, frames: middle ${c(0.5)}, 90% within ${c(0.05)} to ${c(0.95)}, most ${c(0)} to ${c(1)}; pictures apart: ${[...pictures].sort((p, q) => p[0] - q[0]).map(([d, k]) => `${d}: ${((k / (n || 1)) * 100).toFixed(1)}%`).join(', ')}`)

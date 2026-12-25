@@ -410,6 +410,7 @@ export const TwinPlayer = React.forwardRef<
       changed: setMoving,
       // Preview only: the lab tries both ways.
       trims: () => (window as unknown as { __ffTrims?: boolean }).__ffTrims,
+      told: (what) => (window as unknown as { __ffTold?: string[] }).__ffTold?.push(`${Math.round(performance.now())} ${what}`),
     })
   })
   const pairs = React.useMemo(() => (gang === null ? null : makeLinks(links, gang)), [gang, links])
