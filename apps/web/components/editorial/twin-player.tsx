@@ -134,7 +134,17 @@ const Pane = React.forwardRef<
       grab: (t, before) => {
         const v = videoRef.current
         const c = still.current
-        if (!v || !c || v.readyState < 2 || !v.videoWidth) return false
+        if (!c) return false
+        if (!v || v.readyState < 2 || !v.videoWidth) {
+          // Nothing on it yet: black, rather than what it shows as it gets there.
+          if (before === undefined) {
+            c.width = c.width || 16
+            const g = c.getContext('2d')
+            g?.fillRect(0, 0, c.width, c.height)
+            taken.current = null
+          }
+          return false
+        }
         // A VideoFrame knows its own time, where the browser has them.
         let frame: VideoFrame | null = null
         try {
@@ -599,8 +609,9 @@ export const TwinPlayer = React.forwardRef<
       const its = w === 'old' ? from : to
       // Both lanes at once, not ganged: each where the pointer is in it.
       const too = w === 'old' ? newRec : oldRec
-      if (!ganged && too != null) transport.scrub(other(w), at(w === 'old' ? to : from, too))
-      if (rec != null) transport.scrub(w, at(its, rec))
+      if (!ganged && too != null) transport.scrub(other(w), at(w === 'old' ? to : from, too), false)
+      // From the middle of the map, neither is the one selected by it.
+      if (rec != null) transport.scrub(w, at(its, rec), ganged || too == null)
     },
     scrubEnd: () => transport.scrubEnd(),
     isPlaying: () => playing,

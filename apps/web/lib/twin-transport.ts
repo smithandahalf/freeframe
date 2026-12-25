@@ -60,8 +60,12 @@ export interface TwinState {
   playing: boolean
   active: Which
   /** What each shows against the other; 'same' when there's nothing to say. */
-  shows: Record<Which, Match['what']>
+  shows: Record<Which, Shows>
 }
+/** `loading`: both wait for this one, or it's on its way to join. `failed`: it
+ *  was asked for again and again and didn't come; both have stopped, and Play
+ *  tries afresh. */
+export type Shows = Match['what'] | 'loading' | 'failed'
 
 const RATES = [1, 2, 4, 8]
 const faster = (r: number) => RATES.find((x) => x > r) ?? RATES[RATES.length - 1]
@@ -85,8 +89,19 @@ const STEADY_MS = 120
 const LOST = 0.35
 /** Not ready for this long, ms, while playing: loading, not a hiccup. */
 const LOADING_MS = 150
-/** Only so a player that never says it's ready can't stop the other for good. */
-const GIVE_UP_MS = 6000
+/** Waiting this long, ms, it's said on the picture. */
+const SAID_MS = 400
+/** Waiting this long, ms, the picture is asked for again... */
+const RETRY_MS = 8000
+/** ...so many times; then both stop, and it's said. One never starts without
+ *  the other. */
+const RETRIES = 3
+/** Moving to where it goes with the leader for this long, ms, with no picture:
+ *  the leader waits for it. */
+const JOIN_MS = 1000
+/** Refreshes after a stop before it's settled which frame was drawn last: one
+ *  already on its way to the screen still comes. */
+const REST = 3
 /** The most one step of J makes up for, s (as lib/shuttle). */
 const LONGEST = 0.5
 /** Refreshes after a paused seek has landed before the still comes off: the
@@ -133,6 +148,19 @@ export function makeTransport(host: TwinHost) {
   /** Ganged: `start` waits for both, then `run`. */
   let phase: 'still' | 'start' | 'run' = 'still'
   let since = 0
+  /** Times the pictures waited for were asked for again. */
+  let asked = 0
+  /** Which never came. */
+  const failed: Record<Which, boolean> = { old: false, new: false }
+  /** When it left for where it goes with the leader; 0 when it's there. */
+  let left = 0
+  /** Times the leader had gone by before it had its picture. */
+  let missed = 0
+  /** Taken over as it played, and the other cut hasn't joined it yet: it plays
+   *  on, whatever the other has to do. */
+  let adopted = false
+  /** Stopped, and the last frame may not have been drawn yet. */
+  let resting: { by: Which; n: number } | null = null
   let follow: Follow = { is: 'hold' }
   let trim = 0
   /** Just put back to its own speed: left alone until then, and then looked at. */
@@ -157,7 +185,9 @@ export function makeTransport(host: TwinHost) {
   let grabbed = false
   /** Watching for the last picture of a stretch to be drawn. */
   let edging: { last: number; seen: number } | null = null
-  let resume: boolean | null = null
+  /** While something is dragged: what each cut dragged goes back to, null if
+   *  it was stopped. Ganged there's one, under the leader. */
+  let resume: Partial<Record<Which, { rate: number; shuttled: boolean } | null>> | null = null
   let raf = 0
   let before = 0
   /** How far apart it gets to look, lately at worst, s. */
@@ -169,6 +199,11 @@ export function makeTransport(host: TwinHost) {
   const cutOf = (w: Which) => {
     const c = host.cut(w)
     return c && (c.video.currentSrc || c.video.readyState > 0) && !c.video.error ? c : null
+  }
+  /** There's a player for it, and it has its picture. */
+  const has = (w: Which) => {
+    const c = cutOf(w)
+    return !!c && ready(c.video)
   }
   /** The record frame at a time, with how far into it. */
   const recAt = (c: Cut, t: number) => c.startFrame - c.frameOffset + t * c.fps + 1e-6
@@ -277,7 +312,7 @@ export function makeTransport(host: TwinHost) {
     }
     return !cuts.old?.video.seeking && !cuts.new?.video.seeking
   }
-  const settled = () => want.old === undefined && want.new === undefined && !cutOf('old')?.video.seeking && !cutOf('new')?.video.seeking
+  const settled = () => !resting && want.old === undefined && want.new === undefined && !cutOf('old')?.video.seeking && !cutOf('new')?.video.seeking
 
   /** The other cut to where it goes with `by` at time `t`, both exact. */
   const together = (by: Which, t: number) => {
@@ -290,6 +325,9 @@ export function makeTransport(host: TwinHost) {
 
   const halt = () => {
     phase = 'still'
+    adopted = false
+    left = 0
+    resting = null
     following.old++
     following.new++
     edging = null
@@ -337,10 +375,22 @@ export function makeTransport(host: TwinHost) {
     if (ganged) together(by, middle(c, frame))
     else to({ [by]: middle(c, frame) })
   }
+  /** Stopping: what was drawn last is known a moment later. */
+  const restSoon = (by: Which) => {
+    resting = { by, n: 0 }
+    follows(by, true)
+  }
+  const restNow = () => {
+    if (!resting) return
+    const { by } = resting
+    resting = null
+    following[by]++
+    rest(by)
+  }
   /** Follows what a cut draws, while it plays. */
-  const follows = (by: Which) => {
+  const follows = (by: Which, on = false) => {
     const v = cutOf(by)?.video
-    drawnAt[by] = null
+    if (!on) drawnAt[by] = null
     if (!v || !canFollowFrames(v)) return
     const mine = ++following[by]
     const seen = (_n: number, meta: { mediaTime: number }) => {
@@ -354,6 +404,7 @@ export function makeTransport(host: TwinHost) {
   // ── Together ────────────────────────────────────────────────────────────
   const begin = (rate: number, shuttled: boolean) => {
     refit()
+    adopted = false
     // Whoever's heard leads, if it's on the same picture anyway; else the one
     // that was moved, so what only it has is seen.
     lead = active
@@ -364,10 +415,16 @@ export function makeTransport(host: TwinHost) {
       if (o && m && m.link && m.link[4] === SAME && m.runs) lead = other(active)
     }
     solo[lead] = { dir: 1, rate, shuttled, last: 0 }
-    phase = 'start'
-    since = performance.now()
+    waitForBoth(performance.now())
     settle(lead)
     wake()
+  }
+  const waitForBoth = (at: number) => {
+    phase = 'start'
+    since = at
+    asked = 0
+    left = 0
+    failed.old = failed.new = false
   }
 
   /** Both have their picture: off they go. */
@@ -376,10 +433,23 @@ export function makeTransport(host: TwinHost) {
     edging = null
     const L = cutOf(lead)
     const F = cutOf(other(lead))
-    if (!L) return halt()
-    const late = at - since > GIVE_UP_MS
-    if (!pump() && !late) return
-    if (!late && (!ready(L.video) || (F && !ready(F.video)))) return
+    const landedBoth = pump()
+    if (!L || !F || !landedBoth || !ready(L.video) || !ready(F.video)) {
+      if (at - since < RETRY_MS * (asked + 1)) return
+      if (asked < RETRIES) {
+        // Asked for again, where it is: that has the loader look afresh.
+        asked++
+        for (const w of ['old', 'new'] as const) {
+          const c = cutOf(w)
+          if (c && !ready(c.video)) c.video.currentTime = clamp(c, (want[w] ?? c.video.currentTime) + 2e-3)
+        }
+        return
+      }
+      const missing = { old: !has('old'), new: !has('new') }
+      halt()
+      Object.assign(failed, missing)
+      return
+    }
     if (covered[other(lead)] && ++landed <= DRAWN) return
     const { rate } = solo[lead]
     phase = 'run'
@@ -390,7 +460,7 @@ export function makeTransport(host: TwinHost) {
     tries = 0
     setRate(L.video, rate)
     const m = matchAt(lead, now(L))
-    if (F && m.link && m.runs) {
+    if (m.link && m.runs) {
       setRate(F.video, (rate * L.fps) / F.fps)
       follow = { is: 'with', link: m.link }
       if (covered[other(lead)]) uncover(other(lead))
@@ -418,6 +488,7 @@ export function makeTransport(host: TwinHost) {
     cover(w)
     edging = null
     F.video.pause()
+    if (!left) left = t
     follow = { is: 'jump', link, at: Math.min(Math.max(at, linkStart(link, w)), linkEnd(link, w) - 1), step: 'seek', since: t, drawn: false, learnt: false }
     F.video.currentTime = middle(F, Math.floor(follow.at))
   }
@@ -447,6 +518,14 @@ export function makeTransport(host: TwinHost) {
     hold(F, w, lastOf(l, w), l)
   }
 
+  const hang = (L: Cut, F: Cut | null, at: number) => {
+    const moving = follow.is !== 'with'
+    L.video.pause()
+    F?.video.pause()
+    waitForBoth(at)
+    if (moving) settle(lead)
+  }
+
   const run = (at: number, dt: number) => {
     const w = other(lead)
     const L = cutOf(lead)
@@ -457,14 +536,16 @@ export function makeTransport(host: TwinHost) {
     const { rate } = solo[lead]
     if (loading(lead, L.video, at) || (F && follow.is === 'with' && loading(w, F.video, at))) {
       // One is loading: both wait, and go on together.
-      L.video.pause()
-      F?.video.pause()
-      phase = 'start'
-      since = at
-      if (follow.is === 'jump') settle(lead)
+      return hang(L, F, at)
+    }
+    if (!F) {
+      // The other has no picture at all (its stream failed, or isn't there
+      // yet): the same, unless the leader was taken over playing.
+      if (!adopted) hang(L, F, at)
       return
     }
-    if (!F) return
+    // On its way for too long, with nothing to show: the leader waits.
+    if (left && !adopted && at - left > JOIN_MS && !ready(F.video) && matchAt(lead, now(L)).runs) return hang(L, F, at)
     const fL = now(L)
     const base = (rate * L.fps) / F.fps
     const near = follow.is === 'hold' ? null : follow.link
@@ -499,13 +580,13 @@ export function makeTransport(host: TwinHost) {
       // the still.
       const link = m.link && m.runs && m.link !== follow.spent ? m.link : nextLink(links, lead, Math.floor(fL))
       if (!link) {
-        if (covered[w] && !F.video.seeking && ++landed > DRAWN) uncover(w)
+        rested(F, w)
         return
       }
       const coming = linkStart(link, lead) - fL
       if (coming <= 0) return jump(F, w, link, target(link) + span(learn.seek + learn.start), at)
       if (coming < span(1.5)) return jump(F, w, link, linkStart(link, w), at)
-      if (covered[w] && !F.video.seeking && ++landed > DRAWN) uncover(w)
+      rested(F, w)
       return
     }
 
@@ -525,7 +606,9 @@ export function makeTransport(host: TwinHost) {
     if (j.step === 'ready') {
       if (!ready(F.video)) {
         // Still loading, and the leader has gone by: further on, then.
-        if (need > j.at + span(1)) jump(F, w, j.link, need + span(learn.seek + learn.start + 0.3), at)
+        // Further each time: chased a second at a time, a slow stream would
+        // never have a piece in before it's asked for another.
+        if (need > j.at + span(1)) jump(F, w, j.link, need + span(learn.seek + learn.start + Math.min(6, 0.5 * 2 ** missed++)), at)
         return
       }
       if (need + span(learn.start) < j.at) return
@@ -561,8 +644,18 @@ export function makeTransport(host: TwinHost) {
     if (follow !== j) return
     if (fL >= linkStart(j.link, lead) && (j.drawn || took > 500) && (Math.abs(off) < (trims() ? 0.6 : 0.6 + 0.45 * tries) * Math.max(1, rate) || took > 1500)) {
       uncover(w)
+      left = 0
+      missed = 0
+      adopted = false
       follow = { is: 'with', link: j.link }
     }
+  }
+
+  /** Holding, and drawn: its still can go. */
+  const rested = (F: Cut, w: Which) => {
+    if (!covered[w] || !ready(F.video) || ++landed <= DRAWN) return
+    uncover(w)
+    adopted = false
   }
 
   /** Nothing goes with the leader here: its last matching picture stays. */
@@ -573,6 +666,7 @@ export function makeTransport(host: TwinHost) {
     landed = 0
     edging = null
     tries = 0
+    left = 0
     follow = { is: 'hold', spent }
     // Even if the clock says it's there: the picture under the still can be
     // the one after.
@@ -660,11 +754,14 @@ export function makeTransport(host: TwinHost) {
       if (phase === 'start') startBoth(at)
       else if (phase === 'run') run(at, dt)
       else if (solo[lead].dir === -1) back(solo[lead], lead, at)
-      else {
+      else if (resting) {
+        if (++resting.n >= REST) restNow()
+      } else {
         const there = pump()
         for (const w of ['old', 'new'] as const) if (there && covered[w] && ++landed > DRAWN) uncover(w)
       }
     } else {
+      if (resting && ++resting.n >= REST) restNow()
       const there = pump()
       for (const w of ['old', 'new'] as const) {
         const v = host.cut(w)?.video
@@ -685,9 +782,16 @@ export function makeTransport(host: TwinHost) {
 
   // ── What's told ─────────────────────────────────────────────────────────
   const isPlaying = () => (ganged ? phase !== 'still' || solo[lead].dir !== 0 : solo[active].dir !== 0)
-  const shows = (): Record<Which, Match['what']> => {
-    const out: Record<Which, Match['what']> = { old: 'same', new: 'same' }
-    if (!ganged || !mapped) return out
+  const shows = (): Record<Which, Shows> => {
+    const out: Record<Which, Shows> = { old: 'same', new: 'same' }
+    if (!ganged) return out
+    for (const w of ['old', 'new'] as const) {
+      if (failed[w]) out[w] = 'failed'
+      else if (phase === 'start' && performance.now() - since > SAID_MS && !has(w)) out[w] = 'loading'
+      // Up on a still from somewhere else until it joins.
+      else if (phase === 'run' && w !== lead && (adopted || (left && performance.now() - left > SAID_MS && !has(w)))) out[w] = 'loading'
+    }
+    if (!mapped || out.old !== 'same' || out.new !== 'same') return out
     const by = isPlaying() ? lead : active
     const c = cutOf(by)
     const f = cutOf(other(by))
@@ -712,18 +816,27 @@ export function makeTransport(host: TwinHost) {
     if (!ganged) {
       const ran = solo[active].dir === 1
       haltOne(active)
-      if (ran) rest(active)
+      if (ran) restSoon(active)
     } else {
       const ran = phase === 'run'
       const was = phase !== 'still' || solo[lead].dir !== 0
       halt()
-      if (ran) rest(lead)
+      if (ran) restSoon(lead)
       else if (was) settle(lead)
     }
     wake()
     tell()
   }
+  const playOne = (w: Which, rate: number, shuttled: boolean) => {
+    const c = cutOf(w)
+    if (!c) return
+    solo[w] = { dir: 1, rate, shuttled, last: performance.now() }
+    setRate(c.video, rate)
+    go(c.video)
+    follows(w)
+  }
   const play = (rate = 1, shuttled = false) => {
+    restNow()
     if (ganged) {
       if (phase === 'run') {
         // Faster, as it goes.
@@ -737,15 +850,31 @@ export function makeTransport(host: TwinHost) {
         begin(rate, shuttled)
       }
     } else {
-      const c = cutOf(active)
-      if (!c) return
-      solo[active] = { dir: 1, rate, shuttled, last: performance.now() }
-      setRate(c.video, rate)
-      go(c.video)
-      follows(active)
+      playOne(active, rate, shuttled)
     }
     wake()
     tell()
+  }
+  /** `by` is playing: the other cut comes to it, and it isn't touched. */
+  const join = (by: Which, rate: number, shuttled: boolean) => {
+    const w = other(by)
+    lead = by
+    phase = 'run'
+    adopted = true
+    missed = 0
+    trim = 0
+    tries = 0
+    left = 0
+    slow = { old: 0, new: 0 }
+    calm = 0
+    turned = false
+    solo[by] = { dir: 1, rate, shuttled, last: 0 }
+    follow = { is: 'hold' }
+    follows(by)
+    const [L, F] = [cutOf(by), cutOf(w)]
+    const m = L && matchAt(by, now(L))
+    if (F && m && (!m.link || !m.runs)) want = { ...want, [w]: middle(F, m.frame) }
+    cover(w)
   }
   /** Which side a pair of places is led by. */
   const heard = (): Which => (!host.muted('new') ? 'new' : !host.muted('old') ? 'old' : 'new')
@@ -760,6 +889,7 @@ export function makeTransport(host: TwinHost) {
       play(s.dir === 1 && s.shuttled ? faster(s.rate) : 1, true)
     },
     back: () => {
+      restNow()
       const w = ganged ? (phase === 'still' && solo[lead].dir === 0 ? active : lead) : active
       const s = solo[w]
       const rate = s.dir === -1 ? faster(s.rate) : 1
@@ -776,6 +906,8 @@ export function makeTransport(host: TwinHost) {
     step: (frames: number) => {
       const w = active
       if (isPlaying()) pause()
+      restNow()
+      failed.old = failed.new = false
       const c = cutOf(w)
       if (!c) return
       refit()
@@ -788,15 +920,26 @@ export function makeTransport(host: TwinHost) {
       tell()
     },
     /** A cut's own bar, or its lane of the map: held, moved, let go. */
-    scrub: (w: Which, t: number) => {
-      if (resume === null) {
-        resume = ganged ? isPlaying() : solo[w].dir !== 0
-        refit()
-        if (ganged) halt()
-        else haltOne(w)
+    scrub: (w: Which, t: number, select = true) => {
+      restNow()
+      failed.old = failed.new = false
+      const back = (x: Which) => (solo[x].dir === 1 ? { rate: solo[x].rate, shuttled: solo[x].shuttled } : null)
+      resume ??= {}
+      if (ganged) {
+        if (resume.old === undefined && resume.new === undefined) {
+          resume[w] = back(lead)
+          refit()
+          halt()
+        }
+      } else if (resume[w] === undefined) {
+        // Each cut dragged goes back to what it was doing itself.
+        resume[w] = back(w)
+        haltOne(w)
       }
-      active = w
-      chosen = false
+      if (select) {
+        active = w
+        chosen = false
+      }
       const c = cutOf(w)
       if (!c) return
       // With no change map, a cut's own bar moves that cut alone.
@@ -808,12 +951,52 @@ export function makeTransport(host: TwinHost) {
     scrubEnd: () => {
       const on = resume
       resume = null
-      if (on) play()
+      if (!on) return
+      if (ganged) {
+        const was = on.old ?? on.new
+        if (was) play(was.rate, was.shuttled)
+      } else for (const w of ['old', 'new'] as const) if (on[w]) playOne(w, on[w]!.rate, on[w]!.shuttled)
+      wake()
+      tell()
+    },
+    /** Take over a picture that's already playing (handed over by another
+     *  player) as it is: nothing is done to it, not its place, speed, sound or
+     *  play state. It leads; the other cut joins it when it has its picture,
+     *  under a still, on the right frame, and until then it plays on alone.
+     *  False if it isn't playing: then it's only selected. Call it once the
+     *  element is in place (`host.cut`), and `setGang` first if it matters;
+     *  independent, only its own transport takes it. */
+    adopt: (w: Which): boolean => {
+      restNow()
+      resume = null
+      failed.old = failed.new = false
+      active = w
+      chosen = false
+      const L = cutOf(w)
+      if (!L || L.video.paused || L.video.ended) {
+        tell()
+        return false
+      }
+      const rate = L.video.playbackRate || 1
+      if (!ganged) {
+        solo[w] = { dir: 1, rate, shuttled: false, last: performance.now() }
+        follows(w)
+      } else {
+        const f = host.cut(other(w))?.video
+        if (f && !f.paused) f.pause()
+        refit()
+        join(w, rate, false)
+      }
+      wake()
+      tell()
+      return true
     },
     /** Each side to a place of its own, stopped: marks, I and O, a change
      *  picked. Ganged with `by`, only that side's place counts and the other
      *  goes with it. */
     put: (places: Partial<Record<Which, number>>, by: Which | null = null, alone = false) => {
+      restNow()
+      failed.old = failed.new = false
       if (ganged) halt()
       else for (const w of ['old', 'new'] as const) if (places[w] !== undefined) haltOne(w)
       resume = null
@@ -858,28 +1041,21 @@ export function makeTransport(host: TwinHost) {
     },
     setGang: (on: boolean) => {
       if (on === ganged) return
+      restNow()
+      resume = null
+      failed.old = failed.new = false
       if (on) {
         // The other cut comes to the selected one, which goes on as it is.
         const { dir, rate, shuttled } = solo[active]
         const w = other(active)
         const L = cutOf(active)
-        const F = cutOf(w)
         haltOne(w)
         ganged = true
         lead = active
         chosen = false
         refit()
-        if (dir === 1 && L && F) {
-          phase = 'run'
-          trim = 0
-          slow = { old: 0, new: 0 }
-          solo[lead] = { dir, rate, shuttled, last: 0 }
-          follow = { is: 'hold' }
-          follows(lead)
-          const m = matchAt(lead, now(L))
-          if (!m.link || !m.runs) want = { ...want, [w]: middle(F, m.frame) }
-          cover(w)
-        } else if (dir !== -1) settle(active)
+        if (dir === 1 && L) join(active, rate, shuttled)
+        else if (dir !== -1) settle(active)
       } else {
         const going = phase !== 'still'
         const { dir, rate, shuttled } = solo[lead]
