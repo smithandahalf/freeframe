@@ -80,6 +80,9 @@ export function carryPicture(tab: string, assetId: string) {
   let raf = 0
   let entered = false
   let oldFrames = 0
+  let duration = 0
+  let current = box
+  let previousEase = 0
   let enteredSlot = false
   let started = -1
   let ready = 0
@@ -159,13 +162,24 @@ export function carryPicture(tab: string, assetId: string) {
     if (started < 0) {
       // A wrapping list or resizing stage can keep moving for seconds.
       // Keep tracking its rect while moving rather than deferring the start.
-      if (motion && stable < 2 && now - firstLayout < 80) return
+      if (motion && stable < 1 && now - firstLayout < 40) return
+      // Short moves between similar trackers should feel nearly immediate.
+      const distance = Math.max(Math.abs(box.left-dest.left), Math.abs(box.top-dest.top),
+        Math.abs(box.width-dest.width), Math.abs(box.height-dest.height))
+      duration = !motion || distance < 2 ? 0 : Math.min(tab === 'changes' ? 225 : 190, 95 + distance * .18)
       started = now
       layer.dataset.pictureHandoff = 'moving'
     }
-    const t = motion ? Math.min(1,(now-started)/(tab === 'changes' ? 300 : 245)) : 1
-    const mix = (a: number,b: number) => a + (b-a) * (t*t*(3-2*t))
-    place(layer,new DOMRect(mix(box.left,dest.left),mix(box.top,dest.top),mix(box.width,dest.width),mix(box.height,dest.height)),live)
+    const t = duration ? Math.min(1, (now-started)/duration) : 1
+    const ease = t * (2 - t)
+    // Advance from the last drawn box so a late list reflow doesn't jump
+    // the picture by the full change in destination halfway through.
+    const step = ease >= 1 ? 1 : (ease - previousEase) / (1 - previousEase)
+    previousEase = ease
+    const mix = (a: number,b: number) => a + (b-a) * step
+    current = new DOMRect(mix(current.left,dest.left),mix(current.top,dest.top),
+      mix(current.width,dest.width),mix(current.height,dest.height))
+    place(layer,current,live)
     if (mask.isConnected) place(mask,dest,false)
     if (t < 1) return
     if (movedAt < 0) movedAt = now

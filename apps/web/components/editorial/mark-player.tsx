@@ -251,7 +251,40 @@ export const MarkPlayer = React.forwardRef<
     return { p, t: viewStart + p * viewLen }
   }
   const pct = (t: number) => (viewLen ? ((t - viewStart) / viewLen) * 100 : 0)
-  const inView = (a: number, b: number) => b >= viewStart && a <= viewStart + viewLen
+  // A clock or hover update should only move the playhead and tooltip.
+  // Use the latest committed handler even if the same rows survive a switch.
+  const pickRef = React.useRef(onPick)
+  React.useLayoutEffect(() => { pickRef.current = onPick }, [onPick])
+  const detailId = detail?.id
+  const inlineShot = !!(shotMode && stage)
+  const timelineButtons = React.useMemo(() => {
+    if (inlineShot) return null
+    const pct = (t: number) => (viewLen ? ((t - viewStart) / viewLen) * 100 : 0)
+    const inView = (a: number, b: number) => b >= viewStart && a <= viewStart + viewLen
+    return ranges.filter((r) => inView(r.t_in, r.t_out)).map((r) => (
+          <button
+            key={r.id}
+            type="button"
+            title={r.label}
+            aria-label={r.label}
+            data-selected={picked === r.id || undefined}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => pickRef.current(r.id)}
+            className={cn(
+              detailId === r.id ? 'pointer-events-none' : 'pointer-events-auto',
+              ticks
+                ? 'absolute inset-y-0.5 w-[2px] -translate-x-1/2'
+                : 'absolute inset-y-1 min-w-[3px] rounded-[1px]',
+              picked === r.id ? 'bg-amber-300' : ticks ? 'bg-amber-300/60 hover:bg-amber-300' : 'bg-amber-300/45 hover:bg-amber-300/70',
+            )}
+            style={ticks ? { left: `${pct(r.t_in)}%` } : { left: `${pct(r.t_in)}%`, width: `${Math.max(0.2, pct(r.t_out) - pct(r.t_in))}%` }}
+          >
+            {!ticks && pct(r.t_out) - pct(r.t_in) >= 6 && (
+              <span className="ff-range-label">{r.label}</span>
+            )}
+          </button>
+        ))
+  }, [inlineShot, ranges, picked, detailId, ticks, viewStart, viewLen])
   const btn = 'inline-flex h-8 items-center gap-1 rounded-md px-2 text-xs font-medium text-text-secondary hover:bg-white/10 hover:text-text-primary disabled:opacity-40'
   const selectedRange = detail ?? ranges.find(r => r.id === picked)
   const currentRange = selectedRange && selectedRange.t_in <= now && now < selectedRange.t_out
@@ -389,8 +422,8 @@ export const MarkPlayer = React.forwardRef<
         <div className="pointer-events-none absolute -inset-y-1 inset-x-0 overflow-hidden">
         {/* The picked cut's stretch (fork): with ticks, from its cut to the next. */}
         {ticks && (() => {
-          const r = ranges.find((x) => x.id === picked)
-          if (!r || r.t_out <= r.t_in || !inView(r.t_in, r.t_out)) return null
+          const r = selectedRange
+          if (!r || r.t_out <= r.t_in || r.t_out < viewStart || r.t_in > viewStart + viewLen) return null
           return (
             <div
               className="pointer-events-none absolute inset-y-1 bg-amber-300/30 ring-1 ring-inset ring-amber-300/60"
@@ -399,29 +432,7 @@ export const MarkPlayer = React.forwardRef<
           )
         })()}
         {/* The list's lines */}
-        {ranges.filter((r) => inView(r.t_in, r.t_out)).map((r) => (
-          <button
-            key={r.id}
-            type="button"
-            title={r.label}
-            aria-label={r.label}
-            data-selected={picked === r.id || undefined}
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={() => onPick(r.id)}
-            className={cn(
-              detail?.id === r.id ? 'pointer-events-none' : 'pointer-events-auto',
-              ticks
-                ? 'absolute inset-y-0.5 w-[2px] -translate-x-1/2'
-                : 'absolute inset-y-1 min-w-[3px] rounded-[1px]',
-              picked === r.id ? 'bg-amber-300' : ticks ? 'bg-amber-300/60 hover:bg-amber-300' : 'bg-amber-300/45 hover:bg-amber-300/70',
-            )}
-            style={ticks ? { left: `${pct(r.t_in)}%` } : { left: `${pct(r.t_in)}%`, width: `${Math.max(0.2, pct(r.t_out) - pct(r.t_in))}%` }}
-          >
-            {!ticks && pct(r.t_out) - pct(r.t_in) >= 6 && (
-              <span className="ff-range-label">{r.label}</span>
-            )}
-          </button>
-        ))}
+        {timelineButtons}
         {waveform && viewLen > 0 && (
           <div data-cue-wave="" className="pointer-events-none absolute inset-x-0 bottom-1 h-9 bg-black/35">
             {waveform(viewStart, viewLen)}

@@ -13,7 +13,6 @@ import * as React from 'react'
 import useSWR from 'swr'
 import { Check, ChevronDown, Loader2, Minus, Plus, ScanLine } from 'lucide-react'
 import { api } from '@/lib/api'
-import { cn } from '@/lib/utils'
 
 type SyncStatus = {
   state: 'idle' | 'queued' | 'checking' | 'done' | 'unsure' | 'failed'
@@ -91,17 +90,15 @@ export function PictureSync({
     <Popover.Root open={open} onOpenChange={value => { setOpen(value); if (!value) setAdjust(null) }}>
       <Popover.Trigger asChild>
         <button type="button" aria-label={'AAF picture sync · ' + detail} title={detail}
-          className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-border bg-bg-tertiary px-2 text-xs text-text-secondary hover:bg-bg-hover print:hidden">
-          <span className="text-[10px] font-semibold tracking-wide">AAF</span>
-      {busy ? (
-        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-      ) : !warning && offset === 0 ? (
-        <Check className="h-3.5 w-3.5 text-emerald-400" />
-      ) : (
-        <ScanLine className={cn('h-3.5 w-3.5', offset || warning ? 'text-amber-300' : '')} />
-      )}
-          {summary && <span>{summary}</span>}
-          <ChevronDown size={12} aria-hidden />
+          className="ff-aaf-trigger group inline-flex h-7 shrink-0 items-center gap-0.5 rounded text-xs text-text-secondary hover:text-text-primary print:hidden">
+          <span className="rounded bg-white/10 px-1 py-px text-[10px] font-semibold uppercase tracking-wide text-text-secondary group-hover:bg-white/15 group-data-[state=open]:bg-white/15">AAF</span>
+          <span className="inline-flex w-3 items-center justify-center" aria-hidden>
+            {busy ? <Loader2 size={12} className="animate-spin" /> :
+              !warning && offset === 0 ? <Check size={12} className="text-emerald-400" /> :
+              <ScanLine size={12} className={offset || warning ? 'text-amber-300' : ''} />}
+          </span>
+          {summary && !busy && (warning || !unknown) && <span className="font-mono text-[11px] tabular-nums">{summary}</span>}
+          <ChevronDown size={10} aria-hidden className="text-text-tertiary group-hover:text-text-primary" />
         </button>
       </Popover.Trigger>
       <Popover.Portal>

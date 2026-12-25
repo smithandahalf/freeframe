@@ -117,16 +117,18 @@ export function ToolTabs({ projectId, assetId, review, info, toggleInfo }: { pro
   }, [here])
   const router = useRouter()
   const warmTimer = React.useRef<number | undefined>(undefined)
-  const lastWarm = React.useRef({ href: '', at: 0 })
+  const warmed = React.useRef(new Map<string, number>())
   const cancelWarm = React.useCallback(() => window.clearTimeout(warmTimer.current), [])
   React.useEffect(() => cancelWarm, [cancelWarm, here])
   const warm = (href: string) => {
     cancelWarm()
     warmTimer.current = window.setTimeout(() => {
-      if (lastWarm.current.href === href && performance.now() - lastWarm.current.at < 15000) return
-      lastWarm.current = { href, at: performance.now() }
+      const now = performance.now()
+      for (const [url, at] of warmed.current) if (now - at >= 15000) warmed.current.delete(url)
+      if (warmed.current.has(href)) return
+      warmed.current.set(href, now)
       router.prefetch(href)
-    }, 100)
+    }, 55)
   }
   const split = ['sync', 'opticals', 'transcript'].includes(here)
   const [hidden, setHidden] = useWorkspacePref<boolean>(here + ':hide-list', false)
