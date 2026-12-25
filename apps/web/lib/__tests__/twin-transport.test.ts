@@ -39,6 +39,8 @@ class Film {
   /** ms from play() to moving, and to seek. */
   lag = 250
   hop = 120
+  /** ...and up to so much more, unevenly. */
+  uneven = 0
   private t = 0
   private at = 0
   private from = 0
@@ -72,7 +74,7 @@ class Film {
     this.ended = false
     this.moving = true
     this.seeks++
-    this.land = performance.now() + this.hop
+    this.land = performance.now() + this.hop + (this.uneven ? (this.seeks * 37) % this.uneven : 0)
     this.from = this.paused ? this.land : this.go(this.land + this.lag)
   }
   play() {
@@ -583,6 +585,19 @@ describe("Safari's engine: what a leader is timed by belongs to that leader, the
     return Infinity
   }
   const IDENTICAL = [same(0, 1440, 0)]
+
+  it('seeks that take unevenly long: still right the first time it starts', () => {
+    for (const uneven of [40, 90, 140]) {
+      beats.clear()
+      const links = Array.from({ length: 12 }, (_, i) => same(i * 100, i * 100 + 100, i * 100 + 8 * i))
+      const w = safari(links)
+      w.film.old.uneven = uneven
+      w.t.play()
+      expect(w.watch(48000).wrong).toEqual([])
+      // Eleven changed cuts and the start, and what it had to learn first.
+      expect(w.film.old.plays <= 15).toBe(true)
+    }
+  })
 
   it('back in Gang further back than it was left: joined at once, not when the leader gets to where it had been', () => {
     for (const by of ['new', 'old'] as const) {
