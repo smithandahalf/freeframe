@@ -84,7 +84,7 @@ function GapCountdown({ start, end }: { start: number; end: number }) {
       if (state.playheadTime !== previous.playheadTime) draw(state.playheadTime)
     })
   }, [start, end])
-  return <span ref={rule} data-gap-countdown="" className="h-[2px] origin-right flex-1 bg-accent/80 motion-reduce:!transform-none" />
+  return <span ref={rule} data-gap-countdown="" className="h-[2px] origin-right flex-1 bg-current motion-reduce:!transform-none" />
 }
 
 export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keyboard = false }: TranscriptPanelProps) {

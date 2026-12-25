@@ -389,17 +389,30 @@ test('Transcript opens on both sides of a silent gap without seeking', async ({ 
   await serveApi(page, w)
   await page.goto((process.env.WORKSPACE_PREFIX ?? '') + review('?version=v3'))
   const media = page.locator('[data-review-media] video')
+  const expectCountdown = async () => {
+    const line = page.locator('[data-seg="1000"] [data-gap-countdown]')
+    await expect(line).toBeInViewport()
+    await expect.poll(() => line.evaluate(el => {
+      const dot = el.nextElementSibling
+      if (!dot) return false
+      const rect = el.getBoundingClientRect()
+      const color = getComputedStyle(el).backgroundColor
+      return color === getComputedStyle(dot).backgroundColor &&
+        color !== 'rgba(0, 0, 0, 0)' && color !== 'transparent' &&
+        rect.width > 20 && rect.height >= 1.9
+    })).toBe(true)
+  }
   await page.waitForFunction(() => (document.querySelector<HTMLVideoElement>('[data-review-media] video')?.readyState ?? 0) >= 2)
   await media.evaluate((v: HTMLVideoElement) => { v.pause(); v.currentTime = 4.5 })
   await expect.poll(() => media.evaluate((v: HTMLVideoElement) => !v.seeking && v.currentTime > 4.4)).toBe(true)
   const toggle = page.getByTitle('Toggle sidebar', {exact:true})
   if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click()
   await page.locator('button[aria-pressed]').filter({hasText:/^Transcript$/}).first().click()
-  await expect(page.locator('[data-seg="1000"] [data-gap-position]')).toBeInViewport()
+  await expectCountdown()
   await expect(page.locator('[data-seg][data-selected]')).toHaveCount(0)
   await page.locator('button[data-tab="transcript"]').click()
   await expect(page.locator('[data-dialogue-gap]')).toHaveText('Next line in 2s')
-  await expect(page.locator('[data-seg="1000"] [data-gap-position]')).toBeInViewport()
+  await expectCountdown()
   for (const i of [999,1000]) await expect(page.locator('[data-seg="' + i + '"]')).toBeInViewport()
   const video = page.locator('[data-workspace-slot] [data-stage] video')
   await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.paused && Math.abs(v.currentTime - 4.5) < 0.05)).toBe(true)
