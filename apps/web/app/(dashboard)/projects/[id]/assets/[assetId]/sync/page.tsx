@@ -9,10 +9,11 @@
  * picture cuts there; the quick look (⤢) shows the frames either side and
  * nudges the sync a frame either way for every tracker.
  */
+import { entryTime, useEntryCenter } from '@/hooks/use-entry-center'
 import { clockNote, recordClock as placeCut } from '@/lib/record-clock'
 import { WorkspaceLoading } from '@/components/editorial/workspace-loading'
 import { CutPicker, OlderCutBanner } from '@/components/editorial/cut-history'
-import { followingPlayhead } from '@/lib/playhead'
+import { followingPlayhead, playheadKey } from '@/lib/playhead'
 import { BackToPlayhead } from '@/components/editorial/back-to-playhead'
 import { revealIn, useHandsOn } from '@/lib/scroll-follow'
 import { InfoTip } from '@/components/ui/info-tip'
@@ -119,6 +120,19 @@ function CutListView({ projectId, assetId }: { projectId: string; assetId: strin
     () => (imp ? cuts.map((c) => frameToSeconds(c + offset, imp, sourceBase)) : []),
     [cuts, imp, sourceBase, offset],
   )
+  const entryKey = playheadKey(mediaAsset, mediaVersion)
+  useEntryCenter(listRef, entryKey, list => {
+    const t = entryTime(entryKey, playerRef.current?.video())
+    if (t === null || !cutSeconds.length || handsOn()) return null
+    const i = Math.max(0, atFrame(cutSeconds, t + 1e-4))
+    // Include the following page if the target is near a pagination seam.
+    const needed = Math.min(cutSeconds.length, i + 25)
+    if (needed > shown) {
+      setShown(Math.ceil(needed / PAGE) * PAGE)
+      return null
+    }
+    return list.querySelector('[data-cut-row="' + i + '"]')
+  })
   // Dissolves and fades on the picture, in seconds of the video (fork).
   const fx = React.useMemo<TimelineFx | undefined>(() => {
     const pf = imp?.picture_fx

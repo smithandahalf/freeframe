@@ -5,6 +5,7 @@
  * one, event by event, with the VFX shots and music cues each change touches.
  * Stacked tracks are flattened to the topmost clip, as the picture plays.
  */
+import { nearestSpan, useEntryCenter } from '@/hooks/use-entry-center'
 import { InfoTip } from '@/components/ui/info-tip'
 import { ShareAsLink } from '@/components/editorial/share-as-link'
 import * as React from 'react'
@@ -104,6 +105,17 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
     old: shown.map(c => c.old?.rec_in ?? c.at - (c.shift || 0)),
     new: shown.map(c => c.new?.rec_in ?? c.at),
   }), [shown])
+  // Changes are displayed in the later cut's record clock. A deletion
+  // has a location there even when it has no duration on that side.
+  const entryKey = data?.to ? playheadKey(data.to.asset_id, data.to.version_id) : null
+  useEntryCenter(layout.list, entryKey && key, list => {
+    if (!data?.to || playingAt !== null) return null
+    const t = rememberedSeconds(entryKey)
+    const to = side(data.to)
+    const at = t === null ? heads.get().new : to.startFrame - to.frameOffset + Math.floor(t * to.fps + 1e-6)
+    const i = nearestSpan(shown, at, c => [c.new?.rec_in ?? c.at, c.new?.rec_out ?? c.at])
+    return i < 0 ? null : list.querySelector('[data-change-row="' + numberOf(shown[i]) + '"]')
+  })
   // ↑/↓ from change to change, as in the sync checker (fork); it lands paused
   // on the change, ready to step or play.
   const moveRef = React.useRef<(by: number) => void>(() => {})

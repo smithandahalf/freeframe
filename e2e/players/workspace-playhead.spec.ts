@@ -381,8 +381,14 @@ test('Transcript opens on both sides of a silent gap without seeking', async ({ 
   await page.waitForFunction(() => (document.querySelector<HTMLVideoElement>('[data-review-media] video')?.readyState ?? 0) >= 2)
   await media.evaluate((v: HTMLVideoElement) => { v.pause(); v.currentTime = 4.5 })
   await expect.poll(() => media.evaluate((v: HTMLVideoElement) => !v.seeking && v.currentTime > 4.4)).toBe(true)
+  const toggle = page.getByTitle('Toggle sidebar', {exact:true})
+  if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click()
+  await page.locator('button[aria-pressed]').filter({hasText:/^Transcript$/}).first().click()
+  await expect(page.locator('[data-seg="1000"] [data-gap-position]')).toBeInViewport()
+  await expect(page.locator('[data-seg][data-selected]')).toHaveCount(0)
   await page.locator('button[data-tab="transcript"]').click()
   await expect(page.locator('[data-dialogue-gap]')).toHaveText('Next line in 2s')
+  await expect(page.locator('[data-seg="1000"] [data-gap-position]')).toBeInViewport()
   for (const i of [999,1000]) await expect(page.locator('[data-seg="' + i + '"]')).toBeInViewport()
   const video = page.locator('[data-workspace-slot] [data-stage] video')
   await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.paused && Math.abs(v.currentTime - 4.5) < 0.05)).toBe(true)
@@ -711,4 +717,57 @@ test('Focus expands the existing picture and restores the tool’s own layout', 
   await expect(toggle).toHaveAttribute('aria-expanded','false')
   await toggle.click()
   await expect(list).toBeVisible()
+})
+
+test('Review side panels and trackers center the nearest interval without seeking', async ({page}) => {
+  await page.setViewportSize({width:1440,height:900})
+  const w = makeWorld()
+  const sheet = w.sheet, vfx = w.vfx
+  // 180.5 is in a gap, closer to the end of 59 (179) than the next In (183).
+  const bounds = (i: number, base: number) => {
+    const start = base + 3 * i + (i >= 60 ? 3 : 0)
+    return { record_in:start, record_out:start + 2 }
+  }
+  w.sheet = (...args) => {
+    const data = sheet(...args)
+    return {...data,cues:Array.from({length:90},(_,i) => ({
+      ...data.cues[0],id:'cue'+i, cue_number:String(i), ...bounds(i,data.import.start_frame),
+    }))}
+  }
+  w.vfx = (...args) => {
+    const data = vfx(...args)
+    return {...data,shots:Array.from({length:90},(_,i) => ({
+      ...data.shots[0],key:'shot'+i,shot_id:'shot'+i,...bounds(i,data.import.start_frame),
+    }))}
+  }
+  await serveApi(page,w)
+  await page.goto((process.env.WORKSPACE_PREFIX ?? '') + review('?version=v3'))
+  const toggle = page.getByTitle('Toggle sidebar',{exact:true})
+  if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click()
+  const video = page.locator('[data-review-media] video')
+  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThan(1)
+  const at = 180.5 * 1001 / 24000
+  await video.evaluate((v:HTMLVideoElement,t) => {v.pause();v.currentTime=t},at)
+  await expect.poll(() => video.evaluate((v:HTMLVideoElement) => !v.seeking)).toBe(true)
+  const centered = async (selector:string) => {
+    const row = page.locator(selector)
+    await expect(row).toBeInViewport()
+    await expect.poll(() => row.evaluate(el => {
+      const list = el.closest('.ff-dock-room')!
+      const box = list.getBoundingClientRect(), r = el.getBoundingClientRect()
+      const h = list.querySelector('thead')?.getBoundingClientRect().height ?? 0
+      return Math.abs((r.top+r.bottom-box.top-box.bottom-h)/2)
+    })).toBeLessThan(5)
+  }
+  for (const [label,id] of [['Cues','cue59'],['VFX','shot59']]) {
+    await page.locator('button[aria-pressed]').filter({hasText:new RegExp("^"+label+"$")}).first().click()
+    await centered('[data-nav-key="'+id+'"]')
+    expect(await video.evaluate((v:HTMLVideoElement) => v.currentTime)).toBeCloseTo(at,2)
+  }
+  await page.locator('button[data-tab="vfx"]').click()
+  await centered('[data-shot-row="59"]')
+  await page.locator('a[data-tab="cue-sheet"]').click()
+  await centered('[data-cue-row="59"]')
+  const player = page.locator('[data-workspace-slot] [data-stage] video')
+  await expect.poll(() => player.evaluate((v:HTMLVideoElement,t) => v.paused && Math.abs(v.currentTime - t) < .05,at)).toBe(true)
 })

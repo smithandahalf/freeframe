@@ -9,6 +9,7 @@
  * double-click to zoom the timeline to it and play it; the quick look (⤢)
  * plays it with handles.
  */
+import { entryTime, nearestSpan, useEntryCenter } from '@/hooks/use-entry-center'
 import { clockNote, recordClock as placeCut } from '@/lib/record-clock'
 import { CutTimeline, type TimelineFx } from '@/components/editorial/cut-timeline'
 import { byRecord, KIND_COLOR, opticalName, opticalSrc, vfxRowsOf } from '@/lib/opticals'
@@ -41,7 +42,7 @@ import { FALLBACK_FPS } from '@/lib/frame-rate'
 import { shotSeconds, useSourceBase, useVfx, type VfxList } from '@/lib/vfx'
 import { originOf, type ZoomOrigin } from '@/lib/zoom-origin'
 import { BackToPlayhead } from '@/components/editorial/back-to-playhead'
-import { activeRows, followingPlayhead } from '@/lib/playhead'
+import { activeRows, followingPlayhead, playheadKey } from '@/lib/playhead'
 import { revealIn, useHandsOn } from '@/lib/scroll-follow'
 import { cn } from '@/lib/utils'
 
@@ -126,6 +127,13 @@ export function OpticalsView({ projectId, assetId }: { projectId: string; assetI
   // brought into view, without picking one or moving the playhead.
   const [live, setLive] = React.useState<number[]>([])
   const handsOn = useHandsOn(listRef)
+  const entryKey = playheadKey(mediaAsset, mediaVersion)
+  useEntryCenter(listRef, entryKey, list => {
+    const t = entryTime(entryKey, playerRef.current?.video())
+    if (t === null || handsOn()) return null
+    const i = nearestSpan(rows, recAt(t), r => [r.in,r.out])
+    return list.querySelector('[data-optical-row="' + i + '"]')
+  })
   const followLive = (t: number) => {
     const frame = recAt(t)
     const next = activeRows(rows, frame)

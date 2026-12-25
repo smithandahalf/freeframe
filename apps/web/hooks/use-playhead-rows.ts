@@ -8,6 +8,7 @@
  * of view, and nobody has a hand on the list.
  */
 import * as React from 'react'
+import { entryTime, nearestSpan, useEntryCenter } from '@/hooks/use-entry-center'
 import { activeRows, followingPlayhead, useRememberedSeconds } from '@/lib/playhead'
 import { atFrame } from '@/lib/shot-info'
 import { revealIn, useHandsOn } from '@/lib/scroll-follow'
@@ -19,6 +20,7 @@ export function usePlayheadRows({
   listRef,
   rowSelector,
   monitor,
+  focusId,
 }: {
   /** The film's key (lib/playhead), or null: nothing to follow. */
   playKey: string | null
@@ -28,6 +30,7 @@ export function usePlayheadRows({
   /** Where a time in the video falls, in the rows' units; null: can't tell. */
   frameAt: (seconds: number) => number | null
   listRef: React.RefObject<HTMLElement | null>
+  focusId?: string | null
   monitor?: React.RefObject<{ video: () => HTMLVideoElement | null } | null>
   rowSelector: (index: number) => string
 }): { live: number[]; at: number | null; selector: string | null; first: number | null } {
@@ -69,10 +72,20 @@ export function usePlayheadRows({
     live.reduce((last, i) => rows[i].in > rows[last].in ? i : last)
   const selector = first === null ? null : rowSelector(first)
   const handsOn = useHandsOn(listRef)
+  useEntryCenter(listRef, playKey, list => {
+    if (handsOn()) return null
+    if (focusId) return list.querySelector('[data-collab-row="' + CSS.escape(focusId) + '"]')
+    const time = entryTime(playKey, monitor?.current?.video())
+    const i = nearestSpan(rows, time === null ? at : frameAt(time), r => [r.in,r.out])
+    return i < 0 ? null : list.querySelector(rowSelector(i))
+  })
+  const previousFocus = React.useRef<string | null>(null)
   React.useEffect(() => {
-    if (!selector || !followingPlayhead() || handsOn()) return
+    const enteringLink = focusId && previousFocus.current !== focusId
+    previousFocus.current = focusId ?? null
+    if (!selector || enteringLink || !followingPlayhead() || handsOn()) return
     const id = requestAnimationFrame(() => revealIn(listRef.current, listRef.current?.querySelector(selector)))
     return () => cancelAnimationFrame(id)
-  }, [selector, listRef, handsOn])
+  }, [selector, listRef, handsOn, focusId])
   return { live, at, selector, first }
 }

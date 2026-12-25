@@ -298,13 +298,14 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
   // overlapping one, marked and kept in view; picking a row moves it there.
   const playListRef = React.useRef<HTMLDivElement>(null)
   const monitor = React.useRef<MarkPlayerHandle>(null)
-  useRowFocus(mediaVersion, playListRef, shots.map(s => s.key), setPicked)
+  const entryFocus = useRowFocus(mediaVersion, playListRef, shots.map(s => s.key), setPicked)
   const playKey = playheadKey(mediaAsset, mediaVersion)
   const playOffset = imp?.frame_offset ?? 0
   const playRows = shots.map((r) => ({ in: r.record_in, out: r.record_out }))
   const { live: playLive, first: liveIndex, selector: playSelector } = usePlayheadRows({
     playKey,
     rows: playRows,
+    focusId: entryFocus,
     monitor,
     frameAt: (t) => (imp ? recordFrameAt(t, imp, sourceBase, playOffset) : null),
     listRef: playListRef,

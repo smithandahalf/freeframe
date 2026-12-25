@@ -9,6 +9,7 @@
 import * as React from 'react'
 import Link from 'next/link'
 import useSWR from 'swr'
+import { nearestSpan, useEntryCenter } from '@/hooks/use-entry-center'
 import { AlertTriangle, ExternalLink, Music } from 'lucide-react'
 import { api } from '@/lib/api'
 import { usePanelCut } from '@/lib/panel-cut'
@@ -70,6 +71,11 @@ export function CuePanel({
       })
   }, [sheet, imp, tcBase, frame])
   const { mark, selected } = usePanelNav({ items: navItems, frame, listRef })
+  useEntryCenter(listRef, versionId, list => {
+    const i = nearestSpan(navItems, useReviewStore.getState().playheadTime, row => [row.start, row.end])
+    const key = selected ?? navItems[i]?.key
+    return key ? list.querySelector('[data-nav-key="' + CSS.escape(key) + '"]') : null
+  })
 
   if ((isLoading && !liveSheet) || which.mode === 'loading' || (olderId && !olderSheet)) {
     return <p className="px-4 py-6 text-sm text-text-tertiary">Loading…</p>

@@ -22,3 +22,23 @@ export function edgeTime(start: number, end: number, fps: number, last: boolean)
   const first = Math.round(start * fps)
   return ((last ? Math.max(first, Math.round(end * fps) - 1) : first) + 0.5) / fps
 }
+
+// Index in displayed order. Overlaps favor the most recent In. In a gap
+// compare the preceding Out and upcoming In, with ties going forward.
+export function nearestSpan<T>(rows: readonly T[], at: number | null, bounds: (row: T) => [number,number]): number {
+  if (at === null || !Number.isFinite(at)) return -1
+  let best = -1, distance = Infinity, latest = -Infinity, active = false
+  for (let i = 0; i < rows.length; i++) {
+    const [start,end] = bounds(rows[i])
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) continue
+    const inside = start <= at && at < end
+    const delta = Math.max(start - at, at - end, 0)
+    if (inside !== active ? inside : delta < distance || (delta === distance && start > latest)) {
+      best = i
+      distance = delta
+      active = inside
+      latest = start
+    }
+  }
+  return best
+}

@@ -17,6 +17,7 @@ import * as ContextMenu from '@radix-ui/react-context-menu'
 import {
   ChevronDown, ChevronRight, Download, GripVertical, Loader2, MoreHorizontal, Play, Plus, Sparkles, Square, X,
 } from 'lucide-react'
+import { entryTime, nearestSpan, useEntryCenter } from '@/hooks/use-entry-center'
 import { api, ApiError } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { VfxThumb } from '@/components/editorial/vfx-thumb'
@@ -24,7 +25,7 @@ import { useToolKeys } from '@/hooks/use-tool-keys'
 import { adjacentRow, edgeTime } from '@/lib/tracker-navigation'
 import { StageGrip, useStageHeight } from '@/lib/stage-height'
 import { BackToPlayhead } from '@/components/editorial/back-to-playhead'
-import { followingPlayhead } from '@/lib/playhead'
+import { followingPlayhead, playheadKey } from '@/lib/playhead'
 import { revealIn, useHandsOn } from '@/lib/scroll-follow'
 import { WorkspacePlayer as MarkPlayer } from '@/components/editorial/workspace-player'
 import { type MarkPlayerHandle } from '@/components/editorial/mark-player'
@@ -314,6 +315,12 @@ export function ContinuitySheet({
   const [liveScene, setLiveScene] = React.useState<string | null>(null)
   const sceneListRef = React.useRef<HTMLDivElement>(null)
   const sceneHandsOn = useHandsOn(sceneListRef)
+  const entryKey = playheadKey(assetId, sheet?.version_id)
+  useEntryCenter(sceneListRef, entryKey, list => {
+    if (sceneHandsOn()) return null
+    const i = nearestSpan(rows, entryTime(entryKey, playerRef.current?.video()), row => [row.start,row.end])
+    return i < 0 ? null : list.querySelector('#crow-' + CSS.escape(rows[i].id))
+  })
   // The scene at the playhead (fork): marked, kept in view while following.
   const followScene = (t: number) => {
     const here = byTime(rows).find((r) => r.start <= t + 1e-4 && t < r.end)?.id ?? null

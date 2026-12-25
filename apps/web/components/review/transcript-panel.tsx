@@ -1,5 +1,6 @@
 'use client'
 
+import { useEntryCenter } from '@/hooks/use-entry-center'
 import { createPortal } from 'react-dom'
 import { TranscriptRows } from './transcript-rows'
 import { BackToPlayhead } from '@/components/editorial/back-to-playhead'
@@ -205,7 +206,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keybo
   // During silence locate the gap in the visible dialogue without
   // manufacturing a speaking line or moving the picture.
   const gap = useReviewStore(s => {
-    if (!keyboard || query || active >= 0 || !shown.length) return -1
+    if (query || active >= 0 || !shown.length) return -1
     let lo = 0, hi = shown.length
     while (lo < hi) {
       const mid = (lo + hi) >>> 1
@@ -259,7 +260,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keybo
   // Keep intentional ranges and Select-mode picks independent of playback.
   const single = keyboard && !multi && anchor !== null ? segments[anchor] : undefined
   const insidePick = useReviewStore(s => !!single && single.start <= s.playheadTime && s.playheadTime < single.end)
-  const litOne = keyboard ? (insidePick ? anchor : active) : picked !== null ? Number(picked) : null
+  const litOne = gap >= 0 ? null : keyboard ? (insidePick ? anchor : active) : picked !== null ? Number(picked) : null
   React.useLayoutEffect(() => {
     if (!keyboard || multi || insidePick || anchor === null) return
     setAnchor(null)
@@ -313,6 +314,12 @@ export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keybo
   const handsOn = useHandsOn(listRef)
   // Follow Playhead (fork), the switch at the foot of every following list.
   const [following] = useFollowPlayhead()
+  const gapRow = gap < 0 ? undefined : (afterGap ?? beforeGap)
+  useEntryCenter(listRef, versionId, list => {
+    if (query || !following || handsOn()) return null
+    if (gapRow !== undefined) return list.querySelector<HTMLElement>('[data-gap-position]')
+    return list.querySelector('[data-seg="' + followLine + '"]')
+  })
   React.useLayoutEffect(() => {
     if (query || followLine < 0 || handsOn() || !following) return
     const list = listRef.current
@@ -325,7 +332,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keybo
     const far = bounds.height > 0 && (line.top > bounds.bottom + bounds.height / 2 ||
       line.bottom < bounds.top - bounds.height / 2)
     if (!far && gap < 0) {
-      revealIn(list, row, { smooth: true })
+      revealIn(list, row, { smooth: !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches })
       return
     }
 
@@ -961,6 +968,16 @@ export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keybo
               seekTo(s.start, false, true)
             }}
           >
+            {gapRow === s.i && (
+              <span data-gap-position={afterGap === undefined ? 'after' : 'before'}
+                role="img" aria-label={afterGap === undefined ? 'Playhead after the last line' :
+                  beforeGap === undefined ? 'Playhead before the first line' : 'Playhead between lines'}
+                className={cn('pointer-events-none absolute inset-x-1 z-10 flex h-2 items-center',
+                  afterGap === undefined ? 'bottom-0' : 'top-0')}>
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />
+                <span className="h-px flex-1 bg-accent/80" />
+              </span>
+            )}
             {editable && (swiped === s.i || dragX?.i === s.i) && (
               <button
                 type="button"

@@ -87,3 +87,28 @@ it('releases a single edit target in a gap and follows speech without moving an 
   at(0.5)
   expect(lit()).toEqual(['4'])
 })
+
+it.each([true, false])('keeps a gap marker separate from a selection (workspace %s)', keyboard => {
+  const fallback = {
+    '/assets/film/versions/v1/transcript': { status:'ready', segments:segments.slice(1,4), speakers, enabled:true },
+  }
+  const { container } = render(
+    <SWRConfig value={{ provider: () => new Map(), fallback, revalidateOnMount: false }}>
+      <TranscriptPanel assetId="film" versionId="v1" canRequest keyboard={keyboard} />
+    </SWRConfig>,
+  )
+  const at = (t: number) => act(() => useReviewStore.getState().setPlayheadTime(t))
+  const marker = () => container.querySelector('[data-gap-position]')
+  at(1)
+  expect(marker()?.closest('[data-seg]')).toHaveAttribute('data-seg','0')
+  at(3.5)
+  expect(marker()).toBeNull()
+  at(5.5)
+  expect(marker()?.closest('[data-seg]')).toHaveAttribute('data-seg','1')
+  expect(container.querySelector('[data-seg][data-selected]')).toBeNull()
+  at(6)
+  expect(marker()).toBeNull()
+  at(12)
+  expect(marker()).toHaveAttribute('data-gap-position','after')
+  expect(useReviewStore.getState().seekTarget).toBeNull()
+})

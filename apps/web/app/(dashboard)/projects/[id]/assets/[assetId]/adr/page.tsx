@@ -5,6 +5,7 @@
  * the bar), add it, then fill in who says it and why. Rows pick, highlight
  * and preview like the other trackers (click, ↑/↓, Space).
  */
+import { entryTime, nearestSpan, useEntryCenter } from '@/hooks/use-entry-center'
 import { InfoTip } from '@/components/ui/info-tip'
 import { ShareAsLink } from '@/components/editorial/share-as-link'
 import * as React from 'react'
@@ -32,7 +33,7 @@ import { useSearchParams } from 'next/navigation'
 import { StageGrip, useStageHeight } from '@/lib/stage-height'
 import { WorkspacePlayer as MarkPlayer } from '@/components/editorial/workspace-player'
 import { type MarkPlayerHandle, type Marks } from '@/components/editorial/mark-player'
-import { followingPlayhead } from '@/lib/playhead'
+import { followingPlayhead, playheadKey } from '@/lib/playhead'
 import { revealIn, useHandsOn } from '@/lib/scroll-follow'
 import { adjacentRow, edgeTime } from '@/lib/tracker-navigation'
 import { useToolKeys } from '@/hooks/use-tool-keys'
@@ -131,6 +132,12 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
   }
   const lineList = React.useRef<HTMLDivElement>(null)
   const handsOn = useHandsOn(lineList)
+  const entryKey = playheadKey(assetId, versionId)
+  useEntryCenter(lineList, entryKey, el => {
+    if (handsOn() || el.contains(document.activeElement)) return null
+    const i = nearestSpan(lines, entryTime(entryKey, player.current?.video()), line => [line.t_in,line.t_out])
+    return i < 0 ? null : el.querySelector('[data-adr-row="' + CSS.escape(lines[i].id) + '"]')
+  })
   // Reveal within the list only. Never displace the player or fight an edit.
   const [liveLines, setLiveLines] = React.useState<string>('')
   const followLines = (t: number) => {

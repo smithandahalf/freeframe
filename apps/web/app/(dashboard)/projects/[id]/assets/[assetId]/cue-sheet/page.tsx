@@ -207,13 +207,14 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
   // overlapping one, marked and kept in view; picking a row moves it there.
   const playListRef = React.useRef<HTMLDivElement>(null)
   const monitor = React.useRef<MarkPlayerHandle>(null)
-  useRowFocus(mediaVersion, playListRef, cues.map(c => c.id), setPicked)
+  const entryFocus = useRowFocus(mediaVersion, playListRef, cues.map(c => c.id), setPicked)
   const playKey = playheadKey(mediaAsset, mediaVersion)
   const playOffset = imp?.frame_offset ?? 0
   const playRows = cues.map((r) => ({ in: r.record_in, out: r.record_out }))
   const { live: playLive, first: liveIndex, at: playAt, selector: playSelector } = usePlayheadRows({
     playKey,
     rows: playRows,
+    focusId: entryFocus,
     monitor,
     frameAt: (t) => (imp ? recordFrameAt(t, imp, sourceBase, playOffset) : null),
     listRef: playListRef,
