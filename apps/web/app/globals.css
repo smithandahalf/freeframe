@@ -930,3 +930,58 @@ input[data-timeline-zoom]:focus-visible { background-color: var(--bg-hover); bor
   .ff-shot-zoom { flex-wrap: wrap; }
   .ff-shot-controls .ff-shot-duration > span:last-child { display: none; }
 }
+
+/* Workspace focus changes geometry only. Keep the same video and transport. */
+@media screen {
+  [data-ff-focus] {
+    position: fixed !important;
+    top: var(--focus-top) !important;
+    left: var(--focus-left) !important;
+    width: var(--focus-width) !important;
+    bottom: 0 !important;
+    z-index: 38;
+    background: var(--bg-primary, #101116);
+    border-radius: 0 !important;
+    margin: 0 !important;
+    max-height: none !important;
+    overscroll-behavior: contain;
+  }
+  .ff-edit-player[data-ff-focus] {
+    display: flex !important;
+    flex-direction: column;
+    align-items: stretch !important;
+    padding: 0 12px 6px !important;
+    overflow: auto;
+  }
+  .ff-edit-player[data-ff-focus] > [data-stage] {
+    flex: 1 1 0 !important;
+    aspect-ratio: auto;
+    min-height: 110px;
+    max-height: none !important;
+    height: auto !important;
+    align-self: stretch !important;
+  }
+  .ff-edit-player[data-ff-focus] > [data-stage] video { position:absolute; inset:0; }
+  .ff-edit-player[data-ff-focus] > :not([data-stage]) { flex: none; }
+  .ff-change-monitors[data-ff-focus] { overflow: auto; display: grid; align-items: center; }
+  .ff-change-monitors[data-ff-focus] [data-twin] {
+    height: min(28vw, 60dvh);
+    max-height: none;
+  }
+  .ff-changes-list { overscroll-behavior: contain; scrollbar-gutter: stable; }
+  .ff-changes-list :is(td, th) { padding: 6px 10px; }
+  .ff-changes-list td { line-height: 17px; }
+  .ff-context { min-height: 26px; font-variant-numeric: tabular-nums; }
+  .ff-tool-head .ff-tool-actions {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  }
+  .ff-tool-head .ff-tool-actions > :is(button, a, select):not([hidden],[aria-label="About this tool"]) {
+    min-height: 32px; border-radius: 6px; white-space: nowrap;
+  }
+  .ff-playbar-zoom { margin-inline-start: auto; }
+  .ff-playbar-zoom button { min-width: 26px; min-height: 26px; }
+}
+@media screen and (min-width:860px) {
+  nav[data-list-hidden] ~ div .ff-work-split > :is(.ff-list-divider,:last-child) { display:none !important; }
+  .ff-monitor .ff-edit-player:has(> .ff-shot-nav):has([data-waveform]) { min-height: 242px; }
+}

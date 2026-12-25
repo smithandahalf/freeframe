@@ -43,9 +43,12 @@ export function WorkspaceVideo({ mediaKey, videoRef, className, style, onClick, 
     else v.removeAttribute('poster')
     if (preload) v.preload = preload
     else v.removeAttribute('preload')
-    if (!onClick) return
+  }, [videoRef, mediaKey, className, style?.transform, style?.transformOrigin, poster, preload])
+  React.useLayoutEffect(() => {
+    const v = videoRef.current
+    if (!v || !onClick) return
     v.addEventListener('click', onClick)
     return () => v.removeEventListener('click', onClick)
-  }, [videoRef, mediaKey, className, style, onClick, poster, preload])
+  }, [videoRef, onClick])
   return <span ref={slot} className="contents" />
 }

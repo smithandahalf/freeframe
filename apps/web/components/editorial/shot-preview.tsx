@@ -12,6 +12,7 @@ import { TimelineZoom, useTimelineWindow } from './timeline-window'
 import { MusicStrip } from '@/components/editorial/music-strip'
 import { nextHear, useHear } from '@/lib/music-solo'
 import * as React from 'react'
+import { useWorkspacePref } from '@/hooks/use-workspace-pref'
 import { frameClock } from '@/lib/frame-time'
 import { createPortal } from 'react-dom'
 import type { UseVideoPlayerReturn } from '@/hooks/use-video-player'
@@ -748,7 +749,7 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
   const wholeStart = Math.max(0, barStart - exSec)
   const wholeLength = Math.max(0.001, end + exSec - wholeStart)
   const maxZoom = Math.max(0, Math.min(12, Math.floor(Math.log2(wholeLength / f1 + 1e-6))))
-  const [shotZoom, setShotZoom] = React.useState(0)
+  const [shotZoom, setShotZoom] = useWorkspacePref<number>(stage ? 'vfx:shot-zoom' : 'preview:shot-zoom', 0, 12)
   const level = stage ? Math.min(shotZoom, maxZoom) : 0
   const windowed = useTimelineWindow(shot.key, wholeLength, time - wholeStart, level)
   const viewStart = wholeStart + windowed.start

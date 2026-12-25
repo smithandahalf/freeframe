@@ -74,6 +74,7 @@ export const MarkPlayer = React.forwardRef<
     info?: (t: number) => React.ReactNode
     /** Zoom buttons for the bar (fork): it shows a stretch around the playhead. */
     zoomable?: boolean
+    contextLine?: React.ReactNode
     zoomKey?: string
     waveform?: (from: number, length: number) => React.ReactNode
     focusRow?: string | null
@@ -88,7 +89,7 @@ export const MarkPlayer = React.forwardRef<
     /** False when the page is about to put it somewhere itself. */
     restore?: boolean
   }
->(function MarkPlayer({ assetId, versionId, fps: fpsGiven, tc, marks, onMarks, ranges, picked, onPick, entryKind, reelTc, action, shotMode, noMarks = false, ticks = false, tall = false, maxHeight, stageHeight, info, zoomable = false, zoomKey = 'default', focusRow, onEdge, waveform, src: given, onTime, remember, restore = true }, ref) {
+>(function MarkPlayer({ assetId, versionId, fps: fpsGiven, tc, marks, onMarks, ranges, picked, onPick, entryKind, reelTc, action, shotMode, noMarks = false, ticks = false, tall = false, maxHeight, stageHeight, info, zoomable = false, zoomKey = 'default', contextLine, focusRow, onEdge, waveform, src: given, onTime, remember, restore = true }, ref) {
   const own = useAssetStream(given === undefined ? streamPath(assetId, versionId) : null)
   const source = given !== undefined ? given : own.url
   // Keep the decoder on ordinary navigation. Only a stalled shot needs a fresh
@@ -139,14 +140,19 @@ export const MarkPlayer = React.forwardRef<
   const [manualLevel, setManualLevel] = useWorkspacePref<number>(zoomKey + ':playbar', 0, 7)
   const [levels, setLevels] = React.useState<Record<string, number>>({})
   const detail = focusRow && focusRow === picked ? ranges.find(r=>r.id === focusRow) : undefined
-  const detailKey = detail ? JSON.stringify([zoomKey, detail.id]) : zoomKey
+  const detailKey = detail ? JSON.stringify([assetId, versionId, zoomKey, detail.id]) : zoomKey
   const storedZoom = levels[detailKey] ?? (detail ? detailZoom(dur,detail.t_in,detail.t_out) : 2 ** manualLevel)
   const setZoom = (next: number | ((value: number) => number)) => {
     if (!detail) {
       setManualLevel(prev => Math.log2(Math.max(1, Math.min(128, typeof next === 'number' ? next : next(2 ** prev)))))
       return
     }
-    setLevels(prev => ({ ...prev, [detailKey]: typeof next === 'number' ? next : next(prev[detailKey] ?? storedZoom) }))
+    setLevels(prev => {
+      const updated = { ...prev, [detailKey]: typeof next === 'number' ? next : next(prev[detailKey] ?? storedZoom) }
+      const keys = Object.keys(updated)
+      if (keys.length > 64) delete updated[keys[0]]
+      return updated
+    })
   }
   const zoomLimit = detail ? 4096 : 128
   const zoom = zoomable ? storedZoom : 1
@@ -251,6 +257,8 @@ export const MarkPlayer = React.forwardRef<
   const currentRange = selectedRange && selectedRange.t_in <= now && now < selectedRange.t_out
     ? selectedRange : ranges.find(r => r.t_in <= now && now < r.t_out)
   const contextRange = detail ?? currentRange ?? selectedRange
+  const frameCount = (r: typeof contextRange) => r && r.t_out > r.t_in
+    ? Math.round((r.t_out - r.t_in) / f1) + 'f' : ''
   const currentIndex = entryKind && currentRange ? ranges.indexOf(currentRange) : -1
   const neighbor = (direction: -1 | 1) => {
     const i = adjacentRow(ranges, r => [r.t_in, r.t_out], currentIndex, now, direction)
@@ -289,13 +297,24 @@ export const MarkPlayer = React.forwardRef<
           {showInfo && info?.(now)}
         </div>
       </div>
-      {entryKind === 'shot' && (
+      {(contextLine || zoomKey === 'sync' || zoomKey === 'opticals') && (
+        <div className="ff-context flex min-w-0 items-center gap-3 bg-bg-secondary px-3 py-1 text-xs text-text-secondary">
+          <span className="min-w-0 flex-1 truncate" title={currentRange?.label}>
+            {contextLine ?? (currentRange?.label || 'Between entries')}
+          </span>
+          {currentRange && !(zoomKey === 'sync' && currentRange === ranges[ranges.length - 1]) &&
+            <span className="font-mono">{frameCount(currentRange)}</span>}
+          {reelTc && <span className="whitespace-nowrap font-mono" title="Reel timecode">Reel {reelTc(readout)}</span>}
+        </div>
+      )}
+      {entryKind && (
         <div className="ff-entry-row ff-shot-nav flex min-w-0 items-center gap-1">
           {neighbor(-1)}
           {neighbor(1)}
           <span className="min-w-0 flex-1 truncate text-sm font-medium text-text-primary">
             {shotMode?.shot.title || contextRange?.label || 'Between entries'}
           </span>
+          {!shotMode && <span className="w-16 shrink-0 text-right font-mono text-xs text-text-secondary">{frameCount(contextRange)}</span>}
           {action}
         </div>
       )}
@@ -318,12 +337,10 @@ export const MarkPlayer = React.forwardRef<
           </span>
           <span className="truncate text-xs text-text-tertiary">{contextRange ? contextRange === currentRange ? 'At playhead' : 'Selected' : 'Timeline'}</span>
         </div>
-        {entryKind !== 'shot' && <div className="ff-entry-row flex min-w-0 items-center gap-1">
-          {entryKind && neighbor(-1)}
+        {!entryKind && <div className="ff-entry-row flex min-w-0 items-center gap-1">
           <span className="min-w-0 flex-1 truncate text-sm font-medium text-text-primary" title={contextRange?.label}>
             {contextRange?.label || 'Between entries'}
           </span>
-          {entryKind && neighbor(1)}
         </div>}
         <div className="flex gap-4 font-mono text-xs text-text-secondary">
           <span>{contextRange ? tc(contextRange.t_in) : tc(viewStart)}</span>
@@ -470,7 +487,7 @@ export const MarkPlayer = React.forwardRef<
             <Info className="h-4 w-4" /> Clip info
           </button>
         )}
-        {entryKind !== 'shot' && action}
+        {!entryKind && action}
         {zoomable && (
           <div className="ff-playbar-zoom ml-auto flex max-w-full shrink-0 items-center gap-1">
             {(zoom > 1 || onEdge) && <button type="button" className={cn(btn, panned && 'text-accent')} disabled={!panned} onClick={follow} title="Return to playhead" aria-label="Return to playhead">

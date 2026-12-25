@@ -13,6 +13,7 @@ import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { useKeepReview } from '@/components/editorial/keep-review'
 import useSWR from 'swr'
+import { segmentAt, transcriptKey, type Transcript } from '@/lib/transcripts'
 import { Share2 } from 'lucide-react'
 import { ToolbarMenu } from '@/components/editorial/tracker-toolbar'
 import { api } from '@/lib/api'
@@ -144,6 +145,7 @@ export default function TranscriptPage({ params }: { params: Promise<{ id: strin
             <MarkPlayer
               ref={player}
               onTime={reportTime}
+              contextLine={versionId ? <DialogueLine asset={assetId} version={versionId} /> : undefined}
               assetId={assetId}
               versionId={versionId ?? undefined}
               fps={24}
@@ -170,4 +172,13 @@ export default function TranscriptPage({ params }: { params: Promise<{ id: strin
       </div>
     </div>
   )
+}
+
+// Subscribe to the panel's cached transcript. Only a change of line redraws this label.
+function DialogueLine({asset, version}: {asset: string; version: string}) {
+  const {data} = useSWR<Transcript>(transcriptKey(asset, version), null)
+  const index = useReviewStore(s => data?.segments ? segmentAt(data.segments, s.playheadTime) : -1)
+  const line = data?.segments?.[index]
+  const label = line ? [line.speaker, line.text].filter(Boolean).join(' · ') : data ? 'Between lines' : 'Transcript'
+  return <span title={label}>{label}</span>
 }

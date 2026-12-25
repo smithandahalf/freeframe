@@ -193,13 +193,15 @@ export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keybo
   const segments = React.useMemo(() => data?.segments ?? [], [data?.segments])
   // Playback within a line shouldn't re-render its speaker menu or its neighbours.
   const active = useReviewStore((s) => segmentAt(segments, s.playheadTime))
+  // Keep row identities stable during search, even on a full feature.
+  const indexed = React.useMemo(() => segments.map((s, i) => ({ ...s, i })), [segments])
+  const bySpeaker = React.useMemo(() => !speakerFilter ? indexed : indexed.filter(
+    s => speakerFilter === '-' ? !s.speaker : s.speaker === speakerFilter
+  ), [indexed, speakerFilter])
   const shown = React.useMemo(() => {
     const q = query.trim().toLowerCase()
-    return segments
-      .map((s, i) => ({ ...s, i }))
-      .filter((s) => !q || s.text.toLowerCase().includes(q))
-      .filter((s) => !speakerFilter || (speakerFilter === '-' ? !s.speaker : s.speaker === speakerFilter))
-  }, [segments, query, speakerFilter])
+    return q ? bySpeaker.filter(s => s.text.toLowerCase().includes(q)) : bySpeaker
+  }, [bySpeaker, query])
   // During silence locate the gap in the visible dialogue without
   // manufacturing a speaking line or moving the picture.
   const gap = useReviewStore(s => {

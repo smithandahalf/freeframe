@@ -15,7 +15,9 @@ function visibleVideo(selector: string) {
 function place(el: HTMLElement, rect: DOMRect, live: boolean) {
   if (live) {
     for (const [k, n] of Object.entries({ x: rect.left, y: rect.top, w: rect.width, h: rect.height })) {
-      el.style.setProperty('--ff-' + k, n + 'px')
+      const key = '--ff-' + k
+      const value = n + 'px'
+      if (el.style.getPropertyValue(key) !== value) el.style.setProperty(key, value)
     }
   } else {
     Object.assign(el.style, {left:rect.left+'px',top:rect.top+'px',width:rect.width+'px',height:rect.height+'px'})
@@ -81,6 +83,7 @@ export function carryPicture(tab: string, assetId: string) {
   let enteredSlot = false
   let started = -1
   let ready = 0
+  let movedAt = -1
   let firstLayout = -1
   let destination: HTMLVideoElement | undefined
   let last: DOMRect | undefined
@@ -165,6 +168,10 @@ export function carryPicture(tab: string, assetId: string) {
     place(layer,new DOMRect(mix(box.left,dest.left),mix(box.top,dest.top),mix(box.width,dest.width),mix(box.height,dest.height)),live)
     if (mask.isConnected) place(mask,dest,false)
     if (t < 1) return
+    if (movedAt < 0) movedAt = now
+    // A late table reflow can resize the stage at the end of the move.
+    // Follow the actual stage until stable before dropping fixed positioning.
+    if (live && stable < 2 && now - movedAt < 120) return
     if (still) {
       // Swap only after the destination is stable to avoid a brightness dip.
       ready = !video.seeking && video.readyState >= 2 && stable >= 2 ? ready+1 : 0
@@ -174,7 +181,7 @@ export function carryPicture(tab: string, assetId: string) {
     // Bounded local timings for comparing tools in Web Inspector. No media IDs.
     try {
       for (const [phase, start, end] of [
-        ['wait', clickedAt, firstLayout], ['settle', firstLayout, started], ['move', started, now],
+        ['wait', clickedAt, firstLayout], ['settle', firstLayout, started], ['move', started, movedAt], ['ready', movedAt, now], ['total', clickedAt, now],
       ] as const) {
         const name = 'workspace.' + tab + '.' + phase
         performance.clearMeasures(name)

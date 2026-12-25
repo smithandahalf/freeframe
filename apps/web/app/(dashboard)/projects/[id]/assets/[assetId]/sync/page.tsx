@@ -329,6 +329,7 @@ function CutListView({ projectId, assetId }: { projectId: string; assetId: strin
                   versionId={mediaVersion}
                   fps={fps}
                   tc={tcOf}
+                  reelTc={imp.reels?.length ? t => reelTimecode(recAt(t), imp) : undefined}
                   marks={{ in: null, out: null }}
                   onMarks={() => {}}
                   noMarks

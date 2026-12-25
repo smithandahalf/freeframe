@@ -102,7 +102,7 @@ export const WorkspacePlayer = React.forwardRef<MarkPlayerHandle, Props>(functio
   }, [shared, attach])
   // An unresolved version must not start an unversioned stream.
   if (attach && props.src === undefined && !props.versionId) return null
-  return shared ? <div ref={slot} data-workspace-slot="" /> : <MarkPlayer {...props} ref={handle} />
+  return shared ? <div ref={slot} data-workspace-slot="" /> : <MarkPlayer {...props} zoomKey={zoomKey} ref={handle} />
 })
 
 export function TrackerPicture({ children, player, paused, ...props }: Omit<Props, 'marks' | 'onMarks' | 'noMarks'> & {

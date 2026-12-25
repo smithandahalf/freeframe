@@ -44,7 +44,8 @@ export function useChangesLayout(enabled: boolean) {
       }
       const fixed = table.getBoundingClientRect().top - root.getBoundingClientRect().top + root.scrollTop - stage.offsetHeight
       const room = root.clientHeight - fixed - 6
-      const max = Math.min(Math.floor(stage.clientWidth * 9 / 16), room - 146)
+      const listRoom = expanded ? 146 : Math.max(146, Math.min(260, Math.floor(room * .42)))
+      const max = Math.min(Math.floor(stage.clientWidth * 9 / 16), room - listRoom)
       const min = Math.max(88, Math.min(144, Math.floor(room * 0.22)))
       range.current = Math.max(0, max - min)
       const height = Math.round(min + range.current * (expanded ? 1 : ratio))

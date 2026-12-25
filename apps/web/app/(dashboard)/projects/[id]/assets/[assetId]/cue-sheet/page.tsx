@@ -253,7 +253,17 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
     const t = shotSeconds(row.record_in + playOffset, imp, sourceBase)
     monitor.current?.seek(t)
     writePlayhead(playKey, t, sourceBase?.fps || fps)
-    playListRef.current?.querySelector('[data-cue-row="' + index + '"]')?.scrollIntoView({ block: 'nearest' })
+    // Keep transport controls and horizontal scroll fixed while revealing the cue.
+    const list = playListRef.current
+    const rowEl = list?.querySelector('[data-cue-row="' + index + '"]')
+    if (list && rowEl) {
+      const box = list.getBoundingClientRect()
+      const top = box.top + list.clientTop + (list.querySelector('thead')?.offsetHeight ?? 0)
+      const bottom = box.top + list.clientTop + list.clientHeight
+      const rect = rowEl.getBoundingClientRect()
+      if (rect.top < top || rect.height > bottom - top) list.scrollTop += rect.top - top
+      else if (rect.bottom > bottom) list.scrollTop += rect.bottom - bottom
+    }
   }
   const goEdge = (last: boolean) => {
     const player = monitor.current

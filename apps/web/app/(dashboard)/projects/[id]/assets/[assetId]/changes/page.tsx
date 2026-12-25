@@ -47,7 +47,9 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
   const colOrder = useColumnOrder('ff:changes-columns')
   const cols = colOrder.ordered(CHANGE_COLS)
   const columns = useTableColumns('ff:changes-widths', widths)
-  const changes = Array.isArray(data?.changes) ? data!.changes : []
+  const changes = React.useMemo(() => Array.isArray(data?.changes) ? data!.changes : [], [data?.changes])
+  const positions = React.useMemo(() => new Map(changes.map((c, i) => [c, i + 1] as const)), [changes])
+  const numberOf = (c: (typeof changes)[number]) => positions.get(c) ?? 0
   // Both cuts side by side (fork): a change shows in each, playing together.
   const twin = React.useRef<TwinHandle>(null)
   // Bumped to zoom the map in on a change picked from the list (fork).
@@ -95,18 +97,22 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
     requestAnimationFrame(() => document.querySelector(`[data-change-row="${n}"]`)?.scrollIntoView({ block: 'nearest' }))
   }
   const layout = useChangesLayout(!!(data?.from && data.to && !data.missing.length && changes.length))
-  const shown = changes.filter((c) =>
+  const shown = React.useMemo(() => changes.filter((c) =>
     !filter ? true : filter === 'vfx' ? c.vfx.length > 0 : filter === 'music' ? c.music.length > 0 : filter === 'overlay' ? !!c.overlay : filter === 'picture' ? !c.overlay : c.kind === filter,
-  )
+  ), [changes, filter])
+  const marks = React.useMemo(() => ({
+    old: shown.map(c => c.old?.rec_in ?? c.at - (c.shift || 0)),
+    new: shown.map(c => c.new?.rec_in ?? c.at),
+  }), [shown])
   // ↑/↓ from change to change, as in the sync checker (fork); it lands paused
   // on the change, ready to step or play.
   const moveRef = React.useRef<(by: number) => void>(() => {})
   React.useEffect(() => {
     moveRef.current = (by: number) => {
       if (!shown.length) return
-      const i = shown.findIndex((c) => changes.indexOf(c) + 1 === playingAt)
+      const i = shown.findIndex((c) => numberOf(c) === playingAt)
       const j = i < 0 ? (by > 0 ? 0 : shown.length - 1) : Math.max(0, Math.min(shown.length - 1, i + by))
-      show(shown[j], changes.indexOf(shown[j]) + 1, false)
+      show(shown[j], numberOf(shown[j]), false)
     }
   })
   React.useEffect(() => {
@@ -261,10 +267,7 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
                   ref={twin}
                   from={{ ...side(data.from), shots: data.map?.old.shots, startAt: oldStart(data) }}
                   to={{ ...side(data.to), shots: data.map?.new.shots, remember: true }}
-                  marks={{
-                    old: shown.map((c) => c.old?.rec_in ?? c.at - (c.shift || 0)),
-                    new: shown.map((c) => c.new?.rec_in ?? c.at),
-                  }}
+                  marks={marks}
                   onRecs={heads.set}
                   windows={gang && data.map ? windows : null}
                   gang={gang ? data.sync ?? null : null}
@@ -279,10 +282,10 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
                   data={data}
                   shown={shown}
                   picked={playingAt ? changes[playingAt - 1] ?? null : null}
-                  onPickAt={(c, at) => show(c, changes.indexOf(c) + 1, twin.current?.isPlaying() ?? false, at)}
+                  onPickAt={(c, at) => show(c, numberOf(c), twin.current?.isPlaying() ?? false, at)}
                   onScrubEnd={() => twin.current?.scrubEnd()}
                   onPick={(c) => {
-                    const n = changes.indexOf(c) + 1
+                    const n = numberOf(c)
                     show(c, n)
                     document.querySelector(`[data-change-row="${n}"]`)?.scrollIntoView({ block: 'nearest' })
                   }}
@@ -368,11 +371,11 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
                     {shown.map((c) => (
                       <ChangeRow
                         key={`${c.kind}${c.at}${eventName(c.new)}${eventName(c.old)}`}
-                        n={changes.indexOf(c) + 1}
+                        n={numberOf(c)}
                         c={c}
                         d={data}
-                        on={playingAt === changes.indexOf(c) + 1}
-                        onShow={() => show(c, changes.indexOf(c) + 1)}
+                        on={playingAt === numberOf(c)}
+                        onShow={() => show(c, numberOf(c))}
                         cols={cols}
                       />
                     ))}

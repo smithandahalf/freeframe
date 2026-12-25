@@ -10,6 +10,8 @@ import * as React from 'react'
 import { PoweredByBadge } from '@/components/shared/powered-by-badge'
 import { Search, FolderOpen } from 'lucide-react'
 import Link from 'next/link'
+import { Maximize, Minimize, PanelRight } from 'lucide-react'
+import { useWorkspacePref } from '@/hooks/use-workspace-pref'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { carryPicture, playAcrossKey } from './picture-handoff'
 import { cn } from '@/lib/utils'
@@ -114,6 +116,75 @@ export function ToolTabs({ projectId, assetId, review, info, toggleInfo }: { pro
     if (rect.right > box.right || rect.left < box.left) nav.scrollLeft += rect.left - box.left - (box.width - rect.width) / 2
   }, [here])
   const router = useRouter()
+  const warmTimer = React.useRef<number | undefined>(undefined)
+  const lastWarm = React.useRef({ href: '', at: 0 })
+  const cancelWarm = React.useCallback(() => window.clearTimeout(warmTimer.current), [])
+  React.useEffect(() => cancelWarm, [cancelWarm, here])
+  const warm = (href: string) => {
+    cancelWarm()
+    warmTimer.current = window.setTimeout(() => {
+      if (lastWarm.current.href === href && performance.now() - lastWarm.current.at < 15000) return
+      lastWarm.current = { href, at: performance.now() }
+      router.prefetch(href)
+    }, 100)
+  }
+  const split = ['sync', 'opticals', 'transcript'].includes(here)
+  const [hidden, setHidden] = useWorkspacePref<boolean>(here + ':hide-list', false)
+  const focusVersion = search.get('version')
+  const [focused, setFocused] = React.useState<HTMLElement | null>(null)
+  const toggleFocus = React.useCallback(() => {
+    const player = strip.current?.parentElement?.querySelector<HTMLElement>(
+      here === 'review' ? '[data-review-media]' : here === 'changes' ? '.ff-change-monitors' : '.ff-edit-player'
+    )
+    setFocused(old => old ? null : player ?? null)
+  }, [here])
+  React.useLayoutEffect(() => { setFocused(null) }, [here, assetId, cut, focusVersion])
+  React.useLayoutEffect(() => {
+    const nav = strip.current
+    if (!nav || !focused) return
+    const owner = nav.parentElement!
+    const resize = () => {
+      const r = nav.getBoundingClientRect()
+      focused.style.setProperty('--focus-top', r.bottom + 'px')
+      focused.style.setProperty('--focus-left', r.left + 'px')
+      focused.style.setProperty('--focus-width', r.width + 'px')
+    }
+    // Reserve the original space so taking the stage out of normal flow
+    // cannot collapse a scrolled tracker or resize its virtualized list.
+    const host = focused.parentElement
+    const reserve = host && !focused.hasAttribute('data-review-media') ? host : null
+    const oldMin = reserve?.style.minHeight ?? ''
+    if (reserve) reserve.style.minHeight = reserve.getBoundingClientRect().height + 'px'
+    focused.dataset.ffFocus = ''
+    resize()
+    const size = new ResizeObserver(resize)
+    size.observe(nav)
+    const removed = new MutationObserver(() => {
+      if (!owner.contains(focused)) setFocused(null)
+    })
+    removed.observe(owner, { childList:true, subtree:true })
+    return () => {
+      removed.disconnect()
+      size.disconnect()
+      if (reserve) reserve.style.minHeight = oldMin
+      delete focused.dataset.ffFocus
+      for (const name of ['top','left','width']) focused.style.removeProperty('--focus-' + name)
+    }
+  }, [focused])
+  React.useEffect(() => {
+    if (here === 'conform') return
+    const key = (e: KeyboardEvent) => {
+      if (e.repeat || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || document.fullscreenElement) return
+      if (!(e.key === 'Escape' && focused) && !(e.shiftKey && e.code === 'KeyF')) return
+      if (Array.from(document.querySelectorAll('dialog[open], [role="dialog"], [role="menu"]')).some(el => el.getClientRects().length) ||
+        (e.target instanceof Element && e.target.closest('input,textarea,select,[contenteditable="true"],[role="textbox"]'))) return
+      e.preventDefault()
+      e.stopPropagation()
+      toggleFocus()
+    }
+    window.addEventListener('keydown', key, true)
+    return () => window.removeEventListener('keydown', key, true)
+  }, [focused, here, toggleFocus])
   // Opened from Review (fork): the tabs keep it so (and replace rather than
   // stack history), and Back to Review is offered.
   const fromReview = !review && search.get(FROM_REVIEW) === '1'
@@ -175,7 +246,7 @@ export function ToolTabs({ projectId, assetId, review, info, toggleInfo }: { pro
     active === key ? 'border-accent font-medium text-text-primary' : 'border-transparent text-text-secondary hover:bg-bg-hover hover:text-text-primary',
   )
   return (
-    <nav ref={strip} aria-label="Tools for this cut"
+    <nav ref={strip} data-list-hidden={split && hidden ? '' : undefined} aria-label="Tools for this cut"
       onClickCapture={e => {
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return
         const tab = (e.target as Element).closest<HTMLElement>('button[data-tab],a[data-tab]')?.dataset.tab
@@ -203,6 +274,15 @@ export function ToolTabs({ projectId, assetId, review, info, toggleInfo }: { pro
           <button type="button" className="rounded p-2 hover:bg-bg-hover" aria-label="Search project" title="Search project" onClick={() => window.dispatchEvent(new Event('ff:search-everywhere'))}><Search size={15} /></button>
         </>}
 
+        {here !== 'conform' && (
+          <button type="button" className="rounded p-2 hover:bg-bg-hover" title="Focus picture (Shift+F)"
+            aria-label="Focus picture" aria-pressed={!!focused} onClick={toggleFocus}>
+            {focused ? <Minimize size={16} /> : <Maximize size={16} />}
+          </button>
+        )}
+        {split && <button type="button" className="hidden min-[860px]:block rounded p-2 hover:bg-bg-hover"
+          disabled={!!focused} aria-expanded={!hidden} aria-label="Tool list" title={hidden ? 'Show list' : 'Hide list'}
+          onClick={() => setHidden(v => !v)}><PanelRight size={16} /></button>}
         {review && toggleInfo && (
           <button type="button" aria-pressed={info} onClick={toggleInfo}
             title="Show the clip, timecodes, VFX and music over the picture"
@@ -226,6 +306,10 @@ export function ToolTabs({ projectId, assetId, review, info, toggleInfo }: { pro
         const target = targetOf(t)
         const label = t.seg === 'sync' ? 'Cut List' : t.seg === 'cue-sheet' ? 'Music' : t.seg === 'changes' ? 'Picture Changes' : t.label
         const attrs = {
+          ...(!('disabled' in target) && active !== t.seg ? {
+            onPointerEnter: () => warm(target.href), onPointerLeave: cancelWarm,
+            onFocus: () => warm(target.href), onBlur: cancelWarm,
+          } : {}),
           'data-tab': t.seg,
           'aria-current': active === t.seg ? 'page' as const : undefined,
           className: tabClass(t.seg),
@@ -246,7 +330,7 @@ export function ToolTabs({ projectId, assetId, review, info, toggleInfo }: { pro
         return review ? (
           <button type="button" key={t.seg} {...attrs} onClick={() => review.open(TAB_TOOL[t.seg])}>{label}</button>
         ) : (
-          <Link key={t.seg} {...attrs} href={target.href} replace={Boolean(ctx)}>{label}</Link>
+          <Link key={t.seg} prefetch={false} {...attrs} href={target.href} replace={Boolean(ctx)}>{label}</Link>
         )
       })}
       </div>
