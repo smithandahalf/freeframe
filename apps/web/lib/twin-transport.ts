@@ -515,7 +515,9 @@ export function makeTransport(host: TwinHost) {
     edging = null
     F.video.pause()
     if (!left) left = t
-    const to = Math.min(Math.max(at, linkStart(link, w)), linkEnd(link, w) - 1)
+    const near = Math.min(Math.max(at, linkStart(link, w)), linkEnd(link, w) - 1)
+    // Where it really goes is what its start is timed by.
+    const to = trims() ? Math.floor(near) + 0.5 : near
     follow = { is: 'jump', link, at: to, step: 'seek', since: t, drawn: false, learnt: false, was: NaN, still: 0, from: now(cutOf(lead) ?? F) }
     // To the beat, where that's how it starts: not to the middle of a frame.
     F.video.currentTime = trims() ? middle(F, Math.floor(to)) : clamp(F, clockOf(F, to))
@@ -676,7 +678,7 @@ export function makeTransport(host: TwinHost) {
       if (!j.learnt) {
         // How late or early it got going this time: so much the other way next.
         j.learnt = true
-        learn.start = Math.min(0.6, Math.max(0, learn.start - (0.7 * off) / (F.fps * rate)))
+        learn.start = Math.min(0.6, Math.max(-0.1, learn.start - (0.7 * off) / (F.fps * rate)))
       }
     } else {
       // Both clocks running, and no longer parting: that's what it will be.
