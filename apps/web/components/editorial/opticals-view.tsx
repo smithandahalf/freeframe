@@ -254,20 +254,20 @@ export function OpticalsView({ projectId, assetId }: { projectId: string; assetI
       <div className="mx-auto flex min-h-0 w-full flex-1 flex-col px-3 py-2 sm:px-4 overflow-y-auto">
         <div className="shrink-0">
           <div className="ff-tool-head flex flex-wrap items-center gap-x-4 gap-y-1">
-              <h1 className="sr-only">Opticals</h1>
-              <CutViews assetId={assetId} />
+            <h1 className="shrink-0 text-base font-semibold text-text-primary">Opticals</h1>
+            <CutViews assetId={assetId} />
             <CutBadge
               projectId={projectId}
               assetId={assetId}
               name={cutId ? older?.cut?.version_name || older?.cut?.asset_name || asset?.name : asset?.name}
               href={`/projects/${projectId}/assets/${assetId}`}
+              history={<CutPicker projectId={projectId} assetId={assetId} page="sync?view=opticals" selected={cutId} canEdit={canEdit} />}
               aaf={imp?.sequence_name}
               note={imp ? clockNote(placeCut(imp, sourceBase), sourceBase) : null}
               older={!!cutId}
             />
-            <CutPicker projectId={projectId} assetId={assetId} page="sync?view=opticals" selected={cutId} canEdit={canEdit} />
             {imp && (
-              <div className="ml-auto flex items-center">
+              <div className="ff-tool-actions ml-auto">
                 <InfoTip label="About this tool">
                   Every effect on the video tracks that are seen: resizes, 3D warps, speed changes, keys, stabilizes and more, with the settings that
                   matter for the online, plus dissolves, Fluid Morphs and fades. Effects with no clip under them (over the tracks below, a submaster)

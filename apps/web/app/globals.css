@@ -848,8 +848,30 @@ input[data-timeline-zoom]:focus-visible { background-color: var(--bg-hover); bor
   }
   .ff-layout-presets button span { display: none; }
   .ff-layout-presets button:last-child { margin-left: 4px; }
-  .ff-cut-comparison select { text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
-  .ff-cut-comparison > svg { flex-shrink: 0; }
+  .ff-tool-actions {
+    display: inline-flex; flex: none; align-items: center; gap: 6px;
+  }
+  .ff-tool-head .ff-tool-actions > button[aria-label="About this tool"] {
+    width: 32px; height: 32px; padding: 0; border-radius: 50%;
+  }
+  .ff-tool-actions > button[aria-label="About this tool"] svg { width: 16px; height: 16px; }
+  .ff-tool-head .ff-tool-actions > button { height: 32px; white-space: nowrap; }
+  .ff-work-actions > div:last-child { margin-left: auto; justify-content: flex-end; }
+  .ff-cut-comparison {
+    flex: 0 0 100%; min-width: 0; display: grid; align-items: center;
+    grid-template-columns: minmax(0, 1fr) 16px minmax(0, 1fr);
+    gap: 12px; margin-block: 2px 4px;
+  }
+  .ff-cut-comparison label {
+    display: grid; align-items: center; min-width: 0; gap: 8px;
+    grid-template-columns: 3rem minmax(0, 1fr);
+    font-size: 13px; color: var(--text-secondary);
+  }
+  .ff-cut-comparison select { height: 34px; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+  @media (max-width: 680px) {
+    .ff-cut-comparison { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+    .ff-cut-comparison > svg { display: none; }
+  }
   .ff-filter-strip button:focus-visible { outline: none; text-decoration: underline; background: var(--bg-hover); }
 }
 @container (min-width: 1180px) {

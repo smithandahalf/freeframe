@@ -104,7 +104,7 @@ export default function TranscriptPage({ params }: { params: Promise<{ id: strin
           />
           <CutPicker projectId={projectId} assetId={assetId} page="transcript" selected={cutId} />
           {canEdit && (
-            <div className="ml-auto">
+            <div className="ff-tool-actions ml-auto">
               <InfoTip label="About this tool">What&apos;s said in the cut, line by line, with speakers matched from the scripts you pick. Click a line to play it; ↑/↓ move between lines (Shift for a run); edit, delete or give a speaker to the lit lines from the bar above.</InfoTip>
               <ToolbarMenu label="Share & export" icon={<Share2 className="h-3.5 w-3.5" />}>
                 <ShareAsLink projectId={projectId} assetId={assetId} cutName={asset?.name} tab="include_transcript" />

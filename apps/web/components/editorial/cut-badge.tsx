@@ -14,6 +14,7 @@ export function CutBadge({
   assetId,
   name,
   href,
+  history,
   aaf,
   sync,
   older = false,
@@ -25,6 +26,7 @@ export function CutBadge({
   assetId: string
   name?: string | null
   href: string
+  history?: React.ReactNode
   /** The imported sequence's name. */
   aaf?: string | null
   sync?: React.ReactNode
@@ -61,6 +63,7 @@ export function CutBadge({
           Current cut
         </span>
       )}
+      {history}
       {(aaf || sync) && (
         <span className="inline-flex min-w-0 items-center gap-1 text-xs text-text-tertiary">
           {sync && <span className="print:hidden">{sync}</span>}

@@ -250,13 +250,14 @@ function CutListView({ projectId, assetId }: { projectId: string; assetId: strin
       <div className="mx-auto flex min-h-0 w-full flex-1 flex-col px-3 py-2 sm:px-4 overflow-y-auto">
         <div className="shrink-0">
           <div className="ff-tool-head flex flex-wrap items-center gap-x-4 gap-y-1">
-              <h1 className="sr-only">Cut List</h1>
-              <CutViews assetId={assetId} />
+            <h1 className="shrink-0 text-base font-semibold text-text-primary">Cut List</h1>
+            <CutViews assetId={assetId} />
             <CutBadge
               projectId={projectId}
               assetId={assetId}
               name={cutId ? older?.cut?.version_name || older?.cut?.asset_name || asset?.name : asset?.name}
               href={`/projects/${projectId}/assets/${assetId}`}
+              history={<CutPicker projectId={projectId} assetId={assetId} page="sync" selected={cutId} canEdit={canEdit} />}
               aaf={imp?.sequence_name}
               sync={imp && (<PictureSync
                   key={mediaVersion ?? 'newest'}
@@ -269,9 +270,8 @@ function CutListView({ projectId, assetId }: { projectId: string; assetId: strin
               note={imp ? clockNote(placeCut(imp, sourceBase), sourceBase) : null}
               older={!!cutId}
             />
-            <CutPicker projectId={projectId} assetId={assetId} page="sync" selected={cutId} canEdit={canEdit} />
             {canEdit && !cutId && (
-              <div className="ml-auto">
+              <div className="ff-tool-actions ml-auto">
                 <InfoTip label="About this tool">Every picture cut in the AAF, where it plays in the video. On a cut, the new shot should be on screen: if it&apos;s a frame early or late, the picture sync is off, which the check above finds and fixes for every tool. Dissolves and fades show on the timeline.</InfoTip>
                 <ToolbarMenu label="Share & export" icon={<Share2 className="h-3.5 w-3.5" />}>
                   <ShareAsLink projectId={projectId} assetId={assetId} cutName={asset?.name} tab="include_cutlist" />

@@ -404,17 +404,19 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
               {imp && <MenuLink href={`/projects/${projectId}/assets/${assetId}/sync`} icon={<ScanLine className="h-4 w-4" />} hint="Every cut, and picture sync">Cut list</MenuLink>}
             </ToolbarMenu>
           )}
-          <InfoTip label="About this tool">Every piece of music on the tracks you pick, as a cue under the picture, split at reel breaks. Title, composer, publisher, PRO and licence apply to every use of that music in this project. Usage and notes are for the one cue. Fades come from the AAF&apos;s dissolves.</InfoTip>
-          {imp && (
-            <ToolbarMenu label="Share & export" icon={<Share2 className="h-3.5 w-3.5" />}>
-              {(role === 'owner' || role === 'editor') && (
-                <ShareAsLink projectId={projectId} assetId={assetId} cutName={asset?.name} tab="include_music" extra={{ allow_cut: true }} />
-              )}
-              <MenuAction icon={<Download className="h-4 w-4" />} onClick={() => downloadCueSheetCsv(asset?.name ?? 'cue-sheet', { import: imp, cues })}>CSV</MenuAction>
-              {!cutId && <ExportMenu inline run={(format, thumbs) => exportAsset(assetId, 'music', format, thumbs)} />}
-              <MenuAction icon={<Printer className="h-4 w-4" />} onClick={() => window.print()}>Print / PDF</MenuAction>
-            </ToolbarMenu>
-          )}
+          <div className="ff-tool-actions ml-auto">
+            <InfoTip label="About this tool">Every piece of music on the tracks you pick, as a cue under the picture, split at reel breaks. Title, composer, publisher, PRO and licence apply to every use of that music in this project. Usage and notes are for the one cue. Fades come from the AAF&apos;s dissolves.</InfoTip>
+            {imp && (
+              <ToolbarMenu label="Share & export" icon={<Share2 className="h-3.5 w-3.5" />}>
+                {(role === 'owner' || role === 'editor') && (
+                  <ShareAsLink projectId={projectId} assetId={assetId} cutName={asset?.name} tab="include_music" extra={{ allow_cut: true }} />
+                )}
+                <MenuAction icon={<Download className="h-4 w-4" />} onClick={() => downloadCueSheetCsv(asset?.name ?? 'cue-sheet', { import: imp, cues })}>CSV</MenuAction>
+                {!cutId && <ExportMenu inline run={(format, thumbs) => exportAsset(assetId, 'music', format, thumbs)} />}
+                <MenuAction icon={<Printer className="h-4 w-4" />} onClick={() => window.print()}>Print / PDF</MenuAction>
+              </ToolbarMenu>
+            )}
+          </div>
         </TrackerToolbar>
         <h1 className="hidden text-lg font-semibold text-black print:block">Music cue sheet</h1>
         <div className="ff-work-context">

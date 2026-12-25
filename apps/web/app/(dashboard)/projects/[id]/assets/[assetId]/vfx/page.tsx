@@ -627,18 +627,20 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
               {imp && <TrackPicker assetId={assetId} imp={imp} onDone={() => void mutate()} />}
             </ToolbarMenu>
           )}
-          <InfoTip label="About this tool">Every VFX ID (SubCap) on the tracks you pick, where it&apos;s cut in, with its handles. Details belong to the shot ID: every place it&apos;s cut in shows them, and so will the next cut&apos;s import. Hidden shots stay out of the viewer&apos;s VFX tab and the CSV.</InfoTip>
-          {imp && (
-            <ToolbarMenu label="Share & export" icon={<Share2 className="h-3.5 w-3.5" />}>
-              {(role === 'owner' || role === 'editor') && (
-                <ShareAsLink projectId={projectId} assetId={assetId} cutName={asset?.name} tab="include_vfx" />
-              )}
-              <MenuAction icon={<Download className="h-4 w-4" />} onClick={() => downloadVfxCsv(asset?.name ?? 'vfx', { ...list!, shots })}>CSV</MenuAction>
-              {!cutId && <ExportMenu inline run={(format, thumbs) => exportAsset(assetId, 'vfx', format, thumbs)} />}
-              {!cutId && <AvidMarkersButton assetId={assetId} name={asset?.name} />}
-              <MenuAction icon={<Printer className="h-4 w-4" />} onClick={() => window.print()}>Print / PDF</MenuAction>
-            </ToolbarMenu>
-          )}
+          <div className="ff-tool-actions ml-auto">
+            <InfoTip label="About this tool">Every VFX ID (SubCap) on the tracks you pick, where it&apos;s cut in, with its handles. Details belong to the shot ID: every place it&apos;s cut in shows them, and so will the next cut&apos;s import. Hidden shots stay out of the viewer&apos;s VFX tab and the CSV.</InfoTip>
+            {imp && (
+              <ToolbarMenu label="Share & export" icon={<Share2 className="h-3.5 w-3.5" />}>
+                {(role === 'owner' || role === 'editor') && (
+                  <ShareAsLink projectId={projectId} assetId={assetId} cutName={asset?.name} tab="include_vfx" />
+                )}
+                <MenuAction icon={<Download className="h-4 w-4" />} onClick={() => downloadVfxCsv(asset?.name ?? 'vfx', { ...list!, shots })}>CSV</MenuAction>
+                {!cutId && <ExportMenu inline run={(format, thumbs) => exportAsset(assetId, 'vfx', format, thumbs)} />}
+                {!cutId && <AvidMarkersButton assetId={assetId} name={asset?.name} />}
+                <MenuAction icon={<Printer className="h-4 w-4" />} onClick={() => window.print()}>Print / PDF</MenuAction>
+              </ToolbarMenu>
+            )}
+          </div>
         </TrackerToolbar>
         <h1 className="hidden text-lg font-semibold text-black print:block">VFX shots</h1>
 

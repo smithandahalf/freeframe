@@ -23,6 +23,15 @@ test('same paused picture across live tracker controls and Review handoff', asyn
     await page.waitForFunction(s=> !s?.isConnected,oldSlot,{timeout:12000})
     await expect(picture).toHaveCount(1)
     await expect.poll(()=>picture.evaluate((v: HTMLVideoElement)=>[('workspaceOriginal' in v),v.paused,Math.round(v.currentTime*10),v.readyState>=2])).toEqual([true,true,23,true])
+    if (tab === 'sync' || tab === 'opticals') {
+      await expect(page.locator('.ff-tool-head h1')).toHaveText(tab === 'sync' ? 'Cut List' : 'Opticals')
+      await expect(page.locator('.ff-tool-head h1')).toBeInViewport()
+    }
+    const info = page.locator('.ff-tool-actions button[aria-label="About this tool"]')
+    if (await info.count()) {
+      const size = await info.evaluate(el => [el.offsetWidth, el.offsetHeight])
+      expect(size).toEqual([32,32])
+    }
     if(tab==='cue-sheet') await expect(page.locator('[data-cue-row]').first()).toBeVisible()
     if(tab==='adr') await expect(page.locator('[title="Mark In here (I)"]').first()).toBeVisible()
     if(tab==='transcript') await expect(page.locator('[data-seg]').first()).toBeVisible()
@@ -395,6 +404,8 @@ test('Picture changes presets share space with the list and keep the pictures mo
   const later = page.getByLabel('Later cut', {exact:true})
   const widthOf = async (el: typeof earlier) => el.evaluate(node => node.getBoundingClientRect().width)
   expect(await widthOf(earlier)).toBeGreaterThan(await widthOf(controls))
+  expect(await widthOf(earlier)).toBeGreaterThan(500)
+  await expect(page.locator('.ff-cut-comparison label span')).toHaveText(['Earlier', 'Later'])
   expect(Math.abs(await widthOf(earlier) - await widthOf(later))).toBeLessThan(2)
   await expect(list.locator('tbody tr')).toHaveCount(72)
   const current = page.locator('[data-twin="current"] video')

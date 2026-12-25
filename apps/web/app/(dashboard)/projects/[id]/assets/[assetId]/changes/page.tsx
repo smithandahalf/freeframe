@@ -143,57 +143,64 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
 
   return (
     <div ref={layout.page} className="ff-changes absolute inset-0 overflow-y-auto bg-bg-primary">
-      <div className="mx-auto w-full px-3 py-1.5 md:flex md:h-full md:flex-col md:[&>*]:shrink-0">
+      <div className="mx-auto w-full px-3 py-2 sm:px-4 md:flex md:h-full md:flex-col md:[&>*]:shrink-0">
         <div className="ff-tool-head flex flex-wrap items-center gap-x-3 gap-y-1">
-          <h1 className="text-sm font-semibold text-text-primary">Picture changes</h1>
-          <div className="ff-cut-comparison flex min-w-[min(100%,20rem)] flex-1 items-center gap-2 text-sm">
-          <select
-            aria-label="Earlier cut"
-            title={data?.from ? 'Earlier cut · ' + cutLabel(data.from).title + ' · ' + cutLabel(data.from).detail : 'Earlier cut'}
-            value={against || data?.from?.id || ''}
-            onChange={(e) => setAgainst(e.target.value)}
-            className="min-w-0 w-0 flex-1 rounded-md border border-border bg-bg-tertiary px-2 py-1 text-sm text-text-primary"
-          >
-            {!cuts && data?.from && <option value={data.from.id}>{cutLabel(data.from).title}</option>}
-            {cutOptions}
-          </select>
-          <ArrowRight className="h-4 w-4 text-text-tertiary" />
-          <select
-            aria-label="Later cut"
-            title={data?.to ? 'Later cut · ' + cutLabel(data.to).title + ' · ' + cutLabel(data.to).detail : 'Later cut'}
-            value={to || data?.to?.id || ''}
-            onChange={(e) => setTo(e.target.value)}
-            className="min-w-0 w-0 flex-1 rounded-md border border-border bg-bg-tertiary px-2 py-1 text-sm text-text-primary"
-          >
-            {!cuts && data?.to && <option value={data.to.id}>{cutLabel(data.to).title}</option>}
-            {cutOptions}
-          </select>
-          </div>
+          <h1 className="text-sm font-semibold text-text-primary">Picture Changes</h1>
+          <span className="flex-1" />
           {changes.length > 0 && layout.controls}
 
-          <InfoTip label="About this tool">What&apos;s seen in each cut, event by event: on stacked video tracks only the top clip counts, the way it plays, and a clip covered by a cutaway still counts as one shot. VFX IDs and other SubCaps aren&apos;t picture, and titles, keyed graphics and PIPs are listed as overlays, so they don&apos;t hide the shot under them. Click a change to see it in both cuts; Loop, Old then new, and Mark work on it or a stretch you mark on the map. Space plays, J/K/L shuttle, ← → step, ↑ ↓ change rows, 6 plays old then new and T shows clip info.</InfoTip>
-          <ToolbarMenu label="Share & export" icon={<Share2 className="h-3.5 w-3.5" />}>
-            <ShareAsLink projectId={projectId} assetId={assetId} cutName={data?.to ? cutLabel(data.to as unknown as CutInfo).title : null} tab="include_changes" />
-            {data && changes.length > 0 && <MenuAction icon={<Download className="h-4 w-4" />} onClick={download}>CSV change list</MenuAction>}
-            {data && changes.length > 0 && (
-              <MenuAction
-                icon={<Download className="h-4 w-4" />}
-                hint="A change list per reel, with the running shift, and old and new EDLs for conform tools"
-                onClick={() => {
-                  const q = new URLSearchParams()
-                  if (against) q.set('against', against)
-                  if (to) q.set('to', to)
-                  void downloadAuthed(`/assets/${assetId}/cut-diff/sound${q.toString() ? `?${q}` : ''}`, 'sound change lists.zip')
-                }}
+          <div className="ff-tool-actions">
+            <InfoTip label="About this tool">What&apos;s seen in each cut, event by event: on stacked video tracks only the top clip counts, the way it plays, and a clip covered by a cutaway still counts as one shot. VFX IDs and other SubCaps aren&apos;t picture, and titles, keyed graphics and PIPs are listed as overlays, so they don&apos;t hide the shot under them. Click a change to see it in both cuts; Loop, Old then new, and Mark work on it or a stretch you mark on the map. Space plays, J/K/L shuttle, ← → step, ↑ ↓ change rows, 6 plays old then new and T shows clip info.</InfoTip>
+            <ToolbarMenu label="Share & export" icon={<Share2 className="h-3.5 w-3.5" />}>
+              <ShareAsLink projectId={projectId} assetId={assetId} cutName={data?.to ? cutLabel(data.to as unknown as CutInfo).title : null} tab="include_changes" />
+              {data && changes.length > 0 && <MenuAction icon={<Download className="h-4 w-4" />} onClick={download}>CSV change list</MenuAction>}
+              {data && changes.length > 0 && (
+                <MenuAction
+                  icon={<Download className="h-4 w-4" />}
+                  hint="A change list per reel, with the running shift, and old and new EDLs for conform tools"
+                  onClick={() => {
+                    const q = new URLSearchParams()
+                    if (against) q.set('against', against)
+                    if (to) q.set('to', to)
+                    void downloadAuthed(`/assets/${assetId}/cut-diff/sound${q.toString() ? `?${q}` : ''}`, 'sound change lists.zip')
+                  }}
+                >
+                  Change lists for sound
+                </MenuAction>
+              )}
+              <AvidMarkersButton assetId={assetId} />
+            </ToolbarMenu>
+          </div>
+          <div className="ff-cut-comparison">
+            <label>
+              <span aria-hidden="true">Earlier</span>
+              <select
+                aria-label="Earlier cut"
+                title={data?.from ? 'Earlier cut · ' + cutLabel(data.from).title + ' · ' + cutLabel(data.from).detail : 'Earlier cut'}
+                value={against || data?.from?.id || ''}
+                onChange={(e) => setAgainst(e.target.value)}
+                className="min-w-0 w-full rounded-md border border-border bg-bg-tertiary px-3 text-sm text-text-primary"
               >
-                Change lists for sound
-              </MenuAction>
-            )}
-            <AvidMarkersButton assetId={assetId} />
-          </ToolbarMenu>
+                {!cuts && data?.from && <option value={data.from.id}>{cutLabel(data.from).title}</option>}
+                {cutOptions}
+              </select>
+            </label>
+            <ArrowRight className="h-4 w-4 text-text-tertiary" />
+            <label>
+              <span aria-hidden="true">Later</span>
+              <select
+                aria-label="Later cut"
+                title={data?.to ? 'Later cut · ' + cutLabel(data.to).title + ' · ' + cutLabel(data.to).detail : 'Later cut'}
+                value={to || data?.to?.id || ''}
+                onChange={(e) => setTo(e.target.value)}
+                className="min-w-0 w-full rounded-md border border-border bg-bg-tertiary px-3 text-sm text-text-primary"
+              >
+                {!cuts && data?.to && <option value={data.to.id}>{cutLabel(data.to).title}</option>}
+                {cutOptions}
+              </select>
+            </label>
+          </div>
         </div>
-
-
 
         {isLoading && <p className="mt-6 text-sm text-text-tertiary">Comparing…</p>}
         {error && <p className="mt-6 text-sm text-status-error">{error instanceof ApiError ? error.detail : "Couldn't compare the cuts"}</p>}

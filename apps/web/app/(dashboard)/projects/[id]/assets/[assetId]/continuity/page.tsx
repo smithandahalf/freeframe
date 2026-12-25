@@ -219,11 +219,13 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
             <h1 className="text-lg font-semibold text-text-primary print:text-black">Continuity</h1>
             <div className="flex-1" />
             <PresenceBar people={people} />
-            <InfoTip label="About this tool">The cut, scene by scene, from the AAF and the script: Claude proposes the rows, you adjust them. Click a scene to play it; Shift- or ⌘-click to pick several, right-click to combine or split. Changes are marked against the cut before.</InfoTip>
-            <ToolbarMenu label="Share & export" icon={<Share2 className="h-3.5 w-3.5" />}>
-              {canEdit && <ShareAsLink projectId={projectId} assetId={assetId} cutName={asset?.name} tab="include_continuity" extra={{ allow_cut: true }} />}
-              <MenuAction icon={<Printer className="h-4 w-4" />} onClick={() => window.print()}>Print / PDF</MenuAction>
-            </ToolbarMenu>
+            <div className="ff-tool-actions ml-auto">
+              <InfoTip label="About this tool">The cut, scene by scene, from the AAF and the script: Claude proposes the rows, you adjust them. Click a scene to play it; Shift- or ⌘-click to pick several, right-click to combine or split. Changes are marked against the cut before.</InfoTip>
+              <ToolbarMenu label="Share & export" icon={<Share2 className="h-3.5 w-3.5" />}>
+                {canEdit && <ShareAsLink projectId={projectId} assetId={assetId} cutName={asset?.name} tab="include_continuity" extra={{ allow_cut: true }} />}
+                <MenuAction icon={<Printer className="h-4 w-4" />} onClick={() => window.print()}>Print / PDF</MenuAction>
+              </ToolbarMenu>
+            </div>
           </div>
           <div className="mt-1.5 flex flex-wrap items-center gap-2">
             <CutBadge projectId={projectId} assetId={assetId} name={asset?.name} href={viewer} from={base} />
