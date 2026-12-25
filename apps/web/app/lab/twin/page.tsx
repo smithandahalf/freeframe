@@ -213,6 +213,10 @@ function Lab() {
         const p = CUT.old[match(GOES, 'new', f).frame]
         if (order[order.length - 1] !== p) order.push(p)
       })
+      // How far apart the two run, frames, while both are up: their clocks by
+      // the map, and the pictures on screen.
+      const clocks: number[] = []
+      const pictures = new Map<number, number>()
       const wrong: string[] = []
       const stills: string[] = []
       let was = -1
@@ -231,10 +235,17 @@ function Lab() {
         if (!x.heldA && before?.heldA) stills.push(`${Math.round(x.at - from)} (${before.b}>${x.b})`)
         if (!x.heldA && f >= 0) {
           n++
+          const l = PLAIN.find((y) => y[0] <= x.tb && x.tb < y[1])
+          if (l && l[2] + x.tb - l[0] < l[3]) clocks.push(x.ta - (l[2] + x.tb - l[0]))
+          const d = at - order.indexOf(CUT.old[match(GOES, 'new', f).frame])
+          pictures.set(d, (pictures.get(d) ?? 0) + 1)
           if (Math.abs(at - order.indexOf(CUT.old[match(GOES, 'new', f).frame])) <= 1) near++
         }
       })
       say(`gang ${rate}, through ${k + 1}: ${w.seen.length} refreshes (longest gap ${Math.round(worst)} ms), wrong pictures ${wrong.length ? wrong.slice(0, 12).join(', ') : 'none'}; within a frame ${((near / (n || 1)) * 100).toFixed(1)}%; stills, ms: ${stills.join(', ')}${going ? '' : '; it stopped by itself'}`)
+      clocks.sort((p, q) => p - q)
+      const c = (p: number) => (clocks[Math.min(clocks.length - 1, Math.floor(p * clocks.length))] ?? 0).toFixed(2)
+      say(`  clocks apart, frames: middle ${c(0.5)}, 90% within ${c(0.05)} to ${c(0.95)}, most ${c(0)} to ${c(1)}; pictures apart: ${[...pictures].sort((p, q) => p[0] - q[0]).map(([d, k]) => `${d}: ${((k / (n || 1)) * 100).toFixed(1)}%`).join(', ')}`)
       await settled()
     }
     const bad: string[] = []
@@ -250,6 +261,44 @@ function Lab() {
         if (x.a !== want) bad.push(`${what}: ${x.b}/${x.a}, not ${want}`)
       })
     }
+    // Back in Gang from Independent, further back than it was, either leading.
+    const joined: string[] = []
+    for (let k = 0; k < 6; k++) {
+      const by = k % 2 ? 'old' : 'new'
+      setState(`gang: back from independent, ${k + 1}`)
+      await goTo('new', 500)
+      key(' ')
+      await wait(1200)
+      key(' ')
+      await settled()
+      setGang(false)
+      await wait(200)
+      // The other first: a click on the one selected plays it.
+      films()[by === 'old' ? 1 : 0].click()
+      await wait(100)
+      if (!films()[by === 'old' ? 1 : 0].paused) films()[by === 'old' ? 1 : 0].click()
+      await wait(100)
+      films()[by === 'old' ? 0 : 1].click()
+      await wait(100)
+      await goTo(by, by === 'old' ? 300 : 300)
+      key(' ')
+      await wait(900)
+      const lead = films()[by === 'old' ? 0 : 1]
+      const other = films()[by === 'old' ? 1 : 0]
+      const from = lead.currentTime
+      const t0 = performance.now()
+      setGang(true)
+      await wait(50)
+      const up = () => ![...document.querySelectorAll<HTMLElement>('main [data-still]')].some((x) => x.style.visibility === 'visible')
+      while ((!up() || other.paused) && performance.now() - t0 < 12000) await wait(8)
+      const took = performance.now() - t0
+      await wait(700)
+      const off = (films()[0].currentTime - films()[1].currentTime) * fps
+      joined.push(`${by} leads: ${Math.round(took)} ms, then ${off.toFixed(2)} apart, leader ${Math.abs(lead.currentTime - from - (performance.now() - t0) / 1000) < 0.06 && !lead.paused ? 'untouched' : 'DISTURBED'}`)
+      key(' ')
+      await settled()
+    }
+    say(`gang ${rate}, back from independent: ${joined.join('; ')}`)
     setState('gang: stops')
     await goTo('new', 20)
     for (let i = 0; i < 24; i++) {
