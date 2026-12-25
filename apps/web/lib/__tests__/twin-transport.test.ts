@@ -64,8 +64,16 @@ class Film {
     this.run()
     return this.moving
   }
+  /** Safari's engine, as measured on the Mac Studio: for this long after
+   *  play(), ms, the clock reads a beat further on than it is. */
+  boast = 0
+  private told = 0
   get currentTime() {
     this.run()
+    const now = performance.now()
+    if (this.boast && !this.paused && now < this.told && now > this.from - this.beat * 1000) {
+      return this.t + (Math.min(now - this.from + this.beat * 1000, this.beat * 1000) / 1000) * this.speed
+    }
     return this.t
   }
   set currentTime(t: number) {
@@ -81,6 +89,7 @@ class Film {
     this.run()
     if (this.paused) {
       this.plays++
+      this.told = performance.now() + this.boast
       this.from = this.go(Math.max(performance.now(), this.land) + this.lag)
     }
     this.paused = false
@@ -236,6 +245,7 @@ describe('ganged', () => {
         beats.clear()
         const w = world([same(0, 100, 0), same(100, 300, 108), same(348, 1440, 308)], { trims: false })
         w.film.old.beat = w.film.new.beat = beat
+        w.film.old.boast = w.film.new.boast = 420
         w.film.old.lag = w.film.new.lag = lag
         const wrong: string[] = []
         // The first times it learns how long this machine takes.
@@ -257,9 +267,10 @@ describe('ganged', () => {
         const got = w.watch(16000)
         expect(got.wrong).toEqual([])
         // Three moves (the start and two changed cuts), one go each, and under a
-        // still for a second and a half in all, beside the material it lacks.
+        // still for two seconds at most in all, beside the material it lacks.
         expect(w.film.old.seeks - seeks <= 5).toBe(true)
-        expect(got.held * 8 < 1500 + 2000).toBe(true)
+        // (Room for one of them done twice.)
+        expect(got.held * 8 < 2100 + 2000).toBe(true)
         expect(got.apart < 0.05).toBe(true)
         expect([w.film.old.playbackRate, w.film.new.playbackRate]).toEqual([1, 1])
       }
@@ -573,6 +584,7 @@ describe("Safari's engine: what a leader is timed by belongs to that leader, the
   const safari = (links: Link[]) => {
     const w = world(links, { trims: false })
     w.film.old.beat = w.film.new.beat = 4096 / 48000
+    w.film.old.boast = w.film.new.boast = 420
     return w
   }
   const ms = (n: number) => vi.advanceTimersByTime(n)

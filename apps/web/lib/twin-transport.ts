@@ -55,6 +55,8 @@ export interface TwinHost {
   trims?: () => boolean | undefined
   /** What it does and why, for the preview's lab and for tests. */
   told?: (what: string) => void
+  /** For the lab: a part of it left out, to see what it costs. */
+  without?: (part: 'passing' | 'rolling' | 'truth') => boolean | undefined
 }
 
 export interface TwinState {
@@ -106,6 +108,11 @@ const JOIN_MS = 1000
  *  whole beats apart (85.3 ms at 48 kHz), start after start, and never drifted.
  *  So where the second is put decides whether it can be right at all. */
 const BEATS = [4096 / 48000, 4096 / 44100]
+/** ...and for the first 0.3 s or so after play() its clock reads one beat further
+ *  on than it is, quite steadily, and then falls back (the Studio: 11.5 frames
+ *  apart, then 9.5 for good, start after start). It's believed once it has
+ *  fallen back, or after this long, ms. */
+const TRUE_MS = 450
 /** Refreshes after a stop before it's settled which frame was drawn last: one
  *  already on its way to the screen still comes. */
 const REST = 3
@@ -126,9 +133,9 @@ interface Pace {
 type Follow =
   | { is: 'with'; link: Link }
   /** `spent`: the link it has shown all of, the leader maybe not quite yet. */
-  | { is: 'hold'; spent?: Link }
+  | { is: 'hold'; spent?: Link; skip?: boolean }
   /** Moving to `at` (a frame of its own cut) in `link`, under its still. */
-  | { is: 'jump'; link: Link; at: number; step: 'seek' | 'ready' | 'run'; since: number; drawn: boolean; learnt: boolean; was: number; still: number; first?: boolean; from: number }
+  | { is: 'jump'; link: Link; at: number; step: 'seek' | 'ready' | 'run'; since: number; drawn: boolean; learnt: boolean; was: number; still: number; first?: boolean; from: number; top: number }
 
 interface Solo {
   dir: 0 | 1 | -1
@@ -395,7 +402,9 @@ export function makeTransport(host: TwinHost) {
     let frame = Math.floor(now(c))
     const at = drawnAt[by]
     const drawn = at === null ? null : Math.floor(recAt(c, at + 0.5 / c.fps))
-    if (drawn !== null && Math.abs(drawn - frame) <= Math.max(1, c.video.playbackRate) + 1) frame = drawn
+    // (Just started, Safari's clock can be a beat ahead of the picture.)
+    const off = Math.max(1, c.video.playbackRate) * (trims() ? 1 : Math.max(1, beat0 * c.fps)) + 1
+    if (drawn !== null && Math.abs(drawn - frame) <= off) frame = drawn
     sure[by] = sure[other(by)] = true
     if (ganged) together(by, middle(c, frame))
     else to({ [by]: middle(c, frame) })
@@ -523,6 +532,17 @@ export function makeTransport(host: TwinHost) {
   /** Off to frame `at` of its cut, in `link`, with its last picture kept up. */
   const jump = (F: Cut, w: Which, link: Link, at: number, t: number) => {
     cover(w)
+    if (!trims() && at > lastOf(link, w)) {
+      // The leader will be through it before this could be going: the still
+      // stays, and it's made ready for what's next instead.
+      host.told?.(`too short to join, ${at.toFixed(2)} past ${lastOf(link, w)}`)
+      F.video.pause()
+      edging = null
+      tries = 0
+      left = 0
+      follow = { is: 'hold', spent: link, skip: true }
+      return
+    }
     edging = null
     F.video.pause()
     if (!left) left = t
@@ -530,7 +550,7 @@ export function makeTransport(host: TwinHost) {
     // Where it really goes is what its start is timed by.
     const to = trims() ? Math.floor(near) + 0.5 : near
     host.told?.(`to ${to.toFixed(2)} from ${follow.is}, leader ${now(cutOf(lead) ?? F).toFixed(2)}, tries ${tries}, seek ${pace[w].seek.toFixed(3)} start ${pace[w].start.toFixed(3)}`)
-    follow = { is: 'jump', link, at: to, step: 'seek', since: t, drawn: false, learnt: false, was: NaN, still: 0, from: now(cutOf(lead) ?? F) }
+    follow = { is: 'jump', link, at: to, step: 'seek', since: t, drawn: false, learnt: false, was: NaN, still: 0, top: -Infinity, from: now(cutOf(lead) ?? F) }
     // To the beat, where that's how it starts: not to the middle of a frame.
     F.video.currentTime = trims() ? middle(F, Math.floor(to)) : clamp(F, clockOf(F, to))
   }
@@ -615,7 +635,7 @@ export function makeTransport(host: TwinHost) {
       const left = Math.min(last + 1 - fF, linkEnd(l, lead) - fL)
       const scale = Math.max(1, rate)
       // One in passing, for a page held up right through the edit.
-      if (at - passing > PASSING_MS && left > 1 + 1.3 * dt * rate * F.fps && !F.video.paused) {
+      if (!host.without?.('passing') && at - passing > PASSING_MS && left > 1 + 1.3 * dt * rate * F.fps && !F.video.paused) {
         passing = at
         host.grab(w, F.video.currentTime)
       }
@@ -625,7 +645,7 @@ export function makeTransport(host: TwinHost) {
         // never draws one before its clock gets to it. So there what's on screen
         // is copied at each refresh, by the clock, and goes up on the last.
         const next = (1.3 * dt + (early(F) ? beat : 0)) * rate * F.fps
-        if (left < 2 + next && last + 1 - fF > 0) {
+        if (!host.without?.('rolling') && left < 2 + next && last + 1 - fF > 0) {
           host.grab(w, F.video.currentTime)
           grabbed = true
         }
@@ -647,12 +667,12 @@ export function makeTransport(host: TwinHost) {
       // Something's coming that goes with the leader: be there, ready, under
       // the still.
       const link = m.link && m.runs && m.link !== follow.spent ? m.link : nextLink(links, lead, Math.floor(fL))
-      if (!link) {
-        rested(F, w)
+      if (link && linkStart(link, lead) - fL < span(1.5)) return jump(F, w, link, aim(link, w), at)
+      if (follow.skip && follow.spent) {
+        // Through it now: on its last picture, as anywhere there's no match.
+        if (fL >= linkEnd(follow.spent, lead)) hold(F, w, m.frame, follow.spent)
         return
       }
-      const coming = linkStart(link, lead) - fL
-      if (coming < span(1.5)) return jump(F, w, link, aim(link, w), at)
       rested(F, w)
       return
     }
@@ -726,6 +746,9 @@ export function makeTransport(host: TwinHost) {
       j.still = fixed && fF > j.at + 0.5 ? j.still + 1 : 0
       // (Started together, the leader may not have got going yet.)
       if (j.still < 3 || (j.first && fL <= j.from + 0.5)) return
+      j.top = Math.max(j.top, off)
+      const beatF = beat0 * F.fps * rate
+      if (!host.without?.('truth') && off > j.top - 0.6 * beatF && at - j.since < TRUE_MS) return
       if (!j.learnt) {
         j.learnt = true
         learnBeat(L, F, j, off, rate, learn)
