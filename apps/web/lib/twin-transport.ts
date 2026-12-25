@@ -53,6 +53,8 @@ export interface TwinHost {
   /** Small errors are made up by speed (see `keep`); false: only by moving
    *  again, under a still. */
   trims?: () => boolean | undefined
+  /** What it does and why, for the preview's lab and for tests. */
+  told?: (what: string) => void
 }
 
 export interface TwinState {
@@ -268,7 +270,7 @@ export function makeTransport(host: TwinHost) {
    *  picture can be a frame ahead of the clock as it plays, and a still taken
    *  by the clock was at times of the first frame that doesn't match. */
   const nearEdge = (F: Cut, w: Which, last: number) => {
-    if (edging?.last === last || !canFollowFrames(F.video)) return
+    if (edging?.last === last || !canFollowFrames(F.video) || !trims()) return
     const mine = { last, seen: 0 }
     edging = mine
     const drawn = (_n: number, meta: { mediaTime: number }) => {
@@ -518,6 +520,7 @@ export function makeTransport(host: TwinHost) {
     const near = Math.min(Math.max(at, linkStart(link, w)), linkEnd(link, w) - 1)
     // Where it really goes is what its start is timed by.
     const to = trims() ? Math.floor(near) + 0.5 : near
+    host.told?.(`to ${to.toFixed(2)} from ${follow.is}, leader ${now(cutOf(lead) ?? F).toFixed(2)}, tries ${tries}, seek ${pace[w].seek.toFixed(3)} start ${pace[w].start.toFixed(3)}`)
     follow = { is: 'jump', link, at: to, step: 'seek', since: t, drawn: false, learnt: false, was: NaN, still: 0, from: now(cutOf(lead) ?? F) }
     // To the beat, where that's how it starts: not to the middle of a frame.
     F.video.currentTime = trims() ? middle(F, Math.floor(to)) : clamp(F, clockOf(F, to))
@@ -603,6 +606,17 @@ export function makeTransport(host: TwinHost) {
       const left = Math.min(last + 1 - fF, linkEnd(l, lead) - fL)
       const scale = Math.max(1, rate)
       if (left < (4 + early(F)) * scale && !F.video.paused) nearEdge(F, w, last)
+      if (!trims() && !F.video.paused) {
+        // Safari's engine tells of a frame a frame or two after it's drawn, and
+        // never draws one before its clock gets to it. So there what's on screen
+        // is copied at each refresh, by the clock, and goes up on the last.
+        const next = (1.3 * dt + (early(F) ? beat : 0)) * rate * F.fps
+        if (left < 2 + next && last + 1 - fF > 0) {
+          host.grab(w, F.video.currentTime)
+          grabbed = true
+        }
+        if (m.link !== l || F.video.ended || left < next) return atEdge(F, w, at)
+      }
       // By the clock only if the player doesn't say what it draws: a frame
       // early, as the picture can be a frame ahead.
       const told = edging?.last === last && edging.seen > 0
@@ -639,7 +653,12 @@ export function makeTransport(host: TwinHost) {
     }
     if (j.step === 'seek') {
       if (F.video.seeking) return
-      if (at - j.since < 4000) learn.seek += 0.3 * (Math.min(1, (at - j.since) / 1000) - learn.seek)
+      if (at - j.since < 4000) {
+        // Allowed for as long as they've taken lately at worst: one that comes
+        // later than allowed for starts late, and then it's all to do again.
+        const s = Math.min(1, (at - j.since) / 1000)
+        learn.seek = s > learn.seek ? s : learn.seek + 0.15 * (s - learn.seek)
+      }
       j.step = 'ready'
     }
     if (j.step === 'ready') {
@@ -651,6 +670,12 @@ export function makeTransport(host: TwinHost) {
         return
       }
       if (!j.first && need + span(learn.start) < j.at) return
+      // Too late for the beat it was put there for: put on a later one, a seek,
+      // rather than started for nothing.
+      if (!trims() && !j.first && need + span(learn.start) > j.at + span(0.4 * beat0)) {
+        host.told?.(`late by ${(need + span(learn.start) - j.at).toFixed(2)} f, seek ${learn.seek.toFixed(3)}`)
+        return jump(F, w, j.link, aim(j.link, w), at)
+      }
       setRate(F.video, base)
       calm = 0
       turned = false
@@ -695,6 +720,7 @@ export function makeTransport(host: TwinHost) {
     keep(L, F, w, off, rate, base)
     if (follow !== j) return
     if (fL >= linkStart(j.link, lead) && (j.drawn || took > 500) && (Math.abs(off) < (trims() ? 0.6 : 0.6 + 0.45 * tries) * Math.max(1, rate) || took > 1500)) {
+      host.told?.(`up, off ${off.toFixed(2)}, ${Math.round(at - left)} ms after`)
       uncover(w)
       left = 0
       missed = 0
@@ -736,6 +762,7 @@ export function makeTransport(host: TwinHost) {
    *  beat is known, and then so many fewer or more the next time. */
   const learnBeat = (L: Cut, F: Cut, j: { at: number; first?: boolean }, off: number, rate: number, learn: Pace) => {
     const early = off / (F.fps * rate)
+    host.told?.(`${j.first ? 'first ' : ''}start off ${off.toFixed(2)} f, ${(early / beat0).toFixed(2)} beats, behind ${behind}`)
     if (j.first) {
       // How long after the leader it really came: whole beats, of one length or
       // the other.
@@ -754,7 +781,8 @@ export function makeTransport(host: TwinHost) {
   }
   const again = (F: Cut, w: Which, off: number, rate: number, at: number) => {
     const l = follow.is === 'hold' ? null : follow.link
-    if (!l || Math.abs(off) < (0.6 + 0.45 * tries) * Math.max(1, rate)) return
+    if (!l || Math.abs(off) < (0.6 + 0.45 * tries + (follow.is === 'with' ? 0.25 : 0)) * Math.max(1, rate)) return
+    host.told?.(`again, off ${off.toFixed(2)} while ${follow.is}`)
     tries++
     jump(F, w, l, aim(l, w), at)
   }
