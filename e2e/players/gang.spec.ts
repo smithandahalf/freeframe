@@ -113,15 +113,27 @@ const scrub = async (page: Page, by: Side, f: number) => {
   )
   await still(page)
 }
-/** Both stopped, landed, and no still over either. */
+/** Both stopped, landed, and no still over either, for eight refreshes running:
+ *  counted in refreshes, as the player does, so a slow machine isn't read while
+ *  it's still settling. */
 const still = (page: Page) =>
-  page.waitForFunction(
+  page.evaluate(
     () =>
-      Array.from(document.querySelectorAll('video')).every((v) => v.paused && !v.seeking) &&
-      Array.from(document.querySelectorAll<HTMLElement>('[data-still]')).every((c) => c.style.visibility !== 'visible'),
-    undefined,
-    { polling: 50 },
-  ).then(() => page.waitForTimeout(150))
+      new Promise<void>((done, fail) => {
+        const end = performance.now() + 20_000
+        let n = 0
+        const look = () => {
+          const there =
+            Array.from(document.querySelectorAll('video')).every((v) => v.paused && !v.seeking) &&
+            Array.from(document.querySelectorAll<HTMLElement>('[data-still]')).every((c) => c.style.visibility !== 'visible')
+          n = there ? n + 1 : 0
+          if (n >= 8) return done()
+          if (performance.now() > end) return fail(new Error('never came to rest'))
+          requestAnimationFrame(look)
+        }
+        requestAnimationFrame(look)
+      }),
+  )
 const until = (page: Page, by: Side, f: number, fps: number) =>
   page.waitForFunction(([i, t]) => document.querySelectorAll('video')[i].currentTime >= t, [by === 'old' ? 0 : 1, f / fps] as const, { timeout: 40_000 })
 
