@@ -5,6 +5,8 @@
  * The cuts, and what goes with what: fixtures/cuts/make.py.
  */
 import { expect, test, type Page } from '@playwright/test'
+import quick from '../../apps/web/app/harness/twin/quick.json'
+import { coverage, linksFor, said, type Shot } from '../../apps/web/lib/twin-coverage'
 
 const RATES = [
   { key: '23976', fps: 24000 / 1001 },
@@ -47,16 +49,20 @@ interface Row {
   new: number
   /** A still is over it. */
   held: { old: boolean; new: boolean }
+  going: { old: boolean; new: boolean }
   note: { old: string; new: string }
 }
 
-async function open(page: Page, rate: string, gang = true) {
+/** The panes' own players: a cut that follows has more, under them. */
+const OWN = 'video:not([data-spare])'
+
+async function open(page: Page, rate: string, gang = true, more = '') {
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(e.message))
-  await page.goto(`/harness/twin?rate=${rate}${gang ? '' : '&gang=0'}`)
+  await page.goto(`/harness/twin?rate=${rate}${gang ? '' : '&gang=0'}${more}`)
   await page.waitForFunction(() => {
     const v = Array.from(document.querySelectorAll('video'))
-    return v.length === 2 && v.every((x) => x.readyState >= 3 && !x.seeking)
+    return v.length >= 2 && v.every((x) => x.readyState >= 3 && !x.seeking)
   })
   await page.evaluate(() => {
     const w = window as unknown as { __rows: Row[]; __read: () => Row; __watch: (on: boolean) => void }
@@ -76,10 +82,13 @@ async function open(page: Page, rate: string, gang = true) {
         const stage = document.querySelectorAll('[data-stage]')[i]
         const still = stage.querySelector<HTMLCanvasElement>('[data-still]')!
         const held = still.style.visibility === 'visible'
-        return { n: number(held ? still : stage.querySelector('video')!), held, note: stage.querySelector('[role=status]')?.textContent ?? '' }
+        // Of several players, the one on top.
+        const all = Array.from(stage.querySelectorAll('video'))
+        const top = all.find((v) => v.style.zIndex !== '-1') ?? all[0]
+        return { n: number(held ? still : top), held, going: !held && !top.paused, note: stage.querySelector('[role=status]')?.textContent ?? '' }
       }
       const [o, n] = [side(0), side(1)]
-      return { at: performance.now(), old: o.n, new: n.n, held: { old: o.held, new: n.held }, note: { old: o.note, new: n.note } }
+      return { at: performance.now(), old: o.n, new: n.n, held: { old: o.held, new: n.held }, going: { old: o.going, new: n.going }, note: { old: o.note, new: n.note } }
     }
     let on = false
     w.__rows = []
@@ -135,7 +144,7 @@ const still = (page: Page) =>
       }),
   )
 const until = (page: Page, by: Side, f: number, fps: number) =>
-  page.waitForFunction(([i, t]) => document.querySelectorAll('video')[i].currentTime >= t, [by === 'old' ? 0 : 1, f / fps] as const, { timeout: 40_000 })
+  page.waitForFunction(([i, t, own]) => document.querySelectorAll<HTMLVideoElement>(own)[i].currentTime >= t, [by === 'old' ? 0 : 1, f / fps, OWN] as const, { timeout: 40_000 })
 
 /** What was seen, against the map. Playing, a refresh counts as together within
  *  a frame, or a thirtieth of a second at 59.94 (a frame there is one refresh). */
@@ -345,8 +354,8 @@ for (const slow of ['old', 'new'] as const) {
 
 test('independent: only the picture last clicked moves; ganged again, the other comes to it', async ({ page }) => {
   await open(page, '24', false)
-  const videos = page.locator('video')
-  const paused = () => page.evaluate(() => Array.from(document.querySelectorAll('video')).map((v) => v.paused))
+  const videos = page.locator(OWN)
+  const paused = () => page.evaluate((own) => Array.from(document.querySelectorAll<HTMLVideoElement>(own)).map((v) => v.paused), OWN)
   // Selected first; clicked again, it plays.
   await videos.nth(0).click()
   await expect(page.locator('[data-selected=true]')).toHaveCount(1)
@@ -368,3 +377,40 @@ test('independent: only the picture last clicked moves; ganged again, the other 
   await still(page)
   await exact(page, 'old', 'ganged again')
 })
+
+/** A quickly cut scene (fixtures/cuts/quick.py): shots of 8 to 70 frames, with
+ *  cutaways put in, taken out and replaced. */
+const pictures = (shots: Shot[]) => shots.flatMap(([first, n]) => run(first, n))
+const Q = { old: pictures(quick.old as Shot[]), new: pictures(quick.new as Shot[]) }
+const QLINKS = linksFor(quick.old as Shot[], quick.new as Shot[])
+
+for (const [key, fps] of [['24', 24], ['23976', 24000 / 1001], ['5994', 60000 / 1001]] as const) {
+  for (const spares of [0, 1, 2, 3]) {
+    test(`${key}: a quickly cut scene, ${spares} further players`, async ({ page, browserName }) => {
+      test.setTimeout(150_000)
+      await open(page, key, true, `&quick=1&spares=${spares}`)
+      await page.waitForTimeout(700)
+      await watch(page, true)
+      await page.keyboard.press(' ')
+      await until(page, 'new', Q.new.length - 6, fps)
+      await page.keyboard.press(' ')
+      await watch(page, false)
+      const got = (await rows(page)).map((r) => ({ at: r.at, lead: Q.new.indexOf(r.new), other: Q.old.indexOf(r.old), live: r.going.old }))
+      const c = coverage(got.slice(got.findIndex((g) => g.lead > 0)), QLINKS)
+      const stood = Math.max(...got.slice(1).map((g, i) => g.at - got[i].at))
+      console.log(`${browserName} ${key}, ${spares} further: ${said(c)}; the page stood still ${Math.round(stood)} ms at most`)
+      // Moving, it shows nothing but what goes with the leader about here.
+      const off = got.filter((g) => {
+        if (!g.live || g.lead < 0) return false
+        const by = Math.max(2, Math.round(fps / 12))
+        return !QLINKS.some((l) => g.lead >= l[0] - by && g.lead < l[1] + by && Math.abs(g.other - (g.lead - l[0] + l[2])) <= by && g.other >= l[2] && g.other < l[3])
+      })
+      expect(off.slice(0, 8)).toEqual([])
+      if (spares >= 2) expect(c.skipped).toEqual([])
+      await still(page)
+      const r = await read(page)
+      const m = QLINKS.find((l) => Q.new.indexOf(r.new) >= l[0] && Q.new.indexOf(r.new) < l[1])
+      if (m) expect(Q.old.indexOf(r.old)).toBe(Q.new.indexOf(r.new) - m[0] + m[2])
+    })
+  }
+}
