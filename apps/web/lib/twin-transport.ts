@@ -757,6 +757,9 @@ export function makeTransport(host: TwinHost) {
     keep(L, F, w, off, rate, base)
     if (follow !== j) return
     if (fL >= linkStart(j.link, lead) && (j.drawn || took > 500) && (Math.abs(off) < (trims() ? 0.6 : 0.6 + 0.45 * tries) * Math.max(1, rate) || took > 1500)) {
+      // All but over already: up for a frame or two, it would only flash by, and
+      // the next picture with it. On to its last, and to what comes after.
+      if (lastOf(j.link, w) + 1 - fF < Math.max(3, 0.1 * F.fps) * Math.max(1, rate)) return hold(F, w, lastOf(j.link, w), j.link)
       host.told?.(`up, off ${off.toFixed(2)}, ${Math.round(at - left)} ms after`)
       uncover(w)
       left = 0

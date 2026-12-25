@@ -611,6 +611,40 @@ describe("Safari's engine: what a leader is timed by belongs to that leader, the
     }
   })
 
+  it('stretches too short to join: never a flash of one, nor of what follows it', () => {
+    for (const trims of [false, true]) {
+      for (let long = 4; long <= 40; long += 3) {
+        beats.clear()
+        // A shot of `long` frames, then one from elsewhere, five times over.
+        const links: Link[] = []
+        for (let i = 0; i < 5; i++) {
+          links.push(same(i * 100, i * 100 + 100 - long, i * 200), same(i * 100 + 100 - long, i * 100 + 100, 1100 + i * 60))
+        }
+        const w = world(links, { trims })
+        if (!trims) {
+          w.film.old.beat = w.film.new.beat = 4096 / 48000
+          w.film.old.boast = w.film.new.boast = 420
+        }
+        w.t.play()
+        let up = 0
+        let brief = ''
+        for (let k = 0; k < 18000 / 8; k++) {
+          ms(8)
+          if (w.covered.old === null) up += 8
+          else {
+            // (Not the first refresh of all, before its start is covered.)
+            if (up > 0 && up < 80 && w.frame('new') > 2) brief = `${long}: up for ${up} ms at ${w.frame('new')}`
+            up = 0
+          }
+        }
+        expect(brief).toBe('')
+        w.t.pause()
+        ms(700)
+        expect(w.frame('old')).toBe(match(links, 'new', w.frame('new')).frame)
+      }
+    }
+  })
+
   it('the page held up right through a changed cut: the still is of the shot before it, not what came after', () => {
     for (const trims of [false, true]) {
       beats.clear()
