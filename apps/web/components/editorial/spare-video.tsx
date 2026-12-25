@@ -36,10 +36,21 @@ export const SpareVideo = React.forwardRef<HTMLVideoElement, { src: string; leve
     const ready = () => latest.current.onReady()
     v.muted = true
     v.addEventListener('loadeddata', ready)
+    // (To be tried in the lab: without its sound track, which Safari's engine
+    // starts and keeps time by even when it's silent.)
+    const tracks = (v as unknown as { audioTracks?: EventTarget & ArrayLike<{ enabled: boolean }> }).audioTracks
+    const off = () => {
+      if (!tracks || !(window as unknown as { __ffSilent?: boolean }).__ffSilent) return
+      for (let i = 0; i < tracks.length; i++) tracks[i].enabled = false
+    }
+    tracks?.addEventListener('addtrack', off)
+    v.addEventListener('loadedmetadata', off)
     h.loadSource(src)
     h.attachMedia(v)
     return () => {
       v.removeEventListener('loadeddata', ready)
+      tracks?.removeEventListener('addtrack', off)
+      v.removeEventListener('loadedmetadata', off)
       hls.current = null
       h.destroy()
     }

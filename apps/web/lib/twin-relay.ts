@@ -68,6 +68,8 @@ interface Deck {
   /** Being brought into step by its speed until then, ms; and how often. */
   trim: number
   trims: number
+  /** Put so as to start on the beat, which was known. */
+  beaten: boolean
 }
 
 /** Verified this long before it's wanted, s. */
@@ -76,6 +78,11 @@ const AHEAD = 0.2
 const HORIZON = 4
 const TRUE_MS = 450
 const STEADY_MS = 140
+/** Its clock can take longer to come back to the truth: a start on the beat is
+ *  a whole number of beats out, or none, and until it reads so it isn't there
+ *  yet. Not waited for beyond this. */
+const SETTLED_MS = 1500
+const ON_BEAT = 0.04
 /** Out by less than this, s, a player is brought in by its speed where that
  *  costs nothing (not in Safari's engine, which freezes at every change). */
 const TRIM = 0.12
@@ -96,6 +103,12 @@ export function makeRelay(env: RelayEnv) {
   let onBeat: number | null = null
   /** Starts foreseen exactly, in a row. */
   let hits = 0
+  /** What a start takes was right once; and the last miss, in beats. One miss
+   *  after that can be a page held up, and changes nothing by itself. */
+  let sure = false
+  let miss = 0
+  /** How often of late a start was missed, 0 to 1. */
+  let rough = 0
   /** Stretches given up on, so they aren't tried for ever. */
   let missed = new Set<Link>()
   let wantedSince = 0
@@ -109,7 +122,7 @@ export function makeRelay(env: RelayEnv) {
   /** It has been seen to move since it was started. */
   let moved = false
 
-  const fresh = (): Deck => ({ on: null, step: 'idle', x: 0, t: 0, since: 0, known: false, ok: false, drawn: -Infinity, cb: 0, was: NaN, same: 0, top: -Infinity, trim: 0, trims: 0 })
+  const fresh = (): Deck => ({ on: null, step: 'idle', x: 0, t: 0, since: 0, known: false, ok: false, drawn: -Infinity, cb: 0, was: NaN, same: 0, top: -Infinity, trim: 0, trims: 0, beaten: false })
   const videos = () => env.decks()
   const running = (v: HTMLVideoElement) => !v.paused && !v.seeking
   const ready = (v: HTMLVideoElement) => !v.seeking && v.readyState >= 3
@@ -160,8 +173,8 @@ export function makeRelay(env: RelayEnv) {
     const rate = env.rate()
     const beat = env.beat()
     const now = L.video.currentTime
-    const sure = (beat ? TRUE_MS / 1000 : STEADY_MS / 1000) + AHEAD
-    let t = Math.max(now + (seek + start + 0.02) * rate, env.leadTime(s.a) - sure * rate)
+    const need = (beat ? TRUE_MS / 1000 : STEADY_MS / 1000) + AHEAD + (rough > 0.12 ? seek + start + TRUE_MS / 1000 : 0)
+    let t = Math.max(now + (seek + start + 0.02) * rate, env.leadTime(s.a) - need * rate)
     // There may not be that much film before it.
     const head = env.leadTime(s.a) + (env.at(0) - s.f) / L.fps
     t = Math.max(t, head)
@@ -170,7 +183,7 @@ export function makeRelay(env: RelayEnv) {
     const x = s.f + env.leadAt(t) - s.a
     if (x > s.f + (s.b - s.a) - 3) return false
     if (decks[i].cb) cancelFrame(v, decks[i].cb)
-    decks[i] = { ...fresh(), on: s, step: 'seek', x, t, since: at }
+    decks[i] = { ...fresh(), on: s, step: 'seek', x, t, since: at, beaten: first || onBeat !== null }
     if (!v.paused) v.pause()
     v.muted = true
     const base = (rate * L.fps) / env.fps()
@@ -230,7 +243,7 @@ export function makeRelay(env: RelayEnv) {
     const took = at - d.since
     // (Without a beat to start on, a start is as exact as a refresh.)
     const near = beat ? 0.6 : Math.max(0.6, 0.018 * env.fps())
-    d.same = Math.abs(off - d.was) < 0.1 && fD > d.x + 0.5 ? d.same + 1 : 0
+    d.same = Math.abs(off - d.was) < (beat ? 0.05 : 0.1) && fD > d.x + 0.5 ? d.same + 1 : 0
     d.was = off
     // Foreseen exactly time after time: good as soon as it's going (its clock a
     // beat ahead of itself at first, as Safari's is).
@@ -239,6 +252,12 @@ export function makeRelay(env: RelayEnv) {
       if (d.same < 3) return
       d.top = Math.max(d.top, off)
       if (off > d.top - 0.6 * beatF && took < TRUE_MS) return
+      if (d.beaten && Math.abs(off / beatF - Math.round(off / beatF)) > ON_BEAT && took < SETTLED_MS && off > -0.5 * beatF) {
+        // (It only ever reads ahead: one already behind is a miss. Meanwhile,
+        // what's within a frame can be seen.)
+        d.ok = Math.abs(off) < near
+        return
+      }
     } else if (took < (d.trims ? 70 : STEADY_MS) || d.same < 2) return
     d.known = true
     const early = off / (env.fps() * rate)
@@ -246,7 +265,13 @@ export function makeRelay(env: RelayEnv) {
     if (beat) {
       const beats = Math.round(early / beat)
       // (Not from where the beat itself was guessed.)
-      if (beats && Math.abs(early / beat - beats) < 0.25) start = Math.min(0.9, Math.max(0, start - (beats - Math.sign(beats) / 2) * beat))
+      if (Math.abs(early / beat - beats) < 0.25) {
+        if (beats && (!sure || Math.sign(miss) === Math.sign(beats))) {
+          start = Math.min(0.9, Math.max(0, start - (beats - Math.sign(beats) / 2) * beat))
+          miss = 0
+        } else miss = beats
+        if (!beats) sure = true
+      }
       const was = onBeat
       onBeat = now - (fD - d.x) / L.fps
       const by = was === null ? 0.5 : (onBeat - was) / (beat * rate)
@@ -267,6 +292,7 @@ export function makeRelay(env: RelayEnv) {
       v.playbackRate = ((rate * L.fps) / env.fps()) * (1 - Math.sign(early) * BY)
       return
     }
+    if (sure) rough += 0.25 * ((d.ok ? 0 : 1) - rough)
     if (d.ok) hits++
     else {
       hits = 0

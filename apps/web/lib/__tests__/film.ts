@@ -66,6 +66,10 @@ export class Film {
   /** Safari's engine, as measured on the Mac Studio: for this long after
    *  play(), ms, the clock reads a beat further on than it is. */
   boast = 0
+  /** ...and up to this long over coming back from it, ms, now more, now less. */
+  settles = 0
+  /** ...and up to this much longer to get going, ms: a page held up. */
+  slow = 0
   /** Where its picture is, whatever its clock says. */
   get picture() {
     this.run()
@@ -77,6 +81,10 @@ export class Film {
     const now = performance.now()
     if (this.boast && !this.paused && now < this.told && now > this.from - this.beat * 1000) {
       return this.t + (Math.min(now - this.from + this.beat * 1000, this.beat * 1000) / 1000) * this.speed
+    }
+    const over = this.settles * ((this.plays * 0.618) % 1)
+    if (this.boast && !this.paused && now >= this.told && now < this.told + over) {
+      return this.t + this.beat * (1 - (now - this.told) / over) * this.speed
     }
     return this.t
   }
@@ -94,7 +102,7 @@ export class Film {
     if (this.paused) {
       this.plays++
       this.told = performance.now() + this.boast
-      this.from = this.go(Math.max(performance.now(), this.land) + this.lag)
+      this.from = this.go(Math.max(performance.now(), this.land) + this.lag + this.slow * ((this.plays * 0.382) % 1))
     }
     this.paused = false
     return Promise.resolve()
