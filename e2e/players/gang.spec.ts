@@ -166,7 +166,10 @@ function judge(seen: Row[], by: Side, fps = 24) {
       if (seen[k - 1]?.[it] !== r[it]) say(`with ${r[by]}: ${it} showed ${r[it]}, a picture that goes with nothing`, k)
     } else {
       // A still one frame short of the last: it wasn't drawn in time to be taken.
-      if (i < was - (r.held[it] ? 1 : 0)) say(`with ${r[by]}: ${it} went back to ${r[it]}`, k)
+      // Where the page itself had stood still just before, short by as long.
+      const gap = Math.max(0, ...seen.slice(Math.max(1, k - 3), k + 1).map((x, y) => x.at - seen[Math.max(1, k - 3) + y - 1].at))
+      const short = r.held[it] ? 1 + (gap > 80 ? Math.ceil(((gap + 120) / 1000) * fps) : 0) : 0
+      if (i < was - short) say(`with ${r[by]}: ${it} went back to ${r[it]}`, k)
       was = i
     }
     if (!r.held[it]) apart.push(Math.abs(i - order.indexOf(goesWith(by, f).picture)))

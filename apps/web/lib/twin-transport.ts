@@ -109,6 +109,8 @@ const BEATS = [4096 / 48000, 4096 / 44100]
 /** Refreshes after a stop before it's settled which frame was drawn last: one
  *  already on its way to the screen still comes. */
 const REST = 3
+/** How often a still is taken in passing while the two run, ms. */
+const PASSING_MS = 120
 /** The most one step of J makes up for, s (as lib/shuttle). */
 const LONGEST = 0.5
 /** Refreshes after a paused seek has landed before the still comes off: the
@@ -198,6 +200,8 @@ export function makeTransport(host: TwinHost) {
   const sure: Record<Which, boolean> = { old: false, new: false }
   /** A still has been taken and not put up yet. */
   let grabbed = false
+  /** When a still was last taken in passing, ms. */
+  let passing = 0
   /** Watching for the last picture of a stretch to be drawn. */
   let edging: { last: number; seen: number } | null = null
   /** While something is dragged: what each cut dragged goes back to, null if
@@ -252,9 +256,14 @@ export function makeTransport(host: TwinHost) {
   // ── Stills ──────────────────────────────────────────────────────────────
   const cover = (w: Which) => {
     if (covered[w]) return
+    passing = 0
     covered[w] = true
     landed = 0
-    if (!grabbed) {
+    const F = cutOf(w)
+    // Gone past its last matching picture before anyone looked (the page was
+    // held up): what's on screen goes with nothing, so the last still stands.
+    const past = !!F && follow.is === 'with' && phase === 'run' && now(F) >= lastOf(follow.link, w) + 1
+    if (!grabbed && !past) {
       const v = host.cut(w)?.video
       if (v) host.grab(w, v.currentTime)
     }
@@ -605,6 +614,11 @@ export function makeTransport(host: TwinHost) {
       const last = lastOf(l, w)
       const left = Math.min(last + 1 - fF, linkEnd(l, lead) - fL)
       const scale = Math.max(1, rate)
+      // One in passing, for a page held up right through the edit.
+      if (at - passing > PASSING_MS && left > 1 + 1.3 * dt * rate * F.fps && !F.video.paused) {
+        passing = at
+        host.grab(w, F.video.currentTime)
+      }
       if (left < (4 + early(F)) * scale && !F.video.paused) nearEdge(F, w, last)
       if (!trims() && !F.video.paused) {
         // Safari's engine tells of a frame a frame or two after it's drawn, and

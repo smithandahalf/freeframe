@@ -599,6 +599,28 @@ describe("Safari's engine: what a leader is timed by belongs to that leader, the
     }
   })
 
+  it('the page held up right through a changed cut: the still is of the shot before it, not what came after', () => {
+    for (const trims of [false, true]) {
+      beats.clear()
+      const w = world([same(0, 100, 0), same(100, 1400, 300)], { trims })
+      w.t.play()
+      while (w.frame('new') < 95) ms(8)
+      // Nothing looks for a second and a half; the players run on.
+      const raf = globalThis.requestAnimationFrame
+      const kept: FrameRequestCallback[] = []
+      globalThis.requestAnimationFrame = (f) => (kept.push(f), 0)
+      ms(1500)
+      globalThis.requestAnimationFrame = raf
+      expect(w.frame('old') >= 100).toBe(true)
+      for (const f of kept) raf(f)
+      ms(20)
+      const still = w.covered.old
+      expect(still !== null && still >= 85 && still <= 99).toBe(true)
+      ms(2500)
+      expect(w.watch(2000).wrong).toEqual([])
+    }
+  })
+
   it('back in Gang further back than it was left: joined at once, not when the leader gets to where it had been', () => {
     for (const by of ['new', 'old'] as const) {
       const it: Which = by === 'new' ? 'old' : 'new'
