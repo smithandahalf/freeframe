@@ -65,6 +65,9 @@ function DialogueGap({ next }: { next?: number }) {
   </span>
 }
 
+// Decide once from the whole pause, never from the time still remaining.
+const MIN_COUNTDOWN_SECONDS = 2
+
 // Only the gap rule follows each playhead tick. Scaling from the right leaves
 // the marker, row geometry and scroll position untouched.
 function GapCountdown({ start, end }: { start: number; end: number }) {
@@ -236,6 +239,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keybo
   })
   const beforeGap = shown[gap - 1]?.i
   const afterGap = shown[gap]?.i
+  const gapStart = shown[gap - 1]?.end ?? 0
   const followLine = active >= 0 ? active : afterGap ?? beforeGap ?? -1
   const speakers = data?.speakers ?? []
   const speakerCounts = React.useMemo(() => {
@@ -994,8 +998,8 @@ export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keybo
                 style={{ color: 'color-mix(in srgb, var(--accent) 72%, var(--text-primary))' }}
                 className={cn('pointer-events-none absolute inset-x-1 z-10 flex h-2 flex-row items-center text-accent',
                   afterGap === undefined ? 'bottom-0' : 'top-0')}>
-                {afterGap !== undefined && (
-                  <GapCountdown start={shown[gap - 1]?.end ?? 0} end={s.start} />
+                {afterGap !== undefined && s.start - gapStart >= MIN_COUNTDOWN_SECONDS && (
+                  <GapCountdown start={gapStart} end={s.start} />
                 )}
                 <span className="ml-auto h-2 w-2 shrink-0 rounded-full bg-current" />
               </span>
