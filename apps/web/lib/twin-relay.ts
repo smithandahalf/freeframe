@@ -33,6 +33,9 @@ export interface RelayEnv {
   rate: () => number
   /** Starts fall on the beat of the sound output; its length, s, or 0. */
   beat: () => number
+  /** This player's sound track is off: in Safari's engine it then starts at
+   *  once, on no beat, and its clock can be believed from the first. */
+  free?: (i: number) => boolean
   /** This player on screen (null: what's there stays under its still). */
   front: (i: number) => void
   grab: (t: number) => void
@@ -70,6 +73,10 @@ interface Deck {
   trims: number
   /** Put so as to start on the beat, which was known. */
   beaten: boolean
+  /** Its picture has come up with the leader's. */
+  agreed: boolean
+  /** Started with the leader, at Play. */
+  first: boolean
 }
 
 /** Verified this long before it's wanted, s. */
@@ -77,6 +84,10 @@ const AHEAD = 0.2
 /** Stretches coming within this are given players, s. */
 const HORIZON = 4
 const TRUE_MS = 450
+/** A player without sound has its clock going before its picture is with it:
+ *  first taken to be this long, s, then learnt; and this much on top. */
+const PICTURE = 0.3
+const SPARE_S = 0.15
 const STEADY_MS = 140
 /** Its clock can take longer to come back to the truth: a start on the beat is
  *  a whole number of beats out, or none, and until it reads so it isn't there
@@ -97,6 +108,9 @@ export function makeRelay(env: RelayEnv) {
   /** What was learnt of these players, s. */
   let seek = 0.15
   let start = 0
+  /** ...and of those without sound (2 to 33 ms on the Mac Studio). */
+  let quick = 0.012
+  let picture = PICTURE
   /** What a change of speed and back costs, s. */
   let turn = 0.04
   /** A leader's time on the beat, s. */
@@ -122,8 +136,11 @@ export function makeRelay(env: RelayEnv) {
   /** It has been seen to move since it was started. */
   let moved = false
 
-  const fresh = (): Deck => ({ on: null, step: 'idle', x: 0, t: 0, since: 0, known: false, ok: false, drawn: -Infinity, cb: 0, was: NaN, same: 0, top: -Infinity, trim: 0, trims: 0, beaten: false })
+  const fresh = (): Deck => ({ on: null, step: 'idle', x: 0, t: 0, since: 0, known: false, ok: false, drawn: -Infinity, cb: 0, was: NaN, same: 0, top: -Infinity, trim: 0, trims: 0, beaten: false, agreed: false, first: false })
   const videos = () => env.decks()
+  const isFree = (i: number) => env.free?.(i) ?? false
+  const beatOf = (i: number) => (isFree(i) ? 0 : env.beat())
+  const startOf = (i: number) => (isFree(i) ? quick : start)
   const running = (v: HTMLVideoElement) => !v.paused && !v.seeking
   const ready = (v: HTMLVideoElement) => !v.seeking && v.readyState >= 3
 
@@ -165,15 +182,46 @@ export function makeRelay(env: RelayEnv) {
     d.cb = requestFrame(v, seen)
   }
 
+  /** The leader's own pictures, as it says it draws them. */
+  let ofLead = -Infinity
+  let leadCb = 0
+  let leadOf: HTMLVideoElement | null = null
+  const watchLead = () => {
+    const L = env.leader()
+    if (!L || leadOf === L.video || !canFollowFrames(L.video)) return
+    unwatchLead()
+    const v = L.video
+    leadOf = v
+    const seen = (_n: number, meta: { mediaTime: number }) => {
+      if (leadOf !== v) return
+      ofLead = Math.floor(env.leadAt(meta.mediaTime + 0.5 / L.fps) + 1e-6)
+      leadCb = requestFrame(v, seen)
+    }
+    leadCb = requestFrame(v, seen)
+  }
+  const unwatchLead = () => {
+    if (leadOf && leadCb) cancelFrame(leadOf, leadCb)
+    leadOf = null
+    leadCb = 0
+    ofLead = -Infinity
+  }
+  /** What it draws goes with what the leader draws: pictures, not clocks,
+   *  which can each be out for a while. */
+  const agrees = (d: Deck, s: Stretch) => {
+    if (!leadOf) return true
+    return Math.abs(d.drawn - s.f - (ofLead - s.a)) <= Math.max(1, 0.035 * env.fps())
+  }
+
   /** Puts a player where it will be right, going, by the time it's wanted. */
   const give = (i: number, s: Stretch, at: number, first = false): boolean => {
     const v = videos()[i]
     const L = env.leader()
     if (!v || !L) return false
     const rate = env.rate()
-    const beat = env.beat()
+    const beat = beatOf(i)
     const now = L.video.currentTime
-    const need = (beat ? TRUE_MS / 1000 : STEADY_MS / 1000) + AHEAD + (rough > 0.12 ? seek + start + TRUE_MS / 1000 : 0)
+    const start = startOf(i)
+    const need = isFree(i) ? picture + SPARE_S : (beat ? TRUE_MS / 1000 : STEADY_MS / 1000) + AHEAD + (rough > 0.12 ? seek + start + TRUE_MS / 1000 : 0)
     let t = Math.max(now + (seek + start + 0.02) * rate, env.leadTime(s.a) - need * rate)
     // There may not be that much film before it.
     const head = env.leadTime(s.a) + (env.at(0) - s.f) / L.fps
@@ -183,7 +231,7 @@ export function makeRelay(env: RelayEnv) {
     const x = s.f + env.leadAt(t) - s.a
     if (x > s.f + (s.b - s.a) - 3) return false
     if (decks[i].cb) cancelFrame(v, decks[i].cb)
-    decks[i] = { ...fresh(), on: s, step: 'seek', x, t, since: at, beaten: first || onBeat !== null }
+    decks[i] = { ...fresh(), on: s, step: 'seek', x, t, since: at, beaten: first || onBeat !== null, first }
     if (!v.paused) v.pause()
     v.muted = true
     const base = (rate * L.fps) / env.fps()
@@ -207,7 +255,7 @@ export function makeRelay(env: RelayEnv) {
     const L = env.leader()
     if (!v || !L || !d.on) return
     const rate = env.rate()
-    const beat = env.beat()
+    const beat = beatOf(i)
     const now = L.video.currentTime
     if (d.step === 'seek') {
       if (v.seeking) return
@@ -216,8 +264,9 @@ export function makeRelay(env: RelayEnv) {
       d.step = 'ready'
     }
     if (d.step === 'ready') {
-      if (!ready(v) || now + start * rate < d.t) return
-      if (now + start * rate > d.t + (beat ? 0.4 * beat : 0.06) * rate) {
+      const by = startOf(i)
+      if (!ready(v) || now + by * rate < d.t) return
+      if (now + by * rate > d.t + (beat ? 0.4 * beat : 0.06) * rate) {
         // Late for where it was put: put further on.
         if (!give(i, d.on, at)) {
           missed.add(d.on.link)
@@ -242,7 +291,7 @@ export function makeRelay(env: RelayEnv) {
     const beatF = beat * env.fps() * rate
     const took = at - d.since
     // (Without a beat to start on, a start is as exact as a refresh.)
-    const near = beat ? 0.6 : Math.max(0.6, 0.018 * env.fps())
+    const near = beat ? 0.6 : Math.max(0.6, (isFree(i) ? 0.022 : 0.018) * env.fps())
     d.same = Math.abs(off - d.was) < (beat ? 0.05 : 0.1) && fD > d.x + 0.5 ? d.same + 1 : 0
     d.was = off
     // Foreseen exactly time after time: good as soon as it's going (its clock a
@@ -266,11 +315,11 @@ export function makeRelay(env: RelayEnv) {
       const beats = Math.round(early / beat)
       // (Not from where the beat itself was guessed.)
       if (Math.abs(early / beat - beats) < 0.25) {
-        if (beats && (!sure || Math.sign(miss) === Math.sign(beats))) {
+        if (beats && !d.first && (!sure || Math.sign(miss) === Math.sign(beats))) {
           start = Math.min(0.9, Math.max(0, start - (beats - Math.sign(beats) / 2) * beat))
           miss = 0
-        } else miss = beats
-        if (!beats) sure = true
+        } else if (!d.first) miss = beats
+        if (!beats && !d.first) sure = true
       }
       const was = onBeat
       onBeat = now - (fD - d.x) / L.fps
@@ -282,10 +331,11 @@ export function makeRelay(env: RelayEnv) {
           if (k !== i && o.on && (o.step === 'seek' || o.step === 'ready') && !give(k, o.on, at)) drop(k)
         })
       }
-    } else if (!d.trims) start = Math.min(0.6, Math.max(-0.1, start - 0.7 * early))
+    } else if (isFree(i)) quick = Math.min(0.1, Math.max(0, quick - 0.4 * early))
+    else if (!d.trims) start = Math.min(0.6, Math.max(-0.1, start - 0.7 * early))
     if (d.trims) turn = Math.min(0.15, Math.max(0, turn - 0.7 * early))
     d.ok = Math.abs(off) < near
-    if (!d.ok && !beat && Math.abs(early) < TRIM && d.trims < 3 && (still || i !== front)) {
+    if (!d.ok && !env.beat() && Math.abs(early) < TRIM && d.trims < 3 && (still || i !== front)) {
       d.known = false
       d.trims++
       d.trim = at + (Math.max(0.01, Math.abs(early) - Math.sign(early) * turn) / BY) * 1000
@@ -383,6 +433,7 @@ export function makeRelay(env: RelayEnv) {
     tick: (at: number, dt: number, sooner: number) => {
       const L = env.leader()
       if (!on || !L) return
+      watchLead()
       const vs = videos()
       while (decks.length < vs.length) decks.push(fresh())
       // The leader stands (it has to load): so does the picture that goes with
@@ -451,11 +502,20 @@ export function makeRelay(env: RelayEnv) {
         const d = decks[i]
         if (d.on && d.step !== 'held' && d.on.b <= fL && (i !== front || still)) drop(i)
         else advance(i, at, fL)
+        const e = decks[i]
+        if (e.on && e.step === 'run' && isFree(i) && !e.agreed && e.known && Number.isFinite(e.drawn) && agrees(e, e.on)) {
+          e.agreed = true
+          const took = Math.min(0.8, (at - e.since) / 1000)
+          picture = took > picture ? took : picture + 0.2 * (took - picture)
+          env.told?.(`deck ${i}'s picture with it after ${Math.round(took * 1000)} ms`)
+        }
       }
-      // Each stretch that's coming to a player that's free.
+      // Each stretch that's coming to a player that's free. (Where there are
+      // some without sound, only they: the others are for Play, and for rest.)
+      const silent = vs.some((_v, i) => isFree(i) && ready2(vs[i]))
       for (const s of next) {
         if (missed.has(s.link) || decks.some((d) => d.on?.link === s.link && d.step !== 'held')) continue
-        const free = decks.findIndex((d, i) => d.step === 'idle' && ready2(vs[i]) && (i !== front || still))
+        const free = decks.findIndex((d, i) => d.step === 'idle' && (!silent || isFree(i)) && ready2(vs[i]) && (i !== front || still))
         const i = free >= 0 ? free : -1
         if (i < 0) break
         if (!give(i, s, at)) missed.add(s.link)
@@ -472,7 +532,7 @@ export function makeRelay(env: RelayEnv) {
           const drew = canFollowFrames(v) ? (d.drawn >= here.f && fD >= here.f + margin) || (fD >= here.f + Math.max(3, 0.12 * env.fps()) && d.known) : fD >= here.f + Math.max(1.5, 0.05 * env.fps())
           const left = here.f + (here.b - here.a) - fD
           // (Not one that has just been covered at its end.)
-          if (drew && left > (env.beat() ? 1 : 3) + seenF) {
+          if (drew && agrees(d, here) && left > (env.beat() ? 1 : 3) + seenF) {
             const old = front
             front = i
             env.front(i)
@@ -505,6 +565,7 @@ export function makeRelay(env: RelayEnv) {
       cued = null
       if (!on) return
       on = false
+      unwatchLead()
       const vs = videos()
       decks.forEach((d, i) => {
         const v = vs[i]

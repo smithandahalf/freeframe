@@ -164,7 +164,7 @@ export function makeTransport(host: TwinHost) {
     new: { dir: 0, rate: 1, shuttled: false, last: 0 },
   }
   // Where it starts from: Safari's engine is slower to get going.
-  const first = (): Pace => ({ start: (host.trims?.() ?? !isWebKitOnly()) ? 0.06 : 0.29, seek: 0.1 })
+  const first = (): Pace => ({ start: (host.trims?.() ?? !isWebKitOnly()) ? 0.06 : 0.25, seek: 0.1 })
   const pace: Record<Which, Pace> = { old: first(), new: first() }
   /** Ganged: `start` waits for both, then `run`. */
   let phase: 'still' | 'start' | 'run' = 'still'
@@ -282,6 +282,8 @@ export function makeTransport(host: TwinHost) {
     lead: () => lead,
     rate: () => solo[lead].rate,
     beat: () => (trims() ? 0 : beat0),
+    // (Marked by its component, once its sound track is off.)
+    free: (i) => !trims() && host.decks?.(other(lead))[i]?.dataset?.silent === '1',
     front: (i) => host.front?.(other(lead), i),
     grab: (t) => void host.grab(other(lead), t),
     still: (up) => (up ? host.cover(other(lead)) : host.uncover(other(lead))),

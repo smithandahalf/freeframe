@@ -26,7 +26,7 @@ export class Film {
    *  never on the same one. */
   beat = 0
   private go(from: number) {
-    if (!this.beat) return from
+    if (!this.beat || this.silent) return from
     const g = this.beat * 1000
     let n = Math.ceil(from / g - 1e-9)
     if (beats.has(n)) n++
@@ -70,15 +70,24 @@ export class Film {
   settles = 0
   /** ...and up to this much longer to get going, ms: a page held up. */
   slow = 0
+  /** Its sound track is off: it starts at once, and its picture comes after. */
+  dataset: { silent?: string } = {}
+  private went = 0
+  get silent() {
+    return this.dataset.silent === '1'
+  }
   /** Where its picture is, whatever its clock says. */
+  private stands = 0
   get picture() {
     this.run()
+    if (this.silent && !this.paused && performance.now() < this.went + 190) return this.stands
     return this.t
   }
   private told = 0
   get currentTime() {
     this.run()
     const now = performance.now()
+    if (this.silent) return this.t
     if (this.boast && !this.paused && now < this.told && now > this.from - this.beat * 1000) {
       return this.t + (Math.min(now - this.from + this.beat * 1000, this.beat * 1000) / 1000) * this.speed
     }
@@ -102,7 +111,9 @@ export class Film {
     if (this.paused) {
       this.plays++
       this.told = performance.now() + this.boast
-      this.from = this.go(Math.max(performance.now(), this.land) + this.lag + this.slow * ((this.plays * 0.382) % 1))
+      this.from = this.go(Math.max(performance.now(), this.land) + (this.silent ? 3 + 30 * ((this.plays * 0.618) % 1) : this.lag) + (this.silent ? 0 : this.slow) * ((this.plays * 0.382) % 1))
+      this.went = performance.now()
+      this.stands = this.t
     }
     this.paused = false
     return Promise.resolve()
@@ -120,7 +131,7 @@ export class Film {
   listen() {
     const look = () => {
       this.run()
-      const f = Math.floor(this.t * this.tells + 1e-6)
+      const f = Math.floor(this.picture * this.tells + 1e-6)
       if (f !== this.shown && !this.moving) {
         const due = [...this.asks.values()]
         this.asks.clear()

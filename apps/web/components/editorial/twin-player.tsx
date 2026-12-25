@@ -29,9 +29,8 @@ import { makeTransport, type TwinState } from '@/lib/twin-transport'
 /** Ganged, and no change map to go by. */
 export const NO_MAP: Sync = []
 
-/** Measured on the simulated players: a second makes the difference, a third
- *  hardly any. */
-const SPARES = 2
+/** One to start with the leader, two to take turns (lib/twin-relay). */
+const SPARES = 3
 
 export interface TwinSide {
   assetId: string
@@ -296,6 +295,8 @@ const Pane = React.forwardRef<
               }}
               src={src}
               level={currentQuality}
+              // (The first keeps it: it starts with the leader, on the beat.)
+              silent={i > 0}
               onReady={() => onSpare?.()}
               onClick={onClick}
             />
