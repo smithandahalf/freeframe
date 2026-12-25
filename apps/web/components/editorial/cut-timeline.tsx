@@ -196,14 +196,14 @@ export function CutTimeline({
         if (Math.abs(e.deltaY) > 2) zoomAt(e.clientX, e.deltaY < 0 ? 1 : -1)
         return
       }
-      const side = e.shiftKey ? e.deltaY : e.deltaX
+      const side = e.shiftKey && e.deltaY ? e.deltaY : e.deltaX
       if (isSideways(e)) {
         // Never "back" a page (Mac swipe), zoomed or not.
         e.preventDefault()
         if (zi < 0.001) return
         const w = barRef.current?.getBoundingClientRect().width || 1
         held.current = true
-        setStart(clampStart(v0 + side * (len / w)))
+        setStart(previous => clampStart(clampStart(previous) + side * (len / w)))
       }
     }
   })

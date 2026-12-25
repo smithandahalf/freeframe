@@ -7,7 +7,8 @@
  * click one to go to it.
  */
 import * as React from 'react'
-import { ChevronLeft, ChevronRight, Info, Loader2, Pause, Play, X, ZoomIn, ZoomOut } from 'lucide-react'
+import { useBarPan } from './use-bar-pan'
+import { ArrowLeftToLine, ArrowRightToLine, ChevronLeft, ChevronRight, Info, LocateFixed, Loader2, Pause, Play, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { usePlayheadMemory } from '@/hooks/use-playhead-memory'
 import { playheadKey, rememberedSeconds } from '@/lib/playhead'
 import { streamPath, useAssetStream, useStreamRecovery } from '@/hooks/use-asset-stream'
@@ -68,6 +69,7 @@ export const MarkPlayer = React.forwardRef<
     zoomKey?: string
     waveform?: (from: number, length: number) => React.ReactNode
     focusRow?: string | null
+    onEdge?: (last: boolean) => void
     /** A stream to play instead of the asset's (fork): a tracker link's. */
     src?: string | null
     /** Where it is now, as it plays or is moved (fork). */
@@ -78,7 +80,7 @@ export const MarkPlayer = React.forwardRef<
     /** False when the page is about to put it somewhere itself. */
     restore?: boolean
   }
->(function MarkPlayer({ assetId, versionId, fps, tc, marks, onMarks, ranges, picked, onPick, action, shotMode, noMarks = false, ticks = false, tall = false, maxHeight, stageHeight, info, zoomable = false, zoomKey = 'default', focusRow, waveform, src: given, onTime, remember, restore = true }, ref) {
+>(function MarkPlayer({ assetId, versionId, fps, tc, marks, onMarks, ranges, picked, onPick, action, shotMode, noMarks = false, ticks = false, tall = false, maxHeight, stageHeight, info, zoomable = false, zoomKey = 'default', focusRow, onEdge, waveform, src: given, onTime, remember, restore = true }, ref) {
   const own = useAssetStream(given === undefined ? streamPath(assetId, versionId) : null)
   const src = given !== undefined ? given : own.url
   // Where you are in the film, shared with the other tools and Review (fork):
@@ -115,8 +117,12 @@ export const MarkPlayer = React.forwardRef<
   const zoom = zoomable ? storedZoom : 1
   const viewLen = dur / zoom
   const anchor = detail ? (detail.t_in + detail.t_out - viewLen) / 2 : 0
-  const viewStart = zoom > 1 && viewLen > 0
+  const automatic = zoom > 1 && viewLen > 0
     ? Math.max(0, Math.min(dur - viewLen, anchor + Math.floor((now - anchor) / viewLen) * viewLen)) : 0
+
+  const { root, start: viewStart, panned, follow } = useBarPan(
+    JSON.stringify([detailKey, !!shotMode, versionId]), dur, viewLen, automatic,
+  )
 
   React.useEffect(() => {
     const v = videoRef.current
@@ -126,7 +132,7 @@ export const MarkPlayer = React.forwardRef<
       latestOnTime.current?.(v.currentTime)
     }
     const meta = () => setDur(Number.isFinite(v.duration) ? v.duration : 0)
-    const play = () => setPaused(false)
+    const play = () => { setPaused(false); follow() }
     const pause = () => setPaused(true)
     if (v.readyState >= 1) { meta(); tick(); setPaused(v.paused) }
     v.addEventListener('timeupdate', tick)
@@ -143,11 +149,12 @@ export const MarkPlayer = React.forwardRef<
       v.removeEventListener('play', play)
       v.removeEventListener('pause', pause)
     }
-  }, [videoRef, src])
+  }, [videoRef, src, follow])
 
   const seek = (t: number, play = false) => {
     const v = videoRef.current
     if (!v) return
+    if (!drag.current) follow()
     v.currentTime = Math.max(0, Math.min(dur || t, t))
     setNow(v.currentTime)
     if (play) void v.play().catch(() => {})
@@ -155,7 +162,7 @@ export const MarkPlayer = React.forwardRef<
   const toggle = () => {
     const v = videoRef.current
     if (!v) return
-    if (v.paused) void v.play().catch(() => {})
+    if (v.paused) { follow(); void v.play().catch(() => {}) }
     else v.pause()
   }
   // Marks sit on frame starts, like an NLE.
@@ -190,12 +197,14 @@ export const MarkPlayer = React.forwardRef<
   const pct = (t: number) => (viewLen ? ((t - viewStart) / viewLen) * 100 : 0)
   const inView = (a: number, b: number) => b >= viewStart && a <= viewStart + viewLen
   const btn = 'inline-flex h-8 items-center gap-1 rounded-md px-2 text-xs font-medium text-text-secondary hover:bg-white/10 hover:text-text-primary disabled:opacity-40'
-  const currentRange = detail && detail.t_in <= now && now < detail.t_out ? detail : ranges.find(r => r.t_in <= now && now < r.t_out)
-  const contextRange = currentRange ?? ranges.find(r => r.id === picked)
+  const selectedRange = detail ?? ranges.find(r => r.id === picked)
+  const currentRange = selectedRange && selectedRange.t_in <= now && now < selectedRange.t_out
+    ? selectedRange : ranges.find(r => r.t_in <= now && now < r.t_out)
+  const contextRange = detail ?? currentRange ?? selectedRange
   const both = marks.in !== null && marks.out !== null
 
   return (
-    <div data-picture-version={versionId}
+    <div ref={root} data-picture-version={versionId}
       style={stageHeight ? { '--ff-stage-width': (stageHeight * 16 / 9) + 'px' } as React.CSSProperties : undefined}
       className="ff-edit-player overflow-hidden rounded-xl border border-border bg-black">
       <div
@@ -229,7 +238,7 @@ export const MarkPlayer = React.forwardRef<
       <div className="ff-range-info">
         <div className="flex min-w-0 items-center justify-between gap-3">
           <span className="font-mono text-base tabular-nums text-text-primary">{tc(now)}</span>
-          <span className="truncate text-xs text-text-tertiary">{contextRange ? currentRange ? 'At playhead' : 'Selected' : 'Timeline'}</span>
+          <span className="truncate text-xs text-text-tertiary">{contextRange ? contextRange === currentRange ? 'At playhead' : 'Selected' : 'Timeline'}</span>
         </div>
         <div className="truncate text-sm font-medium text-text-primary" title={contextRange?.label}>
           {contextRange?.label || 'Between entries'}
@@ -243,8 +252,9 @@ export const MarkPlayer = React.forwardRef<
       <div
         data-waveform={waveform ? true : undefined}
         data-zoom={zoom}
+        data-view-start={viewStart}
         className="ff-edit-bar relative h-3 cursor-pointer touch-none select-none bg-white/10 before:absolute before:-inset-y-2 before:inset-x-0 before:content-['']"
-        title="Click to go there · drag to scrub · Shift-drag to mark In to Out"
+        title={['Click to seek · drag to scrub', zoom > 1 && 'Scroll sideways to pan', onEdge && 'I / O for first / last frame', !noMarks && 'Shift-drag to mark In to Out'].filter(Boolean).join(' · ')}
         onPointerMove={(e) => {
           const { p, t } = at(e)
           const d = drag.current
@@ -334,7 +344,7 @@ export const MarkPlayer = React.forwardRef<
           <div className="absolute inset-y-0 rounded-full bg-white/30" style={{ left: `${(viewStart / dur) * 100}%`, width: `${(viewLen / dur) * 100}%` }} />
         </div>
       )}
-      <div className="ff-edit-controls flex flex-wrap items-center gap-1 bg-bg-secondary px-2 py-1.5">
+      <div data-edge-controls={onEdge ? true : undefined} className="ff-edit-controls flex flex-wrap items-center gap-1 bg-bg-secondary px-2 py-1.5">
         <button type="button" className={btn} onClick={() => step(-1)} title="Back a frame (←)">
           <ChevronLeft className="h-4 w-4" />
         </button>
@@ -344,6 +354,14 @@ export const MarkPlayer = React.forwardRef<
         <button type="button" className={btn} onClick={() => step(1)} title="Forward a frame (→)">
           <ChevronRight className="h-4 w-4" />
         </button>
+        {onEdge && <>
+          <button type="button" className={btn} title="First frame (I)" disabled={!contextRange} onClick={() => onEdge(false)}>
+            <ArrowLeftToLine className="h-4 w-4" />
+          </button>
+          <button type="button" className={btn} title="Last frame (O)" disabled={!contextRange} onClick={() => onEdge(true)}>
+            <ArrowRightToLine className="h-4 w-4" />
+          </button>
+        </>}
         {!noMarks && (
         <>
         <span className="mx-1 h-5 w-px bg-border" />
@@ -372,6 +390,9 @@ export const MarkPlayer = React.forwardRef<
         {action}
         {zoomable && (
           <div className="ff-playbar-zoom ml-auto flex max-w-full shrink-0 items-center gap-1">
+            {(zoom > 1 || onEdge) && <button type="button" className={cn(btn, panned && 'text-accent')} disabled={!panned} onClick={follow} title="Return to playhead" aria-label="Return to playhead">
+              <LocateFixed className="h-4 w-4" />
+            </button>}
             <button type="button" className={btn} onClick={() => setZoom((z) => Math.max(1, z / 2))} disabled={zoom <= 1} title="Zoom the bar out" aria-label="Zoom the bar out">
               <ZoomOut className="h-4 w-4" />
             </button>

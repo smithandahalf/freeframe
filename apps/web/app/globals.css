@@ -703,3 +703,12 @@ video[data-live-handoff] {
 @media screen and (min-width: 860px) {
   .ff-monitor .ff-edit-player > .ff-shot-controls { grid-row: 1 / -1; padding-inline: 0; }
 }
+
+/* The available controls width depends on the picture grip as well as the window. */
+.ff-monitor [data-edge-controls] { container-type: inline-size; }
+@container (max-width: 590px) {
+  [data-edge-controls] button { padding-inline: 5px; }
+  [data-edge-controls] [aria-label="Quick Look"] > span { display: none; }
+  [data-edge-controls] .ff-playbar-zoom { gap: 1px; }
+  [data-edge-controls] .ff-playbar-zoom > div { width: clamp(64px, 21cqw, 112px); }
+}

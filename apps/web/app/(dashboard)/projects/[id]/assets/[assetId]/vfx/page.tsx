@@ -38,7 +38,7 @@ import { RowGrip, RowHeight, onRowEdge, useRowHeights } from '@/lib/row-heights'
 import { VfxThumb } from '@/components/editorial/vfx-thumb'
 import { frameToSeconds, recordFrameAt, timecode, reelTimecode } from '@/lib/cue-sheet'
 import {
-  VFX_STATUSES, downloadVfxCsv, editVfxShot, setVfxSettings, shotFrames, shotSeconds, statusStyle, useVfx,
+  VFX_STATUSES, downloadVfxCsv, editVfxShot, setVfxSettings, shotFrames, shotSeconds, trackerEdge, statusStyle, useVfx,
   type VfxCustomColumn, type VfxEdit, type VfxShot,
 } from '@/lib/vfx'
 import { BackToPlayhead } from '@/components/editorial/back-to-playhead'
@@ -297,7 +297,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
   const playKey = playheadKey(mediaAsset, mediaVersion)
   const playOffset = imp?.frame_offset ?? 0
   const playRows = shots.map((r) => ({ in: r.record_in, out: r.record_out }))
-  const { live: playLive, selector: playSelector } = usePlayheadRows({
+  const { live: playLive, first: liveIndex, selector: playSelector } = usePlayheadRows({
     playKey,
     rows: playRows,
     monitor,
@@ -309,7 +309,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
   const selectedIndex = shots.findIndex(r => r.key === picked)
   const inlineIndex = selection && selection.version === mediaVersion && selection.key === picked && preview === null && reviewing === null ? selectedIndex : -1
   const inline = shots[inlineIndex]
-  const quickIndex = selectedIndex >= 0 ? selectedIndex : playLive[0] ?? -1
+  const quickIndex = selectedIndex >= 0 ? selectedIndex : liveIndex ?? -1
   const playTimer = React.useRef(0)
   const pending = React.useRef<VfxShot | null>(null)
   const keepPlayhead = () => {
@@ -343,7 +343,18 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
     pending.current = row
     playTimer.current = window.setTimeout(() => selectShot(row), 280)
   }
+  const goEdge = (last: boolean) => {
+    const player = monitor.current
+    if (!imp || !player) return
+    const target = trackerEdge(shots, pending.current ?? shots[selectedIndex], player.time(), last, imp, sourceBase, playOffset)
+    if (!target) return
+    keepPlayhead()
+    setPicked(target.row.key)
+    player.video()?.pause()
+    player.seek(target.time)
+  }
   useToolKeys({
+    edge: goEdge,
     enabled: !!mediaVersion && !inline && preview === null && reviewing === null,
     toggle: () => {
       if (pending.current) selectShot(pending.current)
@@ -679,10 +690,15 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
         <TrackerPicture player={monitor} assetId={mediaAsset} versionId={imp ? mediaVersion : undefined}
           paused={preview !== null || reviewing !== null} fps={sourceBase?.fps || fps}
           tc={(t) => imp ? timecode(recordFrameAt(t, imp, sourceBase, playOffset), fps) : ''}
-          onTime={() => {
-            if (!selection && picked && monitor.current?.video()?.paused === false) setPicked(null)
+          onTime={(seconds) => {
+            // Keep the selected shot and its zoom when Space starts playback.
+            // Hand back to live following once playback leaves that shot.
+            if (selection || !imp || selectedIndex < 0 || monitor.current?.video()?.paused !== false) return
+            const frame = recordFrameAt(seconds, imp, sourceBase, playOffset)
+            const row = shots[selectedIndex]
+            if (frame < row.record_in || frame >= row.record_out) setPicked(null)
           }}
-          picked={picked ?? shots[playLive[0]]?.key ?? null}
+          picked={picked ?? shots[liveIndex ?? -1]?.key ?? null}
           shotMode={inline && selection && imp ? {
             assetId: mediaAsset, versionId: mediaVersion,
             shot: {
@@ -702,14 +718,15 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
             onNext: inlineIndex + 1 < shots.length ? () => selectShot(shots[inlineIndex + 1], true) : undefined,
             onClose: leaveShot,
           } : undefined}
+          onEdge={goEdge}
           focusRow={picked}
           zoomKey="shot"
           action={
-            <button type="button" disabled={quickIndex < 0}
+            <button type="button" aria-label="Quick Look" disabled={quickIndex < 0}
               title={quickIndex < 0 ? 'Select a shot to open Quick Look' : 'Open this shot in a larger player (or double-click its row)'}
               className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-xs font-medium text-text-primary hover:bg-bg-hover disabled:opacity-50"
               onClick={e => openPreview(quickIndex, e.currentTarget)}>
-              <Expand size={14} /> Quick Look
+              <Expand size={14} /> <span>Quick Look</span>
             </button>
           }
           ranges={imp ? shots.map(r => ({
@@ -899,7 +916,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
             end: frameToSeconds(previewShot.record_out, imp, sourceBase),
             frames: previewShot.record_out - previewShot.record_in,
           }}
-          fps={fps}
+          fps={sourceBase?.fps || fps}
           origin={previewOrigin}
           offset={imp.frame_offset ?? 0}
           handles={shotFrames(previewShot, defaultHandles).handles}

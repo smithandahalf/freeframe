@@ -28,6 +28,16 @@ export function ZoomSlider({
       </div>
       <input
         type="range"
+        data-timeline-zoom=""
+        onKeyDown={e => {
+          // The snap zone would swallow native 0.01 keyboard steps at a notch.
+          if (e.metaKey || e.ctrlKey || e.altKey) return
+          const dir = e.key === 'ArrowRight' || e.key === 'ArrowUp' ? 1
+            : e.key === 'ArrowLeft' || e.key === 'ArrowDown' ? -1 : 0
+          if (!dir) return
+          e.preventDefault()
+          onChange(Math.max(0, Math.min(max, dir > 0 ? Math.floor(value) + 1 : Math.ceil(value) - 1)))
+        }}
         min={0}
         max={max}
         step={0.01}

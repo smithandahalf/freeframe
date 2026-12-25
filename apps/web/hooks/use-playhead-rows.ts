@@ -74,5 +74,5 @@ export function usePlayheadRows({
     const id = requestAnimationFrame(() => revealIn(listRef.current, listRef.current?.querySelector(selector)))
     return () => cancelAnimationFrame(id)
   }, [selector, listRef, handsOn])
-  return { live, at, selector }
+  return { live, at, selector, first }
 }

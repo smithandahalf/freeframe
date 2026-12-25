@@ -63,7 +63,7 @@ import { usePlayheadRows } from '@/hooks/use-playhead-rows'
 import { playheadKey, writePlayhead } from '@/lib/playhead'
 import { ShotPreview } from '@/components/editorial/shot-preview'
 import { VfxThumb } from '@/components/editorial/vfx-thumb'
-import { shotSeconds, useSourceBase } from '@/lib/vfx'
+import { shotSeconds, trackerEdge, useSourceBase } from '@/lib/vfx'
 import { originOf, type ZoomOrigin } from '@/lib/zoom-origin'
 import { SceneLookup } from '@/components/editorial/scene-lookup'
 import { MusicFilesCell } from '@/components/editorial/music-files'
@@ -209,9 +209,10 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
   const playKey = playheadKey(mediaAsset, mediaVersion)
   const playOffset = imp?.frame_offset ?? 0
   const playRows = cues.map((r) => ({ in: r.record_in, out: r.record_out }))
-  const { live: playLive, at: playAt, selector: playSelector } = usePlayheadRows({
+  const { live: playLive, first: liveIndex, at: playAt, selector: playSelector } = usePlayheadRows({
     playKey,
     rows: playRows,
+    monitor,
     frameAt: (t) => (imp ? recordFrameAt(t, imp, sourceBase, playOffset) : null),
     listRef: playListRef,
     rowSelector: (i) => `[data-cue-row="${i}"]`,
@@ -239,8 +240,20 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
     playTimer.current = 0
   }
   const selectedIndex = cues.findIndex(r => r.id === picked)
-  const quickIndex = selectedIndex >= 0 ? selectedIndex : playLive[0] ?? -1
+  const quickIndex = selectedIndex >= 0 ? selectedIndex : liveIndex ?? -1
+  const goEdge = (last: boolean) => {
+    const player = monitor.current
+    if (!imp || !player) return
+    const target = trackerEdge(cues, cues[selectedIndex], player.time(), last, imp, sourceBase, playOffset)
+    if (!target) return
+    keepPlayhead()
+    listen?.clock.pause()
+    setPicked(target.row.id)
+    player.video()?.pause()
+    player.seek(target.time)
+  }
   useToolKeys({
+    edge: goEdge,
     enabled: !!mediaVersion && preview === null,
     toggle: () => {
       listen?.clock.pause()
@@ -280,7 +293,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
   }
   React.useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (preview !== null || e.metaKey || e.ctrlKey || e.altKey) return
+      if (preview !== null || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return
       const t = e.target as HTMLElement
       if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable || t.closest('[role="dialog"], [role="menu"]')) return
       const i = cues.findIndex((c) => c.id === picked)
@@ -425,15 +438,16 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
         <TrackerPicture player={monitor} assetId={mediaAsset} versionId={imp ? mediaVersion : undefined}
           paused={preview !== null} fps={sourceBase?.fps || fps}
           tc={(t) => imp ? timecode(recordFrameAt(t, imp, sourceBase, playOffset), fps) : ''}
-          picked={picked}
+          picked={picked ?? cues[liveIndex ?? -1]?.id ?? null}
+          onEdge={goEdge}
           focusRow={picked}
           zoomKey="cue"
           action={
-            <button type="button" disabled={quickIndex < 0}
+            <button type="button" aria-label="Quick Look" disabled={quickIndex < 0}
               title={quickIndex < 0 ? 'Select a cue to open Quick Look' : 'Open this cue in a larger player (or double-click its row)'}
               className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-xs font-medium text-text-primary hover:bg-bg-hover disabled:opacity-50"
               onClick={e => openPreview(quickIndex, e.currentTarget)}>
-              <Expand size={14} /> Quick Look
+              <Expand size={14} /> <span>Quick Look</span>
             </button>
           }
           waveform={cutId ? undefined : (from, length) => picked && selectedIndex >= 0
@@ -727,7 +741,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
         <ShotPreview
           assetId={mediaAsset}
           versionId={mediaVersion}
-          fps={fps}
+          fps={sourceBase?.fps || fps}
           pad={5}
           recordIn={previewCue.record_in}
           onPickFrame={canEdit && !cutId ? (t) => void save(previewCue, { thumb_t: Number(t.toFixed(3)) }) : undefined}
