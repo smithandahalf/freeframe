@@ -282,8 +282,8 @@ export function makeTransport(host: TwinHost) {
     lead: () => lead,
     rate: () => solo[lead].rate,
     beat: () => (trims() ? 0 : beat0),
-    // (Marked by its component, once its sound track is off.)
-    free: (i) => !trims() && host.decks?.(other(lead))[i]?.dataset?.silent === '1',
+    // (Marked by its component, once it's being given its film without sound.)
+    free: (i) => host.decks?.(other(lead))[i]?.dataset?.silent === '1',
     front: (i) => host.front?.(other(lead), i),
     grab: (t) => void host.grab(other(lead), t),
     still: (up) => (up ? host.cover(other(lead)) : host.uncover(other(lead))),

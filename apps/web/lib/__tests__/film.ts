@@ -78,8 +78,11 @@ export class Film {
   }
   /** Where its picture is, whatever its clock says. */
   private stands = 0
+  /** Its picture stops at this time of the film, as one was seen to. */
+  stops = Infinity
   get picture() {
     this.run()
+    if (this.t > this.stops && !this.paused) return this.stops
     if (this.silent && !this.paused && performance.now() < this.went + 190) return this.stands
     return this.t
   }

@@ -140,6 +140,21 @@ describe('players taking turns', () => {
     })
   }
 
+  it('a picture that stops while its clock goes on: a still at once, and another takes over', () => {
+    const w = world([same(0, 100, 0), same(100, 700, 108)], { silent: true })
+    vi.advanceTimersByTime(800)
+    w.t.play()
+    vi.advanceTimersByTime(5200)
+    const bad = w.front()
+    expect(bad >= 2).toBe(true)
+    w.decks[bad].stops = w.decks[bad].currentTime
+    vi.advanceTimersByTime(400)
+    expect(w.told.some((x) => /astray/.test(x))).toBe(true)
+    vi.advanceTimersByTime(900)
+    expect(w.front() !== bad && w.still() === null).toBe(true)
+    expect(Math.abs(w.seen() - w.frame(w.lead) - 8) <= 1).toBe(true)
+  })
+
   it('a start one beat out, taken for a clock ahead of itself, is never seen', () => {
     for (let q = 0; q < 4; q++) {
       const w = world(QUICK, { fps: 60000 / 1001, spares: 4, slow: 80 })
