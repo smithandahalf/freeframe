@@ -25,6 +25,7 @@ import { withBasePath } from '@/lib/base-path'
 import { makeLinks, match, type Link } from '@/lib/twin-links'
 import { coverage, linksFor, said, type Seen as Shown, type Shot } from '@/lib/twin-coverage'
 import quick from '../../harness/twin/quick.json'
+import tiny from '../../harness/twin/tiny.json'
 
 const RATES: Record<string, number> = { '24': 24, '23976': 24000 / 1001, '5994': 60000 / 1001 }
 const OLD = 86400
@@ -39,12 +40,17 @@ const LINKS = PLAIN.map(([a, b, c, d, w]): Link => [a + NEW, b + NEW, c + OLD, d
 const GOES = makeLinks(PLAIN, null)
 const pictures = (shots: Shot[]) => shots.flatMap(([first, n]) => run(first, n))
 /** Each pair of cuts: their pictures, and what goes with what. */
+const clipOf = (at: string, x: { old: number[][]; new: number[][] }) => {
+  const plain = linksFor(x.old as Shot[], x.new as Shot[])
+  return { at, cut: { old: pictures(x.old as Shot[]), new: pictures(x.new as Shot[]) }, plain, links: plain.map(([a, b, c, d, w]): Link => [a + NEW, b + NEW, c + OLD, d + OLD, w]) }
+}
 const CLIPS = {
-  first: { cut: CUT, plain: PLAIN, links: LINKS },
-  quick: (() => {
-    const plain = linksFor(quick.old as Shot[], quick.new as Shot[])
-    return { cut: { old: pictures(quick.old as Shot[]), new: pictures(quick.new as Shot[]) }, plain, links: plain.map(([a, b, c, d, w]): Link => [a + NEW, b + NEW, c + OLD, d + OLD, w]) }
-  })(),
+  first: { at: '', cut: CUT, plain: PLAIN, links: LINKS },
+  quick: clipOf('q', quick),
+  /** Shots of one to eight frames. */
+  tiny: clipOf('t', tiny),
+  /** The quick scene at 1920 x 1080, for what it costs. */
+  hd: clipOf('h', quick),
 }
 type Clip = keyof typeof CLIPS
 
@@ -84,6 +90,7 @@ function Lab() {
   const [rate, setRate] = React.useState('24')
   const [gang, setGang] = React.useState(true)
   const [clip, setClip] = React.useState<Clip>('first')
+  const [there, setThere] = React.useState(true)
   const [spares, setSpares] = React.useState(3)
   const [script, setScript] = React.useState(SCRIPTS.starts)
   const [state, setState] = React.useState('ready')
@@ -94,7 +101,7 @@ function Lab() {
   const sides = React.useMemo(() => {
     const side = (cut: 'old' | 'new'): TwinSide => ({
       assetId: '', versionId: null, label: cut === 'old' ? 'Earlier cut' : 'Later cut', fps: RATES[rate],
-      startFrame: cut === 'old' ? OLD : NEW, frameOffset: 0, src: withBasePath(`/lab/cuts/${clip === 'quick' ? 'q' : ''}${cut}${rate}/cut.m3u8`),
+      startFrame: cut === 'old' ? OLD : NEW, frameOffset: 0, src: withBasePath(`/lab/cuts/${CLIPS[clip].at}${cut}${rate}/cut.m3u8`),
     })
     return { old: side('old'), new: side('new') }
   }, [rate, clip])
@@ -439,6 +446,107 @@ function Lab() {
     if (cut.old.indexOf(x.a) !== m.frame) say(`  stopped on ${x.b}/${x.a}: WRONG`)
   }
 
+  /** What it costs: the film fetched, and frames dropped, while the Mac's own
+   *  Activity Monitor is read for the rest. */
+  const cost = async () => {
+    Object.assign(window, { __ffTrims: undefined, __ffTold: [], __ffWithout: [] })
+    setGang(true)
+    setThere(false)
+    setState(`cost: ${spares} further, nothing open`)
+    await wait(4000)
+    performance.setResourceTimingBufferSize(20000)
+    performance.clearResourceTimings()
+    setThere(true)
+    const all = () => [...document.querySelectorAll<HTMLVideoElement>('main video')]
+    for (let k = 0; k < 200 && !(all().length === 2 + spares && all().every((v) => v.readyState >= 3)); k++) await wait(50)
+    setState(`cost: ${spares} further, open and still`)
+    await wait(12000)
+    const got = () => {
+      const e = (performance.getEntriesByType('resource') as PerformanceResourceTiming[]).filter((x) => /\/cuts\/h.*\.(m4s|mp4)/.test(x.name))
+      const mb = (n: number) => (n / 1e6).toFixed(1)
+      const once = new Map(e.map((x) => [x.name, x.encodedBodySize]))
+      const net = e.filter((x) => x.transferSize > x.encodedBodySize && x.encodedBodySize > 0)
+      return `${e.length} asked for, ${once.size} different (${mb([...once.values()].reduce((a, b) => a + b, 0))} MB); ${net.length} came over the network (${mb(net.reduce((a, x) => a + x.transferSize, 0))} MB), the rest from what's kept`
+    }
+    const opened = got()
+    const q0 = films().map((v) => v.getVideoPlaybackQuality?.())
+    const end = CLIPS.hd.cut.new.length - 6
+    for (let k = 0; k < 2; k++) {
+      await goTo('new', 0)
+      await wait(500)
+      setState(`cost: ${spares} further, playing ${k + 1}`)
+      const t0 = performance.now()
+      key(' ')
+      while (performance.now() < t0 + (end / fps) * 1000 + 6000 && films()[1].currentTime * fps < end) await wait(50)
+      if (twin.current?.isPlaying()) key(' ')
+      await settled()
+    }
+    const q1 = films().map((v) => v.getVideoPlaybackQuality?.())
+    const held = all().map((v) => (v.buffered.length ? v.buffered.end(v.buffered.length - 1) - v.buffered.start(0) : 0).toFixed(0))
+    say(`cost, ${spares} further: opened: ${opened}; after playing twice: ${got()}; leader dropped ${q0[1] && q1[1] ? q1[1].droppedVideoFrames - q0[1].droppedVideoFrames : '?'} of ${q0[1] && q1[1] ? q1[1].totalVideoFrames - q0[1].totalVideoFrames : '?'}; film held by each player, s: ${held.join(', ')}`)
+  }
+  /** Stopped on every frame of the short shots; and the scene played. */
+  const shorts = async () => {
+    const { cut, plain } = CLIPS.tiny
+    Object.assign(window, { __ffTrims: undefined, __ffTold: [], __ffWithout: [] })
+    setState(`short shots, ${rate}: stopping on every frame`)
+    const at = new Set<number>()
+    for (const l of plain) if (l[1] - l[0] <= 8) for (let f = l[0] - 1; f <= l[1]; f++) at.add(f)
+    const wrong: string[] = []
+    for (const f of [...at].sort((a, b) => a - b)) {
+      await goTo('new', f)
+      await settled()
+      const w = watch()
+      await wait(60)
+      w.stop()
+      const x = w.seen[w.seen.length - 1]
+      const l = plain.find((y) => f >= y[0] && f < y[1])
+      const [n, o] = [cut.new.indexOf(x.b), cut.old.indexOf(x.a)]
+      if (n !== f || (l && o !== f - l[0] + l[2])) wrong.push(`${f}: on ${n} with ${o}, not ${l ? f - l[0] + l[2] : 'any'}`)
+    }
+    say(`short shots ${rate}, ${spares} further: stopped on ${at.size} frames: ${wrong.length ? wrong.slice(0, 12).join('; ') : 'every one exact'}`)
+    await holds()
+  }
+  /** Another tool and back, over and over: does every player let go? */
+  const leaving = async () => {
+    const made: MediaSource[] = []
+    const w = window as unknown as Record<string, typeof MediaSource | undefined>
+    const was: Record<string, typeof MediaSource> = {}
+    for (const name of ['MediaSource', 'ManagedMediaSource']) {
+      const Base = w[name]
+      if (!Base) continue
+      was[name] = Base
+      w[name] = class extends Base {
+        constructor() {
+          super()
+          made.push(this)
+        }
+      }
+    }
+    let worst = 0
+    let going = 0
+    for (let k = 0; k < 30; k++) {
+      setState(`leaving and coming back, ${k + 1} of 30`)
+      setThere(true)
+      await wait(k % 3 === 2 ? 80 : 1500)
+      const v = [...document.querySelectorAll<HTMLVideoElement>('main video')]
+      if (k % 3 === 0) {
+        key(' ')
+        await wait(1200)
+      }
+      setThere(false)
+      await wait(150)
+      worst = Math.max(worst, made.filter((x) => x.readyState !== 'closed').length)
+      going = Math.max(going, v.filter((x) => !x.paused || x.getAttribute('src')).length)
+    }
+    Object.assign(window, was)
+    say(`left and come back 30 times, ${spares} further: ${made.length} players made; most still open after leaving: ${worst}; still playing or holding film: ${going}`)
+    setState('left: nothing open')
+    await wait(20000)
+    setThere(true)
+    await wait(1500)
+  }
+
   /** Everything, at every rate; and at 24 with parts of it left out. */
   const [queue, setQueue] = React.useState<string[]>([])
   const running = React.useRef('')
@@ -447,7 +555,8 @@ function Lab() {
     if (!job || running.current === job) return
     // "24 passing": the Gang test; "holds 24 quick 2 #1": that, by itself.
     const parts = job.split(' ')
-    const hold = parts[0] === 'holds'
+    const runs = { holds, cost, short: shorts, leave: leaving }[parts[0]]
+    const hold = !!runs
     const [r, ...without] = hold ? parts.slice(1) : parts
     const film: Clip = hold ? (parts[2] as Clip) : 'first'
     const more = hold ? Number(parts[3]) : spares
@@ -461,7 +570,7 @@ function Lab() {
     }
     running.current = job
     void wait(1500)
-      .then(() => (hold ? holds() : ganged(false, without, without.length > 0)))
+      .then(() => (runs ? runs() : ganged(false, without, without.length > 0)))
       .then(() => {
         running.current = ''
         setQueue((q) => q.slice(1))
@@ -495,6 +604,8 @@ function Lab() {
         <button type="button" className={button} onClick={() => void ganged(false)}>Gang test</button>
         <button type="button" className={button} onClick={() => setQueue(['24', '23976', '5994'])}>Every Gang test</button>
         <button type="button" className={button} onClick={() => setQueue(['24', '23976', '5994'].flatMap((r) => (['quick', 'first'] as const).flatMap((f) => [3, 0, 4].map((n) => `holds ${r} ${f} ${n}`))))}>Holds</button>
+        <button type="button" className={button} onClick={() => setQueue(['24', '23976', '5994'].map((r) => `short ${r} tiny 3`))}>Short shots</button>
+        <button type="button" className={button} onClick={() => setQueue(['cost 24 hd 0', 'cost 24 hd 3', 'leave 24 hd 3'])}>Cost</button>
         <button type="button" className={button} onClick={() => setClip((c) => (c === 'quick' ? 'first' : 'quick'))}>Cuts: {clip}</button>
         <button type="button" className={button} onClick={() => setSpares((n) => (n + 1) % 5)}>Further players: {spares}</button>
         <button type="button" className={button} onClick={() => void ganged(true)}>Gang test, by speed</button>
@@ -515,7 +626,7 @@ function Lab() {
       </form>
       <p className="mt-2 font-mono text-xs text-white">{state}</p>
       <div className="mt-3 w-[900px]">
-        <TwinPlayer key={`${rate} ${clip} ${spares}`} ref={twin} from={sides.old} to={sides.new} gang={gang ? NO_MAP : null} links={gang ? CLIPS[clip].links : undefined} spares={spares} stageHeight={90} />
+        {there && <TwinPlayer key={`${rate} ${clip} ${spares}`} ref={twin} from={sides.old} to={sides.new} gang={gang ? NO_MAP : null} links={gang ? CLIPS[clip].links : undefined} spares={spares} stageHeight={90} />}
       </div>
       <div className="mt-3 max-w-[1500px] whitespace-pre-wrap break-words font-mono text-[12px] leading-5 text-white">{log.join('\n')}</div>
     </main>
