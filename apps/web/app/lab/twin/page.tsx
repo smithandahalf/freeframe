@@ -68,6 +68,8 @@ interface Seen {
   ta: number
   tb: number
   heldA: boolean
+  /** The later cut's is under a still, or stands. */
+  heldB: boolean
   /** The earlier cut's picture is moving. */
   going: boolean
   note: string
@@ -132,7 +134,7 @@ function Lab() {
       if (!a || !b) return
       const still = stages[0].querySelector<HTMLCanvasElement>('[data-still]')
       const heldA = still?.style.visibility === 'visible'
-      seen.push({ at: performance.now(), a: read(heldA ? still! : a), b: read(b), ta: a.currentTime * fps, tb: b.currentTime * fps, heldA, going: !heldA && !a.paused && !a.seeking, note: stages[0].querySelector('[role=status]')?.textContent ?? '' })
+      seen.push({ at: performance.now(), a: read(heldA ? still! : a), b: read(b), ta: a.currentTime * fps, tb: b.currentTime * fps, heldA, heldB: stages[1]?.querySelector<HTMLElement>('[data-still]')?.style.visibility === 'visible' || b.paused || b.seeking, going: !heldA && !a.paused && !a.seeking, note: stages[0].querySelector('[role=status]')?.textContent ?? '' })
     }
     requestAnimationFrame(look)
     return { seen, stop: () => (on = false) }
@@ -348,7 +350,7 @@ function Lab() {
       let covered = 0
       for (const x of w.seen) {
         const l = PLAIN.find((y) => y[0] <= x.tb && x.tb < y[1])
-        if (x.heldA || !x.going || !l || x.ta >= l[3] || x.ta < l[2]) {
+        if (x.heldA || x.heldB || !x.going || !l || x.ta >= l[3] || x.ta < l[2]) {
           covered++
           continue
         }
@@ -399,11 +401,15 @@ function Lab() {
     trace.length = 0
     const w = watch()
     const t0 = performance.now()
+    // What the engine itself says of the leader: frames due, and dropped.
+    const q0 = films()[1].getVideoPlaybackQuality?.()
     key(' ')
     const end = cut.new.length - 6
     while (performance.now() < t0 + (end / fps) * 1000 + 6000 && films()[1].currentTime * fps < end) await wait(30)
+    const q1 = films()[1].getVideoPlaybackQuality?.()
     if (twin.current?.isPlaying()) key(' ')
     w.stop()
+    const silent = (window as unknown as { __ffSilent?: boolean }).__ffSilent
     const seen = w.seen.map((x): Shown => ({ at: x.at, lead: cut.new.indexOf(x.b), other: cut.old.indexOf(x.a), live: x.going }))
     const from = Math.max(1, seen.findIndex((x) => x.lead > 0))
     const c = coverage(seen.slice(from - 1), plain)
@@ -422,7 +428,7 @@ function Lab() {
       was = seen[i].at
       missed += Math.max(0, seen[i].lead - seen[i - 1].lead - 1)
     }
-    say(`holds ${rate}, ${clip}, ${spares} further: ${said(c)}; wrong pictures ${wrong.length ? wrong.slice(0, 8).map((x) => `${x.lead}/${x.other}`).join(', ') : 'none'}; leader: a picture stayed ${Math.round(most)} ms at most, ${missed} frames not seen; page held up ${Math.round(gap)} ms at most; refreshes ${seen.length}`)
+    say(`holds ${rate}, ${clip}, ${spares} further${silent ? ' without sound tracks' : ''}: ${said(c)}; wrong pictures ${wrong.length ? wrong.slice(0, 8).map((x) => `${x.lead}/${x.other}`).join(', ') : 'none'}; leader: a picture stayed ${Math.round(most)} ms at most, ${missed} frames not seen by the page, ${q0 && q1 ? `${q1.droppedVideoFrames - q0.droppedVideoFrames} of ${q1.totalVideoFrames - q0.totalVideoFrames} dropped by the player` : 'drops not told'}; page held up ${Math.round(gap)} ms at most; refreshes ${seen.length}`)
     say(`  ${trace.filter((x) => !/ for /.test(x)).map((x) => x.replace(/^\d+/, (m) => String(Number(m) - Math.round(t0)))).join(' | ')}`)
     await settled()
     const at = watch()
@@ -445,8 +451,10 @@ function Lab() {
     const [r, ...without] = hold ? parts.slice(1) : parts
     const film: Clip = hold ? (parts[2] as Clip) : 'first'
     const more = hold ? Number(parts[3]) : spares
+    const quiet = parts[4] === 'silent'
     if (rate !== r || clip !== film || spares !== more) {
       const t = setTimeout(() => {
+        Object.assign(window, { __ffSilent: quiet })
         setRate(r)
         setClip(film)
         setSpares(more)
@@ -488,7 +496,8 @@ function Lab() {
         <button type="button" className={button} onClick={() => void all()}>All</button>
         <button type="button" className={button} onClick={() => void ganged(false)}>Gang test</button>
         <button type="button" className={button} onClick={() => setQueue(['24', '23976', '5994'])}>Every Gang test</button>
-        <button type="button" className={button} onClick={() => setQueue(['24', '23976', '5994'].flatMap((r) => (['quick', 'first'] as const).flatMap((f) => [0, 1, 2, 3].map((n) => `holds ${r} ${f} ${n}`))))}>Holds</button>
+        <button type="button" className={button} onClick={() => setQueue(['24', '23976', '5994'].flatMap((r) => (['quick', 'first'] as const).flatMap((f) => [2, 0, 3].map((n) => `holds ${r} ${f} ${n}`))))}>Holds</button>
+        <button type="button" className={button} onClick={() => setQueue(['24', '23976', '5994'].flatMap((r) => (['quick', 'first'] as const).flatMap((f) => [2, 3].map((n) => `holds ${r} ${f} ${n} silent`))))}>Holds, no sound tracks</button>
         <button type="button" className={button} onClick={() => setClip((c) => (c === 'quick' ? 'first' : 'quick'))}>Cuts: {clip}</button>
         <button type="button" className={button} onClick={() => setSpares((n) => (n + 1) % 4)}>Further players: {spares}</button>
         <button type="button" className={button} onClick={() => void ganged(true)}>Gang test, by speed</button>
