@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Picture changes (fork): with Gang on, the two cuts now stay on the same picture as they play, pause, scrub, step and shuttle, following the change map, so their timecodes part where the edit has. Where a cut has nothing to match, it holds its last matching picture and says so; a removed shot is shown with its own cut leading. With Gang off, the controls work only the picture you last clicked, and its frame is lit; Gang on again brings the other cut to it.
+
 ### Fixed
 - Picture changes (fork): the change map's line is on the same frame as the timecode under each picture. Parked, it could stand one frame later.
 - Quick look (fork): in Safari and the Mac app the last frame comes up on time. It paused a frame and a half early and jumped to the last frame, so the one before it stayed up too long and the picture seemed to catch just before the end; now it plays into the last frame and stops there, wherever there's time to (up to 30 frames a second, on a computer that's keeping up). A shot double-clicked in the Cut List, Opticals or Picture Changes ends the same way there. A quick look also opens straight at the shot on the rung picked.

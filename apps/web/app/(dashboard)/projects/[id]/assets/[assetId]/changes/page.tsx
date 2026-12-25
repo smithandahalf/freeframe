@@ -27,7 +27,8 @@ import { makeHeads } from '@/lib/play-heads'
 import { StageGrip, useStageHeight } from '@/lib/stage-height'
 import { playheadKey, rememberedSeconds } from '@/lib/playhead'
 import { newToOldExact } from '@/lib/gang'
-import { TwinPlayer, type TwinHandle, type TwinSide } from '@/components/editorial/twin-player'
+import { linksOf } from '@/lib/twin-links'
+import { NO_MAP, TwinPlayer, type TwinHandle, type TwinSide } from '@/components/editorial/twin-player'
 
 type Filter = DiffKind | 'vfx' | 'music' | 'overlay' | 'picture' | null
 
@@ -56,6 +57,7 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
   const [zoomTick, setZoomTick] = React.useState(0)
   // Gang (fork): the change map's switch, which the players' own bars follow too.
   const [gang, setGang] = React.useState(true)
+  const links = React.useMemo(() => linksOf(data), [data])
   const [playingAt, setPlayingAt] = React.useState<number | null>(null)
   // A shot picked that isn't a change (fork): double-clicked on the map, or
   // gone to with I or O. Its stretch in each cut, record frames.
@@ -274,7 +276,8 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
                     new: shown.map((c) => c.new?.rec_in ?? c.at),
                   }}
                   onRecs={heads.set}
-                  gang={gang ? data.sync ?? null : null}
+                  gang={gang ? data.sync ?? NO_MAP : null}
+                  links={links}
                   stageHeight={stageH}
                   onShot={(r) => {
                     // I or O went to a clip: the picked change is let go.
@@ -294,7 +297,7 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
                     document.querySelector(`[data-change-row="${n}"]`)?.scrollIntoView({ block: 'nearest' })
                   }}
                   heads={heads}
-                  onScrub={(o, n) => twin.current?.scrub(o, n)}
+                  onScrub={(o, n, by) => twin.current?.scrub(o, n, by)}
                   zoomTick={zoomTick}
                   gang={gang}
                   onGang={setGang}
