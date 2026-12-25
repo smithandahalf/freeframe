@@ -39,10 +39,12 @@ anyone building on them (the persistent player, #405).
 
 Preview only (`explore/spare-player`), and off wherever `host.decks` isn't given or `spares` is 0: then everything above holds as it stands.
 
-One player can't be at two places, so at each edit the cut that follows held its last matching picture while it moved: 0.5 to 0.7 s in Safari's engine, and a shot shorter than that wasn't seen at all. `lib/twin-relay.ts` gives that cut two more players of the same film (`spare-video.tsx`), silent and under the pane's own picture.
+One player can't be at two places, so at each edit the cut that follows held its last matching picture while it moved: 0.5 to 0.7 s in Safari's engine, and a shot shorter than that wasn't seen at all. `lib/twin-relay.ts` gives that cut three more players of the same film (`spare-video.tsx`), silent and under the pane's own picture.
 
 - Each is given the next stretch of the map up to 4 s before it comes, put in the film ahead of it, started so that it runs in step with the leader, and checked against the leader's clock at least 0.2 s before the edit. It's then on the right frame, moving, as the edit comes.
 - It's shown only once it has drawn a picture of its own stretch. Until then the still of the last matching picture is up: a frame or two. One that is out of step is never shown; if none is ready, the still stays, as before.
+- What decides is the pictures, not the clocks: a player is shown only when the frame it says it drew goes with the frame the leader says it drew (`requestVideoFrameCallback`), as either clock can be a beat out for a while in Safari's engine.
+- In Safari's engine all but the first have their sound track off (`audioTracks`). Even silent, a player with one starts on the beat of the sound output, some 250 ms after it's told to, and holds the page up as it does; without one it started in 2 to 33 ms on the Mac Studio. Its picture comes a moment after its clock, which is learnt. The first keeps its sound track, to start with the leader at Play. Where there's no `audioTracks` (Chrome) they're all alike.
 - The leader isn't touched, and its film is loaded first: the others load only some 6 s ahead, at the quality the pane's own player has.
 - Stopped, the pane's own player is put on the frame and shown, and the others stop. Stepping, scrubbing, J/K/L and Independent never use them.
 - They are only made for the pane that is silent in Gang. Where the silent cut leads (a removed shot picked in it), the old way is used.

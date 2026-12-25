@@ -384,7 +384,7 @@ const pictures = (shots: Shot[]) => shots.flatMap(([first, n]) => run(first, n))
 const Q = { old: pictures(quick.old as Shot[]), new: pictures(quick.new as Shot[]) }
 const QLINKS = linksFor(quick.old as Shot[], quick.new as Shot[])
 
-for (const [key, fps, tries] of [['24', 24, [0, 2]], ['23976', 24000 / 1001, [2]], ['5994', 60000 / 1001, [0, 2]]] as const) {
+for (const [key, fps, tries] of [['24', 24, [0, 3]], ['23976', 24000 / 1001, [3]], ['5994', 60000 / 1001, [0, 3]]] as const) {
   for (const spares of tries) {
     test(`${key}: a quickly cut scene, ${spares} further players`, async ({ page, browserName }) => {
       test.setTimeout(150_000)

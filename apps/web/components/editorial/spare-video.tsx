@@ -11,8 +11,8 @@ import * as React from 'react'
 import Hls from 'hls.js'
 import { hlsStartConfig } from '@/lib/hls-bandwidth'
 
-export const SpareVideo = React.forwardRef<HTMLVideoElement, { src: string; level: number; onReady: () => void; onClick: () => void }>(function SpareVideo(
-  { src, level, onReady, onClick },
+export const SpareVideo = React.forwardRef<HTMLVideoElement, { src: string; level: number; silent?: boolean; onReady: () => void; onClick: () => void }>(function SpareVideo(
+  { src, level, silent = false, onReady, onClick },
   ref,
 ) {
   const own = React.useRef<HTMLVideoElement | null>(null)
@@ -36,12 +36,14 @@ export const SpareVideo = React.forwardRef<HTMLVideoElement, { src: string; leve
     const ready = () => latest.current.onReady()
     v.muted = true
     v.addEventListener('loadeddata', ready)
-    // (To be tried in the lab: without its sound track, which Safari's engine
-    // starts and keeps time by even when it's silent.)
-    const tracks = (v as unknown as { audioTracks?: EventTarget & ArrayLike<{ enabled: boolean }> }).audioTracks
+    // Without its sound track where the engine lets it go (Safari's): even
+    // silent, it starts and keeps time by the sound output, some 250 ms and on
+    // the beat; without, at once.
+    const tracks = silent ? (v as unknown as { audioTracks?: EventTarget & ArrayLike<{ enabled: boolean }> }).audioTracks : undefined
     const off = () => {
-      if (!tracks || !(window as unknown as { __ffSilent?: boolean }).__ffSilent) return
+      if (!tracks) return
       for (let i = 0; i < tracks.length; i++) tracks[i].enabled = false
+      if (tracks.length) v.dataset.silent = '1'
     }
     tracks?.addEventListener('addtrack', off)
     v.addEventListener('loadedmetadata', off)
@@ -51,10 +53,11 @@ export const SpareVideo = React.forwardRef<HTMLVideoElement, { src: string; leve
       v.removeEventListener('loadeddata', ready)
       tracks?.removeEventListener('addtrack', off)
       v.removeEventListener('loadedmetadata', off)
+      delete v.dataset.silent
       hls.current = null
       h.destroy()
     }
-  }, [src])
+  }, [src, silent])
   // Under the pane's own until it's its turn; in the page all the same, as a
   // hidden player isn't drawn.
   return <video ref={own} muted playsInline onClick={onClick} data-spare="" className="absolute inset-0 h-full w-full cursor-pointer object-contain" style={{ zIndex: -1 }} />

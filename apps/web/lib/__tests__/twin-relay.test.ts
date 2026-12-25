@@ -8,13 +8,13 @@ import { beats, Film } from './film'
 const at = (f: number, fps: number) => (f + 0.5) / fps
 
 /** The earlier cut with `spares` more players of itself. */
-function world(links: Link[], { fps = 24, spares = 3, safari = true, uneven = 30, settles = 0, slow = 0 } = {}) {
+function world(links: Link[], { fps = 24, spares = 3, safari = true, uneven = 30, settles = 0, slow = 0, silent = false } = {}) {
   beats.clear()
   const long = 200
   const decks = Array.from({ length: spares + 1 }, () => new Film(long))
   const lead = new Film(long)
   for (const v of [lead, ...decks]) {
-    v.lag = safari ? 240 : 40
+    v.lag = safari ? 200 : 40
     v.hop = 100
     v.uneven = uneven
     if (safari) {
@@ -26,6 +26,7 @@ function world(links: Link[], { fps = 24, spares = 3, safari = true, uneven = 30
     v.tells = fps
     v.listen()
   }
+  if (silent) for (const v of decks.slice(2)) v.dataset.silent = '1'
   let front = 0
   let still: number | null = null
   let taken = 0
@@ -126,6 +127,27 @@ describe('players taking turns', () => {
       expect(got.longest < 1500).toBe(true)
     })
   }
+
+  for (const fps of [24, 24000 / 1001, 60000 / 1001]) {
+    it(`${fps.toFixed(2)}: without sound tracks, neither slow clocks nor late starts matter`, () => {
+      const w = world(QUICK, { fps, settles: 700, slow: 80, silent: true })
+      vi.advanceTimersByTime(800)
+      w.t.play()
+      const got = w.watch((805 / fps) * 1000 - 300)
+      expect(got.wrong).toEqual([])
+      expect(got.moving > (fps > 30 ? 0.72 : 0.9)).toBe(true)
+      expect(got.longest < 700).toBe(true)
+    })
+  }
+
+  it('a start one beat out, taken for a clock ahead of itself, is never seen', () => {
+    for (let q = 0; q < 4; q++) {
+      const w = world(QUICK, { fps: 60000 / 1001, spares: 4, slow: 80 })
+      vi.advanceTimersByTime(800 + q * 31)
+      w.t.play()
+      expect(w.watch(7000).wrong).toEqual([])
+    }
+  })
 
   for (const ms of [300, 1040, 1780, 2890, 4000, 5480, 6960, 8810]) {
     it(`stopped after ${ms} ms: its own player is up, on the frame that goes with the leader`, () => {
