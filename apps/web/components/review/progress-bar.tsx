@@ -4,6 +4,8 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import Hls from 'hls.js'
 import { cn } from '@/lib/utils'
+import { TimelineZoom, useTimelineWindow } from '@/components/editorial/timeline-window'
+import { TimelineRuler } from '@/components/editorial/timeline-ruler'
 import { useDisplayTime } from '@/lib/use-display-time'
 import { useReviewStore } from '@/stores/review-store'
 import type { Comment } from '@/types'
@@ -27,6 +29,9 @@ export function getAvatarColor(name: string): string {
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 interface ProgressBarProps {
+  timelineLevel?: number
+  timelineFps?: number
+  onTimelineLevel?: (v: number) => void
   currentTime: number
   duration: number
   buffered?: number
@@ -268,6 +273,7 @@ function CommentMarker({
 // ─── Component ────────────────────────────────────────────────────────────────
 
 export function ProgressBar({
+  timelineLevel = 0, timelineFps = 24, onTimelineLevel,
   currentTime,
   duration,
   buffered = 0,
@@ -287,23 +293,28 @@ export function ProgressBar({
 
   const { previewImage, seekPreview, clearPreview } = useFramePreview(streamUrl)
 
+  const maxZoom = Math.min(12, Math.floor(Math.log2(Math.max(1, duration * timelineFps))))
+  const level = Math.min(timelineLevel, maxZoom)
+  const timeline = useTimelineWindow(streamUrl ?? '', duration, currentTime, level)
+  const {start, span, follow} = timeline
+  useEffect(() => { if (!isDragging) follow() }, [currentTime, isDragging, follow])
   const timeToPercent = useCallback(
     (time: number): number => {
-      if (!duration) return 0
-      return Math.max(0, Math.min(100, (time / duration) * 100))
+      if (!span) return 0
+      return Math.max(0, Math.min(100, ((time - start) / span) * 100))
     },
-    [duration],
+    [start, span],
   )
 
   const getTimeFromEvent = useCallback(
     (clientX: number): number => {
       const track = trackRef.current
-      if (!track || !duration) return 0
+      if (!track || !span) return 0
       const rect = track.getBoundingClientRect()
       const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width))
-      return ratio * duration
+      return start + ratio * span
     },
-    [duration],
+    [start, span],
   )
 
   const endDrag = useCallback(() => {
@@ -399,12 +410,20 @@ export function ProgressBar({
   const bufferedPercent = timeToPercent(buffered)
 
   return (
-    <div className={cn('relative flex flex-col w-full group/progress py-1', className)}>
+    <div ref={timeline.root} className={cn('relative flex flex-col w-full group/progress py-1', className)}>
+      {level > 0 && onTimelineLevel && <>
+        <div className="flex items-center justify-end gap-2 px-2">
+          <TimelineZoom label="Zoom review timeline" level={level} max={maxZoom} change={onTimelineLevel} follow={timeline.panned ? follow : undefined}/>
+        </div>
+        <TimelineRuler start={start} span={span} fps={timelineFps} tc={displayTime} />
+      </>}
       {/* Track — handlers live here (as upstream), so the invisible hit-area
           extension below can be a plain overflowing child: touches/clicks on it
           bubble up to this element without adding to layout height. */}
       <div
         ref={trackRef}
+        {...timeline.capture}
+        data-review-timeline={2 ** level}
         data-testid="progress-bar-track"
         className="relative w-full h-1.5 group-hover/progress:h-2.5 transition-all duration-150 cursor-pointer touch-none bg-border rounded-full"
         onPointerMove={handlePointerMove}
@@ -412,7 +431,7 @@ export function ProgressBar({
         onPointerDown={handlePointerDown}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerCancel}
-        onLostPointerCapture={endDrag}
+        onLostPointerCapture={() => { timeline.release(); endDrag() }}
       >
         {/* Invisible hit-area extension — no handlers of its own. It overflows
             above/below the thin visual track (out of flow, so it doesn't affect
@@ -473,7 +492,7 @@ export function ProgressBar({
       {pointMarkers.length > 0 && (
         <div className="relative w-full h-6 mt-0.5 pointer-events-none">
           {pointMarkers.map((c, idx) => {
-            if (c.timecode_start === null) return null
+            if (c.timecode_start === null || (level > 0 && (c.timecode_start < start || c.timecode_start > start + span))) return null
             const left = timeToPercent(c.timecode_start)
             const authorName = c.author?.name ?? c.guest_author?.name ?? 'Unknown'
             const color = getAvatarColor(authorName)

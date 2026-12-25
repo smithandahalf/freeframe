@@ -20,7 +20,7 @@ export function ZoomSlider({
 }) {
   const snap = (v: number) => (Math.abs(v - Math.round(v)) < 0.12 ? Math.round(v) : v)
   return (
-    <div className="relative flex w-28 items-center max-sm:w-20" title="Drag to zoom">
+    <div className="relative flex w-28 items-center max-sm:w-20" title="Zoom (+ / −) · Reset (0)">
       <div className="pointer-events-none absolute inset-x-[6px] top-1/2 flex -translate-y-1/2 justify-between">
         {Array.from({ length: max + 1 }, (_, i) => (
           <span key={i} className="h-2 w-px bg-white/30" />

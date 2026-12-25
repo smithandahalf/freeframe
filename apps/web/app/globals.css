@@ -768,8 +768,42 @@ video[data-live-handoff] {
 .ff-work-actions > div, .ff-work-filters > div { min-width: 0; }
 [data-workspace-tabs] [data-tab] { line-height: 1.25; transition: color 100ms, background-color 100ms; }
 [data-workspace-tabs] [data-tab][aria-current="page"] { background: color-mix(in srgb, var(--accent) 7%, transparent); }
-:is([data-workspace-tabs], .ff-work-actions, .ff-edit-controls, .ff-cut-strip, .ff-trans-actions) :is(button, a, input):focus-visible {
-  outline: 2px solid var(--accent); outline-offset: -2px;
+/* Player keys should never leave a native focus ring on the last tool.
+   Keep keyboard focus visible as a surface change without shifting layout. */
+:is([data-workspace-tabs], .ff-tool-head, .ff-edit-controls, .ff-entry-row, .ff-cut-strip, .ff-playbar-zoom, .ff-shot-controls, .ff-trans-actions, .ff-changes) :is(button,a):focus {
+  outline: none !important;
+  box-shadow: none !important;
+}
+:is([data-workspace-tabs], .ff-tool-head, .ff-edit-controls, .ff-entry-row, .ff-cut-strip, .ff-playbar-zoom, .ff-shot-controls, .ff-trans-actions, .ff-changes) :is(button,a):focus-visible {
+  background-color: var(--bg-hover);
+  color: var(--text-primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+input[data-timeline-zoom]:focus-visible { background-color: var(--bg-hover); border-radius: 6px; }
+@media screen {
+  .ff-trans-actions :is(button.h-7,a.h-7) { height: 28px; border-radius: 5px; }
+  .ff-tool-head { gap: 5px 8px; align-items: center; }
+  .ff-tool-head h1 { font-size: 1rem; line-height: 1.25; letter-spacing: -.015em; }
+  .ff-tool-head :is(button.h-8, a.h-8, select, button[aria-haspopup="dialog"]):not(.ff-cut-badge *) {
+    min-height: 32px; font-size: 13px; line-height: 18px; border-radius: 6px;
+  }
+  .ff-tool-head :is(button.h-8, a.h-8):not(.w-8) { padding-inline: 10px; }
+  .ff-tool-head .ff-cut-badge { flex-shrink: 1; }
+  .ff-cut-badge > a { font-size: 13px; }
+  .ff-work-context { gap: 4px 10px; }
+  .ff-monitor .ff-entry-row { margin-inline: -4px; }
+  .ff-monitor .ff-entry-row:has(button) { text-align: center; }
+  .ff-shot-controls .ff-playbar-zoom { margin-left: auto; }
+  .ff-monitor .ff-edit-player:has(.ff-entry-row button) { min-height: 176px; }
+  .ff-monitor .ff-edit-player:has(.ff-entry-row button):has([data-waveform]) { min-height: 204px; }
+}
+@media screen and (max-width: 859px) {
+  .ff-monitor .ff-range-info:has(.ff-entry-row button) {
+    display: grid; grid-template-columns: minmax(0,1fr); padding: 4px 10px;
+  }
+  .ff-monitor .ff-range-info:has(.ff-entry-row button) > :last-child { display: none; }
+  .ff-monitor .ff-edit-player:has(.ff-entry-row button) [data-stage] > .pointer-events-none { display: none; }
 }
 @media (max-height: 820px) {
   .ff-cut-help { display: none; }

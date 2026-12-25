@@ -1,5 +1,6 @@
 'use client'
 
+import { adjacentRow } from '@/lib/tracker-navigation'
 import { useToolKeys } from '@/hooks/use-tool-keys'
 import { Expand } from 'lucide-react'
 import { TrackerPicture } from '@/components/editorial/workspace-player'
@@ -24,14 +25,14 @@ import { useSearchParams } from 'next/navigation'
 import { useKeepReview } from '@/components/editorial/keep-review'
 import useSWR from 'swr'
 import * as Popover from '@radix-ui/react-popover'
-import { Check, Clapperboard, Columns3, Copy, Download, Eye, EyeOff, FileUp, Film, GitCompareArrows, Play, Plus, Printer, ScanLine, Scissors, Share2, Tag, Trash2 } from 'lucide-react'
+import { Check, Clapperboard, Columns3, Copy, Download, Eye, EyeOff, FileUp, Film, GitCompareArrows, Play, Plus, Printer, Scissors, Share2, Tag, Trash2 } from 'lucide-react'
 import { ContextMenuArea, keepFieldMenu, MenuAction as ItemAction, MenuSeparator, MenuSub, MenuSubContent, MenuSubTrigger, menuContentClass, menuItemClass } from '@/components/shared/item-menu'
 import { api, ApiError } from '@/lib/api'
 import { effectiveProjectRole } from '@/lib/project-role'
 import { useAuthStore } from '@/stores/auth-store'
 import { Button } from '@/components/ui/button'
 import { ExportMenu } from '@/components/editorial/export-menu'
-import { MenuAction, MenuLink, ToolbarMenu, TrackerToolbar } from '@/components/editorial/tracker-toolbar'
+import { MenuAction, ToolbarMenu, TrackerToolbar } from '@/components/editorial/tracker-toolbar'
 import { AvidMarkersButton } from '@/components/editorial/avid-markers-button'
 import { exportAsset } from '@/lib/tracker-export'
 import { ImportAafButton, TrackPicker } from '@/components/editorial/edit-import-controls'
@@ -358,6 +359,9 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
     player.seek(target.time)
   }
   useToolKeys({
+    zoomIn: () => monitor.current?.zoomBar(1),
+    zoomOut: () => monitor.current?.zoomBar(-1),
+    zoomWhole: () => monitor.current?.zoomBar(0),
     edge: goEdge,
     enabled: !!mediaVersion && !inline && preview === null && reviewing === null,
     toggle: () => {
@@ -388,12 +392,12 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
       if (inline || reviewing !== null || preview !== null || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return
       const t = e.target as HTMLElement
       if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable || t.closest('[role="dialog"], [role="menu"]')) return
-      const i = quickIndex
-      if (i < 0) return
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        if (!imp || !monitor.current) return
+        const at = recordFrameAt(monitor.current.time(), imp, sourceBase, playOffset)
+        const j = adjacentRow(shots, r => [r.record_in, r.record_out], quickIndex, at, e.key === 'ArrowDown' ? 1 : -1)
         e.preventDefault()
-        const j = Math.max(0, Math.min(shots.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))
-        selectShot(shots[j], true)
+        if (shots[j]) selectShot(shots[j], true)
       } else if (e.key === 'Escape') setPicked(null)
     }
     document.addEventListener('keydown', onKey)
@@ -621,7 +625,6 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
             <ToolbarMenu label="AAF" icon={<FileUp className="h-3.5 w-3.5" />}>
               <ImportAafButton assetId={assetId} hasImport={!!imp} onDone={() => void mutate()} />
               {imp && <TrackPicker assetId={assetId} imp={imp} onDone={() => void mutate()} />}
-              {imp && <MenuLink href={`/projects/${projectId}/assets/${assetId}/sync`} icon={<ScanLine className="h-4 w-4" />} hint="Every cut, and picture sync">Cut list</MenuLink>}
             </ToolbarMenu>
           )}
           <InfoTip label="About this tool">Every VFX ID (SubCap) on the tracks you pick, where it&apos;s cut in, with its handles. Details belong to the shot ID: every place it&apos;s cut in shows them, and so will the next cut&apos;s import. Hidden shots stay out of the viewer&apos;s VFX tab and the CSV.</InfoTip>
@@ -647,16 +650,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
           name={cutId ? list?.cut?.version_name || list?.cut?.asset_name || asset?.name : asset?.name}
           href={cutId && list?.cut?.version_id ? `${viewerHref}${viewerHref.includes('?') ? '&' : '?'}version=${list.cut.version_id}` : viewerHref}
           aaf={imp?.sequence_name}
-              note={imp ? clockNote(placeCut(imp, sourceBase), sourceBase) : null}
-          older={!!cutId}
-          from={`/projects/${projectId}/assets/${assetId}/vfx${cutId ? `?cut=${cutId}` : ''}`}
-        />
-        <p className="text-xs text-text-tertiary">
-          {imp && `${visibleShots.length} shot${visibleShots.length === 1 ? '' : 's'} · ${defaultHandles}-frame handles`}
-        </p>
-        {imp && (
-          <div className="flex flex-wrap items-center">
-            <PictureSync
+          sync={imp && (<PictureSync
               // Found on the worker as soon as the AAF is matched with its video.
               key={mediaVersion ?? 'newest'}
               syncUrl={cutId ? `/edit-history/${cutId}/picture-sync` : `/assets/${assetId}/picture-sync`}
@@ -664,19 +658,15 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
               canEdit={cutId ? role === 'owner' || role === 'editor' : canEdit}
               onSave={saveOffset}
               onFound={() => void (cutId ? mutateOlder() : mutate())}
-            />
-            <span className="mx-1.5 text-xs text-text-tertiary print:hidden">·</span>
-            <Link href={keepRev(`/projects/${projectId}/assets/${assetId}/sync${cutId ? `?cut=${cutId}` : ''}`)} replace={revReplace} className="text-xs text-accent hover:underline print:hidden">
-              Cut list
-            </Link>
-            {!cutId && (
-              <>
-                <span className="mx-2 text-text-tertiary/50">·</span>
-                <PreviewPrep assetId={assetId} canEdit={canEdit} offsetKnown={imp.frame_offset !== null && imp.frame_offset !== undefined} />
-              </>
-            )}
-          </div>
-        )}
+            />)}
+          note={imp ? clockNote(placeCut(imp, sourceBase), sourceBase) : null}
+          older={!!cutId}
+          from={`/projects/${projectId}/assets/${assetId}/vfx${cutId ? `?cut=${cutId}` : ''}`}
+        />
+        <p className="text-xs text-text-tertiary">
+          {imp && `${visibleShots.length} shot${visibleShots.length === 1 ? '' : 's'} · ${defaultHandles}-frame handles`}
+        </p>
+        {imp && !cutId && <PreviewPrep assetId={assetId} canEdit={canEdit} offsetKnown={imp.frame_offset !== null && imp.frame_offset !== undefined} />}
         {imp && !cutId && (
           <PreviewProgress assetId={assetId} />
         )}
@@ -694,6 +684,8 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
 
         <TrackerPicture player={monitor} assetId={mediaAsset} versionId={imp ? mediaVersion : undefined}
           paused={preview !== null || reviewing !== null} fps={sourceBase?.fps || fps}
+          entryKind="shot"
+          reelTc={imp?.reels?.length ? t => reelTimecode(recordFrameAt(t, imp, sourceBase, playOffset), imp) : undefined}
           tc={(t) => imp ? timecode(recordFrameAt(t, imp, sourceBase, playOffset), fps) : ''}
           onTime={(seconds) => {
             // Keep the selected shot and its zoom when Space starts playback.

@@ -196,6 +196,7 @@ export function VideoPlayer({
   // Audio meters (peak per channel + LUFS); mounted on first use only, since
   // tapping the audio reroutes it through Web Audio (see audio-meters.tsx).
   const [metersOn, setMetersOn] = useState(false);
+  const [timelineLevel, setTimelineLevel] = useState(0);
   const [zoom, setZoom] = useState<Zoom>(1);
   const [zoomOrigin, setZoomOrigin] = useState("50% 50%");
   // This version's own frame rate (fork): the file's, exactly (24 and 23.976
@@ -482,7 +483,7 @@ export function VideoPlayer({
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (
-        e.target instanceof HTMLInputElement ||
+        (e.target instanceof HTMLInputElement && !(e.target.hasAttribute('data-timeline-zoom') && ['+', '=', '-', '_', '0', ' '].includes(e.key))) ||
         e.target instanceof HTMLTextAreaElement ||
         e.target instanceof HTMLSelectElement ||
         (e.target instanceof HTMLElement && e.target.isContentEditable) ||
@@ -494,6 +495,11 @@ export function VideoPlayer({
       // and close a submenu, Space picks an item, letters jump to one.
       if (e.target instanceof Element && e.target.closest('dialog,[role="dialog"],[role="menu"],[role="listbox"],[role="slider"]')) return;
 
+      if (!e.metaKey && !e.ctrlKey && !e.altKey && !e.isComposing && ['+', '=', '-', '_', '0'].includes(e.key)) {
+        e.preventDefault();
+        setTimelineLevel(value => e.key === '0' ? 0 : Math.min(12, Math.floor(Math.log2(Math.max(1, player.duration * mediaFps))), Math.max(0, value + ('+='.includes(e.key) ? 1 : -1))));
+        return;
+      }
       // Shuttle keys: each press of J or L is one step faster in that
       // direction, so a held key's auto-repeat is ignored, and so is a
       // browser or app shortcut such as Cmd+K or Ctrl+L.
@@ -717,6 +723,9 @@ export function VideoPlayer({
       {/* Progress bar */}
       <div className="shrink-0 bg-bg-primary">
         <ProgressBar
+          timelineLevel={timelineLevel}
+          onTimelineLevel={setTimelineLevel}
+          timelineFps={mediaFps}
           currentTime={currentTime}
           duration={duration}
           buffered={buffered}

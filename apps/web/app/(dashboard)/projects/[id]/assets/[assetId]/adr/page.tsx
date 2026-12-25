@@ -174,6 +174,9 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
     if (lines[i]) pick(lines[i].id)
   }
   useToolKeys({
+    zoomIn: () => player.current?.zoomBar(1),
+    zoomOut: () => player.current?.zoomBar(-1),
+    zoomWhole: () => player.current?.zoomBar(0),
     enabled: preview === null,
     videos: () => [player.current?.video()],
     toggle: () => player.current?.toggle(),
@@ -217,7 +220,7 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
   return (
     <div className="absolute inset-0 overflow-auto bg-bg-primary">
       <div className="ff-work-table flex h-full flex-col px-4 py-2">
-        <div className="mb-2 flex shrink-0 flex-wrap items-center gap-2">
+        <div className="ff-tool-head mb-2 flex shrink-0 flex-wrap items-center gap-2">
           <h1 className="inline-flex items-center gap-2 text-base font-semibold text-text-primary">
             <Mic className="h-4 w-4 text-text-tertiary" /> ADR list
           </h1>

@@ -15,6 +15,7 @@ export function CutBadge({
   name,
   href,
   aaf,
+  sync,
   older = false,
   from,
   note,
@@ -26,6 +27,7 @@ export function CutBadge({
   href: string
   /** The imported sequence's name. */
   aaf?: string | null
+  sync?: React.ReactNode
   /** An older cut from the history is on screen: its own name, no "Current cut". */
   older?: boolean
   /** This page's own address: the cut's back arrow returns here. */
@@ -42,11 +44,11 @@ export function CutBadge({
   )
   const isCurrent = !older && current?.asset_id === assetId
   return (
-    <span className={cn('inline-flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1', className)}>
+    <span className={cn('ff-cut-badge inline-flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-1', className)}>
       <Link
         href={from ? `${href}${href.includes('?') ? '&' : '?'}from=${encodeURIComponent(from)}` : href}
         title="Open the cut"
-        className="inline-flex min-w-0 items-center gap-1.5 rounded-md border border-border bg-bg-tertiary px-2 py-0.5 text-sm font-medium text-text-primary hover:border-accent/60 print:border-0 print:bg-transparent print:px-0 print:text-black"
+        className="inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-md border border-border bg-bg-tertiary px-2 py-0.5 text-sm font-medium text-text-primary hover:border-accent/60 print:border-0 print:bg-transparent print:px-0 print:text-black"
       >
         <Film className="h-3.5 w-3.5 shrink-0 text-text-tertiary print:hidden" />
         <span className="truncate">{name || 'This cut'}</span>
@@ -59,10 +61,11 @@ export function CutBadge({
           Current cut
         </span>
       )}
-      {aaf && (
+      {(aaf || sync) && (
         <span className="inline-flex min-w-0 items-center gap-1 text-xs text-text-tertiary">
-          <span className="rounded bg-white/10 px-1 py-px text-[10px] font-semibold uppercase tracking-wide text-text-secondary print:bg-transparent">AAF</span>
-          <span className="truncate">{aaf}</span>
+          {sync && <span className="print:hidden">{sync}</span>}
+          <span className={cn(!!sync && 'hidden print:inline', 'rounded bg-white/10 px-1 py-px text-[10px] font-semibold uppercase tracking-wide text-text-secondary print:bg-transparent')}>AAF</span>
+          <span className="max-w-[clamp(9rem,24vw,32rem)] truncate print:max-w-none" title={aaf ?? undefined}>{aaf}</span>
         </span>
       )}
       {note && <span data-testid="clock-note" className="basis-full text-xs text-text-tertiary">{note}</span>}

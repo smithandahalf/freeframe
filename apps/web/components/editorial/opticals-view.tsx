@@ -253,7 +253,7 @@ export function OpticalsView({ projectId, assetId }: { projectId: string; assetI
     <div className="absolute inset-0 flex flex-col bg-bg-primary">
       <div className="mx-auto flex min-h-0 w-full flex-1 flex-col px-3 py-2 sm:px-4 overflow-y-auto">
         <div className="shrink-0">
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          <div className="ff-tool-head flex flex-wrap items-center gap-x-4 gap-y-1">
               <h1 className="sr-only">Opticals</h1>
               <CutViews assetId={assetId} />
             <CutBadge

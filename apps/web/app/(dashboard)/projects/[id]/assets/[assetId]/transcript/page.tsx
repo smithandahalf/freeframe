@@ -80,6 +80,9 @@ export default function TranscriptPage({ params }: { params: Promise<{ id: strin
   // The same keys as every tool (hooks/use-tool-keys); ↑/↓ are the
   // transcript's own, line to line.
   useToolKeys({
+    zoomIn: () => player.current?.zoomBar(1),
+    zoomOut: () => player.current?.zoomBar(-1),
+    zoomWhole: () => player.current?.zoomBar(0),
     videos: () => [player.current?.video()],
     toggle: () => player.current?.toggle(),
     step: (n) => player.current?.step(n),
@@ -90,7 +93,7 @@ export default function TranscriptPage({ params }: { params: Promise<{ id: strin
   return (
     <div className="absolute inset-0 flex flex-col bg-bg-primary">
       <div className="mx-auto flex min-h-0 w-full flex-1 flex-col px-3 py-2 sm:px-4 overflow-y-auto">
-        <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1">
+        <div className="ff-tool-head flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1">
           <h1 className="text-lg font-semibold text-text-primary">Transcript</h1>
           <CutBadge
             projectId={projectId}
@@ -130,6 +133,7 @@ export default function TranscriptPage({ params }: { params: Promise<{ id: strin
               tc={(t) => formatTimecode(t)}
               marks={{ in: null, out: null }}
               onMarks={() => {}}
+              zoomable
               noMarks
               ranges={[]}
               picked={null}

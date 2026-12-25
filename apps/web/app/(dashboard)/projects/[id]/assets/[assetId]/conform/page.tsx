@@ -84,7 +84,7 @@ export default function ConformPage({ params }: { params: Promise<{ id: string; 
 
   return (
     <div className="w-full px-4 py-3">
-      <div className="mb-2 flex flex-wrap items-center gap-3">
+      <div className="ff-tool-head mb-2 flex flex-wrap items-center gap-3">
         <ScanEye className="h-5 w-5 text-text-tertiary" />
         <div className="min-w-0 flex-1">
           <h1 className="text-lg font-semibold text-text-primary">Conform check</h1>

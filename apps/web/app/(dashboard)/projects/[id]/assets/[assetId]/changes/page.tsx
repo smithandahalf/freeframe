@@ -9,11 +9,9 @@ import { InfoTip } from '@/components/ui/info-tip'
 import { ShareAsLink } from '@/components/editorial/share-as-link'
 import * as React from 'react'
 import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
-import Link from 'next/link'
 import { AvidMarkersButton } from '@/components/editorial/avid-markers-button'
 import useSWR from 'swr'
-import { useKeepReview } from '@/components/editorial/keep-review'
-import { AlertTriangle, ArrowLeft, ArrowRight, Download, Share2 } from 'lucide-react'
+import { AlertTriangle, ArrowRight, Download, Share2 } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import { downloadAuthed } from '@/lib/tracker-export'
 import { cutLabel, type CutInfo } from '@/lib/edit-history'
@@ -34,7 +32,6 @@ type Filter = DiffKind | 'vfx' | 'music' | 'overlay' | 'picture' | null
 
 export default function ChangesPage({ params }: { params: Promise<{ id: string; assetId: string }> }) {
   const { id: projectId, assetId } = React.use(params)
-  const { keep, replace } = useKeepReview()
   useTrackerCrumbs(projectId)
   const [against, setAgainst] = React.useState<string>('')
   const [to, setTo] = React.useState<string>('')
@@ -147,7 +144,7 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
   return (
     <div ref={layout.page} className="ff-changes absolute inset-0 overflow-y-auto bg-bg-primary">
       <div className="mx-auto w-full px-3 py-1.5 md:flex md:h-full md:flex-col md:[&>*]:shrink-0">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <div className="ff-tool-head flex flex-wrap items-center gap-x-3 gap-y-1">
           <h1 className="text-sm font-semibold text-text-primary">Picture changes</h1>
           <div className="flex min-w-[min(100%,16rem)] flex-1 items-center gap-2 text-sm">
           <select
@@ -171,12 +168,6 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
           </select>
           </div>
           {changes.length > 0 && layout.controls}
-          <Link href={keep(`/projects/${projectId}/assets/${assetId}/vfx`)} replace={replace} className="inline-flex items-center gap-1.5 text-sm text-text-secondary hover:text-text-primary">
-            <ArrowLeft className="h-4 w-4" /> VFX tracker
-          </Link>
-          <Link href={keep(`/projects/${projectId}/assets/${assetId}/cue-sheet`)} replace={replace} className="text-sm text-text-secondary hover:text-text-primary">
-            Music cue sheet
-          </Link>
 
           <InfoTip label="About this tool">What&apos;s seen in each cut, event by event: on stacked video tracks only the top clip counts, the way it plays, and a clip covered by a cutaway still counts as one shot. VFX IDs and other SubCaps aren&apos;t picture, and titles, keyed graphics and PIPs are listed as overlays, so they don&apos;t hide the shot under them. Click a change to see it in both cuts; Loop, Old then new, and Mark work on it or a stretch you mark on the map. Space plays, J/K/L shuttle, ← → step, ↑ ↓ change rows, 6 plays old then new and T shows clip info.</InfoTip>
           <ToolbarMenu label="Share & export" icon={<Share2 className="h-3.5 w-3.5" />}>

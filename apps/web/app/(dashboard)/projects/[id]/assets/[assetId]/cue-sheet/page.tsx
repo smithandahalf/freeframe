@@ -1,5 +1,6 @@
 'use client'
 
+import { adjacentRow } from '@/lib/tracker-navigation'
 import { useToolKeys } from '@/hooks/use-tool-keys'
 import { Expand } from 'lucide-react'
 import { TrackerPicture } from '@/components/editorial/workspace-player'
@@ -242,6 +243,18 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
   }
   const selectedIndex = cues.findIndex(r => r.id === picked)
   const quickIndex = selectedIndex >= 0 ? selectedIndex : liveIndex ?? -1
+  const pickCue = (index: number) => {
+    const row = cues[index]
+    if (!row || !imp) return
+    keepPlayhead()
+    setPicked(row.id)
+    listen?.clock.pause()
+    monitor.current?.video()?.pause()
+    const t = shotSeconds(row.record_in + playOffset, imp, sourceBase)
+    monitor.current?.seek(t)
+    writePlayhead(playKey, t, sourceBase?.fps || fps)
+    playListRef.current?.querySelector('[data-cue-row="' + index + '"]')?.scrollIntoView({ block: 'nearest' })
+  }
   const goEdge = (last: boolean) => {
     const player = monitor.current
     if (!imp || !player) return
@@ -254,6 +267,9 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
     player.seek(target.time)
   }
   useToolKeys({
+    zoomIn: () => monitor.current?.zoomBar(1),
+    zoomOut: () => monitor.current?.zoomBar(-1),
+    zoomWhole: () => monitor.current?.zoomBar(0),
     edge: goEdge,
     enabled: !!mediaVersion && preview === null,
     toggle: () => {
@@ -297,15 +313,12 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
       if (preview !== null || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return
       const t = e.target as HTMLElement
       if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable || t.closest('[role="dialog"], [role="menu"]')) return
-      const i = cues.findIndex((c) => c.id === picked)
-      if (i < 0) return
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        if (!imp || !monitor.current) return
+        const at = recordFrameAt(monitor.current.time(), imp, sourceBase, playOffset)
+        const j = adjacentRow(cues, r => [r.record_in, r.record_out], quickIndex, at, e.key === 'ArrowDown' ? 1 : -1)
         e.preventDefault()
-        const j = Math.max(0, Math.min(cues.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))
-        keepPlayhead()
-        playTo(cues[j])
-        setPicked(cues[j].id)
-        document.querySelector(`[data-cue-row="${j}"]`)?.scrollIntoView({ block: 'nearest' })
+        pickCue(j)
       } else if (e.key === 'Escape') setPicked(null)
     }
     document.addEventListener('keydown', onKey)
@@ -439,6 +452,8 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
 
         <TrackerPicture player={monitor} assetId={mediaAsset} versionId={imp ? mediaVersion : undefined}
           paused={preview !== null} fps={sourceBase?.fps || fps}
+          entryKind="cue"
+          reelTc={imp?.reels?.length ? t => reelTimecode(recordFrameAt(t, imp, sourceBase, playOffset), imp) : undefined}
           tc={(t) => imp ? timecode(recordFrameAt(t, imp, sourceBase, playOffset), fps) : ''}
           picked={picked ?? cues[liveIndex ?? -1]?.id ?? null}
           onEdge={goEdge}
@@ -460,14 +475,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
             t_in: frameToSeconds(r.record_in + playOffset, imp, sourceBase),
             t_out: frameToSeconds(r.record_out + playOffset, imp, sourceBase),
           })) : []}
-          onPick={(id) => {
-            const index = cues.findIndex(r => r.id === id)
-            if (index < 0) return
-            keepPlayhead()
-            setPicked(id)
-            playTo(cues[index])
-            playListRef.current?.querySelector('[data-cue-row="' + index + '"]')?.scrollIntoView({ block: 'nearest' })
-          }} />
+          onPick={id => pickCue(cues.findIndex(r => r.id === id))} />
         <div className="ff-work-filters">
         {imp && <ComparePicker projectId={projectId} compare={sheet?.compare} canEdit={role === 'owner' || role === 'editor'} />}
         {imp && (

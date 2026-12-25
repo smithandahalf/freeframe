@@ -65,7 +65,7 @@ export function useToolKeys(keys: ToolKeys) {
       if (e.defaultPrevented || (e.target instanceof Element && e.target.closest('dialog,[role="dialog"],[role="menu"],[role="listbox"],[role="slider"]'))) return
       if (k.enabled === false || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return
       const zoom = e.target instanceof HTMLInputElement && e.target.hasAttribute('data-timeline-zoom')
-      if (typingIn(e.target) && !(zoom && [' ', 'i', 'o'].includes(e.key.toLowerCase()))) return
+      if (typingIn(e.target) && !(zoom && [' ', 'i', 'o', '=', '+', '-', '_', '0'].includes(e.key.toLowerCase()))) return
       const vids = () => (k.videos?.() ?? []).filter((v): v is HTMLVideoElement => !!v)
       const run = (fn: (() => void) | undefined) => {
         if (!fn) return false
@@ -81,7 +81,7 @@ export function useToolKeys(keys: ToolKeys) {
         k.edge(low === 'o')
         return
       }
-      if (zoom && low !== ' ') return
+      if (zoom && ![' ', '=', '+', '-', '_', '0'].includes(low)) return
       switch (low) {
         case ' ':
           if (!k.toggle) return

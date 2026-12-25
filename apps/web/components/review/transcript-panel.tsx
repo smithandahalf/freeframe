@@ -675,8 +675,23 @@ export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keybo
             </button>
           )}
           <span className="flex-1" />
-          {languagePicker}
-          {requestButton}
+          {toolbar && status === 'ready' && requestButton ? (
+            <Popover.Root>
+              <Popover.Trigger asChild>
+                <button type="button" className="inline-flex h-7 items-center gap-1.5 rounded border border-border px-2 text-xs text-text-secondary hover:bg-bg-hover"
+                  title="Change transcription language or transcribe again">
+                  <RefreshCw size={13} /> Transcription
+                </button>
+              </Popover.Trigger>
+              <Popover.Portal>
+                <Popover.Content align="end" sideOffset={6} collisionPadding={10} aria-label="Transcription settings"
+                  className="z-[90] grid max-w-[95vw] gap-3 rounded-lg border border-border bg-bg-secondary p-3 text-xs text-text-secondary shadow-xl">
+                  <div className="flex items-center justify-between gap-3">Language {languagePicker}</div>
+                  {requestButton}
+                </Popover.Content>
+              </Popover.Portal>
+            </Popover.Root>
+          ) : <>{languagePicker}{requestButton}</>}
         </div>
         {!partial && canRequest && (
           <div className="flex items-center gap-1.5">

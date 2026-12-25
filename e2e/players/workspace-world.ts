@@ -282,6 +282,7 @@ function answer(w: World, method: string, path: string, q: URLSearchParams): unk
       if (v && v.processing_status !== 'ready') return undefined
       return { url: CLIP, thumbnail_url: null, version_id: v?.id }
     }
+    case `/assets/${A}/picture-sync`: return {state:'done',frames:0,agreed:20,checked:20}
     case `/assets/${A}/verdicts`: return []
     case `/assets/${A}/cue-sheet`: return w.sheet(null, 'v3', 3, 'NL_104_DC_v3.aaf')
     case `/assets/${A}/vfx`: return w.vfx(null, 'v3', 3, 'NL_104_DC_v3.aaf')

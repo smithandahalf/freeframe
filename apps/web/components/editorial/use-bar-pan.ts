@@ -19,13 +19,13 @@ export function useBarPan(key: string, duration: number, span: number, automatic
     const wheel = (e: WheelEvent) => {
       if (e.defaultPrevented || e.ctrlKey || e.metaKey || !isSideways(e)) return
       const bar = e.target instanceof Element && e.target.closest<HTMLElement>(
-        '.ff-edit-bar, .ff-zoom-track, [data-testid="preview-scrub"]'
+        '.ff-edit-bar, .ff-zoom-track, [data-testid="preview-scrub"], [data-review-timeline]'
       )
-      if (!bar) return
+      if (!bar || (bar.closest('[data-inline-shot]') && !el.hasAttribute('data-inline-shot'))) return
       // Consume the gesture even at either edge or at whole-film zoom.
       e.preventDefault()
       const { duration, span, automatic } = current.current
-      if (span <= 0 || span >= duration || !bar.clientWidth || bar.closest('[data-inline-shot]')) return
+      if (span <= 0 || span >= duration || !bar.clientWidth) return
       const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? bar.clientWidth : 1
       const dt = (e.shiftKey && e.deltaY ? e.deltaY : e.deltaX) * unit * span / bar.clientWidth
       setPan(previous => {

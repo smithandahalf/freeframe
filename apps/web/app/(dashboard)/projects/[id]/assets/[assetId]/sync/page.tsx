@@ -249,7 +249,7 @@ function CutListView({ projectId, assetId }: { projectId: string; assetId: strin
     <div className="absolute inset-0 flex flex-col bg-bg-primary">
       <div className="mx-auto flex min-h-0 w-full flex-1 flex-col px-3 py-2 sm:px-4 overflow-y-auto">
         <div className="shrink-0">
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          <div className="ff-tool-head flex flex-wrap items-center gap-x-4 gap-y-1">
               <h1 className="sr-only">Cut List</h1>
               <CutViews assetId={assetId} />
             <CutBadge
@@ -258,6 +258,14 @@ function CutListView({ projectId, assetId }: { projectId: string; assetId: strin
               name={cutId ? older?.cut?.version_name || older?.cut?.asset_name || asset?.name : asset?.name}
               href={`/projects/${projectId}/assets/${assetId}`}
               aaf={imp?.sequence_name}
+              sync={imp && (<PictureSync
+                  key={mediaVersion ?? 'newest'}
+                  syncUrl={cutId ? `/edit-history/${cutId}/picture-sync` : `/assets/${assetId}/picture-sync`}
+                  offset={imp.frame_offset ?? null}
+                  canEdit={canEdit}
+                  onSave={saveOffset}
+                  onFound={() => void (cutId ? mutateOlder() : mutate())}
+                />)}
               note={imp ? clockNote(placeCut(imp, sourceBase), sourceBase) : null}
               older={!!cutId}
             />
@@ -306,21 +314,7 @@ function CutListView({ projectId, assetId }: { projectId: string; assetId: strin
             </div>
           )}
 
-          {imp && (
-            <>
-              <div className={cn('mt-3 rounded-lg border border-border bg-bg-secondary px-3 py-2', !tools && 'max-md:hidden')}>
-                <PictureSync
-                  key={mediaVersion ?? 'newest'}
-                  syncUrl={cutId ? `/edit-history/${cutId}/picture-sync` : `/assets/${assetId}/picture-sync`}
-                  offset={imp.frame_offset ?? null}
-                  canEdit={canEdit}
-                  onSave={saveOffset}
-                  onFound={() => void (cutId ? mutateOlder() : mutate())}
-                />
-              </div>
-              {error && <p className="mt-2 text-xs text-status-error">{error}</p>}
-            </>
-          )}
+          {imp && error && <p className="mt-2 text-xs text-status-error">{error}</p>}
         </div>
 
         {!imp && isLoading && <WorkspaceLoading layout="player" />}

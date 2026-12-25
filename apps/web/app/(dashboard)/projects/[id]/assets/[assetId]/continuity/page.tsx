@@ -128,6 +128,9 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
     if (row) locate(row, last)
   }
   useToolKeys({
+    zoomIn: () => monitor.current?.zoomBar(1),
+    zoomOut: () => monitor.current?.zoomBar(-1),
+    zoomWhole: () => monitor.current?.zoomBar(0),
     enabled: scriptView && !!doc?.version_id && !look,
     toggle: () => monitor.current?.toggle(),
     videos: () => [monitor.current?.video()],
@@ -212,7 +215,7 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
     return (
       <div className="absolute inset-0 flex flex-col overflow-y-auto bg-bg-primary print:static print:block">
         <div className="mx-auto flex min-h-0 w-full flex-1 flex-col px-4 py-2 print:block">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="ff-tool-head flex flex-wrap items-center gap-2">
             <h1 className="text-lg font-semibold text-text-primary print:text-black">Continuity</h1>
             <div className="flex-1" />
             <PresenceBar people={people} />
@@ -301,7 +304,7 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="ff-tool-head flex flex-wrap items-center gap-2">
           <h1 className="text-lg font-semibold text-text-primary print:text-black">Continuity</h1>
         </div>
         <div className="mt-1.5 flex flex-wrap items-center gap-2">

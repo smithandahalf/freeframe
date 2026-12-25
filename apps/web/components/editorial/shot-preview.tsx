@@ -8,6 +8,7 @@
  * forward; ↑/↓ previous / next shot; H handles; T timecode overlay; R replay; I / O the first / last frame;
  * L loop; M sound.
  */
+import { TimelineZoom, useTimelineWindow } from './timeline-window'
 import { MusicStrip } from '@/components/editorial/music-strip'
 import { nextHear, useHear } from '@/lib/music-solo'
 import * as React from 'react'
@@ -136,7 +137,8 @@ export function ShotPreview(options: ShotPreviewProps) {
 
 // The shared monitor already owns a stream. Borrow its element and run
 // exactly the same first-frame, stop, replay and handle controls as the dialog.
-export function ShotTransport({ pictureRate: fps, options, player, src, videoEl, setVideo, retry, quality, stage, expand }: {
+export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, videoEl, setVideo, retry, quality, stage, expand }: {
+  reelTc?: (t: number) => string
   pictureRate: number
   options: ShotPreviewProps
   player: UseVideoPlayerReturn
@@ -729,8 +731,17 @@ export function ShotTransport({ pictureRate: fps, options, player, src, videoEl,
   // The bar starts on a frame edge: `start` is half a frame into the first
   // frame shown (playback parks on frame middles).
   const barStart = Math.max(0, start - f1 / 2)
-  const viewStart = Math.max(0, barStart - exSec)
-  const viewLength = Math.max(0.001, end + exSec - viewStart)
+  const wholeStart = Math.max(0, barStart - exSec)
+  const wholeLength = Math.max(0.001, end + exSec - wholeStart)
+  const maxZoom = Math.max(0, Math.min(12, Math.floor(Math.log2(wholeLength / f1 + 1e-6))))
+  const [shotZoom, setShotZoom] = React.useState(0)
+  const level = stage ? Math.min(shotZoom, maxZoom) : 0
+  const windowed = useTimelineWindow(shot.key, wholeLength, time - wholeStart, level)
+  const viewStart = wholeStart + windowed.start
+  const viewLength = windowed.span
+  React.useEffect(() => {
+    if (player.isPlaying && windowed.panned) windowed.follow()
+  }, [player.isPlaying, windowed.follow, windowed.panned])
   // The bars: one press-drag-release rule with every player (hooks/use-scrub).
   const scrub = useScrub({
     previewKey: JSON.stringify([src, shot.key, start, end, exSec]),
@@ -773,14 +784,22 @@ export function ShotTransport({ pictureRate: fps, options, player, src, videoEl,
   React.useEffect(() => {
     if (!stage) return
     const handle = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return
-      if (e.target instanceof HTMLElement && (e.target.isContentEditable ||
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return
+      const slider = e.target instanceof HTMLInputElement && e.target.hasAttribute('data-timeline-zoom')
+      if (!slider && e.target instanceof HTMLElement && (e.target.isContentEditable ||
         e.target.closest('input,textarea,select,dialog,[role="dialog"],[role="menu"],[role="listbox"],[role="slider"]'))) return
+      if (['+', '=', '-', '_', '0'].includes(e.key)) {
+        e.preventDefault()
+        setShotZoom(z => e.key === '0' ? 0 : Math.max(0, Math.min(maxZoom, Math.min(z, maxZoom) + ('+='.includes(e.key) ? 1 : -1))))
+        return
+      }
+      if (slider && ![' ', 'i', 'o'].includes(e.key.toLowerCase())) return
       if (e.key === 'Escape') { e.preventDefault(); onClose(); return }
       if (e.repeat && [' ', 'l', 'm', 't', 'h', 'k'].includes(e.key.toLowerCase())) {
         e.preventDefault()
         return
       }
+      if (e.key === "i" || e.key === "o" || e.key.startsWith("Arrow")) windowed.follow()
       onKey(e)
     }
     document.addEventListener('keydown', handle)
@@ -828,11 +847,14 @@ export function ShotTransport({ pictureRate: fps, options, player, src, videoEl,
     <>
           <div
             data-testid="preview-scrub"
+            data-shot-zoom={stage ? 2 ** level : undefined}
+            {...windowed.capture}
             className="group/bar relative h-1.5 cursor-pointer touch-none bg-white/10 before:absolute before:-inset-y-2 before:inset-x-0 before:content-['']"
             // Hover: the frame under the pointer, small, above the bar.
             // Press and drag: scrub the picture itself, frame by frame; it
             // plays on afterwards if it was playing (the shared bar rule).
             {...scrub.handlers}
+            onLostPointerCapture={() => { windowed.release(); scrub.handlers.onLostPointerCapture?.() }}
           >
             <HoverFrame
               src={src}
@@ -843,8 +865,8 @@ export function ShotTransport({ pictureRate: fps, options, player, src, videoEl,
             />
             {extraFrames > 0 && (
               <>
-                <div className="absolute inset-y-0 left-0 bg-amber-500/25" style={{ width: `${((barStart - viewStart) / viewLength) * 100}%` }} />
-                <div className="absolute inset-y-0 right-0 bg-amber-500/25" style={{ width: `${((viewStart + viewLength - end) / viewLength) * 100}%` }} />
+                <div className="absolute inset-y-0 left-0 bg-amber-500/25" style={{ width: `${Math.min(100, Math.max(0, pct(barStart)))}%` }} />
+                <div className="absolute inset-y-0 right-0 bg-amber-500/25" style={{ width: `${Math.min(100, Math.max(0, 100 - pct(end)))}%` }} />
               </>
             )}
             <div className="absolute inset-y-0 left-0 bg-accent" style={{ width: `${progress * 100}%` }} />
@@ -852,14 +874,14 @@ export function ShotTransport({ pictureRate: fps, options, player, src, videoEl,
             <div
               data-testid="preview-frame"
               className="absolute inset-y-0 min-w-[2px] bg-white"
-              style={{ left: `${Math.max(0, pct(nowFrame))}%`, width: `${Math.min(100, (f1 / viewLength) * 100)}%` }}
+              style={{ left: `${Math.max(0, Math.min(100, pct(nowFrame)))}%`, width: `${Math.max(0, Math.min(100, pct(nowFrame + f1)) - Math.max(0, pct(nowFrame)))}%`, visibility: pct(nowFrame) >= 100 || pct(nowFrame + f1) <= 0 ? "hidden" : undefined }}
             />
             {(PAD > 0 || extraFrames > 0) && (
               <>
                 {/* Outside the shot's frames: In ends where the first frame
                     starts; Out starts where the last frame ends. */}
-                <div data-testid="preview-in" className="absolute -inset-y-0.5 w-0.5 -translate-x-full bg-amber-300" style={{ left: `${pct(grid0)}%` }} title="In: start of the first frame" />
-                <div data-testid="preview-out" className="absolute -inset-y-0.5 w-0.5 bg-amber-300" style={{ left: `${pct(shot.end)}%` }} title="Out: end of the last frame" />
+                <div data-testid="preview-in" className="absolute -inset-y-0.5 w-0.5 -translate-x-full bg-amber-300" style={{ left: `${pct(grid0)}%`, display: pct(grid0) < 0 || pct(grid0) > 100 ? "none" : undefined }} title="In: start of the first frame" />
+                <div data-testid="preview-out" className="absolute -inset-y-0.5 w-0.5 bg-amber-300" style={{ left: `${pct(shot.end)}%`, display: pct(shot.end) < 0 || pct(shot.end) > 100 ? "none" : undefined }} title="Out: end of the last frame" />
               </>
             )}
           </div>
@@ -1004,7 +1026,7 @@ export function ShotTransport({ pictureRate: fps, options, player, src, videoEl,
     </>
   )
   if (stage) return (
-    <div className="ff-shot-controls min-w-0" data-inline-shot={shot.key}>
+    <div ref={windowed.root} className="ff-shot-controls min-w-0" data-inline-shot={shot.key}>
       {createPortal(<div className="absolute inset-0 z-10 cursor-pointer" onClick={toggle}>{layers}</div>, stage)}
       <div className="flex items-center gap-2 text-xs">
         <div className="min-w-0 flex-1">
@@ -1015,6 +1037,10 @@ export function ShotTransport({ pictureRate: fps, options, player, src, videoEl,
         <button type="button" className="rounded border border-border px-2 py-1 hover:bg-bg-hover"
           title="Return to the full timeline (Esc)" onClick={onClose}>Longplay</button>
         {expand}
+      </div>
+      <div className="flex flex-wrap items-center gap-x-3 text-xs">
+        {reelTc && <span className="font-mono" title="Reel timecode">Reel {reelTc(time)}</span>}
+        {maxZoom > 0 && <TimelineZoom label="Zoom the shot" level={level} max={maxZoom} change={setShotZoom} follow={windowed.panned ? windowed.follow : undefined}/>}
       </div>
       {transport}
     </div>

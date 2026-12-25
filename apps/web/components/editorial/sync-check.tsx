@@ -8,9 +8,10 @@
  * on the page for it: this shows how it's getting on, asks for it again,
  * and lets an editor set it by hand.
  */
+import * as Popover from '@radix-ui/react-popover'
 import * as React from 'react'
 import useSWR from 'swr'
-import { Check, Loader2, Minus, Plus, ScanLine } from 'lucide-react'
+import { Check, ChevronDown, Loader2, Minus, Plus, ScanLine } from 'lucide-react'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
 
@@ -73,6 +74,7 @@ export function PictureSync({
     seen.current = key
   }, [data, busy, onFound])
 
+  const [open, setOpen] = React.useState(false)
   const unknown = offset === null || offset === undefined
   let label: string
   if (status === 'queued') label = 'Picture sync: waiting for the worker…'
@@ -82,16 +84,30 @@ export function PictureSync({
   else if (unknown) label = 'Picture sync not checked'
   else if (offset === 0) label = 'Picture in sync with the AAF'
   else label = `Picture ${Math.abs(offset)} frame${Math.abs(offset) === 1 ? '' : 's'} ${offset > 0 ? 'late' : 'early'}: corrected`
+  const warning = status === 'failed' || status === 'unsure'
+  const summary = busy ? 'Checking' : warning ? 'Check sync' : unknown ? 'Unchecked' : offset === 0 ? '' : (offset > 0 ? '+' : '') + offset + 'f'
+  const detail = warning ? (status === 'failed' ? 'Check failed' : 'Check inconclusive') + (unknown ? '' : ' · ' + label) : label
   return (
-    <span className="inline-flex flex-wrap items-center gap-1.5 text-xs text-text-tertiary print:hidden">
+    <Popover.Root open={open} onOpenChange={value => { setOpen(value); if (!value) setAdjust(null) }}>
+      <Popover.Trigger asChild>
+        <button type="button" aria-label={'AAF picture sync · ' + detail} title={detail}
+          className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-border bg-bg-tertiary px-2 text-xs text-text-secondary hover:bg-bg-hover print:hidden">
+          <span className="text-[10px] font-semibold tracking-wide">AAF</span>
       {busy ? (
         <Loader2 className="h-3.5 w-3.5 animate-spin" />
-      ) : offset === 0 ? (
+      ) : !warning && offset === 0 ? (
         <Check className="h-3.5 w-3.5 text-emerald-400" />
       ) : (
-        <ScanLine className={cn('h-3.5 w-3.5', offset ? 'text-amber-300' : '')} />
+        <ScanLine className={cn('h-3.5 w-3.5', offset || warning ? 'text-amber-300' : '')} />
       )}
-      <span
+          {summary && <span>{summary}</span>}
+          <ChevronDown size={12} aria-hidden />
+        </button>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content align="start" sideOffset={6} collisionPadding={10} aria-label="Picture sync"
+          className="z-[90] grid w-[min(22rem,92vw)] gap-3 rounded-lg border border-border bg-bg-secondary p-3 text-xs leading-relaxed text-text-secondary shadow-xl">
+      <span className="font-medium text-text-primary" role="status"
         title={
           data?.checked
             ? `${data.agreed} of ${data.checked} picture cuts agreed` +
@@ -101,26 +117,26 @@ export function PictureSync({
             : data?.error || 'Found by looking where the picture cuts at each cut in the AAF'
         }
       >
-        {label}
+        {detail}
       </span>
+      {!!data?.checked && <span>{data.agreed} of {data.checked} picture cuts agreed</span>}
+      {data?.error && <span className="text-amber-300">{data.error}</span>}
       {canEdit && !busy && adjust === null && (
-        <>
-          <button type="button" onClick={() => void check()} className="text-accent hover:underline">
-            {offset === null || offset === undefined ? 'Check' : 'Check again'}
-          </button>
-          <span className="text-text-tertiary/50">·</span>
-          <button type="button" onClick={() => setAdjust(offset ?? 0)} className="text-accent hover:underline">
+        <div className="flex items-center gap-2">
+          <button type="button" onClick={() => void check()} className="h-8 rounded-md border border-border px-3 hover:bg-bg-hover">Check sync</button>
+          <button type="button" onClick={() => setAdjust(offset ?? 0)} className="h-8 rounded-md border border-border px-3 hover:bg-bg-hover">
             Set by hand
           </button>
-        </>
+        </div>
       )}
       {canEdit && adjust !== null && (
-        <span className="inline-flex items-center gap-1">
+        <span className="inline-flex flex-wrap items-center gap-1">
           <span>Picture runs</span>
           <button type="button" aria-label="One frame earlier" onClick={() => setAdjust((a) => (a ?? 0) - 1)} className="rounded border border-border p-0.5 hover:bg-bg-hover">
             <Minus className="h-3 w-3" />
           </button>
           <input
+            aria-label="Picture offset in frames"
             type="number"
             value={adjust}
             onChange={(e) => setAdjust(Math.round(Number(e.target.value) || 0))}
@@ -135,6 +151,7 @@ export function PictureSync({
             onClick={() => {
               const v = adjust
               setAdjust(null)
+              setOpen(false)
               void onSave(v)
             }}
             className="rounded bg-accent px-2 py-0.5 font-medium text-white"
@@ -153,6 +170,8 @@ export function PictureSync({
           the shot, step back with ←: that many early. The quick look&apos;s −1f / +1f saves the same number.
         </span>
       )}
-    </span>
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
   )
 }
