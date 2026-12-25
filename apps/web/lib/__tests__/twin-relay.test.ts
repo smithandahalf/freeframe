@@ -140,6 +140,23 @@ describe('players taking turns', () => {
     })
   }
 
+  it('played a second time: up once, and it stays up', () => {
+    const w = world(QUICK, { silent: true })
+    w.lead.waits = true
+    vi.advanceTimersByTime(800)
+    for (let k = 0; k < 4; k++) {
+      w.told.length = 0
+      w.t.play()
+      vi.advanceTimersByTime(k ? 1400 : 7000)
+      // (The first time through it learns how long a start takes.)
+      if (k) expect(w.told.filter((x) => /shown/.test(x)).length).toBe(1)
+      w.t.pause()
+      vi.advanceTimersByTime(900)
+      w.t.put({ new: 0 }, 'new')
+      vi.advanceTimersByTime(1200)
+    }
+  })
+
   it('a picture that stops while its clock goes on: a still at once, and another takes over', () => {
     const w = world([same(0, 100, 0), same(100, 700, 108)], { silent: true })
     vi.advanceTimersByTime(800)
