@@ -124,7 +124,7 @@ type Follow =
   /** `spent`: the link it has shown all of, the leader maybe not quite yet. */
   | { is: 'hold'; spent?: Link }
   /** Moving to `at` (a frame of its own cut) in `link`, under its still. */
-  | { is: 'jump'; link: Link; at: number; step: 'seek' | 'ready' | 'run'; since: number; drawn: boolean; learnt: boolean; was: number; still: number; first?: boolean }
+  | { is: 'jump'; link: Link; at: number; step: 'seek' | 'ready' | 'run'; since: number; drawn: boolean; learnt: boolean; was: number; still: number; first?: boolean; from: number }
 
 interface Solo {
   dir: 0 | 1 | -1
@@ -173,7 +173,10 @@ export function makeTransport(host: TwinHost) {
   let turned = false
   /** Started again in this stretch, so many times. */
   let tries = 0
-  /** Safari's engine: its beat, s, and a time of the leader's on it. */
+  /** Safari's engine: its beat, s, and a time of the leader's on it: of this
+   *  leader, since it last started, on its own clock. It says where in the beat,
+   *  never how far along: nothing may wait for it to be reached. Not known yet
+   *  (`offBeat`), the first go measures it and the next is right. */
   let beat0 = BEATS[0]
   let onBeat = 0
   /** Beats the second to start comes after the first. */
@@ -513,7 +516,7 @@ export function makeTransport(host: TwinHost) {
     F.video.pause()
     if (!left) left = t
     const to = Math.min(Math.max(at, linkStart(link, w)), linkEnd(link, w) - 1)
-    follow = { is: 'jump', link, at: to, step: 'seek', since: t, drawn: false, learnt: false, was: NaN, still: 0 }
+    follow = { is: 'jump', link, at: to, step: 'seek', since: t, drawn: false, learnt: false, was: NaN, still: 0, from: now(cutOf(lead) ?? F) }
     // To the beat, where that's how it starts: not to the middle of a frame.
     F.video.currentTime = trims() ? middle(F, Math.floor(to)) : clamp(F, clockOf(F, to))
   }
@@ -680,7 +683,8 @@ export function makeTransport(host: TwinHost) {
       const fixed = Math.abs(off - j.was) < 0.1
       j.was = off
       j.still = fixed && fF > j.at + 0.5 ? j.still + 1 : 0
-      if (j.still < 3 || fL <= recAt(L, onBeat) + 0.5) return
+      // (Started together, the leader may not have got going yet.)
+      if (j.still < 3 || (j.first && fL <= j.from + 0.5)) return
       if (!j.learnt) {
         j.learnt = true
         learnBeat(L, F, j, off, rate, learn)
@@ -908,6 +912,8 @@ export function makeTransport(host: TwinHost) {
         trim = 0
         if (L) setRate(L.video, rate)
         if (L && F) setRate(F.video, (rate * L.fps) / F.fps)
+        // Each stood still for a moment as its speed changed.
+        offBeat()
       } else {
         solo[lead].dir = 0
         begin(rate, shuttled)
@@ -918,10 +924,17 @@ export function makeTransport(host: TwinHost) {
     wake()
     tell()
   }
+  /** The leader is another, or its clock has been stopped or moved: where it is
+   *  in the beat isn't known, and what was known is of no use. */
+  const offBeat = () => {
+    const L = cutOf(lead)
+    if (L) onBeat = L.video.currentTime
+  }
   /** `by` is playing: the other cut comes to it, and it isn't touched. */
   const join = (by: Which, rate: number, shuttled: boolean) => {
     const w = other(by)
     lead = by
+    offBeat()
     phase = 'run'
     adopted = true
     missed = 0
