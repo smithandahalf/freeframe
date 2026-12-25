@@ -3,8 +3,10 @@
  * preview's lab and the tests: read off the screen, against the cuts' own shot
  * lists, not the code that plays them.
  */
-import { match, SAME, type Link } from './twin-links'
 
+/** As in lib/twin-links; this stands alone, for the browser tests. */
+type Link = [newIn: number, newOut: number, oldIn: number, oldOut: number, what: number]
+const SAME = 1
 export type Shot = [first: number, frames: number]
 
 /** What goes with what, by the picture numbers alone. */
@@ -67,19 +69,19 @@ export function coverage(seen: Seen[], links: Link[]): Coverage {
     const s = seen[i]
     const dt = s.at - seen[i - 1].at
     c.played += dt / 1000
-    const m = s.lead < 0 ? null : match(links, 'new', s.lead)
-    if (!m?.link || !m.runs || m.link[4] !== SAME) {
+    const link = s.lead < 0 ? undefined : links.find((l) => l[4] === SAME && s.lead >= l[0] && s.lead < l[1])
+    if (!link) {
       if (s.lead >= 0) end()
       continue
     }
     c.matched += dt / 1000
     // (A still of the very picture that belongs there is the picture; it is a
     // hold as soon as the leader has gone on from it.)
-    const good = Math.abs(s.other - m.frame) <= 1
-    if (!met.has(m.link)) met.set(m.link, false)
+    const good = Math.abs(s.other - (link[2] + s.lead - link[0])) <= 1
+    if (!met.has(link)) met.set(link, false)
     if (good) {
       c.shown += dt / 1000
-      if (s.live) met.set(m.link, true)
+      if (s.live) met.set(link, true)
       end()
     } else {
       if (!hold) from = s.lead

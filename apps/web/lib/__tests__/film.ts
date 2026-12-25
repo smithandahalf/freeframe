@@ -38,6 +38,8 @@ export class Film {
   hop = 120
   /** ...and up to so much more, unevenly. */
   uneven = 0
+  addEventListener() {}
+  removeEventListener() {}
   private t = 0
   private at = 0
   private from = 0

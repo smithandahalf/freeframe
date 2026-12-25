@@ -277,7 +277,7 @@ const Pane = React.forwardRef<
       quiet.current = muted
       const top = onTop()
       for (const v of all()) v.muted = muted || v !== top
-    }, [videoRef, muted, src])
+    }, [all, onTop, muted, src])
     // The frame it's in: parked at its middle, rounding read the next one.
     const rec = recAt(now)
     return (
