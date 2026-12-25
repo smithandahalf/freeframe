@@ -410,6 +410,7 @@ export const TwinPlayer = React.forwardRef<
       changed: setMoving,
       // Preview only: the lab tries both ways.
       trims: () => (window as unknown as { __ffTrims?: boolean }).__ffTrims,
+      without: (part) => (window as unknown as { __ffWithout?: string[] }).__ffWithout?.includes(part),
       told: (what) => (window as unknown as { __ffTold?: string[] }).__ffTold?.push(`${Math.round(performance.now())} ${what}`),
     })
   })

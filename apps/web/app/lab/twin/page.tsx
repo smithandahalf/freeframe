@@ -180,10 +180,15 @@ function Lab() {
 
   const key = (k: string) => window.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }))
   const settled = async () => {
-    const until = performance.now() + 5000
+    const until = performance.now() + 8000
     const busy = () => films().some((v) => !v.paused || v.seeking) || [...document.querySelectorAll<HTMLElement>('main [data-still]')].some((c) => c.style.visibility === 'visible')
-    while (busy() && performance.now() < until) await wait(20)
-    await wait(250)
+    // Twelve refreshes running, as the player itself counts, then a moment.
+    let n = 0
+    while (n < 12 && performance.now() < until) {
+      await new Promise((r) => requestAnimationFrame(r))
+      n = busy() ? 0 : n + 1
+    }
+    await wait(150)
   }
   const goTo = async (by: 'old' | 'new', f: number) => {
     twin.current?.scrub(by === 'old' ? f + OLD : null, by === 'new' ? f + NEW : null, by)
@@ -191,14 +196,35 @@ function Lab() {
     await settled()
   }
 
+  /** Everything, at every rate; and at 24 with parts of it left out. */
+  const [queue, setQueue] = React.useState<string[]>([])
+  const running = React.useRef('')
+  React.useEffect(() => {
+    const job = queue[0]
+    if (!job || running.current === job) return
+    const [r, ...without] = job.split(' ')
+    if (rate !== r) {
+      const t = setTimeout(() => setRate(r), 0)
+      return () => clearTimeout(t)
+    }
+    running.current = job
+    void wait(1500)
+      .then(() => ganged(false, without, without.length > 0))
+      .then(() => {
+        running.current = ''
+        setQueue((q) => q.slice(1))
+        if (queue.length === 1) setState('every one done')
+      })
+  })
+
   /** The film through, held against the map; then stopped all over it. */
-  const ganged = async (trims: boolean) => {
+  const ganged = async (trims: boolean, without: string[] = [], short = false) => {
     const trace: string[] = []
-    Object.assign(window, { __ffTrims: trims, __ffTold: trace })
-    say(trims ? 'gang, by speed' : 'gang, started again')
+    Object.assign(window, { __ffTrims: trims, __ffTold: trace, __ffWithout: without })
+    say(`${trims ? 'gang, by speed' : 'gang'}${without.length ? `, without ${without.join(' and ')}` : ''}`)
     setGang(true)
     await wait(300)
-    for (let k = 0; k < 2; k++) {
+    for (let k = 0; k < (short ? 1 : 2); k++) {
       setState(`gang: through, ${k + 1}`)
       await goTo('new', 0)
       const w = watch()
@@ -272,6 +298,7 @@ function Lab() {
         if (x.a !== want) bad.push(`${what}: ${x.b}/${x.a}, not ${want}`)
       })
     }
+    if (short) return
     // Back in Gang from Independent, further back than it was, either leading.
     const joined: string[] = []
     for (let k = 0; k < 6; k++) {
@@ -358,6 +385,7 @@ function Lab() {
         <button type="button" onClick={() => setGang((g) => !g)} className={`h-7 rounded px-2 text-xs ${gang ? 'bg-accent text-white' : 'bg-white/10 text-text-secondary'}`}>Gang</button>
         <button type="button" className={button} onClick={() => void all()}>All</button>
         <button type="button" className={button} onClick={() => void ganged(false)}>Gang test</button>
+        <button type="button" className={button} onClick={() => setQueue(['24', '23976', '5994', '24 passing', '24 rolling', '24 passing rolling'])}>Every Gang test</button>
         <button type="button" className={button} onClick={() => void ganged(true)}>Gang test, by speed</button>
         {Object.entries(SCRIPTS).map(([name, text]) => (
           <button key={name} type="button" className={button} onClick={() => void drive(name, text)}>{name}</button>
