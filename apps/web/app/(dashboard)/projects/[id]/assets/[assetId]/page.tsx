@@ -129,6 +129,8 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
   // Persist explicit choices only. Mobile sheet gestures and comment links
   // must not overwrite the user's desktop layout.
   const [sidebarOpen, setSidebarOpen] = useState(true)
+  const [listFocus, setListFocus] = useState(false)
+  const showSidebar = sidebarOpen || listFocus
   const sidebarKey = 'ff.workspace.review.sidebar'
   useLayoutEffect(() => {
     let saved: string | null = null
@@ -136,6 +138,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
     setSidebarOpen(saved === 'open' || (saved !== 'closed' && window.matchMedia('(min-width: 768px)').matches))
   }, [])
   const toggleSidebar = () => {
+    if (listFocus) return
     setSidebarOpen(!sidebarOpen)
     try { localStorage.setItem(sidebarKey, sidebarOpen ? 'closed' : 'open') } catch { /* session only */ }
   }
@@ -443,7 +446,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
   const kind = asset?.asset_type
   const tabShown =
     activeTab === 'vfx' ? kind === 'video' : activeTab === 'transcript' || activeTab === 'cues' ? kind === 'video' || kind === 'audio' : true
-  const keyTab = (!sidebarOpen && !useSheet) || !tabShown ? 'comments' : activeTab
+  const keyTab = (!showSidebar && !useSheet) || !tabShown ? 'comments' : activeTab
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
       const act = reviewArrow(e, { tab: keyTab, compare: Boolean(searchParams.get('compare')) })
@@ -652,6 +655,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
       case 'video':
         return (
           <VideoPlayer
+            compactTransport={listFocus}
             assetId={asset.id}
             rememberPlace
             shotTools={shotInfo ? reviewTools : null}
@@ -1147,7 +1151,7 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
   // in a strip the buttons sit in, under the composer or a panel's last row.
   // Without it (closed, or Compare), the media's bottom rows stop short of
   // them: --ff-corner-w, read by the players' transport rows.
-  const sidebarBeside = sidebarOpen && !useSheet && !compareOpen
+  const sidebarBeside = showSidebar && !useSheet && !compareOpen
   // (No dock below md.)
   const cornerClear = isWide && !sidebarBeside ? cornerWidth(corner) : 0
 
@@ -1175,7 +1179,7 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
           }} />
       )}
       {reviewTools && toolCtx?.assetType === 'video' && !compareOpen && (
-        <ToolTabs projectId={projectId} assetId={asset.id} review={reviewTools} info={shotInfo} toggleInfo={toggleShotInfo} />
+        <ToolTabs onListFocus={setListFocus} projectId={projectId} assetId={asset.id} review={reviewTools} info={shotInfo} toggleInfo={toggleShotInfo} />
       )}
       {/* ─── Top bar (Frame.io style) ──────────────────────────────────── */}
       <div className="flex items-center justify-between border-b border-border px-3 h-12 bg-bg-secondary shrink-0">
@@ -1359,11 +1363,12 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
             }
             className={cn(
               'flex items-center justify-center h-8 w-8 rounded-md transition-colors',
-              sidebarOpen
+              showSidebar
                 ? 'bg-bg-hover text-text-primary'
                 : 'text-text-tertiary hover:text-text-primary hover:bg-bg-hover',
             )}
-            aria-expanded={useSheet ? sheetState !== 'peek' : sidebarOpen}
+            data-exit-list=""
+            aria-expanded={useSheet ? sheetState !== 'peek' : showSidebar}
             title="Toggle sidebar"
           >
             <Columns2 className="h-4 w-4" />
@@ -1420,8 +1425,10 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
             the spare room is horizontal, this stays a column beside the media.
             Below that the same nodes go into MobileCommentSheet instead, so the
             panel keeps the video in view rather than covering it. */}
-        {sidebarOpen && !useSheet && (
-          <div className="w-full md:w-[360px] absolute inset-y-0 right-0 z-20 md:static md:inset-auto max-md:landscape:static max-md:landscape:inset-auto max-md:landscape:w-[45%] max-md:landscape:max-w-[360px] flex flex-col border-l-0 md:border-l max-md:landscape:border-l border-border bg-bg-secondary shrink-0 animate-in slide-in-from-right-2 duration-150">
+        {showSidebar && !useSheet && (
+          <div data-review-list="" className="w-full md:w-[360px] absolute inset-y-0 right-0 z-20 md:static md:inset-auto max-md:landscape:static max-md:landscape:inset-auto max-md:landscape:w-[45%] max-md:landscape:max-w-[360px] flex flex-col border-l-0 md:border-l max-md:landscape:border-l border-border bg-bg-secondary shrink-0 animate-in slide-in-from-right-2 duration-150">
+            <div data-list-grip="" role="separator" aria-label="Review panel divider" aria-orientation="vertical"
+              title="Double-click to toggle List Focus (Shift+L)" className="ff-review-divider" />
             {panelTabs}
             <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
               {activeTab === 'comments' ? (

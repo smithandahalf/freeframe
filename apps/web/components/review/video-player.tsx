@@ -47,6 +47,7 @@ interface StreamUrlResponse {
 }
 
 interface VideoPlayerProps {
+  compactTransport?: boolean;
   assetId: string;
   comments?: Comment[];
   overlay?: React.ReactNode;
@@ -160,6 +161,7 @@ export function VideoFrameConstraint({
 const SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
 
 export function VideoPlayer({
+  compactTransport = false,
   assetId,
   comments = [],
   overlay,
@@ -215,7 +217,7 @@ export function VideoPlayer({
   // Below `sm` the transport row runs out of width and the controls crowd, so
   // the secondary ones move behind an overflow menu and the primary ones get a
   // 44px touch target instead of 28px.
-  const compact = !useMediaQuery(MEDIA_SM);
+  const compact = !useMediaQuery(MEDIA_SM) || compactTransport;
   const [overflowOpen, setOverflowOpen] = useState(false);
   // The Quality row in the overflow menu swaps the menu's rows for the list of
   // rungs; the menu starts on its own rows each time it opens.

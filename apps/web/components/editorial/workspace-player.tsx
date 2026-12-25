@@ -134,7 +134,7 @@ export function TrackerPicture({ children, player, paused, ...props }: Omit<Prop
 export function WorkspaceDivider({ tool }: { tool: 'sync' | 'opticals' | 'transcript' }) {
   const key = 'ff.workspace.list.' + tool
   const grip = React.useRef<HTMLDivElement>(null)
-  const drag = React.useRef<{ id: number; x: number; width: number } | null>(null)
+  const drag = React.useRef<{ id: number; x: number; width: number; moved: boolean } | null>(null)
 
   function apply(el: HTMLDivElement, width: number | null) {
     const panel = el.parentElement!
@@ -168,24 +168,28 @@ export function WorkspaceDivider({ tool }: { tool: 'sync' | 'opticals' | 'transc
   return (
     <div ref={grip} role="separator" tabIndex={0} aria-orientation="vertical"
       aria-label="List width" aria-valuenow={0}
-      className="ff-list-divider" title="Drag to resize · Double-click to reset"
+      data-list-grip="" className="ff-list-divider" title="Drag to resize · Double-click for List Focus · Option-double-click to reset"
       onDoubleClick={e => save(e.currentTarget, true)}
       onPointerDown={e => {
         if (!e.isPrimary || e.button !== 0) return
         const el = e.currentTarget
         el.setPointerCapture(e.pointerId)
-        drag.current = { id: e.pointerId, x: e.clientX, width: el.nextElementSibling!.getBoundingClientRect().width }
+        drag.current = { id: e.pointerId, x: e.clientX, moved: false, width: el.nextElementSibling!.getBoundingClientRect().width }
       }}
       onPointerMove={e => {
         const d = drag.current
-        if (d && d.id === e.pointerId) apply(e.currentTarget, Math.max(0, d.width + d.x - e.clientX))
+        if (!d || d.id !== e.pointerId || (!d.moved && Math.abs(d.x - e.clientX) < 3)) return
+        d.moved = true
+        apply(e.currentTarget, Math.max(0, d.width + d.x - e.clientX))
       }}
       onLostPointerCapture={e => {
         if (drag.current?.id !== e.pointerId) return
+        const moved = drag.current.moved
         drag.current = null
-        save(e.currentTarget)
+        if (moved) save(e.currentTarget)
       }}
       onKeyDown={e => {
+        if (e.currentTarget.ownerDocument.querySelector('nav[data-list-focus]')) return
         if (!['ArrowLeft', 'ArrowRight', 'Enter'].includes(e.key)) return
         e.stopPropagation()
         e.preventDefault()

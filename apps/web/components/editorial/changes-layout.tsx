@@ -12,7 +12,7 @@ export function useChangesLayout(enabled: boolean) {
   const [ratio, setRatio] = React.useState(presets.Balanced)
   const [expanded, setExpanded] = React.useState(false)
   const range = React.useRef(0)
-  const drag = React.useRef<{ y: number; ratio: number } | null>(null)
+  const drag = React.useRef<{ y: number; ratio: number; moved: boolean } | null>(null)
   React.useLayoutEffect(() => {
     try {
       const stored = localStorage.getItem(storageKey)
@@ -81,9 +81,10 @@ export function useChangesLayout(enabled: boolean) {
   const divider = (
     <div role="separator" aria-label="Resize pictures and change list" aria-orientation="horizontal"
       aria-valuenow={Math.round(value * 100)} tabIndex={0}
-      title="Drag to resize · double-click for Balanced"
+      data-list-grip="" title="Drag to resize · Double-click for List Focus · Option-double-click for Balanced"
       className="group hidden h-4 cursor-row-resize touch-none items-center justify-center outline-none md:flex"
       onKeyDown={e => {
+        if (e.currentTarget.ownerDocument.querySelector('nav[data-list-focus]')) return
         if (!['ArrowUp','ArrowDown','Home','End'].includes(e.key)) return
         e.stopPropagation()
         e.preventDefault()
@@ -93,15 +94,17 @@ export function useChangesLayout(enabled: boolean) {
       onPointerDown={e => {
         if (e.button || !range.current) return
         e.currentTarget.setPointerCapture(e.pointerId)
-        drag.current = { y: e.clientY, ratio: value }
+        drag.current = { y: e.clientY, ratio: value, moved: false }
       }}
       onPointerMove={e => {
         const d = drag.current
-        if (d && range.current) choose(d.ratio + (e.clientY - d.y) / range.current, false)
+        if (!d || !range.current || (!d.moved && Math.abs(e.clientY - d.y) < 3)) return
+        d.moved = true
+        choose(d.ratio + (e.clientY - d.y) / range.current, false)
       }}
       onPointerUp={e => {
         const d = drag.current
-        if (d && range.current) choose(d.ratio + (e.clientY - d.y) / range.current)
+        if (d?.moved && range.current) choose(d.ratio + (e.clientY - d.y) / range.current)
         drag.current = null
       }}
       onLostPointerCapture={() => { drag.current = null }}>

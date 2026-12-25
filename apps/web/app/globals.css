@@ -985,3 +985,80 @@ input[data-timeline-zoom]:focus-visible { background-color: var(--bg-hover); bor
   nav[data-list-hidden] ~ div .ff-work-split > :is(.ff-list-divider,:last-child) { display:none !important; }
   .ff-monitor .ff-edit-player:has(> .ff-shot-nav):has([data-waveform]) { min-height: 242px; }
 }
+
+/* Temporary List Focus. Keep the same video, list, and all saved sizes. */
+.ff-review-divider { display: none; }
+@media screen and (min-width: 860px) {
+  [data-review-list] { position: relative; }
+  .ff-review-divider {
+    display: grid; place-items: center; position: absolute;
+    inset: 0 auto 0 -6px; width: 12px; cursor: zoom-in;
+    z-index: 5; user-select: none;
+  }
+  .ff-review-divider::before { content: ''; width: 3px; height: 44px; border-radius: 4px; background: var(--border); }
+  .ff-review-divider:hover::before { background: var(--accent); }
+  nav[data-list-focus] ~ div [data-list-grip] { cursor: zoom-out; }
+  nav[data-list-focus] ~ div [data-review-list] {
+    width: calc(100% - clamp(390px, 32%, 550px));
+    min-width: 0; animation: none;
+  }
+  nav[data-list-focus] ~ div [data-review-media]:not(:has(.fixed.inset-0)) {
+    align-self: center; height: min(100%, clamp(330px, 23vw, 440px));
+  }
+
+  /* Place the monitor on the left and the existing bars on its right. */
+  nav[data-list-focus] ~ div .ff-work-split {
+    flex-direction: column; gap: 0;
+  }
+  nav[data-list-focus] ~ div .ff-work-split > :first-child {
+    flex: none; display: grid; align-items: center;
+    grid-template-columns: clamp(200px, 26dvh, 320px) minmax(0, 1fr);
+    grid-template-rows: repeat(5, auto);
+    column-gap: 12px; overflow: visible; padding: 4px 8px 4px 0;
+    background: var(--bg-secondary); border-radius: 8px;
+  }
+  nav[data-list-focus] ~ div .ff-work-split :is([data-workspace-slot], [data-workspace-picture], .ff-edit-player) {
+    display: contents;
+  }
+  nav[data-list-focus] ~ div .ff-work-split .ff-edit-player > [data-stage] {
+    grid-area: 1 / 1 / -1 / 2; height: auto !important; max-height: none !important;
+    aspect-ratio: 16 / 9; border-radius: 6px; overflow: hidden;
+  }
+  nav[data-list-focus] ~ div .ff-work-split [data-stage] video { position: absolute; inset: 0; }
+  nav[data-list-focus] ~ div .ff-work-split .ff-edit-player > :not([data-stage]),
+  nav[data-list-focus] ~ div .ff-work-split > :first-child > :last-child:not([data-workspace-slot],.ff-edit-player) {
+    grid-column: 2; min-width: 0;
+  }
+  nav[data-list-focus] ~ div .ff-work-split .ff-edit-controls { padding: 2px 0; }
+  nav[data-list-focus] ~ div .ff-work-split .ff-edit-controls > span.text-text-tertiary { display: none; }
+  nav[data-list-focus] ~ div .ff-cut-strip { margin-top: 2px; padding-block: 3px; }
+  nav[data-list-focus] ~ div .ff-work-split > .ff-list-divider { flex: 0 0 14px; cursor: zoom-out; }
+  nav[data-list-focus] ~ div .ff-list-divider::before { height: 3px; width: 44px; }
+  nav[data-list-focus] ~ div .ff-work-split > :last-child {
+    flex: 1 1 0% !important; min-height: 0; width: 100%;
+  }
+
+  /* Leave real cue waveforms and looping controls accessible. */
+  nav[data-list-focus] ~ div .ff-work-table .ff-monitor { min-height: 0; flex: none; margin-top: 4px; }
+  nav[data-list-focus] ~ div .ff-monitor [data-workspace-picture] > .ff-edit-player {
+    min-height: 0; grid-template-columns: clamp(190px, 25dvh, 310px) minmax(0, 1fr);
+    grid-template-rows: auto auto auto auto;
+    column-gap: 12px; padding-right: 10px;
+  }
+  nav[data-list-focus] ~ div .ff-monitor [data-workspace-picture] > .ff-edit-player:has(.ff-shot-nav) {
+    grid-template-rows: 30px auto auto auto auto;
+  }
+  nav[data-list-focus] ~ div .ff-monitor .ff-edit-player > [data-stage] {
+    height: auto !important; max-height: none !important; aspect-ratio: 16 / 9;
+  }
+  nav[data-list-focus] ~ div .ff-monitor .ff-range-info { padding-block: 2px !important; gap: 1px; }
+  nav[data-list-focus] ~ div .ff-monitor .ff-range-info > :last-child { display: none; }
+  nav[data-list-focus] ~ div .ff-monitor .ff-shot-nav { height: 30px; }
+  nav[data-list-focus] ~ div .ff-monitor .ff-edit-controls { padding-block: 2px; }
+  nav[data-list-focus] ~ div .ff-monitor .ff-edit-bar { margin-block: 3px; }
+  nav[data-list-focus] ~ div .ff-monitor .ff-edit-bar:not([data-waveform]) { height: 24px; }
+  nav[data-list-focus] ~ div .ff-work-scroll { min-height: 100px; }
+  nav[data-list-focus] ~ div .ff-pair [data-twin] {
+    height: clamp(90px, 12dvh, 148px) !important; max-height: none !important;
+  }
+}
