@@ -252,7 +252,17 @@ export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keybo
   // row, the line picked while the picture is on it or else the line playing,
   // never both.
   const multi = selectMode || selected.size > 1 || (run && selected.size > 0)
-  const litOne = keyboard ? (selected.size === 1 ? [...selected][0] : active) : picked !== null ? Number(picked) : null
+  // A plain click or arrow picks one line only while the playhead is in it.
+  // Retire its edit target too, so Delete can never hit a formerly lit line.
+  // Keep intentional ranges and Select-mode picks independent of playback.
+  const single = keyboard && !multi && anchor !== null ? segments[anchor] : undefined
+  const insidePick = useReviewStore(s => !!single && single.start <= s.playheadTime && s.playheadTime < single.end)
+  const litOne = keyboard ? (insidePick ? anchor : active) : picked !== null ? Number(picked) : null
+  React.useLayoutEffect(() => {
+    if (!keyboard || multi || insidePick || anchor === null) return
+    setAnchor(null)
+    if (selected.size) setSelected(new Set())
+  }, [keyboard, multi, insidePick, anchor, selected.size])
 
   // ↑/↓ from line to line (fork, the transcript's own page): the line lights
   // up and the picture goes there; with Shift the lit run grows. The latest
@@ -267,15 +277,17 @@ export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keybo
       const order = shown.map((s) => s.i)
       if (!order.length) return
       e.preventDefault()
-      const from = anchor ?? (active >= 0 ? active : null)
+      const from = (multi || insidePick ? anchor : null) ?? (active >= 0 ? active : null)
       const at = from === null ? -1 : order.indexOf(from)
       const k = at < 0 ? (e.key === 'ArrowDown' ? 0 : order.length - 1) : Math.max(0, Math.min(order.length - 1, at + (e.key === 'ArrowDown' ? 1 : -1)))
       const next = from === null && gap >= 0
         ? (e.key === 'ArrowDown' ? afterGap ?? beforeGap : beforeGap ?? afterGap) ?? order[k]
         : order[k]
       if (e.shiftKey && canRequest) {
+        setRun(true)
         setSelected((prev) => new Set(prev).add(next).add(from ?? next))
       } else if (canRequest) {
+        setRun(false)
         setSelected(new Set([next]))
       }
       setAnchor(next)
@@ -892,7 +904,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keybo
           <button type="button" onClick={deleteSelected} disabled={selected.size === 0} className="inline-flex items-center gap-1 h-6 px-2 rounded text-red-400 hover:bg-red-400/10 disabled:opacity-40 disabled:hover:bg-transparent">
             <Trash2 className="h-3.5 w-3.5" /> Delete
           </button>
-          <button type="button" onClick={() => { setSelected(new Set()); setSelectMode(false) }} aria-label="Clear selection" className="h-6 w-6 inline-flex items-center justify-center rounded text-text-tertiary hover:bg-bg-hover">
+          <button type="button" onClick={() => { setSelected(new Set()); setSelectMode(false); setAnchor(null); setRun(false) }} aria-label="Clear selection" className="h-6 w-6 inline-flex items-center justify-center rounded text-text-tertiary hover:bg-bg-hover">
             <X className="h-3.5 w-3.5" />
           </button>
         </div>

@@ -55,9 +55,23 @@ export default function TranscriptPage({ params }: { params: Promise<{ id: strin
 
   // The transcript panel talks to the review store, as it does in the
   // viewer: it asks the store to seek, and reads the playhead from it.
-  React.useEffect(() => {
-    if (asset) useReviewStore.getState().setCurrentAsset(asset as unknown as Asset)
+  // A metadata refresh must not reset the shared clock to zero and make
+  // a deep transcript lay out the beginning of the film a second time.
+  React.useLayoutEffect(() => {
+    if (!asset) return
+    const state = useReviewStore.getState()
+    if (state.currentAsset?.id === asset.id) return
+    const v = player.current?.video()
+    useReviewStore.setState({
+      currentAsset: asset as unknown as Asset,
+      seekTarget: null,
+      playheadTime: v && v.readyState >= 1 ? v.currentTime : 0,
+    })
   }, [asset])
+  const reportTime = React.useCallback((time: number) => {
+    const state = useReviewStore.getState()
+    if (state.playheadTime !== time && !player.current?.video()?.seeking) state.setPlayheadTime(time)
+  }, [])
   React.useEffect(() => {
     let last = useReviewStore.getState().seekTarget?.id
     const off = useReviewStore.subscribe((s) => {
@@ -67,15 +81,17 @@ export default function TranscriptPage({ params }: { params: Promise<{ id: strin
       player.current?.seek(target.time + 0.01, !!target.play)
       if (target.pause) player.current?.video()?.pause()
     })
+    // MarkPlayer reports seeks and timeupdates. Fill the gaps during playback
+    // only. Never overwrite a just-clicked line with a pending seek's old time.
     const id = window.setInterval(() => {
-      const t = player.current?.time()
-      if (t !== undefined) useReviewStore.getState().setPlayheadTime(t)
-    }, 200)
+      const v = player.current?.video()
+      if (v && !v.paused && !v.seeking && v.readyState >= 2) reportTime(v.currentTime)
+    }, 100)
     return () => {
       off()
       window.clearInterval(id)
     }
-  }, [])
+  }, [reportTime])
 
   // The same keys as every tool (hooks/use-tool-keys); ↑/↓ are the
   // transcript's own, line to line.
@@ -127,6 +143,7 @@ export default function TranscriptPage({ params }: { params: Promise<{ id: strin
           <div className="min-w-0 lg:flex-1">
             <MarkPlayer
               ref={player}
+              onTime={reportTime}
               assetId={assetId}
               versionId={versionId ?? undefined}
               fps={24}

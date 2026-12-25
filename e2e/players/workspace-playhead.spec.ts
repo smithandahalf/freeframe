@@ -646,3 +646,21 @@ test('tracker filter strip keeps comparison selection separate from local filter
   }
   expect(w.writes.filter(path => path.endsWith('/compare'))).toEqual([])
 })
+
+test('Transcript highlight leaves the clicked line and arrows follow playback', async ({ page }) => {
+  await serveApi(page, makeWorld())
+  await page.goto((process.env.WORKSPACE_PREFIX ?? '') + review('?version=v3'))
+  await page.locator('button[data-tab="transcript"]').click()
+  const picture = page.locator('[data-workspace-slot] [data-stage] video')
+  await expect.poll(() => picture.evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThanOrEqual(2)
+  await picture.evaluate((v: HTMLVideoElement) => { v.muted = true })
+  const rows = page.locator('.ff-trans-split [data-seg]')
+  const lit = page.locator('.ff-trans-split [data-seg][data-selected]')
+  await rows.nth(0).dblclick()
+  await expect(lit).toHaveAttribute('data-seg', '0')
+  await expect(lit).toHaveAttribute('data-seg', '1', { timeout: 8000 })
+  await picture.evaluate((v: HTMLVideoElement) => v.pause())
+  await page.keyboard.press('ArrowDown')
+  await expect(lit).toHaveAttribute('data-seg', '2')
+  await expect.poll(() => picture.evaluate((v: HTMLVideoElement) => v.paused && Math.abs(v.currentTime - 3.8) < 0.06)).toBe(true)
+})

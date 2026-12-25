@@ -23,6 +23,7 @@ function place(el: HTMLElement, rect: DOMRect, live: boolean) {
 }
 
 export function carryPicture(tab: string, assetId: string) {
+  const clickedAt = performance.now()
   const source = visibleVideo('[data-picture-version] video[data-workspace-key]') ?? visibleVideo('[data-picture-version] video')
   const box = source?.getBoundingClientRect()
   stop?.()
@@ -80,6 +81,8 @@ export function carryPicture(tab: string, assetId: string) {
   let enteredSlot = false
   let started = -1
   let ready = 0
+  let firstLayout = -1
+  let destination: HTMLVideoElement | undefined
   let last: DOMRect | undefined
   let stable = 0
   const close = () => {
@@ -117,13 +120,17 @@ export function carryPicture(tab: string, assetId: string) {
     entered = true
     if (document.querySelector('[data-no-picture]')) return close()
     if ((tab === 'opticals' || tab === 'sync') && !document.querySelector('[data-cut-view="' + tab + '"][aria-current="page"]')) return
-    const video = visibleVideo(target)
+    // During the morph the same visible video normally stays in the slot.
+    // Avoid measuring every video and sorting them at each display refresh.
+    const video = destination?.isConnected && destination.matches(target) &&
+      !destination.closest('[data-parked]') ? destination : visibleVideo(target)
     if (!video) return
     if (live && video.closest('[data-workspace-slot]') === origin && !enteredSlot && origin?.isConnected) {
       // The tab strip can update before the old page is replaced.
       if (++oldFrames < 6) return
     }
     enteredSlot = true
+    destination = video
     const incoming = video.closest<HTMLElement>('[data-picture-version]')?.dataset.pictureVersion
     if (!incoming) return
     if (incoming !== version || (live && source !== video)) {
@@ -133,7 +140,11 @@ export function carryPicture(tab: string, assetId: string) {
     if (video.error || (still && !video.paused)) return close()
     if (!captured) return close()
     const dest = (live ? video.closest('[data-stage], [data-review-stage]') : video)?.getBoundingClientRect()
-    if (!dest?.width || !dest.height) return
+    if (!dest?.width || !dest.height) {
+      destination = undefined
+      return
+    }
+    if (firstLayout < 0) firstLayout = now
     if (still && !still.isConnected) document.body.appendChild(still)
     if (still && started < 0) {
       place(mask,dest,false)
@@ -143,7 +154,9 @@ export function carryPicture(tab: string, assetId: string) {
       Math.abs(last.left-dest.left)+Math.abs(last.top-dest.top) < 1 ? stable + 1 : 0
     last = dest
     if (started < 0) {
-      if (motion && stable < 2) return
+      // A wrapping list or resizing stage can keep moving for seconds.
+      // Keep tracking its rect while moving rather than deferring the start.
+      if (motion && stable < 2 && now - firstLayout < 80) return
       started = now
       layer.dataset.pictureHandoff = 'moving'
     }
@@ -152,14 +165,22 @@ export function carryPicture(tab: string, assetId: string) {
     place(layer,new DOMRect(mix(box.left,dest.left),mix(box.top,dest.top),mix(box.width,dest.width),mix(box.height,dest.height)),live)
     if (mask.isConnected) place(mask,dest,false)
     if (t < 1) return
-    if (!still) {
-      if (transferring && transferredUrl(video)) return
-      return close()
-    }
-    ready = !video.seeking && video.readyState >= 2 && stable >= 2 ? ready+1 : 0
-    if (ready < 3) return
-    // Swap only after the destination is stable to avoid a brightness dip.
+    if (still) {
+      // Swap only after the destination is stable to avoid a brightness dip.
+      ready = !video.seeking && video.readyState >= 2 && stable >= 2 ? ready+1 : 0
+      if (ready < 3) return
+    } else if (transferring && transferredUrl(video)) return
     close()
+    // Bounded local timings for comparing tools in Web Inspector. No media IDs.
+    try {
+      for (const [phase, start, end] of [
+        ['wait', clickedAt, firstLayout], ['settle', firstLayout, started], ['move', started, now],
+      ] as const) {
+        const name = 'workspace.' + tab + '.' + phase
+        performance.clearMeasures(name)
+        performance.measure(name, {start, end})
+      }
+    } catch { /* User Timing Level 3 unavailable */ }
   }
   raf = requestAnimationFrame(tick)
 }
