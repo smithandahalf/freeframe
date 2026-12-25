@@ -972,10 +972,11 @@ export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keybo
               <span data-gap-position={afterGap === undefined ? 'after' : 'before'}
                 role="img" aria-label={afterGap === undefined ? 'Playhead after the last line' :
                   beforeGap === undefined ? 'Playhead before the first line' : 'Playhead between lines'}
-                className={cn('pointer-events-none absolute inset-x-1 z-10 flex h-2 items-center',
+                style={{ color: 'color-mix(in srgb, var(--accent) 72%, var(--text-primary))' }}
+                className={cn('pointer-events-none absolute inset-x-1 z-10 flex h-2 flex-row items-center text-accent',
                   afterGap === undefined ? 'bottom-0' : 'top-0')}>
-                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />
-                <span className="h-px flex-1 bg-accent/80" />
+                <span className="h-[3px] flex-1 rounded-l-full bg-current" />
+                <span className="-ml-px h-2 w-2 shrink-0 rounded-full bg-current" />
               </span>
             )}
             {editable && (swiped === s.i || dragX?.i === s.i) && (
