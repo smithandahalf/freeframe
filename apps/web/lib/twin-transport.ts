@@ -256,6 +256,10 @@ export function makeTransport(host: TwinHost) {
     grabbed = false
     host.cover(w)
   }
+  /** The player runs on by itself while the page is held up, and shows what
+   *  comes after. So where the page has been held up lately, the still goes up
+   *  that many frames sooner: a slightly longer hold, not a wrong picture. */
+  const early = (F: Cut) => Math.min(3, Math.max(0, Math.ceil(beat * F.fps * Math.max(1, F.video.playbackRate) - 0.7)))
   /** Coming to the last picture that matches: a still of each of the last few
    *  as it's drawn, so the right one goes up whatever the clock says. The
    *  picture can be a frame ahead of the clock as it plays, and a still taken
@@ -264,9 +268,6 @@ export function makeTransport(host: TwinHost) {
     if (edging?.last === last || !canFollowFrames(F.video)) return
     const mine = { last, seen: 0 }
     edging = mine
-    // A page that isn't looked after every frame (a slow machine, a cut at 60)
-    // hears of the last one too late at times: the one before it, then.
-    const soon = () => (beat > 0.7 / (F.fps * Math.max(1, F.video.playbackRate)) ? 1 : 0)
     const drawn = (_n: number, meta: { mediaTime: number }) => {
       if (edging !== mine || follow.is !== 'with' || phase !== 'run' || closed) return
       // Not on this player's clock (Safari, at times): no use.
@@ -283,7 +284,7 @@ export function makeTransport(host: TwinHost) {
           mine.seen++
         }
       }
-      if (frame >= last - soon()) atEdge(F, w, performance.now())
+      if (frame >= last - early(F)) atEdge(F, w, performance.now())
       else requestFrame(F.video, drawn)
     }
     requestFrame(F.video, drawn)
@@ -596,7 +597,7 @@ export function makeTransport(host: TwinHost) {
       const last = lastOf(l, w)
       const left = Math.min(last + 1 - fF, linkEnd(l, lead) - fL)
       const scale = Math.max(1, rate)
-      if (left < 4 * scale && !F.video.paused) nearEdge(F, w, last)
+      if (left < (4 + early(F)) * scale && !F.video.paused) nearEdge(F, w, last)
       // By the clock only if the player doesn't say what it draws: a frame
       // early, as the picture can be a frame ahead.
       const told = edging?.last === last && edging.seen > 0
@@ -810,7 +811,8 @@ export function makeTransport(host: TwinHost) {
     if (closed) return
     const dt = Math.min(0.1, before ? (at - before) / 1000 : 1 / 60)
     before = at
-    beat = Math.max(dt, beat * 0.9)
+    // The worst of the last few seconds.
+    beat = Math.max(dt, beat * Math.exp(-dt / 4))
     if (ganged) {
       if (phase === 'start') startBoth(at)
       else if (phase === 'run') run(at, dt)
