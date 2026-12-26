@@ -165,7 +165,7 @@ CPU is the default. Set FF_VOICE_DEVICE=mps for an explicit Apple GPU test with 
 
 ### Voice metrics
 
-The default test uses a fixture-only acoustic classifier trained on the six calibration examples. It finds speech regions and identifies one dominant voice per region using spectral and pitch features. It cannot recover two simultaneous speakers. Community-1 runs without a supplied speaker count and receives only decoded 16 kHz mono PCM. These methods measure speaker activity and identity, not separated audio stems.
+The default test uses a fixture-only acoustic classifier trained on the six calibration examples. It finds speech regions and identifies one dominant voice per region using spectral and pitch features. It cannot recover two simultaneous speakers. Community-1 normally runs without a supplied speaker count and receives only decoded 16 kHz mono PCM. These methods measure speaker activity and identity, not separated audio stems.
 
 The first 18 seconds establish group labels and are excluded from scoring. Reference speech is the trimmed duration of each generated utterance, including internal pauses. The scorer counts overlap on a 10 ms grid with zero collar. Diarization error rate (DER) adds missed, extra and confused speaker time and divides by reference speaker time using the best anonymous permutation on evaluation audio. Identity recall instead freezes the mapping learned from the slates. The separate `check_audio.py` checks these metrics, including a deliberate label swap.
 
@@ -196,3 +196,32 @@ An incorrect proposed name counts as false, and withholding a name counts as mis
 The timing estimate sums sequential stage durations per run and takes the median, including child startup, decoding, inference when enabled, report encryption/import and assignment. It excludes compilation, rendering, hand labeling and review. Peak RSS is the highest child process reading, excluding the Python coordinator and system-wide GPU use. Two-hour estimates linearly scale 72 seconds and cannot predict long-form memory or clustering costs. The adapter currently buffers the entire PCM stream.
 
 The untrained PyanNet test measures CPU and Metal kernel compatibility with synthetic noise. It uses native PyTorch CPU recurrent kernels on ARM Macs because the default oneDNN backend failed locally. It does not measure Community-1 speed or speaker accuracy.
+
+## Community-1 measurements on the Station fixture
+
+The offline runs used model revision `3533c8cf8e369892e6b79ff1bf80f7b0286a54ee`, pyannote.audio 4.2.0 and Torch 2.16.0. Each benchmark checked TCP and UDP denial before processing. The benchmark requires both segmentation and embedding parameters on the requested device, disables automatic MPS fallback and synchronizes Metal for timing. Clustering and preprocessing can still use the CPU. The scanner default is unchanged.
+
+Three fresh processes per device analyzed the same 72-second movie. The loaded pipeline time excludes Python startup and model loading. Voice-only time includes those costs, PCM decoding and the suggestion stage. Combined time includes picture scanning, encryption, import and scoring. Peak RSS does not measure all GPU allocations. The feature-length projection multiplies the short-run median by 100, including startup. It is not a two-hour memory or throughput test.
+
+| Measurement | CPU | Metal |
+|---|---:|---:|
+| Loaded pipeline median | 8.043 s | 1.068 s |
+| Voice-only median | 10.981 s | 3.771 s |
+| Picture-only median | 5.629 s | 5.674 s |
+| Combined median | 16.243 s | 8.876 s |
+| Combined speed | 4.43× | 8.11× |
+| Peak child RSS, combined | 8,547 MiB | 878 MiB |
+| Linear combined projection for two hours | 27.1 min | 14.8 min |
+
+Automatic counting produced two clusters for three voices on both devices. The slate mapping assigned the same voice group to A and C. On the held-out edit, 27.88 reference speaker-seconds yielded 0.17 s missed, 1.86 s false alarm and 8.40 s confusion. DER was 37.41%, fixed-label speaker-time recall was 57.96%, and both voices were correctly identified in 41.98% of the 1.62 overlapping seconds. The saved CPU and Metal decisions agreed line by line.
+
+| Evidence | Correct / 19 | False | Withheld | Accuracy |
+|---|---:|---:|---:|---:|
+| Voice | 9 | 6 | 4 | 47.4% |
+| Picture | 10 | 1 | 8 | 52.6% |
+| Voice and picture | 9 | 3 | 7 | 47.4% |
+| All evidence | 8 | 0 | 11 | 42.1% |
+
+Full evidence prevented false proposals on this edit at the cost of lower coverage. This is a short synthetic test. Do not generalize zero false proposals to real footage.
+
+For a separate diagnostic, add `--known-count` to the Metal benchmark command and select a new results path. This supplies the number of distinct actors on the calibration slates. With three speakers supplied, DER improved to 34.68% but fixed-label recall fell to 30.67%, and neither overlap recovered both identities. The full rules yielded nine correct, zero false and ten withheld in a median 9.162 s. DER optimizes group labels across the evaluation window, while fixed-label recall measures how well calibration names carry over. The diagnostic does not change normal scanning.

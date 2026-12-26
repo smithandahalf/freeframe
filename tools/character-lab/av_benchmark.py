@@ -123,21 +123,38 @@ def run(args, work):
     if args.model:
         voice = [sys.executable,'-I',BASE/'voices.py',args.model.resolve(strict=True)]
         name = 'Community-1 '+args.device
+        if args.known_count:
+            count = len({r['actor'] for r in rows if r['end']<=CALIBRATION})
+            voice.extend(['--num-speakers',str(count)])
+            name += f' (given {count} speakers)'
     else:
+        if args.known_count:
+            raise ValueError('--known-count requires --model')
         if args.device!='cpu':
             raise ValueError('MPS testing requires Community-1')
         voice = [sys.executable,'-I',BASE/'acoustic_reference.py',json.dumps(slates)]
         name = 'Acoustic reference (supervised, one dominant speaker)'
     os.environ['FF_VOICE_DEVICE'] = args.device
-    times, memory, passes = [], [], []
+    if args.model:
+        os.environ['FF_VOICE_TIMING'] = '1'
+        os.environ['PYTORCH_ENABLE_MPS_FALLBACK'] = '0'
+    times, memory, passes, inference = [], [], [], []
     for _ in range(args.runs):
         process,elapsed,rss = measure(voice,pcm)
+        if args.model:
+            marker = re.search(rb'FF_INFERENCE_SECONDS=([0-9.]+)',process.stderr)
+            if not marker:
+                raise RuntimeError('Missing model timing')
+            inference.append(float(marker[1]))
+            print(f'Inference {inference[-1]:.3f}s, process {elapsed:.3f}s, peak {rss:.1f} MiB')
         turns = json.loads(process.stdout)
         labels,metrics = voice_metrics(rows,turns,SECONDS,CALIBRATION)
         passes.append((turns,labels,elapsed,rss))
         print(name, {k:round(float(v),4) for k,v in metrics.items()},flush=True)
         times.append(elapsed)
         memory.append(rss)
+    if inference:
+        print(f'Loaded pipeline median {median(inference):.3f}s')
     voice_time = summary(name,times,memory)
     if not args.voice_only:
         scores=evaluate(movie,job,rows,passes,work,scanner,decode_s,decode_rss)
@@ -155,7 +172,8 @@ def run(args, work):
         if args.results:
             with args.results.open('x') as out:
                 json.dump(dict(method=name,voice={k:float(v) for k,v in metrics.items()},
-                               voice_seconds=voice_time,voice_mib=max(memory),modes=scores),out,indent=2)
+                               voice_seconds=voice_time,voice_mib=max(memory),modes=scores,
+                               inference_seconds=inference,voice_process_seconds=times),out,indent=2)
 
 
 if __name__=='__main__':
@@ -166,6 +184,7 @@ if __name__=='__main__':
     parser.add_argument('--device',choices=['cpu','mps'],default='cpu')
     parser.add_argument('--runs',type=int,choices=range(1,11),default=3)
     parser.add_argument('--results',type=Path,help='New local JSON path for generated results')
+    parser.add_argument('--known-count',action='store_true',help='Diagnostic only: supply the number of speakers from the slates')
     parser.add_argument('--voice-only',action='store_true')
     with tempfile.TemporaryDirectory() as tmp:
         run(parser.parse_args(),Path(tmp))
