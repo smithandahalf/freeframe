@@ -59,8 +59,9 @@ interface Row {
 /** The panes' own players: a cut that follows has more, under them. */
 const OWN = 'video:not([data-spare])'
 
-/** Every test again with players from the pool: TWIN_KEEP=spares or all. */
-const KEEP = process.env.TWIN_KEEP ? `&keep=${process.env.TWIN_KEEP}` : ''
+/** Every test again with players from the pool: TWIN_KEEP=spares or earlier
+ *  (then the later cut's is carried too, as the workspace does). */
+const KEEP = process.env.TWIN_KEEP ? `&keep=${process.env.TWIN_KEEP}${process.env.TWIN_KEEP === 'earlier' ? '&carried=1' : ''}` : ''
 
 async function open(page: Page, rate: string, gang = true, more = '') {
   const errors: string[] = []
@@ -611,7 +612,7 @@ test('the film is fetched once for a cut and its further players, whoever signed
 /** Players from the pool (lib/video-pool). `pictures`: every picture on screen
  *  in a pane from the moment it's put back until it has rested, by the number
  *  in it: never one of the film it had before. */
-for (const keep of ['spares', 'all'] as const) {
+for (const keep of ['spares', 'earlier', 'earlier&carried=1'] as const) {
   test(`players kept (${keep}): bounded, empty while they wait, and never the last film's picture`, async ({ page, browserName }) => {
     test.setTimeout(240_000)
     await page.addInitScript(() => {
@@ -675,8 +676,8 @@ for (const keep of ['spares', 'all'] as const) {
       await page.waitForTimeout(400)
       const p = await pool()
       if (k === 0) firstMade = p.made
-      expect({ k, ...idle, asking: asked.length - before }).toEqual({ k, n: keep === 'all' ? 5 : 3, playing: 0, film: 0, shown: 0, asking: 0 })
-      expect(p.waiting).toEqual({ pane: keep === 'all' ? 2 : 0, spare: 1, silent: 2 })
+      expect({ k, ...idle, asking: asked.length - before }).toEqual({ k, n: { spares: 3, earlier: 4, 'earlier&carried=1': 5 }[keep], playing: 0, film: 0, shown: 0, asking: 0 })
+      expect(p.waiting).toEqual({ earlier: keep === 'spares' ? 0 : 1, spare: 1, silent: 2, carried: keep === 'earlier&carried=1' ? 1 : 0 })
       // Another pair of cuts, twice in three; put back, and watched.
       const clip = clips[k % 3 === 1 ? (k - 1) % 3 : k % 3]
       const seen = await page.evaluate(
@@ -726,6 +727,7 @@ for (const keep of ['spares', 'all'] as const) {
     reopen = reopen.sort((a, b) => a - b)
     console.log(`${browserName} keep=${keep}: 15 visits, three pairs: ${p.made} streams made (${firstMade} for the first), ${p.handed} handed on, ${p.lost} lost; picture back in ${reopen[7].toFixed(0)} ms (middle), ${reopen[14].toFixed(0)} at most`)
     expect(p.lost).toBe(0)
+    // One each: the pool is never added to after the first visit.
     expect(p.made).toBe(firstMade)
   })
 }
