@@ -90,6 +90,37 @@ export function CutViews({ assetId }: { assetId: string }) {
   )
 }
 
+function focusPlayer(nav: HTMLElement, focused: HTMLElement, onRemoved: () => void) {
+  const owner = nav.parentElement!
+  const resize = () => {
+    const r = nav.getBoundingClientRect()
+    focused.style.setProperty('--focus-top', r.bottom + 'px')
+    focused.style.setProperty('--focus-left', r.left + 'px')
+    focused.style.setProperty('--focus-width', r.width + 'px')
+  }
+  // Reserve the original space so taking the stage out of normal flow
+  // cannot collapse a scrolled tracker or resize its virtualized list.
+  const host = focused.parentElement
+  const reserve = host && !focused.hasAttribute('data-review-media') ? host : null
+  const oldMin = reserve?.style.minHeight ?? ''
+  if (reserve) reserve.style.minHeight = reserve.getBoundingClientRect().height + 'px'
+  focused.dataset.ffFocus = ''
+  resize()
+  const size = new ResizeObserver(resize)
+  size.observe(nav)
+  const removed = new MutationObserver(() => {
+    if (!owner.contains(focused)) onRemoved()
+  })
+  removed.observe(owner, { childList:true, subtree:true })
+  return () => {
+    removed.disconnect()
+    size.disconnect()
+    if (reserve) reserve.style.minHeight = oldMin
+    delete focused.dataset.ffFocus
+    for (const name of ['top','left','width']) focused.style.removeProperty('--focus-' + name)
+  }
+}
+
 export function ToolTabs({ projectId, assetId, review, info, toggleInfo, onListFocus }: { onListFocus?: (active: boolean) => void; projectId: string; assetId: string; review?: ReviewTools; info?: boolean; toggleInfo?: () => void }) {
   const pathname = usePathname()
   const search = useSearchParams()
@@ -228,34 +259,7 @@ export function ToolTabs({ projectId, assetId, review, info, toggleInfo, onListF
   React.useLayoutEffect(() => {
     const nav = strip.current
     if (!nav || !focused) return
-    const owner = nav.parentElement!
-    const resize = () => {
-      const r = nav.getBoundingClientRect()
-      focused.style.setProperty('--focus-top', r.bottom + 'px')
-      focused.style.setProperty('--focus-left', r.left + 'px')
-      focused.style.setProperty('--focus-width', r.width + 'px')
-    }
-    // Reserve the original space so taking the stage out of normal flow
-    // cannot collapse a scrolled tracker or resize its virtualized list.
-    const host = focused.parentElement
-    const reserve = host && !focused.hasAttribute('data-review-media') ? host : null
-    const oldMin = reserve?.style.minHeight ?? ''
-    if (reserve) reserve.style.minHeight = reserve.getBoundingClientRect().height + 'px'
-    focused.dataset.ffFocus = ''
-    resize()
-    const size = new ResizeObserver(resize)
-    size.observe(nav)
-    const removed = new MutationObserver(() => {
-      if (!owner.contains(focused)) setFocused(null)
-    })
-    removed.observe(owner, { childList:true, subtree:true })
-    return () => {
-      removed.disconnect()
-      size.disconnect()
-      if (reserve) reserve.style.minHeight = oldMin
-      delete focused.dataset.ffFocus
-      for (const name of ['top','left','width']) focused.style.removeProperty('--focus-' + name)
-    }
+    return focusPlayer(nav, focused, () => setFocused(null))
   }, [focused])
   React.useLayoutEffect(() => {
     if (here === 'conform') return

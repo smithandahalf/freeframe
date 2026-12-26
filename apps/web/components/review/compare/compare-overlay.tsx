@@ -239,7 +239,11 @@ function Pair({ asset, versions, rightVersion, onClose, canComment = true, canMo
   // (its media clock owns T, so it never receives audible corrective seeks).
   const [audioSide, setAudioSide] = React.useState<'a' | 'b' | 'none'>('b')
 
-  const transport = useSyncedTransport({
+  const {
+    playerA: { videoRef: videoRefA }, playerB: { videoRef: videoRefB },
+    t: transportTime, total: transportDuration, isPlaying: transportPlaying,
+    seekTo: seekPair, pause: pausePair, toggle: togglePair, stepFrame: stepPair,
+  } = useSyncedTransport({
     urlA: isVideo ? urlA : null,
     urlB: isVideo ? urlB : null,
     timingA,
@@ -252,8 +256,6 @@ function Pair({ asset, versions, rightVersion, onClose, canComment = true, canMo
 
   // Reactive element-duration fallback: re-render when metadata loads (a render-time
   // videoRef.current?.duration read would go stale while paused).
-  const videoRefA = transport.playerA.videoRef
-  const videoRefB = transport.playerB.videoRef
   React.useEffect(() => {
     if (!isVideo) return
     const sides: Array<['a' | 'b', HTMLVideoElement | null]> = [
@@ -313,11 +315,9 @@ function Pair({ asset, versions, rightVersion, onClose, canComment = true, canMo
   // Exit authoring when the surface it lived on goes away: playback starts (the
   // frame moves out from under a frame-anchored drawing), the active pane's panel
   // closes, or the image mode flips to wipe (no per-pane canvas there).
-  React.useEffect(() => {
-    if (!canAuthor) setDrawingSide(null)
-    else if (drawingSide === 'a' && !panelAOpen) setDrawingSide(null)
-    else if (drawingSide === 'b' && !panelBOpen) setDrawingSide(null)
-  }, [canAuthor, drawingSide, panelAOpen, panelBOpen])
+  if (drawingSide && (!canAuthor || !(drawingSide === 'a' ? panelAOpen : panelBOpen))) {
+    setDrawingSide(null)
+  }
 
   // Per-side annotation DISPLAY. Component-local so it dies with the overlay:
   // never written to the store, whose activeAnnotation the normal view's overlay
@@ -338,20 +338,21 @@ function Pair({ asset, versions, rightVersion, onClose, canComment = true, canMo
   )
   // Normal-player parity: starting playback clears the shown drawing — a
   // frame-anchored annotation must not sit over moving video. Every play
-  // trigger (scrubber button, space key) funnels through transport.isPlaying.
-  React.useEffect(() => {
-    if (!transport.isPlaying) return
+  // trigger (scrubber button, space key) funnels through transportPlaying.
+  const [wasPlaying, setWasPlaying] = React.useState(false)
+  if (wasPlaying !== transportPlaying) setWasPlaying(transportPlaying)
+  if (transportPlaying && !wasPlaying) {
     setAnnotationA(null)
     setAnnotationB(null)
     setLastAnnotationSide(null)
     setDrawingSide(null)
-  }, [transport.isPlaying])
+  }
   // Belt-and-braces: enforce exclusive audio directly on the elements every render.
   // React's muted prop updates are unreliable in some browsers (facebook/react#10389),
   // and HLS re-attachment must never resurrect audio on a muted side.
   React.useEffect(() => {
-    const a = transport.playerA.videoRef.current
-    const b = transport.playerB.videoRef.current
+    const a = videoRefA.current
+    const b = videoRefB.current
     if (a) a.muted = audioSide !== 'a'
     if (b) b.muted = audioSide !== 'b'
   })
@@ -380,15 +381,15 @@ function Pair({ asset, versions, rightVersion, onClose, canComment = true, canMo
   // that pane (or clear it for drawing-less comments).
   const handleMarkerClick = React.useCallback(
     (side: 'a' | 'b', marker: ScrubberMarker) => {
-      transport.seekTo(marker.tc + (side === 'a' ? timingA.offset : timingB.offset))
-      transport.pause()
+      seekPair(marker.tc + (side === 'a' ? timingA.offset : timingB.offset))
+      pausePair()
       setFocusedCommentId(marker.id)
       if (side === 'a') setPanelAOpen(true)
       else setPanelBOpen(true)
       const comment = (side === 'a' ? sideA : sideB).comments.find((c) => c.id === marker.id)
       showAnnotationFor(side, comment?.annotation?.drawing_data ?? null)
     },
-    [transport, timingA.offset, timingB.offset, setFocusedCommentId, setPanelAOpen, setPanelBOpen, sideA, sideB, showAnnotationFor],
+    [seekPair, pausePair, timingA.offset, timingB.offset, setFocusedCommentId, setPanelAOpen, setPanelBOpen, sideA, sideB, showAnnotationFor],
   )
 
   // Version switch (either pane): offA/offB were calibrated for the OLD pair —
@@ -453,7 +454,7 @@ function Pair({ asset, versions, rightVersion, onClose, canComment = true, canMo
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return
       if (e.key === 'Escape') onClose()
-      if (e.key === ' ' && isVideo) { e.preventDefault(); transport.toggle() }
+      if (e.key === ' ' && isVideo) { e.preventDefault(); togglePair() }
       // Left/Right step both versions one frame. Not while a control that
       // uses the arrows itself has focus: the wipe divider (a slider), the
       // version pickers (listboxes), a menu, a dialog or a native select.
@@ -463,12 +464,12 @@ function Pair({ asset, versions, rightVersion, onClose, canComment = true, canMo
           e.target.closest('[role="slider"], [role="listbox"], [role="menu"], [role="dialog"], select')
         ) return
         e.preventDefault()
-        transport.stepFrame(e.key === 'ArrowLeft' ? -1 : 1)
+        stepPair(e.key === 'ArrowLeft' ? -1 : 1)
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [onClose, isVideo, transport])
+  }, [onClose, isVideo, togglePair, stepPair])
 
   if (!left) return null
 
@@ -543,8 +544,8 @@ function Pair({ asset, versions, rightVersion, onClose, canComment = true, canMo
                 currentUserId={user?.id}
                 canModerate={canModerate}
                 offset={timingA.offset}
-                seekTo={transport.seekTo}
-                pause={transport.pause}
+                seekTo={seekPair}
+                pause={pausePair}
                 showAnnotation={showAnnotationFor}
               />
               {canComment && (
@@ -552,11 +553,11 @@ function Pair({ asset, versions, rightVersion, onClose, canComment = true, canMo
                 assetId={leftAsset.id}
                 projectId={asset.project_id}
                 assetType={asset.asset_type}
-                playheadTimeOverride={isVideo ? localTime(transport.t, timingA) : undefined}
+                playheadTimeOverride={isVideo ? localTime(transportTime, timingA) : undefined}
                 disableAnnotations={!canAuthor}
                 annotationActive={drawingSide === 'a'}
                 onToggleAnnotation={() => toggleDrawing('a')}
-                onPauseVideo={transport.pause}
+                onPauseVideo={pausePair}
                 onSubmit={async (
                   body: string,
                   // Pane-local already (via playheadTimeOverride); undefined when
@@ -625,13 +626,13 @@ function Pair({ asset, versions, rightVersion, onClose, canComment = true, canMo
                   )}
                 >
                   {/* Exclusive unmute: audioSide names the (at most one) audible side. */}
-                  <video ref={transport.playerA.videoRef} className={videoClass} playsInline muted={audioSide !== 'a'} />
+                  <video ref={videoRefA} className={videoClass} playsInline muted={audioSide !== 'a'} />
                   {/* Drawings are AUTHORED inside VideoFrameConstraint on the
                       normal player (video-frame coordinates, letterbox bars
                       excluded) — render them in the same space. The constraint
                       aspect-fits itself to the rendered video box within
                       video.parentElement = this pane container (relative). */}
-                  <VideoFrameConstraint videoRef={transport.playerA.videoRef}>
+                  <VideoFrameConstraint videoRef={videoRefA}>
                     <AnnotationOverlay key={`a-${focusedCommentId ?? 'none'}`} annotation={annotationA} />
                     {drawingSide === 'a' && <AnnotationCanvas />}
                   </VideoFrameConstraint>
@@ -646,8 +647,8 @@ function Pair({ asset, versions, rightVersion, onClose, canComment = true, canMo
                   )}
                   style={mode === 'wipe' ? { clipPath: `inset(0 0 0 ${videoSplit}%)` } : undefined}
                 >
-                  <video ref={transport.playerB.videoRef} className={videoClass} playsInline muted={audioSide !== 'b'} />
-                  <VideoFrameConstraint videoRef={transport.playerB.videoRef}>
+                  <video ref={videoRefB} className={videoClass} playsInline muted={audioSide !== 'b'} />
+                  <VideoFrameConstraint videoRef={videoRefB}>
                     <AnnotationOverlay key={`b-${focusedCommentId ?? 'none'}`} annotation={annotationB} />
                     {drawingSide === 'b' && <AnnotationCanvas />}
                   </VideoFrameConstraint>
@@ -682,13 +683,13 @@ function Pair({ asset, versions, rightVersion, onClose, canComment = true, canMo
                 </div>
               </div>
               <CompareScrubber
-                t={transport.t}
-                total={transport.total}
-                isPlaying={transport.isPlaying}
+                t={transportTime}
+                total={transportDuration}
+                isPlaying={transportPlaying}
                 fps={fps}
-                onToggle={transport.toggle}
-                onSeek={transport.seekTo}
-                onStepFrame={(dir) => transport.stepFrame(dir)}
+                onToggle={togglePair}
+                onSeek={seekPair}
+                onStepFrame={(dir) => stepPair(dir)}
                 markersA={markersA}
                 markersB={markersB}
                 timingA={timingA}
@@ -811,8 +812,8 @@ function Pair({ asset, versions, rightVersion, onClose, canComment = true, canMo
                 currentUserId={user?.id}
                 canModerate={canModerate}
                 offset={timingB.offset}
-                seekTo={transport.seekTo}
-                pause={transport.pause}
+                seekTo={seekPair}
+                pause={pausePair}
                 showAnnotation={showAnnotationFor}
               />
               {canComment && (
@@ -820,11 +821,11 @@ function Pair({ asset, versions, rightVersion, onClose, canComment = true, canMo
                 assetId={asset.id}
                 projectId={asset.project_id}
                 assetType={asset.asset_type}
-                playheadTimeOverride={isVideo ? localTime(transport.t, timingB) : undefined}
+                playheadTimeOverride={isVideo ? localTime(transportTime, timingB) : undefined}
                 disableAnnotations={!canAuthor}
                 annotationActive={drawingSide === 'b'}
                 onToggleAnnotation={() => toggleDrawing('b')}
-                onPauseVideo={transport.pause}
+                onPauseVideo={pausePair}
                 onSubmit={async (
                   body: string,
                   // Pane-local already (via playheadTimeOverride); undefined when

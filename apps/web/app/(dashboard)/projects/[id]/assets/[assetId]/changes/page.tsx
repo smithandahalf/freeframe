@@ -99,7 +99,7 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
     }, !!at)
     requestAnimationFrame(() => document.querySelector(`[data-change-row="${n}"]`)?.scrollIntoView({ block: 'nearest' }))
   }
-  const layout = useChangesLayout(!!(data?.from && data.to && !data.missing.length && changes.length))
+  const { page: layoutPage, panel: layoutPanel, list: layoutList, divider: layoutDivider } = useChangesLayout(!!(data?.from && data.to && !data.missing.length && changes.length))
   const shown = React.useMemo(() => changes.filter((c) =>
     !filter ? true : filter === 'vfx' ? c.vfx.length > 0 : filter === 'music' ? c.music.length > 0 : filter === 'overlay' ? !!c.overlay : filter === 'picture' ? !c.overlay : c.kind === filter,
   ), [changes, filter])
@@ -110,7 +110,7 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
   // Changes are displayed in the later cut's record clock. A deletion
   // has a location there even when it has no duration on that side.
   const entryKey = data?.to ? playheadKey(data.to.asset_id, data.to.version_id) : null
-  useEntryCenter(layout.list, entryKey && key, list => {
+  useEntryCenter(layoutList, entryKey && key, list => {
     if (!data?.to || playingAt !== null) return null
     const t = rememberedSeconds(entryKey)
     const to = side(data.to)
@@ -162,7 +162,7 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
   ))
 
   return (
-    <div ref={layout.page} className="ff-changes absolute inset-0 overflow-y-auto bg-bg-primary">
+    <div ref={layoutPage} className="ff-changes absolute inset-0 overflow-y-auto bg-bg-primary">
       <div className="mx-auto w-full px-3 py-2 sm:px-4 md:flex md:h-full md:flex-col md:[&>*]:shrink-0">
         <div className="ff-tool-head flex flex-wrap items-center gap-x-3 gap-y-1">
           <h1 className="text-sm font-semibold text-text-primary">Picture Changes</h1>
@@ -278,7 +278,7 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
             </div>
 
             {data.from && data.to && (
-              <div ref={layout.panel} className="ff-pair bg-bg-primary" data-has-map={data.map ? "" : undefined}>
+              <div ref={layoutPanel} className="ff-pair bg-bg-primary" data-has-map={data.map ? "" : undefined}>
                 <div className="ff-change-monitors">
                 <TwinPlayer
                   key={`${data.from.id}-${data.to.id}`}
@@ -360,14 +360,14 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
                     })
                   }}
                 />
-                {changes.length > 0 && layout.divider}
+                {changes.length > 0 && layoutDivider}
               </div>
             )}
 
             {changes.length === 0 ? (
               <p className="mt-6 text-sm text-text-tertiary">The picture is the same in both cuts.</p>
             ) : (
-              <div ref={layout.list} className="ff-changes-list ff-dock-room min-h-[146px] flex-1 overflow-auto rounded-lg border border-border">
+              <div ref={layoutList} className="ff-changes-list ff-dock-room min-h-[146px] flex-1 overflow-auto rounded-lg border border-border">
                 <table className="w-full table-fixed text-sm" style={{minWidth:columns.total + 48}}>
                   <colgroup>
                     <col style={{width:48}} />

@@ -26,6 +26,11 @@ import {
 
 type Slot = 'temp' | 'master'
 
+function scrubClock(clock: Clock, bounds: DOMRect, x: number, from: number, length: number) {
+  const fraction = Math.max(0, Math.min(1, (x - bounds.left) / Math.max(1, bounds.width)))
+  clock.currentTime = from + fraction * length
+}
+
 export function useCuePlay(assetId: string, cueId: string | null) {
   return useSWR<CuePlay>(cueId ? `/assets/${assetId}/cue-sheet/cues/${cueId}/play` : null, (k: string) => api.get<CuePlay>(k))
 }
@@ -124,8 +129,7 @@ export function MusicStrip({
   // Press and drag to scrub (fork), when the player doesn't bring its own.
   const seekAt = (el: Element, x: number) => {
     if (!clock) return
-    const r = el.getBoundingClientRect()
-    clock.currentTime = view.from + Math.max(0, Math.min(1, (x - r.left) / Math.max(1, r.width))) * view.length
+    scrubClock(clock, el.getBoundingClientRect(), x, view.from, view.length)
   }
   const own: React.DOMAttributes<HTMLDivElement> = {
     onPointerDown: (e) => {

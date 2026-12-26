@@ -628,7 +628,7 @@ export function useVideoPlayer(
       if (!releaseMedia(video)) hlsRef.current?.destroy()
       hlsRef.current = null
     }
-  }, [src, setPlayheadTime, cancelPlayRetry, detached, steady, startNative])
+  }, [src, setPlayheadTime, cancelPlayRetry, detached, steady, startNative, setActiveAnnotation])
 
   // ─── Controls ───────────────────────────────────────────────────────────────
 

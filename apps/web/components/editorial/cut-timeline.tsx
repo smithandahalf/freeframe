@@ -135,16 +135,16 @@ export function CutTimeline({
   const bFit = picked === null ? undefined : cuts[picked + 1] ?? end
   const fitKey = fitPicked && aFit !== undefined && bFit !== undefined && bFit > aFit
     ? JSON.stringify([picked, aFit, bFit, end]) : null
-  const fitted = React.useRef<string | null>(null)
-  React.useLayoutEffect(() => {
-    if (scrubbing || fitted.current === fitKey) return
-    fitted.current = fitKey
-    if (!fitKey || aFit === undefined || bFit === undefined) return
-    const z = Math.max(0, Math.min(ZMAX, Math.log2(end / (2 * (bFit - aFit)))))
-    const span = end / factor(z)
-    setZi(z)
-    setStart(Math.max(0, Math.min(end - span, (aFit + bFit - span) / 2)))
-  }, [scrubbing, fitKey, aFit, bFit, end, ZMAX])
+  const [fitted, setFitted] = React.useState<string | null>(null)
+  if (!scrubbing && fitted !== fitKey) {
+    setFitted(fitKey)
+    if (fitKey && aFit !== undefined && bFit !== undefined) {
+      const z = Math.max(0, Math.min(ZMAX, Math.log2(end / (2 * (bFit - aFit)))))
+      const span = end / factor(z)
+      setFittedLevel(z)
+      setStart(Math.max(0, Math.min(end - span, (aFit + bFit - span) / 2)))
+    }
+  }
 
   // A row picked in a list (fork) comes into view when zoomed.
   const litKey = lit ? `${lit[0]}-${lit[1]}` : null
@@ -189,10 +189,10 @@ export function CutTimeline({
     setStart(Math.max(0, Math.min(Math.max(0, end - l2), now - l2 / 2)))
   }
 
-  React.useEffect(() => {
-    if (!controls) return
-    controls.current = { zoom: (d) => zoomButton(d), whole: () => { setZi(0); setStart(0) } }
-  })
+  React.useImperativeHandle(controls ?? null, () => ({
+    zoom: zoomButton,
+    whole: () => { setZi(0); setStart(0) },
+  }))
 
   // ⌘-scroll zooms, sideways scroll moves along: a listener that can stop
   // the page scrolling (React's wheel can't).

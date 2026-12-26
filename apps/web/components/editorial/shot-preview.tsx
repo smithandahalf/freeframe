@@ -137,6 +137,20 @@ export function ShotPreview(options: ShotPreviewProps) {
     quality={variants.length > 1 && <QualityPicker pref={qualityPref} variants={variants} onPick={setQualityPref} />} />
 }
 
+function setShotMuted(video: HTMLVideoElement, muted: boolean) {
+  video.muted = muted
+}
+
+function borrowShotPlayback(video: HTMLVideoElement) {
+  const wasMuted = video.muted
+  const speed = video.playbackRate
+  video.playbackRate = 1
+  return () => {
+    video.muted = wasMuted
+    video.playbackRate = speed
+  }
+}
+
 // The shared monitor already owns a stream. Borrow its element and run
 // exactly the same first-frame, stop, replay and handle controls as the dialog.
 export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, videoEl, setVideo, retry, quality, stage, recover }: {
@@ -286,6 +300,8 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
   const starting = React.useRef(false)
   // From opening until it plays: paused, but about to. And whether it still
   // should: a pause pressed meanwhile leaves it on the first frame.
+  // Zero once the opening frame is up or the user takes over.
+  const openedAt = React.useRef(0)
   const opening = React.useRef(false)
   const thenPlay = React.useRef(true)
   // How many frames each picture moved on by, lately (see onFrame).
@@ -303,9 +319,6 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
   const steps = React.useRef<{ prev: number | null; recent: number[] }>({ prev: null, recent: [] })
   // The start of the last frame reported since it was asked for the shot's first.
   const reported = React.useRef<number | null>(null)
-  // When it began to open; 0 once its first frame is up (or it's given over
-  // to the user). While it's set nothing but that frame lifts the cover.
-  const openedAt = React.useRef(0)
   const [waiting, setWaiting] = React.useState<'no' | 'slow' | 'stuck'>('no')
   /**
    * To the shot's first frame, and play from it. It used to play at once and
@@ -752,12 +765,12 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
   const maxZoom = Math.max(0, Math.min(12, Math.floor(Math.log2(wholeLength / f1 + 1e-6))))
   const [shotZoom, setShotZoom] = useWorkspacePref<number>(stage ? 'vfx:shot-zoom' : 'preview:shot-zoom', 0, 12)
   const level = stage ? Math.min(shotZoom, maxZoom) : 0
-  const windowed = useTimelineWindow(shot.key, wholeLength, time - wholeStart, level, stage ? dir=>setShotZoom(Math.min(maxZoom,Math.max(0,level+dir))) : undefined)
-  const viewStart = wholeStart + windowed.start
-  const viewLength = windowed.span
+  const { start: windowedStart, span: windowedSpan, follow: windowedFollow, aim: windowedAim, capture: windowedCapture, release: windowedRelease, root: windowedRoot, panned: windowedPanned } = useTimelineWindow(shot.key, wholeLength, time - wholeStart, level, stage ? dir=>setShotZoom(Math.min(maxZoom,Math.max(0,level+dir))) : undefined)
+  const viewStart = wholeStart + windowedStart
+  const viewLength = windowedSpan
   React.useEffect(() => {
-    if (player.isPlaying && windowed.panned) windowed.follow()
-  }, [player.isPlaying, windowed.follow, windowed.panned])
+    if (player.isPlaying && windowedPanned) windowedFollow()
+  }, [player.isPlaying, windowedFollow, windowedPanned])
   // The bars: one press-drag-release rule with every player (hooks/use-scrub).
   const scrub = useScrub({
     previewKey: JSON.stringify([src, shot.key, start, end, exSec]),
@@ -785,16 +798,10 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
 
   React.useLayoutEffect(() => {
     if (!stage || !videoEl) return
-    const wasMuted = videoEl.muted
-    const speed = videoEl.playbackRate
-    videoEl.playbackRate = 1
-    return () => {
-      videoEl.muted = wasMuted
-      videoEl.playbackRate = speed
-    }
+    return borrowShotPlayback(videoEl)
   }, [stage, videoEl])
   React.useLayoutEffect(() => {
-    if (stage && videoEl) videoEl.muted = muted
+    if (stage && videoEl) setShotMuted(videoEl, muted)
   }, [stage, videoEl, muted])
 
   React.useEffect(() => {
@@ -815,7 +822,7 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
         e.preventDefault()
         return
       }
-      if (e.key === "i" || e.key === "o" || e.key.startsWith("Arrow")) windowed.follow()
+      if (e.key === "i" || e.key === "o" || e.key.startsWith("Arrow")) windowedFollow()
       onKey(e)
     }
     document.addEventListener('keydown', handle)
@@ -865,19 +872,19 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
             tc={t=>recordIn === undefined ? Math.round((t-grid0)/f1)+'f' : timecode(recordIn + Math.floor((t-grid0)*cutFps),Math.round(cutFps))}
             fit={whole=>{
               if (whole) { setShotZoom(0); return }
-              windowed.aim((grid0+shot.end)/2-wholeStart)
+              windowedAim((grid0+shot.end)/2-wholeStart)
               setShotZoom(Math.max(0, Math.min(maxZoom, Math.log2(wholeLength / Math.max(f1,shot.end-grid0)))))
             }}/>}
           <div
             data-testid="preview-scrub"
             data-shot-zoom={stage ? 2 ** level : undefined}
-            {...windowed.capture}
+            {...windowedCapture}
             className="group/bar relative h-1.5 cursor-pointer touch-none bg-white/10 before:absolute before:-inset-y-2 before:inset-x-0 before:content-['']"
             // Hover: the frame under the pointer, small, above the bar.
             // Press and drag: scrub the picture itself, frame by frame; it
             // plays on afterwards if it was playing (the shared bar rule).
             {...scrub.handlers}
-            onLostPointerCapture={() => { windowed.release(); scrub.handlers.onLostPointerCapture?.() }}
+            onLostPointerCapture={() => { windowedRelease(); scrub.handlers.onLostPointerCapture?.() }}
           >
             <HoverFrame
               src={src}
@@ -1049,7 +1056,7 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
     </>
   )
   if (stage) return (
-    <div ref={windowed.root} className="ff-shot-controls min-w-0" data-inline-shot={shot.key}>
+    <div ref={windowedRoot} className="ff-shot-controls min-w-0" data-inline-shot={shot.key}>
       {createPortal(<div className="absolute inset-0 z-10 cursor-pointer" onClick={toggle}>{layers}</div>, stage)}
       <div className="flex items-center gap-2 text-xs">
         <div className="min-w-0 flex-1">
@@ -1064,7 +1071,7 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
       </div>
       <div className="ff-shot-zoom flex items-center gap-x-3 text-xs">
         {reelTc && <span className="font-mono" title="Reel timecode">Reel {reelTc(time)}</span>}
-        {maxZoom > 0 && <TimelineZoom label="Zoom the shot" level={level} max={maxZoom} change={setShotZoom} follow={windowed.panned ? windowed.follow : undefined}/>}
+        {maxZoom > 0 && <TimelineZoom label="Zoom the shot" level={level} max={maxZoom} change={setShotZoom} follow={windowedPanned ? windowedFollow : undefined}/>}
       </div>
       {transport}
     </div>

@@ -231,7 +231,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
       ...folderPath.map((f) => ({ label: f.name, href: projectFolderHref(projectId, f.id) })),
       { label: assetDisplayName(asset) }, // asset name — no href (current page)
     ])
-  }, [asset?.id, asset?.name, asset?.folder_id, folderTree, setExtraCrumbs])
+  }, [asset, projectId, folderTree, setExtraCrumbs])
 
   // Fetch project info for breadcrumb + register project name as label
   const { data: project } = useSWR<Project>(
@@ -425,9 +425,9 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
   const prevAsset = currentIndex > 0 ? navAssets?.[currentIndex - 1] : null
   const nextAsset = currentIndex < totalAssets - 1 ? navAssets?.[currentIndex + 1] : null
 
-  const navigateAsset = (assetId: string) => {
+  const navigateAsset = useCallback((assetId: string) => {
     router.push(`/projects/${projectId}/assets/${assetId}`)
-  }
+  }, [router, projectId])
 
   // Up / Down (fork), one listener for the page (lib/review-keys says what
   // they mean): the previous / next file, or with Transcript, Cues or VFX
@@ -471,7 +471,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
     }
     document.addEventListener('keydown', handleKeyDown)
     return () => document.removeEventListener('keydown', handleKeyDown)
-  }, [prevAsset, nextAsset, searchParams, keyTab])
+  }, [prevAsset, nextAsset, searchParams, keyTab, navigateAsset])
 
   // Chat and Sound effects stay in the window's bottom-right corner (the
   // dock); this page makes room for them rather than covering them.

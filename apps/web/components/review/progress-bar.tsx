@@ -296,8 +296,7 @@ export function ProgressBar({
 
   const maxZoom = Math.min(12, Math.floor(Math.log2(Math.max(1, duration * timelineFps))))
   const level = Math.min(timelineLevel, maxZoom)
-  const timeline = useTimelineWindow(streamUrl ?? '', duration, currentTime, level, onTimelineLevel ? dir=>onTimelineLevel(Math.min(maxZoom,Math.max(0,level+dir))) : undefined)
-  const {start, span, follow} = timeline
+  const { root: timelineRoot, panTo: timelinePanTo, panned: timelinePanned, aim: timelineAim, capture: timelineCapture, release: timelineRelease, start, span, follow } = useTimelineWindow(streamUrl ?? '', duration, currentTime, level, onTimelineLevel ? dir=>onTimelineLevel(Math.min(maxZoom,Math.max(0,level+dir))) : undefined)
   useEffect(() => { if (!isDragging) follow() }, [currentTime, isDragging, follow])
   const timeToPercent = useCallback(
     (time: number): number => {
@@ -413,18 +412,18 @@ export function ProgressBar({
   const bufferedPercent = timeToPercent(buffered)
 
   return (
-    <div ref={timeline.root} className={cn('relative flex flex-col w-full group/progress py-1', className)}>
+    <div ref={timelineRoot} className={cn('relative flex flex-col w-full group/progress py-1', className)}>
       {level > 0 && onTimelineLevel && <>
         <div className="flex items-center justify-end gap-2 px-2">
           <div className="min-w-0 flex-1">
-            <FilmOverview ranges={commentRanges} duration={duration} time={currentTime} span={span} start={start} tc={displayTime} pan={timeline.panTo} follow={follow}/>
+            <FilmOverview ranges={commentRanges} duration={duration} time={currentTime} span={span} start={start} tc={displayTime} pan={timelinePanTo} follow={follow}/>
           </div>
-          <TimelineZoom label="Zoom review timeline" level={level} max={maxZoom} change={onTimelineLevel} follow={timeline.panned ? follow : undefined}/>
+          <TimelineZoom label="Zoom review timeline" level={level} max={maxZoom} change={onTimelineLevel} follow={timelinePanned ? follow : undefined}/>
         </div>
         <TimelineRuler fit={whole=>{
           const range = rangeMarkers.find(c=>c.id === focusedCommentId) ?? rangeMarkers.find(c=>c.timecode_start! <= currentTime && currentTime < c.timecode_end!)
           if (whole || !range || range.timecode_end! <= range.timecode_start!) { onTimelineLevel(0); return }
-          timeline.aim((range.timecode_start! + range.timecode_end!)/2)
+          timelineAim((range.timecode_start! + range.timecode_end!)/2)
           onTimelineLevel(Math.max(0,Math.min(maxZoom,Math.floor(Math.log2(duration / ((range.timecode_end! - range.timecode_start!) * 1.6))))))
         }} start={start} span={span} fps={timelineFps} tc={displayTime} />
       </>}
@@ -433,7 +432,7 @@ export function ProgressBar({
           bubble up to this element without adding to layout height. */}
       <div
         ref={trackRef}
-        {...timeline.capture}
+        {...timelineCapture}
         data-review-timeline={2 ** level}
         data-testid="progress-bar-track"
         className="relative w-full h-1.5 group-hover/progress:h-2.5 transition-all duration-150 cursor-pointer touch-none bg-border rounded-full"
@@ -442,7 +441,7 @@ export function ProgressBar({
         onPointerDown={handlePointerDown}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerCancel}
-        onLostPointerCapture={() => { timeline.release(); endDrag() }}
+        onLostPointerCapture={() => { timelineRelease(); endDrag() }}
       >
         {/* Invisible hit-area extension — no handlers of its own. It overflows
             above/below the thin visual track (out of flow, so it doesn't affect

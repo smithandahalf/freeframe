@@ -162,6 +162,13 @@ export function VideoFrameConstraint({
 
 const SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
 
+function revealPosterFrame(video: HTMLVideoElement | null) {
+  // A seek to the same time paints the real frame after the poster is removed.
+  if (video && video.readyState >= 1 && video.dataset.inherited === undefined) {
+    video.currentTime = video.currentTime;
+  }
+}
+
 export function VideoPlayer({
   compactTransport = false,
   assetId,
@@ -207,10 +214,6 @@ export function VideoPlayer({
   // are different rates), from the timecode answer or the file's details;
   // 24 only while neither has said. Frame steps and the shared playhead use it.
   const mediaFps = useMediaFps();
-  const saveStill = () => {
-    const video = videoRef.current;
-    if (video) void downloadStill(video, currentAsset?.name ?? "frame", mediaFps);
-  };
   // The media's own width/height ratio, used to size the stage on a portrait
   // phone. 16/9 until `loadedmetadata` lands, so nothing jumps in the common
   // case. See the stage below for why this is needed at all.
@@ -248,9 +251,7 @@ export function VideoPlayer({
     return () => document.removeEventListener("pointerdown", onDown);
   }, [overflowOpen]);
 
-  useEffect(() => {
-    if (!overflowOpen) setQualityListOpen(false);
-  }, [overflowOpen]);
+  if (!overflowOpen && qualityListOpen) setQualityListOpen(false);
 
   // Close time format dropdown on outside click
   useEffect(() => {
@@ -272,51 +273,7 @@ export function VideoPlayer({
 
   const displayTime = useDisplayTime();
 
-  // Load the stream URL — reset immediately on asset OR version change so the old
-  // video doesn't keep playing while the new URL is being fetched.
   const versionId = currentVersion?.id;
-  useEffect(() => {
-    // Guard against a superseded fetch: rapid version switching starts overlapping
-    // requests, and without this a slower earlier response could land last and leave
-    // the player on the wrong version's stream.
-    let ignore = false;
-    const carried = transferredUrl(videoRef.current);
-    if (carried && videoRef.current?.dataset.workspaceKey === assetId + '/' + versionId) {
-      setStreamUrl(carried);
-      return;
-    }
-    setStreamUrl(null);
-    if (initialStreamUrl) {
-      const resolved = initialStreamUrl.startsWith("/")
-        ? `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"}${initialStreamUrl}`
-        : initialStreamUrl;
-      setStreamUrl(resolved);
-      return;
-    }
-    // Pin the stream to the selected version — without version_id the API falls
-    // back to the latest version, so the switcher never actually changes the
-    // playing stream (#66).
-    const streamPath = versionId
-      ? `/assets/${assetId}/stream?version_id=${versionId}`
-      : `/assets/${assetId}/stream`;
-    api
-      .get<StreamUrlResponse>(streamPath)
-      .then((data) => {
-        if (ignore) return;
-        // HLS proxy returns relative paths — prepend API URL
-        const url = data.url.startsWith("/")
-          ? `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"}${data.url}`
-          : data.url;
-        setStreamUrl(url);
-      })
-      .catch(() => {
-        /* stream URL errors handled by player error state */
-      });
-    return () => {
-      ignore = true;
-    };
-  }, [assetId, initialStreamUrl, versionId]);
-
   // Where you are in the film, shared with the editorial tools (fork).
   const placeKey = rememberPlace ? playheadKey(assetId, currentVersion?.id) : null;
   const startAt = useCallback(() => (restorePlace ? rememberedSeconds(placeKey) : null), [restorePlace, placeKey]);
@@ -361,6 +318,60 @@ export function VideoPlayer({
     toggleMute,
     toggleFullscreen,
   } = player;
+  const saveStill = () => {
+    const video = videoRef.current;
+    if (video) void downloadStill(video, currentAsset?.name ?? "frame", mediaFps);
+  };
+
+  // Load the stream URL — reset immediately on asset OR version change so the old
+  // video doesn't keep playing while the new URL is being fetched.
+  const inheritedStream = React.useEffectEvent(() => {
+    const video = videoRef.current;
+    return video?.dataset.workspaceKey === assetId + '/' + versionId ? transferredUrl(video) : null;
+  });
+  useEffect(() => {
+    // Guard against a superseded fetch: rapid version switching starts overlapping
+    // requests, and without this a slower earlier response could land last and leave
+    // the player on the wrong version's stream.
+    let ignore = false;
+    const carried = inheritedStream();
+    if (carried) {
+      setStreamUrl(carried);
+      return;
+    }
+    setStreamUrl(null);
+    if (initialStreamUrl) {
+      const resolved = initialStreamUrl.startsWith("/")
+        ? `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"}${initialStreamUrl}`
+        : initialStreamUrl;
+      setStreamUrl(resolved);
+      return;
+    }
+    // Pin the stream to the selected version — without version_id the API falls
+    // back to the latest version, so the switcher never actually changes the
+    // playing stream (#66).
+    const streamPath = versionId
+      ? `/assets/${assetId}/stream?version_id=${versionId}`
+      : `/assets/${assetId}/stream`;
+    api
+      .get<StreamUrlResponse>(streamPath)
+      .then((data) => {
+        if (ignore) return;
+        // HLS proxy returns relative paths — prepend API URL
+        const url = data.url.startsWith("/")
+          ? `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"}${data.url}`
+          : data.url;
+        setStreamUrl(url);
+      })
+      .catch(() => {
+        /* stream URL errors handled by player error state */
+      });
+    return () => {
+      ignore = true;
+    };
+  }, [assetId, initialStreamUrl, versionId]);
+
+
   // While it loads: the place it's about to open on, not the head of the film.
   const place = useRememberedSeconds(restorePlace ? placeKey : null);
   const currentTime = duration > 0 || place === null ? playerTime : place;
@@ -385,11 +396,7 @@ export function VideoPlayer({
     };
   }, [showPoster]);
   useEffect(() => {
-    if (!posterTouched) return;
-    const video = videoRef.current;
-    // Without a seek the browser keeps the poster up even once the attribute
-    // is gone. HAVE_METADATA is enough for a seek.
-    if (video && video.readyState >= 1 && video.dataset.inherited === undefined) video.currentTime = video.currentTime;
+    if (posterTouched) revealPosterFrame(videoRef.current);
   }, [posterTouched, videoRef]);
 
   // J/K/L shuttle. Its togglePlay and pause also stop reverse playback, so
@@ -568,7 +575,7 @@ export function VideoPlayer({
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [togglePlay, shuttleForward, shuttleReverse, setActiveAnnotation, seek, isDrawingMode, pause, toggleMute, handleFullscreen, mediaFps, player.duration, videoRef]);
+  }, [togglePlay, shuttleForward, shuttleReverse, setActiveAnnotation, seek, isDrawingMode, pause, toggleMute, handleFullscreen, mediaFps, player.duration, videoRef, setTimelineLevel]);
 
   const handleContainerClick = useCallback(() => {
     if (swallowStageClickRef.current) {
