@@ -1,0 +1,47 @@
+name: Sound page (experiment)
+on:
+  push:
+    branches: [explore/sound-lab-check]
+jobs:
+  page:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: {node-version-file: .nvmrc}
+      - uses: pnpm/action-setup@v6
+      - working-directory: apps/web
+        run: pnpm install --frozen-lockfile && pnpm build
+        env:
+          NEXT_PUBLIC_API_URL: http://localhost:8000
+          NEXT_PUBLIC_PLAYER_HARNESS: "1"
+          NEXT_PUBLIC_PLAYBACK_DIAGNOSTICS: "1"
+      - working-directory: e2e
+        run: |
+          (cd ../apps/web && pnpm start -p 3000 > /tmp/next.log 2>&1 &)
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps webkit chromium
+          for i in $(seq 60); do curl -sf -o /dev/null http://localhost:3000/lab/sound && break; sleep 2; done
+          cat > run.mjs <<'J'
+          import { webkit, chromium } from 'playwright'
+          for (const [name, kind] of [['chromium', chromium], ['webkit', webkit]]) {
+            const b = await kind.launch()
+            const p = await b.newPage()
+            await p.goto('http://localhost:3000/lab/sound' + (name === 'chromium' ? '?only=24-' : ''))
+            await p.getByRole('button', { name: 'Run', exact: true }).click()
+            let last = 0
+            for (let i = 0; i < 1200; i++) {
+              await p.waitForTimeout(1000)
+              const lines = (await p.locator('[data-log]').textContent()).split('\n')
+              for (; last < lines.length - (lines.at(-1) === 'DONE' ? 0 : 0); last++) console.log('PAGE', name, lines[last])
+              if (lines.at(-1) === 'DONE') break
+            }
+            await b.close()
+          }
+          J
+          node run.mjs
