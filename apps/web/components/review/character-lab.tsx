@@ -2,6 +2,7 @@
 
 import * as React from 'react'
 import { CharacterDirectory } from './character-directory'
+import { LiveWords, ReadingTimer } from './live-screenplay'
 import { StudioReview } from './studio-review'
 import useSWR from 'swr'
 import { api } from '@/lib/api'
@@ -43,6 +44,7 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
   const [group,setGroup]=React.useState('')
   const [offset,setOffset]=React.useState(0)
   const [actions,setActions]=React.useState(true)
+  const [words,setWords]=React.useState(true)
   const [paper,setPaper]=React.useState(false)
   const [times,setTimes]=React.useState(false)
   const file=React.useRef<HTMLInputElement>(null)
@@ -90,8 +92,18 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
     const text=segments.map((s,i)=>({start:s.start,i,scene:null as SheetRow|null}))
     return [...text,...scenes.map(scene=>({start:scene.start,i:-1,scene}))].sort((a,b)=>a.start-b.start || a.i-b.i)
   },[segments,scenes])
+  const sceneIndex = useReviewStore(state => {
+    if (mode !== 'Screenplay') return -1
+    const time = state.playheadTime
+    // Scene ranges may overlap. Prefer the most recent heading still in range.
+    for (let i = scenes.length - 1; i >= 0; i--) {
+      if (time >= scenes[i].start && time < scenes[i].end) return i
+    }
+    return -1
+  })
+  const currentScene = scenes[sceneIndex]
   // In a gap keep the following line in view without lighting it as speech.
-  const reading = useReviewStore(s => {
+  const nextLine = useReviewStore(s => {
     if (mode !== 'Screenplay' || active >= 0) return active
     let lo = 0, hi = segments.length
     while (lo < hi) {
@@ -99,17 +111,24 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
       if (segments[mid].start <= s.playheadTime) lo = mid + 1
       else hi = mid
     }
-    return Math.min(lo, segments.length - 1)
+    return lo
   })
+  const reading = Math.min(nextLine, segments.length - 1)
+  // Follow a heading before its first line or in a silent scene. During a
+  // pause mid-scene, avoid scrolling back up past the dialogue just read.
+  const followScene = active < 0 && currentScene && (nextLine === 0 ||
+    segments[nextLine - 1]?.start < currentScene.start) ? sceneIndex : -1
   const script=React.useRef<HTMLDivElement>(null)
   const manual=React.useRef(0)
   React.useEffect(()=>{
-    if(mode!=='Screenplay'||reading<0||Date.now()<manual.current)return
+    if(mode!=='Screenplay'||(reading<0&&followScene<0)||Date.now()<manual.current)return
     const list=script.current
-    const row=list?.querySelector<HTMLElement>('[data-reading="'+reading+'"]')
+    const row=followScene >= 0
+      ? list?.querySelector<HTMLElement>('[data-active-scene]')
+      : list?.querySelector<HTMLElement>('[data-reading="'+reading+'"]')
     if(list&&row && (row.offsetTop < list.scrollTop+24 || row.offsetTop+row.offsetHeight>list.scrollTop+list.clientHeight-36))
       list.scrollTop=Math.max(0,row.offsetTop-list.clientHeight*.4)
-  },[reading,mode,lines,actions,times])
+  },[reading,followScene,mode,lines,actions,times])
   async function open(){
     const f=file.current?.files?.[0], code=password.current?.value
     if(!f||!code){setError('Choose a report and enter its unlock code.');return}
@@ -170,21 +189,29 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
       groups={()=>{setMode('Groups');setGroup('');setOffset(0);setFilter('')}} />:mode==='Screenplay'?<>
       <div className="flex flex-wrap items-center gap-3">
         <label><input type="checkbox" checked={actions} onChange={e=>setActions(e.target.checked)}/> Scene descriptions</label>
+        <label title="Word positions are estimated from each line’s start and end times."><input type="checkbox" checked={words} onChange={e=>setWords(e.target.checked)}/> Words (estimated)</label>
         <label><input type="checkbox" checked={times} onChange={e=>setTimes(e.target.checked)}/> Times</label>
         <label><input type="checkbox" checked={paper} onChange={e=>setPaper(e.target.checked)}/> Paper</label>
         {!scenes.length&&<span>Dialogue only · no matching scene sheet loaded</span>}
       </div>
+      <ReadingTimer line={segments[active]} scene={currentScene} />
       <div ref={script} onWheel={()=>{manual.current=Date.now()+5000}} onTouchStart={()=>{manual.current=Date.now()+5000}}
         className={'relative min-h-0 flex-1 overflow-y-auto rounded-md font-mono text-sm leading-relaxed '+(paper?'bg-[#f6f2eb] text-[#242321]':'bg-bg-secondary text-text-primary')}>
         <article className="mx-auto max-w-[72ch] px-[6%] py-8">
-          {lines.map(({scene:r,i,start})=>r?<section key={'scene-'+r.id} className="mb-4 mt-7">
+          {lines.map(({scene:r,i,start})=>r?<section key={'scene-'+r.id} data-active-scene={r===currentScene || undefined}
+            className={'mb-4 mt-7 rounded border-l-[3px] px-3 py-2 '+(r===currentScene
+              ? paper?'border-teal-700 bg-teal-100/80':'border-teal-400 bg-teal-400/10'
+              :'border-transparent')}>
             <button onClick={()=>seek(start,true)} className="text-left font-bold uppercase hover:underline">
               {[r.number,r.int_ext,r.location,r.dn].filter(Boolean).join('  ')||'Scene'}</button>
-            {actions&&r.description&&<p className="mt-2">{r.description}</p>}
+            {actions&&r.description&&<p className={r===currentScene?'mt-2 font-bold':'mt-2'}>{r.description}</p>}
           </section>:<button key={i} data-reading={i} aria-current={active===i?'time':undefined} onClick={()=>seek(start,true)} onDoubleClick={()=>seek(start,false,true)}
-            className={'mb-2 block w-full rounded px-[12%] py-1 text-left hover:bg-accent/10 '+(active===i?'bg-accent/20':'')}>
+            className={'mb-2 block w-full rounded border-l-[3px] px-[12%] py-1 text-left '+(active===i
+              ? paper?'border-amber-600 bg-amber-100':'border-amber-300 bg-amber-300/10'
+              :'border-transparent hover:bg-accent/10')}>
             {times&&<span className="block text-[11px] opacity-60">{tc(start)}</span>}
-            <span className="block text-center uppercase">{segments[i].speaker||'Unknown'}</span>{segments[i].text}
+            <span className={'block text-center uppercase '+(active===i?'font-bold':'')}>{segments[i].speaker||'Unknown'}</span>
+            {active===i&&words?<LiveWords line={segments[i]} />:segments[i].text}
           </button>)}
         </article>
       </div>

@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Workspace preview: Screenplay highlights the current speaker and estimates each word’s position from line timing. The timer follows the dialogue line or, between lines, the current scene. Active scene descriptions appear in bold.
+
 ### Changed
 - Comments (fork): a comment stored with an impossible time (see 1.24.2) no longer stops markers coming in from Avid, Search Everything or a review copy with burned-in notes, either.
 - Picture changes (fork): with Gang on, the two cuts now stay on the same picture as they play, pause, scrub, step and shuttle, following the change map, so their timecodes part where the edit has. Where a cut has nothing to match, it holds its last matching picture and says so; a removed shot is shown with its own cut leading. With Gang off, the controls work only the picture you last clicked, and its frame is lit; Gang on again brings the other cut to it.
