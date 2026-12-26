@@ -294,11 +294,25 @@ export function ReviewProvider({
       const allVersions = await api.get<AssetVersion[]>(`/assets/${assetId}/versions`);
       if (!mountedRef.current || reqId !== versionsReqRef.current) return;
       setVersions(allVersions ?? []);
-      // The version on screen, with its fresh status (fork).
+      // The page shows the store's version, not the list's (#635). Matched by id, so
+      // v2 finishing does not move a viewer off v1 (#118), and only on a new status,
+      // since the image and audio viewers reload for every new version object. Once
+      // ready it stays: a second transcode run starts at "processing" again, and
+      // what is being watched still plays.
       const shown = useReviewStore.getState().currentVersion;
-      const fresh = shown ? (allVersions ?? []).find((v) => v.id === shown.id) : undefined;
-      if (shown && fresh && fresh.processing_status !== shown.processing_status) {
+      const fresh = allVersions?.find((v) => v.id === shown?.id);
+      if (
+        fresh &&
+        shown?.processing_status !== "ready" &&
+        fresh.processing_status !== shown?.processing_status
+      ) {
         setCurrentVersion({ ...shown, ...fresh });
+        if (fresh.processing_status === "ready") {
+          // The asset was loaded before its thumbnail existed. Only `setAsset`:
+          // `setCurrentAsset` would send the playhead back to the start.
+          const data = await api.get<AssetResponse>(`/assets/${assetId}`);
+          if (mountedRef.current) setAsset((prev) => (prev?.id === data.id ? data : prev));
+        }
       }
     } catch {
       // ignore

@@ -87,6 +87,36 @@ afterEach(() => {
 })
 
 describe('useVideoPlayer: frame clock', () => {
+  // Upstream #731 moves the player to the last frame it was told about when it
+  // pauses. Not adopted (fork): Safari's report can be a frame or two old by
+  // then, and the picture visibly jumped back.
+  it('leaves the picture alone when playback is paused', async () => {
+    const pending: FrameCb[] = []
+    stubFrameCallback(pending)
+    const { video, setTime } = mount()
+
+    await fire(video, 'play')
+    await act(async () => { pending.at(-1)!(0, { mediaTime: 1.2 }) })
+    setTime(1.27)
+    await fire(video, 'pause')
+
+    expect(video.currentTime).toBe(1.27)
+  })
+
+  it('does not undo a seek made since the last frame', async () => {
+    const pending: FrameCb[] = []
+    stubFrameCallback(pending)
+    const { video } = mount()
+    Object.defineProperty(video, 'duration', { configurable: true, value: 60 })
+
+    await fire(video, 'play')
+    await act(async () => { pending.at(-1)!(0, { mediaTime: 1.2 }) })
+    await act(async () => { player.seek(1.3) })
+    await fire(video, 'pause')
+
+    expect(video.currentTime).toBe(1.3)
+  })
+
   it('follows every presented frame while playing (requestVideoFrameCallback)', async () => {
     const pending: FrameCb[] = []
     const cancel = stubFrameCallback(pending)
