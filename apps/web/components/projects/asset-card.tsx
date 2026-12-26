@@ -4,7 +4,7 @@ import { InlineName } from '@/components/projects/inline-name'
 import { assetDisplayName } from '@/lib/file-kinds'
 import * as React from 'react'
 import { useCoarsePointer } from '@/lib/touch-drag'
-import { MoreHorizontal, Check } from 'lucide-react'
+import { MoreHorizontal, Check, FolderIcon } from 'lucide-react'
 import { cn, formatRelativeTime, formatBytes } from '@/lib/utils'
 import type { Asset, AssetResponse, DownloadOption, User, VerdictSummary } from '@/types'
 import { AssetTypeIcon } from '@/components/shared/file-type-icon'
@@ -59,6 +59,8 @@ interface AssetCardProps {
    *  selection's menu when this asset is one of several selected. */
   contextMenu?: React.ReactNode
   fileSize?: number | null
+  /** The folder the asset is in, below the one on screen (Flatten Folders). */
+  folderPath?: string
   // Appearance settings
   showInfo?: boolean
   showFileSize?: boolean
@@ -75,6 +77,7 @@ export function AssetCard({
   versionCount = 1,
   assignee,
   authorName,
+  folderPath,
   thumbnailUrl,
   commentCount,
   verdictSummary,
@@ -237,6 +240,13 @@ export function AssetCard({
               </button>
             </DotsMenu>
           </div>
+
+          {folderPath && (
+            <p className="flex items-center gap-1 text-2xs text-text-tertiary" title={folderPath}>
+              <FolderIcon className="h-3 w-3 shrink-0" />
+              <span className="line-clamp-1">{folderPath}</span>
+            </p>
+          )}
 
           {/* Author + date + file size row */}
           <p className="text-2xs text-text-tertiary line-clamp-1">

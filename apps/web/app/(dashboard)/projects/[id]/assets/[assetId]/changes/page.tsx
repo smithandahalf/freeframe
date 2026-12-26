@@ -25,7 +25,8 @@ import { makeHeads } from '@/lib/play-heads'
 import { useChangesLayout } from '@/components/editorial/changes-layout'
 import { playheadKey, rememberedSeconds } from '@/lib/playhead'
 import { newToOldExact } from '@/lib/gang'
-import { TwinPlayer, type TwinHandle, type TwinSide } from '@/components/editorial/twin-player'
+import { linksOf } from '@/lib/twin-links'
+import { NO_MAP, TwinPlayer, type TwinHandle, type TwinSide } from '@/components/editorial/twin-player'
 
 const widths: Record<string,number> = { change:110, new:120, clip:238, was:244, trim:116, shift:70, vfx:104, music:96 }
 const labels: Record<string,string> = { change:'Change', new:'New cut', clip:'Clip', was:'Was', trim:'Trim', shift:'Shift', vfx:'VFX', music:'Music' }
@@ -58,6 +59,7 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
   // Gang (fork): the change map's switch, which the players' own bars follow too.
   const [windows, setWindows] = React.useState<MapWindows | null>(null)
   const [gang, setGang] = React.useState(true)
+  const links = React.useMemo(() => linksOf(data), [data])
   const [playingAt, setPlayingAt] = React.useState<number | null>(null)
   // A shot picked that isn't a change (fork): double-clicked on the map, or
   // gone to with I or O. Its stretch in each cut, record frames.
@@ -285,8 +287,9 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
                   to={{ ...side(data.to), shots: data.map?.new.shots, remember: true }}
                   marks={marks}
                   onRecs={heads.set}
+                  gang={gang ? data.sync ?? NO_MAP : null}
+                  links={links}
                   windows={gang && data.map ? windows : null}
-                  gang={gang ? data.sync ?? null : null}
                   onShot={(r) => {
                     // I or O went to a clip: the picked change is let go.
                     setPlayingAt(null)
@@ -306,8 +309,8 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
                     document.querySelector(`[data-change-row="${n}"]`)?.scrollIntoView({ block: 'nearest' })
                   }}
                   heads={heads}
-                  onScrub={(o, n) => twin.current?.scrub(o, n)}
                   onWindows={setWindows}
+                  onScrub={(o, n, by) => twin.current?.scrub(o, n, by)}
                   zoomTick={zoomTick}
                   gang={gang}
                   onGang={setGang}

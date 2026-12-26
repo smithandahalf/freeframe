@@ -5,6 +5,9 @@
  * on the left, this one on the right. A change jumps both to where it is in
  * each cut (a little before it), and they play together: Space plays or
  * pauses both, ← → step both a frame. Each side's timecode shows under it.
+ *
+ * Ganged, both stay on the same picture by the change map; independent, the
+ * controls go to the cut last selected. How they move is lib/twin-transport.
  */
 import { TimelineRuler } from './timeline-ruler'
 import * as React from 'react'
@@ -21,8 +24,12 @@ import { cn } from '@/lib/utils'
 import { useClipInfo } from '@/lib/clip-info'
 import type { MapWindows } from './change-map'
 import { useToolKeys } from '@/hooks/use-tool-keys'
-import { seekSmooth } from '@/lib/play-heads'
-import { newToOldExact, newToOld, oldToNew, recordFrame, type Sync } from '@/lib/gang'
+import { recordFrame, type Sync } from '@/lib/gang'
+import { makeLinks, match, NOTE, other, type Link, type Which } from '@/lib/twin-links'
+import { makeTransport, type TwinState } from '@/lib/twin-transport'
+
+/** Ganged, and no change map to go by. */
+export const NO_MAP: Sync = []
 
 export interface TwinSide {
   assetId: string
@@ -55,8 +62,9 @@ export interface TwinHandle {
    *  and mark the change's stretch on each side's bar (fork). */
   go: (oldRec: number | null, newRec: number | null, play?: boolean, ranges?: { old: RecRange; new: RecRange }, exact?: boolean) => void
   /** Put each side on its record frame, paused, with no pre-roll (fork):
-   *  scrubbing the change map. */
-  scrub: (oldRec: number | null, newRec: number | null) => void
+   *  scrubbing the change map. `by`: the cut whose lane it is; ganged, the
+   *  other goes with it. */
+  scrub: (oldRec: number | null, newRec: number | null, by?: Which) => void
   /** A stretch marked by hand on each cut (fork), to loop or play old then
    *  new: no pre-roll. Lands paused at its start. */
   mark: (ranges: { old: RecRange; new: RecRange }) => void
@@ -68,7 +76,14 @@ export interface TwinHandle {
   isPlaying: () => boolean
 }
 
-type PaneHandle = { video: () => HTMLVideoElement | null }
+type PaneHandle = {
+  video: () => HTMLVideoElement | null
+  /** Take a still of the picture on screen (`t`: its time); put it up over the
+   *  player; take it off. */
+  grab: (t: number, before?: number) => boolean
+  cover: () => void
+  uncover: () => void
+}
 
 const Pane = React.forwardRef<
   PaneHandle,
@@ -86,14 +101,18 @@ const Pane = React.forwardRef<
     showInfo: boolean
     /** The record frame on screen, as it plays or is moved (fork). */
     onRec?: (rec: number) => void
-    /** Its own bar pressed, dragged and let go (fork): the player moves the
-     *  other cut along when ganged, and plays on if it was playing. */
-    onBar?: (phase: 'start' | 'move' | 'end', rec: number) => void
+    /** Its own bar dragged to a time and let go (fork): the player moves it,
+     *  and the other cut along when ganged, and plays on if it was playing. */
+    onBar: (phase: 'move' | 'end', t: number) => void
+    /** Said on the picture: it isn't the same as the other cut's. */
+    note?: string | null
+    /** Independent: the cut the controls go to, or not. */
+    selected?: boolean | null
     /** The picture's height set by hand (fork), px. */
     stageHeight?: number | null
   }
 >(
-  function Pane({ side, lane, muted, onToggleMute, onClick, range, marks, showInfo, onRec, onBar, stageHeight }, ref) {
+  function Pane({ side, lane, muted, onToggleMute, onClick, range, marks, showInfo, onRec, onBar, note, selected = null, stageHeight }, ref) {
     const own = useAssetStream(side.src === undefined ? streamPath(side.assetId, side.versionId) : null)
     const src = side.src !== undefined ? side.src : own.url
     // The universal playhead (fork): this cut's own place, or where the
@@ -144,8 +163,60 @@ const Pane = React.forwardRef<
     const [dur, setDur] = React.useState(0)
     const [hover, setHover] = React.useState<{ t: number; pct: number } | null>(null)
     const dragging = React.useRef(false)
-    const wasPlaying = React.useRef(false)
-    React.useImperativeHandle(ref, () => ({ video: () => videoRef.current }))
+    const still = React.useRef<HTMLCanvasElement>(null)
+    // While a still is up: the time of the picture on it, which is the one
+    // seen, and so the one the timecode and the map's line name.
+    const held = React.useRef<number | null>(null)
+    const taken = React.useRef<number | null>(null)
+    const showRef = React.useRef(() => {})
+    React.useImperativeHandle(ref, () => ({
+      video: () => videoRef.current,
+      grab: (t, before) => {
+        const v = videoRef.current
+        const c = still.current
+        if (!c) return false
+        if (!v || v.readyState < 2 || !v.videoWidth) {
+          // Nothing on it yet: black, rather than what it shows as it gets there.
+          if (before === undefined) {
+            c.width = c.width || 16
+            const g = c.getContext('2d')
+            g?.fillRect(0, 0, c.width, c.height)
+            taken.current = null
+          }
+          return false
+        }
+        // A VideoFrame knows its own time, where the browser has them.
+        let frame: VideoFrame | null = null
+        try {
+          if (before !== undefined && typeof VideoFrame === 'function') frame = new VideoFrame(v)
+        } catch {
+          frame = null
+        }
+        const own = frame ? frame.timestamp / 1e6 : null
+        // On this player's clock, and past the last one wanted.
+        if (frame && own !== null && Math.abs(own - t) < 0.25 && own > (before ?? 0) - 0.002) {
+          frame.close()
+          return false
+        }
+        if (c.width !== v.videoWidth || c.height !== v.videoHeight) {
+          c.width = v.videoWidth
+          c.height = v.videoHeight
+        }
+        c.getContext('2d')?.drawImage(frame ?? v, 0, 0, c.width, c.height)
+        frame?.close()
+        taken.current = t
+        return true
+      },
+      cover: () => {
+        if (still.current) still.current.style.visibility = 'visible'
+        held.current = taken.current
+      },
+      uncover: () => {
+        if (still.current) still.current.style.visibility = 'hidden'
+        held.current = null
+        showRef.current()
+      },
+    }))
     // The latest side and listener, for the video's own events.
     const latest = React.useRef({ side, onRec })
     React.useEffect(() => {
@@ -155,15 +226,17 @@ const Pane = React.forwardRef<
       const v = videoRef.current
       if (!v) return
       const tick = () => {
-        setNow(v.currentTime)
+        const t = held.current ?? v.currentTime
+        setNow(t)
         const { side: s, onRec: report } = latest.current
-        report?.(recordFrame(s, v.currentTime))
+        report?.(recordFrame(s, t))
       }
+      showRef.current = tick
       // While playing, the map's line moves every frame, not four times a second.
       let raf = 0
       const frame = () => {
         const { side: s, onRec: report } = latest.current
-        report?.(recordFrame(s, v.currentTime))
+        report?.(recordFrame(s, held.current ?? v.currentTime))
         raf = requestAnimationFrame(frame)
       }
       const onPlay = () => {
@@ -209,10 +282,8 @@ const Pane = React.forwardRef<
       return { p, t }
     }
     const seek = (t: number) => {
-      const v = videoRef.current
-      if (!v) return
-      v.currentTime = Math.max(0, Math.min(dur || t, t))
-      setNow(v.currentTime)
+      setNow(Math.max(0, Math.min(dur || t, t)))
+      onBar('move', t)
     }
     const recAt = (t: number) => recordFrame(side, t)
     React.useEffect(() => {
@@ -223,7 +294,7 @@ const Pane = React.forwardRef<
     // The frame it's in: parked at its middle, rounding read the next one.
     const rec = recAt(now)
     return (
-      <div className={cn('min-w-0 flex-1 overflow-hidden rounded-xl border bg-black', muted ? 'border-border' : 'border-accent ring-1 ring-accent/50')}>
+      <div className={cn('min-w-0 flex-1 overflow-hidden rounded-xl border bg-black', (selected ?? !muted) ? 'border-accent ring-1 ring-accent/50' : 'border-border')} data-selected={selected ?? undefined}>
         <div
           data-stage=""
           data-twin={side.remember ? 'current' : 'previous'}
@@ -235,6 +306,12 @@ const Pane = React.forwardRef<
             <WorkspaceVideo videoRef={videoRef} mediaKey={side.assetId + '/' + side.versionId}
               onClick={onClick} className="h-full w-full cursor-pointer object-contain" />
           ) : <video ref={videoRef} playsInline onClick={onClick} className="h-full w-full cursor-pointer object-contain" />}
+          <canvas ref={still} data-still="" className="pointer-events-none absolute inset-0 h-full w-full object-contain" style={{ visibility: 'hidden' }} />
+          {note && (
+            <span role="status" className="pointer-events-none absolute right-2 top-2 rounded-full bg-black/65 px-2 py-0.5 text-[11px] font-medium text-white backdrop-blur">
+              {note}
+            </span>
+          )}
           {/* Which side you're hearing (fork). */}
           <button
             type="button"
@@ -277,7 +354,6 @@ const Pane = React.forwardRef<
             const { p, t } = at(e)
             if (dragging.current && e.buttons) {
               seek(t)
-              onBar?.('move', recAt(t))
               setHover(null)
             } else setHover({ t, pct: p * 100 })
           }}
@@ -287,31 +363,18 @@ const Pane = React.forwardRef<
             e.currentTarget.setPointerCapture(e.pointerId)
             dragSpan.current = { left, span }
             dragging.current = true
-            const t = at(e).t
-            if (onBar) {
-              // The player pauses both cuts while you drag and plays on after.
-              onBar('start', recAt(t))
-              seek(t)
-              onBar('move', recAt(t))
-              return
-            }
-            // Playing carries on from where you let go (fork).
-            const v = videoRef.current
-            wasPlaying.current = !!v && !v.paused
-            v?.pause()
-            seek(t)
+            // The player stops while you drag and plays on after.
+            seek(at(e).t)
           }}
           onPointerUp={() => {
             dragSpan.current = null
             dragging.current = false
-            if (onBar) onBar('end', 0)
-            else if (wasPlaying.current) void videoRef.current?.play().catch(() => {})
-            wasPlaying.current = false
+            onBar('end', 0)
           }}
           onPointerCancel={() => {
             dragSpan.current = null
             dragging.current = false
-            if (onBar) onBar('end', 0)
+            onBar('end', 0)
           }}
         >
           {lane && <TimelineRuler start={left} span={span} fps={side.pictureFps || side.fps} tc={t => timecode(recAt(t), side.fps)} />}
@@ -354,17 +417,20 @@ export const TwinPlayer = React.forwardRef<
     marks?: { old: number[]; new: number[] }
     /** Each side's record frame on screen, as it changes (fork). */
     onRecs?: (side: 'old' | 'new', rec: number) => void
-    /** Ganged (fork): where the same picture is in each cut. Moving one
-     *  cut's bar then moves the other to the same picture. */
+    /** Ganged (fork): where the same picture is in each cut; both move
+     *  together, on the same picture. Null: each on its own, and the controls
+     *  go to the one last selected. Empty: ganged with no change map. */
     windows?: MapWindows | null
     gang?: Sync | null
+    /** The same with where each stretch ends, and what it is (lib/twin-links). */
+    links?: Link[]
     /** I or O took both cuts to a clip's head or tail (fork): the clip's
      *  stretch in each, so the page can let go of the picked change. */
     onShot?: (ranges: { old: RecRange; new: RecRange }) => void
     /** The pictures' height set by hand (fork, lib/stage-height), px. */
     stageHeight?: number | null
   }
->(function TwinPlayer({ from: fromCut, to: toCut, preroll = 2, marks, onRecs, gang, windows, onShot, stageHeight }, ref) {
+>(function TwinPlayer({ from: fromCut, to: toCut, preroll = 2, marks, onRecs, gang = NO_MAP, links, windows, onShot, stageHeight }, ref) {
   // Each side at its picture's exact rate (fork): a 23.976 cut's AAF says
   // "24", and counting its frames at 24 would drift 3.6 s an hour.
   const cutOf = (s: TwinSide) => ({ fps: s.fps, start_frame: s.startFrame, cut_points: s.shots?.map((x) => x[0]) })
@@ -386,87 +452,78 @@ export const TwinPlayer = React.forwardRef<
   const [ab, setAb] = React.useState<null | 'old' | 'new'>(null)
   const a = React.useRef<PaneHandle>(null)
   const b = React.useRef<PaneHandle>(null)
-  const [playing, setPlaying] = React.useState(false)
-  const scrubResume = React.useRef<boolean | null>(null)
-  // One cut's own bar (fork): both pause while it's dragged; ganged, the
-  // other cut follows to the same picture; both play on if they were playing.
-  const bar = (side: 'old' | 'new') => (phase: 'start' | 'move' | 'end', rec: number) => {
-    const [va, vb] = [a.current?.video(), b.current?.video()]
-    if (phase === 'start') {
-      if (scrubResume.current === null) scrubResume.current = playing
-      for (const v of [va, vb]) v?.pause()
-      return
-    }
-    if (phase === 'end') {
-      const resume = scrubResume.current
-      scrubResume.current = null
-      if (resume) for (const v of [va, vb]) void v?.play().catch(() => {})
-      return
-    }
-    if (!gang?.length) return
-    const other = side === 'old' ? oldToNew(gang, rec) : newToOld(gang, rec)
-    const s = side === 'old' ? to : from
-    const v = side === 'old' ? vb : va
-    if (other !== null && v) seekSmooth(v, Math.max(0, (other - s.startFrame + s.frameOffset) / (s.fps || 24) + 0.5 / (s.fps || 24)))
-  }
   // The new cut speaks; the old one is quiet until asked.
   const [muteA, setMuteA] = React.useState(true)
   const [muteB, setMuteB] = React.useState(false)
-  const [awaitingMatch, setAwaitingMatch] = React.useState(false)
-  // Only join a transfer that was already playing. Sample the new picture
-  // when the earlier cut is ready, not when its playlist was requested.
+  const ganged = gang !== null
+  const [moving, setMoving] = React.useState<TwinState>({ playing: false, active: 'new', shows: { old: 'same', new: 'same' } })
+  const playing = moving.playing || ab !== null
+  // The latest sides and sound, for the transport to ask at any refresh.
+  const sides = React.useRef({ from, to, muteA, muteB })
+  React.useLayoutEffect(() => {
+    sides.current = { from, to, muteA, muteB }
+  })
+  const [transport] = React.useState(() => {
+    const pane = (w: Which) => (w === 'old' ? a : b).current
+    return makeTransport({
+      cut: (w) => {
+        const video = pane(w)?.video()
+        const s = w === 'old' ? sides.current.from : sides.current.to
+        return video ? { video, startFrame: s.startFrame, frameOffset: s.frameOffset, fps: s.fps || 24, pictureFps: s.pictureFps } : null
+      },
+      muted: (w) => (w === 'old' ? sides.current.muteA : sides.current.muteB),
+      grab: (w, t, before) => pane(w)?.grab(t, before) ?? false,
+      cover: (w) => pane(w)?.cover(),
+      uncover: (w) => pane(w)?.uncover(),
+      changed: setMoving,
+    })
+  })
+  const pairs = React.useMemo(() => (gang === null ? null : makeLinks(links, gang)), [gang, links])
   React.useEffect(() => {
+    if (pairs) transport.setLinks(pairs, pairs.length > 0)
+    transport.setGang(pairs !== null)
+  }, [transport, pairs])
+  React.useEffect(() => {
+    transport.open()
+    // The workspace has already attached the playing later cut. setLinks
+    // and setGang above run first. Only the transport starts its partner.
     const current = b.current?.video()
-    const previous = a.current?.video()
-    if (!current || !previous || current.dataset.inherited === undefined) return
-    setMuteB(current.muted)
-    if (current.paused) return
-    setPlaying(true)
-    const join = () => {
-      if (current.paused || !previous.paused) return
-      const frame = recordFrame(to, current.currentTime)
-      const mapped = newToOldExact(gang ?? undefined, frame)
-      if (gang?.length && mapped === null) {
-        setAwaitingMatch(true)
-        current.addEventListener('timeupdate', join)
-        return
-      }
-      current.removeEventListener('timeupdate', join)
-      setAwaitingMatch(false)
-      if (mapped !== null) previous.currentTime = Math.max(0, (mapped - from.startFrame + from.frameOffset + 0.5) / (from.fps || 24))
-      previous.playbackRate = current.playbackRate
-      void previous.play().catch(() => {})
+    if (current?.dataset.inherited !== undefined && !current.paused) {
+      transport.adopt('new')
     }
-    const cancel = () => {
-      previous.removeEventListener('canplay', join)
-      current.removeEventListener('timeupdate', join)
-      setAwaitingMatch(false)
+    return transport.close
+  }, [transport])
+  const videos = () => [a.current?.video(), b.current?.video()] as const
+
+  const play = (on: boolean) => {
+    if (ab) {
+      transport.release()
+      setAb(null)
     }
-    if (previous.readyState >= 3) join()
-    else previous.addEventListener('canplay', join, {once:true})
-    current.addEventListener('pause', cancel, {once:true})
-    current.addEventListener('seeking', cancel, {once:true})
-    return () => {
-      cancel()
-      current.removeEventListener('pause', cancel)
-      current.removeEventListener('seeking', cancel)
-    }
-  }, [from.versionId, from.fps, from.frameOffset, from.startFrame, to.versionId, to.fps, to.frameOffset, to.startFrame, gang])
+    if (on) transport.play()
+    else transport.pause()
+  }
+  const toggle = () => play(!playing)
+  // Ganged, a click on either picture plays or pauses both; independent, it
+  // selects that cut, and plays or pauses it once it's the one selected.
+  const press = (w: Which) => () => {
+    if (ganged || ab || moving.active === w) toggle()
+    else transport.select(w)
+  }
   // Sound from one side at a time; its own button again silences it.
   const hear = (side: 'a' | 'b') => {
     const on = side === 'a' ? muteA : muteB
     setMuteA(side === 'a' ? !on : true)
     setMuteB(side === 'b' ? !on : true)
+    transport.select(side === 'a' ? 'old' : 'new')
   }
-  const both = () => [a.current?.video(), b.current?.video()].filter((v): v is HTMLVideoElement => !!v)
-
-  const play = (on: boolean) => {
-    if (!on) setAb(null)
-    for (const v of both()) {
-      if (on) void v.play().catch(() => {})
-      else v.pause()
+  const bar = (w: Which) => (phase: 'move' | 'end', t: number) => {
+    if (phase === 'end') return transport.scrubEnd()
+    if (ab) {
+      transport.release()
+      setAb(null)
     }
-    setPlaying(on)
+    transport.scrub(w, t)
   }
   // Where a side's stretch runs, in seconds of its video.
   const secOf = (s: TwinSide, rec: number) => Math.max(0, (rec - s.startFrame + s.frameOffset) / (s.fps || 24))
@@ -478,18 +535,16 @@ export const TwinPlayer = React.forwardRef<
   }
   const hasRange = !!(ranges.old || ranges.new)
   const startAb = () => {
-    const [va, vb] = [a.current?.video(), b.current?.video()]
+    const [va, vb] = videos()
     const ra = region(from, ranges.old)
     const rb = region(to, ranges.new)
     if (!va || !vb || !ra || !rb) return
-    va.pause()
-    vb.pause()
+    transport.release()
     vb.currentTime = rb[0]
     va.currentTime = ra[0]
     setMuteA(false)
     setMuteB(true)
     setAb('old')
-    setPlaying(true)
     void va.play().catch(() => {})
   }
   // Loop, and old-then-new, watched every frame while playing (fork). The
@@ -522,24 +577,25 @@ export const TwinPlayer = React.forwardRef<
             void va.play().catch(() => {})
           } else {
             setAb(null)
-            setPlaying(false)
           }
         }
       } else if (looping) {
-        if (va && ra && va.currentTime >= ra[1]) va.currentTime = ra[0]
-        if (vb && rb && vb.currentTime >= rb[1]) vb.currentTime = rb[0]
+        // The leader's own stretch, or the selected cut's; the other comes too.
+        const w = transport.leading()
+        const [v, x] = w === 'old' ? [va, ra] : [vb, rb]
+        if (v && x && !v.paused && v.currentTime >= x[1]) transport.again(w, x[0])
       }
       raf = requestAnimationFrame(tick)
     }
     raf = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(raf)
-  }, [playing])
+  }, [playing, transport])
   const step = (frames: number) => {
-    play(false)
-    const [va, vb] = [a.current?.video(), b.current?.video()]
-    // Picture frames, at each picture's own rate.
-    if (va) va.currentTime = Math.max(0, va.currentTime + frames / (from.pictureFps || from.fps || 24))
-    if (vb) vb.currentTime = Math.max(0, vb.currentTime + frames / (to.pictureFps || to.fps || 24))
+    if (ab) {
+      transport.release()
+      setAb(null)
+    }
+    transport.step(frames)
   }
   // The clip a side is on (fork): its stretch in record frames.
   const clipOn = (s: TwinSide, v: HTMLVideoElement | null | undefined): RecRange => {
@@ -553,11 +609,13 @@ export const TwinPlayer = React.forwardRef<
     return { in: s.shots[i][0], out: Math.max(s.shots[i][0] + 1, end) }
   }
   const toEdge = (end: boolean) => {
-    play(false)
-    const [va, vb] = [a.current?.video(), b.current?.video()]
+    setAb(null)
+    const [va, vb] = videos()
+    // Independent, only the selected cut goes.
+    const goes = (w: Which) => ganged || moving.active === w
     let r = ranges
     if (!handMarked) {
-      const clips = { old: clipOn(from, va), new: clipOn(to, vb) }
+      const clips = { old: goes('old') ? clipOn(from, va) : ranges.old, new: goes('new') ? clipOn(to, vb) : ranges.new }
       if (clips.old || clips.new) {
         r = clips
         setRanges(clips)
@@ -566,10 +624,17 @@ export const TwinPlayer = React.forwardRef<
       }
     }
     const at = (s: TwinSide, x: RecRange) => secOf(s, end ? Math.max(x!.in, x!.out - 1) : x!.in) + 0.5 / (s.fps || 24)
-    if (va && r.old) va.currentTime = at(from, r.old)
-    if (vb && r.new) vb.currentTime = at(to, r.new)
+    // Each to its own clip's end, ganged too: that's what's being compared.
+    transport.put({
+      ...(va && r.old && goes('old') ? { old: at(from, r.old) } : {}),
+      ...(vb && r.new && goes('new') ? { new: at(to, r.new) } : {}),
+    })
   }
-  const toT = (s: TwinSide, rec: number) => Math.max(0, (rec - s.startFrame + s.frameOffset) / (s.fps || 24) - preroll)
+  // The lead-in lands on a frame's middle, like every other move.
+  const toT = (s: TwinSide, rec: number) => {
+    const fps = s.fps || 24
+    return (Math.floor(Math.max(0, secOf(s, rec) - preroll) * fps + 1e-6) + 0.5) / fps
+  }
 
   React.useImperativeHandle(ref, () => ({
     go: (oldRec, newRec, start = true, r, exact = false) => {
@@ -579,55 +644,72 @@ export const TwinPlayer = React.forwardRef<
         setRanges(r)
         setPadded(true)
       }
-      const [va, vb] = [a.current?.video(), b.current?.video()]
       // Exact (fork): the frame clicked, with no lead-in.
       const at = (s: TwinSide, rec: number) => (exact ? secOf(s, rec) + 0.5 / (s.fps || 24) : toT(s, rec))
-      if (va && oldRec != null) va.currentTime = at(from, oldRec)
-      if (vb && newRec != null) vb.currentTime = at(to, newRec)
-      play(start)
+      // Taken out of the new cut: only the old one has it to show, so it leads.
+      const long = (x: RecRange | undefined) => !!x && x.out > x.in
+      const alone: Which | null = r && long(r.old) && !long(r.new) ? 'old' : r && long(r.new) && !long(r.old) ? 'new' : null
+      // A frame clicked that only the old cut has: it's the one to see.
+      const only = exact && !!pairs?.length && oldRec != null && newRec != null
+        && match(pairs, 'old', oldRec).what === 'none' && match(pairs, 'new', newRec).frame !== oldRec
+      const by: Which = alone ?? (only || newRec == null ? 'old' : oldRec == null ? 'new' : transport.heard())
+      transport.put(
+        { ...(oldRec != null ? { old: at(from, oldRec) } : {}), ...(newRec != null ? { new: at(to, newRec) } : {}) },
+        ganged ? by : null,
+        ganged && (alone !== null || only),
+      )
+      if (start) transport.play()
     },
     mark: (r) => {
-      play(false)
+      setAb(null)
       setHandMarked(true)
       setRanges(r)
       setPadded(false)
-      const [va, vb] = [a.current?.video(), b.current?.video()]
-      if (va && r.old) va.currentTime = secOf(from, r.old.in) + 0.5 / (from.fps || 24)
-      if (vb && r.new) vb.currentTime = secOf(to, r.new.in) + 0.5 / (to.fps || 24)
+      transport.put({
+        ...(r.old ? { old: secOf(from, r.old.in) + 0.5 / (from.fps || 24) } : {}),
+        ...(r.new ? { new: secOf(to, r.new.in) + 0.5 / (to.fps || 24) } : {}),
+      })
     },
     setRange: (r) => {
       setHandMarked(false)
       setRanges(r)
       setPadded(true)
     },
-    scrub: (oldRec, newRec) => {
-      // Paused while scrubbing; scrubEnd plays again if it was playing.
-      if (scrubResume.current === null) scrubResume.current = playing
-      if (playing) {
-        for (const v of both()) v.pause()
-      }
-      const [va, vb] = [a.current?.video(), b.current?.video()]
-      const at = (s: TwinSide, rec: number) => Math.max(0, (rec - s.startFrame + s.frameOffset) / (s.fps || 24) + 0.5 / (s.fps || 24))
-      if (va && oldRec != null) seekSmooth(va, at(from, oldRec))
-      if (vb && newRec != null) seekSmooth(vb, at(to, newRec))
+    scrub: (oldRec, newRec, by) => {
+      setAb(null)
+      const at = (s: TwinSide, rec: number) => secOf(s, rec) + 0.5 / (s.fps || 24)
+      const w: Which = by ?? (newRec == null ? 'old' : 'new')
+      const rec = w === 'old' ? oldRec : newRec
+      const its = w === 'old' ? from : to
+      // Both lanes at once, not ganged: each where the pointer is in it.
+      const too = w === 'old' ? newRec : oldRec
+      if (!ganged && too != null) transport.scrub(other(w), at(w === 'old' ? to : from, too), false)
+      // From the middle of the map, neither is the one selected by it.
+      if (rec != null) transport.scrub(w, at(its, rec), ganged || too == null)
     },
-    scrubEnd: () => {
-      const resume = scrubResume.current
-      scrubResume.current = null
-      if (resume) for (const v of both()) void v.play().catch(() => {})
-      else if (resume === false) setPlaying(false)
-    },
+    scrubEnd: () => transport.scrubEnd(),
     isPlaying: () => playing,
   }))
 
+  const shuttle = (dir: 1 | -1) => {
+    if (ab) {
+      transport.release()
+      setAb(null)
+    }
+    if (dir > 0) transport.forward()
+    else transport.back()
+  }
+
   // The same keys as every tool (hooks/use-tool-keys); ↑/↓ are the page's.
   useToolKeys({
-    videos: () => both(),
-    toggle: () => play(!playing),
+    toggle,
     pause: () => play(false),
+    back: () => shuttle(-1),
+    forward: () => shuttle(1),
     step: (n) => step(n),
     home: () => {
-      for (const v of both()) v.currentTime = 0
+      setAb(null)
+      transport.put(ganged ? { old: 0, new: 0 } : { [moving.active]: 0 }, ganged ? transport.heard() : null)
     },
     loop: () => setLoop((l) => !l),
     // I and O (fork): each cut to the head or the tail (its last frame) of
@@ -644,19 +726,19 @@ export const TwinPlayer = React.forwardRef<
   return (
     <div className="rounded-xl border border-border bg-bg-secondary p-2">
       <div className="flex flex-col gap-2 md:flex-row">
-        <Pane ref={a} lane={windows?.old} side={from} muted={muteA} onToggleMute={() => hear('a')} onClick={() => play(!playing)} range={ranges.old} marks={marks?.old ?? []} showInfo={showInfo} onRec={onRecs && ((r) => onRecs('old', r))} onBar={bar('old')} stageHeight={stageHeight} />
-        <Pane ref={b} lane={windows?.new} side={to} muted={muteB} onToggleMute={() => hear('b')} onClick={() => play(!playing)} range={ranges.new} marks={marks?.new ?? []} showInfo={showInfo} onRec={onRecs && ((r) => onRecs('new', r))} onBar={bar('new')} stageHeight={stageHeight} />
+        <Pane ref={a} lane={windows?.old} side={from} muted={muteA} onToggleMute={() => hear('a')} onClick={press('old')} note={ab ? null : NOTE[moving.shows.old]} selected={ganged ? null : moving.active === 'old'} range={ranges.old} marks={marks?.old ?? []} showInfo={showInfo} onRec={onRecs && ((r) => onRecs('old', r))} onBar={bar('old')} stageHeight={stageHeight} />
+        <Pane ref={b} lane={windows?.new} side={to} muted={muteB} onToggleMute={() => hear('b')} onClick={press('new')} note={ab ? null : NOTE[moving.shows.new]} selected={ganged ? null : moving.active === 'new'} range={ranges.new} marks={marks?.new ?? []} showInfo={showInfo} onRec={onRecs && ((r) => onRecs('new', r))} onBar={bar('new')} stageHeight={stageHeight} />
       </div>
       <div className="mt-2 flex items-center gap-2 px-1 text-xs text-text-tertiary">
         <button
           type="button"
-          onClick={() => play(!playing)}
+          onClick={toggle}
           className={cn('inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium', 'bg-accent text-white')}
         >
           {playing ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-          {playing ? 'Pause both' : 'Play both'}
+          {(playing ? 'Pause' : 'Play') + (ganged || ab ? ' both' : moving.active === 'old' ? ' earlier cut' : ' later cut')}
         </button>
-        {awaitingMatch && <span role="status">Earlier cut held until the next match</span>}
+
         {/* Loop the change (or the marked stretch), and play the old cut then
             the new, each with its own sound (fork). */}
         <button

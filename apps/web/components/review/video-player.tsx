@@ -24,6 +24,7 @@ import { stepFrames } from "@/lib/frame-rate";
 import { CLEAR_CORNER } from "@/lib/dock-state";
 import { renderedMediaBox } from "@/lib/media-frame";
 import { api } from "@/lib/api";
+import { isInDialogOrMenu } from "@/lib/key-target";
 import { useReviewStore, type TimeFormat } from "@/stores/review-store";
 import { ShotInfo } from "./shot-info";
 import type { ReviewTools } from "./tools-menu";
@@ -497,6 +498,7 @@ export function VideoPlayer({
       // Keys pressed in an open menu or dialog are theirs: Right and Left open
       // and close a submenu, Space picks an item, letters jump to one.
       if (e.target instanceof Element && e.target.closest('dialog,[role="dialog"],[role="menu"],[role="listbox"],[role="slider"]')) return;
+      if (isInDialogOrMenu(e.target)) return;
 
       if (!e.metaKey && !e.ctrlKey && !e.altKey && !e.isComposing && ['+', '=', '-', '_', '0'].includes(e.key)) {
         e.preventDefault();

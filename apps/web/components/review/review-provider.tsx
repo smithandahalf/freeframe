@@ -89,6 +89,9 @@ export function ReviewProvider({
   // Guards against a stale comments fetch (e.g. an in-flight all-versions request)
   // overwriting a newer version-scoped one — only the latest request applies its result.
   const commentsReqRef = useRef(0);
+  // The same for refetched versions: progress events overlap their fetches, and a
+  // late "processing" must not take a version that is ready off the screen again.
+  const versionsReqRef = useRef(0);
   // A compare link names its right pane, which is the current version (#299).
   // Held from mount so a later URL change does not refetch the asset.
   const initialVersionRef = useRef(initialVersionId ?? null);
@@ -286,9 +289,10 @@ export function ReviewProvider({
 
   const refetchVersions = useCallback(async () => {
     if (shareToken) return;
+    const reqId = ++versionsReqRef.current;
     try {
       const allVersions = await api.get<AssetVersion[]>(`/assets/${assetId}/versions`);
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || reqId !== versionsReqRef.current) return;
       setVersions(allVersions ?? []);
       // The version on screen, with its fresh status (fork).
       const shown = useReviewStore.getState().currentVersion;

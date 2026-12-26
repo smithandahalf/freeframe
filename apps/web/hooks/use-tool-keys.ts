@@ -26,6 +26,10 @@ export interface ToolKeys {
   /** The videos J/L move (all of them together). */
   videos?: () => (HTMLVideoElement | null | undefined)[]
   toggle?: () => void
+  /** J and L, for a tool with a transport of its own (Picture changes);
+   *  else the videos are shuttled. */
+  back?: () => void
+  forward?: () => void
   /** K: stop (else the videos are paused). */
   pause?: () => void
   step?: (frames: number) => void
@@ -100,7 +104,7 @@ export function useToolKeys(keys: ToolKeys) {
           return
         case 'j':
         case 'l':
-          if (!k.videos) return
+          if (run(low === 'l' ? k.forward : k.back) || !k.videos) return
           e.preventDefault()
           shuttle(vids(), low === 'l' ? 1 : -1)
           return

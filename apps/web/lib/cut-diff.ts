@@ -56,6 +56,9 @@ export interface CutDiff {
   /** [new in, new out, old frame at new in] per matched event (fork): where
    *  the same picture is in each cut, to gang the players. */
   sync?: [number, number, number][]
+  /** [new in, new out, old in, old out, what] (fork): the stretches of each
+   *  cut that go together, and whether they're the same picture (lib/twin-links). */
+  links?: [number, number, number, number, number][]
 }
 
 export const DIFF_KIND: Record<DiffKind, { label: string; className: string }> = {

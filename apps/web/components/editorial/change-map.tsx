@@ -69,7 +69,7 @@ type MapProps = {
   heads?: HeadsStore
   /** Dragging along the map (fork): the record frame under the pointer in
    *  each cut it moves (null: leave that one). */
-  onScrub?: (oldRec: number | null, newRec: number | null) => void
+  onScrub?: (oldRec: number | null, newRec: number | null, by?: 'old' | 'new') => void
   /** The scrub is over (fork): the players play on if they were playing. */
   onScrubEnd?: () => void
   /** A stretch marked on the map (fork): Shift-drag, or drag with Mark on.
@@ -250,17 +250,17 @@ function ChangeMapBody({
   // the labels beside it don't count).
   const framesAt = (e: { clientX: number; clientY: number }) => {
     const r = svgRef.current?.getBoundingClientRect()
-    if (!r) return { old: null, new: null }
+    if (!r) return { old: null, new: null, by: undefined }
     const fx = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width))
     const fy = ((e.clientY - r.top) / r.height) * H
     const lane = fy < LANE + GAP * 0.25 ? 'old' : fy > LANE + GAP * 0.75 ? 'new' : 'both'
     const at = (l: Lane) => Math.round(l.lo + fx * (l.hi - l.lo))
     if (lane === 'old') {
       const o = at(laneOld)
-      return { old: o, new: ganged ? oldToNew(sync, o) : null }
+      return { old: o, new: ganged ? oldToNew(sync, o) : null, by: 'old' as const }
     }
     const n = at(laneNew)
-    return { old: ganged ? newToOld(sync, n) : lane === 'both' ? at(laneOld) : null, new: n }
+    return { old: ganged ? newToOld(sync, n) : lane === 'both' ? at(laneOld) : null, new: n, by: lane === 'new' ? ('new' as const) : undefined }
   }
   useNoBackSwipe()
   // = − 0 zoom the map, as every tool's bar (hooks/use-tool-keys).
@@ -275,8 +275,9 @@ function ChangeMapBody({
   const scrubAt = (e: React.PointerEvent) => {
     if (!onScrub) return
     const f = framesAt(e)
-    setDragHead(f)
-    onScrub(f.old, f.new)
+    // Ganged, the other line is where the other player really goes.
+    setDragHead(ganged ? { old: f.by === 'old' ? f.old : null, new: f.by === 'old' ? null : f.new } : f)
+    onScrub(f.old, f.new, f.by)
   }
   const markTo = (e: React.PointerEvent, from: { old: number | null; new: number | null }) => {
     const f = framesAt(e)
@@ -385,7 +386,7 @@ function ChangeMapBody({
             type="button"
             onClick={() => setGang((g) => !g)}
             aria-pressed={ganged}
-            title="Ganged: moving one cut moves the other to the same picture. Off: each lane moves its own cut."
+            title="Ganged: both cuts play and move together, on the same picture. Off: each on its own; click a picture to choose which one the controls work."
             className={cn('rounded-md border border-border px-2 py-0.5', ganged ? 'bg-accent-muted text-accent' : 'hover:text-text-primary')}
           >
             Gang

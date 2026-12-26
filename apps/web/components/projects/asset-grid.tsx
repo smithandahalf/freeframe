@@ -8,6 +8,7 @@ import { useSWRConfig } from 'swr'
 import { X, Download, MoreHorizontal, Layers, Share2, Trash2, FolderInput, FolderIcon, Check, Minus, ChevronDown } from 'lucide-react'
 import { AssetTypeIcon } from '@/components/shared/file-type-icon'
 import { cn, formatBytes } from '@/lib/utils'
+import { isInDialogOrMenu } from '@/lib/key-target'
 import { Button } from '@/components/ui/button'
 import { Avatar } from '@/components/shared/avatar'
 import { EmptyState } from '@/components/shared/empty-state'
@@ -35,6 +36,7 @@ import { useViewStore } from '@/stores/view-store'
 import { LIST_FIELDS, visibleListFields, type ListField } from '@/lib/list-fields'
 import { reorderProps } from '@/lib/table-columns'
 import { sortAssets } from '@/lib/sort-assets'
+import { folderPathsBelow } from '@/lib/folder-paths'
 import type { AssetStatus, Asset, AssetResponse, DownloadOption, User, Folder, FolderTreeNode } from '@/types'
 import type { Collected } from '@/lib/upload-folder-walk'
 
@@ -611,6 +613,11 @@ export function AssetGrid({
   // Phones and tablets: items aren't draggable there (a long press opens the
   // menu, which has Move to…).
   const coarse = useCoarsePointer()
+  // Flattened, the assets of the folders below come in too: each says which.
+  const folderPaths = React.useMemo(
+    () => (flattenFolders ? folderPathsBelow(folderTree, currentFolderId ?? null) : {}),
+    [flattenFolders, folderTree, currentFolderId],
+  )
 
   /** Add every folder and asset between the anchor and this item, in the
    *  order shown: folders first, then assets. */
@@ -686,7 +693,7 @@ export function AssetGrid({
         target.tagName === 'TEXTAREA' ||
         target.tagName === 'SELECT' ||
         target.isContentEditable ||
-        target.closest('[role="dialog"], [role="menu"]')
+        isInDialogOrMenu(target)
       ) return
       if (isSelectAll) {
         e.preventDefault()
@@ -934,6 +941,7 @@ export function AssetGrid({
                 verdictSummary={asset.verdict_summary}
                 assignee={asset.assignee_id ? assignees[asset.assignee_id] : null}
                 authorName={authorNames[asset.created_by]}
+                folderPath={asset.folder_id ? folderPaths[asset.folder_id] : undefined}
                 thumbnailUrl={thumbnails[asset.id]}
                 fileSize={fileSizes[asset.id] ?? null}
                 selected={selectedAssetIds.has(asset.id)}
@@ -1320,6 +1328,12 @@ export function AssetGrid({
                         onRename={onAssetRenameInline && !shareMode ? (name: string) => onAssetRenameInline(asset, name) : undefined}
                       />
                     </span>
+                    {asset.folder_id && folderPaths[asset.folder_id] && (
+                      <span className="ml-2 flex min-w-0 max-w-[40%] shrink-0 items-center gap-1 text-2xs text-text-tertiary" title={folderPaths[asset.folder_id]}>
+                        <FolderIcon className="h-3 w-3 shrink-0" />
+                        <span className="truncate">{folderPaths[asset.folder_id]}</span>
+                      </span>
+                    )}
                     <UploadStateBadge
                       variant="inline"
                       className="ml-2"
