@@ -273,10 +273,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keybo
   // A frame at this version's own rate: the edge tolerance between lines.
   const fps = useMediaFps()
   const { mark, selected: picked } = usePanelNav({ items: navItems, frame: frameDuration(fps), listRef, onLand })
-  // The rows lit (fork): a run picked on purpose (Select, Shift or ⌘-click,
-  // or the standalone page's Shift+arrows) shows as picked; otherwise one
-  // row, the line picked while the picture is on it or else the line playing,
-  // never both.
+  // Editing a range is independent of the single playback highlight.
   const multi = selectMode || selected.size > 1 || (run && selected.size > 0)
   // A plain click or arrow picks one line only while the playhead is in it.
   // Retire its edit target too, so Delete can never hit a formerly lit line.
@@ -957,8 +954,11 @@ export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keybo
             key={s.i}
             data-seg={s.i}
             data-nav-key={s.i}
-            // Lit edge to edge (the viewer's shared row look), nothing else.
-            {...rowProps(multi ? selected.has(s.i) : s.i === litOne)}
+            {...rowProps(s.i === litOne)}
+            data-batch-selected={multi && selected.has(s.i) ? '' : undefined}
+            style={multi && selected.has(s.i) && s.i !== litOne
+              ? { backgroundColor: 'color-mix(in srgb, var(--accent) 10%, transparent)' }
+              : undefined}
             className={cn(ROW_CLASS, 'group/line relative rounded-md text-text-secondary overflow-hidden')}
             onTouchStart={(e) => onLineTouchStart(s.i, e)}
             onTouchMove={onLineTouchMove}
@@ -1015,9 +1015,9 @@ export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keybo
               </button>
             )}
             <div
-              className={cn('relative z-[1] bg-inherit', dragX?.i !== s.i && 'transition-transform duration-150')}
+              className={cn('relative z-[1]', dragX?.i !== s.i && 'transition-transform duration-150')}
               style={{
-                transform: `translateX(${dragX?.i === s.i ? dragX.dx : swiped === s.i ? -SWIPE_OPEN : 0}px)`,
+                transform: dragX?.i === s.i ? `translateX(${dragX.dx}px)` : swiped === s.i ? `translateX(${-SWIPE_OPEN}px)` : undefined,
                 backgroundColor: swiped === s.i || dragX?.i === s.i ? 'var(--bg-primary)' : undefined,
               }}
               onClickCapture={(e) => {
@@ -1029,6 +1029,8 @@ export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keybo
                 }
               }}
             >
+            {multi && selected.has(s.i) && <Check aria-label="Selected for editing"
+              className="pointer-events-none absolute bottom-2.5 right-2.5 h-3 w-3 text-accent group-hover/line:hidden group-focus-within/line:hidden" />}
             {(s.speaker || (canRequest && speakers.length > 0)) && (
               <div className="px-2 pt-1.5 flex items-center gap-1 text-[11px] font-semibold">
                 {canRequest ? (

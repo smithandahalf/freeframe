@@ -938,3 +938,45 @@ test('Related opens an overlapping cue on the same version from VFX', async ({pa
   await expect(page.locator('[data-collab-row="cue-1M3"]')).toBeInViewport()
   expect(new URL(page.url()).searchParams.get('focusVersion')).toBe('v3')
 })
+
+for (const panel of ['sidebar', 'workspace']) {
+  test('Transcript has one playback fill even with an edit selection in the ' + panel, async ({page}) => {
+    const w = makeWorld()
+    const original = w.transcript
+    w.transcript = id => ({...original(id), segments: [0, 1, 4].map((start,i)=>({
+      speaker:'A', text:'Dialogue ' + i, start, end:start+1,
+    }))})
+    await serveApi(page,w)
+    await page.goto((process.env.WORKSPACE_PREFIX ?? '') + review('?version=v3'))
+    if (panel === 'workspace') await page.locator('button[data-tab="transcript"]').click()
+    else {
+      const toggle = page.getByTitle('Toggle sidebar',{exact:true})
+      if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click()
+      await page.locator('button[aria-pressed]').filter({hasText:/^Transcript$/}).first().click()
+    }
+    const video = page.locator(panel === 'workspace' ? '[data-workspace-slot] [data-stage] video' : '[data-review-media] video')
+    const rows = page.locator('[data-seg]')
+    const lit = page.locator('[data-seg][data-selected]')
+    await expect(rows).toHaveCount(3)
+    await expect.poll(()=>video.evaluate((v:HTMLVideoElement)=>v.readyState)).toBeGreaterThanOrEqual(2)
+    const park = async (time:number) => {
+      await video.evaluate((v:HTMLVideoElement,t)=>{v.pause();v.currentTime=t}, time)
+      await expect.poll(()=>video.evaluate((v:HTMLVideoElement)=>!v.seeking)).toBe(true)
+    }
+    await park(.5)
+    await expect(lit).toHaveAttribute('data-seg','0')
+    await park(1.5)
+    await expect(lit).toHaveAttribute('data-seg','1')
+    expect(await rows.nth(0).locator(':scope > div').first().evaluate(el=>['transparent','rgba(0, 0, 0, 0)'].includes(getComputedStyle(el).backgroundColor))).toBe(true)
+    await rows.nth(0).getByText('Dialogue 0').click({modifiers:['ControlOrMeta']})
+    await rows.nth(1).getByText('Dialogue 1').click({modifiers:['ControlOrMeta']})
+    await expect(page.locator('[data-batch-selected]')).toHaveCount(2)
+    await expect(lit).toHaveCount(1)
+    await park(2.5)
+    await expect(page.locator('[data-gap-position]')).toBeVisible()
+    await expect(lit).toHaveCount(0)
+    await park(4.5)
+    await expect(lit).toHaveAttribute('data-seg','2')
+    await expect(page.locator('[data-batch-selected]')).toHaveCount(2)
+  })
+}
