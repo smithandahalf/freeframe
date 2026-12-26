@@ -39,3 +39,24 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm exec playwright install --with-deps webkit chromium
           pnpm exec playwright test -c playwright.players.config.ts characters-playhead.spec.ts --retries=0
+  nas-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build the NAS web image without the test harness
+        run: |
+          git archive HEAD:apps/web | docker build -f Dockerfile.prod \
+            --build-arg NEXT_PUBLIC_API_URL=/api --build-arg NEXT_PUBLIC_BASE_PATH=/character-lab \
+            -t character-test:local -
+      - name: Verify the isolated login path
+        run: |
+          docker run -d --name character-check --network none -e NEXT_PUBLIC_BASE_PATH=/character-lab character-test:local
+          for _ in $(seq 1 45); do
+            if docker exec character-check wget -q --spider http://127.0.0.1:3000/character-lab/login; then exit 0; fi
+            sleep 1
+          done
+          docker logs character-check
+          exit 1

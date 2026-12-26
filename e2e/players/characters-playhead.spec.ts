@@ -59,3 +59,47 @@ test('Character directory, line audition, encrypted Studio review and protected 
   await expect(page.getByText(/transcript changed/i)).toBeVisible()
   expect(writes).toBe(1)
 })
+
+test('label a silent listener locally and correct one dialogue assignment',async ({page})=>{
+  const w=makeWorld()
+  await serveApi(page,w)
+  const original=w.transcript('v3')
+  const segments=original.segments.slice(0,3)
+  let writes=0
+  await page.route(API+'/assets/'+A+'/versions/v3/transcript**',async route=>{
+    const req=route.request()
+    if(req.method()==='OPTIONS')return route.fallback()
+    if(req.method()==='PATCH'){
+      expect(req.url()).toContain('/segments/1')
+      expect(req.postDataJSON()).toEqual({speaker:'INGRID',expect_count:3,suggestion_revision:'revision-0'})
+      writes++
+      Object.assign(segments[1],{speaker:'INGRID',speaker_manual:true,speaker_confidence:1})
+    }
+    return route.fulfill({headers:{'access-control-allow-origin':APP,'access-control-allow-credentials':'true'},
+      json:{...original,segments,updated_at:'revision-'+writes,speaker_review_guard:true}})
+  })
+  await page.goto((process.env.WORKSPACE_PREFIX??'')+review('/transcript?version=v3'))
+  const button=(name:string)=>page.getByRole('button',{name,exact:true})
+  await button('Characters').click()
+  await button('Groups').click()
+  const packet={schema:1,job:{project:P,asset:A,version:'v3',spans:segments.map(s=>[s.start,s.end])},
+    seconds:10,voiceEnabled:false,voices:[],faces:[{group:0,at:.6},{group:0,at:.9}]}
+  const key=randomBytes(32),iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',key,iv)
+  const buffer=Buffer.concat([iv,cipher.update(JSON.stringify(packet)),cipher.final(),cipher.getAuthTag()])
+  await page.getByLabel('Encrypted character report').setInputFiles({name:'fixture.ffcast',mimeType:'application/octet-stream',buffer})
+  await page.getByLabel('Report unlock code').fill(key.toString('base64'))
+  await button('3 · Unlock in this tab').click()
+  await page.getByLabel('Name Face 01').fill('INGRID')
+  await button('Characters').click()
+  await page.getByRole('button',{name:/^INGRID.*0 lines.*1 on screen/}).click()
+  await expect(button('On screen 1')).toHaveAttribute('aria-pressed','true')
+  expect(writes).toBe(0)
+  await button('← Cast').click()
+  await page.getByRole('button',{name:/^NILS.*1 lines/}).click()
+  await button('Assign').click()
+  await page.getByLabel('Correct speaker').fill('INGRID')
+  page.once('dialog',d=>d.accept())
+  await button('Save').click()
+  await expect(page.getByText('Speaker saved.')).toBeVisible()
+  expect(writes).toBe(1)
+})
