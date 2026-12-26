@@ -20,6 +20,7 @@
  */
 import * as React from 'react'
 import { notFound } from 'next/navigation'
+import Hls from 'hls.js'
 import { NO_MAP, TwinPlayer, type TwinHandle, type TwinSide } from '@/components/editorial/twin-player'
 import { withBasePath } from '@/lib/base-path'
 import { makeLinks, match, type Link } from '@/lib/twin-links'
@@ -566,6 +567,113 @@ function Lab() {
     await wait(1500)
   }
 
+  /** What a player leaves in memory, a part at a time: forty of each, then a
+   *  rest, with the Mac's Activity Monitor read beside it. */
+  const parts = async () => {
+    setThere(false)
+    const src = withBasePath('/lab/cuts/hold24/cut.m3u8')
+    const main = document.querySelector('main')!
+    const at = document.createElement('div')
+    at.style.cssText = 'position:fixed;right:20px;top:120px;width:320px;height:180px'
+    main.appendChild(at)
+    const video = () => {
+      const v = document.createElement('video')
+      v.muted = true
+      v.playsInline = true
+      v.style.cssText = 'width:100%;height:100%'
+      return v
+    }
+    const start = (v: HTMLVideoElement | null, more = {}) => {
+      const h = new Hls({ maxBufferLength: 6, maxMaxBufferLength: 8, backBufferLength: 6, ...more })
+      h.loadSource(src)
+      if (v) h.attachMedia(v)
+      return h
+    }
+    const drawn = async (v: HTMLVideoElement) => {
+      for (let k = 0; k < 100 && v.readyState < 3; k++) await wait(20)
+      await wait(120)
+    }
+    const kept = video()
+    const canvas = async (give: boolean) => {
+      const c = document.createElement('canvas')
+      c.width = 1920
+      c.height = 1080
+      c.style.cssText = 'width:100%'
+      at.appendChild(c)
+      c.getContext('2d')?.drawImage(kept, 0, 0, 1920, 1080)
+      await wait(60)
+      if (give) c.width = c.height = 0
+      c.remove()
+    }
+    const kinds: [string, () => Promise<void>][] = [
+      ['nothing', async () => wait(300)],
+      ['film loaded, no picture', async () => {
+        const h = start(null)
+        await wait(500)
+        h.destroy()
+      }],
+      ['a player', async () => {
+        const v = video()
+        at.appendChild(v)
+        const h = start(v)
+        await drawn(v)
+        h.destroy()
+        v.remove()
+      }],
+      ['a player, no worker', async () => {
+        const v = video()
+        at.appendChild(v)
+        const h = start(v, { enableWorker: false })
+        await drawn(v)
+        h.destroy()
+        v.remove()
+      }],
+      ['a player never in the page', async () => {
+        const v = video()
+        const h = start(v)
+        await drawn(v)
+        h.destroy()
+      }],
+      ['a player that played', async () => {
+        const v = video()
+        at.appendChild(v)
+        const h = start(v)
+        await drawn(v)
+        await v.play().catch(() => {})
+        await wait(500)
+        v.pause()
+        h.destroy()
+        v.remove()
+      }],
+      ['one element for all, new film each time', async () => {
+        at.appendChild(kept)
+        const h = start(kept)
+        await drawn(kept)
+        h.destroy()
+      }],
+      ['a canvas, dropped', async () => canvas(false)],
+      ['a canvas, given back', async () => canvas(true)],
+    ]
+    for (const [name, make] of kinds) {
+      const film = name.startsWith('a canvas') ? start(kept) : null
+      if (film) {
+        at.appendChild(kept)
+        await drawn(kept)
+      }
+      for (let k = 0; k < 40; k++) {
+        setState(`parts: ${name}, ${k + 1} of 40`)
+        await make()
+        await wait(30)
+      }
+      film?.destroy()
+      setState(`parts, after: ${name}`)
+      await wait(12000)
+    }
+    at.remove()
+    setThere(true)
+    await wait(1500)
+  }
+
   /** Everything, at every rate; and at 24 with parts of it left out. */
   const [queue, setQueue] = React.useState<string[]>([])
   const running = React.useRef('')
@@ -573,12 +681,12 @@ function Lab() {
     const job = queue[0]
     if (!job || running.current === job) return
     // "24 passing": the Gang test; "holds 24 quick 2 #1": that, by itself.
-    const parts = job.split(' ')
-    const runs = { holds, cost: () => cost(), cold: () => cost(true), short: shorts, leave: leaving }[parts[0]]
+    const words = job.split(' ')
+    const runs = { holds, cost: () => cost(), cold: () => cost(true), short: shorts, leave: leaving, parts }[words[0]]
     const hold = !!runs
-    const [r, ...without] = hold ? parts.slice(1) : parts
-    const film: Clip = hold ? (parts[2] as Clip) : 'first'
-    const more = hold ? Number(parts[3]) : spares
+    const [r, ...without] = hold ? words.slice(1) : words
+    const film: Clip = hold ? (words[2] as Clip) : 'first'
+    const more = hold ? Number(words[3]) : spares
     if (rate !== r || clip !== film || spares !== more) {
       const t = setTimeout(() => {
         setRate(r)
@@ -627,6 +735,7 @@ function Lab() {
         <button type="button" className={button} onClick={() => setQueue(['cost 24 hd 0', 'cost 24 hd 3', 'leave 24 hd 3'])}>Cost</button>
         <button type="button" className={button} onClick={() => setQueue(['leave 24 hd 0', 'leave 24 hd 3', 'leave 24 hd 0 #2', 'leave 24 hd 3 #2'])}>Leaving</button>
         <button type="button" className={button} onClick={() => setQueue(['cold 24 hd 0', 'cold 24 hd 3', 'cold 24 hd 3 #2', 'cold 24 hd 0 #2'])}>Cold</button>
+        <button type="button" className={button} onClick={() => setQueue(['parts 24 hd 0'])}>Parts</button>
         <button type="button" className={button} onClick={() => setClip((c) => (c === 'quick' ? 'first' : 'quick'))}>Cuts: {clip}</button>
         <button type="button" className={button} onClick={() => setSpares((n) => (n + 1) % 5)}>Further players: {spares}</button>
         <button type="button" className={button} onClick={() => void ganged(true)}>Gang test, by speed</button>
