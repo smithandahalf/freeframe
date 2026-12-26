@@ -1,0 +1,12 @@
+<!doctype html><meta charset=utf-8><style>html,body{margin:0;background:#404040;overflow:hidden}video{display:block;width:768px;height:128px;object-fit:fill}</style><video id=v playsinline></video><script type=module>
+import Hls from './hls.mjs'
+const v=document.getElementById('v'),sleep=ms=>new Promise(r=>setTimeout(r,ms)),say=(k,x='')=>webkit.messageHandlers.lab.postMessage(k+'|'+x)
+const once=e=>Promise.race([new Promise(r=>v.addEventListener(e,r,{once:true})),sleep(15000).then(()=>{throw Error('no '+e)})])
+window.take=async(id,src,o)=>{let hls,err='';try{const ready=once('canplay')
+ if(o.own)v.src=src;else{hls=new Hls({enableWorker:false,startLevel:0});hls.on(Hls.Events.ERROR,(_,d)=>err+=d.details+' ');hls.loadSource(src);hls.attachMedia(v)}
+ await ready;if(hls)hls.loadLevel=0;await sleep(700);say('go',id);await v.play();const until=async t=>{const e=performance.now()+70000;while(!v.ended&&v.currentTime<t&&performance.now()<e)await sleep(5)}
+ for(let k=0;k<(o.n||0)&&!v.ended;k++){await sleep(o.gap||0);const l=(k+1)%2
+  if(o.mode==='next')hls.nextLevel=l;else if(o.mode==='current')hls.currentLevel=l;else if(o.mode==='load')hls.loadLevel=l;else if(o.mode==='seek')v.currentTime=2+(k*7.313)%50;else if(o.mode==='loop'){await until(7);v.currentTime=4}}
+ await until(o.until||9);v.pause();await sleep(400)}catch(e){err+=String(e)}
+ say('done',err);hls?.destroy();v.removeAttribute('src');v.load()}
+say('ready')</script>
