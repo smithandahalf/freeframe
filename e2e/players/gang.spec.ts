@@ -573,26 +573,33 @@ test('taken off the page and put back over and over: every player lets go of its
   if (browserName === 'chromium') expect(end.kept).toBeLessThanOrEqual(5)
 })
 
-test('the further players fetch the film from the addresses the pane already has, whoever signed them', async ({ page, browserName }) => {
-  // As the live server's: each of its processes signs its own addresses.
+test('the film is fetched once for a cut and its further players, whoever signed the addresses', async ({ page, browserName }) => {
+  // As the live server's: each of its processes signs its own addresses, and
+  // the browser keeps nothing (Safari's engine doesn't, of a real film's size).
   let signer = 0
-  await page.route('**/qold24/cut.m3u8*', async (route) => {
-    const by = ++signer
-    const body = await (await route.fetch()).text()
-    await route.fulfill({ contentType: 'application/vnd.apple.mpegurl', body: body.replace(/(seg_\d+\.m4s|init\.mp4)/g, `$1?by=${by}`) })
-  })
-  const asked = new Map<string, string[]>()
-  page.on('request', (r) => {
-    const u = new URL(r.url())
-    if (/qold24\/.*\.(m4s|mp4)$/.test(u.pathname)) asked.set(u.pathname, [...(asked.get(u.pathname) ?? []), u.search])
+  const asked = new Map<string, number>()
+  await page.route('**/qold24/**', async (route) => {
+    const name = new URL(route.request().url()).pathname.split('/').pop()!
+    if (name.endsWith('.m3u8')) {
+      const by = ++signer
+      const body = await (await route.fetch()).text()
+      await route.fulfill({ contentType: 'application/vnd.apple.mpegurl', headers: { 'cache-control': 'no-store' }, body: body.replace(/(seg_\d+\.m4s|init\.mp4)/g, `$1?by=${by}`) })
+      return
+    }
+    asked.set(name, (asked.get(name) ?? 0) + 1)
+    const got = await route.fetch()
+    await route.fulfill({ response: got, headers: { ...got.headers(), 'cache-control': 'no-store' } })
   })
   await open(page, '24', true, '&quick=1&spares=3')
   await page.waitForFunction(() => document.querySelectorAll('video').length === 5 && Array.from(document.querySelectorAll('video')).every((v) => v.readyState >= 3))
   await page.keyboard.press(' ')
-  await page.waitForTimeout(12_000)
+  await page.waitForTimeout(20_000)
   await page.keyboard.press(' ')
-  console.log(`${browserName}: ${signer} playlists; ${asked.size} pieces, asked for ${[...asked.values()].flat().length} times`)
+  await still(page)
+  const times = [...asked].filter(([, n]) => n > 1).map(([name, n]) => `${name} x${n}`)
+  console.log(`${browserName}: ${signer} playlists; ${asked.size} pieces, more than once: ${times.join(', ') || 'none'}`)
   expect(signer).toBe(4)
-  expect([...asked.values()].flat().length).toBeGreaterThan(asked.size)
-  expect([...asked].filter(([, by]) => new Set(by).size > 1)).toEqual([])
+  expect(asked.size).toBeGreaterThan(12)
+  // (Its own player may be a piece ahead of what it was told, coming to rest.)
+  expect(times.length).toBeLessThanOrEqual(2)
 })
