@@ -47,7 +47,11 @@ for (const standalone of [true, false]) {
     await serveApi(page, world)
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.goto((process.env.WORKSPACE_PREFIX ?? '') + review(standalone ? '/transcript?version=v3&review=1' : '?version=v3'))
-    if (!standalone) await page.getByText('Transcript', { exact: true }).first().click()
+    if (!standalone) {
+      const toggle = page.getByTitle('Toggle sidebar', { exact: true })
+      if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click()
+      await page.locator('button[aria-pressed]').filter({hasText:/^Transcript$/}).first().click()
+    }
     const video = page.locator(standalone ? '[data-stage] video' : '[data-review-media] video').first()
     await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThanOrEqual(2)
     const row = page.locator('[data-seg="1"]')
