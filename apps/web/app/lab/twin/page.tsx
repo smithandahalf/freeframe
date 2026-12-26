@@ -605,7 +605,7 @@ function Lab() {
       if (give) c.width = c.height = 0
       c.remove()
     }
-    const kinds: [string, () => Promise<void>][] = [
+    const kinds: [string, () => Promise<unknown>][] = [
       ['nothing', async () => wait(300)],
       ['film loaded, no picture', async () => {
         const h = start(null)
