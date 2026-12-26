@@ -63,7 +63,10 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
     const headings=new Map((sheet?.script_scenes??[]).map(s=>[s.key,s.heading] as const))
     return scenes.map(r=>({start:r.start,end:r.end,scene:(r.script_key&&headings.get(r.script_key))||r.number}))
   },[sheet,scenes])
-  const guesses=React.useMemo<Record<string,string>>(()=>lab?hints(segments,lab.index.lines):{},[segments,lab?.index])
+  const evidence = lab?.index.lines
+  const guesses = React.useMemo<Record<string,string>>(
+    () => evidence ? hints(segments, evidence) : {}, [segments, evidence]
+  )
   const groups=React.useMemo(()=>{
     const result=new Map<string,Appearance[]>()
     for(const a of lab?.index.appearances??[]){
