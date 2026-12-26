@@ -174,6 +174,38 @@ describe('players taking turns', () => {
     expect(Math.abs(w.seen() - w.frame(w.lead) - 8) <= 1).toBe(true)
   })
 
+  it('a page that stutters: no picture runs past the end of its shot', () => {
+    // Every few refreshes one comes some 50 ms late.
+    const real = globalThis.requestAnimationFrame
+    const g = globalThis as { requestAnimationFrame: unknown }
+    let late = 0
+    g.requestAnimationFrame = (cb: FrameRequestCallback) =>
+      real((t) => {
+        const now = performance.now()
+        const slot = Math.floor(now / 170)
+        if (now - slot * 170 < 50) {
+          late++
+          setTimeout(() => cb(performance.now()), 50 - (now - slot * 170))
+        } else cb(t)
+      })
+    try {
+      const w = world(QUICK, { silent: true })
+      vi.advanceTimersByTime(800)
+      w.t.play()
+      vi.advanceTimersByTime(3000)
+      const past: string[] = []
+      for (let k = 0; k < 7000; k++) {
+        vi.advanceTimersByTime(4)
+        const o = w.seen()
+        if (w.still() === null && !QUICK.some((l) => o >= l[2] && o < l[3])) past.push(`${w.frame(w.lead)}: ${o}`)
+      }
+      expect(late > 100).toBe(true)
+      expect(past).toEqual([])
+    } finally {
+      g.requestAnimationFrame = real
+    }
+  })
+
   for (const [ms, from] of [[200, 256], [400, 251]]) {
     it(`the page stands ${ms} ms through an edit: the still that goes up is of the shot just gone`, () => {
       // Refreshes only come while the page isn't held up.

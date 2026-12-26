@@ -207,6 +207,14 @@ const Pane = React.forwardRef<
         showRef.current()
       },
     }))
+    // Its picture is given back as it goes: Safari's engine keeps a canvas's
+    // memory (8 MB at 1080p) until it next clears up, which can be long after.
+    React.useEffect(() => {
+      const c = still.current
+      return () => {
+        if (c) c.width = c.height = 0
+      }
+    }, [])
     // The latest side and listener, for the video's own events.
     const latest = React.useRef({ side, onRec })
     React.useEffect(() => {

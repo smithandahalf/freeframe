@@ -35,9 +35,9 @@ anyone building on them (the persistent player, #405).
 
 `use-video-player.ts` and `play-section.ts`: **not changed here.** They are in the separate playback PRs: #421 (a seek waits for its segment), #423 (`play-section`'s safety timer) and #419 (keeping the quality level).
 
-## Being tried: further players for the cut that follows
+## Further players for the cut that follows
 
-Preview only (`explore/spare-player`), and off wherever `host.decks` isn't given or `spares` is 0: then everything above holds as it stands.
+Off wherever `host.decks` isn't given or `spares` is 0: then everything above holds as it stands.
 
 One player can't be at two places, so at each edit the cut that follows held its last matching picture while it moved: 0.5 to 0.7 s in Safari's engine, and a shot shorter than that wasn't seen at all. `lib/twin-relay.ts` gives that cut three more players of the same film (`spare-video.tsx`), silent and under the pane's own picture.
 
@@ -50,7 +50,7 @@ One player can't be at two places, so at each edit the cut that follows held its
 - Stopped, the pane's own player is put on the frame and shown, and the others stop. Stepping, scrubbing, J/K/L and Independent never use them.
 - A match of a few frames (fewer than 3 at 24, 6 at 59.94) can't be shown as it plays, as a picture has to be drawn before it's put up and covered before its last goes: the last picture stays, and no player is kept from what follows for it. Stopped or stepped to, it's exact.
 - One without sound that's part of a frame out is brought in by its speed while it's hidden. If pictures are out by more than a frame for much of the time all the same, the machine can't keep so many players in step: taking turns is given up until the page is opened again, for the way above.
-- They go with the pane: off the page, every one lets go of its film (`gang.spec.ts`, taken off and put back over and over).
+- They go with the pane: off the page, every one lets go of its film (`gang.spec.ts`, taken off and put back over and over). The panes' stills, theirs or not, are given back at once too (the canvas is made 0 by 0): Safari's engine otherwise kept some 8 MB each at 1080p long after, and grew with every visit.
 - They are only made in Safari's engine (the Mac app, Safari). In Chrome one player gets to the next shot in a tenth of a second; three more were hardly better, and worse on a slow machine. `spares` says otherwise, for the tests.
 - They are only made for the pane that is silent in Gang, and kept while it's Independent, so that they're there as it's ganged again. Where the silent cut leads (a removed shot picked in it), the old way is used.
 - `Pane`'s handle has `decks()` and `front(i)`; the pane's `video()` is always its own player, `data-spare` marks the others. **Anything that takes "the" `<video>` of a pane must not take one of those** (`video:not([data-spare])`).
