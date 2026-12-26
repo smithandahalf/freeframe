@@ -509,7 +509,8 @@ function Lab() {
   }
   /** Another tool and back, over and over: does every player let go? */
   const leaving = async () => {
-    const made: MediaSource[] = []
+    // Not held on to: that would keep the memory being looked at.
+    const made: WeakRef<MediaSource>[] = []
     const w = window as unknown as Record<string, typeof MediaSource | undefined>
     const was: Record<string, typeof MediaSource> = {}
     for (const name of ['MediaSource', 'ManagedMediaSource']) {
@@ -519,14 +520,14 @@ function Lab() {
       w[name] = class extends Base {
         constructor() {
           super()
-          made.push(this)
+          made.push(new WeakRef(this))
         }
       }
     }
     let worst = 0
     let going = 0
     for (let k = 0; k < 30; k++) {
-      setState(`leaving and coming back, ${k + 1} of 30`)
+      setState(`leaving and coming back, ${spares} further, ${k + 1} of 30`)
       setThere(true)
       await wait(k % 3 === 2 ? 80 : 1500)
       const v = [...document.querySelectorAll<HTMLVideoElement>('main video')]
@@ -536,12 +537,12 @@ function Lab() {
       }
       setThere(false)
       await wait(150)
-      worst = Math.max(worst, made.filter((x) => x.readyState !== 'closed').length)
+      worst = Math.max(worst, made.filter((x) => (x.deref()?.readyState ?? 'closed') !== 'closed').length)
       going = Math.max(going, v.filter((x) => !x.paused || x.getAttribute('src')).length)
     }
     Object.assign(window, was)
     say(`left and come back 30 times, ${spares} further: ${made.length} players made; most still open after leaving: ${worst}; still playing or holding film: ${going}`)
-    setState('left: nothing open')
+    setState(`left, ${spares} further: nothing open`)
     await wait(20000)
     setThere(true)
     await wait(1500)
@@ -606,6 +607,7 @@ function Lab() {
         <button type="button" className={button} onClick={() => setQueue(['24', '23976', '5994'].flatMap((r) => (['quick', 'first'] as const).flatMap((f) => [3, 0, 4].map((n) => `holds ${r} ${f} ${n}`))))}>Holds</button>
         <button type="button" className={button} onClick={() => setQueue(['24', '23976', '5994'].map((r) => `short ${r} tiny 3`))}>Short shots</button>
         <button type="button" className={button} onClick={() => setQueue(['cost 24 hd 0', 'cost 24 hd 3', 'leave 24 hd 3'])}>Cost</button>
+        <button type="button" className={button} onClick={() => setQueue(['leave 24 hd 0', 'leave 24 hd 3', 'leave 24 hd 0 #2', 'leave 24 hd 3 #2'])}>Leaving</button>
         <button type="button" className={button} onClick={() => setClip((c) => (c === 'quick' ? 'first' : 'quick'))}>Cuts: {clip}</button>
         <button type="button" className={button} onClick={() => setSpares((n) => (n + 1) % 5)}>Further players: {spares}</button>
         <button type="button" className={button} onClick={() => void ganged(true)}>Gang test, by speed</button>
