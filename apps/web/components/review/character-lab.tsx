@@ -3,6 +3,9 @@
 import { useSceneIdentity } from '@/hooks/use-scene-identity'
 import { SceneEvidence } from '@/components/editorial/scene-evidence'
 import * as React from 'react'
+import { projectCast, type CastLink } from '@/lib/character-archive'
+import { castEvidence, type Candidate } from '@/lib/cast-evidence'
+import type { Audition } from './cast-samples'
 import { CharacterDirectory } from './character-directory'
 import * as Menu from '@radix-ui/react-dropdown-menu'
 import { menuContentClass, menuItemClass } from '@/components/shared/item-menu'
@@ -28,8 +31,8 @@ import type { SheetRow } from '@/components/editorial/continuity-sheet'
 const control='inline-flex min-h-7 shrink-0 items-center rounded border border-border px-2 text-xs text-text-secondary hover:bg-bg-hover disabled:opacity-50'
 const field='h-8 min-w-0 rounded border border-border bg-bg-primary px-2 text-xs text-text-primary'
 type SceneSheet={proposed_at?:string|null;version_id:string|null;rows:SheetRow[];script_scenes?:{key:string;heading:string;number?:string}[]|null}
-type Props={initialView?: "Characters" | "Screenplay";revision:string;canSave:boolean;audition:(start:number,end:number)=>void;project:string;asset:string;version:string;segments:TranscriptSegment[]; close:()=>void;
-  approve:(i:number,name:string)=>Promise<string|false>}
+type Props={initialView?: "Characters" | "Screenplay";revision:string;canSave:boolean;audition:Audition;project:string;asset:string;version:string;segments:TranscriptSegment[]; close:()=>void;
+  approve:(i:number,name:string,expected?:string)=>Promise<string|false>}
 
 function exportJob(job:Job) {
   const a=document.createElement('a')
@@ -61,7 +64,7 @@ function groupTitle(id:string){
 }
 
 export function CharacterLab({initialView="Characters",project,asset,version,segments,close,approve,audition,revision,canSave}:Props){
-  const [mode,setMode]=React.useState<'Characters'|'Groups'|'Dialogue'|'Screenplay'>(initialView)
+  const [mode,setMode]=React.useState<'Characters'|'Review'|'Groups'|'Dialogue'|'Screenplay'>(initialView)
   const [advanced,setAdvanced]=React.useState<'references'|'manual'|null>(null)
   const dialogueFile=React.useRef<HTMLInputElement>(null)
   const [error,setError]=React.useState('')
@@ -121,13 +124,42 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
     }
     return [...result.entries()].sort((a,b)=>b[1].length-a[1].length)
   },[lab?.index])
+  const castKey=user&&typeof indexedDB!=='undefined'?['local-project-cast',user,project] as const:null
+  const {data:stored,mutate:updateCast,error:castError}=useSWR(castKey,([,owner,p])=>projectCast(owner,p))
+  const links=React.useMemo(()=>stored?.filter(l=>l.name),[stored])
+  const candidates=React.useMemo(()=>lab?castEvidence(lab,groups,segments,links??[]):[],[lab,groups,segments,links])
+  const manualOnly=React.useMemo(()=>new Set(candidates.filter(c=>c.manual).map(c=>c.id)),[candidates])
+  const protectedGroups=React.useMemo(()=>{
+    const ids=new Set(links?.map(l=>l.kind+l.id))
+    return new Set(candidates.filter(c=>c.ref&&ids.has(c.ref.kind+c.ref.id)).map(c=>c.id))
+  },[candidates,links])
+  const projectNames=React.useMemo(()=>[
+    ...(links??[]).map(l=>l.name),
+    ...(map?.status==='ready'?map.scenes.flatMap(s=>s.status==='in_cut'||s.status==='partial'?s.characters??[]:[]):[])
+  ],[links,map])
+  async function link(item:Candidate,name:string){
+    if(!user||!lab||busy)return
+    const ref=item.ref
+    nameGroup(item.id,name)
+    setMessage(name?'Linked to '+name+' for this cut. No transcript changes.':'Unlinked from this cut.')
+    if(!ref)return
+    setBusy(true)
+    try{
+      const existing=await projectCast(user,project)
+      const next=existing.filter(l=>l.id!==ref.id||l.kind!==ref.kind)
+      if(name||next.length!==existing.length)next.push({kind:ref.kind,id:ref.id,name})
+      await updateCast(await projectCast(user,project,next),{revalidate:false})
+      setMessage(name?'Linked to '+name+' for this project on this device. No transcript changes.':'Match removed from this project.')
+    }catch{setError('Could not update project matches on this device.')}
+    finally{setBusy(false)}
+  }
   const query=filter.trim().toLowerCase()
   const matches=groups.filter(([id])=>[groupTitle(id),lab?.labels[id],guesses[id]].some(s=>s?.toLowerCase().includes(query)))
   const turns=groups.find(([id])=>id===group)?.[1]??[]
-  const proposals=React.useMemo(()=>mode==='Dialogue'?segments.map((s,i)=>({i,s,...(lab
+  const proposals=React.useMemo(()=>(mode==='Dialogue'||mode==='Review')?segments.map((s,i)=>({i,s,...(lab
     ? suggest(s,lab.index.lines[i],lab.labels,lab.script)
     : {name:'',why:'',confidence:'',review:false,evidence:[]})})):[],[mode,segments,lab])
-  const results=proposals.filter(p=>[p.name,p.why,p.confidence,...p.evidence,p.s.text,p.s.speaker].some(s=>s?.toLowerCase().includes(query)))
+  const results=proposals.filter(p=>mode!=='Review'||(!confirmed(p.s)&&(p.review||p.name&&p.name!==p.s.speaker))).filter(p=>[p.name,p.why,p.confidence,...p.evidence,p.s.text,p.s.speaker].some(s=>s?.toLowerCase().includes(query)))
   const lines=React.useMemo(()=>{
     const text=segments.map((s,i)=>({start:s.start,i,scene:null as SheetRow|null}))
     return [...text,...scenes.map(scene=>({start:scene.start,i:-1,scene}))].sort((a,b)=>a.start-b.start || a.i-b.i)
@@ -215,7 +247,7 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
       .finally(()=>{if(active)setLoaded(archiveId)})
     return ()=>{active=false}
   },[archiveId,project,asset,version])
-  const restoring=typeof indexedDB!=='undefined' && loaded!==archiveId
+  const restoring=typeof indexedDB!=='undefined' && (loaded!==archiveId||!!castKey&&!links&&!castError)
   function nameGroup(id:string,name:string){
     if(!lab)return
     const labels={...lab.labels,[id]:name}
@@ -228,7 +260,7 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
     }
   }
   async function removeReport(){
-    if(!window.confirm('Delete this cut’s saved analysis and group names from this device? Saved transcript edits will remain.'))return
+    if(!window.confirm('Delete this cut’s analysis from this device? Project matches and transcript edits will remain.'))return
     try{
       await forgetReport(archiveId)
       replaceLab(null);setGroup('');setOffset(0);setAdvanced(null);setMode('Characters');setFilter('');setMessage('');setError('')
@@ -265,6 +297,8 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
         })
       },{
         resume,
+        forget:stored?.filter(l=>!l.name).map(({kind,id})=>({kind,id})),
+        confirmations:links?.map(({kind,id}:CastLink)=>({kind,id})),
         accepted:async handle=>{
           try{await rememberScan(archiveId,handle)}
           catch{throw Error('Could not save this scan on the device. Check available storage and whether the cut is already being analyzed.')}
@@ -279,8 +313,8 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
       })
       if(controller.signal.aborted || useAuthStore.getState().user?.id!==user)return
       replaceLab({job,archive,index:indexReport(report),labels:{},audio:report.voiceEnabled})
-      setMode(previous=>previous==='Characters'||previous==='Groups'?'Groups':previous)
-      setMessage('Analysis complete. Review the results in Groups. No speakers were changed.')
+      setMode(previous=>previous==='Groups'?'Characters':previous)
+      setMessage('Analysis complete. No speakers were changed.')
     }catch(e){
       if(!controller.signal.aborted){
         setRetry(true)
@@ -305,7 +339,7 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
       const archive=await archiveReport(archiveId,report)
       if(ticket!==pending.current || useAuthStore.getState().user?.id!==user)return
       replaceLab({job,archive,index:indexReport(report),labels:{},audio:report.voiceEnabled})
-      setGroup('');setOffset(0);setFilter('');setAdvanced(null);setMode('Groups')
+      setGroup('');setOffset(0);setFilter('');setAdvanced(null);setMode('Characters')
     }catch(e){setError(e instanceof Error?e.message:'Unable to open report.')}
     finally{if(password.current)password.current.value='';setBusy(false)}
   }
@@ -340,11 +374,36 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
   }
   const editLine=(i:number)=>setCorrection({kind:'line',index:i,line:segments[i],count:segments.length,revision})
   const inputId=React.useId()
-  const count=mode==='Dialogue'?results.length:group?turns.length:matches.length
+  const reviewing=mode==='Review'
+  const pageStart=reviewing?Math.min(offset,Math.max(0,Math.floor((results.length-1)/40)*40)):offset
+  const page=results.slice(pageStart,pageStart+40)
+  const strong=page.filter(p=>{
+    const line=lab?.index.lines[p.i]
+    return line&&p.confidence==='high'&&!p.s.speaker&&!p.review&&p.name&&p.name.length<=80&&
+      ![...line.voices,...line.moving].some(id=>manualOnly.has(id))
+  })
+  async function savePage(){
+    if(!canSave||busy||!revision||!strong.length)return
+    const summary=[...new Set(strong.map(p=>p.name))].map(n=>n+' ('+strong.filter(p=>p.name===n).length+')').join(', ')
+    if(!window.confirm('Assign '+strong.length+' high-confidence lines on this page in the real project? '+summary))return
+    setBusy(true);setError('');setMessage('')
+    let expected=revision, count=0
+    try{
+      for(const p of strong){
+        if(useAuthStore.getState().user?.id!==user)throw Error()
+        const next=await approve(p.i,p.name,expected)
+        if(!next)throw Error()
+        expected=next
+        count++
+      }
+    }catch{setError('Stopped saving. Check the current transcript before retrying.')}
+    finally{setMessage('Confirmed '+count+' of '+strong.length+' speaker assignments.');setBusy(false)}
+  }
+  const count=mode==='Dialogue'||reviewing?results.length:group?turns.length:matches.length
   return <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden p-2 text-xs text-text-secondary">
     <div className="flex flex-wrap items-center gap-1">
       <button className={control} onClick={close}>← Transcript</button>
-      {(['Characters','Groups','Dialogue','Screenplay'] as const).map(m=><button key={m} aria-pressed={!advanced&&mode===m}
+      {(['Characters','Review','Dialogue','Screenplay'] as const).map(m=><button key={m} aria-pressed={!advanced&&mode===m}
         className={control+' aria-pressed:bg-accent-muted aria-pressed:text-text-primary'}
         onClick={()=>{manual.current=0;setAdvanced(null);setMode(m);setGroup('');setOffset(0);setFilter('')}}>{m}</button>)}
       <Menu.Root>
@@ -353,6 +412,11 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
         </Menu.Trigger>
         <Menu.Portal>
           <Menu.Content align="end" sideOffset={6} collisionPadding={8} className={menuContentClass}>
+            {lab&&<Menu.Item className={menuItemClass} onSelect={()=>{setAdvanced(null);setMode('Groups');setGroup('');setOffset(0);setFilter('')}}>Detection groups</Menu.Item>}
+            {!!links?.length&&user&&<Menu.Item className={menuItemClass} onSelect={()=>{
+              if(window.confirm('Forget project matches here and request removal on the Mac during the next scan? Existing cut labels will remain.'))
+                void updateCast(projectCast(user,project,(stored??[]).map(l=>({...l,name:''}))),{revalidate:false}).catch(()=>setError('Could not remove project matches.'))
+            }}>Forget project matches</Menu.Item>}
             <Menu.Item className={menuItemClass} onSelect={()=>{setError('');setAdvanced('references')}}>Match saved references</Menu.Item>
             {!saved && !ticket && !restoring && <Menu.Item className={menuItemClass} onSelect={()=>{setError('');setAdvanced('manual')}}>Manual scan and import</Menu.Item>}
             {lab && <Menu.Item className={menuItemClass} onSelect={()=>{
@@ -374,6 +438,7 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
     {useMap && scenes.length > 0 && <p>Scene headings from Script Map · AI estimates</p>}
     {error&&<p role="alert" className="text-red-400">{error}</p>}
     {message&&<p role="status">{message}</p>}
+    {castError&&<p>Project matches unavailable on this device.</p>}
     {saved?.archive&&lab&&mode!=='Screenplay'&&<p className="text-text-tertiary">{writing?'Saving names…':'Saved on this device · '+new Date(saved.archive.savedAt).toLocaleString()}</p>}
     {saved&&!lab&&<p>The transcript changed. Delete the saved analysis in Advanced before scanning again.</p>}
     {process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview' && !saved && !advanced && (mode==='Characters'||progress||ticket) &&
@@ -408,7 +473,7 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
       <p>The report and group names are saved on this device for this cut. Only speakers you explicitly save change the project.</p>
     </div>:mode==='Characters'?<CharacterDirectory tc={tc} segments={segments} scenes={scenes} lab={lab} active={active}
       busy={busy} correct={editLine} save={save} canSave={canSave} audition={audition}
-      groups={()=>{setMode('Groups');setGroup('');setOffset(0);setFilter('')}} />:mode==='Screenplay'?<>
+      candidates={candidates} projectNames={projectNames} link={link} />:mode==='Screenplay'?<>
       <div className="flex flex-wrap items-center gap-3">
         <label><input type="checkbox" checked={actions} onChange={e=>setActions(e.target.checked)}/> Scene descriptions</label>
         <label title="Word positions are estimated from each line’s start and end times."><input type="checkbox" checked={words} onChange={e=>setWords(e.target.checked)}/> Words (estimated)</label>
@@ -452,25 +517,29 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
     </div>:<>
       <div className="flex flex-wrap items-center gap-2">
         {group?<button className={control} onClick={()=>{setGroup('');setOffset(0)}}>← All groups</button>:
-          <input type="search" aria-label="Search characters" className={field+' flex-1'} value={filter} placeholder={mode==='Dialogue'?'Search words, character or evidence':'Find a face, voice or character'} onChange={e=>{setFilter(e.target.value);setOffset(0)}}/>}
-        <span>{count?offset+1:0}–{Math.min(count,offset+40)} of {count}</span>
-        <button className={control} disabled={!offset} onClick={()=>setOffset(v=>Math.max(0,v-40))}>Previous</button>
-        <button className={control} disabled={offset+40>=count} onClick={()=>setOffset(v=>v+40)}>Next</button>
+          <input type="search" aria-label="Search characters" className={field+' flex-1'} value={filter} placeholder={mode==='Dialogue'||reviewing?'Search words, character or evidence':'Find a face, voice or character'} onChange={e=>{setFilter(e.target.value);setOffset(0)}}/>}
+        <span>{count?pageStart+1:0}–{Math.min(count,pageStart+40)} of {count}</span>
+        <button className={control} disabled={!pageStart} onClick={()=>setOffset(Math.max(0,pageStart-40))}>Previous</button>
+        <button className={control} disabled={pageStart+40>=count} onClick={()=>setOffset(pageStart+40)}>Next</button>
       </div>
-      {mode==='Groups'&&lab&&!group&&<p>{lab.audio?'Voice and picture':'Picture only'} · Check samples before naming a group. Give multiple groups the same name to combine them. Clear a name to ignore it.</p>}
-      {mode==='Dialogue'&&lab&&<p>Speaker suggestions use named groups{lab.script?' and your imported script':''}. Review each line before saving.</p>}
+      {mode==='Groups'&&lab&&!group&&<p>{lab.audio?'Voice and picture':'Picture only'} · Names here apply only to this cut. Change project links in Characters.</p>}
+      {reviewing&&<div className="flex flex-wrap items-center gap-2">
+        <p>{!lab?'Analyze this cut in Characters to check speaker suggestions.':'Check uncertain lines individually with Edit. Only strong matches on blank lines qualify for approval.'}</p>
+        {!!strong.length&&(canSave?<button className={control} disabled={busy||!revision} onClick={()=>void savePage()}>Approve {strong.length} strong matches on this page</button>:<p>Bulk approval requires an updated server. Use Edit for individual lines.</p>)}
+      </div>}
+      {mode==='Dialogue'&&lab&&<p>Speaker suggestions use linked faces and voices{lab.script?' and your imported script':''}. Review each line before saving.</p>}
       <datalist id={inputId}>{[...new Set([...segments.map(s=>s.speaker),...Object.values(lab?.labels??{})])].filter(Boolean).map(n=><option key={n??''} value={n??''}/>)}</datalist>
       <div key={mode+group+offset} className="min-h-0 flex-1 overflow-y-auto">
         {mode==='Groups'&&lab&&!group&&matches.slice(offset,offset+40).map(([id,samples])=>
           <div key={id} className="flex flex-wrap items-center gap-2 border-b border-border py-2">
             <button className={control} onClick={()=>{setGroup(id);setOffset(0);seek(samples[0].start,true)}}>{groupTitle(id)} · {samples.length} ↗</button>
-            <input className={field+' flex-1'} list={inputId} maxLength={80} aria-label={'Name '+groupTitle(id)} placeholder={guesses[id]?'Suggested · '+guesses[id]:'Character name'}
+            <input disabled={protectedGroups.has(id)} title="Change project links in Characters" className={field+' flex-1'} list={inputId} maxLength={80} aria-label={'Name '+groupTitle(id)} placeholder={guesses[id]?'Suggested · '+guesses[id]:'Character name'}
               value={lab.labels[id]??''} onChange={e=>nameGroup(id,e.target.value)} />
             {guesses[id]&&!lab.labels[id]&&<button className={control} onClick={()=>nameGroup(id,guesses[id])}>Use {guesses[id]}</button>}
           </div>)}
         {group&&turns.slice(offset,offset+40).map((a,i)=><button key={i} className="block w-full rounded p-2 text-left hover:bg-bg-hover"
           onClick={()=>seek(a.start,true)} onDoubleClick={()=>seek(a.start,false,true)}>{groupTitle(a.id)} · {tc(a.start)} – {tc(a.end)}</button>)}
-        {mode==='Dialogue'&&results.slice(offset,offset+40).map(({i,s,name,why,confidence,review,evidence})=>
+        {(mode==='Dialogue'||reviewing)&&page.map(({i,s,name,why,confidence,review,evidence})=>
           <div key={i} className={'flex items-center gap-2 rounded p-2 '+(active===i?'bg-accent-muted':'')}>
             <button className="flex-1 text-left" onClick={()=>seek(s.start,true)} onDoubleClick={()=>seek(s.start,false,true)}>
               <span className="text-text-tertiary">{tc(s.start)} · {s.speaker||'Unknown'}{lab && ' · '+confidence+' · '+why}</span>

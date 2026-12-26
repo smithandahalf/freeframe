@@ -3,7 +3,14 @@ import type { TranscriptSegment } from './transcripts'
 export type Job = {project:string; asset:string; version:string; spans:number[][]}
 type Face = {group:number; at:number; mouth?:number}
 type Voice = {group:number; start:number; end:number}
-export type Report = {schema:1; job:Job; seconds:number; voiceEnabled:boolean; faces:Face[]; voices:Voice[]}
+type Detection = {kind:'face'|'voice';group:number}
+type Extras = {
+  portraits?:{group:number;at:number;jpeg:string}[]
+  references?:(Detection & {id:string})[]
+  related?:(Detection & {other:number;score:number})[]
+  matches?:(Detection & {reference:string;score:number})[]
+}
+export type Report = Extras & {schema:1; job:Job; seconds:number; voiceEnabled:boolean; faces:Face[]; voices:Voice[]}
 export type Labels = Record<string,string>
 export type Appearance = {id:string; start:number; end:number; speaking:boolean}
 
@@ -17,6 +24,16 @@ export function validate(r:Report, job:Job) {
     !Array.isArray(r.faces) || !Array.isArray(r.voices) || r.faces.length>350000 || r.voices.length>100000 ||
     !r.faces.every(f=>time(f.at)&&group(f.group)&&(f.mouth==null||Number.isFinite(f.mouth))) ||
     !r.voices.every(v=>group(v.group)&&time(v.start)&&time(v.end)&&v.end>v.start)) throw Error('Invalid character report.')
+  const token=(id:string)=>typeof id==='string' && /^[0-9a-f]{32}$/.test(id)
+  const detection=(d:Detection)=>group(d.group)&&(d.kind==='face'||d.kind==='voice')
+  for(const list of [r.portraits,r.references,r.related,r.matches]){
+    if(list!==undefined && (!Array.isArray(list)||list.length>100000))throw Error('Invalid character evidence.')
+  }
+  if(r.references?.some(d=>!detection(d)||!token(d.id)) ||
+    r.matches?.some(d=>!detection(d)||!token(d.reference)||!Number.isFinite(d.score)) ||
+    r.related?.some(d=>!detection(d)||!group(d.other)||!Number.isFinite(d.score)) ||
+    r.portraits?.some(d=>!group(d.group)||!time(d.at)||typeof d.jpeg!=='string'||d.jpeg.length>131072||!/^\/9j\/[A-Za-z0-9+/]*={0,2}$/.test(d.jpeg)))
+    throw Error('Invalid character evidence.')
   return r
 }
 
@@ -85,7 +102,8 @@ export function indexReport(r:Report) {
   }
   let last=-1
   const ends=appearances.map(a=>(last=Math.max(last,a.end)))
-  return {appearances,lines,ends}
+  const extras:Extras={portraits:r.portraits,references:r.references,related:r.related,matches:r.matches}
+  return {appearances,lines,ends,extras}
 }
 
 export type Evidence = ReturnType<typeof indexReport>['lines'][number]

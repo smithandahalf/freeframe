@@ -90,7 +90,6 @@ test('label a silent listener locally and correct one dialogue assignment',async
   const button=(name:string)=>page.getByRole('button',{name,exact:true})
   await expect(button('Characters')).toBeVisible({timeout:12000})
   await button('Characters').click()
-  await button('Groups').click()
   const packet={schema:1,job:{project:P,asset:A,version:'v3',spans:segments.map(s=>[s.start,s.end])},
     seconds:10,voiceEnabled:false,voices:[],faces:[{group:0,at:.6},{group:0,at:.9}]}
   const key=randomBytes(32),iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',key,iv)
@@ -100,6 +99,8 @@ test('label a silent listener locally and correct one dialogue assignment',async
   await page.getByLabel('Encrypted character report').setInputFiles({name:'fixture.ffcast',mimeType:'application/octet-stream',buffer})
   await page.getByLabel('Report unlock code').fill(key.toString('base64'))
   await button('Open report').click()
+  await button('Advanced').click()
+  await page.getByRole('menuitem',{name:'Detection groups'}).click()
   await page.getByLabel('Name Face 01').fill('INGRID')
   await expect(button('Characters')).toBeVisible({timeout:12000})
   await button('Characters').click()

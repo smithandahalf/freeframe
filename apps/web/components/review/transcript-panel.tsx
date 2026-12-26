@@ -651,11 +651,11 @@ export function TranscriptPanel({ audition, assetId, versionId, canRequest, tool
       <CharacterLab initialView={labOpen} audition={audition} key={key} revision={data?.updated_at ?? ''}
         canSave={data?.speaker_review_guard === true} project={projectId} asset={assetId} version={versionId} segments={segments}
         close={() => setLabOpen(null)}
-        approve={async (i, name) => {
+        approve={async (i, name, expected = data?.updated_at) => {
           const fresh = await api.get<Transcript>(key)
           const before = segments[i]
           const row = fresh.segments[i]
-          if (!fresh.speaker_review_guard || fresh.updated_at !== data?.updated_at ||
+          if (!fresh.speaker_review_guard || fresh.updated_at !== expected ||
               fresh.status !== 'ready' || !row || fresh.segments.length !== segments.length ||
               row.start !== before.start || row.end !== before.end || row.text !== before.text ||
               row.speaker !== before.speaker || row.speaker_confidence !== before.speaker_confidence ||

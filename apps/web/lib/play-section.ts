@@ -54,6 +54,7 @@ export function playSection(
   a: number,
   b: number,
   fps: number,
+  sequence?: {signal:AbortSignal; done:(complete:boolean)=>void},
 ): void {
   stop?.()
   const f = 1 / (fps > 0 ? fps : 24)
@@ -79,7 +80,12 @@ export function playSection(
   const webkit = isWebKitOnly()
   let stopTimer: ReturnType<typeof setTimeout> | undefined
   let pace: ReturnType<typeof watchPace> | null = null
+  let finished = false
+  const cancel = () => { end(); v.pause() }
   const end = () => {
+    if (ended) return
+    sequence?.signal.removeEventListener('abort', cancel)
+    if (!finished) sequence?.done(false)
     pace?.stop()
     pace = null
     ended = true
@@ -91,6 +97,7 @@ export function playSection(
     v.removeEventListener('pause', onPause)
     if (stop === end) stop = null
   }
+  sequence?.signal.addEventListener("abort", cancel, {once:true})
   stop = end
 
   // Frame indexes from the section's start. A time (the element's, aimed at
@@ -110,7 +117,19 @@ export function playSection(
   // same moment as the pause completed without redrawing the picture.
   const finish = (onLast: boolean) => {
     if (webkit) noteEnd(v, v.currentTime >= lastStart ? 'ride' : 'early', lastStart, f, pace?.gap() ?? 0)
+    finished = true
     end()
+    if (sequence) {
+      const next = () => {
+        if (!sequence.signal.aborted) sequence.done(!stop && v.paused)
+      }
+      if (v.paused) queueMicrotask(next)
+      else {
+        v.addEventListener('pause', next, {once:true,signal:sequence.signal})
+        v.pause()
+      }
+      return
+    }
     const settle = () => {
       if (Math.abs(v.currentTime - rest) > 1e-6) v.currentTime = rest
     }

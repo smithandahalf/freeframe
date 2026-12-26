@@ -13,7 +13,7 @@ export function auditionRange(start:number, end:number, fps:number) {
 
 // Exact names only. Never merge two cast members by approximate spelling.
 // Empty name is the unassigned dialogue bucket, not a character.
-export function directory(lines:TranscriptSegment[], scenes:Scene[], appearances:Appearance[], labels:Labels) {
+export function directory(lines:TranscriptSegment[], scenes:Scene[], appearances:Appearance[], labels:Labels, names:string[] = []) {
   const all = new Map<string,Profile>()
   function person(raw:string) {
     const name = raw.trim()
@@ -24,6 +24,7 @@ export function directory(lines:TranscriptSegment[], scenes:Scene[], appearances
     }
     return p
   }
+  for(const n of names)if(n.trim())person(n)
   lines.forEach((s,line) => {
     person(s.speaker || '').dialogue.push({
       start:s.start, end:s.end, text:s.text, line,

@@ -61,12 +61,12 @@ export default function TranscriptPage({ params }: { params: Promise<{ id: strin
 
   const fps = usePictureRate(assetId, versionId, null)
   const tc = React.useCallback((t: number) => formatTimecode(t, fps), [fps])
-  const audition = React.useCallback((start: number, end: number) => {
+  const audition = React.useCallback((start: number, end: number, sequence?: {signal:AbortSignal;done:(ok:boolean)=>void}) => {
     const handle = player.current
     const video = handle?.video()
-    if (!video || !handle) return
+    if (!video || !handle) return sequence?.done(false)
     const [a, b] = auditionRange(start, end, fps)
-    playSection(video, t => handle.seek(t), a, b, fps)
+    playSection(video, t => handle.seek(t), a, b, fps, sequence)
   }, [fps])
 
   // The transcript panel talks to the review store, as it does in the

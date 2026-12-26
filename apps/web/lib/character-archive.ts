@@ -83,3 +83,19 @@ export async function forgetReport(id:string){
     return store.delete(id)
   },true)
 }
+
+export type CastLink = {kind:'face'|'voice'; id:string; name:string}
+export async function projectCast(user:string,project:string,links?:CastLink[]):Promise<CastLink[]> {
+  const id='cast:'+JSON.stringify([user,project])
+  if(links){
+    if(!links.length)await access(store=>store.delete(id),true)
+    else {
+      const key=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt'])
+      const report=await seal(key,id,links)
+      await access(store=>store.put({key,report},id),true)
+    }
+    return links
+  }
+  const entry:Archive|undefined=await access(store=>store.get(id))
+  return entry?read(entry.key,id,entry.report):[]
+}

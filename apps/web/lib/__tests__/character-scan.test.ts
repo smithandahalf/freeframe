@@ -34,6 +34,7 @@ it.each([true,false])('round trips only the open version, rejecting stale result
     .mockResolvedValueOnce({...transcript,updated_at:changed?'later':'now'})
   const connection=await pair(Buffer.alloc(32,1).toString('base64'))
   const {channel,key}=connection
+  const confirmations=[{kind:'voice' as const,id:'a'.repeat(32)}]
   let last=''
   const claimed=vi.fn()
   let download=''
@@ -63,7 +64,7 @@ it.each([true,false])('round trips only the open version, rejecting stale result
       const bytes=new Uint8Array(await claim.arrayBuffer())
       const request=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.slice(0,12),
         additionalData:Buffer.from('request:'+id)},key,bytes.slice(12))
-      expect(JSON.parse(Buffer.from(request).toString())).toEqual({job,url:media.url})
+      expect(JSON.parse(Buffer.from(request).toString())).toEqual({job,url:media.url,confirmations:changed?undefined:confirmations})
       await relay('analyzing',channel,id)
       const code=crypto.getRandomValues(new Uint8Array(32))
       const inner=await crypto.subtle.importKey('raw',code,'AES-GCM',false,['encrypt'])
@@ -76,7 +77,7 @@ it.each([true,false])('round trips only the open version, rejecting stale result
     }
     return response
   })
-  const scan=analyze(job,'now',connection,new AbortController().signal,()=>{},claimed)
+  const scan=analyze(job,'now',connection,new AbortController().signal,()=>{},claimed,changed?undefined:{confirmations,accepted:vi.fn(),finished:vi.fn(),expired:vi.fn()})
   if(changed)await expect(scan).rejects.toThrow('transcript changed')
   else await expect(scan).resolves.toMatchObject({job})
   expect(download).toMatch('/assets/'+job.asset+'/stream?download=true&version_id='+job.version)

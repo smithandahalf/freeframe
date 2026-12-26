@@ -28,6 +28,8 @@ export function stageProgress(state:string,headers:Headers,started:number):Progr
   return {message,percent,started}
 }
 type Background = {
+  forget?:{kind:'face'|'voice';id:string}[]
+  confirmations?:{kind:'face'|'voice';id:string}[]
   resume?:Ticket
   accepted:(ticket:Ticket)=>Promise<void>
   finished:(report:Report)=>Promise<void>
@@ -73,7 +75,7 @@ export async function analyze(job: Job, revision: string, connection: Awaited<Re
     if (typeof url !== 'string' || !url.startsWith('https://')) throw Error('This cut needs an HTTPS download link.')
     const iv = crypto.getRandomValues(new Uint8Array(12))
     const request = await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:aad('request')},key,
-      new TextEncoder().encode(JSON.stringify({url,job})))
+      new TextEncoder().encode(JSON.stringify({url,job,confirmations:background?.confirmations,forget:background?.forget})))
     const start = await post('start', new Blob([iv,request]))
     if (start.status === 409) throw Error('This Mac is already busy. Try again shortly.')
     if (!start.ok) throw Error('Cannot start analysis. Check your sign-in and workspace preview.')

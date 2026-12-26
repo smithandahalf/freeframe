@@ -1,0 +1,42 @@
+import {expect,it} from 'vitest'
+import {castEvidence,samples} from '../cast-evidence'
+import {indexReport,validate,type Report} from '../character-lab'
+
+const id='c'.repeat(32)
+const job={project:'test',asset:'a',version:'v',spans:[[0,1],[2,3]]}
+const segments=job.spans.map(([start,end])=>({start,end,text:'Sample',speaker:'Guide',speaker_confidence:.9}))
+const report:Report={schema:1,job,seconds:12,voiceEnabled:true,faces:[{group:0,at:1}],
+  voices:[{group:0,start:0,end:3},{group:1,start:4,end:5}],
+  matches:[{kind:'face',group:0,reference:id,score:.95}],
+  related:[{kind:'voice',group:1,other:0,score:.87}]}
+const index=indexReport(report)
+const lab={job,index,labels:{},audio:true}
+const groups=index.appearances.map(a=>[a.id,[a]] as [string,typeof index.appearances])
+it('keeps transcript guesses separate from linked names and requires a matching project reference and kind',()=>{
+  const items=castEvidence(lab,groups,segments,[{id,kind:'voice',name:'Reader'}])
+  expect(items.map(c=>c.name)).toEqual(['Guide','',''])
+  expect(items.every(c=>!c.linked)).toBe(true)
+  const next=castEvidence({...lab,labels:{V0:'Guide'}},groups,segments,[{id,kind:'face',name:'Reader'}])
+  expect(next.map(c=>c.name)).toEqual(['Guide','Reader','Guide'])
+  expect(next.map(c=>c.linked)).toEqual([true,false,false])
+})
+it('holds conflicting identities for review and preserves explicit choices',()=>{
+  const linked={...lab,labels:{V1:'Reader'}}
+  expect(castEvidence(linked,groups,segments,[])[0]).toMatchObject({name:'',reason:expect.stringContaining('Conflicting')})
+  expect(castEvidence({...lab,labels:{V0:'Other'}},groups,segments,[])[0].name).toBe('Other')
+})
+it('accepts older reports and rejects external portraits or invalid IDs',()=>{
+  expect(validate({...report,matches:undefined,related:undefined},job)).toBeTruthy()
+  expect(()=>validate({...report,portraits:[{group:0,at:1,jpeg:'https://invalid'}]},job)).toThrow()
+  expect(()=>validate({...report,references:[{group:0,kind:'face',id:'bad'}]},job)).toThrow()
+})
+it('auditions distinct samples across the cut, favoring longer clips',()=>{
+  const rows=[0,2,4,6,8,10].map(start=>({id:'V0',start,end:start+(start?1.5:.1),speaking:true}))
+  expect(samples(rows).map(r=>r.start)).toEqual([2,6,10])
+  expect(samples(rows.slice(0,1))).toHaveLength(1)
+})
+
+it('withholds identity guesses for mixed voices when the scanner omits a reference',()=>{
+  const restricted=indexReport({...report,references:[]})
+  expect(castEvidence({...lab,index:restricted},groups,segments,[])[0]).toMatchObject({manual:true,name:''})
+})
