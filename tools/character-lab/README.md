@@ -309,3 +309,34 @@ Anonymous diarization still found seven groups for eight characters with 51.52% 
 | Linear two-hour projection | 11.29 min | 13.14 min |
 
 Shared audio took 9.05 s. The enrolled path spent 5.51 s extracting line embeddings, 36.25 s scanning picture and 0.76 s parsing references, encrypting, unlocking and scoring. Picture passes ran sequentially, so caching and system load may affect the difference. The feature projection assumes this line density and resolution. It is not a measured long-form run. Full PCM, face prints and reports are buffered in memory. Validate memory growth on longer generated cuts before handling private material.
+
+## Additional performance references and #431
+
+See the [proposed Characters integration contract](INTEGRATION.md) for profile lifecycle, cut manifests, review, encryption and the NAS/Mac boundary. There is no running worker service in this change.
+
+For a generated audio-only reel, prepare a separate directory with takes.wav (mono signed 16-bit PCM, 16 kHz), job.json and editor.json in the same format as a cut. Give the reel a unique asset ID and the same project ID as its intended cut. Check the reel and timing manually. Select only isolated, manually confirmed takes between 0.6 and 10 seconds. Include vocal variations and short clean dialogue. Do not enroll an overlap as a solo reference. Use list to verify entries and forget to remove an example. These examples are optional and never generated from an unconfirmed suggestion.
+
+```sh
+offline_lab local_cast.py /tmp/generated-takes takes 0 1 2
+offline_lab check_performance.py
+offline_lab ensemble_fixture.py /tmp/cast-performance performance
+offline_lab performance_benchmark.py /tmp/cast-performance /tmp/cast-performance/results.json
+```
+
+### Fresh comparison with the same decision rules
+
+Commit bbb9e23d fixed the comparison before scoring. The 526-second synthetic edit includes 208 unseen lines with new sentence templates and eight enrolled voices. Both arms share identical audio, vision, embeddings and editorial inputs. The baseline uses the fb95f1f1 policy and three voice and three facial examples per character. The second arm adds independent shouted, whispered and short takes, retaining 67 of 72 attempts under the existing extraction rules. It receives no evaluation style labels. No confidence thresholds changed. Enrollment and test dialogue differ, although the same synthesis and effects code produces both.
+
+| High-confidence results | Original enrollment | Additional takes |
+| --- | ---: | ---: |
+| All lines | 158/208 (75.96%) | 164/208 (78.85%) |
+| Shouts | 3/20 | 8/20 |
+| Whispers | 16/25 | 16/25 |
+| Both sides of overlapping lines and interruptions | 40/64 | 44/64 |
+| False assignments | 0 | 0 |
+| Extra identities per cast, summed | 0 | 0 |
+| Medium candidates correct | 50/50 | 43/44 |
+
+Precision was 100% for high suggestions in both arms. Recall equalled coverage. Ten lines moved up and four moved down. Whispers gained three and lost three. Seven voices received high whisper suggestions versus eight previously. The subsets overlap. The second arm was three suggestions short of 80% coverage. All 44 medium candidates require review. Among them 20 touched simultaneous dialogue, 17 had conflicts and 15 had ambiguous speech boundaries. The additional examples introduced one wrong medium candidate. No further tuning was performed.
+
+On M5 Max with Metal and network denied, shared scan time plus each arm's vault and scoring time gave 51.84 s versus 51.91 s (10.13× realtime with extra takes). Peak process RSS was 1632.5 MiB in the paired run, excluding some GPU allocations. One-time extra embedding extraction took 3.37 s, excluding generation. A linear two-hour estimate is 11.84 min. The old 68.75% result used a different edit and cannot serve as the baseline for this gain. These data do not measure human performances, unseen speakers or real dialogue separation.
