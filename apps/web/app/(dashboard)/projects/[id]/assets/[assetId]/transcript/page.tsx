@@ -178,7 +178,7 @@ export default function TranscriptPage({ params }: { params: Promise<{ id: strin
           <WorkspaceDivider tool="transcript" />
           <div className="flex min-h-[60dvh] flex-col overflow-hidden rounded-xl border border-border bg-bg-secondary lg:min-h-0 lg:w-[480px] lg:flex-none">
             {versionId ? (
-              <TranscriptPanel workspaceProjectId={projectId} audition={audition} toolbar={toolbar} key={versionId} assetId={assetId} versionId={versionId} canRequest={canEdit} keyboard />
+              <TranscriptPanel audition={audition} toolbar={toolbar} key={versionId} assetId={assetId} versionId={versionId} canRequest={canEdit} keyboard />
             ) : (
               <p className="p-4 text-sm text-text-tertiary">Loading…</p>
             )}

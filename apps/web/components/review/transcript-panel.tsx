@@ -33,7 +33,6 @@ import { SmartCleanup } from '@/components/review/smart-cleanup'
 const SWIPE_OPEN = 76
 
 interface TranscriptPanelProps {
-  workspaceProjectId?: string
   audition?: (start: number, end: number) => void
   assetId: string
   versionId: string
@@ -91,7 +90,7 @@ function GapCountdown({ start, end }: { start: number; end: number }) {
   return <span ref={rule} data-gap-countdown="" className="h-px origin-right flex-1 bg-current opacity-80 motion-reduce:!transform-none" />
 }
 
-export function TranscriptPanel({ workspaceProjectId, audition, assetId, versionId, canRequest, toolbar, keyboard = false }: TranscriptPanelProps) {
+export function TranscriptPanel({ audition, assetId, versionId, canRequest, toolbar, keyboard = false }: TranscriptPanelProps) {
   const key = transcriptKey(assetId, versionId)
   const { data, mutate, isLoading } = useSWR<Transcript>(key, () => api.get<Transcript>(key), {
     // Poll only while the worker has the job.
@@ -126,8 +125,7 @@ export function TranscriptPanel({ workspaceProjectId, audition, assetId, version
   const [scriptUpload, setScriptUpload] = React.useState<string | null>(null)
   const processingRef = React.useRef(false)
   const scriptInput = React.useRef<HTMLInputElement>(null)
-  const selectedProjectId = useReviewStore((s) => s.currentAsset?.id === assetId ? s.currentAsset.project_id : undefined)
-  const projectId = workspaceProjectId ?? selectedProjectId
+  const projectId = useReviewStore((s) => s.currentAsset?.id === assetId ? s.currentAsset.project_id : undefined)
   // Script tools need a project-wide listing. Let the transcript paint
   // first, and skip both requests entirely when there is no script picker.
   const [scriptsFor, setScriptsFor] = React.useState<string | null>(null)
@@ -707,12 +705,6 @@ export function TranscriptPanel({ workspaceProjectId, audition, assetId, version
             {speakerFilter && !tools ? <span className="h-1.5 w-1.5 rounded-full bg-accent" aria-label="A speaker filter is on" /> : null}
             <ChevronDown className={cn('h-3.5 w-3.5 transition-transform', tools && 'rotate-180')} />
           </button>
-          {labAvailable && projectId && (
-            <button type="button" className="inline-flex h-8 shrink-0 items-center rounded-md border border-border px-2 text-xs text-text-secondary hover:bg-bg-hover"
-              title="Explore characters and read this cut as a screenplay" onClick={() => setLabOpen(true)}>
-              Characters
-            </button>
-          )}
           {/* The full Transcript workspace at this frame (fork; the viewer only). */}
           {!keyboard && <OpenWorkspaceButton tool="transcript" />}
         </div>
@@ -904,6 +896,12 @@ export function TranscriptPanel({ workspaceProjectId, audition, assetId, version
             onApplied={(t) => void mutate(t, { revalidate: false })}
             onSeek={(t) => seekTo(t)}
           />
+        )}
+        {labAvailable && projectId && (
+          <button type="button" className="inline-flex h-7 items-center rounded border border-border px-2 text-xs text-text-secondary hover:bg-bg-hover"
+            title="Explore characters and read this cut as a screenplay" onClick={() => setLabOpen(true)}>
+            Characters
+          </button>
         )}
         {!partial && canRequest && segments.length > 0 && chosenScripts.length > 0 && projectId && (
           <a

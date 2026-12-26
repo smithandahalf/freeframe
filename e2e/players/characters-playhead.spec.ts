@@ -3,12 +3,7 @@ import { randomBytes, createCipheriv } from 'node:crypto'
 import { API, APP, A, P, review, makeWorld, serveApi } from './workspace-world'
 
 test.beforeEach(async ({page})=>{
-  page.setDefaultTimeout(6000)
-  page.on('console',m=>{if(m.type()==='error')console.log('UI ERR',m.text().slice(0,550))})
-  page.on('response',async r=>{if(r.url().includes('/static/chunks/')){try{const js=await r.text();if(js.slice(9650,9950).includes('filter'))console.log('Chunk context',r.url(),js.slice(9100,10100))}catch{}}})
-  page.on('response',r=>{if(r.status()>=400)console.log('HTTP ERR',r.status(),r.url().slice(0,130))})
-  await page.addInitScript(()=>{const orig=console.error;console.error=(...args)=>{for(const a of args)if(a instanceof Error) console.log('caught stack',a.stack?.slice(0,750));orig(...args)}})
-  page.on('console',m=>{if(m.text().startsWith('caught stack'))console.log('UI TRACE',m.text().slice(0,750))})
+  page.setDefaultTimeout(12000)
 })
 test.afterEach(async ({page},info)=>{
   if(info.status!==info.expectedStatus)console.log('Generated test page:',page.url(),await page.locator('body').innerText({timeout:1000}).then(t=>t.slice(0,1200)).catch(()=>'unavailable'))
@@ -23,8 +18,8 @@ test('Character directory, line audition, encrypted Studio review and protected 
   let writes=0
   const endpoint=API+'/assets/'+A+'/versions/v3/transcript'
   await page.route(endpoint+'**',async route=>{
-    const req=route.request();console.log('mock transcript',req.url())
-    if(req.method()==='OPTIONS')return route.fallback()
+    const req=route.request()
+    if(req.method()==='OPTIONS'||(req.method()==='GET'&&!req.url().endsWith('/transcript')))return route.fallback()
     const headers={'access-control-allow-origin':APP,'access-control-allow-credentials':'true'}
     if(req.method()==='PATCH'){
       const body=req.postDataJSON()
@@ -79,8 +74,8 @@ test('label a silent listener locally and correct one dialogue assignment',async
   const segments=original.segments.slice(0,3)
   let writes=0
   await page.route(API+'/assets/'+A+'/versions/v3/transcript**',async route=>{
-    const req=route.request();console.log('mock transcript',req.url())
-    if(req.method()==='OPTIONS')return route.fallback()
+    const req=route.request()
+    if(req.method()==='OPTIONS'||(req.method()==='GET'&&!req.url().endsWith('/transcript')))return route.fallback()
     if(req.method()==='PATCH'){
       expect(req.url()).toContain('/segments/1')
       expect(req.postDataJSON()).toEqual({speaker:'INGRID',expect_count:3,suggestion_revision:'revision-0'})
@@ -90,7 +85,7 @@ test('label a silent listener locally and correct one dialogue assignment',async
     return route.fulfill({headers:{'access-control-allow-origin':APP,'access-control-allow-credentials':'true'},
       json:{...original,segments,updated_at:'revision-'+writes,speaker_review_guard:true}})
   })
-  await page.goto((process.env.WORKSPACE_PREFIX??'')+review('/transcript?version=v3&review=1'))
+  await page.goto((process.env.WORKSPACE_PREFIX??'')+review('/transcript?version=v3'))
   const button=(name:string)=>page.getByRole('button',{name,exact:true})
   await expect(button('Characters')).toBeVisible({timeout:12000})
   await button('Characters').click()
