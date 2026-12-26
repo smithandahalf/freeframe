@@ -17,7 +17,7 @@ export async function pair(code: string) {
 }
 
 export async function analyze(job: Job, revision: string, connection: Awaited<ReturnType<typeof pair>>,
-  signal: AbortSignal, update: (message:string)=>void) {
+  signal: AbortSignal, update: (message:string)=>void, onClaim?:()=>void) {
   const {asset,version} = job
   const {channel,key} = connection
   const id = hex(crypto.getRandomValues(new Uint8Array(32)))
@@ -36,21 +36,27 @@ export async function analyze(job: Job, revision: string, connection: Awaited<Re
   }
   update('Checking this cut…')
   await check()
-  const media = await api.get<{url:string;asset_type:string}>(`/assets/${asset}/stream?download=true&version_id=${encodeURIComponent(version)}`)
-  if (media.asset_type !== 'video') throw Error('Choose a video cut.')
-  const url = new URL(media.url, location.origin)
-  if (url.protocol !== 'https:') throw Error('This cut needs an HTTPS download link.')
+  const media = await fetch(endpoint, {
+    method:'POST', signal, cache:'no-store',
+    headers:{'x-action':'media','x-asset':asset,'x-version':version,Authorization:'Bearer '+getAccessToken()}
+  })
+  if (media.status === 422) throw Error('Choose a video cut.')
+  if (!media.ok) throw Error('Cannot get a download link for this cut. Check your access and Studio media settings.')
+  const {url} = await media.json()
+  if (typeof url !== 'string' || !url.startsWith('https://')) throw Error('This cut needs an HTTPS download link.')
   const iv = crypto.getRandomValues(new Uint8Array(12))
   const aad = (type:string) => new TextEncoder().encode(type+':'+id)
   const request = await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:aad('request')},key,
-    new TextEncoder().encode(JSON.stringify({url:url.href,job})))
+    new TextEncoder().encode(JSON.stringify({url,job})))
   const start = await post('start', new Blob([iv,request]))
   if (start.status === 409) throw Error('This Mac is already busy. Try again shortly.')
   if (!start.ok) throw Error('Cannot start analysis. Check your sign-in and workspace preview.')
+  let confirmed = false
   try {
     for (;;) {
       const reply = await post('poll')
       if (reply.status === 200) {
+        if (!confirmed) onClaim?.()
         const packet = new Uint8Array(await reply.arrayBuffer())
         const data = new Uint8Array(await crypto.subtle.decrypt({
           name:'AES-GCM',iv:packet.slice(0,12),additionalData:aad('result')
@@ -62,6 +68,10 @@ export async function analyze(job: Job, revision: string, connection: Awaited<Re
       }
       if (reply.status !== 202) throw Error('Mac Studio did not respond. Check the helper and connection code.')
       const state = await reply.text()
+      if (!confirmed && (state === 'downloading' || state === 'analyzing')) {
+        confirmed = true
+        onClaim?.()
+      }
       if (state === 'failed') throw Error('Analysis failed. Check the media address and scanner on Mac Studio.')
       update(state==='waiting'?'Waiting for Mac Studio…':state==='downloading'?'Downloading this cut to Mac Studio…':'Analyzing on Mac Studio…')
       await new Promise(resolve=>setTimeout(resolve,2500))

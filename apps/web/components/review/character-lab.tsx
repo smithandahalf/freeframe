@@ -9,6 +9,7 @@ import { ScreenplayEdit, type Correction } from './screenplay-edit'
 import { LiveWords, ReadingTimer } from './live-screenplay'
 import { StudioReview } from './studio-review'
 import useSWR from 'swr'
+import { studioPairing, type StudioConnection } from '@/lib/studio-pairing'
 import { analyze, pair } from '@/lib/character-scan'
 import { api } from '@/lib/api'
 import { useReviewStore } from '@/stores/review-store'
@@ -26,14 +27,6 @@ const field='h-8 min-w-0 rounded border border-border bg-bg-primary px-2 text-xs
 type SceneSheet={proposed_at?:string|null;version_id:string|null;rows:SheetRow[];script_scenes?:{key:string;heading:string;number?:string}[]|null}
 type Props={initialView?: "Characters" | "Screenplay";revision:string;canSave:boolean;audition:(start:number,end:number)=>void;project:string;asset:string;version:string;segments:TranscriptSegment[]; close:()=>void;
   approve:(i:number,name:string)=>Promise<string|false>}
-
-let studio: {user:string; connection:Awaited<ReturnType<typeof pair>>} | undefined
-let unsubscribeStudio: (()=>void) | undefined
-function disconnectStudio(){
-  unsubscribeStudio?.()
-  unsubscribeStudio=undefined
-  studio=undefined
-}
 
 function exportJob(job:Job) {
   const a=document.createElement('a')
@@ -153,7 +146,29 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
     if(list&&row && (row.offsetTop < list.scrollTop+24 || row.offsetTop+row.offsetHeight>list.scrollTop+list.clientHeight-36))
       list.scrollTop=Math.max(0,row.offsetTop-list.clientHeight*.4)
   },[reading,followScene,mode,lines,actions,times])
-  const [paired,setPaired]=React.useState(()=>!!user && studio?.user===user)
+  const [studio,setStudio]=React.useState<{user:string; connection?:StudioConnection; temporary?:boolean}>()
+  const [remember,setRemember]=React.useState(true)
+  const paired=studio?.user===user ? studio?.connection : undefined
+  React.useEffect(()=>{
+    if(!user || process.env.NEXT_PUBLIC_BASE_PATH!=='/workspace-preview')return
+    let active=true
+    studioPairing(user).then(connection=>{
+      if(active)setStudio({user,connection})
+    }).catch(()=>{if(active)setStudio({user,temporary:true})})
+    return ()=>{active=false}
+  },[user])
+  async function disconnect(){
+    if(!user || busy)return
+    setBusy(true)
+    try{
+      await studioPairing(user,null)
+      setStudio({user})
+      setError('');setMessage('Mac Studio pairing forgotten on this device.')
+    }catch{
+      setStudio({user,temporary:true})
+      setError('Disconnected for now. Could not clear stored pairing. Check website storage.')
+    }finally{setBusy(false)}
+  }
   const [progress,setProgress]=React.useState('')
   const connectionCode=React.useRef<HTMLInputElement>(null)
   const scan=React.useRef<AbortController|null>(null)
@@ -166,15 +181,15 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
     scan.current=controller
     setBusy(true);setError('');setMessage('')
     try {
-      if(studio?.user!==user){
-        const connection=await pair(connectionCode.current?.value.trim() || '')
-        if(controller.signal.aborted)return
-        disconnectStudio()
-        studio={user,connection}
-        unsubscribeStudio=useAuthStore.subscribe((state)=>{if(state.user?.id!==user)disconnectStudio()})
-        setPaired(true)
-      }
-      const report=await analyze(job,revision,studio.connection,controller.signal,setProgress)
+      const connection=paired ?? await pair(connectionCode.current?.value.trim() || '')
+      if(controller.signal.aborted)return
+      const report=await analyze(job,revision,connection,controller.signal,setProgress,()=>{
+        if(paired || controller.signal.aborted || useAuthStore.getState().user?.id!==user)return
+        setStudio({user,connection,temporary:!remember || studio?.temporary})
+        if(remember)void studioPairing(user,connection).catch(()=>{
+          setStudio(current=>current?.connection===connection ? {...current,temporary:true} : current)
+        })
+      })
       if(controller.signal.aborted || useAuthStore.getState().user?.id!==user)return
       replaceLab({job,index:indexReport(report),labels:{},audio:report.voiceEnabled})
       setGroup('');setOffset(0);setFilter('');setMode('Groups')
@@ -233,6 +248,7 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
       {(['Characters','Studio','Groups','Dialogue','Screenplay'] as const).map(m=><button key={m} aria-pressed={mode===m}
         className={control+' aria-pressed:bg-accent-muted aria-pressed:text-text-primary'} disabled={m==='Dialogue'&&!lab}
         onClick={()=>{manual.current=0;setMode(m);setGroup('');setOffset(0);setFilter('')}}>{m}</button>)}
+      {saved && paired && <button className={control} disabled={busy} onClick={()=>void disconnect()}>Disconnect Mac Studio</button>}
       {saved && <button className={control+' ml-auto'} disabled={busy} onClick={()=>{replaceLab(null);setGroup('');setOffset(0);setMode('Groups');setFilter('');setMessage('')}}>Forget report</button>}
     </div>
     {useMap && scenes.length > 0 && <p>Scene headings from Script Map · AI estimates</p>}
@@ -241,13 +257,16 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
     {saved&&!lab&&<p>The transcript changed. Forget this report and scan again.</p>}
     {process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview' && !saved && (mode==='Characters'||mode==='Groups'||progress) &&
       <div className="flex flex-wrap items-center gap-2 rounded border border-border p-2">
-        {progress?<><span role="status">{progress}</span><button className={control} onClick={()=>scan.current?.abort()}>Cancel</button></>:<>
+        {studio?.user!==user?<span role="status">Checking Mac Studio pairing…</span>:progress?<><span role="status">{progress}</span><button className={control} onClick={()=>scan.current?.abort()}>Cancel</button></>:<>
           <p className="w-full">Mac Studio will download and analyze the cut open in Review. Keep Character Lab open until it finishes.</p>
+          {studio?.temporary && <p role="status">This pairing lasts only while Character Lab is open.</p>}
+          {!paired&&!studio?.temporary&&<label className="flex items-center gap-2"><input type="checkbox" checked={remember}
+            onChange={e=>setRemember(e.target.checked)}/>Remember Mac Studio on this device</label>}
           {!paired&&<input className={field+' flex-1'} type="password" autoComplete="off" ref={connectionCode}
             aria-label="Mac Studio connection code" placeholder="Paste code from Mac Studio helper"/>}
           <button className={control+' bg-accent-muted text-text-primary'} disabled={busy||!revision||!user}
             onClick={()=>void start()}>Analyze this cut</button>
-          {paired&&<button className={control} disabled={busy} onClick={()=>{disconnectStudio();setPaired(false)}}>Disconnect</button>}
+          {paired&&<button className={control} disabled={busy} onClick={()=>void disconnect()}>Disconnect</button>}
         </>}
       </div>}
       {correction && <ScreenplayEdit target={correction} asset={asset} version={version} segments={segments} tc={tc}

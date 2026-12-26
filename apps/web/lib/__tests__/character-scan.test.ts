@@ -27,18 +27,30 @@ it('rejects unauthenticated starts and stays off outside preview',async()=>{
 it.each([true,false])('round trips only the open version, rejecting stale results (changed=%s)',async changed=>{
   vi.stubEnv('NEXT_PUBLIC_BASE_PATH','/workspace-preview')
   vi.stubGlobal('location',{origin:'https://preview.invalid'})
-  const job={asset:'asset',project:'project',version:'second',spans:[[0,1]]}
+  const job={asset:'11111111-1111-1111-1111-111111111111',project:'project',version:'22222222-2222-2222-2222-222222222222',spans:[[0,1]]}
   const transcript={status:'ready',updated_at:'now',segments:[{start:0,end:1}]}
   const media={asset_type:'video',url:'https://media.invalid/movie.mp4'}
-  vi.mocked(api.get).mockReset().mockResolvedValueOnce(transcript).mockResolvedValueOnce(media)
+  vi.mocked(api.get).mockReset().mockResolvedValueOnce(transcript)
     .mockResolvedValueOnce({...transcript,updated_at:changed?'later':'now'})
   const connection=await pair(Buffer.alloc(32,1).toString('base64'))
   const {channel,key}=connection
   let last=''
+  const claimed=vi.fn()
+  let download=''
   vi.stubGlobal('fetch',async(url:string,options:RequestInit)=>{
     if(url.endsWith('/auth/me'))return new Response('{}')
+    if(url.includes('/stream?')){
+      download=url
+      expect(options.headers).toEqual({authorization:'Bearer mock'})
+      expect(options.redirect).toBe('error')
+      return Response.json(media)
+    }
     const h=new Headers(options.headers)
     const action=h.get('x-action')!
+    if(action==='media'){
+      h.set('x-forwarded-host','private.invalid')
+      return POST(new Request('https://private.invalid/api/character-scan',{method:'POST',headers:h}))
+    }
     const id=h.get('x-scan')!
     last=id
     const response=await relay(action,channel,id,options.body as Blob)
@@ -64,9 +76,31 @@ it.each([true,false])('round trips only the open version, rejecting stale result
     }
     return response
   })
-  const scan=analyze(job,'now',connection,new AbortController().signal,()=>{})
+  const scan=analyze(job,'now',connection,new AbortController().signal,()=>{},claimed)
   if(changed)await expect(scan).rejects.toThrow('transcript changed')
   else await expect(scan).resolves.toMatchObject({job})
-  expect(api.get).toHaveBeenCalledWith('/assets/asset/stream?download=true&version_id=second')
+  expect(download).toMatch('/assets/'+job.asset+'/stream?download=true&version_id='+job.version)
+  expect(claimed).toHaveBeenCalledTimes(1)
   expect((await relay('poll',channel,last)).status).toBe(410)
+})
+
+it('keeps media authorization on the fixed internal API and refuses unsafe downloads',async()=>{
+  vi.stubEnv('NEXT_PUBLIC_BASE_PATH','/workspace-preview')
+  const id='aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+  const get=(version:string,authorization='Bearer session')=>POST(new Request('https://private.invalid/api/character-scan',{
+    method:'POST',headers:{'x-action':'media','x-version':version,'x-asset':id,authorization}
+  }))
+  const upstream=vi.fn()
+  vi.stubGlobal('fetch',upstream)
+  expect((await get(id,'')).status).toBe(401)
+  expect((await get('../other')).status).toBe(400)
+  expect(upstream).not.toHaveBeenCalled()
+  upstream.mockResolvedValueOnce(new Response(null,{status:403}))
+  expect((await get(id)).status).toBe(403)
+  upstream.mockResolvedValueOnce(Response.json({asset_type:'video',url:'http://storage.invalid/video'}))
+  expect((await get(id)).status).toBe(502)
+  upstream.mockResolvedValueOnce(Response.json({asset_type:'video',url:'https://storage.invalid/video'}))
+  const response=await get(id)
+  expect(response.headers.get('cache-control')).toContain('no-store')
+  expect(await response.json()).toEqual({url:'https://storage.invalid/video'})
 })
