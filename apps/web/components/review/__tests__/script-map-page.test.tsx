@@ -91,3 +91,12 @@ it('uses an editor’s saved Continuity number instead of the competing AAF hint
   expect(await screen.findByText('Continuity · 18X')).toBeInTheDocument()
   expect(screen.queryByText(/AAF 18/)).toBeNull()
 })
+
+it('shows a corrected Continuity description separately from the original heading', async()=>{
+  state.now={...made,status:'ready',scenes:[pickup],continuity:[
+    {start:0,end:10,number:'3',location:'GARDEN',description:'The gate opens.',by:{description:'you'}}]}
+  await open()
+  expect(await screen.findByText(/GARDEN The gate opens/)).toBeVisible()
+  expect(screen.getByText('EXT. PARK')).toBeVisible()
+  expect(api.post).not.toHaveBeenCalled()
+})

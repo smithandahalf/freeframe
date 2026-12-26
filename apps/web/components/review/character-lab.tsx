@@ -4,6 +4,8 @@ import { useSceneIdentity } from '@/hooks/use-scene-identity'
 import { SceneEvidence } from '@/components/editorial/scene-evidence'
 import * as React from 'react'
 import { CharacterDirectory } from './character-directory'
+import { Pencil } from 'lucide-react'
+import { ScreenplayEdit, type Correction } from './screenplay-edit'
 import { LiveWords, ReadingTimer } from './live-screenplay'
 import { StudioReview } from './studio-review'
 import useSWR from 'swr'
@@ -21,7 +23,7 @@ import type { SheetRow } from '@/components/editorial/continuity-sheet'
 
 const control='inline-flex min-h-7 shrink-0 items-center rounded border border-border px-2 text-xs text-text-secondary hover:bg-bg-hover disabled:opacity-50'
 const field='h-8 min-w-0 rounded border border-border bg-bg-primary px-2 text-xs text-text-primary'
-type SceneSheet={version_id:string|null;rows:SheetRow[];script_scenes?:{key:string;heading:string;number?:string}[]|null}
+type SceneSheet={proposed_at?:string|null;version_id:string|null;rows:SheetRow[];script_scenes?:{key:string;heading:string;number?:string}[]|null}
 type Props={initialView?: "Characters" | "Screenplay";revision:string;canSave:boolean;audition:(start:number,end:number)=>void;project:string;asset:string;version:string;segments:TranscriptSegment[]; close:()=>void;
   approve:(i:number,name:string)=>Promise<string|false>}
 
@@ -54,6 +56,7 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
   const [filter,setFilter]=React.useState('')
   const [group,setGroup]=React.useState('')
   const [offset,setOffset]=React.useState(0)
+  const [correction,setCorrection]=React.useState<Correction|null>(null)
   const [actions,setActions]=React.useState(true)
   const [words,setWords]=React.useState(true)
   const [paper,setPaper]=React.useState(false)
@@ -72,7 +75,7 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
   const active=useReviewStore(s=>segmentAt(segments,s.playheadTime))
   const {data:sheet,isLoading:loadingSheet}=useSWR<SceneSheet>((mode==='Screenplay'||mode==='Characters'||mode==='Studio')?'/assets/'+asset+'/continuity/sheet':null,
     (k:string)=>api.get<SceneSheet>(k),{revalidateOnFocus:false})
-  const hasSheet = sheet?.version_id === version && sheet.rows.length > 0
+  const hasSheet = sheet?.version_id === version && (sheet.rows.length > 0 || !!sheet.proposed_at)
   const useMap = !loadingSheet && !hasSheet && (mode === 'Screenplay' || mode === 'Characters' || mode === 'Studio')
   const {data:map}=useSWR<MapState>(useMap && version ? `/assets/${asset}/versions/${version}/transcript/script-map` : null,
     (url:string)=>api.get<MapState>(url), {refreshInterval: result => result?.status === 'running' ? 3000 : 0})
@@ -88,7 +91,8 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
   }), [sourceRows, evidenceByScene])
   const context=React.useMemo(()=>{
     const headings=new Map((sheet?.script_scenes??[]).map(s=>[s.key,s.heading] as const))
-    return scenes.map(r=>({start:r.start,end:r.end,scene:[r.number, r.script_key && headings.get(r.script_key)].filter(Boolean).join(' · ')}))
+    return scenes.map(r=>({start:r.start,end:r.end,scene:[r.number,
+      [r.int_ext,r.location,r.dn].filter(Boolean).join(' ') || (r.script_key && headings.get(r.script_key))].filter(Boolean).join(' · ')}))
   },[sheet,scenes])
   const evidence = lab?.index.lines
   const guesses = React.useMemo<Record<string,string>>(
@@ -145,7 +149,7 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
     const list=script.current
     const row=followScene >= 0
       ? list?.querySelector<HTMLElement>('[data-active-scene]')
-      : list?.querySelector<HTMLElement>('[data-reading="'+reading+'"]')
+      : list?.querySelector<HTMLElement>('[data-reading="'+reading+'"]')?.parentElement
     if(list&&row && (row.offsetTop < list.scrollTop+24 || row.offsetTop+row.offsetHeight>list.scrollTop+list.clientHeight-36))
       list.scrollTop=Math.max(0,row.offsetTop-list.clientHeight*.4)
   },[reading,followScene,mode,lines,actions,times])
@@ -220,6 +224,7 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
     }catch{setError('Unable to save this speaker.')}
     finally{setBusy(false)}
   }
+  const editLine=(i:number)=>setCorrection({kind:'line',index:i,line:segments[i],count:segments.length,revision})
   const inputId=React.useId()
   const count=mode==='Dialogue'?results.length:group?turns.length:matches.length
   return <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden p-2 text-xs text-text-secondary">
@@ -245,10 +250,12 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
           {paired&&<button className={control} disabled={busy} onClick={()=>{disconnectStudio();setPaired(false)}}>Disconnect</button>}
         </>}
       </div>}
+      {correction && <ScreenplayEdit target={correction} asset={asset} version={version} segments={segments} tc={tc}
+        close={notice=>{setCorrection(null);if(notice)setMessage(notice)}} />}
     {mode==='Studio'?<StudioReview key={user} project={project} asset={asset} version={version} revision={revision}
       segments={segments} tc={tc} audition={audition} canSave={canSave} approve={approve} scenes={context} loadingSheet={loadingSheet} />
     :mode==='Characters'?<CharacterDirectory tc={tc} segments={segments} scenes={scenes} lab={lab} active={active}
-      busy={busy} save={save} canSave={canSave} audition={audition}
+      busy={busy} correct={editLine} save={save} canSave={canSave} audition={audition}
       groups={()=>{setMode('Groups');setGroup('');setOffset(0);setFilter('')}} />:mode==='Screenplay'?<>
       <div className="flex flex-wrap items-center gap-3">
         <label><input type="checkbox" checked={actions} onChange={e=>setActions(e.target.checked)}/> Scene descriptions</label>
@@ -265,18 +272,25 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
             className={'mb-4 mt-7 rounded border-l-[3px] px-3 py-2 '+(r===currentScene
               ? paper?'border-teal-700 bg-teal-100/80':'border-teal-400 bg-teal-400/10'
               :'border-transparent')}>
+            {hasSheet && <button type="button" aria-label={'Edit scene at '+tc(start)} title="Edit scene"
+              className="float-right rounded p-1 opacity-60 hover:bg-accent/10 hover:opacity-100"
+              onClick={()=>setCorrection({kind:'scene',sheet,row:sheet.rows.find(row=>row.id===r.id)!,revision})}><Pencil size={14}/></button>}
             <button onClick={()=>seek(start,true)} className="text-left font-bold uppercase hover:underline">
               {[r.number,r.int_ext,r.location,r.dn].filter(Boolean).join('  ')||'Scene'}</button>
             <SceneEvidence match={evidenceByScene.get(r.id)} />
             {actions&&r.description&&<p className={r===currentScene?'mt-2 font-bold':'mt-2'}>{r.description}</p>}
-          </section>:<button key={i} data-reading={i} aria-current={active===i?'time':undefined} onClick={()=>seek(start,true)} onDoubleClick={()=>seek(start,false,true)}
+          </section>:<div key={i} className="relative">
+            <button type="button" aria-label={'Edit line '+(i+1)} title="Edit speaker and dialogue"
+              className="absolute right-1 top-1 rounded p-1 opacity-60 hover:bg-accent/10 hover:opacity-100"
+              onClick={()=>editLine(i)}><Pencil size={14}/></button>
+            <button data-reading={i} aria-current={active===i?'time':undefined} onClick={()=>seek(start,true)} onDoubleClick={()=>seek(start,false,true)}
             className={'mb-2 block w-full rounded border-l-[3px] px-[12%] py-1 text-left '+(active===i
               ? paper?'border-amber-600 bg-amber-100':'border-amber-300 bg-amber-300/10'
               :'border-transparent hover:bg-accent/10')}>
             {times&&<span className="block text-[11px] opacity-60">{tc(start)}</span>}
             <span className={'block text-center uppercase '+(active===i?'font-bold':'')}>{segments[i].speaker||'Unknown'}</span>
             {active===i&&words?<LiveWords line={segments[i]} />:segments[i].text}
-          </button>)}
+          </button></div>)}
         </article>
       </div>
     </>:!lab?<div className="mx-auto flex w-full max-w-md flex-col gap-4 overflow-y-auto px-4 py-6">

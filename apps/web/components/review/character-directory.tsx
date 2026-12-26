@@ -20,13 +20,14 @@ type Props = {
   active:number
   canSave:boolean
   busy:boolean
+  correct:(index:number)=>void
   groups:()=>void
   save:(i:number,name:string)=>Promise<void>
   audition:(start:number,end:number)=>void
 }
 function label(p:Profile) { return p.name || 'Unassigned' }
 
-export function CharacterDirectory({tc,segments,scenes,lab,active,busy,canSave,groups,save,audition}:Props) {
+export function CharacterDirectory({tc,segments,scenes,lab,active,busy,canSave,groups,save,audition,correct}:Props) {
   const profiles = React.useMemo(()=>directory(segments,scenes,lab?.index.appearances??[],lab?.labels??{}),[segments,scenes,lab])
   const [chosen,choose] = React.useState<string|null>(null)
   const [tab,setTab] = React.useState<Tab>('dialogue')
@@ -109,6 +110,7 @@ export function CharacterDirectory({tc,segments,scenes,lab,active,busy,canSave,g
             </button>
             {i!==undefined&&line&&<>
               <button className={button} title="Play just this line" onClick={()=>audition(r.start,r.end)}>▶ Play</button>
+              <button className={button} aria-label={'Edit line '+(i+1)} disabled={busy} onClick={()=>{edit(null);correct(i)}}>Edit</button>
               {canSave&&!line.speaker_manual&&line.speaker_confidence!==1&&<button className={button} disabled={busy}
                 onClick={()=>{edit(i);setDraft(line.speaker??'')}}>Assign</button>}
             </>}

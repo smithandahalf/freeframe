@@ -42,6 +42,6 @@ export function useSceneIdentity(project: string, asset: string, version?: strin
     const clock = fps && startFrames != null ? { fps, startFrames, hasStart, duration } : null
     const shots = pictureShots(version ?? '', picture, clock, current)
     const resolve = sceneResolver(shots, lines ?? (transcript?.status === 'ready' ? transcript.segments : []), current)
-    return { resolve, hasShots: shots.length > 0 }
+    return { resolve, hasShots: shots.length > 0, continuity: current?.rows }
   }, [version, picture, current, lines, transcript, fps, startFrames, hasStart, duration])
 }

@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Workspace preview: Screenplay editors can fix dialogue and speakers, correct or clear scene descriptions, and move or remove a Continuity break without deleting dialogue.
 - Workspace preview: Smart Cleanup opens over the transcript and confirms saves on one line. Editorial tools return directly to Review within the preview.
 - Workspace preview: Character Lab can send the current uploaded cut to a paired Mac Studio for anonymous grouping. Manual scans remain available under Groups.
 - Workspace preview: Script Map, Continuity, Screenplay and Character Lab share scene-number suggestions from matching AAF picture clips and dialogue timing. Expand an AAF label to inspect its evidence. Only an editor can save a number in Continuity.

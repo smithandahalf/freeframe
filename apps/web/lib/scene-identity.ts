@@ -4,7 +4,8 @@ type Span = { start: number; end: number }
 export type Shot = { a: number; b: number; clip: string }
 export type SheetEvidence = {
   version_id: string | null
-  rows: (Span & { number: string; by?: { number?: string } })[]
+  rows: (Span & { number: string; by?: { number?: string; location?:string; description?:string; int_ext?:string; dn?:string }
+    location?:string; description?:string; int_ext?:string; dn?:string })[]
   shots?: Shot[]
   shots_from?: string | null
   script_scenes?: { number?: string }[] | null

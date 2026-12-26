@@ -86,7 +86,7 @@ export default function ScriptMapPage({ params }: { params: Promise<{ id: string
     }
   }
 
-  const { resolve: identify, hasShots } = useSceneIdentity(projectId, assetId, data?.scenes?.length ? versionId : null)
+  const { resolve: identify, hasShots, continuity } = useSceneIdentity(projectId, assetId, data?.scenes?.length ? versionId : null)
   const identities = React.useMemo(() => new Map((data?.scenes ?? []).map(s => [
     s.id, (s.status === 'in_cut' || s.status === 'partial') && s.start != null && s.end != null
       ? identify({ start: s.start, end: s.end }) : null,
@@ -187,6 +187,13 @@ export default function ScriptMapPage({ params }: { params: Promise<{ id: string
               {rows.map((s) => {
                 const st = STATUS[s.status]
                 const match = identities.get(s.id)
+                // Show editorial context alongside the source heading. Do not
+                // turn approximate overlaps into changes to the script map.
+                const start=s.start, end=s.end
+                const nearby = start!=null && end!=null && end>start && (s.status==='in_cut'||s.status==='partial')
+                  ? continuity?.filter(r=>Math.min(end,r.end)-Math.max(start,r.start)>=(end-start)*0.7) : null
+                const row=nearby?.length===1?nearby[0]:null
+                const corrected=row && [row.by?.location,row.by?.description,row.by?.int_ext,row.by?.dn].includes('you')
                 return (
                   <li key={s.id} className="flex items-start gap-3 px-4 py-3">
                     <span className={cn('w-10 shrink-0 font-mono text-xs', SCRIPT_TINT[s.script_index % SCRIPT_TINT.length])}>{s.id}</span>
@@ -204,6 +211,9 @@ export default function ScriptMapPage({ params }: { params: Promise<{ id: string
                         {s.confidence < 0.6 && <span className="text-[11px] text-amber-400/80">unsure</span>}
                       </div>
                       <SceneEvidence match={match} />
+                      {corrected && <p className="mt-1 text-xs text-text-secondary">
+                        Continuity · {formatTimecode(row.start)} · {[row.int_ext,row.location,row.dn,row.description].filter(Boolean).join(' ')}
+                      </p>}
                       {s.characters.length > 0 && (
                         <p className="mt-0.5 truncate text-[11px] text-text-tertiary">{s.characters.join(', ')}</p>
                       )}
