@@ -33,6 +33,7 @@ def evaluate(trace, lines, fixture):
     misses, extra = collections.Counter(), 0
     locations = collections.defaultdict(collections.Counter)
     measured = 0
+    appearances = collections.defaultdict(list)
     # At 24 fps, the scanner's 120 ms interval samples every third frame.
     for f in range(0, LENGTH*FPS, 3):
         hits = detections[f].copy()
@@ -47,6 +48,7 @@ def evaluate(trace, lines, fixture):
             hit = min(candidates, key=lambda h: (h[0]-x)**2+(h[1]-y)**2)
             hits.remove(hit)
             counts[who][hit[2]] += 1
+            appearances[who,hit[2]].append(f/FPS)
             locations[shot_at[f],who][hit[2]] += 1
             stats["hits"] += 1
             measured += hit[3]>=0
@@ -63,6 +65,9 @@ def evaluate(trace, lines, fixture):
     best, assignment = max((sum(counts[a][g] for a,g in zip('ABC',perm)),perm)
                            for perm in itertools.product(*choices) if len(set(perm))==3)
     mapping = dict(zip('ABC',assignment))
+    for (actor,group), frames in appearances.items():
+        if group != mapping[actor]:
+            print('Fragment',actor,group,'sample times',frames)
     def pairs(n):
         return n*(n-1)//2
     same = sum(pairs(n) for c in counts.values() for n in c.values())
@@ -100,15 +105,15 @@ def evaluate(trace, lines, fixture):
     for name, stats in by_mode.items():
         print(name,dict(stats))
     if fixture.MODES[0] == 'control':
-        # Compare with the occlusion checkpoint. Fewer groups must not come
+        # Compare with the short-fragment checkpoint. Fewer groups must not come
         # from discarding difficult detections or conflating different actors.
         if total < 325 or extra or by_mode['combined']['hits'] < 52:
             raise AssertionError('stress detection regression')
         if predicted != same or mixed:
             raise AssertionError('stress identities merged')
-        if by_mode['occlusion']['correct'] < 49 or by_mode['combined']['correct'] <= 27:
+        if by_mode['occlusion']['correct'] < 49 or by_mode['combined']['correct'] < 42:
             raise AssertionError('occlusion or combined-stress grouping regression')
-        if best <= 300 or len(groups) >= 16 or same <= 16108:
+        if best < 315 or len(groups) > 7 or same < 17548:
             raise AssertionError('stress fragmentation did not improve')
 
 
