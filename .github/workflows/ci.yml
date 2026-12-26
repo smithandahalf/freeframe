@@ -2,7 +2,7 @@ name: Pool in Safari
 
 on:
   push:
-    branches: [explore/lab-memory]
+    branches: [explore/looped-linux]
 
 jobs:
   webkit-players:
@@ -12,8 +12,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        keep: [both]
-    runs-on: macos-15-intel
+        keep: [earlier, none, spares]
+    runs-on: ubuntu-latest
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v7
@@ -54,11 +54,9 @@ jobs:
         working-directory: e2e
         run: |
           pnpm install --frozen-lockfile
-          pnpm exec playwright install webkit
-          for k in 1 2 3; do for keep in none earlier spares; do
-            echo "ROUND $k keep=$keep"
-            TWIN_KEEP=$([ $keep = none ] || echo $keep) pnpm exec playwright test -c playwright.players.config.ts --project=webkit --retries=0 --repeat-each=8 gang.spec.ts -g "looped" || true
-          done; done
+          pnpm exec playwright install --with-deps webkit
+          (for i in 1 2 3; do sh -c 'while :; do :; done' & done)
+          TWIN_KEEP=${{ matrix.keep == 'none' && '' || matrix.keep }} pnpm exec playwright test -c playwright.players.config.ts --project=webkit --retries=0 --repeat-each=30 gang.spec.ts -g "looped" || true
         env:
           NOTHING: 1
 
