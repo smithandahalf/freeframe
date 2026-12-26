@@ -19,12 +19,12 @@ On the NAS, once the checks pass, use the existing FreeFrame checkout. This buil
 
 ```sh
 cd /volume1/docker/freeframe
-git fetch origin codex/character-lab &&
-git show origin/codex/character-lab:nas-character-lab.sh > /tmp/ff-character-lab.sh &&
+git fetch origin codex/character-directory &&
+git show origin/codex/character-directory:nas-character-lab.sh > /tmp/ff-character-lab.sh &&
 bash /tmp/ff-character-lab.sh
 ```
 
-Use /character-lab on that server. To remove only this web container run `bash /tmp/ff-character-lab.sh remove` in the same checkout.
+Use /character-lab on that server with a disposable project and generated material. This web-only preview uses the existing API. Saving a character assignment requires a server with `speaker_review_guard`. Other edits can affect live projects. Enroll biometric references only in the separate local Studio CLI. To remove only this web container run `bash /tmp/ff-character-lab.sh remove` in the same checkout.
 
 1. As an editor open a completed transcript in the full Transcript workspace. Click **Characters**. **Screenplay** already works with existing lines and matching Continuity scene headings and descriptions. This assembles a reading view from those records. It does not rewrite a loaded screenplay or invent missing action.
 2. Save the timing job locally. It contains IDs and line times in seconds from picture start. It omits dialogue and names. Use a flattened local MOV, MP4 or M4V of the exact same version, including leader and start. Duration and timing checks cannot identify a different movie of similar length.

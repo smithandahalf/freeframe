@@ -1,11 +1,13 @@
 'use client'
 
 import * as React from 'react'
+import { CharacterDirectory } from './character-directory'
+import { StudioReview } from './studio-review'
 import useSWR from 'swr'
 import { api } from '@/lib/api'
 import { useReviewStore } from '@/stores/review-store'
 import { useAuthStore } from '@/stores/auth-store'
-import { useMediaFps } from '@/lib/use-display-time'
+import { usePictureRate } from '@/lib/vfx'
 import { formatTimecode } from '@/lib/utils'
 import { segmentAt, type TranscriptSegment } from '@/lib/transcripts'
 import { confirmed, screenplayIndex, hints, indexReport, suggest, unlock, type Job, type Appearance } from '@/lib/character-lab'
@@ -14,13 +16,14 @@ import type { SheetRow } from '@/components/editorial/continuity-sheet'
 
 const control='inline-flex min-h-7 shrink-0 items-center rounded border border-border px-2 text-xs text-text-secondary hover:bg-bg-hover disabled:opacity-50'
 const field='h-8 min-w-0 rounded border border-border bg-bg-primary px-2 text-xs text-text-primary'
-type Props={project:string;asset:string;version:string;segments:TranscriptSegment[]; close:()=>void;
-  approve:(i:number,name:string)=>Promise<boolean>}
+type SceneSheet={version_id:string|null;rows:SheetRow[];script_scenes?:{key:string;heading:string}[]|null}
+type Props={revision:string;canSave:boolean;audition:(start:number,end:number)=>void;project:string;asset:string;version:string;segments:TranscriptSegment[]; close:()=>void;
+  approve:(i:number,name:string)=>Promise<string|false>}
 
 function exportJob(job:Job) {
   const a=document.createElement('a')
   const url=URL.createObjectURL(new Blob([JSON.stringify(job)],{type:'application/json'}))
-  a.download='character-job.json'
+  a.download='job.json'
   a.href=url
   a.click()
   window.setTimeout(()=>URL.revokeObjectURL(url),30000)
@@ -30,8 +33,8 @@ function groupTitle(id:string){
   return (id.startsWith('F')?'Face ':'Voice ')+String(Number(id.slice(1))+1).padStart(2,'0')
 }
 
-export function CharacterLab({project,asset,version,segments,close,approve}:Props){
-  const [mode,setMode]=React.useState<'Characters'|'Dialogue'|'Screenplay'>('Characters')
+export function CharacterLab({project,asset,version,segments,close,approve,audition,revision,canSave}:Props){
+  const [mode,setMode]=React.useState<'Characters'|'Studio'|'Groups'|'Dialogue'|'Screenplay'>('Characters')
   const [error,setError]=React.useState('')
   const [message,setMessage]=React.useState('')
   const [busy,setBusy]=React.useState(false)
@@ -50,12 +53,16 @@ export function CharacterLab({project,asset,version,segments,close,approve}:Prop
   const saved=useLab(project,asset,version)
   const lab=React.useMemo(()=>saved && JSON.stringify(saved.job.spans)===JSON.stringify(job.spans)?saved:null,[saved,job])
   const seek=useReviewStore(s=>s.seekTo)
-  const fps=useMediaFps()
+  const fps=usePictureRate(asset,version,null)
   const tc=(t:number)=>formatTimecode(t,fps)
   const active=useReviewStore(s=>segmentAt(segments,s.playheadTime))
-  const {data:sheet}=useSWR<{version_id:string|null;rows:SheetRow[]}>(mode==='Screenplay'?'/assets/'+asset+'/continuity/sheet':null,
-    (k:string)=>api.get<{version_id:string|null;rows:SheetRow[]}>(k),{revalidateOnFocus:false})
+  const {data:sheet,isLoading:loadingSheet}=useSWR<SceneSheet>((mode==='Screenplay'||mode==='Characters'||mode==='Studio')?'/assets/'+asset+'/continuity/sheet':null,
+    (k:string)=>api.get<SceneSheet>(k),{revalidateOnFocus:false})
   const scenes=React.useMemo(()=>sheet?.version_id===version?[...sheet.rows].sort((a,b)=>a.start-b.start):[],[sheet,version])
+  const context=React.useMemo(()=>{
+    const headings=new Map((sheet?.script_scenes??[]).map(s=>[s.key,s.heading] as const))
+    return scenes.map(r=>({start:r.start,end:r.end,scene:(r.script_key&&headings.get(r.script_key))||r.number}))
+  },[sheet,scenes])
   const guesses=React.useMemo<Record<string,string>>(()=>lab?hints(segments,lab.index.lines):{},[segments,lab?.index])
   const groups=React.useMemo(()=>{
     const result=new Map<string,Appearance[]>()
@@ -113,7 +120,8 @@ export function CharacterLab({project,asset,version,segments,close,approve}:Prop
     }
   }
   async function save(i:number,name:string) {
-    if(busy || !lab || !name || confirmed(segments[i]))return
+    if(!canSave){setError('This server does not support protected speaker saves.');return}
+    if(busy || !name || confirmed(segments[i]))return
     if(!window.confirm('Save “'+name+'” to this line in the real project?'))return
     setBusy(true);setError('');setMessage('')
     try{
@@ -127,15 +135,19 @@ export function CharacterLab({project,asset,version,segments,close,approve}:Prop
   return <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden p-2 text-xs text-text-secondary">
     <div className="flex flex-wrap items-center gap-1">
       <button className={control} onClick={close}>← Transcript</button>
-      {(['Characters','Dialogue','Screenplay'] as const).map(m=><button key={m} aria-pressed={mode===m}
+      {(['Characters','Studio','Groups','Dialogue','Screenplay'] as const).map(m=><button key={m} aria-pressed={mode===m}
         className={control+' aria-pressed:bg-accent-muted aria-pressed:text-text-primary'} disabled={m==='Dialogue'&&!lab}
         onClick={()=>{setMode(m);setGroup('');setOffset(0);setFilter('')}}>{m}</button>)}
-      {saved && <button className={control+' ml-auto'} disabled={busy} onClick={()=>{replaceLab(null);setGroup('');setOffset(0);setMode('Characters');setFilter('');setMessage('')}}>Forget report</button>}
+      {saved && <button className={control+' ml-auto'} disabled={busy} onClick={()=>{replaceLab(null);setGroup('');setOffset(0);setMode('Groups');setFilter('');setMessage('')}}>Forget report</button>}
     </div>
     {error&&<p role="alert" className="text-red-400">{error}</p>}
     {message&&<p role="status">{message}</p>}
     {saved&&!lab&&<p>Line timings changed. Forget this report and scan again.</p>}
-    {mode==='Screenplay'?<>
+    {mode==='Studio'?<StudioReview key={user} project={project} asset={asset} version={version} revision={revision}
+      segments={segments} tc={tc} audition={audition} canSave={canSave} approve={approve} scenes={context} loadingSheet={loadingSheet} />
+    :mode==='Characters'?<CharacterDirectory tc={tc} segments={segments} scenes={scenes} lab={lab} active={active}
+      busy={busy} save={save} canSave={canSave} audition={audition}
+      groups={()=>{setMode('Groups');setGroup('');setOffset(0);setFilter('')}} />:mode==='Screenplay'?<>
       <div className="flex flex-wrap items-center gap-3">
         <label><input type="checkbox" checked={actions} onChange={e=>setActions(e.target.checked)}/> Scene descriptions</label>
         <label><input type="checkbox" checked={times} onChange={e=>setTimes(e.target.checked)}/> Times</label>
@@ -173,16 +185,16 @@ export function CharacterLab({project,asset,version,segments,close,approve}:Prop
         <button className={control} disabled={!offset} onClick={()=>setOffset(v=>Math.max(0,v-40))}>Previous</button>
         <button className={control} disabled={offset+40>=count} onClick={()=>setOffset(v=>v+40)}>Next</button>
       </div>
-      {mode==='Characters'&&!group&&<p>{lab.audio?'Voice and picture':'Picture only'} · Check samples before naming a group. Give multiple groups the same name to combine them. Clear a name to ignore it.</p>}
+      {mode==='Groups'&&!group&&<p>{lab.audio?'Voice and picture':'Picture only'} · Check samples before naming a group. Give multiple groups the same name to combine them. Clear a name to ignore it.</p>}
       {mode==='Dialogue'&&<div className="flex flex-wrap items-center gap-2">
         {lab.script?<button className={control} disabled={busy} onClick={()=>setLabScript(lab.index)}>Forget local script</button>:
           <label>Optional local dialogue JSON <input type="file" accept=".json" disabled={busy}
             onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void readScript(f)}}/></label>}
-        <span>Confidence reflects agreement between cues. Review low confidence and conflicts.</span>
+        <span>Group estimates only. Open Studio for enrolled voice matches.</span>
       </div>}
       <datalist id={inputId}>{[...new Set([...segments.map(s=>s.speaker),...Object.values(lab.labels)])].filter(Boolean).map(n=><option key={n??''} value={n??''}/>)}</datalist>
       <div key={mode+group+offset} className="min-h-0 flex-1 overflow-y-auto">
-        {mode==='Characters'&&!group&&matches.slice(offset,offset+40).map(([id,samples])=>
+        {mode==='Groups'&&!group&&matches.slice(offset,offset+40).map(([id,samples])=>
           <div key={id} className="flex flex-wrap items-center gap-2 border-b border-border py-2">
             <button className={control} onClick={()=>{setGroup(id);setOffset(0);seek(samples[0].start,true)}}>{groupTitle(id)} · {samples.length} ↗</button>
             <input className={field+' flex-1'} list={inputId} maxLength={80} aria-label={'Name '+groupTitle(id)} placeholder={guesses[id]?'Suggested · '+guesses[id]:'Character name'}
@@ -199,7 +211,7 @@ export function CharacterLab({project,asset,version,segments,close,approve}:Prop
               {evidence.length>0&&<span className="block">{evidence.join(' · ')}</span>}
               <span className="block text-sm text-text-primary">{s.text}</span>
             </button>
-            {name&&name!==s.speaker&&<button disabled={busy} className={control} onClick={()=>void save(i,name)}>Save {name}</button>}
+            {canSave&&name&&name!==s.speaker&&<button disabled={busy} className={control} onClick={()=>void save(i,name)}>Save {name}</button>}
           </div>)}
         {!count&&<p className="p-3">No matching entries.</p>}
       </div>

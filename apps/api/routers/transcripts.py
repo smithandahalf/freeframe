@@ -53,6 +53,7 @@ def _body(transcript: Transcript | None) -> dict:
                 "updated_at": None}
     return {
         **base,
+        "speaker_review_guard": True,
         "status": transcript.status.value,
         "segments": transcript.segments or [],
         "language": transcript.language,

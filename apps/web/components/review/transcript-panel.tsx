@@ -33,6 +33,7 @@ import { SmartCleanup } from '@/components/review/smart-cleanup'
 const SWIPE_OPEN = 76
 
 interface TranscriptPanelProps {
+  audition?: (start: number, end: number) => void
   assetId: string
   versionId: string
   canRequest: boolean
@@ -89,7 +90,7 @@ function GapCountdown({ start, end }: { start: number; end: number }) {
   return <span ref={rule} data-gap-countdown="" className="h-px origin-right flex-1 bg-current opacity-80 motion-reduce:!transform-none" />
 }
 
-export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keyboard = false }: TranscriptPanelProps) {
+export function TranscriptPanel({ audition, assetId, versionId, canRequest, toolbar, keyboard = false }: TranscriptPanelProps) {
   const key = transcriptKey(assetId, versionId)
   const { data, mutate, isLoading } = useSWR<Transcript>(key, () => api.get<Transcript>(key), {
     // Poll only while the worker has the job.
@@ -644,28 +645,33 @@ export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keybo
     )
   }
 
-  const labAvailable = keyboard && canRequest && status === 'ready' && segments.length > 0
-  if (labOpen && labAvailable && projectId) {
+  const labAvailable = audition && keyboard && canRequest && status === 'ready' && segments.length > 0
+  if (labOpen && audition && labAvailable && projectId) {
     return (
-      <CharacterLab key={key} project={projectId} asset={assetId} version={versionId} segments={segments}
+      <CharacterLab audition={audition} key={key} revision={data?.updated_at ?? ''}
+        canSave={data?.speaker_review_guard === true} project={projectId} asset={assetId} version={versionId} segments={segments}
         close={() => setLabOpen(false)}
         approve={async (i, name) => {
           const fresh = await api.get<Transcript>(key)
           const before = segments[i]
           const row = fresh.segments[i]
-          if (fresh.status !== 'ready' || !row || fresh.segments.length !== segments.length ||
+          if (!fresh.speaker_review_guard || fresh.updated_at !== data?.updated_at ||
+              fresh.status !== 'ready' || !row || fresh.segments.length !== segments.length ||
               row.start !== before.start || row.end !== before.end || row.text !== before.text ||
               row.speaker !== before.speaker || row.speaker_confidence !== before.speaker_confidence ||
               row.speaker_manual || row.speaker_confidence === 1 || !fresh.updated_at) {
             await mutate(fresh, { revalidate: false })
             return false
           }
-          return edit(
-            () => api.patch<Transcript>(`${key}/segments/${i}`, {
+          let nextRevision = ''
+          const ok = await edit(async () => {
+            const updated = await api.patch<Transcript>(`${key}/segments/${i}`, {
               speaker: name, expect_count: segments.length, suggestion_revision: fresh.updated_at,
-            }),
-            'Could not save speaker.',
-          )
+            })
+            nextRevision = updated.updated_at ?? ''
+            return updated
+          }, 'Could not save speaker.')
+          return ok && nextRevision ? nextRevision : false
         }}
       />
     )

@@ -18,18 +18,7 @@ from av_benchmark import measure
 from benchmark import BASE, check_denial
 from enrollment import enroll, vault
 from identify import clean_span, suggest
-
-
-def load(folder):
-    job = json.loads((folder/'job.json').read_text())
-    data = json.loads((folder/'editor.json').read_text())
-    segments = data['segments']
-    if any(data[k]!=job[k] for k in ('project','asset','version')):
-        raise ValueError('Wrong project or cut')
-    if job['spans']!=[[s['start'],s['end']] for s in segments]:
-        raise ValueError('Wrong transcript timing')
-    data.update(job=job,script=data.get('script',[]))
-    return data
+from studio_pair import load
 
 
 def compile_scanner(work,references):
@@ -119,10 +108,13 @@ def main():
     parser.add_argument('--project',help='Manage a vault without a cut (list, forget, erase)')
     parser.add_argument('--store',type=Path,default=Path.home()/'.character-lab')
     parser.add_argument('--model',type=Path,default=Path.home()/'models/community-1')
+    parser.add_argument('--review-out',type=Path,help='Write a NEW encrypted .ffreview for the Characters tab')
     args = parser.parse_args()
+    if args.review_out and (args.action!='suggest' or not str(args.review_out).endswith('.ffreview')):
+        parser.error('--review-out requires suggest and a new .ffreview path')
     if args.project and args.action not in ('list','forget','erase'):
         parser.error('Matching always uses the cut project')
-    data = None if args.project else load(args.folder)
+    data = None if args.project else load(args.folder,review=bool(args.review_out))
     if not sys.stdin.isatty():
         raise RuntimeError('Interactive terminal required')
     project = args.project or data['job']['project']
@@ -168,7 +160,14 @@ def main():
             if input(f'Confirm these isolated {action} examples? Type yes: ')=='yes':
                 enroll(records,data['job'],data['segments'],voices,faces,args.lines,action)
             return
-        for i,d in enumerate(suggest(data['segments'],data['script'],turns,voices,faces,records)):
+        results = suggest(data['segments'],data['script'],turns,voices,faces,records)
+        if args.review_out:
+            packet = {k:data[k] for k in ('project','asset','version','origin','revision','segments')}
+            packet['results'] = list(results)
+            subprocess.run(['node',BASE/'review-report.mjs',args.review_out],
+                           input=json.dumps(packet,allow_nan=False).encode(),check=True)
+            return
+        for i,d in enumerate(results):
             print(i,json.dumps(d,allow_nan=False))
 
 
