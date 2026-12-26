@@ -488,8 +488,9 @@ export const TwinPlayer = React.forwardRef<
     // The workspace has already attached the playing later cut. setLinks
     // and setGang above run first. Only the transport starts its partner.
     const current = b.current?.video()
-    if (current?.dataset.inherited !== undefined && !current.paused) {
-      transport.adopt('new')
+    if (current?.dataset.inherited !== undefined) {
+      setMuteB(current.muted)
+      if (!current.paused) transport.adopt('new')
     }
     return transport.close
   }, [transport])
