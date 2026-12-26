@@ -12,6 +12,7 @@ const hls = vi.hoisted(() => {
     MANIFEST_PARSED: 'manifestParsed',
     ERROR: 'error',
     LEVEL_SWITCHED: 'levelSwitched',
+    FRAG_BUFFERED: 'fragBuffered',
   }
 
   class FakeHls {
@@ -28,6 +29,9 @@ const hls = vi.hoisted(() => {
       this.handlers.set(event, callback)
     }
 
+    off(event: string, callback: (event: string, data: unknown) => void) {
+      if (this.handlers.get(event) === callback) this.handlers.delete(event)
+    }
     emit(event: string, data: unknown) {
       this.handlers.get(event)?.(event, data)
     }

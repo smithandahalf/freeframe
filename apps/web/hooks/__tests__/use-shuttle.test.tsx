@@ -23,9 +23,8 @@ const calls = { play: vi.fn(), pause: vi.fn(), togglePlay: vi.fn(), seek: vi.fn(
 
 function Harness() {
   const [playbackRate, setPlaybackRate] = React.useState(1)
-  state = { isPlaying: !video.paused, playbackRate }
   const videoRef = React.useRef<HTMLVideoElement | null>(video as unknown as HTMLVideoElement)
-  shuttle = useShuttle({
+  const instance = useShuttle({
     videoRef,
     playbackRate,
     play: React.useCallback(() => { calls.play(); setPaused(false) }, []),
@@ -33,6 +32,10 @@ function Harness() {
     togglePlay: React.useCallback(() => { calls.togglePlay(); setPaused(!video.paused) }, []),
     seek: React.useCallback((t: number) => { calls.seek(t); video.currentTime = t }, []),
     setPlaybackRate,
+  })
+  React.useLayoutEffect(() => {
+    state = { isPlaying: !video.paused, playbackRate }
+    shuttle = instance
   })
   return null
 }
