@@ -167,8 +167,10 @@ describe('players taking turns', () => {
     w.decks[bad].stops = w.decks[bad].currentTime
     vi.advanceTimersByTime(400)
     expect(w.told.some((x) => /astray/.test(x))).toBe(true)
+    expect(w.told.some((x) => /plain way/.test(x))).toBe(false)
     vi.advanceTimersByTime(900)
-    expect(w.front() !== bad && w.still() === null).toBe(true)
+    expect(w.told.some((x) => /plain way/.test(x))).toBe(false)
+    expect([w.front() !== bad, w.still()]).toEqual([true, null])
     expect(Math.abs(w.seen() - w.frame(w.lead) - 8) <= 1).toBe(true)
   })
 

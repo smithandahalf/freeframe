@@ -538,8 +538,8 @@ export function makeRelay(env: RelayEnv) {
           cover()
           wantedSince = f.astray
           shunned[front] = at
-          // (Time and again, it's the machine.)
-          out += TIRED * (1 - out)
+          // (Time and again, it's the machine; once isn't.)
+          out += (TIRED / 2) * (1 - out)
           watched += TIRED_MS / 3
           drop(front)
         }
