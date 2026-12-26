@@ -266,6 +266,13 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
                 </Chip>
               )}
               <span className="text-xs text-text-tertiary">· {data.counts.unchanged ?? 0} events the same</span>
+            <div className="ff-context ml-auto flex items-center gap-3 truncate px-2 text-xs text-text-secondary">
+                {playingAt && changes[playingAt - 1] && <>
+              <span>#{playingAt} · {DIFF_KIND[changes[playingAt - 1].kind].label}</span>
+              <span className="font-mono">Δ {changes[playingAt - 1].length}f</span>
+              <span>Running shift {changes[playingAt - 1].shift ?? 0}f</span>
+            </>}
+              </div>
             </div>
 
             {data.from && data.to && (

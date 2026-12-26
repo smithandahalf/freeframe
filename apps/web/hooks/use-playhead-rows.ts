@@ -70,7 +70,8 @@ export function usePlayheadRows({
   // If a second shot begins inside a longer one, reveal that new row too.
   const first = !live.length ? null : !monitor ? live[0] :
     live.reduce((last, i) => rows[i].in > rows[last].in ? i : last)
-  const selector = first === null ? null : rowSelector(first)
+  const nearest = first ?? nearestSpan(rows, at, row => [row.in, row.out])
+  const selector = nearest < 0 ? null : rowSelector(nearest)
   const handsOn = useHandsOn(listRef)
   useEntryCenter(listRef, playKey, list => {
     if (handsOn()) return null
@@ -83,9 +84,9 @@ export function usePlayheadRows({
   React.useEffect(() => {
     const enteringLink = focusId && previousFocus.current !== focusId
     previousFocus.current = focusId ?? null
-    if (!selector || enteringLink || !followingPlayhead() || handsOn()) return
-    const id = requestAnimationFrame(() => revealIn(listRef.current, listRef.current?.querySelector(selector)))
+    if (first === null || !selector || enteringLink || !followingPlayhead() || handsOn()) return
+    const id = requestAnimationFrame(() => revealIn(listRef.current, listRef.current?.querySelector(selector), {block:'follow'}))
     return () => cancelAnimationFrame(id)
-  }, [selector, listRef, handsOn, focusId])
+  }, [first, selector, listRef, handsOn, focusId])
   return { live, at, selector, first }
 }

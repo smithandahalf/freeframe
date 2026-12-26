@@ -327,7 +327,7 @@ export function ContinuitySheet({
     if (here === liveScene) return
     setLiveScene(here)
     if (here && followingPlayhead() && !sceneHandsOn())
-      requestAnimationFrame(() => revealIn(sceneListRef.current, document.getElementById(`crow-${here}`)))
+      requestAnimationFrame(() => revealIn(sceneListRef.current, document.getElementById(`crow-${here}`), {block:'follow'}))
   }
   const followSceneRef = React.useRef(followScene)
   React.useEffect(() => {
@@ -454,7 +454,7 @@ export function ContinuitySheet({
             onMarks={() => {}}
             noMarks zoomable onEdge={sceneEdge}
             maxHeight="max-h-[34vh]"
-            ranges={timeOrder.map((r) => ({ id: r.id, t_in: r.start, t_out: r.end, label: `${r.number ? `Sc. ${r.number} · ` : ''}${r.location || 'Row'}` }))}
+            ranges={timeOrder.map((r) => ({ id: r.id, t_in: r.start, t_out: r.end, label: `${r.number ? `Sc. ${r.number} · ` : ''}${r.location || 'Row'}${r.dn ? ' · ' + r.dn : ''}` }))}
             picked={picked.length === 1 ? picked[0] : null}
             onPick={(id) => {
               pick(id)

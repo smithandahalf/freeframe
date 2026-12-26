@@ -10,12 +10,26 @@ import * as React from 'react'
 export function revealIn(
   list: HTMLElement | null | undefined,
   row: Element | null | undefined,
-  opts: { block?: 'nearest' | 'center'; smooth?: boolean } = {},
+  opts: { block?: 'nearest' | 'center' | 'follow'; smooth?: boolean } = {},
 ) {
   if (!list || !row) return
   const l = list.getBoundingClientRect()
   const r = row.getBoundingClientRect()
   let top: number | null = null
+  if (opts.block === 'follow') {
+    const head = list.querySelector('thead')?.getBoundingClientRect().height ?? 0
+    const available = list.clientHeight - head
+    if (available <= 0 || !r.height) return
+    const start = l.top + list.clientTop + head
+    const pad = Math.min(available * .18, Math.max(0, (available - r.height) / 2))
+    if (r.top >= start + pad && r.bottom <= start + available - pad) return
+    if (r.height > available && r.top <= start && r.bottom >= start + available) return
+    top = list.scrollTop + r.top - start - Math.max(0,(available - r.height)/2)
+    const glide = Math.abs(top - list.scrollTop) < available * .8 &&
+      !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    list.scrollTo({top:Math.max(0,top),behavior:glide?'smooth':'auto'})
+    return
+  }
   if (opts.block === 'center') top = list.scrollTop + (r.top - l.top) - (l.height - r.height) / 2
   else if (r.top < l.top) top = list.scrollTop + (r.top - l.top)
   else if (r.bottom > l.bottom) top = list.scrollTop + (r.bottom - l.bottom)

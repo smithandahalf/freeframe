@@ -1109,3 +1109,55 @@ input[data-timeline-zoom]:focus-visible { background-color: var(--bg-hover); bor
   }
   nav[data-list-focus="changes"] ~ div .ff-tool-head .ff-tool-actions { order: 2; }
 }
+
+/* Workspace preview. Keep gestures above the scrubber's expanded hit target. */
+.ff-frame-ruler[data-fit] {
+  z-index: 5;
+  pointer-events: auto;
+  touch-action: manipulation;
+  cursor: zoom-in;
+}
+.ff-frame-ruler[data-fit] i { pointer-events: none; }
+.ff-reels {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  z-index: 2;
+  pointer-events: none;
+}
+.ff-reels span {
+  position: absolute;
+  inset-block: 0;
+  border-left: 1px dashed rgb(255 255 255 / 42%);
+  padding-left: 3px;
+  color: rgb(255 255 255 / 85%);
+  text-shadow: 0 1px 3px black;
+  font: 10px/12px ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.ff-zoom-track.ff-film-overview { height: 14px; }
+.ff-burnin [class~="bg-black/75"]:not(button:hover) { background-color: var(--ff-info-bg); }
+.ff-burnin button { max-width: 100%; }
+.ff-related[aria-expanded="true"] { color: var(--accent); background: var(--bg-hover); }
+.ff-context, .ff-entry-row { container-type: inline-size; }
+.ff-context { min-height: 34px; font-variant-numeric: tabular-nums; }
+.ff-context > .font-mono { white-space: nowrap; }
+.ff-change-filters > .ff-context { flex: 1 1 0%; min-width: 0; min-height: 0; }
+.ff-change-filters > .ff-context > span { flex-shrink: 0; }
+@container (max-width: 520px) {
+  .ff-related span { display: none; }
+}
+@container (max-width: 300px) {
+  .ff-context > [title="Reel timecode"] { display: none; }
+  .ff-change-filters .ff-context > span:last-child { display: none; }
+}
+nav[data-list-focus] [data-cycle-view], nav [data-cycle-view] { position: relative; }
+nav [data-cycle-view][data-pinned]::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  border-radius: 50%;
+  width: 4px;
+  height: 4px;
+  background: var(--accent);
+}

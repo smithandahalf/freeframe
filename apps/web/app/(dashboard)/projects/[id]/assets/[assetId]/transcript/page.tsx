@@ -179,6 +179,17 @@ function DialogueLine({asset, version}: {asset: string; version: string}) {
   const {data} = useSWR<Transcript>(transcriptKey(asset, version), null)
   const index = useReviewStore(s => data?.segments ? segmentAt(data.segments, s.playheadTime) : -1)
   const line = data?.segments?.[index]
-  const label = line ? [line.speaker, line.text].filter(Boolean).join(' · ') : data ? 'Between lines' : 'Transcript'
+  const next = useReviewStore(s => {
+    if (!data?.segments?.length || index >= 0) return 0
+    let lo = 0, hi = data.segments.length
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1
+      if (data.segments[mid].start <= s.playheadTime) lo = mid + 1
+      else hi = mid
+    }
+    return Math.ceil((data.segments[lo]?.start ?? s.playheadTime) - s.playheadTime)
+  })
+  const label = line ? [`${index+1}/${data?.segments.length}`, line.speaker, line.text].filter(Boolean).join(' · ') :
+    next ? 'Next line in ' + next + 's' : data ? 'Between lines' : 'Transcript'
   return <span title={label}>{label}</span>
 }

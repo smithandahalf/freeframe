@@ -230,7 +230,7 @@ function CutListView({ projectId, assetId }: { projectId: string; assetId: strin
       if (next !== null) {
         if (next >= shown) setShown(Math.ceil((next + 1) / PAGE) * PAGE)
         requestAnimationFrame(() => {
-          if (followingPlayhead() && !handsOn()) revealIn(listRef.current, listRef.current?.querySelector(`[data-cut-row="${next}"]`))
+          if (followingPlayhead() && !handsOn()) revealIn(listRef.current, listRef.current?.querySelector(`[data-cut-row="${next}"]`), {block:'follow'})
         })
       }
     }
@@ -343,6 +343,7 @@ function CutListView({ projectId, assetId }: { projectId: string; assetId: strin
                   versionId={mediaVersion}
                   fps={fps}
                   tc={tcOf}
+                  reels={imp?.reels?.map(r=>({at:frameToSeconds(r.frame + offset, imp!, sourceBase), reel:r.reel}))}
                   reelTc={imp.reels?.length ? t => reelTimecode(recAt(t), imp) : undefined}
                   marks={{ in: null, out: null }}
                   onMarks={() => {}}
@@ -375,7 +376,7 @@ function CutListView({ projectId, assetId }: { projectId: string; assetId: strin
                   }}
                   // Each cut runs to the next one (fork): the picked one's
                   // stretch lights up on the bar.
-                  ranges={cutSeconds.map((t, i) => ({ id: String(i), t_in: t, t_out: cutSeconds[i + 1] ?? t + 4, label: `Cut ${i + 1}${names[i] ? ` · ${names[i]}` : ''}` }))}
+                  ranges={cutSeconds.map((t, i) => ({ id: String(i), detail: imp.cut_src?.[i] ? 'Src ' + timecode(imp.cut_src[i]![0], Math.round(imp.cut_src[i]![1] || fps)) : undefined, t_in: t, t_out: cutSeconds[i + 1] ?? t + 4, label: `Cut ${i + 1}${names[i] ? ` · ${names[i]}` : ''}` }))}
                   picked={current === null ? null : String(current)}
                   onPick={(id) => goTo(Number(id))}
                   action={
@@ -385,7 +386,7 @@ function CutListView({ projectId, assetId }: { projectId: string; assetId: strin
                   }
                 />
                 <div className={cn(!tools && 'max-md:hidden')}>
-                <CutTimeline fps={sourceBase?.fps || fps} tc={tcOf}
+                <CutTimeline reels={imp?.reels?.map(r=>({at:frameToSeconds(r.frame + offset, imp!, sourceBase), reel:r.reel}))} fps={sourceBase?.fps || fps} tc={tcOf}
                   fitPicked
                   cuts={cutSeconds}
                   names={names}

@@ -20,6 +20,7 @@ import * as React from 'react'
 import { CutBadge } from '@/components/editorial/cut-badge'
 import Link from 'next/link'
 import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
+import { useWorkspacePref } from '@/hooks/use-workspace-pref'
 import { useRowFocus } from '@/components/editorial/use-row-focus'
 import { useSearchParams } from 'next/navigation'
 import { useKeepReview } from '@/components/editorial/keep-review'
@@ -110,7 +111,15 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
   const mediaVersion = cutId ? older?.cut?.version_id ?? undefined : list?.import?.newer_video_without_aaf ? list.import.version_id : asset?.latest_version?.id
   const [changeFilter, setChangeFilter] = React.useState<ChangeFilter>(null)
   const changes = list?.changes
-  const [reel, setReel] = React.useState<number | 'all'>('all')
+  const linkedRow = useSearchParams().get('focusRow')
+  const [savedReel,saveReel] = useWorkspacePref<number>('vfx:reel',0,999)
+  const [override,setOverride] = React.useState<string|null>(null)
+  const bypass = !!linkedRow && override !== linkedRow
+  const reel = !bypass && savedReel && list?.shots?.some(r=>!r.hidden && r.reel===savedReel) ? savedReel : 'all'
+  const setReel = (r:number|'all') => {
+    if (bypass) { setOverride(linkedRow); saveStatus(0) }
+    saveReel(r === 'all' ? 0 : r)
+  }
   const custom = React.useMemo(() => list?.columns ?? [], [list?.columns])
   const defaults = React.useMemo(() => {
     const d: Record<string, number> = { ...VFX_COLUMNS }
@@ -121,7 +130,13 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
   const [hiddenCols, setHiddenCols] = React.useState<string[]>(() =>
     typeof window === 'undefined' ? HIDDEN_BY_DEFAULT : readHidden(),
   )
-  const [status, setStatus] = React.useState<string | 'all'>('all')
+  const [savedStatus,saveStatus] = useWorkspacePref<number>('vfx:status',0,VFX_STATUSES.length)
+  const choice = VFX_STATUSES[savedStatus-1]?.value
+  const status = !bypass && choice !== undefined && list?.shots.some(s=>!s.hidden && (reel === 'all' || s.reel === reel) && s.status===choice) ? choice : 'all'
+  const setStatus = (value:string) => {
+    if (bypass) { setOverride(linkedRow); saveReel(0) }
+    saveStatus(VFX_STATUSES.findIndex(s=>s.value===value)+1)
+  }
   const [showHidden, setShowHidden] = React.useState(false)
   const [preview, setPreview] = React.useState<number | null>(null)
   const [previewOrigin, setPreviewOrigin] = React.useState<ZoomOrigin>(null)
@@ -700,7 +715,8 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
         <TrackerPicture player={monitor} assetId={mediaAsset} versionId={imp ? mediaVersion : undefined}
           paused={preview !== null || reviewing !== null} fps={sourceBase?.fps || fps}
           entryKind="shot"
-          reelTc={imp?.reels?.length ? t => reelTimecode(recordFrameAt(t, imp, sourceBase, playOffset), imp) : undefined}
+          reels={imp?.reels?.map(r=>({at:frameToSeconds(r.frame + playOffset, imp!, sourceBase), reel:r.reel}))}
+                  reelTc={imp?.reels?.length ? t => reelTimecode(recordFrameAt(t, imp, sourceBase, playOffset), imp) : undefined}
           tc={(t) => imp ? timecode(recordFrameAt(t, imp, sourceBase, playOffset), fps) : ''}
           onTime={(seconds) => {
             // Keep the selected shot and its zoom when Space starts playback.
@@ -743,6 +759,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
           }
           ranges={imp ? shots.map(r => ({
             id: r.key, label: r.shot_id,
+            detail: [r.status, r.vendor, (r.handles ?? defaultHandles) + 'f handles'].filter(Boolean).join(' · '),
             t_in: frameToSeconds(r.record_in + playOffset, imp, sourceBase),
             t_out: frameToSeconds(r.record_out + playOffset, imp, sourceBase),
           })) : []}

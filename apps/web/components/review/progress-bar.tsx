@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import Hls from 'hls.js'
 import { cn } from '@/lib/utils'
+import { FilmOverview } from '@/components/editorial/film-overview'
 import { TimelineZoom, useTimelineWindow } from '@/components/editorial/timeline-window'
 import { TimelineRuler } from '@/components/editorial/timeline-ruler'
 import { useDisplayTime } from '@/lib/use-display-time'
@@ -295,7 +296,7 @@ export function ProgressBar({
 
   const maxZoom = Math.min(12, Math.floor(Math.log2(Math.max(1, duration * timelineFps))))
   const level = Math.min(timelineLevel, maxZoom)
-  const timeline = useTimelineWindow(streamUrl ?? '', duration, currentTime, level)
+  const timeline = useTimelineWindow(streamUrl ?? '', duration, currentTime, level, onTimelineLevel ? dir=>onTimelineLevel(Math.min(maxZoom,Math.max(0,level+dir))) : undefined)
   const {start, span, follow} = timeline
   useEffect(() => { if (!isDragging) follow() }, [currentTime, isDragging, follow])
   const timeToPercent = useCallback(
@@ -407,15 +408,25 @@ export function ProgressBar({
   )
 
   const playPercent = timeToPercent(currentTime)
+  const commentRanges = React.useMemo(()=>comments.flatMap(c=>c.timecode_start == null || c.resolved ? [] :
+    [{t_in:c.timecode_start,t_out:c.timecode_end ?? c.timecode_start}]),[comments])
   const bufferedPercent = timeToPercent(buffered)
 
   return (
     <div ref={timeline.root} className={cn('relative flex flex-col w-full group/progress py-1', className)}>
       {level > 0 && onTimelineLevel && <>
         <div className="flex items-center justify-end gap-2 px-2">
+          <div className="min-w-0 flex-1">
+            <FilmOverview ranges={commentRanges} duration={duration} time={currentTime} span={span} start={start} tc={displayTime} pan={timeline.panTo} follow={follow}/>
+          </div>
           <TimelineZoom label="Zoom review timeline" level={level} max={maxZoom} change={onTimelineLevel} follow={timeline.panned ? follow : undefined}/>
         </div>
-        <TimelineRuler start={start} span={span} fps={timelineFps} tc={displayTime} />
+        <TimelineRuler fit={whole=>{
+          const range = rangeMarkers.find(c=>c.id === focusedCommentId) ?? rangeMarkers.find(c=>c.timecode_start! <= currentTime && currentTime < c.timecode_end!)
+          if (whole || !range || range.timecode_end! <= range.timecode_start!) { onTimelineLevel(0); return }
+          timeline.aim((range.timecode_start! + range.timecode_end!)/2)
+          onTimelineLevel(Math.max(0,Math.min(maxZoom,Math.floor(Math.log2(duration / ((range.timecode_end! - range.timecode_start!) * 1.6))))))
+        }} start={start} span={span} fps={timelineFps} tc={displayTime} />
       </>}
       {/* Track — handlers live here (as upstream), so the invisible hit-area
           extension below can be a plain overflowing child: touches/clicks on it

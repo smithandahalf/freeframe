@@ -34,6 +34,7 @@ import { Button } from '@/components/ui/button'
 import { adjacentRow, edgeTime } from '@/lib/tracker-navigation'
 import { ContinuitySummary, ContinuityTable, continuityTotals, type Doc, type Row } from '@/components/editorial/continuity-table'
 import { ContinuitySheet } from '@/components/editorial/continuity-sheet'
+import { useWorkspacePref } from '@/hooks/use-workspace-pref'
 import { MenuAction, ToolbarMenu } from '@/components/editorial/tracker-toolbar'
 import { VfxThumb } from '@/components/editorial/vfx-thumb'
 import { ShotPreview } from '@/components/editorial/shot-preview'
@@ -81,7 +82,7 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
   }, [allCuts, assetId])
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
-  const [hideOmitted, setHideOmitted] = React.useState(false)
+  const [hideOmitted, setHideOmitted] = useWorkspacePref<boolean>('continuity:omitted', false)
   const [withAi, setWithAi] = React.useState(true)
   const viewer = `/projects/${projectId}/assets/${assetId}`
 

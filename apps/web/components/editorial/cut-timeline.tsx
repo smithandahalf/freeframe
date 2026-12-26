@@ -10,7 +10,7 @@
  * double-clicked in a list (`focus`) zooms to fit and is lit.
  */
 import { useWorkspacePref } from '@/hooks/use-workspace-pref'
-import { TimelineRuler } from './timeline-ruler'
+import { TimelineRuler, ReelMarks, type ReelMarker } from './timeline-ruler'
 import * as React from 'react'
 import { cn } from '@/lib/utils'
 import { isSideways, useNoBackSwipe } from '@/lib/no-back-swipe'
@@ -24,7 +24,7 @@ const factor = (z: number) => Math.pow(2, z)
 
 export function CutTimeline({
   cuts,
-  names,
+  names, reels,
   picked,
   fps = 24, tc,
   fitPicked = false,
@@ -41,6 +41,7 @@ export function CutTimeline({
   /** Where each cut is, seconds into the video. */
   cuts: number[]
   names: string[]
+  reels?: ReelMarker[]
   picked: number | null
   fps?: number
   tc?: (seconds: number) => string
@@ -259,7 +260,14 @@ export function CutTimeline({
           }}
         />
       </div>
-      {zi > 0.001 && tc && <TimelineRuler start={v0} span={len} fps={fps} tc={tc} />}
+      {zi > 0.001 && tc && <TimelineRuler fit={whole=>{
+        const a = lit?.[0] ?? aFit, b = lit?.[1] ?? bFit
+        if (whole || a == null || b == null || b <= a) { setZi(0); setStart(0); return }
+        const z = Math.max(0,Math.min(ZMAX, Math.log2(end / (2 * (b - a)))))
+        const size = end / factor(z)
+        setZi(z)
+        setStart(Math.max(0, Math.min(end-size, (a+b-size)/2)))
+      }} start={v0} span={len} fps={fps} tc={tc} />}
       <div
         data-fit-shot={fitPicked ? picked : undefined}
         data-zoom={factor(zi)}
@@ -311,6 +319,7 @@ export function CutTimeline({
           if (i >= 0) onPick(i)
         }}
       >
+        <ReelMarks reels={reels} start={v0} span={len}/>
         {shots.map(({ i, a, b }) => (
           <div
             key={i}

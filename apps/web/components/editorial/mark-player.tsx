@@ -7,7 +7,8 @@
  * click one to go to it.
  */
 import { useWorkspacePref } from '@/hooks/use-workspace-pref'
-import { TimelineRuler } from './timeline-ruler'
+import { Related } from '@/components/review/shot-info'
+import { TimelineRuler, ReelMarks, type ReelMarker } from './timeline-ruler'
 import * as React from 'react'
 import { FilmOverview } from './film-overview'
 import { adjacentRow } from '@/lib/tracker-navigation'
@@ -52,7 +53,8 @@ export const MarkPlayer = React.forwardRef<
     marks: Marks
     onMarks: (m: Marks) => void
     /** The list's lines, drawn on the bar. */
-    ranges: { id: string; t_in: number; t_out: number; label: string }[]
+    ranges: { id: string; t_in: number; t_out: number; label: string; detail?: string }[]
+    reels?: ReelMarker[]
     picked: string | null
     onPick: (id: string) => void
     entryKind?: 'shot' | 'cue'
@@ -89,7 +91,7 @@ export const MarkPlayer = React.forwardRef<
     /** False when the page is about to put it somewhere itself. */
     restore?: boolean
   }
->(function MarkPlayer({ assetId, versionId, fps: fpsGiven, tc, marks, onMarks, ranges, picked, onPick, entryKind, reelTc, action, shotMode, noMarks = false, ticks = false, tall = false, maxHeight, stageHeight, info, zoomable = false, zoomKey = 'default', contextLine, focusRow, onEdge, waveform, src: given, onTime, remember, restore = true }, ref) {
+>(function MarkPlayer({ assetId, versionId, fps: fpsGiven, tc, marks, onMarks, ranges, reels, picked, onPick, entryKind, reelTc, action, shotMode, noMarks = false, ticks = false, tall = false, maxHeight, stageHeight, info, zoomable = false, zoomKey = 'default', contextLine, focusRow, onEdge, waveform, src: given, onTime, remember, restore = true }, ref) {
   const own = useAssetStream(given === undefined ? streamPath(assetId, versionId) : null)
   const source = given !== undefined ? given : own.url
   // Keep the decoder on ordinary navigation. Only a stalled shot needs a fresh
@@ -161,8 +163,8 @@ export const MarkPlayer = React.forwardRef<
   const automatic = zoom > 1 && viewLen > 0
     ? Math.max(0, Math.min(dur - viewLen, anchor + Math.floor((now - anchor) / viewLen) * viewLen)) : 0
 
-  const { root, start: viewStart, panned, follow, panTo } = useBarPan(
-    JSON.stringify([detailKey, !!shotMode, versionId]), dur, viewLen, automatic,
+  const { root, start: viewStart, panned, follow, panTo, aim } = useBarPan(
+    JSON.stringify([detailKey, !!shotMode, versionId]), dur, viewLen, automatic, now, zoomable && !shotMode ? dir=>setZoom(z=>Math.max(1,Math.min(zoomLimit,z*2**dir))) : undefined,
   )
 
   React.useEffect(() => {
@@ -307,6 +309,17 @@ export const MarkPlayer = React.forwardRef<
       <Icon size={16} />
     </button>
   }
+  const fit = (whole:boolean) => {
+    const marked = marks.in !== null && marks.out !== null
+    const a = marked ? marks.in : contextRange?.t_in
+    const b = marked ? marks.out : contextRange?.t_out
+    if (whole || a == null || b == null || b <= a) { setZoom(1); follow(); return }
+    aim((a+b)/2)
+    setZoom(Math.min(zoomLimit,detailZoom(dur,a,b)))
+  }
+  const related = given === undefined && versionId && zoomKey !== 'default' ?
+    <Related key={assetId+versionId+zoomKey} assetId={assetId} versionId={versionId} seconds={now} pause={()=>videoRef.current?.pause()} /> : null
+  const [waves, setWaves] = useWorkspacePref<boolean>(zoomKey + ':waves', true)
   const both = marks.in !== null && marks.out !== null
 
   return (
@@ -330,14 +343,16 @@ export const MarkPlayer = React.forwardRef<
           {showInfo && info?.(now)}
         </div>
       </div>
-      {(contextLine || zoomKey === 'sync' || zoomKey === 'opticals') && (
+      {(contextLine || zoomKey === 'sync' || zoomKey === 'opticals' || zoomKey === 'adr') && (
         <div className="ff-context flex min-w-0 items-center gap-3 bg-bg-secondary px-3 py-1 text-xs text-text-secondary">
           <span className="min-w-0 flex-1 truncate" title={currentRange?.label}>
             {contextLine ?? (currentRange?.label || 'Between entries')}
+            {currentRange?.detail && <span className="text-text-tertiary"> · {currentRange.detail}</span>}
           </span>
           {currentRange && !(zoomKey === 'sync' && currentRange === ranges[ranges.length - 1]) &&
             <span className="font-mono">{frameCount(currentRange)}</span>}
           {reelTc && <span className="whitespace-nowrap font-mono" title="Reel timecode">Reel {reelTc(readout)}</span>}
+          {related}
         </div>
       )}
       {entryKind && (
@@ -346,8 +361,10 @@ export const MarkPlayer = React.forwardRef<
           {neighbor(1)}
           <span className="min-w-0 flex-1 truncate text-sm font-medium text-text-primary">
             {shotMode?.shot.title || contextRange?.label || 'Between entries'}
+            {contextRange?.detail && <span className="ml-2 text-xs font-normal text-text-secondary" title={contextRange.detail}>{contextRange.detail}</span>}
           </span>
           {!shotMode && <span className="w-16 shrink-0 text-right font-mono text-xs text-text-secondary">{frameCount(contextRange)}</span>}
+          {related}
           {action}
         </div>
       )}
@@ -374,6 +391,7 @@ export const MarkPlayer = React.forwardRef<
           <span className="min-w-0 flex-1 truncate text-sm font-medium text-text-primary" title={contextRange?.label}>
             {contextRange?.label || 'Between entries'}
           </span>
+          {zoomKey === 'continuity' && related}
         </div>}
         <div className="flex gap-4 font-mono text-xs text-text-secondary">
           <span>{contextRange ? tc(contextRange.t_in) : tc(viewStart)}</span>
@@ -383,7 +401,7 @@ export const MarkPlayer = React.forwardRef<
       </div>
       <div
         style={zoom > 1 ? { marginTop: 20 } : undefined}
-        data-waveform={waveform ? true : undefined}
+        data-waveform={waveform && waves ? true : undefined}
         data-zoom={zoom}
         data-view-start={viewStart}
         className="ff-edit-bar relative h-3 cursor-pointer touch-none select-none bg-white/10 before:absolute before:-inset-y-2 before:inset-x-0 before:content-['']"
@@ -416,7 +434,7 @@ export const MarkPlayer = React.forwardRef<
           drag.current = null
         }}
       >
-        {zoom > 1 && <TimelineRuler start={viewStart} span={viewLen} fps={fps} tc={tc} />}
+        {zoom > 1 && <TimelineRuler fit={fit} start={viewStart} span={viewLen} fps={fps} tc={tc} />}
         <HoverFrame src={src} time={hover?.t ?? null} pct={hover?.pct ?? 0} label={hover ? tc(hover.t) : undefined} />
         {/* Clipped to the bar, so a zoomed bar hides what's outside it. */}
         <div className="pointer-events-none absolute -inset-y-1 inset-x-0 overflow-hidden">
@@ -433,7 +451,8 @@ export const MarkPlayer = React.forwardRef<
         })()}
         {/* The list's lines */}
         {timelineButtons}
-        {waveform && viewLen > 0 && (
+        <ReelMarks reels={reels} start={viewStart} span={viewLen}/>
+        {waveform && waves && viewLen > 0 && (
           <div data-cue-wave="" className="pointer-events-none absolute inset-x-0 bottom-1 h-9 bg-black/35">
             {waveform(viewStart, viewLen)}
           </div>
@@ -499,6 +518,10 @@ export const MarkPlayer = React.forwardRef<
           </button>
         )}
         {!entryKind && action}
+        {waveform && <button type="button" className={cn(btn, waves && 'text-accent')} aria-pressed={waves}
+          aria-label="Cue waveform" title="Toggle cue waveform" onClick={()=>setWaves(value=>!value)}>
+          <svg aria-hidden="true" width="15" height="16" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.5"><path d="M2 6v4m3-7v10M8 1v14m3-11v8m3-6v4"/></svg>
+        </button>}
         {zoomable && (
           <div className="ff-playbar-zoom ml-auto flex max-w-full shrink-0 items-center gap-1">
             {(zoom > 1 || onEdge) && <button type="button" className={cn(btn, panned && 'text-accent')} disabled={!panned} onClick={follow} title="Return to playhead" aria-label="Return to playhead">

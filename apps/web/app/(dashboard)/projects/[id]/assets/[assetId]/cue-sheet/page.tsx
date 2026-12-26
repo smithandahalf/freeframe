@@ -20,6 +20,7 @@ import * as React from 'react'
 import { CutBadge } from '@/components/editorial/cut-badge'
 import Link from 'next/link'
 import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
+import { useWorkspacePref } from '@/hooks/use-workspace-pref'
 import { useRowFocus } from '@/components/editorial/use-row-focus'
 import { useSearchParams } from 'next/navigation'
 import { ChangeBadge, TrackerFilters, CutPicker, NewerVideoBanner, OlderCutBanner, passesChange, useLiveCutRedirect, UsePairPicker, type ChangeFilter } from '@/components/editorial/cut-history'
@@ -113,7 +114,15 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
   const isLoading = cutId ? loadingOlder : loadingCurrent
   const [changeFilter, setChangeFilter] = React.useState<ChangeFilter>(null)
   const changes = sheet?.changes
-  const [reel, setReel] = React.useState<number | 'all'>('all')
+  const linkedRow = useSearchParams().get('focusRow')
+  const [savedReel,saveReel] = useWorkspacePref<number>('cue:reel',0,999)
+  const [override,setOverride] = React.useState<string|null>(null)
+  const bypass = !!linkedRow && override !== linkedRow
+  const reel = !bypass && savedReel && sheet?.cues?.some(r=>!r.hidden && r.reel===savedReel) ? savedReel : 'all'
+  const setReel = (r:number|'all') => {
+    if (bypass) setOverride(linkedRow)
+    saveReel(r === 'all' ? 0 : r)
+  }
   const cols = useTableColumns('ff:cue-sheet-columns', CUE_COLUMNS as Record<CueColumn, number>)
   // Rows dragged taller (fork), per cue, remembered in this browser.
   const rowH = useRowHeights(`ff:cue-rows:${assetId}`)
@@ -466,7 +475,8 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
         <TrackerPicture player={monitor} assetId={mediaAsset} versionId={imp ? mediaVersion : undefined}
           paused={preview !== null} fps={sourceBase?.fps || fps}
           entryKind="cue"
-          reelTc={imp?.reels?.length ? t => reelTimecode(recordFrameAt(t, imp, sourceBase, playOffset), imp) : undefined}
+          reels={imp?.reels?.map(r=>({at:frameToSeconds(r.frame + playOffset, imp!, sourceBase), reel:r.reel}))}
+                  reelTc={imp?.reels?.length ? t => reelTimecode(recordFrameAt(t, imp, sourceBase, playOffset), imp) : undefined}
           tc={(t) => imp ? timecode(recordFrameAt(t, imp, sourceBase, playOffset), fps) : ''}
           picked={picked ?? cues[liveIndex ?? -1]?.id ?? null}
           onEdge={goEdge}
@@ -484,7 +494,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
             ? <CueWaveform key={picked} assetId={assetId} cueId={picked} secOf={waveTime} view={{from, length}} />
             : <span className="flex h-full items-center justify-center text-[11px] text-text-tertiary">Select a cue to see its waveform</span>}
           ranges={imp ? cues.map(r => ({
-            id: r.id, label: r.source_name,
+            id: r.id, label: [r.cue_number, r.title || r.source_name].filter(Boolean).join(' · '), detail: r.composer,
             t_in: frameToSeconds(r.record_in + playOffset, imp, sourceBase),
             t_out: frameToSeconds(r.record_out + playOffset, imp, sourceBase),
           })) : []}

@@ -78,7 +78,7 @@ export function useReviewToolsValue(ctx: ToolContext | null, panel: string): Rev
       rememberReturn({ ...returnContext(c), href: back })
       // This entry becomes the way back (the router follows a native replace).
       window.history.replaceState(window.history.state, '', (process.env.NEXT_PUBLIC_BASE_PATH || '') + back)
-      if (row && (id === 'vfx' || id === 'cue-sheet')) {
+      if (row && (id === 'vfx' || id === 'cue-sheet' || id === 'adr' || id === 'opticals')) {
         const [path, query] = t.href.split('?')
         const params = new URLSearchParams(query)
         params.set('focusRow', row)

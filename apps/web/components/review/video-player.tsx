@@ -1,4 +1,5 @@
 "use client";
+import { useWorkspacePref } from '@/hooks/use-workspace-pref';
 
 import { usePlayheadMemory } from '@/hooks/use-playhead-memory';
 import { playheadKey, rememberedSeconds, useRememberedSeconds } from '@/lib/playhead';
@@ -198,7 +199,7 @@ export function VideoPlayer({
   // Audio meters (peak per channel + LUFS); mounted on first use only, since
   // tapping the audio reroutes it through Web Audio (see audio-meters.tsx).
   const [metersOn, setMetersOn] = useState(false);
-  const [timelineLevel, setTimelineLevel] = useState(0);
+  const [timelineLevel, setTimelineLevel] = useWorkspacePref<number>('review:zoom', 0, 12);
   const [zoom, setZoom] = useState<Zoom>(1);
   const [zoomOrigin, setZoomOrigin] = useState("50% 50%");
   // This version's own frame rate (fork): the file's, exactly (24 and 23.976

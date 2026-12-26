@@ -5,11 +5,11 @@ import { useBarPan } from './use-bar-pan'
 import { ZoomSlider } from './zoom-slider'
 
 /** Keep pointer coordinates stable during scrubbing. Zoom and pan never seek. */
-export function useTimelineWindow(key: string, length: number, position: number, level: number) {
+export function useTimelineWindow(key: string, length: number, position: number, level: number, zoom?: (dir:number)=>void) {
   const span = length / 2 ** level
   const page = span > 0 ? Math.floor(position / span) * span : 0
   const automatic = Math.max(0, Math.min(length - span, page))
-  const pan = useBarPan(key, length, span, automatic)
+  const pan = useBarPan(key, length, span, automatic, position, zoom)
   const [lock, setLock] = React.useState<{key:string; start:number; span:number} | null>(null)
   const start = lock?.key === key && lock.span === span ? lock.start : pan.start
   const release = () => setLock(null)

@@ -136,6 +136,8 @@ export function ToolTabs({ projectId, assetId, review, info, toggleInfo, onListF
   const [focused, setFocused] = React.useState<HTMLElement | null>(null)
   const [listFocus, setListFocus] = React.useState(false)
   const [cycleList, setCycleList] = React.useState(false)
+  const [pin,setPin] = React.useState(0)
+  const pinKey = 'ff:workspace:default-view:' + here
   const before = React.useRef(new Map<HTMLElement, DOMRect>())
   const inReview = !!review
   const toggleList = React.useCallback(() => {
@@ -185,7 +187,43 @@ export function ToolTabs({ projectId, assetId, review, info, toggleInfo, onListF
     )
     setFocused(old => old ? null : player ?? null)
   }, [here])
-  React.useLayoutEffect(() => { setFocused(null); setListFocus(false) }, [here, assetId, cut, focusVersion])
+  React.useLayoutEffect(() => {
+    setFocused(null)
+    setListFocus(false)
+    let mode = 0
+    try { mode = Number(localStorage.getItem(pinKey)) } catch { /* local preference */ }
+    setPin(mode)
+    const owner = strip.current?.parentElement
+    if (!owner || !mode || here === 'conform' || !window.matchMedia('(min-width: 860px)').matches) return
+    // A tool may mount before its picture or list. Abandon the default on
+    // the first interaction so a late response can never take over.
+    const watcher = new MutationObserver(restore)
+    const timer = window.setTimeout(stop,8000)
+    function stop() {
+      watcher.disconnect()
+      window.clearTimeout(timer)
+      window.removeEventListener('pointerdown',stop,true)
+      window.removeEventListener('keydown',stop,true)
+    }
+    function restore() {
+      if (!owner) return
+      if (mode === 1) {
+        const el = owner.querySelector<HTMLElement>(here === 'review' ? '[data-review-media]' :
+          here === 'changes' ? '.ff-change-monitors' : '.ff-edit-player')
+        if (!el) return
+        setFocused(el)
+      } else if (mode === 2) {
+        if (here !== 'review' && !owner.querySelector('.ff-work-split, .ff-changes-list, .ff-work-scroll')) return
+        setListFocus(true)
+      }
+      stop()
+    }
+    window.addEventListener('pointerdown',stop,true)
+    window.addEventListener('keydown',stop,true)
+    watcher.observe(owner,{childList:true,subtree:true})
+    restore()
+    return stop
+  }, [here, assetId, cut, focusVersion, pinKey])
   React.useLayoutEffect(() => {
     const nav = strip.current
     if (!nav || !focused) return
@@ -331,7 +369,14 @@ export function ToolTabs({ projectId, assetId, review, info, toggleInfo, onListF
   }, [])
   const nextView = listFocus ? 'restore' : !focused ? 'picture' : cycleList ? 'list' : 'restore'
   const viewLabel = nextView === 'picture' ? 'Focus picture' : nextView === 'list' ? 'Focus list' : 'Restore layout'
-  const cycleView = () => {
+  const cycleView = (e: React.MouseEvent<HTMLButtonElement>) => {
+    if (e.shiftKey) {
+      const mode = focused ? 1 : listFocus ? 2 : 0
+      const value = pin === mode ? 0 : mode
+      setPin(value)
+      try { localStorage.setItem(pinKey,String(value)) } catch { /* optional */ }
+      return
+    }
     if (listFocus || nextView === 'list') toggleList()
     else toggleFocus()
   }
@@ -371,7 +416,9 @@ export function ToolTabs({ projectId, assetId, review, info, toggleInfo, onListF
         {here !== 'conform' && (
           <button type="button" data-cycle-view={nextView}
             className={cn('rounded p-2 hover:bg-bg-hover', (focused || listFocus) && 'text-accent')}
-            title={viewLabel + ' · Cycle views · Shift+F picture · Shift+L list · Esc restore'}
+            data-pinned={pin || undefined}
+            title={viewLabel + ' · Shift+F picture · Shift+L list · Esc restore · Shift-click to save or clear this view for this tool' +
+              (pin ? (pin === 1 ? ' · Picture saved' : ' · List saved') : '')}
             aria-label={viewLabel} onClick={cycleView}>
             {nextView === 'picture' ? <Maximize size={16} /> : nextView === 'list' ? <List size={16} /> : <Minimize size={16} />}
           </button>

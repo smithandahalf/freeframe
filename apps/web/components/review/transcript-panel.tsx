@@ -355,7 +355,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keybo
     const far = bounds.height > 0 && (line.top > bounds.bottom + bounds.height / 2 ||
       line.bottom < bounds.top - bounds.height / 2)
     if (!far && gap < 0) {
-      revealIn(list, row, { smooth: !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches })
+      revealIn(list, row, { block: 'follow' })
       return
     }
 

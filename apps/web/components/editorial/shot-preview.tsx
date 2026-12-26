@@ -8,6 +8,7 @@
  * forward; ↑/↓ previous / next shot; H handles; T timecode overlay; R replay; I / O the first / last frame;
  * L loop; M sound.
  */
+import { TimelineRuler } from './timeline-ruler'
 import { TimelineZoom, useTimelineWindow } from './timeline-window'
 import { MusicStrip } from '@/components/editorial/music-strip'
 import { nextHear, useHear } from '@/lib/music-solo'
@@ -751,7 +752,7 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
   const maxZoom = Math.max(0, Math.min(12, Math.floor(Math.log2(wholeLength / f1 + 1e-6))))
   const [shotZoom, setShotZoom] = useWorkspacePref<number>(stage ? 'vfx:shot-zoom' : 'preview:shot-zoom', 0, 12)
   const level = stage ? Math.min(shotZoom, maxZoom) : 0
-  const windowed = useTimelineWindow(shot.key, wholeLength, time - wholeStart, level)
+  const windowed = useTimelineWindow(shot.key, wholeLength, time - wholeStart, level, stage ? dir=>setShotZoom(Math.min(maxZoom,Math.max(0,level+dir))) : undefined)
   const viewStart = wholeStart + windowed.start
   const viewLength = windowed.span
   React.useEffect(() => {
@@ -860,6 +861,13 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
   )
   const transport = (
     <>
+          {stage && level > 0 && <TimelineRuler start={viewStart} span={viewLength} fps={1/f1}
+            tc={t=>recordIn === undefined ? Math.round((t-grid0)/f1)+'f' : timecode(recordIn + Math.floor((t-grid0)*cutFps),Math.round(cutFps))}
+            fit={whole=>{
+              if (whole) { setShotZoom(0); return }
+              windowed.aim((grid0+shot.end)/2-wholeStart)
+              setShotZoom(Math.max(0, Math.min(maxZoom, Math.log2(wholeLength / Math.max(f1,shot.end-grid0)))))
+            }}/>}
           <div
             data-testid="preview-scrub"
             data-shot-zoom={stage ? 2 ** level : undefined}

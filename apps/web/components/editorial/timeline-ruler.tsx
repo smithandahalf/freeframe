@@ -25,7 +25,18 @@ export function rulerTicks(start: number, span: number, fps: number, width: numb
   return result
 }
 
-export function TimelineRuler({ start, span, fps, tc }: {
+export type ReelMarker = { at: number; reel: number }
+
+export function ReelMarks({ reels, start, span }: { reels?: ReelMarker[]; start:number; span:number }) {
+  if (!reels?.length || !(span > 0)) return null
+  return <div aria-hidden="true" className="ff-reels">
+    {reels.filter(r=>r.at >= start && r.at < start+span).map(r=>
+      <span key={r.reel + '/' + r.at} style={{left:100*(r.at-start)/span+'%'}}>R{r.reel}</span>)}
+  </div>
+}
+
+export function TimelineRuler({ start, span, fps, tc, fit }: {
+  fit?: (whole: boolean)=>void
   start: number; span: number; fps: number; tc: (seconds: number) => string
 }) {
   const ref = React.useRef<HTMLDivElement>(null)
@@ -39,7 +50,12 @@ export function TimelineRuler({ start, span, fps, tc }: {
     measure()
     return () => observer.disconnect()
   }, [])
-  return <div ref={ref} aria-hidden="true" className="ff-frame-ruler">
+  return <div ref={ref} aria-hidden="true" className="ff-frame-ruler" data-fit={fit ? '' : undefined}
+    title={fit ? 'Double-click to fit selection · Shift-double-click for full timeline' : undefined}
+    onPointerDown={fit ? e=>e.stopPropagation() : undefined}
+    onPointerMove={fit ? e=>e.stopPropagation() : undefined}
+    onClick={fit ? e=>e.stopPropagation() : undefined}
+    onDoubleClick={fit ? e=>{e.stopPropagation(); fit(e.shiftKey)} : undefined}>
     {rulerTicks(start, span, fps, width).map(t =>
       <i key={t.frame} style={{left: t.x}} data-major={t.major || undefined}>
         {t.major && t.x + 94 <= width ? <span>{tc((t.frame + 0.01) / fps)}</span> : null}

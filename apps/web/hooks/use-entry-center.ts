@@ -13,6 +13,9 @@ export function entryTime(key: string | null, video?: HTMLVideoElement | null) {
     ? video.currentTime : saved
 }
 
+// Keep the browsing position in this tab only, and only when Follow is off.
+const browsing = new Map<string,number>()
+
 // Center once per visit. Don't keep chasing playback, change selection, or
 // scroll the page. Recheck geometry briefly as data and wrapped rows settle.
 export function useEntryCenter(
@@ -32,6 +35,16 @@ export function useEntryCenter(
     state.current?.dispose()
     state.current = null
     if (!list || !identity || typeof window === 'undefined') return
+    const query = new URLSearchParams(location.search)
+    const explicit = query.has('focusRow') && query.has('focusVersion')
+    const area = location.pathname + '?' + query.get('view') + ':' + identity + ':' +
+      (list.querySelector('[data-seg]') ? 'dialogue' : list.querySelector('[data-nav-key]')?.getAttribute('data-nav-key') ?? '')
+    const save = () => {
+      if (!list.clientHeight || followingPlayhead()) return
+      browsing.set(area, list.scrollTop)
+      if (browsing.size > 40) browsing.delete(browsing.keys().next().value!)
+    }
+    list.addEventListener('scroll',save,{passive:true})
     let done = false
     let started = false
     let wait = 0
@@ -47,7 +60,11 @@ export function useEntryCenter(
     }
     const align = (initial = false) => {
       if (done || !list.isConnected || !list.clientHeight) return
-      if (!followingPlayhead()) return stop()
+      if (!followingPlayhead() && !explicit) {
+        const y = browsing.get(area)
+        if (y !== undefined && list.scrollHeight > list.clientHeight) list.scrollTop = y
+        return stop()
+      }
       const row = latest.current(list)
       if (!row || !list.contains(row)) return
       const rect = row.getBoundingClientRect()
@@ -104,6 +121,7 @@ export function useEntryCenter(
     state.current = { list, key: identity, retry, dispose: () => {
       stop()
       visibility?.disconnect()
+      list.removeEventListener('scroll',save)
       for (const event of events) list.removeEventListener(event, stop)
     }}
     retry()

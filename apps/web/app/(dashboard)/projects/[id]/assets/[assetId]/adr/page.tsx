@@ -5,6 +5,7 @@
  * the bar), add it, then fill in who says it and why. Rows pick, highlight
  * and preview like the other trackers (click, ↑/↓, Space).
  */
+import { BackToPlayhead } from '@/components/editorial/back-to-playhead'
 import { entryTime, nearestSpan, useEntryCenter } from '@/hooks/use-entry-center'
 import { InfoTip } from '@/components/ui/info-tip'
 import { ShareAsLink } from '@/components/editorial/share-as-link'
@@ -56,7 +57,8 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
   const { data: members } = useSWR<Member[]>(`/projects/${projectId}/members`, (k: string) => api.get<Member[]>(k))
   const role = effectiveProjectRole(members?.find((m) => m.user_id === user?.id)?.role, isSuperAdmin) ?? 'viewer'
   // An older cut (fork, ?cut=): the lines placed on its picture, view only.
-  const cutId = useSearchParams().get('cut')
+  const paramsHere = useSearchParams()
+  const cutId = paramsHere.get('cut')
   useLiveCutRedirect(projectId, cutId, 'adr')
   const canEdit = (role === 'owner' || role === 'editor') && !cutId
   // Columns in the order they were dragged into (fork).
@@ -135,6 +137,8 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
   const entryKey = playheadKey(assetId, versionId)
   useEntryCenter(lineList, entryKey, el => {
     if (handsOn() || el.contains(document.activeElement)) return null
+    const focus = paramsHere.get('focusVersion') === versionId && paramsHere.get('focusRow')
+    if (focus && lines.some(l=>l.id===focus)) return el.querySelector('[data-adr-row="' + CSS.escape(focus) + '"]')
     const i = nearestSpan(lines, entryTime(entryKey, player.current?.video()), line => [line.t_in,line.t_out])
     return i < 0 ? null : el.querySelector('[data-adr-row="' + CSS.escape(lines[i].id) + '"]')
   })
@@ -147,7 +151,7 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
     if (ids && followingPlayhead() && !handsOn()) {
       const list = lineList.current
       if (list && !list.contains(document.activeElement)) {
-        revealIn(list, list.querySelector('[data-adr-row="' + CSS.escape(ids.split(' ')[0]) + '"]'))
+        revealIn(list, list.querySelector('[data-adr-row="' + CSS.escape(ids.split(' ')[0]) + '"]'), {block:'follow'})
       }
     }
   }
@@ -269,7 +273,7 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
           tc={t => tc(Math.floor(t * fps + 1e-6) / fps)}
           marks={marks}
           onMarks={setMarks}
-          ranges={lines.map((l) => ({ id: l.id, t_in: l.t_in, t_out: l.t_out, label: `${l.number} ${l.character} ${l.line}`.trim() }))}
+          ranges={lines.map((l) => ({ id: l.id, t_in: l.t_in, t_out: l.t_out, detail: l.status, label: `${l.number} ${l.character} ${l.line}`.trim() }))}
           picked={picked}
           onPick={(id) => pick(id)}
           action={
@@ -481,6 +485,7 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
               })}
             </tbody>
           </table>
+          <BackToPlayhead listRef={lineList} selector={liveLines ? '[data-adr-row="' + CSS.escape(liveLines.split(' ')[0]) + '"]' : null} />
         </div>
       </div>
 

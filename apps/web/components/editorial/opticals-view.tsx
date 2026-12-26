@@ -61,7 +61,8 @@ export function OpticalsView({ projectId, assetId }: { projectId: string; assetI
   const { data: members } = useSWR<Member[]>(`/projects/${projectId}/members`, (k: string) => api.get<Member[]>(k))
   const role = effectiveProjectRole(members?.find((m) => m.user_id === user?.id)?.role, isSuperAdmin) ?? 'viewer'
   const canEdit = role === 'owner' || role === 'editor'
-  const cutId = useSearchParams().get('cut')
+  const request = useSearchParams()
+  const cutId = request.get('cut')
   // An older cut is all there is to load when one is open (fork).
   const { list: currentList, mutate, isLoading: loadingCurrent } = useVfx(cutId ? undefined : assetId)
   const { data: older, isLoading: loadingOlder } = useSWR<VfxList>(cutId ? `/edit-history/${cutId}/vfx` : null, (k: string) =>
@@ -88,12 +89,12 @@ export function OpticalsView({ projectId, assetId }: { projectId: string; assetI
   const all = React.useMemo(() => imp?.opticals?.rows ?? [], [imp?.opticals?.rows])
   // Each VFX shot with the clips under it (fork), as rows of their own, so
   // the plates a shot is made from stay in view beside the effects.
-  const [plates, setPlates] = React.useState(true)
+  const [savedPlates, setPlates] = useWorkspacePref<boolean>('opticals:plates', true)
   // Each plate's own optical (fork): its effects and settings are shown on
   // the plate, and the optical isn't listed again on its own.
   const { vfxRows, folded } = React.useMemo(() => vfxRowsOf(all, imp?.vfx_plates ?? []), [imp?.vfx_plates, all])
   const [label, setLabel] = React.useState<string | null>(null)
-  const [keyframedOnly, setKeyframedOnly] = React.useState(false)
+  const [savedKeyframes, setKeyframedOnly] = useWorkspacePref<boolean>('opticals:keyframes', false)
   // The filters above the list, folded away on a phone (fork).
   const [tools, setTools] = useWorkspacePref<boolean>('opticals:tools', false)
   const [track, setTrack] = React.useState<string>('all')
@@ -103,6 +104,12 @@ export function OpticalsView({ projectId, assetId }: { projectId: string; assetI
     for (const o of all) for (const f of o.fx) c.set(f.label, (c.get(f.label) ?? 0) + 1)
     return [...c.entries()].sort((a, b) => b[1] - a[1])
   }, [all])
+  const linkIndex = request.get('focusVersion') === mediaVersion && request.has('focusRow') ? Number(request.get('focusRow')) : -1
+  const linked = all[linkIndex]
+  const [dismissed,setDismissed] = React.useState<Optical | null>(null)
+  const jump = linked && linked !== dismissed
+  const plates = !jump && savedPlates
+  const keyframedOnly = !jump && savedKeyframes
   const rows = React.useMemo(() => {
     const fx = all.filter(
       (o) =>
@@ -131,7 +138,7 @@ export function OpticalsView({ projectId, assetId }: { projectId: string; assetI
   useEntryCenter(listRef, entryKey, list => {
     const t = entryTime(entryKey, playerRef.current?.video())
     if (t === null || handsOn()) return null
-    const i = nearestSpan(rows, recAt(t), r => [r.in,r.out])
+    const i = jump ? rows.indexOf(linked) : nearestSpan(rows, recAt(t), r => [r.in,r.out])
     return list.querySelector('[data-optical-row="' + i + '"]')
   })
   const followLive = (t: number) => {
@@ -140,7 +147,7 @@ export function OpticalsView({ projectId, assetId }: { projectId: string; assetI
     if (next.length === live.length && next.every((x, k) => x === live[k])) return
     setLive(next)
     if (next.length && followingPlayhead() && !handsOn())
-      requestAnimationFrame(() => revealIn(listRef.current, listRef.current?.querySelector(`[data-optical-row="${next[0]}"]`)))
+      requestAnimationFrame(() => revealIn(listRef.current, listRef.current?.querySelector(`[data-optical-row="${next[0]}"]`), {block:'follow'}))
   }
   const followRef = React.useRef(followLive)
   React.useEffect(() => {
@@ -342,7 +349,7 @@ export function OpticalsView({ projectId, assetId }: { projectId: string; assetI
                 <button
                   type="button"
                   onClick={() => {
-                    setKeyframedOnly((k) => !k)
+                    setDismissed(linked ?? null); setKeyframedOnly(!keyframedOnly)
                     setCurrent(null)
                   }}
                   className={cn(
@@ -357,7 +364,7 @@ export function OpticalsView({ projectId, assetId }: { projectId: string; assetI
                     type="button"
                     title="Each VFX shot with the clips under it: the plates it's made from, with their source timecode"
                     onClick={() => {
-                      setPlates((p) => !p)
+                      setDismissed(linked ?? null); setPlates(!plates)
                       setCurrent(null)
                     }}
                     className={cn(
@@ -403,7 +410,8 @@ export function OpticalsView({ projectId, assetId }: { projectId: string; assetI
                 versionId={mediaVersion}
                 fps={fps}
                 tc={tcOf}
-                reelTc={imp.reels?.length ? t => reelTimecode(recAt(t), imp) : undefined}
+                reels={imp?.reels?.map(r=>({at:secOf(r.frame), reel:r.reel}))}
+                  reelTc={imp.reels?.length ? t => reelTimecode(recAt(t), imp) : undefined}
                 marks={{ in: null, out: null }}
                 onMarks={() => {}}
                 noMarks
@@ -412,6 +420,7 @@ export function OpticalsView({ projectId, assetId }: { projectId: string; assetI
                 maxHeight="max-h-[34vh] lg:max-h-[calc(100vh-16rem)]"
                 ranges={rows.map((o, i) => ({
                   id: String(i),
+                  detail: [o.track, opticalSrc(o, fps)].filter(Boolean).join(' · '),
                   t_in: secOf(o.in),
                   t_out: secOf(o.out),
                   label: `${o.fx.map((f) => f.label).join(', ')}${o.clip ? ` · ${o.clip}` : ''}`,
@@ -423,7 +432,7 @@ export function OpticalsView({ projectId, assetId }: { projectId: string; assetI
               {/* The same chunky timeline as the Cut list (fork): every shot,
                   zoomable, with dissolves and fades. */}
               <div className={cn(!tools && 'max-md:hidden')}>
-              <CutTimeline fps={sourceBase?.fps || fps} tc={tcOf}
+              <CutTimeline reels={imp?.reels?.map(r=>({at:secOf(r.frame), reel:r.reel}))} fps={sourceBase?.fps || fps} tc={tcOf}
                 cuts={cutSeconds}
                 names={imp.cut_clips ?? []}
                 picked={null}
