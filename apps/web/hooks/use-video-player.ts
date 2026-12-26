@@ -645,7 +645,8 @@ export function useVideoPlayer(
       switchRef.current = null
       callOff?.()
       if (hlsRef.current) {
-        if (stream) stream.release(hlsRef.current, video, videoRef.current !== video)
+        // (Off the page: whoever put it there has taken it out of the ref.)
+        if (stream) stream.release(hlsRef.current, video, !video.isConnected)
         else hlsRef.current.destroy()
         hlsRef.current = null
       }
