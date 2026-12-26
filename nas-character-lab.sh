@@ -2,7 +2,7 @@
 # From the production FreeFrame checkout. Only the preview UI is separate.
 # All changes made through it are real changes to your project.
 set -euo pipefail
-BRANCH=codex/character-lab
+BRANCH=codex/character-directory
 NAME=freeframe-web-character-lab
 IMAGE="$NAME:local"
 say() { printf '%s\n' "$*"; }
@@ -24,6 +24,9 @@ fi
 [ -f .env.prod ] || fail "Run in the FreeFrame directory."
 [ -z "${1:-}" ] || fail "Use no arguments to start, or remove to stop."
 SHA="$(git rev-parse --verify "refs/remotes/origin/$BRANCH^{commit}")"
+if [ -n "${CHARACTER_PREVIEW_SHA:-}" ] && [ "$SHA" != "$CHARACTER_PREVIEW_SHA" ]; then
+  fail "Preview branch has moved. Check its current revision before building."
+fi
 say "Preparing $BRANCH $SHA"
 TRAEFIK="$("${DOCKER[@]}" ps --filter label=com.docker.compose.service=traefik --format '{{.Names}}')"
 [ -n "$TRAEFIK" ] && [[ "$TRAEFIK" != *$'\n'* ]] || fail "Expected one running FreeFrame Traefik."
@@ -34,6 +37,23 @@ git archive "$SHA:apps/web" | "${DOCKER[@]}" build -f Dockerfile.prod \
   --build-arg NEXT_PUBLIC_API_URL=/api \
   --build-arg NEXT_PUBLIC_BASE_PATH=/character-lab \
   -t "$IMAGE" -
+# Keep the previous preview serving until the new image answers on its own.
+probe="${NAME}-check-$$"
+cleanup_probe() { "${DOCKER[@]}" rm -f "$probe" >/dev/null 2>&1 || true; }
+"${DOCKER[@]}" run -d --name "$probe" --network none -e NEXT_PUBLIC_BASE_PATH=/character-lab \
+  --cap-drop ALL --security-opt no-new-privileges:true "$IMAGE" >/dev/null
+trap cleanup_probe EXIT
+ready=no
+for _ in $(seq 1 45); do
+  if "${DOCKER[@]}" exec "$probe" wget -q --spider http://127.0.0.1:3000/character-lab/login; then
+    ready=yes
+    break
+  fi
+  sleep 1
+done
+[ "$ready" = yes ] || fail "The new web image did not answer. No running preview was replaced."
+cleanup_probe
+trap - EXIT
 if owned; then "${DOCKER[@]}" rm -f "$NAME"; fi
 "${DOCKER[@]}" run -d --name "$NAME" \
   --network "$NET" \
