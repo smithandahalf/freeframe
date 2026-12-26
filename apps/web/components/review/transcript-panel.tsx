@@ -1,5 +1,7 @@
 'use client'
 
+import { CharacterLab } from './character-lab'
+
 import { useEntryCenter } from '@/hooks/use-entry-center'
 import { createPortal } from 'react-dom'
 import { TranscriptRows } from './transcript-rows'
@@ -31,6 +33,7 @@ import { SmartCleanup } from '@/components/review/smart-cleanup'
 const SWIPE_OPEN = 76
 
 interface TranscriptPanelProps {
+  audition?: (start: number, end: number) => void
   assetId: string
   versionId: string
   canRequest: boolean
@@ -87,7 +90,7 @@ function GapCountdown({ start, end }: { start: number; end: number }) {
   return <span ref={rule} data-gap-countdown="" className="h-px origin-right flex-1 bg-current opacity-80 motion-reduce:!transform-none" />
 }
 
-export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keyboard = false }: TranscriptPanelProps) {
+export function TranscriptPanel({ audition, assetId, versionId, canRequest, toolbar, keyboard = false }: TranscriptPanelProps) {
   const key = transcriptKey(assetId, versionId)
   const { data, mutate, isLoading } = useSWR<Transcript>(key, () => api.get<Transcript>(key), {
     // Poll only while the worker has the job.
@@ -95,6 +98,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keybo
   })
   const seekTo = useReviewStore((s) => s.seekTo)
   const { showCaptions, setShowCaptions, transcriptLanguage, setTranscriptLanguage } = useCaptionsStore()
+  const [labOpen, setLabOpen] = React.useState<'Characters' | 'Screenplay' | null>(null)
   const [query, setQuery] = React.useState('')
   // The tools above the lines, folded away on a phone (fork).
   const [tools, setTools] = React.useState(false)
@@ -121,7 +125,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keybo
   const [scriptUpload, setScriptUpload] = React.useState<string | null>(null)
   const processingRef = React.useRef(false)
   const scriptInput = React.useRef<HTMLInputElement>(null)
-  const projectId = useReviewStore((s) => s.currentAsset?.project_id)
+  const projectId = useReviewStore((s) => s.currentAsset?.id === assetId ? s.currentAsset.project_id : undefined)
   // Script tools need a project-wide listing. Let the transcript paint
   // first, and skip both requests entirely when there is no script picker.
   const [scriptsFor, setScriptsFor] = React.useState<string | null>(null)
@@ -296,6 +300,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keybo
   const keyRef = React.useRef<(e: KeyboardEvent) => void>(() => {})
   React.useEffect(() => {
     keyRef.current = (e: KeyboardEvent) => {
+      if (labOpen) return
       if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
       if (e.metaKey || e.ctrlKey || e.altKey) return
       const el = e.target as HTMLElement | null
@@ -344,7 +349,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keybo
     return list.querySelector('[data-seg="' + followLine + '"]')
   })
   React.useLayoutEffect(() => {
-    if (query || followLine < 0 || handsOn() || !following) return
+    if (labOpen || query || followLine < 0 || handsOn() || !following) return
     const list = listRef.current
     const row = list?.querySelector<HTMLElement>(`[data-seg="${followLine}"]`)
     if (!list || !row) return
@@ -395,7 +400,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keybo
       stop()
       for (const event of events) list.removeEventListener(event, stop)
     }
-  }, [followLine, gap, beforeGap, query, speakerFilter, handsOn, following])
+  }, [labOpen, followLine, gap, beforeGap, query, speakerFilter, handsOn, following])
 
   async function request(fresh = false) {
     if (fresh && !window.confirm('Start from scratch? Speakers you set, words you corrected, lines you deleted and speakers you removed are forgotten for this file.')) return
@@ -640,6 +645,38 @@ export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keybo
     )
   }
 
+  const labAvailable = audition && keyboard && canRequest && status === 'ready' && segments.length > 0
+  if (labOpen && audition && labAvailable && projectId) {
+    return (
+      <CharacterLab initialView={labOpen} audition={audition} key={key} revision={data?.updated_at ?? ''}
+        canSave={data?.speaker_review_guard === true} project={projectId} asset={assetId} version={versionId} segments={segments}
+        close={() => setLabOpen(null)}
+        approve={async (i, name) => {
+          const fresh = await api.get<Transcript>(key)
+          const before = segments[i]
+          const row = fresh.segments[i]
+          if (!fresh.speaker_review_guard || fresh.updated_at !== data?.updated_at ||
+              fresh.status !== 'ready' || !row || fresh.segments.length !== segments.length ||
+              row.start !== before.start || row.end !== before.end || row.text !== before.text ||
+              row.speaker !== before.speaker || row.speaker_confidence !== before.speaker_confidence ||
+              row.speaker_manual || row.speaker_confidence === 1 || !fresh.updated_at) {
+            await mutate(fresh, { revalidate: false })
+            return false
+          }
+          let nextRevision = ''
+          const ok = await edit(async () => {
+            const updated = await api.patch<Transcript>(`${key}/segments/${i}`, {
+              speaker: name, expect_count: segments.length, suggestion_revision: fresh.updated_at,
+            })
+            nextRevision = updated.updated_at ?? ''
+            return updated
+          }, 'Could not save speaker.')
+          return ok && nextRevision ? nextRevision : false
+        }}
+      />
+    )
+  }
+
   return (
     <div className="flex-1 flex flex-col min-h-0">
       <div className={toolbar ? 'flex flex-wrap items-center gap-2 p-2 shrink-0' : 'px-4 pb-2 space-y-2 shrink-0'}>
@@ -859,6 +896,15 @@ export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keybo
             onApplied={(t) => void mutate(t, { revalidate: false })}
             onSeek={(t) => seekTo(t)}
           />
+        )}
+        {labAvailable && projectId && (
+          <div className="inline-flex h-7 shrink-0 divide-x divide-border overflow-hidden rounded border border-border text-xs text-text-secondary">
+            {(['Screenplay', 'Characters'] as const).map(view => (
+              <button key={view} type="button" className="px-2 hover:bg-bg-hover hover:text-text-primary"
+                title={view === 'Screenplay' ? 'Read the current cut with Continuity scene descriptions' : 'Explore the cast and review local reports'}
+                onClick={() => setLabOpen(view)}>{view}</button>
+            ))}
+          </div>
         )}
         {!partial && canRequest && segments.length > 0 && chosenScripts.length > 0 && projectId && (
           <a
