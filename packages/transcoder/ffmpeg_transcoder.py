@@ -17,6 +17,7 @@ from botocore.config import Config
 from .base import BaseTranscoder, TranscodeJob, TranscodeResult, VideoMetadata
 from .input_policy import upload_input_args
 from .redact import redact_presigned_urls, redacted_timeout
+from .sound_timing import AAC_ENCODER_DELAY, fix_download, fix_stream_headers, silence_filter, sound_after_picture
 
 # FFmpeg's uppercase `V` excludes streams flagged with the attached_pic disposition.
 _PRIMARY_VIDEO_STREAM = "V:0"
@@ -2183,12 +2184,52 @@ class FFmpegTranscoder(BaseTranscoder):
         )
         return sorted(uploaded + sent_keys)
 
+    def _sound_rate(self, media: Path) -> int:
+        """Sample rate of a finished rendition's sound, or 0."""
+        out = self._run(
+            ["ffprobe", "-v", "error", "-select_streams", "a:0",
+             "-show_entries", "stream=sample_rate", "-of", "csv=p=0", str(media)],
+            timeout=120, label="ffprobe",
+        ).split()
+        return int(out[0].strip(",")) if out else 0
+
+    def _sound_delay(self, input_url: str, hls_dir: Path, backend: str, source_codec: str) -> float:
+        """Seconds of the encoder's own samples ahead of the programme (fork).
+
+        Sound we encoded has AAC_ENCODER_DELAY. Sound copied from the upload has
+        whatever its encoder put there, which the file gives as a first packet
+        before 0; a file that says nothing is left as it is."""
+        if backend == "copy" and source_codec == "aac":
+            out = self._run(
+                ["ffprobe", "-v", "error", *upload_input_args(), "-select_streams", "a:0",
+                 "-show_entries", "packet=pts_time", "-read_intervals", "%+#1", "-of", "csv=p=0", input_url],
+                timeout=120, label="ffprobe",
+            ).split()
+            try:
+                return max(0.0, -float(out[0].strip(",")))
+            except (IndexError, ValueError):
+                return 0.0
+        playlist = next(iter(sorted(hls_dir.glob("*/playlist.m3u8"))), None)
+        rate = self._sound_rate(playlist) if playlist else 0
+        return AAC_ENCODER_DELAY / rate if rate else 0.0
+
+    def _place_sound(self, input_url: str, hls_dir: Path, backend: str, source_codec: str) -> None:
+        """Tell each rendition's header where the programme's sound starts. If
+        that can't be done the stream is still good: its sound is a block late."""
+        try:
+            delay = self._sound_delay(input_url, hls_dir, backend, source_codec)
+            if delay:
+                fix_stream_headers(hls_dir, delay)
+        except Exception as exc:  # noqa: BLE001 - never fail a good ladder over this
+            print(f"[transcoder] the sound's start wasn't written: {exc}", flush=True)
+
     def _build_download_mp4(
         self,
         hls_dir: Path,
         qualities: list[str],
         work_dir: Path,
         output_prefix: str,
+        has_audio: bool = False,
     ) -> Optional[str]:
         """Remux the best rendition's segments into one MP4, for download.
 
@@ -2244,6 +2285,15 @@ class FFmpegTranscoder(BaseTranscoder):
                 timeout=3600,
                 label="ffmpeg",
             )
+            if has_audio:
+                # ffmpeg writes the encoder's own first block as programme here
+                # too (fork); say where the programme starts. See sound_timing.
+                try:
+                    rate = self._sound_rate(mp4_path)
+                    if rate:
+                        fix_download(mp4_path, AAC_ENCODER_DELAY / rate)
+                except Exception as exc:  # noqa: BLE001 - late sound beats no download
+                    print(f"[transcoder] the download's sound start wasn't written: {exc}", flush=True)
             self.s3.upload_file(
                 str(mp4_path), self.bucket, key,
                 ExtraArgs=self._extra_args("video/mp4", "max-age=86400"),
@@ -2358,6 +2408,15 @@ class FFmpegTranscoder(BaseTranscoder):
             # an NLE) is encoded to AAC, which costs seconds and leaves the
             # picture alone. The encoding path re-encodes audio regardless.
             audio_codec = (audio_streams[0].get("codec_name") or "") if has_audio else ""
+            # Sound that starts after the picture in the file (fork) needs its
+            # wait written as silence, or it plays early by all of it.
+            sound_wait = sound_after_picture(_vid_stream, audio_streams[0]) if has_audio else 0.0
+            if sound_wait > 0:
+                print(
+                    f"[transcoder] {job.input_s3_key}: the sound starts {sound_wait * 1000:.1f} ms "
+                    "after the picture; adding that much silence ahead of it",
+                    flush=True,
+                )
 
             # 3. Build quality ladder based on available qualities
             # Filter the ladder against the source resolution so a small
@@ -2440,6 +2499,9 @@ class FFmpegTranscoder(BaseTranscoder):
                 # No B-frames (fork): see NO_B_FRAMES. A source with them is
                 # encoded instead, so the stream needs no composition offsets.
                 and not has_b_frames(_vid_stream)
+                # Sound and picture that start apart (fork): a copy has nowhere
+                # to put the difference.
+                and not sound_wait
             )
 
             if copy_source:
@@ -2693,6 +2755,8 @@ class FFmpegTranscoder(BaseTranscoder):
                     ffmpeg_cmd += [f"-bf:v:{i}", "0"]
                     if has_audio:
                         ffmpeg_cmd += ["-map", "a:0"]
+                        if silence_filter(sound_wait):
+                            ffmpeg_cmd += [f"-filter:a:{i}", silence_filter(sound_wait)]
                         if audio_bitrate:
                             # Indexed per audio stream for the reason above.
                             ffmpeg_cmd += [f"-c:a:{i}", "aac", f"-b:a:{i}", audio_bitrate]
@@ -2911,6 +2975,10 @@ class FFmpegTranscoder(BaseTranscoder):
                     )
                     backend = attempt_backend
                     streamed = attempt_sent
+                    # The headers aren't sent during the encode, so they can
+                    # still be told where the programme starts (fork).
+                    if has_audio:
+                        self._place_sound(input_url, hls_dir, backend, audio_codec)
                     break
                 except TranscodeTruncated:
                     streamer.stop()
@@ -2988,7 +3056,7 @@ class FFmpegTranscoder(BaseTranscoder):
             # already send, so neither waits for the other.
             with ThreadPoolExecutor(max_workers=1) as side:
                 mp4_future = None if backend == "copy" else side.submit(
-                    self._build_download_mp4, hls_dir, qualities, work_dir, job.output_s3_prefix,
+                    self._build_download_mp4, hls_dir, qualities, work_dir, job.output_s3_prefix, has_audio,
                 )
 
                 # 5. Upload what is left of the HLS ladder: the last segment
