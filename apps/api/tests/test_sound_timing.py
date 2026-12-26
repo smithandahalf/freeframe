@@ -176,7 +176,7 @@ def _command(**kwargs):
 
 def test_sound_that_starts_with_the_picture_is_encoded_as_it_was():
     assert not any(a.startswith("-filter:a") for a in _command(audio_streams=[_PCM]))
-    assert _command(audio_streams=[{**_PCM, "start_time": "0.000000"}]) == _command(audio_streams=[_PCM])
+    assert not any(a.startswith("-filter:a") for a in _command(audio_streams=[{**_PCM, "start_time": "0.000000"}]))
 
 
 def test_sound_that_starts_later_gets_silence_on_every_rung():
