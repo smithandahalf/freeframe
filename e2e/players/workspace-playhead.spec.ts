@@ -266,7 +266,7 @@ test('one playing decoder from Review through Cut List and Changes and back', as
     const t = await v.evaluate((v:HTMLVideoElement)=>v.currentTime)
     await expect.poll(()=>v.evaluate((v:HTMLVideoElement)=>v.currentTime)).toBeGreaterThan(t)
     await expect(v).not.toHaveAttribute('data-halted','true')
-    expect(await v.evaluate((v:HTMLVideoElement)=>v.muted)).toBe(true)
+    expect(await v.evaluate((v:HTMLVideoElement)=>v.muted), 'Mute on '+tool).toBe(true)
   }
 })
 
