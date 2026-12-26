@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import wave
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import numpy as np
@@ -83,12 +84,36 @@ def analyze(folder,model,data,work):
     return turns,voices,parse_faces(raw)
 
 
+def read_takes(folder,segments,indices):
+    """Read selected independent performances from a local mono slate reel."""
+    with wave.open(str(folder/'takes.wav'),'rb') as reel:
+        if (reel.getnchannels(),reel.getsampwidth(),reel.getframerate())!=(1,2,16000):
+            raise ValueError('Expected mono signed 16-bit PCM at 16 kHz')
+        parts,windows = [],[]
+        cursor = 0
+        for i in indices:
+            if not 0<=i<len(segments):
+                raise ValueError('Invalid take')
+            s = segments[i]
+            start,end = round(s['start']*16000),round(s['end']*16000)
+            if not 0<=start<end<=reel.getnframes() or not 9600<=end-start<=160000:
+                raise ValueError('Select a complete isolated take between 0.6 and 10 seconds')
+            reel.setpos(start)
+            clip = reel.readframes(end-start)
+            if len(clip)!=2*(end-start):
+                raise ValueError('Truncated slate reel')
+            parts.append(clip)
+            windows.append(dict(start=cursor/16000,end=(cursor+end-start)/16000))
+            cursor += end-start
+    return b''.join(parts),windows
+
+
 def main():
     os.umask(0o077)
     check_denial()
     parser = argparse.ArgumentParser()
     parser.add_argument('folder',type=Path)
-    parser.add_argument('action',choices=['voice','face','list','forget','erase','suggest'])
+    parser.add_argument('action',choices=['voice','takes','face','list','forget','erase','suggest'])
     parser.add_argument('lines',nargs='*',type=int)
     parser.add_argument('--face-name',help='Visible character confirmed independently of dialogue')
     parser.add_argument('--project',help='Manage a vault without a cut (list, forget, erase)')
@@ -102,7 +127,7 @@ def main():
         raise RuntimeError('Interactive terminal required')
     project = args.project or data['job']['project']
     action = args.action
-    adding = action in ('voice','face')
+    adding = action in ('voice','takes','face')
     if (adding or action=='forget') and not args.lines:
         parser.error('Select one or more zero-based indices')
     password = getpass.getpass('Project passphrase: ')
@@ -119,6 +144,16 @@ def main():
                     if not set(args.lines)<=set(range(len(records))):
                         raise ValueError('Invalid reference')
                     records[:] = [r for i,r in enumerate(records) if i not in args.lines]
+            return
+        if action=='takes':
+            segments = data['segments']
+            pcm,windows = read_takes(args.folder,segments,args.lines)
+            for i in args.lines:
+                print(i,segments[i].get('speaker'),data['job']['spans'][i])
+            if input('Enroll these clean, confirmed voice takes? Type yes: ')=='yes':
+                vectors,*_ = embeddings(pcm,windows,args.model)
+                voices = dict(zip(args.lines,vectors))
+                enroll(records,data['job'],segments,voices,[],args.lines,'voice')
             return
         with tempfile.TemporaryDirectory() as tmp:
             turns,voices,faces = analyze(args.folder,args.model,data,Path(tmp))
