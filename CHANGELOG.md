@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - Picture changes (fork): with Gang on, the two cuts now stay on the same picture as they play, pause, scrub, step and shuttle, following the change map, so their timecodes part where the edit has. Where a cut has nothing to match, it holds its last matching picture and says so; a removed shot is shown with its own cut leading. With Gang off, the controls work only the picture you last clicked, and its frame is lit; Gang on again brings the other cut to it.
+- Picture changes (fork): in Safari and the Mac app, the cut that follows in Gang is on the next shot as the edit comes, instead of holding the last picture for half a second. Three more silent players of the same cut take turns under its picture, from the film already fetched for it; shots of a few frames that match are held through as before, and are exact when stopped on.
+- Picture changes (fork): leaving it and coming back many times no longer adds to the Mac app's memory. The still pictures it holds over a cut are now given back as it closes.
 
 ### Fixed
 - Picture changes (fork): the change map's line is on the same frame as the timecode under each picture. Parked, it could stand one frame later.
