@@ -34,11 +34,21 @@ export function CharacterDirectory({tc,segments,scenes,lab,active,busy,canSave,g
   const [page,setPage] = React.useState(0)
   const [editing,edit] = React.useState<number|null>(null)
   const [draft,setDraft] = React.useState('')
-  React.useEffect(() => { edit(null); setDraft('') }, [segments])
+  // Discard a pending correction before rendering a different transcript.
+  const [editingSegments, setEditingSegments] = React.useState(segments)
+  if (editingSegments !== segments) {
+    setEditingSegments(segments)
+    edit(null)
+    setDraft('')
+  }
   const names = React.useId()
   const seek = useReviewStore(s=>s.seekTo)
   const selected = profiles.find(p=>p.name===chosen)
-  React.useEffect(()=>{if (!selected && chosen!==null) {choose(null);search('');setPage(0)}},[chosen,selected])
+  if (!selected && chosen !== null) {
+    choose(null)
+    search('')
+    setPage(0)
+  }
   const query = filter.trim().toLowerCase()
   const rows = selected?.[tab].filter(r=>(r.text+' '+r.evidence).toLowerCase().includes(query))??[]
   const roster = profiles.filter(p=>label(p).toLowerCase().includes(query))
