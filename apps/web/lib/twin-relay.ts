@@ -97,6 +97,9 @@ const ASTRAY_MS = 150
  *  shown exactly, by the pane's own player.) */
 const fewest = (fps: number) => 1.2 + 0.07 * fps
 const SHUN_MS = 3000
+/** A still is taken this often as it plays: should the page stand through the
+ *  edit, the one that goes up is no older. */
+const PASSING_MS = 120
 /** On a machine that can't keep so many players in step, their pictures are out
  *  by more than a frame much of the time: seen over this long, ms, and by this
  *  share of it, taking turns is given up for the plain way, which is exact. */
@@ -373,7 +376,10 @@ export function makeRelay(env: RelayEnv) {
     if (d.ok) hits++
     else {
       hits = 0
-      if (i === front && !still) cover()
+      if (i === front && !still) {
+        take(v.currentTime)
+        cover()
+      }
       if (!give(i, d.on, at)) {
         missed.add(d.on.link)
         drop(i)
@@ -383,7 +389,9 @@ export function makeRelay(env: RelayEnv) {
 
   /** A copy of what's on screen; and which frame it is. */
   let up = -1
-  const take = (t: number) => {
+  let took = 0
+  const take = (t: number, at = 0) => {
+    took = at
     up = Math.floor(env.at(t) + 1e-6)
     env.grab(t)
   }
@@ -508,7 +516,7 @@ export function makeRelay(env: RelayEnv) {
         const left = Math.min(f.on.f + (f.on.b - f.on.a) - env.at(vf.currentTime), f.on.b - fL)
         // (Chrome can have the next picture up a frame before its clock says.)
         const lead = env.beat() ? seenF : 1 + seenF
-        if (left < 2 + lead && left > 0) take(vf.currentTime)
+        if (left > 0 && (left < 2 + lead || at - took > PASSING_MS)) take(vf.currentTime, at)
         if (left < lead) {
           cover()
           wantedSince = at
@@ -589,6 +597,8 @@ export function makeRelay(env: RelayEnv) {
             const old = front
             front = i
             env.front(i)
+            // (Its own from the start: never one of the stretch before.)
+            take(v.currentTime, at)
             if (still) {
               still = false
               env.still(false)
