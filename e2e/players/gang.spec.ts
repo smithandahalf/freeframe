@@ -438,7 +438,7 @@ const TLINKS = linksFor(tiny.old as Shot[], tiny.new as Shot[])
 for (const [key, fps] of [['24', 24], ['5994', 60000 / 1001]] as const) {
   test(`${key}: shots of one to eight frames: exact on every frame when stopped, and nothing wrong as they play`, async ({ page, browserName }) => {
     test.setTimeout(200_000)
-    await open(page, key, true, '&tiny=1')
+    await open(page, key, true, '&tiny=1&spares=3')
     await page.waitForTimeout(700)
     // Every frame of the short ones, and one each side.
     const at = new Set<number>()
@@ -500,7 +500,7 @@ test('taken off the page and put back over and over: every player lets go of its
       return ask.apply(this, a)
     }
   })
-  await open(page, '24', true, '&quick=1')
+  await open(page, '24', true, '&quick=1&spares=3')
   const shown = (on: boolean) => page.evaluate((x) => (window as unknown as { __twinShown: (on: boolean) => void }).__twinShown(x), on)
   const now = () =>
     page.evaluate(() => {

@@ -174,6 +174,32 @@ describe('players taking turns', () => {
     expect(Math.abs(w.seen() - w.frame(w.lead) - 8) <= 1).toBe(true)
   })
 
+  for (const [ms, from] of [[200, 256], [400, 251]]) {
+    it(`the page stands ${ms} ms through an edit: the still that goes up is of the shot just gone`, () => {
+      // Refreshes only come while the page isn't held up.
+      const real = globalThis.requestAnimationFrame
+      let held: FrameRequestCallback[] | null = null
+      globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => (held ? held.push(cb) : real(cb))) as typeof requestAnimationFrame
+      try {
+        const w = world([same(0, 100, 0), same(148, 260, 100), same(308, 700, 212)], { silent: true })
+        vi.advanceTimersByTime(800)
+        w.t.play()
+        while (w.frame(w.lead) < from) vi.advanceTimersByTime(4)
+        expect(w.still()).toBe(null)
+        held = []
+        vi.advanceTimersByTime(ms)
+        const late: FrameRequestCallback[] = held
+        held = null
+        for (const cb of late) real(cb)
+        vi.advanceTimersByTime(40)
+        const s = w.still()!
+        expect([s >= from - 48 - 5, s <= 211]).toEqual([true, true])
+      } finally {
+        globalThis.requestAnimationFrame = real
+      }
+    })
+  }
+
   it('a machine that can\'t keep them in step: the plain way, exact, the leader untouched', () => {
     const w = world([same(0, 100, 0), same(100, 900, 108)], { silent: true, fps: 60000 / 1001 })
     for (const d of w.decks.slice(2)) d.trails = 0.035

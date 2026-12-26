@@ -23,13 +23,16 @@ import { cn } from '@/lib/utils'
 import { useClipInfo } from '@/lib/clip-info'
 import { useToolKeys } from '@/hooks/use-tool-keys'
 import { recordFrame, type Sync } from '@/lib/gang'
+import { isWebKitOnly } from '@/lib/hls-bandwidth'
 import { makeLinks, match, NOTE, other, type Link, type Which } from '@/lib/twin-links'
 import { makeTransport, type TwinState } from '@/lib/twin-transport'
 
 /** Ganged, and no change map to go by. */
 export const NO_MAP: Sync = []
 
-/** One to start with the leader, two to take turns (lib/twin-relay). */
+/** One to start with the leader, two to take turns (lib/twin-relay). Only in
+ *  Safari's engine, the Mac app's: in Chrome the one player holds for a tenth
+ *  of a second at an edit, and more of them gain little. */
 const SPARES = 3
 
 export interface TwinSide {
@@ -417,7 +420,8 @@ export const TwinPlayer = React.forwardRef<
     /** Further players for the cut that follows (lib/twin-relay). */
     spares?: number
   }
->(function TwinPlayer({ from: fromCut, to: toCut, preroll = 2, marks, onRecs, gang = NO_MAP, links, onShot, stageHeight, spares = SPARES }, ref) {
+>(function TwinPlayer({ from: fromCut, to: toCut, preroll = 2, marks, onRecs, gang = NO_MAP, links, onShot, stageHeight, spares: asked }, ref) {
+  const spares = asked ?? (isWebKitOnly() ? SPARES : 0)
   // Each side at its picture's exact rate (fork): a 23.976 cut's AAF says
   // "24", and counting its frames at 24 would drift 3.6 s an hour.
   const cutOf = (s: TwinSide) => ({ fps: s.fps, start_frame: s.startFrame, cut_points: s.shots?.map((x) => x[0]) })

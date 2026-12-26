@@ -51,6 +51,7 @@ One player can't be at two places, so at each edit the cut that follows held its
 - A match of a few frames (fewer than 3 at 24, 6 at 59.94) can't be shown as it plays, as a picture has to be drawn before it's put up and covered before its last goes: the last picture stays, and no player is kept from what follows for it. Stopped or stepped to, it's exact.
 - One without sound that's part of a frame out is brought in by its speed while it's hidden. If pictures are out by more than a frame for much of the time all the same, the machine can't keep so many players in step: taking turns is given up until the page is opened again, for the way above.
 - They go with the pane: off the page, every one lets go of its film (`gang.spec.ts`, taken off and put back over and over).
+- They are only made in Safari's engine (the Mac app, Safari). In Chrome one player gets to the next shot in a tenth of a second; three more were hardly better, and worse on a slow machine. `spares` says otherwise, for the tests.
 - They are only made for the pane that is silent in Gang, and kept while it's Independent, so that they're there as it's ganged again. Where the silent cut leads (a removed shot picked in it), the old way is used.
 - `Pane`'s handle has `decks()` and `front(i)`; the pane's `video()` is always its own player, `data-spare` marks the others. **Anything that takes "the" `<video>` of a pane must not take one of those** (`video:not([data-spare])`).
 
