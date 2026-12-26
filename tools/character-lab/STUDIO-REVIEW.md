@@ -2,6 +2,14 @@
 
 This is a manual file handoff for a trusted editor. The network worker in INTEGRATION.md is still a proposal. Nothing here schedules jobs or grants the Mac permission to write to the NAS. Use a disposable project with generated video first.
 
+## Report version 2
+
+Export both files from Studio, including job.json. The Groups timing job and old job files do not contain the required origin and revision. Older reports must be regenerated. The helper checks the same origin, project, asset, version, revision and line timings before opening a vault or processing a movie. This pairs the manifests only. It does not authenticate the movie or the sender.
+
+Existing line scene IDs take precedence. For a line fully inside exactly one scene on the same version, the exporter can fill missing context using the linked script heading or scene number. Use matching identifiers in local script dialogue. A gap, overlapping scenes or a line spanning an edit gets no inferred scene.
+
+Expand Evidence details to see voice similarity, runner-up margin, references used, clean speech length, anonymous group numbers and script evidence. No reference vectors are exported. High suggestions are checked against individual cues and the frozen classifier criteria. A silent listener is allowed. Contradictory speech evidence invalidates a high suggestion even if the conflicts array is empty.
+
 ## Workflow
 
 1. In the full Transcript tool select Characters → Studio. Save job.json and editor.json in a private, non-synced folder with the matching edit.mov. The editor file is plaintext and includes dialogue and character names. Confirm the movie, leader, exact version and timing manually. The report cannot verify the source movie. If you already have a local script, add its dialogue elements as the optional script array in editor.json without changing segments or IDs.
@@ -32,6 +40,9 @@ Run with Node 24 from the repository root.
 node tools/character-lab/check.mjs
 node tools/character-lab/check-directory.mjs
 node tools/character-lab/check-studio.mjs
+python3 tools/character-lab/check_studio_pair.py
+# With FF_PYTHON pointing to a Python interpreter with NumPy
+node tools/character-lab/check-studio-pipeline.mjs
 ```
 
 Before real use, run the scanner end to end on a test project, check playback in WebKit and Chromium, check stale and manual-clear conflicts with two editors, verify privacy on the intended machine and run the complete frontend build and server tests.

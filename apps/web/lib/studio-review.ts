@@ -6,14 +6,64 @@ export type Decision = {
   level:'high'|'medium'|'low'; name:string|null; possible:string|null
   support:string[]; conflicts:string[]; flags:string[]; presence:string[]; motion:string[]
   voice:string|null; script:string|null
+  voiceMatch:{score:number;gap:number|null;references:number}|null
+  scriptMatch:{similarity:number;scene:boolean;neighbors:number}|null
+  cleanSeconds:number; groups:number[]
 }
-export function manifest(scope:Scope, segments:TranscriptSegment[]) {
-  return {...scope,segments:segments.map(({start,end,text,speaker,speaker_manual,speaker_confidence})=>
-    ({start,end,text,speaker,speaker_manual,speaker_confidence}))}
+export type SceneContext = {start:number;end:number;scene:string}
+export function timingJob(scope:Scope,segments:TranscriptSegment[]) {
+  return {...scope,spans:segments.map(s=>[s.start,s.end])}
+}
+export function manifest(scope:Scope, segments:TranscriptSegment[], scenes:SceneContext[]=[]) {
+  return {...scope,segments:segments.map(({start,end,text,speaker,speaker_manual,speaker_confidence,scene})=>{
+    // Never guess across a cut, in a gap, or when two scene rows overlap.
+    if(scene==null || scene===''){
+      const hits=scenes.filter(r=>r.start<end && r.end>start)
+      const row=hits[0]
+      scene=hits.length===1 && row.start<=start && end<=row.end && row.scene ? row.scene : undefined
+    }
+    return {start,end,text,speaker,speaker_manual,speaker_confidence,scene}
+  })}
+}
+
+const bounded=(n:number,min:number,max:number)=>Number.isFinite(n)&&n>=min&&n<=max
+function diagnostics(r:Decision) {
+  const v=r.voiceMatch, s=r.scriptMatch
+  return (r.voice===null ? v===null : !!v && bounded(v.score,-1,1) &&
+    (v.gap===null || bounded(v.gap,0,2)) && Number.isSafeInteger(v.references) && v.references>0) &&
+    (r.script===null ? s===null : !!s && bounded(s.similarity,0,1) && typeof s.scene==='boolean' &&
+     Number.isInteger(s.neighbors) && bounded(s.neighbors,0,2)) &&
+    bounded(r.cleanSeconds,0,r.end-r.start+.000501) && Array.isArray(r.groups) &&
+    r.groups.length<=100 && r.groups.every((x,i)=>Number.isSafeInteger(x)&&x>=0&&(!i||x>r.groups[i-1]))
+}
+
+// Compare actual cues rather than trusting a reported list of conflicts.
+// Presence alone has no bearing on who is speaking.
+function consistentHigh(r:Decision) {
+  const v=r.voiceMatch
+  if(!v || !r.name || r.voice!==r.name || r.conflicts.length || r.motion.length>1 ||
+     r.flags.some(f=>f!=='simultaneous lines' && f!=='ambiguous speech boundaries'))return false
+  const words=(name:string)=>name.normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}_]+/gu)?.join(' ')
+  const target=words(r.name)
+  if(!target)return false
+  const sources=[['voice',r.voice],['script',r.script],['transcript',r.speaker],['motion',r.motion[0]]] as const
+  const used=sources.filter(([,name])=>!!name)
+  if(used.length!==r.support.length || used.some(([kind,name])=>
+    !r.support.includes(kind) || !name || words(name)!==target))return false
+  if(r.motion.some(name=>!r.presence.includes(name)))return false
+  // The classifier exports cleanSeconds rounded to milliseconds.
+  const seconds=r.cleanSeconds+.0005, gap=v.gap??0
+  const strong=v.score>=.45 && gap>=.085 && seconds>=.85
+  const corroborated=used.length>=2 && v.score>=.33 && gap>=.08 && seconds>=.7
+  const overlap=r.flags.includes('simultaneous lines') || seconds<r.end-r.start-.15
+  return v.references>=2 && (strong || corroborated) &&
+    (r.groups.length===1 || (corroborated && seconds>=1.2)) &&
+    (!overlap || (corroborated && v.score>=.50 && gap>=.14))
 }
 
 export function validateStudio(report:Scope & {schema:string;rows:Decision[]}, scope:Scope, segments:TranscriptSegment[]) {
-  if(!report || report.schema!=='studio-review-1' || !scope.revision ||
+  if(report?.schema==='studio-review-1')throw Error('This report lacks evidence details. Export both files again and rerun the updated Studio helper.')
+  if(!report || report.schema!=='studio-review-2' || !scope.revision ||
     report.origin!==scope.origin || report.project!==scope.project || report.asset!==scope.asset ||
     report.version!==scope.version || report.revision!==scope.revision ||
     !Array.isArray(report.rows) || report.rows.length!==segments.length || report.rows.length>50000)
@@ -29,8 +79,7 @@ export function validateStudio(report:Scope & {schema:string;rows:Decision[]}, s
     if(r.locked)return
     if(![r.support,r.conflicts,r.flags,r.presence,r.motion].every(list) ||
       ![r.voice,r.script].every(v=>v===null||label(v)) ||
-      !(r.level==='high' && label(r.name) && r.possible===null && r.support.includes('voice') &&
-          r.voice===r.name && !r.conflicts.length ||
+      !diagnostics(r) || !(r.level==='high' && label(r.name) && r.possible===null && consistentHigh(r) ||
         r.level==='medium' && r.name===null && label(r.possible) ||
         r.level==='low' && r.name===null && r.possible===null))
       throw Error('Invalid Studio evidence.')

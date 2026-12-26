@@ -17,11 +17,14 @@ export async function seal(input) {
     if (base.locked) return base
     return {...base,level:r.level,name:r.name??null,possible:r.possible??null,
       support:r.support,conflicts:r.conflicts,flags:r.flags,presence:r.presence,motion:r.motion,
-      voice:r.voice?.name??null,script:r.script?.name??null}
+      voice:r.voice?.name??null,script:r.script?.name??null,
+      voiceMatch:r.voice?{score:r.voice.score,gap:r.voice.gap,references:r.voice.references}:null,
+      scriptMatch:r.script?{similarity:r.script.similarity,scene:r.script.scene,neighbors:r.script.neighbors}:null,
+      cleanSeconds:r.cleanSeconds,groups:r.groups}
   })
   const raw=randomBytes(32), iv=randomBytes(12)
   const key=await webcrypto.subtle.importKey('raw',raw,'AES-GCM',false,['encrypt'])
-  const plain=Buffer.from(JSON.stringify({schema:'studio-review-1',project,asset,version,origin,revision,rows}))
+  const plain=Buffer.from(JSON.stringify({schema:'studio-review-2',project,asset,version,origin,revision,rows}))
   if (plain.length>32*1024*1024-28) throw Error('Report too large')
   const bytes=await webcrypto.subtle.encrypt({name:'AES-GCM',iv},key,plain)
   plain.fill(0)

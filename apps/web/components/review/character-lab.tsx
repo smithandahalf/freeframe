@@ -16,6 +16,7 @@ import type { SheetRow } from '@/components/editorial/continuity-sheet'
 
 const control='inline-flex min-h-7 shrink-0 items-center rounded border border-border px-2 text-xs text-text-secondary hover:bg-bg-hover disabled:opacity-50'
 const field='h-8 min-w-0 rounded border border-border bg-bg-primary px-2 text-xs text-text-primary'
+type SceneSheet={version_id:string|null;rows:SheetRow[];script_scenes?:{key:string;heading:string}[]|null}
 type Props={revision:string;canSave:boolean;audition:(start:number,end:number)=>void;project:string;asset:string;version:string;segments:TranscriptSegment[]; close:()=>void;
   approve:(i:number,name:string)=>Promise<string|false>}
 
@@ -55,9 +56,13 @@ export function CharacterLab({project,asset,version,segments,close,approve,audit
   const fps=usePictureRate(asset,version,null)
   const tc=(t:number)=>formatTimecode(t,fps)
   const active=useReviewStore(s=>segmentAt(segments,s.playheadTime))
-  const {data:sheet}=useSWR<{version_id:string|null;rows:SheetRow[]}>((mode==='Screenplay'||mode==='Characters')?'/assets/'+asset+'/continuity/sheet':null,
-    (k:string)=>api.get<{version_id:string|null;rows:SheetRow[]}>(k),{revalidateOnFocus:false})
+  const {data:sheet,isLoading:loadingSheet}=useSWR<SceneSheet>((mode==='Screenplay'||mode==='Characters'||mode==='Studio')?'/assets/'+asset+'/continuity/sheet':null,
+    (k:string)=>api.get<SceneSheet>(k),{revalidateOnFocus:false})
   const scenes=React.useMemo(()=>sheet?.version_id===version?[...sheet.rows].sort((a,b)=>a.start-b.start):[],[sheet,version])
+  const context=React.useMemo(()=>{
+    const headings=new Map((sheet?.script_scenes??[]).map(s=>[s.key,s.heading] as const))
+    return scenes.map(r=>({start:r.start,end:r.end,scene:(r.script_key&&headings.get(r.script_key))||r.number}))
+  },[sheet,scenes])
   const guesses=React.useMemo<Record<string,string>>(()=>lab?hints(segments,lab.index.lines):{},[segments,lab?.index])
   const groups=React.useMemo(()=>{
     const result=new Map<string,Appearance[]>()
@@ -139,7 +144,7 @@ export function CharacterLab({project,asset,version,segments,close,approve,audit
     {message&&<p role="status">{message}</p>}
     {saved&&!lab&&<p>Line timings changed. Forget this report and scan again.</p>}
     {mode==='Studio'?<StudioReview key={user} project={project} asset={asset} version={version} revision={revision}
-      segments={segments} tc={tc} audition={audition} canSave={canSave} approve={approve} timing={()=>exportJob(job)} />
+      segments={segments} tc={tc} audition={audition} canSave={canSave} approve={approve} scenes={context} loadingSheet={loadingSheet} />
     :mode==='Characters'?<CharacterDirectory tc={tc} segments={segments} scenes={scenes} lab={lab} active={active}
       busy={busy} save={save} canSave={canSave} audition={audition}
       groups={()=>{setMode('Groups');setGroup('');setOffset(0);setFilter('')}} />:mode==='Screenplay'?<>

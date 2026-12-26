@@ -2,30 +2,30 @@
 
 import * as React from 'react'
 import type { TranscriptSegment } from '@/lib/transcripts'
-import { manifest, openStudio, type Decision, type Scope } from '@/lib/studio-review'
+import { manifest, timingJob, openStudio, type SceneContext, type Decision, type Scope } from '@/lib/studio-review'
 import { useAuthStore } from '@/stores/auth-store'
 
 type Props = {
   project:string; asset:string; version:string; revision:string; segments:TranscriptSegment[]
   tc:(t:number)=>string; audition:(a:number,b:number)=>void
   approve:(i:number,name:string)=>Promise<string|false>
-  canSave:boolean; timing:()=>void
+  canSave:boolean; scenes:SceneContext[]; loadingSheet:boolean
 }
 const btn='inline-flex min-h-8 items-center rounded border border-border px-2 hover:bg-bg-hover disabled:opacity-40'
 const input='h-8 min-w-0 rounded border border-border bg-bg-primary px-2 text-text-primary'
 const filters=['All','High','Review','Unknown'] as const
 type Filter=typeof filters[number]
 function kind(r:Decision):Filter {return r.level==='high'?'High':r.level==='medium'?'Review':'Unknown'}
-function download(scope:Scope,segments:TranscriptSegment[]) {
-  if(!window.confirm('Save dialogue, line timings, character names and cut IDs in an unencrypted editor.json file? Use a private local folder.'))return
+function download(scope:Scope,segments:TranscriptSegment[],scenes?:SceneContext[]) {
+  if(scenes&&!window.confirm('Save dialogue, line timings, character names and cut IDs in an unencrypted editor.json file? Use a private local folder.'))return
   const link=document.createElement('a')
-  link.download='editor.json'
-  link.href=URL.createObjectURL(new Blob([JSON.stringify(manifest(scope,segments))],{type:'application/json'}))
+  link.download=scenes?'editor.json':'job.json'
+  link.href=URL.createObjectURL(new Blob([JSON.stringify(scenes?manifest(scope,segments,scenes):timingJob(scope,segments))],{type:'application/json'}))
   link.click()
   window.setTimeout(()=>URL.revokeObjectURL(link.href),30000)
 }
 
-export function StudioReview({project,asset,version,revision,segments,tc,audition,approve,canSave,timing}:Props) {
+export function StudioReview({project,asset,version,revision,segments,tc,audition,approve,canSave,scenes,loadingSheet}:Props) {
   const [batch,setBatch]=React.useState<{revision:string; rows:Decision[]}|null>(null)
   const [filter,select]=React.useState<Filter>('All')
   const [pos,move]=React.useState(0)
@@ -83,9 +83,10 @@ export function StudioReview({project,asset,version,revision,segments,tc,auditio
     {!batch?<>
       <p>For a cut with local character references, save both files in a private folder beside edit.mov. The editor file contains dialogue and names.</p>
       <div className="flex flex-wrap gap-2">
-        <button className={btn} onClick={timing}>Save job.json</button>
-        <button className={btn} disabled={!revision} onClick={()=>download(scope(),segments)}>Save editor.json</button>
+        <button className={btn} disabled={!revision} onClick={()=>download(scope(),segments)}>Save job.json</button>
+        <button className={btn} disabled={!revision||loadingSheet} onClick={()=>download(scope(),segments,scenes)}>Save editor.json</button>
       </div>
+      <p>{loadingSheet?'Checking Continuity…':scenes.length?'Includes matching Continuity context where available.':'No matching Continuity sheet. Only existing line scene IDs are included.'}</p>
       <p>Use the offline Studio helper with suggest --review-out. Select its encrypted report below. Use the report key, never the vault passphrase.</p>
       <input type="file" ref={file} accept=".ffreview" aria-label="Studio report"/>
       <input type="password" autoComplete="off" className={input} ref={key} placeholder="Report key" aria-label="Studio report key"/>
@@ -111,6 +112,22 @@ export function StudioReview({project,asset,version,revision,segments,tc,auditio
         {row.motion.length>0&&<p>Mouth motion · {row.motion.join(', ')}</p>}
         {row.voice&&<p>Closest voice · {row.voice}</p>}
         {row.script&&<p>Script · {row.script}</p>}
+        <details className="rounded border border-border px-2 py-1.5">
+          <summary className="cursor-pointer">Evidence details</summary>
+          <div className="mt-2 space-y-1 tabular-nums">
+            <p>Clean speech · {row.cleanSeconds.toFixed(3)} s</p>
+            <p>Voice groups · {row.groups.map(g=>'V'+g).join(', ')||'None'}</p>
+            {row.voiceMatch&&<>
+              <p>Voice similarity · {row.voiceMatch.score.toFixed(4)} · {row.voiceMatch.references} references used</p>
+              <p>Runner-up margin · {row.voiceMatch.gap?.toFixed(4)??'No runner-up'}</p>
+            </>}
+            {row.scriptMatch&&<>
+              <p>Script similarity · {row.scriptMatch.similarity.toFixed(3)}</p>
+              <p>{row.scriptMatch.scene?'Scene matched':'No scene match'} · {row.scriptMatch.neighbors} matching adjacent lines</p>
+            </>}
+            <p>Similarity scores are not probabilities.</p>
+          </div>
+        </details>
         {row.support.length>0&&<p>Support · {row.support.join(', ')}</p>}
         {row.conflicts.length>0&&<p className="text-amber-400">Conflicts · {row.conflicts.join(', ')}</p>}
         {row.flags.length>0&&<p>{row.flags.join(' · ')}</p>}
