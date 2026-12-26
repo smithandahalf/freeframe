@@ -1,0 +1,41 @@
+name: Character Lab verification
+on:
+  push:
+    branches: [codex/character-lab-checks]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      NEXT_TELEMETRY_DISABLED: '1'
+      NEXT_PUBLIC_BASE_PATH: /character-lab
+      NEXT_PUBLIC_API_URL: http://localhost:8000
+      NEXT_PUBLIC_PLAYER_HARNESS: '1'
+      WORKSPACE_PREFIX: /character-lab
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - uses: pnpm/action-setup@v6
+      - name: Install locked web dependencies
+        working-directory: apps/web
+        run: pnpm install --frozen-lockfile
+      - name: Production build
+        working-directory: apps/web
+        run: |
+          mkdir -p public/harness
+          find ../../e2e/players/fixtures -maxdepth 1 -type f -exec cp {} public/harness/ \;
+          pnpm build
+      - name: Browser checks
+        if: hashFiles('e2e/players/characters-playhead.spec.ts') != ''
+        run: |
+          (cd apps/web && pnpm start -p 3000 > "$RUNNER_TEMP/web.log" 2>&1) &
+          cd e2e
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps webkit chromium
+          pnpm exec playwright test -c playwright.players.config.ts characters-playhead.spec.ts --retries=0
