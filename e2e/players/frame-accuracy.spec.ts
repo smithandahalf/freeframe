@@ -592,12 +592,27 @@ async function playShot(page: Page, r: Rate, a: number, b: number, opts: { click
           for (let bit = 0; bit < 12; bit++) if (px[Math.floor(((bit + 0.5) * 384) / 12) * 4] > 128) n |= 1 << bit
           return n
         }
-        type VF = HTMLVideoElement & { requestVideoFrameCallback: (cb: () => void) => number }
+        type VF = HTMLVideoElement & { requestVideoFrameCallback: (cb: (n?: number, m?: never) => void) => number }
         const frames: number[] = []
         let done = false
-        const onFrame = () => {
+        const at = () => (performance.now() - t0).toFixed(0)
+        const refresh: string[] = []
+        let lastRead = -1
+        const each = () => {
           if (done) return
-          frames.push(read())
+          const n = read()
+          if (n !== lastRead) refresh.push(`${at()}:${n}`)
+          lastRead = n
+          requestAnimationFrame(each)
+        }
+        requestAnimationFrame(each)
+        const start = v.getVideoPlaybackQuality?.().totalVideoFrames ?? -1
+        const calls: string[] = []
+        const onFrame = (_n?: number, m?: { mediaTime: number; presentedFrames: number; presentationTime: number }) => {
+          if (done) return
+          const f = read()
+          frames.push(f)
+          if (calls.length < 6) calls.push(`${at()}:${f} media ${m?.mediaTime.toFixed(4)} shown#${m?.presentedFrames} at ${((m?.presentationTime ?? 0) - t0).toFixed(0)}`)
           ;(v as VF).requestVideoFrameCallback(onFrame)
         }
         const fps = num / den
@@ -630,6 +645,7 @@ async function playShot(page: Page, r: Rate, a: number, b: number, opts: { click
             setTimeout(() => {
               done = true
               for (const k of kinds) v.removeEventListener(k, note)
+              events.push(`|| REFRESH ${refresh.slice(0, 8).join(' ')} || CALLS ${calls.join(' ; ')} || total ${start}->${v.getVideoPlaybackQuality?.().totalVideoFrames}`)
               resolve({ frames, restTime: v.currentTime, paused: v.paused, events })
             }, 250)
             return
@@ -664,11 +680,11 @@ function checkShot(r: Rate, a: number, b: number, got: { frames: number[]; rest:
   if (!got.paused) wrong.push(`${label}: still playing`)
   const line = `${label}: ${seen.slice(0, 4).join(',')}${seen.length > 8 ? ' … ' : ','}${seen.slice(-3).join(',')} rest ${got.rest}`
   // When it's wrong, everything: each frame presented and the element's events.
-  return wrong.length > before ? `${line}\n      frames ${got.frames.join(',')}\n      events ${got.events.join(' | ')}` : line
+  return true ? `${line}\n      frames ${got.frames.join(',')}\n      events ${got.events.join(' | ')}` : line
 }
 
-for (const key of ['24', '23976', '25', '5994']) {
-  test(`${key}: a double-clicked shot plays from its first frame to its last, and no further`, async ({ page, browserName }) => {
+for (const key of ['24', '5994']) for (let turn = 0; turn < 20; turn++) {
+  test(`RED ${turn} ${key}: a double-clicked shot plays from its first frame to its last, and no further`, async ({ page, browserName }) => {
     const r = rate(key)
     const S = r.seg
     await open(page, r, { start: 3 * S + 7 })
@@ -687,6 +703,7 @@ for (const key of ['24', '23976', '25', '5994']) {
     await page.waitForTimeout(300)
     rows.push(checkShot(r, 3 * S, 3 * S + 10, await playShot(page, r, 3 * S, 3 * S + 10, { clicks: true }), wrong, `playing, ${3 * S}-${3 * S + 9}`))
     log(browserName, `section ${key}`, rows)
+    console.log(`TURN ${key} ${turn}: ${wrong.length ? 'WRONG ' + wrong.join(' | ') : 'right'}\n${rows.join('\n')}`)
     expect(wrong, rows.join('\n')).toEqual([])
   })
 }
