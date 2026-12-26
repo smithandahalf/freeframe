@@ -24,8 +24,11 @@ PRICES = {
     "claude-opus-5-5": (4.0, 20.0),
     "claude-haiku-5-5": (0.10, 0.50),
 }
-#: Reading a cached prompt costs a tenth of fresh input.
+#: Reading a cached prompt costs a tenth of fresh input (a twentieth on these
+#: models), and writing it a quarter more than fresh.
 CACHE_READ_FACTOR = 0.1
+CACHE_READ_FACTORS = {"claude-sonnet-5-5": 0.05, "claude-opus-5-5": 0.05}
+CACHE_WRITE_FACTOR = 1.25
 
 
 class AiError(RuntimeError):
@@ -34,7 +37,24 @@ class AiError(RuntimeError):
 
 class AiUnreadable(AiError):
     """The answer couldn't be read as JSON (fork): cut off at max_tokens, or
-    malformed. Asking about less at once usually fixes it."""
+    malformed. Asking about less at once usually fixes it. `text` is what came."""
+
+    def __init__(self, message: str, text: str = ""):
+        super().__init__(message)
+        self.text = text
+
+
+class AiBusy(AiError):
+    """Worth trying again in a while (fork): rate limited, overloaded, or not
+    reached. `retry_after`: seconds Claude asked for, if it did."""
+
+    def __init__(self, message: str, retry_after: float | None = None):
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
+class AiTimeout(AiBusy):
+    """No answer in time (fork). Asking about less at once may fix it."""
 
 
 def enabled() -> bool:
@@ -50,13 +70,15 @@ def _record_usage(model: str, usage: dict) -> None:
         from .redis_service import get_redis
         r = get_redis()
         key = f"ai:usage:{_month()}"
-        fresh_in = int(usage.get("input_tokens") or 0) + int(usage.get("cache_creation_input_tokens") or 0)
+        fresh_in = int(usage.get("input_tokens") or 0)
+        written = int(usage.get("cache_creation_input_tokens") or 0)
         cached = int(usage.get("cache_read_input_tokens") or 0)
         out = int(usage.get("output_tokens") or 0)
         price_in, price_out = PRICES.get(model, PRICES["claude-sonnet-5-5"])
-        micro = round((fresh_in * price_in + cached * price_in * CACHE_READ_FACTOR + out * price_out))
+        read_factor = CACHE_READ_FACTORS.get(model, CACHE_READ_FACTOR)
+        micro = round((fresh_in + written * CACHE_WRITE_FACTOR + cached * read_factor) * price_in + out * price_out)
         pipe = r.pipeline()
-        pipe.hincrby(key, "input", fresh_in + cached)
+        pipe.hincrby(key, "input", fresh_in + written + cached)
         pipe.hincrby(key, "output", out)
         pipe.hincrby(key, "calls", 1)
         pipe.hincrby(key, "micro_usd", micro)  # millionths of a dollar
@@ -75,6 +97,13 @@ def month_usage() -> dict:
                 "usd": round(val("micro_usd") / 1_000_000, 2)}
     except Exception:
         return {"calls": 0, "input_tokens": 0, "output_tokens": 0, "usd": 0.0}
+
+
+def _retry_after(res) -> float | None:
+    try:
+        return max(0.0, float(res.headers.get("retry-after")))
+    except (AttributeError, TypeError, ValueError):
+        return None
 
 
 def ask_json(system: str, cached_context: str, prompt: str, *, max_tokens: int = 8000, timeout: float = 240,
@@ -106,14 +135,18 @@ def ask_json(system: str, cached_context: str, prompt: str, *, max_tokens: int =
             },
             timeout=timeout,
         )
+    except httpx.ReadTimeout as err:
+        raise AiTimeout("Claude took too long to answer.") from err
     except httpx.HTTPError as err:
-        raise AiError(f"Couldn't reach Claude: {type(err).__name__}") from err
+        raise AiBusy(f"Couldn't reach Claude: {type(err).__name__}") from err
     if res.status_code == 401:
         raise AiError("Claude refused the API key. Check ANTHROPIC_API_KEY.")
     if res.status_code in (402, 403) or (res.status_code == 400 and "credit" in res.text.lower()):
         raise AiError("No API credit left this month. It refreshes with your plan, or add credit in the Console.")
     if res.status_code == 429:
-        raise AiError("Claude is busy (rate limited). Try again in a minute.")
+        raise AiBusy("Claude is busy (rate limited). Try again in a minute.", _retry_after(res))
+    if res.status_code >= 500:
+        raise AiBusy(f"Claude answered {res.status_code}.", _retry_after(res))
     if res.status_code >= 400:
         raise AiError(f"Claude answered {res.status_code}.")
     data = res.json()
@@ -124,7 +157,7 @@ def ask_json(system: str, cached_context: str, prompt: str, *, max_tokens: int =
         try:
             return parse_json(text)
         except AiError:
-            raise AiUnreadable("Claude's answer was too long and got cut off.") from None
+            raise AiUnreadable("Claude's answer was too long and got cut off.", text) from None
     return parse_json(text)
 
 
@@ -136,8 +169,8 @@ def parse_json(text: str) -> dict:
         t = m.group(1).strip()
     start, end = t.find("{"), t.rfind("}")
     if start < 0 or end < start:
-        raise AiUnreadable("Claude's answer wasn't readable.")
+        raise AiUnreadable("Claude's answer wasn't readable.", text)
     try:
         return json.loads(t[start:end + 1])
     except json.JSONDecodeError as err:
-        raise AiUnreadable("Claude's answer wasn't readable.") from err
+        raise AiUnreadable("Claude's answer wasn't readable.", text) from err
