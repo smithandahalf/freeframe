@@ -2,8 +2,14 @@ import { test, expect } from '@playwright/test'
 import { randomBytes, createCipheriv } from 'node:crypto'
 import { API, APP, A, P, review, makeWorld, serveApi } from './workspace-world'
 
+test.beforeEach(async ({page})=>{
+  page.setDefaultTimeout(12000)
+})
+test.afterEach(async ({page},info)=>{
+  if(info.status!==info.expectedStatus)console.log('Generated test page:',page.url(),await page.locator('body').innerText({timeout:1000}).then(t=>t.slice(0,1200)).catch(()=>'unavailable'))
+})
 test('Character directory, line audition, encrypted Studio review and protected saves', async ({page}) => {
-  test.setTimeout(120000)
+  test.setTimeout(60000)
   const w=makeWorld()
   await serveApi(page,w)
   const original=w.transcript('v3')
@@ -28,6 +34,7 @@ test('Character directory, line audition, encrypted Studio review and protected 
   page.on('pageerror',e=>console.log('Page error',e.message))
   await page.goto((process.env.WORKSPACE_PREFIX??'')+review('/transcript?version=v3'))
   const button=(name:string)=>page.getByRole('button',{name,exact:true})
+  await expect(button('Characters')).toBeVisible({timeout:12000})
   await button('Characters').click()
   await page.getByRole('button',{name:/^ASTRID.*2 lines/}).click()
   await expect(page.getByText('You said the road would hold until March.',{exact:true})).toBeVisible()
@@ -80,6 +87,7 @@ test('label a silent listener locally and correct one dialogue assignment',async
   })
   await page.goto((process.env.WORKSPACE_PREFIX??'')+review('/transcript?version=v3'))
   const button=(name:string)=>page.getByRole('button',{name,exact:true})
+  await expect(button('Characters')).toBeVisible({timeout:12000})
   await button('Characters').click()
   await button('Groups').click()
   const packet={schema:1,job:{project:P,asset:A,version:'v3',spans:segments.map(s=>[s.start,s.end])},
@@ -90,6 +98,7 @@ test('label a silent listener locally and correct one dialogue assignment',async
   await page.getByLabel('Report unlock code').fill(key.toString('base64'))
   await button('3 · Unlock in this tab').click()
   await page.getByLabel('Name Face 01').fill('INGRID')
+  await expect(button('Characters')).toBeVisible({timeout:12000})
   await button('Characters').click()
   await page.getByRole('button',{name:/^INGRID.*0 lines.*1 on screen/}).click()
   await expect(button('On screen 1')).toHaveAttribute('aria-pressed','true')
