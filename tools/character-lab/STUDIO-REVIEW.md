@@ -10,6 +10,8 @@ Existing line scene IDs take precedence. For a line fully inside exactly one sce
 
 Expand Evidence details to see voice similarity, runner-up margin, references used, clean speech length, anonymous group numbers and script evidence. No reference vectors are exported. High suggestions are checked against individual cues and the frozen classifier criteria. A silent listener is allowed. Contradictory speech evidence invalidates a high suggestion even if the conflicts array is empty.
 
+For overlapping dialogue, the importer independently measures each line’s longest uninterrupted stretch without any other line, including manually locked lines. The rounded report value is checked against this duration. Decisions use the exact timing. On a shortened stretch the classifier may resolve a moving mouth without a full-line face match. The two observations stay separate. Character comparisons use Unicode normalization and case folding while keeping the original spelling for display.
+
 ## Workflow
 
 1. In the full Transcript tool select Characters → Studio. Save job.json and editor.json in a private, non-synced folder with the matching edit.mov. The editor file is plaintext and includes dialogue and character names. Confirm the movie, leader, exact version and timing manually. The report cannot verify the source movie. If you already have a local script, add its dialogue elements as the optional script array in editor.json without changing segments or IDs.

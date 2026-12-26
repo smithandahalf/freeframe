@@ -57,4 +57,15 @@ const mismatch=await seal({...input,segments:altered})
 await assert.rejects(openStudio(new File([mismatch.bytes],'wrong.ffreview'),mismatch.code,scope,altered),/Invalid Studio evidence/)
 const matching=await make([{...results[0],script:{...results[1].script,name:'COLE'},support:['voice','script']},...results.slice(1)])
 assert.equal((await matching())[0].name,'Cole')
+// Both durations export as 0.850. Only the second meets the exact 0.85 s
+// threshold for a voice-only high suggestion.
+for (const end of [.8499,.85]) {
+  const segment={start:0,end,text:'Rounding boundary'}
+  const one=await seal({...manifest(scope,[segment]),results:[{...results[0],cleanSeconds:.85}]})
+  const opened=openStudio(new File([one.bytes],'rounding.ffreview'),one.code,scope,[segment])
+  if(end<.85)await assert.rejects(opened,/Invalid Studio evidence/)
+  else assert.equal((await opened)[0].name,'Cole')
+}
+const absent=await make([{...results[0],motion:['Cole'],support:['voice','motion']},...results.slice(1)])
+await assert.rejects(absent(),/Invalid Studio evidence/)
 console.log('Studio report tests passed')

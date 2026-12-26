@@ -37,25 +37,65 @@ function diagnostics(r:Decision) {
     r.groups.length<=100 && r.groups.every((x,i)=>Number.isSafeInteger(x)&&x>=0&&(!i||x>r.groups[i-1]))
 }
 
+// Mirror identify.clean_span for every line in one sweep. Keep the
+// longest uninterrupted interval, never the sum of disjoint fragments.
+// Locked lines still occupy time. A zero-length entry splits at its point.
+export function cleanDurations(segments:TranscriptSegment[]) {
+  const events:{time:number;line:number;start:boolean}[]=[]
+  segments.forEach(({start,end},line)=>{
+    if(!Number.isFinite(start)||!Number.isFinite(end)||end<start)throw Error('Invalid line timing.')
+    events.push({time:start,line,start:true},{time:end,line,start:false})
+  })
+  events.sort((a,b)=>a.time-b.time)
+  const active=new Set<number>()
+  const durations=new Float64Array(segments.length)
+  let previous=0
+  for(const e of events){
+    if(active.size===1 && previous<e.time){
+      const only=active.values().next().value
+      if(only!==undefined)durations[only]=Math.max(durations[only],e.time-previous)
+    }
+    if(e.start)active.add(e.line)
+    else active.delete(e.line)
+    previous=e.time
+  }
+  return durations
+}
+
+// Python uses NFKC, default full case folding, then Unicode word tokens.
+// Per-code-point casing avoids contextual final sigma. Dotless i, capital
+// sharp S and Cherokee have different default folds from upper then lower.
+export function speakerWords(name:string) {
+  let folded=''
+  for(const ch of name.normalize('NFKC')){
+    if(ch==='ı')folded+=ch
+    else if(ch==='ẞ')folded+='ss'
+    else if(/\p{Script=Cherokee}/u.test(ch))folded+=ch.toUpperCase()
+    else folded+=ch.toUpperCase().toLowerCase()
+  }
+  return folded.match(/[\p{L}\p{N}_]+/gu)?.join(' ')
+}
+
 // Compare actual cues rather than trusting a reported list of conflicts.
 // Presence alone has no bearing on who is speaking.
-function consistentHigh(r:Decision) {
+function consistentHigh(r:Decision,seconds:number) {
   const v=r.voiceMatch
   if(!v || !r.name || r.voice!==r.name || r.conflicts.length || r.motion.length>1 ||
      r.flags.some(f=>f!=='simultaneous lines' && f!=='ambiguous speech boundaries'))return false
-  const words=(name:string)=>name.normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}_]+/gu)?.join(' ')
-  const target=words(r.name)
+  const target=speakerWords(r.name)
   if(!target)return false
   const sources=[['voice',r.voice],['script',r.script],['transcript',r.speaker],['motion',r.motion[0]]] as const
   const used=sources.filter(([,name])=>!!name)
   if(used.length!==r.support.length || used.some(([kind,name])=>
-    !r.support.includes(kind) || !name || words(name)!==target))return false
-  if(r.motion.some(name=>!r.presence.includes(name)))return false
-  // The classifier exports cleanSeconds rounded to milliseconds.
-  const seconds=r.cleanSeconds+.0005, gap=v.gap??0
+    !r.support.includes(kind) || !name || speakerWords(name)!==target))return false
+  // On a cropped interval the classifier reassesses motion separately.
+  // A reliable short match need not be visible across the full line.
+  if(seconds===r.end-r.start && r.motion.some(name=>!r.presence.includes(name)))return false
+  const gap=v.gap??0
   const strong=v.score>=.45 && gap>=.085 && seconds>=.85
   const corroborated=used.length>=2 && v.score>=.33 && gap>=.08 && seconds>=.7
-  const overlap=r.flags.includes('simultaneous lines') || seconds<r.end-r.start-.15
+  const overlap=seconds<r.end-r.start-.15
+  if(overlap!==r.flags.includes('simultaneous lines'))return false
   return v.references>=2 && (strong || corroborated) &&
     (r.groups.length===1 || (corroborated && seconds>=1.2)) &&
     (!overlap || (corroborated && v.score>=.50 && gap>=.14))
@@ -70,6 +110,7 @@ export function validateStudio(report:Scope & {schema:string;rows:Decision[]}, s
     throw Error('Wrong server, cut or transcript revision. Export a fresh job.')
   const label=(v:unknown)=>typeof v==='string' && !!v.trim() && v.length<=160 && !/[\u0000-\u001f]/.test(v)
   const list=(v:unknown)=>Array.isArray(v) && v.length<=100 && v.every(label)
+  const clean=cleanDurations(segments)
   const queue:Decision[]=[]
   report.rows.forEach((r,i)=>{
     const s=segments[i]
@@ -79,7 +120,9 @@ export function validateStudio(report:Scope & {schema:string;rows:Decision[]}, s
     if(r.locked)return
     if(![r.support,r.conflicts,r.flags,r.presence,r.motion].every(list) ||
       ![r.voice,r.script].every(v=>v===null||label(v)) ||
-      !diagnostics(r) || !(r.level==='high' && label(r.name) && r.possible===null && consistentHigh(r) ||
+      // Only the diagnostic is rounded. Thresholds use exact transcript time.
+      !diagnostics(r) || Math.abs(r.cleanSeconds-clean[i])>.000500001 ||
+      !(r.level==='high' && label(r.name) && r.possible===null && consistentHigh(r,clean[i]) ||
         r.level==='medium' && r.name===null && label(r.possible) ||
         r.level==='low' && r.name===null && r.possible===null))
       throw Error('Invalid Studio evidence.')
