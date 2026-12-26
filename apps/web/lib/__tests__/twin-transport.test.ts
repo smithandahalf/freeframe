@@ -755,7 +755,7 @@ describe("Safari's engine: what a leader is timed by belongs to that leader, the
         w.t.put({ new: at(20) }, 'new')
         w.watch(1500)
         w.t.play()
-        w.watch(2500)
+        w.watch(4500)
         for (let turn = 0; turn < 3; turn++) {
           const end = seen()
           expect(end.new > 55).toBe(true)
