@@ -1,0 +1,40 @@
+"""Offline pyannote adapter. stdin is signed 16 kHz mono little-endian PCM."""
+import json
+import os
+import sys
+from pathlib import Path
+
+os.environ.update(PYANNOTE_METRICS_ENABLED="0", HF_HUB_OFFLINE="1",
+                  HF_HUB_DISABLE_TELEMETRY="1", TRANSFORMERS_OFFLINE="1",
+                  DO_NOT_TRACK="1")
+
+
+def main():
+    path = Path(sys.argv[1]).resolve(strict=True)
+    if not (path / "config.yaml").is_file():
+        raise ValueError("missing local Community-1 model")
+    import torch
+    from pyannote.audio import Pipeline
+    from contextlib import redirect_stdout
+
+    # Consume the entire stream before reporting results. Keep the same voice
+    # labels throughout the cut rather than restarting at each reel.
+    with redirect_stdout(sys.stderr):
+        pcm = bytearray(sys.stdin.buffer.read())
+        if len(pcm) < 3200 or len(pcm) % 2:
+            raise ValueError("incomplete PCM")
+        wave = torch.frombuffer(pcm, dtype=torch.int16).float().div_(32768).view(1, -1)
+        del pcm
+        model = Pipeline.from_pretrained(str(path))
+        result = model({"waveform": wave, "sample_rate": 16000})
+        groups = {}
+        turns = [{"start": float(t.start), "end": float(t.end),
+                  "group": groups.setdefault(label, len(groups))}
+                 for t, label in result.speaker_diarization if t.end > t.start]
+    if not turns:
+        raise ValueError("no voice turns")
+    json.dump(turns, sys.stdout, allow_nan=False)
+
+
+if __name__ == "__main__":
+    main()

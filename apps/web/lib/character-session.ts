@@ -1,0 +1,22 @@
+'use client'
+import * as React from 'react'
+import { useAuthStore } from '@/stores/auth-store'
+import type { Job, Labels, indexReport } from './character-lab'
+
+// Keep at most one cut in this tab. Do not persist names or observations.
+export type Lab = {job:Job; index:ReturnType<typeof indexReport>; labels:Labels; audio:boolean}
+let current:Lab|null=null
+const listeners=new Set<()=>void>()
+function subscribe(fn:()=>void){listeners.add(fn);return ()=>{listeners.delete(fn)}}
+export function replaceLab(next:Lab|null){
+  current=next
+  for(const fn of listeners)fn()
+}
+if(typeof window!=='undefined'){
+  window.addEventListener('pagehide',()=>replaceLab(null))
+  useAuthStore.subscribe((state,old)=>{if(state.user?.id!==old.user?.id) replaceLab(null)})
+}
+export function useLab(project:string,asset:string,version:string|null) {
+  const lab=React.useSyncExternalStore(subscribe,()=>current,()=>null)
+  return lab?.job.project===project && lab.job.asset===asset && lab.job.version===version ? lab : null
+}

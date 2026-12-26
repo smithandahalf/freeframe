@@ -1,5 +1,7 @@
 'use client'
 
+import { CharacterLab } from './character-lab'
+
 import { useEntryCenter } from '@/hooks/use-entry-center'
 import { createPortal } from 'react-dom'
 import { TranscriptRows } from './transcript-rows'
@@ -95,6 +97,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keybo
   })
   const seekTo = useReviewStore((s) => s.seekTo)
   const { showCaptions, setShowCaptions, transcriptLanguage, setTranscriptLanguage } = useCaptionsStore()
+  const [labOpen, setLabOpen] = React.useState(false)
   const [query, setQuery] = React.useState('')
   // The tools above the lines, folded away on a phone (fork).
   const [tools, setTools] = React.useState(false)
@@ -121,7 +124,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keybo
   const [scriptUpload, setScriptUpload] = React.useState<string | null>(null)
   const processingRef = React.useRef(false)
   const scriptInput = React.useRef<HTMLInputElement>(null)
-  const projectId = useReviewStore((s) => s.currentAsset?.project_id)
+  const projectId = useReviewStore((s) => s.currentAsset?.id === assetId ? s.currentAsset.project_id : undefined)
   // Script tools need a project-wide listing. Let the transcript paint
   // first, and skip both requests entirely when there is no script picker.
   const [scriptsFor, setScriptsFor] = React.useState<string | null>(null)
@@ -296,6 +299,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keybo
   const keyRef = React.useRef<(e: KeyboardEvent) => void>(() => {})
   React.useEffect(() => {
     keyRef.current = (e: KeyboardEvent) => {
+      if (labOpen) return
       if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
       if (e.metaKey || e.ctrlKey || e.altKey) return
       const el = e.target as HTMLElement | null
@@ -344,7 +348,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keybo
     return list.querySelector('[data-seg="' + followLine + '"]')
   })
   React.useLayoutEffect(() => {
-    if (query || followLine < 0 || handsOn() || !following) return
+    if (labOpen || query || followLine < 0 || handsOn() || !following) return
     const list = listRef.current
     const row = list?.querySelector<HTMLElement>(`[data-seg="${followLine}"]`)
     if (!list || !row) return
@@ -395,7 +399,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keybo
       stop()
       for (const event of events) list.removeEventListener(event, stop)
     }
-  }, [followLine, gap, beforeGap, query, speakerFilter, handsOn, following])
+  }, [labOpen, followLine, gap, beforeGap, query, speakerFilter, handsOn, following])
 
   async function request(fresh = false) {
     if (fresh && !window.confirm('Start from scratch? Speakers you set, words you corrected, lines you deleted and speakers you removed are forgotten for this file.')) return
@@ -640,6 +644,31 @@ export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keybo
     )
   }
 
+  const labAvailable = keyboard && canRequest && status === 'ready' && segments.length > 0
+  if (labOpen && labAvailable && projectId) {
+    return (
+      <CharacterLab key={key} project={projectId} asset={assetId} version={versionId} segments={segments}
+        close={() => setLabOpen(false)}
+        approve={async (i, name) => {
+          const fresh = await api.get<Transcript>(key)
+          const before = segments[i]
+          const row = fresh.segments[i]
+          if (fresh.status !== 'ready' || !row || fresh.segments.length !== segments.length ||
+              row.start !== before.start || row.end !== before.end || row.text !== before.text ||
+              row.speaker !== before.speaker || row.speaker_confidence !== before.speaker_confidence ||
+              row.speaker_confidence === 1) {
+            await mutate(fresh, { revalidate: false })
+            return false
+          }
+          return edit(
+            () => api.patch<Transcript>(`${key}/segments/${i}`, { speaker: name, expect_count: segments.length }),
+            'Could not save speaker.',
+          )
+        }}
+      />
+    )
+  }
+
   return (
     <div className="flex-1 flex flex-col min-h-0">
       <div className={toolbar ? 'flex flex-wrap items-center gap-2 p-2 shrink-0' : 'px-4 pb-2 space-y-2 shrink-0'}>
@@ -859,6 +888,12 @@ export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keybo
             onApplied={(t) => void mutate(t, { revalidate: false })}
             onSeek={(t) => seekTo(t)}
           />
+        )}
+        {labAvailable && projectId && (
+          <button type="button" className="inline-flex h-7 items-center rounded border border-border px-2 text-xs text-text-secondary hover:bg-bg-hover"
+            title="Explore characters and read this cut as a screenplay" onClick={() => setLabOpen(true)}>
+            Characters
+          </button>
         )}
         {!partial && canRequest && segments.length > 0 && chosenScripts.length > 0 && projectId && (
           <a
