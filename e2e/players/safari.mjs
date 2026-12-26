@@ -31,18 +31,18 @@ const state = () => js("return document.querySelector('main > p').textContent")
 const page = () => procs().filter((p) => p.k === 'WebContent').map((p) => [p.pid, mb(p.pid)]).sort((a, b) => b[1] - a[1])[0][0]
 const pid = page()
 console.log('BEFORE', now()); console.log(foot(pid).slice(0, 3500))
-await press('Leaving')
+await press(process.env.BUTTON ?? 'Ways')
 let last = ''
 for (let k = 0; k < 500; k++) {
   const x = await state()
-  const step = x.replace(/\d of 30/, 'x of 30')
+  const step = x.replace(/, \d+ (\w+ )?of 40/, '')
   if (step !== last) { last = step; console.log('MEMORY |', x, '|', now()) }
   if (/every one done/.test(x)) break
   await wait(1500)
 }
 console.log(await js("return [...document.querySelectorAll('main > div')].pop().innerText"))
 console.log(foot(pid).slice(0, 4000))
-console.log(sh(`sudo vmmap -summary ${pid} 2>&1`).slice(0, 6000))
-console.log(sh(`sudo heap ${pid} -sortBySize 2>&1 | head -60`))
-await call('DELETE', `/session/${s}`)
+
+
+await call('DELETE', `/session/${s}`).catch(() => {})
 process.exit(0)
