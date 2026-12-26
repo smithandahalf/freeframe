@@ -55,7 +55,7 @@ jobs:
         working-directory: e2e
         run: |
           pnpm install --frozen-lockfile
-          pnpm exec playwright install webkit
+          pnpm exec playwright install webkit chromium
           pnpm exec playwright test -c playwright.players.config.ts --project=webkit --retries=0 memory.spec.ts
 
       - name: Keep the traces
