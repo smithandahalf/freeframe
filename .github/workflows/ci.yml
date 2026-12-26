@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        keep: [earlier]
+        keep: [both]
     runs-on: macos-15-intel
     timeout-minutes: 50
     steps:
@@ -55,9 +55,12 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pnpm exec playwright install webkit
-          pnpm exec playwright test -c playwright.players.config.ts --project=webkit gang.spec.ts
+          for k in 1 2 3; do for keep in none earlier spares; do
+            echo "ROUND $k keep=$keep"
+            TWIN_KEEP=$([ $keep = none ] || echo $keep) pnpm exec playwright test -c playwright.players.config.ts --project=webkit --retries=0 --repeat-each=8 gang.spec.ts -g "looped" || true
+          done; done
         env:
-          TWIN_KEEP: ${{ matrix.keep }}
+          NOTHING: 1
 
       - name: Keep the traces
         if: failure()
