@@ -6,6 +6,10 @@
  * (search, speakers, editing, scripts, captions). Clicking a line plays the
  * cut there; the line playing follows along.
  */
+import { auditionRange } from '@/lib/character-directory'
+import { playSection } from '@/lib/play-section'
+import { usePictureRate } from '@/lib/vfx'
+import { formatTimecode } from '@/lib/utils'
 import { InfoTip } from '@/components/ui/info-tip'
 import { ShareAsLink } from '@/components/editorial/share-as-link'
 import * as React from 'react'
@@ -28,7 +32,6 @@ import { WorkspaceDivider, WorkspacePlayer as MarkPlayer } from '@/components/ed
 import { type MarkPlayerHandle } from '@/components/editorial/mark-player'
 import { TranscriptPanel } from '@/components/review/transcript-panel'
 import { useToolKeys } from '@/hooks/use-tool-keys'
-import { formatTimecode } from '@/lib/utils'
 import type { Asset } from '@/types'
 
 type Member = { user_id: string; role: string }
@@ -55,6 +58,16 @@ export default function TranscriptPage({ params }: { params: Promise<{ id: strin
   const namedCut = cut ?? (versionId ? cuts?.find(c=>c.asset_id===assetId && c.version_id===versionId) : undefined)
   const [toolbar, setToolbar] = React.useState<HTMLDivElement | null>(null)
   const player = React.useRef<MarkPlayerHandle>(null)
+
+  const fps = usePictureRate(assetId, versionId, null)
+  const tc = React.useCallback((t: number) => formatTimecode(t, fps), [fps])
+  const audition = React.useCallback((start: number, end: number) => {
+    const handle = player.current
+    const video = handle?.video()
+    if (!video || !handle) return
+    const [a, b] = auditionRange(start, end, fps)
+    playSection(video, t => handle.seek(t), a, b, fps)
+  }, [fps])
 
   // The transcript panel talks to the review store, as it does in the
   // viewer: it asks the store to seek, and reads the playhead from it.
@@ -150,8 +163,8 @@ export default function TranscriptPage({ params }: { params: Promise<{ id: strin
               contextLine={versionId ? <DialogueLine asset={assetId} version={versionId} /> : undefined}
               assetId={assetId}
               versionId={versionId ?? undefined}
-              fps={24}
-              tc={(t) => formatTimecode(t)}
+              fps={fps}
+              tc={tc}
               marks={{ in: null, out: null }}
               onMarks={() => {}}
               zoomable
@@ -165,7 +178,7 @@ export default function TranscriptPage({ params }: { params: Promise<{ id: strin
           <WorkspaceDivider tool="transcript" />
           <div className="flex min-h-[60dvh] flex-col overflow-hidden rounded-xl border border-border bg-bg-secondary lg:min-h-0 lg:w-[480px] lg:flex-none">
             {versionId ? (
-              <TranscriptPanel toolbar={toolbar} key={versionId} assetId={assetId} versionId={versionId} canRequest={canEdit} keyboard />
+              <TranscriptPanel audition={audition} toolbar={toolbar} key={versionId} assetId={assetId} versionId={versionId} canRequest={canEdit} keyboard />
             ) : (
               <p className="p-4 text-sm text-text-tertiary">Loading…</p>
             )}
