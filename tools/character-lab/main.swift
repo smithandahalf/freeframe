@@ -371,6 +371,10 @@ func analyze(_ asset: AVAsset, job: Job) throws -> [Hit] {
     output.alwaysCopiesSampleData = false
     reader.add(output)
     guard reader.startReading() else { throw Failure.unreadable }
+    #if CHARACTER_LAB_REFERENCES
+    // Private pipe only. Keep biometric vectors out of ordinary reports and logs.
+    var prints = [Data]()
+    #endif
     var hits = [Hit]()
     let groups = Groups()
     #if CHARACTER_LAB_FIXTURE
@@ -419,6 +423,10 @@ func analyze(_ asset: AVAsset, job: Job) throws -> [Hit] {
                 #if CHARACTER_LAB_FIXTURE
                 centers.append(CGPoint(x:sample.box.midX,y:sample.box.midY))
                 #endif
+                #if CHARACTER_LAB_REFERENCES
+                guard sample.view.feature.elementType == .float else { throw Failure.incomplete }
+                prints.append(sample.view.feature.data)
+                #endif
                 hits.append(Hit(at:t,group:group,mouth:aperture))
                 if hits.count > 350000 { throw Failure.incomplete }
             }
@@ -430,6 +438,14 @@ func analyze(_ asset: AVAsset, job: Job) throws -> [Hit] {
     #if CHARACTER_LAB_FIXTURE
     for (hit,center) in zip(hits,centers) {
         print(hit.at, center.x, center.y, hit.group, hit.mouth ?? -1)
+    }
+    #endif
+    #if CHARACTER_LAB_REFERENCES
+    var destination = stat()
+    guard fstat(STDOUT_FILENO, &destination) == 0,
+          destination.st_mode & S_IFMT == S_IFIFO else { throw Failure.usage }
+    for (hit,vector) in zip(hits,prints) {
+        print(hit.at, hit.group, hit.mouth ?? -1, vector.base64EncodedString())
     }
     #endif
     return hits

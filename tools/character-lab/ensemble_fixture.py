@@ -179,7 +179,7 @@ def generate(folder,split):
         segments.append(s)
     script = script[len(script)//2:]+[dict(scene='removed',speaker='A',text='The tide is rising.')]+script[:len(script)//2]
     job = dict(project='ensemble-'+split,asset='cut',version='1',spans=[[s['start'],s['end']] for s in segments])
-    for name,data in [('truth',rows),('job',job),('editor',dict(segments=segments,script=script,duration=duration))]:
+    for name,data in [('truth',rows),('job',job),('editor',dict(segments=segments,script=script,duration=duration,project=job["project"],asset="cut",version="1"))]:
         (folder/(name+'.json')).write_text(json.dumps(data,indent=2))
     print(split,len(rows)-24,'held out, seconds',duration,flush=True)
     render(folder,rows,duration)
