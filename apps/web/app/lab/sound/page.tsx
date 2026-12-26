@@ -47,7 +47,10 @@ async function take(ctx: AudioContext, place: HTMLElement, clip: string, how: Ho
   place.replaceChildren(v)
   const src = ctx.createMediaElementSource(v)
   const tap = new AudioWorkletNode(ctx, 'tap')
+  // Through the tap, as WebKit doesn't run one that leads nowhere; its own
+  // output is silence, so the sound itself goes beside it.
   src.connect(tap)
+  tap.connect(ctx.destination)
   src.connect(ctx.destination)
   const out: Take = { clicks: [], clock: [], length: 0, errors: [] }
   tap.port.onmessage = (e: MessageEvent<number>) => out.clicks.push(e.data)
@@ -118,7 +121,7 @@ function said(rate: number, t: Take): string {
     })
     .filter(Number.isFinite)
   const off = at.filter((x) => x > 0.1 && x < t.length - 0.1).map((x) => (x - Math.round(x / step) * step) * 1000)
-  if (!off.length) return `nothing heard (${t.clicks.length} clicks) ${t.errors.slice(0, 2).join(' ')}`
+  if (!off.length) return `nothing heard (${t.clicks.length} clicks, ${t.clock.length} clock readings, length ${t.length}) ${t.errors.slice(0, 2).join(' ')}`
   let steps = 0
   let c = off[0]
   off.forEach((x, i) => {
@@ -147,9 +150,16 @@ function Lab() {
     const ctx = new AudioContext({ sampleRate: 48000 })
     await ctx.resume()
     await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([TAP], { type: 'text/javascript' })))
-    for (const [clip, name, how] of PLAN) {
+    setLog((l) => [...l, `sound ${ctx.state}, ${ctx.sampleRate} Hz`])
+    const only = new URLSearchParams(window.location.search).get('only')
+    for (const [clip, name, how] of PLAN.filter((p) => !only || `${p[0]}, ${p[1]}`.includes(only))) {
       const t = await take(ctx, place.current!, clip, how)
       setLog((l) => [...l, `${clip}, ${name}: ${said(RATE[clip.split('-')[0]], t)}`])
+      // Nothing from the very first: the test itself isn't hearing. Not a quarter of an hour of that.
+      if (clip === PLAN[0][0] && name === PLAN[0][1] && !t.clicks.length) {
+        setLog((l) => [...l, 'STOPPED: the test can\'t hear the sound here'])
+        break
+      }
     }
     await ctx.close()
     setLog((l) => [...l, 'DONE'])
