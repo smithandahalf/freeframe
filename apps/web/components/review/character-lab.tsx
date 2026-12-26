@@ -1,11 +1,12 @@
 'use client'
 
 import * as React from 'react'
+import { CharacterDirectory } from './character-directory'
 import useSWR from 'swr'
 import { api } from '@/lib/api'
 import { useReviewStore } from '@/stores/review-store'
 import { useAuthStore } from '@/stores/auth-store'
-import { useMediaFps } from '@/lib/use-display-time'
+import { usePictureRate } from '@/lib/vfx'
 import { formatTimecode } from '@/lib/utils'
 import { segmentAt, type TranscriptSegment } from '@/lib/transcripts'
 import { hints, indexReport, suggest, unlock, type Job, type Appearance } from '@/lib/character-lab'
@@ -14,7 +15,7 @@ import type { SheetRow } from '@/components/editorial/continuity-sheet'
 
 const control='inline-flex min-h-7 shrink-0 items-center rounded border border-border px-2 text-xs text-text-secondary hover:bg-bg-hover disabled:opacity-50'
 const field='h-8 min-w-0 rounded border border-border bg-bg-primary px-2 text-xs text-text-primary'
-type Props={project:string;asset:string;version:string;segments:TranscriptSegment[]; close:()=>void;
+type Props={audition:(start:number,end:number)=>void;project:string;asset:string;version:string;segments:TranscriptSegment[]; close:()=>void;
   approve:(i:number,name:string)=>Promise<boolean>}
 
 function exportJob(job:Job) {
@@ -30,8 +31,8 @@ function groupTitle(id:string){
   return (id.startsWith('F')?'Face ':'Voice ')+String(Number(id.slice(1))+1).padStart(2,'0')
 }
 
-export function CharacterLab({project,asset,version,segments,close,approve}:Props){
-  const [mode,setMode]=React.useState<'Characters'|'Dialogue'|'Screenplay'>('Characters')
+export function CharacterLab({project,asset,version,segments,close,approve,audition}:Props){
+  const [mode,setMode]=React.useState<'Characters'|'Groups'|'Dialogue'|'Screenplay'>('Characters')
   const [error,setError]=React.useState('')
   const [message,setMessage]=React.useState('')
   const [busy,setBusy]=React.useState(false)
@@ -50,10 +51,10 @@ export function CharacterLab({project,asset,version,segments,close,approve}:Prop
   const saved=useLab(project,asset,version)
   const lab=React.useMemo(()=>saved && JSON.stringify(saved.job.spans)===JSON.stringify(job.spans)?saved:null,[saved,job])
   const seek=useReviewStore(s=>s.seekTo)
-  const fps=useMediaFps()
+  const fps=usePictureRate(asset,version,null)
   const tc=(t:number)=>formatTimecode(t,fps)
   const active=useReviewStore(s=>segmentAt(segments,s.playheadTime))
-  const {data:sheet}=useSWR<{version_id:string|null;rows:SheetRow[]}>(mode==='Screenplay'?'/assets/'+asset+'/continuity/sheet':null,
+  const {data:sheet}=useSWR<{version_id:string|null;rows:SheetRow[]}>((mode==='Screenplay'||mode==='Characters')?'/assets/'+asset+'/continuity/sheet':null,
     (k:string)=>api.get<{version_id:string|null;rows:SheetRow[]}>(k),{revalidateOnFocus:false})
   const scenes=React.useMemo(()=>sheet?.version_id===version?[...sheet.rows].sort((a,b)=>a.start-b.start):[],[sheet,version])
   const guesses=React.useMemo<Record<string,string>>(()=>lab?hints(segments,lab.index.lines):{},[segments,lab?.index])
@@ -98,7 +99,7 @@ export function CharacterLab({project,asset,version,segments,close,approve}:Prop
     finally{if(password.current)password.current.value='';setBusy(false)}
   }
   async function save(i:number,name:string) {
-    if(busy || !lab || !name || segments[i].speaker_confidence===1)return
+    if(busy || !name || segments[i].speaker_confidence===1)return
     if(!window.confirm('Save “'+name+'” to this line in the real project?'))return
     setBusy(true);setError('');setMessage('')
     try{
@@ -112,15 +113,17 @@ export function CharacterLab({project,asset,version,segments,close,approve}:Prop
   return <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden p-2 text-xs text-text-secondary">
     <div className="flex flex-wrap items-center gap-1">
       <button className={control} onClick={close}>← Transcript</button>
-      {(['Characters','Dialogue','Screenplay'] as const).map(m=><button key={m} aria-pressed={mode===m}
+      {(['Characters','Groups','Dialogue','Screenplay'] as const).map(m=><button key={m} aria-pressed={mode===m}
         className={control+' aria-pressed:bg-accent-muted aria-pressed:text-text-primary'} disabled={m==='Dialogue'&&!lab}
         onClick={()=>{setMode(m);setGroup('');setOffset(0);setFilter('')}}>{m}</button>)}
-      {saved && <button className={control+' ml-auto'} disabled={busy} onClick={()=>{replaceLab(null);setGroup('');setOffset(0);setMode('Characters');setFilter('');setMessage('')}}>Forget report</button>}
+      {saved && <button className={control+' ml-auto'} disabled={busy} onClick={()=>{replaceLab(null);setGroup('');setOffset(0);setMode('Groups');setFilter('');setMessage('')}}>Forget report</button>}
     </div>
     {error&&<p role="alert" className="text-red-400">{error}</p>}
     {message&&<p role="status">{message}</p>}
     {saved&&!lab&&<p>Line timings changed. Forget this report and scan again.</p>}
-    {mode==='Screenplay'?<>
+    {mode==='Characters'?<CharacterDirectory tc={tc} segments={segments} scenes={scenes} lab={lab} active={active}
+      busy={busy} save={save} audition={audition}
+      groups={()=>{setMode('Groups');setGroup('');setOffset(0);setFilter('')}} />:mode==='Screenplay'?<>
       <div className="flex flex-wrap items-center gap-3">
         <label><input type="checkbox" checked={actions} onChange={e=>setActions(e.target.checked)}/> Scene descriptions</label>
         <label><input type="checkbox" checked={times} onChange={e=>setTimes(e.target.checked)}/> Times</label>
@@ -158,10 +161,10 @@ export function CharacterLab({project,asset,version,segments,close,approve}:Prop
         <button className={control} disabled={!offset} onClick={()=>setOffset(v=>Math.max(0,v-40))}>Previous</button>
         <button className={control} disabled={offset+40>=count} onClick={()=>setOffset(v=>v+40)}>Next</button>
       </div>
-      {mode==='Characters'&&!group&&<p>{lab.audio?'Voice and picture':'Picture only'} · Check samples before naming a group. Give multiple groups the same name to combine them. Clear a name to ignore it.</p>}
+      {mode==='Groups'&&!group&&<p>{lab.audio?'Voice and picture':'Picture only'} · Check samples before naming a group. Give multiple groups the same name to combine them. Clear a name to ignore it.</p>}
       <datalist id={inputId}>{[...new Set([...segments.map(s=>s.speaker),...Object.values(lab.labels)])].filter(Boolean).map(n=><option key={n??''} value={n??''}/>)}</datalist>
       <div key={mode+group+offset} className="min-h-0 flex-1 overflow-y-auto">
-        {mode==='Characters'&&!group&&matches.slice(offset,offset+40).map(([id,samples])=>
+        {mode==='Groups'&&!group&&matches.slice(offset,offset+40).map(([id,samples])=>
           <div key={id} className="flex flex-wrap items-center gap-2 border-b border-border py-2">
             <button className={control} onClick={()=>{setGroup(id);setOffset(0);seek(samples[0].start,true)}}>{groupTitle(id)} · {samples.length} ↗</button>
             <input className={field+' flex-1'} list={inputId} maxLength={80} aria-label={'Name '+groupTitle(id)} placeholder={guesses[id]?'Suggested · '+guesses[id]:'Character name'}
