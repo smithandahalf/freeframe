@@ -493,8 +493,8 @@ for (const [key, fps] of [['24', 24], ['5994', 60000 / 1001]] as const) {
 test('taken off the page and put back over and over: every player lets go of its film', async ({ page, browserName }) => {
   test.setTimeout(120_000)
   await page.addInitScript(() => {
-    const w = window as unknown as Record<string, unknown> & { __made: { sources: MediaSource[]; videos: WeakRef<HTMLVideoElement>[]; asked: number } }
-    w.__made = { sources: [], videos: [], asked: 0 }
+    const w = window as unknown as Record<string, unknown> & { __made: { sources: MediaSource[]; videos: WeakRef<HTMLVideoElement>[]; pictures: WeakRef<HTMLCanvasElement>[]; asked: number } }
+    w.__made = { sources: [], videos: [], pictures: [], asked: 0 }
     for (const name of ['MediaSource', 'ManagedMediaSource']) {
       const Base = w[name] as typeof MediaSource | undefined
       if (!Base) continue
@@ -509,6 +509,7 @@ test('taken off the page and put back over and over: every player lets go of its
     document.createElement = ((tag: string, o?: ElementCreationOptions) => {
       const el = make(tag, o)
       if (tag === 'video') w.__made.videos.push(new WeakRef(el as HTMLVideoElement))
+      if (tag === 'canvas') w.__made.pictures.push(new WeakRef(el as HTMLCanvasElement))
       return el
     }) as typeof document.createElement
     const ask = XMLHttpRequest.prototype.send
@@ -521,7 +522,7 @@ test('taken off the page and put back over and over: every player lets go of its
   const shown = (on: boolean) => page.evaluate((x) => (window as unknown as { __twinShown: (on: boolean) => void }).__twinShown(x), on)
   const now = () =>
     page.evaluate(() => {
-      const m = (window as unknown as { __made: { sources: MediaSource[]; videos: WeakRef<HTMLVideoElement>[]; asked: number } }).__made
+      const m = (window as unknown as { __made: { sources: MediaSource[]; videos: WeakRef<HTMLVideoElement>[]; pictures: WeakRef<HTMLCanvasElement>[]; asked: number } }).__made
       const v = m.videos.map((x) => x.deref()).filter((x): x is HTMLVideoElement => !!x)
       return {
         open: m.sources.filter((s) => s.readyState !== 'closed').length,
@@ -529,6 +530,8 @@ test('taken off the page and put back over and over: every player lets go of its
         going: v.filter((x) => !x.paused).length,
         holding: v.filter((x) => !!x.currentSrc && !!x.getAttribute('src')).length,
         kept: v.length,
+        // Pictures' memory not given back: Safari's engine holds it long after.
+        stills: m.pictures.map((x) => x.deref()).filter((c) => !!c && !c.isConnected && c.dataset.still !== undefined && c.width * c.height > 0).length,
         asked: m.asked,
       }
     })
@@ -545,7 +548,7 @@ test('taken off the page and put back over and over: every player lets go of its
     await shown(false)
     await page.waitForFunction(() => !document.querySelector('video'))
     const left = await now()
-    expect({ k, open: left.open, going: left.going, holding: left.holding }).toEqual({ k, open: 0, going: 0, holding: 0 })
+    expect({ k, open: left.open, going: left.going, holding: left.holding, stills: left.stills }).toEqual({ k, open: 0, going: 0, holding: 0, stills: 0 })
     if (k === 0) {
       await page.waitForTimeout(1500)
       expect((await now()).asked).toBe(left.asked)

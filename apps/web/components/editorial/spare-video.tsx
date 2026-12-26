@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * A further player of a cut (fork, being tried in the preview): the same
+ * A further player of a cut (fork): the same
  * stream, silent and under the pane's own picture until lib/twin-relay has it
  * shown. At the quality the pane's own player has, so nothing changes when they
  * swap, and with only a few seconds loaded ahead, so the leader's film comes

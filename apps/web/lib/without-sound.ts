@@ -1,5 +1,5 @@
 /**
- * A film's data without its sound (fork, being tried in the preview): for the
+ * A film's data without its sound (fork): for the
  * silent players that take turns (lib/twin-relay). In Safari's engine a player
  * with a sound track starts and keeps time by the sound output even when it's
  * silent; and with the track merely switched off its picture stopped at the
