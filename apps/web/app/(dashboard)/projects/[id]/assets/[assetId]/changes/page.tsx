@@ -49,7 +49,7 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
   const colOrder = useColumnOrder('ff:changes-columns')
   const cols = colOrder.ordered(CHANGE_COLS)
   const columns = useTableColumns('ff:changes-widths', widths)
-  const changes = React.useMemo(() => Array.isArray(data?.changes) ? data!.changes : [], [data?.changes])
+  const changes = React.useMemo(() => Array.isArray(data?.changes) ? data.changes : [], [data])
   const positions = React.useMemo(() => new Map(changes.map((c, i) => [c, i + 1] as const)), [changes])
   const numberOf = (c: (typeof changes)[number]) => positions.get(c) ?? 0
   // Both cuts side by side (fork): a change shows in each, playing together.
