@@ -42,8 +42,19 @@ STYLES = ['plain']*5 + ['urgent','quiet','whisper','shout','sad']
 def plan(split):
     rng = random.Random(291 if split=='dev' else 9137)
     places = PLACES[:6] if split=='dev' else PLACES[6:]
-    lines = [p+' '+loc+('?' if p.startswith(('Did','Why')) else '.')
-             for p in PHRASES for loc in places]
+    phrases = PHRASES
+    if split=='performance':
+        rng = random.Random(428103)
+        places = ('observatory boathouse cathedral university conservatory waterfall '
+                  'stadium lighthouse vineyard courthouse restaurant aquarium bridge '
+                  'monastery windmill fountain shipyard refinery tunnel farmhouse '
+                  'castle distillery station greenhouse theatre reservoir').split()
+        phrases = ['Our driver just passed the', 'They saw smoke above the',
+                   'Can you see lights near the', 'Who has the keys to the',
+                   'The letter was sent from the', 'I found another path to the',
+                   'Get everyone away from the', 'We lost contact beyond the']
+    lines = [p+' '+loc+('?' if p.startswith(('Did','Why','Can','Who')) else '.')
+             for p in phrases for loc in places]
     rng.shuffle(lines)
     actors = list(CAST)*len(places)
     rng.shuffle(actors)
@@ -189,6 +200,6 @@ if __name__=='__main__':
     os.umask(0o077)
     parser = argparse.ArgumentParser()
     parser.add_argument('folder',type=Path)
-    parser.add_argument('split',choices=['dev','test'])
+    parser.add_argument('split',choices=['dev','test','performance'])
     args = parser.parse_args()
     generate(args.folder,args.split)
