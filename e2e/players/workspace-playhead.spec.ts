@@ -940,7 +940,7 @@ test('Related opens an overlapping cue on the same version from VFX', async ({pa
 })
 
 for (const panel of ['sidebar', 'workspace']) {
-  test('Transcript has one playback fill even with an edit selection in the ' + panel, async ({page}) => {
+  test('Transcript has one playback fill during ordinary playback and none in silence in the ' + panel, async ({page}) => {
     const w = makeWorld()
     const original = w.transcript
     w.transcript = id => ({...original(id), segments: [0, 1, 4].map((start,i)=>({
@@ -968,15 +968,22 @@ for (const panel of ['sidebar', 'workspace']) {
     await park(1.5)
     await expect(lit).toHaveAttribute('data-seg','1')
     expect(await rows.nth(0).locator(':scope > div').first().evaluate(el=>['transparent','rgba(0, 0, 0, 0)'].includes(getComputedStyle(el).backgroundColor))).toBe(true)
-    await rows.nth(0).getByText('Dialogue 0').click({modifiers:['ControlOrMeta']})
-    await rows.nth(1).getByText('Dialogue 1').click({modifiers:['ControlOrMeta']})
-    await expect(page.locator('[data-batch-selected]')).toHaveCount(2)
-    await expect(lit).toHaveCount(1)
+    const fill = page.locator('[data-seg] > [data-playback-fill]')
+    await expect(fill).toHaveCount(1)
     await park(2.5)
     await expect(page.locator('[data-gap-position]')).toBeVisible()
     await expect(lit).toHaveCount(0)
-    await park(4.5)
-    await expect(lit).toHaveAttribute('data-seg','2')
-    await expect(page.locator('[data-batch-selected]')).toHaveCount(2)
+    await expect(fill).toHaveCount(0)
+    // Run across consecutive lines and a silent interval without selection gestures.
+    await park(.4)
+    await expect(lit).toHaveAttribute('data-seg','0')
+    await video.evaluate(async (v:HTMLVideoElement)=>{v.muted=true;await v.play()})
+    await expect(lit).toHaveAttribute('data-seg','1')
+    await expect(page.locator('[data-seg="1"] > [data-playback-fill]')).toBeVisible()
+    await expect(page.locator('[data-seg="0"] > [data-playback-fill]')).toHaveCount(0)
+    await expect(fill).toHaveCount(0)
+    await expect(page.locator('[data-gap-position]')).toBeVisible()
+    await expect(page.locator('[data-seg="2"] > [data-playback-fill]')).toBeVisible()
+    await expect(fill).toHaveCount(1)
   })
 }

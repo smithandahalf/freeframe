@@ -273,7 +273,10 @@ export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keybo
   // A frame at this version's own rate: the edge tolerance between lines.
   const fps = useMediaFps()
   const { mark, selected: picked } = usePanelNav({ items: navItems, frame: frameDuration(fps), listRef, onLand })
-  // Editing a range is independent of the single playback highlight.
+  // The rows lit (fork): a run picked on purpose (Select, Shift or ⌘-click,
+  // or the standalone page's Shift+arrows) shows as picked; otherwise one
+  // row, the line picked while the picture is on it or else the line playing,
+  // never both.
   const multi = selectMode || selected.size > 1 || (run && selected.size > 0)
   // A plain click or arrow picks one line only while the playhead is in it.
   // Retire its edit target too, so Delete can never hit a formerly lit line.
@@ -954,11 +957,10 @@ export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keybo
             key={s.i}
             data-seg={s.i}
             data-nav-key={s.i}
-            {...rowProps(s.i === litOne)}
-            data-batch-selected={multi && selected.has(s.i) ? '' : undefined}
-            style={multi && selected.has(s.i) && s.i !== litOne
-              ? { backgroundColor: 'color-mix(in srgb, var(--accent) 10%, transparent)' }
-              : undefined}
+            // Playback owns a removable paint layer. Never let the transformed
+            // swipe surface retain a copy of the previous line's accent.
+            style={!multi && s.i === litOne ? { backgroundColor: 'transparent' } : undefined}
+            {...rowProps(multi ? selected.has(s.i) : s.i === litOne)}
             className={cn(ROW_CLASS, 'group/line relative rounded-md text-text-secondary overflow-hidden')}
             onTouchStart={(e) => onLineTouchStart(s.i, e)}
             onTouchMove={onLineTouchMove}
@@ -991,6 +993,10 @@ export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keybo
               seekTo(s.start, false, true)
             }}
           >
+            {!multi && s.i === litOne && (
+              <span aria-hidden="true" data-playback-fill=""
+                className="pointer-events-none absolute inset-0 rounded-[inherit] bg-accent-muted" />
+            )}
             {gapRow === s.i && (
               <span data-gap-position={afterGap === undefined ? 'after' : 'before'}
                 role="img" aria-label={afterGap === undefined ? 'Playhead after the last line' :
@@ -1029,8 +1035,6 @@ export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keybo
                 }
               }}
             >
-            {multi && selected.has(s.i) && <Check aria-label="Selected for editing"
-              className="pointer-events-none absolute bottom-2.5 right-2.5 h-3 w-3 text-accent group-hover/line:hidden group-focus-within/line:hidden" />}
             {(s.speaker || (canRequest && speakers.length > 0)) && (
               <div className="px-2 pt-1.5 flex items-center gap-1 text-[11px] font-semibold">
                 {canRequest ? (
