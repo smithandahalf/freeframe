@@ -7,6 +7,7 @@ import { CharacterDirectory } from './character-directory'
 import { LiveWords, ReadingTimer } from './live-screenplay'
 import { StudioReview } from './studio-review'
 import useSWR from 'swr'
+import { analyze, pair } from '@/lib/character-scan'
 import { api } from '@/lib/api'
 import { useReviewStore } from '@/stores/review-store'
 import { useAuthStore } from '@/stores/auth-store'
@@ -23,6 +24,14 @@ const field='h-8 min-w-0 rounded border border-border bg-bg-primary px-2 text-xs
 type SceneSheet={version_id:string|null;rows:SheetRow[];script_scenes?:{key:string;heading:string;number?:string}[]|null}
 type Props={initialView?: "Characters" | "Screenplay";revision:string;canSave:boolean;audition:(start:number,end:number)=>void;project:string;asset:string;version:string;segments:TranscriptSegment[]; close:()=>void;
   approve:(i:number,name:string)=>Promise<string|false>}
+
+let studio: {user:string; connection:Awaited<ReturnType<typeof pair>>} | undefined
+let unsubscribeStudio: (()=>void) | undefined
+function disconnectStudio(){
+  unsubscribeStudio?.()
+  unsubscribeStudio=undefined
+  studio=undefined
+}
 
 function exportJob(job:Job) {
   const a=document.createElement('a')
@@ -140,6 +149,38 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
     if(list&&row && (row.offsetTop < list.scrollTop+24 || row.offsetTop+row.offsetHeight>list.scrollTop+list.clientHeight-36))
       list.scrollTop=Math.max(0,row.offsetTop-list.clientHeight*.4)
   },[reading,followScene,mode,lines,actions,times])
+  const [paired,setPaired]=React.useState(()=>!!user && studio?.user===user)
+  const [progress,setProgress]=React.useState('')
+  const connectionCode=React.useRef<HTMLInputElement>(null)
+  const scan=React.useRef<AbortController|null>(null)
+  React.useEffect(()=>()=>{
+    scan.current?.abort()
+  },[user,project,asset,version,revision])
+  async function start(){
+    if(!user || busy || scan.current)return
+    const controller=new AbortController()
+    scan.current=controller
+    setBusy(true);setError('');setMessage('')
+    try {
+      if(studio?.user!==user){
+        const connection=await pair(connectionCode.current?.value.trim() || '')
+        if(controller.signal.aborted)return
+        disconnectStudio()
+        studio={user,connection}
+        unsubscribeStudio=useAuthStore.subscribe((state)=>{if(state.user?.id!==user)disconnectStudio()})
+        setPaired(true)
+      }
+      const report=await analyze(job,revision,studio.connection,controller.signal,setProgress)
+      if(controller.signal.aborted || useAuthStore.getState().user?.id!==user)return
+      replaceLab({job,index:indexReport(report),labels:{},audio:report.voiceEnabled})
+      setGroup('');setOffset(0);setFilter('');setMode('Groups')
+      setMessage('Analysis complete. Review the groups below. No speakers were changed.')
+    }catch(e){
+      if(!controller.signal.aborted)setError(e instanceof Error?e.message:'Unable to analyze this cut.')
+    }finally{
+      setProgress('');setBusy(false);scan.current=null
+    }
+  }
   async function open(){
     const f=file.current?.files?.[0], code=password.current?.value
     if(!f||!code){setError('Choose a report and enter its unlock code.');return}
@@ -192,7 +233,18 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
     {useMap && scenes.length > 0 && <p>Scene headings from Script Map · AI estimates</p>}
     {error&&<p role="alert" className="text-red-400">{error}</p>}
     {message&&<p role="status">{message}</p>}
-    {saved&&!lab&&<p>Line timings changed. Forget this report and scan again.</p>}
+    {saved&&!lab&&<p>The transcript changed. Forget this report and scan again.</p>}
+    {process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview' && !saved && (mode==='Characters'||mode==='Groups'||progress) &&
+      <div className="flex flex-wrap items-center gap-2 rounded border border-border p-2">
+        {progress?<><span role="status">{progress}</span><button className={control} onClick={()=>scan.current?.abort()}>Cancel</button></>:<>
+          <p className="w-full">Mac Studio will download and analyze the cut open in Review. Keep Character Lab open until it finishes.</p>
+          {!paired&&<input className={field+' flex-1'} type="password" autoComplete="off" ref={connectionCode}
+            aria-label="Mac Studio connection code" placeholder="Paste code from Mac Studio helper"/>}
+          <button className={control+' bg-accent-muted text-text-primary'} disabled={busy||!revision||!user}
+            onClick={()=>void start()}>Analyze this cut</button>
+          {paired&&<button className={control} disabled={busy} onClick={()=>{disconnectStudio();setPaired(false)}}>Disconnect</button>}
+        </>}
+      </div>}
     {mode==='Studio'?<StudioReview key={user} project={project} asset={asset} version={version} revision={revision}
       segments={segments} tc={tc} audition={audition} canSave={canSave} approve={approve} scenes={context} loadingSheet={loadingSheet} />
     :mode==='Characters'?<CharacterDirectory tc={tc} segments={segments} scenes={scenes} lab={lab} active={active}
@@ -228,13 +280,17 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
         </article>
       </div>
     </>:!lab?<div className="mx-auto flex w-full max-w-md flex-col gap-4 overflow-y-auto px-4 py-6">
-      <h2 className="text-base font-medium text-text-primary">Character lab</h2>
-      <p>Analyze a local copy of this exact cut with the Mac helper. Use only authorized footage. No dialogue or names are included in the job.</p>
-      <button className={control} onClick={()=>exportJob(job)}>1 · Save timing job</button>
-      <p>2 · Run scan.sh on the Studio, then open its encrypted .ffcast here. Check the movie matches the cut and its start.</p>
+      <details>
+        <summary className="cursor-pointer text-text-primary">Use a local file instead</summary>
+        <div className="mt-3 flex flex-col gap-3">
+          <p>Download the instructions for this cut. Run scan.sh on your Mac with job.json and a matching copy of the video.</p>
+          <button className={control} onClick={()=>exportJob(job)}>Download scan instructions</button>
+          <p>Open the .ffcast report from your Mac and enter its unlock code.</p>
       <input ref={file} type="file" accept=".ffcast" aria-label="Encrypted character report" />
       <input className={field} ref={password} type="password" autoComplete="off" aria-label="Report unlock code" placeholder="Report key" />
-      <button className={control} disabled={busy} onClick={()=>void open()}>3 · Unlock in this tab</button>
+      <button className={control} disabled={busy} onClick={()=>void open()}>Open report</button>
+        </div>
+      </details>
       <p>The report stays in this tab until you reload, forget it or open a new report. Only speakers you explicitly save change the project.</p>
     </div>:<>
       <div className="flex flex-wrap items-center gap-2">

@@ -43,7 +43,7 @@ function diagnostics(r:Decision) {
 export function cleanDurations(segments:TranscriptSegment[]) {
   const events:{time:number;line:number;start:boolean}[]=[]
   segments.forEach(({start,end},line)=>{
-    if(!Number.isFinite(start)||!Number.isFinite(end)||end<start)throw Error('Invalid line timing.')
+    if(!Number.isFinite(start)||!Number.isFinite(end)||end<start)throw Error('Check the transcript line start and end times.')
     events.push({time:start,line,start:true},{time:end,line,start:false})
   })
   events.sort((a,b)=>a.time-b.time)
@@ -107,7 +107,7 @@ export function validateStudio(report:Scope & {schema:string;rows:Decision[]}, s
     report.origin!==scope.origin || report.project!==scope.project || report.asset!==scope.asset ||
     report.version!==scope.version || report.revision!==scope.revision ||
     !Array.isArray(report.rows) || report.rows.length!==segments.length || report.rows.length>50000)
-    throw Error('Wrong server, cut or transcript revision. Export a fresh job.')
+    throw Error('Wrong server, cut or transcript revision. Download new scan instructions.')
   const label=(v:unknown)=>typeof v==='string' && !!v.trim() && v.length<=160 && !/[\u0000-\u001f]/.test(v)
   const list=(v:unknown)=>Array.isArray(v) && v.length<=100 && v.every(label)
   const clean=cleanDurations(segments)
@@ -116,7 +116,7 @@ export function validateStudio(report:Scope & {schema:string;rows:Decision[]}, s
     const s=segments[i]
     if(!r || r.i!==i || r.start!==s.start || r.end!==s.end || r.text!==s.text ||
       r.speaker!==(s.speaker||'') || r.locked!==(s.speaker_manual===true || s.speaker_confidence===1))
-      throw Error('Transcript changed. Export a fresh job.')
+      throw Error('Transcript changed. Download new scan instructions.')
     if(r.locked)return
     if(![r.support,r.conflicts,r.flags,r.presence,r.motion].every(list) ||
       ![r.voice,r.script].every(v=>v===null||label(v)) ||

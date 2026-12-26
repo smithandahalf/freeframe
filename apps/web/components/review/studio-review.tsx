@@ -17,7 +17,7 @@ const filters=['All','High','Review','Unknown'] as const
 type Filter=typeof filters[number]
 function kind(r:Decision):Filter {return r.level==='high'?'High':r.level==='medium'?'Review':'Unknown'}
 function download(scope:Scope,segments:TranscriptSegment[],scenes?:SceneContext[]) {
-  if(scenes&&!window.confirm('Save dialogue, line timings, character names and cut IDs in an unencrypted editor.json file? Use a private local folder.'))return
+  if(scenes&&!window.confirm('Save dialogue, line start and end times, character names and cut IDs in an unencrypted editor.json file? Use a private local folder.'))return
   const link=document.createElement('a')
   link.download=scenes?'editor.json':'job.json'
   link.href=URL.createObjectURL(new Blob([JSON.stringify(scenes?manifest(scope,segments,scenes):timingJob(scope,segments))],{type:'application/json'}))
@@ -81,10 +81,10 @@ export function StudioReview({project,asset,version,revision,segments,tc,auditio
     {!canSave&&<p>Read only · This server does not support protected speaker saves.</p>}
     {notice&&<p role="status">{notice}</p>}
     {!batch?<>
-      <p>For a cut with local character references, save both files in a private folder beside edit.mov. The editor file contains dialogue and names.</p>
+      <p>For manual matching with saved character references, download both files (job.json and editor.json) in a private folder beside edit.mov. The editor file contains dialogue and names.</p>
       <div className="flex flex-wrap gap-2">
-        <button className={btn} disabled={!revision} onClick={()=>download(scope(),segments)}>Save job.json</button>
-        <button className={btn} disabled={!revision||loadingSheet} onClick={()=>download(scope(),segments,scenes)}>Save editor.json</button>
+        <button className={btn} disabled={!revision} onClick={()=>download(scope(),segments)}>Download scan instructions</button>
+        <button className={btn} disabled={!revision||loadingSheet} onClick={()=>download(scope(),segments,scenes)}>Download dialogue and names</button>
       </div>
       <p>{loadingSheet?'Checking Continuity…':scenes.length?'Includes matching Continuity context where available.':'No matching Continuity sheet. Only existing line scene IDs are included.'}</p>
       <p>Use the offline Studio helper with suggest --review-out. Select its encrypted report below. Use the report key, never the vault passphrase.</p>

@@ -26,6 +26,7 @@ import { returnContext } from '@/lib/review-tools'
 export interface ReviewTools {
   target: (id: ToolId) => ToolTarget
   open: (id: ToolId, row?: string) => void
+  prefetch?: (href: string) => void
 }
 
 const ReviewToolsContext = React.createContext<ReviewTools | null>(null)
@@ -88,7 +89,7 @@ export function useReviewToolsValue(ctx: ToolContext | null, panel: string): Rev
     },
     [router, target, ctx, panel],
   )
-  return React.useMemo(() => (ctx ? { target, open } : null), [ctx, target, open])
+  return React.useMemo(() => (ctx ? { target, open, prefetch: (href: string) => router.prefetch(href) } : null), [ctx, target, open, router])
 }
 
 export function ReviewToolsProvider({ value, children }: { value: ReviewTools | null; children: React.ReactNode }) {
@@ -162,6 +163,7 @@ export function OpenWorkspaceButton({ tool }: { tool: ToolId }) {
   if (!tools) return null
   const target = tools.target(tool)
   const why = 'disabled' in target ? target.disabled : null
+  const warm = () => { if ('href' in target) tools.prefetch?.(target.href) }
   return (
     <button
       type="button"
@@ -169,6 +171,8 @@ export function OpenWorkspaceButton({ tool }: { tool: ToolId }) {
       aria-label="Open full workspace"
       title={why ? `Open full workspace: ${why}` : 'Open full workspace'}
       aria-disabled={why !== null}
+      onPointerEnter={warm}
+      onFocus={warm}
       onClick={() => {
         if (!why) tools.open(tool)
       }}

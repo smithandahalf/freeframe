@@ -7,7 +7,9 @@
  */
 import type { ReturnContext } from '@/lib/review-tools'
 
-const KEY = 'ff-review-return'
+function returnKey() {
+  return (process.env.NEXT_PUBLIC_BASE_PATH || '') + 'ff-review-return'
+}
 
 /** The asset and version Review was on (all the workspace tabs need to
  *  offer what Tools offered, and nothing else), and how to get back. */
@@ -23,7 +25,7 @@ export interface ReviewReturn extends ReturnContext {
 
 export function rememberReturn(r: ReturnContext & { href: string }): void {
   try {
-    window.sessionStorage.setItem(KEY, JSON.stringify({ ...r, at: Date.now(), len: window.history.length }))
+    window.sessionStorage.setItem(returnKey(), JSON.stringify({ ...r, at: Date.now(), len: window.history.length }))
   } catch {
     // No storage (private mode): Back to Review falls back to the address.
   }
@@ -32,7 +34,7 @@ export function rememberReturn(r: ReturnContext & { href: string }): void {
 /** The way back for this asset, if Review opened its workspace. */
 export function readReturn(assetId: string): ReviewReturn | null {
   try {
-    const raw = window.sessionStorage.getItem(KEY)
+    const raw = window.sessionStorage.getItem(returnKey())
     const r = raw ? (JSON.parse(raw) as ReviewReturn) : null
     return r && r.assetId === assetId && typeof r.href === 'string' && r.href.startsWith('/') ? r : null
   } catch {
@@ -42,7 +44,7 @@ export function readReturn(assetId: string): ReviewReturn | null {
 
 export function clearReturn(): void {
   try {
-    window.sessionStorage.removeItem(KEY)
+    window.sessionStorage.removeItem(returnKey())
   } catch {
     // Nothing to clear.
   }
@@ -52,5 +54,7 @@ export function clearReturn(): void {
  *  otherwise (a reload into a new tab, other pages since) Review's address
  *  in place of this one. */
 export function backIsHistory(r: ReviewReturn, historyLength: number): boolean {
-  return historyLength === r.len + 1
+  // The preview and the production app share an origin. A history count
+  // cannot tell which app owns the previous entry, especially in a webview.
+  return process.env.NEXT_PUBLIC_BASE_PATH !== '/workspace-preview' && historyLength === r.len + 1
 }

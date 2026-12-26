@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { returnContext, reviewHref, TOOLS, toolTarget, type ToolContext, type ToolId } from '../review-tools'
-import { backIsHistory } from '../review-return'
+import { backIsHistory, readReturn, rememberReturn, clearReturn } from '../review-return'
 import type { CutInfo } from '../edit-history'
 
 const cut = (id: string, version_id: string | null, current = false, asset_id = 'a1'): CutInfo => ({
@@ -109,4 +109,21 @@ describe('the way back to Review', () => {
     expect(backIsHistory(r, 9)).toBe(false) // pages pushed since: go to the address
     expect(backIsHistory(r, 1)).toBe(false) // a new tab
   })
+})
+
+it('isolates preview returns from production even when the history length matches', () => {
+  try {
+    vi.stubEnv('NEXT_PUBLIC_BASE_PATH','/workspace-preview')
+    const href=reviewHref('p1','a1','v1','transcript')
+    rememberReturn({...returnContext(ctx()),href})
+    const saved=readReturn('a1')!
+    expect(saved.href).toBe(href)
+    expect(backIsHistory(saved,saved.len+1)).toBe(false)
+    vi.stubEnv('NEXT_PUBLIC_BASE_PATH','')
+    expect(readReturn('a1')).toBeNull()
+  } finally {
+    vi.stubEnv('NEXT_PUBLIC_BASE_PATH','/workspace-preview')
+    clearReturn()
+    vi.unstubAllEnvs()
+  }
 })

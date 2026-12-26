@@ -6,6 +6,7 @@
  * until the editor applies the suggestions they tick.
  */
 import * as React from 'react'
+import * as Popover from '@radix-ui/react-popover'
 import useSWR from 'swr'
 import { Loader2, Sparkles, Trash2, UserRound, X } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
@@ -222,25 +223,26 @@ export function SmartCleanup({
       return next
     })
 
+  const notice = error || receipt || (stale ? 'Earlier suggestions cleared because the transcript changed.'
+    : job?.status === 'failed' ? job.error || 'Smart cleanup failed.' : job?.note)
+  const count = `${removals.length} to remove · ${speakers.length} speaker assignment${speakers.length === 1 ? '' : 's'}`
+  const title = running ? `Smart cleanup… ${job?.progress ?? 0}%`
+    : notice || (suggestions.length ? count : 'Smart cleanup')
   return (
-    <div className={compact ? 'min-w-0 rounded border border-border px-2 text-xs' : 'rounded-lg border border-accent/30 bg-accent/5 px-2.5 py-2'}>
-      <div className={compact ? 'flex h-[26px] items-center gap-1.5' : 'flex items-center gap-2'}>
-        <Sparkles className="h-3.5 w-3.5 shrink-0 text-accent" />
-        <span className="min-w-0 flex-1 truncate text-xs text-text-secondary">
-          {running
-            ? `Smart cleanup… ${job?.progress ?? 0}%`
-            : suggestions.length
-              ? `${removals.length} to remove · ${speakers.length} speaker assignment${speakers.length === 1 ? '' : 's'}`
-              : job?.status === 'failed'
-                ? job.error || 'Smart cleanup failed.'
-                : compact ? 'Smart cleanup' : 'Smart cleanup: speakers and lines to remove'}
+    <Popover.Root open={open && suggestions.length > 0} onOpenChange={setOpen}>
+      <div className={cn('flex h-7 min-w-0 max-w-full !flex-nowrap items-center gap-1.5 rounded border border-border px-2 text-xs',
+        compact && 'max-w-[min(100%,17rem)]')}>
+        <Sparkles aria-label="Smart cleanup" className="h-3.5 w-3.5 shrink-0 text-accent" />
+        <span role={error?'alert':'status'} title={title}
+          className={cn('min-w-0 flex-1 truncate', error?'text-status-error':'text-text-secondary')}>
+          {compact && receipt && !error ? receipt.replace(/speaker assignments?/, 'assigned').replace('Saved ', '').replace(' and removed ', ' · removed ') : title}
         </span>
         {running ? (
           <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
         ) : suggestions.length ? (
-          <button type="button" onClick={() => setOpen((v) => !v)} className="text-xs text-accent hover:underline">
+          <Popover.Trigger type="button" className="shrink-0 text-xs text-accent hover:underline">
             {open ? 'Hide' : 'Review'}
-          </button>
+          </Popover.Trigger>
         ) : (
           <button
             type="button"
@@ -253,15 +255,17 @@ export function SmartCleanup({
           </button>
         )}
       </div>
-      {receipt && <p role="status" className="mt-1.5 text-xs text-text-secondary">{receipt}</p>}
-      {stale && !error && <p role="status" className="mt-1.5 text-xs text-text-secondary">
-        Earlier suggestions cleared because the transcript changed.
-      </p>}
-      {error && <p role="alert" className="mt-1.5 text-[11px] text-status-error">{error}</p>}
-      {!running && !receipt && !stale && job?.status === 'ready' && job.note && <p className="mt-1.5 text-[11px] text-text-tertiary">{job.note}</p>}
-      {open && suggestions.length > 0 && (
-        <div className="mt-2 space-y-2">
-          <div className="max-h-72 space-y-0.5 overflow-y-auto">
+      {suggestions.length > 0 && <Popover.Portal>
+        <Popover.Content aria-label="Smart cleanup suggestions" align="end" sideOffset={6} collisionPadding={12}
+          onEscapeKeyDown={e=>e.stopPropagation()}
+          className="z-[100] flex max-h-[min(75dvh,var(--radix-popover-content-available-height))] w-[min(32rem,calc(100vw-24px))] flex-col gap-2 rounded-lg border border-border bg-bg-secondary p-3 text-xs text-text-secondary shadow-2xl">
+          <div className="flex shrink-0 items-center gap-2">
+            <strong className="text-text-primary">Smart cleanup</strong>
+            <span className="min-w-0 flex-1 truncate">{count}</span>
+            <Popover.Close aria-label="Close suggestions" className="rounded p-1 hover:bg-bg-hover"><X className="h-4 w-4" /></Popover.Close>
+          </div>
+          {notice && <p className="shrink-0">{notice}</p>}
+          <div className="min-h-0 space-y-0.5 overflow-y-auto overscroll-contain">
             {suggestions.map((s) => {
               const id = idOf(s)
               return (
@@ -305,7 +309,7 @@ export function SmartCleanup({
               )
             })}
           </div>
-          <fieldset disabled={busy} className="flex items-center gap-2">
+          <fieldset disabled={busy} className="flex shrink-0 items-center gap-2">
             <button
               type="button"
               onClick={apply}
@@ -327,16 +331,16 @@ export function SmartCleanup({
             <span className="flex-1" />
             <button
               type="button"
-              onClick={() => setDismissed(true)}
+              onClick={() => {setDismissed(true);setOpen(false)}}
               aria-label="Dismiss suggestions"
-              className="inline-flex h-6 w-6 items-center justify-center rounded text-text-tertiary hover:bg-bg-hover"
+              className="inline-flex h-6 px-1 items-center justify-center rounded text-text-tertiary hover:bg-bg-hover"
             >
-              <X className="h-3.5 w-3.5" />
+              Dismiss
             </button>
           </fieldset>
-        </div>
-      )}
-    </div>
+        </Popover.Content>
+      </Popover.Portal>}
+    </Popover.Root>
   )
 }
 

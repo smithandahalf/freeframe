@@ -76,7 +76,7 @@ export function CharacterDirectory({tc,segments,scenes,lab,active,busy,canSave,g
       </> : <>
         <strong className="text-sm text-text-primary">Cast</strong>
         {here&&<button className={button+' max-w-[50%] truncate'} onClick={()=>show(here)}>At playhead · {label(here)}</button>}
-        <button className={button+' ml-auto text-accent'} onClick={groups}>{lab?'Label groups':'Open local report'}</button>
+        <button className={button+' ml-auto text-accent'} onClick={groups}>{lab?'Label groups':'Analysis options'}</button>
       </>}
     </div>
     <div className="flex items-center gap-1">

@@ -10,13 +10,13 @@ export type Appearance = {id:string; start:number; end:number; speaking:boolean}
 export function validate(r:Report, job:Job) {
   if (r?.schema !== 1 || r.job?.asset !== job.asset || r.job?.project !== job.project ||
     r.job?.version !== job.version || JSON.stringify(r.job?.spans) !== JSON.stringify(job.spans))
-    throw Error('This report belongs to a different cut or its line timings have changed.')
+    throw Error('This report belongs to another cut or the transcript has changed.')
   const time = (t:number)=>Number.isFinite(t) && t >= 0 && t <= r.seconds + .5
   const group = (g:number)=>Number.isSafeInteger(g) && g>=0
   if (!Number.isFinite(r.seconds) || r.seconds<=0 || typeof r.voiceEnabled !== 'boolean' ||
     !Array.isArray(r.faces) || !Array.isArray(r.voices) || r.faces.length>350000 || r.voices.length>100000 ||
     !r.faces.every(f=>time(f.at)&&group(f.group)&&(f.mouth==null||Number.isFinite(f.mouth))) ||
-    !r.voices.every(v=>group(v.group)&&time(v.start)&&time(v.end)&&v.end>v.start)) throw Error('Invalid timing data.')
+    !r.voices.every(v=>group(v.group)&&time(v.start)&&time(v.end)&&v.end>v.start)) throw Error('Invalid character report.')
   return r
 }
 

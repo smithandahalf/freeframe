@@ -119,3 +119,15 @@ it('confirms a removal even when the last line disappears', async () => {
   expect(await screen.findByText('Removed 1 line.')).toBeInTheDocument()
   expect(screen.getByText('Run again')).toBeDisabled()
 })
+
+it('floats over the transcript and keeps checked suggestions when closed', () => {
+  const panel = open(lines(2),1)
+  fireEvent.click(screen.getByText('Review'))
+  const floating = screen.getByRole('dialog', {name:'Smart cleanup suggestions'})
+  expect(panel.container.contains(floating)).toBe(false)
+  fireEvent.click(screen.getByText('All'))
+  fireEvent.click(screen.getByLabelText('Close suggestions'))
+  expect(screen.queryByRole('dialog')).toBeNull()
+  fireEvent.click(screen.getByText('Review'))
+  expect(screen.getByText('Apply 2')).toBeEnabled()
+})

@@ -94,9 +94,10 @@ test('label a silent listener locally and correct one dialogue assignment',async
     seconds:10,voiceEnabled:false,voices:[],faces:[{group:0,at:.6},{group:0,at:.9}]}
   const key=randomBytes(32),iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',key,iv)
   const buffer=Buffer.concat([iv,cipher.update(JSON.stringify(packet)),cipher.final(),cipher.getAuthTag()])
+  await page.getByText('Use a local file instead').click()
   await page.getByLabel('Encrypted character report').setInputFiles({name:'fixture.ffcast',mimeType:'application/octet-stream',buffer})
   await page.getByLabel('Report unlock code').fill(key.toString('base64'))
-  await button('3 · Unlock in this tab').click()
+  await button('Open report').click()
   await page.getByLabel('Name Face 01').fill('INGRID')
   await expect(button('Characters')).toBeVisible({timeout:12000})
   await button('Characters').click()
