@@ -1,6 +1,7 @@
 "use client";
 
 import { usePlayheadMemory } from '@/hooks/use-playhead-memory';
+import { setDiagnosticsFps } from "@/lib/playback-diagnostics";
 import { playheadKey, rememberedSeconds, useRememberedSeconds } from '@/lib/playhead';
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -306,6 +307,10 @@ export function VideoPlayer({
   const placeKey = rememberPlace ? playheadKey(assetId, currentVersion?.id) : null;
   const startAt = useCallback(() => (restorePlace ? rememberedSeconds(placeKey) : null), [restorePlace, placeKey]);
   const player = useVideoPlayer(streamUrl, { startAt });
+  // Preview builds only: the rate the playback diagnostics count frames at.
+  useEffect(() => {
+    setDiagnosticsFps(player.videoRef.current, mediaFps);
+  });
   usePlayheadMemory(player.videoRef, placeKey, mediaFps, streamUrl, restorePlace);
   // The cut's own timecode (01:00:00:00...), for the time display, the scrub
   // bar and comments (lib/use-display-time). Signed-in viewers only.

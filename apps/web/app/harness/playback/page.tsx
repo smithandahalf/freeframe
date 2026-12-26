@@ -11,6 +11,7 @@
  *   ?rate=24|23976|25|2997|30|5994|60   which ladder
  *   &start=<frame>                       open there (a restored playhead)
  *   &panes=2                             two players, as Compare has
+ *   &sharp=1                             sharpened when paused (lib/sharp-when-paused)
  *   &steady=1                            the quick look's options
  *   &look=<first>-<last>                 a quick look of those frames, alone
  *
@@ -40,7 +41,7 @@ export default function PlaybackHarness() {
   return <Harness />
 }
 
-type Cfg = { rate: string; start: number | null; panes: number; steady: boolean; look: [number, number] | null }
+type Cfg = { rate: string; start: number | null; panes: number; steady: boolean; sharp: boolean; look: [number, number] | null }
 
 function Harness() {
   const [cfg, setCfg] = React.useState<Cfg | null>(null)
@@ -54,6 +55,7 @@ function Harness() {
         start: start === null ? null : Number(start),
         panes: Number(q.get('panes') ?? '1'),
         steady: q.get('steady') === '1',
+        sharp: q.get('sharp') === '1',
         look: q.get('look') ? (q.get('look')!.split('-').map(Number) as [number, number]) : null,
       })
     }, 0)
@@ -91,7 +93,7 @@ function Pane({ index, cfg }: { index: number; cfg: Cfg }) {
     () => (cfg.start === null ? null : ((cfg.start + 0.5) * den) / num),
     [cfg.start, num, den],
   )
-  const p = useVideoPlayer(src, { detached: cfg.panes > 1 || cfg.steady, steady: cfg.steady, startAt })
+  const p = useVideoPlayer(src, { detached: cfg.panes > 1 || cfg.steady, steady: cfg.steady, sharp: cfg.sharp, startAt })
   const { videoRef, seek, play, pause, setQuality, setPlaybackRate, setVolume } = p
   React.useEffect(() => {
     const w = window as unknown as { __pb?: unknown[] }

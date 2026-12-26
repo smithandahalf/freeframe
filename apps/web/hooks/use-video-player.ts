@@ -5,11 +5,14 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useReviewStore } from '@/stores/review-store'
 import { hlsStartConfig, isWebKitOnly, saveBandwidth, steadyLevel } from '@/lib/hls-bandwidth'
 import { frameClock } from '@/lib/frame-time'
-import { attachFrameGuard, type FrameGuardStats } from '@/lib/frame-guard'
+import { attachFrameGuard, type FrameGuardStats, loadedSegments, loadNow } from '@/lib/frame-guard'
 import { type MasterVariant, lastNativeHeight, noteNativeHeight, openingMaster, parseMaster, playlistDataUrl, qualityLabel, variantForPicture } from '@/lib/hls-master'
 import { playbackEngine, usesNativeHls } from '@/lib/playback-engine'
+import { pdiag, watchPlayback } from '@/lib/playback-diagnostics'
+import { sharpWhenPaused } from '@/lib/sharp-when-paused'
 import { canFollowFrames, cancelFrame, requestFrame } from '@/lib/video-frames'
 import { keepSeeks } from '@/lib/keep-seeks'
+import { holdTheRung } from '@/lib/hold-the-rung'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -72,6 +75,11 @@ export interface UseVideoPlayerOptions {
   /** One quality for the whole play in Safari's engine (fork): a quick
    *  look. Switching rendition mid-play there flashes green frames. */
   steady?: boolean
+  /** Paused in Auto on a soft first segment, sharpen it (lib/sharp-when-paused). */
+  sharp?: boolean
+  /** A detached player that has the connection to itself (fork): what it
+   *  measures is kept for the next one, as Review's is. */
+  measures?: boolean
   /** Where to open (fork: the universal playhead), in seconds. hls.js seeks
    *  to its own start once the stream's loaded, so a seek made sooner is
    *  undone; this is its start. Asked when the stream's set up. */
@@ -80,6 +88,14 @@ export interface UseVideoPlayerOptions {
    *  already (a quick look): Safari's own player opens that at `startAt`,
    *  rather than loading the rung's head and jumping. */
   openingMaster?: string
+  /** The element's media stream is kept from one film to the next (fork,
+   *  lib/kept-stream): how hls.js is given the element, and let go of. `gone`:
+   *  the element is off the page, not only changing film. Left out, a stream
+   *  is made for each film, as ever. */
+  stream?: {
+    attach: (hls: Hls, video: HTMLVideoElement, at: number) => () => void
+    release: (hls: Hls, video: HTMLVideoElement, gone: boolean) => void
+  }
 }
 
 export function useVideoPlayer(
@@ -88,6 +104,9 @@ export function useVideoPlayer(
 ): UseVideoPlayerReturn {
   const detached = options?.detached === true
   const steady = options?.steady === true
+  const sharp = options?.sharp === true
+  const measures = options?.measures === true || !detached
+  const stream = options?.stream
   const startAtRef = useRef<(() => number | null) | null>(null)
   const givenMasterRef = useRef<string | null>(null)
   useEffect(() => {
@@ -488,8 +507,10 @@ export function useVideoPlayer(
     nativeRef.current = null
     switchRef.current = null
     selectedQualityRef.current = -1
+    let stopSharp: (() => void) | null = null
     let guard: { detach: () => void; stats: FrameGuardStats } | null = null
     let disposeNative: (() => void) | null = null
+    let callOff: (() => void) | null = null
 
     // Safari's engine (fork, #386): hls.js there too, with the frame guard: a
     // seek back into a segment not yet buffered could show the next one's
@@ -508,16 +529,27 @@ export function useVideoPlayer(
       })
       hlsRef.current = hls
       hls.loadSource(src)
-      hls.attachMedia(video)
+      if (stream) callOff = stream.attach(hls, video, startAt ?? 0)
+      else hls.attachMedia(video)
       if (engine !== 'previous') {
+        const loaded = loadedSegments(hls, Hls.Events)
         guard = attachFrameGuard(video, {
           onBuffered: (fn) => {
             hls.on(Hls.Events.FRAG_BUFFERED, fn)
             return () => hls.off(Hls.Events.FRAG_BUFFERED, fn)
           },
+          loaded,
+          loadNow: () => loadNow(hls),
           onResult: noteFrameCheck,
         })
       }
+
+      if (sharp && !steady) {
+        stopSharp = sharpWhenPaused(video, hls, Hls.Events, () => selectedQualityRef.current === -1)
+      }
+
+      // A shot started just before a segment ends stays at its rung (fork).
+      if (!steady) holdTheRung(video, hls, Hls.Events, () => hls.autoLevelEnabled)
 
       hls.on(Hls.Events.MANIFEST_PARSED, (_event, data) => {
         // Safari's engine on the previous path: pick one rung and keep it.
@@ -549,6 +581,17 @@ export function useVideoPlayer(
         }
       })
 
+      // Preview: each segment, its rung, and what Auto knew when it chose.
+      hls.on(Hls.Events.FRAG_LOADING, (_event, { frag }) => {
+        if (frag.type !== 'main' || frag.sn === 'initSegment') return
+        const b = hls.mainForwardBufferInfo
+        pdiag(`load     segment ${frag.sn} at ${hls.levels[frag.level]?.height}p  buffered ahead ${(b?.len ?? 0).toFixed(2)} s  estimate ${(hls.bandwidthEstimate / 1e6).toFixed(1)} Mbps`)
+      })
+      hls.on(Hls.Events.FRAG_BUFFERED, (_event, { frag }) => {
+        if (frag.type !== 'main' || frag.sn === 'initSegment') return
+        const { loading: l, total } = frag.stats
+        pdiag(`loaded   segment ${frag.sn} at ${hls.levels[frag.level]?.height}p  ${(total / 1e6).toFixed(2)} MB, first byte ${Math.round(l.first - l.start)} ms, all ${Math.round(l.end - l.start)} ms${frag.stats.aborted ? ' ABORTED' : ''}  estimate now ${(hls.bandwidthEstimate / 1e6).toFixed(1)} Mbps`)
+      })
       hls.on(Hls.Events.LEVEL_SWITCHED, (_event, data) => {
         setCurrentQuality(data.level)
       })
@@ -559,7 +602,7 @@ export function useVideoPlayer(
       // Compare panes don't save: two players share the link, so each measures
       // about half of it, and whichever saved last would win.
       hls.on(Hls.Events.FRAG_BUFFERED, (_event, { frag }) => {
-        if (detached) return
+        if (!measures) return
         if (frag.type !== 'main' || frag.sn === 'initSegment' || frag.stats.aborted) return
         saveBandwidth(hls.bandwidthEstimate)
       })
@@ -571,10 +614,18 @@ export function useVideoPlayer(
       video.dataset.engine = 'file'
       video.src = src
     }
+    // Preview builds only (lib/playback-diagnostics): nothing otherwise.
+    const stopDiag = watchPlayback(video, () => ({
+      engine: `${video.dataset.engine === 'native' ? "Safari's own HLS" : video.dataset.engine === 'hlsjs' ? 'hls.js' : 'file'} (${engine} path)`,
+      quality: selectedQualityRef.current === -1 ? 'Auto' : `chosen rendition ${selectedQualityRef.current}`,
+    }))
 
     return () => {
       // The element outlives this source, so a retry armed for it must not.
       cancelPlayRetry()
+      // Before the lost seeks' watch: both stand in for the element's time, and
+      // the last put on comes off first.
+      guard?.detach()
       stopKeeping()
       video.removeEventListener('loadedmetadata', onLoadedMetadata)
       video.removeEventListener('timeupdate', onTimeUpdate)
@@ -587,16 +638,20 @@ export function useVideoPlayer(
       video.removeEventListener('error', onError)
       video.removeEventListener('progress', onProgress)
 
-      guard?.detach()
+      stopSharp?.()
       disposeNative?.()
+      stopDiag()
       nativeRef.current = null
       switchRef.current = null
+      callOff?.()
       if (hlsRef.current) {
-        hlsRef.current.destroy()
+        // (Off the page: whoever put it there has taken it out of the ref.)
+        if (stream) stream.release(hlsRef.current, video, !video.isConnected)
+        else hlsRef.current.destroy()
         hlsRef.current = null
       }
     }
-  }, [src, setPlayheadTime, cancelPlayRetry, detached, steady, startNative])
+  }, [src, setPlayheadTime, cancelPlayRetry, detached, steady, sharp, measures, startNative, stream])
 
   // ─── Controls ───────────────────────────────────────────────────────────────
 

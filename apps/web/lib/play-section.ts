@@ -1,3 +1,4 @@
+import { diagSectionEnd, diagSectionStart } from '@/lib/playback-diagnostics'
 import { isWebKitOnly } from '@/lib/hls-bandwidth'
 import { RIDE, endsEarly, noteEnd, rideIn, stopAhead, watchPace } from '@/lib/quick-look-seek'
 import { canFollowFrames, cancelFrame, requestFrame, type FrameCb } from '@/lib/video-frames'
@@ -39,6 +40,9 @@ import { frameClock, isPlaylistSrc } from '@/lib/frame-time'
  */
 
 
+/** How long a player may take to show its first new picture, ms. */
+const START_MS = 1000
+
 let stop: (() => void) | null = null
 
 /** For tests: end any section being watched. */
@@ -66,6 +70,7 @@ export function playSection(
   const v = video
   const frames = canFollowFrames(v)
   let ended = false
+  let why = 'left: another shot, a seek away or a pause by hand'
   let handle: number | null = null
   // The fallbacks' clock: half a frame. Timers, not animation frames: a page
   // can stop rendering (seen in WebKit) while the video still plays.
@@ -80,6 +85,7 @@ export function playSection(
   const end = () => {
     pace?.stop()
     pace = null
+    if (!ended) diagSectionEnd(v, a, b, 1 / f, why)
     ended = true
     if (handle !== null) cancelFrame(v, handle)
     handle = null
@@ -107,6 +113,7 @@ export function playSection(
   // by a seek, made once the pause has taken: in Safari a seek made in the
   // same moment as the pause completed without redrawing the picture.
   const finish = (onLast: boolean) => {
+    why = onLast ? 'played to its last frame' : 'stopped just before its last frame, then shown'
     if (webkit) noteEnd(v, v.currentTime >= lastStart ? 'ride' : 'early', lastStart, f, pace?.gap() ?? 0)
     end()
     const settle = () => {
@@ -143,6 +150,7 @@ export function playSection(
     }
     lastFrameAt = performance.now()
     const shown = presentedFrame(clock(meta.mediaTime))
+    if (shown > 0) moved = true
     // Seeked away by hand: leave it be.
     if (shown < 0 || shown > lastFrame + Math.ceil(0.75 / f)) return end()
     if (prev !== null && shown > prev) {
@@ -171,9 +179,14 @@ export function playSection(
   // be followed at all, and as a safety net where their callbacks stop
   // coming (seen in WebKit on some pages: the section then never ended).
   // It only acts when no frame has been reported for a few frames' time.
+  // Not while it's only starting: WebKit takes 0.2-0.4 s from `playing` to
+  // the first new picture, with its time running a little before that. Taken
+  // for silence, that ended a three-frame shot there, and its middle frame
+  // was never shown. The clock below still ends it on time.
+  let moved = false
   const tick = () => {
     if (ended) return
-    if (frames && performance.now() - lastFrameAt < 3000 * f) {
+    if (frames && performance.now() - lastFrameAt < (exact && !moved ? Math.max(START_MS, 3000 * f) : 3000 * f)) {
       timer = setTimeout(tick, half)
       return
     }
@@ -307,6 +320,7 @@ export function playSection(
   // At (or on its way to) the first frame's middle, where I and a click
   // put it. Not the edit point: that's where Safari shows the frame before.
   const there = Math.abs(v.currentTime - first) < f / 4
+  diagSectionStart(v, a, b, 1 / f, v.paused && !ownPause ? 'from paused' : 'while playing')
   if (!exact) {
     // Safari's own player lands its seeks on the frame asked for (every
     // seek test), and plays from where the seek lands; and Safari lets a
