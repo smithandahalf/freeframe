@@ -10,6 +10,8 @@ export interface TranscriptSegment {
   speaker?: string
   /** 0..1; 1 when set by hand. */
   speaker_confidence?: number
+  /** Includes deliberate manual clearing of the speaker. */
+  speaker_manual?: boolean
   /** The words were corrected by hand. */
   edited?: boolean
 }
