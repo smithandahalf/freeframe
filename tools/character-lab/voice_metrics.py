@@ -1,5 +1,4 @@
 """Overlap-aware 10 ms grid scoring with no forgiveness collar."""
-from collections import Counter
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
@@ -41,16 +40,3 @@ def voice_metrics(rows, turns, duration, calibration):
                         overlap_s=overlap.sum()/100,
                         overlap_both_correct=np.mean(correct(fitted)[overlap]==n[overlap]),
                         identity_recall=correct(fitted).sum()/n.sum())
-
-
-def face_labels(rows, faces, calibration):
-    # Each calibration slate has exactly one visible actor. Unknown clusters
-    # stay unlabeled. No evaluation frames can supply a character name.
-    votes = {}
-    for row in rows:
-        if row['end']>calibration:
-            continue
-        for hit in faces:
-            if row['start']<=hit['at']<row['end']:
-                votes.setdefault('F'+str(hit['group']),Counter())[row['actor']]+=1
-    return {g:next(iter(c)) for g,c in votes.items() if len(c)==1 and sum(c.values())>=3}

@@ -17,6 +17,10 @@ def main():
     if device not in ("cpu", "mps"):
         raise ValueError("FF_VOICE_DEVICE must be cpu or mps")
     import torch
+    # The default oneDNN LSTM fails to create its primitive on some ARM Macs.
+    # Use native recurrent kernels on this platform, including CPU stages of MPS.
+    if sys.platform == "darwin" and os.uname().machine == "arm64":
+        torch.backends.mkldnn.enabled = False
     from pyannote.audio import Pipeline
     from contextlib import redirect_stdout
 

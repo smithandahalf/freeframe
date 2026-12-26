@@ -176,3 +176,23 @@ A face in the frame contributes only to character presence. A labeled moving mou
 In Dialogue, optionally choose a local screenplay JSON with FreeFrame character and dialogue elements, or an array of objects such as `[{"speaker":"Alex","text":"We should leave before sunrise."}]`. The tab compares normalized text without uploading the file. Short or repeated lines do not supply a name. The existing transcript may itself derive from a script, so the two contextual cues alone cannot produce high confidence.
 
 High means a labeled voice with agreeing mouth motion or contextual evidence. Medium means voice alone or corroborated motion. Low means motion or unique script dialogue alone, and requires review. These categories describe evidence, not calibrated probabilities. The separate evidence list shows group numbers and conflicting names. Verify ADR, reaction shots and dialogue across edits by listening before approving any line.
+
+### End-to-end evaluation
+
+After generating the fixture, use the same offline_lab function and choose new paths for optional local result files.
+
+```sh
+offline_lab check_audio.py
+offline_lab check_mps.py
+offline_lab av_benchmark.py /tmp/station-lab --results /tmp/station-reference.json
+offline_lab av_benchmark.py /tmp/station-lab --model "$HOME/models/community-1" --results /tmp/station-cpu.json
+offline_lab av_benchmark.py /tmp/station-lab --model "$HOME/models/community-1" --device mps --results /tmp/station-mps.json
+```
+
+The scorer invokes the native decoder, passes local turn timings into the same Swift combined scanner as scan.sh, unlocks reports using the client importer and calls the actual Dialogue suggestion function. No browser or server is required. The six slates provide label examples. Evaluation identities are withheld from suggestion code. Voice and picture controls receive line times only, with the other modality disabled. The AV control uses both modalities. The combined run also receives script dialogue and provisional transcript assignments, including two deliberate conflicts.
+
+An incorrect proposed name counts as false, and withholding a name counts as missed even for appropriate review decisions. Low-confidence names count as proposals. Accuracy divides correct names by all 19 held-out lines. The optional JSON includes per-line evidence, decisions and reference identities from this generated fixture. Keep it outside the checkout. Do not point these scripts at real footage.
+
+The timing estimate sums sequential stage durations per run and takes the median, including child startup, decoding, inference when enabled, report encryption/import and assignment. It excludes compilation, rendering, hand labeling and review. Peak RSS is the highest child process reading, excluding the Python coordinator and system-wide GPU use. Two-hour estimates linearly scale 72 seconds and cannot predict long-form memory or clustering costs. The adapter currently buffers the entire PCM stream.
+
+The untrained PyanNet test measures CPU and Metal kernel compatibility with synthetic noise. It uses native PyTorch CPU recurrent kernels on ARM Macs because the default oneDNN backend failed locally. It does not measure Community-1 speed or speaker accuracy.

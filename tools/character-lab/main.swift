@@ -277,12 +277,14 @@ final class Groups {
                 let detachedFragment = track.observations < 8 && track.recent == nil
                 var support = 0
                 var closeView = false
+                var compatible = false
                 for ref in track.refs {
                     var d: Float = 0
                     try sample.view.feature.computeDistance(&d, to:ref.feature)
                     let checkShort = detachedFragment && d < 0.36
-                    if checkShort || (support < 2 && d < 0.56 && track.observations >= 4) {
+                    if (track.recent == nil && d < 0.40) || checkShort || (support < 2 && d < 0.56 && track.observations >= 4) {
                         let residual = sample.view.residual(ref)
+                        if d < 0.40 && residual < 30 { compatible = true }
                         if checkShort && residual < 6 { closeView = true }
                         // Tolerate slightly larger tile differences only when
                         // the whole crop agrees. Two separate views must vote.
@@ -308,7 +310,10 @@ final class Groups {
                 }
                 // A new fragment has little support. Require stronger evidence
                 // to link it across a cut than to continue an established track.
-                let limit: Float = detachedFragment && !closeView ? 0.27 : 0.40
+                // Do not let a borderline feature score seed a different actor
+                // into an established gallery when all visible tiles disagree.
+                let uncertain = track.recent == nil && !compatible && support < 2
+                let limit: Float = detachedFragment && !closeView ? 0.27 : (uncertain ? 0.34 : 0.40)
                 if score < limit { edges.append((score,index,id,distance)) }
             }
         }
