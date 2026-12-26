@@ -29,7 +29,7 @@ test('same paused picture across live tracker controls and Review handoff', asyn
     }
     const info = page.locator('.ff-tool-actions button[aria-label="About this tool"]')
     if (await info.count()) {
-      const size = await info.evaluate(el => [el.offsetWidth, el.offsetHeight])
+      const size = await info.evaluate(el => el instanceof HTMLElement ? [el.offsetWidth, el.offsetHeight] : [])
       expect(size).toEqual([32,32])
     }
     if(tab==='cue-sheet') await expect(page.locator('[data-cue-row]').first()).toBeVisible()
