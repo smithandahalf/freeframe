@@ -8,6 +8,8 @@ This is about files uploaded after this change. Nothing already stored is touche
 
 **Sound drifting after quality switches.** The same block put each segment's first sound 21 to 42 ms after its first picture. Switching quality clears the buffer at a picture boundary, which removed one block of sound the next segment didn't bring back. Chrome doesn't fill a gap that small, so the sound ran 21 ms further ahead with every switch: four frames at 24 fps after about eight.
 
+**Sound 23 ms early in Safari's own player.** With nothing said about the encoder's samples, Apple's player assumes there are 2112 of them and skips that many, 1088 too many. So Quick Look in Safari and the Mac app, and the download copy in WebKit, played the sound about 23 ms early and lost the start of it, while the viewer, which uses hls.js, played it 21 ms late.
+
 **Sound that starts late played early.** The muxer starts every track at 0, so where a file's sound begins after its picture, the wait was lost.
 
 ## What changed
