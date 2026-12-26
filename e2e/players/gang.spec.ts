@@ -59,10 +59,13 @@ interface Row {
 /** The panes' own players: a cut that follows has more, under them. */
 const OWN = 'video:not([data-spare])'
 
+/** Every test again with players from the pool: TWIN_KEEP=spares or all. */
+const KEEP = process.env.TWIN_KEEP ? `&keep=${process.env.TWIN_KEEP}` : ''
+
 async function open(page: Page, rate: string, gang = true, more = '') {
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(e.message))
-  await page.goto(`/harness/twin?rate=${rate}${gang ? '' : '&gang=0'}${more}`)
+  await page.goto(`/harness/twin?rate=${rate}${gang ? '' : '&gang=0'}${more}${KEEP}`)
   await page.waitForFunction(() => {
     const v = Array.from(document.querySelectorAll('video'))
     return v.length >= 2 && v.every((x) => x.readyState >= 3 && !x.seeking)
@@ -491,6 +494,7 @@ for (const [key, fps] of [['24', 24], ['5994', 60000 / 1001]] as const) {
 }
 
 test('taken off the page and put back over and over: every player lets go of its film', async ({ page, browserName }) => {
+  test.skip(!!KEEP, 'kept players are looked at below')
   test.setTimeout(120_000)
   await page.addInitScript(() => {
     const w = window as unknown as Record<string, unknown> & { __made: { sources: MediaSource[]; videos: WeakRef<HTMLVideoElement>[]; pictures: WeakRef<HTMLCanvasElement>[]; asked: number } }
@@ -603,3 +607,125 @@ test('the film is fetched once for a cut and its further players, whoever signed
   // (Its own player may be a piece ahead of what it was told, coming to rest.)
   expect(times.length).toBeLessThanOrEqual(2)
 })
+
+/** Players from the pool (lib/video-pool). `pictures`: every picture on screen
+ *  in a pane from the moment it's put back until it has rested, by the number
+ *  in it: never one of the film it had before. */
+for (const keep of ['spares', 'all'] as const) {
+  test(`players kept (${keep}): bounded, empty while they wait, and never the last film's picture`, async ({ page, browserName }) => {
+    test.setTimeout(240_000)
+    await page.addInitScript(() => {
+      const w = window as unknown as { __videos: Set<HTMLVideoElement> }
+      w.__videos = new Set()
+      const make = document.createElement.bind(document)
+      document.createElement = ((tag: string, o?: ElementCreationOptions) => {
+        const el = make(tag, o)
+        if (tag === 'video') w.__videos.add(el as HTMLVideoElement)
+        return el
+      }) as typeof document.createElement
+    })
+    // What each pair opens on, made anew.
+    const opens: Record<string, number[]> = {}
+    for (const [clip, q] of [['quick', '&quick=1'], ['first', ''], ['tiny', '&tiny=1']]) {
+      await page.goto(`/harness/twin?rate=24&spares=0${q}`)
+      await page.waitForFunction(() => {
+        const v = Array.from(document.querySelectorAll('video'))
+        return v.length === 2 && v.every((x) => x.readyState >= 3 && !x.seeking)
+      })
+      await page.waitForTimeout(300)
+      opens[clip] = await page.evaluate(() => Array.from(document.querySelectorAll('video')).map((v) => {
+        const c = document.createElement('canvas')
+        c.width = 384
+        c.height = 64
+        const g = c.getContext('2d')!
+        g.drawImage(v, 0, 0, 384, 64)
+        const px = g.getImageData(0, 24, 384, 1).data
+        let n = 0
+        for (let b = 0; b < 12; b++) if (px[Math.floor(((b + 0.5) * 384) / 12) * 4] > 128) n |= 1 << b
+        return n
+      }))
+    }
+    await page.goto(`/harness/twin?rate=24&quick=1&spares=3&keep=${keep}`)
+    const there = () => page.waitForFunction(() => {
+      const v = Array.from(document.querySelectorAll('video'))
+      return v.length === 5 && v.every((x) => x.readyState >= 3 && !x.seeking)
+    }, undefined, { timeout: 30_000 })
+    await there()
+    type Pool = { made: number; handed: number; lost: number; waiting: Record<string, number> }
+    const pool = () => page.evaluate(() => (window as unknown as { __twinPool: () => unknown }).__twinPool() as never) as Promise<Pool>
+    const asked: string[] = []
+    page.on('request', (r) => /\.(m4s|mp4|m3u8)/.test(r.url()) && asked.push(r.url()))
+    const clips = ['quick', 'first', 'tiny'] as const
+    let reopen: number[] = []
+    let firstMade = 0
+    for (let k = 0; k < 15; k++) {
+      // Played a while, some of the time; left as it plays, or still loading.
+      if (k % 3 !== 2) {
+        await page.keyboard.press(' ')
+        await page.waitForTimeout(700)
+      }
+      await page.evaluate(() => (window as unknown as { __twinShown: (on: boolean) => void }).__twinShown(false))
+      await page.waitForFunction(() => !document.querySelector('video'))
+      await page.waitForTimeout(250)
+      const before = asked.length
+      const idle = await page.evaluate(() => {
+        const all = Array.from((window as unknown as { __videos: Set<HTMLVideoElement> }).__videos).filter((v) => !v.isConnected && (v.src || v.querySelector('source')))
+        return { n: all.length, playing: all.filter((v) => !v.paused).length, film: all.filter((v) => v.buffered.length).length, shown: all.filter((v) => v.style.opacity !== '0').length }
+      })
+      await page.waitForTimeout(400)
+      const p = await pool()
+      if (k === 0) firstMade = p.made
+      expect({ k, ...idle, asking: asked.length - before }).toEqual({ k, n: keep === 'all' ? 5 : 3, playing: 0, film: 0, shown: 0, asking: 0 })
+      expect(p.waiting).toEqual({ pane: keep === 'all' ? 2 : 0, spare: 1, silent: 2 })
+      // Another pair of cuts, twice in three; put back, and watched.
+      const clip = clips[k % 3 === 1 ? (k - 1) % 3 : k % 3]
+      const seen = await page.evaluate(
+        ({ clip }) =>
+          new Promise<{ ms: number; pictures: number[]; sizes: string[] }>((resolve) => {
+            const w = window as unknown as { __twinShown: (on: boolean) => void; __twinClip: (c: string) => void }
+            const c = document.createElement('canvas')
+            c.width = 384
+            c.height = 64
+            const g = c.getContext('2d', { willReadFrequently: true })!
+            const pictures = new Set<number>()
+            const sizes = new Set<string>()
+            const t0 = performance.now()
+            let ms = 0
+            let rest = 0
+            w.__twinClip(clip)
+            w.__twinShown(true)
+            const look = () => {
+              const panes = Array.from(document.querySelectorAll('[data-stage]')).map((s) => Array.from(s.querySelectorAll('video')).find((v) => v.style.zIndex !== '-1'))
+              for (const v of panes) {
+                if (!v || v.style.opacity === '0' || v.readyState < 1) continue
+                sizes.add(`${v.videoWidth}x${v.videoHeight}`)
+                g.clearRect(0, 0, 384, 64)
+                g.drawImage(v, 0, 0, 384, 64)
+                const px = g.getImageData(0, 24, 384, 1).data
+                if (!px[3]) continue
+                let n = 0
+                for (let b = 0; b < 12; b++) if (px[Math.floor(((b + 0.5) * 384) / 12) * 4] > 128) n |= 1 << b
+                pictures.add(n)
+              }
+              const up = panes.length === 2 && panes.every((v) => v && v.style.opacity !== '0' && v.readyState >= 3 && !v.seeking)
+              if (up && !ms) ms = performance.now() - t0
+              if (up && ++rest > 20) return resolve({ ms, pictures: [...pictures], sizes: [...sizes] })
+              if (performance.now() - t0 > 20_000) return resolve({ ms: -1, pictures: [...pictures], sizes: [...sizes] })
+              requestAnimationFrame(look)
+            }
+            requestAnimationFrame(look)
+          }),
+        { clip },
+      )
+      reopen.push(seen.ms)
+      expect(seen.ms, `visit ${k} came back`).toBeGreaterThan(0)
+      expect({ k, clip, others: seen.pictures.filter((n) => !opens[clip].includes(n)) }).toEqual({ k, clip, others: [] })
+      await there()
+    }
+    const p = await pool()
+    reopen = reopen.sort((a, b) => a - b)
+    console.log(`${browserName} keep=${keep}: 15 visits, three pairs: ${p.made} streams made (${firstMade} for the first), ${p.handed} handed on, ${p.lost} lost; picture back in ${reopen[7].toFixed(0)} ms (middle), ${reopen[14].toFixed(0)} at most`)
+    expect(p.lost).toBe(0)
+    expect(p.made).toBe(firstMade)
+  })
+}

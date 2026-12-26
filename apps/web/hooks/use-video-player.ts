@@ -80,6 +80,14 @@ export interface UseVideoPlayerOptions {
    *  already (a quick look): Safari's own player opens that at `startAt`,
    *  rather than loading the rung's head and jumping. */
   openingMaster?: string
+  /** The element's media stream is kept from one film to the next (fork,
+   *  lib/kept-stream): how hls.js is given the element, and let go of. `gone`:
+   *  the element is off the page, not only changing film. Left out, a stream
+   *  is made for each film, as ever. */
+  stream?: {
+    attach: (hls: Hls, video: HTMLVideoElement, at: number) => () => void
+    release: (hls: Hls, video: HTMLVideoElement, gone: boolean) => void
+  }
 }
 
 export function useVideoPlayer(
@@ -88,6 +96,7 @@ export function useVideoPlayer(
 ): UseVideoPlayerReturn {
   const detached = options?.detached === true
   const steady = options?.steady === true
+  const stream = options?.stream
   const startAtRef = useRef<(() => number | null) | null>(null)
   const givenMasterRef = useRef<string | null>(null)
   useEffect(() => {
@@ -490,6 +499,7 @@ export function useVideoPlayer(
     selectedQualityRef.current = -1
     let guard: { detach: () => void; stats: FrameGuardStats } | null = null
     let disposeNative: (() => void) | null = null
+    let callOff: (() => void) | null = null
 
     // Safari's engine (fork, #386): hls.js there too, with the frame guard: a
     // seek back into a segment not yet buffered could show the next one's
@@ -508,7 +518,8 @@ export function useVideoPlayer(
       })
       hlsRef.current = hls
       hls.loadSource(src)
-      hls.attachMedia(video)
+      if (stream) callOff = stream.attach(hls, video, startAt ?? 0)
+      else hls.attachMedia(video)
       if (engine !== 'previous') {
         guard = attachFrameGuard(video, {
           onBuffered: (fn) => {
@@ -591,12 +602,14 @@ export function useVideoPlayer(
       disposeNative?.()
       nativeRef.current = null
       switchRef.current = null
+      callOff?.()
       if (hlsRef.current) {
-        hlsRef.current.destroy()
+        if (stream) stream.release(hlsRef.current, video, videoRef.current !== video)
+        else hlsRef.current.destroy()
         hlsRef.current = null
       }
     }
-  }, [src, setPlayheadTime, cancelPlayRetry, detached, steady, startNative])
+  }, [src, setPlayheadTime, cancelPlayRetry, detached, steady, startNative, stream])
 
   // ─── Controls ───────────────────────────────────────────────────────────────
 

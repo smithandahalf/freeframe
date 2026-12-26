@@ -8,6 +8,7 @@
  *
  *   ?rate=24|23976|25|2997|5994   &gang=0: independent
  *   &quick=1: a quickly cut scene (fixtures/cuts/quick.py)   &spares=<n>
+ *   &keep=spares|all: players kept from one visit to the next
  *   &tiny=1: shots of one to eight frames (fixtures/cuts/tiny.py)
  *
  * The cuts start at different timecodes. `window.__twin` is the player's
@@ -16,8 +17,10 @@
  */
 import * as React from 'react'
 import { notFound } from 'next/navigation'
-import { NO_MAP, TwinPlayer, type TwinHandle, type TwinSide } from '@/components/editorial/twin-player'
+import { NO_MAP, TwinPlayer, type Keep, type TwinHandle, type TwinSide } from '@/components/editorial/twin-player'
 import type { Link } from '@/lib/twin-links'
+import { streams } from '@/lib/kept-stream'
+import { waitingNow } from '@/lib/video-pool'
 import { linksFor, type Shot } from '@/lib/twin-coverage'
 import quick from './quick.json'
 import tiny from './tiny.json'
@@ -47,7 +50,7 @@ export default function TwinHarness() {
 }
 
 function Harness() {
-  const [cfg, setCfg] = React.useState<{ rate: string; clip: keyof typeof CLIPS; spares?: number } | null>(null)
+  const [cfg, setCfg] = React.useState<{ rate: string; clip: keyof typeof CLIPS; spares?: number; keep?: Keep } | null>(null)
   const [gang, setGang] = React.useState(true)
   const [shown, setShown] = React.useState(true)
   const twin = React.useRef<TwinHandle>(null)
@@ -55,12 +58,15 @@ function Harness() {
     const t = setTimeout(() => {
       const q = new URLSearchParams(window.location.search)
       setGang(q.get('gang') !== '0')
-      setCfg({ rate: q.get('rate') ?? '24', clip: q.get('quick') === '1' ? 'quick' : q.get('tiny') === '1' ? 'tiny' : 'first', spares: q.get('spares') === null ? undefined : Number(q.get('spares')) })
+      setCfg({ rate: q.get('rate') ?? '24', clip: q.get('quick') === '1' ? 'quick' : q.get('tiny') === '1' ? 'tiny' : 'first', spares: q.get('spares') === null ? undefined : Number(q.get('spares')), keep: (q.get('keep') as Keep) ?? undefined })
     }, 0)
-    const w = window as unknown as { __twin?: () => TwinHandle | null; __twinGang?: (on: boolean) => void; __twinShown?: (on: boolean) => void }
+    const w = window as unknown as { __twin?: () => TwinHandle | null; __twinGang?: (on: boolean) => void; __twinShown?: (on: boolean) => void; __twinClip?: (clip: keyof typeof CLIPS) => void; __twinPool?: () => unknown }
     w.__twin = () => twin.current
     w.__twinGang = setGang
     w.__twinShown = setShown
+    // Another pair of cuts; and what the pool has done and holds.
+    w.__twinClip = (clip) => setCfg((c) => c && { ...c, clip })
+    w.__twinPool = () => ({ ...streams, waiting: waitingNow() })
     return () => clearTimeout(t)
   }, [])
   const sides = React.useMemo(() => {
@@ -74,7 +80,7 @@ function Harness() {
   if (!sides || !cfg || !shown) return null
   return (
     <div className="p-4">
-      <TwinPlayer ref={twin} from={sides.old} to={sides.new} gang={gang ? NO_MAP : null} links={gang ? CLIPS[cfg.clip].links : undefined} spares={cfg.spares} />
+      <TwinPlayer ref={twin} from={sides.old} to={sides.new} gang={gang ? NO_MAP : null} links={gang ? CLIPS[cfg.clip].links : undefined} spares={cfg.spares} keep={cfg.keep} />
     </div>
   )
 }
