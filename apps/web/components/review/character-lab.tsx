@@ -12,6 +12,7 @@ import { formatTimecode } from '@/lib/utils'
 import { segmentAt, type TranscriptSegment } from '@/lib/transcripts'
 import { confirmed, screenplayIndex, hints, indexReport, suggest, unlock, type Job, type Appearance } from '@/lib/character-lab'
 import { replaceLab, setLabScript, useLab } from '@/lib/character-session'
+import { mappedScenes, type MapState } from '@/lib/script-map'
 import type { SheetRow } from '@/components/editorial/continuity-sheet'
 
 const control='inline-flex min-h-7 shrink-0 items-center rounded border border-border px-2 text-xs text-text-secondary hover:bg-bg-hover disabled:opacity-50'
@@ -58,7 +59,11 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
   const active=useReviewStore(s=>segmentAt(segments,s.playheadTime))
   const {data:sheet,isLoading:loadingSheet}=useSWR<SceneSheet>((mode==='Screenplay'||mode==='Characters'||mode==='Studio')?'/assets/'+asset+'/continuity/sheet':null,
     (k:string)=>api.get<SceneSheet>(k),{revalidateOnFocus:false})
-  const scenes=React.useMemo(()=>sheet?.version_id===version?[...sheet.rows].sort((a,b)=>a.start-b.start):[],[sheet,version])
+  const hasSheet = sheet?.version_id === version && sheet.rows.length > 0
+  const useMap = !loadingSheet && !hasSheet && (mode === 'Screenplay' || mode === 'Characters' || mode === 'Studio')
+  const {data:map}=useSWR<MapState>(useMap && version ? `/assets/${asset}/versions/${version}/transcript/script-map` : null,
+    (url:string)=>api.get<MapState>(url), {refreshInterval: result => result?.status === 'running' ? 3000 : 0})
+  const scenes=React.useMemo(()=>hasSheet ? [...sheet.rows].sort((a,b)=>a.start-b.start) : mappedScenes(map),[hasSheet,sheet,map])
   const context=React.useMemo(()=>{
     const headings=new Map((sheet?.script_scenes??[]).map(s=>[s.key,s.heading] as const))
     return scenes.map(r=>({start:r.start,end:r.end,scene:(r.script_key&&headings.get(r.script_key))||r.number}))
@@ -154,6 +159,7 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
         onClick={()=>{manual.current=0;setMode(m);setGroup('');setOffset(0);setFilter('')}}>{m}</button>)}
       {saved && <button className={control+' ml-auto'} disabled={busy} onClick={()=>{replaceLab(null);setGroup('');setOffset(0);setMode('Groups');setFilter('');setMessage('')}}>Forget report</button>}
     </div>
+    {useMap && scenes.length > 0 && <p>Scene headings from Script Map · AI estimates</p>}
     {error&&<p role="alert" className="text-red-400">{error}</p>}
     {message&&<p role="status">{message}</p>}
     {saved&&!lab&&<p>Line timings changed. Forget this report and scan again.</p>}

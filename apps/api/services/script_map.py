@@ -5,15 +5,20 @@ numbered, Claude reads every scene (heading, characters, dialogue) and the
 cut's transcript (which follows the cut's order) and says, for each scene:
 whether it's in this cut, where (seconds), and how a later script's scene
 relates to the earlier one (it replaces it, adds to it, or is new).
-One call per map; the scripts are sent once with prompt caching.
+Each batch shares the same cacheable scripts and transcript.
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import time
 
 from . import ai
 from .smart_cleanup import _fmt
 
+BATCH_SIZE = 40
+MIN_BATCH = 5
+STALE_AFTER = 900  # Longer than a single Claude request.
 STATE_TTL = 60 * 60 * 24 * 14
 
 SYSTEM = """You map screenplay scenes onto a film cut for its editor.
@@ -21,14 +26,15 @@ You get one or more scripts (the first is the original; later ones are
 reshoot / additional scenes, often unnumbered and out of order) as scenes
 with ids, and the cut's transcript in play order as `seconds|speaker|text`.
 
-For EVERY scene of every script, decide:
+Use all scripts for context. Return one row for each requested id only.
+For each requested scene, decide:
 - "status": "in_cut" (clearly plays), "partial" (some of it plays), or
   "not_in_cut" (no sign of it).
 - "start"/"end": seconds where it plays in the cut (null if not in the cut).
 - "relation" (later scripts only; "original" for the first script):
   "replaces" an earlier scene, "adds_to" an earlier scene, or "new".
 - "other": the id of the earlier scene it replaces or adds to, else null.
-- "confidence": 0 to 1; "note": a short reason (lines that match, what
+- "confidence": 0 to 1; "note": a reason under 25 words (lines that match, what
   changed), e.g. "matches 'Where were you last night?'; reshoot replaces the
   diner version".
 Judge by dialogue and characters, not headings alone: locations change in
@@ -46,13 +52,17 @@ def read_state(version_id) -> dict | None:
     try:
         from .redis_service import get_redis
         raw = get_redis().get(state_key(version_id))
-        return json.loads(raw) if raw else None
+        state = json.loads(raw) if raw else None
+        if state and state["status"] == "running" and time.time() - state.get("updated", 0) > STALE_AFTER:
+            state.update(status="failed", error="Mapping was interrupted. Retry to continue.")
+        return state
     except Exception:
         return None
 
 
 def write_state(version_id, state: dict) -> None:
     from .redis_service import get_redis
+    state["updated"] = time.time()
     get_redis().set(state_key(version_id), json.dumps(state), ex=STATE_TTL)
 
 
@@ -64,7 +74,7 @@ def build_context(scripts: list[dict]) -> str:
     """scripts: [{"name", "scenes": [parse_scenes rows]}] in order."""
     parts = []
     for si, sc in enumerate(scripts):
-        role = "ORIGINAL SCRIPT" if si == 0 else "LATER SCRIPT (reshoots / additional scenes)"
+        role = "ORIGINAL SCRIPT" if si == 0 else f"LATER SCRIPT ({sc.get('role', 'additional')})"
         parts.append(f"=== {role} {chr(ord('A') + si)}: {sc['name']} ===")
         for s in sc["scenes"]:
             chars = ", ".join(s["characters"])
@@ -116,15 +126,65 @@ def tidy(raw: list, scripts: list[dict], duration: float) -> list[dict]:
     return out
 
 
-def run(version_id, scripts: list[dict], segments: list[dict]) -> None:
+def run(version_id, scripts: list[dict], segments: list[dict], previous: dict | None = None) -> None:
     duration = max((float(s.get("end") or 0) for s in segments), default=0.0)
     state = {"status": "running", "scenes": [], "error": None,
              "scripts": [s["name"] for s in scripts], "segment_count": len(segments)}
-    write_state(version_id, state)
+    state["roles"] = [sc.get("role", "original" if i == 0 else "additional") for i, sc in enumerate(scripts)]
+    state["script_ids"] = [sc.get("id") for sc in scripts]
     try:
-        answer = ai.ask_json(SYSTEM, build_context(scripts), transcript_prompt(segments),
-                             max_tokens=16000, timeout=420)
-        state.update(status="ready", scenes=tidy(answer.get("scenes") or [], scripts, duration))
+        context = build_context(scripts) + "\n\n" + transcript_prompt(segments)
+        ids = [scene_id(si, s["n"]) for si, sc in enumerate(scripts) for s in sc["scenes"]]
+        # A link to another cut, changed script order, or edited dialogue invalidates prior work.
+        fingerprint = hashlib.sha256(json.dumps([SYSTEM, scripts, segments], sort_keys=True).encode()).hexdigest()
+        found = {}
+        if previous and previous.get("fingerprint") == fingerprint and previous.get("completed", 0) < len(ids):
+            found = {r["id"]: r for r in previous["scenes"] if r["status"] != "unknown"}
+        state.update(fingerprint=fingerprint, total=len(ids))
+
+        def checkpoint() -> None:
+            rows = tidy(list(found.values()), scripts, duration)
+            state.update(completed=len(found), scenes=[r for r in rows if r["id"] in found])
+            write_state(version_id, state)
+
+        checkpoint()
+        last_error = None
+
+        def collect(batch: list[str], retry_missing: bool = True) -> None:
+            nonlocal last_error
+            prompt = "Map only these scene ids in order:\n" + json.dumps(batch)
+            try:
+                answer = ai.ask_json(SYSTEM, context, prompt, max_tokens=16000, timeout=420)
+                rows = answer.get("scenes")
+                if not isinstance(rows, list):
+                    raise ai.AiUnreadable("Claude did not return a scene list.")
+            except ai.AiUnreadable as err:
+                last_error = err
+                # Bound the cost of repeated malformed replies on a long cut.
+                if len(batch) > MIN_BATCH:
+                    mid = len(batch) // 2
+                    collect(batch[:mid], retry_missing)
+                    collect(batch[mid:], retry_missing)
+                return
+            for row in rows:
+                if isinstance(row, dict):
+                    sid = str(row.get("id", "")).strip()
+                    if sid in batch and row.get("status") in ("in_cut", "partial", "not_in_cut"):
+                        found[sid] = row
+            checkpoint()
+            missing = [sid for sid in batch if sid not in found]
+            if missing and retry_missing:
+                collect(missing, False)
+
+        pending = [sid for sid in ids if sid not in found]
+        for offset in range(0, len(pending), BATCH_SIZE):
+            collect(pending[offset:offset + BATCH_SIZE])
+        if not found:
+            raise last_error or ai.AiUnreadable("Claude returned no matching scenes.")
+        scenes = tidy(list(found.values()), scripts, duration)
+        if len(found) < len(ids):
+            state["error"] = f"{len(ids) - len(found)} scenes could not be mapped and are marked Unsure."
+        state.update(status="ready", scenes=scenes)
     except ai.AiError as err:
         state.update(status="failed", error=str(err))
     except Exception:  # noqa: BLE001

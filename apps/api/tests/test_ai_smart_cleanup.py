@@ -107,3 +107,117 @@ def test_an_unreadable_answer_splits_the_chunk(monkeypatch):
     # 220 -> 110 -> 55: every line is answered in a stretch Claude could read.
     assert asked == [220, 110, 55, 55, 110, 55, 55]
     assert not states[-1].get("note")
+
+
+def test_script_map_batches_and_recovers_cutoffs(monkeypatch):
+    import json
+
+    from apps.api.services import script_map as sm
+
+    states, calls = [], []
+    monkeypatch.setattr(sm, "write_state", lambda v, s: states.append(dict(s)))
+    scenes = [{"n": n, "heading": "INT. DINER", "page": n, "characters": [], "text": ""}
+              for n in range(1, 121)]
+    scripts = [{"name": "Green", "scenes": scenes}, {"name": "Pickups", "scenes": scenes[:3]}]
+
+    def fake(system, ctx, prompt, **kw):
+        assert "[A120]" in ctx and "[B3]" in ctx and "CUT TRANSCRIPT:" in ctx
+        ids = json.loads(prompt.splitlines()[-1])
+        calls.append(ids)
+        if len(calls) == 1:
+            raise ai.AiUnreadable("cut off")
+        rows = [{"id": sid, "status": "in_cut", "relation": "adds_to", "other": "A1"}
+                for sid in ids if sid != "B3" or len(ids) == 1]
+        if "A1" not in ids:
+            rows.append({"id": "A1", "status": "not_in_cut"})
+        return {"scenes": rows}
+
+    monkeypatch.setattr(ai, "ask_json", fake)
+    sm.run("v", scripts, SEGS)
+    assert states[-1]["status"] == "ready"
+    assert max(map(len, calls)) <= 40
+    assert calls[1] + calls[2] == calls[0]
+    assert calls[-1] == ["B3"]
+    rows = states[-1]["scenes"]
+    assert [r["id"] for r in rows] == [f"A{i}" for i in range(1, 121)] + ["B1", "B2", "B3"]
+    assert all(r["status"] == "in_cut" for r in rows)
+    assert rows[-1]["other"] == "A1"
+
+
+@pytest.mark.parametrize("error", [ai.AiError("rate limited"), ai.AiUnreadable("cut off")])
+def test_script_map_failure_is_bounded(monkeypatch, error):
+    from apps.api.services import script_map as sm
+
+    states, calls = [], []
+    monkeypatch.setattr(sm, "write_state", lambda v, s: states.append(dict(s)))
+
+    def fake(*args, **kwargs):
+        calls.append(1)
+        raise error
+
+    monkeypatch.setattr(ai, "ask_json", fake)
+    scene = {"n": 1, "heading": "INT. DINER", "page": 1, "characters": [], "text": ""}
+    sm.run("v", [{"name": "Green", "scenes": [scene]}], SEGS)
+    assert states[-1]["status"] == "failed"
+    assert states[-1]["error"] == str(error)
+    assert len(calls) == 1
+
+
+def test_script_map_keeps_results_after_repeated_truncation(monkeypatch):
+    from apps.api.services import script_map as sm
+
+    states, calls = [], []
+    monkeypatch.setattr(sm, "write_state", lambda v, s: states.append(dict(s)))
+    monkeypatch.setattr(ai.settings, "anthropic_api_key", "test")
+    monkeypatch.setattr(ai, "_record_usage", lambda *args: None)
+
+    def post(url, **kwargs):
+        calls.append(kwargs["json"])
+        truncated = len(calls) < 3
+        text = '{"scenes":[' if truncated else '{"scenes":[{"id":"A6","status":"partial"}]}'
+        return ai.httpx.Response(200, json={
+            "stop_reason": "max_tokens" if truncated else "end_turn",
+            "content": [{"type": "text", "text": text}],
+        })
+
+    monkeypatch.setattr(ai.httpx, "post", post)
+    scenes = [{"n": n, "heading": "INT. DINER", "page": n, "characters": [], "text": ""}
+              for n in range(1, 7)]
+    sm.run("v", [{"name": "Green", "scenes": scenes}], SEGS)
+    result = states[-1]
+    assert len(calls) == 4
+    assert result["status"] == "ready"
+    assert [r["status"] for r in result["scenes"]] == ["unknown"] * 5 + ["partial"]
+    assert "5 scenes" in result["error"]
+
+
+def test_script_map_resume_requires_identical_inputs(monkeypatch):
+    import json
+
+    from apps.api.services import script_map as sm
+
+    states, calls = [], []
+    monkeypatch.setattr(sm, "write_state", lambda v, s: states.append(dict(s)))
+
+    def fake(system, context, prompt, **kwargs):
+        ids = json.loads(prompt.splitlines()[-1])
+        calls.append(ids)
+        if len(calls) == 2:
+            raise ai.AiError("rate limited")
+        return {"scenes": [{"id": sid, "status": "in_cut", "start": 1, "end": 3} for sid in ids]}
+
+    monkeypatch.setattr(ai, "ask_json", fake)
+    scenes = [{"n": n, "heading": "INT. DINER", "page": n, "characters": [], "text": ""}
+              for n in range(1, 41)]
+    scripts = [{"name": "Green", "scenes": scenes}, {"name": "Pickups", "scenes": scenes[:1]}]
+    sm.run("v", scripts, SEGS)
+    previous = states[-1]
+    assert previous["status"] == "failed" and previous["completed"] == 40
+    assert len(previous["scenes"]) == 40
+    sm.run("v", scripts, SEGS, previous)
+    assert calls[2:] == [["B1"]]
+    assert states[-1]["completed"] == 41 and states[-1]["status"] == "ready"
+    sm.run("v", scripts, [dict(SEGS[0], text="changed")], previous)
+    assert calls[3] == calls[0]
+    sm.run("v", scripts[::-1], SEGS, previous)
+    assert calls[5][:2] == ["A1", "B1"]

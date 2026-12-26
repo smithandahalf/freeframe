@@ -5,6 +5,7 @@ POST /assets/{asset_id}/versions/{version_id}/transcript/smart-cleanup   start
 GET  /assets/{asset_id}/versions/{version_id}/transcript/smart-cleanup   progress / result
 """
 import uuid
+from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel
@@ -105,6 +106,7 @@ def cleanup_state(
 
 class ScriptMapRequest(BaseModel):
     script_asset_ids: list[uuid.UUID] = []
+    roles: list[Literal["original", "additional", "pickups", "reshoots", "revision"]] = []
 
 
 @router.post("/assets/{asset_id}/versions/{version_id}/transcript/script-map", status_code=202)
@@ -129,18 +131,24 @@ def start_script_map(
         [transcript.script_asset_id] if transcript.script_asset_id else [])
     if not ids:
         raise HTTPException(status_code=422, detail="Pick the scripts to map")
+    if len(ids) > 6 or len(set(ids)) != len(ids):
+        raise HTTPException(status_code=422, detail="Choose up to six distinct scripts.")
+    roles = body.roles or ["original"] + ["additional"] * (len(ids) - 1)
+    if len(roles) != len(ids) or roles[0] != "original" or "original" in roles[1:]:
+        raise HTTPException(status_code=422, detail="Choose one original screenplay first.")
     scripts = []
-    for sid in ids[:6]:
+    for sid, role in zip(ids, roles):
         from ..services.project_scripts import load_script
         name, pages = load_script(db, asset.project_id, sid, _script_pages)
         scenes = parse_scenes(pages)
         if not scenes:
             raise HTTPException(status_code=422, detail=f"No scene headings (INT./EXT.) found in {name}")
-        scripts.append({"name": name, "scenes": scenes})
+        scripts.append({"name": name, "scenes": scenes, "id": str(sid), "role": role})
     segments = [dict(s) for s in (transcript.segments or [])]
     state = {"status": "running", "scenes": [], "error": None, "scripts": [s["name"] for s in scripts]}
+    state.update(script_ids=list(map(str, ids)), roles=roles, total=sum(len(sc["scenes"]) for sc in scripts))
     script_map.write_state(version.id, state)
-    background.add_task(script_map.run, version.id, scripts, segments)
+    background.add_task(script_map.run, version.id, scripts, segments, current)
     return state
 
 

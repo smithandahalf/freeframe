@@ -17,29 +17,7 @@ import { Button } from '@/components/ui/button'
 import { useAiStatus } from '@/components/review/smart-cleanup'
 import { cn, formatTimecode } from '@/lib/utils'
 
-interface SceneRow {
-  id: string
-  script: string
-  script_index: number
-  n: number
-  page: number
-  heading: string
-  characters: string[]
-  status: 'in_cut' | 'partial' | 'not_in_cut' | 'unknown'
-  start: number | null
-  end: number | null
-  relation: 'original' | 'replaces' | 'adds_to' | 'new' | null
-  other: string | null
-  confidence: number
-  note: string
-}
-
-interface MapState {
-  status: 'none' | 'running' | 'ready' | 'failed'
-  scenes: SceneRow[]
-  scripts?: string[]
-  error?: string | null
-}
+import { scriptSelection, type MapState, type SceneRow } from '@/lib/script-map'
 
 const STATUS: Record<SceneRow['status'], { label: string; className: string }> = {
   in_cut: { label: 'In the cut', className: 'bg-emerald-500/15 text-emerald-300' },
@@ -65,13 +43,37 @@ export default function ScriptMapPage({ params }: { params: Promise<{ id: string
   const [filter, setFilter] = React.useState<'all' | 'cut' | 'missing'>('all')
   const viewerHref = `/projects/${projectId}/assets/${assetId}`
 
+  const multiple = scriptIds.length > 1
+  const { data: documents } = useSWR<{ id: string; name: string }[]>(multiple ? `/projects/${projectId}/assets` : null,
+    (url: string) => api.get<{ id: string; name: string }[]>(url))
+  const { data: written } = useSWR<{ id: string; title: string }[]>(multiple ? `/projects/${projectId}/screenplays` : null,
+    (url: string) => api.get<{ id: string; title: string }[]>(url))
+  const [selected, setSelected] = React.useState('')
+  const [changes, setChanges] = React.useState<Record<string, string>>({})
+  const saved = data?.script_ids?.length === scriptIds.length && scriptIds.every(id => data?.script_ids?.includes(id))
+  const original = scriptIds.includes(selected) ? selected : (saved && data?.script_ids?.[0]) || scriptIds[0]
+  const roles: Record<string, string> = {}
+  for (const [i, id] of (data?.script_ids ?? []).entries()) {
+    if (saved && i && data?.roles?.[i]) roles[id] = data.roles[i]
+  }
+  const selection = scriptSelection(scriptIds, original, { ...roles, ...changes })
+  const name = (id: string) => documents?.find(d => d.id === id)?.name ?? written?.find(d => d.id === id)?.title
+    ?? data?.scripts?.[data?.script_ids?.indexOf(id) ?? -1] ?? id
+  const canResume = saved && !!data?.completed && data.completed < (data.total ?? 0)
+    && selection.script_asset_ids.every((id, i) => data.script_ids?.[i] === id && data.roles?.[i] === selection.roles[i])
+  const [starting, setStarting] = React.useState(false)
+  const busy = starting || data?.status === 'running'
+
   async function run() {
     if (!key) return
+    setStarting(true)
     setError(null)
     try {
-      await mutate(await api.post<MapState>(key, { script_asset_ids: scriptIds }), { revalidate: false })
+      await mutate(await api.post<MapState>(key, selection), { revalidate: false })
     } catch (err) {
       setError(err instanceof ApiError ? err.detail : 'Could not start the script map.')
+    } finally {
+      setStarting(false)
     }
   }
 
@@ -92,9 +94,9 @@ export default function ScriptMapPage({ params }: { params: Promise<{ id: string
           </Link>
           <div className="flex-1" />
           {ai?.enabled && (
-            <Button size="sm" onClick={run} disabled={data?.status === 'running' || !scriptIds.length}>
+            <Button size="sm" onClick={run} disabled={busy || !scriptIds.length || scriptIds.length > 6}>
               {data?.status === 'running' ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Sparkles className="mr-1.5 h-3.5 w-3.5" />}
-              {data?.status === 'running' ? 'Mapping…' : data?.status === 'ready' ? 'Map again' : 'Map scenes'}
+              {data?.status === 'running' ? 'Mapping…' : canResume ? 'Resume mapping' : data?.status === 'ready' ? 'Map again' : 'Map scenes'}
             </Button>
           )}
         </div>
@@ -102,24 +104,46 @@ export default function ScriptMapPage({ params }: { params: Promise<{ id: string
         <p className="mt-0.5 text-sm text-text-tertiary">
           Where each scene plays in this cut.{' '}
           {scripts.map((n, i) => (
-            <span key={n} className={cn('mr-2', SCRIPT_TINT[i % SCRIPT_TINT.length])}>
-              {String.fromCharCode(65 + i)}: {n}
+            <span key={i} className={cn('mr-2', SCRIPT_TINT[i % SCRIPT_TINT.length])}>
+              {String.fromCharCode(65 + i)}: {n}{i < scripts.length - 1 && ' · '}
             </span>
           ))}
         </p>
+        {multiple && ai?.enabled && (
+          <fieldset disabled={busy} className="mt-4 grid gap-2 rounded-lg border border-border p-3 text-sm">
+            <legend className="px-1">Scripts for this run</legend>
+            <label>Original screenplay
+              <select className="ml-3 rounded bg-bg-tertiary p-1" value={original} onChange={e => setSelected(e.target.value)}>
+                {scriptIds.map(id => <option key={id} value={id}>{name(id)}</option>)}
+              </select>
+            </label>
+            {selection.script_asset_ids.slice(1).map((id, i) => (
+              <label key={id}>{String.fromCharCode(66 + i)} · {name(id)}
+                <select className="ml-3 rounded bg-bg-tertiary p-1" value={selection.roles[i+1]}
+                  onChange={e => setChanges({ ...changes, [id]: e.target.value })}>
+                  <option value="additional">Additional scenes</option>
+                  <option value="pickups">Pickups</option>
+                  <option value="reshoots">Reshoots</option>
+                  <option value="revision">Revision</option>
+                </select>
+              </label>
+            ))}
+            {scriptIds.length > 6 && <p>Select up to six scripts in Transcript.</p>}
+          </fieldset>
+        )}
         {ai && !ai.enabled && (
           <p className="mt-4 text-sm text-text-tertiary">AI isn&apos;t set up on this server yet (ANTHROPIC_API_KEY).</p>
         )}
         {(error || data?.error) && <p className="mt-3 text-sm text-status-error">{error || data?.error}</p>}
         {data?.status === 'running' && (
           <p className="mt-6 text-sm text-text-tertiary">
-            Claude is reading the scripts and the cut. This takes a minute or two for a feature.
+            Mapping scenes… {data.total ? `${data.completed ?? 0} of ${data.total} answered` : ''}
           </p>
         )}
         {scenes.length > 0 && (
           <>
             <div className="mt-4 flex gap-1.5">
-              {([['all', 'All scenes'], ['cut', `In the cut (${inCut.length})`], ['missing', `Not in the cut (${missing.length})`]] as const).map(([v, l]) => (
+              {([['all', 'All scenes'], ['cut', `In the cut (${inCut.length})`], ['missing', `Unplaced or unsure (${missing.length})`]] as const).map(([v, l]) => (
                 <button
                   key={v}
                   type="button"
@@ -174,7 +198,7 @@ export default function ScriptMapPage({ params }: { params: Promise<{ id: string
         {data?.status !== 'running' && scenes.length === 0 && ai?.enabled && (
           <p className="mt-6 text-sm text-text-tertiary">
             Map the scenes of {scriptIds.length} script{scriptIds.length === 1 ? '' : 's'} onto this cut. Scenes don&apos;t
-            need numbers; the first script you picked is treated as the original.
+            need numbers. The original screenplay is script A.
           </p>
         )}
       </div>
