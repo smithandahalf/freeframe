@@ -219,6 +219,7 @@ test('full-width Review animates and shared trackers can keep playing', async ({
   await player.evaluate(async (v:HTMLVideoElement) => {
     v.muted = true
     await v.play()
+    console.log('handoff mute after play',v.muted)
     v.addEventListener('pause', () => { v.dataset.interrupted = 'yes' })
     v.dataset.original = 'yes'
   })
@@ -244,12 +245,15 @@ test('one playing decoder from Review through Cut List and Changes and back', as
   const w = makeWorld()
   await serveApi(page,w)
   await page.goto((process.env.WORKSPACE_PREFIX ?? '') + review('?version=v3'))
+  page.on('console',m=>{if(m.text().startsWith('handoff mute'))console.log(m.text())})
   const main = '[data-review-media] video[data-workspace-key]'
   await page.waitForFunction(s => (document.querySelector<HTMLVideoElement>(s)?.readyState ?? 0)>=2, main)
   await page.locator(main).evaluate(async (v: HTMLVideoElement) => {
     v.muted = true
     v.playbackRate = 0.5
     v.dataset.original = 'true'
+    v.addEventListener('volumechange',()=>console.log('handoff mute',location.pathname, v.muted))
+    console.log('handoff mute before play',v.muted)
     await v.play()
     v.addEventListener('pause',()=>{v.dataset.halted='true'})
     v.addEventListener('emptied',()=>{v.dataset.halted='true'})
@@ -692,7 +696,9 @@ test('tracker zoom shortcuts, gap navigation and sync controls', async ({page}) 
     await previous.click()
     if (kind === 'shot') {
       const mini = page.locator('[data-inline-shot]')
-      await expect(page.locator('.ff-shot-nav')).toContainText('NL104_020_020')
+      // 030 starts at 160 inside 020 (140–200). Previous follows starts,
+      // like the overlapping Kitchen Radio cue at 180 below.
+      await expect(page.locator('.ff-shot-nav')).toContainText('NL104_020_030')
       expect(await previous.boundingBox()).toEqual(before)
       await page.keyboard.press('=')
       await expect(mini.locator('[data-shot-zoom]')).toHaveAttribute('data-shot-zoom','2')
