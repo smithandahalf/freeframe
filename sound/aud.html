@@ -1,0 +1,25 @@
+<!doctype html><button id=go style='width:200px;height:60px'>Go</button><video id=v width=384 playsinline></video><script type=module>
+import Hls from './node_modules/hls.js/dist/hls.mjs'
+const W=`registerProcessor('tap',class extends AudioWorkletProcessor{constructor(){super();this.last=-9;this.pk=0}process(i){const c=i[0][0];if(c)for(let n=0;n<c.length;n++)if(Math.abs(c[n])>.2){const t=currentTime+n/sampleRate;if(t-this.last>.06)this.port.postMessage(t);this.last=t}return true}})`
+const sleep=ms=>new Promise(r=>setTimeout(r,ms))
+// clicks in context time; the element's clock against it; the frame read off the picture against its own media time
+window.run=async(dir,o)=>{const v=document.getElementById('v');const ctx=new AudioContext({sampleRate:48000});await ctx.resume();await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([W],{type:'text/javascript'})))
+ const src=ctx.createMediaElementSource(v),tap=new AudioWorkletNode(ctx,'tap');src.connect(tap);tap.connect(ctx.destination)
+ const beeps=[],frames=[],clock=[],log=[];tap.port.onmessage=e=>beeps.push(e.data)
+ const cv=document.createElement('canvas');cv.width=384;cv.height=8;const g=cv.getContext('2d',{willReadFrequently:true})
+ const read=()=>{g.drawImage(v,0,0,384,8);const p=g.getImageData(0,4,384,1).data;let f=0;for(let b=0;b<12;b++)if(p[(b*32+16)*4]>128)f|=1<<b;return f}
+ const fr=(n,m)=>{frames.push([m.mediaTime,read(),m.expectedDisplayTime/1000+ctx.currentTime-performance.now()/1000]);v.requestVideoFrameCallback(fr)};v.requestVideoFrameCallback(fr)
+ const ck=setInterval(()=>{if(!v.paused&&!v.seeking)clock.push([ctx.currentTime,v.currentTime])},10)
+ const hls=o.file||o.native?{destroy(){v.removeAttribute('src');v.load()},on(){},loadSource(u){v.src=o.file||u},attachMedia(){}}:new Hls({enableWorker:false,startLevel:0,...o.cfg});hls.on(Hls.Events.ERROR,(_,d)=>log.push('ERR '+d.details+' '+(d.error||'')+' @'+v.currentTime.toFixed(2)))
+ hls.loadSource('aud/'+dir+'/master.m3u8');hls.attachMedia(v);await new Promise(r=>v.addEventListener('canplay',r,{once:true}));hls.loadLevel=0;await sleep(400)
+ if(o.at!=null){v.currentTime=o.at;await new Promise(r=>v.addEventListener('seeked',r,{once:true}));await sleep(300)}
+ const b=()=>[...Array(v.buffered.length).keys()].map(i=>v.buffered.start(i).toFixed(4)+'-'+v.buffered.end(i).toFixed(4)).join(', ');const buf0=b()
+ const first=read();await v.play();const until=async t=>{while(!v.ended&&v.currentTime<t)await sleep(5)}
+ const m=o.mode||'play',n=o.n||0
+ for(let k=0;k<n&&!v.ended;k++){await sleep(o.gap);const l=(k+1)%2
+  if(m==='current')hls.currentLevel=l;else if(m==='next')hls.nextLevel=l;else if(m==='load')hls.loadLevel=l;else if(m==='auto')hls.nextAutoLevel=l
+  else if(m==='seek'){v.currentTime=2+((k*7.313)%50)}else if(m==='loop'){await until(8);v.currentTime=4}
+  else if(m==='just'){const t=2*Math.floor(v.currentTime/2)+2+(o.d??.004);while(v.currentTime<t&&!v.ended)await new Promise(r=>{const c=new MessageChannel();c.port1.onmessage=r;c.port2.postMessage(0)});hls.currentLevel=l}else if(m==='edge'){v.currentTime=2*(2+(k*7)%26)+(o.d||0)}else if(m==='rate'){v.playbackRate=k%2?1:2}}
+ if(o.toEnd){v.currentTime=Math.max(v.currentTime,v.duration-3)}
+ await until(o.until??1e9);await sleep(700);clearInterval(ck);const r={beeps,frames,clock,log,buf0,buf:b(),dur:v.duration,end:v.currentTime,ended:v.ended,first};hls.destroy();await ctx.close();return r}
+const go=document.getElementById('go');go.onclick=()=>{const q=JSON.parse(decodeURIComponent(location.hash.slice(1)));window.result=null;run(q.dir,q.o).then(r=>{window.result=r},e=>{window.result={err:String(e)}})};window.ready=1</script>

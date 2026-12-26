@@ -1,0 +1,26 @@
+name: Sound timing (experiment)
+on:
+  push:
+    branches: [explore/sound-timing]
+jobs:
+  mac:
+    name: Sound in Safari
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [webkit, safari]
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    defaults: {run: {working-directory: sound}}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: {node-version: 24}
+      - run: npm i --no-audit --no-fund
+      - name: Apple's own reader
+        run: swiftc -O -suppress-warnings apple.swift -o apple && ./apple dl-now.mp4 dl-fixed.mp4 frag-now.mp4 frag-edit.mp4
+        continue-on-error: true
+      - if: matrix.part == 'webkit'
+        run: npx playwright install webkit && node run.mjs webkit
+      - if: matrix.part == 'safari'
+        run: sudo safaridriver --enable && node run.mjs safari
