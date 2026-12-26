@@ -2289,7 +2289,7 @@ class FFmpegTranscoder(BaseTranscoder):
                 # ffmpeg writes the encoder's own first block as programme here
                 # too (fork); say where the programme starts. See sound_timing.
                 try:
-                    rate = self._sound_rate(mp4_path)
+                    rate = self._sound_rate(playlist)
                     if rate:
                         fix_download(mp4_path, AAC_ENCODER_DELAY / rate)
                 except Exception as exc:  # noqa: BLE001 - late sound beats no download

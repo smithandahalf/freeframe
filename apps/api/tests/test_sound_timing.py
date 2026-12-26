@@ -161,3 +161,40 @@ def test_a_click_is_heard_when_it_is_in_the_stream_and_the_download(tmp_path, ra
              "-read_intervals", "%+#1", "-of", "json", str(path)],
             capture_output=True, text=True, check=True).stdout)["packets"][0]
         assert float(first["pts_time"]) == 0
+
+
+# ── what the transcoder asks for ─────────────────────────────────────────────
+
+_PCM = {"codec_name": "pcm_s16le", "channels": 2}
+
+
+def _command(**kwargs):
+    from apps.api.tests.test_source_copy import _transcode
+
+    return _transcode(["1080p", "720p", "360p"], source_copy=None, **kwargs)[0]
+
+
+def test_sound_that_starts_with_the_picture_is_encoded_as_it_was():
+    assert not any(a.startswith("-filter:a") for a in _command(audio_streams=[_PCM]))
+    assert _command(audio_streams=[{**_PCM, "start_time": "0.000000"}]) == _command(audio_streams=[_PCM])
+
+
+def test_sound_that_starts_later_gets_silence_on_every_rung():
+    from apps.api.tests.test_source_copy import _H264_8BIT
+
+    cmd = _command(video_stream={**_H264_8BIT, "start_time": "0.000000"},
+                   audio_streams=[{**_PCM, "start_time": "0.500000"}])
+    for i in range(3):
+        assert cmd[cmd.index(f"-filter:a:{i}") + 1] == "asetpts=PTS-STARTPTS,adelay=delays=500.0000:all=1"
+
+
+def test_a_file_whose_sound_starts_later_is_not_copied():
+    from apps.api.tests.test_source_copy import _H264_8BIT, _transcode
+
+    def copied(audio_start):
+        cmd = _transcode(["1080p"], video_stream={**_H264_8BIT, "start_time": "0.000000"},
+                         audio_streams=[{"codec_name": "aac", "start_time": audio_start}])[0]
+        return cmd[cmd.index("-c:v") + 1] == "copy" if "-c:v" in cmd else False
+
+    assert copied("0.000000")
+    assert not copied("0.500000")
