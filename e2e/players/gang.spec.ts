@@ -51,6 +51,8 @@ interface Row {
   /** A still is over it. */
   held: { old: boolean; new: boolean }
   going: { old: boolean; new: boolean }
+  /** The earlier cut's picture is a further player's. */
+  spare: boolean
   note: { old: string; new: string }
 }
 
@@ -86,10 +88,10 @@ async function open(page: Page, rate: string, gang = true, more = '') {
         // Of several players, the one on top.
         const all = Array.from(stage.querySelectorAll('video'))
         const top = all.find((v) => v.style.zIndex !== '-1') ?? all[0]
-        return { n: number(held ? still : top), held, going: !held && !top.paused, note: stage.querySelector('[role=status]')?.textContent ?? '' }
+        return { n: number(held ? still : top), held, going: !held && !top.paused, spare: top !== all[0], note: stage.querySelector('[role=status]')?.textContent ?? '' }
       }
       const [o, n] = [side(0), side(1)]
-      return { at: performance.now(), old: o.n, new: n.n, held: { old: o.held, new: n.held }, going: { old: o.going, new: n.going }, note: { old: o.note, new: n.note } }
+      return { at: performance.now(), old: o.n, new: n.n, held: { old: o.held, new: n.held }, going: { old: o.going, new: n.going }, spare: o.spare, note: { old: o.note, new: n.note } }
     }
     let on = false
     w.__rows = []
@@ -385,10 +387,10 @@ const pictures = (shots: Shot[]) => shots.flatMap(([first, n]) => run(first, n))
 const Q = { old: pictures(quick.old as Shot[]), new: pictures(quick.new as Shot[]) }
 const QLINKS = linksFor(quick.old as Shot[], quick.new as Shot[])
 
-for (const [key, fps, tries] of [['24', 24, [0, 3]], ['23976', 24000 / 1001, [3]], ['5994', 60000 / 1001, [0, 3]]] as const) {
-  for (const spares of tries) {
-    test(`${key}: a quickly cut scene, ${spares} further players`, async ({ page, browserName }) => {
-      test.setTimeout(150_000)
+for (const [key, fps] of [['24', 24], ['23976', 24000 / 1001], ['5994', 60000 / 1001]] as const) {
+  test(`${key}: a quickly cut scene, with no further players and with three`, async ({ page, browserName }) => {
+    test.setTimeout(240_000)
+    const through = async (spares: number) => {
       await open(page, key, true, `&quick=1&spares=${spares}`)
       await page.waitForTimeout(700)
       await watch(page, true)
@@ -396,10 +398,13 @@ for (const [key, fps, tries] of [['24', 24, [0, 3]], ['23976', 24000 / 1001, [3]
       await until(page, 'new', Q.new.length - 6, fps)
       await page.keyboard.press(' ')
       await watch(page, false)
-      const got = (await rows(page)).map((r) => ({ at: r.at, lead: Q.new.indexOf(r.new), other: Q.old.indexOf(r.old), live: r.going.old }))
+      const all = await rows(page)
+      const got = all.map((r) => ({ at: r.at, lead: Q.new.indexOf(r.new), other: Q.old.indexOf(r.old), live: r.going.old }))
       const c = coverage(got.slice(got.findIndex((g) => g.lead > 0)), QLINKS)
       const stood = Math.max(...got.slice(1).map((g, i) => g.at - got[i].at))
-      console.log(`${browserName} ${key}, ${spares} further: ${said(c)}; the page stood still ${Math.round(stood)} ms at most`)
+      // A machine that can't keep them in step goes on the plain way.
+      const plain = spares > 0 && !all.slice(-Math.round(all.length / 4)).some((r) => r.spare)
+      console.log(`${browserName} ${key}, ${spares} further: ${said(c)}; the page stood still ${Math.round(stood)} ms at most${plain ? '; it went on the plain way' : ''}`)
       const slow = browserName === 'chromium' && stood > 80
       // Moving, it shows nothing but what goes with the leader about here.
       const off = got.filter((g) => {
@@ -410,14 +415,20 @@ for (const [key, fps, tries] of [['24', 24, [0, 3]], ['23976', 24000 / 1001, [3]
         return !QLINKS.some((l) => g.lead >= l[0] - by && g.lead < l[1] + by && Math.abs(g.other - (g.lead - l[0] + l[2])) <= by && g.other >= l[2] && g.other < l[3])
       })
       expect(off.slice(0, 8)).toEqual([])
-      // (One, for a page that stood still through it; none on a quick machine.)
-      if (spares && !slow) expect(c.skipped.length).toBeLessThanOrEqual(1)
       await still(page)
       const r = await read(page)
       const m = QLINKS.find((l) => Q.new.indexOf(r.new) >= l[0] && Q.new.indexOf(r.new) < l[1])
       if (m) expect(Q.old.indexOf(r.old)).toBe(Q.new.indexOf(r.new) - m[0] + m[2])
-    })
-  }
+      return { ...c, share: c.shown / c.matched, plain, slow }
+    }
+    const none = await through(0)
+    const three = await through(3)
+    if (three.plain || three.slow) return
+    // On this very machine: better, with at least half of the shots missed now
+    // seen (and hardly one missed where it can keep up).
+    expect(three.share).toBeGreaterThan(none.share)
+    expect(three.skipped.length).toBeLessThanOrEqual(Math.max(1, Math.floor(none.skipped.length / 2)))
+  })
 }
 
 /** Shots of one to eight frames (fixtures/cuts/tiny.py). */

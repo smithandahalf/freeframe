@@ -80,9 +80,12 @@ export class Film {
   private stands = 0
   /** Its picture stops at this time of the film, as one was seen to. */
   stops = Infinity
+  /** Its picture is this much behind its clock, s: a machine with too much to do. */
+  trails = 0
   get picture() {
     this.run()
     if (this.t > this.stops && !this.paused) return this.stops
+    if (this.trails && !this.paused) return Math.max(0, this.t - this.trails)
     if (this.silent && !this.paused && performance.now() < this.went + 190) return this.stands
     return this.t
   }
