@@ -5,7 +5,7 @@ import { useReviewStore } from '@/stores/review-store'
 import { CharacterLab } from '../character-lab'
 
 vi.mock('@/lib/api', () => ({ api: { get: vi.fn() } }))
-vi.mock('@/lib/vfx', () => ({ usePictureRate: () => 24 }))
+vi.mock('@/lib/vfx', () => ({ usePictureRate: () => 24, useSourceBase: () => null }))
 vi.mock('@/lib/character-session', () => ({ useLab: () => null }))
 vi.mock('../studio-review', () => ({ StudioReview: () => null }))
 vi.mock('@/stores/auth-store', () => ({ useAuthStore: () => 'editor' }))

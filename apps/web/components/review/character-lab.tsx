@@ -1,5 +1,7 @@
 'use client'
 
+import { useSceneIdentity } from '@/hooks/use-scene-identity'
+import { SceneEvidence } from '@/components/editorial/scene-evidence'
 import * as React from 'react'
 import { CharacterDirectory } from './character-directory'
 import { LiveWords, ReadingTimer } from './live-screenplay'
@@ -18,7 +20,7 @@ import type { SheetRow } from '@/components/editorial/continuity-sheet'
 
 const control='inline-flex min-h-7 shrink-0 items-center rounded border border-border px-2 text-xs text-text-secondary hover:bg-bg-hover disabled:opacity-50'
 const field='h-8 min-w-0 rounded border border-border bg-bg-primary px-2 text-xs text-text-primary'
-type SceneSheet={version_id:string|null;rows:SheetRow[];script_scenes?:{key:string;heading:string}[]|null}
+type SceneSheet={version_id:string|null;rows:SheetRow[];script_scenes?:{key:string;heading:string;number?:string}[]|null}
 type Props={initialView?: "Characters" | "Screenplay";revision:string;canSave:boolean;audition:(start:number,end:number)=>void;project:string;asset:string;version:string;segments:TranscriptSegment[]; close:()=>void;
   approve:(i:number,name:string)=>Promise<string|false>}
 
@@ -65,10 +67,19 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
   const useMap = !loadingSheet && !hasSheet && (mode === 'Screenplay' || mode === 'Characters' || mode === 'Studio')
   const {data:map}=useSWR<MapState>(useMap && version ? `/assets/${asset}/versions/${version}/transcript/script-map` : null,
     (url:string)=>api.get<MapState>(url), {refreshInterval: result => result?.status === 'running' ? 3000 : 0})
-  const scenes=React.useMemo(()=>hasSheet ? [...sheet.rows].sort((a,b)=>a.start-b.start) : mappedScenes(map),[hasSheet,sheet,map])
+  const sourceRows=React.useMemo(()=>hasSheet ? [...sheet.rows].sort((a,b)=>a.start-b.start) : mappedScenes(map),[hasSheet,sheet,map])
+  const { resolve: identify } = useSceneIdentity(project, asset, sourceRows.length ? version : null, sheet ?? null, segments)
+  const evidenceByScene = React.useMemo(() => new Map(sourceRows.map(row =>
+    [row.id, row.by?.number === 'you' ? null : identify(row)])), [sourceRows, identify])
+  const scenes = React.useMemo(() => sourceRows.map(row => {
+    const hint = evidenceByScene.get(row.id)
+    if (!hint?.number || hint.number === row.number) return row
+    const label = 'AAF ' + hint.number + (hint.confidence === 'strong' ? '' : '?')
+    return { ...row, number: [row.number, label].filter(Boolean).join(' · ') }
+  }), [sourceRows, evidenceByScene])
   const context=React.useMemo(()=>{
     const headings=new Map((sheet?.script_scenes??[]).map(s=>[s.key,s.heading] as const))
-    return scenes.map(r=>({start:r.start,end:r.end,scene:(r.script_key&&headings.get(r.script_key))||r.number}))
+    return scenes.map(r=>({start:r.start,end:r.end,scene:[r.number, r.script_key && headings.get(r.script_key)].filter(Boolean).join(' · ')}))
   },[sheet,scenes])
   const evidence = lab?.index.lines
   const guesses = React.useMemo<Record<string,string>>(
@@ -204,6 +215,7 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
               :'border-transparent')}>
             <button onClick={()=>seek(start,true)} className="text-left font-bold uppercase hover:underline">
               {[r.number,r.int_ext,r.location,r.dn].filter(Boolean).join('  ')||'Scene'}</button>
+            <SceneEvidence match={evidenceByScene.get(r.id)} />
             {actions&&r.description&&<p className={r===currentScene?'mt-2 font-bold':'mt-2'}>{r.description}</p>}
           </section>:<button key={i} data-reading={i} aria-current={active===i?'time':undefined} onClick={()=>seek(start,true)} onDoubleClick={()=>seek(start,false,true)}
             className={'mb-2 block w-full rounded border-l-[3px] px-[12%] py-1 text-left '+(active===i

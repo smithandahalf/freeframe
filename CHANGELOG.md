@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Workspace preview: Script Map, Continuity, Screenplay and Character Lab share scene-number suggestions from matching AAF picture clips and dialogue timing. Expand an AAF label to inspect its evidence. Only an editor can save a number in Continuity.
 - Workspace preview: Screenplay highlights the current speaker and estimates each word’s position from line timing. The timer follows the dialogue line or, between lines, the current scene. Active scene descriptions appear in bold.
 
 ### Changed

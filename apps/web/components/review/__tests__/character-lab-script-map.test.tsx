@@ -1,11 +1,11 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { SWRConfig } from 'swr'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { CharacterLab } from '../character-lab'
 
 const { get, post } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
 vi.mock('@/lib/api', () => ({ api: { get, post } }))
-vi.mock('@/lib/vfx', () => ({ usePictureRate: () => 24 }))
+vi.mock('@/lib/vfx', () => ({ usePictureRate: () => 24, useSourceBase: () => null }))
 vi.mock('@/lib/character-session', () => ({ useLab: () => null }))
 vi.mock('../studio-review', () => ({ StudioReview: () => null }))
 vi.mock('@/stores/auth-store', () => ({ useAuthStore: () => 'editor' }))
@@ -29,7 +29,7 @@ it('uses only the current cut’s saved map when Continuity belongs to another v
   openScreenplay()
   expect(await screen.findByText(/EXT. LAKE/)).toBeInTheDocument()
   expect(screen.queryByText(/INT. ROOM/)).toBeNull()
-  expect(get).toHaveBeenLastCalledWith('/assets/film/versions/cut/transcript/script-map')
+  expect(get).toHaveBeenCalledWith('/assets/film/versions/cut/transcript/script-map')
   expect(post).not.toHaveBeenCalled()
 })
 
@@ -39,6 +39,45 @@ it('keeps matching Continuity rows without fetching a map', async () => {
   ] })
   openScreenplay()
   expect(await screen.findByText(/STATION/)).toBeInTheDocument()
-  expect(get).toHaveBeenCalledTimes(1)
+  expect(get).not.toHaveBeenCalledWith('/assets/film/versions/cut/transcript/script-map')
+  expect(post).not.toHaveBeenCalled()
+})
+
+it('uses the same AAF number in Screenplay and the character scene list', async () => {
+  get.mockImplementation(async (url: string) => {
+    if (url.endsWith('/sheet')) return { version_id: 'cut', rows: [
+      { id: 'row', start: 0, end: 10, number: '', location: 'PARK', characters: [], by: {} },
+    ] }
+    if (url.endsWith('/vfx')) return { import: { version_id: 'cut', fps: 24, start_frame: 0,
+      cut_points: [0, 120, 240], cut_clips: ['18-1', '18-2', 'Filler'] } }
+  })
+  render(<SWRConfig value={{ provider: () => new Map() }}>
+    <CharacterLab initialView="Screenplay" project="project" asset="film" version="cut"
+      revision="1" segments={[{ text: 'Hello', start: 2, end: 3, speaker: 'Guide' }]}
+      close={vi.fn()} approve={vi.fn()} audition={vi.fn()} canSave={false} />
+  </SWRConfig>)
+  expect(await screen.findByText('AAF 18 · strong')).toBeInTheDocument()
+  fireEvent.click(screen.getByText('Characters'))
+  fireEvent.click(screen.getByText('Guide'))
+  fireEvent.click(screen.getByText('Scenes 1'))
+  expect(screen.getByText('AAF 18 · PARK')).toBeInTheDocument()
+  expect(post).not.toHaveBeenCalled()
+})
+
+it('reads a verified historical snapshot instead of borrowing another version’s clips', async () => {
+  const cut = { asset_id: 'film', version_id: 'cut', id: 'earlier' }
+  const picture = { fps: 24, start_frame: 0, cut_points: [0, 120, 240] }
+  get.mockImplementation(async (url: string) => {
+    if (url.endsWith('/sheet')) return { version_id: 'newer', rows: [] }
+    if (url.endsWith('/script-map')) return { status: 'ready', scenes: [
+      { id: 'B3', status: 'in_cut', heading: 'EXT. LAKE', start: 0, end: 10 },
+    ] }
+    if (url === '/assets/film/vfx') return { import: { ...picture, version_id: 'newer', cut_clips: ['91-1', '91-2'] } }
+    if (url.endsWith('/edit-history')) return [cut]
+    if (url === '/edit-history/earlier/vfx') return { cut, import: { ...picture, cut_clips: ['56-1', '56-2'] } }
+  })
+  openScreenplay()
+  expect(await screen.findByText('AAF 56 · check')).toBeInTheDocument()
+  expect(screen.queryByText(/AAF 91/)).toBeNull()
   expect(post).not.toHaveBeenCalled()
 })

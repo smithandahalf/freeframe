@@ -6,6 +6,8 @@
  * first script plus reshoot or pickup pages that aren't numbered: each later
  * scene says whether it replaces an earlier one, adds to it, or is new.
  */
+import { useSceneIdentity } from '@/hooks/use-scene-identity'
+import { SceneEvidence } from '@/components/editorial/scene-evidence'
 import * as React from 'react'
 import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
 import Link from 'next/link'
@@ -84,6 +86,12 @@ export default function ScriptMapPage({ params }: { params: Promise<{ id: string
     }
   }
 
+  const { resolve: identify, hasShots } = useSceneIdentity(projectId, assetId, data?.scenes?.length ? versionId : null)
+  const identities = React.useMemo(() => new Map((data?.scenes ?? []).map(s => [
+    s.id, (s.status === 'in_cut' || s.status === 'partial') && s.start != null && s.end != null
+      ? identify({ start: s.start, end: s.end }) : null,
+  ])), [data, identify])
+  const hints = [...identities.values()].filter(m => m?.source === 'AAF' && m.number).length
   const scenes = data?.scenes ?? []
   const inCut = scenes
     .filter((s) => (s.status === 'in_cut' || s.status === 'partial') && s.start !== null)
@@ -170,9 +178,15 @@ export default function ScriptMapPage({ params }: { params: Promise<{ id: string
                 </button>
               ))}
             </div>
+            {hasShots && <p className="mt-2 text-xs text-text-secondary">
+              {hints ? `AAF suggests numbers for ${hints} placed scene${hints === 1 ? '' : 's'}.` : 'No additional AAF scene numbers found.'}
+              {' '}Expand a label to review clips. Confirm numbers in{' '}
+              <Link className="text-accent underline" href={viewerHref + '/continuity?sheetVersion=' + encodeURIComponent(versionId)}>Continuity</Link>.
+            </p>}
             <ul className="mt-3 divide-y divide-border rounded-xl border border-border">
               {rows.map((s) => {
                 const st = STATUS[s.status]
+                const match = identities.get(s.id)
                 return (
                   <li key={s.id} className="flex items-start gap-3 px-4 py-3">
                     <span className={cn('w-10 shrink-0 font-mono text-xs', SCRIPT_TINT[s.script_index % SCRIPT_TINT.length])}>{s.id}</span>
@@ -189,6 +203,7 @@ export default function ScriptMapPage({ params }: { params: Promise<{ id: string
                         <span className={cn('rounded-full px-2 py-0.5 text-[11px]', st.className)}>{st.label}</span>
                         {s.confidence < 0.6 && <span className="text-[11px] text-amber-400/80">unsure</span>}
                       </div>
+                      <SceneEvidence match={match} />
                       {s.characters.length > 0 && (
                         <p className="mt-0.5 truncate text-[11px] text-text-tertiary">{s.characters.join(', ')}</p>
                       )}

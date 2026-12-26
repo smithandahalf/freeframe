@@ -1,5 +1,7 @@
 'use client'
 
+import { useSceneIdentity } from '@/hooks/use-scene-identity'
+import { SceneEvidence } from '@/components/editorial/scene-evidence'
 import { screenCast } from '@/lib/character-lab'
 import { useLab } from '@/lib/character-session'
 
@@ -148,6 +150,9 @@ export function ContinuitySheet({
   const [dragId, setDragId] = React.useState<string | null>(null)
   const timer = React.useRef<ReturnType<typeof setTimeout> | null>(null)
   const rows = draft ?? sheet?.rows ?? []
+  const { resolve: identify } = useSceneIdentity(projectId, assetId, sheet?.version_id, sheet)
+  const evidence = React.useMemo(() => new Map((draft ?? sheet?.rows ?? []).map(row =>
+    [row.id, row.by?.number === 'you' ? null : identify(row)])), [draft, sheet, identify])
   const job = sheet?.job ?? {}
   const working = ['running', 'queued', 'stopping'].includes(job.state ?? '')
 
@@ -531,6 +536,7 @@ export function ContinuitySheet({
               {rows.map((r, i) => {
                 const shots = sheet.shots.filter((s) => (s.a + s.b) / 2 >= r.start && (s.a + s.b) / 2 < r.end)
                 const isOpen = open === r.id
+                const match = evidence.get(r.id)
                 const after = timeOrder[timeOrder.findIndex((x) => x.id === r.id) + 1]
                 return (
                   <React.Fragment key={r.id}>
@@ -608,6 +614,8 @@ export function ContinuitySheet({
                         scene: (
                           <td key="scene" className="px-1 py-2">
                           <Cell value={r.number} by={r.by.number} edit={canEdit} onSave={(v) => setCell(r.id, 'number', v)} className="w-14" />
+                          <SceneEvidence match={match} accept={canEdit && !working && match?.number && !r.number.trim()
+                            ? () => setCell(r.id, 'number', match.number) : undefined} />
                           {(() => {
                             const sc = r.script_key ? scenesByKey.get(r.script_key) : undefined
                             if (!sc || (sc.status !== 'reshoot' && sc.status !== 'new')) return null

@@ -14,6 +14,12 @@ vi.mock('@/lib/api', () => ({
     get: async (url: string) => {
       if (url.endsWith('/assets')) return [{ id: 'draft', name: 'Second Draft' }, { id: 'pickup', name: 'Pickups May' }]
       if (url.endsWith('/screenplays')) return []
+      if (url.endsWith('/vfx')) return { import: { version_id: 'cut', fps: 24, start_frame: 86400,
+        cut_points: [86400, 86520, 86640], cut_clips: ['18-1', '18-2', 'Filler'] } }
+      if (url.endsWith('/timecode')) return { fps: 24 }
+      if (url.endsWith('/versions')) return []
+      if (url.endsWith('/transcript')) return { status: 'ready', segments: [{ start: 1, end: 9 }] }
+      if (url.endsWith('/continuity/sheet')) return { version_id: 'cut', rows: state.now.continuity ?? [] }
       return state.now
     },
     post: vi.fn(async () => ({ status: 'running', scenes: [], completed: 40, total: 123 })),
@@ -64,4 +70,24 @@ it('asks about every scene again only when told to', async () => {
   await open()
   fireEvent.click(await screen.findByRole('button', { name: 'Map again' }))
   expect(api.post).toHaveBeenCalledWith(URL, { script_asset_ids: ['draft', 'pickup'], roles: ['original', 'pickups'], fresh: true })
+})
+
+const pickup = { id: 'B1', script_index: 1, start: 0, end: 10, heading: 'EXT. PARK', status: 'in_cut',
+  characters: [], page: 1, confidence: 0.9 }
+
+it('shows clip evidence beside an unnumbered pickup without changing its map ID', async () => {
+  state.now = { ...made, status: 'ready', scenes: [pickup] }
+  await open()
+  fireEvent.click(await screen.findByText('AAF 18 · strong'))
+  expect(screen.getByText('B1')).toBeInTheDocument()
+  expect(screen.getByText('18-1 · 18-2')).toBeInTheDocument()
+  expect(api.post).not.toHaveBeenCalled()
+})
+
+it('uses an editor’s saved Continuity number instead of the competing AAF hint', async () => {
+  state.now = { ...made, status: 'ready', scenes: [pickup],
+    continuity: [{ start: 0, end: 10, number: '18X', by: { number: 'you' } }] }
+  await open()
+  expect(await screen.findByText('Continuity · 18X')).toBeInTheDocument()
+  expect(screen.queryByText(/AAF 18/)).toBeNull()
 })
