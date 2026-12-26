@@ -8,19 +8,22 @@ import WebKit
 
 struct Take { let name, src, opts: String; let rate: Double }
 let R: [(String, Double)] = [("24", 24), ("23976", 24000.0 / 1001), ("25", 25), ("2997", 30000.0 / 1001), ("5994", 60000.0 / 1001)]
-var plan: [Take] = [Take(name: "reference, uncompressed sound", src: "ref.mov", opts: "{own:1,until:10}", rate: 24)]
+func live(_ k: String, _ w: String) -> String { "aud/\(k)-\(w)/master.m3u8" }
+// 23.976, 29.97 and 59.94 slide against a 60 Hz screen, so a long take of one reads true; 24 and 25 are played three times.
+var plan: [Take] = [Take(name: "reference, uncompressed sound", src: "ref23976.mov", opts: "{own:1,until:22}", rate: 24000.0 / 1001)]
 for (k, r) in R { for w in ["now", "edit"] {
-  plan.append(Take(name: "\(k)-\(w) played", src: "aud/\(k)-\(w)/master.m3u8", opts: "{until:9}", rate: r))
-  plan.append(Take(name: "\(k)-\(w) 20 switches", src: "aud/\(k)-\(w)/master.m3u8", opts: "{mode:'next',n:20,gap:900,until:21}", rate: r)) } }
+  if k == "24" || k == "25" { for i in 1...3 { plan.append(Take(name: "\(k)-\(w) played \(i)", src: live(k, w), opts: "{until:7}", rate: r)) } }
+  else { plan.append(Take(name: "\(k)-\(w) played", src: live(k, w), opts: "{until:22}", rate: r)) }
+  plan.append(Take(name: "\(k)-\(w) 20 switches", src: live(k, w), opts: "{mode:'next',n:20,gap:900,until:21}", rate: r)) } }
+let F = 24000.0 / 1001
 for w in ["now", "edit"] {
-  plan.append(Take(name: "24-\(w) 20 switches at once", src: "aud/24-\(w)/master.m3u8", opts: "{mode:'current',n:20,gap:900,until:21}", rate: 24))
-  plan.append(Take(name: "24-\(w) adaptive switches", src: "aud/24-\(w)/master.m3u8", opts: "{mode:'load',n:15,gap:900,until:16}", rate: 24))
-  plan.append(Take(name: "24-\(w) sought", src: "aud/24-\(w)/master.m3u8", opts: "{mode:'seek',n:10,gap:2200,until:1}", rate: 24))
-  plan.append(Take(name: "24-\(w) looped", src: "aud/24-\(w)/master.m3u8", opts: "{mode:'loop',n:4,until:1}", rate: 24))
-  plan.append(Take(name: "24-\(w) WebKit's own player", src: "aud/24-\(w)/master.m3u8", opts: "{own:1,until:10}", rate: 24)) }
-plan.append(Take(name: "download now", src: "dl-now.mp4", opts: "{own:1,until:10}", rate: 24))
-plan.append(Take(name: "download fixed", src: "dl-fixed.mp4", opts: "{own:1,until:10}", rate: 24))
-if CommandLine.arguments.contains("--short") { plan = Array(plan.prefix(5)) }
+  plan.append(Take(name: "23976-\(w) 20 switches at once", src: live("23976", w), opts: "{mode:'current',n:20,gap:900,until:21}", rate: F))
+  plan.append(Take(name: "23976-\(w) adaptive switches", src: live("23976", w), opts: "{mode:'load',n:15,gap:900,until:20}", rate: F))
+  plan.append(Take(name: "23976-\(w) sought", src: live("23976", w), opts: "{mode:'seek',n:10,gap:2200,until:1}", rate: F))
+  plan.append(Take(name: "23976-\(w) looped", src: live("23976", w), opts: "{mode:'loop',n:5,until:1}", rate: F))
+  plan.append(Take(name: "23976-\(w) WebKit's own player", src: live("23976", w), opts: "{own:1,until:22}", rate: F)) }
+for i in 1...3 { for w in ["now", "fixed"] { plan.append(Take(name: "24 download \(w) \(i)", src: "dl-\(w).mp4", opts: "{own:1,until:7}", rate: 24)) } }
+if CommandLine.arguments.contains("--short") { plan = Array(plan.prefix(3)) }
 
 final class Lab: NSObject, NSApplicationDelegate, WKScriptMessageHandler, SCStreamOutput, SCStreamDelegate {
   var win: NSWindow!, web: WKWebView!, stream: SCStream!
@@ -93,11 +96,15 @@ final class Lab: NSObject, NSApplicationDelegate, WKScriptMessageHandler, SCStre
   }
   func tell(_ err: String) {
     let t = plan[at], step = Int(t.rate.rounded()) / 2, med = { (a: [Double]) -> Double in a.sorted()[a.count / 2] }
-    // When each click's own frame came up, against the click.
+    // The picture's clock round each click, from every frame that came up near it, against the click's own frame.
     var e: [(Double, Double)] = []
-    for c in clicks { var best: Double? = nil
-      for (w, n) in frames where n % step == 0 && n > 0 && abs(c - w) < 0.24 { if best == nil || abs(c - w) < abs(best!) { best = c - w } }
-      if let b = best { e.append((c, b * 1000)) } }
+    for c in clicks {
+      let near = frames.filter { abs($0.0 - c) < 0.9 && $0.1 > 0 }.map { ($0.0 - Double($0.1) / t.rate) }
+      guard near.count > 8 else { continue }
+      let m = med(near), same = near.filter { abs($0 - m) < 0.03 }  // (not the other side of a jump)
+      guard same.count > 8 else { continue }
+      let clock = same.reduce(0, +) / Double(same.count), at = (c - clock) * t.rate / Double(step), k = at.rounded()
+      if k >= 1 { e.append((c, (at - k) * Double(step) / t.rate * 1000)) } }
     let f = { (x: Double) in String(format: "%.1f", x) }
     guard e.count > 3 else { print("\(t.name): not measured (\(clicks.count) clicks, loudest \(loud), \(frames.count) pictures in \(shots) captures) \(err)"); return }
     let v = e.map { $0.1 }; let first = med(Array(v.prefix(5))), last = med(Array(v.suffix(5))), all = med(v)
