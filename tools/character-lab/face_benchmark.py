@@ -97,13 +97,19 @@ def evaluate(trace, lines, fixture):
     if fixture.MODES[0] == 'cuts':
         if best != total or total < 0.95*expected or extra or len(groups) != 3:
             raise AssertionError('lost or mixed identities across same-position cuts')
-    if fixture.MODES[0] == 'control':
-        if by_mode['occlusion']['correct'] <= 22 or by_mode['combined']['correct'] <= 6:
-            raise AssertionError('lost improvement over the previous occlusion benchmark')
-        if best <= 240 or predicted-same > 9 or mixed > 1 or same < 0.99*predicted:
-            raise AssertionError('stress grouping regression')
     for name, stats in by_mode.items():
         print(name,dict(stats))
+    if fixture.MODES[0] == 'control':
+        # Compare with the occlusion checkpoint. Fewer groups must not come
+        # from discarding difficult detections or conflating different actors.
+        if total < 325 or extra or by_mode['combined']['hits'] < 52:
+            raise AssertionError('stress detection regression')
+        if predicted != same or mixed:
+            raise AssertionError('stress identities merged')
+        if by_mode['occlusion']['correct'] < 49 or by_mode['combined']['correct'] <= 27:
+            raise AssertionError('occlusion or combined-stress grouping regression')
+        if best <= 300 or len(groups) >= 16 or same <= 16108:
+            raise AssertionError('stress fragmentation did not improve')
 
 
 def run(work, movie, fixture=baseline, scoring_runs=1):

@@ -179,6 +179,11 @@ final class Groups {
     private var tracks = [Track]()
     private var references = 0
 
+    // A detector may start a new ID just before a clearer view returns.
+    // Save only the IDs of unambiguous continuations, never extra face crops.
+    private var links = [Set<Int>]()
+    private var previousTime = -1.0
+
     // Revisit fragments only after seeing the whole cut. Never join two
     // identities observed together, even indirectly through a third group.
     func consolidate(_ hits: inout [Hit]) throws {
@@ -230,6 +235,23 @@ final class Groups {
                 conflicts[match.id].formUnion(conflicts[id])
             }
         }
+        // Reconcile only short, unattached tracks with one consistent neighbor.
+        // Freeze the first-pass mapping to avoid propagating weak links.
+        let stable = targets
+        for id in order where stable[id] == id && tracks[id].observations < 8 {
+            let neighbors = Set(links[id].map { stable[$0] })
+            guard neighbors.count == 1, let anchor = neighbors.first,
+                  !conflicts[anchor].contains(id) else { continue }
+            if tracks[anchor].observations < 8 {
+                // Two fragments must independently pick each other. Break ties
+                // by ID so this cannot form a cycle or a chain.
+                guard links[anchor] == [id],
+                      (tracks[anchor].observations, -anchor) > (tracks[id].observations, -id)
+                else { continue }
+            }
+            targets[id] = anchor
+            conflicts[anchor].formUnion(conflicts[id])
+        }
         for i in hits.indices {
             let h = hits[i]
             hits[i] = Hit(at:h.at,group:targets[h.group],mouth:h.mouth)
@@ -241,21 +263,32 @@ final class Groups {
     }
 
     func assign(_ samples: [Sample], at time: Double) throws -> [Int?] {
+        defer { previousTime = time }
         guard !samples.isEmpty else { return [] }
         for id in tracks.indices where time - tracks[id].time > 0.30 {
             tracks[id].recent = nil
         }
+        var neighbors = Array(repeating:[Int](),count:samples.count)
+        var successors = [Int:Int]()
         var edges = [(score:Float, index:Int, id:Int, distance:Float)]()
         for (index, sample) in samples.enumerated() {
             for (id, track) in tracks.enumerated() {
                 var distance = Float.infinity
+                let detachedFragment = track.observations < 8 && track.recent == nil
                 var support = 0
+                var closeView = false
                 for ref in track.refs {
                     var d: Float = 0
                     try sample.view.feature.computeDistance(&d, to:ref.feature)
-                    if support < 2 && d < 0.56 && track.observations >= 4 {
+                    let checkShort = detachedFragment && d < 0.36
+                    if checkShort || (support < 2 && d < 0.56 && track.observations >= 4) {
                         let residual = sample.view.residual(ref)
-                        if residual < 9 { support += 1 }
+                        if checkShort && residual < 6 { closeView = true }
+                        // Tolerate slightly larger tile differences only when
+                        // the whole crop agrees. Two separate views must vote.
+                        if track.observations >= 4 && (residual < 9 || (d < 0.45 && residual < 12)) {
+                            support += 1
+                        }
                     }
                     distance = min(distance,d)
                 }
@@ -267,10 +300,15 @@ final class Groups {
                     var step: Float = 0
                     try sample.view.feature.computeDistance(&step, to:recent)
                     score = min(score, step - 0.23 * Float(iou))
+                    if track.time == previousTime && time - previousTime < 0.20 &&
+                        step < 0.56 && iou > 0.50 {
+                        neighbors[index].append(id)
+                        successors[id,default:0] += 1
+                    }
                 }
                 // A new fragment has little support. Require stronger evidence
                 // to link it across a cut than to continue an established track.
-                let limit: Float = track.observations < 8 && track.recent == nil ? 0.27 : 0.40
+                let limit: Float = detachedFragment && !closeView ? 0.27 : 0.40
                 if score < limit { edges.append((score,index,id,distance)) }
             }
         }
@@ -302,8 +340,16 @@ final class Groups {
             }
             result[i] = tracks.count
             let sample = samples[i]
+            links.append([])
             tracks.append(Track(refs:[sample.view],box:sample.box,time:time,recent:sample.view.feature))
             references += 1
+        }
+        // A fork or crossing is ambiguous, even if assignment resolved it.
+        for (index, candidates) in neighbors.enumerated() {
+            guard candidates.count == 1, let old = candidates.first,
+                  successors[old] == 1, !used.contains(old), let new = result[index] else { continue }
+            links[old].insert(new)
+            links[new].insert(old)
         }
         return result
     }

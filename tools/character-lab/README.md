@@ -110,10 +110,34 @@ Each section has the same per-actor sample totals. Scores use one global assignm
 
 ### Partially visible faces
 
-For each aligned view, a 6 × 6 grid of average colors provides local comparisons. The scanner discards the 11 most different tiles and only gives a match extra weight if two separate reference views also pass a Vision similarity check. The grid remains in memory and is never exported. Short tracks require stronger evidence to resume after a gap or a cut.
+For each aligned view, a 6 × 6 grid of average colors provides local comparisons. The scanner discards the 11 most different tiles and only gives a match extra weight if two separate reference views also pass a Vision similarity check. The grid remains in memory and is never exported. After a gap or a cut, a short track can resume at the normal threshold only when the whole crop and visible tiles closely match the same reference. Otherwise the scanner requires a tighter whole-face match.
 
 After scanning, the helper checks smaller groups against larger ones. Two distinct views of a fragment must support a clear match. It rejects joins between groups seen together, including conflicts inherited from previous joins. Newly attached views cannot justify another join. This can leave fragments separate when evidence is scarce. A mistaken join can still occur between people who never appear together.
 
+### Short fragments
+
+The scanner also records possible continuations between consecutive samples less than 200 ms apart. A candidate needs similar appearance and bounding boxes with intersection over union above 0.5. It rejects competing matches in either direction and clears continuity at detected cuts. Only anonymous group IDs are retained for these links.
+
+After comparing reference views, a second pass considers remaining groups with fewer than eight observations. All their continuation links must agree on one target. Two short fragments must choose each other. The pass checks simultaneous appearances again and uses a fixed copy of the first-pass assignments so a chain of weak links cannot join identities. Missed edits, similar faces and heavy obstructions can still cause errors.
+
 ### Tracking regression checks
 
-Run the generated cast command with `--cuts` to exercise alternating centered close-ups followed by two-person position swaps. It requires three distinct identities, no mixed or split groups, at least 95% detection recall and no unmatched detections. The `--compare` stress check compares against the pre-occlusion scanner. It requires more than 22 correctly grouped hits under occlusion, more than 6 in combined stress and more than 240 overall. It rejects increases above nine false pairs or one mixed group and requires at least 99% pair precision. All cases reject assigning the same identity to two faces at the same instant. A false pair is two hits from different actors given the same group. A mixed group contains hits from more than one actor. These are regression thresholds for the synthetic clips, not accuracy estimates for other footage. Keep the fixture instrumentation disabled for normal use.
+Run the generated cast command with `--cuts` to exercise alternating centered close-ups followed by two-person position swaps. It requires three distinct identities, no mixed or split groups, at least 95% detection recall and no unmatched detections. The `--compare` check uses the local occlusion checkpoint `07b3c270` as its reference. It requires at least 325 stress detections, 52 combined-stress detections, no extras, no mixed groups and no false pairs. It must retain at least 49 correctly grouped occluded detections, improve on 27 correctly grouped combined-stress detections and 300 overall, recover more than 16,108 same-actor pairs and use fewer than 16 groups. All cases reject assigning the same identity to two faces at the same instant. A false pair is two hits from different actors given the same group. A mixed group contains hits from more than one actor. These are regression thresholds for the synthetic clips, not accuracy estimates for other footage. Keep the fixture instrumentation disabled for normal use.
+
+### Local comparison with the occlusion checkpoint
+
+These results use the 24-second synthetic fixtures on Apple silicon. Each median covers three normal launches and excludes compilation and rendering. The timing ranges overlap, so small differences may reflect run-to-run variation.
+
+| Measure | Checkpoint `07b3c270` | Short fragment reconciliation |
+|---|---:|---:|
+| Baseline correct / detected | 317/317 | 317/317 |
+| Stress correct / detected | 300/325 | 315/325 |
+| Combined section correct / detected | 27/52 | 42/52 |
+| Partial occlusion correct / detected | 49/49 | 49/49 |
+| Stress groups for three actors | 16 | 7 |
+| Correct same-actor pairs / possible | 16,108/18,631 | 17,548/18,631 |
+| False pairs and mixed groups | 0 and 0 | 0 and 0 |
+| Baseline median and peak RSS | 4.285 s, 66.5 MiB | 3.996 s, 68.9 MiB |
+| Stress median and peak RSS | 4.038 s, 71.9 MiB | 4.170 s, 72.1 MiB |
+
+Of 336 expected stress detections, both builds found 325 with no extras. All ten detections outside the three primary groups in the revised build came from one actor in the combined section. These clips were also used for tuning. The results cannot establish accuracy or rule out false merges on other material.
