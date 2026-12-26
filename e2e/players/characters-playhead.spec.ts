@@ -3,7 +3,11 @@ import { randomBytes, createCipheriv } from 'node:crypto'
 import { API, APP, A, P, review, makeWorld, serveApi } from './workspace-world'
 
 test.beforeEach(async ({page})=>{
-  page.setDefaultTimeout(12000)
+  page.setDefaultTimeout(6000)
+  page.on('console',m=>{if(m.type()==='error')console.log('UI ERR',m.text().slice(0,550))})
+  page.on('response',r=>{if(r.status()>=400)console.log('HTTP ERR',r.status(),r.url().slice(0,130))})
+  await page.addInitScript(()=>{const orig=console.error;console.error=(...args)=>{for(const a of args)if(a instanceof Error) console.log('caught stack',a.stack?.slice(0,750));orig(...args)}})
+  page.on('console',m=>{if(m.text().startsWith('caught stack'))console.log('UI TRACE',m.text().slice(0,750))})
 })
 test.afterEach(async ({page},info)=>{
   if(info.status!==info.expectedStatus)console.log('Generated test page:',page.url(),await page.locator('body').innerText({timeout:1000}).then(t=>t.slice(0,1200)).catch(()=>'unavailable'))
