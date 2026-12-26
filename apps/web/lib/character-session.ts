@@ -8,7 +8,17 @@ export type Lab = {job:Job; index:ReturnType<typeof indexReport>; labels:Labels;
 let current:Lab|null=null
 const listeners=new Set<()=>void>()
 function subscribe(fn:()=>void){listeners.add(fn);return ()=>{listeners.delete(fn)}}
+let unsubscribe: (() => void) | undefined
 export function replaceLab(next:Lab|null){
+  // Watch account changes for the lifetime of a decrypted report only.
+  if (next && !unsubscribe) {
+    unsubscribe = useAuthStore.subscribe((state, old) => {
+      if (state.user?.id !== old.user?.id) replaceLab(null)
+    })
+  } else if (!next) {
+    unsubscribe?.()
+    unsubscribe = undefined
+  }
   current=next
   for(const fn of listeners)fn()
 }
@@ -17,7 +27,6 @@ export function setLabScript(index:Lab['index'],script?:Map<string,string>){
 }
 if(typeof window!=='undefined'){
   window.addEventListener('pagehide',()=>replaceLab(null))
-  useAuthStore.subscribe((state,old)=>{if(state.user?.id!==old.user?.id) replaceLab(null)})
 }
 export function useLab(project:string,asset:string,version:string|null) {
   const lab=React.useSyncExternalStore(subscribe,()=>current,()=>null)
