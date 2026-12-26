@@ -8,7 +8,8 @@
  *
  *   ?rate=24|23976|25|2997|5994   &gang=0: independent
  *   &quick=1: a quickly cut scene (fixtures/cuts/quick.py)   &spares=<n>
- *   &keep=spares|all: players kept from one visit to the next
+ *   &keep=spares|earlier: players kept from one visit to the next; &carried=1:
+ *   the later cut's too, as the workspace does itself (#405)
  *   &tiny=1: shots of one to eight frames (fixtures/cuts/tiny.py)
  *
  * The cuts start at different timecodes. `window.__twin` is the player's
@@ -50,7 +51,7 @@ export default function TwinHarness() {
 }
 
 function Harness() {
-  const [cfg, setCfg] = React.useState<{ rate: string; clip: keyof typeof CLIPS; spares?: number; keep?: Keep } | null>(null)
+  const [cfg, setCfg] = React.useState<{ rate: string; clip: keyof typeof CLIPS; spares?: number; keep?: Keep; carried?: boolean } | null>(null)
   const [gang, setGang] = React.useState(true)
   const [shown, setShown] = React.useState(true)
   const twin = React.useRef<TwinHandle>(null)
@@ -58,7 +59,7 @@ function Harness() {
     const t = setTimeout(() => {
       const q = new URLSearchParams(window.location.search)
       setGang(q.get('gang') !== '0')
-      setCfg({ rate: q.get('rate') ?? '24', clip: q.get('quick') === '1' ? 'quick' : q.get('tiny') === '1' ? 'tiny' : 'first', spares: q.get('spares') === null ? undefined : Number(q.get('spares')), keep: (q.get('keep') as Keep) ?? undefined })
+      setCfg({ rate: q.get('rate') ?? '24', clip: q.get('quick') === '1' ? 'quick' : q.get('tiny') === '1' ? 'tiny' : 'first', spares: q.get('spares') === null ? undefined : Number(q.get('spares')), keep: (q.get('keep') as Keep) ?? undefined, carried: q.get('carried') === '1' })
     }, 0)
     const w = window as unknown as { __twin?: () => TwinHandle | null; __twinGang?: (on: boolean) => void; __twinShown?: (on: boolean) => void; __twinClip?: (clip: keyof typeof CLIPS) => void; __twinPool?: () => unknown }
     w.__twin = () => twin.current
@@ -80,7 +81,7 @@ function Harness() {
   if (!sides || !cfg || !shown) return null
   return (
     <div className="p-4">
-      <TwinPlayer ref={twin} from={sides.old} to={sides.new} gang={gang ? NO_MAP : null} links={gang ? CLIPS[cfg.clip].links : undefined} spares={cfg.spares} keep={cfg.keep} />
+      <TwinPlayer ref={twin} from={sides.old} to={sides.new} gang={gang ? NO_MAP : null} links={gang ? CLIPS[cfg.clip].links : undefined} spares={cfg.spares} keep={cfg.keep} carried={cfg.carried} />
     </div>
   )
 }
