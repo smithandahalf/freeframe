@@ -202,6 +202,7 @@ def render_review_copy(self, job_id: str, version_id: str, options: dict) -> Non
     from ..models.asset import Asset, AssetVersion, MediaFile
     from ..models.comment import Comment
     from ..models.user import User
+    from ..schemas.comment import usable_timecode
     from ..services.s3_service import get_s3_client, list_keys, delete_object
     from packages.transcoder.ffmpeg_transcoder import get_cpu_budget, thread_plan
 
@@ -240,9 +241,11 @@ def render_review_copy(self, job_id: str, version_id: str, options: dict) -> Non
                 u.id: u.name for u in db.query(User).filter(User.id.in_(author_ids)).all()
             } if author_ids else {}
             for c in rows:
+                if usable_timecode(c.timecode_start) is None:
+                    continue  # stored before times were checked
                 who = names.get(getattr(c, "author_id", None)) or getattr(getattr(c, "guest_author", None), "name", None) or ""
                 text = f"{who}: {c.body}" if who and options.get("note_authors", True) else (c.body or "")
-                notes.append((float(c.timecode_start), getattr(c, "timecode_end", None), _wrap(text)))
+                notes.append((float(c.timecode_start), usable_timecode(getattr(c, "timecode_end", None)), _wrap(text)))
 
         start_tc = None
         if options.get("timecode"):
