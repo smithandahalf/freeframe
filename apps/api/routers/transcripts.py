@@ -53,6 +53,7 @@ def _body(transcript: Transcript | None) -> dict:
                 "updated_at": None}
     return {
         **base,
+        "speaker_review_guard": True,
         "status": transcript.status.value,
         "segments": transcript.segments or [],
         "language": transcript.language,
@@ -243,6 +244,8 @@ class SegmentUpdate(BaseModel):
     # The number of lines the client was looking at. A mismatch means someone
     # else deleted lines meanwhile, so the index may name another line.
     expect_count: int | None = None
+    # Character Lab only. Older manual editing clients retain their existing behavior.
+    suggestion_revision: str | None = Field(default=None, max_length=64)
 
 
 class SegmentsBulk(BaseModel):
@@ -301,6 +304,17 @@ def update_segment(
     transcript, segments = _editable(db, asset_id, version_id, current_user, body.expect_count)
     if not 0 <= index < len(segments):
         raise HTTPException(status_code=404, detail="No such line")
+    if body.suggestion_revision is not None:
+        # Refresh under a row lock. A second editor may have confirmed or
+        # cleared a line after the browser read it but before this PATCH.
+        db.refresh(transcript, with_for_update=True)
+        if (transcript.status.value != "ready" or not transcript.updated_at
+                or transcript.updated_at.isoformat() != body.suggestion_revision
+                or len(transcript.segments or []) != body.expect_count):
+            raise HTTPException(status_code=409, detail="Transcript changed. Review the suggestion again.")
+        segments = [dict(s) for s in transcript.segments]
+        if segments[index].get("speaker_manual") or segments[index].get("speaker_confidence") == 1:
+            raise HTTPException(status_code=409, detail="This speaker was confirmed or cleared by an editor.")
     sent = body.model_fields_set
     if "text" in sent:
         text = " ".join((body.text or "").split())

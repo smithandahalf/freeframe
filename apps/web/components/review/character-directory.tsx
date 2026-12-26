@@ -18,6 +18,7 @@ type Props = {
   scenes:SheetRow[]
   lab:Lab|null
   active:number
+  canSave:boolean
   busy:boolean
   groups:()=>void
   save:(i:number,name:string)=>Promise<void>
@@ -25,7 +26,7 @@ type Props = {
 }
 function label(p:Profile) { return p.name || 'Unassigned' }
 
-export function CharacterDirectory({tc,segments,scenes,lab,active,busy,groups,save,audition}:Props) {
+export function CharacterDirectory({tc,segments,scenes,lab,active,busy,canSave,groups,save,audition}:Props) {
   const profiles = React.useMemo(()=>directory(segments,scenes,lab?.index.appearances??[],lab?.labels??{}),[segments,scenes,lab])
   const [chosen,choose] = React.useState<string|null>(null)
   const [tab,setTab] = React.useState<Tab>('dialogue')
@@ -52,6 +53,7 @@ export function CharacterDirectory({tc,segments,scenes,lab,active,busy,groups,sa
   const current = active>=0 ? segments[active]?.speaker?.trim() || '' : null
   const here = profiles.find(p=>p.name===current)
   return <>
+    {!canSave&&<p>Read only · Speaker saves require an updated server.</p>}
     <div className="flex flex-wrap items-center gap-1">
       {selected ? <>
         <button className={button} onClick={()=>{reset();choose(null)}}>← Cast</button>
@@ -97,11 +99,11 @@ export function CharacterDirectory({tc,segments,scenes,lab,active,busy,groups,sa
             </button>
             {i!==undefined&&line&&<>
               <button className={button} title="Play just this line" onClick={()=>audition(r.start,r.end)}>▶ Play</button>
-              {line.speaker_confidence!==1&&<button className={button} disabled={busy}
+              {canSave&&!line.speaker_manual&&line.speaker_confidence!==1&&<button className={button} disabled={busy}
                 onClick={()=>{edit(i);setDraft(line.speaker??'')}}>Assign</button>}
             </>}
           </div>
-          {i!==undefined&&editing===i&&line?.speaker_confidence!==1&&<div className="mt-2 flex items-center gap-1">
+          {i!==undefined&&canSave&&editing===i&&!line?.speaker_manual&&line?.speaker_confidence!==1&&<div className="mt-2 flex items-center gap-1">
             <input className={field} list={names} aria-label="Correct speaker" autoComplete="off" maxLength={80} value={draft} onChange={e=>setDraft(e.target.value)}/>
             <button className={button+' text-accent'} disabled={busy||!draft.trim()||draft.trim()===line?.speaker}
               onClick={()=>void save(i,draft.trim())}>Save</button>

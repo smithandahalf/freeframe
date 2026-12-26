@@ -63,9 +63,17 @@ export function indexReport(r:Report) {
         delta:(m?.delta??0)+(m && adjacent?Math.min(.35,Math.abs(m.mouth-f.mouth)):0)})
     }
     const moving=Array.from(motion).filter(([,m])=>m.n>=3 && m.delta/m.n>.055).map(([id])=>'F'+id)
-    return {start,end,moving,voices:new Set<string>()}
+    return {start,end,moving,voices:new Set<string>(),concurrent:false}
   })
   const order=[...lines].sort((a,b)=>a.start-b.start)
+  // Even a single diarized cluster can cover two simultaneous lines.
+  // Detect meaningful overlap without treating a J/L picture cut as dialogue.
+  let longest:typeof lines[number]|undefined
+  for(const line of order){
+    if(line.end-line.start<.15)continue
+    if(longest && longest.end-line.start>=.15)line.concurrent=longest.concurrent=true
+    if(!longest || line.end>longest.end)longest=line
+  }
   let vi=0,live:Voice[]=[]
   for(const line of order){
     live=live.filter(v=>v.end>line.start)
@@ -81,16 +89,66 @@ export function indexReport(r:Report) {
 }
 
 export type Evidence = ReturnType<typeof indexReport>['lines'][number]
-export function suggest(s:TranscriptSegment,e:Evidence,labels:Labels) {
-  if(s.speaker && s.speaker_confidence===1) return {name:'',why:'Confirmed'}
+type Confidence = 'high'|'medium'|'low'|'review'|'confirmed'|'none'
+type Proposal = {name:string; why:string; confidence:Confidence; review:boolean; evidence:string[]}
+
+const normalize = (s:string) => s.normalize('NFKC').trim().toLowerCase().replace(/\s+/g,' ')
+const dialogue = (text:string) => normalize(text).replace(/[^\p{L}\p{N}]+/gu,' ').trim()
+
+// Match independently supplied screenplay dialogue in memory. Repeated or
+// short cues cannot safely disambiguate a speaker in a recut.
+export function screenplayIndex(doc:unknown) {
+  const matches = new Map<string,string>()
+  const rows = Array.isArray(doc) ? doc : (doc as {elements?:unknown} | null)?.elements
+  if(!Array.isArray(rows) || !rows.length || rows.length>100000)throw Error('Invalid dialogue file')
+  let cue='', omitted=false
+  for(const row of rows) {
+    if(!row || typeof row.text!=='string')throw Error('Invalid dialogue entry')
+    if(row.type==='scene'){omitted=Boolean(row.omitted); cue=''; continue}
+    if(omitted)continue
+    if(row.type==='character'){cue=row.text.replace(/\s*\([^)]*\)\s*$/,'').trim(); continue}
+    if(row.type==='parenthetical')continue
+    if(row.type && row.type!=='dialogue'){cue=''; continue}
+    const speaker=typeof row.speaker==='string' ? row.speaker.trim() : cue
+    const key=dialogue(row.text)
+    if(!speaker || speaker.length>80 || key.split(' ').length<4)continue
+    matches.set(key,matches.has(key)?'':speaker)
+  }
+  if(!matches.size)throw Error('No usable dialogue')
+  return matches
+}
+
+export function confirmed(s:TranscriptSegment) {
+  return s.speaker_manual===true || s.speaker_confidence===1
+}
+
+export function suggest(s:TranscriptSegment,e:Evidence,labels:Labels,script?:Map<string,string>):Proposal {
   const voices=[...e.voices]
-  if(voices.length>1 || e.moving.length>1)return {name:'',why:'Overlap · review'}
-  const voice=labels[voices[0]]?.trim(), face=labels[e.moving[0]]?.trim()
-  if(voice && face && voice!==face)return {name:'',why:'Voice and picture disagree'}
-  const name=voice || face || ''
-  if(!name)return {name:'',why:'Unassigned'}
-  if(s.speaker && s.speaker!==name)return {name,why:'Check existing speaker'}
-  return {name,why:voice && face?'Voice + mouth motion':voice?'Voice only':'Mouth motion only'}
+  const voice=voices.length===1 ? labels[voices[0]]?.trim() : ''
+  const face=e.moving.length===1 ? labels[e.moving[0]]?.trim() : ''
+  const existing=s.speaker?.trim()
+  const match=script?.get(dialogue(s.text))
+  const evidence:string[]=[]
+  for(const id of voices)evidence.push('Voice '+id+' · '+(labels[id]?.trim()||'unlabeled'))
+  for(const id of e.moving)evidence.push('Mouth motion '+id+' · '+(labels[id]?.trim()||'unlabeled'))
+  if(existing)evidence.push('Transcript · '+existing)
+  if(match)evidence.push('Script · '+match)
+  if(match==='')evidence.push('Repeated script dialogue')
+  const overlap=voices.length>1 || e.moving.length>1 || e.concurrent
+  const conflict=new Set([voice,face,existing,match].filter((x):x is string=>Boolean(x)).map(normalize)).size>1
+  const review=Boolean(overlap || conflict)
+  if(confirmed(s))return {name:'',why:'Confirmed',confidence:'confirmed',review,evidence}
+  if(review)return {name:'',why:overlap?'Overlap · review':'Conflicting speakers · review',confidence:'review',review,evidence}
+
+  // Voice is sufficient off screen. A silent visible face is never a candidate.
+  // A screenplay match and existing attribution may have the same origin.
+  const name=voice || face || match || ''
+  if(!name)return {name:'',why:'Unassigned',confidence:'none',review:false,evidence}
+  const context=Boolean(match || existing)
+  const confidence:Confidence=voice ? (face || context ? 'high':'medium') : face && context ? 'medium':'low'
+  const why=voice ? (face?'Voice + mouth motion':context?'Voice + dialogue':'Voice only')
+    : face ? (context?'Mouth motion + dialogue':'Mouth motion only') : 'Script only'
+  return {name,why,confidence,review:confidence==='low',evidence}
 }
 
 // Vote using existing speaker assignments across several different lines.
@@ -99,7 +157,7 @@ export function hints(segments:TranscriptSegment[], lines:Evidence[]) {
   const votes=new Map<string, Map<string,number>>()
   lines.forEach((l,i)=>{
     const s=segments[i]
-    if(!s?.speaker || (s.speaker_confidence??0)<.75 || l.voices.size>1 || l.moving.length>1)return
+    if(l.concurrent || !s?.speaker || (s.speaker_confidence??0)<.75 || l.voices.size>1 || l.moving.length>1)return
     for(const id of [...l.voices,...l.moving]){
       const v=votes.get(id)??new Map<string,number>()
       v.set(s.speaker,(v.get(s.speaker)??0)+1)

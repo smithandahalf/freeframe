@@ -27,7 +27,7 @@ export function directory(lines:TranscriptSegment[], scenes:Scene[], appearances
   lines.forEach((s,line) => {
     person(s.speaker || '').dialogue.push({
       start:s.start, end:s.end, text:s.text, line,
-      evidence: !s.speaker ? 'Unassigned' : s.speaker_confidence === 1 ? 'Confirmed' : 'Transcript',
+      evidence: s.speaker_manual ? (s.speaker?'Confirmed':'Cleared by editor') : !s.speaker ? 'Unassigned' : s.speaker_confidence === 1 ? 'Confirmed' : 'Transcript',
     })
   })
   for (const a of appearances) {
