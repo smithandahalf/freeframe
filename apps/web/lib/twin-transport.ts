@@ -289,7 +289,9 @@ export function makeTransport(host: TwinHost) {
     still: (up) => (up ? host.cover(other(lead)) : host.uncover(other(lead))),
     told: (x) => host.told?.(x),
   })
-  const turns = () => ganged && mapped && !!host.decks && relay.can()
+  /** Taking turns was more than this machine can do: not again, on this page. */
+  let plain = false
+  const turns = () => ganged && mapped && !plain && !!host.decks && relay.can()
   /** The turns end: the cut's own player comes under what's on screen, to
    *  where it goes, and then it's the one shown. */
   let kept = false
@@ -690,6 +692,13 @@ export function makeTransport(host: TwinHost) {
     // Its end, or something else stopped it (another player, the browser).
     if (L.video.paused || L.video.ended) return pause()
     const { rate } = solo[lead]
+    if (relay.on() && relay.tired()) {
+      host.told?.('more players than can be kept in step: the plain way from here')
+      plain = true
+      endTurns()
+      join(lead, rate, solo[lead].shuttled)
+      return
+    }
     if (relay.on()) {
       if (loading(lead, L.video, at) || (!adopted && relay.late(at) > JOIN_MS && matchAt(lead, now(L)).runs)) return hang(L, F, at)
       relay.tick(at, dt, F && early(F) ? beat * rate * F.fps : 0)

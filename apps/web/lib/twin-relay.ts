@@ -97,6 +97,11 @@ const ASTRAY_MS = 150
  *  shown exactly, by the pane's own player.) */
 const fewest = (fps: number) => 1.2 + 0.07 * fps
 const SHUN_MS = 3000
+/** On a machine that can't keep so many players in step, their pictures are out
+ *  by more than a frame much of the time: seen over this long, ms, and by this
+ *  share of it, taking turns is given up for the plain way, which is exact. */
+const TIRED_MS = 2000
+const TIRED = 0.3
 const STEADY_MS = 140
 /** Its clock can take longer to come back to the truth: a start on the beat is
  *  a whole number of beats out, or none, and until it reads so it isn't there
@@ -104,9 +109,12 @@ const STEADY_MS = 140
 const SETTLED_MS = 1500
 const ON_BEAT = 0.04
 /** Out by less than this, s, a player is brought in by its speed where that
- *  costs nothing (not in Safari's engine, which freezes at every change). */
+ *  costs nothing (not in Safari's engine, which freezes at every change, but
+ *  for one without sound). */
 const TRIM = 0.12
 const BY = 0.25
+/** ...and one that is hidden, and without sound, by less than this, frames. */
+const FINE = 0.4
 
 export function makeRelay(env: RelayEnv) {
   let decks: Deck[] = []
@@ -121,7 +129,7 @@ export function makeRelay(env: RelayEnv) {
   let quick = 0.012
   let picture = PICTURE
   /** What a change of speed and back costs, s. */
-  let turn = 0.04
+  const turn = { heard: 0.04, free: 0 }
   /** A leader's time on the beat, s. */
   let onBeat: number | null = null
   /** Starts foreseen exactly, in a row. */
@@ -137,6 +145,8 @@ export function makeRelay(env: RelayEnv) {
   let wantedSince = 0
   /** Players whose pictures went astray, and when, ms: others first. */
   let shunned: number[] = []
+  let out = 0
+  let watched = 0
   /** One waits, put for a start from here, s; and nothing has been shown yet. */
   let cued: number | null = null
   let blank = false
@@ -345,12 +355,17 @@ export function makeRelay(env: RelayEnv) {
       }
     } else if (isFree(i) && !d.trims) quick = Math.min(0.1, Math.max(0, quick - 0.4 * early))
     else if (!d.trims) start = Math.min(0.6, Math.max(-0.1, start - 0.7 * early))
-    if (d.trims) turn = Math.min(0.15, Math.max(0, turn - 0.7 * early))
+    const kind = isFree(i) && env.beat() ? 'free' : 'heard'
+    if (d.trims) turn[kind] = Math.min(0.25, Math.max(0, turn[kind] - 0.7 * early))
     d.ok = Math.abs(off) < near
-    if (!d.ok && !env.beat() && Math.abs(early) < TRIM && d.trims < 3 && (still || i !== front)) {
+    // One without sound that's a part of a frame out is brought in while it's
+    // hidden and there's time: it would stay out for the whole of its stretch.
+    const finer = isFree(i) && d.ok && Math.abs(off) > FINE && d.trims < 2 && (d.on.a - fL) / (L.fps * rate) > Math.abs(early) / BY + 0.2
+    if ((finer || (!d.ok && (!env.beat() || isFree(i)))) && Math.abs(early) < TRIM && d.trims < 3 && (still || i !== front)) {
+      d.ok = false
       d.known = false
       d.trims++
-      d.trim = at + (Math.max(0.01, Math.abs(early) - Math.sign(early) * turn) / BY) * 1000
+      d.trim = at + (Math.max(0.01, Math.abs(early) - Math.sign(early) * turn[kind]) / BY) * 1000
       v.playbackRate = ((rate * L.fps) / env.fps()) * (1 - Math.sign(early) * BY)
       return
     }
@@ -508,6 +523,11 @@ export function makeRelay(env: RelayEnv) {
           }
         }
       }
+      if (f && !still && f.step === 'run' && f.on && f.on.b > fL && f.on.a < fL && Number.isFinite(f.drawn) && Number.isFinite(ofLead)) {
+        const by = Math.abs(f.drawn - f.on.f - (ofLead - f.on.a))
+        out += Math.min(1, (dt * 1000) / TIRED_MS) * ((by > 1 ? 1 : 0) - out)
+        watched += dt * 1000
+      }
       // On screen, but its pictures have stopped, or gone astray: the last
       // one stays, as a still, and another player is found.
       if (f && vf && !still && f.step === 'run' && f.on && f.on.b > fL && Number.isFinite(f.drawn) && !agrees(f, f.on)) {
@@ -518,6 +538,9 @@ export function makeRelay(env: RelayEnv) {
           cover()
           wantedSince = f.astray
           shunned[front] = at
+          // (Time and again, it's the machine.)
+          out += TIRED * (1 - out)
+          watched += TIRED_MS / 3
           drop(front)
         }
       } else if (f) f.astray = 0
@@ -584,6 +607,8 @@ export function makeRelay(env: RelayEnv) {
      *  and whether that's for want of film. */
     late: (at: number) => (wantedSince && !videos().every(ready2) ? at - wantedSince : 0),
     covered: () => still || front !== 0,
+    /** Too many players for this machine to keep in step. */
+    tired: () => watched > TIRED_MS && out > TIRED,
     /** The frame on the still, or -1: by what the player said it drew, as
      *  Chrome's can be a frame or two ahead of its clock. */
     up: () => (still ? (stalled ? Math.max(up, decks[front]?.drawn ?? -1) : up) : -1),
