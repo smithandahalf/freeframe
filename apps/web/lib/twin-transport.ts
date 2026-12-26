@@ -205,6 +205,9 @@ export function makeTransport(host: TwinHost) {
   const following: Record<Which, number> = { old: 0, new: 0 }
   /** To be drawn afresh, even if its clock is there already. */
   const sure: Record<Which, boolean> = { old: false, new: false }
+  /** Going round a loop: each has a still of the last pair up, until both have
+   *  their picture from the start of it. */
+  let round = false
   /** A still has been taken and not put up yet. */
   let grabbed = false
   /** When a still was last taken in passing, ms. */
@@ -357,6 +360,7 @@ export function makeTransport(host: TwinHost) {
 
   const halt = () => {
     phase = 'still'
+    round = false
     adopted = false
     left = 0
     resting = null
@@ -484,7 +488,11 @@ export function makeTransport(host: TwinHost) {
       Object.assign(failed, missing)
       return
     }
-    if (covered[other(lead)] && ++landed <= DRAWN) return
+    if ((covered.old || covered.new) && ++landed <= DRAWN) return
+    // Both at once, and before anything takes a still of what's there now.
+    if (covered[lead]) uncover(lead)
+    if (round) uncover(other(lead))
+    round = false
     const { rate } = solo[lead]
     phase = 'run'
     trim = 0
@@ -895,7 +903,10 @@ export function makeTransport(host: TwinHost) {
         if (++resting.n >= REST) restNow()
       } else {
         const there = pump()
-        for (const w of ['old', 'new'] as const) if (there && covered[w] && ++landed > DRAWN) uncover(w)
+        if (there && (covered.old || covered.new) && ++landed > DRAWN) {
+          uncover('old')
+          uncover('new')
+        }
       }
     } else {
       if (resting && ++resting.n >= REST) restNow()
@@ -1165,6 +1176,11 @@ export function makeTransport(host: TwinHost) {
       const { rate, shuttled } = solo[lead]
       halt()
       active = w
+      // Each shows its picture from there as soon as it has it, one before the
+      // other: the last pair stays up until both do.
+      cover('old')
+      cover('new')
+      round = true
       together(w, clamp(c, t))
       begin(rate, shuttled)
       tell()

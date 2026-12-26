@@ -740,6 +740,60 @@ describe("Safari's engine: what a leader is timed by belongs to that leader, the
     }
   })
 
+  for (const trims of [true, false]) {
+    for (const slow of ['old', 'new'] as const) {
+      it(`going round a loop, never one cut's start with the other's end (${slow} slower${trims ? '' : ", Safari's engine"})`, () => {
+        const w = world([same(0, 1440, 0)], { trims })
+        w.film.old.hop = slow === 'old' ? 400 : 60
+        w.film.new.hop = slow === 'new' ? 400 : 60
+        // What's on screen: a player's last picture stays until its seek lands.
+        const drawn: Record<Which, number> = { old: 0, new: 0 }
+        const seen = () => {
+          for (const x of ['old', 'new'] as const) if (!w.film[x].seeking) drawn[x] = w.frame(x)
+          return { old: w.covered.old ?? drawn.old, new: w.covered.new ?? drawn.new }
+        }
+        w.t.put({ new: at(20) }, 'new')
+        w.watch(1500)
+        w.t.play()
+        w.watch(2500)
+        for (let turn = 0; turn < 3; turn++) {
+          const end = seen()
+          expect(end.new > 55).toBe(true)
+          const middle = (20 + end.new) / 2
+          w.t.again('new', at(20))
+          const pairs: string[] = []
+          for (let ms = 0; ms < 1000; ms += 16) {
+            vi.advanceTimersByTime(16)
+            const s = seen()
+            // Each on its own side of the turn.
+            if (s.new < middle !== s.old < middle) pairs.push(`${s.old}/${s.new} after ${ms} ms`)
+          }
+          expect(pairs).toEqual([])
+          expect(w.covered.new).toBe(null)
+          w.watch(3000)
+        }
+      })
+    }
+  }
+
+  it('paused as it goes round a loop: both change at once', () => {
+    const w = world([same(0, 1440, 0)])
+    w.film.old.hop = 400
+    w.t.put({ new: at(20) }, 'new')
+    w.watch(1500)
+    w.t.play()
+    w.watch(2500)
+    w.t.again('new', at(20))
+    vi.advanceTimersByTime(32)
+    w.t.pause()
+    for (let ms = 0; ms < 1500; ms += 16) {
+      vi.advanceTimersByTime(16)
+      expect(w.covered.old === null).toBe(w.covered.new === null)
+    }
+    expect([w.covered.old, w.covered.new]).toEqual([null, null])
+    expect(w.frame('new')).toBe(20)
+  })
+
   it('looped back, and played again from further back: joined at once', () => {
     const w = safari(IDENTICAL)
     w.t.scrub('new', at(900))
