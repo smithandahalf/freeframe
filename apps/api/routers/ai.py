@@ -3,6 +3,8 @@
 GET  /ai/status
 POST /assets/{asset_id}/versions/{version_id}/transcript/smart-cleanup   start
 GET  /assets/{asset_id}/versions/{version_id}/transcript/smart-cleanup   progress / result
+POST /assets/{asset_id}/versions/{version_id}/transcript/script-map   start, or go on with one that stopped
+GET  /assets/{asset_id}/versions/{version_id}/transcript/script-map   progress / result
 """
 import uuid
 from typing import Literal
@@ -104,9 +106,36 @@ def cleanup_state(
     return smart_cleanup.read_state(version.id) or {"status": "none", "progress": 0, "suggestions": []}
 
 
+#: More than anyone needs; every one is read in full.
+MAX_MAP_SCRIPTS = 6
+
+
 class ScriptMapRequest(BaseModel):
     script_asset_ids: list[uuid.UUID] = []
+    #: What each of them is, in the same order; one is the original. Left out
+    #: (an older page), it's worked out.
     roles: list[Literal["original", "additional", "pickups", "reshoots", "revision"]] = []
+    #: Ask about every scene again, not only those without an answer.
+    fresh: bool = False
+
+
+def _map_scripts(db: Session, asset: Asset, ids: list[uuid.UUID]) -> list[dict]:
+    """The scripts with every scene in full: dialogue late in a long scene is
+    as good a sign as any."""
+    from ..services.project_scripts import load_script
+    scripts = []
+    for sid in ids:
+        name, pages = load_script(db, asset.project_id, sid, _script_pages)
+        scenes = parse_scenes(pages, max_chars=100_000)
+        if not scenes:
+            raise HTTPException(status_code=422, detail=f"No scene headings (INT./EXT.) found in {name}")
+        scripts.append({"id": str(sid), "name": name, "scenes": scenes})
+    return scripts
+
+
+def _transcript_scripts(transcript) -> list[uuid.UUID]:
+    return [uuid.UUID(str(x)) for x in (transcript.script_asset_ids or [])] or (
+        [transcript.script_asset_id] if transcript.script_asset_id else [])
 
 
 @router.post("/assets/{asset_id}/versions/{version_id}/transcript/script-map", status_code=202)
@@ -118,7 +147,8 @@ def start_script_map(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Where each scene of the chosen scripts is in this cut (fork)."""
+    """Where each scene of the chosen scripts is in this cut (fork). Goes on
+    with a map that stopped; a finished one is given as it is, unless `fresh`."""
     if not ai.enabled():
         raise HTTPException(status_code=503, detail="AI isn't set up on this server yet.")
     asset, version = _asset_and_version(db, asset_id, version_id)
@@ -127,28 +157,39 @@ def start_script_map(
     current = script_map.read_state(version.id)
     if current and current.get("status") == "running":
         return current
-    ids = list(body.script_asset_ids) or [uuid.UUID(str(x)) for x in (transcript.script_asset_ids or [])] or (
-        [transcript.script_asset_id] if transcript.script_asset_id else [])
+    ids = list(body.script_asset_ids) or _transcript_scripts(transcript)
     if not ids:
         raise HTTPException(status_code=422, detail="Pick the scripts to map")
-    if len(ids) > 6 or len(set(ids)) != len(ids):
-        raise HTTPException(status_code=422, detail="Choose up to six distinct scripts.")
-    roles = body.roles or ["original"] + ["additional"] * (len(ids) - 1)
-    if len(roles) != len(ids) or roles[0] != "original" or "original" in roles[1:]:
-        raise HTTPException(status_code=422, detail="Choose one original screenplay first.")
-    scripts = []
-    for sid, role in zip(ids, roles):
-        from ..services.project_scripts import load_script
-        name, pages = load_script(db, asset.project_id, sid, _script_pages)
-        scenes = parse_scenes(pages)
-        if not scenes:
-            raise HTTPException(status_code=422, detail=f"No scene headings (INT./EXT.) found in {name}")
-        scripts.append({"name": name, "scenes": scenes, "id": str(sid), "role": role})
+    if len(ids) > MAX_MAP_SCRIPTS or len(set(ids)) != len(ids):
+        raise HTTPException(status_code=422, detail=f"Choose up to {MAX_MAP_SCRIPTS} distinct scripts.")
+    if body.roles and (len(body.roles) != len(ids) or body.roles.count("original") != 1):
+        raise HTTPException(status_code=422, detail="Choose one original screenplay.")
     segments = [dict(s) for s in (transcript.segments or [])]
-    state = {"status": "running", "scenes": [], "error": None, "scripts": [s["name"] for s in scripts]}
-    state.update(script_ids=list(map(str, ids)), roles=roles, total=sum(len(sc["scenes"]) for sc in scripts))
-    script_map.write_state(version.id, state)
-    background.add_task(script_map.run, version.id, scripts, segments, current)
+    if not segments:
+        raise HTTPException(status_code=409, detail="This transcript has no lines")
+    scripts = _map_scripts(db, asset, ids)
+    roles = body.roles or script_map.suggest_roles(scripts)
+    scripts = script_map.arrange([{**sc, "role": role} for sc, role in zip(scripts, roles)])
+
+    # One job at a time on a version, whichever server process was asked.
+    token = script_map.claim(version.id)
+    if token is None:
+        return script_map.read_state(version.id) or {"status": "running", "scenes": []}
+    try:
+        earlier = script_map.read_state(version.id, script_map.fingerprint_of(scripts, segments))
+        done = script_map.complete(earlier) and not body.fresh
+        if done:
+            state = {**earlier, "status": "ready", "error": None, "step": None}
+        else:
+            state = script_map.start_state(scripts, segments, earlier, fresh=body.fresh)
+        script_map.write_state(version.id, state)
+    except Exception:
+        script_map.release(version.id, token)
+        raise
+    if done:
+        script_map.release(version.id, token)
+    else:
+        background.add_task(script_map.run, version.id, scripts, segments, state, token)
     return state
 
 

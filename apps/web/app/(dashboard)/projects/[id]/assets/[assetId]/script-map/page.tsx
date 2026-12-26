@@ -17,7 +17,7 @@ import { Button } from '@/components/ui/button'
 import { useAiStatus } from '@/components/review/smart-cleanup'
 import { cn, formatTimecode } from '@/lib/utils'
 
-import { scriptSelection, type MapState, type SceneRow } from '@/lib/script-map'
+import { roleFromName, scriptSelection, stepText, type MapState, type SceneRow } from '@/lib/script-map'
 
 const STATUS: Record<SceneRow['status'], { label: string; className: string }> = {
   in_cut: { label: 'In the cut', className: 'bg-emerald-500/15 text-emerald-300' },
@@ -51,16 +51,23 @@ export default function ScriptMapPage({ params }: { params: Promise<{ id: string
   const [selected, setSelected] = React.useState('')
   const [changes, setChanges] = React.useState<Record<string, string>>({})
   const saved = data?.script_ids?.length === scriptIds.length && scriptIds.every(id => data?.script_ids?.includes(id))
-  const original = scriptIds.includes(selected) ? selected : (saved && data?.script_ids?.[0]) || scriptIds[0]
+  const name = (id: string) => documents?.find(d => d.id === id)?.name ?? written?.find(d => d.id === id)?.title
+    ?? data?.scripts?.[data?.script_ids?.indexOf(id) ?? -1] ?? id
+  // As it was last mapped, else as the names suggest: a script called Pickups isn't the original.
+  const original = scriptIds.includes(selected) ? selected
+    : (saved && data?.script_ids?.[0]) || scriptIds.find(id => !roleFromName(name(id))) || scriptIds[0]
   const roles: Record<string, string> = {}
+  for (const id of scriptIds) {
+    const said = roleFromName(name(id))
+    if (said) roles[id] = said
+  }
   for (const [i, id] of (data?.script_ids ?? []).entries()) {
     if (saved && i && data?.roles?.[i]) roles[id] = data.roles[i]
   }
   const selection = scriptSelection(scriptIds, original, { ...roles, ...changes })
-  const name = (id: string) => documents?.find(d => d.id === id)?.name ?? written?.find(d => d.id === id)?.title
-    ?? data?.scripts?.[data?.script_ids?.indexOf(id) ?? -1] ?? id
-  const canResume = saved && !!data?.completed && data.completed < (data.total ?? 0)
-    && selection.script_asset_ids.every((id, i) => data.script_ids?.[i] === id && data.roles?.[i] === selection.roles[i])
+  const same = saved && selection.script_asset_ids.every((id, i) => data?.script_ids?.[i] === id && data?.roles?.[i] === selection.roles[i])
+  const canResume = same && !!data?.completed && data.completed < (data.total ?? 0)
+  const again = same && data?.status === 'ready' && !canResume
   const [starting, setStarting] = React.useState(false)
   const busy = starting || data?.status === 'running'
 
@@ -69,7 +76,7 @@ export default function ScriptMapPage({ params }: { params: Promise<{ id: string
     setStarting(true)
     setError(null)
     try {
-      await mutate(await api.post<MapState>(key, selection), { revalidate: false })
+      await mutate(await api.post<MapState>(key, again ? { ...selection, fresh: true } : selection), { revalidate: false })
     } catch (err) {
       setError(err instanceof ApiError ? err.detail : 'Could not start the script map.')
     } finally {
@@ -96,7 +103,7 @@ export default function ScriptMapPage({ params }: { params: Promise<{ id: string
           {ai?.enabled && (
             <Button size="sm" onClick={run} disabled={busy || !scriptIds.length || scriptIds.length > 6}>
               {data?.status === 'running' ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Sparkles className="mr-1.5 h-3.5 w-3.5" />}
-              {data?.status === 'running' ? 'Mapping…' : canResume ? 'Resume mapping' : data?.status === 'ready' ? 'Map again' : 'Map scenes'}
+              {data?.status === 'running' ? 'Mapping…' : canResume ? 'Resume mapping' : again ? 'Map again' : 'Map scenes'}
             </Button>
           )}
         </div>
@@ -135,10 +142,19 @@ export default function ScriptMapPage({ params }: { params: Promise<{ id: string
           <p className="mt-4 text-sm text-text-tertiary">AI isn&apos;t set up on this server yet (ANTHROPIC_API_KEY).</p>
         )}
         {(error || data?.error) && <p className="mt-3 text-sm text-status-error">{error || data?.error}</p>}
+        {data?.status === 'failed' && !!data.completed && (
+          <p className="mt-1 text-sm text-text-tertiary">{data.completed} of {data.total} scenes are saved. Resume to do only the rest.</p>
+        )}
         {data?.status === 'running' && (
-          <p className="mt-6 text-sm text-text-tertiary">
+          <div className="mt-6 text-sm text-text-tertiary" role="status">
             Mapping scenes… {data.total ? `${data.completed ?? 0} of ${data.total} answered` : ''}
-          </p>
+            {data.step ? `, ${stepText(data.step)}` : ''}
+            {!!data.total && (
+              <div className="mt-2 h-1 max-w-md overflow-hidden rounded-full bg-bg-tertiary">
+                <div className="h-full rounded-full bg-accent transition-[width]" style={{ width: `${(100 * (data.completed ?? 0)) / data.total}%` }} />
+              </div>
+            )}
+          </div>
         )}
         {scenes.length > 0 && (
           <>

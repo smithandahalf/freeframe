@@ -26,6 +26,24 @@ export interface MapState {
   script_ids?: string[]
   scripts?: string[]
   error?: string | null
+  /** What a running map is asking about now. */
+  step?: { first: string; last: string; count: number; again: boolean; waiting: boolean } | null
+}
+
+/** What a script's name says it is, for the user to confirm or change. */
+export function roleFromName(name: string): 'pickups' | 'reshoots' | null {
+  const n = name.replace(/[_\-.]+/g, ' ')
+  if (/\bpick ?ups\b|\bpick ?up (scenes?|pages?|shots?|\d)/i.test(n)) return 'pickups'
+  if (/\bre ?shoots?\b|\badditional (scenes|photography)\b|\badd'?l\b|\badded scenes\b/i.test(n)) return 'reshoots'
+  return null
+}
+
+/** "A41 to A80", and why it's taking a while if it is. */
+export function stepText(step: MapState['step']): string {
+  if (!step) return ''
+  if (step.waiting) return 'Claude is busy, trying again shortly'
+  const which = step.count === 1 ? step.first : `${step.first} to ${step.last}`
+  return step.again ? `asking again for ${step.count === 1 ? step.first : `${step.count} scenes`}` : `reading ${which}`
 }
 
 // Only use placed scenes. Script cast lists are not evidence of appearances in this edit.
