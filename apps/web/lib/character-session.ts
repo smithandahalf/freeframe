@@ -3,8 +3,8 @@ import * as React from 'react'
 import { useAuthStore } from '@/stores/auth-store'
 import type { Job, Labels, indexReport } from './character-lab'
 
-// Keep at most one cut in this tab. Do not persist names or observations.
-export type Lab = {job:Job; index:ReturnType<typeof indexReport>; labels:Labels; audio:boolean; script?:Map<string,string>}
+// The decrypted view is transient. Durable reports live in the per-account cut archive.
+export type Lab = {archive?:{key:CryptoKey;savedAt:number};job:Job; index:ReturnType<typeof indexReport>; labels:Labels; audio:boolean; script?:Map<string,string>}
 let current:Lab|null=null
 const listeners=new Set<()=>void>()
 function subscribe(fn:()=>void){listeners.add(fn);return ()=>{listeners.delete(fn)}}

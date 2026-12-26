@@ -95,3 +95,20 @@ it('takes a completed scan directly to its groups',async()=>{
   expect(screen.getByText('Groups')).toHaveAttribute('aria-pressed','true')
   expect(screen.queryByText('Analyze this cut')).toBeNull()
 })
+
+it('shows measured progress and detaches on unmount without canceling the Studio task',async()=>{
+  let detached=false
+  storage.mockResolvedValueOnce({key:{extractable:false},channel:'test'})
+  analyze.mockImplementation(async(_job,_revision,_connection,signal,update)=>{
+    update({started:Date.now(),message:'Analyzing faces',percent:37})
+    await new Promise<void>(resolve=>signal.addEventListener('abort',()=>{detached=true;resolve()}))
+    throw Error('detached')
+  })
+  const panel=open()
+  fireEvent.click(await screen.findByText('Analyze this cut'))
+  expect(await screen.findByRole('progressbar',{name:'Analyzing faces'})).toHaveAttribute('value','37')
+  fireEvent.click(screen.getByText('Dialogue'))
+  expect(screen.getByRole('progressbar')).toHaveAttribute('value','37')
+  panel.unmount()
+  expect(detached).toBe(true)
+})

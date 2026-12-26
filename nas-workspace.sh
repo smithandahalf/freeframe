@@ -39,6 +39,8 @@ if owned; then "${DOCKER[@]}" rm -f "$NAME"; fi
   --network "$NET" \
   --label freeframe.workspace-preview=yes \
   -e NEXT_PUBLIC_BASE_PATH=/workspace-preview \
+  -e FF_STUDIO_SPOOL=/app/studio-spool \
+  -v freeframe-workspace-studio:/app/studio-spool \
   -e API_INTERNAL_URL=http://api:8000 \
   --cap-drop ALL --security-opt no-new-privileges:true \
   --restart unless-stopped \

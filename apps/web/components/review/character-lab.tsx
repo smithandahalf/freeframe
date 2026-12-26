@@ -12,7 +12,8 @@ import { LiveWords, ReadingTimer } from './live-screenplay'
 import { StudioReview } from './studio-review'
 import useSWR from 'swr'
 import { studioPairing, type StudioConnection } from '@/lib/studio-pairing'
-import { analyze, pair } from '@/lib/character-scan'
+import { archiveReport, cutKey, forgetReport, forgetScan, pendingScan, rememberScan, restoreReport, saveNames, type Ticket } from '@/lib/character-archive'
+import { analyze, cancelScan, pair, type Progress } from '@/lib/character-scan'
 import { api } from '@/lib/api'
 import { useReviewStore } from '@/stores/review-store'
 import { useAuthStore } from '@/stores/auth-store'
@@ -37,6 +38,22 @@ function exportJob(job:Job) {
   a.href=url
   a.click()
   window.setTimeout(()=>URL.revokeObjectURL(url),30000)
+}
+
+function ScanProgress({progress}:{progress:Progress}){
+  const [now,setNow]=React.useState(()=>Date.now())
+  React.useEffect(()=>{
+    const timer=setInterval(()=>setNow(Date.now()),1000)
+    return ()=>clearInterval(timer)
+  },[])
+  const seconds=Math.max(0,Math.floor((now-progress.started)/1000))
+  return <div className="min-w-0 flex-1 space-y-1">
+    <div className="flex justify-between gap-2">
+      <span role="status">{progress.message}{progress.percent!=null?' · '+progress.percent+'%':''}</span>
+      <span className="tabular-nums">{Math.floor(seconds/60)}:{String(seconds%60).padStart(2,'0')}</span>
+    </div>
+    <progress className="block h-1.5 w-full accent-accent" aria-label={progress.message} max={100} value={progress.percent}/>
+  </div>
 }
 
 function groupTitle(id:string){
@@ -175,37 +192,108 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
       setError('Disconnected for now. Could not clear stored pairing. Check website storage.')
     }finally{setBusy(false)}
   }
-  const [progress,setProgress]=React.useState('')
+  const archiveId=user?cutKey(user,job):''
+  const [loaded,setLoaded]=React.useState('')
+  const [ticket,setTicket]=React.useState<Ticket>()
+  const [progress,setProgress]=React.useState<Progress>()
+  const [retry,setRetry]=React.useState(false)
+  const [writing,setWriting]=React.useState(false)
+  const lastWrite=React.useRef(0)
+  React.useEffect(()=>{
+    if(!archiveId || typeof indexedDB==='undefined')return
+    let active=true
+    const cut={project,asset,version}
+    Promise.all([pendingScan(archiveId),restoreReport(archiveId,cut)]).then(([pending,entry])=>{
+      if(!active)return
+      setRetry(false)
+      setTicket(pending)
+      if(entry){
+        const {key,savedAt,report,labels}=entry
+        replaceLab({archive:{key,savedAt},job:report.job,index:indexReport(report),audio:report.voiceEnabled,labels})
+      }
+    }).catch(()=>{if(active)setError('Could not open saved results on this device.')})
+      .finally(()=>{if(active)setLoaded(archiveId)})
+    return ()=>{active=false}
+  },[archiveId,project,asset,version])
+  const restoring=typeof indexedDB!=='undefined' && loaded!==archiveId
+  function nameGroup(id:string,name:string){
+    if(!lab)return
+    const labels={...lab.labels,[id]:name}
+    replaceLab({...lab,labels})
+    if(lab.archive){
+      const serial=++lastWrite.current
+      setWriting(true)
+      void saveNames(archiveId,lab.archive.key,labels).catch(()=>setError('Could not save group names on this device.'))
+        .finally(()=>{if(lastWrite.current===serial)setWriting(false)})
+    }
+  }
+  async function removeReport(){
+    if(!window.confirm('Delete this cut’s saved analysis and group names from this device? Saved transcript edits will remain.'))return
+    try{
+      await forgetReport(archiveId)
+      replaceLab(null);setGroup('');setOffset(0);setAdvanced(null);setMode('Characters');setFilter('');setMessage('');setError('')
+    }catch{setError('Could not delete the saved analysis.')}
+  }
   const connectionCode=React.useRef<HTMLInputElement>(null)
   const scan=React.useRef<AbortController|null>(null)
   React.useEffect(()=>()=>{
     scan.current?.abort()
-  },[user,project,asset,version,revision])
-  async function start(){
+  },[user,project,asset,version])
+  async function cancel(){
+    if(!ticket)return
+    try{
+      await cancelScan(ticket)
+      scan.current?.abort()
+      await forgetScan(archiveId)
+      setTicket(undefined);setMessage('Analysis canceled.');setError('')
+    }catch{setError('Could not cancel. Check the connection and try again.')}
+  }
+  async function start(resume?:Ticket){
     if(!user || busy || scan.current)return
     const controller=new AbortController()
     scan.current=controller
-    setBusy(true);setError('');setMessage('')
+    setBusy(true);setRetry(false);setError('');setMessage('')
     try {
       const connection=paired ?? await pair(connectionCode.current?.value.trim() || '')
       if(controller.signal.aborted)return
+      let archive:Awaited<ReturnType<typeof archiveReport>>|undefined
       const report=await analyze(job,revision,connection,controller.signal,setProgress,()=>{
         if(paired || controller.signal.aborted || useAuthStore.getState().user?.id!==user)return
         setStudio({user,connection,temporary:!remember || studio?.temporary})
         if(remember)void studioPairing(user,connection).catch(()=>{
           setStudio(current=>current?.connection===connection ? {...current,temporary:true} : current)
         })
+      },{
+        resume,
+        accepted:async handle=>{
+          try{await rememberScan(archiveId,handle)}
+          catch{throw Error('Could not save this scan on the device. Check available storage and whether the cut is already being analyzed.')}
+          if(!controller.signal.aborted)setTicket(handle)
+        },
+        expired:async()=>{await forgetScan(archiveId);setTicket(undefined)},
+        finished:async result=>{
+          try{archive=await archiveReport(archiveId,result)}
+          catch{throw Error('Could not save results on this device. Free some space and choose Resume analysis to retrieve them.')}
+          setTicket(undefined)
+        }
       })
       if(controller.signal.aborted || useAuthStore.getState().user?.id!==user)return
-      replaceLab({job,index:indexReport(report),labels:{},audio:report.voiceEnabled})
-      setGroup('');setOffset(0);setFilter('');setMode('Groups')
-      setMessage('Analysis complete. Review the groups below. No speakers were changed.')
+      replaceLab({job,archive,index:indexReport(report),labels:{},audio:report.voiceEnabled})
+      setMode(previous=>previous==='Characters'||previous==='Groups'?'Groups':previous)
+      setMessage('Analysis complete. Review the results in Groups. No speakers were changed.')
     }catch(e){
-      if(!controller.signal.aborted)setError(e instanceof Error?e.message:'Unable to analyze this cut.')
+      if(!controller.signal.aborted){
+        setRetry(true)
+        setError(e instanceof Error?e.message:'Unable to analyze this cut.')
+      }
     }finally{
-      setProgress('');setBusy(false);scan.current=null
+      setProgress(undefined);setBusy(false);scan.current=null
     }
   }
+  const reconnect=React.useEffectEvent((handle:Ticket)=>{void start(handle)})
+  React.useEffect(()=>{
+    if(!restoring && !retry && ticket && paired?.channel===ticket.channel && !scan.current)reconnect(ticket)
+  },[restoring,ticket,paired,retry])
   async function open(){
     const f=file.current?.files?.[0], code=password.current?.value
     if(!f||!code){setError('Choose a report and enter its unlock code.');return}
@@ -214,7 +302,9 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
     try{
       const report=await unlock(f,code,job)
       if(ticket!==pending.current || useAuthStore.getState().user?.id!==user)return
-      replaceLab({job,index:indexReport(report),labels:{},audio:report.voiceEnabled})
+      const archive=await archiveReport(archiveId,report)
+      if(ticket!==pending.current || useAuthStore.getState().user?.id!==user)return
+      replaceLab({job,archive,index:indexReport(report),labels:{},audio:report.voiceEnabled})
       setGroup('');setOffset(0);setFilter('');setAdvanced(null);setMode('Groups')
     }catch(e){setError(e instanceof Error?e.message:'Unable to open report.')}
     finally{if(password.current)password.current.value='';setBusy(false)}
@@ -264,7 +354,7 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
         <Menu.Portal>
           <Menu.Content align="end" sideOffset={6} collisionPadding={8} className={menuContentClass}>
             <Menu.Item className={menuItemClass} onSelect={()=>{setError('');setAdvanced('references')}}>Match saved references</Menu.Item>
-            {!saved && <Menu.Item className={menuItemClass} onSelect={()=>{setError('');setAdvanced('manual')}}>Manual scan and import</Menu.Item>}
+            {!saved && !ticket && !restoring && <Menu.Item className={menuItemClass} onSelect={()=>{setError('');setAdvanced('manual')}}>Manual scan and import</Menu.Item>}
             {lab && <Menu.Item className={menuItemClass} onSelect={()=>{
               if(lab.script)setLabScript(lab.index)
               else dialogueFile.current?.click()
@@ -272,9 +362,7 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
             {saved && <>
               <Menu.Separator className="my-1 border-t border-border"/>
               {paired && <Menu.Item className={menuItemClass} onSelect={()=>void disconnect()}>Disconnect Mac Studio</Menu.Item>}
-              <Menu.Item className={menuItemClass} onSelect={()=>{
-                replaceLab(null);setGroup('');setOffset(0);setAdvanced(null);setMode('Characters');setFilter('');setMessage('')
-              }}>Forget report</Menu.Item>
+              <Menu.Item className={menuItemClass} disabled={writing} onSelect={()=>void removeReport()}>Delete saved analysis</Menu.Item>
             </>}
           </Menu.Content>
         </Menu.Portal>
@@ -286,18 +374,22 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
     {useMap && scenes.length > 0 && <p>Scene headings from Script Map · AI estimates</p>}
     {error&&<p role="alert" className="text-red-400">{error}</p>}
     {message&&<p role="status">{message}</p>}
-    {saved&&!lab&&<p>The transcript changed. Forget this report and scan again.</p>}
-    {process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview' && !saved && !advanced && (mode==='Characters'||progress) &&
+    {saved?.archive&&lab&&mode!=='Screenplay'&&<p className="text-text-tertiary">{writing?'Saving names…':'Saved on this device · '+new Date(saved.archive.savedAt).toLocaleString()}</p>}
+    {saved&&!lab&&<p>The transcript changed. Delete the saved analysis in Advanced before scanning again.</p>}
+    {process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview' && !saved && !advanced && (mode==='Characters'||progress||ticket) &&
       <div className="flex flex-wrap items-center gap-2 rounded border border-border p-2">
-        {studio?.user!==user?<span role="status">Checking Mac Studio pairing…</span>:progress?<><span role="status">{progress}</span><button className={control} onClick={()=>scan.current?.abort()}>Cancel</button></>:<>
-          <p className="w-full">Mac Studio will analyze this cut. Keep Character Lab open until the groups are ready.</p>
+        {studio?.user!==user||restoring?<span role="status">Checking saved analysis…</span>:progress?<><ScanProgress progress={progress}/>
+          {ticket&&<button className={control} onClick={()=>void cancel()}>Cancel</button>}
+          {ticket&&<span className="w-full">Runs in the background. Return to this cut to see results.</span>}</>:<>
+          <p className="w-full">{ticket?'Reconnect to the Mac running this analysis.':'Mac Studio runs in the background. Results are saved for this cut on this device.'}</p>
           {studio?.temporary && <p role="status">This pairing lasts only while Character Lab is open.</p>}
           {!paired&&!studio?.temporary&&<label className="flex items-center gap-2"><input type="checkbox" checked={remember}
             onChange={e=>setRemember(e.target.checked)}/>Remember Mac Studio on this device</label>}
           {!paired&&<input className={field+' flex-1'} type="password" autoComplete="off" ref={connectionCode}
             aria-label="Mac Studio connection code" placeholder="Paste code from Mac Studio helper"/>}
           <button className={control+' bg-accent-muted text-text-primary'} disabled={busy||!revision||!user}
-            onClick={()=>void start()}>Analyze this cut</button>
+            onClick={()=>void start(ticket)}>{ticket?'Resume analysis':'Analyze this cut'}</button>
+          {ticket&&<button className={control} disabled={busy} onClick={()=>void cancel()}>Cancel</button>}
           {paired&&<button className={control} disabled={busy} onClick={()=>void disconnect()}>Disconnect</button>}
         </>}
       </div>}
@@ -313,7 +405,7 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
       <input ref={file} type="file" accept=".ffcast" aria-label="Encrypted character report" />
       <input className={field} ref={password} type="password" autoComplete="off" aria-label="Report unlock code" placeholder="Report key" />
       <button className={control} disabled={busy} onClick={()=>void open()}>Open report</button>
-      <p>The report stays in this tab until you reload, forget it or open a new report. Only speakers you explicitly save change the project.</p>
+      <p>The report and group names are saved on this device for this cut. Only speakers you explicitly save change the project.</p>
     </div>:mode==='Characters'?<CharacterDirectory tc={tc} segments={segments} scenes={scenes} lab={lab} active={active}
       busy={busy} correct={editLine} save={save} canSave={canSave} audition={audition}
       groups={()=>{setMode('Groups');setGroup('');setOffset(0);setFilter('')}} />:mode==='Screenplay'?<>
@@ -355,7 +447,7 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
       </div>
     </>:mode==='Groups'&&!lab?<div className="mx-auto flex max-w-sm flex-col items-center gap-3 p-6 text-center">
       <strong className="text-sm text-text-primary">Face and voice groups</strong>
-      <p>{progress?'Your groups will appear here when analysis finishes.':saved?'Forget the outdated report in Advanced before analyzing again.':'Analyze the cut in Characters to review and name matching faces and voices here.'}</p>
+      <p>{progress?'Your groups will appear here when analysis finishes.':saved?'Delete the outdated analysis in Advanced before analyzing again.':'Analyze the cut in Characters to review and name matching faces and voices here.'}</p>
       {!progress&&<button className={control} onClick={()=>setMode('Characters')}>Go to Characters</button>}
     </div>:<>
       <div className="flex flex-wrap items-center gap-2">
@@ -373,8 +465,8 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
           <div key={id} className="flex flex-wrap items-center gap-2 border-b border-border py-2">
             <button className={control} onClick={()=>{setGroup(id);setOffset(0);seek(samples[0].start,true)}}>{groupTitle(id)} · {samples.length} ↗</button>
             <input className={field+' flex-1'} list={inputId} maxLength={80} aria-label={'Name '+groupTitle(id)} placeholder={guesses[id]?'Suggested · '+guesses[id]:'Character name'}
-              value={lab.labels[id]??''} onChange={e=>replaceLab({...lab,labels:{...lab.labels,[id]:e.target.value}})} />
-            {guesses[id]&&!lab.labels[id]&&<button className={control} onClick={()=>replaceLab({...lab,labels:{...lab.labels,[id]:guesses[id]}})}>Use {guesses[id]}</button>}
+              value={lab.labels[id]??''} onChange={e=>nameGroup(id,e.target.value)} />
+            {guesses[id]&&!lab.labels[id]&&<button className={control} onClick={()=>nameGroup(id,guesses[id])}>Use {guesses[id]}</button>}
           </div>)}
         {group&&turns.slice(offset,offset+40).map((a,i)=><button key={i} className="block w-full rounded p-2 text-left hover:bg-bg-hover"
           onClick={()=>seek(a.start,true)} onDoubleClick={()=>seek(a.start,false,true)}>{groupTitle(a.id)} · {tc(a.start)} – {tc(a.end)}</button>)}

@@ -44,6 +44,8 @@ COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 COPY docker-entrypoint.sh /usr/local/bin/ff-web-entrypoint
 RUN chmod 0755 /usr/local/bin/ff-web-entrypoint
 
+RUN mkdir -p /app/studio-spool && chown nextjs:nodejs /app/studio-spool && chmod 700 /app/studio-spool
+
 USER nextjs
 
 EXPOSE 3000

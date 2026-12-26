@@ -104,3 +104,21 @@ it('keeps media authorization on the fixed internal API and refuses unsafe downl
   expect(response.headers.get('cache-control')).toContain('no-store')
   expect(await response.json()).toEqual({url:'https://storage.invalid/video'})
 })
+
+it('detaches on navigation and reconnects without another download or cancel',async()=>{
+  vi.stubEnv('NEXT_PUBLIC_BASE_PATH','/workspace-preview')
+  const connection=await pair(Buffer.alloc(32,9).toString('base64'))
+  const resume={id:'a'.repeat(64),channel:connection.channel,started:1}
+  const controller=new AbortController()
+  const fetcher=vi.fn(async()=>{
+    controller.abort()
+    return new Response('analyzing',{status:202})
+  })
+  vi.stubGlobal('fetch',fetcher)
+  await expect(analyze({project:'p',asset:'a',version:'v',spans:[]},'1',connection,controller.signal,vi.fn(),
+    undefined,{resume,accepted:vi.fn(),finished:vi.fn(),expired:vi.fn()})).rejects.toMatchObject({name:'AbortError'})
+  expect(fetcher).toHaveBeenCalledTimes(1)
+  expect(fetcher).toHaveBeenCalledWith(expect.any(String),expect.objectContaining({headers:expect.objectContaining({
+    'x-action':'poll','x-scan':resume.id
+  })}))
+})
