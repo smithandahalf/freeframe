@@ -1,5 +1,5 @@
 /**
- * Players taking turns (fork, being tried in the preview only): the cut that
+ * Players taking turns (fork): the cut that
  * follows in Picture changes has a few players of its own film. Each is given
  * the next stretch that goes with the leader, is running on it, hidden and
  * silent, before the edit comes, and is shown as the edit does. The leader is

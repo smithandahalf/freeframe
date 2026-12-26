@@ -92,6 +92,8 @@ function Lab() {
   const [clip, setClip] = React.useState<Clip>('first')
   const [there, setThere] = React.useState(true)
   const [spares, setSpares] = React.useState(3)
+  /** Addresses never seen before, for a cold cache (lab/cold). */
+  const [cold, setCold] = React.useState('')
   const [script, setScript] = React.useState(SCRIPTS.starts)
   const [state, setState] = React.useState('ready')
   const [log, setLog] = React.useState<string[]>([])
@@ -101,10 +103,10 @@ function Lab() {
   const sides = React.useMemo(() => {
     const side = (cut: 'old' | 'new'): TwinSide => ({
       assetId: '', versionId: null, label: cut === 'old' ? 'Earlier cut' : 'Later cut', fps: RATES[rate],
-      startFrame: cut === 'old' ? OLD : NEW, frameOffset: 0, src: withBasePath(`/lab/cuts/${CLIPS[clip].at}${cut}${rate}/cut.m3u8`),
+      startFrame: cut === 'old' ? OLD : NEW, frameOffset: 0, src: withBasePath(`/lab/${cold ? `cold/${cold}` : 'cuts'}/${CLIPS[clip].at}${cut}${rate}/cut.m3u8`),
     })
     return { old: side('old'), new: side('new') }
-  }, [rate, clip])
+  }, [rate, clip, cold])
   const say = (line: string) => {
     kept.current.push(line)
     setLog((l) => [...l, line])
@@ -448,42 +450,58 @@ function Lab() {
 
   /** What it costs: the film fetched, and frames dropped, while the Mac's own
    *  Activity Monitor is read for the rest. */
-  const cost = async () => {
+  const cost = async (fresh = false) => {
+    const id = fresh ? `${Date.now().toString(36)}-${spares}` : ''
+    const told = async () => {
+      if (!id) return ''
+      const c = await (await fetch(withBasePath(`/lab/cold/${id}/count`), { cache: 'no-store' })).json()
+      return `the server sent ${c.asked} pieces, ${c.pieces} different, ${(c.bytes / 1e6).toFixed(0)} MB, ${c.playlists} playlists`
+    }
+    const kind = fresh ? 'cold' : 'cost'
     Object.assign(window, { __ffTrims: undefined, __ffTold: [], __ffWithout: [] })
     setGang(true)
     setThere(false)
-    setState(`cost: ${spares} further, nothing open`)
+    setCold(id)
+    setState(`${kind}: ${spares} further, nothing open`)
     await wait(4000)
     performance.setResourceTimingBufferSize(20000)
     performance.clearResourceTimings()
     setThere(true)
     const all = () => [...document.querySelectorAll<HTMLVideoElement>('main video')]
     for (let k = 0; k < 200 && !(all().length === 2 + spares && all().every((v) => v.readyState >= 3)); k++) await wait(50)
-    setState(`cost: ${spares} further, open and still`)
+    setState(`${kind}: ${spares} further, open and still`)
     await wait(12000)
     const got = () => {
-      const e = (performance.getEntriesByType('resource') as PerformanceResourceTiming[]).filter((x) => /\/cuts\/h.*\.(m4s|mp4)/.test(x.name))
+      const e = (performance.getEntriesByType('resource') as PerformanceResourceTiming[]).filter((x) => /\/(cuts|cold\/[^/]+)\/h.*\.(m4s|mp4)/.test(x.name))
       const mb = (n: number) => (n / 1e6).toFixed(1)
       const once = new Map(e.map((x) => [x.name, x.encodedBodySize]))
       const net = e.filter((x) => x.transferSize > x.encodedBodySize && x.encodedBodySize > 0)
       return `${e.length} asked for, ${once.size} different (${mb([...once.values()].reduce((a, b) => a + b, 0))} MB); ${net.length} came over the network (${mb(net.reduce((a, x) => a + x.transferSize, 0))} MB), the rest from what's kept`
     }
-    const opened = got()
+    const opened = fresh ? await told() : got()
+    const passes: string[] = []
     const q0 = films().map((v) => v.getVideoPlaybackQuality?.())
     const end = CLIPS.hd.cut.new.length - 6
     for (let k = 0; k < 2; k++) {
       await goTo('new', 0)
       await wait(500)
-      setState(`cost: ${spares} further, playing ${k + 1}`)
+      setState(`${kind}: ${spares} further, playing ${k + 1}`)
       const t0 = performance.now()
       key(' ')
       while (performance.now() < t0 + (end / fps) * 1000 + 6000 && films()[1].currentTime * fps < end) await wait(50)
       if (twin.current?.isPlaying()) key(' ')
       await settled()
+      if (fresh) passes.push(`after playing ${k + 1}: ${await told()}`)
     }
     const q1 = films().map((v) => v.getVideoPlaybackQuality?.())
     const held = all().map((v) => (v.buffered.length ? v.buffered.end(v.buffered.length - 1) - v.buffered.start(0) : 0).toFixed(0))
-    say(`cost, ${spares} further: opened: ${opened}; after playing twice: ${got()}; leader dropped ${q0[1] && q1[1] ? q1[1].droppedVideoFrames - q0[1].droppedVideoFrames : '?'} of ${q0[1] && q1[1] ? q1[1].totalVideoFrames - q0[1].totalVideoFrames : '?'}; film held by each player, s: ${held.join(', ')}`)
+    say(`${kind}, ${spares} further: opened: ${opened}; ${fresh ? passes.join('; ') : `after playing twice: ${got()}`}; leader dropped ${q0[1] && q1[1] ? q1[1].droppedVideoFrames - q0[1].droppedVideoFrames : '?'} of ${q0[1] && q1[1] ? q1[1].totalVideoFrames - q0[1].totalVideoFrames : '?'}; film held by each player, s: ${held.join(', ')}`)
+    if (fresh) {
+      setThere(false)
+      await wait(300)
+      setCold('')
+      setThere(true)
+    }
   }
   /** Stopped on every frame of the short shots; and the scene played. */
   const shorts = async () => {
@@ -556,7 +574,7 @@ function Lab() {
     if (!job || running.current === job) return
     // "24 passing": the Gang test; "holds 24 quick 2 #1": that, by itself.
     const parts = job.split(' ')
-    const runs = { holds, cost, short: shorts, leave: leaving }[parts[0]]
+    const runs = { holds, cost: () => cost(), cold: () => cost(true), short: shorts, leave: leaving }[parts[0]]
     const hold = !!runs
     const [r, ...without] = hold ? parts.slice(1) : parts
     const film: Clip = hold ? (parts[2] as Clip) : 'first'
@@ -608,6 +626,7 @@ function Lab() {
         <button type="button" className={button} onClick={() => setQueue(['24', '23976', '5994'].map((r) => `short ${r} tiny 3`))}>Short shots</button>
         <button type="button" className={button} onClick={() => setQueue(['cost 24 hd 0', 'cost 24 hd 3', 'leave 24 hd 3'])}>Cost</button>
         <button type="button" className={button} onClick={() => setQueue(['leave 24 hd 0', 'leave 24 hd 3', 'leave 24 hd 0 #2', 'leave 24 hd 3 #2'])}>Leaving</button>
+        <button type="button" className={button} onClick={() => setQueue(['cold 24 hd 0', 'cold 24 hd 3', 'cold 24 hd 3 #2', 'cold 24 hd 0 #2'])}>Cold</button>
         <button type="button" className={button} onClick={() => setClip((c) => (c === 'quick' ? 'first' : 'quick'))}>Cuts: {clip}</button>
         <button type="button" className={button} onClick={() => setSpares((n) => (n + 1) % 5)}>Further players: {spares}</button>
         <button type="button" className={button} onClick={() => void ganged(true)}>Gang test, by speed</button>

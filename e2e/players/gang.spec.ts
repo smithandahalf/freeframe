@@ -387,6 +387,29 @@ const pictures = (shots: Shot[]) => shots.flatMap(([first, n]) => run(first, n))
 const Q = { old: pictures(quick.old as Shot[]), new: pictures(quick.new as Shot[]) }
 const QLINKS = linksFor(quick.old as Shot[], quick.new as Shot[])
 
+/** Seen moving, and going with nothing about where the leader is. Where the page
+ *  itself had stood still for more than 80 ms just before, nothing on it could
+ *  act: a picture may be out by as long as it stood (as in `judge`), and it's
+ *  told. `slow`: Chrome on a virtual Mac without a graphics card, whose page
+ *  stands for 0.1 to 0.2 s all the time. */
+function astray(got: { at: number; lead: number; other: number; live: boolean }[], links: ReturnType<typeof linksFor>, fps: number, slow: boolean) {
+  const stood = Math.max(...got.slice(1).map((g, i) => g.at - got[i].at))
+  const goes = (g: { lead: number; other: number }, by: number, past: number) =>
+    links.some((l) => g.lead >= l[0] - by && g.lead < l[1] + by && Math.abs(g.other - (g.lead - l[0] + l[2])) <= by && g.other >= l[2] - past && g.other < l[3] + past)
+  const by = Math.max(2, Math.round(fps / 12))
+  const wrong: string[] = []
+  const during: string[] = []
+  got.forEach((g, k) => {
+    if (!g.live || g.lead < 0 || goes(g, by, 0)) return
+    const gap = Math.max(0, ...got.slice(Math.max(1, k - 2), k + 1).map((x, y) => x.at - got[Math.max(1, k - 2) + y - 1].at))
+    const more = Math.ceil(((slow ? stood : gap > 80 ? gap : 0) * fps) / 1000)
+    const what = `${g.lead}/${g.other} after ${Math.round(gap)} ms`
+    if (more && goes(g, by + more, more)) during.push(what)
+    else wrong.push(what)
+  })
+  return { wrong, during }
+}
+
 for (const [key, fps] of [['24', 24], ['23976', 24000 / 1001], ['5994', 60000 / 1001]] as const) {
   test(`${key}: a quickly cut scene, with no further players and with three`, async ({ page, browserName }) => {
     test.setTimeout(240_000)
@@ -406,15 +429,9 @@ for (const [key, fps] of [['24', 24], ['23976', 24000 / 1001], ['5994', 60000 / 
       const plain = spares > 0 && !all.slice(-Math.round(all.length / 4)).some((r) => r.spare)
       console.log(`${browserName} ${key}, ${spares} further: ${said(c)}; the page stood still ${Math.round(stood)} ms at most${plain ? '; it went on the plain way' : ''}`)
       const slow = browserName === 'chromium' && stood > 80
-      // Moving, it shows nothing but what goes with the leader about here.
-      const off = got.filter((g) => {
-        if (!g.live || g.lead < 0) return false
-        // (Chrome on a virtual Mac without a graphics card: its page can stand for
-        // 0.1 to 0.2 s, so that the two pictures aren't read at one moment.)
-        const by = Math.max(2, Math.round(fps / 12)) + (slow ? Math.ceil((stood * fps) / 1000) : 0)
-        return !QLINKS.some((l) => g.lead >= l[0] - by && g.lead < l[1] + by && Math.abs(g.other - (g.lead - l[0] + l[2])) <= by && g.other >= l[2] && g.other < l[3])
-      })
-      expect(off.slice(0, 8)).toEqual([])
+      const off = astray(got, QLINKS, fps, slow)
+      if (off.during.length) console.log(`  as the page stood still: ${off.during.join(', ')}`)
+      expect(off.wrong).toEqual([])
       await still(page)
       const r = await read(page)
       const m = QLINKS.find((l) => Q.new.indexOf(r.new) >= l[0] && Q.new.indexOf(r.new) < l[1])
@@ -465,9 +482,9 @@ for (const [key, fps] of [['24', 24], ['5994', 60000 / 1001]] as const) {
     const got = (await rows(page)).map((r) => ({ at: r.at, lead: T.new.indexOf(r.new), other: T.old.indexOf(r.old), live: r.going.old }))
     const stood = Math.max(...got.slice(1).map((g, i) => g.at - got[i].at))
     const slow = browserName === 'chromium' && stood > 80
-    const by = Math.max(2, Math.round(fps / 12)) + (slow ? Math.ceil((stood * fps) / 1000) : 0)
-    const off = got.filter((g) => g.live && g.lead >= 0 && !TLINKS.some((l) => g.lead >= l[0] - by && g.lead < l[1] + by && Math.abs(g.other - (g.lead - l[0] + l[2])) <= by && g.other >= l[2] && g.other < l[3]))
-    expect(off.slice(0, 8)).toEqual([])
+    const off = astray(got, TLINKS, fps, slow)
+    if (off.during.length) console.log(`  as the page stood still: ${off.during.join(', ')}`)
+    expect(off.wrong).toEqual([])
     const seen = TLINKS.map((l) => `${l[1] - l[0]}${got.some((g) => g.live && g.lead >= l[0] && g.lead < l[1] && Math.abs(g.other - (g.lead - l[0] + l[2])) <= 1) ? '' : ' not'}`)
     console.log(`${browserName} ${key}: matching shots, frames, seen as it played: ${seen.join(', ')}`)
   })
@@ -476,8 +493,8 @@ for (const [key, fps] of [['24', 24], ['5994', 60000 / 1001]] as const) {
 test('taken off the page and put back over and over: every player lets go of its film', async ({ page, browserName }) => {
   test.setTimeout(120_000)
   await page.addInitScript(() => {
-    const w = window as unknown as Record<string, unknown> & { __made: { sources: MediaSource[]; videos: WeakRef<HTMLVideoElement>[]; asked: number } }
-    w.__made = { sources: [], videos: [], asked: 0 }
+    const w = window as unknown as Record<string, unknown> & { __made: { sources: MediaSource[]; videos: WeakRef<HTMLVideoElement>[]; pictures: WeakRef<HTMLCanvasElement>[]; asked: number } }
+    w.__made = { sources: [], videos: [], pictures: [], asked: 0 }
     for (const name of ['MediaSource', 'ManagedMediaSource']) {
       const Base = w[name] as typeof MediaSource | undefined
       if (!Base) continue
@@ -492,6 +509,7 @@ test('taken off the page and put back over and over: every player lets go of its
     document.createElement = ((tag: string, o?: ElementCreationOptions) => {
       const el = make(tag, o)
       if (tag === 'video') w.__made.videos.push(new WeakRef(el as HTMLVideoElement))
+      if (tag === 'canvas') w.__made.pictures.push(new WeakRef(el as HTMLCanvasElement))
       return el
     }) as typeof document.createElement
     const ask = XMLHttpRequest.prototype.send
@@ -504,7 +522,7 @@ test('taken off the page and put back over and over: every player lets go of its
   const shown = (on: boolean) => page.evaluate((x) => (window as unknown as { __twinShown: (on: boolean) => void }).__twinShown(x), on)
   const now = () =>
     page.evaluate(() => {
-      const m = (window as unknown as { __made: { sources: MediaSource[]; videos: WeakRef<HTMLVideoElement>[]; asked: number } }).__made
+      const m = (window as unknown as { __made: { sources: MediaSource[]; videos: WeakRef<HTMLVideoElement>[]; pictures: WeakRef<HTMLCanvasElement>[]; asked: number } }).__made
       const v = m.videos.map((x) => x.deref()).filter((x): x is HTMLVideoElement => !!x)
       return {
         open: m.sources.filter((s) => s.readyState !== 'closed').length,
@@ -512,6 +530,8 @@ test('taken off the page and put back over and over: every player lets go of its
         going: v.filter((x) => !x.paused).length,
         holding: v.filter((x) => !!x.currentSrc && !!x.getAttribute('src')).length,
         kept: v.length,
+        // Pictures' memory not given back: Safari's engine holds it long after.
+        stills: m.pictures.map((x) => x.deref()).filter((c) => !!c && !c.isConnected && c.dataset.still !== undefined && c.width * c.height > 0).length,
         asked: m.asked,
       }
     })
@@ -528,7 +548,7 @@ test('taken off the page and put back over and over: every player lets go of its
     await shown(false)
     await page.waitForFunction(() => !document.querySelector('video'))
     const left = await now()
-    expect({ k, open: left.open, going: left.going, holding: left.holding }).toEqual({ k, open: 0, going: 0, holding: 0 })
+    expect({ k, open: left.open, going: left.going, holding: left.holding, stills: left.stills }).toEqual({ k, open: 0, going: 0, holding: 0, stills: 0 })
     if (k === 0) {
       await page.waitForTimeout(1500)
       expect((await now()).asked).toBe(left.asked)
@@ -551,4 +571,28 @@ test('taken off the page and put back over and over: every player lets go of its
   console.log(`${browserName}: ${end.made} players made in all; left at the end: ${end.open} open, ${end.kept} elements not yet collected`)
   expect(end.open).toBe(0)
   if (browserName === 'chromium') expect(end.kept).toBeLessThanOrEqual(5)
+})
+
+test('the further players fetch the film from the addresses the pane already has, whoever signed them', async ({ page, browserName }) => {
+  // As the live server's: each of its processes signs its own addresses.
+  let signer = 0
+  await page.route('**/qold24/cut.m3u8*', async (route) => {
+    const by = ++signer
+    const body = await (await route.fetch()).text()
+    await route.fulfill({ contentType: 'application/vnd.apple.mpegurl', body: body.replace(/(seg_\d+\.m4s|init\.mp4)/g, `$1?by=${by}`) })
+  })
+  const asked = new Map<string, string[]>()
+  page.on('request', (r) => {
+    const u = new URL(r.url())
+    if (/qold24\/.*\.(m4s|mp4)$/.test(u.pathname)) asked.set(u.pathname, [...(asked.get(u.pathname) ?? []), u.search])
+  })
+  await open(page, '24', true, '&quick=1&spares=3')
+  await page.waitForFunction(() => document.querySelectorAll('video').length === 5 && Array.from(document.querySelectorAll('video')).every((v) => v.readyState >= 3))
+  await page.keyboard.press(' ')
+  await page.waitForTimeout(12_000)
+  await page.keyboard.press(' ')
+  console.log(`${browserName}: ${signer} playlists; ${asked.size} pieces, asked for ${[...asked.values()].flat().length} times`)
+  expect(signer).toBe(4)
+  expect([...asked.values()].flat().length).toBeGreaterThan(asked.size)
+  expect([...asked].filter(([, by]) => new Set(by).size > 1)).toEqual([])
 })

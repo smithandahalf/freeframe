@@ -129,7 +129,27 @@ const Pane = React.forwardRef<
     const placeKey = side.remember && side.src === undefined ? playheadKey(side.assetId, side.versionId) : null
     const sideStart = side.startAt ?? null
     const startAt = React.useCallback(() => sideStart ?? (placeKey ? rememberedSeconds(placeKey) : null), [sideStart, placeKey])
-    const { videoRef, error, currentQuality } = useVideoPlayer(src, { detached: true, startAt })
+    const { videoRef, hlsRef, error, currentQuality } = useVideoPlayer(src, { detached: true, startAt })
+    // Where this pane's own player has a segment, whoever signed the address.
+    const addresses = React.useRef(new WeakMap<object, Map<string, string>>())
+    const same = React.useCallback(
+      (url: string) => {
+        const path = url.split('?')[0]
+        for (const { details } of hlsRef.current?.levels ?? []) {
+          if (!details) continue
+          let at = addresses.current.get(details)
+          if (!at) {
+            at = new Map()
+            for (const f of details.fragments) for (const u of [f.url, f.initSegment?.url]) if (u) at.set(u.split('?')[0], u)
+            addresses.current.set(details, at)
+          }
+          const u = at.get(path)
+          if (u) return u
+        }
+        return null
+      },
+      [hlsRef],
+    )
     const spare = React.useRef<(HTMLVideoElement | null)[]>([])
     const shown = React.useRef(0)
     const quiet = React.useRef(muted)
@@ -308,6 +328,7 @@ const Pane = React.forwardRef<
               level={currentQuality}
               // (The first keeps its sound: it starts with the leader, on the beat.)
               silent={i > 0}
+              same={same}
               onReady={() => onSpare?.()}
               onClick={onClick}
             />
@@ -477,6 +498,10 @@ export const TwinPlayer = React.forwardRef<
       decks: (w) => pane(w)?.decks() ?? [],
       front: (w, i) => pane(w)?.front(i),
       changed: setMoving,
+      // Preview only: the lab tries both ways.
+      trims: () => (window as unknown as { __ffTrims?: boolean }).__ffTrims,
+      without: (part) => (window as unknown as { __ffWithout?: string[] }).__ffWithout?.includes(part),
+      told: (what) => (window as unknown as { __ffTold?: string[] }).__ffTold?.push(`${Math.round(performance.now())} ${what}`),
     })
   })
   const pairs = React.useMemo(() => (gang === null ? null : makeLinks(links, gang)), [gang, links])
