@@ -744,8 +744,10 @@ describe("Safari's engine: what a leader is timed by belongs to that leader, the
     for (const slow of ['old', 'new'] as const) {
       it(`going round a loop, never one cut's start with the other's end (${slow} slower${trims ? '' : ", Safari's engine"})`, () => {
         const w = world([same(0, 1440, 0)], { trims })
-        w.film.old.hop = slow === 'old' ? 400 : 60
-        w.film.new.hop = slow === 'new' ? 400 : 60
+        // (Slower than this, one never joins at all in Safari's engine, loop or not.)
+        const late = trims ? 400 : 200
+        w.film.old.hop = slow === 'old' ? late : 60
+        w.film.new.hop = slow === 'new' ? late : 60
         // What's on screen: a player's last picture stays until its seek lands.
         const drawn: Record<Which, number> = { old: 0, new: 0 }
         const seen = () => {
@@ -758,7 +760,7 @@ describe("Safari's engine: what a leader is timed by belongs to that leader, the
         w.watch(4500)
         for (let turn = 0; turn < 3; turn++) {
           const end = seen()
-          expect(end.new > 55).toBe(true)
+          expect(end.new > 55 && end.old > 50).toBe(true)
           const middle = (20 + end.new) / 2
           w.t.again('new', at(20))
           const pairs: string[] = []
