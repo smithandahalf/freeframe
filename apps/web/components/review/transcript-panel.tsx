@@ -887,13 +887,22 @@ export function TranscriptPanel({ audition, assetId, versionId, canRequest, tool
             {scriptError && <p className="text-xs text-status-error">{scriptError}</p>}
           </div>
         )}
-        {!partial && canRequest && segments.length > 0 && (
+        {!partial && canRequest && status === 'ready' && (
           <SmartCleanup
+            key={key}
             compact={!!toolbar}
             transcriptKey={key}
-            segmentCount={segments.length}
+            segments={segments}
             scriptAssetIds={chosenScripts}
-            onApplied={(t) => void mutate(t, { revalidate: false })}
+            onApplied={(t) => {
+              if (t.segments.length !== segments.length) {
+                setSelected(new Set())
+                setAnchor(null)
+                setEditing(null)
+                setRun(false)
+              }
+              void mutate(t, { revalidate: false })
+            }}
             onSeek={(t) => seekTo(t)}
           />
         )}
