@@ -13,6 +13,9 @@ def main():
     path = Path(sys.argv[1]).resolve(strict=True)
     if not (path / "config.yaml").is_file():
         raise ValueError("missing local Community-1 model")
+    device = os.environ.get("FF_VOICE_DEVICE", "cpu")
+    if device not in ("cpu", "mps"):
+        raise ValueError("FF_VOICE_DEVICE must be cpu or mps")
     import torch
     from pyannote.audio import Pipeline
     from contextlib import redirect_stdout
@@ -25,7 +28,10 @@ def main():
             raise ValueError("incomplete PCM")
         wave = torch.frombuffer(pcm, dtype=torch.int16).float().div_(32768).view(1, -1)
         del pcm
-        model = Pipeline.from_pretrained(str(path))
+        model = Pipeline.from_pretrained(str(path), token=False)
+        if device == "mps" and not torch.backends.mps.is_available():
+            raise RuntimeError("MPS is unavailable on this Mac")
+        model.to(torch.device(device))
         result = model({"waveform": wave, "sample_rate": 16000})
         groups = {}
         turns = [{"start": float(t.start), "end": float(t.end),

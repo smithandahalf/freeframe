@@ -141,3 +141,30 @@ These results use the 24-second synthetic fixtures on Apple silicon. Each median
 | Stress median and peak RSS | 4.038 s, 71.9 MiB | 4.170 s, 72.1 MiB |
 
 Of 336 expected stress detections, both builds found 325 with no extras. All ten detections outside the three primary groups in the revised build came from one actor in the combined section. These clips were also used for tuning. The results cannot establish accuracy or rule out false merges on other material.
+
+## Local dialogue benchmark
+
+Use the dedicated Python environment with NumPy, SciPy, Pillow and pyannote.audio. The following commands run from the repository root. Set FF_PYTHON to the absolute path of the environment's interpreter. The whole process must run under the network-denying profile. Use a new output directory on local, non-synced storage.
+
+```sh
+lab=tools/character-lab
+offline_lab() { local entry="$1"; shift; /usr/bin/sandbox-exec -f "$PWD/$lab/offline.sb" "$FF_PYTHON" -IBu "$lab/$entry" "$@"; }
+offline_lab av_fixture.py /tmp/station-lab
+offline_lab av_benchmark.py /tmp/station-lab --voice-only
+offline_lab av_benchmark.py /tmp/station-lab --voice-only --model "$HOME/models/community-1"
+offline_lab av_benchmark.py /tmp/station-lab --voice-only --model "$HOME/models/community-1" --device mps
+```
+
+Install the built-in macOS voices Samantha, Daniel and Moira locally before running. The generator uses say to synthesize original dialogue. Music and effects are procedural. The 72-second edit includes six solo calibration slates followed by 19 dialogue lines, reaction shots, offscreen speech, interruption, overlap, ADR, voiceover, J-cuts and L-cuts. The movie and reference annotations stay in the requested directory. Speech synthesis can vary across macOS releases.
+
+### Community-1 access and devices
+
+Review and accept the [model repository conditions](https://huggingface.co/pyannote/speaker-diarization-community-1) yourself. For the separate online setup step only, use the environment's `hf auth login` and `hf download pyannote/speaker-diarization-community-1 --local-dir "$HOME/models/community-1"`. Never put a token in a command, script, benchmark or report. Use a local directory with complete weights. Model access is not required for the acoustic reference test. The real scanner never substitutes that reference for Community-1.
+
+CPU is the default. Set FF_VOICE_DEVICE=mps for an explicit Apple GPU test with scan.sh. The benchmark uses --device mps. An unavailable backend or unsupported operator fails the run. Check the metrics as well as speed before choosing a device. No remote inference or implicit model download is used.
+
+### Voice metrics
+
+The default test uses a fixture-only acoustic classifier trained on the six calibration examples. It finds speech regions and identifies one dominant voice per region using spectral and pitch features. It cannot recover two simultaneous speakers. Community-1 runs without a supplied speaker count and receives only decoded 16 kHz mono PCM. These methods measure speaker activity and identity, not separated audio stems.
+
+The first 18 seconds establish group labels and are excluded from scoring. Reference speech is the trimmed duration of each generated utterance, including internal pauses. The scorer counts overlap on a 10 ms grid with zero collar. Diarization error rate (DER) adds missed, extra and confused speaker time and divides by reference speaker time using the best anonymous permutation on evaluation audio. Identity recall instead freezes the mapping learned from the slates. The separate `check_audio.py` checks these metrics, including a deliberate label swap.
