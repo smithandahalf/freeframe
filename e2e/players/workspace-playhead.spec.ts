@@ -270,6 +270,41 @@ test('one playing decoder from Review through Cut List and Changes and back', as
   }
 })
 
+
+test('Gang joins an inherited player on repeated visits without restarting the lead', async ({page}) => {
+  test.setTimeout(90000)
+  await serveApi(page,makeWorld({linkedMap:true,changeRows:4}))
+  await page.goto((process.env.WORKSPACE_PREFIX ?? '') + review('?version=v3'))
+  const reviewVideo = page.locator('[data-review-media] video[data-workspace-key]')
+  await expect.poll(()=>reviewVideo.evaluate((v:HTMLVideoElement)=>v.readyState)).toBeGreaterThanOrEqual(2)
+  await reviewVideo.evaluate((v:HTMLVideoElement)=>{
+    v.muted=true
+    v.dataset.original='true'
+  })
+  for(let visit=0; visit<3; visit++) {
+    await reviewVideo.evaluate(async (v:HTMLVideoElement)=>{
+      v.currentTime=0.5
+      await v.play()
+    })
+    await expect.poll(()=>reviewVideo.evaluate((v:HTMLVideoElement)=>v.currentTime)).toBeGreaterThan(0.7)
+    await page.locator('button[data-tab="changes"]').click()
+    const lead=page.locator('[data-twin="current"] video')
+    await expect(lead).toHaveAttribute('data-original','true')
+    await expect.poll(()=>page.evaluate(()=>{
+      const old=document.querySelector<HTMLVideoElement>('[data-twin="previous"] video')
+      const live=document.querySelector<HTMLVideoElement>('[data-twin="current"] video')
+      return !!old && !!live && old.readyState>=2 && !old.paused && !live.paused &&
+        !old.seeking && !live.seeking && Math.abs(old.currentTime-live.currentTime)<0.1
+    }),{timeout:7000}).toBe(true)
+    await page.locator('[data-tab="review"]').click()
+    await expect(reviewVideo).toHaveAttribute('data-original','true')
+    await expect(page.locator('[data-twin] video')).toHaveCount(0)
+    await expect(page.locator('video[data-workspace-key]')).toHaveCount(1)
+    expect(await reviewVideo.evaluate((v:HTMLVideoElement)=>!v.paused && v.muted)).toBe(true)
+    await reviewVideo.evaluate((v:HTMLVideoElement)=>v.pause())
+  }
+})
+
 test('compare another file, restore it on reload and keep Review on the right asset',async ({page})=>{
   const w = makeWorld({withPeer:true})
   await serveApi(page,w)
