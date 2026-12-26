@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15-intel]
+        os: [macos-26, macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 50
     steps:
@@ -55,8 +55,7 @@ jobs:
         working-directory: e2e
         run: |
           pnpm install --frozen-lockfile
-          pnpm exec playwright install webkit chromium
-          pnpm exec playwright test -c playwright.players.config.ts --project=webkit --retries=0 memory.spec.ts
+          node players/safari.mjs
 
       - name: Keep the traces
         if: failure()
