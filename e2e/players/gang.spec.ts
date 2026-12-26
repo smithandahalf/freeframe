@@ -572,3 +572,27 @@ test('taken off the page and put back over and over: every player lets go of its
   expect(end.open).toBe(0)
   if (browserName === 'chromium') expect(end.kept).toBeLessThanOrEqual(5)
 })
+
+test('the further players fetch the film from the addresses the pane already has, whoever signed them', async ({ page, browserName }) => {
+  // As the live server's: each of its processes signs its own addresses.
+  let signer = 0
+  await page.route('**/qold24/cut.m3u8*', async (route) => {
+    const by = ++signer
+    const body = await (await route.fetch()).text()
+    await route.fulfill({ contentType: 'application/vnd.apple.mpegurl', body: body.replace(/(seg_\d+\.m4s|init\.mp4)/g, `$1?by=${by}`) })
+  })
+  const asked = new Map<string, string[]>()
+  page.on('request', (r) => {
+    const u = new URL(r.url())
+    if (/qold24\/.*\.(m4s|mp4)$/.test(u.pathname)) asked.set(u.pathname, [...(asked.get(u.pathname) ?? []), u.search])
+  })
+  await open(page, '24', true, '&quick=1&spares=3')
+  await page.waitForFunction(() => document.querySelectorAll('video').length === 5 && Array.from(document.querySelectorAll('video')).every((v) => v.readyState >= 3))
+  await page.keyboard.press(' ')
+  await page.waitForTimeout(12_000)
+  await page.keyboard.press(' ')
+  console.log(`${browserName}: ${signer} playlists; ${asked.size} pieces, asked for ${[...asked.values()].flat().length} times`)
+  expect(signer).toBe(4)
+  expect([...asked.values()].flat().length).toBeGreaterThan(asked.size)
+  expect([...asked].filter(([, by]) => new Set(by).size > 1)).toEqual([])
+})
