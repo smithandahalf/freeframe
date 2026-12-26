@@ -24,16 +24,16 @@ function padded(b: Buffer): Buffer {
   head.write('free', 4, 'latin1')
   return Buffer.concat([b, head, noise.subarray(0, n - 8)])
 }
-const sent = new Map<string, { asked: number; bytes: number; pieces: Set<string>; playlists: number }>()
+const sent = new Map<string, { asked: number; bytes: number; pieces: Map<string, number>; playlists: number; again: string[] }>()
 
-export async function GET(_: Request, { params }: { params: Promise<{ id: string; path: string[] }> }) {
+export async function GET(request: Request, { params }: { params: Promise<{ id: string; path: string[] }> }) {
   if (process.env.NEXT_PUBLIC_PLAYBACK_DIAGNOSTICS !== '1') notFound()
   const { id, path } = await params
   if (!/^[\w-]{1,40}$/.test(id)) notFound()
   let s = sent.get(id)
   if (!s) {
     if (sent.size > 50) sent.delete(sent.keys().next().value!)
-    sent.set(id, (s = { asked: 0, bytes: 0, pieces: new Set(), playlists: 0 }))
+    sent.set(id, (s = { asked: 0, bytes: 0, pieces: new Map(), playlists: 0, again: [] }))
   }
   const name = path.join('/')
   if (name === 'count') return Response.json({ ...s, pieces: s.pieces.size }, { headers: { 'Cache-Control': 'no-store' } })
@@ -48,6 +48,8 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
   const body = name.endsWith('.m4s') ? padded(file) : file
   s.asked++
   s.bytes += body.length
-  s.pieces.add(name)
+  const first = s.pieces.get(name)
+  if (first === undefined) s.pieces.set(name, Date.now())
+  else s.again.push(`${name.replace(/\w+24\/|seg_|\.\w+$/g, '')} ${new URL(request.url).search.slice(1)} +${Date.now() - first}`)
   return new Response(new Uint8Array(body), { headers: { 'Content-Type': name.endsWith('.mp4') ? 'video/mp4' : 'video/iso.segment', 'Cache-Control': 'max-age=31536000' } })
 }

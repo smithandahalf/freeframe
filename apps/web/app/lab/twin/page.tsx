@@ -455,7 +455,7 @@ function Lab() {
     const told = async () => {
       if (!id) return ''
       const c = await (await fetch(withBasePath(`/lab/cold/${id}/count`), { cache: 'no-store' })).json()
-      return `the server sent ${c.asked} pieces, ${c.pieces} different, ${(c.bytes / 1e6).toFixed(0)} MB, ${c.playlists} playlists`
+      return `the server sent ${c.asked} pieces, ${c.pieces} different, ${(c.bytes / 1e6).toFixed(0)} MB, ${c.playlists} playlists${c.again.length ? `; again, ms after the first: ${c.again.slice(-60).join(', ')}` : ''}`
     }
     const kind = fresh ? 'cold' : 'cost'
     Object.assign(window, { __ffTrims: undefined, __ffTold: [], __ffWithout: [] })
