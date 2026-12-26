@@ -161,7 +161,7 @@ Install the built-in macOS voices Samantha, Daniel and Moira locally before runn
 
 Review and accept the [model repository conditions](https://huggingface.co/pyannote/speaker-diarization-community-1) yourself. For the separate online setup step only, use the environment's `hf auth login` and `hf download pyannote/speaker-diarization-community-1 --local-dir "$HOME/models/community-1"`. Never put a token in a command, script, benchmark or report. Use a local directory with complete weights. Model access is not required for the acoustic reference test. The real scanner never substitutes that reference for Community-1.
 
-CPU is the default. Set FF_VOICE_DEVICE=mps for an explicit Apple GPU test with scan.sh. The benchmark uses --device mps. An unavailable backend or unsupported operator fails the run. Check the metrics as well as speed before choosing a device. No remote inference or implicit model download is used.
+The scanner prefers Metal and retries locally on CPU if Metal is unavailable or fails. Set FF_VOICE_DEVICE=cpu or FF_VOICE_DEVICE=mps to require a backend. The original Station benchmark still defaults to CPU. Its explicit --device mps runs fail on unsupported operators. Check the metrics as well as speed before choosing a device. No remote inference or implicit model download is used.
 
 ### Voice metrics
 
@@ -199,7 +199,7 @@ The untrained PyanNet test measures CPU and Metal kernel compatibility with synt
 
 ## Community-1 measurements on the Station fixture
 
-The offline runs used model revision `3533c8cf8e369892e6b79ff1bf80f7b0286a54ee`, pyannote.audio 4.2.0 and Torch 2.16.0. Each benchmark checked TCP and UDP denial before processing. The benchmark requires both segmentation and embedding parameters on the requested device, disables automatic MPS fallback and synchronizes Metal for timing. Clustering and preprocessing can still use the CPU. The scanner default is unchanged.
+The offline runs used model revision `3533c8cf8e369892e6b79ff1bf80f7b0286a54ee`, pyannote.audio 4.2.0 and Torch 2.16.0. Each benchmark checked TCP and UDP denial before processing. The benchmark requires both segmentation and embedding parameters on the requested device, disables automatic MPS fallback and synchronizes Metal for timing. Clustering and preprocessing can still use the CPU. These measurements predate the change to automatic device selection.
 
 Three fresh processes per device analyzed the same 72-second movie. The loaded pipeline time excludes Python startup and model loading. Voice-only time includes those costs, PCM decoding and the suggestion stage. Combined time includes picture scanning, encryption, import and scoring. Peak RSS does not measure all GPU allocations. The feature-length projection multiplies the short-run median by 100, including startup. It is not a two-hour memory or throughput test.
 
@@ -225,3 +225,87 @@ Automatic counting produced two clusters for three voices on both devices. The s
 Full evidence prevented false proposals on this edit at the cost of lower coverage. This is a short synthetic test. Do not generalize zero false proposals to real footage.
 
 For a separate diagnostic, add `--known-count` to the Metal benchmark command and select a new results path. This supplies the number of distinct actors on the calibration slates. With three speakers supplied, DER improved to 34.68% but fixed-label recall fell to 30.67%, and neither overlap recovered both identities. The full rules yielded nine correct, zero false and ten withheld in a median 9.162 s. DER optimizes group labels across the evaluation window, while fixed-label recall measures how well calibration names carry over. The diagnostic does not change normal scanning.
+
+## Local character enrollment
+
+This is a standalone command-line lab for generated edits. It never writes to the transcript, account, previews or production. Use the offline_lab helper above, the local Community-1 directory, and a private, non-synced working directory. Keep prompts and terminal output private. Use a fresh, strong project passphrase stored separately in a password manager.
+
+```sh
+offline_lab check_enrollment.py
+offline_lab ensemble_fixture.py /tmp/cast-dev dev
+offline_lab local_cast.py /tmp/cast-dev voice 0 8 16 1 9 17
+offline_lab local_cast.py /tmp/cast-dev face 0 8 16 --face-name A
+offline_lab local_cast.py /tmp/cast-dev face 1 9 17 --face-name B
+offline_lab local_cast.py /tmp/cast-dev list
+offline_lab local_cast.py /tmp/cast-dev suggest
+offline_lab local_cast.py /tmp/cast-dev forget 0
+offline_lab local_cast.py . erase --project ensemble-dev
+```
+
+Each cut directory contains edit.mov, job.json and editor.json. Both JSON documents carry identical project, asset and version IDs. The editor document holds segments with start, end, text and optional scene, speaker, speaker_manual and speaker_confidence. The job spans must match exactly. Use a unique stable project ID across cuts and never recycle it. The local manifest is trusted to identify the media. The tool cannot detect deliberate relabelling. No service authenticates project membership.
+
+- Indices are zero-based. Voice selects clean, manually confirmed transcript lines. Mark manual decisions with speaker_manual=true or speaker_confidence=1. Confirm several clean takes in different deliveries. A selected line with another transcript line overlapping is rejected. Timing is supplied by the editor, not inferred from the screenplay.
+- Face selects isolated visual examples independently. Inspect the middle frame before confirming a name. Select multiple views in separate spans. The tool rejects missing or multiple tracks. Nothing links a face automatically to the person heard during that line.
+- Suggest emits a read-only decision per line. High gives a proposed name. Medium gives a possibility for review. Low leaves the speaker unknown. Confirmed lines, including manual clears, stay locked. Presence is separate. A voice match reports cosine score, reference count and gap to the next identity. These scores are heuristic, not calibrated probabilities.
+- Correct a manual label explicitly in the local editor data and re-enroll that example to replace its exact asset/version/span/modality entry. Run suggest again to refresh proposals. Forget stale examples if timing or version changed. No suggestions are enrolled automatically. Face corrections require independent confirmation.
+- List and forget use vault entry indices. Erase removes the project file after confirmation. Management commands accept a project ID without the original cut. Use --store to choose a private directory instead of ~/.character-lab. Deletion cannot scrub snapshots, backups, swap or saved terminal output. Losing the passphrase loses access.
+
+Each project has a separate 0600 file in a 0700 directory. A Node subprocess seals names, source coordinates and feature vectors with AES-256-GCM, binding the format and project ID as authenticated data. Each save uses a new random salt and nonce and scrypt (N=131072, r=8, p=1). A directory lock serializes changes. Replacement uses a same-directory encrypted temporary file. Passphrases are prompted without echo and sent through a pipe. Raw media, transcript text, private keys and feature vectors are excluded from benchmark reports. The special Swift references build sends Vision revision 2 feature prints only over a pipe. Ordinary scanner reports retain their old format. Treat both voice and vision features as sensitive. Re-enroll after incompatible model or Vision changes.
+
+### How decisions work
+
+Community-1 supplies anonymous turns. Separately, the bundled WeSpeaker encoder embeds up to ten seconds of the longest part of a line uncontested by another transcript line. Clips shorter than 600 ms or effectively silent are skipped. Compare to each character's best three references using equal weight for the strongest similarity and the top-three mean. High requires two or more references, a runner-up margin, and either strong voice evidence or corroboration. Overlap requires independent support and a stronger match on the isolated portion. Disagreement sends the line to review. Unlabelled or badly timed overlaps can still fool this rule.
+
+Screenplay input is an optional script array of speaker/text/scene records or typed scene, character, parenthetical and dialogue elements. Match normalized token sequences locally across the script. Distinctive shared words, a matching scene and adjacent lines help resolve rewrites or repeated cues. Omitted scenes are skipped. There is no required global scene order. Ambiguous matches abstain. A script or a moving mouth alone cannot yield high confidence. Motion uses only the uncontested interval. Character appearance spans the whole line.
+
+### Reproduce the comparison
+
+```sh
+offline_lab probe.py /tmp/station-lab /tmp/cast-dev cpu
+offline_lab probe.py /tmp/station-lab /tmp/cast-dev mps
+offline_lab synthetic_control.py /tmp/cast-dev
+offline_lab ensemble_benchmark.py /tmp/cast-dev /tmp/cast-dev/results.json
+offline_lab ensemble_fixture.py /tmp/cast-test test
+offline_lab ensemble_benchmark.py /tmp/cast-test /tmp/cast-test/results.json
+```
+
+Install the eight local English voices listed in ensemble_fixture.py. The development and test edits share voices and sentence templates but use disjoint complete evaluation lines and locations. Each starts with 24 dedicated solo slates across three deliveries and three lighting/roll settings. The 48 development lines drove threshold choices. The 208 final lines have 26 per character, generated by shuffling a separate vocabulary. The edits include interrupted and overlapping lines, listeners, offscreen speech, J/L cuts, delayed mouth motion, procedural music, impacts and stale editorial evidence. Rate, pitch, clipping and envelope-shaped noise approximate emotion, shouting and whispering. These are synthetic proxies. All speakers are enrolled and transcript times are ideal.
+
+The comparison uses the existing checkpoint's indexReport and suggest functions and original group assignment. For eight voices the harness allows incomplete face calibration and withholds mixed face groups instead of terminating the three-person test. Both paths use the same anonymous turns and enrollment slates. The new path encrypts and reloads its references. Evaluation labels are read after predictions. Precision is correct divided by proposed, recall is correct divided by all lines, coverage is proposed divided by all lines. Fragmentation counts distinct predicted names beyond the first per true speaker, excluding withheld lines. This is separate from anonymous diarization errors. Each method's wall estimate sums shared decoding and diarization plus its own picture and scoring stages. Compilation and fixture rendering are excluded. Peak process RSS excludes some GPU memory and is not total machine use.
+
+### Voice model comparison on development data
+
+| Method | Station forced choice | Development forced choice | Development extraction |
+|---|---:|---:|---:|
+| Local cepstral and pitch centroid, CPU | 18/19 | 42/48 | 0.041 s |
+| Community-1 WeSpeaker, CPU | 18/19 | 47/48 | 0.901 s |
+| Community-1 WeSpeaker, Metal | 18/19 | 47/48 | 0.979 s |
+
+These one-pass probes use original full line windows without abstention, include extraction of calibration clips and exclude model startup. Small sequential embeddings alone did not benefit from Metal. Full diarization did. The acoustic comparison uses existing NumPy/SciPy code with no extra weights. The bundled [WeSpeaker ResNet34-LM](https://huggingface.co/pyannote/wespeaker-voxceleb-resnet34-LM) card lists CC BY 4.0. Preserve attribution and review dataset terms before distribution. The [SpeechBrain ECAPA-TDNN card](https://huggingface.co/speechbrain/spkrec-ecapa-voxceleb) lists Apache 2.0 and 0.80% equal error rate on cleaned VoxCeleb1 verification. That benchmark cannot predict editorial assignment accuracy. Its GPU example uses CUDA. SpeechBrain and its weights were absent locally, so its Apple Silicon compatibility and performance here remain unverified.
+
+On nine clean development slates with matched dialogue and deliveries, Samantha, Daniel and Moira produced two groups. Samantha and Moira shared one, just as in Station. Samantha, Karen and Moira produced one group, as did Daniel, Rishi and Eddy. The clean controls reproduced merging without music or overlap. Distinct per-line embeddings show that identity information survives synthesis. These controls do not isolate synthesis as the cause. Short turns, clustering and delivery remain possible contributors. No human recordings were used.
+
+### Frozen holdout on Mac Studio M5 Max, 48 GB
+
+Scoring and comparison code was committed at `7af632c7` before opening the final results. The development edit reached 36/48 high, all correct. The following results are from a single paired Metal run on the separate 471-second edit with 24 voice and 24 face references. Network access was denied. The baseline is `37f41a5e` with the harness adjustments above.
+
+| Method | Correct | False | Withheld | Precision | Recall | Coverage | Extra identities | Speakers represented |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Previous voice, all named | 41 | 53 | 114 | 43.62% | 19.71% | 45.19% | 9 | 8 |
+| Previous combined, all named | 55 | 20 | 133 | 73.33% | 26.44% | 36.06% | 6 | 8 |
+| Previous combined, high | 29 | 0 | 179 | 100% | 13.94% | 13.94% | 0 | 3 |
+| Enrolled voice, high | 107 | 0 | 101 | 100% | 51.44% | 51.44% | 0 | 8 |
+| Enrolled combined, high | 143 | 0 | 65 | 100% | 68.75% | 68.75% | 0 | 8 |
+
+The precision goal was met on this fixture. Reaching 80% coverage would require 24 more suggestions. Of the 65 withheld, 64 had a medium candidate and one was unknown. One medium candidate was wrong on a shouted overlap with a reassigned script line and a weak voice margin. It stayed in review. Of 64 lines touching simultaneous dialogue, 28 reached high. Only 2 of 22 shouted lines and 12 of 21 whispered lines reached high. There were 15 withheld conflicts and 14 withheld cases with unclear speech boundaries. Categories overlap. The benchmark did not measure rejection of unseen cast or robustness on natural performances. Do not adjust thresholds on this test. Use a new blind split for future revisions.
+
+Anonymous diarization still found seven groups for eight characters with 51.52% DER and 33.71% calibrated speaker-time recall. Only 8.88% of overlap time had both voices correct. The line results rely on supplied dialogue timing and independent voice matching. They do not demonstrate source separation.
+
+| End-to-end estimate | Previous | Enrolled |
+|---|---:|---:|
+| Wall time | 44.33 s | 51.57 s |
+| Speed | 10.63× realtime | 9.13× realtime |
+| Peak process RSS | 941.2 MiB | 1680.8 MiB |
+| Linear two-hour projection | 11.29 min | 13.14 min |
+
+Shared audio took 9.05 s. The enrolled path spent 5.51 s extracting line embeddings, 36.25 s scanning picture and 0.76 s parsing references, encrypting, unlocking and scoring. Picture passes ran sequentially, so caching and system load may affect the difference. The feature projection assumes this line density and resolution. It is not a measured long-form run. Full PCM, face prints and reports are buffered in memory. Validate memory growth on longer generated cuts before handling private material.
