@@ -656,12 +656,14 @@ export function TranscriptPanel({ assetId, versionId, canRequest, toolbar, keybo
           if (fresh.status !== 'ready' || !row || fresh.segments.length !== segments.length ||
               row.start !== before.start || row.end !== before.end || row.text !== before.text ||
               row.speaker !== before.speaker || row.speaker_confidence !== before.speaker_confidence ||
-              row.speaker_confidence === 1) {
+              row.speaker_manual || row.speaker_confidence === 1 || !fresh.updated_at) {
             await mutate(fresh, { revalidate: false })
             return false
           }
           return edit(
-            () => api.patch<Transcript>(`${key}/segments/${i}`, { speaker: name, expect_count: segments.length }),
+            () => api.patch<Transcript>(`${key}/segments/${i}`, {
+              speaker: name, expect_count: segments.length, suggestion_revision: fresh.updated_at,
+            }),
             'Could not save speaker.',
           )
         }}

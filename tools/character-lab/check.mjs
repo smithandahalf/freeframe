@@ -31,3 +31,26 @@ const segments=job.spans.map(()=>({speaker:'Alex',speaker_confidence:1}))
 check(hints(segments,index.lines).V0==='Alex'&&!hints(segments,index.lines).F1,'votes need two supporting lines')
 const silent=indexReport({...report,voices:[],voiceEnabled:false})
 check(suggest({},silent.lines[1],labels).why==='Mouth motion only','picture-only analysis')
+
+import {screenplayIndex} from '../../apps/web/lib/character-lab.ts'
+const script=screenplayIndex({elements:[
+  {type:'character',text:'Alex (V.O.)'},
+  {type:'dialogue',text:'I heard the bell.'},
+  {type:'character',text:'Pat'},
+  {type:'dialogue',text:'How do we get home?'},
+  {type:'dialogue',text:'This line repeats twice.'},
+  {type:'dialogue',text:'This line repeats twice.'},
+]})
+const confirmed=suggest({speaker:'Chris',speaker_manual:true},index.lines[1],labels)
+check(!confirmed.name && confirmed.review && confirmed.confidence==='confirmed','manual conflict preserved')
+check(!line(1,labels,{speaker_manual:true}).name,'manual clear preserved')
+const voiceOver=suggest({text:'I heard the bell!'},index.lines[4],labels,script)
+check(voiceOver.confidence==='high' && voiceOver.name==='Alex' && voiceOver.evidence.length===2,'voiceover + script')
+const mismatch=suggest({text:'How do we get home?'},index.lines[4],labels,script)
+check(!mismatch.name && mismatch.review,'conflicting screenplay')
+check(!suggest({text:'This line repeats twice'},index.lines[0],labels,script).name,'repeated script line')
+check(!line(4,labels,{speaker:'Chris',speaker_confidence:.7}).name,'transcript conflict')
+check(line(1,labels).confidence==='high' && line(4,labels).confidence==='medium','voice evidence levels')
+check(suggest({},silent.lines[1],labels).review,'mouth-only cue requires review')
+const overlap=indexReport({...report,job:{...job,spans:[[4,4.8],[4.4,5]]}})
+check(overlap.lines.every(e=>suggest({},e,labels).review&&!suggest({},e,labels).name),'interruption with one detected voice')

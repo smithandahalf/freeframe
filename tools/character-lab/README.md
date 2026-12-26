@@ -36,7 +36,7 @@ bash tools/character-lab/scan.sh character-job.json test.mov picture.ffcast
 FF_PYTHON="$HOME/ffvoices/bin/python" bash tools/character-lab/scan.sh character-job.json test.mov combined.ffcast "$HOME/models/community-1"
 ```
 
-4. Open the encrypted report and enter the printed key. Inspect several samples per group before assigning a character name. Click to seek, double-click to play. You can give multiple groups the same label. Search by name for appearances including silent shots. **Dialogue** separates conflicting evidence from suggestions. Saving an individual speaker requires confirmation and changes the real transcript. The existing API checks line count. The client also rechecks the line first, but concurrent changes between read and write remain possible. Avoid simultaneous editing.
+4. Open the encrypted report and enter the printed key. Inspect several samples per group before assigning a character name. Click to seek, double-click to play. You can give multiple groups the same label. Search by name for appearances including silent shots. **Dialogue** separates conflicting evidence from suggestions. Saving an individual speaker requires confirmation and changes the real transcript. The client rechecks the line and sends a revision for an explicit save. The matching branch API refreshes the transcript under a row lock and rejects stale, manually confirmed or manually cleared lines. Keep client and API versions together for this guard.
 5. Open Continuity for the same cut in the same tab. **On screen?** shows tentative additions without changing the sheet. A full page load clears the report. Forget report discards the loaded groups and unsaved names. It does not erase downloaded files or undo saved speakers.
 
 ## Optional voice setup
@@ -168,3 +168,11 @@ CPU is the default. Set FF_VOICE_DEVICE=mps for an explicit Apple GPU test with 
 The default test uses a fixture-only acoustic classifier trained on the six calibration examples. It finds speech regions and identifies one dominant voice per region using spectral and pitch features. It cannot recover two simultaneous speakers. Community-1 runs without a supplied speaker count and receives only decoded 16 kHz mono PCM. These methods measure speaker activity and identity, not separated audio stems.
 
 The first 18 seconds establish group labels and are excluded from scoring. Reference speech is the trimmed duration of each generated utterance, including internal pauses. The scorer counts overlap on a 10 ms grid with zero collar. Diarization error rate (DER) adds missed, extra and confused speaker time and divides by reference speaker time using the best anonymous permutation on evaluation audio. Identity recall instead freezes the mapping learned from the slates. The separate `check_audio.py` checks these metrics, including a deliberate label swap.
+
+## Dialogue evidence
+
+A face in the frame contributes only to character presence. A labeled moving mouth can supply weak speech evidence. A labeled voice can stand alone off screen. Concurrent dialogue spans or multiple active voices or mouths trigger review. Conflicting names suppress suggestions. Manual names and manual clears stay locked. No analysis writes a speaker.
+
+In Dialogue, optionally choose a local screenplay JSON with FreeFrame character and dialogue elements, or an array of objects such as `[{"speaker":"Alex","text":"We should leave before sunrise."}]`. The tab compares normalized text without uploading the file. Short or repeated lines do not supply a name. The existing transcript may itself derive from a script, so the two contextual cues alone cannot produce high confidence.
+
+High means a labeled voice with agreeing mouth motion or contextual evidence. Medium means voice alone or corroborated motion. Low means motion or unique script dialogue alone, and requires review. These categories describe evidence, not calibrated probabilities. The separate evidence list shows group numbers and conflicting names. Verify ADR, reaction shots and dialogue across edits by listening before approving any line.

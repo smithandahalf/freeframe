@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- Character Lab shows confidence and conflicting evidence for dialogue suggestions, supports local screenplay matching, and protects confirmed or manually cleared lines on approval.
 - The experimental Character Lab scanner aligns faces, compares multiple views and tracks recent appearances between cuts. It also checks visible regions of partly obscured faces and reconnects fragments supported by multiple views.
 
 ### Fixed

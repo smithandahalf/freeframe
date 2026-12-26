@@ -8,8 +8,8 @@ import { useAuthStore } from '@/stores/auth-store'
 import { useMediaFps } from '@/lib/use-display-time'
 import { formatTimecode } from '@/lib/utils'
 import { segmentAt, type TranscriptSegment } from '@/lib/transcripts'
-import { hints, indexReport, suggest, unlock, type Job, type Appearance } from '@/lib/character-lab'
-import { replaceLab, useLab } from '@/lib/character-session'
+import { confirmed, screenplayIndex, hints, indexReport, suggest, unlock, type Job, type Appearance } from '@/lib/character-lab'
+import { replaceLab, setLabScript, useLab } from '@/lib/character-session'
 import type { SheetRow } from '@/components/editorial/continuity-sheet'
 
 const control='inline-flex min-h-7 shrink-0 items-center rounded border border-border px-2 text-xs text-text-secondary hover:bg-bg-hover disabled:opacity-50'
@@ -69,8 +69,8 @@ export function CharacterLab({project,asset,version,segments,close,approve}:Prop
   const query=filter.trim().toLowerCase()
   const matches=groups.filter(([id])=>[groupTitle(id),lab?.labels[id],guesses[id]].some(s=>s?.toLowerCase().includes(query)))
   const turns=groups.find(([id])=>id===group)?.[1]??[]
-  const proposals=React.useMemo(()=>lab?segments.map((s,i)=>({i,s,...suggest(s,lab.index.lines[i],lab.labels)})):[],[segments,lab])
-  const results=proposals.filter(p=>[p.name,p.why,p.s.text,p.s.speaker].some(s=>s?.toLowerCase().includes(query)))
+  const proposals=React.useMemo(()=>lab?segments.map((s,i)=>({i,s,...suggest(s,lab.index.lines[i],lab.labels,lab.script)})):[],[segments,lab])
+  const results=proposals.filter(p=>[p.name,p.why,p.confidence,...p.evidence,p.s.text,p.s.speaker].some(s=>s?.toLowerCase().includes(query)))
   const lines=React.useMemo(()=>{
     const text=segments.map((s,i)=>({start:s.start,i,scene:null as SheetRow|null}))
     return [...text,...scenes.map(scene=>({start:scene.start,i:-1,scene}))].sort((a,b)=>a.start-b.start || a.i-b.i)
@@ -97,8 +97,23 @@ export function CharacterLab({project,asset,version,segments,close,approve}:Prop
     }catch(e){setError(e instanceof Error?e.message:'Unable to open report.')}
     finally{if(password.current)password.current.value='';setBusy(false)}
   }
+  async function readScript(file:File){
+    if(!lab)return
+    const ticket=++pending.current
+    setError('')
+    setBusy(true)
+    try{
+      if(file.size>8*1024*1024)throw Error()
+      const dialogue=screenplayIndex(JSON.parse(await file.text()))
+      if(ticket===pending.current)setLabScript(lab.index,dialogue)
+    }catch{
+      if(ticket===pending.current)setError('Choose a local screenplay or dialogue JSON file up to 8 MiB.')
+    }finally{
+      if(ticket===pending.current)setBusy(false)
+    }
+  }
   async function save(i:number,name:string) {
-    if(busy || !lab || !name || segments[i].speaker_confidence===1)return
+    if(busy || !lab || !name || confirmed(segments[i]))return
     if(!window.confirm('Save “'+name+'” to this line in the real project?'))return
     setBusy(true);setError('');setMessage('')
     try{
@@ -159,6 +174,12 @@ export function CharacterLab({project,asset,version,segments,close,approve}:Prop
         <button className={control} disabled={offset+40>=count} onClick={()=>setOffset(v=>v+40)}>Next</button>
       </div>
       {mode==='Characters'&&!group&&<p>{lab.audio?'Voice and picture':'Picture only'} · Check samples before naming a group. Give multiple groups the same name to combine them. Clear a name to ignore it.</p>}
+      {mode==='Dialogue'&&<div className="flex flex-wrap items-center gap-2">
+        {lab.script?<button className={control} disabled={busy} onClick={()=>setLabScript(lab.index)}>Forget local script</button>:
+          <label>Optional local dialogue JSON <input type="file" accept=".json" disabled={busy}
+            onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void readScript(f)}}/></label>}
+        <span>Confidence reflects agreement between cues. Review low confidence and conflicts.</span>
+      </div>}
       <datalist id={inputId}>{[...new Set([...segments.map(s=>s.speaker),...Object.values(lab.labels)])].filter(Boolean).map(n=><option key={n??''} value={n??''}/>)}</datalist>
       <div key={mode+group+offset} className="min-h-0 flex-1 overflow-y-auto">
         {mode==='Characters'&&!group&&matches.slice(offset,offset+40).map(([id,samples])=>
@@ -170,10 +191,12 @@ export function CharacterLab({project,asset,version,segments,close,approve}:Prop
           </div>)}
         {group&&turns.slice(offset,offset+40).map((a,i)=><button key={i} className="block w-full rounded p-2 text-left hover:bg-bg-hover"
           onClick={()=>seek(a.start,true)} onDoubleClick={()=>seek(a.start,false,true)}>{groupTitle(a.id)} · {tc(a.start)} – {tc(a.end)}</button>)}
-        {mode==='Dialogue'&&results.slice(offset,offset+40).map(({i,s,name,why})=>
+        {mode==='Dialogue'&&results.slice(offset,offset+40).map(({i,s,name,why,confidence,review,evidence})=>
           <div key={i} className={'flex items-center gap-2 rounded p-2 '+(active===i?'bg-accent-muted':'')}>
             <button className="flex-1 text-left" onClick={()=>seek(s.start,true)} onDoubleClick={()=>seek(s.start,false,true)}>
-              <span className="text-text-tertiary">{tc(s.start)} · {s.speaker||'Unknown'} · {why}</span>
+              <span className="text-text-tertiary">{tc(s.start)} · {s.speaker||'Unknown'} · {confidence} · {why}</span>
+              {review&&confidence!=='review'&&<span className="ml-1 font-medium">Review</span>}
+              {evidence.length>0&&<span className="block">{evidence.join(' · ')}</span>}
               <span className="block text-sm text-text-primary">{s.text}</span>
             </button>
             {name&&name!==s.speaker&&<button disabled={busy} className={control} onClick={()=>void save(i,name)}>Save {name}</button>}
