@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- The experimental Character Lab scanner aligns faces, compares multiple views and tracks recent appearances between cuts. It also checks visible regions of partly obscured faces and reconnects fragments supported by multiple views.
+
 ### Fixed
 - Long transcripts open with fewer controls and update the highlighted line without rebuilding the list on every playback tick, in both Review and the Transcript workspace.
 - Quick look (fork): it stops on the shot's last frame in Chrome (it could stop one early) and in the Mac app (the next shot's first frame could flash), however short the shot, and its first frame is on screen as long as any other.

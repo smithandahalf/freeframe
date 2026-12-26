@@ -12,7 +12,7 @@ trap 'rm -rf "$work"' EXIT
 swiftc -O -target "$(uname -m)-apple-macosx14.0" "$base/main.swift" -o "$work/character-scan"
 # Refuse to run without the network restriction. Do not replace with an
 # automatic unsandboxed fallback on systems that cannot apply the policy.
-offline() { /usr/bin/sandbox-exec -p '(version 1)(allow default)(deny network*)' "$@"; }
+offline() { /usr/bin/sandbox-exec -f "$base/offline.sb" "$@"; }
 offline /usr/bin/true
 if [[ $# == 4 ]]; then
   # Wait for both audio processes to finish before the picture pass. The

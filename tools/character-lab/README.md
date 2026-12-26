@@ -52,6 +52,68 @@ The optional adapter reads the first audio track in memory. It groups speech by 
 
 ## Limits and privacy
 
-The picture pass compares Apple Vision image features from face crops. Changes of angle or lighting may split a character, and different people may group together. It considers up to 512 reference crops in memory. Mouth movement is a weak clue, especially in a reaction shot. This is not a trained active-speaker classifier. The presence of a face alone never assigns speech. Sampling may miss very short shots. Voice groups may mix characters in a busy soundtrack. No name is auto-applied.
+The picture pass compares Apple Vision image features from face crops. Changes of angle or lighting may split a character, and different people may group together. The scanner aligns 224-pixel square crops by eye position and falls back to a centered crop when eye landmarks are unreliable. It keeps up to eight distinct feature prints per group within a shared 512-reference limit. New identities take priority over secondary views. Recent matches also use box overlap and the previous feature print for up to 300 ms. A coarse 64 × 36 pixel comparison on each decoded frame clears this short-term evidence on abrupt changes. It can miss subtle edits or reset on flashes. Assignment is one-to-one within a frame. No reference images, feature prints or tracking coordinates are written to reports. Mouth movement is a weak clue, especially in a reaction shot. This is not a trained active-speaker classifier. The presence of a face alone never assigns speech. Sampling may miss very short shots. Voice groups may mix characters in a busy soundtrack. No name is auto-applied.
 
 The scan is designed to keep decoded samples and features in memory. Temporary voice timings are stored inside a private temporary directory until cleanup. The AES-GCM report includes group numbers, times, mouth measurements and the job. The key appears in terminal scrollback. Treat both as sensitive. Use only cleared material and keep jobs and reports out of source control, backups and cloud sync. The web app sees decrypted data in memory. This is a trusted-client design, not protection against compromised web code, extensions, crash dumps or system snapshots. Delete local files after testing. No production privacy or accuracy sign-off yet.
+
+## Generated benchmark on macOS
+
+From the repository root with Python 3.12, FFmpeg with libx264, Node and Swift available, run
+
+```sh
+python3.12 -I tools/character-lab/benchmark.py
+```
+
+The benchmark checks that the same sandbox profile used by scan.sh denies TCP and UDP loopback connections. It builds once and generates a 30-second 1080p24 H.264 motion pattern with a 440 Hz stereo tone at 48 kHz. It checks the 16 kHz mono output duration within 5 ms and counts rising zero crossings. Sparse and dense jobs cover the first second and the full clip respectively. The combined pass supplies 30 synthetic turns directly to Swift. The app importer checks the encrypted reports locally. Temporary files are removed on exit.
+
+Each median covers three fresh scanner processes including sandbox startup, excluding compilation, fixture generation and report verification. Peak RSS is the largest scanner process reading from macOS time -l. The pattern has no faces. These measurements exclude face grouping and speaker inference and cannot establish accuracy or predict performance on a real cut.
+
+## Generated cast test
+
+Use a Python environment with NumPy and Pillow and the prerequisites above. From the repository root run the whole benchmark under the offline profile. Supply a new local MP4 filename to retain the generated clip, or omit the argument for temporary output.
+
+```sh
+/usr/bin/sandbox-exec -f "$PWD/tools/character-lab/offline.sb" \
+  python3.12 -IB tools/character-lab/face_benchmark.py /tmp/generated-cast.mp4
+```
+
+The 24-second silent fixture uses three procedural heads, 12 two-second shots, a blank cutaway, reversed screen positions, varying scale, and independent jaw and lip movement. Each shot is a timing span, so Vision samples every third frame at 24 fps. The 192 sampled frames contain 320 expected faces. These are repeated frontal illustrations with controlled movement. They do not test real cast diversity, pose changes, occlusion or speech accuracy.
+
+Only the scoring build defines CHARACTER_LAB_FIXTURE. It pipes hit centers into the benchmark for one-to-one matching within disjoint head regions. The normal scanner never emits those coordinates. The score counts accepted face hits after filtering and grouping. Cluster accuracy uses the best one-to-one assignment of anonymous groups to actors. Pair counts measure splits and merges among matched hits. For movement, the app's indexReport flags are compared with the animated cast per shot using each actor's most frequent detected group in that shot.
+
+Three separately launched normal scanner runs measure wall time including decode, Vision, grouping and encryption. Compilation, rendering and Web Crypto validation are excluded. Compare time/group membership, mouth values and motion sets with the scoring pass to check repeatability.
+
+### Stress comparison
+
+With the same prerequisites and Xcode command line tools, run
+
+```sh
+/usr/bin/sandbox-exec -f "$PWD/tools/character-lab/offline.sb" \
+  python3.12 -IB tools/character-lab/face_benchmark.py --compare
+```
+
+Append a new local filename ending in .mp4 to retain the stress movie. Both movies are generated from scratch. The comparison reuses the same scanner builds and checks the baseline once and stress three times with position output. The separate performance runs use three normal launches per clip. The last scoring run supplies the reference for the repeatability check. Group numbers are arbitrary, so changes in raw group IDs alone need not indicate a change in identity accuracy.
+
+The 24-second stress movie uses a depth-buffered relief surface with detailed brows, irises, skin texture, hair and stubble. The same synthetic actors appear in six consecutive four-second sections with 56 expected face samples each.
+
+| Seconds | Condition |
+| --- | --- |
+| 0–4 | Frontal control with the new renderer |
+| 4–8 | Yaw up to about 53 degrees in either direction |
+| 8–12 | Moving key light, exposure and color changes |
+| 12–16 | Moving 76-pixel foreground bar across facial features |
+| 16–20 | Cuts every 6 or 9 frames with reversed positions |
+| 20–24 | All four stressors together |
+
+Each section has the same per-actor sample totals. Scores use one global assignment of clusters to actors for the whole movie. A detected face in a different cluster counts as a grouping error even if it belongs to a pure fragment of that actor. Pair precision measures false merges and pair recall measures fragmentation. The conditions share the scanner's growing reference bank, so section results describe this edit in order. The fast sections use one timing span per shot, leaving only two or three samples per span. The app requires three adjacent differences, hence at least four samples, for a motion cue. These illustrated relief faces do not reproduce the full geometry or texture of a real head.
+
+
+### Partially visible faces
+
+For each aligned view, a 6 × 6 grid of average colors provides local comparisons. The scanner discards the 11 most different tiles and only gives a match extra weight if two separate reference views also pass a Vision similarity check. The grid remains in memory and is never exported. Short tracks require stronger evidence to resume after a gap or a cut.
+
+After scanning, the helper checks smaller groups against larger ones. Two distinct views of a fragment must support a clear match. It rejects joins between groups seen together, including conflicts inherited from previous joins. Newly attached views cannot justify another join. This can leave fragments separate when evidence is scarce. A mistaken join can still occur between people who never appear together.
+
+### Tracking regression checks
+
+Run the generated cast command with `--cuts` to exercise alternating centered close-ups followed by two-person position swaps. It requires three distinct identities, no mixed or split groups, at least 95% detection recall and no unmatched detections. The `--compare` stress check compares against the pre-occlusion scanner. It requires more than 22 correctly grouped hits under occlusion, more than 6 in combined stress and more than 240 overall. It rejects increases above nine false pairs or one mixed group and requires at least 99% pair precision. All cases reject assigning the same identity to two faces at the same instant. A false pair is two hits from different actors given the same group. A mixed group contains hits from more than one actor. These are regression thresholds for the synthetic clips, not accuracy estimates for other footage. Keep the fixture instrumentation disabled for normal use.
