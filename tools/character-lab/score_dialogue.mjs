@@ -3,7 +3,8 @@
 import { readFileSync } from 'node:fs'
 import { indexReport, screenplayIndex, suggest, unlock } from '../../apps/web/lib/character-lab.ts'
 
-const data=JSON.parse(readFileSync(0,'utf8'))
+import {json} from 'node:stream/consumers'
+const data=await json(process.stdin)
 const [reportFile]=process.argv.slice(2)
 let faces=[], voices=data.turns
 if(reportFile){
@@ -27,10 +28,11 @@ for(const hit of faces){
   votes.set(id,group)
 }
 for(const [id,names] of votes){
+  if(data.ensemble && new Set(names).size!==1)continue
   if(new Set(names).size!==1)throw Error('Mixed calibration faces')
   if(names.length>=3)labels[id]=names[0]
 }
-if(reportFile && new Set(Object.entries(labels).filter(([key])=>key.startsWith('F')).map(([,name])=>name)).size!==3){
+if(reportFile && !data.ensemble && new Set(Object.entries(labels).filter(([key])=>key.startsWith('F')).map(([,name])=>name)).size!==3){
   throw Error('Missing a calibration face')
 }
 const output={}
