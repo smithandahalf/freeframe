@@ -168,7 +168,6 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
   // AAF says "24"; true 24 stays 24.
   const fps = imp ? recordClock(imp, sourceBase).rate : FALLBACK_FPS
   const defaultHandles = list?.handles ?? 8
-  const viewerHref = `/projects/${projectId}/assets/${assetId}`
 
   const toggleColumn = (key: string) => {
     const next = hiddenCols.includes(key) ? hiddenCols.filter((k) => k !== key) : [...hiddenCols, key]
@@ -618,7 +617,6 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
       <div className="ff-work-table flex h-full min-h-0 w-full flex-col px-3 py-2 sm:px-4 print:block">
         <TrackerToolbar
           title="VFX shots"
-          cut={<CutPicker projectId={projectId} assetId={assetId} page="vfx" selected={cutId} canEdit={role === 'owner' || role === 'editor'} />}
           people={<PresenceBar people={people} />}
           primary={
             imp && !cutId ? (
@@ -678,7 +676,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
           projectId={projectId}
           assetId={assetId}
           name={cutId ? list?.cut?.version_name || list?.cut?.asset_name || asset?.name : asset?.name}
-          href={cutId && list?.cut?.version_id ? `${viewerHref}${viewerHref.includes('?') ? '&' : '?'}version=${list.cut.version_id}` : viewerHref}
+          history={label => <CutPicker label={label} projectId={projectId} assetId={assetId} page="vfx" selected={cutId} canEdit={role === 'owner' || role === 'editor'} />}
           aaf={imp?.sequence_name}
           sync={imp && (<PictureSync
               // Found on the worker as soon as the AAF is matched with its video.
@@ -691,7 +689,6 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
             />)}
           note={imp ? clockNote(placeCut(imp, sourceBase), sourceBase) : null}
           older={!!cutId}
-          from={`/projects/${projectId}/assets/${assetId}/vfx${cutId ? `?cut=${cutId}` : ''}`}
         />
         <p className="text-xs text-text-tertiary">
           {imp && `${visibleShots.length} shot${visibleShots.length === 1 ? '' : 's'} · ${defaultHandles}-frame handles`}

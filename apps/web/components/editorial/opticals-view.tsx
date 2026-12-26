@@ -275,8 +275,7 @@ export function OpticalsView({ projectId, assetId }: { projectId: string; assetI
               projectId={projectId}
               assetId={assetId}
               name={cutId ? older?.cut?.version_name || older?.cut?.asset_name || asset?.name : asset?.name}
-              href={`/projects/${projectId}/assets/${assetId}`}
-              history={<CutPicker projectId={projectId} assetId={assetId} page="sync?view=opticals" selected={cutId} canEdit={canEdit} />}
+              history={label => <CutPicker label={label} projectId={projectId} assetId={assetId} page="sync?view=opticals" selected={cutId} canEdit={canEdit} />}
               aaf={imp?.sequence_name}
               note={imp ? clockNote(placeCut(imp, sourceBase), sourceBase) : null}
               older={!!cutId}

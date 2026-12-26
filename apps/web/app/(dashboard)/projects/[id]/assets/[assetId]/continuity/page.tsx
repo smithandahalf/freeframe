@@ -26,7 +26,7 @@ import { useSearchParams } from 'next/navigation'
 import { useKeepReview } from '@/components/editorial/keep-review'
 import useSWR from 'swr'
 import * as Popover from '@radix-ui/react-popover'
-import { ChevronDown, History, Loader2, Printer, Share2, Sparkles, ListTree } from 'lucide-react'
+import { ChevronDown, Check, Loader2, Printer, Share2, Sparkles, ListTree } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import { effectiveProjectRole } from '@/lib/project-role'
 import { useAuthStore } from '@/stores/auth-store'
@@ -166,29 +166,42 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
   }
 
 
-  const base = `/projects/${projectId}/assets/${assetId}/continuity`
+  const [historyOpen, setHistoryOpen] = React.useState(false)
+  const sheetVersion = search.get('sheetVersion')
+  const { data: sheetMeta } = useSWR<{version_id?:string}>(!historyId ? '/assets/'+assetId+'/continuity/sheet' : null, null)
+  const otherSheet = !!sheetVersion && !!sheetMeta && sheetVersion !== sheetMeta.version_id
+  const shownVersion = historyId ? doc?.version_id : sheetVersion ?? sheetMeta?.version_id
+  const shownName = allCuts?.find(c=>c.asset_id === assetId && !!shownVersion && c.version_id === shownVersion)?.version_name
 
   // Cut history (fork), as in every tool: this video's continuity for each
   // of its cuts, then the other cuts' own continuity.
-  const cutHistory =
-    (history?.length ?? 0) > 0 || otherCuts.length > 0 ? (
-            <Popover.Root>
+  const cutHistory = (history?.length ?? 0) > 0 || otherCuts.length > 0 || !!historyId || otherSheet ? (label: React.ReactNode) => (
+            <Popover.Root open={historyOpen} onOpenChange={setHistoryOpen}>
               <Popover.Trigger asChild>
-                <Button variant="secondary" size="sm">
-                  <History className="mr-1.5 h-3.5 w-3.5" />
-                  {historyId ? `Older cut: v${doc?.version_number ?? '?'}` : 'Cut history'}
-                  <ChevronDown className="ml-1 h-3.5 w-3.5 opacity-60" />
-                </Button>
+                <button type="button" className="ff-cut-label" aria-label="Continuity history" title="Continuity history">
+                  {label}
+                  {historyId && <span className="text-xs text-text-secondary">v{doc?.version_number ?? '?'}</span>}
+                  <ChevronDown className="h-3 w-3 shrink-0 opacity-70 print:hidden" />
+                </button>
               </Popover.Trigger>
               <Popover.Portal>
-                <Popover.Content align="end" sideOffset={6} className="z-50 max-h-[60vh] w-72 overflow-y-auto rounded-xl border border-white/10 bg-[#1a1a1f] p-1.5 shadow-2xl">
+                <Popover.Content align="start" collisionPadding={10} sideOffset={6} aria-label="Continuity history" onKeyDown={e=>e.stopPropagation()}
+                  className="z-[90] max-h-[60dvh] w-80 max-w-[94vw] overflow-y-auto rounded-xl border border-border bg-bg-secondary p-1.5 shadow-xl"
+                  onClick={e=>{
+                    const link = (e.target as Element).closest('a')
+                    if (!link || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+                    setHistoryOpen(false)
+                  }}>
                   <p className="px-2 pb-1 pt-1 text-[11px] uppercase tracking-wider text-text-tertiary">This video</p>
-                  <Link href={keepRev(`/projects/${projectId}/assets/${assetId}/continuity`)} replace={revReplace} className={cn('block rounded-lg px-2.5 py-2 text-sm text-text-primary hover:bg-white/5', !historyId && 'bg-white/5')}>
-                    Current <span className="ml-1 text-[11px] text-accent">current</span>
+                  <Link href={keepRev(`/projects/${projectId}/assets/${assetId}/continuity`)} replace={revReplace} prefetch={false} onClick={e=>{if (!historyId && !otherSheet && !e.metaKey && !e.ctrlKey) e.preventDefault()}} aria-current={!historyId && !otherSheet ? 'true' : undefined}
+                    className="block rounded-lg px-2.5 py-2 text-sm text-text-primary hover:bg-bg-hover aria-[current=true]:bg-bg-hover">
+                    <Check className={cn('mr-2 inline h-3.5 w-3.5 text-accent', (historyId || otherSheet) && 'invisible')} />Current scene sheet
                   </Link>
                   {(history ?? []).map((h) => (
                     <Link key={h.id} href={keepRev(`/projects/${projectId}/assets/${assetId}/continuity?history=${h.id}`)} replace={revReplace}
-                      className={cn('block rounded-lg px-2.5 py-2 text-sm text-text-primary hover:bg-white/5', historyId === h.id && 'bg-white/5')}>
+                      prefetch={false} onClick={e=>{if (historyId === h.id && !e.metaKey && !e.ctrlKey) e.preventDefault()}} aria-current={historyId === h.id ? 'true' : undefined}
+                      className="block rounded-lg px-2.5 py-2 text-sm text-text-primary hover:bg-bg-hover aria-[current=true]:bg-bg-hover">
+                      <Check className={cn('mr-2 inline h-3.5 w-3.5 text-accent',historyId !== h.id && 'invisible')} />
                       v{h.version_number ?? '?'}&apos;s cut
                       <span className="block text-[11px] text-text-tertiary">
                         {h.scenes} scenes{h.built_at ? ` · built ${new Date(h.built_at).toLocaleDateString()}` : ''}
@@ -199,7 +212,7 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
                     <>
                       <p className="px-2 pb-1 pt-2 text-[11px] uppercase tracking-wider text-text-tertiary">Other cuts</p>
                       {otherCuts.map((c) => (
-                        <Link key={c.id} href={`/projects/${projectId}/assets/${c.asset_id}/continuity`}
+                        <Link key={c.id} href={keepRev(`/projects/${projectId}/assets/${c.asset_id}/continuity`)} replace={revReplace} prefetch={false}
                           className="block rounded-lg px-2.5 py-2 text-sm text-text-primary hover:bg-white/5">
                           <span className="block truncate">{cutLabel(c).title}</span>
                           <span className="block truncate text-[11px] text-text-tertiary">{cutLabel(c).detail}</span>
@@ -210,7 +223,7 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
                 </Popover.Content>
               </Popover.Portal>
             </Popover.Root>
-    ) : null
+    ) : undefined
 
   if (!scriptView) {
     return (
@@ -229,8 +242,7 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
             </div>
           </div>
           <div className="mt-1.5 flex flex-wrap items-center gap-2">
-            <CutBadge projectId={projectId} assetId={assetId} name={asset?.name} href={viewer} from={base} />
-            {cutHistory}
+            <CutBadge projectId={projectId} assetId={assetId} name={shownName || asset?.name} showCurrent={!otherSheet} older={!!historyId} history={cutHistory} />
           </div>
           <ContinuitySheet projectId={projectId} assetId={assetId} canEdit={canEdit}
             requestedVersion={search.get('sheetVersion')} requestedNumber={Number(search.get('number'))}
@@ -311,8 +323,7 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
           <h1 className="text-lg font-semibold text-text-primary print:text-black">Continuity</h1>
         </div>
         <div className="mt-1.5 flex flex-wrap items-center gap-2">
-          <CutBadge projectId={projectId} assetId={assetId} name={asset?.name} href={viewer} from={`/projects/${projectId}/assets/${assetId}/continuity`} />
-          {cutHistory}
+          <CutBadge projectId={projectId} assetId={assetId} name={shownName || asset?.name} showCurrent={!otherSheet} older={!!historyId} history={cutHistory} />
         </div>
         {doc && <ContinuitySummary doc={doc} />}
         {historyId && <p className="mt-2 text-sm text-amber-300 print:hidden">An earlier version&apos;s continuity: read only.</p>}

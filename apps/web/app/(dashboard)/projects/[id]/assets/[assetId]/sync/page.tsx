@@ -270,8 +270,7 @@ function CutListView({ projectId, assetId }: { projectId: string; assetId: strin
               projectId={projectId}
               assetId={assetId}
               name={cutId ? older?.cut?.version_name || older?.cut?.asset_name || asset?.name : asset?.name}
-              href={`/projects/${projectId}/assets/${assetId}`}
-              history={<CutPicker projectId={projectId} assetId={assetId} page="sync" selected={cutId} canEdit={canEdit} />}
+              history={label => <CutPicker label={label} projectId={projectId} assetId={assetId} page="sync" selected={cutId} canEdit={canEdit} />}
               aaf={imp?.sequence_name}
               sync={imp && (<PictureSync
                   key={mediaVersion ?? 'newest'}

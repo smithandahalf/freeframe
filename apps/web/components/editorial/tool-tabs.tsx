@@ -16,7 +16,8 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { carryPicture, playAcrossKey } from './picture-handoff'
 import { cn } from '@/lib/utils'
 import type { ReviewTools } from '@/components/review/tools-menu'
-import { FROM_REVIEW, TOOLS, toolTarget, type ToolContext, type ToolId, type ToolTarget } from '@/lib/review-tools'
+import useSWR from 'swr'
+import { FROM_REVIEW, TOOLS, reviewHref, toolTarget, type ToolContext, type ToolId, type ToolTarget } from '@/lib/review-tools'
 import { useToolLists } from '@/components/review/tools-menu'
 
 /** Each tab's tool in Tools ▾ (lib/review-tools). */
@@ -315,18 +316,52 @@ export function ToolTabs({ projectId, assetId, review, info, toggleInfo, onListF
   // stack history), and Back to Review is offered.
   const fromReview = !review && search.get(FROM_REVIEW) === '1'
   const ret = useReviewReturn(fromReview ? assetId : null)
-  // From Review, each tab opens for the version Review was on, by the same
-  // rules as Tools ▾ (lib/review-tools), or is greyed out saying why: never
-  // another cut. Otherwise the tabs are as they always were.
-  const lists = useToolLists(projectId, assetId, Boolean(ret) && ret?.assetType === 'video')
-  const ctx: ToolContext | null = ret ? { ...ret, cuts: lists.cuts, continuity: lists.continuity } : null
+  // A cut selected inside the workspace takes precedence over the version
+  // that opened it. Read existing SWR entries without requesting media.
+  const videoTool = !review && ret?.assetType !== 'audio'
+  const lists = useToolLists(projectId, assetId, videoTool)
+  const {data: asset} = useSWR<{latest_version?:{id:string;version_number?:number}|null}>(
+    videoTool ? '/assets/' + assetId : null, null)
+  const history = search.get('history')
+  const {data: build} = useSWR<{version_id?:string|null;version_number?:number|null}>(
+    here !== 'continuity' ? null : history ? '/continuity-history/' + history : '/assets/' + assetId + '/continuity/sheet', null)
+  const mine = lists.cuts?.filter(c=>c.asset_id === assetId)
+  const current = mine?.find(c=>c.current) ?? mine?.[0]
+  const selected = cut ? mine?.find(c=>c.id === cut) : current
+  const version = !videoTool ? ret?.versionId :
+    here === 'conform' ? asset?.latest_version?.id ?? ret?.versionId :
+    here === 'continuity' ? search.get('sheetVersion') ?? build?.version_id :
+    here === 'transcript' ? focusVersion ?? (cut ? selected?.version_id : asset?.latest_version?.id) :
+    selected?.version_id
+  const matching = version ? mine?.find(c=>c.version_id === version) : undefined
+  const latest = asset?.latest_version
+  const ctx: ToolContext | null = version ? {
+    projectId, assetId, assetType: ret?.assetType ?? 'video', versionId:version,
+    versionNumber: matching?.version_number ?? build?.version_number ??
+      (ret?.versionId === version ? ret.versionNumber : latest?.id === version ? latest.version_number ?? 0 : Number(search.get('number')) || 0),
+    latestVersionId: latest?.id ?? ret?.latestVersionId ?? null,
+    latestVersionNumber: latest?.version_number ?? ret?.latestVersionNumber,
+    cuts: lists.cuts, continuity: lists.continuity,
+  } : null
+  const waitingForCut = !!(videoTool && !version && (cut || history))
   const targetOf = (t: (typeof TOOL_TABS)[number]): ToolTarget => {
     if (review) return review.target(TAB_TOOL[t.seg])
+    if (waitingForCut && t.seg !== here) return {disabled:'Checking which cut is on screen…'}
     if (ctx) {
       const tool = TOOLS.find((x) => x.id === TAB_TOOL[t.seg])
-      if (tool) return toolTarget(tool, ctx)
+      if (tool) {
+        const target = toolTarget(tool, ctx)
+        if ('disabled' in target) return target
+        const [path, query] = target.href.split('?')
+        const params = new URLSearchParams(query)
+        if (!fromReview) params.delete(FROM_REVIEW)
+        // Multiple imports can be attached to the same media version.
+        if (cut && selected && tool.older === 'cut') params.set('cut', selected.id)
+        return {href:path + (params.toString() ? '?' + params.toString() : '')}
+      }
     }
     const q = new URLSearchParams()
+    if (fromReview) q.set(FROM_REVIEW, '1')
     if (t.seg === 'opticals') q.set('view', 'opticals')
     if (cut && t.history) q.set('cut', cut)
     const s = q.toString()
@@ -351,7 +386,7 @@ export function ToolTabs({ projectId, assetId, review, info, toggleInfo, onListF
       if (!href) return
       if (!review && t && t.seg !== here) carryPicture(t.seg, assetId)
       if (review && t) review.open(TAB_TOOL[t.seg])
-      else if (ctx) router.replace(href)
+      else if (fromReview) router.replace(href)
       else router.push(href)
     }
   })
@@ -439,9 +474,14 @@ export function ToolTabs({ projectId, assetId, review, info, toggleInfo, onListF
         <span data-tab="review" aria-current="page" className={tabClass('review')}>Review</span>
       ) : (
         <button type="button" data-tab="review" data-testid="back-to-review" title="Back to Review"
+          disabled={waitingForCut}
           onClick={() => {
-            if (ret && backIsHistory(ret, window.history.length)) router.back()
-            else router.replace(ret?.href ?? `/projects/${projectId}/assets/${assetId}`)
+            if (ret && ret.versionId === version && backIsHistory(ret, window.history.length)) {
+              router.back()
+              return
+            }
+            const panel = ret ? new URL(ret.href,window.location.origin).searchParams.get('panel') : null
+            router.replace(reviewHref(projectId,assetId,version ?? ret?.versionId ?? null,panel))
           }}
           className={tabClass('review')}>Review</button>
       )}
@@ -473,7 +513,7 @@ export function ToolTabs({ projectId, assetId, review, info, toggleInfo, onListF
         return review ? (
           <button type="button" key={t.seg} {...attrs} onClick={() => review.open(TAB_TOOL[t.seg])}>{label}</button>
         ) : (
-          <Link key={t.seg} prefetch={false} {...attrs} href={target.href} replace={Boolean(ctx)}>{label}</Link>
+          <Link key={t.seg} prefetch={false} {...attrs} href={target.href} replace={fromReview}>{label}</Link>
         )
       })}
       </div>

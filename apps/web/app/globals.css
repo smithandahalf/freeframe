@@ -790,7 +790,7 @@ input[data-timeline-zoom]:focus-visible { background-color: var(--bg-hover); bor
   }
   .ff-tool-head :is(button.h-8, a.h-8):not(.w-8) { padding-inline: 10px; }
   .ff-tool-head .ff-cut-badge { flex-shrink: 1; }
-  .ff-cut-badge > a { font-size: 13px; }
+  .ff-cut-badge .ff-cut-label { font-size: 13px; }
   .ff-work-context { gap: 4px 10px; }
   .ff-monitor .ff-entry-row { margin-inline: -4px; }
   .ff-monitor .ff-entry-row:has(button) { text-align: center; }
@@ -1160,4 +1160,32 @@ nav [data-cycle-view][data-pinned]::after {
   width: 4px;
   height: 4px;
   background: var(--accent);
+}
+
+/* The identifier remains plain text when there is no other cut. */
+.ff-cut-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: min(100%, clamp(11rem, 24vw, 25rem));
+  height: 28px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+button.ff-cut-label, button.ff-version-label {
+  height: 28px;
+  padding-inline: 8px;
+  background-color: var(--bg-tertiary);
+  border: 1px solid var(--border-primary);
+  border-radius: 6px;
+}
+button.ff-cut-label:is(:hover,[data-state=open]),button.ff-version-label:is(:hover,[data-state=open]) {
+  background-color: var(--bg-hover);
+}
+@media print {
+  .ff-cut-badge .ff-cut-label { max-width: none; padding: 0; color: black; background: transparent; border: 0; }
 }

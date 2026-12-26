@@ -48,9 +48,11 @@ export default function TranscriptPage({ params }: { params: Promise<{ id: strin
   const { keep: keepRev, replace: revReplace } = useKeepReview()
   const cutId = search.get('cut')
   useLiveCutRedirect(projectId, cutId, 'transcript')
-  const cuts = useEditHistory(cutId ? projectId : undefined)
+  const cuts = useEditHistory(projectId)
   const cut = cutId ? cuts?.find((c) => c.id === cutId) ?? null : null
   const versionId = search.get('version') ?? (cutId ? cut?.version_id ?? null : asset?.latest_version?.id ?? null)
+  const latestCut = cuts?.find(c=>c.asset_id===assetId && c.current) ?? cuts?.find(c=>c.asset_id===assetId)
+  const namedCut = cut ?? (versionId ? cuts?.find(c=>c.asset_id===assetId && c.version_id===versionId) : undefined)
   const [toolbar, setToolbar] = React.useState<HTMLDivElement | null>(null)
   const player = React.useRef<MarkPlayerHandle>(null)
 
@@ -115,11 +117,11 @@ export default function TranscriptPage({ params }: { params: Promise<{ id: strin
           <CutBadge
             projectId={projectId}
             assetId={assetId}
-            name={cut ? cut.version_name || asset?.name : asset?.name}
-            href={`/projects/${projectId}/assets/${assetId}`}
-            older={!!cut}
+            name={namedCut?.version_name || asset?.name}
+            showCurrent={!latestCut || latestCut.version_id === versionId}
+            history={label => <CutPicker label={label} projectId={projectId} assetId={assetId} page="transcript" selected={cutId} versionId={versionId} />}
+            older={!!cut || (!!namedCut && namedCut.id !== latestCut?.id)}
           />
-          <CutPicker projectId={projectId} assetId={assetId} page="transcript" selected={cutId} />
           {canEdit && (
             <div className="ff-tool-actions ml-auto">
               <InfoTip label="About this tool">What&apos;s said in the cut, line by line, with speakers matched from the scripts you pick. Click a line to play it; ↑/↓ move between lines (Shift for a run); edit, delete or give a speaker to the lit lines from the bar above.</InfoTip>

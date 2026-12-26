@@ -188,7 +188,6 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
   )
   const hiddenCues = (sheet?.cues ?? []).filter((c) => c.hidden)
   const hiddenMusic = sheet?.hidden ?? []
-  const viewerHref = `/projects/${projectId}/assets/${cutId ? sheet?.cut?.asset_id ?? assetId : assetId}`
   // Previews over the page (fork), with 5 s either side of the cue.
   const mediaAsset = cutId ? sheet?.cut?.asset_id ?? assetId : assetId
   const mediaVersion = cutId ? sheet?.cut?.version_id ?? undefined : sheet?.import?.newer_video_without_aaf ? sheet.import.version_id : asset?.latest_version?.id
@@ -381,7 +380,6 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
       <div className="ff-work-table flex h-full min-h-0 w-full flex-col px-3 py-2 sm:px-4 print:block">
         <TrackerToolbar
           title="Music cue sheet"
-          cut={<CutPicker projectId={projectId} assetId={assetId} page="cue-sheet" selected={cutId} canEdit={role === 'owner' || role === 'editor'} />}
           people={<PresenceBar people={people} />}
           primary={
             imp && !cutId ? (
@@ -445,11 +443,10 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
           projectId={projectId}
           assetId={assetId}
           name={cutId ? sheet?.cut?.version_name || sheet?.cut?.asset_name || asset?.name : asset?.name}
-          href={cutId && sheet?.cut?.version_id ? `${viewerHref}${viewerHref.includes('?') ? '&' : '?'}version=${sheet.cut.version_id}` : viewerHref}
+          history={label => <CutPicker label={label} projectId={projectId} assetId={assetId} page="cue-sheet" selected={cutId} canEdit={role === 'owner' || role === 'editor'} />}
           aaf={imp?.sequence_name}
               note={imp ? clockNote(placeCut(imp, sourceBase), sourceBase) : null}
           older={!!cutId}
-          from={`/projects/${projectId}/assets/${assetId}/cue-sheet${cutId ? `?cut=${cutId}` : ''}`}
         />
         <p className="text-xs text-text-tertiary">
           {imp && (
