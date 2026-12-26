@@ -8,10 +8,15 @@
  * forward; ↑/↓ previous / next shot; H handles; T timecode overlay; R replay; I / O the first / last frame;
  * L loop; M sound.
  */
+import { TimelineRuler } from './timeline-ruler'
+import { TimelineZoom, useTimelineWindow } from './timeline-window'
 import { MusicStrip } from '@/components/editorial/music-strip'
 import { nextHear, useHear } from '@/lib/music-solo'
 import * as React from 'react'
+import { useWorkspacePref } from '@/hooks/use-workspace-pref'
 import { frameClock } from '@/lib/frame-time'
+import { createPortal } from 'react-dom'
+import type { UseVideoPlayerReturn } from '@/hooks/use-video-player'
 import * as Dialog from '@radix-ui/react-dialog'
 import { ArrowLeftToLine, ArrowRightToLine, ChevronLeft, ChevronRight, Loader2, Pause, Play, Repeat, RotateCcw, Volume2, VolumeX, X } from 'lucide-react'
 import { streamPath, useAssetStream, useStreamRecovery } from '@/hooks/use-asset-stream'
@@ -44,28 +49,7 @@ export interface PreviewShot {
   frames?: number
 }
 
-export function ShotPreview({
-  assetId,
-  versionId,
-  shot: givenShot,
-  onPrev,
-  onNext,
-  onClose,
-  fps: fpsGiven = FALLBACK_FPS,
-  origin = null,
-  simple = false,
-  pad = 0,
-  section,
-  note = 'Cut length · no handles',
-  offset = 0,
-  onOffset,
-  handles,
-  recordIn,
-  src: srcOverride,
-  onPickFrame,
-  pickLabel = 'Use this frame',
-  music,
-}: {
+export type ShotPreviewProps = {
   assetId: string
   versionId: string | undefined
   shot: PreviewShot
@@ -104,7 +88,10 @@ export function ShotPreview({
   onPrev?: () => void
   onNext?: () => void
   onClose: () => void
-}) {
+}
+
+export function ShotPreview(options: ShotPreviewProps) {
+  const { assetId, versionId, src: srcOverride, shot: givenShot, offset = 0, fps: fpsGiven = FALLBACK_FPS, pad = 0 } = options
   const own = useAssetStream(srcOverride ? null : streamPath(assetId, versionId))
   const master = srcOverride ?? own.url
   // Two rates (fork): the picture's own, for its frames (steps, the shared
@@ -128,11 +115,6 @@ export function ShotPreview({
   // good (the Mac app, found by the Safari test). So the address goes to the
   // player once the video is there.
   const [videoEl, setVideoEl] = React.useState<HTMLVideoElement | null>(null)
-  // What's heard with a cue's music (fork): the cut's sound, or the music
-  // on its own once it's loaded (the picture's sound goes off then).
-  const [hear, setHear] = useHear()
-  const [musicReady, setMusicReady] = React.useState(false)
-  const silent = !!music && hear !== 'cut' && musicReady
   const player = useVideoPlayer(videoEl ? src : null, {
     detached: true,
     steady: true,
@@ -150,6 +132,65 @@ export function ShotPreview({
     },
     [videoRef],
   )
+  return <ShotTransport pictureRate={fps} options={options} player={player} src={src ?? null} videoEl={videoEl} setVideo={setVideo}
+    retry={() => setReload(n => n + 1)}
+    quality={variants.length > 1 && <QualityPicker pref={qualityPref} variants={variants} onPick={setQualityPref} />} />
+}
+
+function setShotMuted(video: HTMLVideoElement, muted: boolean) {
+  video.muted = muted
+}
+
+function borrowShotPlayback(video: HTMLVideoElement) {
+  const wasMuted = video.muted
+  const speed = video.playbackRate
+  video.playbackRate = 1
+  return () => {
+    video.muted = wasMuted
+    video.playbackRate = speed
+  }
+}
+
+// The shared monitor already owns a stream. Borrow its element and run
+// exactly the same first-frame, stop, replay and handle controls as the dialog.
+export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, videoEl, setVideo, retry, quality, stage, recover }: {
+  reelTc?: (t: number) => string
+  pictureRate: number
+  options: ShotPreviewProps
+  player: UseVideoPlayerReturn
+  src: string | null
+  videoEl: HTMLVideoElement | null
+  setVideo?: React.RefCallback<HTMLVideoElement>
+  retry: () => void
+  quality?: React.ReactNode
+  stage?: HTMLElement
+  recover?: (key: string) => void
+}) {
+  const {
+    shot: givenShot,
+    onPrev,
+    onNext,
+    onClose,
+    fps: cutFps = FALLBACK_FPS,
+    origin = null,
+    simple = false,
+    pad = 0,
+    section,
+    note = 'Cut length · no handles',
+    offset = 0,
+    onOffset,
+    handles,
+    recordIn,
+    onPickFrame,
+    pickLabel = 'Use this frame',
+    music,
+  } = options
+  const { videoRef } = player
+  // What's heard with a cue's music (fork): the cut's sound, or the music
+  // on its own once it's loaded (the picture's sound goes off then).
+  const [hear, setHear] = useHear()
+  const [musicReady, setMusicReady] = React.useState(false)
+  const silent = !!music && hear !== 'cut' && musicReady
   const [loop, setLoop] = React.useState(() => {
     try {
       return localStorage.getItem('ff:vfx-preview-loop') === '1'
@@ -193,8 +234,8 @@ export function ShotPreview({
   const nudge = offset
   const f1 = 1 / (fps || 24)
   const shot = React.useMemo(
-    () => ({ ...givenShot, start: givenShot.start + nudge * f1, end: givenShot.end + nudge * f1 }),
-    [givenShot, nudge, f1],
+    () => ({ ...givenShot, start: givenShot.start + nudge / cutFps, end: givenShot.end + nudge / cutFps }),
+    [givenShot, nudge, cutFps],
   )
   const cancelStart = React.useRef<() => void>(() => {})
   const beginRef = React.useRef<() => void>(() => {})
@@ -259,6 +300,8 @@ export function ShotPreview({
   const starting = React.useRef(false)
   // From opening until it plays: paused, but about to. And whether it still
   // should: a pause pressed meanwhile leaves it on the first frame.
+  // Zero once the opening frame is up or the user takes over.
+  const openedAt = React.useRef(0)
   const opening = React.useRef(false)
   const thenPlay = React.useRef(true)
   // How many frames each picture moved on by, lately (see onFrame).
@@ -276,9 +319,6 @@ export function ShotPreview({
   const steps = React.useRef<{ prev: number | null; recent: number[] }>({ prev: null, recent: [] })
   // The start of the last frame reported since it was asked for the shot's first.
   const reported = React.useRef<number | null>(null)
-  // When it began to open; 0 once its first frame is up (or it's given over
-  // to the user). While it's set nothing but that frame lifts the cover.
-  const openedAt = React.useRef(0)
   const [waiting, setWaiting] = React.useState<'no' | 'slow' | 'stuck'>('no')
   /**
    * To the shot's first frame, and play from it. It used to play at once and
@@ -313,7 +353,12 @@ export function ShotPreview({
     // shot. Left there, the picture sat before the shot under the black cover
     // for good. Jump again once it can play, while it's still short of the shot.
     const again = () => {
-      if (starting.current && v.currentTime < target - 0.25) v.currentTime = target
+      if (!starting.current) return
+      if (stage && !v.seeking && Math.abs(v.currentTime - target) > f / 2) {
+        // A dropped backward seek can leave us *after* the target too.
+        reported.current = null
+        v.currentTime = target
+      } else if (v.currentTime < target - 0.25) v.currentTime = target
     }
     v.addEventListener('canplay', again, { once: true })
     const early = setTimeout(again, 500)
@@ -420,7 +465,7 @@ export function ShotPreview({
       v.removeEventListener('canplay', again)
       cancelStart.current = () => {}
     }
-  }, [videoRef, cover, interrupt])
+  }, [videoRef, cover, interrupt, stage])
   const replay = () => {
     thenPlay.current = true
     begin()
@@ -432,12 +477,20 @@ export function ShotPreview({
   React.useEffect(() => {
     const v = videoRef.current
     if (!v || !videoEl || !src) return
+    setWaiting('no')
     openedAt.current = performance.now()
     opening.current = true
     thenPlay.current = true
     cover(true)
     if (v.readyState >= 1) begin()
     else v.addEventListener('loadedmetadata', begin, { once: true })
+    // Only the workspace reuses a longplay stream across shots. A hung
+    // seek can still read the requested time while no picture ever arrives.
+    // Reopen once on the selected shot. Never lift the first-frame cover here.
+    const recovery = recover && window.setTimeout(() => {
+      if (opening.current && thenPlay.current && openedAt.current && videoRef.current === v &&
+          performance.now() - openedAt.current >= 3000) recover(shot.key)
+    }, 3500)
     let raf = 0
     let vfc = 0
     const frameAccurate = canFollowFrames(v)
@@ -562,6 +615,7 @@ export function ShotPreview({
     }
     raf = requestAnimationFrame(tick)
     return () => {
+      window.clearTimeout(recovery)
       cancelAnimationFrame(raf)
       clearTimeout(stopTimer)
       if (frameAccurate) cancelFrame(v, vfc)
@@ -569,7 +623,7 @@ export function ShotPreview({
       opening.current = false
       v.removeEventListener('loadedmetadata', begin)
     }
-  }, [videoRef, videoEl, src, shot.key, begin, cover, interrupt])
+  }, [videoRef, videoEl, src, shot.key, begin, cover, interrupt, recover])
 
   const toggle = () => {
     // Pressed while it opens: about to play, so this is a pause. It still
@@ -646,7 +700,7 @@ export function ShotPreview({
     to?.()
   }
 
-  const onKey = (e: React.KeyboardEvent) => {
+  const onKey = (e: React.KeyboardEvent | KeyboardEvent) => {
     if (e.key === ' ' || e.key === 'k' || e.key === 'K') {
       e.preventDefault()
       toggle()
@@ -706,8 +760,17 @@ export function ShotPreview({
   // The bar starts on a frame edge: `start` is half a frame into the first
   // frame shown (playback parks on frame middles).
   const barStart = Math.max(0, start - f1 / 2)
-  const viewStart = Math.max(0, barStart - exSec)
-  const viewLength = Math.max(0.001, end + exSec - viewStart)
+  const wholeStart = Math.max(0, barStart - exSec)
+  const wholeLength = Math.max(0.001, end + exSec - wholeStart)
+  const maxZoom = Math.max(0, Math.min(12, Math.floor(Math.log2(wholeLength / f1 + 1e-6))))
+  const [shotZoom, setShotZoom] = useWorkspacePref<number>(stage ? 'vfx:shot-zoom' : 'preview:shot-zoom', 0, 12)
+  const level = stage ? Math.min(shotZoom, maxZoom) : 0
+  const { start: windowedStart, span: windowedSpan, follow: windowedFollow, aim: windowedAim, capture: windowedCapture, release: windowedRelease, root: windowedRoot, panned: windowedPanned } = useTimelineWindow(shot.key, wholeLength, time - wholeStart, level, stage ? dir=>setShotZoom(Math.min(maxZoom,Math.max(0,level+dir))) : undefined)
+  const viewStart = wholeStart + windowedStart
+  const viewLength = windowedSpan
+  React.useEffect(() => {
+    if (player.isPlaying && windowedPanned) windowedFollow()
+  }, [player.isPlaying, windowedFollow, windowedPanned])
   // The bars: one press-drag-release rule with every player (hooks/use-scrub).
   const scrub = useScrub({
     previewKey: JSON.stringify([src, shot.key, start, end, exSec]),
@@ -732,34 +795,42 @@ export function ShotPreview({
   const outside = rel < 0 || rel >= shotFrames
   const iconBtn = 'inline-flex h-9 w-9 items-center justify-center rounded-lg text-text-secondary outline-none hover:bg-white/10 hover:text-text-primary focus-visible:outline-none disabled:opacity-30'
 
-  return (
-    <Dialog.Root open onOpenChange={(o) => !o && onClose()}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 animate-fade-in bg-black/70 backdrop-blur-sm" />
-        <Dialog.Content
-          onKeyDown={onKey}
-          aria-describedby={undefined}
-          tabIndex={-1}
-          // Focus the preview itself, not the close button (no ring on open).
-          onOpenAutoFocus={(e) => {
-            e.preventDefault()
-            ;(e.currentTarget as HTMLElement | null)?.focus?.()
-          }}
-          style={zoomStyle(origin)}
-          className="fixed left-1/2 top-1/2 z-50 w-[min(960px,96vw)] max-h-[96dvh] overflow-y-auto -translate-x-1/2 -translate-y-1/2 animate-zoom-open overflow-hidden rounded-2xl border border-white/10 bg-[#141418] shadow-2xl outline-none"
-        >
-          <div className="flex items-center gap-3 px-4 py-2.5">
-            <div className="min-w-0 flex-1">
-              <Dialog.Title className="truncate font-mono text-sm text-text-primary">{shot.title}</Dialog.Title>
-              {shot.subtitle && <p className="truncate text-xs text-text-tertiary">{shot.subtitle}</p>}
-            </div>
-            {variants.length > 1 && <QualityPicker pref={qualityPref} variants={variants} onPick={setQualityPref} />}
-            <Dialog.Close className={iconBtn} aria-label="Close">
-              <X className="h-4 w-4" />
-            </Dialog.Close>
-          </div>
-          <div className="relative aspect-video w-full bg-black" onClick={toggle}>
-            <video ref={setVideo} preload="auto" playsInline muted={muted || silent} className="block h-full w-full object-contain" />
+
+  React.useLayoutEffect(() => {
+    if (!stage || !videoEl) return
+    return borrowShotPlayback(videoEl)
+  }, [stage, videoEl])
+  React.useLayoutEffect(() => {
+    if (stage && videoEl) setShotMuted(videoEl, muted)
+  }, [stage, videoEl, muted])
+
+  React.useEffect(() => {
+    if (!stage) return
+    const handle = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return
+      const slider = e.target instanceof HTMLInputElement && e.target.hasAttribute('data-timeline-zoom')
+      if (!slider && e.target instanceof HTMLElement && (e.target.isContentEditable ||
+        e.target.closest('input,textarea,select,dialog,[role="dialog"],[role="menu"],[role="listbox"],[role="slider"]'))) return
+      if (['+', '=', '-', '_', '0'].includes(e.key)) {
+        e.preventDefault()
+        setShotZoom(z => e.key === '0' ? 0 : Math.max(0, Math.min(maxZoom, Math.min(z, maxZoom) + ('+='.includes(e.key) ? 1 : -1))))
+        return
+      }
+      if (slider && ![' ', 'i', 'o'].includes(e.key.toLowerCase())) return
+      if (e.key === 'Escape') { e.preventDefault(); onClose(); return }
+      if (e.repeat && [' ', 'l', 'm', 't', 'h', 'k'].includes(e.key.toLowerCase())) {
+        e.preventDefault()
+        return
+      }
+      if (e.key === "i" || e.key === "o" || e.key.startsWith("Arrow")) windowedFollow()
+      onKey(e)
+    }
+    document.addEventListener('keydown', handle)
+    return () => document.removeEventListener('keydown', handle)
+  })
+
+  const layers = (
+    <>
             <div ref={coverRef} aria-hidden className="pointer-events-none absolute inset-0 bg-black" style={{ opacity: 0 }} />
             {overlay && (
               <div className="pointer-events-none absolute left-3 top-3 rounded-md bg-black/65 px-2 py-1 font-mono text-[13px] leading-tight text-white">
@@ -784,7 +855,7 @@ export function ShotPreview({
                   className="rounded-lg bg-white/15 px-3 py-1.5 text-white hover:bg-white/25"
                   onClick={(e) => {
                     e.stopPropagation()
-                    setReload((n) => n + 1)
+                    retry()
                   }}
                 >
                   Try again
@@ -793,14 +864,27 @@ export function ShotPreview({
             ) : (!src || player.isLoading || waiting !== 'no') && (
               <Loader2 className="absolute left-1/2 top-1/2 h-6 w-6 -translate-x-1/2 -translate-y-1/2 animate-spin text-white/70" />
             )}
-          </div>
+    </>
+  )
+  const transport = (
+    <>
+          {stage && level > 0 && <TimelineRuler start={viewStart} span={viewLength} fps={1/f1}
+            tc={t=>recordIn === undefined ? Math.round((t-grid0)/f1)+'f' : timecode(recordIn + Math.floor((t-grid0)*cutFps),Math.round(cutFps))}
+            fit={whole=>{
+              if (whole) { setShotZoom(0); return }
+              windowedAim((grid0+shot.end)/2-wholeStart)
+              setShotZoom(Math.max(0, Math.min(maxZoom, Math.log2(wholeLength / Math.max(f1,shot.end-grid0)))))
+            }}/>}
           <div
             data-testid="preview-scrub"
+            data-shot-zoom={stage ? 2 ** level : undefined}
+            {...windowedCapture}
             className="group/bar relative h-1.5 cursor-pointer touch-none bg-white/10 before:absolute before:-inset-y-2 before:inset-x-0 before:content-['']"
             // Hover: the frame under the pointer, small, above the bar.
             // Press and drag: scrub the picture itself, frame by frame; it
             // plays on afterwards if it was playing (the shared bar rule).
             {...scrub.handlers}
+            onLostPointerCapture={() => { windowedRelease(); scrub.handlers.onLostPointerCapture?.() }}
           >
             <HoverFrame
               src={src}
@@ -811,8 +895,8 @@ export function ShotPreview({
             />
             {extraFrames > 0 && (
               <>
-                <div className="absolute inset-y-0 left-0 bg-amber-500/25" style={{ width: `${((barStart - viewStart) / viewLength) * 100}%` }} />
-                <div className="absolute inset-y-0 right-0 bg-amber-500/25" style={{ width: `${((viewStart + viewLength - end) / viewLength) * 100}%` }} />
+                <div className="absolute inset-y-0 left-0 bg-amber-500/25" style={{ width: `${Math.min(100, Math.max(0, pct(barStart)))}%` }} />
+                <div className="absolute inset-y-0 right-0 bg-amber-500/25" style={{ width: `${Math.min(100, Math.max(0, 100 - pct(end)))}%` }} />
               </>
             )}
             <div className="absolute inset-y-0 left-0 bg-accent" style={{ width: `${progress * 100}%` }} />
@@ -820,14 +904,14 @@ export function ShotPreview({
             <div
               data-testid="preview-frame"
               className="absolute inset-y-0 min-w-[2px] bg-white"
-              style={{ left: `${Math.max(0, pct(nowFrame))}%`, width: `${Math.min(100, (f1 / viewLength) * 100)}%` }}
+              style={{ left: `${Math.max(0, Math.min(100, pct(nowFrame)))}%`, width: `${Math.max(0, Math.min(100, pct(nowFrame + f1)) - Math.max(0, pct(nowFrame)))}%`, visibility: pct(nowFrame) >= 100 || pct(nowFrame + f1) <= 0 ? "hidden" : undefined }}
             />
             {(PAD > 0 || extraFrames > 0) && (
               <>
                 {/* Outside the shot's frames: In ends where the first frame
                     starts; Out starts where the last frame ends. */}
-                <div data-testid="preview-in" className="absolute -inset-y-0.5 w-0.5 -translate-x-full bg-amber-300" style={{ left: `${pct(grid0)}%` }} title="In: start of the first frame" />
-                <div data-testid="preview-out" className="absolute -inset-y-0.5 w-0.5 bg-amber-300" style={{ left: `${pct(shot.end)}%` }} title="Out: end of the last frame" />
+                <div data-testid="preview-in" className="absolute -inset-y-0.5 w-0.5 -translate-x-full bg-amber-300" style={{ left: `${pct(grid0)}%`, display: pct(grid0) < 0 || pct(grid0) > 100 ? "none" : undefined }} title="In: start of the first frame" />
+                <div data-testid="preview-out" className="absolute -inset-y-0.5 w-0.5 bg-amber-300" style={{ left: `${pct(shot.end)}%`, display: pct(shot.end) < 0 || pct(shot.end) > 100 ? "none" : undefined }} title="Out: end of the last frame" />
               </>
             )}
           </div>
@@ -888,9 +972,9 @@ export function ShotPreview({
           })()}
           {/* No focus boxes on these: the keys drive the player, not the buttons. */}
           <div className="flex flex-wrap items-center gap-1 px-3 py-2 [&_button]:outline-none [&_button:focus-visible]:outline-none">
-            <button type="button" className={iconBtn} onClick={() => moveOn(onPrev)} disabled={!onPrev} title="Previous shot (↑)">
+            {!stage && <button type="button" className={iconBtn} onClick={() => moveOn(onPrev)} disabled={!onPrev} title="Previous shot (↑)">
               <ChevronLeft className="h-4 w-4" />
-            </button>
+            </button>}
             <button type="button" className={iconBtn} onClick={toggle} title="Play / pause (Space, K, or click the picture)">
               {player.isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
             </button>
@@ -912,9 +996,9 @@ export function ShotPreview({
             >
               <Repeat className="h-4 w-4" />
             </button>
-            <button type="button" className={iconBtn} onClick={() => moveOn(onNext)} disabled={!onNext} title="Next shot (↓)">
+            {!stage && <button type="button" className={iconBtn} onClick={() => moveOn(onNext)} disabled={!onNext} title="Next shot (↓)">
               <ChevronRight className="h-4 w-4" />
-            </button>
+            </button>}
             <button
               type="button"
               className={cn(iconBtn, muted && 'text-text-tertiary')}
@@ -961,7 +1045,7 @@ export function ShotPreview({
                 {pickLabel}
               </button>
             )}
-            <span className="ml-auto text-right font-mono text-xs text-text-tertiary max-sm:w-full">
+            <span className="ff-shot-duration ml-auto text-right font-mono text-xs text-text-tertiary max-sm:w-full">
               {Math.max(0, time - start).toFixed(1)}s / {length.toFixed(1)}s
               {shot.frames !== undefined && !simple && <span className="ml-1.5">· {shot.frames}f</span>}
               <span className="block font-sans text-[10px] uppercase tracking-wider text-text-tertiary/70">
@@ -969,6 +1053,60 @@ export function ShotPreview({
               </span>
             </span>
           </div>
+    </>
+  )
+  if (stage) return (
+    <div ref={windowedRoot} className="ff-shot-controls min-w-0" data-inline-shot={shot.key}>
+      {createPortal(<div className="absolute inset-0 z-10 cursor-pointer" onClick={toggle}>{layers}</div>, stage)}
+      <div className="flex items-center gap-2 text-xs">
+        <div className="min-w-0 flex-1">
+          <div className="truncate font-mono tabular-nums text-text-primary">
+            {recordIn !== undefined ? timecode(recordIn + rel, Math.round(cutFps)) : shot.title}
+          </div>
+          <div className="truncate text-text-tertiary" title={shot.subtitle}>{shot.subtitle}</div>
+        </div>
+        {quality}
+        <button type="button" className="rounded border border-border px-2 py-1 hover:bg-bg-hover"
+          title="Return to the full timeline (Esc)" onClick={onClose}>Longplay</button>
+      </div>
+      <div className="ff-shot-zoom flex items-center gap-x-3 text-xs">
+        {reelTc && <span className="font-mono" title="Reel timecode">Reel {reelTc(time)}</span>}
+        {maxZoom > 0 && <TimelineZoom label="Zoom the shot" level={level} max={maxZoom} change={setShotZoom} follow={windowedPanned ? windowedFollow : undefined}/>}
+      </div>
+      {transport}
+    </div>
+  )
+  return (
+    <Dialog.Root open onOpenChange={(o) => !o && onClose()}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-50 animate-fade-in bg-black/70 backdrop-blur-sm" />
+        <Dialog.Content
+          onKeyDown={onKey}
+          aria-describedby={undefined}
+          tabIndex={-1}
+          // Focus the preview itself, not the close button (no ring on open).
+          onOpenAutoFocus={(e) => {
+            e.preventDefault()
+            ;(e.currentTarget as HTMLElement | null)?.focus?.()
+          }}
+          style={zoomStyle(origin)}
+          className="fixed left-1/2 top-1/2 z-50 w-[min(960px,96vw)] max-h-[96dvh] overflow-y-auto -translate-x-1/2 -translate-y-1/2 animate-zoom-open overflow-hidden rounded-2xl border border-white/10 bg-[#141418] shadow-2xl outline-none"
+        >
+          <div className="flex items-center gap-3 px-4 py-2.5">
+            <div className="min-w-0 flex-1">
+              <Dialog.Title className="truncate font-mono text-sm text-text-primary">{shot.title}</Dialog.Title>
+              {shot.subtitle && <p className="truncate text-xs text-text-tertiary">{shot.subtitle}</p>}
+            </div>
+            {quality}
+            <Dialog.Close className={iconBtn} aria-label="Close">
+              <X className="h-4 w-4" />
+            </Dialog.Close>
+          </div>
+          <div className="relative aspect-video w-full bg-black" onClick={toggle}>
+            <video ref={setVideo} preload="auto" playsInline muted={muted || silent} className="block h-full w-full object-contain" />
+            {layers}
+          </div>
+          {transport}
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

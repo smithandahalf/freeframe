@@ -9,6 +9,7 @@
  * Ganged, both stay on the same picture by the change map; independent, the
  * controls go to the cut last selected. How they move is lib/twin-transport.
  */
+import { TimelineRuler } from './timeline-ruler'
 import * as React from 'react'
 import { ChevronLeft, ChevronRight, Info, Pause, Play, Repeat, Volume2, VolumeX } from 'lucide-react'
 import { timecode } from '@/lib/cue-sheet'
@@ -16,10 +17,12 @@ import { useCutRate, usePictureRate } from '@/lib/vfx'
 import { usePlayheadMemory } from '@/hooks/use-playhead-memory'
 import { playheadKey, rememberedSeconds } from '@/lib/playhead'
 import { streamPath, useAssetStream, useStreamRecovery } from '@/hooks/use-asset-stream'
+import { WorkspaceVideo } from './workspace-video'
 import { useVideoPlayer } from '@/hooks/use-video-player'
 import { HoverFrame } from '@/components/editorial/hover-frame'
 import { cn } from '@/lib/utils'
 import { useClipInfo } from '@/lib/clip-info'
+import type { MapWindows } from './change-map'
 import { useToolKeys } from '@/hooks/use-tool-keys'
 import { recordFrame, type Sync } from '@/lib/gang'
 import { makeLinks, match, NOTE, other, type Link, type Which } from '@/lib/twin-links'
@@ -86,6 +89,7 @@ const Pane = React.forwardRef<
   PaneHandle,
   {
     side: TwinSide
+    lane?: MapWindows['old']
     muted: boolean
     onToggleMute: () => void
     onClick: () => void
@@ -108,7 +112,7 @@ const Pane = React.forwardRef<
     stageHeight?: number | null
   }
 >(
-  function Pane({ side, muted, onToggleMute, onClick, range, marks, showInfo, onRec, onBar, note, selected = null, stageHeight }, ref) {
+  function Pane({ side, lane, muted, onToggleMute, onClick, range, marks, showInfo, onRec, onBar, note, selected = null, stageHeight }, ref) {
     const own = useAssetStream(side.src === undefined ? streamPath(side.assetId, side.versionId) : null)
     const src = side.src !== undefined ? side.src : own.url
     // The universal playhead (fork): this cut's own place, or where the
@@ -118,7 +122,43 @@ const Pane = React.forwardRef<
     const startAt = React.useCallback(() => sideStart ?? (placeKey ? rememberedSeconds(placeKey) : null), [sideStart, placeKey])
     const { videoRef, error } = useVideoPlayer(src, { detached: true, startAt })
     useStreamRecovery(own, videoRef, error)
+    // Reveal the older cut once, after its opening seek and the current cut's move.
+    React.useLayoutEffect(() => {
+      const v = videoRef.current
+      if (!v || side.remember || side.src !== undefined || !v.animate ||
+          matchMedia('(prefers-reduced-motion: reduce)').matches) return
+      let raf = 0
+      let stable = 0
+      let last = -1
+      let fade: Animation | undefined
+      const show = () => {
+        cancelAnimationFrame(raf)
+        window.clearTimeout(timeout)
+        fade?.cancel()
+        v.style.removeProperty('opacity')
+      }
+      const timeout = window.setTimeout(show, 8000)
+      v.style.opacity = '0'
+      const tick = () => {
+        if (!v.paused || v.error) return show()
+        stable = v.readyState >= 2 && !v.seeking && last === v.currentTime ? stable + 1 : 0
+        last = v.currentTime
+        if (stable < 4 || (stable < 60 && document.querySelector('[data-picture-handoff]'))) {
+          raf = requestAnimationFrame(tick)
+          return
+        }
+        show()
+        fade = v.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 330, easing: 'ease-in-out' })
+      }
+      v.addEventListener('play', show)
+      raf = requestAnimationFrame(tick)
+      return () => {
+        v.removeEventListener('play', show)
+        show()
+      }
+    }, [videoRef, side.remember, side.versionId, side.src])
     usePlayheadMemory(videoRef, placeKey, side.pictureFps || side.fps || 24, src)
+    const lastMute = React.useRef<boolean | undefined>(undefined)
     const [now, setNow] = React.useState(0)
     const [dur, setDur] = React.useState(0)
     const [hover, setHover] = React.useState<{ t: number; pct: number } | null>(null)
@@ -212,6 +252,7 @@ const Pane = React.forwardRef<
       v.addEventListener('seeked', tick)
       v.addEventListener('loadedmetadata', meta)
       v.addEventListener('durationchange', meta)
+      if (v.readyState >= 1) { meta(); tick(); if (!v.paused) onPlay() }
       return () => {
         cancelAnimationFrame(raf)
         v.removeEventListener('play', onPlay)
@@ -224,11 +265,21 @@ const Pane = React.forwardRef<
       }
     }, [videoRef, src])
     const sec = (rec: number) => (rec - side.startFrame + side.frameOffset) / (side.fps || 24)
-    const pct = (t: number) => (dur ? Math.max(0, Math.min(100, (t / dur) * 100)) : 0)
+    const lo = lane ? Math.max(0, sec(lane.lo)) : 0
+    const hi = lane ? Math.min(dur, sec(lane.hi)) : dur
+    const left = hi > lo ? lo : 0
+    const right = hi > lo ? hi : dur
+    const span = right - left
+    const pct = (t: number) => span ? Math.max(0, Math.min(100, (t - left) / span * 100)) : 0
+    const visible = (t: number) => t >= left && t < right
+    const dragSpan = React.useRef<{ left: number; span: number } | null>(null)
     const at = (e: React.PointerEvent<HTMLDivElement>) => {
       const r = e.currentTarget.getBoundingClientRect()
       const p = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width))
-      return { p, t: p * dur }
+      const view = dragSpan.current ?? { left, span }
+      const seconds = view.left + p * view.span
+      const t = lane ? Math.max(view.left, Math.min(view.left + view.span - 0.5 / (side.fps || 24), seconds)) : seconds
+      return { p, t }
     }
     const seek = (t: number) => {
       setNow(Math.max(0, Math.min(dur || t, t)))
@@ -236,7 +287,14 @@ const Pane = React.forwardRef<
     }
     const recAt = (t: number) => recordFrame(side, t)
     React.useEffect(() => {
-      if (videoRef.current) videoRef.current.muted = muted
+      const v = videoRef.current
+      if (!v) return
+      // The later cut inherits its own audio. Only an explicit change of
+      // sound controls can override it, never a late stream URL.
+      if (v.dataset.inherited === undefined || lastMute.current !== undefined && lastMute.current !== muted) {
+        if (v.muted !== muted) v.muted = muted
+      }
+      lastMute.current = muted
     }, [videoRef, muted, src])
     // The frame it's in: parked at its middle, rounding read the next one.
     const rec = recAt(now)
@@ -244,10 +302,15 @@ const Pane = React.forwardRef<
       <div className={cn('min-w-0 flex-1 overflow-hidden rounded-xl border bg-black', (selected ?? !muted) ? 'border-accent ring-1 ring-accent/50' : 'border-border')} data-selected={selected ?? undefined}>
         <div
           data-stage=""
+          data-twin={side.remember ? 'current' : 'previous'}
+          data-picture-version={side.remember ? side.versionId ?? undefined : undefined}
           className="relative mx-auto aspect-video max-h-[34vh] w-full bg-black"
           style={stageHeight ? { maxHeight: stageHeight, height: stageHeight } : undefined}
         >
-          <video ref={videoRef} playsInline onClick={onClick} className="h-full w-full cursor-pointer object-contain" />
+          {side.remember && side.src === undefined && side.versionId ? (
+            <WorkspaceVideo videoRef={videoRef} mediaKey={side.assetId + '/' + side.versionId}
+              onClick={onClick} className="h-full w-full cursor-pointer object-contain" />
+          ) : <video ref={videoRef} playsInline onClick={onClick} className="h-full w-full cursor-pointer object-contain" />}
           <canvas ref={still} data-still="" className="pointer-events-none absolute inset-0 h-full w-full object-contain" style={{ visibility: 'hidden' }} />
           {note && (
             <span role="status" className="pointer-events-none absolute right-2 top-2 rounded-full bg-black/65 px-2 py-0.5 text-[11px] font-medium text-white backdrop-blur">
@@ -286,6 +349,11 @@ const Pane = React.forwardRef<
         {/* The cut's own bar (fork): the change's stretch highlighted, every
             change faint, click or drag to go there. */}
         <div
+          style={lane ? { marginTop: 18 } : undefined}
+          data-linked-bar={lane ? side.versionId : undefined}
+          data-bar-start={left}
+          data-bar-span={span}
+          title={lane ? 'Zoom follows the change map' : 'Whole cut'}
           className="relative h-3 cursor-pointer touch-none select-none bg-white/10 before:absolute before:-inset-y-2 before:inset-x-0 before:content-['']"
           onPointerMove={(e) => {
             const { p, t } = at(e)
@@ -298,24 +366,28 @@ const Pane = React.forwardRef<
           onPointerDown={(e) => {
             e.preventDefault()
             e.currentTarget.setPointerCapture(e.pointerId)
+            dragSpan.current = { left, span }
             dragging.current = true
             // The player stops while you drag and plays on after.
             seek(at(e).t)
           }}
           onPointerUp={() => {
+            dragSpan.current = null
             dragging.current = false
             onBar('end', 0)
           }}
           onPointerCancel={() => {
+            dragSpan.current = null
             dragging.current = false
             onBar('end', 0)
           }}
         >
+          {lane && <TimelineRuler start={left} span={span} fps={side.pictureFps || side.fps} tc={t => timecode(recAt(t), side.fps)} />}
           <HoverFrame src={src} time={hover?.t ?? null} pct={hover?.pct ?? 0} fps={side.fps} />
-          {marks.map((m) => (
+          {marks.filter(m => visible(sec(m))).map((m) => (
             <span key={m} className="pointer-events-none absolute inset-y-0 w-px bg-white/30" style={{ left: `${pct(sec(m))}%` }} />
           ))}
-          {range && (
+          {range && sec(range.in) < right && sec(range.out) >= left && (
             range.out > range.in ? (
               <span
                 className="pointer-events-none absolute -inset-y-0.5 rounded-sm bg-amber-400/70 ring-1 ring-amber-300"
@@ -325,7 +397,7 @@ const Pane = React.forwardRef<
               <span className="pointer-events-none absolute -inset-y-1 w-[3px] -translate-x-1/2 bg-amber-400" style={{ left: `${pct(sec(range.in))}%` }} />
             )
           )}
-          <span className="pointer-events-none absolute -inset-y-1 w-px bg-white" style={{ left: `${pct(now)}%` }} />
+          {(!lane || visible(now)) && <span className="pointer-events-none absolute -inset-y-1 w-px bg-white" style={{ left: `${pct(now)}%` }} />}
         </div>
         <div className="flex items-center gap-2 bg-bg-secondary px-2.5 py-1.5 text-xs">
           <span className="min-w-0 flex-1 truncate text-text-secondary" title={side.label}>
@@ -353,6 +425,7 @@ export const TwinPlayer = React.forwardRef<
     /** Ganged (fork): where the same picture is in each cut; both move
      *  together, on the same picture. Null: each on its own, and the controls
      *  go to the one last selected. Empty: ganged with no change map. */
+    windows?: MapWindows | null
     gang?: Sync | null
     /** The same with where each stretch ends, and what it is (lib/twin-links). */
     links?: Link[]
@@ -362,7 +435,7 @@ export const TwinPlayer = React.forwardRef<
     /** The pictures' height set by hand (fork, lib/stage-height), px. */
     stageHeight?: number | null
   }
->(function TwinPlayer({ from: fromCut, to: toCut, preroll = 2, marks, onRecs, gang = NO_MAP, links, onShot, stageHeight }, ref) {
+>(function TwinPlayer({ from: fromCut, to: toCut, preroll = 2, marks, onRecs, gang = NO_MAP, links, windows, onShot, stageHeight }, ref) {
   // Each side at its picture's exact rate (fork): a 23.976 cut's AAF says
   // "24", and counting its frames at 24 would drift 3.6 s an hour.
   const cutOf = (s: TwinSide) => ({ fps: s.fps, start_frame: s.startFrame, cut_points: s.shots?.map((x) => x[0]) })
@@ -417,6 +490,13 @@ export const TwinPlayer = React.forwardRef<
   }, [transport, pairs])
   React.useEffect(() => {
     transport.open()
+    // The workspace has already attached the playing later cut. setLinks
+    // and setGang above run first. Only the transport starts its partner.
+    const current = b.current?.video()
+    if (current?.dataset.inherited !== undefined) {
+      setMuteB(current.muted)
+      if (!current.paused) transport.adopt('new')
+    }
     return transport.close
   }, [transport])
   const videos = () => [a.current?.video(), b.current?.video()] as const
@@ -652,8 +732,8 @@ export const TwinPlayer = React.forwardRef<
   return (
     <div className="rounded-xl border border-border bg-bg-secondary p-2">
       <div className="flex flex-col gap-2 md:flex-row">
-        <Pane ref={a} side={from} muted={muteA} onToggleMute={() => hear('a')} onClick={press('old')} note={ab ? null : NOTE[moving.shows.old]} selected={ganged ? null : moving.active === 'old'} range={ranges.old} marks={marks?.old ?? []} showInfo={showInfo} onRec={onRecs && ((r) => onRecs('old', r))} onBar={bar('old')} stageHeight={stageHeight} />
-        <Pane ref={b} side={to} muted={muteB} onToggleMute={() => hear('b')} onClick={press('new')} note={ab ? null : NOTE[moving.shows.new]} selected={ganged ? null : moving.active === 'new'} range={ranges.new} marks={marks?.new ?? []} showInfo={showInfo} onRec={onRecs && ((r) => onRecs('new', r))} onBar={bar('new')} stageHeight={stageHeight} />
+        <Pane ref={a} lane={windows?.old} side={from} muted={muteA} onToggleMute={() => hear('a')} onClick={press('old')} note={ab ? null : NOTE[moving.shows.old]} selected={ganged ? null : moving.active === 'old'} range={ranges.old} marks={marks?.old ?? []} showInfo={showInfo} onRec={onRecs && ((r) => onRecs('old', r))} onBar={bar('old')} stageHeight={stageHeight} />
+        <Pane ref={b} lane={windows?.new} side={to} muted={muteB} onToggleMute={() => hear('b')} onClick={press('new')} note={ab ? null : NOTE[moving.shows.new]} selected={ganged ? null : moving.active === 'new'} range={ranges.new} marks={marks?.new ?? []} showInfo={showInfo} onRec={onRecs && ((r) => onRecs('new', r))} onBar={bar('new')} stageHeight={stageHeight} />
       </div>
       <div className="mt-2 flex items-center gap-2 px-1 text-xs text-text-tertiary">
         <button
@@ -664,6 +744,7 @@ export const TwinPlayer = React.forwardRef<
           {playing ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
           {(playing ? 'Pause' : 'Play') + (ganged || ab ? ' both' : moving.active === 'old' ? ' earlier cut' : ' later cut')}
         </button>
+
         {/* Loop the change (or the marked stretch), and play the old cut then
             the new, each with its own sound (fork). */}
         <button

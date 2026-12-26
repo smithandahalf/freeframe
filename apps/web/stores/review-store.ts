@@ -71,7 +71,8 @@ export const useReviewStore = create<ReviewState>()((set) => ({
   },
 
   setPlayheadTime: (time: number) => {
-    set({ playheadTime: time })
+    // Re-reporting a parked frame must not notify the player again.
+    set(state => Object.is(state.playheadTime, time) ? state : { playheadTime: time })
   },
 
   seekTo: (time: number, pause?: boolean, play?: boolean) => {

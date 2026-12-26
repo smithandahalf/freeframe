@@ -5,6 +5,8 @@
  * the bar), add it, then fill in who says it and why. Rows pick, highlight
  * and preview like the other trackers (click, ↑/↓, Space).
  */
+import { BackToPlayhead } from '@/components/editorial/back-to-playhead'
+import { entryTime, nearestSpan, useEntryCenter } from '@/hooks/use-entry-center'
 import { InfoTip } from '@/components/ui/info-tip'
 import { ShareAsLink } from '@/components/editorial/share-as-link'
 import * as React from 'react'
@@ -30,7 +32,11 @@ import { CutPicker, OlderCutBanner, useLiveCutRedirect } from '@/components/edit
 import { useEditHistory } from '@/lib/edit-history'
 import { useSearchParams } from 'next/navigation'
 import { StageGrip, useStageHeight } from '@/lib/stage-height'
-import { MarkPlayer, type MarkPlayerHandle, type Marks } from '@/components/editorial/mark-player'
+import { WorkspacePlayer as MarkPlayer } from '@/components/editorial/workspace-player'
+import { type MarkPlayerHandle, type Marks } from '@/components/editorial/mark-player'
+import { followingPlayhead, playheadKey } from '@/lib/playhead'
+import { revealIn, useHandsOn } from '@/lib/scroll-follow'
+import { adjacentRow, edgeTime } from '@/lib/tracker-navigation'
 import { useToolKeys } from '@/hooks/use-tool-keys'
 import { AvidMarkersButton } from '@/components/editorial/avid-markers-button'
 import {
@@ -51,7 +57,8 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
   const { data: members } = useSWR<Member[]>(`/projects/${projectId}/members`, (k: string) => api.get<Member[]>(k))
   const role = effectiveProjectRole(members?.find((m) => m.user_id === user?.id)?.role, isSuperAdmin) ?? 'viewer'
   // An older cut (fork, ?cut=): the lines placed on its picture, view only.
-  const cutId = useSearchParams().get('cut')
+  const paramsHere = useSearchParams()
+  const cutId = paramsHere.get('cut')
   useLiveCutRedirect(projectId, cutId, 'adr')
   const canEdit = (role === 'owner' || role === 'editor') && !cutId
   // Columns in the order they were dragged into (fork).
@@ -125,13 +132,28 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
       void mutate()
     }
   }
-  // The lines at the playhead (fork: the universal playhead), every
-  // overlapping one, marked. The page scrolls as one (the picture with it),
-  // so they're marked, not scrolled to.
+  const lineList = React.useRef<HTMLDivElement>(null)
+  const handsOn = useHandsOn(lineList)
+  const entryKey = playheadKey(assetId, versionId)
+  useEntryCenter(lineList, entryKey, el => {
+    if (handsOn() || el.contains(document.activeElement)) return null
+    const focus = paramsHere.get('focusVersion') === versionId && paramsHere.get('focusRow')
+    if (focus && lines.some(l=>l.id===focus)) return el.querySelector('[data-adr-row="' + CSS.escape(focus) + '"]')
+    const i = nearestSpan(lines, entryTime(entryKey, player.current?.video()), line => [line.t_in,line.t_out])
+    return i < 0 ? null : el.querySelector('[data-adr-row="' + CSS.escape(lines[i].id) + '"]')
+  })
+  // Reveal within the list only. Never displace the player or fight an edit.
   const [liveLines, setLiveLines] = React.useState<string>('')
   const followLines = (t: number) => {
     const ids = lines.filter((l) => l.t_in <= t + 1e-4 && t < l.t_out).map((l) => l.id).join(' ')
-    if (ids !== liveLines) setLiveLines(ids)
+    if (ids === liveLines) return
+    setLiveLines(ids)
+    if (ids && followingPlayhead() && !handsOn()) {
+      const list = lineList.current
+      if (list && !list.contains(document.activeElement)) {
+        revealIn(list, list.querySelector('[data-adr-row="' + CSS.escape(ids.split(' ')[0]) + '"]'), {block:'follow'})
+      }
+    }
   }
   const followLinesRef = React.useRef(followLines)
   React.useEffect(() => {
@@ -141,12 +163,13 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
     setPicked(id)
     const x = lines.find((l) => l.id === id)
     if (x && seek) {
-      player.current?.seek(x.t_in)
+      player.current?.seek(edgeTime(x.t_in, x.t_out, fps, false))
       setMarks({ in: x.t_in, out: x.t_out })
     }
     document.querySelector(`[data-adr-row="${id}"]`)?.scrollIntoView({ block: 'nearest' })
   }
   const open = (i: number, from?: Element | null) => {
+    player.current?.video()?.pause()
     setOrigin(originOf(from ?? document.querySelector(`[data-adr-row="${lines[i]?.id}"]`)))
     setPreview(i)
   }
@@ -158,10 +181,13 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
   const pickedAt = () => lines.findIndex((l) => l.id === picked)
   const move = (by: 1 | -1) => {
     if (!lines.length || inDialog()) return
-    const i = pickedAt()
-    pick(lines[Math.max(0, Math.min(lines.length - 1, i < 0 ? 0 : i + by))].id)
+    const i = adjacentRow(lines, line => [line.t_in, line.t_out], pickedAt(), player.current?.time() ?? 0, by)
+    if (lines[i]) pick(lines[i].id)
   }
   useToolKeys({
+    zoomIn: () => player.current?.zoomBar(1),
+    zoomOut: () => player.current?.zoomBar(-1),
+    zoomWhole: () => player.current?.zoomBar(0),
     enabled: preview === null,
     videos: () => [player.current?.video()],
     toggle: () => player.current?.toggle(),
@@ -203,22 +229,26 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
   const sel = 'w-full rounded-md border border-transparent bg-transparent px-1.5 py-1 text-sm text-text-primary outline-none hover:border-border focus:border-border'
 
   return (
-    <div className="ff-dock-room absolute inset-0 overflow-auto bg-bg-primary">
-      <div className="mx-auto max-w-[1500px] px-4 py-4 sm:px-6">
-        <div className="mb-3 flex flex-wrap items-center gap-2">
+    <div className="absolute inset-0 overflow-auto bg-bg-primary">
+      <div className="ff-work-table flex h-full flex-col px-4 py-2">
+        <div className="ff-tool-head mb-2 flex shrink-0 flex-wrap items-center gap-2">
           <h1 className="inline-flex items-center gap-2 text-base font-semibold text-text-primary">
             <Mic className="h-4 w-4 text-text-tertiary" /> ADR list
           </h1>
-          <CutBadge projectId={projectId} assetId={assetId} name={asset?.name} href={`/projects/${projectId}/assets/${assetId}`} from={`/projects/${projectId}/assets/${assetId}/adr`} />
+          <CutBadge projectId={projectId} assetId={assetId} name={cutId ? list?.cut?.version_name || list?.cut?.asset_name || asset?.name : asset?.name}
+            older={!!cutId}
+            history={label => <CutPicker label={label} projectId={projectId} assetId={assetId} page="adr" selected={cutId} />}
+          />
           <span className="truncate text-sm text-text-tertiary">{lines.length} line{lines.length === 1 ? '' : 's'}</span>
-          <CutPicker projectId={projectId} assetId={assetId} page="adr" selected={cutId} />
           <span className="flex-1" />
-          <InfoTip label="About this tool">Mark In and Out on the cut (I / O, or drag on the bar with Shift) and add a line for each piece of dialogue to replace. Lines follow the picture when the cut changes. Enter adds the marked line.</InfoTip>
-          <ToolbarMenu label="Share & export" icon={<Share2 className="h-3.5 w-3.5" />}>
-            {canEdit && <ShareAsLink projectId={projectId} assetId={assetId} cutName={asset?.name} tab="include_adr" extra={{ allow_cut: true }} />}
-            <MenuAction icon={<Download className="h-4 w-4" />} onClick={csv} disabled={!lines.length}>CSV</MenuAction>
-            <AvidMarkersButton assetId={assetId} name={asset?.name} />
-          </ToolbarMenu>
+          <div className="ff-tool-actions ml-auto">
+            <InfoTip label="About this tool">Mark In and Out on the cut (I / O, or drag on the bar with Shift) and add a line for each piece of dialogue to replace. Lines follow the picture when the cut changes. Enter adds the marked line.</InfoTip>
+            <ToolbarMenu label="Share & export" icon={<Share2 className="h-3.5 w-3.5" />}>
+              {canEdit && <ShareAsLink projectId={projectId} assetId={assetId} cutName={asset?.name} tab="include_adr" extra={{ allow_cut: true }} />}
+              <MenuAction icon={<Download className="h-4 w-4" />} onClick={csv} disabled={!lines.length}>CSV</MenuAction>
+              <AvidMarkersButton assetId={assetId} name={asset?.name} />
+            </ToolbarMenu>
+          </div>
         </div>
 
         {cutId && list?.cut && (
@@ -231,18 +261,19 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
             )}
           </div>
         )}
-        <div ref={stageRef}>
+        <div ref={stageRef} className="ff-monitor">
         <MarkPlayer
           ref={player}
           onTime={(t) => followLinesRef.current(t)}
           stageHeight={stageH}
+          zoomable
           assetId={assetId}
           versionId={versionId}
           fps={fps}
-          tc={tc}
+          tc={t => tc(Math.floor(t * fps + 1e-6) / fps)}
           marks={marks}
           onMarks={setMarks}
-          ranges={lines.map((l) => ({ id: l.id, t_in: l.t_in, t_out: l.t_out, label: `${l.number} ${l.character} ${l.line}`.trim() }))}
+          ranges={lines.map((l) => ({ id: l.id, t_in: l.t_in, t_out: l.t_out, detail: l.status, label: `${l.number} ${l.character} ${l.line}`.trim() }))}
           picked={picked}
           onPick={(id) => pick(id)}
           action={
@@ -278,24 +309,24 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
         <datalist id="adr-characters">{(list?.characters ?? []).map((c) => <option key={c} value={c} />)}</datalist>
         <datalist id="adr-actors">{(list?.actors ?? []).map((c) => <option key={c} value={c} />)}</datalist>
 
-        <div className="mt-4 overflow-x-auto rounded-xl border border-border">
+        <div ref={lineList} className="ff-work-scroll ff-dock-room mt-2 flex-1 overflow-auto rounded-lg border border-border">
           <table className="w-full min-w-[1200px] border-collapse text-left">
-            <thead className="bg-bg-secondary text-[11px] uppercase tracking-wide text-text-tertiary">
+            <thead className="sticky top-0 z-10 bg-bg-secondary text-[11px] uppercase tracking-wide text-text-tertiary">
               <tr>
-                <th className="w-[8.5rem] px-2 py-2" />
+                <th className="w-[6rem] px-2 py-2" />
                 {adrCols.map((k) => ({
                   number: <th key="number" {...colDrag('number')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-20 px-2 py-2">#</th>,
                   in: <th key="in" {...colDrag('in')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-28 px-2 py-2">TC In</th>,
                   out: <th key="out" {...colDrag('out')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-28 px-2 py-2">TC Out</th>,
                   dur: <th key="dur" {...colDrag('dur')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-14 px-2 py-2">Dur</th>,
-                  character: <th key="character" {...colDrag('character')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-40 px-2 py-2">Character</th>,
-                  actor: <th key="actor" {...colDrag('actor')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-40 px-2 py-2">Actor</th>,
-                  line: <th key="line" {...colDrag('line')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] px-2 py-2">Line</th>,
+                  character: <th key="character" {...colDrag('character')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-28 px-2 py-2">Character</th>,
+                  actor: <th key="actor" {...colDrag('actor')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-28 px-2 py-2">Actor</th>,
+                  line: <th key="line" {...colDrag('line')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] min-w-[15rem] px-2 py-2">Line</th>,
                   reason: <th key="reason" {...colDrag('reason')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-32 px-2 py-2">Reason</th>,
-                  scene: <th key="scene" {...colDrag('scene')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-44 px-2 py-2">Scene</th>,
+                  scene: <th key="scene" {...colDrag('scene')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-20 px-2 py-2">Scene</th>,
                   status: <th key="status" {...colDrag('status')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-28 px-2 py-2">Status</th>,
                   priority: <th key="priority" {...colDrag('priority')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-24 px-2 py-2">Priority</th>,
-                  notes: <th key="notes" {...colDrag('notes')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-56 px-2 py-2">Notes</th>,
+                  notes: <th key="notes" {...colDrag('notes')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-32 px-2 py-2">Notes</th>,
                 } as Record<string, React.ReactNode>)[k])}
                 <th className="w-9" />
               </tr>
@@ -332,8 +363,7 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
                     }}
                     className={cn(
                       'border-t border-border align-top hover:bg-white/[0.04]',
-                      picked === x.id && 'bg-white/[0.07] shadow-[inset_2px_0_0_var(--accent,#6366f1)] hover:bg-white/[0.07]',
-                      picked !== x.id && liveLines.split(' ').includes(x.id) && 'shadow-[inset_2px_0_0_var(--accent)]',
+                      (picked === x.id || liveLines.split(' ').includes(x.id)) && 'bg-[var(--accent-muted)] hover:bg-[var(--accent-muted)]',
                       x.status === 'omit' && 'text-text-tertiary',
                     )}
                   >
@@ -345,8 +375,8 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
                           open(i, e.currentTarget)
                         }}
                         aria-label={`Preview ${x.number}`}
-                        title="Preview (or pick the row and press Space)"
-                        className="group relative block aspect-video w-[7.5rem] overflow-hidden rounded-md bg-black/40"
+                        title="Open Quick Look"
+                        className="group relative block aspect-video w-20 overflow-hidden rounded-md bg-black/40"
                       >
                         <VfxThumb assetId={assetId} versionId={versionId} seconds={x.thumb_t ?? Math.min(x.t_out, x.t_in + 0.5)} className="h-full w-full" />
                         <span className="absolute inset-0 flex items-center justify-center bg-black/0 group-hover:bg-black/40">
@@ -356,7 +386,7 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
                     </td>
                     {adrCols.map((k) => ({
                       number: (
-                        <td key="number" className={cell}><Field value={x.number} disabled={!canEdit} mono onSave={(v) => save(x, { number: v })} /></td>
+                        <td key="number" className={cn(cell,'min-w-[86px]')}><Field value={x.number} disabled={!canEdit} mono onSave={(v) => save(x, { number: v })} /></td>
                       ),
                       in: (
                         <td key="in" className="px-2 py-2 font-mono text-xs text-text-secondary">
@@ -380,16 +410,16 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
                         <td key="dur" className="px-2 py-2 font-mono text-xs text-text-tertiary">{(x.t_out - x.t_in).toFixed(1)}s</td>
                       ),
                       character: (
-                        <td key="character" className={cell}><Field value={x.character} list="adr-characters" placeholder="CHARACTER" disabled={!canEdit} onSave={(v) => save(x, { character: v })} /></td>
+                        <td key="character" className={cn(cell,'min-w-[104px]')}><Field value={x.character} list="adr-characters" placeholder="CHARACTER" disabled={!canEdit} onSave={(v) => save(x, { character: v })} /></td>
                       ),
                       actor: (
-                        <td key="actor" className={cell}><Field value={x.actor} list="adr-actors" placeholder={list?.cast[x.character] || 'Actor'} disabled={!canEdit} onSave={(v) => save(x, { actor: v })} /></td>
+                        <td key="actor" className={cn(cell,'min-w-[112px]')}><Field value={x.actor} list="adr-actors" placeholder={list?.cast[x.character] || 'Actor'} disabled={!canEdit} onSave={(v) => save(x, { actor: v })} /></td>
                       ),
                       line: (
-                        <td key="line" className={cell}><Field value={x.line} placeholder="The line, as it should be said" disabled={!canEdit} long onSave={(v) => save(x, { line: v })} /></td>
+                        <td key="line" className={cn(cell,'min-w-[15rem]')}><Field value={x.line} placeholder="The line, as it should be said" disabled={!canEdit} long onSave={(v) => save(x, { line: v })} /></td>
                       ),
                       reason: (
-                        <td key="reason" className={cell}>
+                        <td key="reason" className={cn(cell,'min-w-[132px]')}>
                         {canEdit ? (
                           <select value={x.reason} onChange={(e) => save(x, { reason: e.target.value })} className={sel}>
                             {['', ...(list?.reasons ?? [])].map((r) => <option key={r} value={r}>{REASON_LABEL[r] ?? r}</option>)}
@@ -398,10 +428,10 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
                       </td>
                       ),
                       scene: (
-                        <td key="scene" className={cell}><Field value={x.scene} placeholder="Scene" disabled={!canEdit} onSave={(v) => save(x, { scene: v })} /></td>
+                        <td key="scene" className={cn(cell,'min-w-[68px]')}><Field value={x.scene} placeholder="Scene" disabled={!canEdit} onSave={(v) => save(x, { scene: v })} /></td>
                       ),
                       status: (
-                        <td key="status" className={cell}>
+                        <td key="status" className={cn(cell,'min-w-[114px]')}>
                         {canEdit ? (
                           <select value={x.status} onChange={(e) => save(x, { status: e.target.value })} className={cn('w-full rounded-full border-0 px-2.5 py-1 text-xs outline-none', st.className)}>
                             {(list?.statuses ?? Object.keys(STATUS_LABEL)).map((s) => <option key={s} value={s} className="bg-bg-elevated text-text-primary">{STATUS_LABEL[s]?.label ?? s}</option>)}
@@ -410,7 +440,7 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
                       </td>
                       ),
                       priority: (
-                        <td key="priority" className={cell}>
+                        <td key="priority" className={cn(cell,'min-w-[96px]')}>
                         {canEdit ? (
                           <select value={x.priority} onChange={(e) => save(x, { priority: e.target.value })} className={cn(sel, x.priority === 'high' && 'text-amber-300')}>
                             {(list?.priorities ?? Object.keys(PRIORITY_LABEL)).map((p) => <option key={p} value={p}>{PRIORITY_LABEL[p] ?? p}</option>)}
@@ -419,7 +449,7 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
                       </td>
                       ),
                       notes: (
-                        <td key="notes" className={cell}><Field value={x.notes} placeholder="Notes" disabled={!canEdit} long onSave={(v) => save(x, { notes: v })} /></td>
+                        <td key="notes" className={cn(cell,'min-w-[100px]')}><Field value={x.notes} placeholder="Notes" disabled={!canEdit} long onSave={(v) => save(x, { notes: v })} /></td>
                       ),
                     } as Record<string, React.ReactNode>)[k])}
                     <td className="px-1 py-1.5">
@@ -455,6 +485,7 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
               })}
             </tbody>
           </table>
+          <BackToPlayhead listRef={lineList} selector={liveLines ? '[data-adr-row="' + CSS.escape(liveLines.split(' ')[0]) + '"]' : null} />
         </div>
       </div>
 

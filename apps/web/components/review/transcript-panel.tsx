@@ -1,5 +1,9 @@
 'use client'
 
+import { CharacterLab } from './character-lab'
+
+import { useEntryCenter } from '@/hooks/use-entry-center'
+import { createPortal } from 'react-dom'
 import { TranscriptRows } from './transcript-rows'
 import { BackToPlayhead } from '@/components/editorial/back-to-playhead'
 import { useFollowPlayhead } from '@/lib/playhead'
@@ -29,12 +33,14 @@ import { SmartCleanup } from '@/components/review/smart-cleanup'
 const SWIPE_OPEN = 76
 
 interface TranscriptPanelProps {
+  audition?: (start: number, end: number) => void
   assetId: string
   versionId: string
   canRequest: boolean
   /** ↑/↓ move between lines, Shift to take a run (fork): on the Transcript
    *  tool's page, where the arrows aren't the viewer's. */
   keyboard?: boolean
+  toolbar?: HTMLDivElement | null
 }
 
 function highlight(text: string, query: string): React.ReactNode {
@@ -50,7 +56,41 @@ function highlight(text: string, query: string): React.ReactNode {
   )
 }
 
-export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = false }: TranscriptPanelProps) {
+function ToolActions({ target, children }: { target?: HTMLDivElement | null; children: React.ReactNode }) {
+  return target ? createPortal(children, target) : children
+}
+
+// Subscribe only while between lines. Keep the virtual rows and toolbar fixed.
+function DialogueGap({ next }: { next?: number }) {
+  const left = useReviewStore(s => next == null ? 0 : Math.max(0, Math.ceil(next - s.playheadTime)))
+  return <span data-dialogue-gap="" className="pointer-events-none absolute inset-y-1 right-1 z-10 flex max-w-[calc(100%-2.25rem)] items-center truncate rounded bg-bg-tertiary px-2 text-[11px] tabular-nums text-text-secondary group-focus-within/search:hidden">
+    {next == null ? 'After last line' : 'Next line in ' + (left >= 60 ? Math.floor(left / 60) + 'm ' : '') + (left % 60) + 's'}
+  </span>
+}
+
+// Decide once from the whole pause, never from the time still remaining.
+const MIN_COUNTDOWN_SECONDS = 2
+
+// Only the gap rule follows each playhead tick. Scaling from the right leaves
+// the marker, row geometry and scroll position untouched.
+function GapCountdown({ start, end }: { start: number; end: number }) {
+  const rule = React.useRef<HTMLSpanElement>(null)
+  React.useLayoutEffect(() => {
+    const node = rule.current
+    if (!node || !(end > start)) return
+    const draw = (time: number) => {
+      const remaining = Math.max(0, Math.min(1, (end - time) / (end - start)))
+      node.style.transform = `scaleX(${remaining})`
+    }
+    draw(useReviewStore.getState().playheadTime)
+    return useReviewStore.subscribe((state, previous) => {
+      if (state.playheadTime !== previous.playheadTime) draw(state.playheadTime)
+    })
+  }, [start, end])
+  return <span ref={rule} data-gap-countdown="" className="h-px origin-right flex-1 bg-current opacity-80 motion-reduce:!transform-none" />
+}
+
+export function TranscriptPanel({ audition, assetId, versionId, canRequest, toolbar, keyboard = false }: TranscriptPanelProps) {
   const key = transcriptKey(assetId, versionId)
   const { data, mutate, isLoading } = useSWR<Transcript>(key, () => api.get<Transcript>(key), {
     // Poll only while the worker has the job.
@@ -58,6 +98,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
   })
   const seekTo = useReviewStore((s) => s.seekTo)
   const { showCaptions, setShowCaptions, transcriptLanguage, setTranscriptLanguage } = useCaptionsStore()
+  const [labOpen, setLabOpen] = React.useState<'Characters' | 'Screenplay' | null>(null)
   const [query, setQuery] = React.useState('')
   // The tools above the lines, folded away on a phone (fork).
   const [tools, setTools] = React.useState(false)
@@ -84,7 +125,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
   const [scriptUpload, setScriptUpload] = React.useState<string | null>(null)
   const processingRef = React.useRef(false)
   const scriptInput = React.useRef<HTMLInputElement>(null)
-  const projectId = useReviewStore((s) => s.currentAsset?.project_id)
+  const projectId = useReviewStore((s) => s.currentAsset?.id === assetId ? s.currentAsset.project_id : undefined)
   // Script tools need a project-wide listing. Let the transcript paint
   // first, and skip both requests entirely when there is no script picker.
   const [scriptsFor, setScriptsFor] = React.useState<string | null>(null)
@@ -179,13 +220,31 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
   const segments = React.useMemo(() => data?.segments ?? [], [data?.segments])
   // Playback within a line shouldn't re-render its speaker menu or its neighbours.
   const active = useReviewStore((s) => segmentAt(segments, s.playheadTime))
+  // Keep row identities stable during search, even on a full feature.
+  const indexed = React.useMemo(() => segments.map((s, i) => ({ ...s, i })), [segments])
+  const bySpeaker = React.useMemo(() => !speakerFilter ? indexed : indexed.filter(
+    s => speakerFilter === '-' ? !s.speaker : s.speaker === speakerFilter
+  ), [indexed, speakerFilter])
   const shown = React.useMemo(() => {
     const q = query.trim().toLowerCase()
-    return segments
-      .map((s, i) => ({ ...s, i }))
-      .filter((s) => !q || s.text.toLowerCase().includes(q))
-      .filter((s) => !speakerFilter || (speakerFilter === '-' ? !s.speaker : s.speaker === speakerFilter))
-  }, [segments, query, speakerFilter])
+    return q ? bySpeaker.filter(s => s.text.toLowerCase().includes(q)) : bySpeaker
+  }, [bySpeaker, query])
+  // During silence locate the gap in the visible dialogue without
+  // manufacturing a speaking line or moving the picture.
+  const gap = useReviewStore(s => {
+    if (query || active >= 0 || !shown.length) return -1
+    let lo = 0, hi = shown.length
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1
+      if (shown[mid].start <= s.playheadTime) lo = mid + 1
+      else hi = mid
+    }
+    return lo
+  })
+  const beforeGap = shown[gap - 1]?.i
+  const afterGap = shown[gap]?.i
+  const gapStart = shown[gap - 1]?.end ?? 0
+  const followLine = active >= 0 ? active : afterGap ?? beforeGap ?? -1
   const speakers = data?.speakers ?? []
   const speakerCounts = React.useMemo(() => {
     const n = new Map<string, number>()
@@ -223,7 +282,17 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
   // row, the line picked while the picture is on it or else the line playing,
   // never both.
   const multi = selectMode || selected.size > 1 || (run && selected.size > 0)
-  const litOne = keyboard ? (selected.size === 1 ? [...selected][0] : active) : picked !== null ? Number(picked) : null
+  // A plain click or arrow picks one line only while the playhead is in it.
+  // Retire its edit target too, so Delete can never hit a formerly lit line.
+  // Keep intentional ranges and Select-mode picks independent of playback.
+  const single = keyboard && !multi && anchor !== null ? segments[anchor] : undefined
+  const insidePick = useReviewStore(s => !!single && single.start <= s.playheadTime && s.playheadTime < single.end)
+  const litOne = gap >= 0 ? null : keyboard ? (insidePick ? anchor : active) : picked !== null ? Number(picked) : null
+  React.useLayoutEffect(() => {
+    if (!keyboard || multi || insidePick || anchor === null) return
+    setAnchor(null)
+    if (selected.size) setSelected(new Set())
+  }, [keyboard, multi, insidePick, anchor, selected.size])
 
   // ↑/↓ from line to line (fork, the transcript's own page): the line lights
   // up and the picture goes there; with Shift the lit run grows. The latest
@@ -231,6 +300,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
   const keyRef = React.useRef<(e: KeyboardEvent) => void>(() => {})
   React.useEffect(() => {
     keyRef.current = (e: KeyboardEvent) => {
+      if (labOpen) return
       if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
       if (e.metaKey || e.ctrlKey || e.altKey) return
       const el = e.target as HTMLElement | null
@@ -238,13 +308,17 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
       const order = shown.map((s) => s.i)
       if (!order.length) return
       e.preventDefault()
-      const from = anchor ?? (active >= 0 ? active : null)
+      const from = (multi || insidePick ? anchor : null) ?? (active >= 0 ? active : null)
       const at = from === null ? -1 : order.indexOf(from)
       const k = at < 0 ? (e.key === 'ArrowDown' ? 0 : order.length - 1) : Math.max(0, Math.min(order.length - 1, at + (e.key === 'ArrowDown' ? 1 : -1)))
-      const next = order[k]
+      const next = from === null && gap >= 0
+        ? (e.key === 'ArrowDown' ? afterGap ?? beforeGap : beforeGap ?? afterGap) ?? order[k]
+        : order[k]
       if (e.shiftKey && canRequest) {
+        setRun(true)
         setSelected((prev) => new Set(prev).add(next).add(from ?? next))
       } else if (canRequest) {
+        setRun(false)
         setSelected(new Set([next]))
       }
       setAnchor(next)
@@ -268,24 +342,40 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
   const handsOn = useHandsOn(listRef)
   // Follow Playhead (fork), the switch at the foot of every following list.
   const [following] = useFollowPlayhead()
+  const gapRow = gap < 0 ? undefined : (afterGap ?? beforeGap)
+  useEntryCenter(listRef, versionId, list => {
+    if (query || !following || handsOn()) return null
+    if (gapRow !== undefined) return list.querySelector<HTMLElement>('[data-gap-position]')
+    return list.querySelector('[data-seg="' + followLine + '"]')
+  })
   React.useLayoutEffect(() => {
-    if (query || active < 0 || handsOn() || !following) return
+    if (labOpen || query || followLine < 0 || handsOn() || !following) return
     const list = listRef.current
-    const row = list?.querySelector<HTMLElement>(`[data-seg="${active}"]`)
+    const row = list?.querySelector<HTMLElement>(`[data-seg="${followLine}"]`)
     if (!list || !row) return
     const bounds = list.getBoundingClientRect()
     const line = row.getBoundingClientRect()
     // Hidden panels have no usable target geometry until layout.
+    const previous = beforeGap === undefined ? null : list.querySelector<HTMLElement>(`[data-seg="${beforeGap}"]`)
     const far = bounds.height > 0 && (line.top > bounds.bottom + bounds.height / 2 ||
       line.bottom < bounds.top - bounds.height / 2)
-    if (!far) {
-      revealIn(list, row, { smooth: true })
+    if (!far && gap < 0) {
+      revealIn(list, row, { block: 'follow' })
       return
     }
 
     // Don't animate through hundreds of unmeasured groups. Center the
     // pinned line before paint, then accommodate newly wrapped neighbours.
-    revealIn(list, row, { block: 'center' })
+    const align = () => {
+      const box = list.getBoundingClientRect()
+      const target = row.getBoundingClientRect()
+      const top = previous?.getBoundingClientRect().top ?? target.top
+      if (gap >= 0 && top >= box.top && target.bottom <= box.bottom) return
+      if (previous && previous !== row && target.bottom - top <= box.height) {
+        list.scrollTop += (top + target.bottom - box.top - box.bottom) / 2
+      } else revealIn(list, row, { block: 'center' })
+    }
+    align()
     const content = list.firstElementChild
     if (!content || typeof ResizeObserver === 'undefined') return
     const watch = new ResizeObserver(() => {
@@ -295,8 +385,8 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
       }
       const box = list.getBoundingClientRect()
       const target = row.getBoundingClientRect()
-      if (target.top < box.top - 1 || target.bottom > box.bottom + 1) {
-        revealIn(list, row, { block: 'center' })
+      if ((previous?.getBoundingClientRect().top ?? target.top) < box.top - 1 || target.bottom > box.bottom + 1) {
+        align()
       }
     })
     watch.observe(content)
@@ -310,7 +400,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
       stop()
       for (const event of events) list.removeEventListener(event, stop)
     }
-  }, [active, query, speakerFilter, handsOn, following])
+  }, [labOpen, followLine, gap, beforeGap, query, speakerFilter, handsOn, following])
 
   async function request(fresh = false) {
     if (fresh && !window.confirm('Start from scratch? Speakers you set, words you corrected, lines you deleted and speakers you removed are forgotten for this file.')) return
@@ -555,16 +645,49 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
     )
   }
 
+  const labAvailable = audition && keyboard && canRequest && status === 'ready' && segments.length > 0
+  if (labOpen && audition && labAvailable && projectId) {
+    return (
+      <CharacterLab initialView={labOpen} audition={audition} key={key} revision={data?.updated_at ?? ''}
+        canSave={data?.speaker_review_guard === true} project={projectId} asset={assetId} version={versionId} segments={segments}
+        close={() => setLabOpen(null)}
+        approve={async (i, name) => {
+          const fresh = await api.get<Transcript>(key)
+          const before = segments[i]
+          const row = fresh.segments[i]
+          if (!fresh.speaker_review_guard || fresh.updated_at !== data?.updated_at ||
+              fresh.status !== 'ready' || !row || fresh.segments.length !== segments.length ||
+              row.start !== before.start || row.end !== before.end || row.text !== before.text ||
+              row.speaker !== before.speaker || row.speaker_confidence !== before.speaker_confidence ||
+              row.speaker_manual || row.speaker_confidence === 1 || !fresh.updated_at) {
+            await mutate(fresh, { revalidate: false })
+            return false
+          }
+          let nextRevision = ''
+          const ok = await edit(async () => {
+            const updated = await api.patch<Transcript>(`${key}/segments/${i}`, {
+              speaker: name, expect_count: segments.length, suggestion_revision: fresh.updated_at,
+            })
+            nextRevision = updated.updated_at ?? ''
+            return updated
+          }, 'Could not save speaker.')
+          return ok && nextRevision ? nextRevision : false
+        }}
+      />
+    )
+  }
+
   return (
     <div className="flex-1 flex flex-col min-h-0">
-      <div className="px-4 pb-2 space-y-2 shrink-0">
-        <div className="flex items-center gap-1.5">
-          <div className="relative min-w-0 flex-1">
+      <div className={toolbar ? 'flex flex-wrap items-center gap-2 p-2 shrink-0' : 'px-4 pb-2 space-y-2 shrink-0'}>
+        <div className={cn('flex items-center gap-1.5',toolbar && 'flex-1 min-w-[10rem]')}>
+          <div className="group/search relative min-w-0 flex-1">
+            {gap >= 0 && !speakerFilter && <DialogueGap next={shown[gap]?.start} />}
             <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-text-tertiary" />
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search the transcript"
+              placeholder={gap >= 0 && !speakerFilter ? 'Search' : 'Search the transcript'}
               aria-label="Search the transcript"
               className="w-full h-8 pl-8 pr-2 rounded-md bg-bg-tertiary border border-border text-xs text-text-primary placeholder:text-text-tertiary focus:outline-none focus:border-accent"
             />
@@ -598,8 +721,9 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
         )}
         {/* On a phone (fork) the tools fold away under the search, so the
             lines get the room; Tools opens them. */}
-        <div className={cn('space-y-2', !tools && 'max-md:hidden')}>
-        <div className="flex items-center gap-1.5 flex-wrap">
+        <ToolActions target={toolbar}>
+        <div className={cn(toolbar ? 'ff-trans-actions flex min-w-0 flex-wrap items-center gap-1.5' : 'space-y-2', !tools && 'max-md:hidden')}>
+        <div className={toolbar ? 'contents' : 'flex items-center gap-1.5 flex-wrap'}>
           <button
             type="button"
             onClick={() => setShowCaptions(!showCaptions)}
@@ -632,8 +756,23 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
             </button>
           )}
           <span className="flex-1" />
-          {languagePicker}
-          {requestButton}
+          {toolbar && status === 'ready' && requestButton ? (
+            <Popover.Root>
+              <Popover.Trigger asChild>
+                <button type="button" className="inline-flex h-7 items-center gap-1.5 rounded border border-border px-2 text-xs text-text-secondary hover:bg-bg-hover"
+                  title="Change transcription language or transcribe again">
+                  <RefreshCw size={13} /> Transcription
+                </button>
+              </Popover.Trigger>
+              <Popover.Portal>
+                <Popover.Content align="end" sideOffset={6} collisionPadding={10} aria-label="Transcription settings"
+                  className="z-[90] grid max-w-[95vw] gap-3 rounded-lg border border-border bg-bg-secondary p-3 text-xs text-text-secondary shadow-xl">
+                  <div className="flex items-center justify-between gap-3">Language {languagePicker}</div>
+                  {requestButton}
+                </Popover.Content>
+              </Popover.Portal>
+            </Popover.Root>
+          ) : <>{languagePicker}{requestButton}</>}
         </div>
         {!partial && canRequest && (
           <div className="flex items-center gap-1.5">
@@ -750,6 +889,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
         )}
         {!partial && canRequest && segments.length > 0 && (
           <SmartCleanup
+            compact={!!toolbar}
             transcriptKey={key}
             segmentCount={segments.length}
             scriptAssetIds={chosenScripts}
@@ -757,10 +897,19 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
             onSeek={(t) => seekTo(t)}
           />
         )}
+        {labAvailable && projectId && (
+          <div className="inline-flex h-7 shrink-0 divide-x divide-border overflow-hidden rounded border border-border text-xs text-text-secondary">
+            {(['Screenplay', 'Characters'] as const).map(view => (
+              <button key={view} type="button" className="px-2 hover:bg-bg-hover hover:text-text-primary"
+                title={view === 'Screenplay' ? 'Read the current cut with Continuity scene descriptions' : 'Explore the cast and review local reports'}
+                onClick={() => setLabOpen(view)}>{view}</button>
+            ))}
+          </div>
+        )}
         {!partial && canRequest && segments.length > 0 && chosenScripts.length > 0 && projectId && (
           <a
             href={`/projects/${projectId}/assets/${assetId}/script-map?v=${versionId}&s=${chosenScripts.join(',')}`}
-            className="inline-flex items-center gap-1 self-start text-xs text-accent hover:underline"
+            className={toolbar ? 'inline-flex h-7 items-center gap-1 rounded border border-border px-2 text-xs text-text-secondary hover:bg-bg-hover' : 'inline-flex items-center gap-1 self-start text-xs text-accent hover:underline'}
             title="Where each scene of the chosen scripts plays in this cut"
           >
             <FileText className="h-3 w-3" /> Script map{chosenScripts.length > 1 ? ` (${chosenScripts.length} scripts)` : ''}
@@ -788,19 +937,21 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
             ].filter(Boolean).join(', ')}.
           </p>
         ) : null}
+        </div>
+        </ToolActions>
         {speakers.length > 0 && (
           <select
             value={speakerFilter}
             onChange={(e) => setSpeakerFilter(e.target.value)}
             aria-label="Show lines by speaker"
-            className="h-7 w-full rounded bg-bg-tertiary border border-border px-1.5 text-xs text-text-primary focus:outline-none focus:border-accent"
+            className={cn('h-7 rounded bg-bg-tertiary border border-border px-1.5 text-xs text-text-primary focus:outline-none focus:border-accent', toolbar ? 'max-w-[42%]' : 'w-full')}
           >
             <option value="">All speakers</option>
             {speakers.map((n) => <option key={n} value={n}>{n}</option>)}
             <option value="-">Unlabelled</option>
           </select>
         )}
-        </div>
+
         {error && <p className="text-xs text-red-400">{error}</p>}
         {query && (
           <p className="text-[11px] text-text-tertiary">
@@ -831,7 +982,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
           <button type="button" onClick={deleteSelected} disabled={selected.size === 0} className="inline-flex items-center gap-1 h-6 px-2 rounded text-red-400 hover:bg-red-400/10 disabled:opacity-40 disabled:hover:bg-transparent">
             <Trash2 className="h-3.5 w-3.5" /> Delete
           </button>
-          <button type="button" onClick={() => { setSelected(new Set()); setSelectMode(false) }} aria-label="Clear selection" className="h-6 w-6 inline-flex items-center justify-center rounded text-text-tertiary hover:bg-bg-hover">
+          <button type="button" onClick={() => { setSelected(new Set()); setSelectMode(false); setAnchor(null); setRun(false) }} aria-label="Clear selection" className="h-6 w-6 inline-flex items-center justify-center rounded text-text-tertiary hover:bg-bg-hover">
             <X className="h-3.5 w-3.5" />
           </button>
         </div>
@@ -844,7 +995,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
       <div ref={listRef} className="ff-dock-room min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain px-2 pb-4">
         <TranscriptRows
           rows={shown}
-          pinned={[active, anchor, litOne, editing, swiped, dragX?.i ?? null]}
+          pinned={[followLine, beforeGap ?? null, anchor, litOne, editing, swiped, dragX?.i ?? null]}
           hasSpeakers={speakers.length > 0}
         >
           {(s) => (
@@ -852,7 +1003,9 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
             key={s.i}
             data-seg={s.i}
             data-nav-key={s.i}
-            // Lit edge to edge (the viewer's shared row look), nothing else.
+            // Playback owns a removable paint layer. Never let the transformed
+            // swipe surface retain a copy of the previous line's accent.
+            style={!multi && s.i === litOne ? { backgroundColor: 'transparent' } : undefined}
             {...rowProps(multi ? selected.has(s.i) : s.i === litOne)}
             className={cn(ROW_CLASS, 'group/line relative rounded-md text-text-secondary overflow-hidden')}
             onTouchStart={(e) => onLineTouchStart(s.i, e)}
@@ -886,6 +1039,23 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
               seekTo(s.start, false, true)
             }}
           >
+            {!multi && s.i === litOne && (
+              <span aria-hidden="true" data-playback-fill=""
+                className="pointer-events-none absolute inset-0 rounded-[inherit] bg-accent-muted" />
+            )}
+            {gapRow === s.i && (
+              <span data-gap-position={afterGap === undefined ? 'after' : 'before'}
+                role="img" aria-label={afterGap === undefined ? 'Playhead after the last line' :
+                  beforeGap === undefined ? 'Playhead before the first line' : 'Playhead between lines'}
+                style={{ color: 'color-mix(in srgb, var(--accent) 72%, var(--text-primary))' }}
+                className={cn('pointer-events-none absolute inset-x-1 z-10 flex h-2 flex-row items-center text-accent',
+                  afterGap === undefined ? 'bottom-0' : 'top-0')}>
+                {afterGap !== undefined && s.start - gapStart >= MIN_COUNTDOWN_SECONDS && (
+                  <GapCountdown start={gapStart} end={s.start} />
+                )}
+                <span className="ml-auto h-2 w-2 shrink-0 rounded-full bg-current" />
+              </span>
+            )}
             {editable && (swiped === s.i || dragX?.i === s.i) && (
               <button
                 type="button"
@@ -897,9 +1067,9 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
               </button>
             )}
             <div
-              className={cn('relative z-[1] bg-inherit', dragX?.i !== s.i && 'transition-transform duration-150')}
+              className={cn('relative z-[1]', dragX?.i !== s.i && 'transition-transform duration-150')}
               style={{
-                transform: `translateX(${dragX?.i === s.i ? dragX.dx : swiped === s.i ? -SWIPE_OPEN : 0}px)`,
+                transform: dragX?.i === s.i ? `translateX(${dragX.dx}px)` : swiped === s.i ? `translateX(${-SWIPE_OPEN}px)` : undefined,
                 backgroundColor: swiped === s.i || dragX?.i === s.i ? 'var(--bg-primary)' : undefined,
               }}
               onClickCapture={(e) => {
@@ -994,7 +1164,7 @@ export function TranscriptPanel({ assetId, versionId, canRequest, keyboard = fal
           )}
         </TranscriptRows>
         {shown.length === 0 && <p className="text-xs text-text-tertiary text-center py-6">Nothing matches.</p>}
-        {!query && <BackToPlayhead listRef={listRef} selector={active >= 0 ? `[data-seg="${active}"]` : null} />}
+        {!query && <BackToPlayhead listRef={listRef} selector={followLine >= 0 ? `[data-seg="${followLine}"]` : null} />}
       </div>
       {(!canRequest || partial) && data?.language && (
         <p className="px-4 py-2 text-[10px] text-text-tertiary border-t border-border shrink-0">
@@ -1083,7 +1253,7 @@ function SpeakerList({
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
       <Dialog.Trigger asChild>
-        <button type="button" className="inline-flex h-7 items-center gap-1 self-start rounded border border-border px-2 text-xs text-text-secondary hover:bg-bg-hover">
+        <button type="button" className="inline-flex h-7 items-center gap-1 rounded border border-border px-2 text-xs text-text-secondary hover:bg-bg-hover">
           <Users className="h-3 w-3" /> Speakers ({speakers.length})
         </button>
       </Dialog.Trigger>

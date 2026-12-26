@@ -46,7 +46,7 @@ export function PreviewPrep({ assetId, canEdit, offsetKnown }: { assetId: string
       )}
       <span title="Short clips of each shot, with handles, for tracker links that play shots">
         {!data.confirmed
-          ? 'Link previews: made when played'
+          ? 'Link previews on demand'
           : active
             ? `Preparing link previews ${data.done} of ${data.total || '…'}`
             : data.status === 'ready'
@@ -58,10 +58,10 @@ export function PreviewPrep({ assetId, canEdit, offsetKnown }: { assetId: string
           type="button"
           disabled={busy || !offsetKnown}
           onClick={() => set(true)}
-          title={offsetKnown ? 'Make every shot ready to play on tracker links' : 'Check the picture sync first'}
+          title={offsetKnown ? 'Confirm sync and prepare every shot for tracker links' : 'Check the picture sync first'}
           className="text-accent hover:underline disabled:cursor-default disabled:opacity-50 disabled:no-underline"
         >
-          Sync is right: prepare them
+          Prepare all
         </button>
       )}
       {canEdit && data.confirmed && !active && (

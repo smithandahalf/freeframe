@@ -4,6 +4,7 @@ import Hls, { type Level } from 'hls.js'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useReviewStore } from '@/stores/review-store'
 import { hlsStartConfig, isWebKitOnly, saveBandwidth, steadyLevel } from '@/lib/hls-bandwidth'
+import { trackMedia, releaseMedia, takeMedia } from '@/lib/workspace-transfer'
 import { frameClock } from '@/lib/frame-time'
 import { attachFrameGuard, type FrameGuardStats } from '@/lib/frame-guard'
 import { type MasterVariant, lastNativeHeight, noteNativeHeight, openingMaster, parseMaster, playlistDataUrl, qualityLabel, variantForPicture } from '@/lib/hls-master'
@@ -483,6 +484,8 @@ export function useVideoPlayer(
     video.addEventListener('error', onError)
     video.addEventListener('progress', onProgress)
 
+    const transferred = takeMedia(video)
+    let unsubscribe: (() => void) | undefined
     const isHlsSource = src.includes('.m3u8')
     const engine = playbackEngine()
     nativeRef.current = null
@@ -497,18 +500,21 @@ export function useVideoPlayer(
     // on hls.js could show garbled green frames). Settings › Appearance has
     // the ways back: hls.js without the guard, or Safari's own everywhere.
     const native = isHlsSource && (usesNativeHls(video, steady, engine) || !Hls.isSupported())
-    if (isHlsSource && !native) {
+    if (transferred?.hls || (!transferred && isHlsSource && !native)) {
       video.dataset.engine = 'hlsjs'
       const startAt = startAtRef.current?.() ?? null
-      const hls = new Hls({
+      const hls = transferred?.hls ?? new Hls({
         enableWorker: true,
         lowLatencyMode: false,
         ...hlsStartConfig(),
         ...(startAt !== null && startAt > 0 ? { startPosition: startAt } : {}),
       })
       hlsRef.current = hls
-      hls.loadSource(src)
-      hls.attachMedia(video)
+      if (!transferred) {
+        hls.loadSource(src)
+        hls.attachMedia(video)
+      }
+
       if (engine !== 'previous') {
         guard = attachFrameGuard(video, {
           onBuffered: (fn) => {
@@ -519,8 +525,8 @@ export function useVideoPlayer(
         })
       }
 
-      hls.on(Hls.Events.MANIFEST_PARSED, (_event, data) => {
-        // Safari's engine on the previous path: pick one rung and keep it.
+      const manifest = (_event: unknown, data: {levels: Level[]}) => {
+        // Safari's engine (fork): pick one rung and keep it, no switching.
         if (steady && isWebKitOnly()) {
           const lvl = steadyLevel(data.levels.map((l: Level) => l.bitrate))
           if (lvl >= 0) {
@@ -540,36 +546,63 @@ export function useVideoPlayer(
         setCurrentQuality(-1) // wait for the first active rung
         setSelectedQuality(-1) // each new manifest starts in auto mode
         setIsLoading(false)
-      })
+      }
 
-      hls.on(Hls.Events.ERROR, (_event, data) => {
+      const fatal = (_event: unknown, data: {fatal:boolean; type:string}) => {
         if (data.fatal) {
           setError(`HLS error: ${data.type}`)
           setIsLoading(false)
         }
-      })
+      }
 
-      hls.on(Hls.Events.LEVEL_SWITCHED, (_event, data) => {
+      const switched = (_event: unknown, data: {level:number}) => {
         setCurrentQuality(data.level)
-      })
+      }
 
       // Remember the measured bandwidth so the next video starts at the right
       // rung. hls.js samples on the same fragments, in a listener registered
       // before this one, so the estimate here already includes this fragment.
       // Compare panes don't save: two players share the link, so each measures
       // about half of it, and whichever saved last would win.
-      hls.on(Hls.Events.FRAG_BUFFERED, (_event, { frag }) => {
+      const sampled = (_event: unknown, { frag }: {frag:{type:string; sn:number|string; stats:{aborted:boolean}}}) => {
         if (detached) return
         if (frag.type !== 'main' || frag.sn === 'initSegment' || frag.stats.aborted) return
         saveBandwidth(hls.bandwidthEstimate)
-      })
-    } else if (native) {
+      }
+      hls.on(Hls.Events.MANIFEST_PARSED, manifest)
+      hls.on(Hls.Events.ERROR, fatal)
+      hls.on(Hls.Events.LEVEL_SWITCHED, switched)
+      hls.on(Hls.Events.FRAG_BUFFERED, sampled)
+      unsubscribe = () => {
+        hls.off(Hls.Events.MANIFEST_PARSED, manifest)
+        hls.off(Hls.Events.ERROR, fatal)
+        hls.off(Hls.Events.LEVEL_SWITCHED, switched)
+        hls.off(Hls.Events.FRAG_BUFFERED, sampled)
+      }
+      if (transferred) {
+        manifest(null, {levels:hls.levels})
+        setCurrentQuality(hls.currentLevel)
+        selectedQualityRef.current = hls.autoLevelEnabled ? -1 : hls.loadLevel
+        setSelectedQuality(selectedQualityRef.current)
+      }
+    } else if (!transferred && native) {
       video.dataset.engine = 'native'
       disposeNative = startNative(video, src)
-    } else {
+    } else if (!transferred) {
       // Direct URL (mp4, mp3, etc.)
       video.dataset.engine = 'file'
       video.src = src
+    }
+    trackMedia(video, {hls:hlsRef.current, url:transferred?.url ?? src})
+    if (transferred) {
+      playbackRateRef.current = video.playbackRate
+      setPlaybackRateState(video.playbackRate)
+      setDuration(video.duration)
+      setIsLoading(video.readyState < 2)
+      setIsPlaying(!video.paused)
+      onVolumeChange()
+      onTimeUpdate()
+      if (!detached) setPlayheadTime(video.currentTime)
     }
 
     return () => {
@@ -591,12 +624,11 @@ export function useVideoPlayer(
       disposeNative?.()
       nativeRef.current = null
       switchRef.current = null
-      if (hlsRef.current) {
-        hlsRef.current.destroy()
-        hlsRef.current = null
-      }
+      unsubscribe?.()
+      if (!releaseMedia(video)) hlsRef.current?.destroy()
+      hlsRef.current = null
     }
-  }, [src, setPlayheadTime, cancelPlayRetry, detached, steady, startNative])
+  }, [src, setPlayheadTime, cancelPlayRetry, detached, steady, startNative, setActiveAnnotation])
 
   // ─── Controls ───────────────────────────────────────────────────────────────
 

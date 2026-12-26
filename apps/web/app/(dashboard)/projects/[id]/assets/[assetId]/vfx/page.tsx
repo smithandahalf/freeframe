@@ -1,5 +1,11 @@
 'use client'
 
+import { adjacentRow } from '@/lib/tracker-navigation'
+import { useToolKeys } from '@/hooks/use-tool-keys'
+import { Expand } from 'lucide-react'
+import { TrackerPicture } from '@/components/editorial/workspace-player'
+import type { MarkPlayerHandle } from '@/components/editorial/mark-player'
+
 /**
  * A cut's VFX list, editable (fork). The shots and where they are come from
  * the AAF's label track; description, status, vendor, due date and notes are
@@ -14,18 +20,20 @@ import * as React from 'react'
 import { CutBadge } from '@/components/editorial/cut-badge'
 import Link from 'next/link'
 import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
+import { useWorkspacePref } from '@/hooks/use-workspace-pref'
+import { useRowFocus } from '@/components/editorial/use-row-focus'
 import { useSearchParams } from 'next/navigation'
 import { useKeepReview } from '@/components/editorial/keep-review'
 import useSWR from 'swr'
 import * as Popover from '@radix-ui/react-popover'
-import { Check, Clapperboard, Columns3, Copy, Download, Eye, EyeOff, FileUp, Film, GitCompareArrows, Play, Plus, Printer, ScanLine, Scissors, Share2, Tag, Trash2 } from 'lucide-react'
+import { Check, Clapperboard, Columns3, Copy, Download, Eye, EyeOff, FileUp, Film, GitCompareArrows, Play, Plus, Printer, Scissors, Share2, Tag, Trash2 } from 'lucide-react'
 import { ContextMenuArea, keepFieldMenu, MenuAction as ItemAction, MenuSeparator, MenuSub, MenuSubContent, MenuSubTrigger, menuContentClass, menuItemClass } from '@/components/shared/item-menu'
 import { api, ApiError } from '@/lib/api'
 import { effectiveProjectRole } from '@/lib/project-role'
 import { useAuthStore } from '@/stores/auth-store'
 import { Button } from '@/components/ui/button'
 import { ExportMenu } from '@/components/editorial/export-menu'
-import { MenuAction, MenuLink, ToolbarMenu, TrackerToolbar } from '@/components/editorial/tracker-toolbar'
+import { MenuAction, ToolbarMenu, TrackerToolbar } from '@/components/editorial/tracker-toolbar'
 import { AvidMarkersButton } from '@/components/editorial/avid-markers-button'
 import { exportAsset } from '@/lib/tracker-export'
 import { ImportAafButton, TrackPicker } from '@/components/editorial/edit-import-controls'
@@ -34,12 +42,12 @@ import { VfxThumb } from '@/components/editorial/vfx-thumb'
 import { frameToSeconds, recordClock, recordFrameAt, timecode, reelTimecode } from '@/lib/cue-sheet'
 import { FALLBACK_FPS } from '@/lib/frame-rate'
 import {
-  VFX_STATUSES, downloadVfxCsv, editVfxShot, setVfxSettings, shotFrames, shotSeconds, statusStyle, useVfx,
+  VFX_STATUSES, downloadVfxCsv, editVfxShot, setVfxSettings, shotFrames, shotSeconds, trackerEdge, statusStyle, useVfx,
   type VfxCustomColumn, type VfxEdit, type VfxShot,
 } from '@/lib/vfx'
 import { BackToPlayhead } from '@/components/editorial/back-to-playhead'
 import { usePlayheadRows } from '@/hooks/use-playhead-rows'
-import { playheadKey, writePlayhead } from '@/lib/playhead'
+import { playheadKey } from '@/lib/playhead'
 import { ShotPreview } from '@/components/editorial/shot-preview'
 import { originOf, type ZoomOrigin } from '@/lib/zoom-origin'
 import { useSourceBase } from '@/lib/vfx'
@@ -48,7 +56,7 @@ import { PreviewPrep, PreviewProgress } from '@/components/editorial/vfx-preview
 import { PullsDialog } from '@/components/editorial/pulls-dialog'
 import { PresenceBar } from '@/components/shared/presence-bar'
 import { useCollab } from '@/lib/collab'
-import { ChangeBadge, ChangesSummary, ComparePicker, CutPicker, NewerVideoBanner, OlderCutBanner, passesChange, useLiveCutRedirect, UsePairPicker, type ChangeFilter } from '@/components/editorial/cut-history'
+import { ChangeBadge, TrackerFilters, CutPicker, NewerVideoBanner, OlderCutBanner, passesChange, useLiveCutRedirect, UsePairPicker, type ChangeFilter } from '@/components/editorial/cut-history'
 import { changeFor } from '@/lib/edit-history'
 import type { VfxList } from '@/lib/vfx'
 import { cn } from '@/lib/utils'
@@ -57,7 +65,7 @@ import { LatestDelivery, VfxDeliveries } from '@/components/editorial/vfx-delive
 import { byShot, useDeliveries } from '@/lib/vfx-deliveries'
 
 const VFX_COLUMNS = {
-  still: 150, shot: 170, description: 280, status: 150, vendor: 170, due: 150, in: 120, reel_tc: 130, frames: 130, source: 230, pull: 200, notes: 260,
+  still: 96, shot: 138, description: 194, status: 138, vendor: 130, due: 144, in: 110, reel_tc: 110, frames: 104, source: 176, pull: 160, notes: 190,
 } as const
 type VfxColumn = keyof typeof VFX_COLUMNS
 const VFX_LABELS: Record<VfxColumn, string> = {
@@ -103,7 +111,15 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
   const mediaVersion = cutId ? older?.cut?.version_id ?? undefined : list?.import?.newer_video_without_aaf ? list.import.version_id : asset?.latest_version?.id
   const [changeFilter, setChangeFilter] = React.useState<ChangeFilter>(null)
   const changes = list?.changes
-  const [reel, setReel] = React.useState<number | 'all'>('all')
+  const linkedRow = useSearchParams().get('focusRow')
+  const [savedReel,saveReel] = useWorkspacePref<number>('vfx:reel',0,999)
+  const [override,setOverride] = React.useState<string|null>(null)
+  const bypass = !!linkedRow && override !== linkedRow
+  const reel = !bypass && savedReel && list?.shots?.some(r=>!r.hidden && r.reel===savedReel) ? savedReel : 'all'
+  const setReel = (r:number|'all') => {
+    if (bypass) { setOverride(linkedRow); saveStatus(0) }
+    saveReel(r === 'all' ? 0 : r)
+  }
   const custom = React.useMemo(() => list?.columns ?? [], [list?.columns])
   const defaults = React.useMemo(() => {
     const d: Record<string, number> = { ...VFX_COLUMNS }
@@ -114,26 +130,27 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
   const [hiddenCols, setHiddenCols] = React.useState<string[]>(() =>
     typeof window === 'undefined' ? HIDDEN_BY_DEFAULT : readHidden(),
   )
-  const [status, setStatus] = React.useState<string | 'all'>('all')
+  const [savedStatus,saveStatus] = useWorkspacePref<number>('vfx:status',0,VFX_STATUSES.length)
+  const choice = VFX_STATUSES[savedStatus-1]?.value
+  const status = !bypass && choice !== undefined && list?.shots.some(s=>!s.hidden && (reel === 'all' || s.reel === reel) && s.status===choice) ? choice : 'all'
+  const setStatus = (value:string) => {
+    if (bypass) { setOverride(linkedRow); saveReel(0) }
+    saveStatus(VFX_STATUSES.findIndex(s=>s.value===value)+1)
+  }
   const [showHidden, setShowHidden] = React.useState(false)
   const [preview, setPreview] = React.useState<number | null>(null)
   const [previewOrigin, setPreviewOrigin] = React.useState<ZoomOrigin>(null)
-  // A row picked by clicking it (outside its fields); Space previews it.
+  // A row picked by clicking it (outside its fields). Space controls the monitor.
   const [picked, setPicked] = React.useState<string | null>(null)
   // The picture's own start timecode, as the viewer uses it (fork).
   const sourceBase = useSourceBase(mediaAsset, mediaVersion, list?.import ?? null)
-  // Click anywhere outside the rows to let go of the picked one.
-  React.useEffect(() => {
-    if (!picked) return
-    function onDown(e: MouseEvent) {
-      const t = e.target as HTMLElement
-      if (t.closest('[data-shot-row], [role="dialog"], [role="menu"], [role="listbox"]')) return
-      setPicked(null)
-    }
-    document.addEventListener('mousedown', onDown)
-    return () => document.removeEventListener('mousedown', onDown)
-  }, [picked])
+  // Merely following a shot, including a link from Review, never starts it.
+  const [selection, setSelection] = React.useState<{ key: string; version: string | undefined; serial: number } | null>(null)
+  const serial = React.useRef(0)
   const openPreview = (i: number, from?: Element | null) => {
+    keepPlayhead()
+    monitor.current?.video()?.pause()
+    setSelection(null)
     setPreviewOrigin(originOf(from ?? document.querySelector(`[data-shot-row="${i}"]`)))
     setPreview(i)
   }
@@ -151,7 +168,6 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
   // AAF says "24"; true 24 stays 24.
   const fps = imp ? recordClock(imp, sourceBase).rate : FALLBACK_FPS
   const defaultHandles = list?.handles ?? 8
-  const viewerHref = `/projects/${projectId}/assets/${assetId}`
 
   const toggleColumn = (key: string) => {
     const next = hiddenCols.includes(key) ? hiddenCols.filter((k) => k !== key) : [...hiddenCols, key]
@@ -295,31 +311,91 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
   // The universal playhead (fork): the rows at the shared frame, every
   // overlapping one, marked and kept in view; picking a row moves it there.
   const playListRef = React.useRef<HTMLDivElement>(null)
+  const monitor = React.useRef<MarkPlayerHandle>(null)
+  const entryFocus = useRowFocus(mediaVersion, playListRef, shots.map(s => s.key), setPicked)
   const playKey = playheadKey(mediaAsset, mediaVersion)
   const playOffset = imp?.frame_offset ?? 0
   const playRows = shots.map((r) => ({ in: r.record_in, out: r.record_out }))
-  const { live: playLive, at: playAt, selector: playSelector } = usePlayheadRows({
+  const { live: playLive, first: liveIndex, selector: playSelector } = usePlayheadRows({
     playKey,
     rows: playRows,
+    focusId: entryFocus,
+    monitor,
     frameAt: (t) => (imp ? recordFrameAt(t, imp, sourceBase, playOffset) : null),
     listRef: playListRef,
     rowSelector: (i) => `[data-shot-row="${i}"]`,
   })
   const playLiveKeys = new Set(playLive.map((i) => shots[i]?.key))
-  /** A row picked on purpose: the playhead goes to its first frame, unless it's already in it. */
-  const playTo = (r: { record_in: number; record_out: number }) => {
-    if (!imp || (playAt !== null && playAt >= r.record_in && playAt < r.record_out)) return
-    const f = sourceBase?.fps || fps
-    writePlayhead(playKey, frameToSeconds(r.record_in + playOffset, imp, sourceBase) + 0.5 / f, f)
-  }
-  // A double-click previews (the quick look), which leaves the playhead be:
-  // so a click moves it only once it's clear it wasn't the first of two.
+  const selectedIndex = shots.findIndex(r => r.key === picked)
+  const inlineIndex = selection && selection.version === mediaVersion && selection.key === picked && preview === null && reviewing === null ? selectedIndex : -1
+  const inline = shots[inlineIndex]
+  const quickIndex = selectedIndex >= 0 ? selectedIndex : liveIndex ?? -1
   const playTimer = React.useRef(0)
-  const playToSoon = (r: { record_in: number; record_out: number }) => {
+  const pending = React.useRef<VfxShot | null>(null)
+  const keepPlayhead = () => {
     window.clearTimeout(playTimer.current)
-    playTimer.current = window.setTimeout(() => playTo(r), 280)
+    playTimer.current = 0
+    pending.current = null
   }
-  const keepPlayhead = () => window.clearTimeout(playTimer.current)
+  const leaveShot = () => {
+    keepPlayhead()
+    monitor.current?.video()?.pause()
+    setSelection(null)
+    setPicked(null)
+  }
+  const selectShot = (row: VfxShot, reveal = false) => {
+    keepPlayhead()
+    const i = shots.findIndex(s => s.key === row.key)
+    if (!imp || i < 0) return
+    setPicked(row.key)
+    setSelection({key:row.key, version:mediaVersion, serial:++serial.current})
+    // Reveal in the table only. scrollIntoView also pans the outer page
+    // (and a wide table horizontally), moving the controls under the cursor.
+    const list = playListRef.current
+    if (reveal && list) {
+      const rowEl = list.querySelector('[data-shot-row="' + i + '"]')
+      if (!rowEl) return
+      const box = list.getBoundingClientRect()
+      const top = box.top + list.clientTop + (list.querySelector('thead')?.offsetHeight ?? 0)
+      const bottom = box.top + list.clientTop + list.clientHeight
+      const rect = rowEl.getBoundingClientRect()
+      if (rect.top < top || rect.height > bottom - top) list.scrollTop += rect.top - top
+      else if (rect.bottom > bottom) list.scrollTop += rect.bottom - bottom
+    }
+  }
+  React.useEffect(() => () => window.clearTimeout(playTimer.current), [playKey])
+  React.useEffect(() => {
+    if (selection && inlineIndex < 0) leaveShot()
+    if (pending.current && (reviewing !== null || !shots.some(s => s.key === pending.current?.key))) keepPlayhead()
+  })
+  // Preserve double-click to expand without starting two players.
+  const playToSoon = (row: VfxShot) => {
+    keepPlayhead()
+    monitor.current?.video()?.pause()
+    pending.current = row
+    playTimer.current = window.setTimeout(() => selectShot(row), 280)
+  }
+  const goEdge = (last: boolean) => {
+    const player = monitor.current
+    if (!imp || !player) return
+    const target = trackerEdge(shots, pending.current ?? shots[selectedIndex], player.time(), last, imp, sourceBase, playOffset)
+    if (!target) return
+    keepPlayhead()
+    setPicked(target.row.key)
+    player.video()?.pause()
+    player.seek(target.time)
+  }
+  useToolKeys({
+    zoomIn: () => monitor.current?.zoomBar(1),
+    zoomOut: () => monitor.current?.zoomBar(-1),
+    zoomWhole: () => monitor.current?.zoomBar(0),
+    edge: goEdge,
+    enabled: !!mediaVersion && !inline && preview === null && reviewing === null,
+    toggle: () => {
+      if (pending.current) selectShot(pending.current)
+      else monitor.current?.toggle()
+    },
+  })
   const reels = Array.from(new Set(all.map((s) => s.reel))).sort((a, b) => a - b)
   const vendors = Array.from(new Set(all.map((s) => s.vendor.trim()).filter(Boolean))).sort()
   const counts = VFX_STATUSES.map((st) => ({ ...st, n: visibleShots.filter((s) => s.status === st.value).length }))
@@ -340,19 +416,15 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
 
   React.useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (preview !== null || e.metaKey || e.ctrlKey || e.altKey) return
+      if (inline || reviewing !== null || preview !== null || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return
       const t = e.target as HTMLElement
       if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable || t.closest('[role="dialog"], [role="menu"]')) return
-      const i = shots.findIndex((s) => s.key === picked)
-      if (i < 0) return
-      if (e.key === ' ') {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        if (!imp || !monitor.current) return
+        const at = recordFrameAt(monitor.current.time(), imp, sourceBase, playOffset)
+        const j = adjacentRow(shots, r => [r.record_in, r.record_out], quickIndex, at, e.key === 'ArrowDown' ? 1 : -1)
         e.preventDefault()
-        openPreview(i)
-      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-        e.preventDefault()
-        const j = Math.max(0, Math.min(shots.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))
-        setPicked(shots[j].key)
-        document.querySelector(`[data-shot-row="${j}"]`)?.scrollIntoView({ block: 'nearest' })
+        if (shots[j]) selectShot(shots[j], true)
       } else if (e.key === 'Escape') setPicked(null)
     }
     document.addEventListener('keydown', onKey)
@@ -528,7 +600,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
   }
 
   return (
-    <div className="ff-cue-sheet absolute inset-0 flex flex-col bg-bg-primary print:static print:block">
+    <div className="ff-cue-sheet absolute inset-0 flex flex-col overflow-y-auto bg-bg-primary print:static print:block">
       <PullsDialog open={pullsOpen} onOpenChange={setPullsOpen} assetId={assetId} shots={list?.shots ?? []} />
       <VfxDeliveries
         projectId={projectId}
@@ -542,10 +614,9 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
         canEdit={canEdit}
         onShotStatus={() => void mutate()}
       />
-      <div className="mx-auto flex min-h-0 w-full max-w-[1600px] flex-1 flex-col px-3 py-3 sm:px-6 sm:py-5 print:block">
+      <div className="ff-work-table flex h-full min-h-0 w-full flex-col px-3 py-2 sm:px-4 print:block">
         <TrackerToolbar
           title="VFX shots"
-          cut={<CutPicker projectId={projectId} assetId={assetId} page="vfx" selected={cutId} canEdit={role === 'owner' || role === 'editor'} />}
           people={<PresenceBar people={people} />}
           primary={
             imp && !cutId ? (
@@ -580,41 +651,34 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
             <ToolbarMenu label="AAF" icon={<FileUp className="h-3.5 w-3.5" />}>
               <ImportAafButton assetId={assetId} hasImport={!!imp} onDone={() => void mutate()} />
               {imp && <TrackPicker assetId={assetId} imp={imp} onDone={() => void mutate()} />}
-              {imp && <MenuLink href={`/projects/${projectId}/assets/${assetId}/sync`} icon={<ScanLine className="h-4 w-4" />} hint="Every cut, and picture sync">Cut list</MenuLink>}
             </ToolbarMenu>
           )}
-          <InfoTip label="About this tool">Every VFX ID (SubCap) on the tracks you pick, where it&apos;s cut in, with its handles. Details belong to the shot ID: every place it&apos;s cut in shows them, and so will the next cut&apos;s import. Hidden shots stay out of the viewer&apos;s VFX tab and the CSV.</InfoTip>
-          {imp && (
-            <ToolbarMenu label="Share & export" icon={<Share2 className="h-3.5 w-3.5" />}>
-              {(role === 'owner' || role === 'editor') && (
-                <ShareAsLink projectId={projectId} assetId={assetId} cutName={asset?.name} tab="include_vfx" />
-              )}
-              <MenuAction icon={<Download className="h-4 w-4" />} onClick={() => downloadVfxCsv(asset?.name ?? 'vfx', { ...list!, shots })}>CSV</MenuAction>
-              {!cutId && <ExportMenu inline run={(format, thumbs) => exportAsset(assetId, 'vfx', format, thumbs)} />}
-              {!cutId && <AvidMarkersButton assetId={assetId} name={asset?.name} />}
-              <MenuAction icon={<Printer className="h-4 w-4" />} onClick={() => window.print()}>Print / PDF</MenuAction>
-            </ToolbarMenu>
-          )}
+          <div className="ff-tool-actions ml-auto">
+            <InfoTip label="About this tool">Every VFX ID (SubCap) on the tracks you pick, where it&apos;s cut in, with its handles. Details belong to the shot ID: every place it&apos;s cut in shows them, and so will the next cut&apos;s import. Hidden shots stay out of the viewer&apos;s VFX tab and the CSV.</InfoTip>
+            {imp && (
+              <ToolbarMenu label="Share & export" icon={<Share2 className="h-3.5 w-3.5" />}>
+                {(role === 'owner' || role === 'editor') && (
+                  <ShareAsLink projectId={projectId} assetId={assetId} cutName={asset?.name} tab="include_vfx" />
+                )}
+                <MenuAction icon={<Download className="h-4 w-4" />} onClick={() => downloadVfxCsv(asset?.name ?? 'vfx', { ...list!, shots })}>CSV</MenuAction>
+                {!cutId && <ExportMenu inline run={(format, thumbs) => exportAsset(assetId, 'vfx', format, thumbs)} />}
+                {!cutId && <AvidMarkersButton assetId={assetId} name={asset?.name} />}
+                <MenuAction icon={<Printer className="h-4 w-4" />} onClick={() => window.print()}>Print / PDF</MenuAction>
+              </ToolbarMenu>
+            )}
+          </div>
         </TrackerToolbar>
         <h1 className="hidden text-lg font-semibold text-black print:block">VFX shots</h1>
 
+        <div className="ff-work-context">
         <CutBadge
-          className="mt-1.5"
+          className="min-w-0 max-w-full"
           projectId={projectId}
           assetId={assetId}
           name={cutId ? list?.cut?.version_name || list?.cut?.asset_name || asset?.name : asset?.name}
-          href={cutId && list?.cut?.version_id ? `${viewerHref}${viewerHref.includes('?') ? '&' : '?'}version=${list.cut.version_id}` : viewerHref}
+          history={label => <CutPicker label={label} projectId={projectId} assetId={assetId} page="vfx" selected={cutId} canEdit={role === 'owner' || role === 'editor'} />}
           aaf={imp?.sequence_name}
-              note={imp ? clockNote(placeCut(imp, sourceBase), sourceBase) : null}
-          older={!!cutId}
-          from={`/projects/${projectId}/assets/${assetId}/vfx${cutId ? `?cut=${cutId}` : ''}`}
-        />
-        <p className="mt-1 text-sm text-text-tertiary">
-          {imp && `${visibleShots.length} shot${visibleShots.length === 1 ? '' : 's'} · ${defaultHandles}-frame handles`}
-        </p>
-        {imp && (
-          <div className="mt-1 flex flex-wrap items-center">
-            <PictureSync
+          sync={imp && (<PictureSync
               // Found on the worker as soon as the AAF is matched with its video.
               key={mediaVersion ?? 'newest'}
               syncUrl={cutId ? `/edit-history/${cutId}/picture-sync` : `/assets/${assetId}/picture-sync`}
@@ -622,30 +686,21 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
               canEdit={cutId ? role === 'owner' || role === 'editor' : canEdit}
               onSave={saveOffset}
               onFound={() => void (cutId ? mutateOlder() : mutate())}
-            />
-            <span className="mx-1.5 text-xs text-text-tertiary print:hidden">·</span>
-            <Link href={keepRev(`/projects/${projectId}/assets/${assetId}/sync${cutId ? `?cut=${cutId}` : ''}`)} replace={revReplace} className="text-xs text-accent hover:underline print:hidden">
-              Cut list
-            </Link>
-            {!cutId && (
-              <>
-                <span className="mx-2 text-text-tertiary/50">·</span>
-                <PreviewPrep assetId={assetId} canEdit={canEdit} offsetKnown={imp.frame_offset !== null && imp.frame_offset !== undefined} />
-              </>
-            )}
-          </div>
-        )}
+            />)}
+          note={imp ? clockNote(placeCut(imp, sourceBase), sourceBase) : null}
+          older={!!cutId}
+        />
+        <p className="text-xs text-text-tertiary">
+          {imp && `${visibleShots.length} shot${visibleShots.length === 1 ? '' : 's'} · ${defaultHandles}-frame handles`}
+        </p>
+        {imp && !cutId && <PreviewPrep assetId={assetId} canEdit={canEdit} offsetKnown={imp.frame_offset !== null && imp.frame_offset !== undefined} />}
         {imp && !cutId && (
           <PreviewProgress assetId={assetId} />
         )}
+        </div>
         {error && <p className="mt-3 text-sm text-status-error print:hidden">{error}</p>}
         {cutId && list?.cut && <OlderCutBanner cut={list.cut} currentHref={`/projects/${projectId}/assets/${assetId}/vfx`} canEdit={role === 'owner' || role === 'editor'} />}
         {!cutId && <NewerVideoBanner imp={list?.import} />}
-        {imp && <ComparePicker projectId={projectId} compare={list?.compare} canEdit={role === 'owner' || role === 'editor'} />}
-        {imp && (
-          <ChangesSummary changes={changes} fps={fps} noun={['shot', 'shots']} filter={changeFilter} onFilter={setChangeFilter} listHref={`/projects/${projectId}/assets/${assetId}/changes`} />
-        )}
-
         {!imp && isLoading && <WorkspaceLoading layout="table" />}
         {!imp && !isLoading && (
           <div className="mt-10 rounded-xl border border-dashed border-border p-10 text-center text-sm text-text-tertiary">
@@ -654,75 +709,99 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
           </div>
         )}
 
-        {imp && (
-          <div className="mt-4 flex flex-wrap items-center gap-1.5 print:hidden">
-            {reels.length > 1 &&
-              (['all', ...reels] as const).map((r) => (
-                <button
-                  key={`r${r}`}
-                  type="button"
-                  onClick={() => setReel(r)}
-                  className={cn(
-                    'rounded-full px-3 py-1 text-xs transition-colors',
-                    reel === r ? 'bg-accent text-text-inverse' : 'bg-bg-tertiary text-text-secondary hover:bg-bg-hover',
-                  )}
-                >
-                  {r === 'all' ? 'All reels' : `Reel ${r}`}
-                </button>
-              ))}
-            <span className="mx-2 h-4 w-px bg-border" />
-            <button
-              type="button"
-              onClick={() => {
-                setStatus('all')
-                setShowHidden(false)
-              }}
-              className={cn('rounded-full px-3 py-1 text-xs', status === 'all' && !showHidden ? 'bg-accent text-text-inverse' : 'bg-bg-tertiary text-text-secondary hover:bg-bg-hover')}
-            >
-              All
+        <TrackerPicture player={monitor} assetId={mediaAsset} versionId={imp ? mediaVersion : undefined}
+          paused={preview !== null || reviewing !== null} fps={sourceBase?.fps || fps}
+          entryKind="shot"
+          reels={imp?.reels?.map(r=>({at:frameToSeconds(r.frame + playOffset, imp!, sourceBase), reel:r.reel}))}
+                  reelTc={imp?.reels?.length ? t => reelTimecode(recordFrameAt(t, imp, sourceBase, playOffset), imp) : undefined}
+          tc={(t) => imp ? timecode(recordFrameAt(t, imp, sourceBase, playOffset), fps) : ''}
+          onTime={(seconds) => {
+            // Keep the selected shot and its zoom when Space starts playback.
+            // Hand back to live following once playback leaves that shot.
+            if (selection || !imp || selectedIndex < 0 || monitor.current?.video()?.paused !== false) return
+            const frame = recordFrameAt(seconds, imp, sourceBase, playOffset)
+            const row = shots[selectedIndex]
+            if (frame < row.record_in || frame >= row.record_out) setPicked(null)
+          }}
+          picked={picked ?? shots[liveIndex ?? -1]?.key ?? null}
+          shotMode={inline && selection && imp ? {
+            assetId: mediaAsset, versionId: mediaVersion,
+            shot: {
+              key: inline.key + ':' + selection.serial,
+              title: inline.shot_id,
+              subtitle: [inline.description, timecode(inline.record_in, fps), (inline.record_out - inline.record_in) + 'f'].filter(Boolean).join(' · '),
+              start: shotSeconds(inline.record_in, imp, sourceBase),
+              end: frameToSeconds(inline.record_out, imp, sourceBase),
+              frames: inline.record_out - inline.record_in,
+            },
+            fps,
+            handles: shotFrames(inline, defaultHandles).handles,
+            recordIn: inline.record_in,
+            offset: playOffset,
+            onOffset: canEdit ? (n) => void saveOffset(n) : undefined,
+            onPrev: inlineIndex > 0 ? () => selectShot(shots[inlineIndex - 1], true) : undefined,
+            onNext: inlineIndex + 1 < shots.length ? () => selectShot(shots[inlineIndex + 1], true) : undefined,
+            onClose: leaveShot,
+          } : undefined}
+          onEdge={goEdge}
+          focusRow={picked}
+          zoomKey="shot"
+          action={
+            <button type="button" aria-label="Quick Look" disabled={quickIndex < 0}
+              title={quickIndex < 0 ? 'Select a shot to open Quick Look' : 'Open this shot in a larger player (or double-click its row)'}
+              className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-xs font-medium text-text-primary hover:bg-bg-hover disabled:opacity-50"
+              onClick={e => openPreview(quickIndex, e.currentTarget)}>
+              <Expand size={14} /> <span>Quick Look</span>
             </button>
-            {counts
-              .filter((c) => c.n > 0)
-              .map((c) => (
-                <button
-                  key={c.value || 'none'}
-                  type="button"
-                  onClick={() => {
-                    setStatus(c.value)
-                    setShowHidden(false)
-                  }}
-                  className={cn('rounded-full px-3 py-1 text-xs', c.className, status === c.value && !showHidden && 'ring-1 ring-white/60')}
-                >
+          }
+          ranges={imp ? shots.map(r => ({
+            id: r.key, label: r.shot_id,
+            detail: [r.status, r.vendor, (r.handles ?? defaultHandles) + 'f handles'].filter(Boolean).join(' · '),
+            t_in: frameToSeconds(r.record_in + playOffset, imp, sourceBase),
+            t_out: frameToSeconds(r.record_out + playOffset, imp, sourceBase),
+          })) : []}
+          onPick={(id) => {
+            const index = shots.findIndex(r => r.key === id)
+            if (index < 0) return
+            selectShot(shots[index], true)
+          }} />
+        <div className="ff-work-filters">
+        {imp && (
+          <TrackerFilters projectId={projectId} compare={list?.compare} canEdit={role === 'owner' || role === 'editor'}
+            reels={reels} reel={reel} onReel={setReel}
+            changes={changes} fps={fps} noun={['shot', 'shots']} filter={changeFilter} onFilter={setChangeFilter} listHref={`/projects/${projectId}/assets/${assetId}/changes`}
+            active={showHidden || status !== 'all'} reset={() => { setStatus('all'); setShowHidden(false) }}>
+            <select aria-label="Filter by shot status" data-filtered={showHidden || status !== 'all' ? '' : undefined}
+              value={showHidden ? 'hidden' : status} onChange={e => {
+                setShowHidden(e.target.value === 'hidden')
+                setStatus(e.target.value === 'hidden' ? 'all' : e.target.value)
+              }}>
+              <option value="all">All statuses ({visibleShots.length})</option>
+              {counts.filter(c => c.n || c.value === status).map(c =>
+                <option key={c.value} value={c.value}>{c.label} ({c.n})</option>)}
+              {(hiddenCount > 0 || showHidden) && <option value="hidden">Hidden ({hiddenCount})</option>}
+            </select>
+            <div className="ff-status-counts">
+              {counts.filter(c => c.n > 0).sort((a,b) => b.n - a.n).slice(0, 4).map(c => (
+                <button key={c.value} type="button" className={c.className}
+                  aria-pressed={!showHidden && status === c.value}
+                  onClick={() => { setShowHidden(false); setStatus(status === c.value ? 'all' : c.value) }}>
                   {c.label} {c.n}
                 </button>
               ))}
-            {hiddenCount > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  setShowHidden((v) => !v)
-                  setStatus('all')
-                }}
-                className={cn(
-                  'ml-1 inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs',
-                  showHidden ? 'bg-accent text-text-inverse' : 'bg-bg-tertiary text-text-tertiary hover:bg-bg-hover',
-                )}
-              >
-                <EyeOff className="h-3 w-3" /> Hidden {hiddenCount}
-              </button>
-            )}
-          </div>
+            </div>
+          </TrackerFilters>
         )}
-
         <datalist id="ff-vfx-vendor">
           {vendors.map((v) => (
             <option key={v} value={v} />
           ))}
         </datalist>
 
+        </div>
         {imp && (
-          <div ref={playListRef} className="ff-dock-room mt-4 min-h-[12rem] flex-1 overflow-auto overscroll-contain rounded-xl border border-border max-lg:min-h-[70dvh] print:overflow-visible">
-            <table className="table-fixed border-collapse text-sm" style={{ width: tableWidth }}>
+          <div ref={playListRef} className="ff-dock-room ff-work-scroll mt-2 flex-1 overflow-auto overscroll-contain rounded-lg border border-border print:overflow-visible">
+            <table className="min-w-full table-fixed border-collapse text-sm" style={{ width: tableWidth }}>
               <colgroup>
                 <col style={{ width: PLAY_W }} />
                 {shown.map((k) => (
@@ -753,30 +832,25 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
                     onContextMenuCapture={keepFieldMenu}
                     style={rowH.get(s.key) ? { height: rowH.get(s.key)! } : undefined}
                     data-shot-row={i}
+                    data-current={picked === s.key || playLiveKeys.has(s.key) ? '' : undefined}
                     data-collab-row={s.key}
                     onClick={(e) => {
                       const t = e.target as HTMLElement
-                      if (t.closest('button, a')) return
-                      if (!t.closest('input, textarea, select')) {
-                        ;(document.activeElement as HTMLElement | null)?.blur?.()
-                        if (e.detail === 1) playToSoon(s)
-                        else keepPlayhead()
-                      }
-                      setPicked(s.key)
+                      if (t.closest('button, a, input, textarea, select, [contenteditable], [role="combobox"], [role="separator"]')) return
+                      ;(document.activeElement as HTMLElement | null)?.blur?.()
+                      if (e.detail <= 1) playToSoon(s)
+                      else keepPlayhead()
                     }}
                     onDoubleClick={(e) => {
                       const t = e.target as HTMLElement
                       keepPlayhead()
                       // A double-click on the row's edge resets its height (fork).
                       if (onRowEdge()) return
-                      if (!t.closest('input, textarea, select, button, a')) openPreview(i)
+                      if (!t.closest('input, textarea, select, button, a, [contenteditable], [role="combobox"]')) openPreview(i)
                     }}
                     className={cn(
                       'border-t border-border align-top outline-none hover:bg-white/[0.04]',
                       s.hidden && 'opacity-60',
-                      // Selected: the hover tint, kept (no outline box).
-                      picked === s.key && 'bg-white/[0.06] hover:bg-white/[0.06]',
-                      playLiveKeys.has(s.key) && 'shadow-[inset_2px_0_0_var(--accent)]',
                     )}
                   >
                     <td className="relative whitespace-nowrap px-1 py-2 print:hidden">
@@ -787,7 +861,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
                           setPicked(s.key)
                           openPreview(i, e.currentTarget)
                         }}
-                        title="Preview this shot (or click the row and press Space)"
+                        title="Preview this shot in Quick Look"
                         className="inline-flex h-7 w-7 items-center justify-center rounded-md text-text-tertiary hover:bg-bg-hover hover:text-text-primary"
                       >
                         <Play className="h-3.5 w-3.5" />

@@ -40,10 +40,10 @@ export function VfxThumb({
   return (
     <div ref={ref} className={cn('relative overflow-hidden rounded-md bg-black/40', className)}>
       {data?.url ? (
-        // eslint-disable-next-line @next/next/no-img-element
         // Pinned to the box (fork): Safari (the Mac app) sizes a "full height"
         // image in an aspect-ratio box by the picture itself, and cropped a
         // tall sliver of it: a frame zoomed right in.
+        // eslint-disable-next-line @next/next/no-img-element -- short-lived frame URL, pinned to the box
         <img
           src={data.url}
           alt=""

@@ -50,8 +50,8 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
 
   // The asset viewer renders its own top bar, carrying both the header's role
   // and the attribution credit, so the shell supplies neither here.
-  // The viewer itself only: its tools (VFX tracker, cue sheet, continuity,
-  // ADR, changes, conform…) keep the top bar and its Projects › project path.
+  // Desktop tool pages carry their own navigation in the same strip as Review.
+  const isWorkspace = /^\/projects\/[^/]+\/assets\/[^/]+\/(vfx|cue-sheet|sync|adr|transcript|continuity|conform|changes)\/?$/.test(pathname);
   const isAssetViewer = /\/projects\/[^/]+\/assets\/[^/]+\/?$/.test(pathname);
 
   // Settings is a full page of its own: it draws its own "Back to projects"
@@ -107,14 +107,14 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
           !isSettings && !isAssetViewer && "max-md:pb-[calc(3.5rem+env(safe-area-inset-bottom))]",
         )}
       >
-        {!isAssetViewer && !isSettings && <Header
+        {!isAssetViewer && !isSettings && <div className={isWorkspace ? "md:hidden" : "contents"}><Header
             onSearchOpen={() =>
               /^\/projects\/[^/]+/.test(pathname)
                 ? window.dispatchEvent(new Event("ff:search-everywhere"))
                 : setCommandOpen(true)
             }
-          />}
-        {!isAssetViewer && <UpdateBanner />}
+          /></div>}
+        {!isAssetViewer && !isWorkspace && <UpdateBanner />}
         <ChatLive />
         <Dock />
         <ImportWatcher />
@@ -138,7 +138,7 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
           bar's controls off the screen. Nothing takes its place there: bringing
           this one back would restore the send-button collision on exactly the
           widths where the composer is hardest to hit. */}
-      {!isAssetViewer && (
+      {!isAssetViewer && !isWorkspace && (
         <PoweredByBadge className="fixed bottom-safe right-safe [--ff-bottom:1rem] max-md:[--ff-bottom:4.5rem] [--ff-right:1rem] z-20 rounded-full border border-border bg-bg-elevated/90 px-3 py-1.5 shadow-lg backdrop-blur-sm" />
       )}
 

@@ -1,5 +1,6 @@
 'use client'
 
+
 /**
  * Conform check (fork): does the online match the locked cut? Bring the
  * online editor's AAF (clip by clip: source, source timecode, speed) or a
@@ -71,7 +72,7 @@ const TONE: Record<Issue['kind'], string> = {
 export default function ConformPage({ params }: { params: Promise<{ id: string; assetId: string }> }) {
   const { id: projectId, assetId } = React.use(params)
   useTrackerCrumbs(projectId)
-  const { data: asset } = useSWR<{ id: string; name: string }>(`/assets/${assetId}`, (k: string) => api.get<{ id: string; name: string }>(k))
+  const { data: asset } = useSWR<{ id: string; name: string; latest_version?: { id: string } }>(`/assets/${assetId}`, (k: string) => api.get<{ id: string; name: string }>(k))
   const { data, mutate } = useSWR<Data>(`/assets/${assetId}/conform`, (k: string) => api.get<Data>(k), {
     // Every few seconds while a check is running.
     refreshInterval: (d?: Data) => (d?.checks.some((c) => c.status === 'queued' || c.status === 'running') ? 2500 : 0),
@@ -82,8 +83,8 @@ export default function ConformPage({ params }: { params: Promise<{ id: string; 
   const [error, setError] = React.useState<string | null>(null)
 
   return (
-    <div className="mx-auto max-w-6xl px-4 py-6">
-      <div className="mb-5 flex flex-wrap items-center gap-3">
+    <div className="w-full px-4 py-3">
+      <div className="ff-tool-head mb-2 flex flex-wrap items-center gap-3">
         <ScanEye className="h-5 w-5 text-text-tertiary" />
         <div className="min-w-0 flex-1">
           <h1 className="text-lg font-semibold text-text-primary">Conform check</h1>

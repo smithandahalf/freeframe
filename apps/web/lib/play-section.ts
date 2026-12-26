@@ -41,6 +41,8 @@ import { frameClock, isPlaylistSrc } from '@/lib/frame-time'
 
 let stop: (() => void) | null = null
 
+export function clearSectionStop() { stop?.() }
+
 /** For tests: end any section being watched. */
 export function __resetPlaySection() {
   stop?.()

@@ -224,7 +224,7 @@ export function thumbAt(r: Row): number | null {
 }
 
 export function ContinuityTable({
-  doc, canEdit, hideOmitted, viewer, historyView, edit, thumb, onPlay, onCombine, onUncombine, lookup,
+  doc, canEdit, hideOmitted, viewer, historyView, edit, thumb, onPlay, onLocate, monitor, onCombine, onUncombine, lookup,
 }: {
   /** Find a scene in the scripts to fill a summary (fork); none on links. */
   lookup?: { projectId: string; assetId: string }
@@ -239,6 +239,8 @@ export function ContinuityTable({
   thumb?: (seconds: number) => React.ReactNode
   /** Quick look at the scene in the cut. */
   onPlay?: (row: Row) => void
+  onLocate?: (seconds: number) => void
+  monitor?: React.RefObject<{ video: () => HTMLVideoElement | null } | null>
   /** Combine rows next to each other into a scene of the cut's own (fork). */
   onCombine?: (keys: string[]) => Promise<void> | void
   onUncombine?: (groupId: string) => void
@@ -263,6 +265,7 @@ export function ContinuityTable({
   const { live: playLive, selector: playSelector } = usePlayheadRows({
     playKey: playheadKey(lookup?.assetId, doc.version_id),
     rows: playRows,
+    monitor,
     frameAt: (t) => t,
     listRef: playListRef,
     rowSelector: (i) => `[data-collab-row="${CSS.escape(shown[i]?.row.key ?? '')}"]`,
@@ -315,7 +318,9 @@ export function ContinuityTable({
                         : null
                     : null
                   return (
-                    <tr key={r.key} data-collab-row={r.key} className={cn('border-t border-border align-top print:border-black/20', gone && 'text-text-tertiary', r.group && 'bg-accent/[0.04]', playLiveKeys.has(r.key) && 'shadow-[inset_2px_0_0_var(--accent)]')}>
+                    <tr key={r.key} onClick={(e) => {
+                      if (r.start !== null && !(e.target as HTMLElement).closest('button,a,textarea,input,select,[contenteditable]')) onLocate?.(r.start)
+                    }} data-collab-row={r.key} className={cn('border-t border-border align-top print:border-black/20', gone && 'text-text-tertiary', r.group && 'bg-accent/[0.04]', playLiveKeys.has(r.key) && 'shadow-[inset_2px_0_0_var(--accent)]')}>
                       {picking && (
                         <td className="w-8 px-2 py-2.5 print:hidden">
                           {!r.group && r.start !== null && (

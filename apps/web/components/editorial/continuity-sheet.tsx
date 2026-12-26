@@ -1,5 +1,8 @@
 'use client'
 
+import { screenCast } from '@/lib/character-lab'
+import { useLab } from '@/lib/character-session'
+
 /**
  * The continuity sheet (fork): one row per scene of the cut, as an editable
  * spreadsheet. Claude proposes the rows from the cut's AAF (its shots and
@@ -8,6 +11,7 @@
  * overwritten), rows can be split at a shot, merged, and dragged into any
  * order. Saved as you type.
  */
+import Link from 'next/link'
 import * as React from 'react'
 import useSWR from 'swr'
 import * as Popover from '@radix-ui/react-popover'
@@ -16,14 +20,18 @@ import * as ContextMenu from '@radix-ui/react-context-menu'
 import {
   ChevronDown, ChevronRight, Download, GripVertical, Loader2, MoreHorizontal, Play, Plus, Sparkles, Square, X,
 } from 'lucide-react'
+import { entryTime, nearestSpan, useEntryCenter } from '@/hooks/use-entry-center'
 import { api, ApiError } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { VfxThumb } from '@/components/editorial/vfx-thumb'
+import { useToolKeys } from '@/hooks/use-tool-keys'
+import { adjacentRow, edgeTime } from '@/lib/tracker-navigation'
 import { StageGrip, useStageHeight } from '@/lib/stage-height'
 import { BackToPlayhead } from '@/components/editorial/back-to-playhead'
-import { followingPlayhead } from '@/lib/playhead'
+import { followingPlayhead, playheadKey } from '@/lib/playhead'
 import { revealIn, useHandsOn } from '@/lib/scroll-follow'
-import { MarkPlayer, type MarkPlayerHandle } from '@/components/editorial/mark-player'
+import { WorkspacePlayer as MarkPlayer } from '@/components/editorial/workspace-player'
+import { type MarkPlayerHandle } from '@/components/editorial/mark-player'
 import { useCollab } from '@/lib/collab'
 import { cn } from '@/lib/utils'
 import { reorderProps, useColumnOrder } from '@/lib/table-columns'
@@ -104,16 +112,22 @@ const byTime = (rows: SheetRow[]) => [...rows].sort((a, b) => a.start - b.start)
 export function ContinuitySheet({
   projectId,
   assetId,
-  canEdit,
+  canEdit, requestedVersion, requestedNumber, history,
 }: {
+  requestedVersion?: string | null
+  requestedNumber?: number
+  history?: {id:string; version_number:number|null}[]
   projectId: string
   assetId: string
   canEdit: boolean
 }) {
   const key = `/assets/${assetId}/continuity/sheet`
-  const { data: sheet, mutate } = useSWR<Sheet>(key, (k: string) => api.get<Sheet>(k), {
+  const { data: response, mutate, error: loadError } = useSWR<Sheet>(key, (k: string) => api.get<Sheet>(k), {
     refreshInterval: (s) => (['running', 'queued', 'stopping'].includes(s?.job?.state ?? '') ? 2500 : 0),
   })
+  const mismatch = !!requestedVersion && !!response && response.version_id !== requestedVersion
+  const sheet = mismatch ? undefined : response
+  const lab = useLab(projectId, assetId, sheet?.version_id ?? null)
   useCollab({ kind: 'continuity', projectId, assetId, enabled: true, onChanged: () => void mutate() })
   // What's on screen while it's being typed and saved; the server's otherwise.
   const [draft, setDraft] = React.useState<SheetRow[] | null>(null)
@@ -255,59 +269,69 @@ export function ContinuitySheet({
     const r = rows.find((x) => x.id === id)
     if (go && r) playerRef.current?.seek(r.start + 0.5 / (sheet?.timeline?.fps || 24))
   }
-  const rowsRef = React.useRef(rows)
-  React.useEffect(() => {
-    rowsRef.current = rows
-  })
-  const pickRef = React.useRef(pick)
-  React.useEffect(() => {
-    pickRef.current = pick
-  })
-  // ↑/↓ scene to scene, ←/→ a frame (the row follows), Space play: unless typing.
-  React.useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const el = e.target as HTMLElement | null
-      if (el && (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) || el.isContentEditable)) return
-      if (e.metaKey || e.ctrlKey || e.altKey) return
-      const list = rowsRef.current
-      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-        e.preventDefault()
-        const i = list.findIndex((r) => r.id === anchor.current)
-        const n = Math.max(0, Math.min(list.length - 1, i < 0 ? 0 : i + (e.key === 'ArrowDown' ? 1 : -1)))
-        if (list[n]) {
-          pickRef.current(list[n].id, { shiftKey: e.shiftKey })
-          if (!e.shiftKey) anchor.current = list[n].id
-          document.getElementById(`crow-${list[n].id}`)?.scrollIntoView({ block: 'nearest' })
-        }
-      } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-        e.preventDefault()
-        playerRef.current?.step(e.key === 'ArrowRight' ? 1 : -1)
-        const t = playerRef.current?.time() ?? 0
-        const here = list.find((r) => r.start <= t + 1e-4 && t < r.end)
-        if (here && here.id !== anchor.current) {
-          anchor.current = here.id
-          setPicked([here.id])
-          document.getElementById(`crow-${here.id}`)?.scrollIntoView({ block: 'nearest' })
-        }
-      } else if (e.key === ' ') {
-        e.preventDefault()
-        playerRef.current?.toggle()
+  const sceneRate = sheet?.timeline?.fps || 24
+  const moveScene = (direction: 1 | -1, extend: boolean) => {
+    const selected = rows.findIndex(r => r.id === anchor.current)
+    const i = extend && selected >= 0 ? selected + direction : adjacentRow(rows,
+      r => [r.start, r.end], selected, playerRef.current?.time() ?? 0, direction)
+    const row = rows[i]
+    if (!row) return
+    if (extend && selected >= 0) {
+      const base = rows.findIndex(r => r.id === picked[0])
+      if (base >= 0) {
+        const origin = selected === base ? rows.findIndex(r => r.id === picked[picked.length - 1]) : base
+        setPicked(rows.slice(Math.min(i, origin), Math.max(i, origin) + 1).map(r => r.id))
+        anchor.current = row.id
       }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [])
+    } else pick(row.id)
+    document.getElementById('crow-' + row.id)?.scrollIntoView({ block: 'nearest' })
+  }
+  const sceneEdge = (last: boolean) => {
+    const player = playerRef.current
+    if (!player) return
+    const time = player.time()
+    const row = (picked.length === 1 && rows.find(r => r.id === picked[0])) ||
+      rows.find(r => r.start <= time && time < r.end)
+    if (!row) return
+    player.video()?.pause()
+    player.seek(edgeTime(row.start, row.end, sceneRate, last))
+  }
+  useToolKeys({
+    enabled: !!sheet?.version_id,
+    videos: () => [playerRef.current?.video()],
+    toggle: () => playerRef.current?.toggle(),
+    step: frames => {
+      playerRef.current?.step(frames)
+      const t = playerRef.current?.time() ?? 0
+      const here = rows.find(r => r.start <= t && t < r.end)
+      if (here && here.id !== anchor.current) {
+        pick(here.id, undefined, false)
+        document.getElementById('crow-' + here.id)?.scrollIntoView({ block: 'nearest' })
+      }
+    },
+    prev: extend => moveScene(-1, extend),
+    next: extend => moveScene(1, extend),
+    edge: sceneEdge,
+    home: () => playerRef.current?.seek(0),
+    end: () => playerRef.current?.seek(Math.max(0, (playerRef.current?.duration() ?? 0) - 0.5 / sceneRate)),
+  })
 
   const [liveScene, setLiveScene] = React.useState<string | null>(null)
   const sceneListRef = React.useRef<HTMLDivElement>(null)
   const sceneHandsOn = useHandsOn(sceneListRef)
+  const entryKey = playheadKey(assetId, sheet?.version_id)
+  useEntryCenter(sceneListRef, entryKey, list => {
+    if (sceneHandsOn()) return null
+    const i = nearestSpan(rows, entryTime(entryKey, playerRef.current?.video()), row => [row.start,row.end])
+    return i < 0 ? null : list.querySelector('#crow-' + CSS.escape(rows[i].id))
+  })
   // The scene at the playhead (fork): marked, kept in view while following.
   const followScene = (t: number) => {
     const here = byTime(rows).find((r) => r.start <= t + 1e-4 && t < r.end)?.id ?? null
     if (here === liveScene) return
     setLiveScene(here)
     if (here && followingPlayhead() && !sceneHandsOn())
-      requestAnimationFrame(() => revealIn(sceneListRef.current, document.getElementById(`crow-${here}`)))
+      requestAnimationFrame(() => revealIn(sceneListRef.current, document.getElementById(`crow-${here}`), {block:'follow'}))
   }
   const followSceneRef = React.useRef(followScene)
   React.useEffect(() => {
@@ -332,6 +356,20 @@ export function ContinuitySheet({
     URL.revokeObjectURL(a.href)
   }
 
+  if (loadError) return <button data-no-picture="" className="mt-6 text-accent" onClick={() => void mutate()}>Couldn’t load Continuity. Retry</button>
+  if (mismatch) {
+    const earlier = history?.find(h => requestedNumber && h.version_number === requestedNumber)
+    const base = `/projects/${projectId}/assets/${assetId}`
+    return <div data-no-picture="" className="mt-6 rounded-xl border border-border p-5 text-sm text-text-secondary">
+      <p>{earlier ? 'A saved Continuity build is available for this version.' :
+        'There’s no matching scene sheet for this version. New rows can only be proposed on the active sheet.'}</p>
+      <div className="mt-3 flex gap-4 text-accent">
+        {earlier && <Link href={base + '/continuity?review=1&history=' + encodeURIComponent(earlier.id)} replace>Open saved build</Link>}
+        {response?.version_id && <Link href={base + '?version=' + encodeURIComponent(response.version_id)}>Review the sheet’s version</Link>}
+        <Link href={base + '?version=' + encodeURIComponent(requestedVersion!)} replace>Return to this version</Link>
+      </div>
+    </div>
+  }
   if (!sheet) return <p className="mt-8 text-sm text-text-tertiary">Loading…</p>
 
   const castAll = Array.from(new Set([...sheet.cast, ...rows.flatMap((r) => r.characters)]))
@@ -344,7 +382,11 @@ export function ContinuitySheet({
   const total = sheet.duration || (timeOrder.length ? timeOrder[timeOrder.length - 1].end : 0)
 
   return (
-    <div className="mt-3 flex min-h-0 flex-1 flex-col">
+    <div className="ff-work-table mt-2 flex min-h-0 flex-1 flex-col">
+      {!rows.length && !working && <p className="mb-2 text-sm text-text-secondary">
+        {canEdit ? 'Use Propose rows to start the scene sheet from this picture. An AAF, script and transcript can help identify scenes.' :
+          'No scenes yet. A project editor can propose the first rows.'}
+      </p>}
       {/* What it's made from, and what Claude is doing. */}
       <div className="flex flex-wrap items-center gap-2 print:hidden">
         <p className="min-w-0 flex-1 text-xs text-text-tertiary">
@@ -403,7 +445,7 @@ export function ContinuitySheet({
 
       {/* The cut, playing on top (fork): each row's stretch marked on its bar. */}
       {sheet.version_id && (
-        <div ref={stageRef} className="mt-3 shrink-0 print:hidden">
+        <div ref={stageRef} className="ff-monitor mt-2 print:hidden">
           <MarkPlayer
             ref={playerRef}
             onTime={(t) => followSceneRef.current(t)}
@@ -411,20 +453,20 @@ export function ContinuitySheet({
             assetId={assetId}
             versionId={sheet.version_id}
             fps={sheet.timeline?.fps || 24}
-            tc={(t) => tc(t, sheet)}
+            tc={(t) => tc(Math.floor(t * sceneRate + 1e-6) / sceneRate, sheet)}
             marks={{ in: null, out: null }}
             onMarks={() => {}}
-            noMarks
+            noMarks zoomable onEdge={sceneEdge}
             maxHeight="max-h-[34vh]"
-            ranges={timeOrder.map((r) => ({ id: r.id, t_in: r.start, t_out: r.end, label: `${r.number ? `Sc. ${r.number} · ` : ''}${r.location || 'Row'}` }))}
+            ranges={timeOrder.map((r) => ({ id: r.id, t_in: r.start, t_out: r.end, label: `${r.number ? `Sc. ${r.number} · ` : ''}${r.location || 'Row'}${r.dn ? ' · ' + r.dn : ''}` }))}
             picked={picked.length === 1 ? picked[0] : null}
             onPick={(id) => {
               pick(id)
               document.getElementById(`crow-${id}`)?.scrollIntoView({ block: 'nearest' })
             }}
             action={
-              <span className="text-[11px] text-text-tertiary">
-                ↑/↓ scene to scene · ←/→ a frame · Space play · Shift/⌘-click rows to pick several · right-click to combine
+              <span className="order-last basis-full text-[11px] text-text-tertiary">
+                ↑/↓ scene · ←/→ frame · I/O first/last · Space play · Shift/⌘-click rows to pick several · right-click to combine
               </span>
             }
           />
@@ -463,7 +505,7 @@ export function ContinuitySheet({
       )}
 
       {rows.length > 0 && (
-        <div ref={sceneListRef} className="ff-dock-room mt-3 min-h-0 flex-1 overflow-auto overscroll-contain rounded-lg border border-border max-lg:min-h-[70dvh] print:overflow-visible">
+        <div ref={sceneListRef} className="ff-dock-room ff-work-scroll mt-2 flex-1 overflow-auto overscroll-contain rounded-lg border border-border print:overflow-visible">
           <table className="w-full min-w-[1250px] border-collapse text-sm">
             <thead className="sticky top-0 z-10 bg-bg-secondary text-left text-[11px] uppercase tracking-wide text-text-tertiary">
               <tr>
@@ -476,7 +518,7 @@ export function ContinuitySheet({
                   location: <th key="location" {...colDrag('location')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-40 px-1 py-2">Location</th>,
                   dn: <th key="dn" {...colDrag('dn')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-24 px-1 py-2">D/N</th>,
                   characters: <th key="characters" {...colDrag('characters')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-48 px-1 py-2">Characters</th>,
-                  description: <th key="description" {...colDrag('description')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] px-1 py-2">Description</th>,
+                  description: <th key="description" {...colDrag('description')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] min-w-[220px] px-1 py-2">Description</th>,
                   notes: <th key="notes" {...colDrag('notes')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-48 px-1 py-2">Notes</th>,
                   tcin: <th key="tcin" {...colDrag('tcin')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-24 px-1 py-2">TC in</th>,
                   tcout: <th key="tcout" {...colDrag('tcout')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-24 px-1 py-2">TC out</th>,
@@ -521,7 +563,7 @@ export function ContinuitySheet({
                         if (dragId) reorder(dragId, r.id)
                         setDragId(null)
                       }}
-                      className={cn('cursor-default border-t border-border align-top', picked.includes(r.id) ? 'bg-accent-muted' : 'hover:bg-bg-hover', dragId === r.id && 'opacity-50', liveScene === r.id && 'shadow-[inset_2px_0_0_var(--accent)]')}
+                      className={cn('cursor-default border-t border-border align-top', picked.includes(r.id) ? 'bg-accent-muted' : 'hover:bg-bg-hover', dragId === r.id && 'opacity-50', liveScene === r.id && 'bg-accent-muted')}
                     >
                       <td className="px-1 py-2 print:hidden">
                         {canEdit && (
@@ -590,7 +632,13 @@ export function ContinuitySheet({
                           <td key="dn" className="px-1 py-2"><Choice value={r.dn} options={DN} by={r.by.dn} edit={canEdit} onSave={(v) => setCell(r.id, 'dn', v)} /></td>
                         ),
                         characters: (
-                          <td key="characters" className="px-1 py-2"><People value={r.characters} cast={castAll} by={r.by.characters} edit={canEdit} onSave={(v) => setCell(r.id, 'characters', v)} /></td>
+                          <td key="characters" className="px-1 py-2"><People value={r.characters} cast={castAll} by={r.by.characters} edit={canEdit} onSave={(v) => setCell(r.id, 'characters', v)} />
+                            {lab && canEdit && screenCast(lab, r.start, r.end).filter(name => !r.characters.includes(name)).map(name => (
+                              <div key={name} className="mt-1 text-xs text-text-secondary" title="Possible appearance from the local report. Check the picture before editing.">
+                                On screen? {name}
+                              </div>
+                            ))}
+                          </td>
                         ),
                         description: (
                           <td key="description" className="px-1 py-2"><Cell value={r.description} by={r.by.description} edit={canEdit} onSave={(v) => setCell(r.id, 'description', v)} multiline placeholder={working ? 'Claude is writing…' : ''} /></td>

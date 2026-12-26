@@ -1,5 +1,11 @@
 'use client'
 
+import { adjacentRow } from '@/lib/tracker-navigation'
+import { useToolKeys } from '@/hooks/use-tool-keys'
+import { Expand } from 'lucide-react'
+import { TrackerPicture } from '@/components/editorial/workspace-player'
+import type { MarkPlayerHandle } from '@/components/editorial/mark-player'
+
 /**
  * A video's music cue sheet, editable (fork). Built from the AAF imported for
  * it; title, composer, publisher, PRO and licence are kept per piece of music
@@ -14,8 +20,10 @@ import * as React from 'react'
 import { CutBadge } from '@/components/editorial/cut-badge'
 import Link from 'next/link'
 import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
+import { useWorkspacePref } from '@/hooks/use-workspace-pref'
+import { useRowFocus } from '@/components/editorial/use-row-focus'
 import { useSearchParams } from 'next/navigation'
-import { ChangeBadge, ChangesSummary, ComparePicker, CutPicker, NewerVideoBanner, OlderCutBanner, passesChange, useLiveCutRedirect, UsePairPicker, type ChangeFilter } from '@/components/editorial/cut-history'
+import { ChangeBadge, TrackerFilters, CutPicker, NewerVideoBanner, OlderCutBanner, passesChange, useLiveCutRedirect, UsePairPicker, type ChangeFilter } from '@/components/editorial/cut-history'
 import { changeFor } from '@/lib/edit-history'
 import useSWR from 'swr'
 import { AlertTriangle, Copy, Download, Eye, EyeOff, FileUp, Headphones, MoreHorizontal, Music, Play, Printer, ScanLine, Share2 } from 'lucide-react'
@@ -51,21 +59,21 @@ import {
   reelTimecode,
 } from '@/lib/cue-sheet'
 import { cn } from '@/lib/utils'
-import { ListenButton, MusicStrip } from '@/components/editorial/music-strip'
+import { CueWaveform, ListenButton, MusicStrip } from '@/components/editorial/music-strip'
 import { AudioClock, useHear } from '@/lib/music-solo'
 import { BackToPlayhead } from '@/components/editorial/back-to-playhead'
 import { usePlayheadRows } from '@/hooks/use-playhead-rows'
 import { playheadKey, writePlayhead } from '@/lib/playhead'
 import { ShotPreview } from '@/components/editorial/shot-preview'
 import { VfxThumb } from '@/components/editorial/vfx-thumb'
-import { shotSeconds, useSourceBase } from '@/lib/vfx'
+import { shotSeconds, trackerEdge, useSourceBase } from '@/lib/vfx'
 import { originOf, type ZoomOrigin } from '@/lib/zoom-origin'
 import { SceneLookup } from '@/components/editorial/scene-lookup'
 import { MusicFilesCell } from '@/components/editorial/music-files'
 import { ResizableTh, useTableColumns } from '@/lib/table-columns'
 
 const CUE_COLUMNS = {
-  cue: 72, title: 280, music: 220, composer: 200, publisher: 200, pro: 120, usage: 110, scene: 300,
+  cue: 64, title: 208, music: 156, composer: 152, publisher: 152, pro: 96, usage: 94, scene: 194,
   in: 120, out: 120, reel_in: 120, reel_out: 120, dur: 72, licence: 140, notes: 260,
 } as const
 type CueColumn = keyof typeof CUE_COLUMNS
@@ -106,7 +114,15 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
   const isLoading = cutId ? loadingOlder : loadingCurrent
   const [changeFilter, setChangeFilter] = React.useState<ChangeFilter>(null)
   const changes = sheet?.changes
-  const [reel, setReel] = React.useState<number | 'all'>('all')
+  const linkedRow = useSearchParams().get('focusRow')
+  const [savedReel,saveReel] = useWorkspacePref<number>('cue:reel',0,999)
+  const [override,setOverride] = React.useState<string|null>(null)
+  const bypass = !!linkedRow && override !== linkedRow
+  const reel = !bypass && savedReel && sheet?.cues?.some(r=>!r.hidden && r.reel===savedReel) ? savedReel : 'all'
+  const setReel = (r:number|'all') => {
+    if (bypass) setOverride(linkedRow)
+    saveReel(r === 'all' ? 0 : r)
+  }
   const cols = useTableColumns('ff:cue-sheet-columns', CUE_COLUMNS as Record<CueColumn, number>)
   // Rows dragged taller (fork), per cue, remembered in this browser.
   const rowH = useRowHeights(`ff:cue-rows:${assetId}`)
@@ -172,7 +188,6 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
   )
   const hiddenCues = (sheet?.cues ?? []).filter((c) => c.hidden)
   const hiddenMusic = sheet?.hidden ?? []
-  const viewerHref = `/projects/${projectId}/assets/${cutId ? sheet?.cut?.asset_id ?? assetId : assetId}`
   // Previews over the page (fork), with 5 s either side of the cue.
   const mediaAsset = cutId ? sheet?.cut?.asset_id ?? assetId : assetId
   const mediaVersion = cutId ? sheet?.cut?.version_id ?? undefined : sheet?.import?.newer_video_without_aaf ? sheet.import.version_id : asset?.latest_version?.id
@@ -181,6 +196,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
   const [listen, setListen] = React.useState<{ id: string; clock: AudioClock } | null>(null)
   const [hear, setHear] = useHear()
   const listenTo = (c: { id: string; record_in: number; record_out: number }) => {
+    monitor.current?.video()?.pause()
     if (listen?.id === c.id) {
       if (listen.clock.paused) listen.clock.play()
       else listen.clock.pause()
@@ -198,12 +214,16 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
   // The universal playhead (fork): the rows at the shared frame, every
   // overlapping one, marked and kept in view; picking a row moves it there.
   const playListRef = React.useRef<HTMLDivElement>(null)
+  const monitor = React.useRef<MarkPlayerHandle>(null)
+  const entryFocus = useRowFocus(mediaVersion, playListRef, cues.map(c => c.id), setPicked)
   const playKey = playheadKey(mediaAsset, mediaVersion)
   const playOffset = imp?.frame_offset ?? 0
   const playRows = cues.map((r) => ({ in: r.record_in, out: r.record_out }))
-  const { live: playLive, at: playAt, selector: playSelector } = usePlayheadRows({
+  const { live: playLive, first: liveIndex, at: playAt, selector: playSelector } = usePlayheadRows({
     playKey,
     rows: playRows,
+    focusId: entryFocus,
+    monitor,
     frameAt: (t) => (imp ? recordFrameAt(t, imp, sourceBase, playOffset) : null),
     listRef: playListRef,
     rowSelector: (i) => `[data-cue-row="${i}"]`,
@@ -213,16 +233,81 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
   const playTo = (r: { record_in: number; record_out: number }) => {
     if (!imp || (playAt !== null && playAt >= r.record_in && playAt < r.record_out)) return
     const f = sourceBase?.fps || fps
-    writePlayhead(playKey, frameToSeconds(r.record_in + playOffset, imp, sourceBase) + 0.5 / f, f)
+    const t = shotSeconds(r.record_in + playOffset, imp, sourceBase)
+    monitor.current?.video()?.pause()
+    monitor.current?.seek(t)
+    writePlayhead(playKey, t, f)
   }
   // A double-click previews (the quick look), which leaves the playhead be:
   // so a click moves it only once it's clear it wasn't the first of two.
   const playTimer = React.useRef(0)
+  React.useEffect(() => () => window.clearTimeout(playTimer.current), [playKey])
   const playToSoon = (r: { record_in: number; record_out: number }) => {
     window.clearTimeout(playTimer.current)
-    playTimer.current = window.setTimeout(() => playTo(r), 280)
+    playTimer.current = window.setTimeout(() => { playTimer.current = 0; playTo(r) }, 280)
   }
-  const keepPlayhead = () => window.clearTimeout(playTimer.current)
+  const keepPlayhead = () => {
+    window.clearTimeout(playTimer.current)
+    playTimer.current = 0
+  }
+  const selectedIndex = cues.findIndex(r => r.id === picked)
+  const quickIndex = selectedIndex >= 0 ? selectedIndex : liveIndex ?? -1
+  const pickCue = (index: number) => {
+    const row = cues[index]
+    if (!row || !imp) return
+    keepPlayhead()
+    setPicked(row.id)
+    listen?.clock.pause()
+    monitor.current?.video()?.pause()
+    const t = shotSeconds(row.record_in + playOffset, imp, sourceBase)
+    monitor.current?.seek(t)
+    writePlayhead(playKey, t, sourceBase?.fps || fps)
+    // Keep transport controls and horizontal scroll fixed while revealing the cue.
+    const list = playListRef.current
+    const rowEl = list?.querySelector('[data-cue-row="' + index + '"]')
+    if (list && rowEl) {
+      const box = list.getBoundingClientRect()
+      const top = box.top + list.clientTop + (list.querySelector('thead')?.offsetHeight ?? 0)
+      const bottom = box.top + list.clientTop + list.clientHeight
+      const rect = rowEl.getBoundingClientRect()
+      if (rect.top < top || rect.height > bottom - top) list.scrollTop += rect.top - top
+      else if (rect.bottom > bottom) list.scrollTop += rect.bottom - bottom
+    }
+  }
+  const goEdge = (last: boolean) => {
+    const player = monitor.current
+    if (!imp || !player) return
+    const target = trackerEdge(cues, cues[selectedIndex], player.time(), last, imp, sourceBase, playOffset)
+    if (!target) return
+    keepPlayhead()
+    listen?.clock.pause()
+    setPicked(target.row.id)
+    player.video()?.pause()
+    player.seek(target.time)
+  }
+  useToolKeys({
+    zoomIn: () => monitor.current?.zoomBar(1),
+    zoomOut: () => monitor.current?.zoomBar(-1),
+    zoomWhole: () => monitor.current?.zoomBar(0),
+    edge: goEdge,
+    enabled: !!mediaVersion && preview === null,
+    toggle: () => {
+      listen?.clock.pause()
+      if (playTimer.current && selectedIndex >= 0) {
+        keepPlayhead()
+        playTo(cues[selectedIndex])
+      }
+      monitor.current?.toggle()
+    },
+  })
+  const waveTime = React.useCallback((rec: number) => imp ? frameToSeconds(rec + playOffset, imp, sourceBase) : 0, [imp, sourceBase, playOffset])
+  React.useEffect(() => {
+    const video = monitor.current?.video()
+    if (!listen || !video) return
+    const stop = () => listen.clock.pause()
+    video.addEventListener('play', stop)
+    return () => video.removeEventListener('play', stop)
+  }, [listen, mediaVersion])
   // A record frame's time on the video (fork): where the music strip and
   // the music heard on its own put each piece.
   const secOfRec = React.useCallback((rec: number) => (imp ? frameToSeconds(rec, imp, sourceBase) : 0), [imp, sourceBase])
@@ -230,31 +315,29 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
     if (!picked) return
     function onDown(e: MouseEvent) {
       const t = e.target as HTMLElement
-      if (t.closest('[data-cue-row], [role="dialog"], [role="menu"], [role="listbox"]')) return
+      if (t.closest('.ff-monitor, [data-cue-row], [role="dialog"], [role="menu"], [role="listbox"]')) return
       setPicked(null)
     }
     document.addEventListener('mousedown', onDown)
     return () => document.removeEventListener('mousedown', onDown)
   }, [picked])
   const openPreview = (i: number, from?: Element | null) => {
+    keepPlayhead()
+    listen?.clock.pause()
     setPreviewOrigin(originOf(from ?? document.querySelector(`[data-cue-row="${i}"]`)))
     setPreview(i)
   }
   React.useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (preview !== null || e.metaKey || e.ctrlKey || e.altKey) return
+      if (preview !== null || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return
       const t = e.target as HTMLElement
       if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable || t.closest('[role="dialog"], [role="menu"]')) return
-      const i = cues.findIndex((c) => c.id === picked)
-      if (i < 0) return
-      if (e.key === ' ') {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        if (!imp || !monitor.current) return
+        const at = recordFrameAt(monitor.current.time(), imp, sourceBase, playOffset)
+        const j = adjacentRow(cues, r => [r.record_in, r.record_out], quickIndex, at, e.key === 'ArrowDown' ? 1 : -1)
         e.preventDefault()
-        openPreview(i)
-      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-        e.preventDefault()
-        const j = Math.max(0, Math.min(cues.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))
-        setPicked(cues[j].id)
-        document.querySelector(`[data-cue-row="${j}"]`)?.scrollIntoView({ block: 'nearest' })
+        pickCue(j)
       } else if (e.key === 'Escape') setPicked(null)
     }
     document.addEventListener('keydown', onKey)
@@ -293,11 +376,10 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
     )
 
   return (
-    <div className="ff-cue-sheet absolute inset-0 flex flex-col bg-bg-primary print:static print:block">
-      <div className="mx-auto flex min-h-0 w-full max-w-[1600px] flex-1 flex-col px-3 py-3 sm:px-6 sm:py-5 print:block">
+    <div className="ff-cue-sheet absolute inset-0 flex flex-col overflow-y-auto bg-bg-primary print:static print:block">
+      <div className="ff-work-table flex h-full min-h-0 w-full flex-col px-3 py-2 sm:px-4 print:block">
         <TrackerToolbar
           title="Music cue sheet"
-          cut={<CutPicker projectId={projectId} assetId={assetId} page="cue-sheet" selected={cutId} canEdit={role === 'owner' || role === 'editor'} />}
           people={<PresenceBar people={people} />}
           primary={
             imp && !cutId ? (
@@ -340,31 +422,33 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
               {imp && <MenuLink href={`/projects/${projectId}/assets/${assetId}/sync`} icon={<ScanLine className="h-4 w-4" />} hint="Every cut, and picture sync">Cut list</MenuLink>}
             </ToolbarMenu>
           )}
-          <InfoTip label="About this tool">Every piece of music on the tracks you pick, as a cue under the picture, split at reel breaks. Title, composer, publisher, PRO and licence apply to every use of that music in this project. Usage and notes are for the one cue. Fades come from the AAF&apos;s dissolves.</InfoTip>
-          {imp && (
-            <ToolbarMenu label="Share & export" icon={<Share2 className="h-3.5 w-3.5" />}>
-              {(role === 'owner' || role === 'editor') && (
-                <ShareAsLink projectId={projectId} assetId={assetId} cutName={asset?.name} tab="include_music" extra={{ allow_cut: true }} />
-              )}
-              <MenuAction icon={<Download className="h-4 w-4" />} onClick={() => downloadCueSheetCsv(asset?.name ?? 'cue-sheet', { import: imp, cues })}>CSV</MenuAction>
-              {!cutId && <ExportMenu inline run={(format, thumbs) => exportAsset(assetId, 'music', format, thumbs)} />}
-              <MenuAction icon={<Printer className="h-4 w-4" />} onClick={() => window.print()}>Print / PDF</MenuAction>
-            </ToolbarMenu>
-          )}
+          <div className="ff-tool-actions ml-auto">
+            <InfoTip label="About this tool">Every piece of music on the tracks you pick, as a cue under the picture, split at reel breaks. Title, composer, publisher, PRO and licence apply to every use of that music in this project. Usage and notes are for the one cue. Fades come from the AAF&apos;s dissolves.</InfoTip>
+            {imp && (
+              <ToolbarMenu label="Share & export" icon={<Share2 className="h-3.5 w-3.5" />}>
+                {(role === 'owner' || role === 'editor') && (
+                  <ShareAsLink projectId={projectId} assetId={assetId} cutName={asset?.name} tab="include_music" extra={{ allow_cut: true }} />
+                )}
+                <MenuAction icon={<Download className="h-4 w-4" />} onClick={() => downloadCueSheetCsv(asset?.name ?? 'cue-sheet', { import: imp, cues })}>CSV</MenuAction>
+                {!cutId && <ExportMenu inline run={(format, thumbs) => exportAsset(assetId, 'music', format, thumbs)} />}
+                <MenuAction icon={<Printer className="h-4 w-4" />} onClick={() => window.print()}>Print / PDF</MenuAction>
+              </ToolbarMenu>
+            )}
+          </div>
         </TrackerToolbar>
         <h1 className="hidden text-lg font-semibold text-black print:block">Music cue sheet</h1>
+        <div className="ff-work-context">
         <CutBadge
-          className="mt-1.5"
+          className="min-w-0 max-w-full"
           projectId={projectId}
           assetId={assetId}
           name={cutId ? sheet?.cut?.version_name || sheet?.cut?.asset_name || asset?.name : asset?.name}
-          href={cutId && sheet?.cut?.version_id ? `${viewerHref}${viewerHref.includes('?') ? '&' : '?'}version=${sheet.cut.version_id}` : viewerHref}
+          history={label => <CutPicker label={label} projectId={projectId} assetId={assetId} page="cue-sheet" selected={cutId} canEdit={role === 'owner' || role === 'editor'} />}
           aaf={imp?.sequence_name}
               note={imp ? clockNote(placeCut(imp, sourceBase), sourceBase) : null}
           older={!!cutId}
-          from={`/projects/${projectId}/assets/${assetId}/cue-sheet${cutId ? `?cut=${cutId}` : ''}`}
         />
-        <p className="mt-1 text-sm text-text-tertiary">
+        <p className="text-xs text-text-tertiary">
           {imp && (
             <>
               {cueCountLine(sheet!.cues, cues, fps, reel !== 'all' || changeFilter !== null)}
@@ -373,14 +457,10 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
           )}
         </p>
 
+        </div>
         {error && <p className="mt-3 text-sm text-status-error print:hidden">{error}</p>}
         {cutId && sheet?.cut && <OlderCutBanner cut={sheet.cut} currentHref={`/projects/${projectId}/assets/${assetId}/cue-sheet`} canEdit={role === 'owner' || role === 'editor'} />}
         {!cutId && <NewerVideoBanner imp={sheet?.import} />}
-        {imp && <ComparePicker projectId={projectId} compare={sheet?.compare} canEdit={role === 'owner' || role === 'editor'} />}
-        {imp && (
-          <ChangesSummary changes={changes} fps={fps} noun={['cue', 'cues']} filter={changeFilter} onFilter={setChangeFilter} listHref={`/projects/${projectId}/assets/${assetId}/changes`} />
-        )}
-
         {!imp && isLoading && <WorkspaceLoading layout="table" />}
         {!imp && !isLoading && (
           <div className="mt-10 rounded-xl border border-dashed border-border p-10 text-center text-sm text-text-tertiary">
@@ -389,24 +469,39 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
           </div>
         )}
 
-        {imp && reels.length > 1 && (
-          <div className="mt-4 flex flex-wrap gap-1.5 print:hidden">
-            {(['all', ...reels] as const).map((r) => (
-              <button
-                key={String(r)}
-                type="button"
-                onClick={() => setReel(r)}
-                className={cn(
-                  'rounded-full px-3 py-1 text-xs transition-colors',
-                  reel === r ? 'bg-accent text-text-inverse' : 'bg-bg-tertiary text-text-secondary hover:bg-bg-hover',
-                )}
-              >
-                {r === 'all' ? 'All reels' : `Reel ${r}`}
-              </button>
-            ))}
-          </div>
+        <TrackerPicture player={monitor} assetId={mediaAsset} versionId={imp ? mediaVersion : undefined}
+          paused={preview !== null} fps={sourceBase?.fps || fps}
+          entryKind="cue"
+          reels={imp?.reels?.map(r=>({at:frameToSeconds(r.frame + playOffset, imp!, sourceBase), reel:r.reel}))}
+                  reelTc={imp?.reels?.length ? t => reelTimecode(recordFrameAt(t, imp, sourceBase, playOffset), imp) : undefined}
+          tc={(t) => imp ? timecode(recordFrameAt(t, imp, sourceBase, playOffset), fps) : ''}
+          picked={picked ?? cues[liveIndex ?? -1]?.id ?? null}
+          onEdge={goEdge}
+          focusRow={picked}
+          zoomKey="cue"
+          action={
+            <button type="button" aria-label="Quick Look" disabled={quickIndex < 0}
+              title={quickIndex < 0 ? 'Select a cue to open Quick Look' : 'Open this cue in a larger player (or double-click its row)'}
+              className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-xs font-medium text-text-primary hover:bg-bg-hover disabled:opacity-50"
+              onClick={e => openPreview(quickIndex, e.currentTarget)}>
+              <Expand size={14} /> <span>Quick Look</span>
+            </button>
+          }
+          waveform={cutId ? undefined : (from, length) => picked && selectedIndex >= 0
+            ? <CueWaveform key={picked} assetId={assetId} cueId={picked} secOf={waveTime} view={{from, length}} />
+            : <span className="flex h-full items-center justify-center text-[11px] text-text-tertiary">Select a cue to see its waveform</span>}
+          ranges={imp ? cues.map(r => ({
+            id: r.id, label: [r.cue_number, r.title || r.source_name].filter(Boolean).join(' · '), detail: r.composer,
+            t_in: frameToSeconds(r.record_in + playOffset, imp, sourceBase),
+            t_out: frameToSeconds(r.record_out + playOffset, imp, sourceBase),
+          })) : []}
+          onPick={id => pickCue(cues.findIndex(r => r.id === id))} />
+        <div className="ff-work-filters">
+        {imp && (
+          <TrackerFilters projectId={projectId} compare={sheet?.compare} canEdit={role === 'owner' || role === 'editor'}
+            reels={reels} reel={reel} onReel={setReel}
+            changes={changes} fps={fps} noun={['cue', 'cues']} filter={changeFilter} onFilter={setChangeFilter} listHref={`/projects/${projectId}/assets/${assetId}/changes`} />
         )}
-
         {imp && (
           <>
             {(['composer', 'publisher', 'pro'] as const).map((f) => (
@@ -419,11 +514,12 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
           </>
         )}
 
+        </div>
         {imp && (
-          <div ref={playListRef} className="ff-dock-room mt-4 min-h-[12rem] flex-1 overflow-auto overscroll-contain rounded-xl border border-border max-lg:min-h-[70dvh] print:overflow-visible">
-            <table className="table-fixed border-collapse text-sm" style={{ width: cols.total + 80 }}>
+          <div ref={playListRef} className="ff-dock-room ff-work-scroll mt-2 flex-1 overflow-auto overscroll-contain rounded-lg border border-border print:overflow-visible">
+            <table className="min-w-full table-fixed border-collapse text-sm" style={{ width: cols.total + 116 }}>
               <colgroup>
-                <col style={{ width: 172 }} />
+                <col style={{ width: 116 }} />
                 {cueCols.map((k) => (
                   <col key={k} style={{ width: cols.widths[k] }} />
                 ))}
@@ -452,6 +548,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
                     onContextMenuCapture={keepFieldMenu}
                     style={rowH.get(c.id) ? { height: rowH.get(c.id)! } : undefined}
                     data-cue-row={i}
+                    data-current={picked === c.id || playLiveKeys.has(c.id) ? '' : undefined}
                     data-collab-row={c.id}
                     onClick={(e) => {
                       const t = e.target as HTMLElement
@@ -472,9 +569,6 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
                     }}
                     className={cn(
                       'border-t border-border align-top outline-none hover:bg-white/[0.04]',
-                      // Selected: the hover tint, kept (no outline box).
-                      picked === c.id && 'bg-white/[0.06] hover:bg-white/[0.06]',
-                      playLiveKeys.has(c.id) && 'shadow-[inset_2px_0_0_var(--accent)]',
                     )}
                   >
                     <td className="relative px-1 py-2 print:hidden">
@@ -486,9 +580,9 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
                             setPicked(c.id)
                             openPreview(i, e.currentTarget)
                           }}
-                          title="Preview this cue, 5 s either side (or click the row and press Space)"
+                          title="Preview this cue, 5 s either side in Quick Look"
                           aria-label={`Preview cue ${c.cue_number}`}
-                          className="group relative block aspect-video w-[7.5rem] overflow-hidden rounded-md bg-black/40"
+                          className="group relative block aspect-video w-20 overflow-hidden rounded-md bg-black/40"
                         >
                           {imp && (
                             <VfxThumb
@@ -627,7 +721,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
           </div>
         )}
         {imp && canEdit && (hiddenCues.length > 0 || hiddenMusic.length > 0) && (
-          <details className="mt-4 rounded-xl border border-border bg-bg-secondary/40 px-4 py-3 print:hidden">
+          <details className="mt-2 max-h-[25dvh] shrink-0 overflow-auto rounded-xl border border-border bg-bg-secondary/40 px-4 py-3 print:hidden">
             <summary className="cursor-pointer text-sm text-text-secondary">
               Hidden ({hiddenCues.length + hiddenMusic.length})
             </summary>
@@ -659,7 +753,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
         <ShotPreview
           assetId={mediaAsset}
           versionId={mediaVersion}
-          fps={fps}
+          fps={placeCut(imp, sourceBase).rate}
           pad={5}
           recordIn={previewCue.record_in}
           onPickFrame={canEdit && !cutId ? (t) => void save(previewCue, { thumb_t: Number(t.toFixed(3)) }) : undefined}

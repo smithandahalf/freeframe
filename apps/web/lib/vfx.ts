@@ -10,9 +10,28 @@ import { api } from '@/lib/api'
 import { parseTimecode } from '@/lib/utils'
 import type { EditImportSummary } from '@/lib/cue-sheet'
 import type { CompareInfo, CutChanges, CutInfo } from '@/lib/edit-history'
-import { duration, frameToSeconds, recordClock, reelTimecode, timecode } from '@/lib/cue-sheet'
+import { duration, frameToSeconds, recordClock, recordFrameAt, reelTimecode, timecode } from '@/lib/cue-sheet'
 import { FALLBACK_FPS, frameDuration } from '@/lib/frame-rate'
 import type { CutSide, SourceBase } from '@/lib/record-clock'
+
+/** Same frame centres as Quick Look. Read the live clock at keydown, even
+ * between row notifications. Prefer an explicit selection across overlaps. */
+export function trackerEdge<T extends { record_in: number; record_out: number }>(
+  rows: readonly T[], selection: T | undefined, seconds: number, last: boolean,
+  imp: CutSide,
+  base: Parameters<typeof shotSeconds>[2], offset: number,
+) {
+  const at = recordFrameAt(seconds, imp, base, offset)
+  let row = selection
+  if (!row) {
+    for (const r of rows) {
+      if (r.record_in <= at && at < r.record_out && (!row || r.record_in > row.record_in)) row = r
+    }
+  }
+  if (!row || row.record_out <= row.record_in) return null
+  const frame = last ? row.record_out - 1 : row.record_in
+  return { row, time: shotSeconds(frame + offset, imp, base) }
+}
 
 export interface VfxShot {
   key: string
@@ -94,7 +113,7 @@ export type VfxEdit = Partial<Pick<VfxShot, 'description' | 'status' | 'vendor' 
  * Where to put the playhead for a shot's first frame: half a frame in, so
  * rounding never lands on the frame before it.
  */
-export function shotSeconds(frame: number, imp: Pick<EditImportSummary, 'fps' | 'start_frame' | 'cut_points'>, tcBase?: SourceBase | null) {
+export function shotSeconds(frame: number, imp: CutSide, tcBase?: SourceBase | null) {
   return frameToSeconds(frame, imp, tcBase) + frameDuration(recordClock(imp, tcBase).rate) / 2
 }
 

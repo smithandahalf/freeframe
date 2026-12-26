@@ -39,9 +39,9 @@ describe('where Tools opens a workspace', () => {
     for (const id of ['cut-list', 'opticals', 'changes', 'cue-sheet', 'adr', 'vfx'] as const) {
       expect(t(id, v3)).toEqual({ disabled: 'No AAF imported for v3' })
     }
-    // Conform works on the newest version; Continuity has nothing built for v3.
+    // A scene sheet is available even before a script-order build.
     expect(t('conform', v3)).toEqual({ href: '/projects/p1/assets/a1/conform?review=1' })
-    expect(t('continuity', v3)).toEqual({ disabled: 'No Continuity built for v3' })
+    expect(t('continuity', v3)).toEqual({ href: '/projects/p1/assets/a1/continuity?sheetVersion=v3&number=3&review=1' })
     // The transcript belongs to the version itself.
     expect(t('transcript', v3)).toEqual({ href: '/projects/p1/assets/a1/transcript?version=v3&review=1' })
   })
@@ -61,12 +61,12 @@ describe('where Tools opens a workspace', () => {
     expect(t('conform', c)).toEqual({ disabled: 'Works on the newest version (v4) only' })
   })
 
-  it('Continuity: the current build, nothing built (offered on the newest only), loading', () => {
-    expect(t('continuity', ctx())).toEqual({ href: '/projects/p1/assets/a1/continuity?review=1' })
+  it('Continuity: pin the sheet to the viewed version before, during and after history loads', () => {
+    expect(t('continuity', ctx())).toEqual({ href: '/projects/p1/assets/a1/continuity?sheetVersion=v2&number=2&review=1' })
     expect(t('continuity', ctx({ versionId: 'v3', versionNumber: 3, continuity: { current: null, history: [] } }))).toEqual({
-      href: '/projects/p1/assets/a1/continuity?review=1',
+      href: '/projects/p1/assets/a1/continuity?sheetVersion=v3&number=3&review=1',
     })
-    expect(t('continuity', ctx({ continuity: undefined }))).toEqual({ disabled: 'Checking for Continuity…' })
+    expect(t('continuity', ctx({ continuity: undefined }))).toEqual({ href: '/projects/p1/assets/a1/continuity?sheetVersion=v2&number=2&review=1' })
   })
 
   it('no AAF at all, or still checking', () => {

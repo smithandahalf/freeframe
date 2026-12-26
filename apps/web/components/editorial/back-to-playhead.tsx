@@ -41,7 +41,10 @@ export function BackToPlayhead({
         if (tries++ < 20) timer = window.setTimeout(attach, 500)
         return
       }
-      obs = new IntersectionObserver(([e]) => setAway(!e.isIntersecting), { root: list, threshold: 0.6 })
+      obs = new IntersectionObserver(([e]) => setAway(!e.isIntersecting || (e.intersectionRatio < .45 && e.boundingClientRect.height <= list.clientHeight)), {
+        root: list, threshold: [0,.45],
+        rootMargin: '-' + Math.round(list.querySelector('thead')?.getBoundingClientRect().height ?? 0) + 'px 0px -26px 0px',
+      })
       obs.observe(row)
     }
     timer = window.setTimeout(attach, 0)
@@ -62,7 +65,7 @@ export function BackToPlayhead({
           className="pointer-events-auto inline-flex items-center gap-1 rounded-full border border-border bg-bg-secondary/95 px-2.5 py-1 text-xs text-text-secondary shadow-md hover:text-text-primary"
           title="Back to the row at the playhead"
         >
-          <Crosshair className="h-3 w-3" /> Playhead
+          <Crosshair className="h-3 w-3" /> Return to playhead
         </button>
       )}
       <button

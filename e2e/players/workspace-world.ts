@@ -31,7 +31,11 @@ export const ME = 'u-maya'
 const iso = (d: string) => `2026-12-${d}T10:00:00Z`
 
 export interface WorldOptions {
+  trackerFilters?: boolean
   /** The newest upload (v4) is still processing. */
+  changeRows?: number
+  linkedMap?: boolean
+  withPeer?: boolean
   v4Processing?: boolean
   /** The version set as current, if not the newest ready one. */
   pinned?: 'v3' | null
@@ -78,6 +82,8 @@ export function makeWorld(opts: WorldOptions = {}) {
       { name: 'V1', kind: 'picture', muted: false, clips: 412, music: false, vfx: true },
       { name: 'A5', kind: 'sound', muted: false, clips: 38, music: true, vfx: false },
     ],
+    cut_points: Array.from({length:24},(_,i)=>tcFrames(i*9)),
+    cut_clips: Array.from({length:24},(_,i)=>`A012C${100+i}_230611_R2KD`),
     frame_offset: 0, shot_count: 412, updated_at: iso('11'), version_id, version_number,
     newest_version_id: 'v4', newest_version_number: 4, newer_video_without_aaf: version_id === 'v3',
     opticals: {
@@ -138,11 +144,18 @@ export function makeWorld(opts: WorldOptions = {}) {
     cutInfo('c3', 'v3', 3, true, 'NL_104_DC_v3.aaf', '11'),
     cutInfo('c2', 'v2', 2, false, 'NL_104_DC_v2.aaf', '06'),
   ]
+  const comparison = (name: string) => opts.trackerFilters ? {
+    compare: { snapshot_id: 'c3', mode: 'chosen', to: 'c2' },
+    changes: { since: cuts[1], items: { [name]: { kind: 'new', delta: 0 } },
+      unchanged: 11, removed: [{name: 'Previous entry', frames: 36}] },
+  } : {}
   const sheet = (cut: (typeof cuts)[number] | null, vid: string, vn: number, file: string) => ({
-    import: imp(vid, vn, file), cues, hidden: [], ...(cut ? { cut } : {}),
+    ...comparison(cues[0].source_name),
+    import: imp(vid, vn, file), cues: opts.trackerFilters ? cues.map((row,i) => ({...row,reel:i<5?1:2})) : cues, hidden: [], ...(cut ? { cut } : {}),
   })
   const vfx = (cut: (typeof cuts)[number] | null, vid: string, vn: number, file: string) => ({
-    import: imp(vid, vn, file), shots, columns: [], handles: 8, has_picture: true, ...(cut ? { cut } : {}),
+    ...comparison(shots[0].shot_id),
+    import: imp(vid, vn, file), shots: opts.trackerFilters ? shots.map((row,i) => ({...row,reel:i<5?1:2})) : shots, columns: [], handles: 8, has_picture: true, ...(cut ? { cut } : {}),
   })
 
   // ── Transcript (any version: it's the version's own) ────────────────
@@ -237,6 +250,8 @@ function answer(w: World, method: string, path: string, q: URLSearchParams): unk
     if (path.endsWith('/presence') || path.includes('/views') || path.includes('/seen')) return {}
     return undefined
   }
+  const alternate = {...w.versions[0], id:'peer-v1', asset_id:'alternate'}
+  const peer = {...w.asset, name:'Alternate cut.mov', id:'alternate', latest_version:alternate}
   switch (path) {
     case '/setup/status': return { needs_setup: false }
     case '/auth/me': return w.user
@@ -245,7 +260,25 @@ function answer(w: World, method: string, path: string, q: URLSearchParams): unk
     case `/projects/${P}/members`:
       return w.people.map((p, i) => ({ id: `m${i}`, project_id: P, user_id: p.id, role: i === 0 ? 'owner' : 'editor', invited_by: null, invited_at: null, deleted_at: null, user: { id: p.id, name: p.name, email: `${p.name.split(' ')[0].toLowerCase()}@northernlights.film`, avatar_url: null, avatar_color: null } }))
     case `/projects/${P}/folder-tree`: return []
-    case `/projects/${P}/assets`: return [w.asset]
+    case `/projects/${P}/assets`: return w.opts.withPeer ? [w.asset,peer] : [w.asset]
+    case '/assets/alternate': return peer
+    case '/assets/alternate/versions': return [alternate]
+    case '/assets/alternate/comments': return []
+    case '/assets/alternate/stream': return {url:CLIP, version_id:alternate.id}
+    case `/assets/${A}/cut-diff`: return {
+      from:{...w.cuts[1],fps:FPS,start_frame:START,frame_offset:0},
+      to:{...w.cuts[0],fps:FPS,start_frame:START,frame_offset:0},
+      counts:{unchanged:1,added:w.opts.changeRows ?? 0},missing:[],
+      changes:Array.from({length:w.opts.changeRows ?? 0}, (_,i) => ({
+        kind:'added', at:START+i*3, old:null, head:0, tail:0, length:3, shift:0,
+        vfx:[], music:[], new:{rec_in:START+i*3, rec_out:START+i*3+3, clip:'Shot '+i, tape:'R1', file:'',
+          src_in:i*3, src_out:i*3+3, src_fps:FPS, track:'V1', speed:1, effects:[], layered:false},
+      })),sync:[[START,START+240,START]],
+      map:w.opts.linkedMap ? {
+        old:{span:[START,START+220],cuts:[START,START+80],shots:[]},
+        new:{span:[START,START+240],cuts:[START,START+100],shots:[]},
+      } : undefined
+    }
     case `/projects/${P}/edit-history`: return w.cuts
     case `/projects/${P}/screenplays`: return []
     case `/assets/${A}`: return w.asset
@@ -257,11 +290,15 @@ function answer(w: World, method: string, path: string, q: URLSearchParams): unk
       if (v && v.processing_status !== 'ready') return undefined
       return { url: CLIP, thumbnail_url: null, version_id: v?.id }
     }
+    case `/assets/${A}/picture-sync`: return {state:'done',frames:0,agreed:20,checked:20}
     case `/assets/${A}/verdicts`: return []
     case `/assets/${A}/cue-sheet`: return w.sheet(null, 'v3', 3, 'NL_104_DC_v3.aaf')
     case `/assets/${A}/vfx`: return w.vfx(null, 'v3', 3, 'NL_104_DC_v3.aaf')
     case `/assets/${A}/adr`: return q.get('cut') === 'c2' ? { ...w.adr, cut: w.cuts[1], read_only: true } : w.adr
-    case `/assets/${A}/continuity/sheet`: return { rows: [], shots: [], shots_from: 'aaf', cast: [], proposed_at: null, version_id: 'v3', duration: 10, timeline: {fps: 24, start_frame: 86400, offset:0}, has:{aaf:true,transcript:true,scripts:true},job:{},ai:false }
+    case `/assets/${A}/continuity/sheet`: return { rows: Array.from({length:12},(_,i)=>({
+      id:'row'+i, start:i*0.8,end:(i+1)*0.8, number:String(i+1),int_ext:'INT',location:'Station',dn:'NIGHT',
+      characters:['Astrid'],description:'Astrid waits for the train.',notes:'',script_key:null,by:{},
+    })), shots: [], shots_from: 'aaf', cast: [], proposed_at: null, version_id: 'v3', duration: 10, timeline: {fps: 24, start_frame: 86400, offset:0}, has:{aaf:true,transcript:true,scripts:true},job:{},ai:false }
     case `/assets/${A}/conform`: return { checks: [], import: null }
     case `/assets/${A}/continuity/versions`: return { current: 'v3', history: [{ id: 'h2', version_number: 2 }] }
     case `/assets/${A}/continuity`: return w.continuityDoc('v3', 3)

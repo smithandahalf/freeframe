@@ -57,3 +57,68 @@ it.each([true, false])('bounds speaker menus and skips same-line renders (standa
   fireEvent.click(row(1999)!)
   expect(useReviewStore.getState().seekTarget?.time).toBe(1999 * 3)
 })
+
+it('releases a single edit target in a gap and follows speech without moving an explicit selection', () => {
+  const fallback = {
+    '/assets/film/versions/v1/transcript': { status: 'ready', segments: segments.slice(0, 6), speakers, enabled: true },
+  }
+  const { container } = render(
+    <SWRConfig value={{ provider: () => new Map(), fallback, revalidateOnMount: false }}>
+      <TranscriptPanel assetId="film" versionId="v1" canRequest keyboard />
+    </SWRConfig>,
+  )
+  const row = (i: number) => container.querySelector('[data-seg="' + i + '"]')!
+  const lit = () => Array.from(container.querySelectorAll('[data-seg][data-selected]'), el => el.getAttribute('data-seg'))
+  const at = (t: number) => act(() => useReviewStore.getState().setPlayheadTime(t))
+  fireEvent.click(row(1))
+  expect(lit()).toEqual(['1'])
+  at(5)
+  expect(lit()).toEqual([])
+  expect(container.querySelector('[aria-label="Clear selection"]')).toBeNull()
+  at(6.1)
+  expect(lit()).toEqual(['2'])
+  fireEvent.keyDown(document.body, { key: 'ArrowDown' })
+  expect(useReviewStore.getState().seekTarget?.time).toBe(9)
+  expect(lit()).toEqual(['3'])
+  fireEvent.click(row(4), { shiftKey: true })
+  at(15.1)
+  expect(lit()).toEqual(['3', '4'])
+  fireEvent.click(row(3), { ctrlKey: true })
+  at(0.5)
+  expect(lit()).toEqual(['4'])
+})
+
+it.each([true, false])('keeps a gap marker separate from a selection (workspace %s)', keyboard => {
+  const fallback = {
+    '/assets/film/versions/v1/transcript': { status:'ready', segments:segments.slice(1,4), speakers, enabled:true },
+  }
+  const { container } = render(
+    <SWRConfig value={{ provider: () => new Map(), fallback, revalidateOnMount: false }}>
+      <TranscriptPanel assetId="film" versionId="v1" canRequest keyboard={keyboard} />
+    </SWRConfig>,
+  )
+  const at = (t: number) => act(() => useReviewStore.getState().setPlayheadTime(t))
+  const marker = () => container.querySelector('[data-gap-position]')
+  const rule = () => marker()?.querySelector<HTMLElement>('[data-gap-countdown]')
+  at(1.5)
+  expect(marker()?.closest('[data-seg]')).toHaveAttribute('data-seg','0')
+  const line = rule()
+  expect(line?.style.transform).toBe('scaleX(0.5)')
+  at(2.25)
+  expect(rule()).toBe(line)
+  expect(rule()?.style.transform).toBe('scaleX(0.25)')
+  at(0.75)
+  expect(rule()?.style.transform).toBe('scaleX(0.75)')
+  at(3.5)
+  expect(marker()).toBeNull()
+  at(5.5)
+  expect(marker()?.closest('[data-seg]')).toHaveAttribute('data-seg','1')
+  expect(container.querySelector('[data-seg][data-selected]')).toBeNull()
+  expect(rule()).toBeNull()
+  at(6)
+  expect(marker()).toBeNull()
+  at(12)
+  expect(marker()).toHaveAttribute('data-gap-position','after')
+  expect(rule()).toBeNull()
+  expect(useReviewStore.getState().seekTarget).toBeNull()
+})

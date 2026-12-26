@@ -12,6 +12,7 @@
  * player, along the later one's to move that one, in the space between to
  * move both. Each player's place is drawn on its lane.
  */
+import { useWorkspacePref } from '@/hooks/use-workspace-pref'
 import * as React from 'react'
 import type { CutDiff, DiffChange, DiffKind } from '@/lib/cut-diff'
 import { cn } from '@/lib/utils'
@@ -53,7 +54,10 @@ const secs = (s: number) => (s >= 90 ? `±${(s / 60).toFixed(1)} min` : `±${Mat
 
 type Lane = { lo: number; hi: number }
 
+export type MapWindows = { old: Lane; new: Lane }
+
 type MapProps = {
+  onWindows?: (windows: MapWindows | null) => void
   data: CutDiff
   shown: DiffChange[]
   picked: DiffChange | null
@@ -127,6 +131,7 @@ function ChangeMapBody({
   onUnmark,
   onPickShot,
   shotPicked,
+  onWindows,
   zoomTick = 0,
   gang: gangProp,
   onGang,
@@ -134,7 +139,7 @@ function ChangeMapBody({
   // Zoom (fork): a step of HALVES, around (first that applies) where you
   // pointed (⌘-scroll, pinch, the strip), the stretch you marked, the picked
   // change, or where the players are.
-  const [level, setLevel] = React.useState(0)
+  const [level, setLevel] = useWorkspacePref<number>('changes:zoom', 0, HALVES.length - 1)
   const [custom, setCustom] = React.useState<{ old: number | null; new: number } | null>(null)
   const pinch = React.useRef<{ pts: Map<number, { x: number; y: number }>; d0: number | null }>({ pts: new Map(), d0: null })
   const wheelAcc = React.useRef(0)
@@ -219,6 +224,14 @@ function ChangeMapBody({
     laneOld = lane(cOld, Math.max(hOld, fitOld), map.old.span)
     laneNew = lane(cNew, Math.max(hNew, fitNew), map.new.span)
   }
+  // Both player bars use the map's actual record-frame windows, including
+  // different edit lengths, selected ranges, and off-centre zoom.
+  const linked = ganged && zoomed && !folded
+  const {lo: ol, hi: oh} = laneOld
+  const {lo: nl, hi: nh} = laneNew
+  React.useLayoutEffect(() => {
+    onWindows?.(linked ? { old: {lo: ol, hi: oh}, new: {lo: nl, hi: nh} } : null)
+  }, [onWindows, linked, ol, oh, nl, nh])
   const x = (f: number, l: Lane) => ((f - l.lo) / (l.hi - l.lo)) * W
   const inView = (r: number[], l: Lane) => r[1] >= l.lo && r[0] <= l.hi
 
@@ -414,7 +427,7 @@ function ChangeMapBody({
             +
           </button>
         </div>
-        <ZoomSlider value={level} max={HALVES.length - 1} onChange={setLevel} label="Zoom the change map" />
+        <ZoomSlider value={level} max={HALVES.length - 1} onChange={setLevel} label={ganged ? 'Zoom the change map and both players' : 'Zoom the change map'} />
       </div>
       <div
         ref={wrapRef}

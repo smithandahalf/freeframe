@@ -48,7 +48,9 @@ export function SmartCleanup({
   scriptAssetIds,
   onApplied,
   onSeek,
+  compact = false,
 }: {
+  compact?: boolean
   transcriptKey: string
   segmentCount: number
   scriptAssetIds: string[]
@@ -137,8 +139,8 @@ export function SmartCleanup({
     })
 
   return (
-    <div className="rounded-lg border border-accent/30 bg-accent/5 px-2.5 py-2">
-      <div className="flex items-center gap-2">
+    <div className={compact ? 'min-w-0 rounded border border-border px-2 text-xs' : 'rounded-lg border border-accent/30 bg-accent/5 px-2.5 py-2'}>
+      <div className={compact ? 'flex h-[26px] items-center gap-1.5' : 'flex items-center gap-2'}>
         <Sparkles className="h-3.5 w-3.5 shrink-0 text-accent" />
         <span className="min-w-0 flex-1 truncate text-xs text-text-secondary">
           {running
@@ -147,7 +149,7 @@ export function SmartCleanup({
               ? `${removals.length} to remove · ${speakers.length} speaker${speakers.length === 1 ? '' : 's'}`
               : job?.status === 'failed'
                 ? job.error || 'Smart cleanup failed.'
-                : 'Smart cleanup: speakers and lines to remove'}
+                : compact ? 'Smart cleanup' : 'Smart cleanup: speakers and lines to remove'}
         </span>
         {running ? (
           <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
@@ -159,7 +161,7 @@ export function SmartCleanup({
           <button
             type="button"
             onClick={start}
-            className="h-6 rounded bg-accent px-2 text-[11px] font-medium text-white hover:bg-accent/90"
+            className={compact ? 'h-5 shrink-0 rounded bg-accent-muted px-2 text-accent hover:underline' : 'h-6 rounded bg-accent px-2 text-[11px] font-medium text-white hover:bg-accent/90'}
             title={`Uses Claude (${status.model}). This month: $${status.month.usd.toFixed(2)} over ${status.month.calls} calls`}
           >
             {job?.status === 'ready' || job?.status === 'failed' ? 'Run again' : 'Run'}

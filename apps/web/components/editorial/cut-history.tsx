@@ -13,7 +13,6 @@ import useSWR, { mutate as globalMutate } from 'swr'
 import { useKeepReview } from '@/components/editorial/keep-review'
 import { ArrowDown, ArrowUp, Check, ChevronDown, History, Trash2 } from 'lucide-react'
 import { api } from '@/lib/api'
-import { Button } from '@/components/ui/button'
 import { cutLabel, pairUse, useEditHistory, placeKey, type ChangeKind, type CompareInfo, type CutChanges, type CutInfo, type UseChange } from '@/lib/edit-history'
 import { duration } from '@/lib/cue-sheet'
 import { cn } from '@/lib/utils'
@@ -41,6 +40,8 @@ export function useLiveCutRedirect(projectId: string, cutId: string | null, page
 }
 
 export function CutPicker({
+  label,
+  versionId,
   projectId,
   assetId,
   page,
@@ -49,6 +50,8 @@ export function CutPicker({
 }: {
   projectId: string
   assetId: string
+  label?: React.ReactNode
+  versionId?: string | null
   /** The tool's page under the asset: 'vfx', 'cue-sheet', 'sync',
    *  'sync?view=opticals', 'adr', 'continuity', 'transcript' (fork). */
   page: string
@@ -60,7 +63,9 @@ export function CutPicker({
   const router = useRouter()
   const { keep, replace } = useKeepReview()
   const [open, setOpen] = React.useState(false)
-  if (!cuts || cuts.length < 2) return null
+  const [manage, setManage] = React.useState(false)
+  const plain = label ? <span className="ff-cut-label">{label}</span> : null
+  if (!cuts?.length) return plain
   const remove = async (c: CutInfo) => {
     const l = cutLabel(c)
     if (!window.confirm(`Take “${l.title}” (${l.detail}) out of the cut history? The video's current lists stay as they are.`)) return
@@ -75,7 +80,11 @@ export function CutPicker({
   // The cut this video's trackers show is "current"; everything else is
   // history. The server says which (fork): the list's order can be set by hand.
   const current = cuts.find((c) => c.asset_id === assetId && c.current) ?? cuts.find((c) => c.asset_id === assetId)
-  const chosen = selected ? cuts.find((c) => c.id === selected) : current
+  const chosen = selected ? cuts.find(c => c.id === selected) :
+    versionId && versionId !== current?.version_id
+      ? cuts.find(c => c.asset_id === assetId && c.version_id === versionId)
+      : current
+  if (cuts.length === 1 && chosen) return plain
   // Each video's newest AAF is that video's own, live tracker: go there.
   // Only an older AAF of the same video (a stack) opens read-only.
   const newestOf = new Map<string, string>()
@@ -94,35 +103,33 @@ export function CutPicker({
   }
   const href = (c: CutInfo) =>
     newestOf.get(c.asset_id) === c.id
-      ? `/projects/${projectId}/assets/${c.asset_id}/${page}`
+      ? `/projects/${projectId}/assets/${c.asset_id}/${page}${page === 'transcript' && c.version_id ? '?version=' + encodeURIComponent(c.version_id) : ''}`
       : `/projects/${projectId}/assets/${c.asset_id}/${page}${page.includes('?') ? '&' : '?'}cut=${c.id}`
   return (
-    <Popover.Root open={open} onOpenChange={setOpen}>
+    <Popover.Root open={open} onOpenChange={value=>{setOpen(value); if (!value) setManage(false)}}>
       <Popover.Trigger asChild>
-        <Button variant="secondary" size="sm">
-          <History className="mr-1.5 h-3.5 w-3.5" />
-          {selected && chosen ? `Older cut: ${cutLabel(chosen).title}` : 'Cut history'}
-          <ChevronDown className="ml-1 h-3.5 w-3.5 opacity-60" />
-        </Button>
+        <button type="button" className="ff-cut-label" aria-label={'Cut history · ' + (chosen ? cutLabel(chosen).title : 'Choose cut')} title="Cut history">
+          {label ?? 'Cut history'}
+          {chosen?.version_number != null && <span className="shrink-0 text-xs tabular-nums text-text-secondary">v{chosen.version_number}</span>}
+          <ChevronDown className="h-3 w-3 shrink-0 opacity-70 print:hidden" />
+        </button>
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content
-          align="end"
+          align="start" collisionPadding={10} aria-label="Cut history"
+          onKeyDown={e=>e.stopPropagation()}
           sideOffset={6}
-          className="z-50 max-h-[60vh] w-80 overflow-y-auto rounded-xl border border-white/10 bg-[#1a1a1f] p-1.5 shadow-2xl"
+          className="z-[90] max-h-[min(65dvh,var(--radix-popover-content-available-height))] w-96 max-w-[94vw] overflow-y-auto overscroll-contain rounded-xl border border-border bg-bg-secondary p-1.5 shadow-xl"
         >
-          <p className="px-2 pb-1 pt-1 text-[11px] uppercase tracking-wider text-text-tertiary">{canEdit ? 'Every AAF imported, newest first · arrows reorder' : 'Every AAF imported, newest first'}</p>
+          <div className="sticky top-0 z-10 flex items-center justify-between gap-2 bg-bg-secondary px-2 py-1.5 text-xs text-text-secondary">
+            <span>{manage ? 'Reorder or remove imports' : 'Cut history'}</span>
+            {canEdit && <button type="button" className="rounded px-2 py-1 hover:bg-bg-hover hover:text-text-primary" aria-pressed={manage}
+              onClick={()=>setManage(m=>!m)}>{manage ? 'Done' : 'Manage cut history'}</button>}
+          </div>
           {cuts.map((c, i) => {
             const l = cutLabel(c)
             const on = chosen?.id === c.id
-            return (
-              <Link
-                key={c.id}
-                href={keep(href(c))}
-                replace={replace}
-                onClick={() => setOpen(false)}
-                className={cn('flex items-start gap-2 rounded-lg px-2 py-2 hover:bg-white/5', on && 'bg-white/5')}
-              >
+            const details = <>
                 <Check className={cn('mt-0.5 h-3.5 w-3.5 shrink-0 text-accent', !on && 'invisible')} />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm text-text-primary">
@@ -136,7 +143,19 @@ export function CutPicker({
                 ) : page === 'cue-sheet' ? (
                   <span className="shrink-0 text-[11px] text-text-tertiary">{c.music_count ?? 0} pieces</span>
                 ) : null}
-                {canEdit && (
+            </>
+            return (
+              <div key={c.id} className={cn('flex items-center gap-1 rounded-lg', on && 'bg-bg-hover')}>
+                {canEdit && manage ? <div className="flex min-w-0 flex-1 items-start gap-2 px-2 py-2">{details}</div> :
+                  <Link href={keep(href(c))} replace={replace} prefetch={false} scroll={false}
+                    aria-current={on ? 'true' : undefined} data-cut-choice={c.id}
+                    onClick={e=>{
+                      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+                      if (on) e.preventDefault()
+                      setOpen(false)
+                    }}
+                    className="flex min-w-0 flex-1 items-start gap-2 rounded-lg px-2 py-2 hover:bg-bg-hover">{details}</Link>}
+                {canEdit && manage && (
                   <span className="flex shrink-0 flex-col">
                     <button
                       type="button"
@@ -168,7 +187,7 @@ export function CutPicker({
                     </button>
                   </span>
                 )}
-                {canEdit && c.id !== current?.id && (
+                {canEdit && manage && c.id !== current?.id && (
                   <button
                     type="button"
                     title="Take this import out of the history"
@@ -183,7 +202,7 @@ export function CutPicker({
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
                 )}
-              </Link>
+              </div>
             )
           })}
         </Popover.Content>
@@ -314,7 +333,7 @@ const KIND: Record<ChangeKind, { label: string; className: string }> = {
 /** What changed since the cut before: counts, and what's gone. */
 /** Compare with… (fork): the version below in a stack by default, any
  *  other cut of the project, or nothing. */
-export function ComparePicker({ projectId, compare, canEdit }: { projectId: string; compare?: CompareInfo | null; canEdit: boolean }) {
+export function ComparePicker({ projectId, compare, canEdit, compact = false }: { compact?: boolean; projectId: string; compare?: CompareInfo | null; canEdit: boolean }) {
   const cuts = useEditHistory(projectId)
   const [busy, setBusy] = React.useState(false)
   if (!compare) return null
@@ -326,11 +345,12 @@ export function ComparePicker({ projectId, compare, canEdit }: { projectId: stri
     return `${l.title} · ${l.detail}`
   }
   return (
-    <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-text-tertiary print:hidden">
-      <span>Compared with</span>
+    <div className={compact ? 'ff-compare-control' : 'mt-3 flex flex-wrap items-center gap-2 text-xs text-text-tertiary print:hidden'}>
+      <span>{compact ? 'Compare' : 'Compared with'}</span>
       {canEdit ? (
         <select
           aria-label="Compare this cut with"
+          title={shown ? label(shown) : 'Choose a comparison cut'}
           disabled={busy}
           value={value}
           onChange={async (e) => {
@@ -345,7 +365,8 @@ export function ComparePicker({ projectId, compare, canEdit }: { projectId: stri
           className="max-w-[28rem] rounded border border-border bg-bg-tertiary px-2 py-1 text-xs text-text-primary"
         >
           <option value="">
-            {compare.mode === 'auto' && shown ? `The version below in this stack: ${label(shown)}` : 'The version below in this stack (none here)'}
+            {compact ? (compare.mode === 'auto' && shown ? 'Auto · ' + label(shown) : 'Auto · previous in stack') :
+              compare.mode === 'auto' && shown ? `The version below in this stack: ${label(shown)}` : 'The version below in this stack (none here)'}
           </option>
           <option value="none">Nothing: don&apos;t compare</option>
           {others.map((c) => (
@@ -355,7 +376,7 @@ export function ComparePicker({ projectId, compare, canEdit }: { projectId: stri
           ))}
         </select>
       ) : (
-        <span className="text-text-secondary">{shown ? label(shown) : 'nothing'}</span>
+        <span className="truncate text-text-secondary" title={shown ? label(shown) : undefined}>{shown ? label(shown) : 'nothing'}</span>
       )}
     </div>
   )
@@ -542,5 +563,57 @@ export function UsePairPicker({
       ))}
       <option value="new">new in this cut</option>
     </select>
+  )
+}
+
+/** Local filters never change the project's comparison choice. */
+export function TrackerFilters({ projectId, compare, canEdit, changes, noun, fps, listHref,
+  filter, onFilter, reels, reel, onReel, children, active, reset }: React.ComponentProps<typeof ChangesSummary> & {
+  projectId: string
+  compare?: CompareInfo | null
+  canEdit: boolean
+  reels: number[]
+  reel: number | 'all'
+  onReel: (reel: number | 'all') => void
+  children?: React.ReactNode
+  active?: boolean
+  reset?: () => void
+}) {
+  const [open, setOpen] = React.useState(false)
+  const changed = changes ? Object.values(changes.items).filter(item => item.kind !== 'same').length : 0
+  const selected = filter === 'changed' ? 'Changed' : filter === 'check' ? 'To check' : filter ? KIND[filter].label : null
+  const filtered = active || filter !== null || reel !== 'all'
+  return (
+    <div className="ff-filter-strip print:hidden">
+      <ComparePicker compact projectId={projectId} compare={compare} canEdit={canEdit} />
+      {changes && (
+        <Popover.Root open={open} onOpenChange={setOpen}>
+          <Popover.Trigger asChild>
+            <button type="button" data-filtered={filter ? '' : undefined} aria-label="Change filters"
+              className="ff-filter-trigger" title={'Changes since ' + cutLabel(changes.since).title}>
+              {selected ?? <>{changed} changed{changes.removed.length > 0 && ' · ' + changes.removed.length + ' removed'}</>}
+              <ChevronDown size={13} />
+            </button>
+          </Popover.Trigger>
+          <Popover.Portal>
+            <Popover.Content align="start" sideOffset={6} collisionPadding={10} aria-label="Changes since comparison cut"
+              className="z-[90] max-h-[min(65vh,var(--radix-popover-content-available-height))] w-[min(34rem,94vw)] overflow-auto rounded-xl bg-bg-secondary shadow-xl [&>div]:mt-0">
+              <ChangesSummary changes={changes} noun={noun} fps={fps} listHref={listHref} filter={filter}
+                onFilter={next => { onFilter(next); setOpen(false) }} />
+            </Popover.Content>
+          </Popover.Portal>
+        </Popover.Root>
+      )}
+      {(reels.length > 1 || reel !== 'all') && (
+        <select aria-label="Filter by reel" value={reel} data-filtered={reel !== 'all' ? '' : undefined}
+          onChange={e => onReel(e.target.value === 'all' ? 'all' : Number(e.target.value))}>
+          <option value="all">All reels</option>
+          {reels.map(r => <option key={r} value={r}>Reel {r}</option>)}
+        </select>
+      )}
+      {children}
+      {filtered && <button type="button" className="ff-filter-clear" title="Keep comparison cut and clear list filters"
+        onClick={() => { onReel('all'); onFilter(null); reset?.() }}>Clear filters</button>}
+    </div>
   )
 }

@@ -37,25 +37,25 @@ export function TrackerToolbar({
 }) {
   return (
     // On a phone the title takes its own line, and the rest fits the second.
-    <div className={cn('mb-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5 sm:flex-nowrap print:hidden', className)}>
-      <h1 className="inline-flex min-w-0 shrink items-center gap-2 truncate text-lg font-semibold text-text-primary max-sm:basis-full">
+    <div className={cn('ff-tool-head ff-work-actions mb-1 flex shrink-0 min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5 print:hidden', className)}>
+      <h1 className="inline-flex min-w-0 max-w-full items-center gap-2 truncate text-lg font-semibold text-text-primary max-sm:basis-full">
         {icon}
         <span className="truncate">{title}</span>
       </h1>
       {cut && <div className="min-w-0 max-sm:shrink sm:shrink-0">{cut}</div>}
       {people}
-      <div className="flex-1" />
+      <div className="min-w-0 flex-1" />
       {primary && (
         <>
-          <div className="hidden shrink-0 items-center gap-2 xl:flex">{primary}</div>
-          <div className="shrink-0 xl:hidden">
+          <div className="hidden shrink-0 items-center gap-1.5 min-[1450px]:flex">{primary}</div>
+          <div className="shrink-0 min-[1450px]:hidden">
             <ToolbarMenu label="More" icon={<MoreHorizontal className="h-3.5 w-3.5" />}>
               {primary}
             </ToolbarMenu>
           </div>
         </>
       )}
-      <div className="flex shrink-0 items-center gap-2">{children}</div>
+      <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">{children}</div>
     </div>
   )
 }

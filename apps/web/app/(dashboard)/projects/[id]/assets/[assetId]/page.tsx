@@ -1,6 +1,6 @@
 'use client'
 
-import { use, useState, useEffect, useRef, useCallback, useMemo, useSyncExternalStore, type CSSProperties } from 'react'
+import { use, useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useSyncExternalStore, type CSSProperties } from 'react'
 import { CORNER_STRIP, cornerWidth, getCorner, getCornerServer, subscribeCorner } from '@/lib/dock-state'
 import { useRouter, usePathname, useSearchParams } from 'next/navigation'
 import useSWR, { mutate as globalMutate } from 'swr'
@@ -23,6 +23,7 @@ import { TranscriptPanel, CaptionsOverlay } from '@/components/review/transcript
 import { PanelNavProvider, type PanelNav } from '@/components/review/panel-nav'
 import { EDITORIAL_TABS, reviewArrow } from '@/lib/review-keys'
 import type { ToolContext } from '@/lib/review-tools'
+import { ToolTabs } from '@/components/editorial/tool-tabs'
 import { ReviewToolsProvider, ToolsMenu, useReviewToolsValue, useToolLists } from '@/components/review/tools-menu'
 import { AssetFieldsEditor } from '@/components/projects/asset-fields-editor'
 import { SeenBy } from '@/components/review/seen-by'
@@ -31,6 +32,7 @@ import { ShareDialog } from '@/components/review/share-dialog'
 import { SendMomentButton } from '@/components/chat/send-moment'
 import { ThumbnailMenu, withThumbnailChoice } from '@/components/review/thumbnail-menu'
 import { videoPoster, type PosterAfterChange } from '@/lib/video-poster'
+import { ProjectVideo } from '@/components/review/compare/project-video'
 import { CompareOverlay } from '@/components/review/compare/compare-overlay'
 import { useReviewStore } from '@/stores/review-store'
 import { useAuthStore } from '@/stores/auth-store'
@@ -124,12 +126,22 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
     const p = searchParams.get('panel')
     return p === 'fields' || p === 'transcript' || p === 'cues' || p === 'vfx' ? p : 'comments'
   })
-  // Open on a desktop-width viewport, closed on a phone. A 360px sidebar on a
-  // 390px screen left roughly 30px for the video (#331). The share screen has
-  // always done this; the project page never did.
-  const [sidebarOpen, setSidebarOpen] = useState(
-    () => typeof window === 'undefined' || window.matchMedia('(min-width: 768px)').matches,
-  )
+  // Persist explicit choices only. Mobile sheet gestures and comment links
+  // must not overwrite the user's desktop layout.
+  const [sidebarOpen, setSidebarOpen] = useState(true)
+  const [listFocus, setListFocus] = useState(false)
+  const showSidebar = sidebarOpen || listFocus
+  const sidebarKey = 'ff.workspace.review.sidebar'
+  useLayoutEffect(() => {
+    let saved: string | null = null
+    try { saved = localStorage.getItem(sidebarKey) } catch { /* private browsing */ }
+    setSidebarOpen(saved === 'open' || (saved !== 'closed' && window.matchMedia('(min-width: 768px)').matches))
+  }, [])
+  const toggleSidebar = () => {
+    if (listFocus) return
+    setSidebarOpen(!sidebarOpen)
+    try { localStorage.setItem(sidebarKey, sidebarOpen ? 'closed' : 'open') } catch { /* session only */ }
+  }
 
   // Below `md` the comment panel becomes a bottom sheet so the video stays in
   // view while reading or writing. A landscape phone keeps the side-by-side
@@ -219,7 +231,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
       ...folderPath.map((f) => ({ label: f.name, href: projectFolderHref(projectId, f.id) })),
       { label: assetDisplayName(asset) }, // asset name — no href (current page)
     ])
-  }, [asset?.id, asset?.name, asset?.folder_id, folderTree, setExtraCrumbs])
+  }, [asset, projectId, folderTree, setExtraCrumbs])
 
   // Fetch project info for breadcrumb + register project name as label
   const { data: project } = useSWR<Project>(
@@ -353,6 +365,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
     const target = comments.find((c: any) => c.id === commentId)
     if (!target) return
     deepLinkApplied.current = true
+    setSidebarOpen(true)
     setFocusedCommentId(commentId)
     setActiveTab('comments')
     if ((target as any).timecode_start !== null && (target as any).timecode_start !== undefined) {
@@ -379,6 +392,17 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
   // page of this app (a path), never another site.
   const fromParam = searchParams.get('from')
   const backFrom = fromParam && fromParam.startsWith('/') && !fromParam.startsWith('//') ? fromParam : null
+  const [shotInfo, setShotInfo] = useState(false)
+  useLayoutEffect(() => {
+    try { setShotInfo(localStorage.getItem('ff.workspace.shotInfo') === 'on') } catch { /* optional */ }
+  }, [])
+  const toggleShotInfo = () => {
+    setShotInfo(!shotInfo)
+    try { localStorage.setItem('ff.workspace.shotInfo', shotInfo ? 'off' : 'on') } catch { /* session only */ }
+  }
+  const [choosing, setChoosing] = useState(false)
+  const peer = searchParams.get('peer')
+  const canPick = asset?.asset_type === 'video' && currentVersion?.processing_status === 'ready'
   const compareOpen = Boolean(searchParams.get('compare'))
   // Opened from this page, Compare is a page of its own in the history (fork),
   // so Back (a two-finger swipe in the Mac app) closes it. It used to take the
@@ -391,7 +415,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
       return
     }
     const p = new URLSearchParams(searchParams.toString())
-    p.delete('compare'); p.delete('right'); p.delete('mode'); p.delete('offA'); p.delete('offB'); p.delete('offFor')
+    p.delete('peer'); p.delete('compare'); p.delete('right'); p.delete('mode'); p.delete('offA'); p.delete('offB'); p.delete('offFor')
     router.replace(`${pathname}?${p.toString()}`, { scroll: false })
   }, [router, pathname, searchParams])
 
@@ -401,9 +425,9 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
   const prevAsset = currentIndex > 0 ? navAssets?.[currentIndex - 1] : null
   const nextAsset = currentIndex < totalAssets - 1 ? navAssets?.[currentIndex + 1] : null
 
-  const navigateAsset = (assetId: string) => {
+  const navigateAsset = useCallback((assetId: string) => {
     router.push(`/projects/${projectId}/assets/${assetId}`)
-  }
+  }, [router, projectId])
 
   // Up / Down (fork), one listener for the page (lib/review-keys says what
   // they mean): the previous / next file, or with Transcript, Cues or VFX
@@ -429,7 +453,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
   const kind = asset?.asset_type
   const tabShown =
     activeTab === 'vfx' ? kind === 'video' : activeTab === 'transcript' || activeTab === 'cues' ? kind === 'video' || kind === 'audio' : true
-  const keyTab = (!sidebarOpen && !useSheet) || !tabShown ? 'comments' : activeTab
+  const keyTab = (!showSidebar && !useSheet) || !tabShown ? 'comments' : activeTab
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
       const act = reviewArrow(e, { tab: keyTab, compare: Boolean(searchParams.get('compare')) })
@@ -447,7 +471,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
     }
     document.addEventListener('keydown', handleKeyDown)
     return () => document.removeEventListener('keydown', handleKeyDown)
-  }, [prevAsset, nextAsset, searchParams, keyTab])
+  }, [prevAsset, nextAsset, searchParams, keyTab, navigateAsset])
 
   // Chat and Sound effects stay in the window's bottom-right corner (the
   // dock); this page makes room for them rather than covering them.
@@ -489,14 +513,20 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
   // Compare, from the bar or from More (fork): the version before the one
   // shown, against it.
   const openCompare = () => {
+    if (compareOpen && canPick) { setChoosing(true); return }
     const readyVersions = versions
       .filter((v) => v.processing_status === 'ready')
       .sort((a, b) => a.version_number - b.version_number)
     const cur = currentVersion ?? readyVersions[readyVersions.length - 1]
+    if (!cur) return
     const prev = [...readyVersions].reverse().find((v) => v.version_number < cur.version_number)
       ?? readyVersions.find((v) => v.id !== cur.id)
-    if (!prev) return
+    if (!prev) {
+      if (canPick) setChoosing(true)
+      return
+    }
     const p = new URLSearchParams(searchParams.toString())
+    p.delete('peer')
     p.set('compare', prev.id)
     p.set('right', cur.id)
     openedCompare.current = true
@@ -632,8 +662,10 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
       case 'video':
         return (
           <VideoPlayer
+            compactTransport={listFocus}
             assetId={asset.id}
             rememberPlace
+            shotTools={shotInfo ? reviewTools : null}
             restorePlace={!searchParams.get('t') && !searchParams.get('commentId')}
             comments={comments}
             className="flex-1 min-h-0"
@@ -1126,7 +1158,7 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
   // in a strip the buttons sit in, under the composer or a panel's last row.
   // Without it (closed, or Compare), the media's bottom rows stop short of
   // them: --ff-corner-w, read by the players' transport rows.
-  const sidebarBeside = sidebarOpen && !useSheet && !compareOpen
+  const sidebarBeside = showSidebar && !useSheet && !compareOpen
   // (No dock below md.)
   const cornerClear = isWide && !sidebarBeside ? cornerWidth(corner) : 0
 
@@ -1135,6 +1167,27 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
       className="absolute inset-0 flex flex-col overflow-hidden"
       style={cornerClear ? ({ '--ff-corner-w': `${cornerClear}px` } as CSSProperties) : undefined}
     >
+      {choosing && canPick && currentVersion && (
+        <ProjectVideo asset={asset} right={currentVersion} tree={folderTree} onClose={() => setChoosing(false)}
+          choose={(other, version) => {
+            const p = new URLSearchParams(searchParams.toString())
+            if (other === asset.id) p.delete('peer')
+            else p.set('peer', other)
+            for (const key of ['offA','offB','offFor']) p.delete(key)
+            p.set('compare', version)
+            p.set('right', currentVersion.id)
+            setChoosing(false)
+            const href = pathname + '?' + p.toString()
+            if (compareOpen) router.replace(href, {scroll:false})
+            else {
+              openedCompare.current = true
+              router.push(href, {scroll:false})
+            }
+          }} />
+      )}
+      {reviewTools && toolCtx?.assetType === 'video' && !compareOpen && (
+        <ToolTabs onListFocus={setListFocus} projectId={projectId} assetId={asset.id} review={reviewTools} info={shotInfo} toggleInfo={toggleShotInfo} />
+      )}
       {/* ─── Top bar (Frame.io style) ──────────────────────────────────── */}
       <div className="flex items-center justify-between border-b border-border px-3 h-12 bg-bg-secondary shrink-0">
         {/* Left: back, name, version. The name is the first thing the bar
@@ -1271,8 +1324,8 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
             }}
           />
           {verdictControls}
-          {reviewTools && <ToolsMenu tools={reviewTools} />}
-          {asset && canCompare(asset.asset_type, versions) && (
+          {reviewTools && (toolCtx?.assetType !== 'video' || compareOpen) && <ToolsMenu tools={reviewTools} />}
+          {asset && (canPick || canCompare(asset.asset_type, versions)) && (
             // Quiet, no outline (fork); into More when the bar is narrow.
             <button
               onClick={openCompare}
@@ -1286,7 +1339,7 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
           {(asset.asset_type === 'video' || asset.asset_type === 'audio') && <SendMomentButton assetId={asset.id} projectId={projectId} />}
           {/* More (fork): what the bar has no room for. Only when there is
               something to put in it: today, Compare on a narrow window. */}
-          {asset && canCompare(asset.asset_type, versions) && (
+          {asset && (canPick || canCompare(asset.asset_type, versions)) && (
             <DropdownMenu.Root>
               <DropdownMenu.Trigger asChild>
                 <button
@@ -1313,14 +1366,16 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
             // sheet. Toggling `sidebarOpen` there would do nothing visible,
             // since the sidebar is suppressed and the sheet never reads it.
             onClick={() =>
-              useSheet ? setSheetState((st) => (st === 'peek' ? 'half' : 'peek')) : setSidebarOpen((p) => !p)
+              useSheet ? setSheetState((st) => (st === 'peek' ? 'half' : 'peek')) : toggleSidebar()
             }
             className={cn(
               'flex items-center justify-center h-8 w-8 rounded-md transition-colors',
-              sidebarOpen
+              showSidebar
                 ? 'bg-bg-hover text-text-primary'
                 : 'text-text-tertiary hover:text-text-primary hover:bg-bg-hover',
             )}
+            data-exit-list=""
+            aria-expanded={useSheet ? sheetState !== 'peek' : showSidebar}
             title="Toggle sidebar"
           >
             <Columns2 className="h-4 w-4" />
@@ -1329,8 +1384,8 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
       </div>
 
       {/* ─── Main content: viewer + sidebar ────────────────────────────── */}
-      {compareOpen && asset && currentVersion && canCompare(asset.asset_type, versions) ? (
-        <CompareOverlay asset={asset} versions={versions} rightVersion={currentVersion} onClose={closeCompare} canComment={canComment} canModerate={canModerate} />
+      {compareOpen && asset && currentVersion && ((canPick && peer) || canCompare(asset.asset_type, versions)) ? (
+        <CompareOverlay peerId={peer} chooseVideo={() => setChoosing(true)} asset={asset} versions={versions} rightVersion={currentVersion} onClose={closeCompare} canComment={canComment} canModerate={canModerate} />
       ) : (
       <>
       {/* pb-14 (3.5rem = PEEK_PX) reserves the sheet's peek band so the
@@ -1345,6 +1400,7 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
         <div
           ref={mediaRootRef}
           data-review-media=""
+          data-picture-version={currentVersion?.id}
           className="flex-1 flex flex-col bg-bg-primary overflow-hidden min-w-0"
         >
           {/* What a New Version is waiting for, over the media and not over the
@@ -1376,8 +1432,10 @@ function formatBitrate(bytes?: number | null, sec?: number | null): string | nul
             the spare room is horizontal, this stays a column beside the media.
             Below that the same nodes go into MobileCommentSheet instead, so the
             panel keeps the video in view rather than covering it. */}
-        {sidebarOpen && !useSheet && (
-          <div className="w-full md:w-[360px] absolute inset-y-0 right-0 z-20 md:static md:inset-auto max-md:landscape:static max-md:landscape:inset-auto max-md:landscape:w-[45%] max-md:landscape:max-w-[360px] flex flex-col border-l-0 md:border-l max-md:landscape:border-l border-border bg-bg-secondary shrink-0 animate-in slide-in-from-right-2 duration-150">
+        {showSidebar && !useSheet && (
+          <div data-review-list="" className="w-full md:w-[360px] absolute inset-y-0 right-0 z-20 md:static md:inset-auto max-md:landscape:static max-md:landscape:inset-auto max-md:landscape:w-[45%] max-md:landscape:max-w-[360px] flex flex-col border-l-0 md:border-l max-md:landscape:border-l border-border bg-bg-secondary shrink-0 animate-in slide-in-from-right-2 duration-150">
+            <div data-list-grip="" role="separator" aria-label="Review panel divider" aria-orientation="vertical"
+              title="Double-click to toggle List Focus (Shift+L)" className="ff-review-divider" />
             {panelTabs}
             <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
               {activeTab === 'comments' ? (

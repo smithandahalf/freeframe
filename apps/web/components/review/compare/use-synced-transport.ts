@@ -120,17 +120,21 @@ export function useSyncedTransport({ urlA, urlB, timingA, timingB, audibleSide =
   const playingRef = React.useRef(false)
   const total = tMax(timingA, timingB)
   const totalRef = React.useRef(total)
-  totalRef.current = total
   const timingARef = React.useRef(timingA)
   const timingBRef = React.useRef(timingB)
-  timingARef.current = timingA
-  timingBRef.current = timingB
   const audibleSideRef = React.useRef(audibleSide)
-  audibleSideRef.current = audibleSide
   const pausedTolARef = React.useRef(frameStep(fpsA))
   const pausedTolBRef = React.useRef(frameStep(fpsB))
-  pausedTolARef.current = frameStep(fpsA)
-  pausedTolBRef.current = frameStep(fpsB)
+
+  // The running clock should only see timings from committed renders.
+  React.useLayoutEffect(() => {
+    totalRef.current = total
+    timingARef.current = timingA
+    timingBRef.current = timingB
+    audibleSideRef.current = audibleSide
+    pausedTolARef.current = frameStep(fpsA)
+    pausedTolBRef.current = frameStep(fpsB)
+  }, [total, timingA, timingB, audibleSide, fpsA, fpsB])
 
   const slaveBoth = React.useCallback((time: number, playing: boolean) => {
     const a = playerA.videoRef.current

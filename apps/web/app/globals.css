@@ -465,3 +465,727 @@ textarea:focus-visible {
     display: none;
   }
 }
+
+/* The player can give up height before a table loses its usable rows.
+   Controls remain in normal flow, with only the rows scrolling. */
+@media screen {
+  .ff-work-table > :not(.ff-monitor, .ff-work-scroll) { flex-shrink: 0; }
+  .ff-work-context, .ff-work-filters {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 14px;
+    min-width: 0;
+  }
+  .ff-work-context:empty, .ff-work-filters:empty { display: none; }
+  .ff-work-filters > * { margin-top: 0; max-width: 100%; }
+  .ff-work-context > * { min-width: 0; }
+  .ff-work-actions h1 { font-size: 1rem; }
+  .ff-work-actions > * { max-width: 100%; }
+  .ff-work-table .ff-monitor {
+    flex: 0 1 auto;
+    min-height: 175px;
+    display: flex;
+    flex-direction: column;
+  }
+  .ff-monitor > [data-workspace-slot],
+  .ff-monitor [data-workspace-picture],
+  .ff-monitor [data-workspace-picture] > div {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    flex: 1 1 auto;
+  }
+  .ff-monitor [data-stage] { flex: 1 1 auto; min-height: 92px; }
+  .ff-monitor [data-stage] ~ *, .ff-monitor > :last-child { flex-shrink: 0; }
+  .ff-work-scroll {
+    min-height: clamp(180px, 32dvh, 370px);
+    scroll-padding-top: 42px;
+    scroll-padding-bottom: 48px;
+    scrollbar-gutter: stable;
+  }
+  .ff-work-scroll thead { background: var(--bg-secondary); }
+  .ff-work-scroll tr:is([data-cue-row],[data-shot-row]) > td:first-child,
+  .ff-cue-sheet .ff-work-scroll thead th:first-child {
+    position: sticky;
+    left: 0;
+    z-index: 2;
+    background: var(--bg-primary);
+    border-right: 1px solid var(--border);
+  }
+  .ff-cue-sheet .ff-work-scroll thead th:first-child { background: var(--bg-secondary); }
+  .ff-work-scroll tr:is([data-cue-row],[data-shot-row]):hover > td:first-child { background: var(--bg-hover); }
+  .ff-work-scroll tr[data-current] > td:first-child { background: var(--accent-muted) !important; }
+  .ff-work-scroll tr[data-current] { background: var(--accent-muted); }
+  .ff-work-scroll tr[data-cue-row] > td, .ff-work-scroll tr[data-shot-row] > td {
+    padding-block: 5px;
+  }
+}
+@media screen and (max-height: 830px) {
+  .ff-monitor [data-stage]:not([style]) { max-height: 26dvh; }
+  .ff-work-context { gap: 3px 10px; }
+  .ff-work-actions { margin-bottom: 2px; }
+}
+@media screen and (min-width: 860px) {
+  .ff-work-split { flex-direction: row; }
+  .ff-work-split > :first-child { min-width: 0; flex: 1 1 0%; }
+  .ff-work-split > :last-child { flex: 0 0 clamp(370px, 36%, 590px); min-height: 0; }
+  .ff-opt-split > :last-child { flex-basis: clamp(406px, 39%, 640px); }
+  .ff-work-split .ff-dock-room { min-height: 0; }
+}
+@media screen and (max-width: 859px) {
+  .ff-work-split { flex: 1 0 auto; }
+  .ff-work-split > :last-child { min-height: 42dvh; }
+  .ff-work-split .ff-dock-room { min-height: 14rem; }
+}
+
+@media screen and (min-width: 860px) {
+  .ff-work-split > :last-child { min-width: 0; }
+  .ff-opt-split > :last-child { flex-basis: clamp(392px, 42%, 650px); }
+  .ff-sync-split > :first-child, .ff-opt-split > :first-child { min-height: 0; overflow-y: auto; }
+  .ff-opt-split [data-optical-row], .ff-sync-split [data-cut-row] { gap: 8px; padding-inline: 8px; }
+  .ff-opt-split [data-optical-row] > span:first-child, .ff-sync-split [data-cut-row] > span:first-child { width: 1.5rem; }
+  .ff-trans-actions > div { max-width: 100%; flex-wrap: wrap; }
+}
+
+.ff-list-divider { display: none; }
+@media screen and (min-width: 860px) {
+  .ff-work-split:has(> .ff-list-divider) { gap: 0; }
+  .ff-work-split:has(> .ff-list-divider) > :last-child {
+    flex-basis: clamp(360px, var(--list-width, clamp(370px, 36%, 590px)), min(60%, 100% - 440px));
+    min-height: 0;
+  }
+  .ff-opt-split:has(> .ff-list-divider) > :last-child {
+    flex-basis: clamp(392px, var(--list-width, clamp(392px, 42%, 650px)), min(60%, 100% - 440px));
+  }
+  .ff-list-divider {
+    display: grid;
+    flex: 0 0 12px;
+    place-items: center;
+    cursor: col-resize;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .ff-list-divider::before {
+    content: "";
+    width: 3px;
+    height: 44px;
+    border-radius: 3px;
+    background: var(--border);
+  }
+  .ff-list-divider:is(:hover, :focus-visible, :active)::before { background: var(--accent); }
+}
+
+/* A tracker has a wide table below a picture and a horizontal timeline.
+   The native transport and per-tool actions remain in the same player. */
+.ff-range-info, .ff-range-label { display: none; }
+.ff-monitor .ff-edit-bar { height: 30px; }
+.ff-work-split .ff-edit-bar { height: 22px; }
+.ff-monitor .ff-range-label {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  padding-inline: 5px;
+  text-align: left;
+  font-size: 11px;
+  color: #191715;
+  text-shadow: 0 0 3px #ffffff50;
+}
+.ff-monitor .ff-edit-bar button { border-radius: 3px; box-shadow: inset -1px 0 #0006; }
+.ff-monitor .ff-edit-bar button:has(.ff-range-label) { background-color: #d3ad61; }
+.ff-monitor .ff-edit-bar button:has(.ff-range-label):hover { background-color: #ffdc85; }
+@media screen and (min-width: 860px) {
+  .ff-monitor [data-workspace-picture] > .ff-edit-player {
+    display: grid;
+    grid-template-columns: minmax(0, min(52%, var(--ff-stage-width, 55dvh))) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto auto auto;
+    align-items: center;
+    background: var(--bg-secondary);
+    column-gap: 16px;
+    padding-right: 16px;
+    min-height: 154px;
+  }
+  .ff-monitor .ff-edit-player > [data-stage] {
+    grid-area: 1 / 1 / -1 / 2;
+    align-self: center;
+    max-height: 100% !important;
+    width: 100%;
+  }
+  .ff-monitor .ff-edit-player > :not([data-stage]) { grid-column: 2; min-width: 0; }
+  .ff-monitor .ff-range-info {
+    display: grid;
+    gap: 5px;
+    grid-template-columns: minmax(0, 1fr);
+    padding-block: 6px;
+  }
+  .ff-monitor .ff-edit-bar { height: clamp(32px, 5dvh, 56px); margin-block: 8px; }
+  .ff-monitor .ff-zoom-track { height: 5px; }
+  .ff-monitor .ff-edit-controls { grid-row: 4; padding-inline: 0; }
+  .ff-monitor .ff-edit-player [data-stage] > .pointer-events-none { display: none; }
+  .ff-monitor .ff-edit-player [data-stage] video { position: absolute; inset: 0; }
+}
+@media screen and (min-width: 860px) and (max-height: 825px) {
+  .ff-monitor .ff-range-info { gap: 2px; }
+  .ff-monitor .ff-range-info > :last-child { display: none; }
+  .ff-monitor .ff-edit-bar { height: 30px; margin-block: 4px; }
+}
+
+.ff-monitor .ff-edit-bar button[data-selected] { background: #ffe39c; box-shadow: inset 0 0 0 2px #fff3cd; }
+.ff-monitor .ff-edit-bar { background: repeating-linear-gradient(to right, var(--border) 0 1px, transparent 1px 5%), var(--bg-primary); }
+.ff-monitor .ff-edit-bar .ff-range-label { pointer-events: none; }
+
+/* Only the picture travels. Nothing else from the old tracker is interactive. */
+[data-workspace-picture][data-parked] {
+  position: fixed; inset: 0 auto auto 0; width: 0; height: 0;
+  pointer-events: none; visibility: hidden; z-index: 35;
+}
+video[data-live-handoff] {
+  position: fixed !important; inset: auto !important;
+  left: var(--ff-x) !important; top: var(--ff-y) !important;
+  width: var(--ff-w) !important; height: var(--ff-h) !important;
+  visibility: visible; background: black; border-radius: 8px;
+  pointer-events: none; z-index: 35; object-fit: contain;
+}
+.ff-edit-controls .ff-playbar-zoom { margin-inline-start: auto; }
+
+/* One scrub surface, with the cue names above the matched music. */
+.ff-monitor .ff-edit-bar[data-waveform] { height: 64px; }
+.ff-monitor .ff-edit-bar[data-waveform] button { bottom: 40px; }
+
+/* Picture Changes keeps both players mounted while the table scrolls. */
+.ff-changes-list { scroll-padding-bottom: 3.25rem; }
+.ff-changes-list th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background-color: var(--bg-secondary);
+}
+.ff-changes-list th, .ff-changes-list td { padding: 4px 8px; }
+.ff-changes-list td {
+  font-size: 12px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.ff-changes-list td .truncate { max-width: 100%; }
+.ff-changes-list tr[data-change-row] { scroll-margin-top: 30px; }
+.ff-changes-list tr[data-change-row]:hover:not(.bg-accent-muted) { background: var(--bg-hover); }
+.ff-change-monitors > div > div:last-child { flex-wrap: wrap; }
+@media screen and (min-width: 768px) {
+  .ff-pair [data-twin] {
+    height: var(--pair-height, auto);
+    max-height: var(--pair-height, 34vh);
+  }
+  .ff-pair [data-twin] ~ div > span.font-mono { cursor: zoom-in; user-select: none; }
+  .ff-change-monitors > div { padding: 4px; }
+  .ff-change-monitors > div > div:last-child { margin-top: 4px; }
+  .ff-change-monitors > div > div:last-child > span:last-child {
+    flex: 1;
+    min-width: 0;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    overflow: hidden;
+  }
+  .ff-pair > div:nth-child(2) { margin-top: 4px; }
+}
+@media print {
+  .ff-changes, .ff-changes > div, .ff-changes-list { display: block; height: auto; overflow: visible; }
+}
+
+.ff-shot-controls { padding: 8px; color: var(--text-secondary); }
+.ff-shot-controls [data-testid="preview-scrub"] { height: clamp(26px, 4dvh, 44px); margin-block: 12px; border-radius: 3px; }
+.ff-shot-controls > div:last-child { padding: 0; gap: 2px; }
+.ff-shot-controls > div:last-child button { height: 28px; }
+.ff-shot-controls > div:last-child button.w-9 { width: 28px; }
+@media screen and (min-width: 860px) {
+  .ff-monitor .ff-edit-player > .ff-shot-controls { grid-row: 1 / -1; padding-inline: 0; }
+}
+
+/* The available controls width depends on the picture grip as well as the window. */
+.ff-monitor [data-edge-controls] { container-type: inline-size; }
+@container (max-width: 590px) {
+  [data-edge-controls] button { padding-inline: 5px; }
+  [data-edge-controls] [aria-label="Quick Look"] > span { display: none; }
+  [data-edge-controls] .ff-playbar-zoom { gap: 1px; }
+  [data-edge-controls] .ff-playbar-zoom > div { width: clamp(64px, 21cqw, 112px); }
+}
+
+.ff-edit-player .ff-zoom-track.ff-film-overview { height: 14px; margin-block: 4px; }
+.ff-film-overview input::-webkit-slider-thumb {
+  appearance: none;
+  box-sizing: border-box;
+  width: max(12px, var(--window-width));
+  height: 14px;
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--accent) 25%, transparent);
+}
+.ff-film-overview input::-moz-range-thumb {
+  appearance: none;
+  box-sizing: border-box;
+  width: max(12px, var(--window-width));
+  height: 14px;
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--accent) 25%, transparent);
+}
+
+/* Workspace instruments share a baseline and keep the picture unobstructed. */
+.ff-frame-ruler {
+  position: relative;
+  height: 17px;
+  min-width: 0;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  color: var(--text-secondary);
+  font: 10px/12px ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+.ff-edit-bar > .ff-frame-ruler, [data-linked-bar] > .ff-frame-ruler {
+  position: absolute;
+  inset: auto 0 100%;
+}
+.ff-frame-ruler i {
+  position: absolute;
+  bottom: 0;
+  height: 4px;
+  border-left: 1px solid currentColor;
+  opacity: .42;
+}
+.ff-frame-ruler i[data-major] { height: 12px; opacity: 1; }
+.ff-frame-ruler i span { position: absolute; left: 4px; bottom: 3px; font-style: normal; }
+.ff-monitor .ff-edit-bar:has(.ff-frame-ruler) { background: var(--bg-primary); }
+.ff-cut-strip { container-type: inline-size; }
+@container (max-width: 740px) { .ff-cut-help { display: none; } }
+.ff-work-actions, .ff-trans-actions, .ff-work-filters, .ff-edit-controls,
+.ff-changes-list, .ff-work-scroll { font-variant-numeric: tabular-nums; }
+.ff-work-actions h1 { line-height: 1.3; letter-spacing: -.015em; }
+.ff-trans-actions, .ff-trans-actions > div, .ff-work-filters { align-items: center; row-gap: 6px; }
+.ff-work-actions > div, .ff-work-filters > div { min-width: 0; }
+[data-workspace-tabs] [data-tab] { line-height: 1.25; transition: color 100ms, background-color 100ms; }
+[data-workspace-tabs] [data-tab][aria-current="page"] { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+/* Player keys should never leave a native focus ring on the last tool.
+   Keep keyboard focus visible as a surface change without shifting layout. */
+:is([data-workspace-tabs], .ff-tool-head, .ff-edit-controls, .ff-entry-row, .ff-cut-strip, .ff-playbar-zoom, .ff-shot-controls, .ff-trans-actions, .ff-changes) :is(button,a):focus {
+  outline: none !important;
+  box-shadow: none !important;
+}
+:is([data-workspace-tabs], .ff-tool-head, .ff-edit-controls, .ff-entry-row, .ff-cut-strip, .ff-playbar-zoom, .ff-shot-controls, .ff-trans-actions, .ff-changes) :is(button,a):focus-visible {
+  background-color: var(--bg-hover);
+  color: var(--text-primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+input[data-timeline-zoom]:focus-visible { background-color: var(--bg-hover); border-radius: 6px; }
+@media screen {
+  .ff-trans-actions :is(button.h-7,a.h-7) { height: 28px; border-radius: 5px; }
+  .ff-tool-head { gap: 5px 8px; align-items: center; }
+  .ff-tool-head h1 { font-size: 1rem; line-height: 1.25; letter-spacing: -.015em; }
+  .ff-tool-head :is(button.h-8, a.h-8, select, button[aria-haspopup="dialog"]):not(.ff-cut-badge *) {
+    min-height: 32px; font-size: 13px; line-height: 18px; border-radius: 6px;
+  }
+  .ff-tool-head :is(button.h-8, a.h-8):not(.w-8) { padding-inline: 10px; }
+  .ff-tool-head .ff-cut-badge { flex-shrink: 1; }
+  .ff-cut-badge .ff-cut-label { font-size: 13px; }
+  .ff-work-context { gap: 4px 10px; }
+  .ff-monitor .ff-entry-row { margin-inline: -4px; }
+  .ff-monitor .ff-entry-row:has(button) { text-align: center; }
+  .ff-shot-controls .ff-playbar-zoom { margin-left: auto; }
+  .ff-monitor .ff-edit-player:has(.ff-entry-row button) { min-height: 176px; }
+  .ff-monitor .ff-edit-player:has(.ff-entry-row button):has([data-waveform]) { min-height: 204px; }
+}
+@media screen and (max-width: 859px) {
+  .ff-monitor .ff-range-info:has(.ff-entry-row button) {
+    display: grid; grid-template-columns: minmax(0,1fr); padding: 4px 10px;
+  }
+  .ff-monitor .ff-range-info:has(.ff-entry-row button) > :last-child { display: none; }
+  .ff-monitor .ff-edit-player:has(.ff-entry-row button) [data-stage] > .pointer-events-none { display: none; }
+}
+@media (max-height: 820px) {
+  .ff-cut-help { display: none; }
+  .ff-cut-strip { margin-top: 4px; padding-block: 4px; }
+  .ff-work-actions, .ff-trans-actions { row-gap: 4px; }
+  [data-workspace-tabs] [data-tab] { height: 34px; }
+}
+
+/* Tracker filters share the width left by the comparison choice. */
+@media screen {
+  .ff-work-filters { container-type: inline-size; }
+  .ff-filter-strip {
+    display: flex; width: 100%; flex-wrap: wrap; align-items: center; gap: 4px 8px;
+    font-size: 12px; color: var(--text-secondary); font-variant-numeric: tabular-nums;
+  }
+  .ff-filter-strip:empty { display: none; }
+  .ff-compare-control { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 0 1 clamp(200px, 28cqw, 380px); }
+  .ff-compare-control > span:first-child { color: var(--text-tertiary); }
+  .ff-filter-strip select, .ff-filter-trigger {
+    height: 28px; min-width: 0; max-width: 100%; border: 1px solid var(--border);
+    border-radius: 6px; padding: 0 8px; background-color: var(--bg-secondary);
+    font-size: 12px; color: var(--text-secondary); text-overflow: ellipsis;
+  }
+  .ff-compare-control select { flex: 1; width: 0; }
+  .ff-filter-trigger { display: inline-flex; align-items: center; gap: 6px; }
+  .ff-filter-strip :is(button,select):hover { color: var(--text-primary); background-color: var(--bg-hover); }
+  .ff-filter-strip [data-filtered] { color: var(--text-primary); background-color: var(--accent-muted); }
+  .ff-filter-clear { padding: 5px 6px; border-radius: 5px; color: var(--accent); white-space: nowrap; }
+  .ff-status-counts { display: none; align-items: center; gap: 4px; }
+  .ff-status-counts button {
+    padding: 4px 7px; border-radius: 5px; white-space: nowrap; font-size: 11px;
+    background-color: transparent;
+  }
+  .ff-status-counts button[aria-pressed="true"] { background-color: var(--bg-hover); font-weight: 600; }
+  .ff-tool-actions {
+    display: inline-flex; flex: none; align-items: center; gap: 6px;
+  }
+  .ff-tool-head .ff-tool-actions > button[aria-label="About this tool"] {
+    width: 32px; height: 32px; padding: 0; border-radius: 50%;
+  }
+  .ff-tool-actions > button[aria-label="About this tool"] svg { width: 16px; height: 16px; }
+  .ff-tool-head .ff-tool-actions > button { height: 32px; white-space: nowrap; }
+  .ff-work-actions > div:last-child { margin-left: auto; justify-content: flex-end; }
+  .ff-cut-comparison {
+    flex: 0 0 100%; min-width: 0; display: grid; align-items: center;
+    grid-template-columns: minmax(0, 1fr) 16px minmax(0, 1fr);
+    gap: 12px; margin-block: 2px 4px;
+  }
+  .ff-cut-comparison label {
+    display: grid; align-items: center; min-width: 0; gap: 8px;
+    grid-template-columns: 3rem minmax(0, 1fr);
+    font-size: 13px; color: var(--text-secondary);
+  }
+  .ff-cut-comparison select { height: 34px; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+  @media (max-width: 680px) {
+    .ff-cut-comparison { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+    .ff-cut-comparison > svg { display: none; }
+  }
+  .ff-filter-strip button:focus-visible { outline: none; text-decoration: underline; background: var(--bg-hover); }
+}
+@container (min-width: 1180px) {
+  .ff-status-counts { display: inline-flex; }
+}
+@container (max-width: 1320px) {
+  .ff-filter-strip:has(.ff-filter-clear) .ff-status-counts { display: none; }
+}
+@container (max-width: 850px) {
+  .ff-compare-control { flex-basis: 175px; }
+  .ff-compare-control > span:first-child { display: none; }
+}
+
+/* VFX keeps the same navigation strip in longplay and shot playback. */
+.ff-monitor .ff-edit-player .ff-shot-nav {
+  flex: none; align-self: stretch; height: 36px; margin: 0;
+  padding-inline: 8px; background: var(--bg-secondary);
+}
+.ff-monitor .ff-shot-nav > span { text-align: left; }
+.ff-monitor .ff-edit-player:has(> .ff-shot-nav) .ff-range-info {
+  display: grid; grid-template-columns: minmax(0, 1fr);
+}
+@media screen and (max-width: 859px) {
+  .ff-monitor .ff-edit-player:has(> .ff-shot-nav) .ff-range-info { padding: 4px 10px; }
+  .ff-monitor .ff-edit-player:has(> .ff-shot-nav) .ff-range-info > :last-child { display: none; }
+}
+.ff-shot-controls { container-type: inline-size; }
+.ff-shot-controls .ff-shot-zoom { min-height: 28px; }
+.ff-shot-zoom > span { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ff-shot-controls .ff-shot-duration {
+  width: 12rem; max-width: 100%; white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.ff-shot-controls > div:last-child { align-content: start; }
+.ff-shot-controls > div:last-child > button { flex: none; }
+@media screen and (min-width: 860px) {
+  .ff-monitor .ff-edit-player:has(> .ff-shot-nav) {
+    grid-template-rows: 36px minmax(0,1fr) auto auto auto;
+    min-height: 214px;
+  }
+  .ff-monitor .ff-edit-player .ff-shot-nav { grid-row: 1; padding-inline: 0; }
+  .ff-monitor .ff-edit-player:has(> .ff-shot-nav) > .ff-shot-controls {
+    grid-row: 2 / -1; align-self: start; padding-block: 2px;
+  }
+  .ff-monitor .ff-edit-player:has(> .ff-shot-nav) > .ff-edit-controls { grid-row: 5; }
+  .ff-shot-controls [data-testid="preview-scrub"] { margin-block: 8px; }
+}
+@container (max-width: 570px) {
+  .ff-shot-controls .ff-shot-duration { width: 100%; display: flex; gap: 6px; align-items: center; }
+  .ff-shot-controls .ff-shot-duration > span:last-child { margin-left: auto; }
+  .ff-shot-zoom .ff-playbar-zoom > div { width: clamp(48px, 16cqw, 96px); }
+}
+@container (max-width: 390px) {
+  .ff-shot-zoom { flex-wrap: wrap; }
+  .ff-shot-controls .ff-shot-duration > span:last-child { display: none; }
+}
+
+/* Workspace focus changes geometry only. Keep the same video and transport. */
+@media screen {
+  [data-ff-focus] {
+    position: fixed !important;
+    top: var(--focus-top) !important;
+    left: var(--focus-left) !important;
+    width: var(--focus-width) !important;
+    bottom: 0 !important;
+    z-index: 38;
+    background: var(--bg-primary, #101116);
+    border-radius: 0 !important;
+    margin: 0 !important;
+    max-height: none !important;
+    overscroll-behavior: contain;
+  }
+  .ff-edit-player[data-ff-focus] {
+    display: flex !important;
+    flex-direction: column;
+    align-items: stretch !important;
+    padding: 0 12px 6px !important;
+    overflow: auto;
+  }
+  .ff-edit-player[data-ff-focus] > [data-stage] {
+    flex: 1 1 0 !important;
+    aspect-ratio: auto;
+    min-height: 110px;
+    max-height: none !important;
+    height: auto !important;
+    align-self: stretch !important;
+  }
+  .ff-edit-player[data-ff-focus] > [data-stage] video { position:absolute; inset:0; }
+  .ff-edit-player[data-ff-focus] > :not([data-stage]) { flex: none; }
+  .ff-change-monitors[data-ff-focus] { overflow: auto; display: grid; align-items: center; }
+  .ff-change-monitors[data-ff-focus] [data-twin] {
+    height: min(28vw, 60dvh);
+    max-height: none;
+  }
+  .ff-changes-list { overscroll-behavior: contain; scrollbar-gutter: stable; }
+  .ff-changes-list :is(td, th) { padding: 6px 10px; }
+  .ff-changes-list td { line-height: 17px; }
+  .ff-context { min-height: 26px; font-variant-numeric: tabular-nums; }
+  .ff-tool-head .ff-tool-actions {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  }
+  .ff-tool-head .ff-tool-actions > :is(button, a, select):not([hidden],[aria-label="About this tool"]) {
+    min-height: 32px; border-radius: 6px; white-space: nowrap;
+  }
+  .ff-playbar-zoom { margin-inline-start: auto; }
+  .ff-playbar-zoom button { min-width: 26px; min-height: 26px; }
+}
+@media screen and (min-width:860px) {
+  nav[data-list-hidden] ~ div .ff-work-split > :is(.ff-list-divider,:last-child) { display:none !important; }
+  .ff-monitor .ff-edit-player:has(> .ff-shot-nav):has([data-waveform]) { min-height: 242px; }
+}
+
+/* Temporary List Focus. Keep the same video, list, and all saved sizes. */
+.ff-review-divider { display: none; }
+@media screen and (min-width: 860px) {
+  [data-review-list] { position: relative; }
+  .ff-review-divider {
+    display: grid; place-items: center; position: absolute;
+    inset: 0 auto 0 -6px; width: 12px; cursor: zoom-in;
+    z-index: 5; user-select: none;
+  }
+  .ff-review-divider::before { content: ''; width: 3px; height: 44px; border-radius: 4px; background: var(--border); }
+  .ff-review-divider:hover::before { background: var(--accent); }
+  nav[data-list-focus] ~ div [data-list-grip] { cursor: zoom-out; }
+  nav[data-list-focus] ~ div [data-review-list] {
+    width: calc(100% - clamp(390px, 32%, 550px));
+    min-width: 0; animation: none;
+  }
+  nav[data-list-focus] ~ div [data-review-media]:not(:has(.fixed.inset-0)) {
+    align-self: center; height: min(100%, clamp(330px, 23vw, 440px));
+  }
+
+  /* Place the monitor on the left and the existing bars on its right. */
+  nav[data-list-focus] ~ div .ff-work-split {
+    flex-direction: column; gap: 0;
+  }
+  nav[data-list-focus] ~ div .ff-work-split > :first-child {
+    flex: none; display: grid; align-items: center;
+    grid-template-columns: clamp(200px, 26dvh, 320px) minmax(0, 1fr);
+    grid-template-rows: repeat(5, auto);
+    column-gap: 12px; overflow: visible; padding: 4px 8px 4px 0;
+    background: var(--bg-secondary); border-radius: 8px;
+  }
+  nav[data-list-focus] ~ div .ff-work-split :is([data-workspace-slot], [data-workspace-picture], .ff-edit-player) {
+    display: contents;
+  }
+  nav[data-list-focus] ~ div .ff-work-split .ff-edit-player > [data-stage] {
+    grid-area: 1 / 1 / -1 / 2; height: auto !important; max-height: none !important;
+    aspect-ratio: 16 / 9; border-radius: 6px; overflow: hidden;
+  }
+  nav[data-list-focus] ~ div .ff-work-split [data-stage] video { position: absolute; inset: 0; }
+  nav[data-list-focus] ~ div .ff-work-split .ff-edit-player > :not([data-stage]),
+  nav[data-list-focus] ~ div .ff-work-split > :first-child > :last-child:not([data-workspace-slot],.ff-edit-player) {
+    grid-column: 2; min-width: 0;
+  }
+  nav[data-list-focus] ~ div .ff-work-split .ff-edit-controls { padding: 2px 0; }
+  nav[data-list-focus] ~ div .ff-work-split .ff-edit-controls > span.text-text-tertiary { display: none; }
+  nav[data-list-focus] ~ div .ff-cut-strip { margin-top: 2px; padding-block: 3px; }
+  nav[data-list-focus] ~ div .ff-work-split > .ff-list-divider { flex: 0 0 14px; cursor: zoom-out; }
+  nav[data-list-focus] ~ div .ff-list-divider::before { height: 3px; width: 44px; }
+  nav[data-list-focus] ~ div .ff-work-split > :last-child {
+    flex: 1 1 0% !important; min-height: 0; width: 100%;
+  }
+
+  /* Leave real cue waveforms and looping controls accessible. */
+  nav[data-list-focus] ~ div .ff-work-table .ff-monitor { min-height: 0; flex: none; margin-top: 4px; }
+  nav[data-list-focus] ~ div .ff-monitor [data-workspace-picture] > .ff-edit-player {
+    min-height: 0; grid-template-columns: clamp(190px, 25dvh, 310px) minmax(0, 1fr);
+    grid-template-rows: auto auto auto auto;
+    column-gap: 12px; padding-right: 10px;
+  }
+  nav[data-list-focus] ~ div .ff-monitor [data-workspace-picture] > .ff-edit-player:has(.ff-shot-nav) {
+    grid-template-rows: 30px auto auto auto auto;
+  }
+  nav[data-list-focus] ~ div .ff-monitor .ff-edit-player > [data-stage] {
+    height: auto !important; max-height: none !important; aspect-ratio: 16 / 9;
+  }
+  nav[data-list-focus] ~ div .ff-monitor .ff-range-info { padding-block: 2px !important; gap: 1px; }
+  nav[data-list-focus] ~ div .ff-monitor .ff-range-info > :last-child { display: none; }
+  nav[data-list-focus] ~ div .ff-monitor .ff-shot-nav { height: 30px; }
+  nav[data-list-focus] ~ div .ff-monitor .ff-edit-controls { padding-block: 2px; }
+  nav[data-list-focus] ~ div .ff-monitor .ff-edit-bar { margin-block: 3px; }
+  nav[data-list-focus] ~ div .ff-monitor .ff-edit-bar:not([data-waveform]) { height: 24px; }
+  nav[data-list-focus] ~ div .ff-work-scroll { min-height: 100px; }
+}
+
+/* Picture Changes — List Focus keeps both video nodes, their bars and all map gestures in place. */
+@media screen and (min-width: 860px) {
+  nav[data-list-focus="changes"] ~ div .ff-pair {
+    display: grid;
+    grid-template-columns: clamp(320px, 42dvh, 392px) minmax(0, 1fr);
+    grid-template-rows: auto 1fr auto;
+    column-gap: 10px;
+    align-items: center;
+  }
+  nav[data-list-focus="changes"] ~ div .ff-pair .ff-change-monitors:not([data-ff-focus]),
+  nav[data-list-focus="changes"] ~ div .ff-pair .ff-change-monitors:not([data-ff-focus]) > div {
+    display: contents;
+  }
+  nav[data-list-focus="changes"] ~ div .ff-change-monitors:not([data-ff-focus]) [data-twin] {
+    height: auto !important; max-height: none !important; aspect-ratio: 16 / 9;
+  }
+  nav[data-list-focus="changes"] ~ div .ff-pair .ff-change-monitors:not([data-ff-focus]) > div > :first-child {
+    grid-area: 1 / 1 / 3 / 2; gap: 6px; min-width: 0;
+  }
+  nav[data-list-focus="changes"] ~ div .ff-change-monitors:not([data-ff-focus]) [data-twin] ~ div:last-child {
+    padding: 4px 6px; gap: 4px; font-size: 11px;
+  }
+  nav[data-list-focus="changes"] ~ div .ff-pair .ff-change-monitors:not([data-ff-focus]) > div > :last-child {
+    grid-area: 1 / 2; gap: 4px; margin: 0; padding: 0; min-width: 0;
+  }
+  nav[data-list-focus="changes"] ~ div .ff-change-monitors:not([data-ff-focus]) > div > :last-child button {
+    padding-inline: 6px; white-space: nowrap;
+  }
+  nav[data-list-focus="changes"] ~ div .ff-pair:not([data-has-map]) .ff-change-monitors > div > :last-child {
+    grid-row: 1 / 3;
+  }
+  nav[data-list-focus="changes"] ~ div .ff-pair[data-has-map] > div:nth-child(2) {
+    grid-area: 2 / 2; min-width: 0; margin-top: 4px; padding: 4px 8px;
+  }
+  nav[data-list-focus="changes"] ~ div .ff-pair[data-has-map] > div:nth-child(2) > div:first-child {
+    column-gap: 7px; row-gap: 2px;
+  }
+  nav[data-list-focus="changes"] ~ div .ff-pair[data-has-map] > div:nth-child(2) > div:first-child > span.max-sm\:hidden {
+    display: none;
+  }
+  nav[data-list-focus="changes"] ~ div .ff-pair > [data-list-grip] { grid-column: 1 / -1; height: 14px; }
+  nav[data-list-focus="changes"] ~ div .ff-change-filters { gap: 4px; margin-block: 4px 6px; }
+  nav[data-list-focus="changes"] ~ div .ff-change-filters button { padding-inline: 8px; }
+  nav[data-list-focus="changes"] ~ div .ff-changes-list :is(td, th) { padding: 3px 6px; }
+  nav[data-list-focus="changes"] ~ div .ff-changes-list td {
+    height: 24px; line-height: 16px; vertical-align: middle;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  nav[data-list-focus="changes"] ~ div .ff-changes-list td > div {
+    display: inline; margin: 0; font-size: 11px; line-height: inherit;
+  }
+  nav[data-list-focus="changes"] ~ div .ff-changes-list td > div.truncate { font-size: 12px; }
+  nav[data-list-focus="changes"] ~ div .ff-changes-list td > div:not(:first-child)::before { content: ' · '; }
+  nav[data-list-focus="changes"] ~ div .ff-changes-list td > div > svg { display: inline; }
+}
+@media screen and (min-width: 1200px) {
+  nav[data-list-focus="changes"] ~ div .ff-tool-head:has(.ff-cut-comparison) > span.flex-1 { display: none; }
+  nav[data-list-focus="changes"] ~ div .ff-tool-head .ff-cut-comparison {
+    order: 1; flex: 1 1 670px; margin: 0 8px; gap: 6px;
+  }
+  nav[data-list-focus="changes"] ~ div .ff-tool-head .ff-tool-actions { order: 2; }
+}
+
+/* Workspace preview. Keep gestures above the scrubber's expanded hit target. */
+.ff-frame-ruler[data-fit] {
+  z-index: 5;
+  pointer-events: auto;
+  touch-action: manipulation;
+  cursor: zoom-in;
+}
+.ff-frame-ruler[data-fit] i { pointer-events: none; }
+.ff-reels {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  z-index: 2;
+  pointer-events: none;
+}
+.ff-reels span {
+  position: absolute;
+  inset-block: 0;
+  border-left: 1px dashed rgb(255 255 255 / 42%);
+  padding-left: 3px;
+  color: rgb(255 255 255 / 85%);
+  text-shadow: 0 1px 3px black;
+  font: 10px/12px ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.ff-zoom-track.ff-film-overview { height: 14px; }
+.ff-burnin [class~="bg-black/75"]:not(button:hover) { background-color: var(--ff-info-bg); }
+.ff-burnin button { max-width: 100%; }
+.ff-related[aria-expanded="true"] { color: var(--accent); background: var(--bg-hover); }
+.ff-context, .ff-entry-row { container-type: inline-size; }
+.ff-context { min-height: 34px; font-variant-numeric: tabular-nums; }
+.ff-context > .font-mono { white-space: nowrap; }
+.ff-change-filters > .ff-context { flex: 1 1 0%; min-width: 0; min-height: 0; }
+.ff-change-filters > .ff-context > span { flex-shrink: 0; }
+@container (max-width: 520px) {
+  .ff-related span { display: none; }
+}
+@container (max-width: 300px) {
+  .ff-context > [title="Reel timecode"] { display: none; }
+  .ff-change-filters .ff-context > span:last-child { display: none; }
+}
+nav[data-list-focus] [data-cycle-view], nav [data-cycle-view] { position: relative; }
+nav [data-cycle-view][data-pinned]::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  border-radius: 50%;
+  width: 4px;
+  height: 4px;
+  background: var(--accent);
+}
+
+/* The identifier remains plain text when there is no other cut. */
+.ff-cut-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: min(100%, clamp(11rem, 24vw, 25rem));
+  height: 28px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+button.ff-cut-label, button.ff-version-label {
+  height: 28px;
+  padding-inline: 8px;
+  background-color: var(--bg-tertiary);
+  border: 1px solid var(--border-primary);
+  border-radius: 6px;
+}
+button.ff-cut-label:is(:hover,[data-state=open]),button.ff-version-label:is(:hover,[data-state=open]) {
+  background-color: var(--bg-hover);
+}
+@media print {
+  .ff-cut-badge .ff-cut-label { max-width: none; padding: 0; color: black; background: transparent; border: 0; }
+}

@@ -1,4 +1,5 @@
 "use client";
+import { useWorkspacePref } from '@/hooks/use-workspace-pref';
 
 import { usePlayheadMemory } from '@/hooks/use-playhead-memory';
 import { playheadKey, rememberedSeconds, useRememberedSeconds } from '@/lib/playhead';
@@ -25,6 +26,10 @@ import { renderedMediaBox } from "@/lib/media-frame";
 import { api } from "@/lib/api";
 import { isInDialogOrMenu } from "@/lib/key-target";
 import { useReviewStore, type TimeFormat } from "@/stores/review-store";
+import { ShotInfo } from "./shot-info";
+import type { ReviewTools } from "./tools-menu";
+import { WorkspaceVideo } from "@/components/editorial/workspace-video";
+import { transferredUrl } from "@/lib/workspace-transfer";
 import { useVideoPlayer } from "@/hooks/use-video-player";
 import { useShuttle } from "@/hooks/use-shuttle";
 import { useMediaQuery, MEDIA_SM } from "@/hooks/use-media-query";
@@ -44,9 +49,11 @@ interface StreamUrlResponse {
 }
 
 interface VideoPlayerProps {
+  compactTransport?: boolean;
   assetId: string;
   comments?: Comment[];
   overlay?: React.ReactNode;
+  shotTools?: ReviewTools | null;
   className?: string;
   /** Pre-fetched stream URL (for share mode — skips authenticated API call) */
   initialStreamUrl?: string | null;
@@ -155,10 +162,19 @@ export function VideoFrameConstraint({
 
 const SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
 
+function revealPosterFrame(video: HTMLVideoElement | null) {
+  // A seek to the same time paints the real frame after the poster is removed.
+  if (video && video.readyState >= 1 && video.dataset.inherited === undefined) {
+    video.currentTime = video.currentTime;
+  }
+}
+
 export function VideoPlayer({
+  compactTransport = false,
   assetId,
   comments = [],
   overlay,
+  shotTools,
   className,
   initialStreamUrl,
   transportExtra,
@@ -191,16 +207,13 @@ export function VideoPlayer({
   // Audio meters (peak per channel + LUFS); mounted on first use only, since
   // tapping the audio reroutes it through Web Audio (see audio-meters.tsx).
   const [metersOn, setMetersOn] = useState(false);
+  const [timelineLevel, setTimelineLevel] = useWorkspacePref<number>('review:zoom', 0, 12);
   const [zoom, setZoom] = useState<Zoom>(1);
   const [zoomOrigin, setZoomOrigin] = useState("50% 50%");
   // This version's own frame rate (fork): the file's, exactly (24 and 23.976
   // are different rates), from the timecode answer or the file's details;
   // 24 only while neither has said. Frame steps and the shared playhead use it.
   const mediaFps = useMediaFps();
-  const saveStill = () => {
-    const video = videoRef.current;
-    if (video) void downloadStill(video, currentAsset?.name ?? "frame", mediaFps);
-  };
   // The media's own width/height ratio, used to size the stage on a portrait
   // phone. 16/9 until `loadedmetadata` lands, so nothing jumps in the common
   // case. See the stage below for why this is needed at all.
@@ -209,7 +222,7 @@ export function VideoPlayer({
   // Below `sm` the transport row runs out of width and the controls crowd, so
   // the secondary ones move behind an overflow menu and the primary ones get a
   // 44px touch target instead of 28px.
-  const compact = !useMediaQuery(MEDIA_SM);
+  const compact = !useMediaQuery(MEDIA_SM) || compactTransport;
   const [overflowOpen, setOverflowOpen] = useState(false);
   // The Quality row in the overflow menu swaps the menu's rows for the list of
   // rungs; the menu starts on its own rows each time it opens.
@@ -238,9 +251,7 @@ export function VideoPlayer({
     return () => document.removeEventListener("pointerdown", onDown);
   }, [overflowOpen]);
 
-  useEffect(() => {
-    if (!overflowOpen) setQualityListOpen(false);
-  }, [overflowOpen]);
+  if (!overflowOpen && qualityListOpen) setQualityListOpen(false);
 
   // Close time format dropdown on outside click
   useEffect(() => {
@@ -262,46 +273,7 @@ export function VideoPlayer({
 
   const displayTime = useDisplayTime();
 
-  // Load the stream URL — reset immediately on asset OR version change so the old
-  // video doesn't keep playing while the new URL is being fetched.
   const versionId = currentVersion?.id;
-  useEffect(() => {
-    // Guard against a superseded fetch: rapid version switching starts overlapping
-    // requests, and without this a slower earlier response could land last and leave
-    // the player on the wrong version's stream.
-    let ignore = false;
-    setStreamUrl(null);
-    if (initialStreamUrl) {
-      const resolved = initialStreamUrl.startsWith("/")
-        ? `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"}${initialStreamUrl}`
-        : initialStreamUrl;
-      setStreamUrl(resolved);
-      return;
-    }
-    // Pin the stream to the selected version — without version_id the API falls
-    // back to the latest version, so the switcher never actually changes the
-    // playing stream (#66).
-    const streamPath = versionId
-      ? `/assets/${assetId}/stream?version_id=${versionId}`
-      : `/assets/${assetId}/stream`;
-    api
-      .get<StreamUrlResponse>(streamPath)
-      .then((data) => {
-        if (ignore) return;
-        // HLS proxy returns relative paths — prepend API URL
-        const url = data.url.startsWith("/")
-          ? `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"}${data.url}`
-          : data.url;
-        setStreamUrl(url);
-      })
-      .catch(() => {
-        /* stream URL errors handled by player error state */
-      });
-    return () => {
-      ignore = true;
-    };
-  }, [assetId, initialStreamUrl, versionId]);
-
   // Where you are in the film, shared with the editorial tools (fork).
   const placeKey = rememberPlace ? playheadKey(assetId, currentVersion?.id) : null;
   const startAt = useCallback(() => (restorePlace ? rememberedSeconds(placeKey) : null), [restorePlace, placeKey]);
@@ -346,6 +318,60 @@ export function VideoPlayer({
     toggleMute,
     toggleFullscreen,
   } = player;
+  const saveStill = () => {
+    const video = videoRef.current;
+    if (video) void downloadStill(video, currentAsset?.name ?? "frame", mediaFps);
+  };
+
+  // Load the stream URL — reset immediately on asset OR version change so the old
+  // video doesn't keep playing while the new URL is being fetched.
+  const inheritedStream = React.useEffectEvent(() => {
+    const video = videoRef.current;
+    return video?.dataset.workspaceKey === assetId + '/' + versionId ? transferredUrl(video) : null;
+  });
+  useEffect(() => {
+    // Guard against a superseded fetch: rapid version switching starts overlapping
+    // requests, and without this a slower earlier response could land last and leave
+    // the player on the wrong version's stream.
+    let ignore = false;
+    const carried = inheritedStream();
+    if (carried) {
+      setStreamUrl(carried);
+      return;
+    }
+    setStreamUrl(null);
+    if (initialStreamUrl) {
+      const resolved = initialStreamUrl.startsWith("/")
+        ? `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"}${initialStreamUrl}`
+        : initialStreamUrl;
+      setStreamUrl(resolved);
+      return;
+    }
+    // Pin the stream to the selected version — without version_id the API falls
+    // back to the latest version, so the switcher never actually changes the
+    // playing stream (#66).
+    const streamPath = versionId
+      ? `/assets/${assetId}/stream?version_id=${versionId}`
+      : `/assets/${assetId}/stream`;
+    api
+      .get<StreamUrlResponse>(streamPath)
+      .then((data) => {
+        if (ignore) return;
+        // HLS proxy returns relative paths — prepend API URL
+        const url = data.url.startsWith("/")
+          ? `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"}${data.url}`
+          : data.url;
+        setStreamUrl(url);
+      })
+      .catch(() => {
+        /* stream URL errors handled by player error state */
+      });
+    return () => {
+      ignore = true;
+    };
+  }, [assetId, initialStreamUrl, versionId]);
+
+
   // While it loads: the place it's about to open on, not the head of the film.
   const place = useRememberedSeconds(restorePlace ? placeKey : null);
   const currentTime = duration > 0 || place === null ? playerTime : place;
@@ -370,11 +396,7 @@ export function VideoPlayer({
     };
   }, [showPoster]);
   useEffect(() => {
-    if (!posterTouched) return;
-    const video = videoRef.current;
-    // Without a seek the browser keeps the poster up even once the attribute
-    // is gone. HAVE_METADATA is enough for a seek.
-    if (video && video.readyState >= 1) video.currentTime = video.currentTime;
+    if (posterTouched) revealPosterFrame(videoRef.current);
   }, [posterTouched, videoRef]);
 
   // J/K/L shuttle. Its togglePlay and pause also stop reverse playback, so
@@ -441,11 +463,12 @@ export function VideoPlayer({
   const lastSyncRef = useRef(0);
   useEffect(() => {
     const now = Date.now();
-    if (now - lastSyncRef.current > 100) {
+    // A paused seek can be the final update. Never drop it inside the playback throttle.
+    if (videoRef.current?.paused || now - lastSyncRef.current > 100) {
       setPlayheadTime(currentTime);
       lastSyncRef.current = now;
     }
-  }, [currentTime, setPlayheadTime]);
+  }, [currentTime, setPlayheadTime, videoRef]);
 
   const handleFullscreen = useCallback(() => {
     if (containerRef.current) {
@@ -472,16 +495,24 @@ export function VideoPlayer({
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (
-        e.target instanceof HTMLInputElement ||
+        (e.target instanceof HTMLInputElement && !(e.target.hasAttribute('data-timeline-zoom') && ['+', '=', '-', '_', '0', ' '].includes(e.key))) ||
         e.target instanceof HTMLTextAreaElement ||
-        isDrawingMode
+        e.target instanceof HTMLSelectElement ||
+        (e.target instanceof HTMLElement && e.target.isContentEditable) ||
+        e.defaultPrevented || isDrawingMode
       ) {
         return;
       }
       // Keys pressed in an open menu or dialog are theirs: Right and Left open
       // and close a submenu, Space picks an item, letters jump to one.
+      if (e.target instanceof Element && e.target.closest('dialog,[role="dialog"],[role="menu"],[role="listbox"],[role="slider"]')) return;
       if (isInDialogOrMenu(e.target)) return;
 
+      if (!e.metaKey && !e.ctrlKey && !e.altKey && !e.isComposing && ['+', '=', '-', '_', '0'].includes(e.key)) {
+        e.preventDefault();
+        setTimelineLevel(value => e.key === '0' ? 0 : Math.min(12, Math.floor(Math.log2(Math.max(1, player.duration * mediaFps))), Math.max(0, value + ('+='.includes(e.key) ? 1 : -1))));
+        return;
+      }
       // Shuttle keys: each press of J or L is one step faster in that
       // direction, so a held key's auto-repeat is ignored, and so is a
       // browser or app shortcut such as Cmd+K or Ctrl+L.
@@ -489,8 +520,9 @@ export function VideoPlayer({
 
       switch (e.code) {
         case "Space":
+          if (e.metaKey || e.ctrlKey || e.altKey) return;
           e.preventDefault();
-          togglePlay();
+          if (!e.repeat) togglePlay();
           break;
         // Fork: Left / Right step a frame (as , and . do); with Shift, 5 s.
         // Up / Down move between the files in the folder (the page's).
@@ -543,7 +575,7 @@ export function VideoPlayer({
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [togglePlay, shuttleForward, shuttleReverse, setActiveAnnotation, seek, isDrawingMode, pause, toggleMute, handleFullscreen, mediaFps, player.duration, videoRef]);
+  }, [togglePlay, shuttleForward, shuttleReverse, setActiveAnnotation, seek, isDrawingMode, pause, toggleMute, handleFullscreen, mediaFps, player.duration, videoRef, setTimelineLevel]);
 
   const handleContainerClick = useCallback(() => {
     if (swallowStageClickRef.current) {
@@ -622,6 +654,7 @@ export function VideoPlayer({
           // only job is to stop a vertical source pushing the controls off.
           "max-md:portrait:max-h-[var(--ff-stage-max,70dvh)]",
         )}
+        data-review-stage=""
         style={{ "--stage-aspect": String(mediaAspect) } as React.CSSProperties}
         onClick={handleContainerClick}
         onMouseMove={zoom > 1 ? (e) => {
@@ -629,7 +662,12 @@ export function VideoPlayer({
           setZoomOrigin(`${((e.clientX - r.left) / r.width) * 100}% ${((e.clientY - r.top) / r.height) * 100}%`);
         } : undefined}
       >
-        <video
+        {rememberPlace && !shareToken ? (
+          <WorkspaceVideo videoRef={videoRef} mediaKey={versionId ? assetId + '/' + versionId : ''}
+            className={cn("absolute inset-0 w-full h-full object-contain", isDrawingMode && "pointer-events-none")}
+            style={zoom > 1 ? { transform: `scale(${zoom})`, transformOrigin: zoomOrigin } : undefined}
+            preload="metadata" poster={showPoster ? poster ?? undefined : undefined} />
+        ) : <video
           ref={videoRef}
           className={cn(
             "absolute inset-0 w-full h-full object-contain transition-transform duration-150",
@@ -639,7 +677,7 @@ export function VideoPlayer({
           playsInline
           preload="metadata"
           poster={showPoster ? poster : undefined}
-        />
+        />}
 
         {/* Framing guides sit on the picture's own box; hidden while zoomed,
             where they would no longer line up with the frame. */}
@@ -682,6 +720,11 @@ export function VideoPlayer({
           </div>
         )}
 
+        {shotTools && versionId && !shareToken && !isDrawingMode && !isFullscreen && (
+          <ShotInfo key={versionId} assetId={assetId} versionId={versionId} tools={shotTools}
+            seconds={currentTime} pause={pause} seek={seek} />
+        )}
+
         {/* Overlay slot (annotation canvas / overlay) — constrained to video frame */}
         {overlay && zoom === 1 && (
           <VideoFrameConstraint videoRef={videoRef}>
@@ -693,6 +736,9 @@ export function VideoPlayer({
       {/* Progress bar */}
       <div className="shrink-0 bg-bg-primary">
         <ProgressBar
+          timelineLevel={timelineLevel}
+          onTimelineLevel={setTimelineLevel}
+          timelineFps={mediaFps}
           currentTime={currentTime}
           duration={duration}
           buffered={buffered}
