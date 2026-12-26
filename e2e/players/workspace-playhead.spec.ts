@@ -67,7 +67,7 @@ test('full width tracker actions and scrollable lists on short and wide windows'
   await serveApi(page,w)
   await page.goto((process.env.WORKSPACE_PREFIX ?? '') + review('?version=v3'))
   const nav=page.getByRole('navigation',{name:'Tools for this cut'})
-  expect(await nav.locator('[data-tab]').evaluateAll(nodes => nodes.map(n => n.getAttribute('data-tab'))))
+  await expect.poll(()=>nav.locator('[data-tab]').evaluateAll(nodes => nodes.map(n => n.getAttribute('data-tab'))))
     .toEqual(['review','vfx','cue-sheet','changes','sync','transcript','continuity','adr','conform'])
   await expect(nav.locator('[data-tab]').first()).toHaveText('Review')
   const sizes=[[1440,900],[1280,800],[900,700],[1920,1080]]
@@ -251,9 +251,12 @@ test('one playing decoder from Review through Cut List and Changes and back', as
     v.playbackRate = 0.5
     v.dataset.original = 'true'
     await v.play()
+    // Establish the muted source after WebKit has started playback at 0.5x.
+    v.muted = true
     v.addEventListener('pause',()=>{v.dataset.halted='true'})
     v.addEventListener('emptied',()=>{v.dataset.halted='true'})
   })
+  await expect.poll(()=>page.locator(main).evaluate((v:HTMLVideoElement)=>v.muted && !v.paused && v.playbackRate === .5)).toBe(true)
   for (const [tool, target] of [
     ['sync','[data-workspace-slot] video[data-workspace-key]'],
     ['changes','[data-twin="current"] video'],
@@ -266,7 +269,42 @@ test('one playing decoder from Review through Cut List and Changes and back', as
     const t = await v.evaluate((v:HTMLVideoElement)=>v.currentTime)
     await expect.poll(()=>v.evaluate((v:HTMLVideoElement)=>v.currentTime)).toBeGreaterThan(t)
     await expect(v).not.toHaveAttribute('data-halted','true')
-    expect(await v.evaluate((v:HTMLVideoElement)=>v.muted)).toBe(true)
+    expect(await v.evaluate((v:HTMLVideoElement)=>v.muted), 'Mute on '+tool).toBe(true)
+  }
+})
+
+
+test('Gang joins an inherited player on repeated visits without restarting the lead', async ({page}) => {
+  test.setTimeout(90000)
+  await serveApi(page,makeWorld({linkedMap:true,changeRows:4}))
+  await page.goto((process.env.WORKSPACE_PREFIX ?? '') + review('?version=v3'))
+  const reviewVideo = page.locator('[data-review-media] video[data-workspace-key]')
+  await expect.poll(()=>reviewVideo.evaluate((v:HTMLVideoElement)=>v.readyState)).toBeGreaterThanOrEqual(2)
+  await reviewVideo.evaluate((v:HTMLVideoElement)=>{
+    v.muted=true
+    v.dataset.original='true'
+  })
+  for(let visit=0; visit<3; visit++) {
+    await reviewVideo.evaluate(async (v:HTMLVideoElement)=>{
+      v.currentTime=0.5
+      await v.play()
+    })
+    await expect.poll(()=>reviewVideo.evaluate((v:HTMLVideoElement)=>v.currentTime)).toBeGreaterThan(0.7)
+    await page.locator('button[data-tab="changes"]').click()
+    const lead=page.locator('[data-twin="current"] video')
+    await expect(lead).toHaveAttribute('data-original','true')
+    await expect.poll(()=>page.evaluate(()=>{
+      const old=document.querySelector<HTMLVideoElement>('[data-twin="previous"] video')
+      const live=document.querySelector<HTMLVideoElement>('[data-twin="current"] video')
+      return !!old && !!live && old.readyState>=2 && !old.paused && !live.paused &&
+        !old.seeking && !live.seeking && Math.abs(old.currentTime-live.currentTime)<0.1
+    }),{timeout:7000}).toBe(true)
+    await page.locator('[data-tab="review"]').click()
+    await expect(reviewVideo).toHaveAttribute('data-original','true')
+    await expect(page.locator('[data-twin] video')).toHaveCount(0)
+    await expect(page.locator('video[data-workspace-key]')).toHaveCount(1)
+    expect(await reviewVideo.evaluate((v:HTMLVideoElement)=>!v.paused && v.muted)).toBe(true)
+    await reviewVideo.evaluate((v:HTMLVideoElement)=>v.pause())
   }
 })
 
@@ -612,7 +650,7 @@ test('tracker zoom shortcuts, gap navigation and sync controls', async ({page}) 
   await serveApi(page, makeWorld())
   await page.goto((process.env.WORKSPACE_PREFIX ?? '') + review('?version=v3'))
   const reviewTrack = page.locator('[data-review-timeline]')
-  await page.waitForFunction(() => (document.querySelector<HTMLVideoElement>('[data-review-media] video')?.duration ?? 0) > 1)
+  await page.waitForFunction(() => (document.querySelector<HTMLVideoElement>('[data-review-media] video')?.readyState ?? 0) >= 2)
   await page.keyboard.press('=')
   await expect(reviewTrack).toHaveAttribute('data-review-timeline','2')
   await page.keyboard.press('0')
@@ -657,7 +695,8 @@ test('tracker zoom shortcuts, gap navigation and sync controls', async ({page}) 
     await previous.click()
     if (kind === 'shot') {
       const mini = page.locator('[data-inline-shot]')
-      await expect(page.locator('.ff-shot-nav')).toContainText('NL104_020_020')
+      // Shot 030 starts inside 020. Previous follows the latest In, as for cues.
+      await expect(page.locator('.ff-shot-nav')).toContainText('NL104_020_030')
       expect(await previous.boundingBox()).toEqual(before)
       await page.keyboard.press('=')
       await expect(mini.locator('[data-shot-zoom]')).toHaveAttribute('data-shot-zoom','2')

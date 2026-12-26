@@ -456,11 +456,12 @@ export function VideoPlayer({
   const lastSyncRef = useRef(0);
   useEffect(() => {
     const now = Date.now();
-    if (now - lastSyncRef.current > 100) {
+    // A paused seek can be the final update. Never drop it inside the playback throttle.
+    if (videoRef.current?.paused || now - lastSyncRef.current > 100) {
       setPlayheadTime(currentTime);
       lastSyncRef.current = now;
     }
-  }, [currentTime, setPlayheadTime]);
+  }, [currentTime, setPlayheadTime, videoRef]);
 
   const handleFullscreen = useCallback(() => {
     if (containerRef.current) {

@@ -158,7 +158,7 @@ const Pane = React.forwardRef<
       }
     }, [videoRef, side.remember, side.versionId, side.src])
     usePlayheadMemory(videoRef, placeKey, side.pictureFps || side.fps || 24, src)
-    const muteReady = React.useRef(false)
+    const lastMute = React.useRef<boolean | undefined>(undefined)
     const [now, setNow] = React.useState(0)
     const [dur, setDur] = React.useState(0)
     const [hover, setHover] = React.useState<{ t: number; pct: number } | null>(null)
@@ -288,8 +288,13 @@ const Pane = React.forwardRef<
     const recAt = (t: number) => recordFrame(side, t)
     React.useEffect(() => {
       const v = videoRef.current
-      if (v && !(v.dataset.inherited !== undefined && v.muted && !muted && !muteReady.current)) v.muted = muted
-      muteReady.current = true
+      if (!v) return
+      // The later cut inherits its own audio. Only an explicit change of
+      // sound controls can override it, never a late stream URL.
+      if (v.dataset.inherited === undefined || lastMute.current !== undefined && lastMute.current !== muted) {
+        if (v.muted !== muted) v.muted = muted
+      }
+      lastMute.current = muted
     }, [videoRef, muted, src])
     // The frame it's in: parked at its middle, rounding read the next one.
     const rec = recAt(now)
@@ -488,8 +493,9 @@ export const TwinPlayer = React.forwardRef<
     // The workspace has already attached the playing later cut. setLinks
     // and setGang above run first. Only the transport starts its partner.
     const current = b.current?.video()
-    if (current?.dataset.inherited !== undefined && !current.paused) {
-      transport.adopt('new')
+    if (current?.dataset.inherited !== undefined) {
+      setMuteB(current.muted)
+      if (!current.paused) transport.adopt('new')
     }
     return transport.close
   }, [transport])
