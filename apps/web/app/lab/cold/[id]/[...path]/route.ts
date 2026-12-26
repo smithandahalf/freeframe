@@ -37,7 +37,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   }
   const name = path.join('/')
   if (name === 'count') return Response.json({ ...s, pieces: s.pieces.size }, { headers: { 'Cache-Control': 'no-store' } })
-  if (!/^h(old|new)24\/(cut\.m3u8|init\.mp4|seg_\d+\.m4s)$/.test(name)) notFound()
+  if (!/^[hq](old|new)24\/(cut\.m3u8|init\.mp4|seg_\d+\.m4s)$/.test(name)) notFound()
   const file = await readFile(join(process.cwd(), 'public', 'lab', 'cuts', ...path)).catch(() => null)
   if (!file) notFound()
   if (name.endsWith('.m3u8')) {
@@ -45,7 +45,8 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     const body = file.toString().replace(/(seg_\d+\.m4s|init\.mp4)/g, `$1?by=${by}`)
     return new Response(body, { headers: { 'Content-Type': 'application/vnd.apple.mpegurl', 'Cache-Control': 'no-cache' } })
   }
-  const body = name.endsWith('.m4s') ? padded(file) : file
+  // `light-…`: as they are, for a hundred visits.
+  const body = name.endsWith('.m4s') && !id.startsWith('light-') ? padded(file) : file
   s.asked++
   s.bytes += body.length
   const first = s.pieces.get(name)

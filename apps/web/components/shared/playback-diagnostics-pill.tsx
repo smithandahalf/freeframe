@@ -112,6 +112,7 @@ function Pill() {
       </button>
       <Link href="/lab/shots" className="hover:underline">Shots</Link>
       <Link href="/lab/twin" className="hover:underline">Two players</Link>
+      <Link href="/lab/memory" className="hover:underline">Memory</Link>
       <button type="button" className="hover:underline" onClick={clearPlaybackDiagnostics}>
         Clear
       </button>

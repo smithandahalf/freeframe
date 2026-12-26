@@ -21,7 +21,7 @@
 import * as React from 'react'
 import { notFound } from 'next/navigation'
 import Hls from 'hls.js'
-import { NO_MAP, TwinPlayer, type TwinHandle, type TwinSide } from '@/components/editorial/twin-player'
+import { NO_MAP, TwinPlayer, type Keep, type TwinHandle, type TwinSide } from '@/components/editorial/twin-player'
 import { withBasePath } from '@/lib/base-path'
 import { makeLinks, match, type Link } from '@/lib/twin-links'
 import { coverage, linksFor, said, type Seen as Shown, type Shot } from '@/lib/twin-coverage'
@@ -93,6 +93,7 @@ function Lab() {
   const [clip, setClip] = React.useState<Clip>('first')
   const [there, setThere] = React.useState(true)
   const [spares, setSpares] = React.useState(3)
+  const [keep, setKeep] = React.useState<Keep>('none')
   /** Addresses never seen before, for a cold cache (lab/cold). */
   const [cold, setCold] = React.useState('')
   const [script, setScript] = React.useState(SCRIPTS.starts)
@@ -858,6 +859,7 @@ function Lab() {
         <button type="button" className={button} onClick={() => setQueue(['ways 24 hd 0'])}>Ways</button>
         <button type="button" className={button} onClick={() => setClip((c) => (c === 'quick' ? 'first' : 'quick'))}>Cuts: {clip}</button>
         <button type="button" className={button} onClick={() => setSpares((n) => (n + 1) % 5)}>Further players: {spares}</button>
+        <button type="button" className={button} onClick={() => setKeep((k) => (k === 'none' ? 'spares' : k === 'spares' ? 'earlier' : 'none'))}>Kept: {keep}</button>
         <button type="button" className={button} onClick={() => void ganged(true)}>Gang test, by speed</button>
         {Object.entries(SCRIPTS).map(([name, text]) => (
           <button key={name} type="button" className={button} onClick={() => void drive(name, text)}>{name}</button>
@@ -876,7 +878,7 @@ function Lab() {
       </form>
       <p className="mt-2 font-mono text-xs text-white">{state}</p>
       <div className="mt-3 w-[900px]">
-        {there && <TwinPlayer key={`${rate} ${clip} ${spares}`} ref={twin} from={sides.old} to={sides.new} gang={gang ? NO_MAP : null} links={gang ? CLIPS[clip].links : undefined} spares={spares} stageHeight={90} />}
+        {there && <TwinPlayer key={`${rate} ${clip} ${spares} ${keep}`} ref={twin} from={sides.old} to={sides.new} gang={gang ? NO_MAP : null} links={gang ? CLIPS[clip].links : undefined} spares={spares} keep={keep} carried={keep === 'earlier'} stageHeight={90} />}
       </div>
       <div className="mt-3 max-w-[1500px] whitespace-pre-wrap break-words font-mono text-[12px] leading-5 text-white">{log.join('\n')}</div>
     </main>

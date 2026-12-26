@@ -18,6 +18,7 @@ import { playheadKey, rememberedSeconds } from '@/lib/playhead'
 import { streamPath, useAssetStream, useStreamRecovery } from '@/hooks/use-asset-stream'
 import { useVideoPlayer } from '@/hooks/use-video-player'
 import { SpareVideo } from '@/components/editorial/spare-video'
+import { KEPT, KeptPicture, KeptSpare } from '@/components/editorial/kept-video'
 import { keepFrom } from '@/lib/film-loader'
 import { FilmPieces } from '@/lib/film-pieces'
 import { HoverFrame } from '@/components/editorial/hover-frame'
@@ -36,6 +37,11 @@ export const NO_MAP: Sync = []
  *  Safari's engine, the Mac app's: in Chrome the one player holds for a tenth
  *  of a second at an edit, and more of them gain little. */
 const SPARES = 3
+
+/** Players kept from one visit to the next (lib/video-pool): none, the
+ *  further ones, or those and the earlier cut's own. Being tried: none unless
+ *  asked. The later cut's isn't this one's to keep: the workspace carries it. */
+export type Keep = 'none' | 'spares' | 'earlier'
 
 export interface TwinSide {
   assetId: string
@@ -121,9 +127,12 @@ const Pane = React.forwardRef<
     /** Further players of this cut, to take turns (lib/twin-relay). */
     spares?: number
     onSpare?: () => void
+    /** Its own player, and its further ones, from lib/video-pool. */
+    own?: keyof typeof KEPT | null
+    keptSpares?: boolean
   }
 >(
-  function Pane({ side, muted, onToggleMute, onClick, range, marks, showInfo, onRec, onBar, note, selected = null, stageHeight, spares = 0, onSpare }, ref) {
+  function Pane({ side, muted, onToggleMute, onClick, range, marks, showInfo, onRec, onBar, note, selected = null, stageHeight, spares = 0, onSpare, own: from = null, keptSpares = false }, ref) {
     const own = useAssetStream(side.src === undefined ? streamPath(side.assetId, side.versionId) : null)
     const src = side.src !== undefined ? side.src : own.url
     // The universal playhead (fork): this cut's own place, or where the
@@ -131,7 +140,7 @@ const Pane = React.forwardRef<
     const placeKey = side.remember && side.src === undefined ? playheadKey(side.assetId, side.versionId) : null
     const sideStart = side.startAt ?? null
     const startAt = React.useCallback(() => sideStart ?? (placeKey ? rememberedSeconds(placeKey) : null), [sideStart, placeKey])
-    const { videoRef, hlsRef, error, currentQuality } = useVideoPlayer(src, { detached: true, startAt })
+    const { videoRef, hlsRef, error, currentQuality } = useVideoPlayer(src, { detached: true, startAt, stream: from ? KEPT[from] : undefined })
     // What its players have fetched of the film, for one another.
     const [pieces] = React.useState(() => new FilmPieces())
     React.useEffect(() => {
@@ -298,6 +307,7 @@ const Pane = React.forwardRef<
     }, [all, onTop, muted, src])
     // The frame it's in: parked at its middle, rounding read the next one.
     const rec = recAt(now)
+    const Spare = keptSpares ? KeptSpare : SpareVideo
     return (
       <div className={cn('min-w-0 flex-1 overflow-hidden rounded-xl border bg-black', (selected ?? !muted) ? 'border-accent ring-1 ring-accent/50' : 'border-border')} data-selected={selected ?? undefined}>
         <div
@@ -305,9 +315,13 @@ const Pane = React.forwardRef<
           className="relative isolate mx-auto aspect-video max-h-[34vh] w-full bg-black"
           style={stageHeight ? { maxHeight: stageHeight, height: stageHeight } : undefined}
         >
-          <video ref={videoRef} playsInline onClick={onClick} className="h-full w-full cursor-pointer object-contain" />
+          {from ? (
+            <KeptPicture kind={from} videoRef={videoRef} onClick={onClick} className="h-full w-full cursor-pointer object-contain" />
+          ) : (
+            <video ref={videoRef} playsInline onClick={onClick} className="h-full w-full cursor-pointer object-contain" />
+          )}
           {src && Array.from({ length: spares }, (_, i) => (
-            <SpareVideo
+            <Spare
               key={`${src}-${i}`}
               ref={(v) => {
                 spare.current[i] = v
@@ -436,8 +450,12 @@ export const TwinPlayer = React.forwardRef<
     stageHeight?: number | null
     /** Further players for the cut that follows (lib/twin-relay). */
     spares?: number
+    keep?: Keep
+    /** For measurements: the later cut's player kept too, standing in for the
+     *  workspace's own carrying of it (#405). */
+    carried?: boolean
   }
->(function TwinPlayer({ from: fromCut, to: toCut, preroll = 2, marks, onRecs, gang = NO_MAP, links, onShot, stageHeight, spares: asked }, ref) {
+>(function TwinPlayer({ from: fromCut, to: toCut, preroll = 2, marks, onRecs, gang = NO_MAP, links, onShot, stageHeight, spares: asked, keep = 'none', carried = false }, ref) {
   const spares = asked ?? (isWebKitOnly() ? SPARES : 0)
   // Each side at its picture's exact rate (fork): a 23.976 cut's AAF says
   // "24", and counting its frames at 24 would drift 3.6 s an hour.
@@ -739,8 +757,8 @@ export const TwinPlayer = React.forwardRef<
   return (
     <div className="rounded-xl border border-border bg-bg-secondary p-2">
       <div className="flex flex-col gap-2 md:flex-row">
-        <Pane ref={a} side={from} muted={muteA} onToggleMute={() => hear('a')} onClick={press('old')} note={ab ? null : NOTE[moving.shows.old]} selected={ganged ? null : moving.active === 'old'} range={ranges.old} marks={marks?.old ?? []} showInfo={showInfo} onRec={onRecs && ((r) => onRecs('old', r))} onBar={bar('old')} stageHeight={stageHeight} spares={spared === 'old' ? spares : 0} onSpare={transport.look} />
-        <Pane ref={b} side={to} muted={muteB} onToggleMute={() => hear('b')} onClick={press('new')} note={ab ? null : NOTE[moving.shows.new]} selected={ganged ? null : moving.active === 'new'} range={ranges.new} marks={marks?.new ?? []} showInfo={showInfo} onRec={onRecs && ((r) => onRecs('new', r))} onBar={bar('new')} stageHeight={stageHeight} spares={spared === 'new' ? spares : 0} onSpare={transport.look} />
+        <Pane ref={a} side={from} muted={muteA} onToggleMute={() => hear('a')} onClick={press('old')} note={ab ? null : NOTE[moving.shows.old]} selected={ganged ? null : moving.active === 'old'} range={ranges.old} marks={marks?.old ?? []} showInfo={showInfo} onRec={onRecs && ((r) => onRecs('old', r))} onBar={bar('old')} stageHeight={stageHeight} spares={spared === 'old' ? spares : 0} onSpare={transport.look} own={keep === 'earlier' ? 'earlier' : null} keptSpares={keep !== 'none'} />
+        <Pane ref={b} side={to} muted={muteB} onToggleMute={() => hear('b')} onClick={press('new')} note={ab ? null : NOTE[moving.shows.new]} selected={ganged ? null : moving.active === 'new'} range={ranges.new} marks={marks?.new ?? []} showInfo={showInfo} onRec={onRecs && ((r) => onRecs('new', r))} onBar={bar('new')} stageHeight={stageHeight} spares={spared === 'new' ? spares : 0} onSpare={transport.look} own={carried ? 'carried' : null} keptSpares={keep !== 'none'} />
       </div>
       <div className="mt-2 flex items-center gap-2 px-1 text-xs text-text-tertiary">
         <button
