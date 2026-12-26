@@ -1,5 +1,8 @@
 'use client'
 
+import { screenCast } from '@/lib/character-lab'
+import { useLab } from '@/lib/character-session'
+
 /**
  * The continuity sheet (fork): one row per scene of the cut, as an editable
  * spreadsheet. Claude proposes the rows from the cut's AAF (its shots and
@@ -124,6 +127,7 @@ export function ContinuitySheet({
   })
   const mismatch = !!requestedVersion && !!response && response.version_id !== requestedVersion
   const sheet = mismatch ? undefined : response
+  const lab = useLab(projectId, assetId, sheet?.version_id ?? null)
   useCollab({ kind: 'continuity', projectId, assetId, enabled: true, onChanged: () => void mutate() })
   // What's on screen while it's being typed and saved; the server's otherwise.
   const [draft, setDraft] = React.useState<SheetRow[] | null>(null)
@@ -628,7 +632,13 @@ export function ContinuitySheet({
                           <td key="dn" className="px-1 py-2"><Choice value={r.dn} options={DN} by={r.by.dn} edit={canEdit} onSave={(v) => setCell(r.id, 'dn', v)} /></td>
                         ),
                         characters: (
-                          <td key="characters" className="px-1 py-2"><People value={r.characters} cast={castAll} by={r.by.characters} edit={canEdit} onSave={(v) => setCell(r.id, 'characters', v)} /></td>
+                          <td key="characters" className="px-1 py-2"><People value={r.characters} cast={castAll} by={r.by.characters} edit={canEdit} onSave={(v) => setCell(r.id, 'characters', v)} />
+                            {lab && canEdit && screenCast(lab, r.start, r.end).filter(name => !r.characters.includes(name)).map(name => (
+                              <div key={name} className="mt-1 text-xs text-text-secondary" title="Possible appearance from the local report. Check the picture before editing.">
+                                On screen? {name}
+                              </div>
+                            ))}
+                          </td>
                         ),
                         description: (
                           <td key="description" className="px-1 py-2"><Cell value={r.description} by={r.by.description} edit={canEdit} onSave={(v) => setCell(r.id, 'description', v)} multiline placeholder={working ? 'Claude is writing…' : ''} /></td>
