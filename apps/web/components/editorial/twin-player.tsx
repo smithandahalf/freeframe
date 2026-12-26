@@ -18,6 +18,8 @@ import { playheadKey, rememberedSeconds } from '@/lib/playhead'
 import { streamPath, useAssetStream, useStreamRecovery } from '@/hooks/use-asset-stream'
 import { useVideoPlayer } from '@/hooks/use-video-player'
 import { SpareVideo } from '@/components/editorial/spare-video'
+import { keepFrom } from '@/lib/film-loader'
+import { FilmPieces } from '@/lib/film-pieces'
 import { HoverFrame } from '@/components/editorial/hover-frame'
 import { cn } from '@/lib/utils'
 import { useClipInfo } from '@/lib/clip-info'
@@ -130,26 +132,12 @@ const Pane = React.forwardRef<
     const sideStart = side.startAt ?? null
     const startAt = React.useCallback(() => sideStart ?? (placeKey ? rememberedSeconds(placeKey) : null), [sideStart, placeKey])
     const { videoRef, hlsRef, error, currentQuality } = useVideoPlayer(src, { detached: true, startAt })
-    // Where this pane's own player has a segment, whoever signed the address.
-    const addresses = React.useRef(new WeakMap<object, Map<string, string>>())
-    const same = React.useCallback(
-      (url: string) => {
-        const path = url.split('?')[0]
-        for (const { details } of hlsRef.current?.levels ?? []) {
-          if (!details) continue
-          let at = addresses.current.get(details)
-          if (!at) {
-            at = new Map()
-            for (const f of details.fragments) for (const u of [f.url, f.initSegment?.url]) if (u) at.set(u.split('?')[0], u)
-            addresses.current.set(details, at)
-          }
-          const u = at.get(path)
-          if (u) return u
-        }
-        return null
-      },
-      [hlsRef],
-    )
+    // What its players have fetched of the film, for one another.
+    const [pieces] = React.useState(() => new FilmPieces())
+    React.useEffect(() => {
+      if (spares) keepFrom(hlsRef.current, pieces)
+    })
+    React.useEffect(() => () => pieces.clear(), [src, pieces])
     const spare = React.useRef<(HTMLVideoElement | null)[]>([])
     const shown = React.useRef(0)
     const quiet = React.useRef(muted)
@@ -328,7 +316,7 @@ const Pane = React.forwardRef<
               level={currentQuality}
               // (The first keeps its sound: it starts with the leader, on the beat.)
               silent={i > 0}
-              same={same}
+              pieces={pieces}
               onReady={() => onSpare?.()}
               onClick={onClick}
             />
