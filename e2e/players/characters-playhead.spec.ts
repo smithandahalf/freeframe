@@ -44,7 +44,8 @@ test('Character directory, line audition, encrypted Studio review and protected 
   await page.getByTitle('Play just this line').first().click()
   await expect(video).toHaveAttribute('data-audition','yes')
   await expect.poll(()=>video.evaluate((v:HTMLVideoElement)=>v.paused&&Math.abs(v.currentTime-2.1)<.08)).toBeTruthy()
-  await button('Studio').click()
+  await button('Advanced').click()
+  await page.getByRole('menuitem',{name:'Match saved references'}).click()
   const rows=lines.map((s,i)=>({...s,i,locked:false,level:'high',name:s.speaker,possible:null,
     support:['voice','transcript'],conflicts:[],flags:[],presence:['INGRID'],motion:[],
     voice:s.speaker,script:null,voiceMatch:{score:.86,gap:.22,references:3},
@@ -94,7 +95,8 @@ test('label a silent listener locally and correct one dialogue assignment',async
     seconds:10,voiceEnabled:false,voices:[],faces:[{group:0,at:.6},{group:0,at:.9}]}
   const key=randomBytes(32),iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',key,iv)
   const buffer=Buffer.concat([iv,cipher.update(JSON.stringify(packet)),cipher.final(),cipher.getAuthTag()])
-  await page.getByText('Use a local file instead').click()
+  await button('Advanced').click()
+  await page.getByRole('menuitem',{name:'Manual scan and import'}).click()
   await page.getByLabel('Encrypted character report').setInputFiles({name:'fixture.ffcast',mimeType:'application/octet-stream',buffer})
   await page.getByLabel('Report unlock code').fill(key.toString('base64'))
   await button('Open report').click()

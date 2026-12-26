@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { SWRConfig } from 'swr'
 import { afterEach, expect, it, vi } from 'vitest'
 import { CharacterLab } from '../character-lab'
@@ -8,7 +9,8 @@ vi.mock('@/lib/studio-pairing',()=>({studioPairing:storage}))
 vi.mock('@/lib/character-scan',()=>({analyze,pair}))
 vi.mock('@/lib/api',()=>({api:{get:async()=>({rows:[]})}}))
 vi.mock('@/lib/vfx',()=>({usePictureRate:()=>24,useSourceBase:()=>null}))
-vi.mock('@/lib/character-session',()=>({useLab:()=>null}))
+const session=vi.hoisted(()=>({value:null as unknown}))
+vi.mock('@/lib/character-session',()=>({useLab:()=>session.value,replaceLab:(value:unknown)=>{session.value=value}}))
 vi.mock('../character-directory',()=>({CharacterDirectory:()=>null}))
 vi.mock('@/stores/auth-store',()=>({useAuthStore:Object.assign(()=> 'editor',{getState:()=>({user:{id:'editor'}})})}))
 vi.mock('@/stores/review-store',()=>({useReviewStore:()=>-1}))
@@ -16,11 +18,11 @@ vi.mock('@/stores/review-store',()=>({useReviewStore:()=>-1}))
 function open(){
   vi.stubEnv('NEXT_PUBLIC_BASE_PATH','/workspace-preview')
   return render(<SWRConfig value={{provider:()=>new Map()}}>
-    <CharacterLab project="project" asset="film" version="cut" revision="1" segments={[]}
+    <CharacterLab project="project" asset="film" version="cut" revision="1" segments={[{start:0,end:1,text:'Good morning.',speaker:'Guide'}]}
       close={vi.fn()} approve={vi.fn()} audition={vi.fn()} canSave={false} />
   </SWRConfig>)
 }
-afterEach(()=>{vi.resetAllMocks();vi.unstubAllEnvs()})
+afterEach(()=>{session.value=null;vi.resetAllMocks();vi.unstubAllEnvs()})
 
 it('remembers a claimed pairing across remounts, and disconnect deletes it',async()=>{
   const connection={key:{extractable:false},channel:'test'}
@@ -50,4 +52,46 @@ it('does not save an unclaimed code',async()=>{
   fireEvent.click(await screen.findByText('Analyze this cut'))
   expect(await screen.findByRole('alert')).toHaveTextContent('No worker')
   expect(storage.mock.calls).toEqual([['editor']])
+})
+
+
+it('keeps four primary tabs and puts both manual workflows under Advanced',async()=>{
+  const user=userEvent.setup({pointerEventsCheck:0})
+  open()
+  await screen.findByText('Analyze this cut')
+  expect(screen.getAllByRole('button').filter(b=>b.hasAttribute('aria-pressed')).map(b=>b.textContent))
+    .toEqual(['Characters','Groups','Dialogue','Screenplay'])
+  expect(screen.queryByText('Studio')).toBeNull()
+  expect(screen.queryByLabelText('Encrypted character report')).toBeNull()
+  await user.click(screen.getByText('Groups'))
+  expect(screen.queryByText('Analyze this cut')).toBeNull()
+  await user.click(screen.getByText('Advanced'))
+  await user.click(await screen.findByRole('menuitem',{name:'Manual scan and import'}))
+  expect(screen.getByLabelText('Encrypted character report')).toBeInTheDocument()
+  await user.click(screen.getByText('← Back to Groups'))
+  expect(screen.getByText('Groups')).toHaveAttribute('aria-pressed','true')
+  await user.click(screen.getByText('Advanced'))
+  await user.click(await screen.findByRole('menuitem',{name:'Match saved references'}))
+  expect(screen.getByLabelText('Studio report')).toBeInTheDocument()
+  expect(screen.getByText('Download dialogue and names')).toBeVisible()
+})
+
+it('allows line review before running analysis',async()=>{
+  open()
+  await screen.findByText('Analyze this cut')
+  fireEvent.click(screen.getByText('Dialogue'))
+  expect(screen.getByText('Good morning.')).toBeVisible()
+  fireEvent.click(screen.getByLabelText('Edit line 1'))
+  expect(screen.getByLabelText('Speaker')).toHaveValue('Guide')
+  expect(analyze).not.toHaveBeenCalled()
+})
+
+it('takes a completed scan directly to its groups',async()=>{
+  storage.mockResolvedValueOnce({key:{extractable:false},channel:'test'})
+  analyze.mockImplementation(async job=>({job,faces:[{at:0.1,group:0}],voices:[],voiceEnabled:false}))
+  open()
+  fireEvent.click(await screen.findByText('Analyze this cut'))
+  expect(await screen.findByLabelText('Name Face 01')).toBeVisible()
+  expect(screen.getByText('Groups')).toHaveAttribute('aria-pressed','true')
+  expect(screen.queryByText('Analyze this cut')).toBeNull()
 })

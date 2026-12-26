@@ -1,6 +1,6 @@
 # Analyze the cut open in Review
 
-This preview works with the offline Character Lab scanner from #430. It discovers anonymous face groups and, with the optional local model, voice groups. Matching against enrolled characters still uses the separate Studio tab.
+This preview works with the offline Character Lab scanner from #430. It discovers anonymous face groups and, with the optional local model, voice groups. Choose **Advanced → Match saved references** to review matches against previously identified characters.
 
 ## Set up the Mac
 
@@ -24,4 +24,4 @@ The single preview container holds encrypted requests and results in memory. Res
 
 The helper only needs outbound HTTPS. It runs the existing offline scanner with cut identifiers and line boundaries. No FreeFrame login token, dialogue or speaker names are sent to the Mac. The report and unlock key travel together inside an encrypted response bound to this request. Review checks the cut and transcript again before displaying groups.
 
-For offline transfers, use **Groups → Use a local file instead**.
+For offline transfers, use **Advanced → Manual scan and import**.

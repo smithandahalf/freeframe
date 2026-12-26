@@ -75,7 +75,7 @@ export function StudioReview({project,asset,version,revision,segments,tc,auditio
   }
   return <section className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-1 py-2">
     <div className="flex flex-wrap items-center gap-2">
-      <strong className="text-sm text-text-primary">Studio suggestions</strong>
+      <strong className="text-sm text-text-primary">Match saved references</strong>
       {batch&&<button disabled={busy} className={btn+' ml-auto'} onClick={()=>{setBatch(null);change(0)}}>Forget</button>}
     </div>
     {!canSave&&<p>Read only · This server does not support protected speaker saves.</p>}

@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Workspace preview: Character Lab groups manual scans, imports and reference matching under Advanced. Dialogue supports editing before analysis.
 - Workspace preview: Character Lab remembers a paired Mac Studio across reloads and uses the default signed media endpoint for Studio downloads even when Review uses a private NAS address.
 - Workspace preview: Screenplay editors can fix dialogue and speakers, correct or clear scene descriptions, and move or remove a Continuity break without deleting dialogue.
 - Workspace preview: Smart Cleanup opens over the transcript and confirms saves on one line. Editorial tools return directly to Review within the preview.

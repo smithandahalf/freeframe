@@ -4,7 +4,9 @@ import { useSceneIdentity } from '@/hooks/use-scene-identity'
 import { SceneEvidence } from '@/components/editorial/scene-evidence'
 import * as React from 'react'
 import { CharacterDirectory } from './character-directory'
-import { Pencil } from 'lucide-react'
+import * as Menu from '@radix-ui/react-dropdown-menu'
+import { menuContentClass, menuItemClass } from '@/components/shared/item-menu'
+import { ChevronDown, Pencil } from 'lucide-react'
 import { ScreenplayEdit, type Correction } from './screenplay-edit'
 import { LiveWords, ReadingTimer } from './live-screenplay'
 import { StudioReview } from './studio-review'
@@ -42,7 +44,9 @@ function groupTitle(id:string){
 }
 
 export function CharacterLab({initialView="Characters",project,asset,version,segments,close,approve,audition,revision,canSave}:Props){
-  const [mode,setMode]=React.useState<'Characters'|'Studio'|'Groups'|'Dialogue'|'Screenplay'>(initialView)
+  const [mode,setMode]=React.useState<'Characters'|'Groups'|'Dialogue'|'Screenplay'>(initialView)
+  const [advanced,setAdvanced]=React.useState<'references'|'manual'|null>(null)
+  const dialogueFile=React.useRef<HTMLInputElement>(null)
   const [error,setError]=React.useState('')
   const [message,setMessage]=React.useState('')
   const [busy,setBusy]=React.useState(false)
@@ -66,10 +70,10 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
   const fps=usePictureRate(asset,version,null)
   const tc=(t:number)=>formatTimecode(t,fps)
   const active=useReviewStore(s=>segmentAt(segments,s.playheadTime))
-  const {data:sheet,isLoading:loadingSheet}=useSWR<SceneSheet>((mode==='Screenplay'||mode==='Characters'||mode==='Studio')?'/assets/'+asset+'/continuity/sheet':null,
+  const {data:sheet,isLoading:loadingSheet}=useSWR<SceneSheet>((mode==='Screenplay'||mode==='Characters'||advanced==='references')?'/assets/'+asset+'/continuity/sheet':null,
     (k:string)=>api.get<SceneSheet>(k),{revalidateOnFocus:false})
   const hasSheet = sheet?.version_id === version && (sheet.rows.length > 0 || !!sheet.proposed_at)
-  const useMap = !loadingSheet && !hasSheet && (mode === 'Screenplay' || mode === 'Characters' || mode === 'Studio')
+  const useMap = !loadingSheet && !hasSheet && (mode === 'Screenplay' || mode === 'Characters' || advanced === 'references')
   const {data:map}=useSWR<MapState>(useMap && version ? `/assets/${asset}/versions/${version}/transcript/script-map` : null,
     (url:string)=>api.get<MapState>(url), {refreshInterval: result => result?.status === 'running' ? 3000 : 0})
   const sourceRows=React.useMemo(()=>hasSheet ? [...sheet.rows].sort((a,b)=>a.start-b.start) : mappedScenes(map),[hasSheet,sheet,map])
@@ -103,7 +107,9 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
   const query=filter.trim().toLowerCase()
   const matches=groups.filter(([id])=>[groupTitle(id),lab?.labels[id],guesses[id]].some(s=>s?.toLowerCase().includes(query)))
   const turns=groups.find(([id])=>id===group)?.[1]??[]
-  const proposals=React.useMemo(()=>lab?segments.map((s,i)=>({i,s,...suggest(s,lab.index.lines[i],lab.labels,lab.script)})):[],[segments,lab])
+  const proposals=React.useMemo(()=>mode==='Dialogue'?segments.map((s,i)=>({i,s,...(lab
+    ? suggest(s,lab.index.lines[i],lab.labels,lab.script)
+    : {name:'',why:'',confidence:'',review:false,evidence:[]})})):[],[mode,segments,lab])
   const results=proposals.filter(p=>[p.name,p.why,p.confidence,...p.evidence,p.s.text,p.s.speaker].some(s=>s?.toLowerCase().includes(query)))
   const lines=React.useMemo(()=>{
     const text=segments.map((s,i)=>({start:s.start,i,scene:null as SheetRow|null}))
@@ -209,7 +215,7 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
       const report=await unlock(f,code,job)
       if(ticket!==pending.current || useAuthStore.getState().user?.id!==user)return
       replaceLab({job,index:indexReport(report),labels:{},audio:report.voiceEnabled})
-      setGroup('');setOffset(0)
+      setGroup('');setOffset(0);setFilter('');setAdvanced(null);setMode('Groups')
     }catch(e){setError(e instanceof Error?e.message:'Unable to open report.')}
     finally{if(password.current)password.current.value='';setBusy(false)}
   }
@@ -221,7 +227,10 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
     try{
       if(file.size>8*1024*1024)throw Error()
       const dialogue=screenplayIndex(JSON.parse(await file.text()))
-      if(ticket===pending.current)setLabScript(lab.index,dialogue)
+      if(ticket===pending.current){
+        setLabScript(lab.index,dialogue)
+        setMessage('Local script imported. Review suggestions in Dialogue.')
+      }
     }catch{
       if(ticket===pending.current)setError('Choose a local screenplay or dialogue JSON file up to 8 MiB.')
     }finally{
@@ -245,20 +254,43 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
   return <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden p-2 text-xs text-text-secondary">
     <div className="flex flex-wrap items-center gap-1">
       <button className={control} onClick={close}>← Transcript</button>
-      {(['Characters','Studio','Groups','Dialogue','Screenplay'] as const).map(m=><button key={m} aria-pressed={mode===m}
-        className={control+' aria-pressed:bg-accent-muted aria-pressed:text-text-primary'} disabled={m==='Dialogue'&&!lab}
-        onClick={()=>{manual.current=0;setMode(m);setGroup('');setOffset(0);setFilter('')}}>{m}</button>)}
-      {saved && paired && <button className={control} disabled={busy} onClick={()=>void disconnect()}>Disconnect Mac Studio</button>}
-      {saved && <button className={control+' ml-auto'} disabled={busy} onClick={()=>{replaceLab(null);setGroup('');setOffset(0);setMode('Groups');setFilter('');setMessage('')}}>Forget report</button>}
+      {(['Characters','Groups','Dialogue','Screenplay'] as const).map(m=><button key={m} aria-pressed={!advanced&&mode===m}
+        className={control+' aria-pressed:bg-accent-muted aria-pressed:text-text-primary'}
+        onClick={()=>{manual.current=0;setAdvanced(null);setMode(m);setGroup('');setOffset(0);setFilter('')}}>{m}</button>)}
+      <Menu.Root>
+        <Menu.Trigger className={control+' ml-auto gap-1 data-[state=open]:bg-bg-hover'} disabled={busy}>
+          Advanced <ChevronDown size={13} aria-hidden />
+        </Menu.Trigger>
+        <Menu.Portal>
+          <Menu.Content align="end" sideOffset={6} collisionPadding={8} className={menuContentClass}>
+            <Menu.Item className={menuItemClass} onSelect={()=>{setError('');setAdvanced('references')}}>Match saved references</Menu.Item>
+            {!saved && <Menu.Item className={menuItemClass} onSelect={()=>{setError('');setAdvanced('manual')}}>Manual scan and import</Menu.Item>}
+            {lab && <Menu.Item className={menuItemClass} onSelect={()=>{
+              if(lab.script)setLabScript(lab.index)
+              else dialogueFile.current?.click()
+            }}>{lab.script?'Forget local script':'Import dialogue JSON'}</Menu.Item>}
+            {saved && <>
+              <Menu.Separator className="my-1 border-t border-border"/>
+              {paired && <Menu.Item className={menuItemClass} onSelect={()=>void disconnect()}>Disconnect Mac Studio</Menu.Item>}
+              <Menu.Item className={menuItemClass} onSelect={()=>{
+                replaceLab(null);setGroup('');setOffset(0);setAdvanced(null);setMode('Characters');setFilter('');setMessage('')
+              }}>Forget report</Menu.Item>
+            </>}
+          </Menu.Content>
+        </Menu.Portal>
+      </Menu.Root>
+      <input hidden ref={dialogueFile} type="file" accept=".json" aria-label="Local dialogue JSON"
+        onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void readScript(f)}}/>
     </div>
+    {advanced&&<button className={control+' self-start'} onClick={()=>{setAdvanced(null);setError('')}}>← Back to {mode}</button>}
     {useMap && scenes.length > 0 && <p>Scene headings from Script Map · AI estimates</p>}
     {error&&<p role="alert" className="text-red-400">{error}</p>}
     {message&&<p role="status">{message}</p>}
     {saved&&!lab&&<p>The transcript changed. Forget this report and scan again.</p>}
-    {process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview' && !saved && (mode==='Characters'||mode==='Groups'||progress) &&
+    {process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview' && !saved && !advanced && (mode==='Characters'||progress) &&
       <div className="flex flex-wrap items-center gap-2 rounded border border-border p-2">
         {studio?.user!==user?<span role="status">Checking Mac Studio pairing…</span>:progress?<><span role="status">{progress}</span><button className={control} onClick={()=>scan.current?.abort()}>Cancel</button></>:<>
-          <p className="w-full">Mac Studio will download and analyze the cut open in Review. Keep Character Lab open until it finishes.</p>
+          <p className="w-full">Mac Studio will analyze this cut. Keep Character Lab open until the groups are ready.</p>
           {studio?.temporary && <p role="status">This pairing lasts only while Character Lab is open.</p>}
           {!paired&&!studio?.temporary&&<label className="flex items-center gap-2"><input type="checkbox" checked={remember}
             onChange={e=>setRemember(e.target.checked)}/>Remember Mac Studio on this device</label>}
@@ -271,9 +303,18 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
       </div>}
       {correction && <ScreenplayEdit target={correction} asset={asset} version={version} segments={segments} tc={tc}
         close={notice=>{setCorrection(null);if(notice)setMessage(notice)}} />}
-    {mode==='Studio'?<StudioReview key={user} project={project} asset={asset} version={version} revision={revision}
+    {advanced==='references'?<StudioReview key={user} project={project} asset={asset} version={version} revision={revision}
       segments={segments} tc={tc} audition={audition} canSave={canSave} approve={approve} scenes={context} loadingSheet={loadingSheet} />
-    :mode==='Characters'?<CharacterDirectory tc={tc} segments={segments} scenes={scenes} lab={lab} active={active}
+    :advanced==='manual'?<div className="mx-auto flex w-full max-w-md flex-col gap-4 overflow-y-auto px-4 py-6">
+      <strong className="text-sm text-text-primary">Manual scan and import</strong>
+      <p>Download the instructions for this cut. Run scan.sh on your Mac with job.json and a matching copy of the video.</p>
+      <button className={control} onClick={()=>exportJob(job)}>Download scan instructions</button>
+      <p>Open the .ffcast report from your Mac and enter its unlock code.</p>
+      <input ref={file} type="file" accept=".ffcast" aria-label="Encrypted character report" />
+      <input className={field} ref={password} type="password" autoComplete="off" aria-label="Report unlock code" placeholder="Report key" />
+      <button className={control} disabled={busy} onClick={()=>void open()}>Open report</button>
+      <p>The report stays in this tab until you reload, forget it or open a new report. Only speakers you explicitly save change the project.</p>
+    </div>:mode==='Characters'?<CharacterDirectory tc={tc} segments={segments} scenes={scenes} lab={lab} active={active}
       busy={busy} correct={editLine} save={save} canSave={canSave} audition={audition}
       groups={()=>{setMode('Groups');setGroup('');setOffset(0);setFilter('')}} />:mode==='Screenplay'?<>
       <div className="flex flex-wrap items-center gap-3">
@@ -312,19 +353,10 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
           </button></div>)}
         </article>
       </div>
-    </>:!lab?<div className="mx-auto flex w-full max-w-md flex-col gap-4 overflow-y-auto px-4 py-6">
-      <details>
-        <summary className="cursor-pointer text-text-primary">Use a local file instead</summary>
-        <div className="mt-3 flex flex-col gap-3">
-          <p>Download the instructions for this cut. Run scan.sh on your Mac with job.json and a matching copy of the video.</p>
-          <button className={control} onClick={()=>exportJob(job)}>Download scan instructions</button>
-          <p>Open the .ffcast report from your Mac and enter its unlock code.</p>
-      <input ref={file} type="file" accept=".ffcast" aria-label="Encrypted character report" />
-      <input className={field} ref={password} type="password" autoComplete="off" aria-label="Report unlock code" placeholder="Report key" />
-      <button className={control} disabled={busy} onClick={()=>void open()}>Open report</button>
-        </div>
-      </details>
-      <p>The report stays in this tab until you reload, forget it or open a new report. Only speakers you explicitly save change the project.</p>
+    </>:mode==='Groups'&&!lab?<div className="mx-auto flex max-w-sm flex-col items-center gap-3 p-6 text-center">
+      <strong className="text-sm text-text-primary">Face and voice groups</strong>
+      <p>{progress?'Your groups will appear here when analysis finishes.':saved?'Forget the outdated report in Advanced before analyzing again.':'Analyze the cut in Characters to review and name matching faces and voices here.'}</p>
+      {!progress&&<button className={control} onClick={()=>setMode('Characters')}>Go to Characters</button>}
     </div>:<>
       <div className="flex flex-wrap items-center gap-2">
         {group?<button className={control} onClick={()=>{setGroup('');setOffset(0)}}>← All groups</button>:
@@ -333,16 +365,11 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
         <button className={control} disabled={!offset} onClick={()=>setOffset(v=>Math.max(0,v-40))}>Previous</button>
         <button className={control} disabled={offset+40>=count} onClick={()=>setOffset(v=>v+40)}>Next</button>
       </div>
-      {mode==='Groups'&&!group&&<p>{lab.audio?'Voice and picture':'Picture only'} · Check samples before naming a group. Give multiple groups the same name to combine them. Clear a name to ignore it.</p>}
-      {mode==='Dialogue'&&<div className="flex flex-wrap items-center gap-2">
-        {lab.script?<button className={control} disabled={busy} onClick={()=>setLabScript(lab.index)}>Forget local script</button>:
-          <label>Optional local dialogue JSON <input type="file" accept=".json" disabled={busy}
-            onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void readScript(f)}}/></label>}
-        <span>Group estimates only. Open Studio for enrolled voice matches.</span>
-      </div>}
-      <datalist id={inputId}>{[...new Set([...segments.map(s=>s.speaker),...Object.values(lab.labels)])].filter(Boolean).map(n=><option key={n??''} value={n??''}/>)}</datalist>
+      {mode==='Groups'&&lab&&!group&&<p>{lab.audio?'Voice and picture':'Picture only'} · Check samples before naming a group. Give multiple groups the same name to combine them. Clear a name to ignore it.</p>}
+      {mode==='Dialogue'&&lab&&<p>Speaker suggestions use named groups{lab.script?' and your imported script':''}. Review each line before saving.</p>}
+      <datalist id={inputId}>{[...new Set([...segments.map(s=>s.speaker),...Object.values(lab?.labels??{})])].filter(Boolean).map(n=><option key={n??''} value={n??''}/>)}</datalist>
       <div key={mode+group+offset} className="min-h-0 flex-1 overflow-y-auto">
-        {mode==='Groups'&&!group&&matches.slice(offset,offset+40).map(([id,samples])=>
+        {mode==='Groups'&&lab&&!group&&matches.slice(offset,offset+40).map(([id,samples])=>
           <div key={id} className="flex flex-wrap items-center gap-2 border-b border-border py-2">
             <button className={control} onClick={()=>{setGroup(id);setOffset(0);seek(samples[0].start,true)}}>{groupTitle(id)} · {samples.length} ↗</button>
             <input className={field+' flex-1'} list={inputId} maxLength={80} aria-label={'Name '+groupTitle(id)} placeholder={guesses[id]?'Suggested · '+guesses[id]:'Character name'}
@@ -354,11 +381,12 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
         {mode==='Dialogue'&&results.slice(offset,offset+40).map(({i,s,name,why,confidence,review,evidence})=>
           <div key={i} className={'flex items-center gap-2 rounded p-2 '+(active===i?'bg-accent-muted':'')}>
             <button className="flex-1 text-left" onClick={()=>seek(s.start,true)} onDoubleClick={()=>seek(s.start,false,true)}>
-              <span className="text-text-tertiary">{tc(s.start)} · {s.speaker||'Unknown'} · {confidence} · {why}</span>
+              <span className="text-text-tertiary">{tc(s.start)} · {s.speaker||'Unknown'}{lab && ' · '+confidence+' · '+why}</span>
               {review&&confidence!=='review'&&<span className="ml-1 font-medium">Review</span>}
               {evidence.length>0&&<span className="block">{evidence.join(' · ')}</span>}
               <span className="block text-sm text-text-primary">{s.text}</span>
             </button>
+            <button className={control} aria-label={'Edit line '+(i+1)} disabled={busy} onClick={()=>editLine(i)}><Pencil size={14}/></button>
             {canSave&&name&&name!==s.speaker&&<button disabled={busy} className={control} onClick={()=>void save(i,name)}>Save {name}</button>}
           </div>)}
         {!count&&<p className="p-3">No matching entries.</p>}
