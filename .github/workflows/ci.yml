@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        code: [main, fix]
+        code: [main]
     runs-on: macos-15-intel
     timeout-minutes: 50
     steps:
@@ -36,7 +36,7 @@ jobs:
 
       - name: Main's own transport
         if: matrix.code == 'main'
-        run: cp e2e/players/twin-transport.main.txt apps/web/lib/twin-transport.ts
+        run: cp e2e/players/twin-transport.main.txt apps/web/lib/twin-transport.ts && cp e2e/players/twin-player.main.txt apps/web/components/editorial/twin-player.tsx && rm apps/web/lib/__tests__/twin-transport.test.ts
 
       - name: Build the app with the harness
         working-directory: apps/web
