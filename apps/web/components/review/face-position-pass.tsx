@@ -67,7 +67,7 @@ export function FacePositionPass({matching,onStarting,id,archive,report,rows,sta
     finally{setBusy(false);onStarting?.(false)}
   }
   async function remove(){
-    if(!state||busy)return
+    if(!state||busy||matching&&!pending)return
     setBusy(true)
     active.current?.abort()
     update(undefined)
@@ -93,8 +93,8 @@ export function FacePositionPass({matching,onStarting,id,archive,report,rows,sta
       {confirming===state?<div role="alert" className="flex w-full flex-wrap items-center gap-2">
         <p className="w-full text-text-primary">Remove all added face positions for this cut? You’ll need another position pass to get them back. Your names and original scan will stay.</p>
         <button className={button} disabled={busy} onClick={()=>confirm(null)}>Cancel</button>
-        <button className={button+' text-red-400'} disabled={busy} onClick={()=>{confirm(null);void remove()}}>Yes, remove positions</button>
-      </div>:<button className={button} disabled={busy} onClick={()=>confirm(state)}>Remove added positions</button>}
+        <button className={button+' text-red-400'} disabled={busy||matching} onClick={()=>{confirm(null);void remove()}}>Yes, remove positions</button>
+      </div>:<button className={button} disabled={busy||matching} onClick={()=>confirm(state)}>Remove added positions</button>}
     </>:pending?<>
       {!connection||connection.channel!==pending.channel?<span>Reconnect the paired Studio for face positions.</span>:
         error?<button className={button} onClick={again}>Resume</button>:
@@ -106,7 +106,7 @@ export function FacePositionPass({matching,onStarting,id,archive,report,rows,sta
       </button>
       <span className="min-w-36 flex-1">{connection?'Mac Studio downloads this cut and checks picture only. Your saved work stays intact.':'Pair Mac Studio under Project character library to locate faces.'}</span>
     </>}
-    {matching&&!pending&&!!available&&<span role="status">Wait for wardrobe matching to finish before starting a position pass.</span>}
+    {matching&&!pending&&!!available&&<span role="status">Wait for the face search or wardrobe matching to finish before starting a position pass.</span>}
     {outcome&&<span role="status" className="w-full">{outcome}</span>}
     {error&&<span className="w-full text-amber-400" role="alert">{error}</span>}
   </div>

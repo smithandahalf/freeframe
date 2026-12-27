@@ -103,7 +103,7 @@ export function finishPositions(state:Positions,result:PositionPatch|null):Posit
   const requested=new Set(recovery.missing)
   const saved=new Set(patch?.boxes.map(r=>r.index))
   const additions=result.boxes.filter(r=>requested.has(r.index)&&!saved.has(r.index))
-  return {ticket:recovery.ticket,patch:{analysis:result.analysis,boxes:[...patch?.boxes??[],...additions]}}
+  return {ticket:recovery.ticket,patch:{...patch,analysis:result.analysis,boxes:[...patch?.boxes??[],...additions]}}
 }
 
 export async function requestPositions(report:Report,connection:StudioConnection,signal:AbortSignal,

@@ -20,10 +20,11 @@ export function FaceLocator({entry,finder,at,tc,busy}:{entry:ReviewFace;finder:F
   const edit=React.useContext(EditSample)
   const {report,state}=finder
   const {row}=entry
-  if((row.box||row.located)&&!state?.patch?.boxes.some(b=>b.manual))return null
+  if((row.box||row.located)&&!state?.patch?.boxes.some(b=>b.manual||b.automatic))return null
   const index=detectionIndex(report,row,at)
   if(index<0)return null
   const saved=state?.patch?.boxes.find(b=>b.index===index)
+  const cached=!!state?.patch?.searched?.[index]
   const locked=busy||saving||!!state&&(!state.patch||!!state.recovery)
   async function save(box:FaceBox|null,identify=false){
     if(locked)return
@@ -35,13 +36,13 @@ export function FaceLocator({entry,finder,at,tc,busy}:{entry:ReviewFace;finder:F
     }catch{fail('Could not save this change. Reopen the cut to check the latest face positions.')}
     finally{setSaving(false)}
   }
-  if(saved&&!saved.manual||report.faces[index].box)return null
+  if(saved&&!saved.manual&&!saved.automatic||report.faces[index].box)return null
   return <>
     {saved?<button type="button" className={button} disabled={locked} onClick={()=>void save(null)}>Undo face mark</button>:<>
-      <button type="button" className={button+' bg-accent-muted'} disabled={locked||finder.blocked||!finder.connection}
-        onClick={()=>open('find')}>Find face</button>
+      <button type="button" className={button+' bg-accent-muted'} disabled={locked||!cached&&(finder.blocked||!finder.connection)}
+        onClick={()=>open('find')}>{cached?'Review face':'Find face'}</button>
       <button type="button" className={button} disabled={locked} onClick={()=>open('manual')}>Mark manually</button>
-      {!finder.connection?<span>Pair Mac Studio to find faces.</span>:finder.blocked||locked?<span>Wait for the current pass to finish.</span>:null}
+      {cached?null:!finder.connection?<span>Pair Mac Studio to find faces.</span>:finder.blocked||locked?<span>Wait for the current pass to finish.</span>:null}
     </>}
     {error&&!mode&&<span role="alert">{error}</span>}
     {mode&&<FaceWindow {...{entry,finder,at,tc,save,error}} locked={!!locked} canIdentify={!!edit&&!entry.anchor}
@@ -49,8 +50,8 @@ export function FaceLocator({entry,finder,at,tc,busy}:{entry:ReviewFace;finder:F
   </>
 }
 
-function FaceWindow({entry,finder,at,tc,save,error,locked,search,canIdentify,close}:{
-  entry:ReviewFace;finder:Finder;at:number;tc:(at:number)=>string;locked:boolean;search:boolean;canIdentify:boolean
+export function FaceWindow({navigation,entry,finder,at,tc,save,error,locked,search,canIdentify,close}:{
+  navigation?:React.ReactNode;entry:ReviewFace;finder:Finder;at:number;tc:(at:number)=>string;locked:boolean;search:boolean;canIdentify:boolean
   save:(box:FaceBox,identify:boolean)=>Promise<void>;error:string;close:()=>void
 }){
   const tools=React.useContext(SampleTools)!
@@ -62,6 +63,7 @@ function FaceWindow({entry,finder,at,tc,save,error,locked,search,canIdentify,clo
   const drag=React.useRef<number[]|null>(null)
   const imageRef=React.useRef<HTMLImageElement>(null)
   const {connection,report}=finder
+  const cached=finder.state?.patch?.searched?.[detectionIndex(report,entry.row,at)]
   const rank=React.useEffectEvent((detections:Parameters<typeof choicesFor>[0])=>
     choicesFor(detections,finder.links,tools.faces!,entry,finder.wardrobe,tools.names))
   const refs=React.useEffectEvent(()=>finder.links.filter(l=>l.kind==='face'&&!l.paused&&tools.names.includes(l.name)).map(l=>l.id))
@@ -72,6 +74,11 @@ function FaceWindow({entry,finder,at,tc,save,error,locked,search,canIdentify,clo
       const selected=await still(report,sampleTarget(at,fps))
       signal.throwIfAborted()
       setImage('data:image/jpeg;base64,'+selected.jpeg)
+      if(search&&cached){
+        setChoices(rank(cached))
+        status(cached.length?'Choose a numbered face or mark your own.':'No faces found. You can mark one manually.')
+        return
+      }
       if(!search||!connection){status('');return}
       status('Checking this frame and nearby frames on Mac Studio…')
       const found=await findFaces(report,connection,selected,fps,refs(),signal)
@@ -83,7 +90,7 @@ function FaceWindow({entry,finder,at,tc,save,error,locked,search,canIdentify,clo
       if(!signal.aborted)status(e instanceof Error&&e.message.startsWith('Mac Studio is busy')?e.message:'Could not complete the request. Check the preview connection or mark the loaded frame manually.')
     })
     return ()=>controller.abort()
-  },[report,at,fps,connection,search])
+  },[report,at,fps,connection,search,cached])
   function point(e:React.PointerEvent<HTMLDivElement>){
     const r=e.currentTarget.getBoundingClientRect()
     const clamp=(n:number)=>Math.min(1,Math.max(0,n))
@@ -119,6 +126,7 @@ function FaceWindow({entry,finder,at,tc,save,error,locked,search,canIdentify,clo
           aria-pressed={box===c.box} onClick={()=>select(c.box)}>{c.likely?'Likely · ':''}Face {i+1}{c.reason?' · '+c.reason:''}</button>)}
         {error&&<p role="alert">{error}</p>}
         <div className="flex flex-wrap justify-end gap-2">
+          {navigation}
           <Dialog.Close className={button}>Cancel</Dialog.Close>
           <button type="button" className={button} disabled={!box||locked} onClick={()=>box&&void save(box,false)}>Save position</button>
           {canIdentify&&<button type="button" className={button+' bg-accent-muted'} disabled={!box||locked} onClick={()=>box&&void save(box,true)}>Save and identify…</button>}

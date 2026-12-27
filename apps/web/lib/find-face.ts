@@ -14,7 +14,7 @@ export type Finder={
 }
 type Frame={at:number;jpeg:string}
 type Request={schema:number;asset:string;version:string;project:string;analysis:string;frames:Frame[];references:string[]}
-type Detection={box:FaceBox;reference?:string;score?:number;stable?:boolean;look?:Omit<Look,'index'>}
+export type Detection={box:FaceBox;reference?:string;score?:number;stable?:boolean;look?:Omit<Look,'index'>}
 export type Choice={box:FaceBox;name?:string;reason:string;likely:boolean}
 
 export function detectionIndex(report:Report,row:Appearance,at:number){
@@ -34,10 +34,10 @@ export async function markPosition(report:Report,row:Appearance,at:number,state:
   if(state?.patch&&analysis!==state.patch.analysis)throw Error('The saved analysis changed. Reopen this cut.')
   const prior=state?.patch?.boxes??[]
   const existing=prior.find(r=>r.index===index)
-  if(box?(!validBox(box)||existing):!existing?.manual)throw Error('This face position has changed. Reopen this cut.')
+  if(box?(!validBox(box)||existing):!existing?.manual&&!existing?.automatic)throw Error('This face position has changed. Reopen this cut.')
   const boxes=box?[...prior,{index,box,manual:true}]:prior.filter(r=>r.index!==index)
-  if(!boxes.length)return null
-  return {ticket:{id:crypto.randomUUID(),started:Date.now(),channel:'manual'},patch:{analysis,boxes}}
+  if(!boxes.length&&!state?.patch?.searched)return null
+  return {ticket:{id:crypto.randomUUID(),started:Date.now(),channel:'manual'},patch:{...state?.patch,analysis,boxes}}
 }
 
 export async function still(report:Report,at:number):Promise<Frame>{
