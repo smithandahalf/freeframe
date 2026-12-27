@@ -67,7 +67,18 @@ export function indexReport(r:Report) {
     }
   }
   appearances.sort((a,b)=>a.start-b.start)
-  const lines=r.job.spans.map(([start,end])=>{
+  // The scan uses media time. Rebuild only line evidence if this same
+  // version gets different transcript boundaries, never reuse line indices.
+  const align=(spans:Job['spans'])=>alignLines(faces,voices,spans)
+  const lines=align(r.job.spans)
+  let last=-1
+  const ends=appearances.map(a=>(last=Math.max(last,a.end)))
+  const extras:Extras={portraits:r.portraits,references:r.references,related:r.related,matches:r.matches}
+  return {appearances,lines,ends,extras,align}
+}
+
+function alignLines(faces:Face[],voices:Voice[],spans:Job['spans']){
+  const lines=spans.map(([start,end])=>{
     let lo=0,hi=faces.length
     while(lo<hi){const mid=(lo+hi)>>>1;if(faces[mid].at<start)lo=mid+1;else hi=mid}
     const motion=new Map<number,{at:number;mouth:number;delta:number;n:number}>()
@@ -100,10 +111,7 @@ export function indexReport(r:Report) {
       if(overlap>0 && overlap>=Math.min(.15,(line.end-line.start)*.25)) line.voices.add('V'+v.group)
     }
   }
-  let last=-1
-  const ends=appearances.map(a=>(last=Math.max(last,a.end)))
-  const extras:Extras={portraits:r.portraits,references:r.references,related:r.related,matches:r.matches}
-  return {appearances,lines,ends,extras}
+  return lines
 }
 
 export type Evidence = ReturnType<typeof indexReport>['lines'][number]

@@ -408,7 +408,10 @@ export function TranscriptPanel({ audition, assetId, versionId, canRequest, tool
     setBusy(true)
     setError(null)
     try {
-      await mutate(await api.post<Transcript>(key, { language, fresh }), { revalidate: false })
+      const queued = process.env.NEXT_PUBLIC_BASE_PATH === '/workspace-preview'
+        ? await api.post<Transcript>('/workspace-transcription', { asset:assetId, version:versionId, language, fresh })
+        : await api.post<Transcript>(key, { language, fresh })
+      await mutate(queued, { revalidate: false })
     } catch (err) {
       setError(err instanceof ApiError ? err.detail : 'Could not start the transcription.')
     } finally {
@@ -620,6 +623,16 @@ export function TranscriptPanel({ audition, assetId, versionId, canRequest, tool
 
   // Lines arrive window by window on long files; show them as they come.
   const partial = status === 'queued' && segments.length > 0
+  const canBrowseCast = !!(audition && keyboard && canRequest && projectId)
+  const labAvailable = canBrowseCast && status === 'ready' && segments.length > 0
+  const savedCast = !labAvailable && canBrowseCast && process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview'
+  if(savedCast && labOpen && audition && projectId){
+    return <CharacterLab key={key+'-archive'} archiveOnly audition={audition} revision="" segments={[]}
+      project={projectId} asset={assetId} version={versionId} close={()=>setLabOpen(null)}
+      canSave={false} approve={async()=>false}/>
+  }
+  const browseSaved=savedCast&&<button className="rounded border border-border px-3 py-2 text-xs text-accent hover:bg-bg-hover"
+    onClick={()=>setLabOpen('Characters')}>Open saved faces and voices</button>
   if (status !== 'ready' && !partial) {
     return (
       <div className="flex-1 flex flex-col items-center justify-center gap-3 p-6 text-center">
@@ -631,6 +644,15 @@ export function TranscriptPanel({ audition, assetId, versionId, canRequest, tool
         )}
         {status === 'failed' && (
           <p className="text-sm text-red-400">{data?.error || 'The transcription failed.'}</p>
+        )}
+        {status==='failed'&&data?.error?.includes('FFmpeg could not read the audio')&&<p className="text-xs text-text-secondary">
+          The transcription worker could not open this cut’s audio. A saved Character Lab scan can still be used on the device that ran it.
+        </p>}
+        {browseSaved}
+        {!keyboard && canRequest && process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview'&&(
+          <div className="flex items-center gap-1 text-xs text-text-secondary">
+            Open full Transcript for saved faces and voices <OpenWorkspaceButton tool="transcript" />
+          </div>
         )}
         {status === 'none' && (
           <p className="text-sm text-text-secondary">
@@ -646,7 +668,6 @@ export function TranscriptPanel({ audition, assetId, versionId, canRequest, tool
     )
   }
 
-  const labAvailable = audition && keyboard && canRequest && status === 'ready' && segments.length > 0
   if (labOpen && audition && labAvailable && projectId) {
     return (
       <CharacterLab initialView={labOpen} audition={audition} key={key} revision={data?.updated_at ?? ''}
@@ -918,6 +939,7 @@ export function TranscriptPanel({ audition, assetId, versionId, canRequest, tool
             onSeek={(t) => seekTo(t)}
           />
         )}
+        {browseSaved}
         {labAvailable && projectId && (
           <div className="inline-flex h-7 shrink-0 divide-x divide-border overflow-hidden rounded border border-border text-xs text-text-secondary">
             {(['Screenplay', 'Characters'] as const).map(view => (

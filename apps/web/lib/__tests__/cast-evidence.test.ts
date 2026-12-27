@@ -72,3 +72,13 @@ it('adds suggestions from confirmed faces without chaining or replacing links',(
   expect(result.map(c=>c.suggestion)).toEqual(['','Reader',''])
   expect(result[0].linked).toBe(true)
 })
+
+it('realigns the same cut by media time after a failed or changed transcript without reusing old line indexes',()=>{
+  const saved=indexReport(report)
+  expect(saved.align([])).toEqual([])
+  const retimed=saved.align([[4,5],[7,8]])
+  expect([...retimed[0].voices]).toEqual(['V1'])
+  expect([...retimed[1].voices]).toEqual([])
+  expect([...saved.lines[0].voices]).toEqual(['V0'])
+  expect(saved.appearances.some(a=>a.id==='F0')).toBe(true)
+})

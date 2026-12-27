@@ -32,7 +32,7 @@ import type { SheetRow } from '@/components/editorial/continuity-sheet'
 const control='inline-flex min-h-7 shrink-0 items-center rounded border border-border px-2 text-xs text-text-secondary hover:bg-bg-hover disabled:opacity-50'
 const field='h-8 min-w-0 rounded border border-border bg-bg-primary px-2 text-xs text-text-primary'
 type SceneSheet={proposed_at?:string|null;version_id:string|null;rows:SheetRow[];script_scenes?:{key:string;heading:string;number?:string}[]|null}
-type Props={initialView?: "Characters" | "Screenplay";revision:string;canSave:boolean;audition:Audition;project:string;asset:string;version:string;segments:TranscriptSegment[]; close:()=>void;
+type Props={archiveOnly?:boolean;initialView?: "Characters" | "Screenplay";revision:string;canSave:boolean;audition:Audition;project:string;asset:string;version:string;segments:TranscriptSegment[]; close:()=>void;
   excluded?:string[];approveBatch?:(items:Assignment[])=>Promise<void>
   approve:(i:number,name:string,expected?:string)=>Promise<string|false>}
 
@@ -65,7 +65,7 @@ function groupTitle(id:string){
   return (id.startsWith('F')?'Face ':'Voice ')+String(Number(id.slice(1))+1).padStart(2,'0')
 }
 
-export function CharacterLab({initialView="Characters",project,asset,version,segments,close,approve,approveBatch,excluded,audition,revision,canSave}:Props){
+export function CharacterLab({archiveOnly=false,initialView="Characters",project,asset,version,segments,close,approve,approveBatch,excluded,audition,revision,canSave}:Props){
   const [mode,setMode]=React.useState<'Characters'|'Review'|'Groups'|'Dialogue'|'Screenplay'>(initialView)
   const [advanced,setAdvanced]=React.useState<'references'|'manual'|null>(null)
   const dialogueFile=React.useRef<HTMLInputElement>(null)
@@ -87,15 +87,18 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
   React.useEffect(()=>()=>{pending.current++},[project,asset,version,user])
   const job=React.useMemo(()=>({project,asset,version,spans:segments.map(s=>[s.start,s.end])}),[project,asset,version,segments])
   const saved=useLab(project,asset,version)
-  const lab=React.useMemo(()=>saved && JSON.stringify(saved.job.spans)===JSON.stringify(job.spans)?saved:null,[saved,job])
+  const lab=React.useMemo(()=>{
+    if(!saved||JSON.stringify(saved.job.spans)===JSON.stringify(job.spans))return saved
+    return {...saved,index:{...saved.index,lines:saved.index.align(job.spans)}}
+  },[saved,job])
   const seek=useReviewStore(s=>s.seekTo)
   const fps=usePictureRate(asset,version,null)
   const tc=(t:number)=>formatTimecode(t,fps)
   const active=useReviewStore(s=>segmentAt(segments,s.playheadTime))
-  const {data:sheet,isLoading:loadingSheet}=useSWR<SceneSheet>((mode==='Screenplay'||mode==='Characters'||advanced==='references')?'/assets/'+asset+'/continuity/sheet':null,
+  const {data:sheet,isLoading:loadingSheet}=useSWR<SceneSheet>(!archiveOnly&&(mode==='Screenplay'||mode==='Characters'||advanced==='references')?'/assets/'+asset+'/continuity/sheet':null,
     (k:string)=>api.get<SceneSheet>(k),{revalidateOnFocus:false})
   const hasSheet = sheet?.version_id === version && (sheet.rows.length > 0 || !!sheet.proposed_at)
-  const useMap = !loadingSheet && !hasSheet && (mode === 'Screenplay' || mode === 'Characters' || advanced === 'references')
+  const useMap = !archiveOnly && !loadingSheet && !hasSheet && (mode === 'Screenplay' || mode === 'Characters' || advanced === 'references')
   const {data:map}=useSWR<MapState>(useMap && version ? `/assets/${asset}/versions/${version}/transcript/script-map` : null,
     (url:string)=>api.get<MapState>(url), {refreshInterval: result => result?.status === 'running' ? 3000 : 0})
   const sourceRows=React.useMemo(()=>hasSheet ? [...sheet.rows].sort((a,b)=>a.start-b.start) : mappedScenes(map),[hasSheet,sheet,map])
@@ -253,7 +256,7 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
   function nameGroup(id:string,name:string){
     if(!lab)return
     const labels={...lab.labels,[id]:name}
-    replaceLab({...lab,labels})
+    if(saved)replaceLab({...saved,labels})
     if(lab.archive){
       const serial=++lastWrite.current
       setWriting(true)
@@ -328,8 +331,8 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
   }
   const reconnect=React.useEffectEvent((handle:Ticket)=>{void start(handle)})
   React.useEffect(()=>{
-    if(!restoring && !retry && ticket && paired?.channel===ticket.channel && !scan.current)reconnect(ticket)
-  },[restoring,ticket,paired,retry])
+    if(!archiveOnly && !restoring && !retry && ticket && paired?.channel===ticket.channel && !scan.current)reconnect(ticket)
+  },[archiveOnly,restoring,ticket,paired,retry])
   async function open(){
     const f=file.current?.files?.[0], code=password.current?.value
     if(!f||!code){setError('Choose a report and enter its unlock code.');return}
@@ -354,7 +357,7 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
       if(file.size>8*1024*1024)throw Error()
       const dialogue=screenplayIndex(JSON.parse(await file.text()))
       if(ticket===pending.current){
-        setLabScript(lab.index,dialogue)
+        setLabScript(saved?.index??lab.index,dialogue)
         setMessage('Local script imported. Review suggestions in Dialogue.')
       }
     }catch{
@@ -415,6 +418,17 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
     }catch{setError('Stopped saving. Check the current transcript before retrying.')}
     finally{setMessage('Confirmed '+count+' of '+strong.length+' speaker assignments.');setBusy(false)}
   }
+  if(archiveOnly)return <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden p-2 text-xs text-text-secondary">
+    <button className={control+' self-start'} onClick={close}>← Transcript</button>
+    {error&&<p role="alert" className="text-red-400">{error}</p>}
+    {message&&<p role="status">{message}</p>}
+    {restoring?<p>Checking for saved analysis…</p>:lab?<>
+      <p>Saved faces and voices · Dialogue matches will return when transcription finishes.</p>
+      <CharacterDirectory tc={tc} segments={segments} scenes={[]} lab={lab} active={-1} busy={busy}
+        startFaces correct={()=>{}} save={save} canSave={false} audition={audition}
+        candidates={candidates} projectNames={projectNames} link={link}/>
+    </>:!error&&<p>No saved analysis for this cut version here. Open the same cut and version in the app or browser where you ran the scan.</p>}
+  </div>
   const count=mode==='Dialogue'||reviewing?results.length:group?turns.length:matches.length
   return <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden p-2 text-xs text-text-secondary">
     <div className="flex flex-wrap items-center gap-1">
@@ -436,7 +450,7 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
             <Menu.Item className={menuItemClass} onSelect={()=>{setError('');setAdvanced('references')}}>Match saved references</Menu.Item>
             {!saved && !ticket && !restoring && <Menu.Item className={menuItemClass} onSelect={()=>{setError('');setAdvanced('manual')}}>Manual scan and import</Menu.Item>}
             {lab && <Menu.Item className={menuItemClass} onSelect={()=>{
-              if(lab.script)setLabScript(lab.index)
+              if(lab.script)setLabScript(saved?.index??lab.index)
               else dialogueFile.current?.click()
             }}>{lab.script?'Forget local script':'Import dialogue JSON'}</Menu.Item>}
             {saved && <>
@@ -456,7 +470,7 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
     {message&&<p role="status">{message}</p>}
     {castError&&<p>Project matches unavailable on this device.</p>}
     {saved?.archive&&lab&&mode!=='Screenplay'&&<p className="text-text-tertiary">{writing?'Saving names…':'Saved on this device · '+new Date(saved.archive.savedAt).toLocaleString()}</p>}
-    {saved&&!lab&&<p>The transcript changed. Delete the saved analysis in Advanced before scanning again.</p>}
+    {saved&&lab&&saved.index!==lab.index&&mode==='Characters'&&<p>Matched saved analysis to the current transcript.</p>}
     {process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview' && !saved && !advanced && (mode==='Characters'||progress||ticket) &&
       <div className="flex flex-wrap items-center gap-2 rounded border border-border p-2">
         {studio?.user!==user||restoring?<span role="status">Checking saved analysis…</span>:progress?<><ScanProgress progress={progress}/>
@@ -528,7 +542,7 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
       </div>
     </>:mode==='Groups'&&!lab?<div className="mx-auto flex max-w-sm flex-col items-center gap-3 p-6 text-center">
       <strong className="text-sm text-text-primary">Face and voice groups</strong>
-      <p>{progress?'Your groups will appear here when analysis finishes.':saved?'Delete the outdated analysis in Advanced before analyzing again.':'Analyze the cut in Characters to review and name matching faces and voices here.'}</p>
+      <p>{progress?'Your groups will appear here when analysis finishes.':'Analyze the cut in Characters to review and name matching faces and voices here.'}</p>
       {!progress&&<button className={control} onClick={()=>setMode('Characters')}>Go to Characters</button>}
     </div>:<>
       <div className="flex flex-wrap items-center gap-2">

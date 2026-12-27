@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Workspace preview keeps saved faces and voices available during failed or pending transcriptions. It aligns saved observations to new line timings and requests audio using the server’s default storage address.
+
 - The NAS workspace script checks API membership on the production network before building. Run `bash nas-workspace.sh check` to test discovery without changing containers.
 
 - Character profiles rank face and voice suggestions using saved analysis. Browse unidentified samples from any profile and check suggested appearances separately from confirmed ones.

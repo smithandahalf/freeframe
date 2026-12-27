@@ -16,6 +16,7 @@ const button = 'shrink-0 rounded px-2 py-1.5 hover:bg-bg-hover disabled:opacity-
 const field = 'h-8 min-w-0 flex-1 rounded border border-border bg-bg-primary px-2 text-text-primary'
 const pageSize = 40
 type Props = {
+  startFaces?:boolean
   tc:(time:number)=>string
   segments:TranscriptSegment[]
   scenes:SheetRow[]
@@ -32,11 +33,12 @@ type Props = {
 }
 function label(p:Profile) { return p.name || 'Unassigned' }
 
-export function CharacterDirectory({tc,segments,scenes,lab,active,busy,canSave,candidates,projectNames,link,save,audition,correct}:Props) {
+export function CharacterDirectory({startFaces=false,tc,segments,scenes,lab,active,busy,canSave,candidates,projectNames,link,save,audition,correct}:Props) {
   const profiles = React.useMemo(()=>directory(segments,scenes,lab?.index.appearances??[],lab?.labels??{},[...projectNames,...candidates.map(c=>c.name||c.suggestion)]),[segments,scenes,lab,projectNames,candidates])
-  const [unknown,setUnknown]=React.useState(false)
+  const [unknown,setUnknown]=React.useState(startFaces)
+  const [includeLinked,setIncludeLinked]=React.useState(startFaces)
   const [moreFaces,findMore]=React.useState(false)
-  const [kind,setKind]=React.useState<'Voices'|'Faces'|'All'>('All')
+  const [kind,setKind]=React.useState<'Voices'|'Faces'|'All'>(startFaces?'Faces':'All')
   const byName=React.useMemo(()=>{
     const lookup=new Map<string,Candidate[]>()
     for(const c of candidates){
@@ -49,7 +51,7 @@ export function CharacterDirectory({tc,segments,scenes,lab,active,busy,canSave,c
     return lookup
   },[candidates])
   const pending=candidates.filter(c=>!c.linked)
-  const unidentified=pending.filter(c=>kind==='All'||c.voice===(kind==='Voices'))
+  const unidentified=(includeLinked?candidates:pending).filter(c=>kind==='All'||c.voice===(kind==='Voices'))
   const [chosen,choose] = React.useState<string|null>(null)
   const [tab,setTab] = React.useState<Tab>('dialogue')
   const [filter,search] = React.useState('')
@@ -116,6 +118,7 @@ export function CharacterDirectory({tc,segments,scenes,lab,active,busy,canSave,c
   function reset() { search('');setPage(0);edit(null);findMore(false) }
   function browse(){
     reset()
+    setIncludeLinked(false)
     setKind(selected?'Faces':'All')
     setUnknown(!unknown)
   }
@@ -132,7 +135,7 @@ export function CharacterDirectory({tc,segments,scenes,lab,active,busy,canSave,c
   </button>
   const common={link,audition,names,busy,tc}
   return <>
-    {lab&&!selected&&<p>{unknown?'Play a sample or check the picture, then choose Identify.':'Choose a character, check their samples and confirm matches. Open Review for speaker edits.'}</p>}
+    {lab&&!selected&&<p>{unknown?'Play a sample or check the picture, then choose Identify.':startFaces?'Choose a character to check saved samples.':'Choose a character, check their samples and confirm matches. Open Review for speaker edits.'}</p>}
     <div className="flex flex-wrap items-center gap-1">
       {selected&&!unknown ? <>
         <button className={button} onClick={()=>{reset();choose(null)}}>← Cast</button>
@@ -144,13 +147,20 @@ export function CharacterDirectory({tc,segments,scenes,lab,active,busy,canSave,c
             onClick={()=>{reset();setTab(k)}}>{tabs[k]} {selected[k].length}{k==='picture'&&!!suggestedRanges.length&&<span className="block text-accent">+ {suggestedRanges.length} suggested</span>}</button>)}
         </div>
       </> : <>
-        <strong className="text-sm text-text-primary">{unknown?'Unidentified':'Cast'}</strong>
+        <strong className="text-sm text-text-primary">{unknown?(includeLinked?'Saved samples':'Unidentified'):'Cast'}</strong>
         {!unknown&&here&&<button className={button+' max-w-[50%] truncate'} onClick={()=>show(here)}>At playhead · {label(here)}</button>}
         {browseButton}
       </>}
     </div>
-    {unknown&&<div className="flex gap-2">{(['All','Voices','Faces'] as const).map(k=>
-      <button key={k} className={button+' aria-pressed:bg-accent-muted'} aria-pressed={kind===k} onClick={()=>setKind(k)}>{k}</button>)}</div>}
+    {lab&&!unknown&&<button className={button+' self-start text-accent'} onClick={()=>{reset();setIncludeLinked(true);setKind('Faces');setUnknown(true)}}>
+      All faces ({candidates.filter(c=>!c.voice).length})
+    </button>}
+    {unknown&&<div className="flex flex-wrap items-center gap-2">{(['All','Voices','Faces'] as const).map(k=>
+      <button key={k} className={button+' aria-pressed:bg-accent-muted'} aria-pressed={kind===k} onClick={()=>setKind(k)}>{k}</button>)}
+      <button className={button+' ml-auto text-accent'} onClick={()=>setIncludeLinked(!includeLinked)}>
+        {includeLinked?'Unidentified ('+pending.filter(c=>kind==='All'||c.voice===(kind==='Voices')).length+')':'Include confirmed'}
+      </button>
+    </div>}
     {!unknown&&<div className="flex items-center gap-1">
       <input type="search" className={field} value={filter} aria-label="Filter characters or entries"
         placeholder={selected?'Filter '+tabs[tab].toLowerCase():'Find a character'}
@@ -162,10 +172,10 @@ export function CharacterDirectory({tc,segments,scenes,lab,active,busy,canSave,c
       </>}
     </div>}
     <datalist id={names}>{profiles.filter(p=>p.name).map(p=><option key={p.name} value={p.name}/>)}</datalist>
-    <div key={JSON.stringify([selected?.name,tab,start,filter,unknown,kind])} className="min-h-0 flex-1 overflow-y-auto">
+    <div key={JSON.stringify([selected?.name,tab,start,filter,unknown,kind,includeLinked])} className="min-h-0 flex-1 overflow-y-auto">
       {lab&&unknown&&<>
         <CastSamples {...common} items={unidentified} />
-        {!unidentified.length&&<p className="p-2">No unidentified samples here.</p>}
+        {!unidentified.length&&<p className="p-2">{includeLinked?'This report has no samples in this category.':'No unidentified samples here. Select Include confirmed to see previously named samples.'}</p>}
       </>}
       {lab&&selected?.name&&!unknown&&!query&&!start&&<>
         <div className="mb-2 flex flex-wrap items-center justify-between gap-1">
