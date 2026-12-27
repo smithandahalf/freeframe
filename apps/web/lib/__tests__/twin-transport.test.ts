@@ -108,6 +108,9 @@ function world(links: Link[], opts: { fpsOld?: number; trims?: boolean } = {}) {
   const film = { old: new Film(60), new: new Film(60) }
   const covered: Record<Which, number | null> = { old: null, new: null }
   const taken: Record<Which, number> = { old: 0, new: 0 }
+  const kept: Record<Which, number | null> = { old: null, new: null }
+  /** Where a loop starts in the new cut, s. */
+  const loop: { from: number | null } = { from: null }
   let state: TwinState | null = null
   let muted: Record<Which, boolean> = { old: true, new: false }
   const fps = { old: fpsOld, new: FPS }
@@ -125,6 +128,13 @@ function world(links: Link[], opts: { fpsOld?: number; trims?: boolean } = {}) {
     },
     uncover: (w) => {
       covered[w] = null
+    },
+    loop: (w) => (w === 'new' ? loop.from : null),
+    keep: (w) => {
+      kept[w] = covered[w] ?? frame(w)
+    },
+    putKept: (w) => {
+      covered[w] = kept[w]
     },
     changed: (s) => {
       state = s
@@ -159,7 +169,7 @@ function world(links: Link[], opts: { fpsOld?: number; trims?: boolean } = {}) {
     }
     return { wrong, held, apart: apart / n }
   }
-  return { film, t, frame, seen, watch, covered, state: () => state!, mute: (m: Record<Which, boolean>) => (muted = m) }
+  return { film, t, frame, seen, watch, covered, loop, state: () => state!, mute: (m: Record<Which, boolean>) => (muted = m) }
 }
 
 const same = (nIn: number, nOut: number, oIn: number): Link => [nIn, nOut, oIn, oIn + nOut - nIn, 1]
@@ -772,6 +782,43 @@ describe("Safari's engine: what a leader is timed by belongs to that leader, the
           }
           expect(pairs).toEqual([])
           expect(w.covered.new).toBe(null)
+          w.watch(3000)
+        }
+      })
+    }
+  }
+
+  for (const trims of [true, false]) {
+    for (const whence of ['its start', 'partway']) {
+      it(`one cut has run ahead as a loop goes round: that pair isn't held (from ${whence}${trims ? '' : ", Safari's engine"})`, () => {
+        const w = world([same(0, 1440, 0)], { trims })
+        w.film.old.hop = 200
+        w.film.new.hop = 60
+        const drawn: Record<Which, number> = { old: 0, new: 0 }
+        const seen = () => {
+          for (const x of ['old', 'new'] as const) if (!w.film[x].seeking) drawn[x] = w.frame(x)
+          return { old: w.covered.old ?? drawn.old, new: w.covered.new ?? drawn.new }
+        }
+        w.loop.from = at(20)
+        w.t.put({ new: at(whence === 'partway' ? 50 : 20) }, 'new')
+        w.watch(1500)
+        w.t.play()
+        w.watch(3000)
+        for (let turn = 0; turn < 3; turn++) {
+          // The machine was held up: the old cut is four frames on.
+          const [o, n] = [w.film.old, w.film.new]
+          const ahead = n.currentTime + 4 / FPS
+          Object.assign(o as unknown as { t: number }, { t: ahead })
+          expect(seen().old - seen().new).toBe(4)
+          w.t.again('new', at(20))
+          const pairs: string[] = []
+          while (w.covered.new !== null) {
+            const s = seen()
+            if (s.old !== s.new) pairs.push(`${s.old}/${s.new}`)
+            vi.advanceTimersByTime(16)
+          }
+          expect(pairs).toEqual([])
+          expect(w.frame('new')).toBe(20)
           w.watch(3000)
         }
       })
