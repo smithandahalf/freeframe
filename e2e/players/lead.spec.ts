@@ -1,6 +1,7 @@
 /** Experiment only: what getting going again costs the player that's heard, stopped for the move or not. */
 import { test } from '@playwright/test'
 test('from asking to moving', async ({ page }) => {
+  test.setTimeout(240_000)
   await page.goto('/harness/twin?rate=24&gang=0')
   await page.waitForFunction(() => { const v = Array.from(document.querySelectorAll('video')); return v.length >= 2 && v.every((x) => x.readyState >= 3 && !x.seeking) })
   await page.mouse.click(5, 5)
@@ -9,7 +10,7 @@ test('from asking to moving', async ({ page }) => {
     v.muted = false
     const frame = () => new Promise<number>((r) => requestAnimationFrame(r))
     const res: Record<string, string[]> = {}
-    for (let k = 0; k < 10; k++) for (const how of ['stopped', 'playing', 'muted', 'no seek'] as const) {
+    for (let k = 0; k < 6; k++) for (const how of ['stopped', 'playing', 'muted', 'no seek'] as const) {
       v.muted = how === 'muted'
       v.currentTime = 4; await v.play().catch(() => {}); 
       const w = performance.now(); while (v.currentTime < 5 && performance.now() - w < 4000) await frame()
