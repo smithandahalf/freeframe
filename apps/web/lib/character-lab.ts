@@ -13,7 +13,7 @@ type Extras = {
 }
 export type Report = Extras & {schema:1; job:Job; seconds:number; voiceEnabled:boolean; faces:Face[]; voices:Voice[]}
 export type Labels = Record<string,string>
-export type Appearance = {clip?:Voice; sourceGroup?:number; box?:FaceBox; id:string; start:number; end:number; speaking:boolean}
+export type Appearance = {located?:{at:number;box:FaceBox};clip?:Voice; sourceGroup?:number; box?:FaceBox; id:string; start:number; end:number; speaking:boolean}
 
 export function validate(r:Report, job:Job) {
   if (r?.schema !== 1 || r.job?.asset !== job.asset || r.job?.project !== job.project ||
@@ -62,7 +62,10 @@ export function indexReport(r:Report) {
   const tails=new Map<number,Appearance>()
   for (const f of faces) {
     const last=tails.get(f.group)
-    if(last && f.at-last.end<.55) last.end=f.at
+    if(last && f.at-last.end<.55){
+      last.end=f.at
+      if(!last.box&&!last.located&&f.box)last.located={at:f.at,box:f.box}
+    }
     else {
       const a:Appearance={...(f.box?{box:f.box}:{}),id:'F'+f.group,start:f.at,end:f.at,speaking:false}
       if(f.sourceGroup!=null)a.sourceGroup=f.sourceGroup

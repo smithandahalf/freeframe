@@ -66,3 +66,17 @@ it('only a position-capable helper can claim the sealed picture-only operation',
   expect(await fetchPositions(report,connection,ticket,signal,vi.fn())).toEqual({analysis:result.analysis,boxes:result.boxes})
   expect((await send('clear')).status).toBe(204)
 })
+
+it('pairs a later box with its own frame and keeps the original editing boundary',()=>{
+  const rows=indexReport(report).appearances
+  const patch={analysis:'test',boxes:[{index:2,box:box as [number,number,number,number]}]}
+  const patched=positioned(rows,report,patch)
+  expect(patched[1]).toMatchObject({start:2,end:2.2,located:{at:2.2,box}})
+  expect(patched[1].box).toBeUndefined()
+  expect(patched[2].located).toBeUndefined()
+  const native=indexReport({...report,faces:report.faces.map((f,i)=>i===2?{...f,box:patch.boxes[0].box}:f)})
+  expect(native.appearances[1]).toEqual(patched[1])
+  const duplicate={...report,faces:[...report.faces,report.faces[2]]}
+  expect(positioned(rows,duplicate,patch)[1].located).toBeUndefined()
+  expect(positioned([{...rows[1],end:2}],report,patch)[0].located).toBeUndefined()
+})

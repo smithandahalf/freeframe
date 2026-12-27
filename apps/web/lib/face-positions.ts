@@ -37,20 +37,33 @@ export function checkedPatch(report:Report,analysis:string,value:unknown):Positi
   return {analysis,boxes}
 }
 
-// Only the first detection of an appearance is used for its thumbnail.
-// Never take a box from a later frame, an adjacent group or a repeated hit.
+// An appearance may start with an unlocated detection. Keep the first
+// reliable later position paired with its own time, never with row.start.
 export function positioned(rows:Appearance[],report:Report,patch:PositionPatch){
   const hits=new Map<string,number>()
   report.faces.forEach((f,i)=>{
     const key=f.group+':'+f.at
     hits.set(key,hits.has(key)?-1:i)
   })
-  const boxes=new Map(patch.boxes.map(b=>[b.index,b.box]))
+  const byGroup=new Map<number,{at:number;box:FaceBox}[]>()
+  for(const {index,box} of patch.boxes){
+    const f=report.faces[index]
+    if(!f||hits.get(f.group+':'+f.at)!==index)continue
+    const list=byGroup.get(f.group)??[]
+    list.push({at:f.at,box})
+    byGroup.set(f.group,list)
+  }
+  for(const list of byGroup.values())list.sort((a,b)=>a.at-b.at)
   return rows.map(row=>{
     if(row.speaking||row.box)return row
-    const index=hits.get((row.sourceGroup??row.id.slice(1))+':'+row.start)
-    const box=index===undefined?undefined:boxes.get(index)
-    return box?{...row,box}:row
+    const list=byGroup.get(row.sourceGroup??Number(row.id.slice(1)))
+    if(!list)return row
+    let lo=0,hi=list.length
+    while(lo<hi){const mid=(lo+hi)>>>1;if(list[mid].at<row.start)lo=mid+1;else hi=mid}
+    const found=list[lo]
+    if(!found||found.at>row.end)return row
+    if(found.at===row.start)return {...row,box:found.box}
+    return row.located?row:{...row,located:found}
   })
 }
 

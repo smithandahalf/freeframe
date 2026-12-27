@@ -119,7 +119,7 @@ export function CastSamples({dismiss,stepGroup,guide,items,link,audition,names,b
   </>
 }
 
-type Moment={clip?:Appearance['clip'];start:number;end:number;box?:FaceBox}
+type Moment={located?:Appearance['located'];clip?:Appearance['clip'];start:number;end:number;box?:FaceBox}
 
 export function Moments({choosePhoto,heading,detail,activate,stepGroup,sampleAction,autoShow,busy,exclude,controls,rows,voice,title,tc,stop,audition,photo,register,dialogue}:{
   choosePhoto?:(id:string,at:number,jpeg:string)=>void
@@ -167,12 +167,17 @@ export function Moments({choosePhoto,heading,detail,activate,stepGroup,sampleAct
     }
     next(0,true)
   }
+  function displayAt(r:Moment){
+    if(r.box)return r.start
+    if(r.located)return r.located.at
+    return photo&&r.start<=photo.at&&photo.at<=r.end?photo.at:r.start
+  }
   function show(index:number){
     if(voice)return listen(index)
     stop()
     setCursor(index)
     refresh(n=>n+1)
-    if(!player)seek(rows[index].start,true)
+    if(!player)seek(displayAt(rows[index]),true)
   }
   const root=React.useRef<HTMLDivElement>(null)
   function focusCard(){
@@ -191,8 +196,10 @@ export function Moments({choosePhoto,heading,detail,activate,stepGroup,sampleAct
   },[autoShow])
   if(!row)return null
   const faceId='groupId' in row?row.groupId:'id' in row?row.id:null
-  const reference=!!photo&&!row.box&&row.start<=photo.at&&photo.at<=row.end
-  const at=reference?photo.at:row.start
+  const reference=!!photo&&row.start<=photo.at&&photo.at<=row.end
+  const at=displayAt(row)
+  const box=row.box??row.located?.box
+  const marked=!voice&&!box?rows.findIndex(r=>r.box||r.located):-1
   const portraitIndex=photo?rows.findIndex(r=>r.start<=photo.at&&r.end>=photo.at):-1
   return <div ref={root} tabIndex={0} role="group" aria-label={title+' '+unit+'s'}
     className="group/moment -m-1 space-y-2 rounded-lg p-1 outline-none focus-within:bg-teal-400/[0.065] focus-visible:bg-teal-400/10"
@@ -216,15 +223,21 @@ export function Moments({choosePhoto,heading,detail,activate,stepGroup,sampleAct
       </div>
     </div>
     {detail&&<p className="break-words text-text-secondary">{detail}</p>}
-    {!voice&&<div className="flex flex-wrap gap-2">
-      {photo&&(!request||!row.box)&&<button className="max-w-32 text-left" disabled={portraitIndex<0} onClick={()=>show(portraitIndex)}>
+    {!voice&&<div className="flex flex-wrap gap-2 has-[[data-face-ready]]:[&>button]:hidden">
+      {photo&&<button className="max-w-32 text-left" disabled={portraitIndex<0} onClick={()=>show(portraitIndex)}>
         <Portrait photo={photo}/>
-        {reference&&request?'Face at selection':'Group reference'} · {tc(photo.at)}
+        {reference?'Face in this appearance':'Group reference'} · {tc(photo.at)}
         {portraitIndex>=0&&!reference&&<span className="block text-accent">Show reference</span>}
       </button>}
-      {!request&&!reference&&<FramePreview at={at}/>}
-      {!!request&&<SelectedFrame key={title+':'+request+':'+at} at={at} box={row.box}
+      {!request&&<FramePreview at={at}/>}
+      {!!request&&<SelectedFrame key={title+':'+request+':'+at} at={at} box={box}
         choose={choosePhoto&&typeof faceId==='string'?jpeg=>choosePhoto(faceId,at,jpeg):undefined}/>}
+    </div>}
+    {!voice&&!box&&<div className="rounded-md bg-amber-400/10 px-2 py-1.5 text-amber-200">
+      {reference?'Use the saved face crop for this appearance.':'No face marked here. Skip this appearance if you’re unsure.'}
+      {marked>=0&&<button type="button" disabled={busy} className="ml-2 underline" onClick={()=>show(marked)}>
+        Go to marked appearance {marked+1}
+      </button>}
     </div>}
     {voice&&<div aria-live="polite" className={'rounded p-1 '+(playing?'bg-accent-muted':'')}>
       {playing&&<div className="tabular-nums">{playing.total>1?'Playing sample '+playing.step+' of '+playing.total:'Playing'}</div>}
@@ -235,7 +248,7 @@ export function Moments({choosePhoto,heading,detail,activate,stepGroup,sampleAct
     {playing?<button className={button} onClick={cancel}>Stop</button>:<button className={button} onClick={()=>show(current)}>{voice?'Play clip':'Show in cut'}</button>}
     {rows.length>1?<select className="min-w-0 max-w-full rounded bg-bg-secondary py-1 font-mono" aria-label={'Jump to '+unit}
       value={current} onChange={e=>{show(Number(e.target.value));root.current?.focus({preventScroll:true})}}>
-      {rows.map((r,i)=><option key={i} value={i}>{i+1} · {tc(!r.box&&photo&&r.start<=photo.at&&photo.at<=r.end?photo.at:r.start)}</option>)}
+      {rows.map((r,i)=><option key={i} value={i}>{i+1} · {tc(displayAt(r))}</option>)}
     </select>:!voice&&<span>{tc(at)}</span>}
     {(sampleAction?sampleAction(row):!voice&&editSample&&typeof faceId==='string'&&<button className={button} disabled={busy}
       onClick={()=>{stop();editSample({id:faceId,start:row.start})}}>Edit this appearance</button>)}

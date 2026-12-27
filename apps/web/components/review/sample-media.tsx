@@ -1,7 +1,8 @@
 'use client'
 
 import * as React from 'react'
-import { VfxThumb } from '../editorial/vfx-thumb'
+import useSWR from 'swr'
+import { api } from '@/lib/api'
 import { SampleTools } from './face-assignment'
 import { canFollowFrames, cancelFrame, requestFrame } from '@/lib/video-frames'
 import type { FaceBox } from '@/lib/character-lab'
@@ -21,10 +22,47 @@ export function ClipText({start,end}:{start:number;end:number}){
 export function FramePreview({at}:{at:number}){
   const tools=React.useContext(SampleTools)
   if(!tools)return null
-  return <figure className="min-w-0 flex-1 basis-48">
-    <VfxThumb assetId={tools.asset} versionId={tools.version} seconds={at} className="aspect-video w-full rounded [&_img]:object-contain"/>
-    <figcaption>Preview · Show in cut for the exact frame</figcaption>
-  </figure>
+  const path='/assets/'+tools.asset+'/versions/'+tools.version+'/frame?t='+at.toFixed(1)
+  return <PreviewStill key={path} path={path}/>
+}
+
+function PreviewStill({path}:{path:string}){
+  const ref=React.useRef<HTMLDivElement>(null)
+  const [visible,show]=React.useState(typeof IntersectionObserver==='undefined')
+  const [attempt,retry]=React.useReducer(n=>n+1,0)
+  const [ready,loaded]=React.useState('')
+  const [failed,fail]=React.useState(false)
+  React.useEffect(()=>{
+    if(!ref.current||visible)return
+    const observer=new IntersectionObserver(entries=>{
+      if(entries.some(e=>e.isIntersecting)){show(true);observer.disconnect()}
+    },{rootMargin:'150px'})
+    observer.observe(ref.current)
+    return ()=>observer.disconnect()
+  },[visible])
+  const {data,error}=useSWR(visible?[path,'cast-preview',attempt]:null,()=>api.get<{url:string}>(path),
+    {revalidateOnFocus:false,shouldRetryOnError:false,keepPreviousData:false})
+  const url=data?.url
+  const displayed=!!url&&ready===url
+  const unavailable=failed||!!error||!!data&&!url
+  React.useEffect(()=>{
+    if(!visible||displayed||unavailable)return
+    const timer=window.setTimeout(()=>fail(true),9000)
+    return ()=>window.clearTimeout(timer)
+  },[visible,displayed,unavailable,attempt])
+  return <div ref={ref} className="min-w-0 flex-1 basis-48 self-center">
+    {url&&!unavailable&&(
+      // eslint-disable-next-line @next/next/no-img-element -- signed, version-specific still
+      <img key={attempt} src={url} alt="Cut preview" hidden={!displayed}
+        className="h-auto w-full rounded" onLoad={()=>loaded(url)}
+        onError={()=>{if(attempt===0)retry();else fail(true)}}/>
+    )}
+    {unavailable?<div className="flex flex-wrap items-center gap-2">
+      Preview unavailable
+      <button type="button" className="rounded border border-border px-2 py-1 hover:bg-bg-hover"
+        onClick={()=>{fail(false);loaded('');retry()}}>Retry preview</button>
+    </div>:displayed?'Preview · Show in cut for the exact frame':'Loading preview…'}
+  </div>
 }
 
 // Snapshot only a paused seek for this selection. Older reports do not locate
@@ -125,7 +163,7 @@ export function SelectedFrame({at,box,choose}:{at:number;box?:FaceBox;choose?:(j
   const preview=state==='away'||state==='missing'||state==='loading'&&(slow||!player)
   return <div className="min-w-0 flex-1 basis-48">
     {preview&&<FramePreview at={at}/>}
-    <div hidden={state!=='ready'}>
+    <div data-face-ready={state==='ready'&&box?'yes':undefined} hidden={state!=='ready'}>
       <div className="flex items-center gap-2">
         <canvas ref={canvas} aria-label={box?'Frame with selected face outlined':'Selected frame'} className="min-w-0 max-w-full flex-1 rounded"/>
         {box&&<canvas ref={crop} aria-label="Selected face" className="max-h-28 max-w-[35%] rounded"/>}
@@ -139,7 +177,7 @@ export function SelectedFrame({at,box,choose}:{at:number;box?:FaceBox;choose?:(j
       }catch{fail(true)}
     }}>Use as cast photo</button>}
     {failed&&<p role="alert">Could not save a still from this video. Choose a saved portrait instead.</p>}
-    <div>{state==='ready'?box?'Selected face':'Selected frame · no face position':
+    <div>{state==='ready'?box?'Identify the outlined face':'Selected frame':
       preview?tools?null:'Check the frame in the player':'Loading frame…'}</div>
   </div>
 }

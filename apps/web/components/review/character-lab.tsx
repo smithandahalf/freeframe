@@ -143,8 +143,8 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
     let available=0,added=0
     lab?.index.appearances.forEach((a,i)=>{
       if(a.speaking)return
-      if(!a.box)available++
-      else if(!saved?.index.appearances[i].box)added++
+      if(!a.box&&!a.located)available++
+      else if(!saved?.index.appearances[i].box&&!saved?.index.appearances[i].located)added++
     })
     return {available,added}
   },[saved,lab])

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 import { CharacterDirectory } from '../character-directory'
 import { castEvidence } from '@/lib/cast-evidence'
@@ -6,7 +6,7 @@ import { indexReport, type Appearance } from '@/lib/character-lab'
 import { assignmentNames, SampleAssignment, EditSample, SampleTools } from '../face-assignment'
 import { CastSamples, type Audition } from '../cast-samples'
 
-vi.mock('../../editorial/vfx-thumb',()=>({VfxThumb:({seconds}:{seconds:number})=><div>Still {seconds}</div>}))
+vi.mock('@/lib/api',()=>({api:{get:vi.fn(async(path:string)=>({url:'https://preview.invalid'+path}))}}))
 const seek=vi.hoisted(()=>vi.fn())
 vi.mock('@/stores/review-store',()=>({useReviewStore:()=>seek}))
 
@@ -189,7 +189,7 @@ it('does not preselect a removed suggestion or alphabetize the ranked choices ag
   expect(screen.getAllByRole('button').slice(0,2).map(b=>b.textContent)).toEqual(['Pilot','Guide'])
 })
 
-it('opens appearance one without waiting for Next or seeking every group',()=>{
+it('opens appearance one without waiting for Next or seeking every group',async()=>{
   const job={asset:'film',version:'1',project:'p',spans:[]}
   const index=indexReport({schema:1,seconds:10,job,voiceEnabled:false,voices:[],
     faces:[{at:1,group:0},{at:2,group:1},{at:4,group:0,box:[.1,.1,.2,.2]}]})
@@ -202,7 +202,11 @@ it('opens appearance one without waiting for Next or seeking every group',()=>{
     <SamplePlayer.Provider value={{video:()=>video,show,fps:24}}>
     <CastSamples items={items} names="list" busy={false} link={vi.fn()} audition={vi.fn()} tc={String}/>
   </SamplePlayer.Provider></SampleTools.Provider>)
-  expect(screen.getByText('Still 2')).toBeVisible()
+  const preview=await screen.findByAltText('Cut preview')
+  expect(preview).toHaveAttribute('src','https://preview.invalid/assets/film/versions/1/frame?t=2.0')
+  expect(preview).not.toBeVisible()
+  fireEvent.load(preview)
+  expect(preview).toBeVisible()
   expect(show).toHaveBeenCalledExactlyOnceWith(1+.45/24)
   fireEvent.click(screen.getByLabelText('Next appearance'))
   expect(show).toHaveBeenLastCalledWith(4+.45/24)
@@ -287,4 +291,48 @@ it.each([true,false])('quick assigns only the selected clip or appearance and ke
   expect(open).not.toHaveBeenCalled()
   fireEvent.click(screen.getByText('Identify'))
   expect(open).toHaveBeenCalledWith(expect.objectContaining({id,start:3}))
+})
+
+
+it('jumps to a marked appearance, seeks its exact detection and edits the appearance boundary',()=>{
+  const job={asset:'film',version:'cut',project:'p',spans:[]}
+  const index=indexReport({schema:1,seconds:10,job,voiceEnabled:false,voices:[],faces:[
+    {at:1,group:0},{at:5,group:0},{at:5.2,group:0,box:[.2,.2,.2,.2]}]})
+  const items=castEvidence({job,index,audio:false,labels:{}},[['F0',index.appearances]],[],[])
+  const show=vi.fn(),edit=vi.fn(),video=document.createElement('video')
+  Object.defineProperty(video,'readyState',{value:1})
+  render(<SamplePlayer.Provider value={{video:()=>video,show,fps:24}}>
+    <EditSample.Provider value={edit}><CastSamples items={items} names="list" busy={false}
+      link={vi.fn()} audition={vi.fn()} tc={String}/></EditSample.Provider>
+  </SamplePlayer.Provider>)
+  expect(screen.getByText(/No face marked/)).toBeVisible()
+  fireEvent.click(screen.getByText('Go to marked appearance 2'))
+  expect(show).toHaveBeenLastCalledWith(5.2+.45/24)
+  expect(screen.queryByText(/No face marked/)).toBeNull()
+  fireEvent.click(screen.getByText('Identify'))
+  expect(edit).toHaveBeenCalledWith(expect.objectContaining({id:'F0',start:5}))
+})
+
+it('retains the saved face when the still fails, retries and only labels a decoded preview',async()=>{
+  const job={asset:'film',version:'retry',project:'p',spans:[]}
+  const index=indexReport({schema:1,seconds:10,job,voiceEnabled:false,voices:[],
+    portraits:[{at:8,group:1,jpeg:'/9j/'}],faces:[{at:1,group:0},{at:8,group:1,box:[.1,.1,.2,.2]}]})
+  const items=castEvidence({job,index,audio:false,labels:{}},[['F0',[index.appearances[0]]],['F1',[index.appearances[1]]]],[],[])
+  const video=document.createElement('video')
+  Object.defineProperty(video,'readyState',{value:1})
+  render(<SampleTools.Provider value={{...job,names:[],quick:vi.fn()}}>
+    <SamplePlayer.Provider value={{video:()=>video,show:vi.fn(),fps:24}}>
+      <CastSamples items={items} names="list" busy={false} link={vi.fn()} audition={vi.fn()} tc={String}/>
+    </SamplePlayer.Provider>
+  </SampleTools.Provider>)
+  const first=await screen.findByAltText('Cut preview')
+  fireEvent.error(first)
+  await waitFor(()=>expect(screen.getByAltText('Cut preview')).not.toBe(first))
+  fireEvent.error(screen.getByAltText('Cut preview'))
+  expect(screen.getByText(/Face in this appearance/)).toBeVisible()
+  expect(screen.queryByText('Show reference')).toBeNull()
+  expect(screen.queryByText(/Preview ·/)).toBeNull()
+  fireEvent.click(screen.getByText('Retry preview'))
+  fireEvent.load(await screen.findByAltText('Cut preview'))
+  expect(screen.getByText(/Preview ·/)).toBeVisible()
 })
