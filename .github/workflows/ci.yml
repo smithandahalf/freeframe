@@ -59,4 +59,4 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pnpm exec playwright install webkit chromium
-          for b in chromium webkit chromium; do echo "== ${{ matrix.code }} $b"; TAKES=40 pnpm exec playwright test -c playwright.players.config.ts --project=$b --retries=0 loop-probe.spec.ts || true; done
+          for b in chromium webkit chromium webkit; do echo "== ${{ matrix.code }} $b"; TAKES=40 pnpm exec playwright test -c playwright.players.config.ts --project=$b --retries=0 loop-probe.spec.ts || true; done

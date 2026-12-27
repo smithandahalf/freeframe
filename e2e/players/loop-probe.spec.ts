@@ -260,6 +260,13 @@ for (let k = 0; k < Number(process.env.TAKES ?? 20); k++) test(`take ${k}`, asyn
   const bad = seen.flatMap((r, i) => (ok(r) ? [] : [i]))
   const gaps = seen.slice(1).map((r, i) => r.at - seen[i].at).sort((a, b) => a - b)
   console.log(`TAKE ${k} rounds ${wraps.length} refresh ${gaps[gaps.length >> 1].toFixed(0)}/${gaps[Math.floor(gaps.length * 0.99)].toFixed(0)} ms; test's ${test1.length ? 'FAIL ' + test1.join(' ') : 'ok'}; wrong pair at the round ${bad.filter(near).length}, elsewhere ${bad.filter((i) => !near(i)).length}`)
+  const pairs: Record<string, number> = {}
+  for (const i of bad) { const r = seen[i]; const k2 = `${near(i) ? 'R:' : ''}${r.new}${r.held.new ? 's' : ''}/${r.old}${r.held.old ? 's' : ''}`; pairs[k2] = (pairs[k2] ?? 0) + 1 }
+  console.log(`   ${k} pairs ${Object.entries(pairs).map(([a, b]) => `${a}x${b}`).join(' ')}`)
+  // At each round: from the last refresh before it to the first that moves on after.
+  const rounds = wraps.map((i) => { let j = i; while (j < seen.length - 1 && at[j] <= 61) j++; let h = i; while (h > 0 && at[h - 1] === at[i - 1]) h--; return Math.round(seen[j].at - seen[h].at) })
+  const heldBad = bad.filter((i) => seen[i].held.old && seen[i].held.new)
+  console.log(`   ${k} rounds took ${rounds.join(' ')} ms; both held on a wrong pair ${heldBad.length}`)
   const show = new Set<number>()
   seen.forEach((r, i) => { if (!may.has(r.old)) for (let j = i - 5; j <= i + 5; j++) if (seen[j]) show.add(j) })
   for (const i of [...show].sort((a, b) => a - b)) { const r = seen[i]; console.log(`   ${k}: ${(r.at - seen[0].at).toFixed(0)} ms new ${r.new}${r.held.new ? ' still' : ''} old ${r.old}${r.held.old ? ' still' : ''}${may.has(r.old) ? '' : '  <<<'}`) }
