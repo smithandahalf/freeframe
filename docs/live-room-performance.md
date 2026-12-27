@@ -10,6 +10,7 @@ This page records where the Live Room's performance starts from, how to measure 
 sudo bash deploy/live-check.sh version            # which MediaMTX and ffmpeg are running
 sudo bash deploy/live-check.sh baseline 30        # sample a real session for 30 minutes
 sudo bash deploy/live-check.sh hwenc [clip.mp4]   # can the iGPU encode? (outside sessions only)
+sudo bash deploy/live-check.sh live [clip.mp4]    # software against hardware, as viewers get them (outside sessions only)
 ```
 
 Each writes its results next to it (`live-check-*`).
@@ -123,13 +124,45 @@ To make that explicit, run `deploy/live-check.sh version`. It prints the exact v
 - **Container:**
   - The MediaMTX image needs the iGPU passed in (`devices: [/dev/dri:/dev/dri]`) and Intel's VA driver installed (Alpine: `intel-media-driver`). That means a small image built on the pinned MediaMTX image.
   - `/dev/dri/renderD128` can be shared: Synology Photos, Video Station or Plex/Jellyfin using it at the same time is normal.
-- **The planned encoder change** comes after the test and after your go-ahead:
-  - The lighter copies would be made by a small script that MediaMTX starts on demand, as now.
-  - With hardware encoding off (the default), the script runs exactly today's ffmpeg command.
-  - With it on, the script decodes, scales and encodes on the iGPU with the same bitrates and keyframes.
-  - If the iGPU encoder can't start, the script falls back to the software command by itself.
-  - The OBS feed is never re-encoded. Stereo sound is copied as now (Data saver) or encoded as now (Cellular). Encoding stays on demand.
-- **Rollback** (once that change exists): set `LIVE_HWENC=` (empty) in `.env.prod` and run Update now. The lighter copies go back to the software encoder on their next start. To undo it completely, revert the compose and `live/` changes and update.
+- **Tested on the NAS** (`hwenc`, December 2026): all 20 checks passed with the `iHD` driver. Decoding, scaling and encoding on the iGPU ran at 6.83 times real time at 1080p, and at 4.11 times with all three sizes at once, using much less processor. Picture quality (SSIM) was slightly lower than the software encoder's at the same bitrate.
+
+### How it works
+
+`live/encode.sh` makes Data saver and Cellular; MediaMTX starts it when someone picks one. HD is OBS's own stream and is never re-encoded.
+
+1. **On the iGPU throughout** (VA-API: decode, scale, encode).
+2. **Encoded on the iGPU, decoded in software**, if the feed can't be decoded on it.
+3. **In software**, with exactly the command used before hardware encoding.
+
+- The next way is tried when one fails, or gives no picture within 7 s. Software is always last, whatever is chosen.
+- In Automatic, a way that failed is left alone for 10 minutes. It only counts as failed if another way then worked on the same feed, so OBS stopping is never blamed on the iGPU.
+- **Settings > Instance settings > Live Room** has Automatic, Hardware and Software. Hardware tries the iGPU every time; Software never touches it. A change applies the next time a copy starts, so nobody's picture is interrupted.
+- The same place says what is encoding now. It's told by the encoder as it publishes, so it can't say hardware while software runs. If software took over, it says why.
+- The choice is kept in Redis, on its own volume, so updates and rebuilds keep it. No database change. Until something is chosen, `LIVE_ENCODER` in `.env.prod` decides (Automatic if that isn't set).
+
+### What an update does
+
+`nas-update.sh` adds `docker-compose.live-gpu.yml` only when the machine has `/dev/dri/renderD128`. First, `deploy/live-gpu-image.sh` makes an image from the MediaMTX **already on the machine** (or the one `MEDIAMTX_IMAGE` pins) plus Intel's driver, and refuses it if MediaMTX's version isn't the same. If any of that fails, the update goes on without it and the copies are made in software. Machines without an Intel iGPU never see any of it.
+
+If `/dev/dri/renderD128` disappears later (after a DSM update, say), Docker can't start a container that asks for it. Running `nas-update.sh` again leaves it out.
+
+### Turning it off
+
+- **At once:** choose Software in Settings.
+- **Altogether:** `LIVE_GPU=off` in `.env.prod`, then update. The container is then as it was.
+
+### Measuring software against hardware
+
+`sudo bash deploy/live-check.sh live [clip.mp4]` runs a Live Room of its own for about ten minutes, in a throwaway container with its own network. It sends a feed with numbered frames, flashes and beeps, and watches HD, Data saver and Cellular at once, two viewers of each copy. For software, hardware, hardware with less buffering, and hardware broken on purpose, it reports:
+
+- the time to the first picture, and how far behind HD the copy is;
+- the time between frames (usual, 95th percentile, longest) and frames lost;
+- sound against picture, compared with HD's;
+- each encoder's processor time and memory.
+
+`hwenc` also tries a better picture at the same bitrate (High profile, the slower and finer setting, a longer rate buffer). Whether any of it is worth having is decided from those figures; nothing is turned on yet.
+
+CI runs the same `live` test in software, and with hardware broken on purpose, against a real MediaMTX. It has no iGPU.
 
 ## Testing plan
 

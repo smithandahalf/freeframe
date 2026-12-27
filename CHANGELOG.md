@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- Live Room (fork): Data saver and Cellular are made on the server's Intel graphics where it has them, with software taking over if they can't start. Settings > Instance settings has Automatic, Hardware and Software, and says which is running. HD is still OBS's own stream.
 - Comments (fork): a comment stored with an impossible time (see 1.24.2) no longer stops markers coming in from Avid, Search Everything or a review copy with burned-in notes, either.
 - Picture changes (fork): with Gang on, the two cuts now stay on the same picture as they play, pause, scrub, step and shuttle, following the change map, so their timecodes part where the edit has. Where a cut has nothing to match, it holds its last matching picture and says so; a removed shot is shown with its own cut leading. With Gang off, the controls work only the picture you last clicked, and its frame is lit; Gang on again brings the other cut to it.
 

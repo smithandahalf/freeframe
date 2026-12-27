@@ -6,6 +6,7 @@
 #   sudo bash deploy/live-check.sh version        # which MediaMTX is running (to pin it)
 #   sudo bash deploy/live-check.sh baseline 30    # sample the room for 30 minutes
 #   sudo bash deploy/live-check.sh hwenc [CLIP]   # can the iGPU encode? (outside sessions)
+#   sudo bash deploy/live-check.sh live [CLIP]    # software against hardware, as viewers get them (outside sessions)
 #
 # Each writes its findings to live-check-<what>-<date>.* here. The
 # containers are found by their Docker Compose labels: this folder's
@@ -184,8 +185,48 @@ sh /check.sh
   [ "$rc" -eq 0 ] || { echo "Some checks FAILED (see above)." >&2; exit "$rc"; }
   ;;
 
+live)
+  clip="${2:-}"
+  out="live-check-live-$stamp.txt"
+  c="$(mtx_container)"
+  # The image it runs, or the one it was made from: either has the same MediaMTX.
+  img="$(docker inspect -f '{{.Image}}' "$c")"
+  if [ -n "$clip" ] && [ ! -r "$clip" ]; then
+    echo "Can't read $clip." >&2
+    exit 1
+  fi
+  echo "This test runs a Live Room of its own on the NAS for about ten minutes: its own"
+  echo "MediaMTX, feed and viewers, in a throwaway container with its own network. The"
+  echo "live one isn't touched, but shares the processor: run it when nobody is in the room."
+  if [ -t 0 ] && [ -z "${LIVE_CHECK_YES:-}" ]; then
+    read -r -p "Nobody is in the room? Type yes to go on: " ok
+    [ "$ok" = yes ] || exit 1
+  fi
+  args=(--rm --entrypoint sh -v "$here/../live:/live:ro" -v "$here/live_hw_test.py:/live_hw_test.py:ro")
+  hw=skip
+  if [ -e /dev/dri/renderD128 ]; then
+    args+=(--device /dev/dri/renderD128:/dev/dri/renderD128)
+    hw=expect
+  fi
+  test=(python3 /live_hw_test.py --seconds "${LIVE_CHECK_SECONDS:-60}" --hardware "$hw")
+  if [ -n "$clip" ]; then
+    args+=(-v "$(cd "$(dirname "$clip")" && pwd)/$(basename "$clip"):/clip:ro")
+    test+=(--clip /clip)
+  fi
+  echo "== project $project, image $(docker inspect -f '{{.Config.Image}}' "$c") ($img)" | tee "$out"
+  set +e
+  # shellcheck disable=SC2016 # for the container's shell
+  docker run "${args[@]}" "$img" -c '
+apk add --no-cache python3 intel-media-driver >/dev/null 2>&1 || { echo "Could not add Python and the VA driver: no network to Alpine?"; exit 1; }
+exec "$@"' sh "${test[@]}" 2>&1 | tee -a "$out"
+  rc=${PIPESTATUS[0]}
+  set -e
+  echo "Saved to $out"
+  [ "$rc" -eq 0 ] || { echo "Something FAILED (see above)." >&2; exit "$rc"; }
+  ;;
+
 *)
-  sed -n '2,13p' "$0"
+  sed -n '2,14p' "$0"
   exit 1
   ;;
 esac

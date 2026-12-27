@@ -171,6 +171,16 @@ full_args() {
   echo "-hwaccel vaapi -hwaccel_device $DEV -hwaccel_output_format vaapi -t $SECS -i $1 -map 0:v:0 -vf scale_vaapi=w=-2:h=$2:format=nv12 -c:v h264_vaapi -profile:v main -b:v $3 -maxrate $3 -bufsize $3 -g 24 -bf 0 -an"
 }
 
+# The same with one thing changed at a time, to see what the iGPU's spare
+# speed can buy in picture. NAME HEIGHT-independent encoder options.
+TUNES="high:-profile:v_high slow:-compression_level_1 high-slow:-profile:v_high_-compression_level_1 high-slow-vbv:-profile:v_high_-compression_level_1_-bufsize_DOUBLE"
+tune_args() { # SRC HEIGHT BITRATE OPTIONS (with _ between them)
+  double="$((${3%k} * 2))k"
+  o="$(echo "$4" | sed "s/_level/@level/g; s/_/ /g; s/@level/_level/g; s/DOUBLE/$double/")"
+  # What's set again later on the line wins.
+  echo "$(full_args "$1" "$2" "$3") $o"
+}
+
 # Sourced by the tests: just the functions above.
 if [ "${HWENC_LIB:-}" = 1 ]; then return 0 2>/dev/null || exit 0; fi
 
@@ -263,8 +273,20 @@ for i in $INPUTS; do
     done
     group_end "$tag-$mode-all-three" "$seg"
   done
+  TUNED=""
+  if [ "$HW_FULL" = yes ]; then
+    echo "-- iGPU throughout, trying for a better picture at the same bitrate"
+    for tune in $TUNES; do
+      n="${tune%%:*}"
+      TUNED="$TUNED $n"
+      for t in 720:1500k 480:600k; do
+        # shellcheck disable=SC2046
+        enc "$tag-$n-${t%%:*}" "$W/$tag-$n-${t%%:*}.mp4" "$want" "$seg" -- $(tune_args "$src" "${t%%:*}" "${t#*:}" "${tune#*:}")
+      done
+    done
+  fi
   echo "-- picture quality against the input (SSIM, 1 = identical; higher is better)"
-  for mode in sw up full; do
+  for mode in sw up full $TUNED; do
     for h in 1080 720 480; do
       [ -e "$W/$tag-$mode-$h.log" ] && ssim "$tag-$mode-$h" "$W/$tag-$mode-$h.mp4" "$src" "$h"
     done

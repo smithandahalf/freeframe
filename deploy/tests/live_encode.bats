@@ -1,0 +1,138 @@
+#!/usr/bin/env bats
+# live/encode.sh (fork): which encoder makes a lighter copy, and that there's
+# always one. A stand-in ffmpeg plays each way of failing; no iGPU needed.
+
+SCRIPT="$BATS_TEST_DIRNAME/../../live/encode.sh"
+
+setup() {
+  T="$(mktemp -d)"
+  mkdir -p "$T/bin" "$T/state"
+  # FAKE_FAIL / FAKE_HANG: the ways (full, encode, software) that fail at once,
+  # or never give a picture. The others encode for FAKE_FOR seconds.
+  cat > "$T/bin/ffmpeg" <<'EOF'
+#!/bin/sh
+case "$*" in *-encoders*) [ -n "${FAKE_NO_ENCODER:-}" ] || echo " V..... h264_vaapi"; echo " V..... libx264"; exit 0 ;; esac
+for last in "$@"; do :; done
+way="${last#*encoder=}"; way="${way%%&*}"
+echo "$*" >> "$T/calls"; echo "$way" >> "$T/ways"; echo "$last" >> "$T/out"
+case " ${FAKE_FAIL:-} " in *" $way "*) echo "no $way here" >&2; exit 8 ;; esac
+case " ${FAKE_HANG:-} " in *" $way "*) exec sleep 60 ;; esac
+p=""; prev=""; for a in "$@"; do [ "$prev" = -progress ] && p="$a"; prev="$a"; done
+[ -n "$p" ] && echo "frame=12" >> "$p"
+trap 'echo stopped >> "$T/stopped"; exit 255' INT TERM
+i=0; while [ "$i" -lt "$((${FAKE_FOR:-3} * 10))" ]; do sleep 0.1; i=$((i + 1)); done
+exit "${FAKE_END:-0}"
+EOF
+  printf '#!/bin/sh\n[ -n "${FAKE_MODE:-}" ] || exit 1\necho "$FAKE_MODE"\n' > "$T/bin/wget"
+  chmod +x "$T/bin/ffmpeg" "$T/bin/wget"
+  : > "$T/dri"
+  export T PATH="$T/bin:$PATH" G1=00000000-0000-0000-0000-000000000001 LIVE_ENCODER_STATE="$T/state" LIVE_ENCODER_DEVICE="$T/dri"
+  export MTX_PATH="live-media/p/$G1/program-lite" LIVE_ENCODER_SETTLED=2 LIVE_ENCODER_STUCK=2 LIVE_ENCODER_PATIENCE=2
+  unset LIVE_ENCODER FAKE_MODE FAKE_FAIL FAKE_HANG FAKE_END FAKE_NO_ENCODER
+}
+teardown() { rm -rf "$T"; }
+ways() { tr '\n' ' ' < "$T/ways"; }
+
+@test "the iGPU does all of it where it can" {
+  run sh "$SCRIPT" lite
+  [ "$status" -eq 0 ]
+  [ "$(ways)" = "full " ]
+  grep -q "encoder=full&why=ok" "$T/out"
+  grep -q -- "-hwaccel vaapi .*scale_vaapi=w=-2:h=720:format=nv12.*h264_vaapi.*-b:v 1500k" "$T/calls"
+}
+
+@test "full fails: decoded in software; that fails too: software" {
+  FAKE_FAIL=full run sh "$SCRIPT" lite
+  [ "$(ways)" = "full encode " ]
+  : > "$T/ways"
+  rm -f "$T/state"/*
+  FAKE_FAIL="full encode" run sh "$SCRIPT" lite
+  [ "$status" -eq 0 ]
+  [ "$(ways)" = "full encode software " ]
+  grep -q "encoder=software&why=failed" "$T/out"
+}
+
+@test "a driver that hangs is stopped, and software takes over at once" {
+  FAKE_HANG=full run sh "$SCRIPT" lite
+  [ "$status" -eq 0 ]
+  [ "$(ways)" = "full software " ]
+}
+
+@test "without an iGPU, or an ffmpeg that can use it, only software, and it says why" {
+  LIVE_ENCODER_DEVICE="$T/none" run sh "$SCRIPT" cell
+  [ "$(ways)" = "software " ]
+  grep -q "why=no-device" "$T/out"
+  : > "$T/ways"
+  FAKE_NO_ENCODER=1 run sh "$SCRIPT" cell
+  [ "$(ways)" = "software " ]
+  grep -q "why=no-encoder" "$T/out"
+}
+
+@test "software chosen: the iGPU isn't touched, and it's the command it always was" {
+  FAKE_MODE=software run sh "$SCRIPT" lite
+  [ "$(ways)" = "software " ]
+  s="rtsp://127.0.0.1:8554/live-media/p/$G1"
+  want="-hide_banner -loglevel error -rtsp_transport tcp -i $s/program -map 0:v:0 -map 0:a:0? -c:v libx264 -preset veryfast -tune zerolatency -profile:v main -vf scale=-2:720 -b:v 1500k -maxrate 1500k -bufsize 1500k -g 24 -bf 0 -c:a copy -pkt_size 1200 -f rtsp -rtsp_transport tcp $s/program-lite?encoder=software&why=chosen"
+  [ "$(cat "$T/calls")" = "$want" ]
+}
+
+@test "Cellular in software is the command it always was" {
+  export MTX_PATH="live-media/p/$G1/program-cell"
+  FAKE_MODE=software run sh "$SCRIPT" cell
+  s="rtsp://127.0.0.1:8554/live-media/p/$G1"
+  want="-hide_banner -loglevel error -rtsp_transport tcp -i $s/program -map 0:v:0 -map 0:a:0? -c:v libx264 -preset veryfast -tune zerolatency -profile:v main -vf scale=-2:480 -b:v 600k -maxrate 600k -bufsize 600k -g 24 -bf 0 -c:a libopus -b:a 64k -application lowdelay -pkt_size 1200 -f rtsp -rtsp_transport tcp $s/program-cell?encoder=software&why=chosen"
+  [ "$(cat "$T/calls")" = "$want" ]
+}
+
+@test "Automatic leaves what failed alone for a while; Hardware tries it again" {
+  export FAKE_FAIL=full
+  run sh "$SCRIPT" lite
+  : > "$T/ways"
+  run sh "$SCRIPT" lite
+  [ "$(ways)" = "encode " ]
+  : > "$T/ways"
+  FAKE_MODE=hardware run sh "$SCRIPT" lite
+  [ "$(ways)" = "full encode " ]
+  : > "$T/ways"
+  LIVE_ENCODER_REST=0 run sh "$SCRIPT" lite
+  [ "$(ways)" = "full encode " ]
+}
+
+@test "the feed gone: nothing is held against the iGPU" {
+  FAKE_FAIL="full encode software" run sh "$SCRIPT" lite
+  [ "$status" -ne 0 ]
+  : > "$T/ways"
+  run sh "$SCRIPT" lite
+  [ "$(ways)" = "full " ]
+}
+
+@test "a driver that dies twice in mid-stream is left alone" {
+  FAKE_END=1 run sh "$SCRIPT" lite
+  FAKE_END=1 run sh "$SCRIPT" lite
+  [ "$(ways)" = "full full " ]
+  : > "$T/ways"
+  run sh "$SCRIPT" lite
+  [ "$(ways)" = "encode " ]
+}
+
+@test "the API doesn't answer: LIVE_ENCODER, else Automatic" {
+  LIVE_ENCODER=software run sh "$SCRIPT" lite
+  [ "$(ways)" = "software " ]
+  : > "$T/ways"
+  LIVE_ENCODER=rubbish run sh "$SCRIPT" lite
+  [ "$(ways)" = "full " ]
+}
+
+@test "stopped by MediaMTX: ffmpeg is stopped with it, and nothing else starts" {
+  for mode in automatic software; do
+    : > "$T/ways"; rm -f "$T/stopped"
+    FAKE_MODE=$mode FAKE_FOR=30 sh "$SCRIPT" lite >/dev/null 2>&1 &
+    p=$!
+    sleep 1.5
+    kill -INT $p 2>/dev/null; kill -TERM $p
+    s=$(date +%s); wait $p || true
+    [ $(($(date +%s) - s)) -le 3 ]
+    [ -e "$T/stopped" ]
+    [ "$(wc -l < "$T/ways")" -eq 1 ]
+  done
+}
