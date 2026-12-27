@@ -48,11 +48,14 @@ describe('the end of a shot, on a page that has been held up (Chrome)', () => {
   beforeEach(() => {
     vi.useFakeTimers()
     page.gap = 16
+    // (jsdom's own reads as Safari's engine, which has its own way.)
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Macintosh) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36')
     globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => setTimeout(() => cb(performance.now()), page.gap)) as unknown as typeof requestAnimationFrame
     globalThis.cancelAnimationFrame = (id) => clearTimeout(id)
   })
   afterEach(() => {
     __resetPlaySection()
+    vi.restoreAllMocks()
     vi.useRealTimers()
     Object.assign(globalThis, real)
   })
@@ -68,6 +71,13 @@ describe('the end of a shot, on a page that has been held up (Chrome)', () => {
     const { stopped, rest } = play(150, 190)
     expect(stopped > 187.9 / FPS && stopped < 190 / FPS).toBe(true)
     expect(rest).toBeCloseTo(last(189), 5)
+  })
+
+  it('a shot of five frames plays, however long the page has been open', () => {
+    vi.advanceTimersByTime(60_000)
+    const { stopped, rest } = play(150, 155)
+    expect(stopped > 152.9 / FPS).toBe(true)
+    expect(rest).toBeCloseTo(last(154), 5)
   })
 
   it('held up lately: it stops sooner by as much, and still rests on the last frame', () => {

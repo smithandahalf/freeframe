@@ -198,7 +198,8 @@ export function playSection(
   // shot's first is already on its way. So for as long as such a wait is
   // among the page's last dozen refreshes, it stops sooner by as much, up to
   // a fifth of a second, and shows the last frame by the seek.
-  const heldUp = () => (webkit || !pace ? 0 : Math.min(0.2, Math.max(0, pace.gap() / 1000 - 0.04)))
+  // (Of two refreshes at least: before that there's no pace to speak of.)
+  const heldUp = () => (webkit || !pace || pace.seen() < 2 ? 0 : Math.min(0.2, Math.max(0, pace.gap() / 1000 - 0.04)))
   const stopByClock = () => {
     clearTimeout(stopTimer)
     if (ended || !exact) return
