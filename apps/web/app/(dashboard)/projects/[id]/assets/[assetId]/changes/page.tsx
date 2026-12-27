@@ -19,7 +19,7 @@ import { cutLabel, type CutInfo } from '@/lib/edit-history'
 import { DIFF_KIND, diffCsv, eventName, type CutDiff, type DiffChange, type DiffKind } from '@/lib/cut-diff'
 import { MenuAction, ToolbarMenu } from '@/components/editorial/tracker-toolbar'
 import { ResizableTh, useTableColumns, useColumnOrder } from '@/lib/table-columns'
-import { ChangeMap, type MapWindows } from '@/components/editorial/change-map'
+import { ChangeMap, type BarMarker, type MapWindows } from '@/components/editorial/change-map'
 import { CHANGE_COLS, Chip, ChangeRow } from '@/components/editorial/change-rows'
 import { makeHeads } from '@/lib/play-heads'
 import { useChangesLayout } from '@/components/editorial/changes-layout'
@@ -53,6 +53,7 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
   const positions = React.useMemo(() => new Map(changes.map((c, i) => [c, i + 1] as const)), [changes])
   const numberOf = (c: (typeof changes)[number]) => positions.get(c) ?? 0
   // Both cuts side by side (fork): a change shows in each, playing together.
+  const barMarker = React.useRef<BarMarker>(null)
   const twin = React.useRef<TwinHandle>(null)
   // Bumped to zoom the map in on a change picked from the list (fork).
   const [zoomTick, setZoomTick] = React.useState(0)
@@ -283,6 +284,7 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
                 <TwinPlayer
                   key={`${data.from.id}-${data.to.id}`}
                   ref={twin}
+                  barMarker={data.map ? barMarker : undefined}
                   from={{ ...side(data.from), shots: data.map?.old.shots, startAt: oldStart(data) }}
                   to={{ ...side(data.to), shots: data.map?.new.shots, remember: true }}
                   marks={marks}
@@ -298,6 +300,8 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
                 />
                 </div>
                 <ChangeMap
+                  key={`${data.from.id}-${data.to.id}`}
+                  barMarker={barMarker}
                   data={data}
                   shown={shown}
                   picked={playingAt ? changes[playingAt - 1] ?? null : null}

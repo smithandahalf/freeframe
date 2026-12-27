@@ -22,7 +22,7 @@ import { useVideoPlayer } from '@/hooks/use-video-player'
 import { HoverFrame } from '@/components/editorial/hover-frame'
 import { cn } from '@/lib/utils'
 import { useClipInfo } from '@/lib/clip-info'
-import type { MapWindows } from './change-map'
+import type { BarMarker, MapWindows } from './change-map'
 import { useToolKeys } from '@/hooks/use-tool-keys'
 import { recordFrame, type Sync } from '@/lib/gang'
 import { makeLinks, match, NOTE, other, type Link, type Which } from '@/lib/twin-links'
@@ -66,7 +66,7 @@ export interface TwinHandle {
    *  other goes with it. */
   scrub: (oldRec: number | null, newRec: number | null, by?: Which) => void
   /** A stretch marked by hand on each cut (fork), to loop or play old then
-   *  new: no pre-roll. Lands paused at its start. */
+   *  new. Leave both pictures parked until playback. */
   mark: (ranges: { old: RecRange; new: RecRange }) => void
   /** The stretch Loop and Old then new work on, set without moving (fork):
    *  back to the picked change when a marked stretch is let go. */
@@ -90,6 +90,7 @@ const Pane = React.forwardRef<
   {
     side: TwinSide
     lane?: MapWindows['old']
+    onMarkBar?: (start: number, end: number, phase: 'move' | 'end' | 'cancel') => void
     muted: boolean
     onToggleMute: () => void
     onClick: () => void
@@ -112,7 +113,7 @@ const Pane = React.forwardRef<
     stageHeight?: number | null
   }
 >(
-  function Pane({ side, lane, muted, onToggleMute, onClick, range, marks, showInfo, onRec, onBar, note, selected = null, stageHeight }, ref) {
+  function Pane({ side, lane, onMarkBar, muted, onToggleMute, onClick, range, marks, showInfo, onRec, onBar, note, selected = null, stageHeight }, ref) {
     const own = useAssetStream(side.src === undefined ? streamPath(side.assetId, side.versionId) : null)
     const src = side.src !== undefined ? side.src : own.url
     // The universal playhead (fork): this cut's own place, or where the
@@ -272,6 +273,7 @@ const Pane = React.forwardRef<
     const span = right - left
     const pct = (t: number) => span ? Math.max(0, Math.min(100, (t - left) / span * 100)) : 0
     const visible = (t: number) => t >= left && t < right
+    const markStart = React.useRef<{ rec: number; x: number } | null>(null)
     const dragSpan = React.useRef<{ left: number; span: number } | null>(null)
     const at = (e: React.PointerEvent<HTMLDivElement>) => {
       const r = e.currentTarget.getBoundingClientRect()
@@ -357,6 +359,11 @@ const Pane = React.forwardRef<
           className="relative h-3 cursor-pointer touch-none select-none bg-white/10 before:absolute before:-inset-y-2 before:inset-x-0 before:content-['']"
           onPointerMove={(e) => {
             const { p, t } = at(e)
+            if (markStart.current) {
+              if (Math.abs(e.clientX - markStart.current.x) >= 4)
+                onMarkBar?.(markStart.current.rec, recAt(t), 'move')
+              return
+            }
             if (dragging.current && e.buttons) {
               seek(t)
               setHover(null)
@@ -367,17 +374,34 @@ const Pane = React.forwardRef<
             e.preventDefault()
             e.currentTarget.setPointerCapture(e.pointerId)
             dragSpan.current = { left, span }
+            if (e.shiftKey && onMarkBar) {
+              markStart.current = { rec: recAt(at(e).t), x: e.clientX }
+              setHover(null)
+              return
+            }
             dragging.current = true
             // The player stops while you drag and plays on after.
             seek(at(e).t)
           }}
-          onPointerUp={() => {
+          onPointerUp={(e) => {
+            const start = markStart.current
+            if (start) {
+              onMarkBar?.(start.rec, recAt(at(e).t), Math.abs(e.clientX - start.x) >= 4 ? 'end' : 'cancel')
+              markStart.current = null
+              dragSpan.current = null
+              return
+            }
             dragSpan.current = null
             dragging.current = false
             onBar('end', 0)
           }}
           onPointerCancel={() => {
             dragSpan.current = null
+            if (markStart.current) {
+              onMarkBar?.(markStart.current.rec, markStart.current.rec, 'cancel')
+              markStart.current = null
+              return
+            }
             dragging.current = false
             onBar('end', 0)
           }}
@@ -425,6 +449,7 @@ export const TwinPlayer = React.forwardRef<
     /** Ganged (fork): where the same picture is in each cut; both move
      *  together, on the same picture. Null: each on its own, and the controls
      *  go to the one last selected. Empty: ganged with no change map. */
+    barMarker?: React.RefObject<BarMarker | null>
     windows?: MapWindows | null
     gang?: Sync | null
     /** The same with where each stretch ends, and what it is (lib/twin-links). */
@@ -435,7 +460,7 @@ export const TwinPlayer = React.forwardRef<
     /** The pictures' height set by hand (fork, lib/stage-height), px. */
     stageHeight?: number | null
   }
->(function TwinPlayer({ from: fromCut, to: toCut, preroll = 2, marks, onRecs, gang = NO_MAP, links, windows, onShot, stageHeight }, ref) {
+>(function TwinPlayer({ from: fromCut, to: toCut, preroll = 2, marks, onRecs, gang = NO_MAP, links, windows, barMarker, onShot, stageHeight }, ref) {
   // Each side at its picture's exact rate (fork): a 23.976 cut's AAF says
   // "24", and counting its frames at 24 would drift 3.6 s an hour.
   const cutOf = (s: TwinSide) => ({ fps: s.fps, start_frame: s.startFrame, cut_points: s.shots?.map((x) => x[0]) })
@@ -501,10 +526,23 @@ export const TwinPlayer = React.forwardRef<
   }, [transport])
   const videos = () => [a.current?.video(), b.current?.video()] as const
 
+  const markBar = (side: Which) => barMarker
+    ? (start: number, end: number, phase: 'move' | 'end' | 'cancel') => barMarker.current?.(side, start, end, phase)
+    : undefined
   const play = (on: boolean) => {
     if (ab) {
       transport.release()
       setAb(null)
+    }
+    if (on && loop && handMarked) {
+      const side = ganged ? transport.leading() : moving.active
+      const video = (side === 'old' ? a : b).current?.video()
+      const cut = side === 'old' ? from : to
+      const range = ranges[side]
+      if (video && range) {
+        const frame = recordFrame(cut, video.currentTime)
+        if (frame < range.in || frame >= range.out) toEdge(false)
+      }
     }
     if (on) transport.play()
     else transport.pause()
@@ -667,14 +705,10 @@ export const TwinPlayer = React.forwardRef<
       if (start) transport.play()
     },
     mark: (r) => {
-      setAb(null)
+      if (playing) play(false)
       setHandMarked(true)
       setRanges(r)
       setPadded(false)
-      transport.put({
-        ...(r.old ? { old: secOf(from, r.old.in) + 0.5 / (from.fps || 24) } : {}),
-        ...(r.new ? { new: secOf(to, r.new.in) + 0.5 / (to.fps || 24) } : {}),
-      })
     },
     setRange: (r) => {
       setHandMarked(false)
@@ -732,8 +766,8 @@ export const TwinPlayer = React.forwardRef<
   return (
     <div className="rounded-xl border border-border bg-bg-secondary p-2">
       <div className="flex flex-col gap-2 md:flex-row">
-        <Pane ref={a} lane={windows?.old} side={from} muted={muteA} onToggleMute={() => hear('a')} onClick={press('old')} note={ab ? null : NOTE[moving.shows.old]} selected={ganged ? null : moving.active === 'old'} range={ranges.old} marks={marks?.old ?? []} showInfo={showInfo} onRec={onRecs && ((r) => onRecs('old', r))} onBar={bar('old')} stageHeight={stageHeight} />
-        <Pane ref={b} lane={windows?.new} side={to} muted={muteB} onToggleMute={() => hear('b')} onClick={press('new')} note={ab ? null : NOTE[moving.shows.new]} selected={ganged ? null : moving.active === 'new'} range={ranges.new} marks={marks?.new ?? []} showInfo={showInfo} onRec={onRecs && ((r) => onRecs('new', r))} onBar={bar('new')} stageHeight={stageHeight} />
+        <Pane ref={a} lane={windows?.old} side={from} muted={muteA} onToggleMute={() => hear('a')} onClick={press('old')} note={ab ? null : NOTE[moving.shows.old]} selected={ganged ? null : moving.active === 'old'} range={ranges.old} marks={marks?.old ?? []} showInfo={showInfo} onRec={onRecs && ((r) => onRecs('old', r))} onMarkBar={markBar('old')} onBar={bar('old')} stageHeight={stageHeight} />
+        <Pane ref={b} lane={windows?.new} side={to} muted={muteB} onToggleMute={() => hear('b')} onClick={press('new')} note={ab ? null : NOTE[moving.shows.new]} selected={ganged ? null : moving.active === 'new'} range={ranges.new} marks={marks?.new ?? []} showInfo={showInfo} onRec={onRecs && ((r) => onRecs('new', r))} onMarkBar={markBar('new')} onBar={bar('new')} stageHeight={stageHeight} />
       </div>
       <div className="mt-2 flex items-center gap-2 px-1 text-xs text-text-tertiary">
         <button

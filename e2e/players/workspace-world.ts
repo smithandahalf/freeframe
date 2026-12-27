@@ -35,6 +35,7 @@ export interface WorldOptions {
   /** The newest upload (v4) is still processing. */
   changeRows?: number
   linkedMap?: boolean
+  mapFrames?: number
   withPeer?: boolean
   v4Processing?: boolean
   /** The version set as current, if not the newest ready one. */
@@ -273,10 +274,10 @@ function answer(w: World, method: string, path: string, q: URLSearchParams): unk
         kind:'added', at:START+i*3, old:null, head:0, tail:0, length:3, shift:0,
         vfx:[], music:[], new:{rec_in:START+i*3, rec_out:START+i*3+3, clip:'Shot '+i, tape:'R1', file:'',
           src_in:i*3, src_out:i*3+3, src_fps:FPS, track:'V1', speed:1, effects:[], layered:false},
-      })),sync:[[START,START+240,START]],
+      })),sync:[[START,START+(w.opts.mapFrames ?? 240),START]],
       map:w.opts.linkedMap ? {
-        old:{span:[START,START+220],cuts:[START,START+80],shots:[]},
-        new:{span:[START,START+240],cuts:[START,START+100],shots:[]},
+        old:{span:[START,START+(w.opts.mapFrames ?? 220)],cuts:[START,START+80],shots:[]},
+        new:{span:[START,START+(w.opts.mapFrames ?? 240)],cuts:[START,START+100],shots:[]},
       } : undefined
     }
     case `/projects/${P}/edit-history`: return w.cuts

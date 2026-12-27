@@ -623,6 +623,46 @@ test('Ganged change map zoom controls both bars without seeking', async ({page})
   expect(await parked()).toEqual(before)
 })
 
+test('Shift-drag marks without seeking or recentering either cut', async ({page}) => {
+  await serveApi(page,makeWorld({linkedMap:true,changeRows:4,mapFrames:2400}))
+  await page.goto((process.env.WORKSPACE_PREFIX ?? '') + review('?version=v3'))
+  await page.locator('button[data-tab="changes"]').click()
+  await page.getByRole('slider',{name:/Zoom the change map/}).fill('4')
+  const bars = page.locator('[data-linked-bar]')
+  await expect(bars).toHaveCount(2)
+  const map = page.getByRole('img',{name:'Changes between the two cuts'})
+  const marks = map.locator('rect[stroke-dasharray]')
+  const clear = page.getByRole('button',{name:'Clear range'})
+  const videos = page.locator('[data-twin] video')
+  await expect.poll(()=>videos.evaluateAll(nodes=>nodes.filter(n=>{
+    const v = n as HTMLVideoElement
+    return v.readyState>=2 && v.paused && !v.seeking
+  }).length)).toBe(2)
+  const position = async () => ({
+    times: await videos.evaluateAll(nodes=>nodes.map(n=>(n as HTMLVideoElement).currentTime)),
+    ticks: await map.locator('path').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('d'))),
+  })
+  const before = await position()
+  for (const [target,from,to] of [[map,.18,.35],[bars.first(),.8,.3],[bars.last(),.22,.75]] as const) {
+    const r = (await target.boundingBox())!
+    const y = r.y + r.height * (target===map ? .86 : .5)
+    await page.keyboard.down('Shift')
+    await page.mouse.move(r.x+from*r.width,y)
+    await page.mouse.down()
+    expect(await position()).toEqual(before)
+    await page.mouse.move(r.x+to*r.width,y,{steps:8})
+    await expect(marks).toHaveCount(2)
+    expect(await position()).toEqual(before)
+    await page.mouse.up()
+    await page.keyboard.up('Shift')
+    await expect(clear).toBeEnabled()
+    expect(await position()).toEqual(before)
+    await clear.click()
+    await expect(marks).toHaveCount(0)
+    expect(await position()).toEqual(before)
+  }
+})
+
 test('manual tracker zoom stays local to its tool across switches and reloads', async ({page}) => {
   await page.setViewportSize({width:1440,height:900})
   await serveApi(page,makeWorld())
