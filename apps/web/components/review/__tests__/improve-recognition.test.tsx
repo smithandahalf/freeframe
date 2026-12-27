@@ -1,7 +1,7 @@
 import {fireEvent,render,screen} from '@testing-library/react'
 import {expect,it,vi} from 'vitest'
 import {ImproveRecognition} from '../improve-recognition'
-import {library,recognitionQueue,reviewed,type Decision} from '@/lib/recognition'
+import {decisionCandidate,library,recognitionQueue,reviewed,type Decision} from '@/lib/recognition'
 import type {Candidate} from '@/lib/cast-evidence'
 
 vi.mock('@/stores/review-store',()=>({useReviewStore:()=>vi.fn()}))
@@ -65,4 +65,26 @@ it('browses suggestions without recording a decision',()=>{
   expect(screen.getByText('Is this Pilot?')).toBeVisible()
   expect(change).not.toHaveBeenCalled()
   expect(link).not.toHaveBeenCalled()
+})
+
+it('reopens the exact hidden clip and leaves it ignored on cancel',()=>{
+  const d:Decision={action:'omit',id:'V0',sample:[4,6],at:42,name:''}
+  const job={asset:'a',project:'p',version:'v',spans:[]}
+  const voices=[{group:0,start:4,end:5},{group:0,start:4,end:6}]
+  const card=decisionCandidate({job,faces:[],voices,voiceEnabled:true,seconds:8,schema:1},{},[d],d)!
+  expect(card.rows).toHaveLength(1)
+  expect(card.rows[0].clip).toBe(voices[1])
+  const change=vi.fn(),correct=vi.fn(),audition=vi.fn()
+  render(<ImproveRecognition items={[]} history={[d]} inspect={()=>card} correct={correct} change={change}
+    link={vi.fn()} names={['Pilot']} audition={audition} tc={String} busy={false}/>)
+  fireEvent.click(screen.getByText('Review decisions (1)'))
+  fireEvent.click(screen.getByText(/Voice 1 · Ignored/))
+  fireEvent.click(screen.getByText('Play clip'))
+  expect(audition).toHaveBeenCalledWith(4,6,expect.any(Object))
+  fireEvent.click(screen.getByText('Identify voice'))
+  fireEvent.click(screen.getByText('Cancel'))
+  expect(correct).not.toHaveBeenCalled()
+  expect(change).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByText('Undo decision'))
+  expect(change).toHaveBeenCalledWith([])
 })

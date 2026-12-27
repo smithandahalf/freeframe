@@ -228,3 +228,18 @@ it('uses arrows within the focused card, plays adjacent groups and leaves the ju
   fireEvent.keyDown(first,{key:'ArrowLeft',metaKey:true})
   expect(audition.mock.calls.map(call=>call[0])).toEqual([3,6,8,6,3])
 })
+
+it.each([true,false])('offers the supported name and reason without selecting it (voice %s)',voice=>{
+  const job={asset:'film',version:'1',project:'p',spans:[]}
+  const index=indexReport({schema:1,seconds:10,job,voiceEnabled:voice,voices:[],faces:[]})
+  const [item]=castEvidence({job,index,audio:voice,labels:{}},[[voice?'V0':'F0',[]]],[],[])
+  const save=vi.fn()
+  render(<SampleAssignment item={{...item,suggestion:'Pilot',reason:'Project match'}} start={1} names={['Pilot','Guide']}
+    save={save} close={vi.fn()} busy={false} tc={String}/>)
+  expect(screen.getByText('Project match')).toBeVisible()
+  const label='Assign this '+(voice?'clip':'appearance')
+  expect(screen.getByText(label)).toBeDisabled()
+  fireEvent.click(screen.getByText('Suggested · Pilot'))
+  expect(save).not.toHaveBeenCalled()
+  expect(screen.getByText(label+' to Pilot')).toBeEnabled()
+})

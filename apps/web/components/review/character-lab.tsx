@@ -16,9 +16,9 @@ import { warmLabels,previousSources,saveSources } from '@/lib/character-archive'
 import { ImproveRecognition } from './improve-recognition'
 import { CastBackup } from './cast-backup'
 import { missingLinks } from '@/lib/cast-backup'
-import { appearanceKey, clipKey, localSamples, splitSamples, ignoreDecision, library, reviewed, visibleReport, type Decision, type Dismiss } from '@/lib/recognition'
+import { decisionCandidate, appearanceKey, clipKey, localSamples, splitSamples, ignoreDecision, library, reviewed, visibleReport, type Decision, type Dismiss } from '@/lib/recognition'
 import { recognitionHistory, projectCast, type CastLink } from '@/lib/character-archive'
-import { castEvidence, type Candidate } from '@/lib/cast-evidence'
+import { identifyFaces, castEvidence, type Candidate } from '@/lib/cast-evidence'
 import { assignmentNames, EditSample, SampleAssignment, type SampleSelection } from './face-assignment'
 import type { Audition } from './cast-samples'
 import { CharacterDirectory } from './character-directory'
@@ -81,7 +81,7 @@ function groupTitle(id:string){
 }
 
 export function CharacterLab({archiveOnly=false,initialView="Characters",project,asset,version,segments,close,approve,approveBatch,speakers,excluded,audition,revision,canSave}:Props){
-  const [improving,improve]=React.useState(false)
+  const [improving,improve]=React.useState<boolean|Decision>(false)
   const [mode,setMode]=React.useState<'Characters'|'Review'|'Groups'|'Dialogue'|'Screenplay'>(initialView)
   const [advanced,setAdvanced]=React.useState<'references'|'manual'|null>(null)
   const dialogueFile=React.useRef<HTMLInputElement>(null)
@@ -212,10 +212,11 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
     if(!lab||!items.length||archive&&!history||castError||!links)return items
     const paused=new Set(stored?.filter(l=>l.paused||!l.name).map(refKey))
     const eligible=items.filter(c=>!c.ref||!paused.has(refKey(c.ref)))
-    const identified=identifyVoices(eligible,lab,segments,history??[],excluded)
+    const voices=identifyVoices(eligible,lab,segments,history??[],excluded)
+    const identified=identifyFaces(voices,lab,history??[],excluded??[],scenes,picture,clock)
     const byId=new Map(identified.map(c=>[c.id,c]))
     return items.map(c=>byId.get(c.id)??c)
-  },[lab,segments,history,rawCandidates,excluded,archive,castError,links,stored])
+  },[lab,segments,history,rawCandidates,excluded,archive,castError,links,stored,scenes,picture,clock])
   const manualOnly=React.useMemo(()=>new Set(candidates.filter(c=>c.manual).map(c=>c.id)),[candidates])
   const protectedGroups=React.useMemo(()=>{
     const ids=new Set(allLinks?.map(l=>l.kind+l.id))
@@ -226,7 +227,7 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
     ...(map?.status==='ready'?map.scenes.flatMap(s=>s.status==='in_cut'||s.status==='partial'?s.characters??[]:[]):[])
   ],[links,map])
   const lastMatch=saved?.undo?.at(-1)
-  async function changeMatch(description:string,changes:Record<string,string>,refs:NonNullable<Candidate['ref']>[],undo?:MatchEdit){
+  async function changeMatch(description:string,changes:Record<string,string>,refs:NonNullable<Candidate['ref']>[],undo?:MatchEdit,decision?:Decision){
     if(!user||!saved||busy||writing)return false
     setBusy(true)
     setError('')
@@ -235,7 +236,7 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
       const after=[...before]
       const labels={...saved.labels}
       const edit:MatchEdit=undo??{
-        description,
+        description,decision,
         labels:Object.entries(changes).map(([id,name])=>({id,before:labels[id],after:name})),
         refs:refs.map(ref=>({kind:ref.kind,id:ref.id,
           before:before.find(row=>refKey(row)===refKey(ref))?.name??'',
@@ -256,13 +257,18 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
         else after.push({id:ref.id,kind:ref.kind,name})
       }
       const cast=edit.refs.length?{before,after}:undefined
-      if(saved.archive)await saveMatch(archiveId,saved.archive,saved.labels,labels,cast)
+      const restore=edit.decision
+      if(restore&&(!history||!saved.archive||(!undo&&!history.includes(restore))))throw Error('Decisions changed.')
+      const feedback=restore&&history?{before:history,after:undo?
+        [...history,restore].sort((a,b)=>b.at-a.at):history.filter(d=>d!==restore)}:undefined
+      if(saved.archive)await saveMatch(archiveId,saved.archive,saved.labels,labels,cast,feedback)
       else if(cast)await projectCast(user,project,after)
       const current=activeLab()
       if(current&&current.report===saved.report&&current.labels===saved.labels){
         const stack=current.undo??[]
         replaceLab({...current,labels,undo:undo?stack.slice(0,-1):[...stack.slice(-29),edit]})
       }
+      if(feedback)await setHistory(feedback.after,{revalidate:false})
       if(cast)await updateCast(after,{revalidate:false})
       setMessage(undo?'Undid '+description+'.':'')
       return true
@@ -603,6 +609,26 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
     const decision=ignoreDecision(item.id,reason,sample)
     void decide([decision,...history])
   }:undefined
+  const inspectDecision=React.useCallback((d:Decision)=>{
+    const current=candidates.find(c=>c.id===d.id)
+    if(!d.sample&&current)return current
+    if(!saved?.report||!history)return
+    const c=decisionCandidate(saved.report,saved.labels,history,d)
+    if(c&&positions?.patch)c.rows=positioned(c.rows,saved.report,positions.patch)
+    return c
+  },[candidates,saved,history,positions])
+  async function correctDecision(d:Decision,item:Candidate,row:Appearance,name:string,all:boolean){
+    if(!saved?.report||!history?.includes(d))return false
+    // An omitted clip is shown alone even if it belongs to a larger group.
+    const whole=all&&!d.sample
+    const id=whole||row.sourceGroup!=null?item.id:item.voice?
+      row.clip&&clipKey(saved.report,row.clip):appearanceKey(saved.report,item.id,row.start)
+    if(!id){setError('Could not locate this sample. No changes made.');return false}
+    const description=(item.voice?'Voice ':'Face ')+tc(row.start)+(name?' assigned to '+name:' unlinked')
+    // When only one sample leaves a skipped group, keep the rest skipped.
+    return changeMatch(description,{[id]:name},whole&&item.ref?[item.ref]:[],undefined,
+      whole||d.sample?d:undefined)
+  }
   const ignored=history?.filter(d=>d.action==='ignore'||d.action==='omit')??[]
   const restore=(d:Decision)=>{if(history)void decide(history.filter(row=>row!==d))}
   const sampleItem=sample&&candidates.find(c=>c.id===sample.id&&c.rows.some(r=>r.start===sample.start&&(!sample.clip||sample.clip===r.clip)))
@@ -666,7 +692,7 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
     </details>}
     </div>
     {historyError&&<p role="alert">Could not open saved recognition decisions.</p>}
-    {inGuide&&history&&<SampleTranscript.Provider value={segments}><ImproveRecognition items={candidates} history={history}
+    {inGuide&&history&&<SampleTranscript.Provider value={segments}><ImproveRecognition initial={typeof improving==="object"?improving:undefined} inspect={inspectDecision} correct={correctDecision} items={candidates} history={history}
       names={choices}
       audition={audition} tc={tc} link={link} busy={busy||writing} change={decide}/></SampleTranscript.Provider>}
   </>
@@ -679,7 +705,7 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
     {restoring?<p>Checking for saved analysis…</p>:lab?<>
       <p>Saved faces and voices · Dialogue matches will return when transcription finishes.</p>
       {recognition}
-      {!inGuide&&<CharacterDirectory choices={choices} dismiss={dismiss} ignored={ignored} restore={restore} tc={tc} segments={segments} scenes={[]} lab={lab} active={-1} busy={busy}
+      {!inGuide&&<CharacterDirectory reviewDecision={improve} choices={choices} dismiss={dismiss} ignored={ignored} restore={restore} tc={tc} segments={segments} scenes={[]} lab={lab} active={-1} busy={busy}
         startFaces correct={()=>{}} save={save} canSave={false} audition={audition}
         candidates={candidates} projectNames={projectNames} link={link}/>}
       {undoBar}
@@ -758,7 +784,7 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
       <input className={field} ref={password} type="password" autoComplete="off" aria-label="Report unlock code" placeholder="Report key" />
       <button className={control} disabled={busy} onClick={()=>void open()}>Open report</button>
       <p>The report and group names are saved on this device for this cut. Only speakers you explicitly save change the project.</p>
-    </div>:mode==='Characters'?<>{recognition}{!inGuide&&<CharacterDirectory choices={choices} dismiss={dismiss} ignored={ignored} restore={restore} tc={tc} segments={segments} scenes={scenes} lab={lab} active={active}
+    </div>:mode==='Characters'?<>{recognition}{!inGuide&&<CharacterDirectory reviewDecision={improve} choices={choices} dismiss={dismiss} ignored={ignored} restore={restore} tc={tc} segments={segments} scenes={scenes} lab={lab} active={active}
       busy={busy} correct={editLine} save={save} canSave={canSave} audition={audition}
       candidates={candidates} projectNames={projectNames} link={link} />}{undoBar}</>:mode==='Screenplay'?<>
       <div className="flex flex-wrap items-center gap-3">

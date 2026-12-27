@@ -1,5 +1,5 @@
 import {expect,it} from 'vitest'
-import {castEvidence,samples} from '../cast-evidence'
+import {castEvidence,identifyFaces,samples} from '../cast-evidence'
 import {indexReport,validate,type Report} from '../character-lab'
 
 const id='c'.repeat(32)
@@ -189,4 +189,21 @@ it('separates the selected voice turn across sorting, ignores, reload and undo',
   expect([...indexReport(trimmed).lines[1].voices]).toEqual([key])
   expect(splitSamples(scan,{V0:'Guide',[key]:''}).voices[0].group).toBe(split.voices[0].group)
   expect(splitSamples(scan,{V0:'Guide'})).toBe(scan)
+})
+
+it('borrows a confirmed face only across strong, separate detections with shared context',()=>{
+  function scan(at=3,score=.99,labels:Record<string,string>={F0:'Guide'}){
+    const index=indexReport({...report,voices:[],matches:[],faces:[1,at,5].map((at,group)=>({group,at})),
+      related:[{kind:'face',group:0,other:1,score},{kind:'face',group:1,other:2,score}]})
+    const state={...lab,index,labels}
+    const items=castEvidence(state,index.appearances.map(r=>[r.id,[r]]),[],[])
+    return identifyFaces(items,state,[],[],[{start:0,end:6}])
+  }
+  expect(scan()[1]).toMatchObject({name:'Guide',automatic:true,linked:false})
+  expect(scan()[2].automatic).toBeUndefined()
+  expect(scan(1)[1].automatic).toBeUndefined()
+  expect(scan(3,.95)[1].automatic).toBeUndefined()
+  expect(scan(3,.99,{}).some(c=>c.automatic)).toBe(false)
+  expect(scan(3,.99,{F0:'Guide',F1:''})[1].automatic).toBeUndefined()
+  expect(scan(7).some(c=>c.automatic)).toBe(false)
 })

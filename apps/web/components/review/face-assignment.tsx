@@ -39,7 +39,8 @@ export function SampleAssignment({item,start,target,tc,names,close,save,busy}:{
   const unit=item.voice?'clip':'appearance'
   const count=item.rows.length
   const group=all||count===1
-  const suggested=item.linked?'':options.find(n=>keyOf(n)===keyOf(target||item.suggestion||''))||''
+  const guess=item.linked?'':options.find(n=>keyOf(n)===keyOf(item.suggestion))||''
+  const suggested=item.linked||item.automatic?'':target?options.find(n=>keyOf(n)===keyOf(target))||'':''
   const name=draft.trim()||suggested
   return <Dialog.Root open onOpenChange={open=>{if(!open)close()}}>
     <Dialog.Portal>
@@ -47,7 +48,7 @@ export function SampleAssignment({item,start,target,tc,names,close,save,busy}:{
       <Dialog.Content className="fixed left-1/2 top-1/2 z-[111] w-[min(25rem,94vw)] -translate-x-1/2 -translate-y-1/2 max-h-[90vh] space-y-3 overflow-auto rounded-xl border border-border bg-bg-secondary p-4 text-sm text-text-primary shadow-xl">
         <Dialog.Title className="font-semibold">{item.linked?'Change character':item.voice?'Identify voice':'Identify face'} · {tc(start)}</Dialog.Title>
         <Dialog.Description className="text-xs text-text-secondary">
-          <strong className="mb-1 block text-base font-bold text-text-primary">{item.linked?item.name:suggested||'Unknown'}</strong>
+          <strong className="mb-1 block text-base font-bold text-text-primary">{item.linked?item.name:item.automatic&&guess?'Automatic · '+guess:suggested||'Unknown'}</strong>
           {!group?'Other '+unit+'s keep their names.':item.ref?'This also updates the project match.':'This affects only this cut.'}
         </Dialog.Description>
         {count>1&&<div className="flex gap-1 rounded-lg bg-bg-primary p-1 text-xs">
@@ -57,17 +58,22 @@ export function SampleAssignment({item,start,target,tc,names,close,save,busy}:{
           </button>)}
         </div>}
         <form className="space-y-3" onSubmit={e=>{e.preventDefault();if(name&&!busy)save(name,group)}}>
+          {guess&&<button type="button" className={button+' block w-full text-left aria-pressed:bg-accent-muted'}
+            aria-pressed={name===guess} onClick={()=>setDraft(guess)}>
+            <span className="block font-semibold">Suggested · {guess}</span>
+            <span className="block text-xs text-text-secondary">{item.reason}</span>
+          </button>}
           <input className="w-full rounded border border-border bg-bg-primary p-2" maxLength={80}
             aria-label="Character name" placeholder={suggested||'Choose or type a character'} value={draft} onChange={e=>setDraft(e.target.value)}/>
           <div className="flex max-h-[22vh] flex-wrap gap-1 overflow-y-auto">
-            {options.filter(n=>!item.linked||keyOf(n)!==keyOf(item.name)).filter(n=>n.toLowerCase().includes(draft.trim().toLowerCase())).map(n=>
+            {options.filter(n=>n!==guess&&(!item.linked||keyOf(n)!==keyOf(item.name))).filter(n=>n.toLowerCase().includes(draft.trim().toLowerCase())).map(n=>
               <button key={n} type="button" className={button+' text-xs aria-pressed:bg-accent-muted'} aria-pressed={name===n} onClick={()=>setDraft(n)}>{n}</button>)}
           </div>
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <button className={button+' bg-accent-muted'} disabled={busy||!name||item.linked&&name===item.name}>
               {all?'Assign all '+count:'Assign this '+unit}{name?' to '+name:''}
             </button>
-            {item.linked&&<button type="button" className={button} disabled={busy} onClick={()=>save('',group)}>
+            {(item.linked||item.automatic)&&<button type="button" className={button} disabled={busy} onClick={()=>save('',group)}>
               {all?'Unlink all '+count:'Unlink this '+unit}
             </button>}
             <button type="button" className="ml-auto" onClick={close}>Cancel</button>

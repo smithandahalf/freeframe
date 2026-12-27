@@ -5,6 +5,7 @@ import type { Report, Job, Labels, indexReport } from './character-lab'
 
 // The decrypted view is transient. Durable reports live in the per-account cut archive.
 export type MatchEdit={
+  decision?:import('./recognition').Decision
   description:string
   labels:{id:string;before?:string;after:string}[]
   refs:{id:string;kind:'face'|'voice';before:string;after:string}[]

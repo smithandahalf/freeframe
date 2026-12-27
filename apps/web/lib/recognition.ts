@@ -1,4 +1,4 @@
-import type { Report, Labels } from './character-lab'
+import { indexReport, type Report, type Labels } from './character-lab'
 import type { Candidate } from './cast-evidence'
 import type { CastLink } from './character-archive'
 
@@ -37,7 +37,7 @@ export function recognitionQueue(items:Candidate[],history:Decision[]){
   const paused=new Set(history.filter(d=>d.action!=='reject'&&d.action!=='audit'&&d.action!=='omit').map(d=>d.id))
   // Prioritize usable suggestions, then coverage. Rank is evidence strength, not probability.
   const score=(item:Candidate)=>Math.log2(1+item.rows.length)+Math.log2(1+item.rank)
-  return items.filter(c=>!c.linked&&!paused.has(c.id)).sort((a,b)=>
+  return items.filter(c=>!c.linked&&(c.voice||!c.automatic)&&!paused.has(c.id)).sort((a,b)=>
     Number(!!b.suggestion)-Number(!!a.suggestion)||score(b)-score(a)||a.id.localeCompare(b.id))
 }
 
@@ -205,4 +205,21 @@ export function splitFaces(report:Report,labels:Labels):Report {
     references:report.references?.filter(r=>r.kind!=='face'||!split.has(r.group)),
     matches:report.matches?.filter(r=>r.kind!=='face'||!split.has(r.group)),
     related:report.related?.filter(r=>r.kind!=='face'||!split.has(r.group)&&!split.has(r.other))}
+}
+
+
+// Rebuild only the requested group, including detections hidden by this decision.
+// Other exclusions and previously separated samples stay in effect.
+export function decisionCandidate(report:Report,labels:Labels,history:Decision[],d:Decision):Candidate|undefined{
+  const voice=d.id.startsWith('V'), group=Number(d.id.slice(1))
+  const full=splitSamples(report,labels)
+  const source=visibleReport({...full,job:{...full.job,spans:[]},
+    voices:voice?full.voices.filter(v=>v.group===group):[],
+    faces:voice?[]:full.faces.filter(f=>f.group===group),
+  },history.filter(h=>h.id===d.id&&h.action==='omit'&&h!==d))
+  const rows=indexReport(source).appearances.filter(r=>!d.sample||r.start===d.sample[0]&&r.end===d.sample[1])
+  if(!rows.length||d.action==='omit'&&rows.length!==1)return
+  const photo=voice?undefined:source.portraits?.find(p=>p.group===group&&rows.some(r=>r.start<=p.at&&r.end>=p.at))
+  const name=labels[d.id]||''
+  return {id:d.id,voice,rows,photo,name,linked:!!name,rank:0,manual:true,suggestion:'',reason:'Saved analysis',ref:undefined}
 }

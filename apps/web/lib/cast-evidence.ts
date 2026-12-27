@@ -1,3 +1,6 @@
+import {recordClock,recordFrameAt,type SourceBase} from './record-clock'
+import type {Picture} from './scene-identity'
+import type {Decision} from './recognition'
 import type { Lab } from './character-session'
 import type { CastLink } from './character-archive'
 import type { TranscriptSegment } from './transcripts'
@@ -108,3 +111,54 @@ export function castEvidence(lab:Lab,groups:[string,Appearance[]][],segments:Tra
   })
 }
 export type Candidate=ReturnType<typeof castEvidence>[number] & {automatic?:boolean}
+
+// Re-evaluate against human labels only. These names are for browsing this cut,
+// never training examples, speaker approvals or input to another automatic match.
+export function identifyFaces(items:Candidate[],lab:Lab,history:Decision[],excluded:string[],
+  scenes:{start:number;end:number}[],picture?:Picture|null,clock?:SourceBase|null){
+  const related=lab.index.extras.related
+  if(!related?.length)return items
+  const key=(s:string)=>s.normalize('NFKC').trim().toLowerCase().replace(/\s+/g,' ')
+  const removed=new Set(excluded.map(key))
+  const blocked=new Set(history.filter(d=>d.action!=='audit').map(d=>d.id))
+  const faces=new Map(items.filter(c=>!c.voice&&!c.manual&&!blocked.has(c.id)).map(c=>[c.id,c]))
+  const anchors=new Map<string,Appearance[]>()
+  for(const c of faces.values()){
+    if(!c.linked)continue
+    const name=key(c.name),list=anchors.get(name)??[]
+    for(const r of c.rows)list.push(r)
+    anchors.set(name,list)
+  }
+  for(const rows of anchors.values())rows.sort((a,b)=>a.start-b.start)
+  const shots=picture?.cut_points&&picture.fps&&clock?.fps&&!recordClock(picture,clock).assumed?picture.cut_points:null
+  function shot(time:number){
+    if(!shots||!picture||!clock)return -1
+    const frame=recordFrameAt(time,picture,clock,picture.frame_offset??0)
+    let lo=0,hi=shots.length
+    while(lo<hi){const m=(lo+hi)>>>1;if(shots[m]<=frame)lo=m+1;else hi=m}
+    return lo<shots.length?lo-1:-1
+  }
+  const automatic=new Map<string,string>()
+  function consider(id:string,other:string){
+    const c=faces.get(id),anchor=faces.get(other)
+    if(!c?.suggestion||c.linked||lab.labels[id]!==undefined||!anchor?.linked||
+      removed.has(key(c.suggestion))||key(c.suggestion)!==key(anchor.name))return
+    // If the two faces appear together, they may be different people.
+    const rows=anchors.get(key(anchor.name))!
+    let i=0
+    for(const r of c.rows){
+      while(i<rows.length&&rows[i].end<r.start)i++
+      if(rows[i]&&rows[i].start<=r.end)return
+    }
+    const seen=new Set(anchor.rows.map(r=>shot(r.start)).filter(n=>n>=0))
+    const sameShot=seen.size&&c.rows.some(r=>seen.has(shot(r.start)))
+    const sameScene=!sameShot&&scenes.some(s=>[anchor,c].every(group=>group.rows.some(r=>s.start<=r.start&&r.start<s.end)))
+    if(sameShot||sameScene)automatic.set(id,'Strong similarity to a confirmed face in this '+(sameShot?'shot':'scene'))
+  }
+  for(const r of related){
+    if(r.kind!=='face'||r.score<.98)continue
+    consider('F'+r.group,'F'+r.other)
+    consider('F'+r.other,'F'+r.group)
+  }
+  return items.map(c=>automatic.has(c.id)?{...c,automatic:true,name:c.suggestion,reason:automatic.get(c.id)!}:c)
+}
