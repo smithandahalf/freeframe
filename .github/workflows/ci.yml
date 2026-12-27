@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        code: [before, now]
+        code: [now]
     runs-on: macos-15-intel
     timeout-minutes: 50
     steps:
