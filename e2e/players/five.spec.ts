@@ -205,8 +205,9 @@ const exact = async (page: Page, by: Side, what: string) => {
 const LOOPS = [
   ...RATES.map(({ key, fps }) => ({ key, fps, a: 20, b: 132 })),
   { key: '24', fps: 24, a: 60, b: 92 },
-]
-for (const { key, fps, a, b } of LOOPS) for (let k = 0; k < Number(process.env.TAKES ?? 10); k++) test(`${key} ${a}-${b} take ${k}`, async ({ page }) => {
+  { key: '24', fps: 24, a: 20, b: 132, from: 60 },
+] as { key: string; fps: number; a: number; b: number; from?: number }[]
+for (const { key, fps, a, b, from } of LOOPS) for (let k = 0; k < Number(process.env.TAKES ?? 10); k++) test(`${key} ${a}-${b}${from ? ` from ${from}` : ''} take ${k}`, async ({ page }) => {
   await open(page, key)
   await page.evaluate(
     ([o, p, n, q]) => {
@@ -216,14 +217,24 @@ for (const { key, fps, a, b } of LOOPS) for (let k = 0; k < Number(process.env.T
     [OLD + a, OLD + b + 8, NEW + a, NEW + b],
   )
   await still(page)
+  if (from) await scrub(page, 'new', from)
   await page.waitForTimeout(700)
+  await page.evaluate(() => {
+    const w = window as unknown as { __ev: [number, string][] }
+    w.__ev = []
+    document.querySelectorAll('[data-stage]').forEach((s, i) => s.querySelectorAll('video').forEach((v, k) => {
+      for (const e of ['seeking', 'seeked', 'canplay', 'play', 'playing', 'pause', 'waiting']) v.addEventListener(e, () => w.__ev.push([performance.now(), `${i ? 'new' : 'old'}${k || ''} ${e} ${v.currentTime.toFixed(3)}`]))
+    }))
+  })
   await page.keyboard.press('\\')
   await watch(page, true)
   await page.keyboard.press(' ')
   await page.waitForTimeout(8000)
   await page.keyboard.press(' ')
   await watch(page, false)
-  const seen = (await rows(page)) as (Row & { clock: number[] })[]
+  const all = (await rows(page)) as (Row & { clock: number[] })[]
+  const begins = Math.max(0, all.findIndex((r) => CUT.new.indexOf(r.new) >= (from ?? a)))
+  const seen = all.slice(begins)
   const order = CUT.new.map((_, f) => goesWith('new', f).picture)
   const tol = Math.max(1, Math.round(0.035 * fps))
   const at = seen.map((r) => CUT.new.indexOf(r.new))
@@ -233,18 +244,25 @@ for (const { key, fps, a, b } of LOOPS) for (let k = 0; k < Number(process.env.T
   out.refresh = Math.round(gaps[gaps.length >> 1])
   out.worst = Math.round(gaps[Math.floor(gaps.length * 0.99)])
   let edge = -1
-  seen.forEach((r, i) => {
+  for (const [i, r] of seen.entries()) {
     const f = at[i]
-    if (f < 0) return
+    if (f < 0) continue
     if (i > 0 && f < at[i - 1] - 10) {
       out.rounds++
       if (edge >= 0) out.never++
       edge = -1
+      if (r.new === CUT.new[a] && r.old === order[a]) out.first++
+      else out.notes.push(`first ${r.new}/${r.old} want ${CUT.new[a]}/${order[a]}`)
       let j = i
       while (j < seen.length - 1 && at[j] <= a + 1) j++
       let h = i
       while (h > 0 && at[h - 1] === at[i - 1]) h--
       out.pause.push(Math.round(seen[j].at - seen[h].at))
+      if (k < 2 && out.rounds < 3) {
+        const t0 = seen[h].at
+        const ev = await page.evaluate(([x, y]) => (window as unknown as { __ev: [number, string][] }).__ev.filter((e) => e[0] >= x && e[0] <= y), [t0 - 20, seen[j].at + 20])
+        console.log(`EV ${key} ${a}-${b} pause ${Math.round(seen[j].at - t0)}: still at ${Math.round(seen[i].at - t0)}; ${ev.map((e) => `${Math.round(e[0] - t0)} ${e[1]}`).join('; ')}`)
+      }
     }
     if (i > 0 && at[i - 1] >= 0 && at[i - 1] < 72 && f >= 72) edge = r.at
     const want = where(order[f])
@@ -265,6 +283,6 @@ for (const { key, fps, a, b } of LOOPS) for (let k = 0; k < Number(process.env.T
       const c = r.clock[0] * fps - r.clock[1] * fps - (want - f)
       out.notes.push(`ahead ${r.new}/${r.old}${r.held.new ? 'S' : ''}${r.held.old ? 's' : ''} clocks ${c.toFixed(1)} gap ${i ? Math.round(r.at - seen[i - 1].at) : 0}`)
     }
-  })
-  console.log(`OUT ${key} ${a}-${b} ${JSON.stringify(out)}`)
+  }
+  console.log(`OUT ${key} ${a}-${b}${from ? `/${from}` : ''} ${JSON.stringify(out)}`)
 })
