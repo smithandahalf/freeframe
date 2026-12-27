@@ -444,6 +444,8 @@ export function makeRelay(env: RelayEnv) {
       const L = env.leader()
       return !L || (cued !== null && Math.abs(cued - L.video.currentTime) < 1e-3)
     },
+    /** The one put ready has its film and its place, or there's none to wait for. */
+    set: () => !decks[1]?.on || ready(videos()[1]),
     /** The leader was playing already. */
     join: (at: number, startsIn: number, hold: number) => {
       on = true
@@ -624,6 +626,16 @@ export function makeRelay(env: RelayEnv) {
     up: () => (still ? (stalled ? Math.max(up, decks[front]?.drawn ?? -1) : up) : -1),
     /** Something moving is up. */
     live: () => on && !still && decks[front]?.step === 'run',
+    /** What's up goes with the leader's picture: the same one, as each says it
+     *  drew it; or, where nothing goes with it, the last that did. */
+    paired: () => {
+      const L = env.leader()
+      if (!on || !L || blank || stalled) return false
+      const fL = env.leadAt(L.video.currentTime)
+      if (!env.links().some((l) => { const s = stretch(l); return s.a <= fL && s.b > fL })) return still || decks[front]?.step === 'held'
+      const d = decks[front]
+      return !still && d?.step === 'run' && !!d.on && d.on.a <= fL && d.on.b > fL && d.drawn - d.on.f === ofLead - d.on.a
+    },
     blank: () => on && blank,
     /** All stopped as they are. What's on screen stays there. */
     stop: () => {
