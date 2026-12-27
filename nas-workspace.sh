@@ -82,7 +82,11 @@ say "Building the workspace frontend."
 git archive "$SHA:apps/web" | "${DOCKER[@]}" build -f Dockerfile.prod \
   --build-arg NEXT_PUBLIC_API_URL=/api \
   --build-arg NEXT_PUBLIC_BASE_PATH=/workspace-preview \
-  -t "$IMAGE" -
+  --label "freeframe.workspace.revision=$SHA" -t "$IMAGE" -
+# Catch a stale or incomplete build before replacing either preview container.
+"${DOCKER[@]}" run --rm --network none --entrypoint node "$IMAGE" \
+  -e 'process.exit(require("fs").existsSync("/app/.next/server/app/api/workspace-transcription/route.js") ? 0 : 1)' ||
+  fail "New image lacks the transcription route. Existing preview left running."
 # Reuse the live API image for its auth, authorization and transcript memory.
 # No migration, public port, Traefik route or change to the production API.
 say "Starting private speaker approval service."
@@ -134,6 +138,15 @@ if owned; then "${DOCKER[@]}" rm -f "$NAME"; fi
 say "Waiting for it to answer"
 for _ in $(seq 1 60); do
   if "${DOCKER[@]}" exec "$NAME" wget -q --spider "http://127.0.0.1:3000/workspace-preview/login" 2>/dev/null; then
+    # No token or request body: the worker route must reject this before
+    # contacting the API. A login page alone also passes on older builds.
+    "${DOCKER[@]}" exec "$NAME" node -e '
+      fetch("http://127.0.0.1:3000/workspace-preview/api/workspace-transcription",
+        {method:"POST", redirect:"manual", signal:AbortSignal.timeout(5000)})
+        .then(r=>{ if(r.status!==401){ console.error("Unexpected transcription status",r.status); process.exitCode=1 } })
+        .catch(()=>{ process.exitCode=1 })
+    ' || fail "The preview started but its transcription route is unavailable. Do not retry yet."
+    say "Transcription route verified."
     say "Ready: open  http://<your server>/workspace-preview  (preview $SHA)."
     say "Use a separate browser window. Edits and comments affect the real project."
     exit 0
