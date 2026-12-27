@@ -3,9 +3,10 @@ import { expect, it, vi } from 'vitest'
 import { CharacterDirectory } from '../character-directory'
 import { castEvidence } from '@/lib/cast-evidence'
 import { indexReport, type Appearance } from '@/lib/character-lab'
-import { assignmentNames, SampleAssignment, EditSample } from '../face-assignment'
+import { assignmentNames, SampleAssignment, EditSample, SampleTools } from '../face-assignment'
 import { CastSamples, type Audition } from '../cast-samples'
 
+vi.mock('../../editorial/vfx-thumb',()=>({VfxThumb:({seconds}:{seconds:number})=><div>Still {seconds}</div>}))
 const seek=vi.hoisted(()=>vi.fn())
 vi.mock('@/stores/review-store',()=>({useReviewStore:()=>seek}))
 
@@ -197,9 +198,11 @@ it('opens appearance one without waiting for Next or seeking every group',()=>{
   const show=vi.fn()
   const video=document.createElement('video')
   Object.defineProperty(video,'readyState',{value:1})
-  render(<SamplePlayer.Provider value={{video:()=>video,show,fps:24}}>
+  render(<SampleTools.Provider value={{...job,names:[],quick:vi.fn()}}>
+    <SamplePlayer.Provider value={{video:()=>video,show,fps:24}}>
     <CastSamples items={items} names="list" busy={false} link={vi.fn()} audition={vi.fn()} tc={String}/>
-  </SamplePlayer.Provider>)
+  </SamplePlayer.Provider></SampleTools.Provider>)
+  expect(screen.getByText('Still 2')).toBeVisible()
   expect(show).toHaveBeenCalledExactlyOnceWith(1+.45/24)
   fireEvent.click(screen.getByLabelText('Next appearance'))
   expect(show).toHaveBeenLastCalledWith(4+.45/24)
@@ -260,4 +263,28 @@ it('hides removed speakers and selects a portrait without changing any links',()
   fireEvent.click(screen.getByLabelText('Use face at 2'))
   expect(choosePhoto).toHaveBeenCalledWith('Pilot',{id:'F0',at:2,jpeg:'/9j/'})
   expect(link).not.toHaveBeenCalled()
+})
+
+
+it.each([true,false])('quick assigns only the selected clip or appearance and keeps the detailed window (voice %s)',async voice=>{
+  const job={asset:'film',version:'1',project:'p',spans:[]}
+  const voices=[1,3].map(start=>({start,end:start+1,group:0}))
+  const index=indexReport({schema:1,seconds:10,job,voiceEnabled:voice,voices:voice?voices:[],
+    faces:voice?[]:[1,3].map(at=>({at,group:0}))})
+  const id=voice?'V0':'F0'
+  const items=castEvidence({job,index,audio:voice,labels:{}},[[id,index.appearances]],[],[])
+  const quick=vi.fn(),open=vi.fn(),link=vi.fn()
+  const unit=voice?'clip':'appearance'
+  render(<SampleTools.Provider value={{...job,names:['Guide','Pilot'],quick}}>
+    <EditSample.Provider value={open}><CastSamples items={items} names="list" busy={false}
+      link={link} audition={vi.fn()} tc={String}/></EditSample.Provider>
+  </SampleTools.Provider>)
+  fireEvent.click(screen.getByLabelText('Next '+unit))
+  fireEvent.keyDown(screen.getByLabelText('Quick assign this '+unit),{key:'Enter'})
+  fireEvent.click(await screen.findByRole('menuitem',{name:'Pilot'}))
+  expect(quick).toHaveBeenCalledWith(expect.objectContaining({id,start:3,...(voice?{clip:voices[1]}:{})}),'Pilot')
+  expect(link).not.toHaveBeenCalled()
+  expect(open).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByText('Identify'))
+  expect(open).toHaveBeenCalledWith(expect.objectContaining({id,start:3}))
 })

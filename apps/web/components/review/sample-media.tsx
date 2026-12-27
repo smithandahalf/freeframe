@@ -1,6 +1,8 @@
 'use client'
 
 import * as React from 'react'
+import { VfxThumb } from '../editorial/vfx-thumb'
+import { SampleTools } from './face-assignment'
 import { canFollowFrames, cancelFrame, requestFrame } from '@/lib/video-frames'
 import type { FaceBox } from '@/lib/character-lab'
 import type { TranscriptSegment } from '@/lib/transcripts'
@@ -14,14 +16,32 @@ export function ClipText({start,end}:{start:number;end:number}){
   return <p className="max-h-20 overflow-auto break-words text-text-primary">{text||'No transcript for this clip'}</p>
 }
 
+// Frame-grab thumbnails are rounded to tenths. Never draw an exact face
+// box or offer a cast portrait from these approximate background stills.
+export function FramePreview({at}:{at:number}){
+  const tools=React.useContext(SampleTools)
+  if(!tools)return null
+  return <figure className="min-w-0 flex-1 basis-48">
+    <VfxThumb assetId={tools.asset} versionId={tools.version} seconds={at} className="aspect-video w-full rounded [&_img]:object-contain"/>
+    <figcaption>Preview · Show in cut for the exact frame</figcaption>
+  </figure>
+}
+
 // Snapshot only a paused seek for this selection. Older reports do not locate
 // the face within the frame, so show the full picture in that case.
 export function SelectedFrame({at,box,choose}:{at:number;box?:FaceBox;choose?:(jpeg:string)=>void}){
+  const tools=React.useContext(SampleTools)
+  const [slow,setSlow]=React.useState(false)
   const [failed,fail]=React.useState(false)
   const player=React.useContext(SamplePlayer)
   const canvas=React.useRef<HTMLCanvasElement>(null)
   const crop=React.useRef<HTMLCanvasElement>(null)
   const [state,setState]=React.useState<'loading'|'ready'|'away'|'missing'>('loading')
+  React.useEffect(()=>{
+    if(state!=='loading')return
+    const timer=window.setTimeout(()=>setSlow(true),1800)
+    return ()=>window.clearTimeout(timer)
+  },[state])
   React.useLayoutEffect(()=>{
     const el=canvas.current,face=crop.current
     if(!player||!el)return
@@ -39,7 +59,7 @@ export function SelectedFrame({at,box,choose}:{at:number;box?:FaceBox;choose?:(j
     }
     function away(){
       clear()
-      setState('away')
+      setState(previous=>previous==='ready'?'ready':'away')
     }
     function capture(){
       if(!v||!el||!aligned()||!v.videoWidth||!v.videoHeight)return
@@ -102,7 +122,9 @@ export function SelectedFrame({at,box,choose}:{at:number;box?:FaceBox;choose?:(j
       v?.removeEventListener('play',away)
     }
   },[at,box,player])
-  return <figure className="min-w-0 flex-1 basis-48">
+  const preview=state==='away'||state==='missing'||state==='loading'&&(slow||!player)
+  return <div className="min-w-0 flex-1 basis-48">
+    {preview&&<FramePreview at={at}/>}
     <div hidden={state!=='ready'}>
       <div className="flex items-center gap-2">
         <canvas ref={canvas} aria-label={box?'Frame with selected face outlined':'Selected frame'} className="min-w-0 max-w-full flex-1 rounded"/>
@@ -117,7 +139,7 @@ export function SelectedFrame({at,box,choose}:{at:number;box?:FaceBox;choose?:(j
       }catch{fail(true)}
     }}>Use as cast photo</button>}
     {failed&&<p role="alert">Could not save a still from this video. Choose a saved portrait instead.</p>}
-    <figcaption>{state==='ready'?box?'Selected face':'Selected frame · no face position':
-      state==='loading'?'Loading frame…':state==='away'?'Player moved · Show in cut to return':'Check the frame in the player'}</figcaption>
-  </figure>
+    <div>{state==='ready'?box?'Selected face':'Selected frame · no face position':
+      preview?tools?null:'Check the frame in the player':'Loading frame…'}</div>
+  </div>
 }

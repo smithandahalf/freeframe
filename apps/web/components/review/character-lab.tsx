@@ -21,7 +21,7 @@ import { missingLinks } from '@/lib/cast-backup'
 import { decisionCandidate, appearanceKey, clipKey, localSamples, splitSamples, ignoreDecision, library, reviewed, visibleReport, type Decision, type Dismiss } from '@/lib/recognition'
 import { recognitionHistory, projectCast, type CastLink } from '@/lib/character-archive'
 import { carryProjectMatches, identifyFaces, castEvidence, type Candidate } from '@/lib/cast-evidence'
-import { SpeakerTools, assignmentNames, EditSample, SampleAssignment, type SampleSelection } from './face-assignment'
+import { SpeakerTools, SampleTools, assignmentNames, EditSample, SampleAssignment, type SampleSelection } from './face-assignment'
 import type { Audition } from './cast-samples'
 import { CharacterDirectory } from './character-directory'
 import * as Menu from '@radix-ui/react-dropdown-menu'
@@ -654,14 +654,16 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
   }
   const ignored=history?.filter(d=>d.action==='ignore'||d.action==='omit')??[]
   const restore=(d:Decision)=>{if(history)void decide(history.filter(row=>row!==d))}
-  const sampleItem=sample&&candidates.find(c=>c.id===sample.id&&c.rows.some(r=>r.start===sample.start&&(!sample.clip||sample.clip===r.clip)))
-  async function assignSample(name:string,all:boolean){
+  const findSample=(sample:SampleSelection)=>candidates.find(c=>c.id===sample.id&&c.rows.some(r=>r.start===sample.start&&(!sample.clip||sample.clip===r.clip)))
+  const sampleItem=sample&&findSample(sample)
+  async function assignSample(name:string,all:boolean,sample:SampleSelection){
+    const sampleItem=sample&&findSample(sample)
     if(!sample||!sampleItem||!saved?.report||busy||writing)return
     if(all){
       if(await link(sampleItem,name))selectSample(null)
       return
     }
-    const id=sampleItem.voice?(sample.clip&&clipKey(saved.report,sample.clip)):appearanceKey(saved.report,sample.id,sample.start)
+    const id=sampleItem.rows.some(r=>r.sourceGroup!=null)?sample.id:sampleItem.voice?(sample.clip&&clipKey(saved.report,sample.clip)):appearanceKey(saved.report,sample.id,sample.start)
     if(!id){setError('Could not locate this sample. No changes made.');return}
     const description=(sampleItem.voice?'Clip ':'Appearance ')+tc(sample.start)+(name?' assigned to '+name:' unlinked')
     if(!await changeMatch(description,{[id]:name},[]))return
@@ -676,7 +678,10 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
   const picker=sample&&sampleItem&&<SampleAssignment key={sample.id+':'+sample.start} item={sampleItem}
     start={sample.start} target={sample.target} tc={tc} busy={busy||writing}
     names={choices}
-    close={()=>selectSample(null)} save={assignSample}/>
+    close={()=>selectSample(null)} save={(name,all)=>assignSample(name,all,sample)}/>
+  const sampleTools={asset,version,names:choices,quick:(selection:SampleSelection,name:string)=>{
+    if(choices.includes(name))void assignSample(name,false,selection)
+  }}
   const inGuide=!!(improving&&user&&archive&&history&&links)
   const sync=user&&process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview'&&typeof indexedDB!=='undefined'&&
     <div hidden={mode!=='Characters'} className="shrink-0"><ProjectCharacters key={archiveId} owner={user} project={project} version={version}
@@ -732,7 +737,7 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
       audition={audition} tc={tc} link={link} busy={busy||writing} change={decide}/></SampleTranscript.Provider>}
   </>
   const editSample=saved?.report?selectSample:null
-  if(archiveOnly)return <EditSample.Provider value={editSample}>{picker}<div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden p-2 text-xs text-text-secondary">
+  if(archiveOnly)return <SampleTools.Provider value={sampleTools}><EditSample.Provider value={editSample}>{picker}<div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden p-2 text-xs text-text-secondary">
     <button className={control+' self-start'} onClick={close}>← Transcript</button>
     {error&&<p role="alert" className="text-red-400">{error}</p>}
     {message&&<p role="status">{message}</p>}
@@ -745,9 +750,9 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
         candidates={candidates} projectNames={projectNames} link={link}/>}
       {undoBar}
     </>:!error&&<p>No saved analysis for this cut version here. Open the same cut and version in the app or browser where you ran the scan.</p>}
-  </div></EditSample.Provider>
+  </div></EditSample.Provider></SampleTools.Provider>
   const count=mode==='Dialogue'||reviewing?results.length:group?turns.length:matches.length
-  return <EditSample.Provider value={editSample}>{picker}<div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden p-2 text-xs text-text-secondary">
+  return <SampleTools.Provider value={sampleTools}><EditSample.Provider value={editSample}>{picker}<div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden p-2 text-xs text-text-secondary">
     {!inline&&<div className="flex flex-wrap items-center gap-1">
       <button className={control} onClick={close}>← Transcript</button>
       {speakerTools}
@@ -914,7 +919,7 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
         {!count&&<p className="p-3">No matching entries.</p>}
       </div>
     </>}
-  </div></EditSample.Provider>
+  </div></EditSample.Provider></SampleTools.Provider>
 }
 
 

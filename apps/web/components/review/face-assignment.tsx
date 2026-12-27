@@ -1,6 +1,8 @@
 'use client'
 
 import * as React from 'react'
+import * as Menu from '@radix-ui/react-dropdown-menu'
+import { ChevronDown, Expand } from 'lucide-react'
 import * as Dialog from '@radix-ui/react-dialog'
 import type { Candidate } from '@/lib/cast-evidence'
 
@@ -8,6 +10,39 @@ export type SampleSelection={clip?:import('@/lib/character-lab').Appearance['cli
 export const SpeakerTools=React.createContext<React.ReactNode>(null)
 export const EditSample=React.createContext<((selection:SampleSelection)=>void)|null>(null)
 const keyOf=(name:string)=>name.normalize('NFKC').trim().toLowerCase().replace(/\s+/g,' ')
+
+export const SampleTools=React.createContext<{
+  asset:string;version:string;names:string[];quick:(selection:SampleSelection,name:string)=>void
+}|null>(null)
+
+export function IdentifyButton({label,busy,names,current,voice,open,assign}:{
+  label:string;busy:boolean;names:string[];current?:string;voice:boolean;open:()=>void;assign:(name:string)=>void
+}){
+  const unit=voice?'clip':'appearance'
+  const options=names.filter(n=>!current||keyOf(n)!==keyOf(current))
+  return <div className="inline-flex items-stretch rounded border border-border bg-accent-muted text-text-primary">
+    <button type="button" className="rounded-l px-2 py-1 hover:bg-bg-hover disabled:opacity-50" disabled={busy}
+      onClick={open} title="Open character details">{label}</button>
+    {!!options.length&&<Menu.Root>
+      <Menu.Trigger type="button" disabled={busy} aria-label={'Quick assign this '+unit} title={'Quick assign this '+unit}
+        className="rounded-r border-l border-white/15 px-1.5 hover:bg-bg-hover data-[state=open]:bg-bg-hover">
+        <ChevronDown size={15}/>
+      </Menu.Trigger>
+      <Menu.Portal>
+        <Menu.Content align="end" sideOffset={5} collisionPadding={10}
+          className="z-[125] max-h-[min(22rem,var(--radix-dropdown-menu-content-available-height))] w-56 max-w-[90vw] overflow-y-auto rounded-xl border border-border bg-bg-elevated p-1.5 text-sm text-text-primary shadow-xl">
+          <Menu.Label className="px-2 py-1 text-xs text-text-secondary">Only this {unit}</Menu.Label>
+          {options.map(n=><Menu.Item key={n} disabled={busy} textValue={n} onSelect={()=>assign(n)}
+            className="cursor-pointer break-words rounded-md px-2 py-1.5 outline-none data-[highlighted]:bg-bg-hover">{n}</Menu.Item>)}
+          <Menu.Separator className="my-1 h-px bg-border"/>
+          <Menu.Item disabled={busy} onSelect={open} className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-2 outline-none data-[highlighted]:bg-bg-hover">
+            <Expand size={14}/>More options…
+          </Menu.Item>
+        </Menu.Content>
+      </Menu.Portal>
+    </Menu.Root>}
+  </div>
+}
 
 // Keep the spelling in Speakers. Saved non-speaking characters can still be
 // picked after the speakers. Exclusions apply to every source of names.
