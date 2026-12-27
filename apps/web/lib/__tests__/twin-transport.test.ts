@@ -825,6 +825,28 @@ describe("Safari's engine: what a leader is timed by belongs to that leader, the
     }
   }
 
+  it('one cut is quicker to get going: by the third time round it starts in step', () => {
+    const w = world([same(0, 1440, 0)])
+    w.film.old.lag = 60
+    w.film.new.lag = 160
+    w.loop.from = at(20)
+    w.t.put({ new: at(20) }, 'new')
+    w.watch(1500)
+    w.t.play()
+    const most: number[] = []
+    for (let turn = 0; turn < 5; turn++) {
+      let far = 0
+      for (let ms = 0; ms < 1200; ms += 8) {
+        vi.advanceTimersByTime(8)
+        far = Math.max(far, w.seen('old') - w.seen('new'))
+      }
+      most.push(far)
+      w.t.again('new', at(20))
+    }
+    expect(most[0] > 1).toBe(true)
+    expect(most.slice(2).every((x) => x <= 1)).toBe(true)
+  })
+
   it('paused as it goes round a loop: both change at once', () => {
     const w = world([same(0, 1440, 0)])
     w.film.old.hop = 400
