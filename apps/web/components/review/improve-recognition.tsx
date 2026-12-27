@@ -1,0 +1,62 @@
+'use client'
+
+import * as React from 'react'
+import type { Candidate } from '@/lib/cast-evidence'
+import { recognitionQueue, type Decision } from '@/lib/recognition'
+import { CastSamples, type Audition } from './cast-samples'
+
+const button='rounded border border-border px-2 py-1.5 hover:bg-bg-hover disabled:opacity-50'
+const titles={reject:'Rejected',mixed:'Multiple people',ignore:'Ignored',later:'Not sure'}
+type Props={
+  items:Candidate[]; history:Decision[]; names:string[]
+  audition:Audition; tc:(n:number)=>string; busy:boolean
+  link:(item:Candidate,name:string)=>void
+  change:(next:Decision[])=>void
+}
+
+export function ImproveRecognition({items,history,names,audition,tc,busy,link,change}:Props){
+  const [filter,setFilter]=React.useState<'All'|'Voices'|'Faces'>('All')
+  const list=React.useId()
+  const queue=React.useMemo(()=>recognitionQueue(items,history),[items,history])
+  const pending=queue.filter(c=>filter==='All'||c.voice===(filter==='Voices'))
+  const item=pending[0]
+  const linked=items.filter(c=>c.linked).length
+  const groups=new Map(items.map(c=>[c.id,c]))
+  function decide(action:Decision['action']){
+    change([{id:item.id,action,name:item.suggestion,at:Date.now()},...history])
+  }
+  return <section aria-label="Improve recognition" className="min-h-0 flex-1 space-y-3 overflow-y-auto">
+    <div>
+      <strong className="text-sm text-text-primary">Improve recognition</strong>
+      <p className="my-1">This cut · {linked} of {items.length} groups linked</p>
+      <progress aria-label="Groups linked" className="h-1.5 w-full accent-accent" value={linked} max={items.length||1}/>
+    </div>
+    <div className="flex gap-1">
+      {(['All','Voices','Faces'] as const).map(k=><button key={k} className={button+' aria-pressed:bg-accent-muted'} aria-pressed={filter===k}
+        onClick={()=>setFilter(k)}>{k} ({queue.filter(c=>k==='All'||c.voice===(k==='Voices')).length})</button>)}
+    </div>
+    <datalist id={list}>{[...new Set(names.filter(Boolean))].sort().map(name=><option key={name} value={name}/>)}</datalist>
+    {item?<div key={item.id} className="space-y-2">
+      <h3 className="text-sm font-medium text-text-primary">{item.suggestion?'Is this '+item.suggestion+'?':item.voice?'Whose voice is this?':'Who is this?'}</h3>
+      <p>{item.ref?'Confirm to save this project link on this device. Mac samples can expire.':'This sample can only be linked on this cut.'} The transcript stays unchanged.</p>
+      <CastSamples items={[item]} names={list} tc={tc} audition={audition} busy={busy}
+        link={(candidate,name)=>{if(!Array.isArray(candidate))link(candidate,name)}}/>
+      <div className="flex flex-wrap gap-1">
+        {item.suggestion&&<button className={button} disabled={busy} onClick={()=>decide('reject')}>Not {item.suggestion}</button>}
+        <button className={button} disabled={busy} onClick={()=>decide('later')}>Not sure</button>
+        <button className={button} disabled={busy} onClick={()=>decide('mixed')}>Multiple people</button>
+        <button className={button} disabled={busy} onClick={()=>decide('ignore')}>Ignore group</button>
+      </div>
+      <p>Reject a name to keep looking. The other choices set this group aside for this analysis.</p>
+    </div>:<p role="status">No more groups in this view. You can revisit decisions below.</p>}
+    <details className="rounded border border-border p-2">
+      <summary className="cursor-pointer text-text-primary">Review decisions ({history.length})</summary>
+      <p className="py-2">Saved with this analysis. Undo restores eligibility for suggestions. To edit confirmed links, open the character in Cast.</p>
+      {history.map((d,i)=><div key={d.at+'-'+i} className="flex items-center justify-between gap-1 py-1">
+        <span>{d.id[0]==='V'?'Voice':'Face'} {Number(d.id.slice(1))+1} · {titles[d.action]} {d.action==='reject'?d.name:''}
+          {groups.get(d.id)?.linked?' · Now linked':''}</span>
+        <button className={button} disabled={busy} onClick={()=>change(history.filter(row=>row!==d))}>Undo</button>
+      </div>)}
+    </details>
+  </section>
+}

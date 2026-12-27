@@ -1,0 +1,42 @@
+import {fireEvent,render,screen} from '@testing-library/react'
+import {expect,it,vi} from 'vitest'
+import {ImproveRecognition} from '../improve-recognition'
+import {library,recognitionQueue,reviewed,type Decision} from '@/lib/recognition'
+import type {Candidate} from '@/lib/cast-evidence'
+
+vi.mock('@/stores/review-store',()=>({useReviewStore:()=>vi.fn()}))
+const voice:Candidate={id:'V0',name:'Pilot',suggestion:'Pilot',linked:false,rank:4,manual:false,
+  voice:true,reason:'Voice overlaps 2 lines',photo:undefined,ref:{kind:'voice',group:0,id:'a'.repeat(32)},
+  rows:[{id:'V0',start:1,end:3,speaking:true}]}
+const face:Candidate={...voice,id:'F0',voice:false,ref:undefined,suggestion:'',name:'',rank:0,
+  rows:[{id:'F0',start:5,end:5,speaking:false}]}
+it('prioritizes suggestions, keeps a rejection specific to one name, and never overwrites links',()=>{
+  const d:Decision={id:'V0',action:'reject',name:'Pilot',at:1}
+  expect(recognitionQueue([face,voice],[])[0]).toBe(voice)
+  expect(reviewed([voice],[d])[0].suggestion).toBe('')
+  expect(reviewed([{...voice,suggestion:'Guard'}],[d])[0].suggestion).toBe('Guard')
+  expect(reviewed([{...voice,linked:true}],[d])[0].name).toBe('Pilot')
+  expect(recognitionQueue([voice],[{...d,action:'mixed'}])).toEqual([])
+  expect(recognitionQueue([voice],[{...d,action:'later'}])).toEqual([])
+  expect(recognitionQueue([voice],[{...d,action:'ignore'}])).toEqual([])
+  expect(library([{kind:'face',id:'1',name:'Pilot'},{kind:'voice',id:'1',name:'Pilot'},{kind:'voice',id:'2',name:''}]))
+    .toEqual([{name:'Pilot',face:1,voice:1}])
+})
+it('guides one decision at a time, supports undo and requires explicit confirmation',()=>{
+  const change=vi.fn(),link=vi.fn(),audition=vi.fn()
+  const panel=(history:Decision[])=><ImproveRecognition items={reviewed([voice,face],history)} history={history}
+    change={change} link={link} audition={audition} tc={String} names={['Pilot']} busy={false}/>
+  const view=render(panel([]))
+  fireEvent.click(screen.getByText('Play clip'))
+  expect(audition).toHaveBeenCalledWith(1,3)
+  fireEvent.click(screen.getByText('Not sure'))
+  expect(link).not.toHaveBeenCalled()
+  view.rerender(panel(change.mock.calls[0][0]))
+  expect(screen.getByText('Who is this?')).toBeVisible()
+  fireEvent.click(screen.getByText('Review decisions (1)'))
+  fireEvent.click(screen.getByText('Undo'))
+  expect(change).toHaveBeenLastCalledWith([])
+  view.rerender(panel([]))
+  fireEvent.click(screen.getByText('Confirm Pilot'))
+  expect(link).toHaveBeenCalledExactlyOnceWith(voice,'Pilot')
+})

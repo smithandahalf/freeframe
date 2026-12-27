@@ -4,7 +4,11 @@ import type { Assignment } from '@/lib/workspace-speakers'
 import { useSceneIdentity } from '@/hooks/use-scene-identity'
 import { SceneEvidence } from '@/components/editorial/scene-evidence'
 import * as React from 'react'
-import { projectCast, type CastLink } from '@/lib/character-archive'
+import { ImproveRecognition } from './improve-recognition'
+import { CastBackup } from './cast-backup'
+import { missingLinks } from '@/lib/cast-backup'
+import { library, reviewed, type Decision } from '@/lib/recognition'
+import { recognitionHistory, projectCast, type CastLink } from '@/lib/character-archive'
 import { castEvidence, type Candidate } from '@/lib/cast-evidence'
 import type { Audition } from './cast-samples'
 import { CharacterDirectory } from './character-directory'
@@ -66,6 +70,7 @@ function groupTitle(id:string){
 }
 
 export function CharacterLab({archiveOnly=false,initialView="Characters",project,asset,version,segments,close,approve,approveBatch,excluded,audition,revision,canSave}:Props){
+  const [improving,improve]=React.useState(false)
   const [mode,setMode]=React.useState<'Characters'|'Review'|'Groups'|'Dialogue'|'Screenplay'>(initialView)
   const [advanced,setAdvanced]=React.useState<'references'|'manual'|null>(null)
   const dialogueFile=React.useRef<HTMLInputElement>(null)
@@ -132,7 +137,13 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
   const castKey=user&&typeof indexedDB!=='undefined'?['local-project-cast',user,project] as const:null
   const {data:stored,mutate:updateCast,error:castError}=useSWR(castKey,([,owner,p])=>projectCast(owner,p))
   const links=React.useMemo(()=>stored?.filter(l=>l.name),[stored])
-  const candidates=React.useMemo(()=>lab?castEvidence(lab,groups,segments,links??[],scenes):[],[lab,groups,segments,links,scenes])
+  const archiveId=user?cutKey(user,job):''
+  const archive=lab?.archive
+  const {data:history,mutate:setHistory,error:historyError}=useSWR(
+    archiveId&&archive?['recognition-history',archiveId,archive.savedAt]:null,
+    ()=>recognitionHistory(archiveId,archive!))
+  const rawCandidates=React.useMemo(()=>lab?castEvidence(lab,groups,segments,links??[],scenes):[],[lab,groups,segments,links,scenes])
+  const candidates=React.useMemo(()=>history?reviewed(rawCandidates,history):rawCandidates,[rawCandidates,history])
   const manualOnly=React.useMemo(()=>new Set(candidates.filter(c=>c.manual).map(c=>c.id)),[candidates])
   const protectedGroups=React.useMemo(()=>{
     const ids=new Set(links?.map(l=>l.kind+l.id))
@@ -238,7 +249,6 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
       setError('Disconnected for now. Could not clear stored pairing. Check website storage.')
     }finally{setBusy(false)}
   }
-  const archiveId=user?cutKey(user,job):''
   const [loaded,setLoaded]=React.useState('')
   const [ticket,setTicket]=React.useState<Ticket>()
   const [progress,setProgress]=React.useState<Progress>()
@@ -278,7 +288,7 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
     if(!window.confirm('Delete this cut’s analysis from this device? Project matches and transcript edits will remain.'))return
     try{
       await forgetReport(archiveId)
-      replaceLab(null);setGroup('');setOffset(0);setAdvanced(null);setMode('Characters');setFilter('');setMessage('');setError('')
+      replaceLab(null);improve(false);setGroup('');setOffset(0);setAdvanced(null);setMode('Characters');setFilter('');setMessage('');setError('')
     }catch{setError('Could not delete the saved analysis.')}
   }
   const connectionCode=React.useRef<HTMLInputElement>(null)
@@ -428,15 +438,67 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
     }catch{setError('Stopped saving. Check the current transcript before retrying.')}
     finally{setMessage('Confirmed '+count+' of '+strong.length+' speaker assignments.');setBusy(false)}
   }
+  async function decide(next:Decision[]){
+    if(!archive||busy)return
+    setBusy(true)
+    setMessage('')
+    try{
+      await setHistory(await recognitionHistory(archiveId,archive,next),{revalidate:false})
+    }catch{setError('Could not save this decision. Reopen the cut and try again.')}
+    finally{setBusy(false)}
+  }
+  async function forgetPerson(name:string){
+    if(!user||busy||!window.confirm('Forget all project references for '+name+' on this device and request removal on the next Mac scan? Existing cut labels and transcript edits stay in place.'))return
+    setBusy(true)
+    try{
+      const records=await projectCast(user,project)
+      await updateCast(await projectCast(user,project,records.map(r=>r.name===name?{...r,name:''}:r)),{revalidate:false})
+      setMessage('Removed project references for '+name+'. Existing cut labels remain.')
+    }catch{setError('Could not remove project references.')}
+    finally{setBusy(false)}
+  }
+  const people=React.useMemo(()=>library(links??[]),[links])
+  async function restoreLinks(rows:CastLink[]){
+    if(!user||busy)throw Error('Unavailable')
+    setBusy(true)
+    try{
+      const records=await projectCast(user,project)
+      const add=missingLinks(records,rows)
+      if(add.length)await updateCast(await projectCast(user,project,[...records,...add]),{revalidate:false})
+      return add.length
+    }finally{setBusy(false)}
+  }
+  const inGuide=!!(improving&&user&&archive&&history&&links)
+  const recognition=user&&<>
+    <div className="flex flex-wrap items-start gap-1">
+    {archive&&<button className={control+' self-start bg-accent-muted text-text-primary'} disabled={busy||writing||!history||!links}
+      onClick={()=>{setMessage('');improve(!improving)}}>{improving?'← Back to cast':'Improve recognition'}</button>}
+    {links&&<details className="min-w-0 max-h-64 flex-1 overflow-y-auto rounded border border-border p-1.5">
+      <summary className="cursor-pointer text-text-primary">Project character library ({people.length})</summary>
+      <p className="py-2">Links saved on this device. The Mac receives IDs on the next scan. Mac samples can expire. Cut-only labels stay separate.</p>
+      {!people.length&&<p>No reusable matches saved yet.</p>}
+      {people.map(p=><div key={p.name} className="flex items-center justify-between gap-1 py-1">
+        <div className="break-words"><strong>{p.name}</strong><div>Faces {p.face} · Voices {p.voice}</div></div>
+        <button className={control} disabled={busy} aria-label={'Forget project references for '+p.name} onClick={()=>void forgetPerson(p.name)}>Forget</button>
+      </div>)}
+      <CastBackup owner={user} project={project} links={links} disabled={busy} restore={restoreLinks}/>
+    </details>}
+    </div>
+    {historyError&&<p role="alert">Could not open saved recognition decisions.</p>}
+    {inGuide&&history&&<ImproveRecognition items={candidates} history={history}
+      names={[...projectNames,...segments.map(s=>s.speaker?.trim()||''),...candidates.map(c=>c.name||c.suggestion),...scenes.flatMap(s=>s.characters??[])]}
+      audition={audition} tc={tc} link={link} busy={busy||writing} change={decide}/>}
+  </>
   if(archiveOnly)return <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden p-2 text-xs text-text-secondary">
     <button className={control+' self-start'} onClick={close}>← Transcript</button>
     {error&&<p role="alert" className="text-red-400">{error}</p>}
     {message&&<p role="status">{message}</p>}
     {restoring?<p>Checking for saved analysis…</p>:lab?<>
       <p>Saved faces and voices · Dialogue matches will return when transcription finishes.</p>
-      <CharacterDirectory tc={tc} segments={segments} scenes={[]} lab={lab} active={-1} busy={busy}
+      {recognition}
+      {!inGuide&&<CharacterDirectory tc={tc} segments={segments} scenes={[]} lab={lab} active={-1} busy={busy}
         startFaces correct={()=>{}} save={save} canSave={false} audition={audition}
-        candidates={candidates} projectNames={projectNames} link={link}/>
+        candidates={candidates} projectNames={projectNames} link={link}/>}
     </>:!error&&<p>No saved analysis for this cut version here. Open the same cut and version in the app or browser where you ran the scan.</p>}
   </div>
   const count=mode==='Dialogue'||reviewing?results.length:group?turns.length:matches.length
@@ -445,7 +507,7 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
       <button className={control} onClick={close}>← Transcript</button>
       {(['Characters','Review','Dialogue','Screenplay'] as const).map(m=><button key={m} aria-pressed={!advanced&&mode===m}
         className={control+' aria-pressed:bg-accent-muted aria-pressed:text-text-primary'}
-        onClick={()=>{manual.current=0;setAdvanced(null);setMode(m);setGroup('');setOffset(0);setFilter('')}}>{m}</button>)}
+        onClick={()=>{manual.current=0;improve(false);setAdvanced(null);setMode(m);setGroup('');setOffset(0);setFilter('')}}>{m}</button>)}
       <Menu.Root>
         <Menu.Trigger className={control+' ml-auto gap-1 data-[state=open]:bg-bg-hover'} disabled={busy}>
           Advanced <ChevronDown size={13} aria-hidden />
@@ -511,9 +573,9 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
       <input className={field} ref={password} type="password" autoComplete="off" aria-label="Report unlock code" placeholder="Report key" />
       <button className={control} disabled={busy} onClick={()=>void open()}>Open report</button>
       <p>The report and group names are saved on this device for this cut. Only speakers you explicitly save change the project.</p>
-    </div>:mode==='Characters'?<CharacterDirectory tc={tc} segments={segments} scenes={scenes} lab={lab} active={active}
+    </div>:mode==='Characters'?<>{recognition}{!inGuide&&<CharacterDirectory tc={tc} segments={segments} scenes={scenes} lab={lab} active={active}
       busy={busy} correct={editLine} save={save} canSave={canSave} audition={audition}
-      candidates={candidates} projectNames={projectNames} link={link} />:mode==='Screenplay'?<>
+      candidates={candidates} projectNames={projectNames} link={link} />}</>:mode==='Screenplay'?<>
       <div className="flex flex-wrap items-center gap-3">
         <label><input type="checkbox" checked={actions} onChange={e=>setActions(e.target.checked)}/> Scene descriptions</label>
         <label title="Word positions are estimated from each line’s start and end times."><input type="checkbox" checked={words} onChange={e=>setWords(e.target.checked)}/> Words (estimated)</label>

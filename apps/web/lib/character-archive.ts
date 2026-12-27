@@ -1,3 +1,4 @@
+import type { Decision } from './recognition'
 import type { Job, Labels, Report } from './character-lab'
 import { validate } from './character-lab'
 
@@ -52,6 +53,7 @@ export async function archiveReport(id:string,report:Report){
   const key=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt'])
   const entry:Archive={key,report:await seal(key,id,report),savedAt:Date.now()}
   await access(store=>{
+    store.delete('feedback:'+id)
     store.delete('names:'+id)
     store.delete('pending:'+id)
     return store.put(entry,id)
@@ -80,6 +82,7 @@ export function saveNames(id:string,key:CryptoKey,labels:Labels){
 export async function forgetReport(id:string){
   await writes
   await access(store=>{
+    store.delete('feedback:'+id)
     store.delete('names:'+id)
     return store.delete(id)
   },true)
@@ -99,4 +102,23 @@ export async function projectCast(user:string,project:string,links?:CastLink[]):
   }
   const entry:Archive|undefined=await access(store=>store.get(id))
   return entry?read(entry.key,id,entry.report):[]
+}
+
+export async function recognitionHistory(id:string,archive:{key:CryptoKey;savedAt:number},next?:Decision[]):Promise<Decision[]>{
+  const slot='feedback:'+id
+  const identity=slot+':'+archive.savedAt
+  if(!next){
+    const box:Envelope|undefined=await access(store=>store.get(slot))
+    return box?read(archive.key,identity,box):[]
+  }
+  const box=await seal(archive.key,identity,next)
+  await access(store=>{
+    const request=store.get(id)
+    request.onsuccess=()=>{
+      if(request.result?.savedAt!==archive.savedAt)store.transaction.abort()
+      else store.put(box,slot)
+    }
+    return request
+  },true)
+  return next
 }
