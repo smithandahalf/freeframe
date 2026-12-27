@@ -14,6 +14,7 @@ import { MusicStrip } from '@/components/editorial/music-strip'
 import { nextHear, useHear } from '@/lib/music-solo'
 import * as React from 'react'
 import { useWorkspacePref } from '@/hooks/use-workspace-pref'
+import { isWebKitOnly } from '@/lib/hls-bandwidth'
 import { frameClock } from '@/lib/frame-time'
 import { createPortal } from 'react-dom'
 import type { UseVideoPlayerReturn } from '@/hooks/use-video-player'
@@ -29,7 +30,7 @@ import { timecode } from '@/lib/cue-sheet'
 import { HoverFrame } from '@/components/editorial/hover-frame'
 import { firstFrame, ownPlayer } from '@/lib/first-frame'
 import { canFollowFrames, cancelFrame, requestFrame } from '@/lib/video-frames'
-import { RIDE, endsEarly, noteEnd, previewTime, rideIn, seekOncePaused, stopAhead } from '@/lib/quick-look-seek'
+import { RIDE, endsEarly, noteEnd, previewTime, rideIn, inlineShotClock, seekOncePaused, stopAhead } from '@/lib/quick-look-seek'
 import { zoomStyle, type ZoomOrigin } from '@/lib/zoom-origin'
 import { usePictureRate } from '@/lib/vfx'
 import { FALLBACK_FPS } from '@/lib/frame-rate'
@@ -509,7 +510,10 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
     let refreshedAt = 0
     let refreshes = 0
     const worstGap = () => Math.max(0, ...gaps, performance.now() - refreshedAt)
-    const rides = (f: number) => ownPlayer(v) && !early && (v.playbackRate || 1) === 1 && rideIn(f, worstGap(), refreshes)
+    const webkit = isWebKitOnly()
+    const inlineClock = () => inlineShotClock(!!stage, webkit, v.dataset.engine)
+    const rides = (f: number) => (ownPlayer(v) || inlineClock()) && !early &&
+      (v.playbackRate || 1) === 1 && rideIn(f, worstGap(), refreshes)
     // Pauses, then shows the last frame by a seek: never the next shot's first.
     const stopOnLast = () => {
       const { last, f } = bounds()
@@ -539,10 +543,10 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
       // element's (fork: Safari's engine fed by hls.js reported times that
       // didn't match, and every frame looked "outside the shot", black).
       const mt = clock(meta.mediaTime)
-      const t = Math.abs(mt - v.currentTime) > 0.5 ? v.currentTime : mt
+      const t = inlineClock() || Math.abs(mt - v.currentTime) > 0.5 ? v.currentTime : mt
       const ex = extraRef.current * f
       const before = t < first - ex - f / 4
-      const after = t > last + ex + f / 4
+      const after = inlineClock() ? t >= last + ex + f : t > last + ex + f / 4
       // On the element clock a parked frame can be half a frame past its PTS.
       const parked = v.paused && t >= first - ex && t < last + ex + f
       cover(!parked && (before || after))
@@ -558,9 +562,11 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
         if (moved.recent.length > 12) moved.recent.shift()
       }
       moved.prev = t
-      const next = ownPlayer(v) ? 0 : Math.max(1, ...moved.recent)
-      // Safari's own: only past the end; the clock stops it on its last frame.
-      const due = ownPlayer(v) && rides(f) ? last + f : last
+      // Both WebKit paths let the timer stop inside the last frame when
+      // refreshes keep up. The frame callback still guards the exclusive Out.
+      const byClock = ownPlayer(v) || inlineClock()
+      const next = byClock ? 0 : Math.max(1, ...moved.recent)
+      const due = byClock && rides(f) ? last + f : last
       if (!v.paused && t + next * f >= due - f / 4) stopOnLast()
       vfc = requestFrame(v, onFrame)
     }
@@ -623,7 +629,7 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
       opening.current = false
       v.removeEventListener('loadedmetadata', begin)
     }
-  }, [videoRef, videoEl, src, shot.key, begin, cover, interrupt, recover])
+  }, [videoRef, videoEl, src, shot.key, begin, cover, interrupt, recover, stage])
 
   const toggle = () => {
     // Pressed while it opens: about to play, so this is a pause. It still

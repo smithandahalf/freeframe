@@ -15,6 +15,7 @@ export function FacePositionPass({id,archive,report,state,connection,refresh,ava
 }){
   const [progress,update]=React.useState<Progress>()
   const [error,fail]=React.useState('')
+  const [confirming,confirm]=React.useState<Positions|null>(null)
   const [busy,setBusy]=React.useState(false)
   const [retry,again]=React.useReducer(n=>n+1,0)
   const active=React.useRef<AbortController|null>(null)
@@ -70,7 +71,11 @@ export function FacePositionPass({id,archive,report,state,connection,refresh,ava
   return <div className="flex flex-wrap items-center gap-2 rounded border border-border px-2 py-1">
     {state?.patch?<>
       <span role="status">{added?added+' appearances located':'No confident matches'}{available?' · '+available+' still unlocated':''}</span>
-      <button className={button} disabled={busy} onClick={()=>void remove()}>Remove added positions</button>
+      {confirming===state?<div role="alert" className="flex w-full flex-wrap items-center gap-2">
+        <p className="w-full text-text-primary">Remove all added face positions for this cut? You’ll need another position pass to get them back. Your names and original scan will stay.</p>
+        <button className={button} disabled={busy} onClick={()=>confirm(null)}>Cancel</button>
+        <button className={button+' text-red-400'} disabled={busy} onClick={()=>{confirm(null);void remove()}}>Yes, remove positions</button>
+      </div>:<button className={button} disabled={busy} onClick={()=>confirm(state)}>Remove added positions</button>}
     </>:pending?<>
       {!connection||connection.channel!==pending.channel?<span>Reconnect the paired Studio for face positions.</span>:
         error?<button className={button} onClick={again}>Resume</button>:

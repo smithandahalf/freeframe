@@ -75,3 +75,17 @@ def test_access_is_editor_and_owner_only(library):
     assert client.post('/characters',json=base).status_code==403
     del ws.app.dependency_overrides[ws.get_current_user]
     assert client.post('/characters',json=base).status_code in (401,403)
+
+
+def test_source_rows_hide_names_and_skip_retimed_and_music_tracks():
+    clip = {"in": 100, "out": 123, "clip": "sample", "file": "private.mov", "src_fps": 24, "src": 500}
+    sound = {"in": 102, "out": 135, "source": "private.wav", "src_sec": 3, "src_len": 10, "track": "DX"}
+    cut = SimpleNamespace(project_id=uuid4(), fps=24, picture=[clip, dict(clip, speed=2)],
+                          uses=[sound, dict(sound, track="MX")], tracks=[
+                              {"name": "DX", "kind": "sound"}, {"name": "MX", "kind": "sound", "music": True}])
+    rows = lib.source_rows(cut)
+    assert [r["kind"] for r in rows] == ["picture", "sound"]
+    assert "private" not in str(rows)
+    assert rows == lib.source_rows(cut)
+    cut.project_id = uuid4()
+    assert rows != lib.source_rows(cut)

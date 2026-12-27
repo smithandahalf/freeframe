@@ -8,14 +8,18 @@ import Link from 'next/link'
 import { Library, Loader2 } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 
-export function MusicLibraryMenu({ assetId, canEdit, onFilled }: { assetId: string; canEdit: boolean; onFilled: () => void }) {
+export function MusicLibraryMenu({ assetId, projectId, canEdit, onFilled }: { assetId: string; projectId?: string; canEdit: boolean; onFilled: () => void }) {
   const [busy, setBusy] = React.useState<null | 'fill' | 'save'>(null)
   const [note, setNote] = React.useState<string | null>(null)
   const run = async (what: 'fill' | 'save') => {
     setBusy(what)
     setNote(null)
     try {
-      if (what === 'fill') {
+      if (process.env.NEXT_PUBLIC_BASE_PATH === '/workspace-preview' && projectId) {
+        const {changed} = await api.post<{changed:number}>('/workspace-music', {action:what,project:projectId})
+        setNote(changed ? `Updated ${changed} tracks` : 'No new details. Check possible matches in Browse Library.')
+        if (changed && what === 'fill') onFilled()
+      } else if (what === 'fill') {
         const r = await api.post<{ filled: number; music: number }>(`/assets/${assetId}/cue-sheet/fill-from-library`, {})
         setNote(r.filled ? `Filled ${r.filled} detail${r.filled === 1 ? '' : 's'} on ${r.music} piece${r.music === 1 ? '' : 's'} of music` : 'Nothing to fill: no matches, or already typed')
         if (r.filled) onFilled()
@@ -43,7 +47,7 @@ export function MusicLibraryMenu({ assetId, canEdit, onFilled }: { assetId: stri
               {busy === 'fill' && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               <span>
                 Fill from my library
-                <span className="block text-[11px] text-text-tertiary">Empty composer, publisher, PRO and licence details, by name or title</span>
+                <span className="block text-[11px] text-text-tertiary">Fill missing credits and files for matched tracks</span>
               </span>
             </button>
           )}

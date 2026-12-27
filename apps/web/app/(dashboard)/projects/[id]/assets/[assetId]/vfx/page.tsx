@@ -18,15 +18,13 @@ import { ShareAsLink } from '@/components/editorial/share-as-link'
 import { WorkspaceLoading } from '@/components/editorial/workspace-loading'
 import * as React from 'react'
 import { CutBadge } from '@/components/editorial/cut-badge'
-import Link from 'next/link'
 import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
 import { useWorkspacePref } from '@/hooks/use-workspace-pref'
 import { useRowFocus } from '@/components/editorial/use-row-focus'
 import { useSearchParams } from 'next/navigation'
-import { useKeepReview } from '@/components/editorial/keep-review'
 import useSWR from 'swr'
 import * as Popover from '@radix-ui/react-popover'
-import { Check, Clapperboard, Columns3, Copy, Download, Eye, EyeOff, FileUp, Film, GitCompareArrows, Play, Plus, Printer, Scissors, Share2, Tag, Trash2 } from 'lucide-react'
+import { Check, Clapperboard, Columns3, Copy, Download, Eye, EyeOff, FileUp, Film, Play, Plus, Printer, Scissors, Share2, Tag, Trash2 } from 'lucide-react'
 import { ContextMenuArea, keepFieldMenu, MenuAction as ItemAction, MenuSeparator, MenuSub, MenuSubContent, MenuSubTrigger, menuContentClass, menuItemClass } from '@/components/shared/item-menu'
 import { api, ApiError } from '@/lib/api'
 import { effectiveProjectRole } from '@/lib/project-role'
@@ -98,7 +96,6 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
   const { data: members } = useSWR<Member[]>(`/projects/${projectId}/members`, (k: string) => api.get<Member[]>(k))
   const role = effectiveProjectRole(members?.find((m) => m.user_id === user?.id)?.role, isSuperAdmin) ?? 'viewer'
   const cutId = useSearchParams().get('cut')
-  const { keep: keepRev, replace: revReplace } = useKeepReview()
   useLiveCutRedirect(projectId, cutId, 'vfx')
   const canEdit = (role === 'owner' || role === 'editor') && !cutId
   // An older cut is all there is to load when one is open (fork).
@@ -628,9 +625,6 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
                   <Clapperboard className="mr-1.5 h-3.5 w-3.5" /> Deliveries
                   {deliveries?.deliveries.some((d) => !d.shot_id) && <span className="ml-1.5 h-1.5 w-1.5 rounded-full bg-amber-400" />}
                 </Button>
-                <Link href={keepRev(`/projects/${projectId}/assets/${assetId}/changes`)} replace={revReplace} className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-bg-secondary px-3 text-sm text-text-primary hover:bg-bg-hover">
-                  <GitCompareArrows className="h-3.5 w-3.5" /> Picture changes
-                </Link>
               </>
             ) : undefined
           }

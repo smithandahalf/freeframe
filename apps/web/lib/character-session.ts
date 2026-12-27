@@ -4,7 +4,14 @@ import { useAuthStore } from '@/stores/auth-store'
 import type { Report, Job, Labels, indexReport } from './character-lab'
 
 // The decrypted view is transient. Durable reports live in the per-account cut archive.
-export type Lab = {report?:Report; exclusions?:string;archive?:{key:CryptoKey;savedAt:number};job:Job; index:ReturnType<typeof indexReport>; labels:Labels; audio:boolean; script?:Map<string,string>}
+export type MatchEdit={
+  decision?:import('./recognition').Decision
+  imported?:import('./recognition').Decision[]
+  description:string
+  labels:{id:string;before?:string;after:string}[]
+  refs:{id:string;kind:'face'|'voice';before:string;after:string}[]
+}
+export type Lab = {undo?:MatchEdit[];report?:Report; exclusions?:string;archive?:{key:CryptoKey;savedAt:number};job:Job; index:ReturnType<typeof indexReport>; labels:Labels; audio:boolean; script?:Map<string,string>}
 let current:Lab|null=null
 const listeners=new Set<()=>void>()
 function subscribe(fn:()=>void){listeners.add(fn);return ()=>{listeners.delete(fn)}}

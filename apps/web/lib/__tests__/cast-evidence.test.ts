@@ -1,5 +1,5 @@
 import {expect,it} from 'vitest'
-import {castEvidence,samples} from '../cast-evidence'
+import {carryProjectMatches,castEvidence,identifyFaces,samples} from '../cast-evidence'
 import {indexReport,validate,type Report} from '../character-lab'
 
 const id='c'.repeat(32)
@@ -124,7 +124,7 @@ it('keeps face positions paired with the first detection in each appearance',()=
 })
 
 import { positioned } from '../face-positions'
-import {appearanceKey,splitFaces,visibleReport,type Decision} from '../recognition'
+import {clipKey,splitSamples,appearanceKey,splitFaces,visibleReport,type Decision} from '../recognition'
 it('excludes a single appearance or clip from dialogue and presence while preserving the original report',()=>{
   const scan:Report={...report,
     voices:[{group:0,start:0,end:1},{group:0,start:2,end:3}],
@@ -171,4 +171,53 @@ it('separates just one appearance, including motion, portrait and recovered posi
   expect(visibleReport(restored,[{id:'F0',action:'ignore',name:'',at:3}]).faces.some(f=>'F'+f.group===key)).toBe(true)
   expect(scan.faces[3].group).toBe(0)
   expect(splitFaces(scan,{F0:'Guide'})).toBe(scan)
+})
+
+it('separates the selected voice turn across sorting, ignores, reload and undo',()=>{
+  const scan:Report={...report,voices:[{group:0,start:2,end:3},{group:0,start:0,end:1},{group:0,start:2,end:2.4}],
+    references:[{kind:'voice',group:0,id}]}
+  const index=indexReport(scan)
+  const row=index.appearances.find(a=>a.speaking&&a.end===3)!
+  const key=clipKey(scan,row.clip!)!
+  const labels={V0:'Guide',[key]:'Reader'}
+  const split=splitSamples(structuredClone(scan),labels)
+  expect(split.voices.map(v=>'V'+v.group)).toEqual([key,'V0','V0'])
+  expect(split.references).toEqual([])
+  expect(split.faces).toEqual(scan.faces)
+  expect([...indexReport(split).lines[0].voices]).toEqual(['V0'])
+  const trimmed=visibleReport(split,[{id:'V0',name:'',action:'ignore',at:1}])
+  expect([...indexReport(trimmed).lines[1].voices]).toEqual([key])
+  expect(splitSamples(scan,{V0:'Guide',[key]:''}).voices[0].group).toBe(split.voices[0].group)
+  expect(splitSamples(scan,{V0:'Guide'})).toBe(scan)
+})
+
+it('borrows a confirmed face only across strong, separate detections with shared context',()=>{
+  function scan(at=3,score=.99,labels:Record<string,string>={F0:'Guide'}){
+    const index=indexReport({...report,voices:[],matches:[],faces:[1,at,5].map((at,group)=>({group,at})),
+      related:[{kind:'face',group:0,other:1,score},{kind:'face',group:1,other:2,score}]})
+    const state={...lab,index,labels}
+    const items=castEvidence(state,index.appearances.map(r=>[r.id,[r]]),[],[])
+    return identifyFaces(items,state,[],[],[{start:0,end:6}])
+  }
+  expect(scan()[1]).toMatchObject({name:'Guide',automatic:true,linked:false})
+  expect(scan()[2].automatic).toBeUndefined()
+  expect(scan(1)[1].automatic).toBeUndefined()
+  expect(scan(3,.95)[1].automatic).toBeUndefined()
+  expect(scan(3,.99,{}).some(c=>c.automatic)).toBe(false)
+  expect(scan(3,.99,{F0:'Guide',F1:''})[1].automatic).toBeUndefined()
+  expect(scan(7).some(c=>c.automatic)).toBe(false)
+})
+
+it('carries exact confirmed project identities without copying prior group numbers or overriding exclusions',()=>{
+  const refs=[{kind:'voice' as const,group:1,id},{kind:'face' as const,group:0,id}]
+  const links=refs.map(r=>({...r,name:'Guide'}))
+  const state={...lab,index:indexReport({...report,references:refs})}
+  const items=castEvidence(state,groups,[],links)
+  const carry=carryProjectMatches(items,state,links,[],[])
+  expect(carry.filter(c=>c.carried).map(c=>c.id)).toEqual(['F0','V1'])
+  expect(state.labels).toEqual({})
+  expect(carryProjectMatches(items,state,links,[],['guide']).some(c=>c.carried)).toBe(false)
+  const overridden={...state,labels:{V1:''}}
+  expect(carryProjectMatches(items,overridden,links,[{id:'F0',name:'Guide',action:'reject',at:1}],[]).some(c=>c.carried)).toBe(false)
+  expect(carryProjectMatches(items,state,[],[],[]).some(c=>c.carried)).toBe(false)
 })

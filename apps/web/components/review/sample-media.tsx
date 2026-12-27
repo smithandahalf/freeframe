@@ -16,7 +16,8 @@ export function ClipText({start,end}:{start:number;end:number}){
 
 // Snapshot only a paused seek for this selection. Older reports do not locate
 // the face within the frame, so show the full picture in that case.
-export function SelectedFrame({at,box}:{at:number;box?:FaceBox}){
+export function SelectedFrame({at,box,choose}:{at:number;box?:FaceBox;choose?:(jpeg:string)=>void}){
+  const [failed,fail]=React.useState(false)
   const player=React.useContext(SamplePlayer)
   const canvas=React.useRef<HTMLCanvasElement>(null)
   const crop=React.useRef<HTMLCanvasElement>(null)
@@ -108,6 +109,14 @@ export function SelectedFrame({at,box}:{at:number;box?:FaceBox}){
         {box&&<canvas ref={crop} aria-label="Selected face" className="max-h-28 max-w-[35%] rounded"/>}
       </div>
     </div>
+    {state==='ready'&&box&&choose&&<button type="button" className="my-1 rounded border border-border px-2 py-1 text-accent" onClick={()=>{
+      try{
+        const data=crop.current?.toDataURL('image/jpeg',.88)
+        if(!data?.startsWith('data:image/jpeg;base64,'))throw Error()
+        choose(data.split(',')[1])
+      }catch{fail(true)}
+    }}>Use as cast photo</button>}
+    {failed&&<p role="alert">Could not save a still from this video. Choose a saved portrait instead.</p>}
     <figcaption>{state==='ready'?box?'Selected face':'Selected frame · no face position':
       state==='loading'?'Loading frame…':state==='away'?'Player moved · Show in cut to return':'Check the frame in the player'}</figcaption>
   </figure>
