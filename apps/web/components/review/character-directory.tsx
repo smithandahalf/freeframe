@@ -19,7 +19,7 @@ const button = 'shrink-0 rounded px-2 py-1.5 hover:bg-bg-hover disabled:opacity-
 const field = 'h-8 min-w-0 flex-1 rounded border border-border bg-bg-primary px-2 text-text-primary'
 const pageSize = 40
 type Props = {
-  dismiss?:Dismiss;ignored?:Decision[];restore?:(decision:Decision)=>void
+  choices?:string[];dismiss?:Dismiss;ignored?:Decision[];restore?:(decision:Decision)=>void
   startFaces?:boolean
   tc:(time:number)=>string
   segments:TranscriptSegment[]
@@ -35,9 +35,17 @@ type Props = {
   save:(i:number,name:string)=>Promise<void>
   audition:Audition
 }
+// A collapsed list must never ask the shared player to show its first frame.
+function SampleDetails({label,children}:{label:string;children:React.ReactNode}){
+  const [open,setOpen]=React.useState(false)
+  return <details className="mb-2 rounded bg-bg-primary p-2" onToggle={e=>setOpen(e.currentTarget.open)}>
+    <summary className="cursor-pointer text-accent">{label}</summary>
+    {open&&children}
+  </details>
+}
 function label(p:Profile) { return p.name || 'Unassigned' }
 
-export function CharacterDirectory({dismiss,ignored=[],restore,startFaces=false,tc,segments,scenes,lab,active,busy,canSave,candidates,projectNames,link,save,audition,correct}:Props) {
+export function CharacterDirectory({choices,dismiss,ignored=[],restore,startFaces=false,tc,segments,scenes,lab,active,busy,canSave,candidates,projectNames,link,save,audition,correct}:Props) {
   const profiles = React.useMemo(()=>directory(segments,scenes,lab?.index.appearances??[],lab?.labels??{},[...projectNames,...candidates.map(c=>c.name||c.suggestion)]),[segments,scenes,lab,projectNames,candidates])
   const [ignoredView,setIgnoredView]=React.useState(false)
   const suggestedControls=React.useRef<((index:number)=>void)|null>(null)
@@ -225,7 +233,7 @@ export function CharacterDirectory({dismiss,ignored=[],restore,startFaces=false,
         <button className={button} disabled={start+pageSize>=count} onClick={()=>{setPage(start/pageSize+1);edit(null)}}>Next</button>
       </>}
     </div>}
-    <datalist id={names}>{profiles.filter(p=>p.name).map(p=><option key={p.name} value={p.name}/>)}</datalist>
+    <datalist id={names}>{(choices??profiles.map(p=>p.name).filter(Boolean)).map(name=><option key={name} value={name}/>)}</datalist>
     <div key={JSON.stringify([selected?.name,matching,tab,start,unknown?'':filter,unknown,kind,includeLinked])} className="min-h-0 flex-1 overflow-y-auto">
       {lab&&unknown&&<>
         <CastSamples {...common} items={groupList} />
@@ -245,24 +253,22 @@ export function CharacterDirectory({dismiss,ignored=[],restore,startFaces=false,
           {!!linkedFaces.length&&<>
             <button className={button+' mb-2 block w-full bg-accent-muted text-text-primary'}
               onClick={()=>{reset();match(null);setTab('picture')}}>View {selected.picture.length} combined appearances</button>
-            <details className="mb-2">
-              <summary className="cursor-pointer py-1">Manage linked faces ({linkedFaces.length})</summary>
+            <SampleDetails label={`Manage linked faces (${linkedFaces.length})`}>
               <CastSamples {...common} items={linkedFaces}/>
-            </details>
+            </SampleDetails>
           </>}
           <CastSamples {...common} target={selected.name} items={showingOthers?[...suggested,...possible]:suggested}/>
         </>}
       </>}
       {lab&&selected?.name&&!unknown&&!linking&&<>
-        {tab==='picture'&&!!suggestedRanges.length&&<details className="rounded bg-bg-primary p-2">
-          <summary className="cursor-pointer text-accent">Suggested appearances · {suggestedRanges.length}</summary>
-          <Moments controls={suggestedControls} rows={suggestedRanges} voice={false} title="Suggested" busy={busy}
+        {tab==='picture'&&!!suggestedRanges.length&&<SampleDetails label={`Suggested appearances · ${suggestedRanges.length}`}>
+          <Moments autoShow controls={suggestedControls} rows={suggestedRanges} voice={false} title="Suggested" busy={busy}
             exclude={dismiss?r=>ignoreAppearance(r,suggested):undefined} tc={tc} stop={()=>{}} audition={audition}/>
           <div className="max-h-44 overflow-auto">{suggestedRanges.map((r,i)=><button key={r.start} className={'block w-full text-left '+button} onClick={()=>suggestedControls.current?.(i)}>
             {tc(r.start)} – {tc(r.end)}
           </button>)}</div>
-        </details>}
-        {tab==='picture'&&selected.picture.length>0&&<Moments controls={pictureControls} busy={busy} exclude={dismiss?r=>ignoreAppearance(r,linkedFaces):undefined} rows={selected.picture} voice={false} title={selected.name} tc={tc} stop={()=>{}} audition={audition}/>}
+        </SampleDetails>}
+        {tab==='picture'&&selected.picture.length>0&&<Moments autoShow controls={pictureControls} busy={busy} exclude={dismiss?r=>ignoreAppearance(r,linkedFaces):undefined} rows={selected.picture} voice={false} title={selected.name} tc={tc} stop={()=>{}} audition={audition}/>}
         {tab==='picture'&&<strong className="block py-2">Confirmed appearances · {selected.picture.length}</strong>}
       </>}
       {!selected&&!unknown&&roster.slice(start,start+pageSize).map(p=>{

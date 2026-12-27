@@ -6,6 +6,27 @@ import type { Candidate } from '@/lib/cast-evidence'
 
 export type SampleSelection={clip?:import('@/lib/character-lab').Appearance['clip'];id:string;start:number;target?:string}
 export const EditSample=React.createContext<((selection:SampleSelection)=>void)|null>(null)
+const keyOf=(name:string)=>name.normalize('NFKC').trim().toLowerCase().replace(/\s+/g,' ')
+
+// Keep the spelling in Speakers. Saved non-speaking characters can still be
+// picked after the speakers. Exclusions apply to every source of names.
+export function assignmentNames(speakers:string[]|undefined,lines:{speaker?:string|null}[],saved:string[],excluded:string[]=[]){
+  const counts=new Map<string,number>()
+  const blocked=new Set(excluded.map(keyOf))
+  const names=new Map<string,string>()
+  for(const line of lines){
+    if(!line.speaker)continue
+    const key=keyOf(line.speaker)
+    counts.set(key,(counts.get(key)??0)+1)
+  }
+  const active=speakers??lines.map(line=>line.speaker||'')
+  for(const n of [...active,...saved]){
+    const key=keyOf(n)
+    if(key&&!blocked.has(key)&&!names.has(key))names.set(key,n.trim())
+  }
+  return [...names].sort(([a],[b])=>(counts.get(b)??0)-(counts.get(a)??0)||a.localeCompare(b)).map(([,name])=>name)
+}
+
 const button='rounded border border-border px-3 py-2 hover:bg-bg-hover disabled:opacity-50'
 
 export function SampleAssignment({item,start,target,tc,names,close,save,busy}:{
@@ -14,11 +35,11 @@ export function SampleAssignment({item,start,target,tc,names,close,save,busy}:{
 }){
   const [all,setAll]=React.useState(false)
   const [draft,setDraft]=React.useState('')
-  const options=[...new Set(names.filter(Boolean))].sort()
+  const options=names
   const unit=item.voice?'clip':'appearance'
   const count=item.rows.length
   const group=all||count===1
-  const suggested=item.linked?'':target||item.suggestion||''
+  const suggested=item.linked?'':options.find(n=>keyOf(n)===keyOf(target||item.suggestion||''))||''
   const name=draft.trim()||suggested
   return <Dialog.Root open onOpenChange={open=>{if(!open)close()}}>
     <Dialog.Portal>
@@ -26,7 +47,7 @@ export function SampleAssignment({item,start,target,tc,names,close,save,busy}:{
       <Dialog.Content className="fixed left-1/2 top-1/2 z-[111] w-[min(25rem,94vw)] -translate-x-1/2 -translate-y-1/2 max-h-[90vh] space-y-3 overflow-auto rounded-xl border border-border bg-bg-secondary p-4 text-sm text-text-primary shadow-xl">
         <Dialog.Title className="font-semibold">{item.linked?'Change character':item.voice?'Identify voice':'Identify face'} · {tc(start)}</Dialog.Title>
         <Dialog.Description className="text-xs text-text-secondary">
-          <strong className="mb-1 block text-base font-bold text-text-primary">{item.name||item.suggestion||'Unknown'}</strong>
+          <strong className="mb-1 block text-base font-bold text-text-primary">{item.linked?item.name:suggested||'Unknown'}</strong>
           {!group?'Other '+unit+'s keep their names.':item.ref?'This also updates the project match.':'This affects only this cut.'}
         </Dialog.Description>
         {count>1&&<div className="flex gap-1 rounded-lg bg-bg-primary p-1 text-xs">
@@ -39,7 +60,7 @@ export function SampleAssignment({item,start,target,tc,names,close,save,busy}:{
           <input className="w-full rounded border border-border bg-bg-primary p-2" maxLength={80}
             aria-label="Character name" placeholder={suggested||'Choose or type a character'} value={draft} onChange={e=>setDraft(e.target.value)}/>
           <div className="flex max-h-[22vh] flex-wrap gap-1 overflow-y-auto">
-            {options.filter(n=>n!==item.name||!item.linked).filter(n=>n.toLowerCase().includes(draft.trim().toLowerCase())).map(n=>
+            {options.filter(n=>!item.linked||keyOf(n)!==keyOf(item.name)).filter(n=>n.toLowerCase().includes(draft.trim().toLowerCase())).map(n=>
               <button key={n} type="button" className={button+' text-xs aria-pressed:bg-accent-muted'} aria-pressed={name===n} onClick={()=>setDraft(n)}>{n}</button>)}
           </div>
           <div className="flex flex-wrap items-center gap-2 text-xs">

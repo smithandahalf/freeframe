@@ -19,7 +19,7 @@ import { missingLinks } from '@/lib/cast-backup'
 import { appearanceKey, clipKey, localSamples, splitSamples, ignoreDecision, library, reviewed, visibleReport, type Decision, type Dismiss } from '@/lib/recognition'
 import { recognitionHistory, projectCast, type CastLink } from '@/lib/character-archive'
 import { castEvidence, type Candidate } from '@/lib/cast-evidence'
-import { EditSample, SampleAssignment, type SampleSelection } from './face-assignment'
+import { assignmentNames, EditSample, SampleAssignment, type SampleSelection } from './face-assignment'
 import type { Audition } from './cast-samples'
 import { CharacterDirectory } from './character-directory'
 import * as Menu from '@radix-ui/react-dropdown-menu'
@@ -48,7 +48,7 @@ const control='inline-flex min-h-7 shrink-0 items-center rounded border border-b
 const field='h-8 min-w-0 rounded border border-border bg-bg-primary px-2 text-xs text-text-primary'
 type SceneSheet={proposed_at?:string|null;version_id:string|null;rows:SheetRow[];script_scenes?:{key:string;heading:string;number?:string}[]|null}
 type Props={archiveOnly?:boolean;initialView?: "Characters" | "Screenplay";revision:string;canSave:boolean;audition:Audition;project:string;asset:string;version:string;segments:TranscriptSegment[]; close:()=>void;
-  excluded?:string[];approveBatch?:(items:Assignment[])=>Promise<void>
+  speakers?:string[];excluded?:string[];approveBatch?:(items:Assignment[])=>Promise<void>
   approve:(i:number,name:string,expected?:string)=>Promise<string|false>}
 
 function exportJob(job:Job) {
@@ -80,7 +80,7 @@ function groupTitle(id:string){
   return (id.startsWith('F')?'Face ':'Voice ')+String(Number(id.slice(1))+1).padStart(2,'0')
 }
 
-export function CharacterLab({archiveOnly=false,initialView="Characters",project,asset,version,segments,close,approve,approveBatch,excluded,audition,revision,canSave}:Props){
+export function CharacterLab({archiveOnly=false,initialView="Characters",project,asset,version,segments,close,approve,approveBatch,speakers,excluded,audition,revision,canSave}:Props){
   const [improving,improve]=React.useState(false)
   const [mode,setMode]=React.useState<'Characters'|'Review'|'Groups'|'Dialogue'|'Screenplay'>(initialView)
   const [advanced,setAdvanced]=React.useState<'references'|'manual'|null>(null)
@@ -264,7 +264,7 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
         replaceLab({...current,labels,undo:undo?stack.slice(0,-1):[...stack.slice(-29),edit]})
       }
       if(cast)await updateCast(after,{revalidate:false})
-      setMessage(undo?'Undid '+description+'.':description+'. Transcript unchanged.')
+      setMessage(undo?'Undid '+description+'.':'')
       return true
     }catch{
       setError('Could not save this match. Reopen the cut to check the latest names.')
@@ -620,22 +620,29 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
     // the current character's list and becomes its own unnamed group.
     selectSample(name?null:{id,start:sample.start})
   }
+  const choices=React.useMemo(()=>assignmentNames(speakers,segments,[
+    ...(links??[]).map(l=>l.name),...Object.values(saved?.labels??{}),
+    ...(archiveOnly?candidates.map(c=>c.name||c.suggestion):[]),
+  ],excluded),[speakers,segments,links,saved?.labels,archiveOnly,candidates,excluded])
   const picker=sample&&sampleItem&&<SampleAssignment key={sample.id+':'+sample.start} item={sampleItem}
     start={sample.start} target={sample.target} tc={tc} busy={busy||writing}
-    names={[...projectNames,...segments.map(s=>s.speaker?.trim()||''),...candidates.map(c=>c.name||c.suggestion),...scenes.flatMap(s=>s.characters??[])]}
+    names={choices}
     close={()=>selectSample(null)} save={assignSample}/>
   const inGuide=!!(improving&&user&&archive&&history&&links)
   const sync=user&&process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview'&&typeof indexedDB!=='undefined'&&
     <div hidden={mode!=='Characters'} className="shrink-0"><ProjectCharacters key={archiveId} owner={user} project={project} version={version}
       paired={paired} busy={busy||writing||restoring} seek={t=>seek(t,true)} tc={tc}/></div>
+  const undoBar=lastMatch&&<div className="flex shrink-0 items-center gap-2 border-t border-border pt-1.5">
+    <button className={control+' bg-accent-muted text-text-primary'} disabled={busy||writing||restoring} title={'Undo · '+lastMatch.description}
+      onClick={()=>void changeMatch(lastMatch.description,{},[],lastMatch)}><span aria-hidden>↶</span> Undo match</button>
+    <span role="status" className="min-w-0 flex-1 truncate pr-20" title={lastMatch.description}>{lastMatch.description}</span>
+  </div>
   const recognition=user&&mode==='Characters'&&<>
     {positionError&&<p role="alert">Could not open added face positions. Your original analysis is intact.</p>}
     {archive&&sourceReport&&positions!==undefined&&!positionError&&<FacePositionPass
       key={archiveId+archive.savedAt} id={archiveId} archive={archive} report={sourceReport}
       state={positions} connection={paired} refresh={()=>reloadPositions()} {...counts}/>}
     <div className="flex flex-wrap items-start gap-1">
-    <button className={control} disabled={!lastMatch||busy||writing||restoring} title={lastMatch?'Undo · '+lastMatch.description:'No recent matches to undo'}
-      onClick={()=>{if(lastMatch)void changeMatch(lastMatch.description,{},[],lastMatch)}}><span aria-hidden>↶</span> Undo match</button>
     {archive&&<button className={control+' self-start bg-accent-muted text-text-primary'} disabled={busy||writing||!history||!links}
       onClick={()=>{setMessage('');improve(!improving)}}>{improving?'← Back to cast':'Improve recognition'}</button>}
     {links&&<details className="min-w-0 max-h-64 flex-1 overflow-y-auto rounded border border-border p-1.5">
@@ -660,7 +667,7 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
     </div>
     {historyError&&<p role="alert">Could not open saved recognition decisions.</p>}
     {inGuide&&history&&<SampleTranscript.Provider value={segments}><ImproveRecognition items={candidates} history={history}
-      names={[...projectNames,...segments.map(s=>s.speaker?.trim()||''),...candidates.map(c=>c.name||c.suggestion),...scenes.flatMap(s=>s.characters??[])]}
+      names={choices}
       audition={audition} tc={tc} link={link} busy={busy||writing} change={decide}/></SampleTranscript.Provider>}
   </>
   const editSample=saved?.report?selectSample:null
@@ -672,9 +679,10 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
     {restoring?<p>Checking for saved analysis…</p>:lab?<>
       <p>Saved faces and voices · Dialogue matches will return when transcription finishes.</p>
       {recognition}
-      {!inGuide&&<CharacterDirectory dismiss={dismiss} ignored={ignored} restore={restore} tc={tc} segments={segments} scenes={[]} lab={lab} active={-1} busy={busy}
+      {!inGuide&&<CharacterDirectory choices={choices} dismiss={dismiss} ignored={ignored} restore={restore} tc={tc} segments={segments} scenes={[]} lab={lab} active={-1} busy={busy}
         startFaces correct={()=>{}} save={save} canSave={false} audition={audition}
         candidates={candidates} projectNames={projectNames} link={link}/>}
+      {undoBar}
     </>:!error&&<p>No saved analysis for this cut version here. Open the same cut and version in the app or browser where you ran the scan.</p>}
   </div></EditSample.Provider>
   const count=mode==='Dialogue'||reviewing?results.length:group?turns.length:matches.length
@@ -750,9 +758,9 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
       <input className={field} ref={password} type="password" autoComplete="off" aria-label="Report unlock code" placeholder="Report key" />
       <button className={control} disabled={busy} onClick={()=>void open()}>Open report</button>
       <p>The report and group names are saved on this device for this cut. Only speakers you explicitly save change the project.</p>
-    </div>:mode==='Characters'?<>{recognition}{!inGuide&&<CharacterDirectory dismiss={dismiss} ignored={ignored} restore={restore} tc={tc} segments={segments} scenes={scenes} lab={lab} active={active}
+    </div>:mode==='Characters'?<>{recognition}{!inGuide&&<CharacterDirectory choices={choices} dismiss={dismiss} ignored={ignored} restore={restore} tc={tc} segments={segments} scenes={scenes} lab={lab} active={active}
       busy={busy} correct={editLine} save={save} canSave={canSave} audition={audition}
-      candidates={candidates} projectNames={projectNames} link={link} />}</>:mode==='Screenplay'?<>
+      candidates={candidates} projectNames={projectNames} link={link} />}{undoBar}</>:mode==='Screenplay'?<>
       <div className="flex flex-wrap items-center gap-3">
         <label><input type="checkbox" checked={actions} onChange={e=>setActions(e.target.checked)}/> Scene descriptions</label>
         <label title="Word positions are estimated from each line’s start and end times."><input type="checkbox" checked={words} onChange={e=>setWords(e.target.checked)}/> Words (estimated)</label>

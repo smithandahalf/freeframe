@@ -45,7 +45,7 @@ export function CastSamples({dismiss,guide,items,link,audition,names,busy,tc,tar
       <button className={button} onClick={()=>{check([]);setBatchName('')}}>Clear</button>
     </div>}
     {!items.length&&!!dialogue?.length&&<Moments rows={dialogue} voice title="Dialogue" tc={tc} stop={stop} register={register} audition={audition} dialogue/>}
-    {items.slice(0,limit).map(c=>{
+    {items.slice(0,limit).map((c,index)=>{
       const proposed=c.name||c.suggestion
       const title=c.rows[0]?.sourceGroup!=null?(c.voice?'Separate clip':'Separate appearance'):(c.voice?'Voice ':'Face ')+(Number(c.id.slice(1))+1)
       const match=target||proposed
@@ -62,7 +62,7 @@ export function CastSamples({dismiss,guide,items,link,audition,names,busy,tc,tar
           <Moments sampleAction={editSample?row=><button className={button+' bg-accent-muted text-text-primary'} disabled={busy}
             onClick={()=>{stop();check(checked.filter(id=>id!==c.id));editSample({id:c.id,start:row.start,target,...(row.clip?{clip:row.clip}:{})})}}>
             {c.linked||c.automatic?'Change character':match?'Assign to '+match+'…':'Identify'}
-          </button>:undefined} autoShow={guide} busy={busy} exclude={dismiss?row=>{stop();dismiss(c,'',row)}:undefined} photo={c.photo} register={register} rows={c.rows} voice={c.voice} title={title} tc={tc} stop={stop} audition={audition}/>
+          </button>:undefined} autoShow={guide||index===0} busy={busy} exclude={dismiss?row=>{stop();dismiss(c,'',row)}:undefined} photo={c.photo} register={register} rows={c.rows} voice={c.voice} title={title} tc={tc} stop={stop} audition={audition}/>
           <div className="mt-1 flex flex-wrap items-center gap-1">
             {editSample?null:editing===c.id?<>
               <input className="min-w-24 flex-1 rounded border border-border bg-bg-secondary p-1" aria-label="Character name" maxLength={80} list={names} value={draft} onChange={e=>type(e.target.value)}/>
@@ -107,11 +107,9 @@ export function Moments({sampleAction,autoShow,busy,exclude,controls,rows,voice,
   const editSample=React.useContext(EditSample)
   const seek=useReviewStore(s=>s.seekTo)
   const player=React.useContext(SamplePlayer)
-  const [cursor,setCursor]=React.useState(()=>{
-    if(!autoShow||voice)return 0
-    const located=rows.findIndex(r=>r.box)
-    return located>=0?located:photo?Math.max(0,rows.findIndex(r=>r.start<=photo.at&&r.end>=photo.at)):0
-  })
+  // The count, frame and active selection all start at appearance one.
+  // Only the first card opens automatically since they share one player.
+  const [cursor,setCursor]=React.useState(0)
   const [request,refresh]=React.useState(autoShow&&!voice?1:0)
   const [playing,setPlaying]=React.useState<{step:number;total:number;end:number}|null>(null)
   const controller=React.useRef<AbortController|null>(null)

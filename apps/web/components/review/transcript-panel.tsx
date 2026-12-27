@@ -622,7 +622,7 @@ export function TranscriptPanel({ audition, assetId, versionId, canRequest, keyb
   const labAvailable = canBrowseCast && status === 'ready' && segments.length > 0
   const savedCast = !labAvailable && canBrowseCast && process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview'
   if(savedCast && labOpen && audition && projectId){
-    return <CharacterLab key={key+'-archive'} archiveOnly audition={audition} revision="" segments={[]}
+    return <CharacterLab key={key+'-archive'} archiveOnly speakers={data?.speakers} excluded={data?.excluded_speakers} audition={audition} revision="" segments={[]}
       project={projectId} asset={assetId} version={versionId} close={()=>setLabOpen(null)}
       canSave={false} approve={async()=>false}/>
   }
@@ -673,7 +673,7 @@ export function TranscriptPanel({ audition, assetId, versionId, canRequest, keyb
       <CharacterLab initialView={labOpen} audition={audition} key={key} revision={data?.updated_at ?? ''}
         canSave={data?.speaker_review_guard === true} project={projectId} asset={assetId} version={versionId} segments={segments}
         close={() => setLabOpen(null)}
-        excluded={data?.excluded_speakers}
+        speakers={data?.speakers} excluded={data?.excluded_speakers}
         approveBatch={process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview'?async assignments=>{
           if(!data?.updated_at)throw Error('Reload the transcript before approving.')
           try {

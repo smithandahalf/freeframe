@@ -36,6 +36,7 @@ export function ImproveRecognition({items,history,names,audition,tc,busy,link,ch
   return <section aria-label="Improve recognition" className="min-h-0 flex-1 space-y-3 overflow-y-auto">
     <div>
       <strong className="text-sm text-text-primary">Improve recognition</strong>
+      <p className="mt-1">Review unassigned faces and voices from this scan. Confirmed groups with a project reference can help match later cuts. Individual changes stay on this cut.</p>
       <p className="my-1">This cut · {linked} of {items.length} groups linked</p>
       <progress aria-label="Groups linked" className="h-1.5 w-full accent-accent" value={linked} max={items.length||1}/>
     </div>
@@ -57,7 +58,7 @@ export function ImproveRecognition({items,history,names,audition,tc,busy,link,ch
         setTest(pool[Math.floor(Math.random()*pool.length)])
       }}>Check a random suggestion</button>}
     </div>
-    <datalist id={list}>{[...new Set(names.filter(Boolean))].sort().map(name=><option key={name} value={name}/>)}</datalist>
+    <datalist id={list}>{names.map(name=><option key={name} value={name}/>)}</datalist>
     {!test&&<>
     <div className="flex gap-1">
       {(['All','Voices','Faces'] as const).map(k=><button key={k} className={button+' aria-pressed:bg-accent-muted'} aria-pressed={filter===k}
@@ -75,7 +76,7 @@ export function ImproveRecognition({items,history,names,audition,tc,busy,link,ch
         <button className={button} disabled={busy} onClick={()=>decide('mixed')}>Multiple people</button>
 
       </div>
-      <p>Ignore just one sample to keep reviewing the rest. Undo any choice below.</p>
+      <p>Undo a match below or open Review decisions to revisit skipped samples.</p>
     </div>:<p role="status">No more groups in this view. You can revisit decisions below.</p>}
     </>}
     <details className="rounded border border-border p-2">
