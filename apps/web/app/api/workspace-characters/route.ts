@@ -10,7 +10,8 @@ export async function POST(req: Request) {
   const body=await req.arrayBuffer()
   if(body.byteLength>limit)return empty(413)
   try{
-    const url=req.headers.get('x-character-sources')==='1'?'http://freeframe-workspace-speakers:8000/cast-sources':'http://freeframe-workspace-speakers:8000/characters'
+    const url=req.headers.get('x-character-frame')==='1'?'http://freeframe-workspace-speakers:8000/cast-frame':
+      req.headers.get('x-character-sources')==='1'?'http://freeframe-workspace-speakers:8000/cast-sources':'http://freeframe-workspace-speakers:8000/characters'
     const result=await fetch(url,{
       method:'POST',headers:{authorization,'content-type':'application/json'},body,
       redirect:'error',cache:'no-store',signal:AbortSignal.timeout(30000)

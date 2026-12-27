@@ -1,8 +1,11 @@
 """Editor-only character decisions, kept in a dedicated preview volume."""
+import base64
 from contextlib import closing
 import json
 import os
 import sqlite3
+import subprocess
+from threading import BoundedSemaphore
 from typing import Literal
 from uuid import UUID
 
@@ -174,3 +177,55 @@ def sources(body: SourceRequest, db: Session = Depends(get_db), user: User = Dep
         return result
     cut = imports[0]
     return dict(result, fps=cut.fps, start_frame=cut.start_frame, sync=cut.frame_offset, rows=source_rows(cut))
+
+
+class FrameRequest(Strict):
+    asset: UUID
+    version: UUID
+    target: float = Field(ge=0, le=604800)
+
+
+_frame_slots = BoundedSemaphore(2)
+
+
+def _still(source: str, target: float) -> bytes:
+    from packages.transcoder.input_policy import upload_input_args
+
+    # A seek directly to the middle of a frame returns the NEXT frame.
+    # Keep the last presentation timestamp through the player's seek point.
+    start = max(0, target - .2)
+    filters = f"settb=AVTB,trim=end={target-start+.000001:.6f},scale=480:-2,reverse"
+    return subprocess.run(
+        ["ffmpeg", "-nostdin", "-loglevel", "error", "-threads", "1",
+         "-ss", f"{start:.6f}", "-t", "0.4", *upload_input_args(), "-i", source,
+         "-an", "-filter_threads", "1", "-vf", filters, "-frames:v", "1",
+         "-c:v", "mjpeg", "-q:v", "3", "-f", "image2pipe", "pipe:1"],
+        capture_output=True, check=True, timeout=15,
+    ).stdout
+
+
+def frame(body: FrameRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    from apps.api.models.asset import AssetType
+    from apps.api.routers.assets import _ready_media_file
+    from apps.api.services.s3_service import generate_internal_presigned_get_url
+
+    asset, media = _ready_media_file(db, body.asset, body.version, user)
+    require_project_role(db, asset.project_id, user, ProjectRole.editor)
+    if asset.asset_type != AssetType.video:
+        raise HTTPException(400, "Video required")
+    target = body.target
+    if media.duration_seconds:
+        target = min(target, max(0, float(media.duration_seconds) - .001))
+    if not _frame_slots.acquire(timeout=6):
+        raise HTTPException(503, "Preview busy")
+    try:
+        source = generate_internal_presigned_get_url(media.s3_key_download or media.s3_key_raw, expires_in=600)
+        try:
+            data = _still(source, target)
+        except (OSError, subprocess.SubprocessError):
+            raise HTTPException(502, "Preview unavailable") from None
+        if not data:
+            raise HTTPException(502, "Preview unavailable")
+        return {"url": "data:image/jpeg;base64," + base64.b64encode(data).decode("ascii")}
+    finally:
+        _frame_slots.release()

@@ -4,7 +4,7 @@ import {SelectedFrame} from './sample-media'
 import * as Dialog from '@radix-ui/react-dialog'
 import useSWR from 'swr'
 import {pendingLabels} from '@/lib/character-archive'
-import {compareDecisions,descriptor,exactPairs,loadSaved,mapping,studioPairs,type Transfer} from '@/lib/cast-carry'
+import {comparisonPlan,ComparisonError,compareDecisions,descriptor,exactPairs,loadSaved,mapping,studioPairs,type Transfer} from '@/lib/cast-carry'
 import type {StudioConnection} from '@/lib/studio-pairing'
 import type {Decision} from '@/lib/recognition'
 import type {Labels} from '@/lib/character-lab'
@@ -22,6 +22,7 @@ export function CastCarry({owner,project,destination,stamp,labels,history,exclud
   const [message,note]=React.useState('')
   const [selected,select]=React.useState(new Set<string>())
   const [working,work]=React.useState(false)
+  const [applying,setApplying]=React.useState(false)
   const [face,view]=React.useState<Transfer>()
   const [page,move]=React.useState(0)
   const task=React.useRef<AbortController|null>(null)
@@ -46,16 +47,38 @@ export function CastCarry({owner,project,destination,stamp,labels,history,exclud
       if(JSON.stringify([after.savedAt,after.labels,after.history,excluded])!==revision)throw Error()
       const [prior,current]=await Promise.all([descriptor(before.report,await mapping(before.report.job)),descriptor(after.report,await mapping(after.report.job))])
       if(job.signal.aborted)return
-      let method='Exact AAF matches'
-      let pairs=exactPairs(prior,current)
-      if(connection&&prior.spans.length&&current.spans.length){
-        note('Comparing with Mac Studio…')
-        try{
-          pairs=await studioPairs(project,prior,current,connection,job.signal)
-          method='Mac Studio comparison'
-        }catch{method='Studio unavailable · exact AAF matches only'}
-      }else if(!prior.spans.length||!current.spans.length)method='Missing verified AAF source timing on one or both cuts'
+      const {aaf,media}=comparisonPlan(prior,current)
+      const methods:string[]=[]
+      let pairs=exactPairs(prior,current).filter(p=>aaf.includes(p.kind))
+      if(aaf.length){
+        let method='Exact AAF matches'
+        if(connection){
+          note('Checking AAF matches on Mac Studio…')
+          try{
+            pairs=(await studioPairs(project,prior,current,connection,job.signal)).filter(p=>aaf.includes(p.kind))
+            method='Verified AAF on Mac Studio'
+          }catch{method='Exact AAF matches only'}
+        }
+        methods.push(method)
+      }
       if(job.signal.aborted)return
+      if(media.length){
+        const tracks=media.map(k=>k==='face'?'picture':'sound').join(' and ')
+        try{
+          if(!connection)throw new ComparisonError('Pair Mac Studio in Characters to compare uploaded cuts without an AAF.')
+          note('Opening uploaded cuts for '+tracks+' comparison…')
+          const found=await studioPairs(project,prior,current,connection,job.signal,true,text=>{
+            if(!job.signal.aborted)note(text)
+          })
+          pairs=pairs.concat(found.filter(p=>media.includes(p.kind)))
+          methods.push('Mac Studio media comparison ('+tracks+')')
+        }catch(error){
+          const reason=error instanceof ComparisonError?error.message:'Connection interrupted. Check Mac Studio and try again.'
+          methods.push('No '+tracks+' comparison. '+reason)
+        }
+      }
+      if(job.signal.aborted)return
+      const method=methods.join(' · ')||'No face or voice samples in common.'
       const comparison=compareDecisions(before,after,pairs,excluded)
       show({...comparison,method,revision,source:JSON.stringify([before.savedAt,before.labels,before.history])})
       select(new Set());note('')
@@ -64,7 +87,7 @@ export function CastCarry({owner,project,destination,stamp,labels,history,exclud
   }
   async function commit(){
     if(!result||result.revision!==revision)return
-    work(true)
+    work(true);setApplying(true)
     try{
       const previous=await loadSaved(source)
       if(result.source!==JSON.stringify([previous.savedAt,previous.labels,previous.history]))throw Error()
@@ -73,19 +96,20 @@ export function CastCarry({owner,project,destination,stamp,labels,history,exclud
       note('Applied '+picked.length+' decisions to this cut. Close to undo the batch with Undo match.')
       show(undefined)
     }catch{note('The saved decisions may have changed. Compare again before applying.')}
-    finally{work(false)}
+    finally{work(false);setApplying(false)}
   }
   return <Dialog.Root open={open} onOpenChange={value=>{
-    if(busy)return
-    if(!value){task.current?.abort();view(undefined);show(undefined);note('')}
+    if(busy||applying)return
+    if(!value){task.current?.abort();view(undefined);show(undefined);note('');work(false)}
     toggle(value)
   }}>
     <Dialog.Trigger className={button} disabled={busy}>Compare cuts</Dialog.Trigger>
     <Dialog.Portal>
       <Dialog.Overlay className="fixed inset-0 z-[108] bg-black/40"/>
-      <Dialog.Content className="fixed left-1/2 top-1/2 z-[109] flex max-h-[85vh] w-[min(94vw,38rem)] -translate-x-1/2 -translate-y-1/2 flex-col gap-3 overflow-auto rounded-xl border border-border bg-bg-elevated p-4 text-sm text-text-primary shadow-xl">
+      <Dialog.Content onInteractOutside={e=>{if(working)e.preventDefault()}} className="fixed left-1/2 top-1/2 z-[109] flex max-h-[85vh] w-[min(94vw,38rem)] -translate-x-1/2 -translate-y-1/2 flex-col gap-3 overflow-auto rounded-xl border border-border bg-bg-elevated p-4 text-sm text-text-primary shadow-xl">
         <Dialog.Title className="font-semibold">Changes since another cut</Dialog.Title>
         <Dialog.Description className="text-xs text-text-secondary">Choose an earlier or later analysis saved on this device. Only selected decisions will be copied into the open cut. Existing decisions stay in place.</Dialog.Description>
+        <p className="text-xs text-text-secondary">Verified AAF timing comes first. Where picture or sound timing is missing, Mac Studio temporarily downloads both cuts to compare them using your saved analyses. Keep this window open until comparison finishes.</p>
         <select className="w-full rounded bg-bg-secondary p-2" aria-label="Copy decisions from" disabled={working||busy} value={source}
           onChange={e=>{choose(e.target.value);show(undefined);note('')}}>
           <option value="">{error?'Could not list saved cuts':!cuts?'Finding saved cuts…':cuts.length?'Copy decisions from…':'No other cuts with saved decisions'}</option>
@@ -93,7 +117,7 @@ export function CastCarry({owner,project,destination,stamp,labels,history,exclud
         </select>
         <div className="flex gap-2">
           <button className={button} disabled={!chosen?.info||busy||working} onClick={()=>void compare()}>Compare</button>
-          <Dialog.Close className={button} disabled={busy}>Close</Dialog.Close>
+          <Dialog.Close className={button} disabled={busy||applying}>{applying?'Applying…':working?'Cancel comparison':'Close'}</Dialog.Close>
         </div>
         {message&&<p role="status">{message}</p>}
         {result&&<>

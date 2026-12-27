@@ -89,3 +89,46 @@ def test_source_rows_hide_names_and_skip_retimed_and_music_tracks():
     assert rows == lib.source_rows(cut)
     cut.project_id = uuid4()
     assert rows != lib.source_rows(cut)
+
+
+@pytest.mark.parametrize("rate", ["24", "24000/1001", "25", "30000/1001", "60000/1001"])
+def test_exact_preview_on_each_side_of_edit(rate, tmp_path):
+    import shutil
+    import subprocess
+    from fractions import Fraction
+    from packages.transcoder.input_policy import upload_input_args
+
+    if not shutil.which("ffmpeg"):
+        pytest.skip("requires ffmpeg")
+    path = str(tmp_path / "edit.mp4")
+    subprocess.run([
+        "ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i",
+        f"color=black:s=96x64:r={rate}:d=2,drawbox=color=white:t=fill:enable='eq(n,20)'",
+        "-c:v", "libx264", path,
+    ], check=True)
+    with patch("packages.transcoder.input_policy.upload_input_args", return_value=upload_input_args(local=True)):
+        for n in (19, 20, 21):
+            jpeg = lib._still(path, (n + .45) / float(Fraction(rate)))
+            pixels = subprocess.check_output([
+                "ffmpeg", "-loglevel", "error", "-i", "pipe:0", "-pix_fmt", "gray", "-f", "rawvideo", "pipe:1",
+            ], input=jpeg)
+            assert (pixels[0] > 128) == (n == 20)
+
+
+def test_cast_frame_requires_editor_and_keeps_source_private(library):
+    from apps.api.models.asset import AssetType
+    client, base, role, _ = library
+    body = dict(asset=str(uuid4()), version=str(uuid4()), target=141+1.45/24)
+    asset = SimpleNamespace(project_id=uuid4(), asset_type=AssetType.video)
+    media = SimpleNamespace(s3_key_download="copy", duration_seconds=300)
+    with patch("apps.api.routers.assets._ready_media_file", return_value=(asset, media)), patch(
+        "apps.api.services.s3_service.generate_internal_presigned_get_url", return_value="private"
+    ), patch.object(lib, "_still", return_value=b"jpeg") as still:
+        role.side_effect = HTTPException(403)
+        assert client.post("/cast-frame", json=body).status_code == 403
+        still.assert_not_called()
+        role.side_effect = None
+        result = client.post("/cast-frame", json=body)
+        assert result.json() == {"url": "data:image/jpeg;base64,anBlZw=="}
+        still.assert_called_once_with("private", body["target"])
+        assert role.call_args.args[-1] == ws.ProjectRole.editor

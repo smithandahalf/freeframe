@@ -1,6 +1,9 @@
 'use client'
 
 import * as React from 'react'
+import useSWR from 'swr'
+import { api } from '@/lib/api'
+import { SampleTools } from './face-assignment'
 import { canFollowFrames, cancelFrame, requestFrame } from '@/lib/video-frames'
 import type { FaceBox } from '@/lib/character-lab'
 import type { TranscriptSegment } from '@/lib/transcripts'
@@ -14,14 +17,113 @@ export function ClipText({start,end}:{start:number;end:number}){
   return <p className="max-h-20 overflow-auto break-words text-text-primary">{text||'No transcript for this clip'}</p>
 }
 
+function sampleTarget(at:number,fps:number){
+  return at+.45/(fps||24)
+}
+
+function paintFrame(v:CanvasImageSource,w:number,h:number,el:HTMLCanvasElement,face:HTMLCanvasElement|null,box?:FaceBox){
+  const ctx=el.getContext('2d')
+  if(!ctx)throw Error()
+
+  el.width=480
+  el.height=Math.round(480*h/w)
+
+  ctx.drawImage(v,0,0,el.width,el.height)
+  if(box&&face){
+    const [x,y,bw,bh]=box
+    const left=Math.max(0,x-.15*bw),top=Math.max(0,y-.15*bh)
+    const width=(Math.min(1,x+1.15*bw)-left)*w
+    const height=(Math.min(1,y+1.15*bh)-top)*h
+    const scale=200/Math.max(width,height)
+    face.width=Math.max(1,Math.round(width*scale))
+    face.height=Math.max(1,Math.round(height*scale))
+    face.getContext('2d')?.drawImage(v,left*w,top*h,width,height,0,0,face.width,face.height)
+    ctx.lineWidth=4
+    ctx.strokeStyle='#43ffe0'
+    ctx.strokeRect(x*el.width,y*el.height,bw*el.width,bh*el.height)
+  }
+}
+
+// The general thumbnail endpoint rounds to tenths and can cross an edit.
+export function FramePreview({at,box,onReady}:{at:number;box?:FaceBox;onReady?:()=>void}){
+  const tools=React.useContext(SampleTools)
+  const player=React.useContext(SamplePlayer)
+  if(!tools)return null
+  const {asset,version}=tools
+  const target=sampleTarget(at,player?.fps||24)
+  return <PreviewStill key={[asset,version,target,box].join(':')} asset={asset} version={version} target={target} box={box} onReady={onReady}/>
+}
+
+function PreviewStill({asset,version,target,box,onReady}:{asset:string;version:string;target:number;box?:FaceBox;onReady?:()=>void}){
+  const canvas=React.useRef<HTMLCanvasElement>(null)
+  const crop=React.useRef<HTMLCanvasElement>(null)
+  const ref=React.useRef<HTMLDivElement>(null)
+  const [visible,show]=React.useState(typeof IntersectionObserver==='undefined')
+  const [attempt,retry]=React.useReducer(n=>n+1,0)
+  const [ready,loaded]=React.useState('')
+  const [failed,fail]=React.useState(false)
+  React.useEffect(()=>{
+    if(!ref.current||visible)return
+    const observer=new IntersectionObserver(entries=>{
+      if(entries.some(e=>e.isIntersecting)){show(true);observer.disconnect()}
+    },{rootMargin:'150px'})
+    observer.observe(ref.current)
+    return ()=>observer.disconnect()
+  },[visible])
+  const {data,error}=useSWR(visible?['cast-preview',asset,version,target,attempt]:null,
+    ()=>api.post<{url:string}>('/workspace-characters',{asset,version,target},{headers:{'x-character-frame':'1'}}),
+    {revalidateOnFocus:false,revalidateIfStale:false,shouldRetryOnError:false,keepPreviousData:false})
+  const url=data?.url
+  const displayed=!!url&&ready===url
+  const unavailable=failed||!!error||!!data&&!url
+  React.useEffect(()=>{
+    if(!visible||displayed||unavailable)return
+    const timer=window.setTimeout(()=>fail(true),24000)
+    return ()=>window.clearTimeout(timer)
+  },[visible,displayed,unavailable,attempt])
+  return <div ref={ref} className="min-w-0 flex-1 basis-48 self-center">
+    {url&&!unavailable&&(
+      // eslint-disable-next-line @next/next/no-img-element -- version-specific in-memory still
+      <img key={attempt} src={url} alt="Cut preview" hidden={!displayed||!!box}
+        className="h-auto w-full rounded" onLoad={e=>{
+          const img=e.currentTarget
+          try{
+            if(box&&canvas.current)paintFrame(img,img.naturalWidth,img.naturalHeight,canvas.current,crop.current,box)
+            loaded(url)
+            onReady?.()
+          }catch{fail(true)}
+        }}
+        onError={()=>{if(attempt===0)retry();else fail(true)}}/>
+    )}
+    {box&&<div hidden={!displayed||unavailable}>
+      <div className="flex items-center gap-2">
+        <canvas ref={canvas} aria-label="Frame with selected face outlined" className="min-w-0 max-w-full flex-1 rounded"/>
+        <canvas ref={crop} aria-label="Selected face" className="max-h-28 max-w-[35%] rounded"/>
+      </div>
+    </div>}
+    {unavailable?<div className="flex flex-wrap items-center gap-2">
+      Preview unavailable
+      <button type="button" className="rounded border border-border px-2 py-1 hover:bg-bg-hover"
+        onClick={()=>{fail(false);loaded('');retry()}}>Retry preview</button>
+    </div>:displayed?box?'Identify the outlined face':'Selected frame · No face position':'Loading preview…'}
+  </div>
+}
+
 // Snapshot only a paused seek for this selection. Older reports do not locate
 // the face within the frame, so show the full picture in that case.
 export function SelectedFrame({at,box,choose}:{at:number;box?:FaceBox;choose?:(jpeg:string)=>void}){
+  const tools=React.useContext(SampleTools)
+  const [slow,setSlow]=React.useState(false)
   const [failed,fail]=React.useState(false)
   const player=React.useContext(SamplePlayer)
   const canvas=React.useRef<HTMLCanvasElement>(null)
   const crop=React.useRef<HTMLCanvasElement>(null)
   const [state,setState]=React.useState<'loading'|'ready'|'away'|'missing'>('loading')
+  React.useEffect(()=>{
+    if(state!=='loading')return
+    const timer=window.setTimeout(()=>setSlow(true),1800)
+    return ()=>window.clearTimeout(timer)
+  },[state])
   React.useLayoutEffect(()=>{
     const el=canvas.current,face=crop.current
     if(!player||!el)return
@@ -29,7 +131,7 @@ export function SelectedFrame({at,box,choose}:{at:number;box?:FaceBox;choose?:(j
     let frame:number|undefined,raf=0,timeout=0
     let attempts=0
     let v=video()
-    const target=at+.45/(fps||24)
+    const target=sampleTarget(at,fps)
     const aligned=()=>v&&v.paused&&!v.seeking&&v.readyState>=2&&Math.abs(v.currentTime-target)<.5/(fps||24)
     function clear(){
       cancelAnimationFrame(raf)
@@ -39,30 +141,12 @@ export function SelectedFrame({at,box,choose}:{at:number;box?:FaceBox;choose?:(j
     }
     function away(){
       clear()
-      setState('away')
+      setState(previous=>previous==='ready'?'ready':'away')
     }
     function capture(){
       if(!v||!el||!aligned()||!v.videoWidth||!v.videoHeight)return
-      const ctx=el.getContext('2d')
-      if(!ctx)return
-      const w=v.videoWidth,h=v.videoHeight
-      el.width=480
-      el.height=Math.round(480*h/w)
       try{
-        ctx.drawImage(v,0,0,el.width,el.height)
-        if(box&&face){
-          const [x,y,bw,bh]=box
-          const left=Math.max(0,x-.15*bw),top=Math.max(0,y-.15*bh)
-          const width=(Math.min(1,x+1.15*bw)-left)*w
-          const height=(Math.min(1,y+1.15*bh)-top)*h
-          const scale=200/Math.max(width,height)
-          face.width=Math.max(1,Math.round(width*scale))
-          face.height=Math.max(1,Math.round(height*scale))
-          face.getContext('2d')?.drawImage(v,left*w,top*h,width,height,0,0,face.width,face.height)
-          ctx.lineWidth=4
-          ctx.strokeStyle='#43ffe0'
-          ctx.strokeRect(x*el.width,y*el.height,bw*el.width,bh*el.height)
-        }
+        paintFrame(v,v.videoWidth,v.videoHeight,el,face,box)
         setState('ready')
       }catch{setState('missing')}
     }
@@ -102,7 +186,9 @@ export function SelectedFrame({at,box,choose}:{at:number;box?:FaceBox;choose?:(j
       v?.removeEventListener('play',away)
     }
   },[at,box,player])
-  return <figure className="min-w-0 flex-1 basis-48">
+  const preview=state==='away'||state==='missing'||state==='loading'&&(slow||!player)
+  return <div className="min-w-0 flex-1 basis-48">
+    {preview&&<FramePreview at={at} box={box}/>}
     <div hidden={state!=='ready'}>
       <div className="flex items-center gap-2">
         <canvas ref={canvas} aria-label={box?'Frame with selected face outlined':'Selected frame'} className="min-w-0 max-w-full flex-1 rounded"/>
@@ -117,7 +203,7 @@ export function SelectedFrame({at,box,choose}:{at:number;box?:FaceBox;choose?:(j
       }catch{fail(true)}
     }}>Use as cast photo</button>}
     {failed&&<p role="alert">Could not save a still from this video. Choose a saved portrait instead.</p>}
-    <figcaption>{state==='ready'?box?'Selected face':'Selected frame · no face position':
-      state==='loading'?'Loading frame…':state==='away'?'Player moved · Show in cut to return':'Check the frame in the player'}</figcaption>
-  </figure>
+    <div>{state==='ready'?box?'Identify the outlined face':'Selected frame':
+      preview?tools?null:'Check the frame in the player':'Loading frame…'}</div>
+  </div>
 }

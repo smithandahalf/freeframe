@@ -2,7 +2,7 @@ import type { TranscriptSegment } from './transcripts'
 import type { Appearance, Labels } from './character-lab'
 
 type Scene = { id:string; start:number; end:number; characters:string[]; number:string; location:string; description:string }
-type Entry = { groupId?:string; box?:Appearance["box"]; start:number; end:number; text:string; line?:number; evidence:string }
+type Entry = { groupId?:string; located?:Appearance["located"]; box?:Appearance["box"]; start:number; end:number; text:string; line?:number; evidence:string }
 export type Profile = { name:string; dialogue:Entry[]; picture:Entry[]; scenes:Entry[] }
 
 export function auditionRange(start:number, end:number, fps:number) {
@@ -38,7 +38,7 @@ export function directory(lines:TranscriptSegment[], scenes:Scene[], appearances
     const last = shots[shots.length-1]
     // The report is sorted by start. Overlapping labelled groups count once.
     if (last && a.start <= last.end) last.end = Math.max(last.end,a.end)
-    else shots.push({groupId:a.id,...(a.box?{box:a.box}:{}),start:a.start,end:a.end,text:'On screen',evidence:'Face group'})
+    else shots.push({groupId:a.id,...(a.box?{box:a.box}:a.located?{located:a.located}:{}),start:a.start,end:a.end,text:'On screen',evidence:'Face group'})
   }
   const ends = new Map<Profile, number[]>()
   for (const p of all.values()) {

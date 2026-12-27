@@ -1,7 +1,7 @@
 'use client'
 
 import * as React from 'react'
-import { SampleAssignment } from './face-assignment'
+import { IdentifyButton, SampleAssignment } from './face-assignment'
 import type { Appearance } from '@/lib/character-lab'
 import type { Candidate } from '@/lib/cast-evidence'
 import { ignoreDecision, decisionLabel, auditStats, recognitionQueue, type Decision } from '@/lib/recognition'
@@ -67,10 +67,14 @@ export function ImproveRecognition({items,history,names,audition,tc,busy,link,ch
         title={label(decision)} tc={tc} audition={audition} stop={()=>halt.current()} register={fn=>{halt.current=fn}}
         heading={<strong className="text-base font-bold text-text-primary">{card.name||card.suggestion||'Unknown'}</strong>}
         detail={card.linked?'Confirmed by you':card.reason}
-        sampleAction={row=>correct&&<button className={button+' bg-accent-muted text-text-primary'} disabled={busy}
-          onClick={()=>{halt.current();edit(card.rows.find(r=>r===row))}}>
-          {card.linked?'Change character':card.voice?'Identify voice':'Identify face'}
-        </button>}/>
+        sampleAction={row=>correct&&<IdentifyButton busy={busy} voice={card.voice} names={names} current={card.linked?card.name:undefined}
+          label={card.linked?'Change character':card.voice?'Identify voice':'Identify face'}
+          open={()=>{halt.current();edit(card.rows.find(r=>r===row))}}
+          assign={async name=>{
+            halt.current()
+            const selected=card.rows.find(r=>r===row)
+            if(selected&&await correct(decision,card,selected,name,false))open(undefined)
+          }}/>}/>
       {editing&&correct&&<SampleAssignment item={card} start={editing.start} names={names} tc={tc} busy={busy}
         close={()=>edit(undefined)} save={async(name,all)=>{
           if(await correct(decision,card,editing,name,all)){edit(undefined);open(undefined)}

@@ -14,8 +14,12 @@ type Scan = {
   expires: number
   enrollment?: {project:string;generation:number;lease?:number}
   library?: boolean
+  refresh?: boolean
+  looks?: boolean
   positions?: boolean
+  incremental?: boolean
   carryover?: boolean
+  mediaCarry?: boolean
   stage?: string
   percent?: number
   packet?: string
@@ -131,10 +135,14 @@ export async function POST(req: Request) {
   const key=channel+'-'+id
   const scan=scans.get(key)
   const background=action==='library-enroll'
-  const library=action==='library-start'||background
-  const carryover=action==='carryover-start'
+  const refresh=action==='refresh-start'
+  const library=action==='library-start'||background||refresh
+  const mediaCarry=action==='media-carryover-start'
+  const carryover=mediaCarry||action==='carryover-start'
+  const looks=action==='looks-start'
   const positions=action==='positions-start'
-  if (action === 'start' || library || positions || carryover) {
+  const incremental=positions&&req.headers.get('x-face-positions-incremental')==='1'
+  if (action === 'start' || library || looks || positions || carryover) {
     const authorization = req.headers.get('authorization')
     if (!hex.test(id) || !authorization?.startsWith('Bearer ')) return empty(401)
     const project=req.headers.get('x-project')||''
@@ -146,7 +154,7 @@ export async function POST(req: Request) {
     }).catch(() => null)
     if (!auth?.ok) return empty(403)
     if(background&&(await auth.json()).generation!==generation)return empty(409)
-    const data = await packet(req, (carryover ? 48 : positions ? 24 : 2) * 1024 * 1024)
+    const data = await packet(req, (carryover ? 48 : positions||looks ? 24 : 2) * 1024 * 1024)
     if (!data) return empty(413)
     const stored=await payload(data)
     // Check again after async I/O, before committing the claimable request.
@@ -166,21 +174,24 @@ export async function POST(req: Request) {
       if(stored.packet)rmSync(join(directory!,stored.packet),{force:true})
       return empty(503)
     }
-    const conflict=scans.has(key) || [...scans.values()].some(s=>s.channel===channel && active(s)&&!s.enrollment)
+    const conflict=scans.has(key) || [...scans.values()].some(s=>s.channel===channel && active(s)&&!s.enrollment&&(refresh||!s.refresh))
     if (conflict || scans.size>=64 || [...scans.values()].filter(s=>active(s)&&!s.enrollment).length>=4) {
       if (stored.packet) rmSync(join(directory!,stored.packet),{force:true})
       return empty(conflict?409:503)
     }
-    save({id,channel,library,positions,carryover,...stored,state:'waiting',expires:Date.now()+(library?20000:60000)})
+    save({id,channel,library,refresh,looks,positions,incremental,carryover,mediaCarry,...stored,state:'waiting',expires:Date.now()+(library?20000:60000)})
     return empty(201)
   }
   if (action === 'claim') {
     const capability=req.headers.get('x-character-library')
     const jobs=[...scans.values()].filter(s=>s.channel===channel&&s.state==='waiting')
     const supportsPositions=req.headers.get('x-face-positions')==='1'
+    const incrementalWorker=req.headers.get('x-face-positions-incremental')==='1'
     const supportsCarry=req.headers.get('x-character-carryover')==='1'
-    const waiting=jobs.find(s=>!s.enrollment&&(!s.carryover||supportsCarry)&&(!s.positions||supportsPositions)&&(!s.library||capability==='2'||capability==='3'))??
-      jobs.find(s=>s.enrollment&&capability==='3')
+    const supportsMedia=req.headers.get('x-character-media-carryover')==='1'
+    const waiting=jobs.find(s=>!s.enrollment&&!s.refresh&&(!s.looks||req.headers.get('x-character-looks')==='1')&&(!s.carryover||(s.mediaCarry?supportsMedia:supportsCarry))&&(!s.positions||supportsPositions&&(!s.incremental||incrementalWorker))&&(!s.library||capability==='2'||capability==='3'))??
+      jobs.find(s=>s.enrollment&&capability==='3')??
+      jobs.find(s=>s.refresh&&req.headers.get('x-character-refresh')==='1')
     if (!waiting) return empty(204)
     const body=await bytes(waiting)
     if (scans.get(keyOf(waiting))!==waiting) return empty(204)
@@ -189,11 +200,13 @@ export async function POST(req: Request) {
       save({...waiting,state:'analyzing',enrollment:{...waiting.enrollment,lease:Date.now()+60000}})
       return new Response(body,{headers:{'x-scan':waiting.id,'cache-control':'no-store'}})
     }
-    save({id:waiting.id,channel,library:waiting.library,state:waiting.library?'analyzing':'downloading',
+    save({id:waiting.id,channel,library:waiting.library,refresh:waiting.refresh,state:waiting.library?'analyzing':'downloading',
       stage:waiting.library?undefined:'download',expires:Date.now()+(waiting.library?60000:300000)})
     if (waiting.packet) rmSync(join(directory!,waiting.packet),{force:true})
     const headers=new Headers({'x-scan':waiting.id,'cache-control':'no-store'})
-    if(waiting.carryover)headers.set('x-action','carryover-start')
+    if(waiting.refresh)headers.set('x-action','refresh-start')
+    if(waiting.carryover)headers.set('x-action',waiting.mediaCarry?'media-carryover-start':'carryover-start')
+    if(waiting.looks)headers.set('x-action','looks-start')
     if(waiting.positions)headers.set('x-action','positions-start')
     return new Response(body,{headers})
   }

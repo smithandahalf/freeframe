@@ -15,13 +15,15 @@ import { refKey,type LibraryStatus } from '@/lib/studio-library'
 import { sourceRanges,sourceHints } from '@/lib/cast-source'
 import { warmLabels,previousSources,saveSources } from '@/lib/character-archive'
 import { ImproveRecognition } from './improve-recognition'
+import { useCastLearning } from './use-cast-learning'
+import { learnedCandidates } from '@/lib/cast-learning'
 import { CastCarry } from './cast-carry'
 import { CastBackup } from './cast-backup'
 import { missingLinks } from '@/lib/cast-backup'
 import { decisionCandidate, appearanceKey, clipKey, localSamples, splitSamples, ignoreDecision, library, reviewed, visibleReport, type Decision, type Dismiss } from '@/lib/recognition'
 import { recognitionHistory, projectCast, type CastLink } from '@/lib/character-archive'
 import { carryProjectMatches, identifyFaces, castEvidence, type Candidate } from '@/lib/cast-evidence'
-import { SpeakerTools, assignmentNames, EditSample, SampleAssignment, type SampleSelection } from './face-assignment'
+import { SpeakerTools, SampleTools, assignmentNames, EditSample, SampleAssignment, type SampleSelection } from './face-assignment'
 import type { Audition } from './cast-samples'
 import { CharacterDirectory } from './character-directory'
 import * as Menu from '@radix-ui/react-dropdown-menu'
@@ -39,10 +41,16 @@ import { useReviewStore } from '@/stores/review-store'
 import { useAuthStore } from '@/stores/auth-store'
 import { usePictureRate } from '@/lib/vfx'
 import { formatTimecode } from '@/lib/utils'
-import { segmentAt, type TranscriptSegment } from '@/lib/transcripts'
+import { segmentAt, speakerColor, type TranscriptSegment } from '@/lib/transcripts'
 import {identifyVoices,voiceProposals} from '@/lib/voice-identification'
 import { confirmed, screenplayIndex, hints, indexReport, unlock, type Job, type Appearance } from '@/lib/character-lab'
 import { type MatchEdit, activeLab, replaceLab, setLabScript, useLab } from '@/lib/character-session'
+import { WardrobePass } from './wardrobe-pass'
+import { readLooks } from '@/lib/character-archive'
+import { lookIndex,previousLooks } from '@/lib/wardrobe'
+import { faceReview, type ReviewFace } from '@/lib/face-review'
+import { recordClock } from '@/lib/record-clock'
+import { pictureShots } from '@/lib/scene-identity'
 import { mappedScenes, type MapState } from '@/lib/script-map'
 import type { SheetRow } from '@/components/editorial/continuity-sheet'
 
@@ -141,8 +149,8 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
     let available=0,added=0
     lab?.index.appearances.forEach((a,i)=>{
       if(a.speaking)return
-      if(!a.box)available++
-      else if(!saved?.index.appearances[i].box)added++
+      if(!a.box&&!a.located)available++
+      else if(!saved?.index.appearances[i].box&&!saved?.index.appearances[i].located)added++
     })
     return {available,added}
   },[saved,lab])
@@ -154,7 +162,7 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
     (k:string)=>api.get<SceneSheet>(k),{revalidateOnFocus:false})
   const hasSheet = sheet?.version_id === version && (sheet.rows.length > 0 || !!sheet.proposed_at)
   const useMap = !archiveOnly && !loadingSheet && !hasSheet && (mode === 'Screenplay' || mode === 'Characters' || advanced === 'references')
-  const {data:map}=useSWR<MapState>(useMap && version ? `/assets/${asset}/versions/${version}/transcript/script-map` : null,
+  const {data:map}=useSWR<MapState>((useMap||mode==='Characters'&&!archiveOnly) && version ? `/assets/${asset}/versions/${version}/transcript/script-map` : null,
     (url:string)=>api.get<MapState>(url), {refreshInterval: result => result?.status === 'running' ? 3000 : 0})
   const sourceRows=React.useMemo(()=>hasSheet ? [...sheet.rows].sort((a,b)=>a.start-b.start) : mappedScenes(map),[hasSheet,sheet,map])
   const { resolve: identify,picture,clock } = useSceneIdentity(project, asset, sourceRows.length || (lab && mode==='Characters'&&!archiveOnly) ? version : null, sheet ?? null, segments)
@@ -184,6 +192,8 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
     }
     return [...result.entries()].sort((a,b)=>b[1].length-a[1].length)
   },[lab?.index])
+  const [studio,setStudio]=React.useState<{user:string; connection?:StudioConnection; temporary?:boolean}>()
+  const paired=studio?.user===user ? studio?.connection : undefined
   const castKey=user&&typeof indexedDB!=='undefined'?['local-project-cast',user,project] as const:null
   const {data:stored,mutate:updateCast,error:castError}=useSWR(castKey,([,owner,p])=>projectCast(owner,p))
   const links=React.useMemo(()=>stored?.filter(l=>l.name&&!l.paused),[stored])
@@ -206,12 +216,17 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
     if(exclusions===(saved.exclusions??'[]'))return
     replaceLab({...saved,exclusions,index:indexReport(visibleReport(splitSamples(saved.report,saved.labels),history??[]))})
   },[saved,history,archive])
+  const {result:learning,retry:refreshLearning}=useCastLearning({
+    owner:user,project,archiveId,lab:saved,connection:paired,stored,history,excluded,
+    enabled:mode==='Characters'&&!castError&&!historyError
+  })
+  const activeLinks=React.useMemo(()=>learning?.blocked?.size?links?.filter(l=>!learning.blocked!.has(refKey(l))):links,[links,learning])
   const canMatch=!!archive&&!!user&&!!picture?.cut_src&&!!clock&&!archiveOnly&&mode==='Characters'
   const ranges=React.useMemo(()=>sourceRanges(canMatch?groups:[],picture,clock),[canMatch,groups,picture,clock])
   const {data:prior}=useSWR(canMatch&&ranges.size?['cast-sources',user,project,version]:null,
     ()=>previousSources(user!,project,version),{revalidateOnFocus:false})
-  const source=React.useMemo(()=>sourceHints(ranges,prior??[],links??[]),[ranges,prior,links])
-  const rawCandidates=React.useMemo(()=>lab&&mode!=='Screenplay'?castEvidence(lab,groups,segments,links??[],scenes,source):[],[lab,mode,groups,segments,links,scenes,source])
+  const source=React.useMemo(()=>sourceHints(ranges,prior??[],activeLinks??[]),[ranges,prior,activeLinks])
+  const rawCandidates=React.useMemo(()=>lab&&mode!=='Screenplay'?castEvidence(lab,groups,segments,activeLinks??[],scenes,source):[],[lab,mode,groups,segments,activeLinks,scenes,source])
   React.useEffect(()=>{
     if(!canMatch||!archive||!allLinks||!lab)return
     const known=new Map(allLinks.filter(l=>l.kind==='face').map(l=>[l.id,l.name]))
@@ -224,15 +239,16 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
   },[archiveId,canMatch,archive,allLinks,lab,ranges])
   const candidates=React.useMemo<Candidate[]>(()=>{
     const items=history?reviewed(rawCandidates,history):rawCandidates
-    if(!lab||!items.length||archive&&!history||castError||!links)return items
+    if(!lab||!items.length||archive&&!history||castError||!activeLinks)return items
     const paused=new Set(stored?.filter(l=>l.paused||!l.name).map(refKey))
     const eligible=items.filter(c=>!c.ref||!paused.has(refKey(c.ref)))
     const voices=identifyVoices(eligible,lab,segments,history??[],excluded)
     const identified=identifyFaces(voices,lab,history??[],excluded??[],scenes,picture,clock)
-    const carried=carryProjectMatches(identified,lab,links,history??[],excluded??[],source)
+    const carried=carryProjectMatches(identified,lab,activeLinks,history??[],excluded??[],source)
     const byId=new Map(carried.map(c=>[c.id,c]))
-    return items.map(c=>byId.get(c.id)??c)
-  },[lab,segments,history,rawCandidates,excluded,archive,castError,links,stored,scenes,picture,clock,source])
+    const results=items.map(c=>byId.get(c.id)??c)
+    return learning?.matches?learnedCandidates(results,learning.matches,lab.labels):results
+  },[lab,segments,history,rawCandidates,excluded,archive,castError,activeLinks,stored,scenes,picture,clock,source,learning])
   const inherited=candidates.filter(c=>c.carried)
   const manualOnly=React.useMemo(()=>new Set(candidates.filter(c=>c.manual).map(c=>c.id)),[candidates])
   const protectedGroups=React.useMemo(()=>{
@@ -359,7 +375,6 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
     if(list&&row && (row.offsetTop < list.scrollTop+24 || row.offsetTop+row.offsetHeight>list.scrollTop+list.clientHeight-36))
       list.scrollTop=Math.max(0,row.offsetTop-list.clientHeight*.4)
   },[reading,followScene,mode,lines,actions,times,inline?.visible])
-  const [studio,setStudio]=React.useState<{user:string; connection?:StudioConnection; temporary?:boolean}>()
   const [remember,setRemember]=React.useState(true)
   const libraryCode=React.useRef<HTMLInputElement>(null)
   async function pairLibrary(){
@@ -377,7 +392,6 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
     }catch{setError('Check the pairing code and that the updated Mac Studio helper is running.')}
     finally{setBusy(false)}
   }
-  const paired=studio?.user===user ? studio?.connection : undefined
   React.useEffect(()=>{
     if(!user || process.env.NEXT_PUBLIC_BASE_PATH!=='/workspace-preview')return
     let active=true
@@ -654,14 +668,16 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
   }
   const ignored=history?.filter(d=>d.action==='ignore'||d.action==='omit')??[]
   const restore=(d:Decision)=>{if(history)void decide(history.filter(row=>row!==d))}
-  const sampleItem=sample&&candidates.find(c=>c.id===sample.id&&c.rows.some(r=>r.start===sample.start&&(!sample.clip||sample.clip===r.clip)))
-  async function assignSample(name:string,all:boolean){
+  const findSample=(sample:SampleSelection)=>candidates.find(c=>c.id===sample.id&&c.rows.some(r=>r.start===sample.start&&(!sample.clip||sample.clip===r.clip)))
+  const sampleItem=sample&&findSample(sample)
+  async function assignSample(name:string,all:boolean,sample:SampleSelection){
+    const sampleItem=sample&&findSample(sample)
     if(!sample||!sampleItem||!saved?.report||busy||writing)return
     if(all){
       if(await link(sampleItem,name))selectSample(null)
       return
     }
-    const id=sampleItem.voice?(sample.clip&&clipKey(saved.report,sample.clip)):appearanceKey(saved.report,sample.id,sample.start)
+    const id=sampleItem.rows.some(r=>r.sourceGroup!=null)?sample.id:sampleItem.voice?(sample.clip&&clipKey(saved.report,sample.clip)):appearanceKey(saved.report,sample.id,sample.start)
     if(!id){setError('Could not locate this sample. No changes made.');return}
     const description=(sampleItem.voice?'Clip ':'Appearance ')+tc(sample.start)+(name?' assigned to '+name:' unlinked')
     if(!await changeMatch(description,{[id]:name},[]))return
@@ -676,7 +692,46 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
   const picker=sample&&sampleItem&&<SampleAssignment key={sample.id+':'+sample.start} item={sampleItem}
     start={sample.start} target={sample.target} tc={tc} busy={busy||writing}
     names={choices}
-    close={()=>selectSample(null)} save={assignSample}/>
+    close={()=>selectSample(null)} save={(name,all)=>assignSample(name,all,sample)}/>
+  const wardrobeEnabled=process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview'&&mode==='Characters'&&archiveId&&archive&&sourceReport
+  const {data:looks,mutate:reloadLooks,error:lookError}=useSWR(
+    wardrobeEnabled?['wardrobe',archiveId,archive!.savedAt]:null,()=>readLooks(archiveId,archive!),{revalidateOnFocus:false})
+  const {data:priorLooks,error:priorLookError}=useSWR(wardrobeEnabled&&looks?.looks.length?['prior-wardrobe',archiveId]:null,
+    ()=>previousLooks(user!,project,archiveId),{revalidateOnFocus:false})
+  const wardrobe=React.useMemo(()=>({
+    current:sourceReport&&looks?lookIndex(sourceReport,looks.looks):new Map(),prior:priorLooks??[]
+  }),[sourceReport,looks,priorLooks])
+  const faces=React.useMemo(()=>{
+    if(!lab||mode!=='Characters'||archive&&!history)return
+    const script=map?.status==='ready'?map.scenes.flatMap(s=>
+      (s.status==='in_cut'||s.status==='partial')&&s.start!=null&&s.end!=null?
+        [{start:s.start,end:s.end,characters:s.characters??[]}]:[]):[]
+    const shots=picture?.fps&&clock?.fps&&!recordClock(picture,clock).assumed?pictureShots(version,picture,clock):[]
+    return faceReview(candidates,lab,choices,activeLinks??[],history??[],shots,scenes,script,segments,wardrobe)
+  },[lab,mode,archive,history,map,version,picture,clock,candidates,choices,activeLinks,scenes,segments,wardrobe])
+  const portraits=React.useMemo(()=>{
+    const result=new Map<string,string>()
+    for(const c of candidates)if(!c.voice&&c.linked&&c.photo&&!result.has(c.name))result.set(c.name,c.photo.jpeg)
+    for(const [name,photo] of Object.entries(photos??{})){
+      if(candidates.some(c=>c.id===photo.id&&c.name===name&&c.rows.some(r=>r.start<=photo.at&&photo.at<=r.end)))
+        result.set(name,photo.jpeg)
+    }
+    return result
+  },[candidates,photos])
+  async function confirmFaces(rows:ReviewFace[],name:string){
+    if(!saved?.report||!choices.includes(name)||!rows.length||busy||writing||restoring)return false
+    const changes:Record<string,string>={}
+    for(const entry of rows){
+      if(!entry.eligible||faces?.get(entry.key)!==entry||entry.guesses[0]?.name!==name)return false
+      const id=appearanceKey(saved.report,entry.row.id,entry.row.start)
+      if(!id||Object.hasOwn(saved.labels,id)||Object.hasOwn(changes,id))return false
+      changes[id]=name
+    }
+    return changeMatch('Assigned '+rows.length+' appearances to '+name,changes,[])
+  }
+  const sampleTools={asset,version,names:choices,faces,portraits,confirmFaces,quick:(selection:SampleSelection,name:string)=>{
+    if(choices.includes(name))void assignSample(name,false,selection)
+  }}
   const inGuide=!!(improving&&user&&archive&&history&&links)
   const sync=user&&process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview'&&typeof indexedDB!=='undefined'&&
     <div hidden={mode!=='Characters'} className="shrink-0"><ProjectCharacters key={archiveId} owner={user} project={project} version={version}
@@ -687,10 +742,14 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
     <span role="status" className="min-w-0 flex-1 truncate pr-20" title={lastMatch.description}>{lastMatch.description}</span>
   </div>
   const recognition=user&&mode==='Characters'&&<>
+    {(lookError||priorLookError)&&<p role="alert">Some wardrobe samples could not be opened. Your saved analysis is unchanged.</p>}
+    {wardrobeEnabled&&archive&&sourceReport&&lab&&looks!==undefined&&!lookError&&faces&&
+      <WardrobePass key={archiveId+archive.savedAt} id={archiveId} archive={archive} report={sourceReport}
+        rows={lab.index.appearances} positions={positions?.patch} connection={paired} refresh={()=>reloadLooks()} state={looks} faces={faces} wardrobe={wardrobe} tc={tc}/>}
     {positionError&&<p role="alert">Could not open added face positions. Your original analysis is intact.</p>}
     {archive&&sourceReport&&positions!==undefined&&!positionError&&<FacePositionPass
       key={archiveId+archive.savedAt} id={archiveId} archive={archive} report={sourceReport}
-      state={positions} connection={paired} refresh={()=>reloadPositions()} {...counts}/>}
+      rows={lab?.index.appearances} state={positions} connection={paired} refresh={()=>reloadPositions()} {...counts}/>}
     <div className="flex flex-wrap items-start gap-1">
     {archive&&history&&typeof indexedDB!=='undefined'&&process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview'&&
       <CastCarry key={archiveId+archive.savedAt} owner={user} project={project} destination={archiveId} stamp={archive.savedAt}
@@ -725,6 +784,12 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
       </details>
     </details>}
     </div>
+    {learning&&<div className="flex flex-wrap items-center gap-2 text-xs text-text-secondary">
+      <span role="status">{learning.note}</span>
+      {paired&&<button className={control} title="Check saved samples again without analyzing media" disabled={busy||writing} onClick={refreshLearning}>
+        {learning.failed?'Retry matches':'Refresh matches'}
+      </button>}
+    </div>}
     {!!inherited.length&&<p className="text-xs text-text-secondary">From project matches · {inherited.filter(c=>!c.voice).length} face groups · {inherited.filter(c=>c.voice).length} voices. Check in All faces or All voices.</p>}
     {historyError&&<p role="alert">Could not open saved recognition decisions.</p>}
     {inGuide&&history&&<SampleTranscript.Provider value={segments}><ImproveRecognition initial={typeof improving==="object"?improving:undefined} inspect={inspectDecision} correct={correctDecision} items={candidates} history={history}
@@ -732,7 +797,7 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
       audition={audition} tc={tc} link={link} busy={busy||writing} change={decide}/></SampleTranscript.Provider>}
   </>
   const editSample=saved?.report?selectSample:null
-  if(archiveOnly)return <EditSample.Provider value={editSample}>{picker}<div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden p-2 text-xs text-text-secondary">
+  if(archiveOnly)return <SampleTools.Provider value={sampleTools}><EditSample.Provider value={editSample}>{picker}<div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden p-2 text-xs text-text-secondary">
     <button className={control+' self-start'} onClick={close}>← Transcript</button>
     {error&&<p role="alert" className="text-red-400">{error}</p>}
     {message&&<p role="status">{message}</p>}
@@ -745,9 +810,9 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
         candidates={candidates} projectNames={projectNames} link={link}/>}
       {undoBar}
     </>:!error&&<p>No saved analysis for this cut version here. Open the same cut and version in the app or browser where you ran the scan.</p>}
-  </div></EditSample.Provider>
+  </div></EditSample.Provider></SampleTools.Provider>
   const count=mode==='Dialogue'||reviewing?results.length:group?turns.length:matches.length
-  return <EditSample.Provider value={editSample}>{picker}<div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden p-2 text-xs text-text-secondary">
+  return <SampleTools.Provider value={sampleTools}><EditSample.Provider value={editSample}>{picker}<div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden p-2 text-xs text-text-secondary">
     {!inline&&<div className="flex flex-wrap items-center gap-1">
       <button className={control} onClick={close}>← Transcript</button>
       {speakerTools}
@@ -774,7 +839,7 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
             {saved && <>
               <Menu.Separator className="my-1 border-t border-border"/>
               {paired && <Menu.Item className={menuItemClass} onSelect={()=>void disconnect()}>Disconnect Mac Studio</Menu.Item>}
-              <Menu.Item className={menuItemClass} disabled={writing||!!positions&&!positions.patch} onSelect={()=>void removeReport()}>Delete saved analysis</Menu.Item>
+              <Menu.Item className={menuItemClass} disabled={writing||!!positions&&(!positions.patch||!!positions.recovery)} onSelect={()=>void removeReport()}>Delete saved analysis</Menu.Item>
             </>}
           </Menu.Content>
         </Menu.Portal>
@@ -850,13 +915,13 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
             <button type="button" aria-label={'Edit line '+(i+1)} title="Edit speaker and dialogue"
               className="absolute right-1 top-1 rounded p-1 opacity-60 hover:bg-accent/10 hover:opacity-100"
               onClick={()=>editLine(i)}><Pencil size={14}/></button>
-            {inline&&<LineSpeaker index={i} name={segments[i].speaker||''} names={choices} change={inline.change}/>}
+            {inline&&<LineSpeaker paper={paper} confidence={segments[i].speaker_confidence} index={i} name={segments[i].speaker||''} names={choices} change={inline.change}/>}
             <button data-reading={i} aria-current={active===i?'time':undefined} onClick={()=>seek(start,true)} onDoubleClick={()=>seek(start,false,true)}
             className={'mb-2 block w-full rounded border-l-[3px] px-[12%] py-1 text-left '+(active===i
               ? paper?'border-amber-600 bg-amber-100':'border-amber-300 bg-amber-300/10'
               :'border-transparent hover:bg-accent/10')}>
             {times&&<span className="block text-[11px] opacity-60">{tc(start)}</span>}
-            {!inline&&<span className={'block text-center uppercase '+(active===i?'font-bold':'')}>{segments[i].speaker||'Unknown'}</span>}
+            {!inline&&<span style={speakerStyle(segments[i].speaker,paper,segments[i].speaker_confidence)} className={'block text-center uppercase '+(active===i?'font-bold':'')}>{segments[i].speaker||'Unknown'}</span>}
             {inline?.visible?inline.highlight(segments[i].text):active===i&&words?<LiveWords line={segments[i]} />:segments[i].text}
           </button></div>)}
         </article>
@@ -914,17 +979,24 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
         {!count&&<p className="p-3">No matching entries.</p>}
       </div>
     </>}
-  </div></EditSample.Provider>
+  </div></EditSample.Provider></SampleTools.Provider>
 }
 
 
 // Keep just one option per idle line, even for a feature with thousands of lines.
 // Populate the native picker before WebKit handles the pointer's default action.
-function LineSpeaker({index,name,names,change}:{index:number;name:string;names:string[];change:(i:number,n:string)=>void}){
+function speakerStyle(name:string|null|undefined,paper:boolean,confidence?:number|null){
+  if(!name)return
+  const color=speakerColor(name)
+  // Transcript's palette is designed for a dark background.
+  return {color:paper?'color-mix(in srgb, '+color+' 48%, black)':color,opacity:(confidence??1)<.75?.7:1}
+}
+
+function LineSpeaker({index,name,names,change,paper,confidence}:{paper:boolean;confidence?:number|null;index:number;name:string;names:string[];change:(i:number,n:string)=>void}){
   const [ready,prepare]=React.useState(false)
   const value=name&&names.includes(name)?name:'__none'
   return <div className="text-center">
-    <span className="relative inline-flex items-center gap-1 font-semibold uppercase">
+    <span style={speakerStyle(value==='__none'?null:name,paper,confidence)} className="relative inline-flex items-center gap-1 font-semibold uppercase">
       {value==='__none'?'Unknown':name}<ChevronDown size={13}/>
       <select className="absolute inset-0 w-full cursor-pointer opacity-0" aria-label={'Speaker of line '+(index+1)}
         value={value} onPointerDown={()=>{if(!ready)flushSync(()=>prepare(true))}}
