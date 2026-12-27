@@ -360,6 +360,9 @@ const Pane = React.forwardRef<
               onClick={onClick}
             />
           ))}
+          {/* Between its own player and the further ones: should that be faded or
+              empty for a moment, what they wait on isn't seen through it. */}
+          {spares > 0 && <span className="pointer-events-none absolute inset-0 bg-black" style={{ zIndex: -1 }} />}
           <canvas ref={still} data-still="" className="pointer-events-none absolute inset-0 h-full w-full object-contain" style={{ visibility: 'hidden' }} />
           {note && (
             <span role="status" className="pointer-events-none absolute right-2 top-2 rounded-full bg-black/65 px-2 py-0.5 text-[11px] font-medium text-white backdrop-blur">
