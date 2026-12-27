@@ -76,9 +76,36 @@ resting() {
   [ -n "$at" ] && [ $(($(now) - at)) -ge 0 ] && [ $(($(now) - at)) -lt "$REST" ]
 }
 
+# ffmpeg gives up on a copy when one packet of sound is too big for the
+# network (OBS at 320 kbps can send such). Then, and only then, the sound is
+# made again, at a size that can't be: kept up until the container restarts.
+safe_sound() { AUDIO="-c:a libopus -b:a 256k -vbr off"; }
+sound_too_big() {
+  grep -q "too large for max RTP payload" "$ERR" 2>/dev/null || return 1
+  : > "$STATE/sound-$KIND"
+}
+if [ -e "$STATE/sound-$KIND" ]; then safe_sound; fi
+
+# The graphics driver died under a copy that was going. Twice within REST
+# seconds, and that way is left alone. (OBS stopping says nothing like this.)
+driver_died() {
+  [ "$way" != software ] && grep -qiE "vaapi|hwaccel|hardware|external library|va[A-Z][a-z]+\(" "$ERR" 2>/dev/null || return 0
+  if [ -e "$STATE/fell-$KIND-$way" ] && [ $(($(now) - $(cat "$STATE/fell-$KIND-$way"))) -lt "$REST" ]; then
+    now > "$STATE/failed-$KIND-$way"
+  fi
+  now > "$STATE/fell-$KIND-$way"
+}
+
 PID=""
+way=""
 stop() {
   trap - INT TERM HUP
+  # MediaMTX stops this at once when a copy breaks off: what broke it is noted
+  # here, for the next time.
+  if [ -s "$ERR" ]; then
+    head -c 2000 "$ERR" >&2
+    sound_too_big || { grep -q '^frame=[1-9]' "$PROGRESS" 2>/dev/null && driver_died; }
+  fi
   if [ -n "$PID" ]; then
     # (Not INT: a shell's background jobs are started ignoring it.) One that a
     # stuck driver keeps from ending is ended.
@@ -116,7 +143,8 @@ run() {
     ;;
   full)
     ffmpeg -hide_banner -loglevel error -nostdin -progress "$PROGRESS" \
-      -hwaccel vaapi -hwaccel_device "$DEV" -hwaccel_output_format vaapi \
+      -init_hw_device "vaapi=va:$DEV" -filter_hw_device va \
+      -hwaccel vaapi -hwaccel_device va -hwaccel_output_format vaapi \
       -rtsp_transport tcp -i "$SRC" \
       -map 0:v:0 -map "0:a:0?" \
       -vf "scale_vaapi=w=-2:h=$HEIGHT:format=nv12" \
@@ -149,7 +177,7 @@ run() {
         break
       fi
       # (In the background, so that being told to stop isn't kept waiting.)
-      sleep 1 &
+      sleep 0.2 &
       wait $!
     done
   fi
@@ -194,17 +222,16 @@ for w in $WAYS; do
   [ "$w" = software ] && why="$WHY"
   say "starting: $w ($CHOSEN)"
   run "$w" "$why"
+  if [ "$RC" -ne 0 ] && [ "$RAN" -lt "$SETTLED" ] && sound_too_big; then
+    say "the sound has packets too big to send as they are; making it again at 256 kbps"
+    safe_sound
+    run "$w" "$why"
+  fi
   if [ "$RAN" -ge "$SETTLED" ] && [ "$RC" -ne 124 ]; then
     # It worked. So whatever failed just before it on this same feed is to
     # blame itself: left alone for a while.
     for f in $FAILED; do now > "$STATE/failed-$KIND-$f"; done
-    # A driver that dies again and again in mid-stream is, too.
-    if [ "$w" != software ] && [ "$RC" -ne 0 ]; then
-      if [ -e "$STATE/fell-$KIND-$w" ] && [ $(($(now) - $(cat "$STATE/fell-$KIND-$w"))) -lt "$REST" ]; then
-        now > "$STATE/failed-$KIND-$w"
-      fi
-      now > "$STATE/fell-$KIND-$w"
-    fi
+    if [ "$RC" -ne 0 ]; then sound_too_big || driver_died; fi
     say "$w ended after $RAN s (exit $RC)"
     rm -f "$PROGRESS" "$ERR"
     # MediaMTX starts it again while anyone is watching.

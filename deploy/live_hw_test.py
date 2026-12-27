@@ -56,8 +56,10 @@ def number(px: bytes) -> int:
     return sum(1 << k for k in range(12) if px[k] > 128)
 
 
-def make_feed(path: str, seconds: int, clip: str | None) -> None:
-    """Like OBS's: 1080p23.976 H.264 High, 12 Mbps, stereo Opus, no B-frames."""
+def make_feed(path: str, seconds: int, clip: str | None, sound: tuple[str, ...] = ("-vbr", "off")) -> None:
+    """Like OBS's: 1080p23.976 H.264 High, 12 Mbps, stereo Opus, no B-frames.
+    A plain beep with a variable bitrate makes packets of sound too big to
+    send on, which stopped Data saver: `sound` is for asking for that."""
     if clip:
         src = ["-stream_loop", "-1", "-i", clip]
         vf = "fps=24000/1001,scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:-1:-1,"
@@ -69,7 +71,7 @@ def make_feed(path: str, seconds: int, clip: str | None) -> None:
         ["ffmpeg", *QUIET, "-y", *src, "-f", "lavfi", "-i", f"aevalsrc=exprs={beep}|{beep}:s=48000", "-t", str(seconds),
          "-map", "0:v:0", "-map", "1:a:0", "-vf", vf + barcode_filter(), "-c:v", "libx264", "-preset", "veryfast",
          "-profile:v", "high", "-pix_fmt", "yuv420p", "-b:v", "12M", "-maxrate", "12M", "-bufsize", "12M", "-g", "48", "-bf", "0",
-         "-c:a", "libopus", "-b:a", "256k", path],
+         "-c:a", "libopus", "-b:a", "256k", *sound, path],
         check=True,
     )
 
@@ -299,6 +301,35 @@ def measure(args, api: Api, name: str, mode: str, env: dict[str, str]) -> dict:
     return out
 
 
+def big_sound(args, api: Api) -> dict:
+    """One packet of sound too big to send used to stop Data saver, again
+    and again. Now it comes back, and stays."""
+    print("\n== Data saver, with packets of sound too big to send", flush=True)
+    make_feed(f"{args.dir}/loud.mkv", 40, None, ())
+    api.mode, api.said = "software", {}
+    shutil.rmtree(f"{args.dir}/state", ignore_errors=True)
+    mtx = start_mediamtx(args, {"LIVE_ENCODER_STATE": f"{args.dir}/state"})
+    feed = subprocess.Popen(["ffmpeg", *QUIET, "-re", "-i", f"{args.dir}/loud.mkv", "-c", "copy", "-f", "rtsp", "-rtsp_transport", "tcp", f"{BASE}/program"])
+    tries, best = 0, 0
+    try:
+        time.sleep(2)
+        while tries < 4 and best < 200:
+            # A viewer that's cut off asks again, as the page does.
+            tries += 1
+            v = Viewer("program-lite")
+            v.join(18 if tries < 4 else 12)
+            best = max(best, len(v.seen))
+            v.stop()
+    finally:
+        feed.kill()
+        feed.wait()
+        mtx.send_signal(signal.SIGINT)
+        mtx.wait(15)
+    ok = best >= 200
+    print(f"{'ok' if ok else 'FAILED'}: {best} frames without a break, on try {tries}")
+    return {"name": "Big packets of sound", "ok": ok, "copies": {}}
+
+
 def main() -> int:
     a = argparse.ArgumentParser()
     a.add_argument("--seconds", type=int, default=40)
@@ -330,6 +361,7 @@ def main() -> int:
         broken["ok"] = False
         print("FAILED: software should have taken over")
     runs.append(broken)
+    runs.append(big_sound(args, api))
     with open(f"{args.dir}/results.json", "w") as f:
         json.dump(runs, f, indent=1)
     bad = [r["name"] for r in runs if not r["ok"]]

@@ -15,12 +15,14 @@ case "$*" in *-encoders*) [ -n "${FAKE_NO_ENCODER:-}" ] || echo " V..... h264_va
 for last in "$@"; do :; done
 way="${last#*encoder=}"; way="${way%%&*}"
 echo "$*" >> "$T/calls"; echo "$way" >> "$T/ways"; echo "$last" >> "$T/out"
+case "$*" in *"-c:a copy"*) if [ -n "${FAKE_BIG_SOUND:-}" ]; then sleep 0.5; echo "[rtp @ 0x1] Packet size 1276 too large for max RTP payload size 1188" >&2; exit 234; fi ;; esac
 case " ${FAKE_FAIL:-} " in *" $way "*) echo "no $way here" >&2; exit 8 ;; esac
 case " ${FAKE_HANG:-} " in *" $way "*) exec sleep 60 ;; esac
 p=""; prev=""; for a in "$@"; do [ "$prev" = -progress ] && p="$a"; prev="$a"; done
 [ -n "$p" ] && echo "frame=12" >> "$p"
 trap 'echo stopped >> "$T/stopped"; exit 255' INT TERM
 i=0; while [ "$i" -lt "$((${FAKE_FOR:-3} * 10))" ]; do sleep 0.1; i=$((i + 1)); done
+[ -z "${FAKE_SAY:-}" ] || echo "$FAKE_SAY" >&2
 exit "${FAKE_END:-0}"
 EOF
   printf '#!/bin/sh\n[ -n "${FAKE_MODE:-}" ] || exit 1\necho "$FAKE_MODE"\n' > "$T/bin/wget"
@@ -28,7 +30,7 @@ EOF
   : > "$T/dri"
   export T PATH="$T/bin:$PATH" G1=00000000-0000-0000-0000-000000000001 LIVE_ENCODER_STATE="$T/state" LIVE_ENCODER_DEVICE="$T/dri"
   export MTX_PATH="live-media/p/$G1/program-lite" LIVE_ENCODER_SETTLED=2 LIVE_ENCODER_STUCK=2 LIVE_ENCODER_PATIENCE=2
-  unset LIVE_ENCODER FAKE_MODE FAKE_FAIL FAKE_HANG FAKE_END FAKE_NO_ENCODER
+  unset FAKE_BIG_SOUND FAKE_SAY LIVE_ENCODER FAKE_MODE FAKE_FAIL FAKE_HANG FAKE_END FAKE_NO_ENCODER
 }
 teardown() { rm -rf "$T"; }
 ways() { tr '\n' ' ' < "$T/ways"; }
@@ -38,7 +40,7 @@ ways() { tr '\n' ' ' < "$T/ways"; }
   [ "$status" -eq 0 ]
   [ "$(ways)" = "full " ]
   grep -q "encoder=full&why=ok" "$T/out"
-  grep -q -- "-hwaccel vaapi .*scale_vaapi=w=-2:h=720:format=nv12.*h264_vaapi.*-b:v 1500k" "$T/calls"
+  grep -q -- "-hwaccel vaapi -hwaccel_device va -hwaccel_output_format vaapi .*scale_vaapi=w=-2:h=720:format=nv12.*h264_vaapi.*-b:v 1500k" "$T/calls"
 }
 
 @test "full fails: decoded in software; that fails too: software" {
@@ -107,12 +109,39 @@ ways() { tr '\n' ' ' < "$T/ways"; }
 }
 
 @test "a driver that dies twice in mid-stream is left alone" {
+  export FAKE_SAY="[h264_vaapi @ 0x1] Failed to end picture encode issue: 24"
   FAKE_END=1 run sh "$SCRIPT" lite
   FAKE_END=1 run sh "$SCRIPT" lite
   [ "$(ways)" = "full full " ]
   : > "$T/ways"
   run sh "$SCRIPT" lite
   [ "$(ways)" = "encode " ]
+}
+
+@test "OBS stopping again and again isn't held against the iGPU" {
+  export FAKE_END=1 FAKE_SAY="[rtsp @ 0x1] Connection reset by peer"
+  for _ in 1 2 3; do run sh "$SCRIPT" lite; done
+  [ "$(ways)" = "full full full " ]
+}
+
+@test "one packet of sound too big to send: made again, the same way, and from then on" {
+  FAKE_BIG_SOUND=1 run sh "$SCRIPT" lite
+  [ "$status" -eq 0 ]
+  [ "$(ways)" = "full full " ]
+  tail -1 "$T/calls" | grep -q -- "-c:a libopus -b:a 256k -vbr off"
+  : > "$T/calls"
+  run sh "$SCRIPT" lite
+  grep -q -- "-c:a libopus -b:a 256k -vbr off" "$T/calls"
+}
+
+@test "MediaMTX stopping it as the copy breaks off: what broke it is still noted" {
+  # (The script is stopped before it has seen that ffmpeg ended.)
+  export MTX_PATH="live-media/p/$G1/program-lite" LIVE_ENCODER_STUCK=5
+  printf '#!/bin/sh\nsleep 0.4\necho "Packet size 1276 too large for max RTP payload size 1188" >&2\nkill -TERM "$PPID"\nexit 234\n' > "$T/bin/ffmpeg2"
+  sed -i 's/^case "\$\*" in \*"-c:a copy"/[ -n "${FAKE_PULL:-}" ] \&\& exec sh "$T\/bin\/ffmpeg2"\n&/' "$T/bin/ffmpeg"
+  FAKE_MODE=software FAKE_PULL=1 run sh "$SCRIPT" lite
+  FAKE_MODE=software run sh "$SCRIPT" lite
+  tail -1 "$T/calls" | grep -q -- "-c:a libopus -b:a 256k -vbr off"
 }
 
 @test "the API doesn't answer: LIVE_ENCODER, else Automatic" {

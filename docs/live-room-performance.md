@@ -140,6 +140,8 @@ To make that explicit, run `deploy/live-check.sh version`. It prints the exact v
 - The same place says what is encoding now. It's told by the encoder as it publishes, so it can't say hardware while software runs. If software took over, it says why.
 - The choice is kept in Redis, on its own volume, so updates and rebuilds keep it. No database change. Until something is chosen, `LIVE_ENCODER` in `.env.prod` decides (Automatic if that isn't set).
 
+**Sound.** Data saver sends OBS's sound as it is. ffmpeg gives a copy up when one packet of sound is over 1,188 bytes, which stereo at 320 kbps can reach, and everyone on Data saver was cut off. When that happens, the sound is now made again at a steady 256 kbps, from then until MediaMTX restarts.
+
 ### What an update does
 
 `nas-update.sh` adds `docker-compose.live-gpu.yml` only when the machine has `/dev/dri/renderD128`. First, `deploy/live-gpu-image.sh` makes an image from the MediaMTX **already on the machine** (or the one `MEDIAMTX_IMAGE` pins) plus Intel's driver, and refuses it if MediaMTX's version isn't the same. If any of that fails, the update goes on without it and the copies are made in software. Machines without an Intel iGPU never see any of it.
