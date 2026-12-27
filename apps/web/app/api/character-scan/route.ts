@@ -14,6 +14,7 @@ type Scan = {
   expires: number
   enrollment?: {project:string;generation:number;lease?:number}
   library?: boolean
+  refresh?: boolean
   positions?: boolean
   carryover?: boolean
   mediaCarry?: boolean
@@ -132,7 +133,8 @@ export async function POST(req: Request) {
   const key=channel+'-'+id
   const scan=scans.get(key)
   const background=action==='library-enroll'
-  const library=action==='library-start'||background
+  const refresh=action==='refresh-start'
+  const library=action==='library-start'||background||refresh
   const mediaCarry=action==='media-carryover-start'
   const carryover=mediaCarry||action==='carryover-start'
   const positions=action==='positions-start'
@@ -168,12 +170,12 @@ export async function POST(req: Request) {
       if(stored.packet)rmSync(join(directory!,stored.packet),{force:true})
       return empty(503)
     }
-    const conflict=scans.has(key) || [...scans.values()].some(s=>s.channel===channel && active(s)&&!s.enrollment)
+    const conflict=scans.has(key) || [...scans.values()].some(s=>s.channel===channel && active(s)&&!s.enrollment&&(refresh||!s.refresh))
     if (conflict || scans.size>=64 || [...scans.values()].filter(s=>active(s)&&!s.enrollment).length>=4) {
       if (stored.packet) rmSync(join(directory!,stored.packet),{force:true})
       return empty(conflict?409:503)
     }
-    save({id,channel,library,positions,carryover,mediaCarry,...stored,state:'waiting',expires:Date.now()+(library?20000:60000)})
+    save({id,channel,library,refresh,positions,carryover,mediaCarry,...stored,state:'waiting',expires:Date.now()+(library?20000:60000)})
     return empty(201)
   }
   if (action === 'claim') {
@@ -182,8 +184,9 @@ export async function POST(req: Request) {
     const supportsPositions=req.headers.get('x-face-positions')==='1'
     const supportsCarry=req.headers.get('x-character-carryover')==='1'
     const supportsMedia=req.headers.get('x-character-media-carryover')==='1'
-    const waiting=jobs.find(s=>!s.enrollment&&(!s.carryover||(s.mediaCarry?supportsMedia:supportsCarry))&&(!s.positions||supportsPositions)&&(!s.library||capability==='2'||capability==='3'))??
-      jobs.find(s=>s.enrollment&&capability==='3')
+    const waiting=jobs.find(s=>!s.enrollment&&!s.refresh&&(!s.carryover||(s.mediaCarry?supportsMedia:supportsCarry))&&(!s.positions||supportsPositions)&&(!s.library||capability==='2'||capability==='3'))??
+      jobs.find(s=>s.enrollment&&capability==='3')??
+      jobs.find(s=>s.refresh&&req.headers.get('x-character-refresh')==='1')
     if (!waiting) return empty(204)
     const body=await bytes(waiting)
     if (scans.get(keyOf(waiting))!==waiting) return empty(204)
@@ -192,10 +195,11 @@ export async function POST(req: Request) {
       save({...waiting,state:'analyzing',enrollment:{...waiting.enrollment,lease:Date.now()+60000}})
       return new Response(body,{headers:{'x-scan':waiting.id,'cache-control':'no-store'}})
     }
-    save({id:waiting.id,channel,library:waiting.library,state:waiting.library?'analyzing':'downloading',
+    save({id:waiting.id,channel,library:waiting.library,refresh:waiting.refresh,state:waiting.library?'analyzing':'downloading',
       stage:waiting.library?undefined:'download',expires:Date.now()+(waiting.library?60000:300000)})
     if (waiting.packet) rmSync(join(directory!,waiting.packet),{force:true})
     const headers=new Headers({'x-scan':waiting.id,'cache-control':'no-store'})
+    if(waiting.refresh)headers.set('x-action','refresh-start')
     if(waiting.carryover)headers.set('x-action',waiting.mediaCarry?'media-carryover-start':'carryover-start')
     if(waiting.positions)headers.set('x-action','positions-start')
     return new Response(body,{headers})

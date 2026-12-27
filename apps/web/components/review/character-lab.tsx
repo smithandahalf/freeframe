@@ -15,6 +15,8 @@ import { refKey,type LibraryStatus } from '@/lib/studio-library'
 import { sourceRanges,sourceHints } from '@/lib/cast-source'
 import { warmLabels,previousSources,saveSources } from '@/lib/character-archive'
 import { ImproveRecognition } from './improve-recognition'
+import { useCastLearning } from './use-cast-learning'
+import { learnedCandidates } from '@/lib/cast-learning'
 import { CastCarry } from './cast-carry'
 import { CastBackup } from './cast-backup'
 import { missingLinks } from '@/lib/cast-backup'
@@ -184,6 +186,8 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
     }
     return [...result.entries()].sort((a,b)=>b[1].length-a[1].length)
   },[lab?.index])
+  const [studio,setStudio]=React.useState<{user:string; connection?:StudioConnection; temporary?:boolean}>()
+  const paired=studio?.user===user ? studio?.connection : undefined
   const castKey=user&&typeof indexedDB!=='undefined'?['local-project-cast',user,project] as const:null
   const {data:stored,mutate:updateCast,error:castError}=useSWR(castKey,([,owner,p])=>projectCast(owner,p))
   const links=React.useMemo(()=>stored?.filter(l=>l.name&&!l.paused),[stored])
@@ -206,12 +210,17 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
     if(exclusions===(saved.exclusions??'[]'))return
     replaceLab({...saved,exclusions,index:indexReport(visibleReport(splitSamples(saved.report,saved.labels),history??[]))})
   },[saved,history,archive])
+  const {result:learning,retry:refreshLearning}=useCastLearning({
+    owner:user,project,archiveId,lab:saved,connection:paired,stored,history,excluded,
+    enabled:mode==='Characters'&&!castError&&!historyError
+  })
+  const activeLinks=React.useMemo(()=>learning?.blocked?.size?links?.filter(l=>!learning.blocked!.has(refKey(l))):links,[links,learning])
   const canMatch=!!archive&&!!user&&!!picture?.cut_src&&!!clock&&!archiveOnly&&mode==='Characters'
   const ranges=React.useMemo(()=>sourceRanges(canMatch?groups:[],picture,clock),[canMatch,groups,picture,clock])
   const {data:prior}=useSWR(canMatch&&ranges.size?['cast-sources',user,project,version]:null,
     ()=>previousSources(user!,project,version),{revalidateOnFocus:false})
-  const source=React.useMemo(()=>sourceHints(ranges,prior??[],links??[]),[ranges,prior,links])
-  const rawCandidates=React.useMemo(()=>lab&&mode!=='Screenplay'?castEvidence(lab,groups,segments,links??[],scenes,source):[],[lab,mode,groups,segments,links,scenes,source])
+  const source=React.useMemo(()=>sourceHints(ranges,prior??[],activeLinks??[]),[ranges,prior,activeLinks])
+  const rawCandidates=React.useMemo(()=>lab&&mode!=='Screenplay'?castEvidence(lab,groups,segments,activeLinks??[],scenes,source):[],[lab,mode,groups,segments,activeLinks,scenes,source])
   React.useEffect(()=>{
     if(!canMatch||!archive||!allLinks||!lab)return
     const known=new Map(allLinks.filter(l=>l.kind==='face').map(l=>[l.id,l.name]))
@@ -224,15 +233,16 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
   },[archiveId,canMatch,archive,allLinks,lab,ranges])
   const candidates=React.useMemo<Candidate[]>(()=>{
     const items=history?reviewed(rawCandidates,history):rawCandidates
-    if(!lab||!items.length||archive&&!history||castError||!links)return items
+    if(!lab||!items.length||archive&&!history||castError||!activeLinks)return items
     const paused=new Set(stored?.filter(l=>l.paused||!l.name).map(refKey))
     const eligible=items.filter(c=>!c.ref||!paused.has(refKey(c.ref)))
     const voices=identifyVoices(eligible,lab,segments,history??[],excluded)
     const identified=identifyFaces(voices,lab,history??[],excluded??[],scenes,picture,clock)
-    const carried=carryProjectMatches(identified,lab,links,history??[],excluded??[],source)
+    const carried=carryProjectMatches(identified,lab,activeLinks,history??[],excluded??[],source)
     const byId=new Map(carried.map(c=>[c.id,c]))
-    return items.map(c=>byId.get(c.id)??c)
-  },[lab,segments,history,rawCandidates,excluded,archive,castError,links,stored,scenes,picture,clock,source])
+    const results=items.map(c=>byId.get(c.id)??c)
+    return learning?.matches?learnedCandidates(results,learning.matches,lab.labels):results
+  },[lab,segments,history,rawCandidates,excluded,archive,castError,activeLinks,stored,scenes,picture,clock,source,learning])
   const inherited=candidates.filter(c=>c.carried)
   const manualOnly=React.useMemo(()=>new Set(candidates.filter(c=>c.manual).map(c=>c.id)),[candidates])
   const protectedGroups=React.useMemo(()=>{
@@ -359,7 +369,6 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
     if(list&&row && (row.offsetTop < list.scrollTop+24 || row.offsetTop+row.offsetHeight>list.scrollTop+list.clientHeight-36))
       list.scrollTop=Math.max(0,row.offsetTop-list.clientHeight*.4)
   },[reading,followScene,mode,lines,actions,times,inline?.visible])
-  const [studio,setStudio]=React.useState<{user:string; connection?:StudioConnection; temporary?:boolean}>()
   const [remember,setRemember]=React.useState(true)
   const libraryCode=React.useRef<HTMLInputElement>(null)
   async function pairLibrary(){
@@ -377,7 +386,6 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
     }catch{setError('Check the pairing code and that the updated Mac Studio helper is running.')}
     finally{setBusy(false)}
   }
-  const paired=studio?.user===user ? studio?.connection : undefined
   React.useEffect(()=>{
     if(!user || process.env.NEXT_PUBLIC_BASE_PATH!=='/workspace-preview')return
     let active=true
@@ -730,6 +738,12 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
       </details>
     </details>}
     </div>
+    {learning&&<div className="flex flex-wrap items-center gap-2 text-xs text-text-secondary">
+      <span role="status">{learning.note}</span>
+      {paired&&<button className={control} title="Check saved samples again without analyzing media" disabled={busy||writing} onClick={refreshLearning}>
+        {learning.failed?'Retry matches':'Refresh matches'}
+      </button>}
+    </div>}
     {!!inherited.length&&<p className="text-xs text-text-secondary">From project matches · {inherited.filter(c=>!c.voice).length} face groups · {inherited.filter(c=>c.voice).length} voices. Check in All faces or All voices.</p>}
     {historyError&&<p role="alert">Could not open saved recognition decisions.</p>}
     {inGuide&&history&&<SampleTranscript.Provider value={segments}><ImproveRecognition initial={typeof improving==="object"?improving:undefined} inspect={inspectDecision} correct={correctDecision} items={candidates} history={history}
