@@ -89,16 +89,26 @@ git archive "$SHA:apps/web" | "${DOCKER[@]}" build -f Dockerfile.prod \
   fail "New image lacks the transcription route. Existing preview left running."
 # Reuse the live API image for its auth, authorization and transcript memory.
 # No migration, public port, Traefik route or change to the production API.
+say "Checking the persistent project character library."
+# Initialize only the dedicated volume root with the installed API user's UID.
+"${DOCKER[@]}" run --rm --network none --user 0:0 --cap-drop ALL --cap-add CHOWN \
+  -v freeframe-workspace-library:/library --entrypoint python "$API_IMAGE" -c '
+import os,pwd
+user=pwd.getpwnam("appuser")
+os.chown("/library",user.pw_uid,user.pw_gid)'
+"${DOCKER[@]}" run --rm --network none --cap-drop ALL -v freeframe-workspace-library:/library \
+  --entrypoint python "$API_IMAGE" -c 'import sqlite3,cryptography; sqlite3.connect("/library/characters.sqlite").close()'
 say "Starting private speaker approval service."
 if owned "$SPEAKERS"; then "${DOCKER[@]}" rm -f "$SPEAKERS"; fi
 # Pass only the required settings through a pipe. Never log or persist an env file.
 "${DOCKER[@]}" inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$API" |
   grep -E '^(DATABASE_URL|REDIS_URL|JWT_SECRET|JWT_ALGORITHM|TRANSCRIPTION_ENABLED|WHISPER_LANGUAGE)=' |
   "${DOCKER[@]}" create --name "$SPEAKERS" --network "$NET" --env-file /dev/stdin \
+    -v freeframe-workspace-library:/library -e FF_CAST_DB=/library/characters.sqlite \
     --label freeframe.workspace-preview=yes --label traefik.enable=false \
     --cap-drop ALL --security-opt no-new-privileges:true --restart unless-stopped \
     "$API_IMAGE" python -m uvicorn workspace_speakers:app --host 0.0.0.0 --port 8000 --no-access-log >/dev/null
-git archive "$SHA:apps/api" workspace_speakers.py | "${DOCKER[@]}" cp - "$SPEAKERS:/workspace/"
+git archive "$SHA:apps/api" workspace_speakers.py workspace_cast.py | "${DOCKER[@]}" cp - "$SPEAKERS:/workspace/"
 "${DOCKER[@]}" start "$SPEAKERS" >/dev/null
 ready=no
 for _ in $(seq 1 30); do
@@ -109,7 +119,7 @@ for _ in $(seq 1 30); do
   sleep 2
 done
 [ "$ready" = yes ] || fail "Speaker service failed its health check. The preview UI was not replaced."
-say "Speaker approvals ready."
+say "Speaker approvals and project character storage ready."
 if owned; then "${DOCKER[@]}" rm -f "$NAME"; fi
 "${DOCKER[@]}" run -d --name "$NAME" \
   --network "$NET" \
@@ -147,6 +157,12 @@ for _ in $(seq 1 60); do
         .catch(()=>{ process.exitCode=1 })
     ' || fail "The preview started but its transcription route is unavailable. Do not retry yet."
     say "Transcription route verified."
+    "${DOCKER[@]}" exec "$NAME" node -e '
+      fetch("http://127.0.0.1:3000/workspace-preview/api/workspace-characters",
+        {method:"POST", redirect:"manual", signal:AbortSignal.timeout(5000)})
+        .then(r=>{if(r.status!==401)process.exitCode=1}).catch(()=>{process.exitCode=1})' ||
+      fail "The project character storage route is unavailable."
+    say "Character library route verified."
     say "Ready: open  http://<your server>/workspace-preview  (preview $SHA)."
     say "Use a separate browser window. Edits and comments affect the real project."
     exit 0

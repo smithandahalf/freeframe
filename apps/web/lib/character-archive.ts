@@ -54,6 +54,7 @@ export async function archiveReport(id:string,report:Report){
   const key=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt'])
   const entry:Archive={key,report:await seal(key,id,report),savedAt:Date.now()}
   await access(store=>{
+    store.delete('migrated:'+id)
     store.delete('source:'+id)
     store.delete('feedback:'+id)
     store.delete('names:'+id)
@@ -83,6 +84,7 @@ export function saveNames(id:string,key:CryptoKey,labels:Labels){
   const write=writes.then(async()=>{
     const box=await seal(key,'names:'+id,labels)
     await access(store=>store.put(box,'names:'+id),true)
+    window.dispatchEvent(new CustomEvent('ff-cast-changed',{detail:id}))
   })
   writes=write.catch(()=>{})
   return write
@@ -90,6 +92,7 @@ export function saveNames(id:string,key:CryptoKey,labels:Labels){
 export async function forgetReport(id:string){
   await writes
   await access(store=>{
+    store.delete('migrated:'+id)
     store.delete('source:'+id)
     store.delete('feedback:'+id)
     store.delete('names:'+id)
@@ -98,8 +101,8 @@ export async function forgetReport(id:string){
   },true)
 }
 
-export type CastLink = {kind:'face'|'voice'; id:string; name:string; paused?:boolean}
-export async function projectCast(user:string,project:string,links?:CastLink[]):Promise<CastLink[]> {
+export type CastLink = {kind:'face'|'voice'; id:string; name:string; paused?:boolean; rev?:number; synced?:string}
+export async function projectCast(user:string,project:string,links?:CastLink[],silent=false):Promise<CastLink[]> {
   const id='cast:'+JSON.stringify([user,project])
   if(links){
     if(!links.length)await access(store=>store.delete(id),true)
@@ -108,6 +111,7 @@ export async function projectCast(user:string,project:string,links?:CastLink[]):
       const report=await seal(key,id,links)
       await access(store=>store.put({key,report},id),true)
     }
+    if(typeof window!=='undefined'&&!silent)window.dispatchEvent(new CustomEvent('ff-cast-changed',{detail:id}))
     return links
   }
   const entry:Archive|undefined=await access(store=>store.get(id))
@@ -130,6 +134,7 @@ export async function recognitionHistory(id:string,archive:{key:CryptoKey;savedA
     }
     return request
   },true)
+  window.dispatchEvent(new CustomEvent('ff-cast-changed',{detail:id}))
   return next
 }
 
@@ -163,4 +168,60 @@ export async function previousSources(owner:string,project:string,version:string
     if(entry)rows.push(...await read(entry.key,key,entry.report))
   }
   return rows
+}
+
+// Migrate only actual user decisions. The encrypted scan, portraits, voice
+// samples and pairing key never leave this device through this path.
+export type CutSnapshot={
+  asset:string;version:string;analysis:string;labels:Labels;decisions:Decision[]
+  references:Record<string,string>;moments:Record<string,[number,number][]>
+}
+export async function pendingLabels(owner:string,project:string){
+  await writes
+  const keys=await access(store=>store.getAllKeys())
+  const prefix=JSON.stringify([owner,project]).slice(0,-1)+','
+  return [...new Set(keys.flatMap(k=>{
+    if(typeof k!=='string'||!k.startsWith('names:')&&!k.startsWith('feedback:'))return []
+    const id=k.slice(k.indexOf(':')+1)
+    return id.startsWith(prefix)?[id]:[]
+  }))]
+}
+async function digest(value:unknown){
+  const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(value)))
+  return Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,'0')).join('')
+}
+export async function migrateLabels(id:string){
+  await writes
+  const [names,feedback,receipt]=await Promise.all(['names:','feedback:','migrated:'].map(k=>access(store=>store.get(k+id))))
+  const tag=JSON.stringify([names?.iv,feedback?.iv])
+  if(receipt?.tag===tag||!names&&!feedback)return
+  const [owner,project,asset,version]=JSON.parse(id)
+  if(cutKey(owner,{project,asset,version})!==id)throw Error('Unknown cut.')
+  const entry=await restoreReport(id,{project,asset,version})
+  if(!entry)return
+  const {report,labels}=entry
+  const decisions=await recognitionHistory(id,entry)
+  const analysis=receipt?.savedAt===entry.savedAt?receipt.analysis:await digest([report.job,report.references,
+    report.faces.map(f=>[f.group,f.at]),report.voices.map(v=>[v.group,v.start,v.end])])
+  const references:CutSnapshot['references']={}
+  const moments:CutSnapshot['moments']={}
+  for(const r of report.references??[]){
+    const key=(r.kind==='face'?'F':'V')+r.group
+    if(labels[key])references[key]=r.id
+  }
+  for(const v of report.voices){
+    const key='V'+v.group
+    if(labels[key])(moments[key]??=[]).push([v.start,v.end])
+  }
+  for(const f of report.faces){
+    const key='F'+f.group
+    if(!labels[key])continue
+    const rows=moments[key]??=[]
+    const last=rows.at(-1)
+    if(last&&f.at>=last[1]&&f.at-last[1]<.55)last[1]=f.at
+    else rows.push([f.at,f.at])
+  }
+  return {snapshot:{asset,version,analysis,labels,decisions,references,moments,
+      expected:receipt?.analysis===analysis?receipt.rev:0},
+    ack:(rev:number)=>access(store=>store.put({tag,analysis,rev,savedAt:entry.savedAt},'migrated:'+id),true)}
 }

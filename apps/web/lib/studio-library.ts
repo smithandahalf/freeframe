@@ -80,3 +80,32 @@ export async function enroll(status:LibraryStatus,refs:Reference[],send:(u:Updat
   await save(pending)
   return {current,missing}
 }
+
+// Delivery belongs to the NAS after the encrypted packet is accepted. Poll
+// once per refresh, without keeping the Review window or a scan job alive.
+export async function queueEnrollment(connection:StudioConnection,owner:string,project:string,generation:number,refs:Reference[]){
+  if(refs.length>4096)throw Error('Mac library capacity exceeded.')
+  const {channel,key}=connection
+  const id=Array.from(crypto.getRandomValues(new Uint8Array(32)),b=>b.toString(16).padStart(2,'0')).join('')
+  const library={project,generation,action:'enroll',references:refs.map(({kind,id})=>({kind,id}))}
+  const iv=crypto.getRandomValues(new Uint8Array(12))
+  const packet=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:encode('request:'+id)},key,encode(JSON.stringify({library})))
+  const endpoint=process.env.NEXT_PUBLIC_BASE_PATH+'/api/character-scan'
+  const start=await fetch(endpoint,{method:'POST',body:new Blob([iv,packet]),signal:AbortSignal.timeout(15000),
+    headers:{'x-action':'library-enroll','x-channel':channel,'x-scan':id,'x-generation':String(generation),
+      'x-project':project,'x-owner':owner,Authorization:'Bearer '+getAccessToken()}})
+  const scan=start.headers.get('x-scan')
+  if(!start.ok||!scan)throw Error('Could not queue changes.')
+  return async()=>{
+    const reply=await fetch(endpoint,{method:'POST',signal:AbortSignal.timeout(12000),
+      headers:{'x-channel':channel,'x-scan':scan,'x-action':'poll'}})
+    if(reply.status===202&&(await reply.text())!=='failed')return null
+    if(reply.status!==200)throw Error('Check Mac Studio.')
+    const bytes=new Uint8Array(await reply.arrayBuffer())
+    const raw=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.slice(0,12),additionalData:encode('result:'+scan)},key,bytes.slice(12))
+    const result=JSON.parse(new TextDecoder().decode(raw))
+    if(result.error||!Array.isArray(result.references)||!Array.isArray(result.unavailable))throw Error('Check Mac Studio.')
+    const saved=new Set(result.references.filter((r:LibraryStatus['references'][number])=>r.state==='confirmed').map(refKey))
+    return refs.filter(r=>!saved.has(refKey(r))).length
+  }
+}

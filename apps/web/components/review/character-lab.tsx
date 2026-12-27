@@ -4,6 +4,7 @@ import type { Assignment } from '@/lib/workspace-speakers'
 import { useSceneIdentity } from '@/hooks/use-scene-identity'
 import { SceneEvidence } from '@/components/editorial/scene-evidence'
 import * as React from 'react'
+import { ProjectCharacters } from './project-characters'
 import { StudioLibrary } from './studio-library'
 import { refKey,type LibraryStatus } from '@/lib/studio-library'
 import { sourceRanges,sourceHints } from '@/lib/cast-source'
@@ -196,13 +197,13 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
       const next=[...existing]
       for(const ref of refs){
         const i=next.findIndex(l=>l.id===ref.id&&l.kind===ref.kind)
-        const entry={kind:ref.kind,id:ref.id,name,paused:next[i]?.paused}
+        const entry={...next[i],kind:ref.kind,id:ref.id,name}
         if(i>=0)next[i]=entry
         else if(name)next.push(entry)
       }
       await updateCast(await projectCast(user,project,next),{revalidate:false})
       if(!name)setMessage('Match removed from this project.')
-      else setMessage('Linked '+description+' to '+name+' on this cut. Remembered '+refs.length+' project '+(refs.length===1?'match':'matches')+' on this device. Transcript unchanged.')
+      else setMessage('Linked '+description+' to '+name+'. Transcript unchanged.')
     }catch{setError('Could not update project matches on this device.')}
     finally{setBusy(false)}
   }
@@ -377,7 +378,7 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
         })
       },{
         resume,
-        forget:stored?.filter(l=>!l.name).map(({kind,id})=>({kind,id})),
+        // Unlinking is reversible. Only Advanced can permanently delete Mac samples.
         confirmations:links?.map(({kind,id}:CastLink)=>({kind,id})),
         accepted:async handle=>{
           try{await rememberScan(archiveId,handle)}
@@ -503,7 +504,7 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
     finally{setBusy(false)}
   }
   async function forgetPerson(name:string){
-    if(!user||busy||!window.confirm('Forget all project references for '+name+' on this device and request removal on the next Mac scan? Existing cut labels and transcript edits stay in place.'))return
+    if(!user||busy||!window.confirm('Unlink all project references for '+name+' across devices? Existing cut labels and transcript edits stay in place.'))return
     setBusy(true)
     try{
       const records=await projectCast(user,project)
@@ -524,18 +525,23 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
     }finally{setBusy(false)}
   }
   const inGuide=!!(improving&&user&&archive&&history&&links)
+  const sync=user&&process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview'&&typeof indexedDB!=='undefined'&&
+    <div hidden={mode!=='Characters'} className="shrink-0"><ProjectCharacters key={archiveId} owner={user} project={project} version={version}
+      paired={paired} busy={busy||writing||restoring} seek={t=>seek(t,true)} tc={tc}/></div>
   const recognition=user&&mode==='Characters'&&<>
     <div className="flex flex-wrap items-start gap-1">
     {archive&&<button className={control+' self-start bg-accent-muted text-text-primary'} disabled={busy||writing||!history||!links}
       onClick={()=>{setMessage('');improve(!improving)}}>{improving?'← Back to cast':'Improve recognition'}</button>}
     {links&&<details className="min-w-0 max-h-64 flex-1 overflow-y-auto rounded border border-border p-1.5">
       <summary className="cursor-pointer text-text-primary">Project character library ({people.length})</summary>
-      <p className="py-2">Links saved on this device. The Mac receives IDs on the next scan. Mac samples can expire. Cut-only labels stay separate.</p>
+      <p className="py-2">Project editors share names and decisions. Linked samples sync automatically from a paired device. Cut-only labels stay with their analysis.</p>
       {!people.length&&<p>No reusable matches saved yet.</p>}
       {people.map(p=><div key={p.name} className="flex items-center justify-between gap-1 py-1">
         <div className="break-words"><strong>{p.name}</strong><div>Faces {p.face} · Voices {p.voice}</div></div>
         <button className={control} disabled={busy} aria-label={'Forget project references for '+p.name} onClick={()=>void forgetPerson(p.name)}>Forget</button>
       </div>)}
+      <details>
+      <summary className="cursor-pointer py-2">Advanced · Mac Studio and backup</summary>
       {paired&&stored?<StudioLibrary key={paired.channel+project} project={project} connection={paired} records={stored}
         busy={busy||writing} setBusy={setBusy} report={applyStatus}/>:process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview'&&saved&&studio?.user===user&&<div className="space-y-2">
           <input ref={libraryCode} type="password" autoComplete="off" placeholder="Pairing code" aria-label="Library pairing code" className={field+' w-full'}/>
@@ -543,6 +549,7 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
           <button className={control} disabled={busy} onClick={()=>void pairLibrary()}>Pair Mac Studio</button>
         </div>}
       <CastBackup owner={user} project={project} links={allLinks??[]} disabled={busy} restore={restoreLinks}/>
+      </details>
     </details>}
     </div>
     {historyError&&<p role="alert">Could not open saved recognition decisions.</p>}
@@ -554,6 +561,7 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
     <button className={control+' self-start'} onClick={close}>← Transcript</button>
     {error&&<p role="alert" className="text-red-400">{error}</p>}
     {message&&<p role="status">{message}</p>}
+    {sync}
     {restoring?<p>Checking for saved analysis…</p>:lab?<>
       <p>Saved faces and voices · Dialogue matches will return when transcription finishes.</p>
       {recognition}
@@ -577,7 +585,7 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
           <Menu.Content align="end" sideOffset={6} collisionPadding={8} className={menuContentClass}>
             {lab&&<Menu.Item className={menuItemClass} onSelect={()=>{setAdvanced(null);setMode('Groups');setGroup('');setOffset(0);setFilter('')}}>Detection groups</Menu.Item>}
             {!!links?.length&&user&&<Menu.Item className={menuItemClass} onSelect={()=>{
-              if(window.confirm('Forget project matches here and request removal on the Mac during the next scan? Existing cut labels will remain.'))
+              if(window.confirm('Unlink all project matches across devices? Existing cut labels will remain.'))
                 void updateCast(projectCast(user,project,(stored??[]).map(l=>({...l,name:''}))),{revalidate:false}).catch(()=>setError('Could not remove project matches.'))
             }}>Forget project matches</Menu.Item>}
             <Menu.Item className={menuItemClass} onSelect={()=>{setError('');setAdvanced('references')}}>Match saved references</Menu.Item>
@@ -597,12 +605,13 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
       <input hidden ref={dialogueFile} type="file" accept=".json" aria-label="Local dialogue JSON"
         onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void readScript(f)}}/>
     </div>
+    {sync}
     {advanced&&<button className={control+' self-start'} onClick={()=>{setAdvanced(null);setError('')}}>← Back to {mode}</button>}
     {useMap && scenes.length > 0 && <p>Scene headings from Script Map · AI estimates</p>}
     {error&&<p role="alert" className="text-red-400">{error}</p>}
     {message&&<p role="status">{message}</p>}
     {castError&&<p>Project matches unavailable on this device.</p>}
-    {saved?.archive&&lab&&mode!=='Screenplay'&&<p className="text-text-tertiary">{writing?'Saving names…':'Saved on this device · '+new Date(saved.archive.savedAt).toLocaleString()}</p>}
+    {saved?.archive&&lab&&mode!=='Screenplay'&&<p className="text-text-tertiary">{writing?'Saving names…':'Local scan · '+new Date(saved.archive.savedAt).toLocaleString()}</p>}
     {saved&&lab&&saved.index!==lab.index&&mode==='Characters'&&<p>Matched saved analysis to the current transcript.</p>}
     {process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview' && !saved && !advanced && (mode==='Characters'||progress||ticket) &&
       <div className="flex flex-wrap items-center gap-2 rounded border border-border p-2">

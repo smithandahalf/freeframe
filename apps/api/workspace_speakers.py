@@ -14,7 +14,15 @@ from apps.api.models.user import User
 from apps.api.routers.transcripts import _apply_speaker, _asset_and_version, _save
 from apps.api.services.permissions import require_project_role
 
+if __package__:
+    from . import workspace_cast
+else:
+    import workspace_cast
+
 app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
+
+
+app.post("/characters")(workspace_cast.update)
 
 
 class Assignment(BaseModel):
@@ -33,6 +41,7 @@ class Review(BaseModel):
 @app.get("/health")
 def health(db: Session = Depends(get_db)):
     db.execute(text("SELECT 1"))
+    workspace_cast.health()
     return {"ok": True}
 
 

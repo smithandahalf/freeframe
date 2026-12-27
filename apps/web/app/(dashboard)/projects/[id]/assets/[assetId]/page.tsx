@@ -774,12 +774,12 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
     <>
       {/* Tabs (Frame.io pill style) */}
       <div className="px-4 pt-3 pb-2 shrink-0">
-        <div className="flex items-center bg-bg-tertiary rounded-lg p-0.5">
+        <div className="flex items-center overflow-x-auto rounded-lg bg-bg-tertiary p-0.5">
           <button
             onClick={() => setActiveTab('comments')}
             aria-pressed={activeTab === 'comments'}
             className={cn(
-              'flex-1 py-1.5 text-[13px] font-medium rounded-md transition-all',
+              'flex-auto whitespace-nowrap px-1 py-1.5 text-[13px] font-medium rounded-md transition-colors',
               activeTab === 'comments'
                 ? 'bg-bg-hover text-text-primary shadow-sm'
                 : 'text-text-tertiary hover:text-text-secondary',
@@ -791,7 +791,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
             onClick={() => setActiveTab('fields')}
             aria-pressed={activeTab === 'fields'}
             className={cn(
-              'flex-1 py-1.5 text-[13px] font-medium rounded-md transition-all',
+              'flex-auto whitespace-nowrap px-1 py-1.5 text-[13px] font-medium rounded-md transition-colors',
               activeTab === 'fields'
                 ? 'bg-bg-hover text-text-primary shadow-sm'
                 : 'text-text-tertiary hover:text-text-secondary',
@@ -805,7 +805,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
               aria-pressed={activeTab === 'transcript'}
               title="↑ ↓ previous / next line · ⌥↑ ↓ previous / next file"
               className={cn(
-                'flex-1 py-1.5 text-[13px] font-medium rounded-md transition-all',
+                'flex-auto whitespace-nowrap px-1 py-1.5 text-[13px] font-medium rounded-md transition-colors',
                 activeTab === 'transcript'
                   ? 'bg-bg-hover text-text-primary shadow-sm'
                   : 'text-text-tertiary hover:text-text-secondary',
@@ -820,7 +820,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
               aria-pressed={activeTab === 'cues'}
               title="↑ ↓ previous / next cue · ⌥↑ ↓ previous / next file"
               className={cn(
-                'flex-1 py-1.5 text-[13px] font-medium rounded-md transition-all',
+                'flex-auto whitespace-nowrap px-1 py-1.5 text-[13px] font-medium rounded-md transition-colors',
                 activeTab === 'cues'
                   ? 'bg-bg-hover text-text-primary shadow-sm'
                   : 'text-text-tertiary hover:text-text-secondary',
@@ -835,7 +835,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
               aria-pressed={activeTab === 'vfx'}
               title="↑ ↓ previous / next shot · ⌥↑ ↓ previous / next file"
               className={cn(
-                'flex-1 py-1.5 text-[13px] font-medium rounded-md transition-all',
+                'flex-auto whitespace-nowrap px-1 py-1.5 text-[13px] font-medium rounded-md transition-colors',
                 activeTab === 'vfx'
                   ? 'bg-bg-hover text-text-primary shadow-sm'
                   : 'text-text-tertiary hover:text-text-secondary',

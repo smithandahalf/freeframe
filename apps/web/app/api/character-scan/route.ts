@@ -12,6 +12,7 @@ type Scan = {
   channel: string
   state: 'waiting' | 'downloading' | 'analyzing' | 'complete' | 'failed'
   expires: number
+  enrollment?: {project:string;generation:number;lease?:number}
   library?: boolean
   stage?: string
   percent?: number
@@ -35,7 +36,15 @@ function discard(scan:Scan) {
 }
 
 function prune() {
-  for (const scan of scans.values()) if (scan.expires<=Date.now()) discard(scan)
+  for(const scan of scans.values()){
+    if(scan.expires<=Date.now())discard(scan)
+    else if(scan.enrollment?.lease&&scan.enrollment.lease<=Date.now()&&scan.state==='analyzing'){
+      const newer=[...scans.values()].some(s=>s.channel===scan.channel&&s.enrollment?.project===scan.enrollment!.project&&
+        s.enrollment!.generation>scan.enrollment!.generation)
+      if(newer)discard(scan)
+      else save({...scan,state:'waiting',enrollment:{...scan.enrollment,lease:undefined}})
+    }
+  }
 }
 
 let initialized=false
@@ -119,20 +128,42 @@ export async function POST(req: Request) {
   prune()
   const key=channel+'-'+id
   const scan=scans.get(key)
-  const library=action==='library-start'
+  const background=action==='library-enroll'
+  const library=action==='library-start'||background
   if (action === 'start' || library) {
     const authorization = req.headers.get('authorization')
     if (!hex.test(id) || !authorization?.startsWith('Bearer ')) return empty(401)
-    const auth = await fetch(INTERNAL_API_URL + '/auth/me', {
-      headers: {authorization}, cache:'no-store', redirect:'error', signal:AbortSignal.timeout(5000)
+    const project=req.headers.get('x-project')||''
+    const generation=Number(req.headers.get('x-generation'))
+    if(background&&(!Number.isSafeInteger(generation)||generation<1||!project))return empty(400)
+    const auth = await fetch(background?'http://freeframe-workspace-speakers:8000/characters':INTERNAL_API_URL + '/auth/me', {
+      ...(background?{method:'POST',body:JSON.stringify({owner:req.headers.get('x-owner'),project})}:{}),
+      headers: {authorization,'content-type':'application/json'}, cache:'no-store', redirect:'error', signal:AbortSignal.timeout(5000)
     }).catch(() => null)
     if (!auth?.ok) return empty(403)
+    if(background&&(await auth.json()).generation!==generation)return empty(409)
     const data = await packet(req, 2 * 1024 * 1024)
     if (!data) return empty(413)
     const stored=await payload(data)
     // Check again after async I/O, before committing the claimable request.
-    const conflict=scans.has(key) || [...scans.values()].some(s=>s.channel===channel && active(s))
-    if (conflict || scans.size>=64 || [...scans.values()].filter(active).length>=4) {
+    if(background){
+      const previous=[...scans.values()].filter(s=>s.channel===channel&&s.enrollment?.project===project)
+      const existing=previous.find(s=>s.enrollment!.generation>=generation&&s.state!=='failed')
+      if(existing){
+        if(stored.packet)rmSync(join(directory!,stored.packet),{force:true})
+        return existing.enrollment!.generation===generation?
+          new Response(null,{status:200,headers:{'x-scan':existing.id}}):empty(409)
+      }
+      if(!scans.has(key)&&scans.size-previous.length<64){
+        save({id,channel,library,enrollment:{project,generation},...stored,state:'waiting',expires:Date.now()+30*86400000})
+        for(const old of previous)if(old.state!=='analyzing')discard(old)
+        return new Response(null,{status:201,headers:{'x-scan':id}})
+      }
+      if(stored.packet)rmSync(join(directory!,stored.packet),{force:true})
+      return empty(503)
+    }
+    const conflict=scans.has(key) || [...scans.values()].some(s=>s.channel===channel && active(s)&&!s.enrollment)
+    if (conflict || scans.size>=64 || [...scans.values()].filter(s=>active(s)&&!s.enrollment).length>=4) {
       if (stored.packet) rmSync(join(directory!,stored.packet),{force:true})
       return empty(conflict?409:503)
     }
@@ -140,10 +171,18 @@ export async function POST(req: Request) {
     return empty(201)
   }
   if (action === 'claim') {
-    const waiting=[...scans.values()].find(s=>s.channel===channel && s.state==='waiting' && (!s.library || req.headers.get('x-character-library')==='2'))
+    const capability=req.headers.get('x-character-library')
+    const jobs=[...scans.values()].filter(s=>s.channel===channel&&s.state==='waiting')
+    const waiting=jobs.find(s=>!s.enrollment&&(!s.library||capability==='2'||capability==='3'))??
+      jobs.find(s=>s.enrollment&&capability==='3')
     if (!waiting) return empty(204)
     const body=await bytes(waiting)
     if (scans.get(keyOf(waiting))!==waiting) return empty(204)
+    if(waiting.enrollment){
+      // Retain only the sealed request until the helper acknowledges it.
+      save({...waiting,state:'analyzing',enrollment:{...waiting.enrollment,lease:Date.now()+60000}})
+      return new Response(body,{headers:{'x-scan':waiting.id,'cache-control':'no-store'}})
+    }
     save({id:waiting.id,channel,library:waiting.library,state:waiting.library?'analyzing':'downloading',
       stage:waiting.library?undefined:'download',expires:Date.now()+(waiting.library?60000:300000)})
     if (waiting.packet) rmSync(join(directory!,waiting.packet),{force:true})
@@ -172,9 +211,9 @@ export async function POST(req: Request) {
       if (stored.packet) rmSync(join(directory!,stored.packet),{force:true})
       return empty(409)
     }
-    save({id,channel,state:'complete',...stored,expires:Date.now()+(scan.library?60000:30*86400000)})
+    save({id,channel,enrollment:scan.enrollment,state:'complete',...stored,expires:Date.now()+(scan.library&&!scan.enrollment?60000:30*86400000)})
   } else if (action==='failed') {
-    save({id,channel,state:'failed',expires:Date.now()+86400000})
+    save({id,channel,enrollment:scan.enrollment,state:'failed',expires:Date.now()+(scan.enrollment?30000:86400000)})
   } else if (action==='analyzing' || action==='downloading') {
     if (scan.library) return empty(204)
     if (action==='downloading' && scan.state==='analyzing') return empty(204)
@@ -184,5 +223,6 @@ export async function POST(req: Request) {
     const percent=stage && /^(?:100|[1-9]?[0-9])$/.test(value)?Number(value):undefined
     save({id,channel,state:action,stage,percent,expires:Date.now()+300000})
   } else return empty(400)
+  if(scan.enrollment&&scan.packet&&(action==='complete'||action==='failed'))rmSync(join(directory!,scan.packet),{force:true})
   return empty(204)
 }
