@@ -1,0 +1,130 @@
+import type {Candidate} from './cast-evidence'
+import type {Lab} from './character-session'
+import type {CastLink} from './character-archive'
+import type {Appearance} from './character-lab'
+import type {Decision} from './recognition'
+import type {Shot} from './scene-identity'
+import type {TranscriptSegment} from './transcripts'
+
+type Scene={start:number;end:number;characters:string[]}
+export type Guess={name:string;why:string;visual:boolean;score:number}
+export type ReviewFace={key:string;row:Appearance;at:number;anchor?:string;clip?:string;scene?:Scene;guesses:Guess[];eligible:boolean}
+export const faceKey=(id:string,start:number)=>id+':'+start
+const norm=(s:string)=>s.normalize('NFKC').trim().toLowerCase().replace(/\s+/g,' ')
+
+// These rankings are display-only. Never feed them into identification or training.
+export function faceReview(items:Candidate[],lab:Lab,names:string[],links:CastLink[],history:Decision[],
+  shots:Shot[],scenes:Scene[],script:Scene[],segments:TranscriptSegment[]){
+  const allowed=new Map(names.map(n=>[norm(n),n]))
+  const faces=items.filter(c=>!c.voice)
+  const blocked=new Set(history.filter(d=>['mixed','ignore','later'].includes(d.action)).map(d=>d.id))
+  const rejected=new Set(history.filter(d=>d.action==='reject').map(d=>d.id+':'+norm(d.name)))
+  const known=new Map(links.filter(l=>l.kind==='face'&&!l.paused).map(l=>[l.id,l.name]))
+  const similar=new Map<string,Map<string,number>>()
+  function add(id:string,name:string|undefined,score:number){
+    if(!name||score<.85||blocked.has(id))return
+    const list=similar.get(id)??new Map<string,number>()
+    list.set(name,Math.max(score,list.get(name)??0))
+    similar.set(id,list)
+  }
+  const anchors=new Map(faces.filter(c=>c.linked&&!blocked.has(c.id)).map(c=>[c.id,c.name]))
+  const {extras,lines}=lab.index
+  for(const m of extras.matches??[])if(m.kind==='face')add('F'+m.group,known.get(m.reference),m.score)
+  for(const m of extras.related??[])if(m.kind==='face'){
+    add('F'+m.group,anchors.get('F'+m.other),m.score)
+    add('F'+m.other,anchors.get('F'+m.group),m.score)
+  }
+  const dialogue=new Map<string,TranscriptSegment[]>()
+  lines.forEach((line,i)=>{
+    const s=segments[i]
+    if(!s?.speaker||line.concurrent||line.moving.length!==1)return
+    const id=line.moving[0]
+    const list=dialogue.get(id)??[]
+    list.push(s)
+    dialogue.set(id,list)
+  })
+  const confirmed=new Map<string,ReviewFace[]>()
+  const separated=new Map<string,ReviewFace[]>()
+  const all=new Map<string,ReviewFace>()
+  for(const c of faces)for(const row of c.rows){
+    const at=row.box?row.start:row.located?.at??row.start
+    const clip=shots.find(s=>s.a<=at&&at<s.b)?.clip
+    const scene=scenes.find(s=>s.start<=at&&at<s.end)
+    const key=faceKey(c.id,row.start)
+    const entry:ReviewFace={key,at,clip,scene,row,guesses:[],
+      eligible:!c.linked&&!blocked.has(c.id)&&!Object.hasOwn(lab.labels,c.id)&&!!(row.box||row.located)}
+    all.set(key,entry)
+    if(c.linked){
+      if(!blocked.has(c.id))entry.anchor=allowed.get(norm(c.name))
+      if(entry.anchor&&row.sourceGroup!=null){
+        const original='F'+row.sourceGroup
+        const parts=separated.get(original)??[]
+        parts.push(entry)
+        separated.set(original,parts)
+      }
+      const name=norm(c.name),list=confirmed.get(name)??[]
+      list.push(entry)
+      confirmed.set(name,list)
+    }
+  }
+  for(const c of faces){
+    if(c.linked||blocked.has(c.id)||Object.hasOwn(lab.labels,c.id))continue
+    for(const row of c.rows){
+      const entry=all.get(faceKey(c.id,row.start))!
+      const {clip,scene,at}=entry
+      const scores=new Map<string,Guess>()
+      function vote(raw:string,score:number,why:string,visual=false){
+        const k=norm(raw),name=allowed.get(k)
+        if(!name||rejected.has(c.id+':'+k))return
+        const prev=scores.get(k)
+        if(prev?.why.includes(why))return
+        scores.set(k,{name,score:(prev?.score??0)+score,visual:visual||!!prev?.visual,why:prev?prev.why+' · '+why:why})
+      }
+      if(c.suggestion)vote(c.suggestion,5,c.reason,c.automatic||/similar|project match|same source frames/i.test(c.reason))
+      for(const [name,score] of similar.get(c.id)??[])vote(name,score>=.94?5:3,'Similar confirmed face',true)
+      // A split cannot train a whole group, but the editor can review other
+      // sightings of that group in the same scene or source clip.
+      for(const part of separated.get(c.id)??[]){
+        if(part.anchor&&(clip&&part.clip===clip||scene&&part.scene===scene))
+          vote(part.anchor,3,'Previously grouped with your confirmed appearance',true)
+      }
+      for(const s of dialogue.get(c.id)??[])if(s.start<=row.end&&s.end>row.start)vote(s.speaker!,3,'Mouth movement during dialogue')
+      // Cast lists only support independent evidence. A reaction shot can
+      // show someone other than the character named in the script.
+      const independent=new Set(scores.keys())
+      const mapped=script.find(s=>s.start<=at&&at<s.end)
+      for(const name of scene?.characters??[])vote(name,1,'In scene cast')
+      for(const name of mapped?.characters??[])vote(name,1,'In script scene')
+      for(const [k,g] of scores){
+        if(!independent.has(k)){scores.delete(k);continue}
+        const refs=confirmed.get(k)??[]
+        if(refs.some(r=>r.row.start<=row.end&&row.start<=r.row.end)){scores.delete(k);continue}
+        if(clip&&refs.some(r=>r.clip===clip))vote(g.name,3,'Confirmed in this source clip')
+        else if(scene&&refs.some(r=>r.scene===scene))vote(g.name,1,'Confirmed in this scene')
+      }
+      entry.guesses=[...scores.values()].filter(g=>g.score>=3).sort((a,b)=>b.score-a.score).slice(0,2)
+    }
+  }
+  return all
+}
+
+export function ambiguous(guesses:Guess[]){
+  return guesses.length>1&&guesses[0].score-guesses[1].score<3
+}
+
+export function reviewSet(all:Map<string,ReviewFace>,seed:ReviewFace,name:string){
+  if(!name||(!seed.clip&&!seed.scene))return []
+  if(seed.anchor?seed.anchor!==name:!seed.eligible||ambiguous(seed.guesses)||seed.guesses[0]?.name!==name)return []
+  const rows=[...all.values()].filter(r=>r.eligible&&
+    (seed.clip&&seed.clip===r.clip||seed.scene&&seed.scene===r.scene)&&
+    !ambiguous(r.guesses)&&r.guesses[0]?.name===name&&(r.row.id===seed.row.id||r.guesses[0].visual&&(seed.anchor||seed.guesses[0].visual)))
+    .sort((a,b)=>a.row.start-b.row.start)
+  // Two faces on screen together cannot corroborate each other.
+  const conflicts=new Set<ReviewFace>()
+  let last:ReviewFace|undefined
+  for(const r of rows){
+    if(last&&last.row.end>=r.row.start){conflicts.add(last);conflicts.add(r)}
+    if(!last||last.row.end<r.row.end)last=r
+  }
+  return conflicts.has(seed)?[]:rows.filter(r=>!conflicts.has(r))
+}

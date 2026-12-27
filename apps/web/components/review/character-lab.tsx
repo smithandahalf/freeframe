@@ -45,6 +45,9 @@ import { segmentAt, speakerColor, type TranscriptSegment } from '@/lib/transcrip
 import {identifyVoices,voiceProposals} from '@/lib/voice-identification'
 import { confirmed, screenplayIndex, hints, indexReport, unlock, type Job, type Appearance } from '@/lib/character-lab'
 import { type MatchEdit, activeLab, replaceLab, setLabScript, useLab } from '@/lib/character-session'
+import { faceReview, type ReviewFace } from '@/lib/face-review'
+import { recordClock } from '@/lib/record-clock'
+import { pictureShots } from '@/lib/scene-identity'
 import { mappedScenes, type MapState } from '@/lib/script-map'
 import type { SheetRow } from '@/components/editorial/continuity-sheet'
 
@@ -156,7 +159,7 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
     (k:string)=>api.get<SceneSheet>(k),{revalidateOnFocus:false})
   const hasSheet = sheet?.version_id === version && (sheet.rows.length > 0 || !!sheet.proposed_at)
   const useMap = !archiveOnly && !loadingSheet && !hasSheet && (mode === 'Screenplay' || mode === 'Characters' || advanced === 'references')
-  const {data:map}=useSWR<MapState>(useMap && version ? `/assets/${asset}/versions/${version}/transcript/script-map` : null,
+  const {data:map}=useSWR<MapState>((useMap||mode==='Characters'&&!archiveOnly) && version ? `/assets/${asset}/versions/${version}/transcript/script-map` : null,
     (url:string)=>api.get<MapState>(url), {refreshInterval: result => result?.status === 'running' ? 3000 : 0})
   const sourceRows=React.useMemo(()=>hasSheet ? [...sheet.rows].sort((a,b)=>a.start-b.start) : mappedScenes(map),[hasSheet,sheet,map])
   const { resolve: identify,picture,clock } = useSceneIdentity(project, asset, sourceRows.length || (lab && mode==='Characters'&&!archiveOnly) ? version : null, sheet ?? null, segments)
@@ -687,7 +690,35 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
     start={sample.start} target={sample.target} tc={tc} busy={busy||writing}
     names={choices}
     close={()=>selectSample(null)} save={(name,all)=>assignSample(name,all,sample)}/>
-  const sampleTools={asset,version,names:choices,quick:(selection:SampleSelection,name:string)=>{
+  const faces=React.useMemo(()=>{
+    if(!lab||mode!=='Characters'||archive&&!history)return
+    const script=map?.status==='ready'?map.scenes.flatMap(s=>
+      (s.status==='in_cut'||s.status==='partial')&&s.start!=null&&s.end!=null?
+        [{start:s.start,end:s.end,characters:s.characters??[]}]:[]):[]
+    const shots=picture?.fps&&clock?.fps&&!recordClock(picture,clock).assumed?pictureShots(version,picture,clock):[]
+    return faceReview(candidates,lab,choices,activeLinks??[],history??[],shots,scenes,script,segments)
+  },[lab,mode,archive,history,map,version,picture,clock,candidates,choices,activeLinks,scenes,segments])
+  const portraits=React.useMemo(()=>{
+    const result=new Map<string,string>()
+    for(const c of candidates)if(!c.voice&&c.linked&&c.photo&&!result.has(c.name))result.set(c.name,c.photo.jpeg)
+    for(const [name,photo] of Object.entries(photos??{})){
+      if(candidates.some(c=>c.id===photo.id&&c.name===name&&c.rows.some(r=>r.start<=photo.at&&photo.at<=r.end)))
+        result.set(name,photo.jpeg)
+    }
+    return result
+  },[candidates,photos])
+  async function confirmFaces(rows:ReviewFace[],name:string){
+    if(!saved?.report||!choices.includes(name)||!rows.length||busy||writing||restoring)return false
+    const changes:Record<string,string>={}
+    for(const entry of rows){
+      if(!entry.eligible||faces?.get(entry.key)!==entry||entry.guesses[0]?.name!==name)return false
+      const id=appearanceKey(saved.report,entry.row.id,entry.row.start)
+      if(!id||Object.hasOwn(saved.labels,id)||Object.hasOwn(changes,id))return false
+      changes[id]=name
+    }
+    return changeMatch('Assigned '+rows.length+' appearances to '+name,changes,[])
+  }
+  const sampleTools={asset,version,names:choices,faces,portraits,confirmFaces,quick:(selection:SampleSelection,name:string)=>{
     if(choices.includes(name))void assignSample(name,false,selection)
   }}
   const inGuide=!!(improving&&user&&archive&&history&&links)

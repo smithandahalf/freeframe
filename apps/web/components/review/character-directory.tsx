@@ -1,6 +1,8 @@
 'use client'
 
 import { decisionLabel, type Decision, type Dismiss } from '@/lib/recognition'
+import { SampleTools } from './face-assignment'
+import { faceKey } from '@/lib/face-review'
 import { SampleTranscript } from './sample-media'
 import * as React from 'react'
 import { directory, type Profile } from '@/lib/character-directory'
@@ -169,9 +171,11 @@ export function CharacterDirectory({excluded,photos,choosePhoto,reviewDecision,c
   const current = active>=0 ? segments[active]?.speaker?.trim() || '' : null
   const here = profiles.find(p=>p.name===current)
   const common={dismiss,link,audition,names,busy,tc}
+  const reviewFaces=React.useContext(SampleTools)?.faces
   const groupList=unidentified.filter(c=>!query||[
     (c.voice?'Voice ':'Face ')+(Number(c.id.slice(1))+1),c.name,c.suggestion,
-  ].join(' ').toLowerCase().includes(query))
+  ].join(' ').toLowerCase().includes(query)||!c.voice&&c.rows.some(r=>
+    reviewFaces?.get(faceKey(c.id,r.start))?.guesses.some(g=>g.name.toLowerCase().includes(query))))
   function openGroups(next:'Faces'|'Voices'|'All'){
     reset()
     setIgnoredView(false)

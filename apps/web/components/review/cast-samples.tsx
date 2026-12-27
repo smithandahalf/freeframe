@@ -1,5 +1,7 @@
 'use client'
 
+import { faceKey, ambiguous } from '@/lib/face-review'
+import { FaceBatch } from './face-batch'
 import { EditSample, IdentifyButton, SampleTools } from './face-assignment'
 import * as React from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
@@ -73,19 +75,26 @@ export function CastSamples({dismiss,stepGroup,guide,items,link,audition,names,b
         {!c.linked&&!c.voice&&items.length>1&&<input type="checkbox" aria-label={'Select '+title} disabled={busy}
           checked={checked.includes(c.id)} onChange={e=>check(e.target.checked?[...checked,c.id]:checked.filter(id=>id!==c.id))}/>}
         <div className="min-w-0 flex-1">
-          <Moments heading={<div className="relative min-w-0 break-words pl-2 before:absolute before:inset-y-0.5 before:left-0 before:w-[3px] before:rounded-full group-focus-within/moment:before:bg-teal-300">
-              <strong className="block text-base font-bold leading-tight text-text-primary">{proposed||'Unknown'}</strong>
-              <span className="text-text-secondary">{title} · {c.linked?'Confirmed by you':c.carried?'From project':c.automatic?'Automatically identified':c.suggestion?'Suggested':c.reason}</span>
-            </div>}
-            detail={!c.linked&&(c.suggestion||c.automatic)?c.reason:undefined}
+          <Moments heading={row=>{
+            const ranked=tools?.faces?.get(faceKey(c.id,row.start))?.guesses
+            const showGuess=ranked?.length&&!c.linked&&!c.automatic
+            const heading=showGuess?(ambiguous(ranked)?'Possibly '+ranked.map(g=>g.name).join(' or '):'Best guess · '+ranked[0].name):
+              ranked&&!c.linked&&!c.automatic?'Unknown':proposed||'Unknown'
+            return <div className="relative min-w-0 break-words pl-2 before:absolute before:inset-y-0.5 before:left-0 before:w-[3px] before:rounded-full group-focus-within/moment:before:bg-teal-300">
+              <strong className="block text-base font-bold leading-tight text-text-primary">{heading}</strong>
+              <span className="text-text-secondary">{title} · {showGuess?ranked[0].why:c.linked?'Confirmed by you':c.carried?'From project':c.automatic?'Automatically identified':ranked&&c.suggestion?'Check manually':c.suggestion?'Suggested':c.reason}</span>
+            </div>}}
+            detail={!c.linked&&(c.automatic||c.suggestion&&(!tools?.faces||c.voice))?c.reason:undefined}
             activate={go=>{if(go)cards.current.set(c.id,go);else cards.current.delete(c.id)}}
             stepGroup={direction=>moveGroup(index,direction)}
             sampleAction={editSample?row=>{
               const selection={id:c.id,start:row.start,target,...(row.clip?{clip:row.clip}:{})}
               function prepare(){stop();check(checked.filter(id=>id!==c.id))}
-              return <IdentifyButton busy={busy} voice={c.voice} names={tools?.names??[]} current={c.linked?c.name:undefined}
-                label={c.linked||c.automatic?'Change character':match?'Assign to '+match+'…':'Identify'}
+              const face=tools?.faces?.get(faceKey(c.id,row.start))
+              return <><IdentifyButton guesses={face?.guesses} busy={busy} voice={c.voice} names={tools?.names??[]} current={c.linked?c.name:undefined}
+                label={c.linked||c.automatic?'Change character':match&&(!face||target)?'Assign to '+match+'…':'Identify'}
                 open={()=>{prepare();editSample(selection)}} assign={name=>{prepare();tools?.quick(selection,name)}}/>
+                {face&&(face.eligible||face.anchor)&&<FaceBatch key={face.key+':'+face.guesses[0]?.name} seed={face} tc={tc} busy={busy}/>}</>
             }:undefined} autoShow={guide||index===0} busy={busy} exclude={dismiss?row=>{stop();dismiss(c,'',row)}:undefined} photo={c.photo} register={register} rows={c.rows} voice={c.voice} title={title} tc={tc} stop={stop} audition={audition}/>
           <div className="mt-1 flex flex-wrap items-center gap-1">
             {editSample?null:editing===c.id?<>
@@ -123,7 +132,7 @@ type Moment={located?:Appearance['located'];clip?:Appearance['clip'];start:numbe
 
 export function Moments({choosePhoto,heading,detail,activate,stepGroup,sampleAction,autoShow,busy,exclude,controls,rows,voice,title,tc,stop,audition,photo,register,dialogue}:{
   choosePhoto?:(id:string,at:number,jpeg:string)=>void
-  heading?:React.ReactNode;detail?:string
+  heading?:React.ReactNode|((row:Moment)=>React.ReactNode);detail?:string
   activate?:React.Ref<()=>void>;stepGroup?:(direction:number)=>void
   sampleAction?:(row:Moment)=>React.ReactNode
   autoShow?:boolean;busy?:boolean;exclude?:(row:Moment)=>void
@@ -203,9 +212,9 @@ export function Moments({choosePhoto,heading,detail,activate,stepGroup,sampleAct
   const portraitIndex=photo?rows.findIndex(r=>displayAt(r)===photo.at):-1
   return <div ref={root} tabIndex={0} role="group" aria-label={title+' '+unit+'s'}
     className="group/moment -m-1 space-y-2 rounded-lg p-1 outline-none focus-within:bg-teal-400/[0.065] focus-visible:bg-teal-400/10"
-    onMouseDownCapture={e=>{if(!(e.target as Element).closest(field))root.current?.focus({preventScroll:true})}}
+    onMouseDownCapture={e=>{if(e.currentTarget.contains(e.target as Node)&&!(e.target as Element).closest(field))root.current?.focus({preventScroll:true})}}
     onKeyDown={e=>{
-      if(e.defaultPrevented||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||(e.target as Element).closest(field))return
+      if(!e.currentTarget.contains(e.target as Node)||e.defaultPrevented||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||(e.target as Element).closest(field))return
       const horizontal=e.key==='ArrowLeft'||e.key==='ArrowRight'
       if(!horizontal&&!(stepGroup&&(e.key==='ArrowUp'||e.key==='ArrowDown')))return
       e.preventDefault()
@@ -215,7 +224,7 @@ export function Moments({choosePhoto,heading,detail,activate,stepGroup,sampleAct
       else stepGroup?.(e.key==='ArrowUp'?-1:1)
     }}>
     <div className="flex flex-wrap items-start justify-between gap-1.5">
-      {heading&&<div className="min-w-24 flex-1">{heading}</div>}
+      {heading&&<div className="min-w-24 flex-1">{typeof heading==='function'?heading(row):heading}</div>}
       <div className="ml-auto inline-flex shrink-0 items-center rounded-lg border border-border bg-bg-secondary">
         {rows.length>1&&<button type="button" className={arrow} aria-label={'Previous '+unit} title={'Previous '+unit+' (←)'} disabled={!current||busy} onClick={()=>moveSample(-1)}><ChevronLeft size={19}/></button>}
         <span aria-live="polite" className="px-1.5 py-1 text-sm font-semibold tabular-nums text-text-primary">{current+1} of {rows.length}</span>

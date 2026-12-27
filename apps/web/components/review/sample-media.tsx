@@ -45,16 +45,16 @@ function paintFrame(v:CanvasImageSource,w:number,h:number,el:HTMLCanvasElement,f
 }
 
 // The general thumbnail endpoint rounds to tenths and can cross an edit.
-export function FramePreview({at,box}:{at:number;box?:FaceBox}){
+export function FramePreview({at,box,onReady}:{at:number;box?:FaceBox;onReady?:()=>void}){
   const tools=React.useContext(SampleTools)
   const player=React.useContext(SamplePlayer)
   if(!tools)return null
   const {asset,version}=tools
   const target=sampleTarget(at,player?.fps||24)
-  return <PreviewStill key={[asset,version,target,box].join(':')} asset={asset} version={version} target={target} box={box}/>
+  return <PreviewStill key={[asset,version,target,box].join(':')} asset={asset} version={version} target={target} box={box} onReady={onReady}/>
 }
 
-function PreviewStill({asset,version,target,box}:{asset:string;version:string;target:number;box?:FaceBox}){
+function PreviewStill({asset,version,target,box,onReady}:{asset:string;version:string;target:number;box?:FaceBox;onReady?:()=>void}){
   const canvas=React.useRef<HTMLCanvasElement>(null)
   const crop=React.useRef<HTMLCanvasElement>(null)
   const ref=React.useRef<HTMLDivElement>(null)
@@ -90,6 +90,7 @@ function PreviewStill({asset,version,target,box}:{asset:string;version:string;ta
           try{
             if(box&&canvas.current)paintFrame(img,img.naturalWidth,img.naturalHeight,canvas.current,crop.current,box)
             loaded(url)
+            onReady?.()
           }catch{fail(true)}
         }}
         onError={()=>{if(attempt===0)retry();else fail(true)}}/>
