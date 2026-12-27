@@ -1,5 +1,5 @@
 import type { Anchor } from './cast-source'
-import type { Decision } from './recognition'
+import {splitFaces,visibleReport, type Decision} from './recognition'
 import type { Job, Labels, Report } from './character-lab'
 import { validate } from './character-lab'
 
@@ -54,6 +54,7 @@ export async function archiveReport(id:string,report:Report){
   const key=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt'])
   const entry:Archive={key,report:await seal(key,id,report),savedAt:Date.now()}
   await access(store=>{
+    store.delete('positions:'+id)
     store.delete('migrated:'+id)
     store.delete('source:'+id)
     store.delete('feedback:'+id)
@@ -92,6 +93,7 @@ export function saveNames(id:string,key:CryptoKey,labels:Labels){
 export async function forgetReport(id:string){
   await writes
   await access(store=>{
+    store.delete('positions:'+id)
     store.delete('migrated:'+id)
     store.delete('source:'+id)
     store.delete('feedback:'+id)
@@ -203,17 +205,18 @@ export async function migrateLabels(id:string){
   const decisions=await recognitionHistory(id,entry)
   const analysis=receipt?.savedAt===entry.savedAt?receipt.analysis:await digest([report.job,report.references,
     report.faces.map(f=>[f.group,f.at]),report.voices.map(v=>[v.group,v.start,v.end])])
+  const visible=visibleReport(splitFaces(report,labels),decisions)
   const references:CutSnapshot['references']={}
   const moments:CutSnapshot['moments']={}
-  for(const r of report.references??[]){
+  for(const r of visible.references??[]){
     const key=(r.kind==='face'?'F':'V')+r.group
     if(labels[key])references[key]=r.id
   }
-  for(const v of report.voices){
+  for(const v of visible.voices){
     const key='V'+v.group
     if(labels[key])(moments[key]??=[]).push([v.start,v.end])
   }
-  for(const f of report.faces){
+  for(const f of visible.faces){
     const key='F'+f.group
     if(!labels[key])continue
     const rows=moments[key]??=[]
@@ -224,4 +227,35 @@ export async function migrateLabels(id:string){
   return {snapshot:{asset,version,analysis,labels,decisions,references,moments,
       expected:receipt?.analysis===analysis?receipt.rev:0},
     ack:(rev:number)=>access(store=>store.put({tag,analysis,rev,savedAt:entry.savedAt},'migrated:'+id),true)}
+}
+
+// Separate from ordinary scan tickets. Even an older preview reopening the
+// same cut must never process these results as a replacement analysis.
+export type PositionPatch={analysis:string;boxes:{index:number;box:import('./character-lab').FaceBox}[]}
+export type Positions={ticket:Ticket;patch?:PositionPatch}
+type PositionSlot={id:string;box:Envelope}
+type Stamp={key:CryptoKey;savedAt:number}
+
+export async function readPositions(id:string,archive:Stamp):Promise<Positions|null>{
+  const slot='positions:'+id
+  const row:PositionSlot|undefined=await access(store=>store.get(slot))
+  return row?read(archive.key,slot+':'+archive.savedAt,row.box):null
+}
+
+export async function writePositions(id:string,archive:Stamp,expected:Positions|null,next:Positions|null){
+  const slot='positions:'+id
+  const box=next?await seal(archive.key,slot+':'+archive.savedAt,next):undefined
+  // Compare and swap the ticket within the same transaction. Late responses
+  // cannot resurrect a canceled pass or attach to a replacement scan.
+  const token=(state:Positions|null)=>state?state.ticket.id+(state.patch?':done':''):undefined
+  await access(store=>{
+    const stamp=store.get('stamp:'+id)
+    const previous=store.get(slot)
+    previous.onsuccess=()=>{
+      if(stamp.result!==archive.savedAt||previous.result?.id!==token(expected))store.transaction.abort()
+      else if(next)store.put({id:token(next),box},slot)
+      else store.delete(slot)
+    }
+    return previous
+  },true)
 }

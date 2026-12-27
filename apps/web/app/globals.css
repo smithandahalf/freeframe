@@ -1189,3 +1189,18 @@ button.ff-cut-label:is(:hover,[data-state=open]),button.ff-version-label:is(:hov
 @media print {
   .ff-cut-badge .ff-cut-label { max-width: none; padding: 0; color: black; background: transparent; border: 0; }
 }
+
+/* Toolbar actions also render as standalone buttons on wide screens.
+   Only normalize rows inside the toolbar popover, never its trigger or dialogs. */
+.ff-tool-menu > :is(button,a),
+.ff-tool-menu > span > button {
+  @apply flex h-auto w-full shrink-0 items-center justify-start gap-2 whitespace-normal rounded-lg border-0 bg-transparent px-2.5 py-2 text-left text-sm font-normal text-text-primary shadow-none;
+}
+.ff-tool-menu > :is(button,a):is(:hover,:focus-visible,[data-state=open]),
+.ff-tool-menu > span > button:is(:hover,:focus-visible,[data-state=open]) {
+  @apply bg-bg-hover;
+}
+.ff-tool-menu > :is(button,a) > svg:first-child,
+.ff-tool-menu > span > button > svg:first-child {
+  @apply m-0 block h-4 w-4 shrink-0 text-text-tertiary;
+}

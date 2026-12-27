@@ -7,7 +7,7 @@
  * cut there; the line playing follows along.
  */
 import { auditionRange } from '@/lib/character-directory'
-import { playSection } from '@/lib/play-section'
+import { clearSectionStop, playSection } from '@/lib/play-section'
 import { usePictureRate } from '@/lib/vfx'
 import { formatTimecode } from '@/lib/utils'
 import { InfoTip } from '@/components/ui/info-tip'
@@ -57,11 +57,17 @@ export default function TranscriptPage({ params }: { params: Promise<{ id: strin
   const versionId = search.get('version') ?? (cutId ? cut?.version_id ?? null : asset?.latest_version?.id ?? null)
   const latestCut = cuts?.find(c=>c.asset_id===assetId && c.current) ?? cuts?.find(c=>c.asset_id===assetId)
   const namedCut = cut ?? (versionId ? cuts?.find(c=>c.asset_id===assetId && c.version_id===versionId) : undefined)
-  const [toolbar, setToolbar] = React.useState<HTMLDivElement | null>(null)
   const player = React.useRef<MarkPlayerHandle>(null)
 
   const fps = usePictureRate(assetId, versionId, null)
-  const samplePlayer = React.useMemo(() => ({ video: () => player.current?.video(), fps }), [fps])
+  const samplePlayer = React.useMemo(() => ({
+    video: () => player.current?.video(), fps,
+    show: (t: number) => {
+      clearSectionStop()
+      player.current?.video()?.pause()
+      player.current?.seek(t)
+    },
+  }), [fps])
   const tc = React.useCallback((t: number) => formatTimecode(t, fps), [fps])
   const audition = React.useCallback((start: number, end: number, sequence?: {signal:AbortSignal;done:(ok:boolean)=>void}) => {
     const handle = player.current
@@ -156,7 +162,6 @@ export default function TranscriptPage({ params }: { params: Promise<{ id: strin
             </Link>
           </div>
         )}
-        <div ref={setToolbar} className="shrink-0 pt-2 empty:hidden" />
         <div className="ff-work-split ff-trans-split mt-2 flex min-h-0 flex-1 flex-col gap-3 lg:flex-row">
           <div className="min-w-0 lg:flex-1">
             <MarkPlayer
@@ -181,7 +186,7 @@ export default function TranscriptPage({ params }: { params: Promise<{ id: strin
           <div className="flex min-h-[60dvh] flex-col overflow-hidden rounded-xl border border-border bg-bg-secondary lg:min-h-0 lg:w-[480px] lg:flex-none">
             {versionId ? (
               <SamplePlayer.Provider value={samplePlayer}>
-                <TranscriptPanel audition={audition} toolbar={toolbar} key={versionId} assetId={assetId} versionId={versionId} canRequest={canEdit} keyboard />
+                <TranscriptPanel audition={audition} key={versionId} assetId={assetId} versionId={versionId} canRequest={canEdit} keyboard />
               </SamplePlayer.Provider>
             ) : (
               <p className="p-4 text-sm text-text-tertiary">Loading…</p>

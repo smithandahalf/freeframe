@@ -11,7 +11,7 @@ const words=(s:string)=>normalize(s).replace(/[^\p{L}\p{N}]+/gu,' ').trim()
 // Never feed its output back into castEvidence or the permanent library.
 export function identifyVoices(items:Candidate[],lab:Lab,segments:TranscriptSegment[],history:Decision[],excluded:string[]=[]){
   const blocked=new Set(excluded.map(normalize))
-  const withheld=new Set(history.filter(d=>d.action!=='audit'&&d.action!=='reject').map(d=>d.id))
+  const withheld=new Set(history.filter(d=>d.action!=='audit'&&d.action!=='reject'&&d.action!=='omit').map(d=>d.id))
   const byId=new Map(items.map(c=>[c.id,c]))
   const turns=new Map<string,{line:number;name:string;strong:boolean}[]>()
   const veto=new Set<string>()

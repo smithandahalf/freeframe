@@ -3,6 +3,8 @@ import { act, fireEvent, render, screen } from '@testing-library/react'
 import { SWRConfig } from 'swr'
 import { beforeEach, expect, it, vi } from 'vitest'
 import ScriptMapPage from '@/app/(dashboard)/projects/[id]/assets/[assetId]/script-map/page'
+import { ScriptMapView } from '../script-map-view'
+import { useReviewStore } from '@/stores/review-store'
 import { api } from '@/lib/api'
 
 const state = vi.hoisted(() => ({ now: { status: 'failed', scenes: [], error: 'Cut off' } as Record<string, unknown> }))
@@ -98,5 +100,28 @@ it('shows a corrected Continuity description separately from the original headin
   await open()
   expect(await screen.findByText(/GARDEN The gate opens/)).toBeVisible()
   expect(screen.getByText('EXT. PARK')).toBeVisible()
+  expect(api.post).not.toHaveBeenCalled()
+})
+
+it('returns standalone links to the same version and transcript panel', async () => {
+  state.now = { ...made, status: 'ready', scenes: [{ ...pickup, start: 1.125 }] }
+  await open()
+  const back = '/projects/project/assets/film?panel=transcript&version=cut'
+  expect(screen.getByText('Back to video')).toHaveAttribute('href', back)
+  expect(screen.getByTitle('Play this scene')).toHaveAttribute('href', back + '&t=1.125')
+})
+
+it('plays placed scenes in the existing player and closes without starting another map', async () => {
+  const close = vi.fn()
+  state.now = { ...made, status: 'ready', scenes: [{ ...pickup, start: 2.25 }] }
+  render(<SWRConfig value={{ provider: () => new Map() }}>
+    <ScriptMapView projectId="project" assetId="film" versionId="cut" scriptIds={['draft','pickup']} close={close} />
+  </SWRConfig>)
+  const play = await screen.findByRole('button', { name: /Play scene B1/ })
+  fireEvent.click(play)
+  expect(useReviewStore.getState().seekTarget).toMatchObject({ time: 2.25, play: true })
+  expect(play.closest('li')).toHaveAttribute('aria-current', 'time')
+  fireEvent.click(screen.getByRole('button', { name: 'Transcript' }))
+  expect(close).toHaveBeenCalledOnce()
   expect(api.post).not.toHaveBeenCalled()
 })

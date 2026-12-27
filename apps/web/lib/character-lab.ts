@@ -2,7 +2,7 @@ import type { TranscriptSegment } from './transcripts'
 
 export type Job = {project:string; asset:string; version:string; spans:number[][]}
 export type FaceBox = [number,number,number,number]
-type Face = {box?:FaceBox; group:number; at:number; mouth?:number}
+type Face = {sourceGroup?:number; box?:FaceBox; group:number; at:number; mouth?:number}
 type Voice = {group:number; start:number; end:number}
 type Detection = {kind:'face'|'voice';group:number}
 type Extras = {
@@ -13,7 +13,7 @@ type Extras = {
 }
 export type Report = Extras & {schema:1; job:Job; seconds:number; voiceEnabled:boolean; faces:Face[]; voices:Voice[]}
 export type Labels = Record<string,string>
-export type Appearance = {box?:FaceBox; id:string; start:number; end:number; speaking:boolean}
+export type Appearance = {sourceGroup?:number; box?:FaceBox; id:string; start:number; end:number; speaking:boolean}
 
 export function validate(r:Report, job:Job) {
   if (r?.schema !== 1 || r.job?.asset !== job.asset || r.job?.project !== job.project ||
@@ -64,7 +64,8 @@ export function indexReport(r:Report) {
     const last=tails.get(f.group)
     if(last && f.at-last.end<.55) last.end=f.at
     else {
-      const a={...(f.box?{box:f.box}:{}),id:'F'+f.group,start:f.at,end:f.at,speaking:false}
+      const a:Appearance={...(f.box?{box:f.box}:{}),id:'F'+f.group,start:f.at,end:f.at,speaking:false}
+      if(f.sourceGroup!=null)a.sourceGroup=f.sourceGroup
       tails.set(f.group,a)
       appearances.push(a)
     }
