@@ -337,6 +337,8 @@ describe('players taking turns', () => {
 })
 
 describe('round a loop, with further players', () => {
+  beforeEach(() => void vi.useFakeTimers())
+  afterEach(() => void vi.useRealTimers())
   const links: Link[] = [[0, 100, 0, 100, 1], [100, 1200, 108, 1208, 1]]
   it("those behind the picture are at its start before it goes round: only the leader has to go", () => {
     const w = world(links, { silent: true })
