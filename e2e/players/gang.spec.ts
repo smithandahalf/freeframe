@@ -579,6 +579,76 @@ test('taken off the page and put back over and over: every player lets go of its
   if (browserName === 'chromium') expect(end.kept).toBeLessThanOrEqual(5)
 })
 
+/** Every refresh, through whatever's done to them: a player waiting behind the
+ *  picture is muted, under it, and with black between; and never two heard. */
+test('further players are never heard, nor seen before their turn', async ({ page }) => {
+  await open(page, '24', true, '&spares=3')
+  await page.evaluate(() => {
+    const w = window as unknown as { __bad: Set<string>; __looks: number; __turns: number }
+    w.__bad = new Set()
+    w.__looks = w.__turns = 0
+    const look = () => {
+      w.__looks++
+      let heard = 0
+      document.querySelectorAll<HTMLElement>('[data-stage]').forEach((stage, i) => {
+        const all = Array.from(stage.querySelectorAll('video'))
+        const [own, ...more] = all
+        const side = i ? 'new' : 'old'
+        const front = more.filter((v) => v.style.zIndex !== '-1')
+        if (front.length > 1) w.__bad.add(`${side}: ${front.length} further players on top`)
+        if (front.length) w.__turns++
+        for (const v of all) {
+          const on = front.length ? v === front[0] : v === own
+          if (!on && !v.muted) w.__bad.add(`${side}: one behind the picture isn't muted`)
+          if (!v.muted && !v.paused) heard++
+        }
+        if (!more.length) return
+        const black = stage.querySelector<HTMLElement>('span.bg-black')
+        const below = black && more.every((v) => v.compareDocumentPosition(black) & Node.DOCUMENT_POSITION_FOLLOWING)
+        if (!below || black.style.zIndex !== '-1' || !stage.classList.contains('isolate')) w.__bad.add(`${side}: nothing between its own picture and the others`)
+      })
+      if (heard > 1) w.__bad.add('two heard at once')
+      requestAnimationFrame(look)
+    }
+    requestAnimationFrame(look)
+  })
+  const sound = async (i: number) => page.getByRole('button', { name: /^Sound o(n|ff)$/ }).nth(i).click()
+  await scrub(page, 'new', 40)
+  await page.keyboard.press(' ')
+  await page.waitForTimeout(4000)
+  // The other cut is heard instead, as it plays, and back.
+  await sound(0)
+  await page.waitForTimeout(3000)
+  await sound(1)
+  await page.waitForTimeout(1500)
+  // On its own, and together again, as it plays.
+  for (const on of [false, true]) {
+    await page.evaluate((x) => (window as unknown as { __twinGang: (on: boolean) => void }).__twinGang(x), on)
+    await page.waitForTimeout(1500)
+  }
+  await page.keyboard.press(' ')
+  // Round a loop with an edit in it, then old then new.
+  await page.evaluate(
+    ([o, p, n, q]) => (window as unknown as { __twin: () => { mark: (r: unknown) => void } }).__twin().mark({ old: { in: o, out: p }, new: { in: n, out: q } }),
+    [OLD + 60, OLD + 110, NEW + 60, NEW + 102],
+  )
+  await scrub(page, 'new', 60)
+  await page.keyboard.press('\\')
+  await page.keyboard.press(' ')
+  await page.waitForTimeout(6000)
+  await page.keyboard.press(' ')
+  await page.keyboard.press('6')
+  await page.waitForTimeout(3000)
+  const got = await page.evaluate(() => {
+    const w = window as unknown as { __bad: Set<string>; __looks: number; __turns: number }
+    return { bad: [...w.__bad], looks: w.__looks, turns: w.__turns }
+  })
+  expect(got.bad).toEqual([])
+  // It did look, and further players did have their turns.
+  expect(got.looks).toBeGreaterThan(200)
+  expect(got.turns).toBeGreaterThan(20)
+})
+
 test('the film is fetched once for a cut and its further players, whoever signed the addresses', async ({ page, browserName }) => {
   // As the live server's: each of its processes signs its own addresses, and
   // the browser keeps nothing (Safari's engine doesn't, of a real film's size).
