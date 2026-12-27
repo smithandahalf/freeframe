@@ -129,6 +129,8 @@ const LONGEST = 0.5
 /** Refreshes after a paused seek has landed before the still comes off: the
  *  engine says it's there a little before it has drawn it. */
 const DRAWN = 3
+/** A page held up for longer than this, s, isn't allowed for in full. */
+const HELD_UP = 0.2
 
 /** How long a player takes from play() to moving, and to seek, s; learned. */
 interface Pace {
@@ -214,11 +216,13 @@ export function makeTransport(host: TwinHost) {
   /** Going round a loop: each has a still up, until both have their picture
    *  from the start of it. */
   let round = false
+  /** ...and playing already under it, for so many refreshes: -1, no more. */
+  let opening = -1
   /** The pair to have up while a loop goes round, known to go together: the
    *  loop's first, once both have stood on it; until then the last that was
    *  right. Never just what's up as it goes round: a machine held up can have
    *  one cut some frames ahead just then, and it would stand there, seen. */
-  let kept: { by: Which; from: number; first: boolean; links: Link[]; on: (HTMLVideoElement | string)[] } | null = null
+  let loopPair: { by: Which; from: number; first: boolean; links: Link[]; on: (HTMLVideoElement | string)[] } | null = null
   /** A still has been taken and not put up yet. */
   let grabbed = false
   /** When a still was last taken in passing, ms. */
@@ -294,7 +298,10 @@ export function makeTransport(host: TwinHost) {
   /** The player runs on by itself while the page is held up, and shows what
    *  comes after. So where the page has been held up lately, the still goes up
    *  that many frames sooner: a slightly longer hold, not a wrong picture. */
-  const early = (F: Cut) => Math.min(3, Math.max(0, Math.ceil(beat * F.fps * Math.max(1, F.video.playbackRate) - 0.7)))
+  const early = (F: Cut) => {
+    const f = F.fps * Math.max(1, F.video.playbackRate)
+    return Math.min(Math.ceil(HELD_UP * f), Math.max(0, Math.ceil(beat * f - 0.7)))
+  }
   /** Coming to the last picture that matches: a still of each of the last few
    *  as it's drawn, so the right one goes up whatever the clock says. The
    *  picture can be a frame ahead of the clock as it plays, and a still taken
@@ -338,12 +345,12 @@ export function makeTransport(host: TwinHost) {
     return v ? [v, v.currentSrc] : []
   })
   const keptFor = (by: Which, from: number) =>
-    kept && kept.by === by && Math.abs(kept.from - from) < 1e-3 && kept.links === links && showing().every((x, i) => x === kept!.on[i]) ? kept : null
+    loopPair && loopPair.by === by && Math.abs(loopPair.from - from) < 1e-3 && loopPair.links === links && showing().every((x, i) => x === loopPair!.on[i]) ? loopPair : null
   const keepPair = (by: Which, from: number, first: boolean) => {
     if (!host.keep) return
     host.keep('old')
     host.keep('new')
-    kept = { by, from, first, links, on: showing() }
+    loopPair = { by, from, first, links, on: showing() }
   }
   /** What's up now goes together, by the clocks and by what was drawn. */
   const pairRight = (L: Cut, F: Cut) => {
@@ -356,6 +363,13 @@ export function makeTransport(host: TwinHost) {
     if (!trims() || !canFollowFrames(L.video) || !canFollowFrames(F.video)) return true
     const [dL, dF] = [drawnAt[lead], drawnAt[w]]
     return dL !== null && dF !== null && matchAt(lead, recAt(L, dL + 0.5 / L.fps), follow.link).frame === Math.floor(recAt(F, dF + 0.5 / F.fps))
+  }
+  /** Going again, and drawn: both come up at once. */
+  const unveil = () => {
+    opening = -1
+    uncover(lead)
+    // (In Safari's engine it's still on its way to a beat, under its still.)
+    if (follow.is !== 'jump') uncover(other(lead))
   }
   /** Until both have stood on the loop's first pair, the last right one. */
   const keepLast = (L: Cut, F: Cut) => {
@@ -406,6 +420,7 @@ export function makeTransport(host: TwinHost) {
   const halt = () => {
     phase = 'still'
     round = false
+    opening = -1
     adopted = false
     left = 0
     resting = null
@@ -508,6 +523,7 @@ export function makeTransport(host: TwinHost) {
     asked = 0
     left = 0
     landed = 0
+    opening = -1
     failed.old = failed.new = false
   }
 
@@ -536,12 +552,18 @@ export function makeTransport(host: TwinHost) {
     }
     const from = host.keep ? (host.loop?.(lead) ?? null) : null
     const atFirst = from !== null && Math.abs(L.video.currentTime - from) < 0.9 / L.fps && Math.floor(now(F)) === matchAt(lead, now(L)).frame
-    if ((covered.old || covered.new || (atFirst && !keptFor(lead, from)?.first)) && ++landed <= DRAWN) return
+    // The loop's first pair is up, and so are both players, under it: they can
+    // go. They take longer to get going than their picture takes to be drawn.
+    const veiled = round && atFirst && covered.old && covered.new && from !== null && !!keptFor(lead, from)?.first
+    if (!veiled && (covered.old || covered.new || (atFirst && !keptFor(lead, from)?.first)) && ++landed <= DRAWN) return
     // Both at once, and before anything takes a still of what's there now.
-    if (covered[lead]) uncover(lead)
-    if (round) uncover(other(lead))
+    if (veiled) opening = 0
+    else {
+      if (covered[lead]) uncover(lead)
+      if (round) uncover(other(lead))
+    }
     round = false
-    if (from !== null && atFirst && !covered[other(lead)]) keepPair(lead, from, true)
+    if (!veiled && from !== null && atFirst && !covered[other(lead)]) keepPair(lead, from, true)
     const { rate } = solo[lead]
     phase = 'run'
     trim = 0
@@ -566,7 +588,7 @@ export function makeTransport(host: TwinHost) {
         return
       }
       follow = { is: 'with', link: m.link }
-      if (covered[w]) uncover(w)
+      if (covered[w] && opening < 0) uncover(w)
       // Ahead, after a wait: it lets the leader catch up first.
       if (now(F) - (linkStart(m.link, other(lead)) + now(L) - linkStart(m.link, lead)) < 1) go(F.video)
     } else follow = { is: 'hold' }
@@ -685,6 +707,8 @@ export function makeTransport(host: TwinHost) {
     const span = (s: number) => s * rate * L.fps
     const learn = pace[w]
 
+    if (opening >= 0 && ++opening > DRAWN) unveil()
+    else if (opening >= 0 && follow.is === 'with') return
     keepLast(L, F)
     if (follow.is === 'with') {
       const l = follow.link
@@ -941,10 +965,11 @@ export function makeTransport(host: TwinHost) {
   const tick = (at: number) => {
     raf = 0
     if (closed) return
-    const dt = Math.min(0.1, before ? (at - before) / 1000 : 1 / 60)
+    const since = before ? (at - before) / 1000 : 1 / 60
+    const dt = Math.min(0.1, since)
     before = at
     // The worst of the last few seconds.
-    beat = Math.max(dt, beat * Math.exp(-dt / 4))
+    beat = Math.max(Math.min(HELD_UP, since), beat * Math.exp(-since / 8))
     if (ganged) {
       if (phase === 'start') startBoth(at)
       else if (phase === 'run') run(at, dt)
