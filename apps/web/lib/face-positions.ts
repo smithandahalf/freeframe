@@ -16,7 +16,7 @@ export async function positionRequest(report:Report){
   return {...source,analysis:hex(new Uint8Array(hash))}
 }
 
-function validBox(b:unknown):b is FaceBox{
+export function validBox(b:unknown):b is FaceBox{
   return Array.isArray(b)&&b.length===4&&b.every(n=>Number.isFinite(n)&&n>=0)&&
     b[2]>0&&b[3]>0&&b[0]+b[2]<=1.00001&&b[1]+b[3]<=1.00001
 }
@@ -114,20 +114,26 @@ export async function requestPositions(report:Report,connection:StudioConnection
 
 export async function requestPass(input:{asset:string;version:string},connection:StudioConnection,signal:AbortSignal,
   action:'positions'|'looks',incremental=false){
-  const {channel,key}=connection
-  const id=hex(crypto.getRandomValues(new Uint8Array(32)))
   const auth={Authorization:'Bearer '+getAccessToken()}
   const media=await fetch(endpoint,{method:'POST',signal,cache:'no-store',headers:{
     ...auth,'x-action':'media','x-asset':input.asset,'x-version':input.version}})
   if(!media.ok)throw Error('Could not open this version of the cut.')
   const {url}=await media.json()
   if(typeof url!=='string'||!url.startsWith('https://'))throw Error('Mac Studio needs a secure download link.')
-  const iv=crypto.getRandomValues(new Uint8Array(12))
   let payload=encode(JSON.stringify({url,[action]:input}))
   const limit=24*1024*1024-28
   // Neighbor hints are optional. Never truncate the original detection array.
   if(payload.length>limit&&incremental)payload=encode(JSON.stringify({url,positions:{...input,anchors:[]}}))
   if(payload.length>limit)throw Error('This saved request exceeds the Studio size limit. Your scan is unchanged.')
+  return startSealedPass(connection,signal,action,payload,incremental)
+}
+
+export async function startSealedPass(connection:StudioConnection,signal:AbortSignal,
+  action:'positions'|'looks'|'find',payload:Uint8Array<ArrayBuffer>,incremental=false){
+  const {channel,key}=connection
+  const auth={Authorization:'Bearer '+getAccessToken()}
+  const id=hex(crypto.getRandomValues(new Uint8Array(32)))
+  const iv=crypto.getRandomValues(new Uint8Array(12))
   const data=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:encode('request:'+id)},key,payload)
   signal.throwIfAborted()
   const res=await fetch(endpoint,{method:'POST',body:new Blob([iv,data]),headers:{

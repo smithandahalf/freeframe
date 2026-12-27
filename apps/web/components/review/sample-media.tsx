@@ -17,7 +17,7 @@ export function ClipText({start,end}:{start:number;end:number}){
   return <p className="max-h-20 overflow-auto break-words text-text-primary">{text||'No transcript for this clip'}</p>
 }
 
-function sampleTarget(at:number,fps:number){
+export function sampleTarget(at:number,fps:number){
   return at+.45/(fps||24)
 }
 

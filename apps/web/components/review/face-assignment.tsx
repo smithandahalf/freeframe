@@ -7,12 +7,13 @@ import * as Dialog from '@radix-ui/react-dialog'
 import {ambiguous,faceKey,type Guess,type ReviewFace} from '@/lib/face-review'
 import type { Candidate } from '@/lib/cast-evidence'
 
-export type SampleSelection={clip?:import('@/lib/character-lab').Appearance['clip'];id:string;start:number;target?:string}
+export type SampleSelection={only?:boolean;clip?:import('@/lib/character-lab').Appearance['clip'];id:string;start:number;target?:string}
 export const SpeakerTools=React.createContext<React.ReactNode>(null)
 export const EditSample=React.createContext<((selection:SampleSelection)=>void)|null>(null)
 const keyOf=(name:string)=>name.normalize('NFKC').trim().toLowerCase().replace(/\s+/g,' ')
 
 export const SampleTools=React.createContext<{
+  finder?:import('@/lib/find-face').Finder
   faces?:Map<string,ReviewFace>
   confirmFaces?:(rows:ReviewFace[],name:string)=>Promise<boolean>
   portraits?:Map<string,string>
@@ -81,8 +82,8 @@ export function assignmentNames(speakers:string[]|undefined,lines:{speaker?:stri
 
 const button='rounded border border-border px-3 py-2 hover:bg-bg-hover disabled:opacity-50'
 
-export function SampleAssignment({item,start,target,tc,names,close,save,busy}:{
-  item:Candidate;start:number;target?:string;tc:(n:number)=>string;names:string[]
+export function SampleAssignment({item,start,target,only,tc,names,close,save,busy}:{
+  item:Candidate;start:number;target?:string;only?:boolean;tc:(n:number)=>string;names:string[]
   close:()=>void;save:(name:string,all:boolean)=>void;busy:boolean
 }){
   const tools=React.useContext(SpeakerTools)
@@ -93,7 +94,7 @@ export function SampleAssignment({item,start,target,tc,names,close,save,busy}:{
   const options=names
   const unit=item.voice?'clip':'appearance'
   const count=item.rows.length
-  const group=all||count===1
+  const group=!only&&(all||count===1)
   const context=React.useContext(SampleTools)
   const ranked=all?undefined:context?.faces?.get(faceKey(item.id,start))?.guesses
   const guess=ranked||item.linked?'':options.find(n=>keyOf(n)===keyOf(item.suggestion))||''
@@ -111,7 +112,7 @@ export function SampleAssignment({item,start,target,tc,names,close,save,busy}:{
           <strong className="mb-1 block text-base font-bold text-text-primary">{heading}</strong>
           {!group?'Other '+unit+'s keep their names.':item.ref&&!item.carried?'This also updates the project match.':'This affects only this cut.'}
         </Dialog.Description>
-        {count>1&&<div className="flex gap-1 rounded-lg bg-bg-primary p-1 text-xs">
+        {!only&&count>1&&<div className="flex gap-1 rounded-lg bg-bg-primary p-1 text-xs">
           {[false,true].map(value=><button key={String(value)} aria-pressed={all===value}
             className="flex-1 rounded py-2 aria-pressed:bg-accent-muted" onClick={()=>setAll(value)}>
             {value?'Entire group ('+count+')':'This '+unit}
