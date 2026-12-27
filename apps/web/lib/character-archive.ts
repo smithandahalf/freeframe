@@ -1,5 +1,5 @@
 import type { Anchor } from './cast-source'
-import {splitFaces,visibleReport, type Decision} from './recognition'
+import {splitSamples,visibleReport, type Decision} from './recognition'
 import type { Job, Labels, Report } from './character-lab'
 import { validate } from './character-lab'
 
@@ -85,6 +85,46 @@ export function saveNames(id:string,key:CryptoKey,labels:Labels){
   const write=writes.then(async()=>{
     const box=await seal(key,'names:'+id,labels)
     await access(store=>store.put(box,'names:'+id),true)
+    window.dispatchEvent(new CustomEvent('ff-cast-changed',{detail:id}))
+  })
+  writes=write.catch(()=>{})
+  return write
+}
+// Commit both sides of a match together. A delayed undo must not overwrite a
+// newer scan, another window's changes or a project sync that landed meanwhile.
+export async function saveMatch(id:string,archive:{key:CryptoKey;savedAt:number},before:Labels,labels:Labels,
+  cast?:{before:CastLink[];after:CastLink[]}){
+  const write=writes.then(async()=>{
+    const [user,project]=JSON.parse(id)
+    const slot='names:'+id, library='cast:'+JSON.stringify([user,project])
+    const previous:Envelope|undefined=await access(store=>store.get(slot))
+    const old=previous?await read(archive.key,slot,previous):{}
+    if(JSON.stringify(old)!==JSON.stringify(before))throw Error('Cut labels changed.')
+    const names=await seal(archive.key,slot,labels)
+    const entry:Archive|undefined=cast?await access(store=>store.get(library)):undefined
+    let next:{key:CryptoKey;report:Envelope}|undefined
+    if(cast){
+      const rows=entry?await read(entry.key,library,entry.report):[]
+      if(JSON.stringify(rows)!==JSON.stringify(cast.before))throw Error('Project changed.')
+      const key=entry?.key??await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt'])
+      next={key,report:await seal(key,library,cast.after)}
+    }
+    await access(store=>{
+      const stamp=store.get('stamp:'+id)
+      const local=store.get(slot)
+      const shared=cast?store.get(library):undefined
+      const check=shared??local
+      check.onsuccess=()=>{
+        if(stamp.result!==archive.savedAt||String(local.result?.iv)!==String(previous?.iv)||
+          String(shared?.result?.report.iv)!==String(entry?.report.iv)){
+          store.transaction.abort()
+          return
+        }
+        if(next)store.put(next,library)
+        store.put(names,slot)
+      }
+      return check
+    },true)
     window.dispatchEvent(new CustomEvent('ff-cast-changed',{detail:id}))
   })
   writes=write.catch(()=>{})
@@ -205,7 +245,7 @@ export async function migrateLabels(id:string){
   const decisions=await recognitionHistory(id,entry)
   const analysis=receipt?.savedAt===entry.savedAt?receipt.analysis:await digest([report.job,report.references,
     report.faces.map(f=>[f.group,f.at]),report.voices.map(v=>[v.group,v.start,v.end])])
-  const visible=visibleReport(splitFaces(report,labels),decisions)
+  const visible=visibleReport(splitSamples(report,labels),decisions)
   const references:CutSnapshot['references']={}
   const moments:CutSnapshot['moments']={}
   for(const r of visible.references??[]){

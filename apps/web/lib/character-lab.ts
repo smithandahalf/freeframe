@@ -3,7 +3,7 @@ import type { TranscriptSegment } from './transcripts'
 export type Job = {project:string; asset:string; version:string; spans:number[][]}
 export type FaceBox = [number,number,number,number]
 type Face = {sourceGroup?:number; box?:FaceBox; group:number; at:number; mouth?:number}
-type Voice = {group:number; start:number; end:number}
+type Voice = {sourceGroup?:number; group:number; start:number; end:number}
 type Detection = {kind:'face'|'voice';group:number}
 type Extras = {
   portraits?:{group:number;at:number;jpeg:string}[]
@@ -13,7 +13,7 @@ type Extras = {
 }
 export type Report = Extras & {schema:1; job:Job; seconds:number; voiceEnabled:boolean; faces:Face[]; voices:Voice[]}
 export type Labels = Record<string,string>
-export type Appearance = {sourceGroup?:number; box?:FaceBox; id:string; start:number; end:number; speaking:boolean}
+export type Appearance = {clip?:Voice; sourceGroup?:number; box?:FaceBox; id:string; start:number; end:number; speaking:boolean}
 
 export function validate(r:Report, job:Job) {
   if (r?.schema !== 1 || r.job?.asset !== job.asset || r.job?.project !== job.project ||
@@ -58,7 +58,7 @@ export async function unlock(file:File,code:string,job:Job) {
 export function indexReport(r:Report) {
   const faces=[...r.faces].sort((a,b)=>a.at-b.at)
   const voices=[...r.voices].sort((a,b)=>a.start-b.start)
-  const appearances:Appearance[]=voices.map(v=>({id:'V'+v.group,start:v.start,end:v.end,speaking:true}))
+  const appearances:Appearance[]=voices.map(v=>({clip:v,sourceGroup:v.sourceGroup,id:'V'+v.group,start:v.start,end:v.end,speaking:true}))
   const tails=new Map<number,Appearance>()
   for (const f of faces) {
     const last=tails.get(f.group)

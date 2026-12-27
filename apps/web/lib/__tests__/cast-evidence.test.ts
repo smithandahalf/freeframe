@@ -124,7 +124,7 @@ it('keeps face positions paired with the first detection in each appearance',()=
 })
 
 import { positioned } from '../face-positions'
-import {appearanceKey,splitFaces,visibleReport,type Decision} from '../recognition'
+import {clipKey,splitSamples,appearanceKey,splitFaces,visibleReport,type Decision} from '../recognition'
 it('excludes a single appearance or clip from dialogue and presence while preserving the original report',()=>{
   const scan:Report={...report,
     voices:[{group:0,start:0,end:1},{group:0,start:2,end:3}],
@@ -171,4 +171,22 @@ it('separates just one appearance, including motion, portrait and recovered posi
   expect(visibleReport(restored,[{id:'F0',action:'ignore',name:'',at:3}]).faces.some(f=>'F'+f.group===key)).toBe(true)
   expect(scan.faces[3].group).toBe(0)
   expect(splitFaces(scan,{F0:'Guide'})).toBe(scan)
+})
+
+it('separates the selected voice turn across sorting, ignores, reload and undo',()=>{
+  const scan:Report={...report,voices:[{group:0,start:2,end:3},{group:0,start:0,end:1},{group:0,start:2,end:2.4}],
+    references:[{kind:'voice',group:0,id}]}
+  const index=indexReport(scan)
+  const row=index.appearances.find(a=>a.speaking&&a.end===3)!
+  const key=clipKey(scan,row.clip!)!
+  const labels={V0:'Guide',[key]:'Reader'}
+  const split=splitSamples(structuredClone(scan),labels)
+  expect(split.voices.map(v=>'V'+v.group)).toEqual([key,'V0','V0'])
+  expect(split.references).toEqual([])
+  expect(split.faces).toEqual(scan.faces)
+  expect([...indexReport(split).lines[0].voices]).toEqual(['V0'])
+  const trimmed=visibleReport(split,[{id:'V0',name:'',action:'ignore',at:1}])
+  expect([...indexReport(trimmed).lines[1].voices]).toEqual([key])
+  expect(splitSamples(scan,{V0:'Guide',[key]:''}).voices[0].group).toBe(split.voices[0].group)
+  expect(splitSamples(scan,{V0:'Guide'})).toBe(scan)
 })

@@ -129,7 +129,52 @@ export function appearanceKey(report:Report,id:string,start:number){
   if(index>=0&&Number.isSafeInteger(base+index))return 'F'+(base+index)
 }
 
-export function localFaces(report:Report,labels:Labels){
+const voiceLimits=new WeakMap<Report,number>()
+function firstVoice(report:Report){
+  const cached=voiceLimits.get(report)
+  if(cached!==undefined)return cached
+  let next=0
+  for(const v of report.voices)next=Math.max(next,v.group+1)
+  for(const rows of [report.references,report.matches,report.related]){
+    for(const r of rows??[])if(r.kind==='voice')next=Math.max(next,r.group+1)
+  }
+  for(const r of report.related??[])if(r.kind==='voice')next=Math.max(next,r.other+1)
+  voiceLimits.set(report,next)
+  return next
+}
+
+// The appearance keeps the original clip object across sorting and filtering.
+// Two turns can share a start time, even in the same voice group.
+export function clipKey(report:Report,clip:Report['voices'][number]){
+  const index=report.voices.indexOf(clip)
+  const group=firstVoice(report)+index
+  if(index>=0&&Number.isSafeInteger(group))return 'V'+group
+}
+
+export function localSamples(report:Report,labels:Labels){
+  const voice=firstVoice(report)
+  const face=firstLocal(report)
+  return Object.keys(labels).filter(k=>Number(k.slice(1))>=(k.startsWith('V')?voice:face))
+}
+
+export function splitSamples(report:Report,labels:Labels):Report{
+  const result=splitFaces(report,labels)
+  const base=firstVoice(report)
+  if(!Object.keys(labels).some(k=>k.startsWith('V')&&Number(k.slice(1))>=base))return result
+  const mixed=new Set<number>()
+  const voices=report.voices.map((v,index)=>{
+    const group=base+index
+    if(!Object.hasOwn(labels,'V'+group))return v
+    mixed.add(v.group)
+    return {...v,sourceGroup:v.group,group}
+  })
+  return {...result,voices,
+    references:result.references?.filter(r=>r.kind!=='voice'||!mixed.has(r.group)),
+    matches:result.matches?.filter(r=>r.kind!=='voice'||!mixed.has(r.group)),
+    related:result.related?.filter(r=>r.kind!=='voice'||!mixed.has(r.group)&&!mixed.has(r.other))}
+}
+
+function localFaces(report:Report,labels:Labels){
   const base=firstLocal(report)
   return Object.keys(labels).filter(k=>k.startsWith('F')&&Number(k.slice(1))>=base)
 }

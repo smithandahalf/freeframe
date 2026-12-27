@@ -1,10 +1,10 @@
 'use client'
 
-import { EditFace } from './face-assignment'
+import { EditSample } from './face-assignment'
 import * as React from 'react'
 import type { Dismiss } from '@/lib/recognition'
 import { ClipText, SelectedFrame, SamplePlayer } from './sample-media'
-import type { FaceBox } from '@/lib/character-lab'
+import type { Appearance, FaceBox } from '@/lib/character-lab'
 import { samples, type Candidate } from '@/lib/cast-evidence'
 import { useReviewStore } from '@/stores/review-store'
 
@@ -21,7 +21,7 @@ export function CastSamples({dismiss,guide,items,link,audition,names,busy,tc,tar
   guide?:boolean;dismiss?:Dismiss
   dialogue?:{start:number;end:number}[];target?:string;items:Candidate[];link:(c:Candidate|Candidate[],name:string)=>void;audition:Audition;names:string;busy:boolean;tc:(n:number)=>string
 }){
-  const editFace=React.useContext(EditFace)
+  const editSample=React.useContext(EditSample)
   const [limit,more]=React.useState(target?8:3)
   const [editing,edit]=React.useState('')
   const [draft,type]=React.useState('')
@@ -47,20 +47,24 @@ export function CastSamples({dismiss,guide,items,link,audition,names,busy,tc,tar
     {!items.length&&!!dialogue?.length&&<Moments rows={dialogue} voice title="Dialogue" tc={tc} stop={stop} register={register} audition={audition} dialogue/>}
     {items.slice(0,limit).map(c=>{
       const proposed=c.name||c.suggestion
-      const title=c.rows[0]?.sourceGroup!=null?'Separate appearance':(c.voice?'Voice ':'Face ')+(Number(c.id.slice(1))+1)
+      const title=c.rows[0]?.sourceGroup!=null?(c.voice?'Separate clip':'Separate appearance'):(c.voice?'Voice ':'Face ')+(Number(c.id.slice(1))+1)
       const match=target||proposed
       return <div key={c.id} className="mb-2 flex items-center gap-3 rounded-lg border border-border bg-bg-primary p-2">
         {!c.linked&&!c.voice&&items.length>1&&<input type="checkbox" aria-label={'Select '+title} disabled={busy}
           checked={checked.includes(c.id)} onChange={e=>check(e.target.checked?[...checked,c.id]:checked.filter(id=>id!==c.id))}/>}
         <div className="min-w-0 flex-1">
           <div className="font-medium text-text-primary">{title} · {c.rows.length} {c.voice?(c.rows.length===1?'clip':'clips'):(c.rows.length===1?'appearance':'appearances')}</div>
-          <div className="my-1 break-words">{c.linked?'Confirmed by you · '+c.name:c.automatic?'Automatically identified · '+c.suggestion+' · '+c.reason:(c.suggestion?'Suggested for '+c.suggestion+' · ':'')+c.reason}</div>
-          <Moments faceAction={editFace&&!c.voice?row=><button className={button+' bg-accent-muted text-text-primary'} disabled={busy}
-            onClick={()=>{stop();check(checked.filter(id=>id!==c.id));editFace({id:c.id,start:row.start,target})}}>
-            {c.linked?'Change character':match?'Assign to '+match+'…':'Identify'}
+          <div className="my-1 break-words">
+            <strong className="block text-base font-bold leading-tight text-text-primary">{proposed||'Unknown'}</strong>
+            <span className="text-text-secondary">{c.linked?'Confirmed by you':c.automatic?'Automatically identified · '+c.reason:
+              (c.suggestion?'Suggested · ':'')+c.reason}</span>
+          </div>
+          <Moments sampleAction={editSample?row=><button className={button+' bg-accent-muted text-text-primary'} disabled={busy}
+            onClick={()=>{stop();check(checked.filter(id=>id!==c.id));editSample({id:c.id,start:row.start,target,...(row.clip?{clip:row.clip}:{})})}}>
+            {c.linked||c.automatic?'Change character':match?'Assign to '+match+'…':'Identify'}
           </button>:undefined} autoShow={guide} busy={busy} exclude={dismiss?row=>{stop();dismiss(c,'',row)}:undefined} photo={c.photo} register={register} rows={c.rows} voice={c.voice} title={title} tc={tc} stop={stop} audition={audition}/>
           <div className="mt-1 flex flex-wrap items-center gap-1">
-            {editFace&&!c.voice?null:editing===c.id?<>
+            {editSample?null:editing===c.id?<>
               <input className="min-w-24 flex-1 rounded border border-border bg-bg-secondary p-1" aria-label="Character name" maxLength={80} list={names} value={draft} onChange={e=>type(e.target.value)}/>
               <button disabled={busy||!draft.trim()} className={button} onClick={()=>{stop();check(checked.filter(id=>id!==c.id));link(c,draft.trim());edit('')}}>Confirm</button>
               <button onClick={()=>edit('')}>Cancel</button>
@@ -91,16 +95,16 @@ export function CastSamples({dismiss,guide,items,link,audition,names,busy,tc,tar
   </>
 }
 
-type Moment={start:number;end:number;box?:FaceBox}
+type Moment={clip?:Appearance['clip'];start:number;end:number;box?:FaceBox}
 
-export function Moments({faceAction,autoShow,busy,exclude,controls,rows,voice,title,tc,stop,audition,photo,register,dialogue}:{
-  faceAction?:(row:Moment)=>React.ReactNode
+export function Moments({sampleAction,autoShow,busy,exclude,controls,rows,voice,title,tc,stop,audition,photo,register,dialogue}:{
+  sampleAction?:(row:Moment)=>React.ReactNode
   autoShow?:boolean;busy?:boolean;exclude?:(row:Moment)=>void
   controls?:React.RefObject<((index:number)=>void)|null>
   rows:Moment[];voice:boolean;title:string;tc:(n:number)=>string;stop:()=>void;audition:Audition
   photo?:Candidate['photo'];register?:(cancel:()=>void)=>void;dialogue?:boolean
 }){
-  const editFace=React.useContext(EditFace)
+  const editSample=React.useContext(EditSample)
   const seek=useReviewStore(s=>s.seekTo)
   const player=React.useContext(SamplePlayer)
   const [cursor,setCursor]=React.useState(()=>{
@@ -174,8 +178,8 @@ export function Moments({faceAction,autoShow,busy,exclude,controls,rows,voice,ti
       value={current} onChange={e=>show(Number(e.target.value))}>
       {rows.map((r,i)=><option key={i} value={i}>{i+1} · {tc(!r.box&&photo&&r.start<=photo.at&&photo.at<=r.end?photo.at:r.start)}</option>)}
     </select>:!voice&&<span>{tc(at)}</span>}
-    {!voice&&(faceAction?faceAction(row):editFace&&typeof faceId==='string'&&<button className={button} disabled={busy}
-      onClick={()=>{stop();editFace({id:faceId,start:row.start})}}>Edit this appearance</button>)}
+    {(sampleAction?sampleAction(row):!voice&&editSample&&typeof faceId==='string'&&<button className={button} disabled={busy}
+      onClick={()=>{stop();editSample({id:faceId,start:row.start})}}>Edit this appearance</button>)}
     {exclude&&<button className={button} disabled={busy} onClick={()=>{cancel();exclude(row)}}>Ignore this {unit}</button>}
     {!playing&&voice&&(dialogue||rows.length>1)&&<button className={button} onClick={()=>listen()}>{dialogue?'▶ Play sample dialogue':'▶ Play '+samples(rows).length+' samples'}</button>}
     </div>
