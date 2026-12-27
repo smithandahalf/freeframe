@@ -30,6 +30,7 @@ import { CutPicker, useLiveCutRedirect } from '@/components/editorial/cut-histor
 import { cutLabel, useEditHistory } from '@/lib/edit-history'
 import { WorkspaceDivider, WorkspacePlayer as MarkPlayer } from '@/components/editorial/workspace-player'
 import { type MarkPlayerHandle } from '@/components/editorial/mark-player'
+import { SamplePlayer } from '@/components/review/sample-media'
 import { TranscriptPanel } from '@/components/review/transcript-panel'
 import { useToolKeys } from '@/hooks/use-tool-keys'
 import type { Asset } from '@/types'
@@ -60,6 +61,7 @@ export default function TranscriptPage({ params }: { params: Promise<{ id: strin
   const player = React.useRef<MarkPlayerHandle>(null)
 
   const fps = usePictureRate(assetId, versionId, null)
+  const samplePlayer = React.useMemo(() => ({ video: () => player.current?.video(), fps }), [fps])
   const tc = React.useCallback((t: number) => formatTimecode(t, fps), [fps])
   const audition = React.useCallback((start: number, end: number, sequence?: {signal:AbortSignal;done:(ok:boolean)=>void}) => {
     const handle = player.current
@@ -178,7 +180,9 @@ export default function TranscriptPage({ params }: { params: Promise<{ id: strin
           <WorkspaceDivider tool="transcript" />
           <div className="flex min-h-[60dvh] flex-col overflow-hidden rounded-xl border border-border bg-bg-secondary lg:min-h-0 lg:w-[480px] lg:flex-none">
             {versionId ? (
-              <TranscriptPanel audition={audition} toolbar={toolbar} key={versionId} assetId={assetId} versionId={versionId} canRequest={canEdit} keyboard />
+              <SamplePlayer.Provider value={samplePlayer}>
+                <TranscriptPanel audition={audition} toolbar={toolbar} key={versionId} assetId={assetId} versionId={versionId} canRequest={canEdit} keyboard />
+              </SamplePlayer.Provider>
             ) : (
               <p className="p-4 text-sm text-text-tertiary">Loading…</p>
             )}

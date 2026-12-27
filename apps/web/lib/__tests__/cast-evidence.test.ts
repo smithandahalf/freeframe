@@ -82,3 +82,43 @@ it('realigns the same cut by media time after a failed or changed transcript wit
   expect([...saved.lines[0].voices]).toEqual(['V0'])
   expect(saved.appearances.some(a=>a.id==='F0')).toBe(true)
 })
+
+import {identifyVoices,voiceProposals} from '../voice-identification'
+
+it('derives voice and face hints from a saved scan without enrolling or overwriting anyone',()=>{
+  const spans=Array.from({length:7},(_,i)=>[2*i,2*i+1])
+  const job={...report.job,spans}
+  const lines=spans.map(([start,end],i)=>({start,end,text:'Distinct phrase '+i,speaker:i<5?'Guide':'',speaker_confidence:.9}))
+  const voices=lines.map(s=>({...s,group:0}))
+  const faces=[10,12].flatMap(start=>[0,.1,.2,.3,.4].map((t,i)=>({group:0,at:start+t,mouth:i%2?.3:.1})))
+  const index=indexReport({schema:1,seconds:14,job,voiceEnabled:true,voices,faces})
+  const scan={index,job,labels:{},audio:true}
+  const groups=['V0','F0'].map(id=>[id,index.appearances.filter(a=>a.id===id)] as [string,typeof index.appearances])
+  const derive=(s:typeof lines)=>identifyVoices(castEvidence(scan,groups,s,[]),scan,s,[])
+  const items=derive(lines)
+  expect(items[0]).toMatchObject({automatic:true,suggestion:'Guide',linked:false})
+  expect(items[1]).toMatchObject({suggestion:'Guide',linked:false})
+  const proposals=voiceProposals(scan,items,lines)
+  expect(proposals[0].review).toBe(false)
+  expect(proposals[5]).toMatchObject({name:'Guide',confidence:'review',review:true})
+  expect(scan.labels).toEqual({})
+  expect(lines[5].speaker).toBe('')
+  expect(derive(lines.map(l=>({...l,text:'Repeat'})))[0].automatic).toBeFalsy()
+  expect(derive(lines.map((l,i)=>i===5?{...l,speaker:'Pilot',speaker_manual:true}:l))[0].automatic).toBeFalsy()
+  const scripted={...scan,script:new Map(lines.slice(0,5).map(l=>[l.text.toLowerCase(),'Guide']))}
+  const blank=lines.map(l=>({...l,speaker:'',speaker_confidence:0}))
+  const base=castEvidence(scripted,groups,blank,[])
+  expect(identifyVoices(base,scripted,blank,[])[0].automatic).toBe(true)
+  expect(identifyVoices(base,scripted,blank,[],['Guide'])[0].automatic).toBeFalsy()
+  expect(identifyVoices(base,{...scripted,labels:{V0:'Pilot'}},blank,[])[0].automatic).toBeFalsy()
+  index.lines[0].voices.add('V1')
+  expect(derive(lines)[0].automatic).toBeFalsy()
+})
+
+it('keeps face positions paired with the first detection in each appearance',()=>{
+  const scan:Report={...report,voices:[],faces:[{at:1,group:0},{at:1.2,group:0,box:[0,0,.1,.1]},{at:4,group:0,box:[.5,.5,.2,.3]}]}
+  const hits=indexReport(validate(scan,job)).appearances
+  expect(hits[0].box).toBeUndefined()
+  expect(hits[1].box).toEqual([.5,.5,.2,.3])
+  expect(()=>validate({...scan,faces:[{at:1,group:0,box:[.8,0,.4,.2]}]},job)).toThrow()
+})

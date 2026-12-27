@@ -3,7 +3,7 @@
 import * as React from 'react'
 import type { Candidate } from '@/lib/cast-evidence'
 import { auditStats, recognitionQueue, type Decision } from '@/lib/recognition'
-import { CastSamples, Moments, Portrait, type Audition } from './cast-samples'
+import { CastSamples, Moments, type Audition } from './cast-samples'
 
 const button='rounded border border-border px-2 py-1.5 hover:bg-bg-hover disabled:opacity-50'
 const titles={reject:'Rejected',mixed:'Multiple people',ignore:'Ignored',later:'Not sure',audit:'Blind check'}
@@ -40,8 +40,7 @@ export function ImproveRecognition({items,history,names,audition,tc,busy,link,ch
       <p>Faces · {auditStats(history,false)}<br/>Voices · {auditStats(history,true)}</p>
       {test?<div className="space-y-2">
         <p>Who is this? Your answer scores the hidden suggestion without linking the group.</p>
-        <Portrait photo={test.photo}/>
-        <Moments rows={test.rows} voice={test.voice} tc={tc} audition={audition} title="Blind check" stop={()=>{}}/>
+        <Moments key={test.id} photo={test.photo} rows={test.rows} voice={test.voice} tc={tc} audition={audition} title="Blind check" stop={()=>{}}/>
         <input className="w-full rounded bg-bg-primary p-2" aria-label="Blind check name" list={list} value={answer}
           maxLength={80} onChange={e=>type(e.target.value)}/>
         <button className={button} disabled={busy||!answer.trim()} onClick={()=>{

@@ -3,6 +3,7 @@
 import type { Assignment } from '@/lib/workspace-speakers'
 import { useSceneIdentity } from '@/hooks/use-scene-identity'
 import { SceneEvidence } from '@/components/editorial/scene-evidence'
+import { SampleTranscript } from './sample-media'
 import * as React from 'react'
 import { ProjectCharacters } from './project-characters'
 import { StudioLibrary } from './studio-library'
@@ -33,7 +34,8 @@ import { useAuthStore } from '@/stores/auth-store'
 import { usePictureRate } from '@/lib/vfx'
 import { formatTimecode } from '@/lib/utils'
 import { segmentAt, type TranscriptSegment } from '@/lib/transcripts'
-import { confirmed, screenplayIndex, hints, indexReport, suggest, unlock, type Job, type Appearance } from '@/lib/character-lab'
+import {identifyVoices,voiceProposals} from '@/lib/voice-identification'
+import { confirmed, screenplayIndex, hints, indexReport, unlock, type Job, type Appearance } from '@/lib/character-lab'
 import { activeLab, replaceLab, setLabScript, useLab } from '@/lib/character-session'
 import { mappedScenes, type MapState } from '@/lib/script-map'
 import type { SheetRow } from '@/components/editorial/continuity-sheet'
@@ -172,7 +174,15 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
     })
     void saveSources(archiveId,archive,anchors).catch(()=>setError('Could not save AAF matches on this device.'))
   },[archiveId,canMatch,archive,allLinks,lab,ranges])
-  const candidates=React.useMemo(()=>history?reviewed(rawCandidates,history):rawCandidates,[rawCandidates,history])
+  const candidates=React.useMemo<Candidate[]>(()=>{
+    const items=history?reviewed(rawCandidates,history):rawCandidates
+    if(!lab||!items.length||archive&&!history||castError||!links)return items
+    const paused=new Set(stored?.filter(l=>l.paused||!l.name).map(refKey))
+    const eligible=items.filter(c=>!c.ref||!paused.has(refKey(c.ref)))
+    const identified=identifyVoices(eligible,lab,segments,history??[],excluded)
+    const byId=new Map(identified.map(c=>[c.id,c]))
+    return items.map(c=>byId.get(c.id)??c)
+  },[lab,segments,history,rawCandidates,excluded,archive,castError,links,stored])
   const manualOnly=React.useMemo(()=>new Set(candidates.filter(c=>c.manual).map(c=>c.id)),[candidates])
   const protectedGroups=React.useMemo(()=>{
     const ids=new Set(allLinks?.map(l=>l.kind+l.id))
@@ -210,9 +220,11 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
   const query=filter.trim().toLowerCase()
   const matches=mode!=='Groups'?[]:groups.filter(([id])=>[groupTitle(id),lab?.labels[id],guesses[id]].some(s=>s?.toLowerCase().includes(query)))
   const turns=groups.find(([id])=>id===group)?.[1]??[]
-  const proposals=React.useMemo(()=>(mode==='Dialogue'||mode==='Review')?segments.map((s,i)=>({i,s,...(lab
-    ? suggest(s,lab.index.lines[i],lab.labels,lab.script)
-    : {name:'',why:'',confidence:'',review:false,evidence:[]})})):[],[mode,segments,lab])
+  const proposals=React.useMemo(()=>{
+    if(mode!=='Dialogue'&&mode!=='Review')return []
+    const proposals=lab?voiceProposals(lab,candidates,segments):[]
+    return segments.map((s,i)=>({s,i,...(proposals[i]??{name:'',why:'',review:false,evidence:[],confidence:''})}))
+  },[mode,segments,lab,candidates])
   const results=proposals.filter(p=>mode!=='Review'||(!confirmed(p.s)&&(p.review||p.name&&p.name!==p.s.speaker))).filter(p=>[p.name,p.why,p.confidence,...p.evidence,p.s.text,p.s.speaker].some(s=>s?.toLowerCase().includes(query)))
   const lines=React.useMemo(()=>{
     if(mode!=='Screenplay')return []
@@ -553,9 +565,9 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
     </details>}
     </div>
     {historyError&&<p role="alert">Could not open saved recognition decisions.</p>}
-    {inGuide&&history&&<ImproveRecognition items={candidates} history={history}
+    {inGuide&&history&&<SampleTranscript.Provider value={segments}><ImproveRecognition items={candidates} history={history}
       names={[...projectNames,...segments.map(s=>s.speaker?.trim()||''),...candidates.map(c=>c.name||c.suggestion),...scenes.flatMap(s=>s.characters??[])]}
-      audition={audition} tc={tc} link={link} busy={busy||writing} change={decide}/>}
+      audition={audition} tc={tc} link={link} busy={busy||writing} change={decide}/></SampleTranscript.Provider>}
   </>
   if(archiveOnly)return <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden p-2 text-xs text-text-secondary">
     <button className={control+' self-start'} onClick={close}>← Transcript</button>
@@ -703,7 +715,7 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
           <button className={control} disabled={busy} onClick={()=>setOmit({revision,keys:new Set(eligible.map(p=>p.i+':'+p.name))})}>None</button></>:
         !!strong.length&&(canSave?<button className={control} disabled={busy||!revision} onClick={()=>void savePage()}>Approve {strong.length} strong matches on this page</button>:<p>Bulk approval requires an updated server. Use Edit for individual lines.</p>)}
       </div>}
-      {mode==='Dialogue'&&lab&&<p>Speaker suggestions use linked faces and voices{lab.script?' and your imported script':''}. Review each line before saving.</p>}
+      {mode==='Dialogue'&&lab&&<p>Speaker suggestions use linked faces, linked voices and automatic voice matches{lab.script?' and your imported script':''}. Review each line before saving.</p>}
       <datalist id={inputId}>{[...new Set([...segments.map(s=>s.speaker),...Object.values(lab?.labels??{})])].filter(Boolean).map(n=><option key={n??''} value={n??''}/>)}</datalist>
       <div key={mode+group+offset} className="min-h-0 flex-1 overflow-y-auto">
         {mode==='Groups'&&lab&&!group&&matches.slice(offset,offset+40).map(([id,samples])=>
@@ -724,7 +736,7 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
               setOmit({revision,keys})
             }}/>}
             <button className="flex-1 text-left" onClick={()=>seek(s.start,true)} onDoubleClick={()=>seek(s.start,false,true)}>
-              <span className="text-text-tertiary">{tc(s.start)} · {s.speaker||'Unknown'}{reviewing&&name&&' → '+name}{lab && ' · '+confidence+' · '+why}</span>
+              <span className="text-text-tertiary">{tc(s.start)} · {s.speaker||'Unknown'}{name&&name!==s.speaker&&' → '+name}{lab && ' · '+confidence+' · '+why}</span>
               {review&&confidence!=='review'&&<span className="ml-1 font-medium">Review</span>}
               {evidence.length>0&&<span className="block">{evidence.join(' · ')}</span>}
               <span className="block text-sm text-text-primary">{s.text}</span>

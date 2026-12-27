@@ -107,4 +107,4 @@ export function castEvidence(lab:Lab,groups:[string,Appearance[]][],segments:Tra
         manual?'Check manually · this cut only':'Unidentified'}
   })
 }
-export type Candidate=ReturnType<typeof castEvidence>[number]
+export type Candidate=ReturnType<typeof castEvidence>[number] & {automatic?:boolean}

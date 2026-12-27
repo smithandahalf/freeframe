@@ -22,8 +22,8 @@ it('starts with people, plays three samples in order, and waits for confirmation
   fireEvent.click(screen.getByText('Guide'))
   fireEvent.click(screen.getByText('▶ Play 3 samples'))
   expect(audition.mock.calls.map(a=>a[0])).toEqual([0,3,6])
-  fireEvent.click(screen.getByLabelText('Next clip'))
-  expect(audition).toHaveBeenLastCalledWith(3,5)
+  fireEvent.click(screen.getByLabelText('Previous clip'))
+  expect(audition).toHaveBeenLastCalledWith(3,5,expect.any(Object))
   expect(link).not.toHaveBeenCalled()
   fireEvent.click(screen.getByText('Link voice to Guide'))
   expect(link).toHaveBeenCalledWith(candidates[0],'Guide')
@@ -97,4 +97,27 @@ it('visits every detection and links only the checked face groups in one update'
   fireEvent.click(screen.getByText('Link 2 face groups to Captain'))
   expect(link).toHaveBeenLastCalledWith([expect.objectContaining({id:'F0'}),expect.objectContaining({id:'F2'})],'Captain')
   expect(save).not.toHaveBeenCalled()
+})
+
+import {act} from '@testing-library/react'
+import {Moments} from '../cast-samples'
+import {SampleTranscript} from '../sample-media'
+
+it('follows the sampled clips, shows matching words and ignores a cancelled sequence',()=>{
+  const rows=[0,10,20,30,40].map(start=>({start,end:start+7,text:'Words at '+start}))
+  const audition=vi.fn<Audition>()
+  render(<SampleTranscript.Provider value={rows}><Moments rows={rows} title="Voice" voice tc={String} stop={()=>{}} audition={audition}/></SampleTranscript.Provider>)
+  fireEvent.click(screen.getByText('▶ Play 3 samples'))
+  expect(screen.getByText('Playing sample 1 of 3 · Clip 1 of 5')).toBeVisible()
+  act(()=>audition.mock.calls[0][2]?.done(true))
+  expect(screen.getByText('Playing sample 2 of 3 · Clip 3 of 5')).toBeVisible()
+  expect(screen.getByText('20 – 25')).toBeVisible()
+  expect(screen.getByText('Words at 20')).toBeVisible()
+  fireEvent.click(screen.getByLabelText('Next clip'))
+  act(()=>audition.mock.calls[1][2]?.done(true))
+  expect(screen.getByText('Playing · Clip 4 of 5')).toBeVisible()
+  expect(screen.getByText('Words at 30')).toBeVisible()
+  expect(audition).toHaveBeenCalledTimes(3)
+  fireEvent.click(screen.getByText('Stop'))
+  expect(audition.mock.calls[2][2]?.signal.aborted).toBe(true)
 })

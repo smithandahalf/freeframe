@@ -1,6 +1,8 @@
 'use client'
 
 import * as React from 'react'
+import { ClipText, SelectedFrame } from './sample-media'
+import type { FaceBox } from '@/lib/character-lab'
 import { samples, type Candidate } from '@/lib/cast-evidence'
 import { useReviewStore } from '@/stores/review-store'
 
@@ -17,30 +19,15 @@ export function CastSamples({items,link,audition,names,busy,tc,target,dialogue}:
   dialogue?:{start:number;end:number}[];target?:string;items:Candidate[];link:(c:Candidate|Candidate[],name:string)=>void;audition:Audition;names:string;busy:boolean;tc:(n:number)=>string
 }){
   const [limit,more]=React.useState(target?8:3)
-  const [playing,play]=React.useState('')
   const [editing,edit]=React.useState('')
   const [draft,type]=React.useState('')
   const [checked,check]=React.useState<string[]>([])
   const [batchName,setBatchName]=React.useState('')
   const destination=target||batchName.trim()
   const selected=items.filter(c=>!c.linked&&!c.voice&&checked.includes(c.id))
-  const controller=React.useRef<AbortController|null>(null)
-  React.useEffect(()=>()=>controller.current?.abort(),[])
-  function stop(){controller.current?.abort();play('')}
-  function listen(id:string,rows:{start:number;end:number}[]){
-    stop()
-    if(playing===id)return
-    const {signal}=controller.current=new AbortController()
-    const queue=samples(rows)
-    function next(ok:boolean){
-      if(signal.aborted)return
-      const row=queue.shift()
-      if(!ok||!row){play('');return}
-      audition(row.start,Math.min(row.end,row.start+5),{signal,done:next})
-    }
-    play(id)
-    next(true)
-  }
+  const halt=React.useRef<(()=>void)|null>(null)
+  function stop(){halt.current?.();halt.current=null}
+  function register(cancel:()=>void){halt.current=cancel}
   return <>
     {!!selected.length&&<div className="sticky top-0 z-10 mb-2 flex flex-wrap items-center gap-2 rounded bg-bg-secondary p-2">
       {!target&&<input className="min-w-24 flex-1 rounded border border-border bg-bg-primary p-1" aria-label="Character for selected faces"
@@ -53,9 +40,7 @@ export function CastSamples({items,link,audition,names,busy,tc,target,dialogue}:
       }}>Link {selected.length} face {selected.length===1?'group':'groups'}{destination?' to '+destination:''}</button>
       <button className={button} onClick={()=>{check([]);setBatchName('')}}>Clear</button>
     </div>}
-    {!items.length&&!!dialogue?.length&&<button className={button} onClick={()=>listen('dialogue',dialogue)}>
-      {playing==='dialogue'?'Stop':'▶ Play sample dialogue'}
-    </button>}
+    {!items.length&&!!dialogue?.length&&<Moments rows={dialogue} voice title="Dialogue" tc={tc} stop={stop} register={register} audition={audition} dialogue/>}
     {items.slice(0,limit).map(c=>{
       const proposed=c.name||c.suggestion
       const title=(c.voice?'Voice ':'Face ')+(Number(c.id.slice(1))+1)
@@ -63,13 +48,11 @@ export function CastSamples({items,link,audition,names,busy,tc,target,dialogue}:
       return <div key={c.id} className="mb-2 flex items-center gap-3 rounded-lg border border-border bg-bg-primary p-2">
         {!c.linked&&!c.voice&&items.length>1&&<input type="checkbox" aria-label={'Select '+title} disabled={busy}
           checked={checked.includes(c.id)} onChange={e=>check(e.target.checked?[...checked,c.id]:checked.filter(id=>id!==c.id))}/>}
-        <Portrait photo={c.photo}/>
         <div className="min-w-0 flex-1">
           <div className="font-medium text-text-primary">{title} · {c.rows.length} {c.voice?(c.rows.length===1?'clip':'clips'):(c.rows.length===1?'appearance':'appearances')}</div>
-          <div className="my-1 break-words">{c.linked?'Linked to '+c.name:(c.suggestion?'Suggested for '+c.suggestion+' · ':'')+c.reason}</div>
-          <Moments rows={c.rows} voice={c.voice} title={title} tc={tc} stop={stop} audition={audition}/>
+          <div className="my-1 break-words">{c.linked?'Confirmed by you · '+c.name:c.automatic?'Automatically identified · '+c.suggestion+' · '+c.reason:(c.suggestion?'Suggested for '+c.suggestion+' · ':'')+c.reason}</div>
+          <Moments photo={c.photo} register={register} rows={c.rows} voice={c.voice} title={title} tc={tc} stop={stop} audition={audition}/>
           <div className="mt-1 flex flex-wrap items-center gap-1">
-            {c.voice&&c.rows.length>1&&<button className={button} onClick={()=>listen(c.id,c.rows)}>{playing===c.id?'Stop':'▶ Play '+samples(c.rows).length+' samples'}</button>}
             {editing===c.id?<>
               <input className="min-w-24 flex-1 rounded border border-border bg-bg-secondary p-1" aria-label="Character name" maxLength={80} list={names} value={draft} onChange={e=>type(e.target.value)}/>
               <button disabled={busy||!draft.trim()} className={button} onClick={()=>{stop();check(checked.filter(id=>id!==c.id));link(c,draft.trim());edit('')}}>Confirm</button>
@@ -90,28 +73,72 @@ export function CastSamples({items,link,audition,names,busy,tc,target,dialogue}:
   </>
 }
 
-export function Moments({rows,voice,title,tc,stop,audition}:{
-  rows:{start:number;end:number}[];voice:boolean;title:string;tc:(n:number)=>string;stop:()=>void;audition:Audition
+type Moment={start:number;end:number;box?:FaceBox}
+
+export function Moments({rows,voice,title,tc,stop,audition,photo,register,dialogue}:{
+  rows:Moment[];voice:boolean;title:string;tc:(n:number)=>string;stop:()=>void;audition:Audition
+  photo?:Candidate['photo'];register?:(cancel:()=>void)=>void;dialogue?:boolean
 }){
   const seek=useReviewStore(s=>s.seekTo)
   const [cursor,setCursor]=React.useState(0)
+  const [request,refresh]=React.useState(0)
+  const [playing,setPlaying]=React.useState<{step:number;total:number;end:number}|null>(null)
+  const controller=React.useRef<AbortController|null>(null)
+  React.useEffect(()=>()=>controller.current?.abort(),[])
   const current=Math.max(0,Math.min(cursor,rows.length-1))
+  const row=rows[current]
   const unit=voice?'clip':'appearance'
+  function cancel(){
+    if(!controller.current?.signal.aborted){
+      controller.current?.abort()
+      setPlaying(null)
+    }
+  }
+  function listen(index?:number){
+    stop()
+    cancel()
+    const {signal}=controller.current=new AbortController()
+    register?.(cancel)
+    const queue=index===undefined?samples(rows):[rows[index]]
+    function next(step:number,ok:boolean){
+      if(signal.aborted)return
+      const clip=queue[step]
+      if(!ok||!clip){setPlaying(null);return}
+      const end=index===undefined?Math.min(clip.end,clip.start+5):clip.end
+      setCursor(rows.indexOf(clip))
+      setPlaying({step:step+1,total:queue.length,end})
+      audition(clip.start,end,{signal,done:complete=>next(step+1,complete)})
+    }
+    next(0,true)
+  }
   function show(index:number){
+    if(voice)return listen(index)
     stop()
     setCursor(index)
-    const row=rows[index]
-    if(voice)audition(row.start,row.end)
-    else seek(row.start,true)
+    refresh(n=>n+1)
+    seek(rows[index].start,true)
   }
-  return <div className="flex flex-wrap items-center gap-1" role="group" aria-label={title+' '+unit+'s'}>
-    <button className={button} onClick={()=>show(current)}>{voice?'Play clip':'Show in cut'}</button>
+  if(!row)return null
+  return <div className="space-y-1" role="group" aria-label={title+' '+unit+'s'}>
+    {!voice&&<div className="flex flex-wrap gap-2">
+      {photo&&(!request||!row.box)&&<figure><Portrait photo={photo}/><figcaption>Group reference · {tc(photo.at)}</figcaption></figure>}
+      {!!request&&<SelectedFrame key={title+':'+request+':'+row.start} at={row.start} box={row.box}/>}
+    </div>}
+    {voice&&<div aria-live="polite" className={'rounded p-1 '+(playing?'bg-accent-muted':'')}>
+      <div className="tabular-nums">{playing?(playing.total>1?'Playing sample '+playing.step+' of '+playing.total:'Playing')+' · ':''}Clip {current+1} of {rows.length}</div>
+      <div className="font-mono">{tc(row.start)} – {tc(playing?.end??row.end)}</div>
+      <ClipText start={row.start} end={playing?.end??row.end}/>
+    </div>}
+    <div className="flex flex-wrap items-center gap-1">
+    {playing?<button className={button} onClick={cancel}>Stop</button>:<button className={button} onClick={()=>show(current)}>{voice?'Play clip':'Show in cut'}</button>}
     {rows.length>1&&<button className={button} aria-label={'Previous '+unit} disabled={!current} onClick={()=>show(current-1)}>‹</button>}
-    <span aria-live="polite" className="tabular-nums">{current+1} of {rows.length}</span>
+    {!voice&&<span aria-live="polite" className="tabular-nums">{current+1} of {rows.length}</span>}
     {rows.length>1&&<button className={button} aria-label={'Next '+unit} disabled={current===rows.length-1} onClick={()=>show(current+1)}>›</button>}
     {rows.length>1?<select className="min-w-0 max-w-full rounded bg-bg-secondary py-1 font-mono" aria-label={'Jump to '+unit}
       value={current} onChange={e=>show(Number(e.target.value))}>
       {rows.map((row,i)=><option key={i} value={i}>{i+1} · {tc(row.start)}</option>)}
-    </select>:<span>{tc(rows[0].start)}</span>}
+    </select>:!voice&&<span>{tc(row.start)}</span>}
+    {!playing&&voice&&(dialogue||rows.length>1)&&<button className={button} onClick={()=>listen()}>{dialogue?'▶ Play sample dialogue':'▶ Play '+samples(rows).length+' samples'}</button>}
+    </div>
   </div>
 }

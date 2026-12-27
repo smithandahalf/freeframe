@@ -1,5 +1,6 @@
 'use client'
 
+import { SampleTranscript } from './sample-media'
 import * as React from 'react'
 import { directory, type Profile } from '@/lib/character-directory'
 import { speakerColor, type TranscriptSegment } from '@/lib/transcripts'
@@ -142,7 +143,7 @@ export function CharacterDirectory({startFaces=false,tc,segments,scenes,lab,acti
     {unknown?(selected?'← '+label(selected):'← All characters'):'Unidentified ('+pending.length+')'}
   </button>
   const common={link,audition,names,busy,tc}
-  return <>
+  return <SampleTranscript.Provider value={segments}>
     {lab&&!selected&&<p>{unknown?'Play a sample or check the picture, then choose Identify.':startFaces?'Choose a character to check saved samples.':'Choose a character to link voices and faces. Approve speaker changes separately in Review.'}</p>}
     <div className="flex flex-wrap items-center gap-1">
       {selected&&!unknown ? <>
@@ -155,7 +156,8 @@ export function CharacterDirectory({startFaces=false,tc,segments,scenes,lab,acti
             return <button key={k} className={button+' flex-1 border border-border aria-pressed:bg-accent-muted aria-pressed:text-text-primary'}
               aria-pressed={matching===k} onClick={()=>{reset();match(k)}}>
               {k==='voice'?'Voices':'Faces'} · {items.filter(c=>c.linked).length} linked
-              {items.some(c=>!c.linked)&&<span className="block text-accent">{items.filter(c=>!c.linked).length} suggested</span>}
+              {items.some(c=>c.automatic)&&<span className="block text-accent">{items.filter(c=>c.automatic).length} automatic</span>}
+              {items.some(c=>!c.linked&&!c.automatic)&&<span className="block text-accent">{items.filter(c=>!c.linked&&!c.automatic).length} suggested</span>}
             </button>
           })}
         </div>}
@@ -275,5 +277,5 @@ export function CharacterDirectory({startFaces=false,tc,segments,scenes,lab,acti
           selected&&tab==='scenes'&&!scenes.length?'No matching Continuity scenes loaded.':'No entries for this view.'}
       </div>}
     </div>
-  </>
+  </SampleTranscript.Provider>
 }

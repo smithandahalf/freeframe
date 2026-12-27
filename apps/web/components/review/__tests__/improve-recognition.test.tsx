@@ -28,7 +28,7 @@ it('guides one decision at a time, supports undo and requires explicit confirmat
     change={change} link={link} audition={audition} tc={String} names={['Pilot']} busy={false}/>
   const view=render(panel([]))
   fireEvent.click(screen.getByText('Play clip'))
-  expect(audition).toHaveBeenCalledWith(1,3)
+  expect(audition).toHaveBeenCalledWith(1,3,expect.any(Object))
   fireEvent.click(screen.getByText('Not sure'))
   expect(link).not.toHaveBeenCalled()
   view.rerender(panel(change.mock.calls[0][0]))

@@ -67,7 +67,10 @@ export function playSection(
     return
   }
   const v = video
-  const frames = canFollowFrames(v)
+  // Voice auditions follow the audio clock. A paused HLS seek can land on
+  // the requested audio time while presenting the previous picture. Waiting
+  // for another picture before playing would stall the entire sample queue.
+  const frames = !sequence && canFollowFrames(v)
   let ended = false
   let handle: number | null = null
   // The fallbacks' clock: half a frame. Timers, not animation frames: a page
@@ -315,6 +318,7 @@ export function playSection(
     seeked = true
     // Frames presented before this were the old picture (Safari).
     if (!exact || webkit) last = null
+    if (sequence && frameOf(v.currentTime) !== 0) return end()
     if (!frames) return go()
     quiet = 0
     clearTimeout(timer)

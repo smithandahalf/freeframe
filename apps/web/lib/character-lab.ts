@@ -1,7 +1,8 @@
 import type { TranscriptSegment } from './transcripts'
 
 export type Job = {project:string; asset:string; version:string; spans:number[][]}
-type Face = {group:number; at:number; mouth?:number}
+export type FaceBox = [number,number,number,number]
+type Face = {box?:FaceBox; group:number; at:number; mouth?:number}
 type Voice = {group:number; start:number; end:number}
 type Detection = {kind:'face'|'voice';group:number}
 type Extras = {
@@ -12,17 +13,19 @@ type Extras = {
 }
 export type Report = Extras & {schema:1; job:Job; seconds:number; voiceEnabled:boolean; faces:Face[]; voices:Voice[]}
 export type Labels = Record<string,string>
-export type Appearance = {id:string; start:number; end:number; speaking:boolean}
+export type Appearance = {box?:FaceBox; id:string; start:number; end:number; speaking:boolean}
 
 export function validate(r:Report, job:Job) {
   if (r?.schema !== 1 || r.job?.asset !== job.asset || r.job?.project !== job.project ||
     r.job?.version !== job.version || JSON.stringify(r.job?.spans) !== JSON.stringify(job.spans))
     throw Error('This report belongs to another cut or the transcript has changed.')
+  const validBox=(b:FaceBox)=>Array.isArray(b)&&b.length===4&&b.every(n=>Number.isFinite(n)&&n>=0)&&
+    b[2]>0&&b[3]>0&&b[0]+b[2]<=1.00001&&b[1]+b[3]<=1.00001
   const time = (t:number)=>Number.isFinite(t) && t >= 0 && t <= r.seconds + .5
   const group = (g:number)=>Number.isSafeInteger(g) && g>=0
   if (!Number.isFinite(r.seconds) || r.seconds<=0 || typeof r.voiceEnabled !== 'boolean' ||
     !Array.isArray(r.faces) || !Array.isArray(r.voices) || r.faces.length>350000 || r.voices.length>100000 ||
-    !r.faces.every(f=>time(f.at)&&group(f.group)&&(f.mouth==null||Number.isFinite(f.mouth))) ||
+    !r.faces.every(f=>time(f.at)&&(f.box===undefined||validBox(f.box))&&group(f.group)&&(f.mouth==null||Number.isFinite(f.mouth))) ||
     !r.voices.every(v=>group(v.group)&&time(v.start)&&time(v.end)&&v.end>v.start)) throw Error('Invalid character report.')
   const token=(id:string)=>typeof id==='string' && /^[0-9a-f]{32}$/.test(id)
   const detection=(d:Detection)=>group(d.group)&&(d.kind==='face'||d.kind==='voice')
@@ -61,7 +64,7 @@ export function indexReport(r:Report) {
     const last=tails.get(f.group)
     if(last && f.at-last.end<.55) last.end=f.at
     else {
-      const a={id:'F'+f.group,start:f.at,end:f.at,speaking:false}
+      const a={...(f.box?{box:f.box}:{}),id:'F'+f.group,start:f.at,end:f.at,speaking:false}
       tails.set(f.group,a)
       appearances.push(a)
     }
