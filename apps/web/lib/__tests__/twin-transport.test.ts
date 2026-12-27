@@ -76,9 +76,11 @@ class Film {
     }
     return this.t
   }
+  /** A time asked for comes back a hair less, as the browsers' does. */
+  short = 0
   set currentTime(t: number) {
     this.run()
-    this.t = t
+    this.t = t - this.short
     this.ended = false
     this.moving = true
     this.seeks++
@@ -824,6 +826,23 @@ describe("Safari's engine: what a leader is timed by belongs to that leader, the
       })
     }
   }
+
+  it('a loop from the very edge of a frame: both on that frame, and neither moved twice', () => {
+    const w = world([same(0, 1440, 0)])
+    w.film.old.short = w.film.new.short = 2e-6
+    const edge = 20 / FPS
+    w.loop.from = edge
+    w.t.put({ new: at(20) }, 'new')
+    w.watch(1500)
+    w.t.play()
+    w.watch(2500)
+    const before = [w.film.old.seeks, w.film.new.seeks]
+    w.t.again('new', edge)
+    vi.advanceTimersByTime(140)
+    expect([w.frame('old'), w.frame('new')]).toEqual([20, 20])
+    w.watch(600)
+    expect([w.film.old.seeks - before[0], w.film.new.seeks - before[1]]).toEqual([1, 1])
+  })
 
   it('paused as it goes round a loop: both change at once', () => {
     const w = world([same(0, 1440, 0)])
