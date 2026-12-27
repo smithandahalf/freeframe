@@ -54,6 +54,10 @@ def test_legacy_labels_and_decisions_are_scoped_to_exact_analysis(library):
                decisions=[dict(id='V1',name='Captain',action='reject',at=1)])
     def post(row):
         return client.post('/characters',json={**base,'snapshot':row,'version':version})
+    sample = dict(id='F0', name='', action='omit', at=2, sample=[3.25, 4.5])
+    assert post(dict(cut, decisions=[dict(sample, sample=[4, 3])])).status_code == 422
+    assert post(dict(cut, decisions=[dict(sample, sample=None)])).status_code == 422
+    cut['decisions'].append(sample)
     saved = post(cut).json()
     assert saved['cuts'][0]['decisions']==cut['decisions']
     assert not saved['links']

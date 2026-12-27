@@ -40,3 +40,17 @@ it('guides one decision at a time, supports undo and requires explicit confirmat
   fireEvent.click(screen.getByText('Confirm Pilot'))
   expect(link).toHaveBeenCalledExactlyOnceWith(voice,'Pilot')
 })
+
+it('omits just the selected occurrence and separates whole-group choices',()=>{
+  const change=vi.fn()
+  const rows=[1,4,7].map(start=>({id:'F0',start,end:start+.5,speaking:false}))
+  render(<ImproveRecognition items={[{...face,rows}]} history={[]} change={change}
+    link={vi.fn()} audition={vi.fn()} tc={String} names={[]} busy={false}/>)
+  fireEvent.click(screen.getByLabelText('Next appearance'))
+  fireEvent.click(screen.getByText('Ignore this appearance'))
+  expect(change).toHaveBeenCalledWith([expect.objectContaining({id:'F0',action:'omit',sample:[4,4.5]})])
+  expect(recognitionQueue([face],change.mock.calls[0][0])).toEqual([face])
+  fireEvent.click(screen.getByText('Ignore entire group (3)'))
+  fireEvent.click(screen.getByText('Unnamed extra'))
+  expect(change).toHaveBeenLastCalledWith([expect.objectContaining({id:'F0',action:'ignore',answer:'Unnamed extra'})])
+})

@@ -1,5 +1,6 @@
 'use client'
 import * as React from 'react'
+import {decisionLabel} from '@/lib/recognition'
 import {useSWRConfig} from 'swr'
 import {projectCast} from '@/lib/character-archive'
 import {type Collision,type ProjectCut,finishLater,syncCharacters,syncCuts} from '@/lib/project-characters'
@@ -109,7 +110,7 @@ export function ProjectCharacters({owner,project,version,paired,seek,tc,busy}:Pr
           <SavedTimes rows={c.moments[id]??[]} tc={tc} seek={seek}/>
         </details>)}
         {!!c.decisions.length&&<details><summary className="cursor-pointer">{c.decisions.length} review decisions saved</summary>
-          {c.decisions.map((d,n)=><p key={n}>{d.id[0]==='F'?'Face':'Voice'} {Number(d.id.slice(1))+1} · {d.action} {d.name} {d.answer}</p>)}
+          {c.decisions.map((d,n)=><p key={n}>{d.id[0]==='F'?'Face':'Voice'} {Number(d.id.slice(1))+1} · {d.action==='omit'||d.action==='ignore'?'Ignored · '+decisionLabel(d,tc):[d.action,d.name,d.answer].join(' ')}</p>)}
         </details>}
       </div>)}
     </details>}
