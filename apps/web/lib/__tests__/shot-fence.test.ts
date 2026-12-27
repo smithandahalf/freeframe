@@ -1,0 +1,110 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type Hls from 'hls.js'
+import type { Events } from 'hls.js'
+import { attachShotFence, shotFence } from '../shot-fence'
+
+/** A stream with 20 s of film in the browser's buffer. */
+function setup() {
+  const film = { length: 20, at: 5, state: 'open' as string, end: 20 }
+  const heard: Record<string, ((e: unknown, d: unknown) => void)[]> = {}
+  const buffer = {
+    updating: false,
+    buffered: { get length() { return 1 }, start: () => 0, end: () => film.end },
+    remove: () => { film.state = 'open' },
+  }
+  const source = Object.assign(new EventTarget(), {
+    sourceBuffers: [buffer],
+    endOfStream: () => { film.state = 'ended'; film.length = film.end },
+  }) as unknown as MediaSource
+  Object.defineProperties(source, {
+    readyState: { get: () => film.state },
+    duration: { get: () => film.length, set: (d: number) => { film.length = d } },
+  })
+  const hls = {
+    on: (e: string, fn: (e: unknown, d: unknown) => void) => { (heard[e] ??= []).push(fn) },
+    off: (e: string, fn: unknown) => { heard[e] = (heard[e] ?? []).filter((x) => x !== fn) },
+    trigger: vi.fn((_e: string, d: { startOffset: number }) => { film.end = Math.min(film.end, d.startOffset) }),
+    stopLoad: vi.fn(),
+    startLoad: vi.fn(() => { film.end = 20 }),
+  }
+  const video = document.createElement('video')
+  const events = { MEDIA_ATTACHED: 'attached', FRAG_BUFFERED: 'buffered', BUFFER_FLUSHING: 'flushing' } as unknown as typeof Events
+  const detach = attachShotFence(video, hls as unknown as Hls, events)
+  heard.attached.forEach((fn) => fn('attached', { mediaSource: source }))
+  return { film, hls, source, video, detach, fence: shotFence(video)! }
+}
+
+describe('nothing after the shot (Chrome)', () => {
+  const real = ['currentTime', 'duration', 'ended'].map((n) => [n, Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, n)!] as const)
+  let film: { length: number; at: number; state: string }
+  beforeEach(() => {
+    // (jsdom's own reads as Safari's engine, which has its own way.)
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Macintosh) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36')
+    Object.defineProperty(HTMLMediaElement.prototype, 'currentTime', { configurable: true, get: () => film.at, set: (t: number) => { film.at = Math.min(t, film.length) } })
+    Object.defineProperty(HTMLMediaElement.prototype, 'duration', { configurable: true, get: () => film.length })
+    Object.defineProperty(HTMLMediaElement.prototype, 'ended', { configurable: true, get: () => film.at >= film.length })
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+    for (const [n, d] of real) Object.defineProperty(HTMLMediaElement.prototype, n, d)
+  })
+  const make = () => {
+    const s = setup()
+    film = s.film
+    return s
+  }
+  const settle = () => new Promise((r) => setTimeout(r, 30))
+
+  it('takes out what comes after, and the page still sees the film', async () => {
+    const { film: f, hls, video, fence } = make()
+    expect(await fence.close(8, 7.98, () => {})).toBe(true)
+    expect(hls.stopLoad).toHaveBeenCalled()
+    expect(f.end <= 8).toBe(true)
+    expect(f.state).toBe('ended')
+    expect(video.duration).toBe(20)
+    // Played out: it stands inside the last frame, not on the next one's start.
+    f.at = f.length
+    expect(fence.over()).toBe(true)
+    expect(video.currentTime).toBe(7.98)
+  })
+
+  it('opened again: the film, its duration and loading are as they were', async () => {
+    const { film: f, hls, video, fence } = make()
+    await fence.close(8, 7.98, () => {})
+    fence.open()
+    await settle()
+    expect(f.state).toBe('open')
+    expect(f.length).toBe(20)
+    expect(hls.startLoad).toHaveBeenCalled()
+    expect(Object.getOwnPropertyNames(video).filter((n) => ['duration', 'currentTime', 'seeking'].includes(n))).toEqual([])
+  })
+
+  it('a seek past the shot gets there, and reads so at once', async () => {
+    const { film: f, video, fence } = make()
+    await fence.close(8, 7.98, () => {})
+    video.currentTime = 15
+    expect(video.currentTime).toBe(15)
+    expect(video.seeking).toBe(true)
+    await settle()
+    expect(f.at).toBe(15)
+  })
+
+  it('nothing is done for the last shot of the film', async () => {
+    const { hls, fence } = make()
+    expect(await fence.close(20, 19.98, () => {})).toBe(false)
+    expect(hls.stopLoad).not.toHaveBeenCalled()
+  })
+
+  it('opened by something else: told, and as it was', async () => {
+    const { film: f, source, fence } = make()
+    const lost = vi.fn()
+    await fence.close(8, 7.98, lost)
+    // Late word of its own opening isn't that.
+    source.dispatchEvent(new Event('sourceopen'))
+    expect(lost).not.toHaveBeenCalled()
+    f.state = 'open'
+    source.dispatchEvent(new Event('sourceopen'))
+    expect(lost).toHaveBeenCalledTimes(1)
+  })
+})

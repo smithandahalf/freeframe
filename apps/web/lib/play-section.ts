@@ -2,6 +2,7 @@ import { isWebKitOnly } from '@/lib/hls-bandwidth'
 import { RIDE, endsEarly, noteEnd, rideIn, stopAhead, watchPace } from '@/lib/quick-look-seek'
 import { canFollowFrames, cancelFrame, requestFrame, type FrameCb } from '@/lib/video-frames'
 import { frameClock, isPlaylistSrc } from '@/lib/frame-time'
+import { shotFence } from '@/lib/shot-fence'
 
 /**
  * Play one stretch of the cut and stop on its last frame (fork): a
@@ -34,10 +35,17 @@ import { frameClock, isPlaylistSrc } from '@/lib/frame-time'
  * the end. So there, where there's time for it, it plays into the last frame
  * and pauses on it by the clock (rideIn in lib/quick-look-seek).
  *
+ * With hls.js in Chrome none of that is needed as a rule: while the shot plays
+ * there's nothing after it for the browser to show, and it stops on the last
+ * frame by itself (lib/shot-fence). What's above is for until that's in place,
+ * and where it can't be.
+ *
  * One section at a time: a new one, a seek away, or a pause by hand ends
  * the watch.
  */
 
+/** The browser has read, and perhaps decoded, less than this ahead, s. */
+const AHEAD = 1.5
 
 let stop: (() => void) | null = null
 
@@ -77,7 +85,14 @@ export function playSection(
   const webkit = isWebKitOnly()
   let stopTimer: ReturnType<typeof setTimeout> | undefined
   let pace: ReturnType<typeof watchPace> | null = null
+  // What's after the shot, kept from the browser (Chrome): `sealed` once it is.
+  const fence = exact && !webkit ? shotFence(v) : null
+  let sealed = false
+  let sealTimer: ReturnType<typeof setTimeout> | undefined
   const end = () => {
+    if (ended) return
+    clearTimeout(sealTimer)
+    fence?.open()
     pace?.stop()
     pace = null
     ended = true
@@ -145,6 +160,10 @@ export function playSection(
     const shown = presentedFrame(clock(meta.mediaTime))
     // Seeked away by hand: leave it be.
     if (shown < 0 || shown > lastFrame + Math.ceil(0.75 / f)) return end()
+    if (sealed) {
+      handle = requestFrame(v, onFrame)
+      return
+    }
     if (prev !== null && shown > prev) {
       recent.push(shown - prev)
       if (recent.length > span) recent.shift()
@@ -172,7 +191,7 @@ export function playSection(
   // coming (seen in WebKit on some pages: the section then never ended).
   // It only acts when no frame has been reported for a few frames' time.
   const tick = () => {
-    if (ended) return
+    if (ended || sealed) return
     if (frames && performance.now() - lastFrameAt < 3000 * f) {
       timer = setTimeout(tick, half)
       return
@@ -193,27 +212,95 @@ export function playSection(
   // No frame skipped lately, and the page keeping up.
   const never = !webkit || !exact || endsEarly()
   const rides = () => !never && (v.playbackRate || 1) === 1 && recent.every((n) => n === 1) && !!pace && rideIn(f, pace.gap(), pace.seen())
-  // Chrome tells of a skip only with the frame after it, and on a page that
-  // has just been held up that one, or this timer, can come after the next
-  // shot's first is already on its way. So for as long as such a wait is
-  // among the page's last dozen refreshes, it stops sooner by as much, up to
-  // a fifth of a second, and shows the last frame by the seek.
-  // (Of two refreshes at least: before that there's no pace to speak of.)
-  const heldUp = () => (webkit || !pace || pace.seen() < 2 ? 0 : Math.min(0.2, Math.max(0, pace.gap() / 1000 - 0.04)))
   const stopByClock = () => {
     clearTimeout(stopTimer)
-    if (ended || !exact) return
-    const soon = lastStart + f - ahead - heldUp() - v.currentTime
+    if (ended || sealed || !exact) return
+    const soon = lastStart + f - ahead - v.currentTime
     const left = soon <= 0 && rides() ? lastStart + RIDE * f - v.currentTime : soon
     if (!v.seeking && !v.paused && left <= 0) {
       // Well past it: moved there by hand, which the frames see to.
       if (left > -0.5) finish(false)
       return
     }
-    stopTimer = setTimeout(stopByClock, Math.min(webkit ? 250 : 30, Math.max(1, (left * 1000) / (v.playbackRate || 1))))
+    stopTimer = setTimeout(stopByClock, Math.min(250, Math.max(1, (left * 1000) / (v.playbackRate || 1))))
   }
 
+  // It has played the shot out, by itself. The time is put inside the last
+  // frame, which is on screen already (or is by this), and then the stream
+  // goes on.
+  const playedOut = () => {
+    if (!fence) return
+    clearTimeout(sealTimer)
+    sealed = false
+    v.removeEventListener('pause', onPause)
+    v.addEventListener('seeked', () => {
+      if (!ended) end()
+    }, { once: true })
+    fence.seek(rest)
+  }
+  const has = (t: number) => Array.from({ length: v.buffered.length }, (_, i) => i).some((i) => v.buffered.start(i) <= t && t < v.buffered.end(i))
+  /** All of the rest of the shot is there. */
+  const whole = () => {
+    for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) <= v.currentTime + 1e-3 && v.buffered.end(i) >= rest) return has(rest)
+    return false
+  }
+  const lost = () => {
+    if (ended) return
+    sealed = false
+    stopByClock()
+    timer = setTimeout(tick, half)
+    seal()
+  }
+  /** Kept from it as soon as the shot is there. The browser reads a little
+   *  ahead: close to the end, it's asked for the same place again. */
+  const seal = () => {
+    clearTimeout(sealTimer)
+    if (ended || !fence) return
+    if (!whole()) {
+      sealTimer = setTimeout(seal, 30)
+      return
+    }
+    void fence.close(b, rest, lost).then((ok) => {
+      if (!ok || ended) return
+      sealed = true
+      if (b - v.currentTime < AHEAD) fence.seek(v.currentTime + 1e-4)
+    })
+  }
   const go = () => {
+    if (ended || playing) return
+    if (!fence || lastFrame === 0) return start()
+    playing = true
+    v.removeEventListener('seeked', onSeeked)
+    if (handle !== null) cancelFrame(v, handle)
+    handle = null
+    clearTimeout(timer)
+    const from = performance.now()
+    const first = () => {
+      if (ended) return
+      // A long one can start: the rest is on its way.
+      if (!whole() && b - a < AHEAD && performance.now() - from < 8000) {
+        sealTimer = setTimeout(first, 15)
+        return
+      }
+      if (!whole()) {
+        playing = false
+        start()
+        seal()
+        return
+      }
+      void fence.close(b, rest, lost).then((ok) => {
+        if (ended) return
+        sealed = ok
+        playing = false
+        // Nothing read ahead from before: the same frame, asked for again.
+        if (!ok || b - a >= AHEAD) return start()
+        v.addEventListener('seeked', () => start(), { once: true })
+        fence.seek(v.currentTime + 1e-4)
+      })
+    }
+    first()
+  }
+  const start = () => {
     if (ended || playing) return
     playing = true
     v.removeEventListener('seeked', onSeeked)
@@ -227,7 +314,7 @@ export function playSection(
     }
     v.addEventListener('pause', onPause)
     void v.play().catch(() => end())
-    if (exact) pace = watchPace()
+    if (webkit && exact) pace = watchPace()
     stopByClock()
     lastFrameAt = performance.now()
     if (frames) handle = requestFrame(v, onFrame)
@@ -237,11 +324,13 @@ export function playSection(
   // made itself as it started (its event arrives later, as events do).
   let ownPause = false
   function onPause() {
+    if (ended) return
+    if (fence?.over()) return playedOut()
     if (ownPause) {
       ownPause = false
       return
     }
-    if (!ended) end()
+    end()
   }
 
   // The first frame on screen, then play. Frames are watched from the start,
