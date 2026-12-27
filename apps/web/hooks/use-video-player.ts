@@ -508,6 +508,7 @@ export function useVideoPlayer(
         ...hlsStartConfig(),
         ...(startAt !== null && startAt > 0 ? { startPosition: startAt } : {}),
       })
+      unfence = attachShotFence(video, hls, Hls.Events)
       hlsRef.current = hls
       hls.loadSource(src)
       hls.attachMedia(video)
@@ -551,7 +552,6 @@ export function useVideoPlayer(
         }
       })
 
-      unfence = attachShotFence(video, hls, Hls.Events)
       hls.on(Hls.Events.LEVEL_SWITCHED, (_event, data) => {
         setCurrentQuality(data.level)
       })
