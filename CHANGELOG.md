@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Character profiles rank face and voice suggestions using saved analysis. Browse unidentified samples from any profile and check suggested appearances separately from confirmed ones.
+
 - Workspace preview can approve selected high-confidence speakers across Review pages in one revision-checked save. Its private approval service starts with the preview rebuild.
 
 - Workspace preview opens Character Lab on the cast. Editors can audition voice samples, inspect portraits from compatible reports, link project matches locally and review speaker suggestions separately.

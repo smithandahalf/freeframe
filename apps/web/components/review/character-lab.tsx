@@ -129,7 +129,7 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
   const castKey=user&&typeof indexedDB!=='undefined'?['local-project-cast',user,project] as const:null
   const {data:stored,mutate:updateCast,error:castError}=useSWR(castKey,([,owner,p])=>projectCast(owner,p))
   const links=React.useMemo(()=>stored?.filter(l=>l.name),[stored])
-  const candidates=React.useMemo(()=>lab?castEvidence(lab,groups,segments,links??[]):[],[lab,groups,segments,links])
+  const candidates=React.useMemo(()=>lab?castEvidence(lab,groups,segments,links??[],scenes):[],[lab,groups,segments,links,scenes])
   const manualOnly=React.useMemo(()=>new Set(candidates.filter(c=>c.manual).map(c=>c.id)),[candidates])
   const protectedGroups=React.useMemo(()=>{
     const ids=new Set(links?.map(l=>l.kind+l.id))

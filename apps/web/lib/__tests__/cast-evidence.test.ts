@@ -40,3 +40,35 @@ it('withholds identity guesses for mixed voices when the scanner omits a referen
   const restricted=indexReport({...report,references:[]})
   expect(castEvidence({...lab,index:restricted},groups,segments,[])[0]).toMatchObject({manual:true,name:''})
 })
+
+it('reuses saved motion and speech across scenes, including cut-only samples, without changing names',()=>{
+  const faces=[0,2].flatMap(start=>[0,.1,.2,.3,.4].map((t,i)=>({at:start+t,group:0,mouth:i%2?.3:.1})))
+  const saved=indexReport({...report,faces,references:[],matches:[],related:[]})
+  const scenes=job.spans.map(([start,end])=>({start,end,characters:['Guide']}))
+  const lines=segments.map(s=>({...s,speaker_confidence:.6}))
+  const labels={}
+  const data=castEvidence({...lab,index:saved,labels},groups,lines,[],scenes)
+  expect(data[0]).toMatchObject({suggestion:'Guide',manual:true,linked:false,name:''})
+  expect(data[1]).toMatchObject({suggestion:'Guide',manual:true,linked:false,name:''})
+  expect(data[1].reason).toContain('Mouth movement during 2 lines across 2 scenes')
+  expect(labels).toEqual({})
+  const clear=lines.map(s=>({...s,speaker_manual:true,speaker:undefined}))
+  expect(castEvidence({...lab,index:saved},groups,clear,[],scenes).every(c=>!c.suggestion)).toBe(true)
+})
+it('uses uncontested confirmed dialogue, never a silent face or competing confirmed names',()=>{
+  const manual=segments.map(s=>({...s,speaker_manual:true,speaker_confidence:undefined}))
+  const split=[manual[0],{...manual[1],speaker:'Reader'}]
+  expect(castEvidence(lab,groups,split,[])[0].suggestion).toBe('')
+  const single=castEvidence(lab,groups,[manual[0],{...manual[1],speaker:undefined}],[])
+  expect(single[0].suggestion).toBe('Guide')
+  expect(single[1].suggestion).toBe('')
+})
+it('adds suggestions from confirmed faces without chaining or replacing links',()=>{
+  const faces=[0,1,2].map(group=>({group,at:group*2}))
+  const saved=indexReport({...report,voices:[],faces,matches:[],related:[
+    {kind:'face',group:1,other:0,score:.98},{kind:'face',group:2,other:1,score:.98}]})
+  const all=saved.appearances.map(a=>[a.id,[a]] as [string,typeof saved.appearances])
+  const result=castEvidence({...lab,index:saved,labels:{F0:'Reader'}},all,segments,[])
+  expect(result.map(c=>c.suggestion)).toEqual(['','Reader',''])
+  expect(result[0].linked).toBe(true)
+})

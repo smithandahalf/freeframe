@@ -59,6 +59,7 @@ export async function archiveReport(id:string,report:Report){
   return {key,savedAt:entry.savedAt}
 }
 export async function restoreReport(id:string,cut:Cut){
+  await writes
   const entry:Archive|undefined=await access(store=>store.get(id))
   if(!entry)return
   const report:Report=await read(entry.key,id,entry.report)
