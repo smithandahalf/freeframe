@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Workspace preview can approve selected high-confidence speakers across Review pages in one revision-checked save. Its private approval service starts with the preview rebuild.
+
 - Workspace preview opens Character Lab on the cast. Editors can audition voice samples, inspect portraits from compatible reports, link project matches locally and review speaker suggestions separately.
 - Workspace preview: Character Lab saves reports and group names per cut on this device. Studio scans can run in the background, show measured stage progress and resume after reloading Review.
 - Workspace preview: Character Lab groups manual scans, imports and reference matching under Advanced. Dialogue supports editing before analysis.

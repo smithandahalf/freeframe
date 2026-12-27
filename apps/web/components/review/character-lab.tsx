@@ -1,5 +1,6 @@
 'use client'
 
+import type { Assignment } from '@/lib/workspace-speakers'
 import { useSceneIdentity } from '@/hooks/use-scene-identity'
 import { SceneEvidence } from '@/components/editorial/scene-evidence'
 import * as React from 'react'
@@ -32,6 +33,7 @@ const control='inline-flex min-h-7 shrink-0 items-center rounded border border-b
 const field='h-8 min-w-0 rounded border border-border bg-bg-primary px-2 text-xs text-text-primary'
 type SceneSheet={proposed_at?:string|null;version_id:string|null;rows:SheetRow[];script_scenes?:{key:string;heading:string;number?:string}[]|null}
 type Props={initialView?: "Characters" | "Screenplay";revision:string;canSave:boolean;audition:Audition;project:string;asset:string;version:string;segments:TranscriptSegment[]; close:()=>void;
+  excluded?:string[];approveBatch?:(items:Assignment[])=>Promise<void>
   approve:(i:number,name:string,expected?:string)=>Promise<string|false>}
 
 function exportJob(job:Job) {
@@ -63,7 +65,7 @@ function groupTitle(id:string){
   return (id.startsWith('F')?'Face ':'Voice ')+String(Number(id.slice(1))+1).padStart(2,'0')
 }
 
-export function CharacterLab({initialView="Characters",project,asset,version,segments,close,approve,audition,revision,canSave}:Props){
+export function CharacterLab({initialView="Characters",project,asset,version,segments,close,approve,approveBatch,excluded,audition,revision,canSave}:Props){
   const [mode,setMode]=React.useState<'Characters'|'Review'|'Groups'|'Dialogue'|'Screenplay'>(initialView)
   const [advanced,setAdvanced]=React.useState<'references'|'manual'|null>(null)
   const dialogueFile=React.useRef<HTMLInputElement>(null)
@@ -377,16 +379,30 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
   const reviewing=mode==='Review'
   const pageStart=reviewing?Math.min(offset,Math.max(0,Math.floor((results.length-1)/40)*40)):offset
   const page=results.slice(pageStart,pageStart+40)
-  const strong=page.filter(p=>{
+  const blocked=new Set(excluded?.map(n=>n.trim().toLowerCase()))
+  const eligible=(approveBatch&&reviewing?results:page).filter(p=>{
     const line=lab?.index.lines[p.i]
-    return line&&p.confidence==='high'&&!p.s.speaker&&!p.review&&p.name&&p.name.length<=80&&
+    return line&&!blocked.has(p.name.toLowerCase())&&p.confidence==='high'&&!p.s.speaker&&!p.review&&p.name&&p.name.length<=80&&
       ![...line.voices,...line.moving].some(id=>manualOnly.has(id))
   })
+  const [omit,setOmit]=React.useState<{revision:string;keys:Set<string>}>({revision:'',keys:new Set()})
+  const eligibleIds=new Set(eligible.map(p=>p.i))
+  const skipped=omit.revision===revision?omit.keys:new Set<string>()
+  const strong=eligible.filter(p=>!skipped.has(p.i+':'+p.name))
   async function savePage(){
-    if(!canSave||busy||!revision||!strong.length)return
+    if((!canSave&&!approveBatch)||busy||!revision||!strong.length)return
     const summary=[...new Set(strong.map(p=>p.name))].map(n=>n+' ('+strong.filter(p=>p.name===n).length+')').join(', ')
-    if(!window.confirm('Assign '+strong.length+' high-confidence lines on this page in the real project? '+summary))return
+    if(!window.confirm('Assign '+strong.length+' high-confidence lines '+(approveBatch?'across the filtered results':'on this page')+' in the real project? '+summary))return
     setBusy(true);setError('');setMessage('')
+    if(approveBatch){
+      try{
+        await approveBatch(strong.map(p=>({index:p.i,speaker:p.name})))
+        setMessage('Saved '+strong.length+' speaker assignments · '+summary)
+      }catch(e){
+        setError(e instanceof Error?e.message:'Could not verify speaker assignments. Check the transcript.')
+      }finally{setBusy(false)}
+      return
+    }
     let expected=revision, count=0
     try{
       for(const p of strong){
@@ -524,8 +540,12 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
       </div>
       {mode==='Groups'&&lab&&!group&&<p>{lab.audio?'Voice and picture':'Picture only'} · Names here apply only to this cut. Change project links in Characters.</p>}
       {reviewing&&<div className="flex flex-wrap items-center gap-2">
-        <p>{!lab?'Analyze this cut in Characters to check speaker suggestions.':'Check uncertain lines individually with Edit. Only strong matches on blank lines qualify for approval.'}</p>
-        {!!strong.length&&(canSave?<button className={control} disabled={busy||!revision} onClick={()=>void savePage()}>Approve {strong.length} strong matches on this page</button>:<p>Bulk approval requires an updated server. Use Edit for individual lines.</p>)}
+        <p>{!lab?'Analyze this cut in Characters to check speaker suggestions.':'Check uncertain lines individually with Edit. Only strong matches on unassigned lines qualify.'}</p>
+        {approveBatch&&!!eligible.length?<><button className={control+' bg-accent-muted'} disabled={busy||!revision||!strong.length} onClick={()=>void savePage()}>Approve {strong.length} strong matches</button>
+          <span>Across all matching pages</span>
+          <button className={control} disabled={busy} onClick={()=>setOmit({revision,keys:new Set()})}>All</button>
+          <button className={control} disabled={busy} onClick={()=>setOmit({revision,keys:new Set(eligible.map(p=>p.i+':'+p.name))})}>None</button></>:
+        !!strong.length&&(canSave?<button className={control} disabled={busy||!revision} onClick={()=>void savePage()}>Approve {strong.length} strong matches on this page</button>:<p>Bulk approval requires an updated server. Use Edit for individual lines.</p>)}
       </div>}
       {mode==='Dialogue'&&lab&&<p>Speaker suggestions use linked faces and voices{lab.script?' and your imported script':''}. Review each line before saving.</p>}
       <datalist id={inputId}>{[...new Set([...segments.map(s=>s.speaker),...Object.values(lab?.labels??{})])].filter(Boolean).map(n=><option key={n??''} value={n??''}/>)}</datalist>
@@ -541,8 +561,14 @@ export function CharacterLab({initialView="Characters",project,asset,version,seg
           onClick={()=>seek(a.start,true)} onDoubleClick={()=>seek(a.start,false,true)}>{groupTitle(a.id)} · {tc(a.start)} – {tc(a.end)}</button>)}
         {(mode==='Dialogue'||reviewing)&&page.map(({i,s,name,why,confidence,review,evidence})=>
           <div key={i} className={'flex items-center gap-2 rounded p-2 '+(active===i?'bg-accent-muted':'')}>
+            {reviewing&&approveBatch&&eligibleIds.has(i)&&<input type="checkbox" disabled={busy} aria-label={'Assign '+name+' to line '+(i+1)} checked={!skipped.has(i+':'+name)} onChange={e=>{
+              const keys=new Set(skipped)
+              if(e.target.checked)keys.delete(i+':'+name)
+              else keys.add(i+':'+name)
+              setOmit({revision,keys})
+            }}/>}
             <button className="flex-1 text-left" onClick={()=>seek(s.start,true)} onDoubleClick={()=>seek(s.start,false,true)}>
-              <span className="text-text-tertiary">{tc(s.start)} · {s.speaker||'Unknown'}{lab && ' · '+confidence+' · '+why}</span>
+              <span className="text-text-tertiary">{tc(s.start)} · {s.speaker||'Unknown'}{reviewing&&name&&' → '+name}{lab && ' · '+confidence+' · '+why}</span>
               {review&&confidence!=='review'&&<span className="ml-1 font-medium">Review</span>}
               {evidence.length>0&&<span className="block">{evidence.join(' · ')}</span>}
               <span className="block text-sm text-text-primary">{s.text}</span>

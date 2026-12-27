@@ -133,3 +133,30 @@ it('stops a reviewed page at a stale revision and excludes manual clears',async(
   expect(approve.mock.calls).toEqual([[1,'Guide','1'],[2,'Guide','2']])
   prompt.mockRestore()
 })
+
+it('approves checked lines across pages in one preview request without the old server flag',async()=>{
+  const {indexReport}=await import('@/lib/character-lab')
+  const segments=Array.from({length:45},(_,i)=>({start:i*3,end:i*3+2,text:'Sample '+i,speaker_manual:i===0}))
+  const job={project:'project',asset:'film',version:'cut',spans:segments.map(s=>[s.start,s.end])}
+  const index=indexReport({job,schema:1,seconds:140,voiceEnabled:true,voices:segments.map((s,i)=>({...s,group:i===1?1:0})),faces:[]})
+  index.lines.forEach((line,i)=>{line.moving=[i===1?'F1':'F0']})
+  session.value={job,index,labels:{V0:'Guide',F0:'Guide',V1:'Hidden',F1:'Hidden'},audio:true}
+  const approve=vi.fn(),approveBatch=vi.fn().mockResolvedValue(undefined)
+  const prompt=vi.spyOn(window,'confirm').mockReturnValueOnce(false).mockReturnValue(true)
+  render(<CharacterLab {...job} segments={segments} close={vi.fn()} approve={approve} revision="1"
+    approveBatch={approveBatch} excluded={['hidden']} canSave={false} audition={vi.fn()}/>)
+  fireEvent.click(screen.getByText('Review'))
+  fireEvent.click(screen.getByText('None'))
+  expect(screen.getByText('Approve 0 strong matches')).toBeDisabled()
+  fireEvent.click(screen.getByText('All'))
+  fireEvent.click(screen.getByLabelText('Assign Guide to line 3'))
+  fireEvent.click(screen.getByText('Next'))
+  fireEvent.click(screen.getByText('Approve 42 strong matches'))
+  expect(approveBatch).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByText('Approve 42 strong matches'))
+  expect(await screen.findByText(/Saved 42 speaker assignments/)).toBeVisible()
+  expect(approveBatch).toHaveBeenCalledTimes(1)
+  expect(approveBatch.mock.calls[0][0]).toEqual(segments.slice(3).map((_,i)=>({index:i+3,speaker:'Guide'})))
+  expect(approve).not.toHaveBeenCalled()
+  prompt.mockRestore()
+})

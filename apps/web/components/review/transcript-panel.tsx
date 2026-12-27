@@ -1,5 +1,6 @@
 'use client'
 
+import { approveSpeakers } from '@/lib/workspace-speakers'
 import { CharacterLab } from './character-lab'
 
 import { useEntryCenter } from '@/hooks/use-entry-center'
@@ -651,6 +652,17 @@ export function TranscriptPanel({ audition, assetId, versionId, canRequest, tool
       <CharacterLab initialView={labOpen} audition={audition} key={key} revision={data?.updated_at ?? ''}
         canSave={data?.speaker_review_guard === true} project={projectId} asset={assetId} version={versionId} segments={segments}
         close={() => setLabOpen(null)}
+        excluded={data?.excluded_speakers}
+        approveBatch={process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview'?async assignments=>{
+          if(!data?.updated_at)throw Error('Reload the transcript before approving.')
+          try {
+            const saved=await approveSpeakers(assetId,versionId,data.updated_at,segments.length,assignments)
+            await mutate(saved,{revalidate:false})
+          } catch(error) {
+            await mutate().catch(()=>{})
+            throw error
+          }
+        }:undefined}
         approve={async (i, name, expected = data?.updated_at) => {
           const fresh = await api.get<Transcript>(key)
           const before = segments[i]
