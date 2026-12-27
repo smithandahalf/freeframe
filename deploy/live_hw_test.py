@@ -207,7 +207,7 @@ def f1(x: float | None, unit: str = "") -> str:
 
 
 def start_mediamtx(args, env: dict[str, str]) -> subprocess.Popen:
-    p = subprocess.Popen([args.mediamtx, args.config], env={**os.environ, **env}, stdout=open(f"{args.dir}/mediamtx.log", "ab"), stderr=subprocess.STDOUT)
+    p = subprocess.Popen([args.mediamtx, args.config], env={**os.environ, "MTX_WEBRTCADDITIONALHOSTS": "127.0.0.1", **env}, stdout=open(f"{args.dir}/mediamtx.log", "ab"), stderr=subprocess.STDOUT)
     time.sleep(2)
     if p.poll() is not None:
         sys.exit("MediaMTX didn't start:\n" + open(f"{args.dir}/mediamtx.log").read()[-2000:])
