@@ -750,6 +750,27 @@ for (const key of ['24', '5994']) {
   })
 }
 
+for (const key of ['24', '5994']) {
+  test(`${key}: held up as the shot ends, it still stops on its last frame and shows nothing of the next`, async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium', "Chrome's way of ending a shot (lib/shot-fence)")
+    const r = rate(key)
+    const S = r.seg
+    const fps = r.num / r.den
+    await open(page, r, { start: 10 })
+    await ready(page)
+    const rows: string[] = []
+    const wrong: string[] = []
+    // The page stands still for 250 ms right across the shot's end, with no
+    // sign of it before. A short shot, and one across a segment boundary.
+    for (const [a, b] of [[S + 3, S + 3 + Math.round(fps / 3)], [2 * S - 6, 2 * S + Math.round(fps)]]) {
+      const got = await playShot(page, r, a, b, { clicks: true, hiccupAt: ((b - a) / fps) * 1000 - 100 })
+      rows.push(checkShot(r, a, b, got, wrong, `held up at its end, ${a}-${b - 1}`))
+    }
+    log(browserName, `held up ${key}`, rows)
+    expect(wrong, rows.join('\n')).toEqual([])
+  })
+}
+
 /**
  * A quick look, as opened: every frame seen from the moment it's uncovered
  * (the picture read at each refresh of the display, not only the frames the
