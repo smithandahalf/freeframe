@@ -82,17 +82,20 @@ export function playSection(
   let playing = false
   // hls.js or a file: the presented frames' times are on the element's clock.
   const exact = !isPlaylistSrc(v)
+  // What's after the shot, kept from the browser (Chrome): `sealed` once it is.
+  let fence = exact && !isWebKitOnly() ? shotFence(v) : null
+  let sealed = false
+  let sealTimer: ReturnType<typeof setTimeout> | undefined
+  const unseal = () => {
+    clearTimeout(sealTimer)
+    // Once: by the time it's told again, another shot can have it.
+    fence?.open()
+    fence = null
+  }
   const webkit = isWebKitOnly()
   let stopTimer: ReturnType<typeof setTimeout> | undefined
   let pace: ReturnType<typeof watchPace> | null = null
-  // What's after the shot, kept from the browser (Chrome): `sealed` once it is.
-  const fence = exact && !webkit ? shotFence(v) : null
-  let sealed = false
-  let sealTimer: ReturnType<typeof setTimeout> | undefined
   const end = () => {
-    if (ended) return
-    clearTimeout(sealTimer)
-    fence?.open()
     pace?.stop()
     pace = null
     ended = true
@@ -100,6 +103,7 @@ export function playSection(
     handle = null
     clearTimeout(timer)
     clearTimeout(stopTimer)
+    unseal()
     v.removeEventListener('seeked', onSeeked)
     v.removeEventListener('pause', onPause)
     if (stop === end) stop = null

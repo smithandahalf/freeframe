@@ -37,6 +37,9 @@ export interface ShotFence {
 type Player = Pick<Hls, 'on' | 'off' | 'trigger' | 'stopLoad' | 'startLoad'>
 
 const fences = new WeakMap<HTMLVideoElement, ShotFence>()
+/** The stream each plays, kept past a detach: a player can be handed from one
+ *  view to another as it is, attached already. */
+const sources = new WeakMap<HTMLVideoElement, MediaSource>()
 export const shotFence = (video: HTMLVideoElement): ShotFence | null => fences.get(video) ?? null
 
 /** Removing starts this much before the next shot's first frame, s: its time
@@ -56,7 +59,7 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
   const now = () => time.get!.call(video) as number
   const move = (t: number) => time.set!.call(video, t)
 
-  let source: MediaSource | null = null
+  let source: MediaSource | null = sources.get(video) ?? null
   let turn = 0
   let closed: { end: number; rest: number; lost: () => void } | null = null
   /** The film's own duration, while the stream says another. */
@@ -200,6 +203,7 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
   const onAttached = (_e: unknown, data: { mediaSource?: MediaSource | null }) => {
     source?.removeEventListener('sourceopen', onOpened)
     source = data.mediaSource ?? null
+    if (source) sources.set(video, source)
     source?.addEventListener('sourceopen', onOpened)
   }
   // Opened by something else (a change of quality): the fence is down. (Told of
@@ -213,6 +217,7 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
   const onEnded = (e: Event) => {
     if (film !== null) e.stopImmediatePropagation()
   }
+  source?.addEventListener('sourceopen', onOpened)
   hls.on(events.MEDIA_ATTACHED, onAttached)
   video.addEventListener('ended', onEnded, true)
 

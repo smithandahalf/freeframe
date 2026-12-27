@@ -90,6 +90,14 @@ describe('nothing after the shot (Chrome)', () => {
     expect(f.at).toBe(15)
   })
 
+  it('a player handed on, attached already, is still known', async () => {
+    const { hls, video, detach } = make()
+    detach()
+    const events = { MEDIA_ATTACHED: 'attached', FRAG_BUFFERED: 'buffered', BUFFER_FLUSHING: 'flushing' } as unknown as typeof Events
+    attachShotFence(video, hls as unknown as Hls, events)
+    expect(await shotFence(video)!.close(8, 7.98, () => {})).toBe(true)
+  })
+
   it('nothing is done for the last shot of the film', async () => {
     const { hls, fence } = make()
     expect(await fence.close(20, 19.98, () => {})).toBe(false)
