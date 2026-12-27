@@ -204,8 +204,9 @@ live)
   fi
   args=(--rm --entrypoint sh -v "$here/../live:/live:ro" -v "$here/live_hw_test.py:/live_hw_test.py:ro")
   hw=skip
+  # Given as docker-compose.live-gpu.yml gives it: leave to use it, no more.
+  args+=(--device-cgroup-rule 'c 226:128 rwm')
   if [ -e /dev/dri/renderD128 ]; then
-    args+=(--device /dev/dri/renderD128:/dev/dri/renderD128)
     hw=expect
   fi
   test=(python3 /live_hw_test.py --seconds "${LIVE_CHECK_SECONDS:-60}" --hardware "$hw")

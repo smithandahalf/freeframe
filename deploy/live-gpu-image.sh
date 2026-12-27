@@ -15,7 +15,6 @@ DOCKER=("$@")
 [ "${#DOCKER[@]}" -gt 0 ] || DOCKER=(docker)
 BASE=freeframe-mediamtx-base:local
 IMAGE=freeframe-mediamtx-gpu:local
-DEV="${LIVE_GPU_DEVICE:-/dev/dri/renderD128}"
 
 no() { echo "    $*; the Live Room keeps its software encoder." >&2; exit 1; }
 # A build with no network can sit there for a long time.
@@ -38,9 +37,11 @@ if [ -z "$was" ] || [ "$was" != "$is" ]; then no "MediaMTX would have gone from 
 echo "    MediaMTX $is, unchanged, with the Intel driver"
 
 # Only told: live/encode.sh finds out for itself, each time.
-if limit 60 "${DOCKER[@]}" run --rm --network none --device "$DEV:$DEV" -e LIBVA_DRIVER_NAME=iHD --entrypoint ffmpeg "$IMAGE" \
-  -nostdin -v error -init_hw_device "vaapi=va:$DEV" -filter_hw_device va -f lavfi -i testsrc2=size=640x360:rate=24 \
-  -frames:v 12 -vf format=nv12,hwupload -c:v h264_vaapi -f null - >/dev/null 2>&1; then
+# (Given as the Live Room is: leave to use it, and its node made inside.)
+if limit 60 "${DOCKER[@]}" run --rm --network none --device-cgroup-rule 'c 226:128 rwm' -e LIBVA_DRIVER_NAME=iHD --entrypoint sh "$IMAGE" -c '
+mkdir -p /dev/dri && mknod /dev/dri/renderD128 c 226 128 &&
+ffmpeg -nostdin -v error -init_hw_device vaapi=va:/dev/dri/renderD128 -filter_hw_device va -f lavfi -i testsrc2=size=640x360:rate=24 \
+  -frames:v 12 -vf format=nv12,hwupload -c:v h264_vaapi -f null -' >/dev/null 2>&1; then
   echo "    Intel hardware encoding works on this machine"
 else
   echo "    Intel hardware encoding didn't start on this machine: the copies will be made in software"

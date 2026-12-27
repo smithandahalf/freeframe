@@ -61,9 +61,24 @@ mode() {
   case "${LIVE_ENCODER:-}" in hardware | software) echo "$LIVE_ENCODER" ;; *) echo automatic ;; esac
 }
 
+# The container may use the graphics device but isn't given it (docker-compose.
+# live-gpu.yml), so that it starts without one. The kernel says whether there's
+# one now; then its node is made here. It can go and come back meanwhile.
+SYS="${LIVE_ENCODER_SYS:-/sys/dev/char/226:128}"
+find_igpu() {
+  [ "$DEV" = /dev/dri/renderD128 ] || [ -n "${LIVE_ENCODER_SYS:-}" ] || return 0
+  if [ ! -e "$SYS" ]; then
+    return 1
+  elif [ ! -e "$DEV" ]; then
+    mkdir -p "${DEV%/*}" 2>/dev/null
+    # (Two copies can start at once: whoever makes it, it's there.)
+    mknod "$DEV" c 226 128 2>/dev/null || [ -e "$DEV" ]
+  fi
+}
+
 # Why the iGPU can't be used at all, or nothing.
 no_igpu() {
-  if [ ! -e "$DEV" ]; then
+  if ! find_igpu || [ ! -e "$DEV" ]; then
     echo no-device
   elif ! ffmpeg -hide_banner -encoders 2>/dev/null | grep -q h264_vaapi; then
     echo no-encoder

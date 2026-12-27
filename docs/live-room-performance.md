@@ -122,7 +122,7 @@ To make that explicit, run `deploy/live-check.sh version`. It prints the exact v
   - FFmpeg's QSV path now uses Intel's oneVPL, which supports only newer chips (Tiger Lake on). On this chip, Quick Sync is reached through VA-API: `h264_vaapi`, with Intel's `iHD` driver (or the older `i965`).
   - The test above tries both drivers.
 - **Container:**
-  - The MediaMTX image needs the iGPU passed in (`devices: [/dev/dri:/dev/dri]`) and Intel's VA driver installed (Alpine: `intel-media-driver`). That means a small image built on the pinned MediaMTX image.
+  - The MediaMTX image needs leave to use the iGPU and Intel's VA driver installed (Alpine: `intel-media-driver`). That means a small image built on the pinned MediaMTX image.
   - `/dev/dri/renderD128` can be shared: Synology Photos, Video Station or Plex/Jellyfin using it at the same time is normal.
 - **Tested on the NAS** (`hwenc`, December 2026): all 20 checks passed with the `iHD` driver. Decoding, scaling and encoding on the iGPU ran at 6.83 times real time at 1080p, and at 4.11 times with all three sizes at once, using much less processor. Picture quality (SSIM) was slightly lower than the software encoder's at the same bitrate.
 
@@ -146,7 +146,7 @@ To make that explicit, run `deploy/live-check.sh version`. It prints the exact v
 
 `nas-update.sh` adds `docker-compose.live-gpu.yml` only when the machine has `/dev/dri/renderD128`. First, `deploy/live-gpu-image.sh` makes an image from the MediaMTX **already on the machine** (or the one `MEDIAMTX_IMAGE` pins) plus Intel's driver, and refuses it if MediaMTX's version isn't the same. If any of that fails, the update goes on without it and the copies are made in software. Machines without an Intel iGPU never see any of it.
 
-If `/dev/dri/renderD128` disappears later (after a DSM update, say), Docker can't start a container that asks for it. Running `nas-update.sh` again leaves it out.
+The container isn't handed the graphics device; it's allowed to use it (`device_cgroup_rules`), and only it. So it starts whether the device is there or not. Each time a copy starts, `encode.sh` asks the kernel whether there is one now. If a DSM update takes it away, Automatic and Hardware both encode in software, and Settings says no Intel encoder was found. If it comes back, it's used again. Neither needs `nas-update.sh`.
 
 ### Turning it off
 

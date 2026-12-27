@@ -70,6 +70,27 @@ ways() { tr '\n' ' ' < "$T/ways"; }
   grep -q "why=no-encoder" "$T/out"
 }
 
+@test "the graphics device goes and comes back: software meanwhile, by itself" {
+  # As in the container: leave to use it, and no node until one is made.
+  printf '#!/bin/sh\necho "$*" >> "$T/mknod"\n: > "$1"\n' > "$T/bin/mknod"
+  chmod +x "$T/bin/mknod"
+  export LIVE_ENCODER_SYS="$T/sys" LIVE_ENCODER_DEVICE="$T/dev/dri/renderD128"
+  run sh "$SCRIPT" lite
+  [ "$(ways)" = "software " ]
+  grep -q "why=no-device" "$T/out"
+  [ ! -e "$T/mknod" ]
+  : > "$T/sys"
+  : > "$T/ways"
+  run sh "$SCRIPT" lite
+  [ "$(ways)" = "full " ]
+  [ "$(cat "$T/mknod")" = "$T/dev/dri/renderD128 c 226 128" ]
+  # Gone again, its node left behind: that isn't taken for the device.
+  rm "$T/sys"
+  : > "$T/ways"
+  run sh "$SCRIPT" lite
+  [ "$(ways)" = "software " ]
+}
+
 @test "software chosen: the iGPU isn't touched, and it's the command it always was" {
   FAKE_MODE=software run sh "$SCRIPT" lite
   [ "$(ways)" = "software " ]

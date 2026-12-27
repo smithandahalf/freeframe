@@ -361,6 +361,12 @@ def main() -> int:
         broken["ok"] = False
         print("FAILED: software should have taken over")
     runs.append(broken)
+    # The graphics device gone, as after a change to the NAS.
+    gone = measure(args, api, "The graphics device gone (Automatic)", "automatic", {"LIVE_ENCODER_SYS": f"{args.dir}/gone"})
+    if any(c["encoder"] != "software" or c["why"] != "no-device" for c in gone["copies"].values()) or len(gone["copies"]) != 2:
+        gone["ok"] = False
+        print("FAILED: software should have been used at once")
+    runs.append(gone)
     runs.append(big_sound(args, api))
     with open(f"{args.dir}/results.json", "w") as f:
         json.dump(runs, f, indent=1)

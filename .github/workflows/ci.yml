@@ -547,7 +547,27 @@ jobs:
           docker compose --project-directory . -f /tmp/base.yml -f docker-compose.live.yml config | tee /tmp/plain.yml | grep -A40 'mediamtx:'
           if grep -q 'devices:' /tmp/plain.yml; then echo '::error::the plain Live Room asks for a device'; exit 1; fi
           docker compose --project-directory . -f /tmp/base.yml -f docker-compose.live.yml -f docker-compose.live-gpu.yml config > /tmp/gpu.yml
-          grep -q '/dev/dri/renderD128' /tmp/gpu.yml && grep -q 'freeframe-mediamtx-gpu:local' /tmp/gpu.yml
+          grep -q 'c 226:128 rwm' /tmp/gpu.yml && grep -q 'freeframe-mediamtx-gpu:local' /tmp/gpu.yml
+          if grep -q 'devices:' /tmp/gpu.yml; then echo '::error::the Live Room would not start without its device'; exit 1; fi
+
+      # A NAS whose graphics device has gone: the container set up for it must
+      # start, and start again after a restart.
+      - name: It starts with no graphics device at all
+        run: |
+          export LIVE_PUBLIC_HOST=example.org
+          ls -l /dev/dri 2>/dev/null || echo "(no /dev/dri on this machine)"
+          dc() { docker compose --project-directory . -f /tmp/base.yml -f docker-compose.live.yml -f docker-compose.live-gpu.yml "$@"; }
+          dc up -d --no-deps mediamtx
+          sleep 4
+          dc restart mediamtx
+          sleep 4
+          dc ps --status running --services | grep -qx mediamtx || { dc logs mediamtx; exit 1; }
+          # What the script does there: allowed to make the node, and no other.
+          dc exec -T mediamtx sh -c 'mkdir -p /dev/dri && mknod /dev/dri/renderD128 c 226 128 && ls -l /dev/dri/renderD128'
+          if dc exec -T mediamtx sh -c 'mknod /tmp/sda b 8 0 && head -c1 /tmp/sda' 2>/dev/null | grep -q .; then
+            echo '::error::more than the graphics device can be opened'; exit 1
+          fi
+          dc down
 
       - name: Watch every copy at once, in software and with hardware broken
         run: |
