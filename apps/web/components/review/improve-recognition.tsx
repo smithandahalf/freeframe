@@ -23,7 +23,13 @@ export function ImproveRecognition({items,history,names,audition,tc,busy,link,ch
   const [answer,type]=React.useState('')
   const checked=new Set(history.map(d=>d.id))
   const pool=pending.filter((c,i)=>i>0&&c.suggestion&&!checked.has(c.id))
-  const item=pending[0]
+  const [selected,select]=React.useState<string>()
+  const position=Math.max(0,pending.findIndex(c=>c.id===selected))
+  const item=pending[position]
+  function stepGroup(direction:number){
+    const next=pending[position+direction]
+    if(next)select(next.id)
+  }
   const linked=items.filter(c=>c.linked).length
   const groups=new Map(items.map(c=>[c.id,c]))
   function dismiss(c:Candidate,reason:string,row?:{start:number;end:number}){
@@ -36,7 +42,7 @@ export function ImproveRecognition({items,history,names,audition,tc,busy,link,ch
   return <section aria-label="Improve recognition" className="min-h-0 flex-1 space-y-3 overflow-y-auto">
     <div>
       <strong className="text-sm text-text-primary">Improve recognition</strong>
-      <p className="mt-1">Review unassigned faces and voices from this scan. Confirmed groups with a project reference can help match later cuts. Individual changes stay on this cut.</p>
+      <p className="mt-1">This opens saved suggestions. Nothing changes until you make a choice. Confirming a whole group with a project reference can help match later cuts.</p>
       <p className="my-1">This cut · {linked} of {items.length} groups linked</p>
       <progress aria-label="Groups linked" className="h-1.5 w-full accent-accent" value={linked} max={items.length||1}/>
     </div>
@@ -62,13 +68,18 @@ export function ImproveRecognition({items,history,names,audition,tc,busy,link,ch
     {!test&&<>
     <div className="flex gap-1">
       {(['All','Voices','Faces'] as const).map(k=><button key={k} className={button+' aria-pressed:bg-accent-muted'} aria-pressed={filter===k}
-        onClick={()=>setFilter(k)}>{k} ({queue.filter(c=>k==='All'||c.voice===(k==='Voices')).length})</button>)}
+        onClick={()=>{select(undefined);setFilter(k)}}>{k} ({queue.filter(c=>k==='All'||c.voice===(k==='Voices')).length})</button>)}
     </div>
 
     {item?<div key={item.id} className="space-y-2">
       <h3 className="text-sm font-medium text-text-primary">{item.suggestion?'Is this '+item.suggestion+'?':item.voice?'Whose voice is this?':'Who is this?'}</h3>
-      <p>{!item.voice&&item.rows.length>1?'Assign one appearance or choose Entire group.':item.ref?'Confirm to sync this project link automatically.':'This sample can only be linked on this cut.'} The transcript stays unchanged.</p>
-      <CastSamples guide dismiss={dismiss} items={[item]} names={list} tc={tc} audition={audition} busy={busy}
+      <p>{item.rows.length>1?'Use ← → to preview one '+(item.voice?'clip':'appearance')+' at a time.':item.ref?'Confirm to sync this project link automatically.':'This sample can only be linked on this cut.'} The transcript stays unchanged.</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <button className={button} disabled={busy||!position} onClick={()=>stepGroup(-1)}>↑ Previous group</button>
+        <span className="font-semibold tabular-nums">{position+1} of {pending.length} groups</span>
+        <button className={button} disabled={busy||position===pending.length-1} onClick={()=>stepGroup(1)}>↓ Next group</button>
+      </div>
+      <CastSamples guide stepGroup={stepGroup} dismiss={dismiss} items={[item]} names={list} tc={tc} audition={audition} busy={busy}
         link={(candidate,name)=>{if(!Array.isArray(candidate))link(candidate,name)}}/>
       <div className="flex flex-wrap gap-1">
         {item.suggestion&&<button className={button} disabled={busy} onClick={()=>decide('reject')}>Not {item.suggestion}</button>}

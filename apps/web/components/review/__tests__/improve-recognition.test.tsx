@@ -54,3 +54,15 @@ it('omits just the selected occurrence and separates whole-group choices',()=>{
   fireEvent.click(screen.getByText('Unnamed extra'))
   expect(change).toHaveBeenLastCalledWith([expect.objectContaining({id:'F0',action:'ignore',answer:'Unnamed extra'})])
 })
+
+it('browses suggestions without recording a decision',()=>{
+  const link=vi.fn(),change=vi.fn()
+  render(<ImproveRecognition items={[voice,face]} history={[]} change={change} link={link}
+    audition={vi.fn()} tc={String} names={['Pilot']} busy={false}/>)
+  fireEvent.keyDown(screen.getByRole('group',{name:'Voice 1 clips'}),{key:'ArrowDown'})
+  expect(screen.getByText('Who is this?')).toBeVisible()
+  fireEvent.keyDown(screen.getByRole('group',{name:'Face 1 appearances'}),{key:'ArrowUp'})
+  expect(screen.getByText('Is this Pilot?')).toBeVisible()
+  expect(change).not.toHaveBeenCalled()
+  expect(link).not.toHaveBeenCalled()
+})

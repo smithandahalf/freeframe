@@ -643,7 +643,7 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
       key={archiveId+archive.savedAt} id={archiveId} archive={archive} report={sourceReport}
       state={positions} connection={paired} refresh={()=>reloadPositions()} {...counts}/>}
     <div className="flex flex-wrap items-start gap-1">
-    {archive&&<button className={control+' self-start bg-accent-muted text-text-primary'} disabled={busy||writing||!history||!links}
+    {archive&&<button title={improving?'Return to the cast':'Review saved face and voice suggestions one at a time. No new scan.'} className={control+' self-start bg-accent-muted text-text-primary'} disabled={busy||writing||!history||!links}
       onClick={()=>{setMessage('');improve(!improving)}}>{improving?'← Back to cast':'Improve recognition'}</button>}
     {links&&<details className="min-w-0 max-h-64 flex-1 overflow-y-auto rounded border border-border p-1.5">
       <summary className="cursor-pointer text-text-primary">Project character library ({people.length})</summary>
