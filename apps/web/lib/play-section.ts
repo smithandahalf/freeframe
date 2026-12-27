@@ -193,17 +193,23 @@ export function playSection(
   // No frame skipped lately, and the page keeping up.
   const never = !webkit || !exact || endsEarly()
   const rides = () => !never && (v.playbackRate || 1) === 1 && recent.every((n) => n === 1) && !!pace && rideIn(f, pace.gap(), pace.seen())
+  // Chrome tells of a skip only with the frame after it, and on a page that
+  // has just been held up that one, or this timer, can come after the next
+  // shot's first is already on its way. So for as long as such a wait is
+  // among the page's last dozen refreshes, it stops sooner by as much, up to
+  // a fifth of a second, and shows the last frame by the seek.
+  const heldUp = () => (webkit || !pace ? 0 : Math.min(0.2, Math.max(0, pace.gap() / 1000 - 0.04)))
   const stopByClock = () => {
     clearTimeout(stopTimer)
     if (ended || !exact) return
-    const soon = lastStart + f - ahead - v.currentTime
+    const soon = lastStart + f - ahead - heldUp() - v.currentTime
     const left = soon <= 0 && rides() ? lastStart + RIDE * f - v.currentTime : soon
     if (!v.seeking && !v.paused && left <= 0) {
       // Well past it: moved there by hand, which the frames see to.
       if (left > -0.5) finish(false)
       return
     }
-    stopTimer = setTimeout(stopByClock, Math.min(250, Math.max(1, (left * 1000) / (v.playbackRate || 1))))
+    stopTimer = setTimeout(stopByClock, Math.min(webkit ? 250 : 30, Math.max(1, (left * 1000) / (v.playbackRate || 1))))
   }
 
   const go = () => {
@@ -220,7 +226,7 @@ export function playSection(
     }
     v.addEventListener('pause', onPause)
     void v.play().catch(() => end())
-    if (webkit && exact) pace = watchPace()
+    if (exact) pace = watchPace()
     stopByClock()
     lastFrameAt = performance.now()
     if (frames) handle = requestFrame(v, onFrame)
