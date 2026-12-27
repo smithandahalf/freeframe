@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react'
 import { SWRConfig } from 'swr'
 import { afterEach, expect, it, vi } from 'vitest'
 import { useReviewStore } from '@/stores/review-store'
+import { speakerColor } from '@/lib/transcripts'
 import { CharacterLab } from '../character-lab'
 
 vi.mock('@/lib/api', () => ({ api: { get: vi.fn() } }))
@@ -14,7 +15,7 @@ function move(time: number) {
   act(() => useReviewStore.getState().setPlayheadTime(time))
 }
 
-function open() {
+function open(inline=false) {
   const sheet = { version_id: 'cut', rows: [
     { id: 'a', number: '12', start: 1, end: 6, location: 'PLATFORM', description: 'The train arrives.' },
     { id: 'b', number: '15', start: 6, end: 9, location: 'TRACKS', description: 'A light fades.' },
@@ -25,7 +26,7 @@ function open() {
   ]
   return render(<SWRConfig value={{ provider: () => new Map(), revalidateOnMount: false,
     fallback: { '/assets/film/continuity/sheet': sheet } }}>
-    <CharacterLab initialView="Screenplay" project="project" asset="film" version="cut"
+    <CharacterLab inline={inline?{change:vi.fn(),highlight:text=>text}:undefined} initialView="Screenplay" project="project" asset="film" version="cut"
       revision="1" segments={segments} close={vi.fn()} approve={vi.fn()} audition={vi.fn()} canSave={false} />
   </SWRConfig>)
 }
@@ -74,4 +75,13 @@ it('can turn off estimates and still seek to an exact line', () => {
   expect(screen.getByText('Line · Porter')).toBeInTheDocument()
   fireEvent.click(screen.getByLabelText('Words (estimated)'))
   expect(container.querySelector('mark')).toHaveTextContent('All')
+})
+
+
+it.each([true,false])('matches transcript speaker colors in screenplay (inline %s)',inline=>{
+  open(inline)
+  for(const [i,name] of ['Conductor','Porter'].entries()){
+    const cue=inline?screen.getByLabelText('Speaker of line '+(i+1)).parentElement:screen.getByText(name)
+    expect(cue).toHaveStyle({color:speakerColor(name)})
+  }
 })

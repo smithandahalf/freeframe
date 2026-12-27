@@ -39,7 +39,7 @@ import { useReviewStore } from '@/stores/review-store'
 import { useAuthStore } from '@/stores/auth-store'
 import { usePictureRate } from '@/lib/vfx'
 import { formatTimecode } from '@/lib/utils'
-import { segmentAt, type TranscriptSegment } from '@/lib/transcripts'
+import { segmentAt, speakerColor, type TranscriptSegment } from '@/lib/transcripts'
 import {identifyVoices,voiceProposals} from '@/lib/voice-identification'
 import { confirmed, screenplayIndex, hints, indexReport, unlock, type Job, type Appearance } from '@/lib/character-lab'
 import { type MatchEdit, activeLab, replaceLab, setLabScript, useLab } from '@/lib/character-session'
@@ -855,13 +855,13 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
             <button type="button" aria-label={'Edit line '+(i+1)} title="Edit speaker and dialogue"
               className="absolute right-1 top-1 rounded p-1 opacity-60 hover:bg-accent/10 hover:opacity-100"
               onClick={()=>editLine(i)}><Pencil size={14}/></button>
-            {inline&&<LineSpeaker index={i} name={segments[i].speaker||''} names={choices} change={inline.change}/>}
+            {inline&&<LineSpeaker paper={paper} confidence={segments[i].speaker_confidence} index={i} name={segments[i].speaker||''} names={choices} change={inline.change}/>}
             <button data-reading={i} aria-current={active===i?'time':undefined} onClick={()=>seek(start,true)} onDoubleClick={()=>seek(start,false,true)}
             className={'mb-2 block w-full rounded border-l-[3px] px-[12%] py-1 text-left '+(active===i
               ? paper?'border-amber-600 bg-amber-100':'border-amber-300 bg-amber-300/10'
               :'border-transparent hover:bg-accent/10')}>
             {times&&<span className="block text-[11px] opacity-60">{tc(start)}</span>}
-            {!inline&&<span className={'block text-center uppercase '+(active===i?'font-bold':'')}>{segments[i].speaker||'Unknown'}</span>}
+            {!inline&&<span style={speakerStyle(segments[i].speaker,paper,segments[i].speaker_confidence)} className={'block text-center uppercase '+(active===i?'font-bold':'')}>{segments[i].speaker||'Unknown'}</span>}
             {inline?.visible?inline.highlight(segments[i].text):active===i&&words?<LiveWords line={segments[i]} />:segments[i].text}
           </button></div>)}
         </article>
@@ -925,11 +925,18 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
 
 // Keep just one option per idle line, even for a feature with thousands of lines.
 // Populate the native picker before WebKit handles the pointer's default action.
-function LineSpeaker({index,name,names,change}:{index:number;name:string;names:string[];change:(i:number,n:string)=>void}){
+function speakerStyle(name:string|null|undefined,paper:boolean,confidence?:number|null){
+  if(!name)return
+  const color=speakerColor(name)
+  // Transcript's palette is designed for a dark background.
+  return {color:paper?'color-mix(in srgb, '+color+' 48%, black)':color,opacity:(confidence??1)<.75?.7:1}
+}
+
+function LineSpeaker({index,name,names,change,paper,confidence}:{paper:boolean;confidence?:number|null;index:number;name:string;names:string[];change:(i:number,n:string)=>void}){
   const [ready,prepare]=React.useState(false)
   const value=name&&names.includes(name)?name:'__none'
   return <div className="text-center">
-    <span className="relative inline-flex items-center gap-1 font-semibold uppercase">
+    <span style={speakerStyle(value==='__none'?null:name,paper,confidence)} className="relative inline-flex items-center gap-1 font-semibold uppercase">
       {value==='__none'?'Unknown':name}<ChevronDown size={13}/>
       <select className="absolute inset-0 w-full cursor-pointer opacity-0" aria-label={'Speaker of line '+(index+1)}
         value={value} onPointerDown={()=>{if(!ready)flushSync(()=>prepare(true))}}
