@@ -49,6 +49,12 @@ export interface TwinHost {
   grab: (w: Which, t: number, before?: number) => boolean
   cover: (w: Which) => void
   uncover: (w: Which) => void
+  /** Looping: where this cut's stretch starts, s; null when it isn't. */
+  loop?: (w: Which) => number | null
+  /** Keep a copy of what this player shows, its still or its picture; and later
+   *  put that copy up over it. Apart from `grab`'s, which come and go. */
+  keep?: (w: Which) => void
+  putKept?: (w: Which) => void
   changed: (s: TwinState) => void
   /** Small errors are made up by speed (see `keep`); false: only by moving
    *  again, under a still. */
@@ -205,9 +211,14 @@ export function makeTransport(host: TwinHost) {
   const following: Record<Which, number> = { old: 0, new: 0 }
   /** To be drawn afresh, even if its clock is there already. */
   const sure: Record<Which, boolean> = { old: false, new: false }
-  /** Going round a loop: each has a still of the last pair up, until both have
-   *  their picture from the start of it. */
+  /** Going round a loop: each has a still up, until both have their picture
+   *  from the start of it. */
   let round = false
+  /** The pair to have up while a loop goes round, known to go together: the
+   *  loop's first, once both have stood on it; until then the last that was
+   *  right. Never just what's up as it goes round: a machine held up can have
+   *  one cut some frames ahead just then, and it would stand there, seen. */
+  let kept: { by: Which; from: number; first: boolean; links: Link[]; on: (HTMLVideoElement | string)[] } | null = null
   /** A still has been taken and not put up yet. */
   let grabbed = false
   /** When a still was last taken in passing, ms. */
@@ -318,6 +329,40 @@ export function makeTransport(host: TwinHost) {
     if (!covered[w]) return
     covered[w] = false
     host.uncover(w)
+  }
+
+  // ── A loop's own pair ───────────────────────────────────────────────────
+  /** What the kept pair is of: another cut, map or stretch, and it's no use. */
+  const showing = () => (['old', 'new'] as const).flatMap((w) => {
+    const v = host.cut(w)?.video
+    return v ? [v, v.currentSrc] : []
+  })
+  const keptFor = (by: Which, from: number) =>
+    kept && kept.by === by && Math.abs(kept.from - from) < 1e-3 && kept.links === links && showing().every((x, i) => x === kept!.on[i]) ? kept : null
+  const keepPair = (by: Which, from: number, first: boolean) => {
+    if (!host.keep) return
+    host.keep('old')
+    host.keep('new')
+    kept = { by, from, first, links, on: showing() }
+  }
+  /** What's up now goes together, by the clocks and by what was drawn. */
+  const pairRight = (L: Cut, F: Cut) => {
+    const w = other(lead)
+    const m = matchAt(lead, now(L), follow.is === 'hold' ? null : follow.link)
+    // Nothing goes with the leader: its last match, under a still or standing.
+    if (!m.runs) return covered[w] || (F.video.paused && !F.video.seeking && Math.floor(now(F)) === m.frame)
+    if (follow.is !== 'with' || covered[w] || Math.floor(now(F)) !== m.frame) return false
+    // (Safari's engine tells of a frame too late to go by.)
+    if (!trims() || !canFollowFrames(L.video) || !canFollowFrames(F.video)) return true
+    const [dL, dF] = [drawnAt[lead], drawnAt[w]]
+    return dL !== null && dF !== null && matchAt(lead, recAt(L, dL + 0.5 / L.fps), follow.link).frame === Math.floor(recAt(F, dF + 0.5 / F.fps))
+  }
+  /** Until both have stood on the loop's first pair, the last right one. */
+  const keepLast = (L: Cut, F: Cut) => {
+    const from = host.keep ? (host.loop?.(lead) ?? null) : null
+    if (from === null || keptFor(lead, from)?.first) return
+    if (drawnAt[other(lead)] === null && trims()) follows(other(lead))
+    if (pairRight(L, F)) keepPair(lead, from, false)
   }
 
   // ── Moving ──────────────────────────────────────────────────────────────
@@ -462,6 +507,7 @@ export function makeTransport(host: TwinHost) {
     since = at
     asked = 0
     left = 0
+    landed = 0
     failed.old = failed.new = false
   }
 
@@ -488,11 +534,14 @@ export function makeTransport(host: TwinHost) {
       Object.assign(failed, missing)
       return
     }
-    if ((covered.old || covered.new) && ++landed <= DRAWN) return
+    const from = host.keep ? (host.loop?.(lead) ?? null) : null
+    const atFirst = from !== null && Math.abs(L.video.currentTime - from) < 0.9 / L.fps && Math.floor(now(F)) === matchAt(lead, now(L)).frame
+    if ((covered.old || covered.new || (atFirst && !keptFor(lead, from)?.first)) && ++landed <= DRAWN) return
     // Both at once, and before anything takes a still of what's there now.
     if (covered[lead]) uncover(lead)
     if (round) uncover(other(lead))
     round = false
+    if (from !== null && atFirst && !covered[other(lead)]) keepPair(lead, from, true)
     const { rate } = solo[lead]
     phase = 'run'
     trim = 0
@@ -636,6 +685,7 @@ export function makeTransport(host: TwinHost) {
     const span = (s: number) => s * rate * L.fps
     const learn = pace[w]
 
+    keepLast(L, F)
     if (follow.is === 'with') {
       const l = follow.link
       const fF = now(F)
@@ -1177,9 +1227,18 @@ export function makeTransport(host: TwinHost) {
       halt()
       active = w
       // Each shows its picture from there as soon as it has it, one before the
-      // other: the last pair stays up until both do.
-      cover('old')
-      cover('new')
+      // other: a pair that goes together stays up until both do.
+      if (keptFor(w, t)) {
+        for (const x of ['old', 'new'] as const) {
+          host.putKept?.(x)
+          covered[x] = true
+        }
+        grabbed = false
+        landed = 0
+      } else {
+        cover('old')
+        cover('new')
+      }
       round = true
       together(w, clamp(c, t))
       begin(rate, shuttled)
