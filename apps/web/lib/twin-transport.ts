@@ -198,12 +198,6 @@ export function makeTransport(host: TwinHost) {
    *  (`offBeat`), the first go measures it and the next is right. */
   let beat0 = BEATS[0]
   let onBeat = 0
-  /** Started together, one is moving before the other: the second to be heard,
-   *  or not heard at all, has less to wait for. So the follower is started this
-   *  much after the leader, s; learnt from each start. Not Safari's engine. */
-  let sooner = 0
-  let goes = 0
-  let judging = false
   /** Beats the second to start comes after the first. */
   let behind = 1
   const turn: Record<Which, number> = { old: 0, new: 0 }
@@ -427,8 +421,6 @@ export function makeTransport(host: TwinHost) {
     phase = 'still'
     round = false
     opening = -1
-    goes = 0
-    judging = false
     adopted = false
     left = 0
     resting = null
@@ -598,11 +590,7 @@ export function makeTransport(host: TwinHost) {
       follow = { is: 'with', link: m.link }
       if (covered[w] && opening < 0) uncover(w)
       // Ahead, after a wait: it lets the leader catch up first.
-      if (now(F) - (linkStart(m.link, other(lead)) + now(L) - linkStart(m.link, lead)) < 1) {
-        judging = true
-        if (sooner < 0.008) go(F.video)
-        else goes = performance.now() + sooner * 1000
-      }
+      if (now(F) - (linkStart(m.link, other(lead)) + now(L) - linkStart(m.link, lead)) < 1) go(F.video)
     } else follow = { is: 'hold' }
     go(L.video)
     follows(lead)
@@ -720,12 +708,7 @@ export function makeTransport(host: TwinHost) {
     const learn = pace[w]
 
     if (opening >= 0 && ++opening > DRAWN) unveil()
-    if (goes) {
-      if (at < goes) return
-      goes = 0
-      if (F.video.paused && follow.is === 'with') go(F.video)
-    }
-    if (opening >= 0 && follow.is === 'with') return
+    else if (opening >= 0 && follow.is === 'with') return
     keepLast(L, F)
     if (follow.is === 'with') {
       const l = follow.link
@@ -756,10 +739,6 @@ export function makeTransport(host: TwinHost) {
       if (m.link !== l || F.video.ended || left < (told ? -0.5 : 1 + 1.6 * dt * rate * F.fps)) return atEdge(F, w, at)
       if (F.video.paused) return fF - target(l) <= span(learn.start) ? go(F.video) : undefined
       const off = fF - target(l)
-      if (judging && at >= calm) {
-        judging = false
-        if (Math.abs(off) < 0.2 * F.fps) sooner = Math.min(0.15, Math.max(0, sooner + (0.7 * off) / (F.fps * rate)))
-      }
       if (Math.abs(off) > LOST * F.fps * Math.max(1, rate)) return jump(F, w, l, aim(l, w), at)
       keep(L, F, w, off, rate, base)
       return
