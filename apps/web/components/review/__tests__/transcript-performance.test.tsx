@@ -122,3 +122,24 @@ it.each([true, false])('keeps a gap marker separate from a selection (workspace 
   expect(rule()).toBeNull()
   expect(useReviewStore.getState().seekTarget).toBeNull()
 })
+
+it('keeps the query and original line indexes across the screenplay toggle',()=>{
+  const fallback={'/assets/film/versions/v1/transcript':{status:'ready',segments:segments.slice(0,8),speakers,enabled:true}}
+  act(()=>useReviewStore.setState({currentAsset:{id:'film',project_id:'p'} as NonNullable<ReturnType<typeof useReviewStore.getState>['currentAsset']>}))
+  const ui=render(<SWRConfig value={{provider:()=>new Map(),fallback,revalidateOnMount:false}}>
+    <TranscriptPanel assetId="film" versionId="v1" canRequest keyboard audition={vi.fn()}/>
+  </SWRConfig>)
+  const search=ui.getByLabelText('Search the transcript')
+  fireEvent.change(search,{target:{value:'Dialogue 7'}})
+  fireEvent.click(ui.getByText('Screenplay'))
+  expect(ui.getByLabelText('Search the transcript')).toBe(search)
+  expect(ui.container.querySelector('[data-reading="7"]')).toHaveTextContent('Dialogue 7')
+  expect(ui.container.querySelector('[data-reading="0"]')).toBeNull()
+  const select=ui.getByLabelText('Speaker of line 8')
+  fireEvent.focus(select)
+  expect(select.querySelectorAll('option')).toHaveLength(42)
+  fireEvent.click(ui.getByText('Transcript'))
+  expect(search).toHaveValue('Dialogue 7')
+  expect(ui.container.querySelector('[data-seg="7"]')).toBeTruthy()
+  act(()=>useReviewStore.setState({currentAsset:null}))
+})

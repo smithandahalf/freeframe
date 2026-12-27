@@ -5,6 +5,7 @@ import * as Dialog from '@radix-ui/react-dialog'
 import type { Candidate } from '@/lib/cast-evidence'
 
 export type SampleSelection={clip?:import('@/lib/character-lab').Appearance['clip'];id:string;start:number;target?:string}
+export const SpeakerTools=React.createContext<React.ReactNode>(null)
 export const EditSample=React.createContext<((selection:SampleSelection)=>void)|null>(null)
 const keyOf=(name:string)=>name.normalize('NFKC').trim().toLowerCase().replace(/\s+/g,' ')
 
@@ -33,15 +34,18 @@ export function SampleAssignment({item,start,target,tc,names,close,save,busy}:{
   item:Candidate;start:number;target?:string;tc:(n:number)=>string;names:string[]
   close:()=>void;save:(name:string,all:boolean)=>void;busy:boolean
 }){
+  const tools=React.useContext(SpeakerTools)
   const [all,setAll]=React.useState(false)
   const [draft,setDraft]=React.useState('')
+  const [picked,pick]=React.useState('')
+  const selected=names.includes(picked)?picked:''
   const options=names
   const unit=item.voice?'clip':'appearance'
   const count=item.rows.length
   const group=all||count===1
   const guess=item.linked?'':options.find(n=>keyOf(n)===keyOf(item.suggestion))||''
   const suggested=item.linked||item.automatic?'':target?options.find(n=>keyOf(n)===keyOf(target))||'':''
-  const name=draft.trim()||suggested
+  const name=draft.trim()||selected||suggested
   return <Dialog.Root open onOpenChange={open=>{if(!open)close()}}>
     <Dialog.Portal>
       <Dialog.Overlay className="fixed inset-0 z-[110] bg-black/40"/>
@@ -49,7 +53,7 @@ export function SampleAssignment({item,start,target,tc,names,close,save,busy}:{
         <Dialog.Title className="font-semibold">{item.linked?'Change character':item.voice?'Identify voice':'Identify face'} · {tc(start)}</Dialog.Title>
         <Dialog.Description className="text-xs text-text-secondary">
           <strong className="mb-1 block text-base font-bold text-text-primary">{item.linked?item.name:item.automatic&&guess?'Automatic · '+guess:suggested||'Unknown'}</strong>
-          {!group?'Other '+unit+'s keep their names.':item.ref?'This also updates the project match.':'This affects only this cut.'}
+          {!group?'Other '+unit+'s keep their names.':item.ref&&!item.carried?'This also updates the project match.':'This affects only this cut.'}
         </Dialog.Description>
         {count>1&&<div className="flex gap-1 rounded-lg bg-bg-primary p-1 text-xs">
           {[false,true].map(value=><button key={String(value)} aria-pressed={all===value}
@@ -57,17 +61,18 @@ export function SampleAssignment({item,start,target,tc,names,close,save,busy}:{
             {value?'Entire group ('+count+')':'This '+unit}
           </button>)}
         </div>}
+        {tools}
         <form className="space-y-3" onSubmit={e=>{e.preventDefault();if(name&&!busy)save(name,group)}}>
           {guess&&<button type="button" className={button+' block w-full text-left aria-pressed:bg-accent-muted'}
-            aria-pressed={name===guess} onClick={()=>setDraft(guess)}>
+            aria-pressed={name===guess} onClick={()=>{pick(guess);setDraft('')}}>
             <span className="block font-semibold">Suggested · {guess}</span>
             <span className="block text-xs text-text-secondary">{item.reason}</span>
           </button>}
           <input className="w-full rounded border border-border bg-bg-primary p-2" maxLength={80}
-            aria-label="Character name" placeholder={suggested||'Choose or type a character'} value={draft} onChange={e=>setDraft(e.target.value)}/>
+            aria-label="Character name" placeholder={suggested||'Choose or type a character'} value={draft||selected} onChange={e=>{pick('');setDraft(e.target.value)}}/>
           <div className="flex max-h-[22vh] flex-wrap gap-1 overflow-y-auto">
             {options.filter(n=>n!==guess&&(!item.linked||keyOf(n)!==keyOf(item.name))).filter(n=>n.toLowerCase().includes(draft.trim().toLowerCase())).map(n=>
-              <button key={n} type="button" className={button+' text-xs aria-pressed:bg-accent-muted'} aria-pressed={name===n} onClick={()=>setDraft(n)}>{n}</button>)}
+              <button key={n} type="button" className={button+' text-xs aria-pressed:bg-accent-muted'} aria-pressed={name===n} onClick={()=>{pick(n);setDraft('')}}>{n}</button>)}
           </div>
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <button className={button+' bg-accent-muted'} disabled={busy||!name||item.linked&&name===item.name}>

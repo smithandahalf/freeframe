@@ -74,7 +74,7 @@ export function CastSamples({dismiss,stepGroup,guide,items,link,audition,names,b
         <div className="min-w-0 flex-1">
           <Moments heading={<div className="min-w-0 break-words">
               <strong className="block text-base font-bold leading-tight text-text-primary">{proposed||'Unknown'}</strong>
-              <span className="text-text-secondary">{title} · {c.linked?'Confirmed by you':c.automatic?'Automatically identified':c.suggestion?'Suggested':c.reason}</span>
+              <span className="text-text-secondary">{title} · {c.linked?'Confirmed by you':c.carried?'From project':c.automatic?'Automatically identified':c.suggestion?'Suggested':c.reason}</span>
             </div>}
             detail={!c.linked&&(c.suggestion||c.automatic)?c.reason:undefined}
             activate={go=>{if(go)cards.current.set(c.id,go);else cards.current.delete(c.id)}}
@@ -117,7 +117,8 @@ export function CastSamples({dismiss,stepGroup,guide,items,link,audition,names,b
 
 type Moment={clip?:Appearance['clip'];start:number;end:number;box?:FaceBox}
 
-export function Moments({heading,detail,activate,stepGroup,sampleAction,autoShow,busy,exclude,controls,rows,voice,title,tc,stop,audition,photo,register,dialogue}:{
+export function Moments({choosePhoto,heading,detail,activate,stepGroup,sampleAction,autoShow,busy,exclude,controls,rows,voice,title,tc,stop,audition,photo,register,dialogue}:{
+  choosePhoto?:(id:string,at:number,jpeg:string)=>void
   heading?:React.ReactNode;detail?:string
   activate?:React.Ref<()=>void>;stepGroup?:(direction:number)=>void
   sampleAction?:(row:Moment)=>React.ReactNode
@@ -217,7 +218,8 @@ export function Moments({heading,detail,activate,stepGroup,sampleAction,autoShow
         {reference&&request?'Face at selection':'Group reference'} · {tc(photo.at)}
         {portraitIndex>=0&&!reference&&<span className="block text-accent">Show reference</span>}
       </button>}
-      {!!request&&<SelectedFrame key={title+':'+request+':'+at} at={at} box={row.box}/>}
+      {!!request&&<SelectedFrame key={title+':'+request+':'+at} at={at} box={row.box}
+        choose={choosePhoto&&typeof faceId==='string'?jpeg=>choosePhoto(faceId,at,jpeg):undefined}/>}
     </div>}
     {voice&&<div aria-live="polite" className={'rounded p-1 '+(playing?'bg-accent-muted':'')}>
       {playing&&<div className="tabular-nums">{playing.total>1?'Playing sample '+playing.step+' of '+playing.total:'Playing'}</div>}

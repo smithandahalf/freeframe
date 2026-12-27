@@ -5,6 +5,7 @@ import { SampleTranscript } from './sample-media'
 import * as React from 'react'
 import { directory, type Profile } from '@/lib/character-directory'
 import { speakerColor, type TranscriptSegment } from '@/lib/transcripts'
+import type { CastPortraits } from '@/lib/character-archive'
 import type { Lab } from '@/lib/character-session'
 import type { SheetRow } from '@/components/editorial/continuity-sheet'
 import { useReviewStore } from '@/stores/review-store'
@@ -19,6 +20,9 @@ const button = 'shrink-0 rounded px-2 py-1.5 hover:bg-bg-hover disabled:opacity-
 const field = 'h-8 min-w-0 flex-1 rounded border border-border bg-bg-primary px-2 text-text-primary'
 const pageSize = 40
 type Props = {
+  excluded?:string[]
+  photos?:CastPortraits
+  choosePhoto?:(name:string,photo?:CastPortraits[string])=>void
   reviewDecision?:(d:Decision)=>void;choices?:string[];dismiss?:Dismiss;ignored?:Decision[];restore?:(decision:Decision)=>void
   startFaces?:boolean
   tc:(time:number)=>string
@@ -45,9 +49,14 @@ function SampleDetails({label,children}:{label:string;children:React.ReactNode})
 }
 function label(p:Profile) { return p.name || 'Unassigned' }
 
-export function CharacterDirectory({reviewDecision,choices,dismiss,ignored=[],restore,startFaces=false,tc,segments,scenes,lab,active,busy,canSave,candidates,projectNames,link,save,audition,correct}:Props) {
-  const profiles = React.useMemo(()=>directory(segments,scenes,lab?.index.appearances??[],{
+export function CharacterDirectory({excluded,photos,choosePhoto,reviewDecision,choices,dismiss,ignored=[],restore,startFaces=false,tc,segments,scenes,lab,active,busy,canSave,candidates,projectNames,link,save,audition,correct}:Props) {
+  const allProfiles = React.useMemo(()=>directory(segments,scenes,lab?.index.appearances??[],{
     ...Object.fromEntries(candidates.filter(c=>!c.voice&&c.automatic).map(c=>[c.id,c.name])),...lab?.labels},[...projectNames,...candidates.map(c=>c.name||c.suggestion)]),[segments,scenes,lab,projectNames,candidates])
+  const profiles=React.useMemo(()=>{
+    const key=(s:string)=>s.normalize('NFKC').toLowerCase().trim().replace(/\s+/g,' ')
+    const hidden=new Set(excluded?.map(key))
+    return allProfiles.filter(p=>!hidden.has(key(p.name)))
+  },[excluded,allProfiles])
   const [ignoredView,setIgnoredView]=React.useState(false)
   const suggestedControls=React.useRef<((index:number)=>void)|null>(null)
   const pictureControls=React.useRef<((index:number)=>void)|null>(null)
@@ -66,7 +75,12 @@ export function CharacterDirectory({reviewDecision,choices,dismiss,ignored=[],re
     for(const list of lookup.values())list.sort((a,b)=>b.rank-a.rank)
     return lookup
   },[candidates])
-  const pending=candidates.filter(c=>!c.linked&&(c.voice||!c.automatic))
+  function portrait(name:string,items:Candidate[]){
+    const pinned=photos?.[name]
+    const group=pinned&&items.find(c=>c.id===pinned.id&&c.rows.some(r=>r.start<=pinned.at&&pinned.at<=r.end))
+    return group&&pinned?{...pinned,group:Number(group.id.slice(1))}:items.find(c=>c.linked&&c.photo)?.photo??items.find(c=>c.photo)?.photo
+  }
+  const pending=candidates.filter(c=>!c.linked&&!c.carried&&(c.voice||!c.automatic))
   const unidentified=(includeLinked?candidates:pending).filter(c=>kind==='All'||c.voice===(kind==='Voices'))
   const [chosen,choose] = React.useState<string|null>(null)
   const [matching,match]=React.useState<'voice'|'face'|null>(null)
@@ -196,7 +210,18 @@ export function CharacterDirectory({reviewDecision,choices,dismiss,ignored=[],re
     <div className="flex flex-wrap items-center gap-1">
       {selected&&!unknown ? <>
         {!lab&&<button className={button} onClick={cast}>← Cast</button>}
+        <Portrait photo={portrait(selected.name,faces)}/>
         <strong className="min-w-0 flex-1 truncate text-sm" style={{color:selected.name?speakerColor(selected.name):undefined}}>{label(selected)}</strong>
+        {choosePhoto&&selected.name&&!!faces.length&&<details className="max-w-full">
+          <summary className="cursor-pointer text-accent">Choose photo</summary>
+          <div className="flex max-h-40 flex-wrap gap-1 overflow-auto py-1">
+            {faces.map(c=>c.photo&&<button key={c.id} className={button} title={tc(c.photo.at)}
+              aria-label={'Use face at '+tc(c.photo.at)} onClick={()=>choosePhoto(selected.name,{id:c.id,at:c.photo!.at,jpeg:c.photo!.jpeg})}>
+              <Portrait photo={c.photo}/></button>)}
+            {photos?.[selected.name]&&<button className={button} onClick={()=>choosePhoto(selected.name)}>Reset photo</button>}
+          </div>
+          <p>Saved for this cut on this device. You can also use an outlined face under On screen.</p>
+        </details>}
         {lab&&selected.name&&<div className="flex w-full gap-1">
           {(['voice','face'] as const).map(k=>{
             const items=k==='voice'?voices:faces
@@ -269,15 +294,15 @@ export function CharacterDirectory({reviewDecision,choices,dismiss,ignored=[],re
             {tc(r.start)} – {tc(r.end)}
           </button>)}</div>
         </SampleDetails>}
-        {tab==='picture'&&selected.picture.length>0&&<Moments autoShow controls={pictureControls} busy={busy} exclude={dismiss?r=>ignoreAppearance(r,linkedFaces):undefined} rows={selected.picture} voice={false} title={selected.name} tc={tc} stop={()=>{}} audition={audition}/>}
+        {tab==='picture'&&selected.picture.length>0&&<Moments autoShow choosePhoto={choosePhoto?(id,at,jpeg)=>choosePhoto(selected.name,{id,at,jpeg}):undefined} controls={pictureControls} busy={busy} exclude={dismiss?r=>ignoreAppearance(r,linkedFaces):undefined} rows={selected.picture} voice={false} title={selected.name} tc={tc} stop={()=>{}} audition={audition}/>}
         {tab==='picture'&&<strong className="block py-2">Confirmed appearances · {selected.picture.length}</strong>}
       </>}
       {!selected&&!unknown&&roster.slice(start,start+pageSize).map(p=>{
         const items=p.name?byName.get(p.name)??[]:[]
-        const pending=items.filter(c=>!c.linked&&(c.voice||!c.automatic)).length
+        const pending=items.filter(c=>!c.linked&&!c.carried&&(c.voice||!c.automatic)).length
         return <button key={p.name} onClick={()=>show(p)}
         className={'flex w-full items-center gap-2 rounded px-2 py-3 text-left hover:bg-bg-hover '+(p===here?'bg-accent-muted':'')}>
-        <Portrait photo={items.find(c=>c.photo)?.photo}/>
+        <Portrait photo={portrait(p.name,items)}/>
         <span className="min-w-0 flex-1 truncate text-sm font-medium"  style={{color:p.name?speakerColor(p.name):undefined}}>{label(p)}</span>
         <span className="text-right">{p.dialogue.length} lines{p.picture.length?' · '+p.picture.length+' on screen':''}{p.scenes.length?' · '+p.scenes.length+' scenes':''}
           {!!items.length&&<span className="block text-accent">{items.filter(c=>c.voice).length} voice · {items.filter(c=>!c.voice).length} face · {pending?pending+' to check':items.some(c=>c.automatic)?'Includes automatic':'Linked'}</span>}</span>

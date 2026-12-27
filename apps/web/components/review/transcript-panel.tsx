@@ -1,6 +1,7 @@
 'use client'
 
 import { approveSpeakers } from '@/lib/workspace-speakers'
+import { SpeakerTools } from './face-assignment'
 import { CharacterLab } from './character-lab'
 
 import { useEntryCenter } from '@/hooks/use-entry-center'
@@ -94,7 +95,8 @@ export function TranscriptPanel({ audition, assetId, versionId, canRequest, keyb
   })
   const seekTo = useReviewStore((s) => s.seekTo)
   const { showCaptions, setShowCaptions, transcriptLanguage, setTranscriptLanguage } = useCaptionsStore()
-  const [labOpen, setLabOpen] = React.useState<'Characters' | 'Screenplay' | null>(null)
+  const [labOpen, setLabOpen] = React.useState<'Characters' | null>(null)
+  const [screenplay,setScreenplay]=React.useState(false)
   const [query, setQuery] = React.useState('')
   const [mapOpen, setMapOpen] = React.useState(false)
   const [tools, setTools] = React.useState(false)
@@ -218,9 +220,10 @@ export function TranscriptPanel({ audition, assetId, versionId, canRequest, keyb
   const active = useReviewStore((s) => segmentAt(segments, s.playheadTime))
   // Keep row identities stable during search, even on a full feature.
   const indexed = React.useMemo(() => segments.map((s, i) => ({ ...s, i })), [segments])
-  const bySpeaker = React.useMemo(() => !speakerFilter ? indexed : indexed.filter(
-    s => speakerFilter === '-' ? !s.speaker : s.speaker === speakerFilter
-  ), [indexed, speakerFilter])
+  const activeFilter=speakerFilter==='-'||data?.speakers?.includes(speakerFilter)?speakerFilter:''
+  const bySpeaker = React.useMemo(() => !activeFilter ? indexed : indexed.filter(
+    s => activeFilter === '-' ? !s.speaker : s.speaker === activeFilter
+  ), [indexed, activeFilter])
   const shown = React.useMemo(() => {
     const q = query.trim().toLowerCase()
     return q ? bySpeaker.filter(s => s.text.toLowerCase().includes(q)) : bySpeaker
@@ -296,7 +299,7 @@ export function TranscriptPanel({ audition, assetId, versionId, canRequest, keyb
   const keyRef = React.useRef<(e: KeyboardEvent) => void>(() => {})
   React.useEffect(() => {
     keyRef.current = (e: KeyboardEvent) => {
-      if (labOpen || mapOpen) return
+      if (screenplay || labOpen || mapOpen) return
       if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
       if (e.metaKey || e.ctrlKey || e.altKey) return
       const el = e.target as HTMLElement | null
@@ -345,7 +348,7 @@ export function TranscriptPanel({ audition, assetId, versionId, canRequest, keyb
     return list.querySelector('[data-seg="' + followLine + '"]')
   })
   React.useLayoutEffect(() => {
-    if (labOpen || mapOpen || query || followLine < 0 || handsOn() || !following) return
+    if (screenplay || labOpen || mapOpen || query || followLine < 0 || handsOn() || !following) return
     const list = listRef.current
     const row = list?.querySelector<HTMLElement>(`[data-seg="${followLine}"]`)
     if (!list || !row) return
@@ -396,7 +399,7 @@ export function TranscriptPanel({ audition, assetId, versionId, canRequest, keyb
       stop()
       for (const event of events) list.removeEventListener(event, stop)
     }
-  }, [labOpen, mapOpen, followLine, gap, beforeGap, query, speakerFilter, handsOn, following])
+  }, [screenplay, labOpen, mapOpen, followLine, gap, beforeGap, query, speakerFilter, handsOn, following])
 
   async function request(fresh = false) {
     if (fresh && !window.confirm('Start from scratch? Speakers you set, words you corrected, lines you deleted and speakers you removed are forgotten for this file.')) return
@@ -620,6 +623,8 @@ export function TranscriptPanel({ audition, assetId, versionId, canRequest, keyb
   const partial = status === 'queued' && segments.length > 0
   const canBrowseCast = !!(audition && keyboard && canRequest && projectId)
   const labAvailable = canBrowseCast && status === 'ready' && segments.length > 0
+  const canRead = !!(projectId && canRequest && status==='ready' && segments.length)
+  const reading = canRead && screenplay
   const savedCast = !labAvailable && canBrowseCast && process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview'
   if(savedCast && labOpen && audition && projectId){
     return <CharacterLab key={key+'-archive'} archiveOnly speakers={data?.speakers} excluded={data?.excluded_speakers} audition={audition} revision="" segments={[]}
@@ -668,11 +673,25 @@ export function TranscriptPanel({ audition, assetId, versionId, canRequest, keyb
       scriptIds={chosenScripts} close={() => setMapOpen(false)} />
   }
 
+  const speakerTools = canRequest && !partial && (speakers.length > 0 || (data?.excluded_speakers?.length ?? 0) > 0) && (
+          <SpeakerList
+            speakers={speakers}
+            counts={speakerCounts}
+            removed={data?.excluded_speakers ?? []}
+            onBatch={(change) =>
+              edit(
+                () => api.post<Transcript>(`${key}/speakers/batch`, { ...change, expect_count: segments.length }),
+                'Could not change the speakers.',
+              )
+            }
+          />
+        )
   if (labOpen && audition && labAvailable && projectId) {
     return (
-      <CharacterLab initialView={labOpen} audition={audition} key={key} revision={data?.updated_at ?? ''}
+      <SpeakerTools.Provider value={speakerTools}>
+      <CharacterLab onRead={()=>{setScreenplay(true);setLabOpen(null)}} initialView={labOpen} audition={audition} key={key} revision={data?.updated_at ?? ''}
         canSave={data?.speaker_review_guard === true} project={projectId} asset={assetId} version={versionId} segments={segments}
-        close={() => setLabOpen(null)}
+        close={() => {setScreenplay(false);setLabOpen(null)}}
         speakers={data?.speakers} excluded={data?.excluded_speakers}
         approveBatch={process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview'?async assignments=>{
           if(!data?.updated_at)throw Error('Reload the transcript before approving.')
@@ -707,6 +726,7 @@ export function TranscriptPanel({ audition, assetId, versionId, canRequest, keyb
           return ok && nextRevision ? nextRevision : false
         }}
       />
+      </SpeakerTools.Provider>
     )
   }
 
@@ -738,7 +758,7 @@ export function TranscriptPanel({ audition, assetId, versionId, canRequest, keyb
             onClick={() => setTools((t) => !t)}
             aria-expanded={tools}
             className={cn(
-              !keyboard && 'md:hidden', 'inline-flex h-8 shrink-0 items-center gap-1 rounded-md border px-2.5 text-xs font-medium',
+              !keyboard && !reading && 'md:hidden', 'inline-flex h-8 shrink-0 items-center gap-1 rounded-md border px-2.5 text-xs font-medium',
               tools ? 'border-accent bg-accent-muted text-text-primary' : 'border-border text-text-secondary',
             )}
           >
@@ -761,17 +781,18 @@ export function TranscriptPanel({ audition, assetId, versionId, canRequest, keyb
           </div>
         )}
         {browseSaved}
-        {labAvailable && (
-          <div className="flex w-full flex-wrap items-center gap-1.5">
-            {(['Screenplay', 'Characters'] as const).map(view => (
-              <button key={view} type="button" className="h-7 rounded border border-border px-2 text-xs text-text-secondary hover:bg-bg-hover hover:text-text-primary"
-                title={view === 'Screenplay' ? 'Read the current cut with Continuity scene descriptions' : 'Explore the cast and review local reports'}
-                onClick={() => setLabOpen(view)}>{view}</button>
-            ))}
-            {mapButton}
+        {canRead && <div className="flex w-full flex-wrap items-center gap-1.5">
+          <div role="group" aria-label="Transcript view" className="flex rounded-lg bg-bg-tertiary p-0.5">
+            {['Transcript','Screenplay'].map((name,i)=><button key={name} type="button" aria-pressed={reading===!!i}
+              className="rounded-md px-2.5 py-1.5 text-xs text-text-secondary hover:text-text-primary aria-pressed:bg-accent-muted aria-pressed:text-text-primary"
+              onClick={()=>setScreenplay(!!i)}>{name}</button>)}
           </div>
-        )}
-        <div className={cn(keyboard ? 'ff-trans-actions flex w-full min-w-0 flex-wrap items-center gap-1.5' : 'space-y-2',
+          {labAvailable&&<button className="h-7 rounded border border-border px-2 text-xs text-text-secondary hover:bg-bg-hover"
+            onClick={()=>setLabOpen('Characters')}>Characters</button>}
+          {mapButton}
+          {reading&&speakerTools}
+        </div>}
+        <div hidden={reading && !tools} className={cn(keyboard ? 'ff-trans-actions flex w-full min-w-0 flex-wrap items-center gap-1.5' : 'space-y-2',
           !tools && (keyboard ? 'hidden' : 'max-md:hidden'))}>
         <div className={keyboard ? 'contents' : 'flex items-center gap-1.5 flex-wrap'}>
           <button
@@ -956,20 +977,8 @@ export function TranscriptPanel({ audition, assetId, versionId, canRequest, keyb
             onSeek={(t) => seekTo(t)}
           />
         )}
-        {!labAvailable && mapButton}
-        {canRequest && !partial && (speakers.length > 0 || (data?.excluded_speakers?.length ?? 0) > 0) && (
-          <SpeakerList
-            speakers={speakers}
-            counts={speakerCounts}
-            removed={data?.excluded_speakers ?? []}
-            onBatch={(change) =>
-              edit(
-                () => api.post<Transcript>(`${key}/speakers/batch`, { ...change, expect_count: segments.length }),
-                'Could not change the speakers.',
-              )
-            }
-          />
-        )}
+        {!canRead && mapButton}
+        {!reading&&speakerTools}
         {data?.carried && (data.carried.speakers || data.carried.words || data.carried.removed) ? (
           <p className="text-[11px] text-text-tertiary">
             Kept from before: {[
@@ -982,7 +991,7 @@ export function TranscriptPanel({ audition, assetId, versionId, canRequest, keyb
         </div>
         {speakers.length > 0 && (
           <select
-            value={speakerFilter}
+            value={activeFilter}
             onChange={(e) => setSpeakerFilter(e.target.value)}
             aria-label="Show lines by speaker"
             className={cn('h-7 rounded bg-bg-tertiary border border-border px-1.5 text-xs text-text-primary focus:outline-none focus:border-accent', keyboard ? 'max-w-[42%]' : 'w-full')}
@@ -1000,6 +1009,13 @@ export function TranscriptPanel({ audition, assetId, versionId, canRequest, keyb
           </p>
         )}
       </div>
+      {reading && projectId ? <CharacterLab key={key+'-reading'} initialView="Screenplay"
+        inline={{visible:query.trim()||activeFilter?new Set(shown.map(row=>row.i)):undefined,change:setSpeaker,
+          highlight:text=>highlight(text,query.trim())}}
+        audition={audition??(()=>{})} revision={data?.updated_at??''} canSave={false}
+        project={projectId} asset={assetId} version={versionId} segments={segments}
+        close={()=>setScreenplay(false)} speakers={speakers} excluded={data?.excluded_speakers} approve={async()=>false}/>
+      :<>
       {/* A first click must not move the row out from under the second click.
           Use the language footer's space for a stable status/actions strip. */}
       {canRequest && !partial && (selected.size > 0 || selectMode ? (
@@ -1212,6 +1228,7 @@ export function TranscriptPanel({ audition, assetId, versionId, canRequest, keyb
           Language: {data.language.toUpperCase()}
         </p>
       )}
+      </>}
     </div>
   )
 }
@@ -1299,8 +1316,8 @@ function SpeakerList({
         </button>
       </Dialog.Trigger>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/60" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 flex max-h-[80vh] w-[min(520px,92vw)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-xl border border-border bg-bg-elevated shadow-2xl">
+        <Dialog.Overlay className="fixed inset-0 z-[125] bg-black/60" />
+        <Dialog.Content className="fixed left-1/2 top-1/2 z-[125] flex max-h-[80vh] w-[min(520px,92vw)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-xl border border-border bg-bg-elevated shadow-2xl">
           <div className="flex items-center gap-2 border-b border-border px-4 py-3">
             <Dialog.Title className="flex-1 text-sm font-semibold text-text-primary">Speakers ({speakers.length})</Dialog.Title>
             <Dialog.Close className="rounded p-1 text-text-tertiary hover:bg-bg-hover hover:text-text-primary" aria-label="Close">

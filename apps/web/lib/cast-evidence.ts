@@ -110,7 +110,7 @@ export function castEvidence(lab:Lab,groups:[string,Appearance[]][],segments:Tra
         manual?'Check manually · this cut only':'Unidentified'}
   })
 }
-export type Candidate=ReturnType<typeof castEvidence>[number] & {automatic?:boolean}
+export type Candidate=ReturnType<typeof castEvidence>[number] & {automatic?:boolean;carried?:boolean}
 
 // Re-evaluate against human labels only. These names are for browsing this cut,
 // never training examples, speaker approvals or input to another automatic match.
@@ -161,4 +161,30 @@ export function identifyFaces(items:Candidate[],lab:Lab,history:Decision[],exclu
     consider('F'+r.other,'F'+r.group)
   }
   return items.map(c=>automatic.has(c.id)?{...c,automatic:true,name:c.suggestion,reason:automatic.get(c.id)!}:c)
+}
+
+
+// The scanner can reuse a project reference on a new cut. A group number
+// alone has no meaning outside its own report. Keep inherited names separate
+// from manual labels and never enroll them again on the strength of this guess.
+export function carryProjectMatches(items:Candidate[],lab:Lab,links:CastLink[],history:Decision[],
+  excluded:string[],source?:Map<string,Set<string>>):Candidate[]{
+  const known=new Map(links.filter(l=>l.name&&!l.paused).map(l=>[l.kind+l.id,l.name]))
+  const withheld=new Set(history.filter(d=>d.action!=='audit').map(d=>d.id))
+  const key=(name:string)=>name.normalize('NFKC').trim().toLowerCase().replace(/\s+/g,' ')
+  const blocked=new Set(excluded.map(key))
+  const corroborated=new Set<string>()
+  for(const m of lab.index.extras.matches??[]){
+    const id='F'+m.group
+    const name=known.get(m.kind+m.reference)
+    if(m.kind==='face'&&m.score>=.94&&name&&source?.get(id)?.size===1&&source.get(id)?.has(name))corroborated.add(id)
+  }
+  return items.map(c=>{
+    if(c.linked||c.manual||!c.suggestion||!c.ref||withheld.has(c.id)||blocked.has(key(c.suggestion))||
+       Object.hasOwn(lab.labels,c.id))return c
+    const exact=known.get(c.ref.kind+c.ref.id)===c.suggestion
+    if(!exact&&!corroborated.has(c.id))return c
+    return {...c,name:c.suggestion,automatic:true,carried:true,
+      reason:exact?'Confirmed project reference':'Project match and AAF source frames agree'}
+  })
 }

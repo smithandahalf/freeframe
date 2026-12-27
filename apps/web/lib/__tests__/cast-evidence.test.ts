@@ -1,5 +1,5 @@
 import {expect,it} from 'vitest'
-import {castEvidence,identifyFaces,samples} from '../cast-evidence'
+import {carryProjectMatches,castEvidence,identifyFaces,samples} from '../cast-evidence'
 import {indexReport,validate,type Report} from '../character-lab'
 
 const id='c'.repeat(32)
@@ -206,4 +206,18 @@ it('borrows a confirmed face only across strong, separate detections with shared
   expect(scan(3,.99,{}).some(c=>c.automatic)).toBe(false)
   expect(scan(3,.99,{F0:'Guide',F1:''})[1].automatic).toBeUndefined()
   expect(scan(7).some(c=>c.automatic)).toBe(false)
+})
+
+it('carries exact confirmed project identities without copying prior group numbers or overriding exclusions',()=>{
+  const refs=[{kind:'voice' as const,group:1,id},{kind:'face' as const,group:0,id}]
+  const links=refs.map(r=>({...r,name:'Guide'}))
+  const state={...lab,index:indexReport({...report,references:refs})}
+  const items=castEvidence(state,groups,[],links)
+  const carry=carryProjectMatches(items,state,links,[],[])
+  expect(carry.filter(c=>c.carried).map(c=>c.id)).toEqual(['F0','V1'])
+  expect(state.labels).toEqual({})
+  expect(carryProjectMatches(items,state,links,[],['guide']).some(c=>c.carried)).toBe(false)
+  const overridden={...state,labels:{V1:''}}
+  expect(carryProjectMatches(items,overridden,links,[{id:'F0',name:'Guide',action:'reject',at:1}],[]).some(c=>c.carried)).toBe(false)
+  expect(carryProjectMatches(items,state,[],[],[]).some(c=>c.carried)).toBe(false)
 })

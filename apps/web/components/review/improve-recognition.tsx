@@ -50,7 +50,7 @@ export function ImproveRecognition({items,history,names,audition,tc,busy,link,ch
     const next=pending[position+direction]
     if(next)select(next.id)
   }
-  const linked=items.filter(c=>c.linked||c.automatic&&!c.voice).length
+  const linked=items.filter(c=>c.linked||c.carried||c.automatic&&!c.voice).length
   const groups=new Map(items.map(c=>[c.id,c]))
   function dismiss(c:Candidate,reason:string,row?:{start:number;end:number}){
     const decision=ignoreDecision(c.id,reason,row)

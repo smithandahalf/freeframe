@@ -38,8 +38,8 @@ export function correctScene(rows:SheetRow[], draft:SheetRow, remove:boolean) {
   })
 }
 
-export function ScreenplayEdit({target,asset,version,segments,tc,close}:{
-  target:Correction; asset:string; version:string; segments:TranscriptSegment[]
+export function ScreenplayEdit({names,target,asset,version,segments,tc,close}:{
+  names?:string[];target:Correction; asset:string; version:string; segments:TranscriptSegment[]
   tc:(t:number)=>string; close:(message?:string)=>void
 }) {
   const {mutate}=useSWRConfig()
@@ -100,7 +100,8 @@ export function ScreenplayEdit({target,asset,version,segments,tc,close}:{
     variant={remove?'danger':'default'} confirmLabel={remove?'Remove scene break':scene?'Save scene':'Save line'}>
     <div className="max-h-[50dvh] space-y-3 overflow-y-auto text-xs text-text-secondary">
       {!scene?<>
-        <label className="block">Speaker<input className={field} value={speaker} maxLength={80} placeholder="Unknown" onChange={e=>setSpeaker(e.target.value)} /></label>
+        <label className="block">Speaker<input list="screenplay-speakers" className={field} value={speaker} maxLength={80} placeholder="Unknown" onChange={e=>setSpeaker(e.target.value)} /></label>
+        <datalist id="screenplay-speakers">{names?.map(n=><option key={n} value={n}/>)}</datalist>
         <label className="block">Dialogue<textarea className={field} rows={5} maxLength={2000} value={text} onChange={e=>setText(e.target.value)} /></label>
       </>:remove?<p>{[scene.number,scene.location,scene.description,scene.notes].filter(Boolean).join(' · ')}</p>:<>
         <div className="grid grid-cols-3 gap-2">

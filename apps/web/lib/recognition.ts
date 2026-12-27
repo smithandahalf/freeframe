@@ -37,7 +37,7 @@ export function recognitionQueue(items:Candidate[],history:Decision[]){
   const paused=new Set(history.filter(d=>d.action!=='reject'&&d.action!=='audit'&&d.action!=='omit').map(d=>d.id))
   // Prioritize usable suggestions, then coverage. Rank is evidence strength, not probability.
   const score=(item:Candidate)=>Math.log2(1+item.rows.length)+Math.log2(1+item.rank)
-  return items.filter(c=>!c.linked&&(c.voice||!c.automatic)&&!paused.has(c.id)).sort((a,b)=>
+  return items.filter(c=>!c.linked&&!c.carried&&(c.voice||!c.automatic)&&!paused.has(c.id)).sort((a,b)=>
     Number(!!b.suggestion)-Number(!!a.suggestion)||score(b)-score(a)||a.id.localeCompare(b.id))
 }
 

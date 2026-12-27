@@ -243,3 +243,21 @@ it.each([true,false])('offers the supported name and reason without selecting it
   expect(save).not.toHaveBeenCalled()
   expect(screen.getByText(label+' to Pilot')).toBeEnabled()
 })
+
+it('hides removed speakers and selects a portrait without changing any links',()=>{
+  const job={asset:'film',version:'1',project:'p',spans:[]}
+  const index=indexReport({schema:1,seconds:10,job,voiceEnabled:false,voices:[],faces:[{group:0,at:2}],
+    portraits:[{group:0,at:2,jpeg:'/9j/'}]})
+  const lab={index,job,audio:false,labels:{F0:'Pilot'}}
+  const candidates=castEvidence(lab,[['F0',index.appearances]],[],[])
+  const choosePhoto=vi.fn(),link=vi.fn()
+  render(<CharacterDirectory tc={String} lab={lab} candidates={candidates} link={link} audition={vi.fn()}
+    projectNames={['Former']} excluded={[' former ']} choosePhoto={choosePhoto}
+    scenes={[]} segments={[]} active={-1} busy={false} canSave={false} correct={vi.fn()} save={vi.fn()}/>)
+  expect(screen.queryByText('Former')).toBeNull()
+  fireEvent.click(screen.getByText('Pilot'))
+  fireEvent.click(screen.getByText('Choose photo'))
+  fireEvent.click(screen.getByLabelText('Use face at 2'))
+  expect(choosePhoto).toHaveBeenCalledWith('Pilot',{id:'F0',at:2,jpeg:'/9j/'})
+  expect(link).not.toHaveBeenCalled()
+})

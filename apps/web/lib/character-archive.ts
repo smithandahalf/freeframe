@@ -57,6 +57,7 @@ export async function archiveReport(id:string,report:Report){
     store.delete('positions:'+id)
     store.delete('migrated:'+id)
     store.delete('source:'+id)
+    store.delete('portraits:'+id)
     store.delete('feedback:'+id)
     store.delete('names:'+id)
     store.delete('pending:'+id)
@@ -146,6 +147,7 @@ export async function forgetReport(id:string){
     store.delete('positions:'+id)
     store.delete('migrated:'+id)
     store.delete('source:'+id)
+    store.delete('portraits:'+id)
     store.delete('feedback:'+id)
     store.delete('names:'+id)
     store.delete('stamp:'+id)
@@ -308,4 +310,28 @@ export async function writePositions(id:string,archive:Stamp,expected:Positions|
     }
     return previous
   },true)
+}
+
+
+export type CastPortraits=Record<string,{id:string;at:number;jpeg:string}>
+export async function castPortraits(id:string,archive:Pick<Archive,'key'|'savedAt'>,change?:{
+  name:string;photo?:CastPortraits[string]
+}):Promise<CastPortraits>{
+  const slot='portraits:'+id,identity=slot+':'+archive.savedAt
+  const prior:Envelope|undefined=await access(store=>store.get(slot))
+  const photos:CastPortraits=prior?await read(archive.key,identity,prior):{}
+  if(!change)return photos
+  const next={...photos,[change.name]:change.photo}
+  if(!change.photo)delete next[change.name]
+  const box=await seal(archive.key,identity,next)
+  await access(store=>{
+    const stamp=store.get('stamp:'+id)
+    const current=store.get(slot)
+    current.onsuccess=()=>{
+      if(stamp.result!==archive.savedAt||String(current.result?.iv)!==String(prior?.iv))store.transaction.abort()
+      else store.put(box,slot)
+    }
+    return current
+  },true)
+  return next as CastPortraits
 }

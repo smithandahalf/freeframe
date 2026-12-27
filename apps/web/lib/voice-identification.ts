@@ -77,7 +77,7 @@ export function identifyVoices(items:Candidate[],lab:Lab,segments:TranscriptSegm
 }
 
 export function voiceProposals(lab:Lab,items:Candidate[],segments:TranscriptSegment[]){
-  const auto:Labels=Object.fromEntries(items.filter(c=>c.voice&&c.automatic).map(c=>[c.id,c.suggestion]))
+  const auto:Labels=Object.fromEntries(items.filter(c=>c.voice&&c.automatic&&!c.carried).map(c=>[c.id,c.suggestion]))
   const labels={...auto,...lab.labels}
   return segments.map((s,i)=>{
     const line=lab.index.lines[i]
