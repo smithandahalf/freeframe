@@ -6,7 +6,7 @@ import { indexReport, type Appearance } from '@/lib/character-lab'
 import { assignmentNames, SampleAssignment, EditSample, SampleTools } from '../face-assignment'
 import { CastSamples, type Audition } from '../cast-samples'
 
-vi.mock('@/lib/api',()=>({api:{get:vi.fn(async(path:string)=>({url:'https://preview.invalid'+path}))}}))
+vi.mock('@/lib/api',()=>({api:{post:vi.fn(async(_:string,{asset,version,target}:{asset:string;version:string;target:number})=>({url:'https://preview.invalid/'+asset+'/'+version+'/'+target}))}}))
 const seek=vi.hoisted(()=>vi.fn())
 vi.mock('@/stores/review-store',()=>({useReviewStore:()=>seek}))
 
@@ -203,7 +203,7 @@ it('opens appearance one without waiting for Next or seeking every group',async(
     <CastSamples items={items} names="list" busy={false} link={vi.fn()} audition={vi.fn()} tc={String}/>
   </SamplePlayer.Provider></SampleTools.Provider>)
   const preview=await screen.findByAltText('Cut preview')
-  expect(preview).toHaveAttribute('src','https://preview.invalid/assets/film/versions/1/frame?t=2.0')
+  expect(preview).toHaveAttribute('src','https://preview.invalid/film/1/'+(2+.45/24))
   expect(preview).not.toBeVisible()
   fireEvent.load(preview)
   expect(preview).toBeVisible()
@@ -333,6 +333,14 @@ it('retains the saved face when the still fails, retries and only labels a decod
   expect(screen.queryByText('Show reference')).toBeNull()
   expect(screen.queryByText(/Preview ·/)).toBeNull()
   fireEvent.click(screen.getByText('Retry preview'))
-  fireEvent.load(await screen.findByAltText('Cut preview'))
-  expect(screen.getByText(/Preview ·/)).toBeVisible()
+  const ctx={drawImage:vi.fn(),strokeRect:vi.fn()}
+  const mock=vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue(ctx as unknown as CanvasRenderingContext2D)
+  try{
+    const img=await screen.findByAltText('Cut preview')
+    Object.defineProperties(img,{naturalWidth:{value:480},naturalHeight:{value:270}})
+    fireEvent.load(img)
+    expect(screen.getByText('Identify the outlined face')).toBeVisible()
+    expect(ctx.strokeRect).toHaveBeenCalledWith(48,27,96,54)
+    expect(ctx.drawImage.mock.calls.map(call=>call[0])).toEqual([img,img])
+  }finally{mock.mockRestore()}
 })

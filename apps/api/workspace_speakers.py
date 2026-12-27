@@ -23,6 +23,7 @@ app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
 
 
 app.post("/music")(workspace_music.music)
+app.post("/cast-frame")(workspace_cast.frame)
 app.post("/cast-sources")(workspace_cast.sources)
 app.post("/characters")(workspace_cast.update)
 

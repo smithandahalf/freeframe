@@ -196,11 +196,11 @@ export function Moments({choosePhoto,heading,detail,activate,stepGroup,sampleAct
   },[autoShow])
   if(!row)return null
   const faceId='groupId' in row?row.groupId:'id' in row?row.id:null
-  const reference=!!photo&&row.start<=photo.at&&photo.at<=row.end
   const at=displayAt(row)
+  const reference=photo?.at===at
   const box=row.box??row.located?.box
   const marked=!voice&&!box?rows.findIndex(r=>r.box||r.located):-1
-  const portraitIndex=photo?rows.findIndex(r=>r.start<=photo.at&&r.end>=photo.at):-1
+  const portraitIndex=photo?rows.findIndex(r=>displayAt(r)===photo.at):-1
   return <div ref={root} tabIndex={0} role="group" aria-label={title+' '+unit+'s'}
     className="group/moment -m-1 space-y-2 rounded-lg p-1 outline-none focus-within:bg-teal-400/[0.065] focus-visible:bg-teal-400/10"
     onMouseDownCapture={e=>{if(!(e.target as Element).closest(field))root.current?.focus({preventScroll:true})}}
@@ -223,13 +223,13 @@ export function Moments({choosePhoto,heading,detail,activate,stepGroup,sampleAct
       </div>
     </div>
     {detail&&<p className="break-words text-text-secondary">{detail}</p>}
-    {!voice&&<div className="flex flex-wrap gap-2 has-[[data-face-ready]]:[&>button]:hidden">
-      {photo&&<button className="max-w-32 text-left" disabled={portraitIndex<0} onClick={()=>show(portraitIndex)}>
-        <Portrait photo={photo}/>
+    {!voice&&<div className="flex flex-wrap gap-2">
+      {photo&&portraitIndex>=0&&<button className="max-w-32 text-left" disabled={reference} onClick={()=>show(portraitIndex)}>
+        {reference&&<Portrait photo={photo}/>}
         {reference?'Face in this appearance':'Group reference'} · {tc(photo.at)}
-        {portraitIndex>=0&&!reference&&<span className="block text-accent">Show reference</span>}
+        {!reference&&<span className="block text-accent">Show reference</span>}
       </button>}
-      {!request&&<FramePreview at={at}/>}
+      {!request&&<FramePreview at={at} box={box}/>}
       {!!request&&<SelectedFrame key={title+':'+request+':'+at} at={at} box={box}
         choose={choosePhoto&&typeof faceId==='string'?jpeg=>choosePhoto(faceId,at,jpeg):undefined}/>}
     </div>}

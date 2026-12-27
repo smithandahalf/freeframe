@@ -102,7 +102,7 @@ say "Starting private speaker approval service."
 if owned "$SPEAKERS"; then "${DOCKER[@]}" rm -f "$SPEAKERS"; fi
 # Pass only the required settings through a pipe. Never log or persist an env file.
 "${DOCKER[@]}" inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$API" |
-  grep -E '^(DATABASE_URL|REDIS_URL|JWT_SECRET|JWT_ALGORITHM|TRANSCRIPTION_ENABLED|WHISPER_LANGUAGE)=' |
+  grep -E '^(DATABASE_URL|REDIS_URL|JWT_SECRET|JWT_ALGORITHM|TRANSCRIPTION_ENABLED|WHISPER_LANGUAGE|S3_STORAGE|S3_BUCKET|S3_ENDPOINT|S3_ACCESS_KEY|S3_SECRET_KEY|S3_REGION)=' |
   "${DOCKER[@]}" create --name "$SPEAKERS" --network "$NET" --env-file /dev/stdin \
     -v freeframe-workspace-library:/library -e FF_CAST_DB=/library/characters.sqlite \
     --label freeframe.workspace-preview=yes --label traefik.enable=false \
