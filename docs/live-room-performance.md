@@ -124,7 +124,27 @@ To make that explicit, run `deploy/live-check.sh version`. It prints the exact v
 - **Container:**
   - The MediaMTX image needs leave to use the iGPU and Intel's VA driver installed (Alpine: `intel-media-driver`). That means a small image built on the pinned MediaMTX image.
   - `/dev/dri/renderD128` can be shared: Synology Photos, Video Station or Plex/Jellyfin using it at the same time is normal.
-- **Tested on the NAS** (`hwenc`, December 2026): all 20 checks passed with the `iHD` driver. Decoding, scaling and encoding on the iGPU ran at 6.83 times real time at 1080p, and at 4.11 times with all three sizes at once, using much less processor. Picture quality (SSIM) was slightly lower than the software encoder's at the same bitrate.
+- **Tested on the NAS** (`hwenc`, twice in December 2026): every check passed with the `iHD` driver. On the iGPU throughout, all three sizes at once ran at about 4 times real time.
+- **Measured as viewers get it** (`live`, one run, a synthetic picture, both copies and HD watched at once):
+
+| | Software | iGPU | iGPU, `-async_depth 1` |
+| --- | --- | --- | --- |
+| Encoders' CPU, both copies, of one core | 202% | 18% | 21% |
+| The whole NAS, the test included | 86% | 42% | 42% |
+| Data saver behind HD, typical | 216 ms | 294 ms | 261 ms |
+| Cellular behind HD, typical | 168 ms | 237 ms | 197 ms |
+| Memory, each copy | 100 to 110 MB | 77 to 78 MB | 77 MB |
+
+No frames were lost, and sound was within 14 ms of HD's, in all of them. `-async_depth 1` is what's used.
+
+- **Picture** (SSIM, 1 is identical, same synthetic picture and bitrate):
+
+| | Software | iGPU | Finest setting | High profile | Both | Both, longer rate buffer |
+| --- | --- | --- | --- | --- | --- | --- |
+| 720p | 0.9516 | 0.9496 | 0.9498 | 0.9491 | 0.9493 | 0.9490 |
+| 480p | 0.9672 | 0.9585 | not scored | not scored | not scored | not scored |
+
+At 720p none of them is worth having, so none is used. (A slip in the test left the 480p ones unscored; fixed since.) The iGPU is close to software at 720p and a little further behind at 480p.
 
 ### How it works
 
@@ -155,14 +175,14 @@ The container isn't handed the graphics device; it's allowed to use it (`device_
 
 ### Measuring software against hardware
 
-`sudo bash deploy/live-check.sh live [clip.mp4]` runs a Live Room of its own for about ten minutes, in a throwaway container with its own network. It sends a feed with numbered frames, flashes and beeps, and watches HD, Data saver and Cellular at once, two viewers of each copy. For software, hardware, hardware with less buffering, and hardware broken on purpose, it reports:
+`sudo bash deploy/live-check.sh live [clip.mp4]` runs a Live Room of its own for about ten minutes, in a throwaway container with its own network. It sends a feed with numbered frames, flashes and beeps, and watches HD, Data saver and Cellular at once, two viewers of each copy. For software, hardware, hardware broken on purpose and the graphics device gone, it reports:
 
 - the time to the first picture, and how far behind HD the copy is;
 - the time between frames (usual, 95th percentile, longest) and frames lost;
 - sound against picture, compared with HD's;
 - each encoder's processor time and memory.
 
-`hwenc` also tries a better picture at the same bitrate (High profile, the slower and finer setting, a longer rate buffer). Whether any of it is worth having is decided from those figures; nothing is turned on yet.
+`hwenc` also tries a better picture at the same bitrate (High profile, the slower and finer setting, a longer rate buffer). On a synthetic picture none of it was worth having (above); a real clip can be given to check.
 
 CI runs the same `live` test in software, and with hardware broken on purpose, against a real MediaMTX. It has no iGPU.
 

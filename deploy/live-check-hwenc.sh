@@ -277,11 +277,12 @@ for i in $INPUTS; do
   if [ "$HW_FULL" = yes ]; then
     echo "-- iGPU throughout, trying for a better picture at the same bitrate"
     for tune in $TUNES; do
-      n="${tune%%:*}"
-      TUNED="$TUNED $n"
+      # (Not n: enc has one of its own, and there are no locals here.)
+      tuned="${tune%%:*}"
+      TUNED="$TUNED $tuned"
       for t in 720:1500k 480:600k; do
         # shellcheck disable=SC2046
-        enc "$tag-$n-${t%%:*}" "$W/$tag-$n-${t%%:*}.mp4" "$want" "$seg" -- $(tune_args "$src" "${t%%:*}" "${t#*:}" "${tune#*:}")
+        enc "$tag-$tuned-${t%%:*}" "$W/$tag-$tuned-${t%%:*}.mp4" "$want" "$seg" -- $(tune_args "$src" "${t%%:*}" "${t#*:}" "${tune#*:}")
       done
     done
   fi

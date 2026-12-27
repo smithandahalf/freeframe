@@ -37,8 +37,9 @@ REST="${LIVE_ENCODER_REST:-600}"
 # MediaMTX gives a copy 15 s to appear: past this many, straight to software.
 PATIENCE="${LIVE_ENCODER_PATIENCE:-6}"
 
-# More options for the iGPU encoder, for measuring (deploy/live-check.sh live).
-HW_OPTS="${LIVE_ENCODER_HW_OPTS:-}"
+# One frame at a time through the iGPU encoder, not two: 33 to 40 ms less
+# behind HD on the NAS, at no cost. (Set to measure something else.)
+HW_OPTS="${LIVE_ENCODER_HW_OPTS--async_depth 1}"
 
 case "$KIND" in
 lite) HEIGHT=720 RATE=1500k AUDIO="-c:a copy" ;;

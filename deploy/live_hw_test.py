@@ -351,8 +351,6 @@ def main() -> int:
         if args.hardware == "expect" and ways != {"full"}:
             hw["ok"] = False
             print(f"FAILED: expected everything on the iGPU; got {ways or 'nothing'}")
-        if ways == {"full"}:
-            runs.append(measure(args, api, "Hardware, one frame at a time (-async_depth 1: less delay?)", "hardware", {"LIVE_ENCODER_HW_OPTS": "-async_depth 1"}))
     # A driver that can't start: the copies must come anyway, in software.
     fake = f"{args.dir}/no-such-gpu"
     open(fake, "w").close()

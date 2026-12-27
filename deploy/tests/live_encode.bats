@@ -40,7 +40,7 @@ ways() { tr '\n' ' ' < "$T/ways"; }
   [ "$status" -eq 0 ]
   [ "$(ways)" = "full " ]
   grep -q "encoder=full&why=ok" "$T/out"
-  grep -q -- "-hwaccel vaapi -hwaccel_device va -hwaccel_output_format vaapi .*scale_vaapi=w=-2:h=720:format=nv12.*h264_vaapi.*-b:v 1500k" "$T/calls"
+  grep -q -- "-hwaccel vaapi -hwaccel_device va -hwaccel_output_format vaapi .*scale_vaapi=w=-2:h=720:format=nv12.*h264_vaapi.*-b:v 1500k .*-async_depth 1 " "$T/calls"
 }
 
 @test "full fails: decoded in software; that fails too: software" {
