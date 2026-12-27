@@ -108,7 +108,7 @@ if owned "$SPEAKERS"; then "${DOCKER[@]}" rm -f "$SPEAKERS"; fi
     --label freeframe.workspace-preview=yes --label traefik.enable=false \
     --cap-drop ALL --security-opt no-new-privileges:true --restart unless-stopped \
     "$API_IMAGE" python -m uvicorn workspace_speakers:app --host 0.0.0.0 --port 8000 --no-access-log >/dev/null
-git archive "$SHA:apps/api" workspace_speakers.py workspace_cast.py | "${DOCKER[@]}" cp - "$SPEAKERS:/workspace/"
+git archive "$SHA:apps/api" workspace_speakers.py workspace_cast.py workspace_music.py | "${DOCKER[@]}" cp - "$SPEAKERS:/workspace/"
 "${DOCKER[@]}" start "$SPEAKERS" >/dev/null
 ready=no
 for _ in $(seq 1 30); do
@@ -119,7 +119,7 @@ for _ in $(seq 1 30); do
   sleep 2
 done
 [ "$ready" = yes ] || fail "Speaker service failed its health check. The preview UI was not replaced."
-say "Speaker approvals and project character storage ready."
+say "Speaker approvals, character storage and music library ready."
 if owned; then "${DOCKER[@]}" rm -f "$NAME"; fi
 "${DOCKER[@]}" run -d --name "$NAME" \
   --network "$NET" \
@@ -163,6 +163,12 @@ for _ in $(seq 1 60); do
         .then(r=>{if(r.status!==401)process.exitCode=1}).catch(()=>{process.exitCode=1})' ||
       fail "The project character storage route is unavailable."
     say "Character library route verified."
+    "${DOCKER[@]}" exec "$NAME" node -e '
+      fetch("http://127.0.0.1:3000/workspace-preview/api/workspace-music",
+        {method:"POST", redirect:"manual", signal:AbortSignal.timeout(5000)})
+        .then(r=>{if(r.status!==401)process.exitCode=1}).catch(()=>{process.exitCode=1})' ||
+      fail "The project music route is unavailable."
+    say "Music library route verified."
     say "Ready: open  http://<your server>/workspace-preview  (preview $SHA)."
     say "Use a separate browser window. Edits and comments affect the real project."
     exit 0

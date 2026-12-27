@@ -125,3 +125,52 @@ def update(body: Request, db: Session = Depends(get_db), user: User = Depends(ge
             row = dict(json.loads(decrypt_password(value)), rev=rev)
             (cuts if key.startswith("cut:") else links).append(row)
         return dict(links=links, cuts=cuts, conflicts=conflicts, generation=generation)
+
+
+class SourceRequest(Strict):
+    project: UUID
+    asset: UUID
+    version: UUID
+
+
+def source_rows(snapshot):
+    """Return only source coordinates. Clip names and track metadata stay on the NAS."""
+    import hashlib
+    rows = []
+    sounds = {t["name"] for t in snapshot.tracks if t.get("kind") == "sound"
+              and not t.get("muted") and not t.get("music")}
+
+    def add(kind, clip, identity, offset):
+        token = hashlib.sha256(json.dumps([str(snapshot.project_id), kind, identity]).encode()).hexdigest()
+        rows.append(dict(kind=kind, source=token, first=clip["in"], last=clip["out"], offset=offset))
+
+    for clip in snapshot.picture:
+        if (clip.get("src") is None or clip.get("src_fps") != snapshot.fps or
+                clip.get("speed", 1) != 1 or clip.get("effects") or clip.get("over") or
+                not (clip.get("file") or clip.get("tape"))):
+            continue
+        add("picture", clip, [clip.get(k) for k in ("file", "tape", "clip", "src_fps")],
+            clip["src"] / snapshot.fps)
+    for clip in snapshot.uses:
+        if (clip.get("track") not in sounds or not clip.get("source") or
+                clip.get("src_sec") is None or not clip.get("src_len") or
+                clip.get("fade_in") or clip.get("fade_out")):
+            continue
+        add("sound", clip, [clip["source"], clip["src_len"], clip.get("src_tc")], clip["src_sec"])
+    return rows
+
+
+def sources(body: SourceRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    from apps.api.models.editorial import EditImportSnapshot
+    from apps.api.routers.transcripts import _asset_and_version
+    require_project_role(db, body.project, user, ProjectRole.editor)
+    asset, version = _asset_and_version(db, body.asset, body.version)
+    if asset.project_id != body.project:
+        raise HTTPException(403)
+    imports = db.query(EditImportSnapshot).filter(EditImportSnapshot.project_id == body.project,
+        EditImportSnapshot.asset_id == body.asset, EditImportSnapshot.version_id == body.version).limit(2).all()
+    result = {"name": asset.name, "number": version.version_number, "rows": []}
+    if len(imports) != 1 or imports[0].frame_offset is None or not imports[0].fps:
+        return result
+    cut = imports[0]
+    return dict(result, fps=cut.fps, start_frame=cut.start_frame, sync=cut.frame_offset, rows=source_rows(cut))

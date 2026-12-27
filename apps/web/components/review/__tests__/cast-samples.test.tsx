@@ -3,7 +3,7 @@ import { expect, it, vi } from 'vitest'
 import { CharacterDirectory } from '../character-directory'
 import { castEvidence } from '@/lib/cast-evidence'
 import { indexReport, type Appearance } from '@/lib/character-lab'
-import { FaceAssignment, EditFace } from '../face-assignment'
+import { assignmentNames, SampleAssignment, EditSample } from '../face-assignment'
 import { CastSamples, type Audition } from '../cast-samples'
 
 const seek=vi.hoisted(()=>vi.fn())
@@ -102,21 +102,24 @@ it('visits every detection and links only the checked face groups in one update'
 
 import {act} from '@testing-library/react'
 import {Moments} from '../cast-samples'
-import {SampleTranscript} from '../sample-media'
+import {SamplePlayer,SampleTranscript} from '../sample-media'
 
 it('follows the sampled clips, shows matching words and ignores a cancelled sequence',()=>{
   const rows=[0,10,20,30,40].map(start=>({start,end:start+7,text:'Words at '+start}))
   const audition=vi.fn<Audition>()
   render(<SampleTranscript.Provider value={rows}><Moments rows={rows} title="Voice" voice tc={String} stop={()=>{}} audition={audition}/></SampleTranscript.Provider>)
   fireEvent.click(screen.getByText('▶ Play 3 samples'))
-  expect(screen.getByText('Playing sample 1 of 3 · Clip 1 of 5')).toBeVisible()
+  expect(screen.getByText('Playing sample 1 of 3')).toBeVisible()
+  expect(screen.getByText('1 of 5')).toBeVisible()
   act(()=>audition.mock.calls[0][2]?.done(true))
-  expect(screen.getByText('Playing sample 2 of 3 · Clip 3 of 5')).toBeVisible()
+  expect(screen.getByText('Playing sample 2 of 3')).toBeVisible()
+  expect(screen.getByText('3 of 5')).toBeVisible()
   expect(screen.getByText('20 – 25')).toBeVisible()
   expect(screen.getByText('Words at 20')).toBeVisible()
   fireEvent.click(screen.getByLabelText('Next clip'))
   act(()=>audition.mock.calls[1][2]?.done(true))
-  expect(screen.getByText('Playing · Clip 4 of 5')).toBeVisible()
+  expect(screen.getByText('Playing')).toBeVisible()
+  expect(screen.getByText('4 of 5')).toBeVisible()
   expect(screen.getByText('Words at 30')).toBeVisible()
   expect(audition).toHaveBeenCalledTimes(3)
   fireEvent.click(screen.getByText('Stop'))
@@ -128,13 +131,13 @@ it('targets the face at the cursor and makes applying to all an explicit choice'
   const index=indexReport({schema:1,seconds:10,job,voiceEnabled:false,voices:[],faces:[1,3,6].map(at=>({at,group:0}))})
   const [item]=castEvidence({job,index,audio:false,labels:{F0:'Reader'}},[['F0',index.appearances]],[],[])
   const choose=vi.fn(),link=vi.fn(),save=vi.fn()
-  const panel=render(<EditFace.Provider value={choose}><CastSamples items={[item]} names="list" busy={false}
-    link={link} audition={vi.fn()} tc={String}/></EditFace.Provider>)
+  const panel=render(<EditSample.Provider value={choose}><CastSamples items={[item]} names="list" busy={false}
+    link={link} audition={vi.fn()} tc={String}/></EditSample.Provider>)
   fireEvent.click(screen.getByLabelText('Next appearance'))
   fireEvent.click(screen.getByText('Change character'))
   expect(choose).toHaveBeenCalledWith(expect.objectContaining({id:'F0',start:3}))
   expect(link).not.toHaveBeenCalled()
-  panel.rerender(<FaceAssignment item={item} start={3} names={['Pilot']} save={save} close={vi.fn()} busy={false} tc={String}/>)
+  panel.rerender(<SampleAssignment item={item} start={3} names={['Pilot']} save={save} close={vi.fn()} busy={false} tc={String}/>)
   fireEvent.click(screen.getByText('Unlink this appearance'))
   expect(save).toHaveBeenLastCalledWith('',false)
   fireEvent.click(screen.getByText('Pilot'))
@@ -143,4 +146,118 @@ it('targets the face at the cursor and makes applying to all an explicit choice'
   fireEvent.click(screen.getByText('Entire group (3)'))
   fireEvent.click(screen.getByText('Assign all 3 to Pilot'))
   expect(save).toHaveBeenLastCalledWith('Pilot',true)
+})
+
+it('offers the current voice clip first and labels the full group separately',()=>{
+  const job={asset:'film',version:'1',project:'p',spans:[]}
+  const voices=[1,3,6].map(start=>({start,end:start+1,group:0}))
+  const index=indexReport({schema:1,seconds:10,job,voiceEnabled:true,voices,faces:[]})
+  const [item]=castEvidence({job,index,audio:true,labels:{V0:'Reader'}},[['V0',index.appearances]],[],[])
+  const choose=vi.fn(),save=vi.fn()
+  const panel=render(<EditSample.Provider value={choose}><CastSamples items={[item]} names="list" busy={false}
+    link={vi.fn()} audition={vi.fn()} tc={String}/></EditSample.Provider>)
+  expect(screen.getByText('Reader').tagName).toBe('STRONG')
+  fireEvent.click(screen.getByLabelText('Next clip'))
+  fireEvent.click(screen.getByText('Change character'))
+  expect(choose.mock.calls[0][0].clip).toBe(voices[1])
+  panel.rerender(<SampleAssignment item={item} start={3} names={['Pilot']} save={save} close={vi.fn()} busy={false} tc={String}/>)
+  fireEvent.click(screen.getByText('Unlink this clip'))
+  expect(save).toHaveBeenLastCalledWith('',false)
+  fireEvent.click(screen.getByText('Pilot'))
+  fireEvent.click(screen.getByText('Assign this clip to Pilot'))
+  expect(save).toHaveBeenLastCalledWith('Pilot',false)
+  fireEvent.click(screen.getByText('Entire group (3)'))
+  fireEvent.click(screen.getByText('Assign all 3 to Pilot'))
+  expect(save).toHaveBeenLastCalledWith('Pilot',true)
+})
+
+it('uses the current speaker list, orders by line count and filters removed names from saved matches',()=>{
+  const lines=['Guide','Pilot','pilot','Former','Former','Former'].map(speaker=>({speaker}))
+  expect(assignmentNames(['Announcer','Guide','Pilot'],lines,[' former ','PILOT','Silent'],['FORMER']))
+    .toEqual(['Pilot','Guide','Announcer','Silent'])
+})
+
+it('does not preselect a removed suggestion or alphabetize the ranked choices again',()=>{
+  const job={asset:'film',version:'1',project:'p',spans:[]}
+  const index=indexReport({schema:1,seconds:10,job,voiceEnabled:false,voices:[],faces:[{at:1,group:0}]})
+  const [item]=castEvidence({job,index,audio:false,labels:{}},[['F0',index.appearances]],[],[])
+  render(<SampleAssignment item={{...item,suggestion:'Former'}} target="Former" start={1} names={['Pilot','Guide']}
+    save={vi.fn()} close={vi.fn()} busy={false} tc={String}/>)
+  expect(screen.queryByText('Former')).toBeNull()
+  expect(screen.getByText('Assign this appearance')).toBeDisabled()
+  expect(screen.getAllByRole('button').slice(0,2).map(b=>b.textContent)).toEqual(['Pilot','Guide'])
+})
+
+it('opens appearance one without waiting for Next or seeking every group',()=>{
+  const job={asset:'film',version:'1',project:'p',spans:[]}
+  const index=indexReport({schema:1,seconds:10,job,voiceEnabled:false,voices:[],
+    faces:[{at:1,group:0},{at:2,group:1},{at:4,group:0,box:[.1,.1,.2,.2]}]})
+  const groups:[string,Appearance[]][]=['F0','F1'].map(id=>[id,index.appearances.filter(r=>r.id===id)])
+  const items=castEvidence({job,index,audio:false,labels:{}},groups,[],[])
+  const show=vi.fn()
+  const video=document.createElement('video')
+  Object.defineProperty(video,'readyState',{value:1})
+  render(<SamplePlayer.Provider value={{video:()=>video,show,fps:24}}>
+    <CastSamples items={items} names="list" busy={false} link={vi.fn()} audition={vi.fn()} tc={String}/>
+  </SamplePlayer.Provider>)
+  expect(show).toHaveBeenCalledExactlyOnceWith(1+.45/24)
+  fireEvent.click(screen.getByLabelText('Next appearance'))
+  expect(show).toHaveBeenLastCalledWith(4+.45/24)
+})
+
+it('uses arrows within the focused card, plays adjacent groups and leaves the jump menu alone',()=>{
+  const job={asset:'film',version:'1',project:'p',spans:[]}
+  const voices=[1,3,6,8].map((start,i)=>({start,end:start+1,group:i<2?0:1}))
+  const index=indexReport({schema:1,seconds:10,job,voiceEnabled:true,voices,faces:[]})
+  const groups:[string,Appearance[]][]=['V0','V1'].map(id=>[id,index.appearances.filter(a=>a.id===id)])
+  const items=castEvidence({job,index,audio:true,labels:{}},groups,[],[])
+  const audition=vi.fn<Audition>()
+  render(<CastSamples items={items} names="list" busy={false} link={vi.fn()} audition={audition} tc={String}/>)
+  const [first,second]=screen.getAllByRole('group')
+  expect(first).toHaveFocus()
+  fireEvent.keyDown(first,{key:'ArrowRight'})
+  expect(audition.mock.calls[0][0]).toBe(3)
+  fireEvent.keyDown(first,{key:'ArrowDown'})
+  expect(second).toHaveFocus()
+  expect(audition.mock.calls[0][2]?.signal.aborted).toBe(true)
+  fireEvent.keyDown(second,{key:'ArrowRight'})
+  fireEvent.keyDown(second,{key:'ArrowLeft'})
+  fireEvent.keyDown(second,{key:'ArrowUp'})
+  expect(first).toHaveFocus()
+  fireEvent.keyDown(screen.getAllByLabelText('Jump to clip')[0],{key:'ArrowLeft'})
+  fireEvent.keyDown(first,{key:'ArrowLeft',metaKey:true})
+  expect(audition.mock.calls.map(call=>call[0])).toEqual([3,6,8,6,3])
+})
+
+it.each([true,false])('offers the supported name and reason without selecting it (voice %s)',voice=>{
+  const job={asset:'film',version:'1',project:'p',spans:[]}
+  const index=indexReport({schema:1,seconds:10,job,voiceEnabled:voice,voices:[],faces:[]})
+  const [item]=castEvidence({job,index,audio:voice,labels:{}},[[voice?'V0':'F0',[]]],[],[])
+  const save=vi.fn()
+  render(<SampleAssignment item={{...item,suggestion:'Pilot',reason:'Project match'}} start={1} names={['Pilot','Guide']}
+    save={save} close={vi.fn()} busy={false} tc={String}/>)
+  expect(screen.getByText('Project match')).toBeVisible()
+  const label='Assign this '+(voice?'clip':'appearance')
+  expect(screen.getByText(label)).toBeDisabled()
+  fireEvent.click(screen.getByText('Suggested · Pilot'))
+  expect(save).not.toHaveBeenCalled()
+  expect(screen.getByText(label+' to Pilot')).toBeEnabled()
+})
+
+it('hides removed speakers and selects a portrait without changing any links',()=>{
+  const job={asset:'film',version:'1',project:'p',spans:[]}
+  const index=indexReport({schema:1,seconds:10,job,voiceEnabled:false,voices:[],faces:[{group:0,at:2}],
+    portraits:[{group:0,at:2,jpeg:'/9j/'}]})
+  const lab={index,job,audio:false,labels:{F0:'Pilot'}}
+  const candidates=castEvidence(lab,[['F0',index.appearances]],[],[])
+  const choosePhoto=vi.fn(),link=vi.fn()
+  render(<CharacterDirectory tc={String} lab={lab} candidates={candidates} link={link} audition={vi.fn()}
+    projectNames={['Former']} excluded={[' former ']} choosePhoto={choosePhoto}
+    scenes={[]} segments={[]} active={-1} busy={false} canSave={false} correct={vi.fn()} save={vi.fn()}/>)
+  expect(screen.queryByText('Former')).toBeNull()
+  fireEvent.click(screen.getByText('Pilot'))
+  fireEvent.click(screen.getByText('Choose photo'))
+  fireEvent.click(screen.getByLabelText('Use face at 2'))
+  expect(choosePhoto).toHaveBeenCalledWith('Pilot',{id:'F0',at:2,jpeg:'/9j/'})
+  expect(link).not.toHaveBeenCalled()
 })

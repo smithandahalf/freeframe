@@ -1,4 +1,4 @@
-import type { Report, Labels } from './character-lab'
+import { indexReport, type Report, type Labels } from './character-lab'
 import type { Candidate } from './cast-evidence'
 import type { CastLink } from './character-archive'
 
@@ -37,7 +37,7 @@ export function recognitionQueue(items:Candidate[],history:Decision[]){
   const paused=new Set(history.filter(d=>d.action!=='reject'&&d.action!=='audit'&&d.action!=='omit').map(d=>d.id))
   // Prioritize usable suggestions, then coverage. Rank is evidence strength, not probability.
   const score=(item:Candidate)=>Math.log2(1+item.rows.length)+Math.log2(1+item.rank)
-  return items.filter(c=>!c.linked&&!paused.has(c.id)).sort((a,b)=>
+  return items.filter(c=>!c.linked&&!c.carried&&(c.voice||!c.automatic)&&!paused.has(c.id)).sort((a,b)=>
     Number(!!b.suggestion)-Number(!!a.suggestion)||score(b)-score(a)||a.id.localeCompare(b.id))
 }
 
@@ -129,7 +129,52 @@ export function appearanceKey(report:Report,id:string,start:number){
   if(index>=0&&Number.isSafeInteger(base+index))return 'F'+(base+index)
 }
 
-export function localFaces(report:Report,labels:Labels){
+const voiceLimits=new WeakMap<Report,number>()
+function firstVoice(report:Report){
+  const cached=voiceLimits.get(report)
+  if(cached!==undefined)return cached
+  let next=0
+  for(const v of report.voices)next=Math.max(next,v.group+1)
+  for(const rows of [report.references,report.matches,report.related]){
+    for(const r of rows??[])if(r.kind==='voice')next=Math.max(next,r.group+1)
+  }
+  for(const r of report.related??[])if(r.kind==='voice')next=Math.max(next,r.other+1)
+  voiceLimits.set(report,next)
+  return next
+}
+
+// The appearance keeps the original clip object across sorting and filtering.
+// Two turns can share a start time, even in the same voice group.
+export function clipKey(report:Report,clip:Report['voices'][number]){
+  const index=report.voices.indexOf(clip)
+  const group=firstVoice(report)+index
+  if(index>=0&&Number.isSafeInteger(group))return 'V'+group
+}
+
+export function localSamples(report:Report,labels:Labels){
+  const voice=firstVoice(report)
+  const face=firstLocal(report)
+  return Object.keys(labels).filter(k=>Number(k.slice(1))>=(k.startsWith('V')?voice:face))
+}
+
+export function splitSamples(report:Report,labels:Labels):Report{
+  const result=splitFaces(report,labels)
+  const base=firstVoice(report)
+  if(!Object.keys(labels).some(k=>k.startsWith('V')&&Number(k.slice(1))>=base))return result
+  const mixed=new Set<number>()
+  const voices=report.voices.map((v,index)=>{
+    const group=base+index
+    if(!Object.hasOwn(labels,'V'+group))return v
+    mixed.add(v.group)
+    return {...v,sourceGroup:v.group,group}
+  })
+  return {...result,voices,
+    references:result.references?.filter(r=>r.kind!=='voice'||!mixed.has(r.group)),
+    matches:result.matches?.filter(r=>r.kind!=='voice'||!mixed.has(r.group)),
+    related:result.related?.filter(r=>r.kind!=='voice'||!mixed.has(r.group)&&!mixed.has(r.other))}
+}
+
+function localFaces(report:Report,labels:Labels){
   const base=firstLocal(report)
   return Object.keys(labels).filter(k=>k.startsWith('F')&&Number(k.slice(1))>=base)
 }
@@ -160,4 +205,28 @@ export function splitFaces(report:Report,labels:Labels):Report {
     references:report.references?.filter(r=>r.kind!=='face'||!split.has(r.group)),
     matches:report.matches?.filter(r=>r.kind!=='face'||!split.has(r.group)),
     related:report.related?.filter(r=>r.kind!=='face'||!split.has(r.group)&&!split.has(r.other))}
+}
+
+
+// Rebuild only the requested group, including detections hidden by this decision.
+// Other exclusions and previously separated samples stay in effect.
+export function decisionCandidate(report:Report,labels:Labels,history:Decision[],d:Decision):Candidate|undefined{
+  const voice=d.id.startsWith('V'), group=Number(d.id.slice(1))
+  const full=splitSamples(report,labels)
+  const source=visibleReport({...full,job:{...full.job,spans:[]},
+    voices:voice?full.voices.filter(v=>v.group===group):[],
+    faces:voice?[]:full.faces.filter(f=>f.group===group),
+  },history.filter(h=>h.id===d.id&&h.action==='omit'&&h!==d))
+  const rows=indexReport(source).appearances.filter(r=>!d.sample||r.start===d.sample[0]&&r.end===d.sample[1])
+  if(!rows.length||d.action==='omit'&&rows.length!==1)return
+  const photo=voice?undefined:source.portraits?.find(p=>p.group===group&&rows.some(r=>r.start<=p.at&&r.end>=p.at))
+  const name=labels[d.id]||''
+  return {id:d.id,voice,rows,photo,name,linked:!!name,rank:0,manual:true,suggestion:'',reason:'Saved analysis',ref:undefined}
+}
+
+// Bulk comparisons already have original array offsets. Avoid an indexOf
+// over the entire feature for every matching detection.
+export function sampleKeyAt(report:Report,voice:boolean,index:number){
+  const group=(voice?firstVoice(report):firstLocal(report))+index
+  if(Number.isSafeInteger(group))return (voice?'V':'F')+group
 }

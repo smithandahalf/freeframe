@@ -15,13 +15,15 @@ from apps.api.routers.transcripts import _apply_speaker, _asset_and_version, _sa
 from apps.api.services.permissions import require_project_role
 
 if __package__:
-    from . import workspace_cast
+    from . import workspace_cast, workspace_music
 else:
-    import workspace_cast
+    import workspace_cast, workspace_music
 
 app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
 
 
+app.post("/music")(workspace_music.music)
+app.post("/cast-sources")(workspace_cast.sources)
 app.post("/characters")(workspace_cast.update)
 
 

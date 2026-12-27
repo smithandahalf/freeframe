@@ -5,21 +5,23 @@ import { useSceneIdentity } from '@/hooks/use-scene-identity'
 import { SceneEvidence } from '@/components/editorial/scene-evidence'
 import { SampleTranscript } from './sample-media'
 import * as React from 'react'
+import { flushSync } from 'react-dom'
 import { FacePositionPass } from './face-position-pass'
 import { positioned, positionRequest } from '@/lib/face-positions'
-import { readPositions } from '@/lib/character-archive'
+import { castPortraits, type CastPortraits, readPositions, saveMatch } from '@/lib/character-archive'
 import { ProjectCharacters } from './project-characters'
 import { StudioLibrary } from './studio-library'
 import { refKey,type LibraryStatus } from '@/lib/studio-library'
 import { sourceRanges,sourceHints } from '@/lib/cast-source'
 import { warmLabels,previousSources,saveSources } from '@/lib/character-archive'
 import { ImproveRecognition } from './improve-recognition'
+import { CastCarry } from './cast-carry'
 import { CastBackup } from './cast-backup'
 import { missingLinks } from '@/lib/cast-backup'
-import { appearanceKey, localFaces, splitFaces, ignoreDecision, library, reviewed, visibleReport, type Decision, type Dismiss } from '@/lib/recognition'
+import { decisionCandidate, appearanceKey, clipKey, localSamples, splitSamples, ignoreDecision, library, reviewed, visibleReport, type Decision, type Dismiss } from '@/lib/recognition'
 import { recognitionHistory, projectCast, type CastLink } from '@/lib/character-archive'
-import { castEvidence, type Candidate } from '@/lib/cast-evidence'
-import { EditFace, FaceAssignment, type FaceSelection } from './face-assignment'
+import { carryProjectMatches, identifyFaces, castEvidence, type Candidate } from '@/lib/cast-evidence'
+import { SpeakerTools, assignmentNames, EditSample, SampleAssignment, type SampleSelection } from './face-assignment'
 import type { Audition } from './cast-samples'
 import { CharacterDirectory } from './character-directory'
 import * as Menu from '@radix-ui/react-dropdown-menu'
@@ -40,15 +42,18 @@ import { formatTimecode } from '@/lib/utils'
 import { segmentAt, type TranscriptSegment } from '@/lib/transcripts'
 import {identifyVoices,voiceProposals} from '@/lib/voice-identification'
 import { confirmed, screenplayIndex, hints, indexReport, unlock, type Job, type Appearance } from '@/lib/character-lab'
-import { activeLab, replaceLab, setLabScript, useLab } from '@/lib/character-session'
+import { type MatchEdit, activeLab, replaceLab, setLabScript, useLab } from '@/lib/character-session'
 import { mappedScenes, type MapState } from '@/lib/script-map'
 import type { SheetRow } from '@/components/editorial/continuity-sheet'
 
 const control='inline-flex min-h-7 shrink-0 items-center rounded border border-border px-2 text-xs text-text-secondary hover:bg-bg-hover disabled:opacity-50'
 const field='h-8 min-w-0 rounded border border-border bg-bg-primary px-2 text-xs text-text-primary'
 type SceneSheet={proposed_at?:string|null;version_id:string|null;rows:SheetRow[];script_scenes?:{key:string;heading:string;number?:string}[]|null}
-type Props={archiveOnly?:boolean;initialView?: "Characters" | "Screenplay";revision:string;canSave:boolean;audition:Audition;project:string;asset:string;version:string;segments:TranscriptSegment[]; close:()=>void;
-  excluded?:string[];approveBatch?:(items:Assignment[])=>Promise<void>
+type Props={
+  inline?:{visible?:Set<number>;change:(i:number,value:string)=>void;highlight:(text:string)=>React.ReactNode}
+  onRead?:()=>void
+  archiveOnly?:boolean;initialView?: "Characters" | "Screenplay";revision:string;canSave:boolean;audition:Audition;project:string;asset:string;version:string;segments:TranscriptSegment[]; close:()=>void;
+  speakers?:string[];excluded?:string[];approveBatch?:(items:Assignment[])=>Promise<void>
   approve:(i:number,name:string,expected?:string)=>Promise<string|false>}
 
 function exportJob(job:Job) {
@@ -80,8 +85,9 @@ function groupTitle(id:string){
   return (id.startsWith('F')?'Face ':'Voice ')+String(Number(id.slice(1))+1).padStart(2,'0')
 }
 
-export function CharacterLab({archiveOnly=false,initialView="Characters",project,asset,version,segments,close,approve,approveBatch,excluded,audition,revision,canSave}:Props){
-  const [improving,improve]=React.useState(false)
+export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Characters",project,asset,version,segments,close,approve,approveBatch,speakers,excluded,audition,revision,canSave}:Props){
+  const speakerTools=React.useContext(SpeakerTools)
+  const [improving,improve]=React.useState<boolean|Decision>(false)
   const [mode,setMode]=React.useState<'Characters'|'Review'|'Groups'|'Dialogue'|'Screenplay'>(initialView)
   const [advanced,setAdvanced]=React.useState<'references'|'manual'|null>(null)
   const dialogueFile=React.useRef<HTMLInputElement>(null)
@@ -102,10 +108,19 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
   const user=useAuthStore(s=>s.user?.id)
   React.useEffect(()=>()=>{pending.current++},[project,asset,version,user])
   const job=React.useMemo(()=>({project,asset,version,spans:segments.map(s=>[s.start,s.end])}),[project,asset,version,segments])
-  const [face,selectFace]=React.useState<FaceSelection|null>(null)
+  const [sample,selectSample]=React.useState<SampleSelection|null>(null)
   const saved=useLab(project,asset,version)
   const archiveId=user?cutKey(user,job):''
   const archive=saved?.archive
+  const {data:photos,mutate:updatePhotos}=useSWR(
+    archive&&archiveId&&mode==='Characters'?['portraits',archiveId,archive.savedAt]:null,
+    ()=>castPortraits(archiveId,archive!))
+  const choosePhoto=archive&&archiveId?async(name:string,photo?:CastPortraits[string])=>{
+    try{
+      await updatePhotos(await castPortraits(archiveId,archive,{name,photo}),{revalidate:false})
+      setMessage(photo?'Saved cast photo for '+name+'.':'Reset cast photo for '+name+'.')
+    }catch{setError('Could not save the cast photo. Reopen the cut and try again.')}
+  }:undefined
   const sourceReport=saved?.report
   const {data:positions,mutate:reloadPositions,error:positionError}=useSWR(
     process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview'&&archiveId&&archive&&sourceReport?.faces.length
@@ -187,9 +202,9 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
   React.useLayoutEffect(()=>{
     if(!saved?.report||archive&&!history)return
     const exclusions=JSON.stringify([...(history??[]).filter(d=>d.action==='ignore'||d.action==='omit'),
-      ...localFaces(saved.report,saved.labels)])
+      ...localSamples(saved.report,saved.labels)])
     if(exclusions===(saved.exclusions??'[]'))return
-    replaceLab({...saved,exclusions,index:indexReport(visibleReport(splitFaces(saved.report,saved.labels),history??[]))})
+    replaceLab({...saved,exclusions,index:indexReport(visibleReport(splitSamples(saved.report,saved.labels),history??[]))})
   },[saved,history,archive])
   const canMatch=!!archive&&!!user&&!!picture?.cut_src&&!!clock&&!archiveOnly&&mode==='Characters'
   const ranges=React.useMemo(()=>sourceRanges(canMatch?groups:[],picture,clock),[canMatch,groups,picture,clock])
@@ -212,10 +227,13 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
     if(!lab||!items.length||archive&&!history||castError||!links)return items
     const paused=new Set(stored?.filter(l=>l.paused||!l.name).map(refKey))
     const eligible=items.filter(c=>!c.ref||!paused.has(refKey(c.ref)))
-    const identified=identifyVoices(eligible,lab,segments,history??[],excluded)
-    const byId=new Map(identified.map(c=>[c.id,c]))
+    const voices=identifyVoices(eligible,lab,segments,history??[],excluded)
+    const identified=identifyFaces(voices,lab,history??[],excluded??[],scenes,picture,clock)
+    const carried=carryProjectMatches(identified,lab,links,history??[],excluded??[],source)
+    const byId=new Map(carried.map(c=>[c.id,c]))
     return items.map(c=>byId.get(c.id)??c)
-  },[lab,segments,history,rawCandidates,excluded,archive,castError,links,stored])
+  },[lab,segments,history,rawCandidates,excluded,archive,castError,links,stored,scenes,picture,clock,source])
+  const inherited=candidates.filter(c=>c.carried)
   const manualOnly=React.useMemo(()=>new Set(candidates.filter(c=>c.manual).map(c=>c.id)),[candidates])
   const protectedGroups=React.useMemo(()=>{
     const ids=new Set(allLinks?.map(l=>l.kind+l.id))
@@ -225,30 +243,70 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
     ...(links??[]).map(l=>l.name),
     ...(map?.status==='ready'?map.scenes.flatMap(s=>s.status==='in_cut'||s.status==='partial'?s.characters??[]:[]):[])
   ],[links,map])
-  async function link(item:Candidate|Candidate[],name:string){
-    if(!user||!lab||busy)return
-    const items=Array.isArray(item)?item:[item]
-    if(!items.length)return
-    const refs=items.flatMap(c=>c.ref?[c.ref]:[])
-    const description=items.length===1?(items[0].voice?'voice':'face group'):items.length+' face groups'
-    nameGroups(Object.fromEntries(items.map(c=>[c.id,name])))
-    setMessage(name?'Linked '+description+' to '+name+' on this cut. Transcript unchanged.':'Unlinked from this cut.')
-    if(!refs.length)return
+  const lastMatch=saved?.undo?.at(-1)
+  async function changeMatch(description:string,changes:Record<string,string>,refs:NonNullable<Candidate['ref']>[],undo?:MatchEdit,decision?:Decision,imported?:Decision[]){
+    if(!user||!saved||busy||writing)return false
     setBusy(true)
+    setError('')
     try{
-      const existing=await projectCast(user,project)
-      const next=[...existing]
-      for(const ref of refs){
-        const i=next.findIndex(l=>l.id===ref.id&&l.kind===ref.kind)
-        const entry={...next[i],kind:ref.kind,id:ref.id,name}
-        if(i>=0)next[i]=entry
-        else if(name)next.push(entry)
+      const before=refs.length||undo?.refs.length?await projectCast(user,project):[]
+      const after=[...before]
+      const labels={...saved.labels}
+      const edit:MatchEdit=undo??{
+        description,decision,imported,
+        labels:Object.entries(changes).map(([id,name])=>({id,before:labels[id],after:name})),
+        refs:refs.map(ref=>({kind:ref.kind,id:ref.id,
+          before:before.find(row=>refKey(row)===refKey(ref))?.name??'',
+          after:changes[(ref.kind==='voice'?'V':'F')+ref.group]})).filter(r=>r.before!==r.after),
       }
-      await updateCast(await projectCast(user,project,next),{revalidate:false})
-      if(!name)setMessage('Match removed from this project.')
-      else setMessage('Linked '+description+' to '+name+'. Transcript unchanged.')
-    }catch{setError('Could not update project matches on this device.')}
-    finally{setBusy(false)}
+      for(const row of edit.labels){
+        if(undo&&labels[row.id]!==row.after)throw Error('Label changed.')
+        if(undo&&row.before===undefined)delete labels[row.id]
+        else labels[row.id]=undo?row.before!:row.after
+      }
+      for(const ref of edit.refs){
+        const i=after.findIndex(row=>refKey(row)===refKey(ref))
+        if(undo&&after[i]?.name!==ref.after)throw Error('Match changed.')
+        // Preserve current sync revision and pause state. An empty name
+        // propagates removal of a newly added project link.
+        const name=undo?ref.before:ref.after
+        if(i>=0)after[i]={...after[i],name}
+        else after.push({id:ref.id,kind:ref.kind,name})
+      }
+      const cast=edit.refs.length?{before,after}:undefined
+      const restore=edit.decision
+      if(restore&&(!history||!saved.archive||(!undo&&!history.includes(restore))))throw Error('Decisions changed.')
+      let feedback=restore&&history?{before:history,after:undo?
+        [...history,restore].sort((a,b)=>b.at-a.at):history.filter(d=>d!==restore)}:undefined
+      if(edit.imported){
+        if(!history||!saved.archive)throw Error('Missing decision history.')
+        const batch=new Set(edit.imported.map(d=>JSON.stringify([d.id,d.at,d.action,d.sample])))
+        feedback={before:history,after:undo?
+          history.filter(d=>!batch.has(JSON.stringify([d.id,d.at,d.action,d.sample]))):[...edit.imported,...history]}
+      }
+      if(saved.archive)await saveMatch(archiveId,saved.archive,saved.labels,labels,cast,feedback)
+      else if(cast)await projectCast(user,project,after)
+      const current=activeLab()
+      if(current&&current.report===saved.report&&current.labels===saved.labels){
+        const stack=current.undo??[]
+        replaceLab({...current,labels,undo:undo?stack.slice(0,-1):[...stack.slice(-29),edit]})
+      }
+      if(feedback)await setHistory(feedback.after,{revalidate:false})
+      if(cast)await updateCast(after,{revalidate:false})
+      setMessage(undo?'Undid '+description+'.':'')
+      return true
+    }catch{
+      setError('Could not save this match. Reopen the cut to check the latest names.')
+      return false
+    }finally{setBusy(false)}
+  }
+  async function link(item:Candidate|Candidate[],name:string){
+    const items=Array.isArray(item)?item:[item]
+    if(!items.length)return false
+    const refs=items.flatMap(c=>c.ref&&!c.carried?[c.ref]:[])
+    const description=items.length===1?(items[0].voice?'voice':'face group'):items.length+' face groups'
+    return changeMatch(name?'Linked '+description+' to '+name:'Unlinked '+description,
+      Object.fromEntries(items.map(c=>[c.id,name])),refs)
   }
   const query=filter.trim().toLowerCase()
   const matches=mode!=='Groups'?[]:groups.filter(([id])=>[groupTitle(id),lab?.labels[id],guesses[id]].some(s=>s?.toLowerCase().includes(query)))
@@ -293,14 +351,14 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
   const script=React.useRef<HTMLDivElement>(null)
   const manual=React.useRef(0)
   React.useEffect(()=>{
-    if(mode!=='Screenplay'||(reading<0&&followScene<0)||Date.now()<manual.current)return
+    if(inline?.visible||mode!=='Screenplay'||(reading<0&&followScene<0)||Date.now()<manual.current)return
     const list=script.current
     const row=followScene >= 0
       ? list?.querySelector<HTMLElement>('[data-active-scene]')
       : list?.querySelector<HTMLElement>('[data-reading="'+reading+'"]')?.parentElement
     if(list&&row && (row.offsetTop < list.scrollTop+24 || row.offsetTop+row.offsetHeight>list.scrollTop+list.clientHeight-36))
       list.scrollTop=Math.max(0,row.offsetTop-list.clientHeight*.4)
-  },[reading,followScene,mode,lines,actions,times])
+  },[reading,followScene,mode,lines,actions,times,inline?.visible])
   const [studio,setStudio]=React.useState<{user:string; connection?:StudioConnection; temporary?:boolean}>()
   const [remember,setRemember]=React.useState(true)
   const libraryCode=React.useRef<HTMLInputElement>(null)
@@ -363,7 +421,7 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
       setRetry(false)
       setTicket(pending)
       if(entry&&'cached' in entry){
-        if(JSON.stringify(entry.labels)!==JSON.stringify(entry.cached.labels))replaceLab({...entry.cached,labels:entry.labels})
+        if(JSON.stringify(entry.labels)!==JSON.stringify(entry.cached.labels))replaceLab({...entry.cached,labels:entry.labels,undo:[]})
       }else if(entry){
         const {key,savedAt,report,labels}=entry
         replaceLab({archive:{key,savedAt},job:report.job,report,index:indexReport(report),audio:report.voiceEnabled,labels})
@@ -574,39 +632,78 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
     const decision=ignoreDecision(item.id,reason,sample)
     void decide([decision,...history])
   }:undefined
+  const inspectDecision=React.useCallback((d:Decision)=>{
+    const current=candidates.find(c=>c.id===d.id)
+    if(!d.sample&&current)return current
+    if(!saved?.report||!history)return
+    const c=decisionCandidate(saved.report,saved.labels,history,d)
+    if(c&&positions?.patch)c.rows=positioned(c.rows,saved.report,positions.patch)
+    return c
+  },[candidates,saved,history,positions])
+  async function correctDecision(d:Decision,item:Candidate,row:Appearance,name:string,all:boolean){
+    if(!saved?.report||!history?.includes(d))return false
+    // An omitted clip is shown alone even if it belongs to a larger group.
+    const whole=all&&!d.sample
+    const id=whole||row.sourceGroup!=null?item.id:item.voice?
+      row.clip&&clipKey(saved.report,row.clip):appearanceKey(saved.report,item.id,row.start)
+    if(!id){setError('Could not locate this sample. No changes made.');return false}
+    const description=(item.voice?'Voice ':'Face ')+tc(row.start)+(name?' assigned to '+name:' unlinked')
+    // When only one sample leaves a skipped group, keep the rest skipped.
+    return changeMatch(description,{[id]:name},whole&&item.ref&&!item.carried?[item.ref]:[],undefined,
+      whole||d.sample?d:undefined)
+  }
   const ignored=history?.filter(d=>d.action==='ignore'||d.action==='omit')??[]
   const restore=(d:Decision)=>{if(history)void decide(history.filter(row=>row!==d))}
-  const faceItem=face&&candidates.find(c=>!c.voice&&c.id===face.id&&c.rows.some(r=>r.start===face.start))
-  function assignFace(name:string,all:boolean){
-    if(!face||!faceItem||!saved?.report||busy||writing)return
+  const sampleItem=sample&&candidates.find(c=>c.id===sample.id&&c.rows.some(r=>r.start===sample.start&&(!sample.clip||sample.clip===r.clip)))
+  async function assignSample(name:string,all:boolean){
+    if(!sample||!sampleItem||!saved?.report||busy||writing)return
     if(all){
-      void link(faceItem,name)
-      selectFace(null)
+      if(await link(sampleItem,name))selectSample(null)
       return
     }
-    const id=appearanceKey(saved.report,face.id,face.start)
-    if(!id){setError('Could not locate this appearance. No changes made.');return}
-    nameGroups({[id]:name})
-    setMessage(tc(face.start)+(name?' assigned to '+name:' unlinked')+'. Other appearances unchanged.')
+    const id=sampleItem.voice?(sample.clip&&clipKey(saved.report,sample.clip)):appearanceKey(saved.report,sample.id,sample.start)
+    if(!id){setError('Could not locate this sample. No changes made.');return}
+    const description=(sampleItem.voice?'Clip ':'Appearance ')+tc(sample.start)+(name?' assigned to '+name:' unlinked')
+    if(!await changeMatch(description,{[id]:name},[]))return
     // Keep the same sample in the picker after Unlink, even when it leaves
     // the current character's list and becomes its own unnamed group.
-    selectFace(name?null:{id,start:face.start})
+    selectSample(name?null:{id,start:sample.start})
   }
-  const picker=face&&faceItem&&<FaceAssignment key={face.id+':'+face.start} item={faceItem}
-    start={face.start} target={face.target} tc={tc} busy={busy||writing}
-    names={[...projectNames,...segments.map(s=>s.speaker?.trim()||''),...candidates.map(c=>c.name||c.suggestion),...scenes.flatMap(s=>s.characters??[])]}
-    close={()=>selectFace(null)} save={assignFace}/>
+  const choices=React.useMemo(()=>assignmentNames(speakers,segments,[
+    ...(links??[]).map(l=>l.name),...Object.values(saved?.labels??{}),
+    ...(archiveOnly?candidates.map(c=>c.name||c.suggestion):[]),
+  ],excluded),[speakers,segments,links,saved?.labels,archiveOnly,candidates,excluded])
+  const picker=sample&&sampleItem&&<SampleAssignment key={sample.id+':'+sample.start} item={sampleItem}
+    start={sample.start} target={sample.target} tc={tc} busy={busy||writing}
+    names={choices}
+    close={()=>selectSample(null)} save={assignSample}/>
   const inGuide=!!(improving&&user&&archive&&history&&links)
   const sync=user&&process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview'&&typeof indexedDB!=='undefined'&&
     <div hidden={mode!=='Characters'} className="shrink-0"><ProjectCharacters key={archiveId} owner={user} project={project} version={version}
       paired={paired} busy={busy||writing||restoring} seek={t=>seek(t,true)} tc={tc}/></div>
+  const undoBar=lastMatch&&<div className="flex shrink-0 items-center gap-2 border-t border-border pt-1.5">
+    <button className={control+' bg-accent-muted text-text-primary'} disabled={busy||writing||restoring} title={'Undo · '+lastMatch.description}
+      onClick={()=>void changeMatch(lastMatch.description,{},[],lastMatch)}><span aria-hidden>↶</span> Undo match</button>
+    <span role="status" className="min-w-0 flex-1 truncate pr-20" title={lastMatch.description}>{lastMatch.description}</span>
+  </div>
   const recognition=user&&mode==='Characters'&&<>
     {positionError&&<p role="alert">Could not open added face positions. Your original analysis is intact.</p>}
     {archive&&sourceReport&&positions!==undefined&&!positionError&&<FacePositionPass
       key={archiveId+archive.savedAt} id={archiveId} archive={archive} report={sourceReport}
       state={positions} connection={paired} refresh={()=>reloadPositions()} {...counts}/>}
     <div className="flex flex-wrap items-start gap-1">
-    {archive&&<button className={control+' self-start bg-accent-muted text-text-primary'} disabled={busy||writing||!history||!links}
+    {archive&&history&&typeof indexedDB!=='undefined'&&process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview'&&
+      <CastCarry key={archiveId+archive.savedAt} owner={user} project={project} destination={archiveId} stamp={archive.savedAt}
+        labels={saved!.labels} history={history} excluded={excluded} connection={paired} busy={busy||writing||restoring}
+        tc={tc} preview={r=>r.id.startsWith('V')?audition(r.start,r.end):seek(r.start,true)}
+        apply={rows=>{
+          const time=Date.now()
+          const omissions=rows.flatMap((r,i):Decision[]=>r.name===null?
+            [{action:'omit',id:r.id,sample:[r.start,r.end],name:'',at:time+i}]:[])
+          const changes=Object.fromEntries(rows.flatMap(r=>r.name===null?[]:[[r.key,r.name]]))
+          return changeMatch('Copied '+rows.length+' decisions from another cut',changes,[],undefined,undefined,omissions)
+        }}/>}
+    {archive&&<button title={improving?'Return to the cast':'Review saved face and voice suggestions one at a time. No new scan.'} className={control+' self-start bg-accent-muted text-text-primary'} disabled={busy||writing||!history||!links}
       onClick={()=>{setMessage('');improve(!improving)}}>{improving?'← Back to cast':'Improve recognition'}</button>}
     {links&&<details className="min-w-0 max-h-64 flex-1 overflow-y-auto rounded border border-border p-1.5">
       <summary className="cursor-pointer text-text-primary">Project character library ({people.length})</summary>
@@ -628,13 +725,14 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
       </details>
     </details>}
     </div>
+    {!!inherited.length&&<p className="text-xs text-text-secondary">From project matches · {inherited.filter(c=>!c.voice).length} face groups · {inherited.filter(c=>c.voice).length} voices. Check in All faces or All voices.</p>}
     {historyError&&<p role="alert">Could not open saved recognition decisions.</p>}
-    {inGuide&&history&&<SampleTranscript.Provider value={segments}><ImproveRecognition items={candidates} history={history}
-      names={[...projectNames,...segments.map(s=>s.speaker?.trim()||''),...candidates.map(c=>c.name||c.suggestion),...scenes.flatMap(s=>s.characters??[])]}
+    {inGuide&&history&&<SampleTranscript.Provider value={segments}><ImproveRecognition initial={typeof improving==="object"?improving:undefined} inspect={inspectDecision} correct={correctDecision} items={candidates} history={history}
+      names={choices}
       audition={audition} tc={tc} link={link} busy={busy||writing} change={decide}/></SampleTranscript.Provider>}
   </>
-  const editFace=saved?.report?selectFace:null
-  if(archiveOnly)return <EditFace.Provider value={editFace}>{picker}<div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden p-2 text-xs text-text-secondary">
+  const editSample=saved?.report?selectSample:null
+  if(archiveOnly)return <EditSample.Provider value={editSample}>{picker}<div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden p-2 text-xs text-text-secondary">
     <button className={control+' self-start'} onClick={close}>← Transcript</button>
     {error&&<p role="alert" className="text-red-400">{error}</p>}
     {message&&<p role="status">{message}</p>}
@@ -642,18 +740,20 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
     {restoring?<p>Checking for saved analysis…</p>:lab?<>
       <p>Saved faces and voices · Dialogue matches will return when transcription finishes.</p>
       {recognition}
-      {!inGuide&&<CharacterDirectory dismiss={dismiss} ignored={ignored} restore={restore} tc={tc} segments={segments} scenes={[]} lab={lab} active={-1} busy={busy}
+      {!inGuide&&<CharacterDirectory excluded={excluded} photos={photos} choosePhoto={choosePhoto} reviewDecision={improve} choices={choices} dismiss={dismiss} ignored={ignored} restore={restore} tc={tc} segments={segments} scenes={[]} lab={lab} active={-1} busy={busy}
         startFaces correct={()=>{}} save={save} canSave={false} audition={audition}
         candidates={candidates} projectNames={projectNames} link={link}/>}
+      {undoBar}
     </>:!error&&<p>No saved analysis for this cut version here. Open the same cut and version in the app or browser where you ran the scan.</p>}
-  </div></EditFace.Provider>
+  </div></EditSample.Provider>
   const count=mode==='Dialogue'||reviewing?results.length:group?turns.length:matches.length
-  return <EditFace.Provider value={editFace}>{picker}<div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden p-2 text-xs text-text-secondary">
-    <div className="flex flex-wrap items-center gap-1">
+  return <EditSample.Provider value={editSample}>{picker}<div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden p-2 text-xs text-text-secondary">
+    {!inline&&<div className="flex flex-wrap items-center gap-1">
       <button className={control} onClick={close}>← Transcript</button>
+      {speakerTools}
       {(['Characters','Review','Dialogue','Screenplay'] as const).map(m=><button key={m} aria-pressed={!advanced&&mode===m}
         className={control+' aria-pressed:bg-accent-muted aria-pressed:text-text-primary'}
-        onClick={()=>{manual.current=0;improve(false);setAdvanced(null);setMode(m);setGroup('');setOffset(0);setFilter('')}}>{m}</button>)}
+        onClick={()=>{if(m==='Screenplay'&&onRead){onRead();return}manual.current=0;improve(false);setAdvanced(null);setMode(m);setGroup('');setOffset(0);setFilter('')}}>{m}</button>)}
       <Menu.Root>
         <Menu.Trigger className={control+' ml-auto gap-1 data-[state=open]:bg-bg-hover'} disabled={busy}>
           Advanced <ChevronDown size={13} aria-hidden />
@@ -681,16 +781,16 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
       </Menu.Root>
       <input hidden ref={dialogueFile} type="file" accept=".json" aria-label="Local dialogue JSON"
         onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void readScript(f)}}/>
-    </div>
-    {sync}
+    </div>}
+    {!inline&&sync}
     {advanced&&<button className={control+' self-start'} onClick={()=>{setAdvanced(null);setError('')}}>← Back to {mode}</button>}
     {useMap && scenes.length > 0 && <p>Scene headings from Script Map · AI estimates</p>}
     {error&&<p role="alert" className="text-red-400">{error}</p>}
     {message&&<p role="status">{message}</p>}
-    {castError&&<p>Project matches unavailable on this device.</p>}
+    {!inline&&castError&&<p>Project matches unavailable on this device.</p>}
     {saved?.archive&&lab&&mode!=='Screenplay'&&<p className="text-text-tertiary">{writing?'Saving names…':'Local scan · '+new Date(saved.archive.savedAt).toLocaleString()}</p>}
     {saved&&lab&&saved.index.lines!==lab.index.lines&&mode==='Characters'&&<p>Matched saved analysis to the current transcript.</p>}
-    {process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview' && !saved && !advanced && (mode==='Characters'||progress||ticket) &&
+    {process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview' && !inline && !saved && !advanced && (mode==='Characters'||progress||ticket) &&
       <div className="flex flex-wrap items-center gap-2 rounded border border-border p-2">
         {studio?.user!==user||restoring?<span role="status">Checking saved analysis…</span>:progress?<><ScanProgress progress={progress}/>
           {ticket&&<button className={control} onClick={()=>void cancel()}>Cancel</button>}
@@ -707,7 +807,7 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
           {paired&&<button className={control} disabled={busy} onClick={()=>void disconnect()}>Disconnect</button>}
         </>}
       </div>}
-      {correction && <ScreenplayEdit target={correction} asset={asset} version={version} segments={segments} tc={tc}
+      {correction && <ScreenplayEdit names={choices} target={correction} asset={asset} version={version} segments={segments} tc={tc}
         close={notice=>{setCorrection(null);if(notice)setMessage(notice)}} />}
     {advanced==='references'?<StudioReview key={user} project={project} asset={asset} version={version} revision={revision}
       segments={segments} tc={tc} audition={audition} canSave={canSave} approve={approve} scenes={context} loadingSheet={loadingSheet} />
@@ -720,9 +820,9 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
       <input className={field} ref={password} type="password" autoComplete="off" aria-label="Report unlock code" placeholder="Report key" />
       <button className={control} disabled={busy} onClick={()=>void open()}>Open report</button>
       <p>The report and group names are saved on this device for this cut. Only speakers you explicitly save change the project.</p>
-    </div>:mode==='Characters'?<>{recognition}{!inGuide&&<CharacterDirectory dismiss={dismiss} ignored={ignored} restore={restore} tc={tc} segments={segments} scenes={scenes} lab={lab} active={active}
+    </div>:mode==='Characters'?<>{recognition}{!inGuide&&<CharacterDirectory excluded={excluded} photos={photos} choosePhoto={choosePhoto} reviewDecision={improve} choices={choices} dismiss={dismiss} ignored={ignored} restore={restore} tc={tc} segments={segments} scenes={scenes} lab={lab} active={active}
       busy={busy} correct={editLine} save={save} canSave={canSave} audition={audition}
-      candidates={candidates} projectNames={projectNames} link={link} />}</>:mode==='Screenplay'?<>
+      candidates={candidates} projectNames={projectNames} link={link} />}{undoBar}</>:mode==='Screenplay'?<>
       <div className="flex flex-wrap items-center gap-3">
         <label><input type="checkbox" checked={actions} onChange={e=>setActions(e.target.checked)}/> Scene descriptions</label>
         <label title="Word positions are estimated from each line’s start and end times."><input type="checkbox" checked={words} onChange={e=>setWords(e.target.checked)}/> Words (estimated)</label>
@@ -734,7 +834,8 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
       <div ref={script} onWheel={()=>{manual.current=Date.now()+5000}} onTouchStart={()=>{manual.current=Date.now()+5000}}
         className={'relative min-h-0 flex-1 overflow-y-auto rounded-md font-mono text-sm leading-relaxed '+(paper?'bg-[#f6f2eb] text-[#242321]':'bg-bg-secondary text-text-primary')}>
         <article className="mx-auto max-w-[72ch] px-[6%] py-8">
-          {lines.map(({scene:r,i,start})=>r?<section key={'scene-'+r.id} data-active-scene={r===currentScene || undefined}
+          {inline?.visible?.size===0&&<p className="text-center">Nothing matches.</p>}
+          {lines.map(({scene:r,i,start})=>inline?.visible&&!inline.visible.has(i)?null:r?<section key={'scene-'+r.id} data-active-scene={r===currentScene || undefined}
             className={'mb-4 mt-7 rounded border-l-[3px] px-3 py-2 '+(r===currentScene
               ? paper?'border-teal-700 bg-teal-100/80':'border-teal-400 bg-teal-400/10'
               :'border-transparent')}>
@@ -749,13 +850,14 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
             <button type="button" aria-label={'Edit line '+(i+1)} title="Edit speaker and dialogue"
               className="absolute right-1 top-1 rounded p-1 opacity-60 hover:bg-accent/10 hover:opacity-100"
               onClick={()=>editLine(i)}><Pencil size={14}/></button>
+            {inline&&<LineSpeaker index={i} name={segments[i].speaker||''} names={choices} change={inline.change}/>}
             <button data-reading={i} aria-current={active===i?'time':undefined} onClick={()=>seek(start,true)} onDoubleClick={()=>seek(start,false,true)}
             className={'mb-2 block w-full rounded border-l-[3px] px-[12%] py-1 text-left '+(active===i
               ? paper?'border-amber-600 bg-amber-100':'border-amber-300 bg-amber-300/10'
               :'border-transparent hover:bg-accent/10')}>
             {times&&<span className="block text-[11px] opacity-60">{tc(start)}</span>}
-            <span className={'block text-center uppercase '+(active===i?'font-bold':'')}>{segments[i].speaker||'Unknown'}</span>
-            {active===i&&words?<LiveWords line={segments[i]} />:segments[i].text}
+            {!inline&&<span className={'block text-center uppercase '+(active===i?'font-bold':'')}>{segments[i].speaker||'Unknown'}</span>}
+            {inline?.visible?inline.highlight(segments[i].text):active===i&&words?<LiveWords line={segments[i]} />:segments[i].text}
           </button></div>)}
         </article>
       </div>
@@ -812,5 +914,25 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
         {!count&&<p className="p-3">No matching entries.</p>}
       </div>
     </>}
-  </div></EditFace.Provider>
+  </div></EditSample.Provider>
+}
+
+
+// Keep just one option per idle line, even for a feature with thousands of lines.
+// Populate the native picker before WebKit handles the pointer's default action.
+function LineSpeaker({index,name,names,change}:{index:number;name:string;names:string[];change:(i:number,n:string)=>void}){
+  const [ready,prepare]=React.useState(false)
+  const value=name&&names.includes(name)?name:'__none'
+  return <div className="text-center">
+    <span className="relative inline-flex items-center gap-1 font-semibold uppercase">
+      {value==='__none'?'Unknown':name}<ChevronDown size={13}/>
+      <select className="absolute inset-0 w-full cursor-pointer opacity-0" aria-label={'Speaker of line '+(index+1)}
+        value={value} onPointerDown={()=>{if(!ready)flushSync(()=>prepare(true))}}
+        onFocus={()=>prepare(true)} onBlur={()=>prepare(false)} onChange={e=>change(index,e.target.value)}>
+        {ready?<><option value="__none">Unknown</option>
+          {names.map(n=><option key={n} value={n}>{n}</option>)}<option value="__other">Other…</option>
+        </>:<option value={value}>{name||'Unknown'}</option>}
+      </select>
+    </span>
+  </div>
 }
