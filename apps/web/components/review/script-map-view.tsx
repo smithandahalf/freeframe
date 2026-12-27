@@ -136,16 +136,17 @@ export function ScriptMapView({ projectId, assetId, versionId, scriptIds, close 
           ))}
         </p>
         {multiple && ai?.enabled && (
-          <fieldset disabled={busy} className="mt-4 grid min-w-0 grid-cols-1 gap-2 rounded-lg border border-border p-3 text-sm">
-            <legend className="px-1">Scripts for this run</legend>
-            <label>Original screenplay
-              <select className="ml-3 max-w-[90%] rounded bg-bg-tertiary p-1" value={original} onChange={e => setSelected(e.target.value)}>
+          <fieldset disabled={busy} className="mt-4 block w-full min-w-0 rounded-lg border border-border p-3 text-sm">
+            <legend className="w-auto whitespace-nowrap px-1">Scripts for this run</legend>
+            <label className="flex min-w-0 flex-wrap items-center gap-2">Original screenplay
+              <select className="min-w-0 max-w-full flex-auto rounded bg-bg-tertiary p-1" value={original} onChange={e => setSelected(e.target.value)}>
                 {scriptIds.map(id => <option key={id} value={id}>{name(id)}</option>)}
               </select>
             </label>
             {selection.script_asset_ids.slice(1).map((id, i) => (
-              <label key={id}>{String.fromCharCode(66 + i)} · {name(id)}
-                <select className="ml-3 max-w-[90%] rounded bg-bg-tertiary p-1" value={selection.roles[i+1]}
+              <label key={id} className="mt-2 flex min-w-0 flex-wrap items-center gap-2">
+                <span className="min-w-0">{String.fromCharCode(66 + i)} · {name(id)}</span>
+                <select className="min-w-0 max-w-full flex-auto rounded bg-bg-tertiary p-1" value={selection.roles[i+1]}
                   onChange={e => setChanges({ ...changes, [id]: e.target.value })}>
                   <option value="additional">Additional scenes</option>
                   <option value="pickups">Pickups</option>
@@ -177,7 +178,7 @@ export function ScriptMapView({ projectId, assetId, versionId, scriptIds, close 
         )}
         {scenes.length > 0 && (
           <>
-            <div className="mt-4 flex gap-1.5">
+            <div className="mt-4 flex flex-wrap gap-1.5">
               {([['all', 'All scenes'], ['cut', `In the cut (${inCut.length})`], ['missing', `Unplaced or unsure (${missing.length})`]] as const).map(([v, l]) => (
                 <button
                   key={v}
