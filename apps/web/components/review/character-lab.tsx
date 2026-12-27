@@ -45,6 +45,9 @@ import { segmentAt, speakerColor, type TranscriptSegment } from '@/lib/transcrip
 import {identifyVoices,voiceProposals} from '@/lib/voice-identification'
 import { confirmed, screenplayIndex, hints, indexReport, unlock, type Job, type Appearance } from '@/lib/character-lab'
 import { type MatchEdit, activeLab, replaceLab, setLabScript, useLab } from '@/lib/character-session'
+import { WardrobePass } from './wardrobe-pass'
+import { readLooks } from '@/lib/character-archive'
+import { lookIndex,previousLooks } from '@/lib/wardrobe'
 import { faceReview, type ReviewFace } from '@/lib/face-review'
 import { recordClock } from '@/lib/record-clock'
 import { pictureShots } from '@/lib/scene-identity'
@@ -690,14 +693,22 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
     start={sample.start} target={sample.target} tc={tc} busy={busy||writing}
     names={choices}
     close={()=>selectSample(null)} save={(name,all)=>assignSample(name,all,sample)}/>
+  const wardrobeEnabled=process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview'&&mode==='Characters'&&archiveId&&archive&&sourceReport
+  const {data:looks,mutate:reloadLooks,error:lookError}=useSWR(
+    wardrobeEnabled?['wardrobe',archiveId,archive!.savedAt]:null,()=>readLooks(archiveId,archive!),{revalidateOnFocus:false})
+  const {data:priorLooks,error:priorLookError}=useSWR(wardrobeEnabled&&looks?.looks.length?['prior-wardrobe',archiveId]:null,
+    ()=>previousLooks(user!,project,archiveId),{revalidateOnFocus:false})
+  const wardrobe=React.useMemo(()=>({
+    current:sourceReport&&looks?lookIndex(sourceReport,looks.looks):new Map(),prior:priorLooks??[]
+  }),[sourceReport,looks,priorLooks])
   const faces=React.useMemo(()=>{
     if(!lab||mode!=='Characters'||archive&&!history)return
     const script=map?.status==='ready'?map.scenes.flatMap(s=>
       (s.status==='in_cut'||s.status==='partial')&&s.start!=null&&s.end!=null?
         [{start:s.start,end:s.end,characters:s.characters??[]}]:[]):[]
     const shots=picture?.fps&&clock?.fps&&!recordClock(picture,clock).assumed?pictureShots(version,picture,clock):[]
-    return faceReview(candidates,lab,choices,activeLinks??[],history??[],shots,scenes,script,segments)
-  },[lab,mode,archive,history,map,version,picture,clock,candidates,choices,activeLinks,scenes,segments])
+    return faceReview(candidates,lab,choices,activeLinks??[],history??[],shots,scenes,script,segments,wardrobe)
+  },[lab,mode,archive,history,map,version,picture,clock,candidates,choices,activeLinks,scenes,segments,wardrobe])
   const portraits=React.useMemo(()=>{
     const result=new Map<string,string>()
     for(const c of candidates)if(!c.voice&&c.linked&&c.photo&&!result.has(c.name))result.set(c.name,c.photo.jpeg)
@@ -731,6 +742,10 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
     <span role="status" className="min-w-0 flex-1 truncate pr-20" title={lastMatch.description}>{lastMatch.description}</span>
   </div>
   const recognition=user&&mode==='Characters'&&<>
+    {(lookError||priorLookError)&&<p role="alert">Some wardrobe samples could not be opened. Your saved analysis is unchanged.</p>}
+    {wardrobeEnabled&&archive&&sourceReport&&lab&&looks!==undefined&&!lookError&&faces&&
+      <WardrobePass key={archiveId+archive.savedAt} id={archiveId} archive={archive} report={sourceReport}
+        rows={lab.index.appearances} positions={positions?.patch} connection={paired} refresh={()=>reloadLooks()} state={looks} faces={faces} wardrobe={wardrobe} tc={tc}/>}
     {positionError&&<p role="alert">Could not open added face positions. Your original analysis is intact.</p>}
     {archive&&sourceReport&&positions!==undefined&&!positionError&&<FacePositionPass
       key={archiveId+archive.savedAt} id={archiveId} archive={archive} report={sourceReport}

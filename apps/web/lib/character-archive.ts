@@ -54,6 +54,7 @@ export async function archiveReport(id:string,report:Report){
   const key=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt'])
   const entry:Archive={key,report:await seal(key,id,report),savedAt:Date.now()}
   await access(store=>{
+    store.delete('looks:'+id)
     store.delete('positions:'+id)
     store.delete('migrated:'+id)
     store.delete('source:'+id)
@@ -144,6 +145,7 @@ export async function saveMatch(id:string,archive:{key:CryptoKey;savedAt:number}
 export async function forgetReport(id:string){
   await writes
   await access(store=>{
+    store.delete('looks:'+id)
     store.delete('positions:'+id)
     store.delete('migrated:'+id)
     store.delete('source:'+id)
@@ -334,4 +336,34 @@ export async function castPortraits(id:string,archive:Pick<Archive,'key'|'savedA
     return current
   },true)
   return next as CastPortraits
+}
+
+
+// Supplemental appearance data has its own encrypted slot. No labels, voice
+// decisions, positions or original detections are written by this pass.
+import type {LookState} from './wardrobe'
+export async function readLooks(id:string,archive:Stamp):Promise<LookState|null>{
+  const slot='looks:'+id
+  const row:PositionSlot|undefined=await access(store=>store.get(slot))
+  return row?read(archive.key,slot+':'+archive.savedAt,row.box):null
+}
+
+export async function writeLooks(id:string,archive:Stamp,expected:LookState|null,next:LookState){
+  const slot='looks:'+id
+  const box=await seal(archive.key,slot+':'+archive.savedAt,next)
+  await access(store=>{
+    const stamp=store.get('stamp:'+id)
+    const prior=store.get(slot)
+    prior.onsuccess=()=>{
+      if(stamp.result!==archive.savedAt||prior.result?.id!==expected?.revision)store.transaction.abort()
+      else store.put({id:next.revision,box},slot)
+    }
+    return prior
+  },true)
+}
+
+export async function otherLookCuts(owner:string,project:string,current:string){
+  const prefix='looks:'+JSON.stringify([owner,project]).slice(0,-1)+','
+  const keys=await access(store=>store.getAllKeys(IDBKeyRange.bound(prefix,prefix+'\uffff')))
+  return keys.flatMap(k=>typeof k==='string'&&k.slice(6)!==current?[k.slice(6)]:[])
 }

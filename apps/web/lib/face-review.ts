@@ -1,3 +1,4 @@
+import {wardrobeMatcher,type Wardrobe} from './wardrobe'
 import type {Candidate} from './cast-evidence'
 import type {Lab} from './character-session'
 import type {CastLink} from './character-archive'
@@ -6,7 +7,7 @@ import type {Decision} from './recognition'
 import type {Shot} from './scene-identity'
 import type {TranscriptSegment} from './transcripts'
 
-type Scene={start:number;end:number;characters:string[]}
+type Scene={number?:string;start:number;end:number;characters:string[]}
 export type Guess={name:string;why:string;visual:boolean;score:number}
 export type ReviewFace={key:string;row:Appearance;at:number;anchor?:string;clip?:string;scene?:Scene;guesses:Guess[];eligible:boolean}
 export const faceKey=(id:string,start:number)=>id+':'+start
@@ -14,7 +15,7 @@ const norm=(s:string)=>s.normalize('NFKC').trim().toLowerCase().replace(/\s+/g,'
 
 // These rankings are display-only. Never feed them into identification or training.
 export function faceReview(items:Candidate[],lab:Lab,names:string[],links:CastLink[],history:Decision[],
-  shots:Shot[],scenes:Scene[],script:Scene[],segments:TranscriptSegment[]){
+  shots:Shot[],scenes:Scene[],script:Scene[],segments:TranscriptSegment[],wardrobe?:Wardrobe){
   const allowed=new Map(names.map(n=>[norm(n),n]))
   const faces=items.filter(c=>!c.voice)
   const blocked=new Set(history.filter(d=>['mixed','ignore','later'].includes(d.action)).map(d=>d.id))
@@ -67,6 +68,7 @@ export function faceReview(items:Candidate[],lab:Lab,names:string[],links:CastLi
       confirmed.set(name,list)
     }
   }
+  const compare=wardrobe?.current.size?wardrobeMatcher(wardrobe,confirmed,norm):undefined
   for(const c of faces){
     if(c.linked||blocked.has(c.id)||Object.hasOwn(lab.labels,c.id))continue
     for(const row of c.rows){
@@ -89,6 +91,11 @@ export function faceReview(items:Candidate[],lab:Lab,names:string[],links:CastLi
           vote(part.anchor,3,'Previously grouped with your confirmed appearance',true)
       }
       for(const s of dialogue.get(c.id)??[])if(s.start<=row.end&&s.end>row.start)vote(s.speaker!,3,'Mouth movement during dialogue')
+      if(compare){
+        for(const [name,v] of compare(entry,scores.keys())){
+          if(v.independent||scores.has(norm(name)))vote(name,v.score,v.why)
+        }
+      }
       // Cast lists only support independent evidence. A reaction shot can
       // show someone other than the character named in the script.
       const independent=new Set(scores.keys())

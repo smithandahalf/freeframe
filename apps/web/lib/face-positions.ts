@@ -109,33 +109,44 @@ export function finishPositions(state:Positions,result:PositionPatch|null):Posit
 export async function requestPositions(report:Report,connection:StudioConnection,signal:AbortSignal,
   recovery?:ReturnType<typeof recoveryInputs>){
   const positions={...await positionRequest(report),...recovery}
+  return requestPass(positions,connection,signal,'positions',!!recovery)
+}
+
+export async function requestPass(input:{asset:string;version:string},connection:StudioConnection,signal:AbortSignal,
+  action:'positions'|'looks',incremental=false){
   const {channel,key}=connection
   const id=hex(crypto.getRandomValues(new Uint8Array(32)))
   const auth={Authorization:'Bearer '+getAccessToken()}
   const media=await fetch(endpoint,{method:'POST',signal,cache:'no-store',headers:{
-    ...auth,'x-action':'media','x-asset':positions.asset,'x-version':positions.version}})
+    ...auth,'x-action':'media','x-asset':input.asset,'x-version':input.version}})
   if(!media.ok)throw Error('Could not open this version of the cut.')
   const {url}=await media.json()
   if(typeof url!=='string'||!url.startsWith('https://'))throw Error('Mac Studio needs a secure download link.')
   const iv=crypto.getRandomValues(new Uint8Array(12))
-  let payload=encode(JSON.stringify({url,positions}))
+  let payload=encode(JSON.stringify({url,[action]:input}))
   const limit=24*1024*1024-28
   // Neighbor hints are optional. Never truncate the original detection array.
-  if(payload.length>limit&&recovery)payload=encode(JSON.stringify({url,positions:{...positions,anchors:[]}}))
-  if(payload.length>limit)throw Error('This saved position request exceeds the Studio size limit. Your scan is unchanged.')
+  if(payload.length>limit&&incremental)payload=encode(JSON.stringify({url,positions:{...input,anchors:[]}}))
+  if(payload.length>limit)throw Error('This saved request exceeds the Studio size limit. Your scan is unchanged.')
   const data=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:encode('request:'+id)},key,payload)
   signal.throwIfAborted()
   const res=await fetch(endpoint,{method:'POST',body:new Blob([iv,data]),headers:{
-    ...auth,'x-action':'positions-start','x-scan':id,'x-channel':channel,...(recovery?{'x-face-positions-incremental':'1'}:{})}})
-  if(!res.ok)throw Error(res.status===409?'Mac Studio is busy. Try again shortly.':'Could not request face positions.')
+    ...auth,'x-action':action+'-start','x-scan':id,'x-channel':channel,...(incremental?{'x-face-positions-incremental':'1'}:{})}})
+  if(!res.ok)throw Error(res.status===409?'Mac Studio is busy. Try again shortly.':'Could not start the Studio pass.')
   return {id,channel,started:Date.now()}
 }
 
 export async function fetchPositions(report:Report,connection:StudioConnection,ticket:Ticket,signal:AbortSignal,
   update:(progress:Progress)=>void):Promise<PositionPatch|null>{
+  const result=await fetchPass(connection,ticket,signal,update,'Locating faces')
+  if(!result)return null
+  return checkedPatch(report,(await positionRequest(report)).analysis,result)
+}
+
+export async function fetchPass(connection:StudioConnection,ticket:Ticket,signal:AbortSignal,
+  update:(progress:Progress)=>void,message:string):Promise<unknown>{
   const {channel,key}=connection
   if(channel!==ticket.channel)throw Error('Reconnect the Mac Studio that started this pass.')
-  const {analysis}=await positionRequest(report)
   for(;;){
     const res=await fetch(endpoint,{method:'POST',signal,cache:'no-store',headers:{
       'x-action':'poll','x-channel':channel,'x-scan':ticket.id}})
@@ -144,13 +155,13 @@ export async function fetchPositions(report:Report,connection:StudioConnection,t
       const packet=new Uint8Array(await res.arrayBuffer())
       const bytes=await crypto.subtle.decrypt({name:'AES-GCM',iv:packet.slice(0,12),
         additionalData:encode('result:'+ticket.id)},key,packet.slice(12))
-      return checkedPatch(report,analysis,JSON.parse(new TextDecoder().decode(bytes)))
+      return JSON.parse(new TextDecoder().decode(bytes))
     }
-    if(res.status!==202)throw Error('Connection interrupted. Resume to check for face positions.')
+    if(res.status!==202)throw Error('Connection interrupted. Resume to check the Studio pass.')
     const state=await res.text()
     if(state==='failed')return null
     const progress=stageProgress(state,res.headers,ticket.started)
-    update({...progress,message:state==='analyzing'?'Locating faces':progress.message})
+    update({...progress,message:state==='analyzing'?message:progress.message})
     await new Promise(resolve=>setTimeout(resolve,2500))
     signal.throwIfAborted()
   }
