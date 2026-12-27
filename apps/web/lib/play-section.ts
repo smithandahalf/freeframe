@@ -267,7 +267,7 @@ export function playSection(
     void fence.close(b, rest, lost).then((ok) => {
       if (!ok || ended) return
       sealed = true
-      if (b - v.currentTime < AHEAD) fence.seek(v.currentTime + 1e-4)
+      if (b - v.currentTime < AHEAD) fence?.seek(v.currentTime + 1e-4)
     })
   }
   const go = () => {
@@ -292,14 +292,14 @@ export function playSection(
         seal()
         return
       }
-      void fence.close(b, rest, lost).then((ok) => {
+      void fence?.close(b, rest, lost).then((ok) => {
         if (ended) return
         sealed = ok
         playing = false
         // Nothing read ahead from before: the same frame, asked for again.
         if (!ok || b - a >= AHEAD) return start()
         v.addEventListener('seeked', () => start(), { once: true })
-        fence.seek(v.currentTime + 1e-4)
+        fence?.seek(v.currentTime + 1e-4)
       })
     }
     first()
