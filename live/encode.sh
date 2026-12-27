@@ -38,8 +38,10 @@ REST="${LIVE_ENCODER_REST:-600}"
 PATIENCE="${LIVE_ENCODER_PATIENCE:-6}"
 
 # One frame at a time through the iGPU encoder, not two: 33 to 40 ms less
-# behind HD on the NAS, at no cost. (Set to measure something else.)
-HW_OPTS="${LIVE_ENCODER_HW_OPTS--async_depth 1}"
+# behind HD on the NAS, at no cost. The better scaler, High profile and finest
+# setting were the best picture of eleven ways on real footage there, and
+# leave it far ahead of real time. (Set to measure something else.)
+HW_OPTS="${LIVE_ENCODER_HW_OPTS--async_depth 1 -compression_level 1}"
 
 case "$KIND" in
 lite) HEIGHT=720 RATE=1500k AUDIO="-c:a copy" ;;
@@ -163,8 +165,8 @@ run() {
       -hwaccel vaapi -hwaccel_device va -hwaccel_output_format vaapi \
       -rtsp_transport tcp -i "$SRC" \
       -map 0:v:0 -map "0:a:0?" \
-      -vf "scale_vaapi=w=-2:h=$HEIGHT:format=nv12" \
-      -c:v h264_vaapi -profile:v main -b:v "$RATE" -maxrate "$RATE" -bufsize "$RATE" -g 24 -bf 0 $HW_OPTS \
+      -vf "scale_vaapi=w=-2:h=$HEIGHT:format=nv12:mode=hq" \
+      -c:v h264_vaapi -profile:v high -b:v "$RATE" -maxrate "$RATE" -bufsize "$RATE" -g 24 -bf 0 $HW_OPTS \
       $AUDIO -pkt_size 1200 \
       -f rtsp -rtsp_transport tcp "$OUT?encoder=$way&why=$why" 2> "$ERR" &
     ;;
@@ -173,8 +175,8 @@ run() {
       -init_hw_device "vaapi=va:$DEV" -filter_hw_device va \
       -rtsp_transport tcp -i "$SRC" \
       -map 0:v:0 -map "0:a:0?" \
-      -vf "format=nv12,hwupload,scale_vaapi=w=-2:h=$HEIGHT" \
-      -c:v h264_vaapi -profile:v main -b:v "$RATE" -maxrate "$RATE" -bufsize "$RATE" -g 24 -bf 0 $HW_OPTS \
+      -vf "format=nv12,hwupload,scale_vaapi=w=-2:h=$HEIGHT:mode=hq" \
+      -c:v h264_vaapi -profile:v high -b:v "$RATE" -maxrate "$RATE" -bufsize "$RATE" -g 24 -bf 0 $HW_OPTS \
       $AUDIO -pkt_size 1200 \
       -f rtsp -rtsp_transport tcp "$OUT?encoder=$way&why=$why" 2> "$ERR" &
     ;;

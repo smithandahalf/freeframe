@@ -144,7 +144,17 @@ No frames were lost, and sound was within 14 ms of HD's, in all of them. `-async
 | 720p | 0.9516 | 0.9496 | 0.9498 | 0.9491 | 0.9493 | 0.9490 |
 | 480p | 0.9672 | 0.9585 | not scored | not scored | not scored | not scored |
 
-At 720p none of them is worth having, so none is used. (A slip in the test left the 480p ones unscored; fixed since.) The iGPU is close to software at 720p and a little further behind at 480p.
+A made-up picture says little about film, though, so what's used was chosen on real footage.
+
+- **Picture, real footage** (20 s, same bitrates; the worst twentieth of the frames in brackets):
+
+| | Software | iGPU | iGPU, High profile, finest setting | Best x264 fed by the iGPU |
+| --- | --- | --- | --- | --- |
+| Data saver, 720p at 1500k | 0.9868 (0.9817) | 0.9879 (0.9828) | **0.9883 (0.9833)** | 0.9864 (0.9812) |
+| Cellular, 480p at 600k | 0.9827 (0.9725) | 0.9805 (0.9736) | **0.9814 (0.9743)** | 0.9808 (0.9719) |
+| One copy's CPU, of one core | 130%, 92% | 6%, 6% | 6%, 6% | 222%, 154% |
+
+High profile with the finest setting and the better scaler is what's used, on the iGPU only. Software is as it was. x264 fed by the iGPU's decoder and scaler costs up to five cores and is no better at 720p; finer presets hardly change it. The score holds each copy against the feed as software scales it, which favours software: the same x264 settings lose 0.0025 at 480p on the iGPU's scaler alone.
 
 ### How it works
 
@@ -182,9 +192,9 @@ The container isn't handed the graphics device; it's allowed to use it (`device_
 - sound against picture, compared with HD's;
 - each encoder's processor time and memory.
 
-`hwenc` also tries a better picture at the same bitrate (High profile, the slower and finer setting, a longer rate buffer). On a synthetic picture none of it was worth having (above); a real clip can be given to check.
+`hwenc` also tries a better picture at the same bitrate (High profile, the slower and finer setting, a longer rate buffer). On a synthetic picture none of it was worth having; on real footage it was (above).
 
-`sudo bash deploy/live-check.sh quality CLIP [SECONDS_IN]` compares eleven ways of making each copy, at the bitrates they have, on 20 seconds of real footage: software as it was, the iGPU with its better scaler and finer settings, and x264 fed by the iGPU's decoder. The last is of interest because decoding 1080p is most of what software encoding costs; with that on the iGPU, a finer x264 encode may fit. The copies are kept beside the results, on the NAS only, to be looked at.
+`sudo bash deploy/live-check.sh quality CLIP [SECONDS_IN]` compares eleven ways of making each copy, at the bitrates they have, on 20 seconds of real footage: software as it was, the iGPU with its better scaler and finer settings, and x264 fed by the iGPU's decoder. The copies are kept beside the results, on the NAS only, to be looked at.
 
 CI runs the same `live` test in software, and with hardware broken on purpose, against a real MediaMTX. It has no iGPU.
 
