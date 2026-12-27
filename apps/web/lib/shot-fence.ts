@@ -190,7 +190,7 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
         pending = null
         opening = null
         unshield()
-        if (!gone) {
+        if (!gone && source?.readyState !== 'closed') {
           hls.startLoad(-1)
           if (to !== null) move(to)
           else freshen(end)
@@ -229,14 +229,14 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
   }
   fences.set(video, fence)
   return () => {
-    gone = true
     again?.()
+    // Handed on in the middle of a shot, the stream goes on as it was.
+    if (closed) open()
+    if (opening) void opening.then(() => (gone = true))
+    else gone = true
     if (fences.get(video) === fence) fences.delete(video)
     hls.off(events.MEDIA_ATTACHED, onAttached)
     source?.removeEventListener('sourceopen', onOpened)
     video.removeEventListener('ended', onEnded, true)
-    closed = null
-    pending = null
-    unshield()
   }
 }

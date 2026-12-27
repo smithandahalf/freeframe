@@ -238,7 +238,7 @@ export function playSection(
     sealed = false
     v.removeEventListener('pause', onPause)
     v.addEventListener('seeked', () => {
-      if (!ended) end()
+      if (!ended) finish(false)
     }, { once: true })
     fence.seek(rest)
   }

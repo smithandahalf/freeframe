@@ -521,8 +521,6 @@ export function useVideoPlayer(
         })
       }
 
-      unfence = attachShotFence(video, hls, Hls.Events)
-
       hls.on(Hls.Events.MANIFEST_PARSED, (_event, data) => {
         // Safari's engine on the previous path: pick one rung and keep it.
         if (steady && isWebKitOnly()) {
@@ -553,6 +551,7 @@ export function useVideoPlayer(
         }
       })
 
+      unfence = attachShotFence(video, hls, Hls.Events)
       hls.on(Hls.Events.LEVEL_SWITCHED, (_event, data) => {
         setCurrentQuality(data.level)
       })
