@@ -464,7 +464,7 @@ export function makeTransport(host: TwinHost) {
   /** The loop is about to go round: what's idle goes to its start already. */
   const setOff = (L: Cut, F: Cut) => {
     const [from, to] = [host.loop?.(lead) ?? null, host.loopEnd?.(lead) ?? null]
-    if (from === null || to === null || to - from < ROUND_S * 1.2) return
+    if (from === null || to === null) return
     const left = (to - L.video.currentTime) / solo[lead].rate
     if (left > ROUND_S || left < 0.35) return
     const start = loopStart(L, from)
