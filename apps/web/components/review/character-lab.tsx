@@ -703,7 +703,7 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
     {positionError&&<p role="alert">Could not open added face positions. Your original analysis is intact.</p>}
     {archive&&sourceReport&&positions!==undefined&&!positionError&&<FacePositionPass
       key={archiveId+archive.savedAt} id={archiveId} archive={archive} report={sourceReport}
-      state={positions} connection={paired} refresh={()=>reloadPositions()} {...counts}/>}
+      rows={lab?.index.appearances} state={positions} connection={paired} refresh={()=>reloadPositions()} {...counts}/>}
     <div className="flex flex-wrap items-start gap-1">
     {archive&&history&&typeof indexedDB!=='undefined'&&process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview'&&
       <CastCarry key={archiveId+archive.savedAt} owner={user} project={project} destination={archiveId} stamp={archive.savedAt}
@@ -793,7 +793,7 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
             {saved && <>
               <Menu.Separator className="my-1 border-t border-border"/>
               {paired && <Menu.Item className={menuItemClass} onSelect={()=>void disconnect()}>Disconnect Mac Studio</Menu.Item>}
-              <Menu.Item className={menuItemClass} disabled={writing||!!positions&&!positions.patch} onSelect={()=>void removeReport()}>Delete saved analysis</Menu.Item>
+              <Menu.Item className={menuItemClass} disabled={writing||!!positions&&(!positions.patch||!!positions.recovery)} onSelect={()=>void removeReport()}>Delete saved analysis</Menu.Item>
             </>}
           </Menu.Content>
         </Menu.Portal>

@@ -1,5 +1,5 @@
 import { getAccessToken } from './auth'
-import type { PositionPatch, Ticket } from './character-archive'
+import type { PositionPatch, Positions, Ticket } from './character-archive'
 import type { Appearance, FaceBox, Report } from './character-lab'
 import { stageProgress, type Progress } from './character-scan'
 import type { StudioConnection } from './studio-pairing'
@@ -67,8 +67,48 @@ export function positioned(rows:Appearance[],report:Report,patch:PositionPatch){
   })
 }
 
-export async function requestPositions(report:Report,connection:StudioConnection,signal:AbortSignal){
-  const positions=await positionRequest(report)
+// Keep the original scan indices, even when the editor has split a group,
+// renamed it or hidden individual appearances. Only visible gaps are targets.
+export function recoveryInputs(report:Report,rows:Appearance[],patch?:PositionPatch){
+  const ranges=new Map<number,Appearance[]>()
+  for(const row of rows){
+    if(row.speaking||row.box||row.located)continue
+    const group=row.sourceGroup??Number(row.id.slice(1))
+    const list=ranges.get(group)??[]
+    list.push(row)
+    ranges.set(group,list)
+  }
+  for(const list of ranges.values())list.sort((a,b)=>a.start-b.start)
+  const saved=new Map(patch?.boxes.map(r=>[r.index,r.box]))
+  const anchors:[number,FaceBox][]=[],missing:number[]=[]
+  report.faces.forEach((f,i)=>{
+    const box=f.box??saved.get(i)
+    if(box){anchors.push([i,box]);return}
+    const list=ranges.get(f.group)
+    if(!list)return
+    let lo=0,hi=list.length
+    while(lo<hi){const mid=(lo+hi)>>>1;if(list[mid].start<=f.at)lo=mid+1;else hi=mid}
+    if(lo&&f.at<=list[lo-1].end)missing.push(i)
+  })
+  return {missing,anchors}
+}
+
+// A pending recovery keeps the last completed patch readable, including
+// after a reload. Cancellation and expiry restore exactly that patch.
+export function finishPositions(state:Positions,result:PositionPatch|null):Positions|null{
+  const {ticket,patch,recovery}=state
+  if(!result)return patch?{ticket,patch}:null
+  if(!recovery)return {ticket,patch:result}
+  if(patch&&patch.analysis!==result.analysis)throw Error('These positions belong to a different scan.')
+  const requested=new Set(recovery.missing)
+  const saved=new Set(patch?.boxes.map(r=>r.index))
+  const additions=result.boxes.filter(r=>requested.has(r.index)&&!saved.has(r.index))
+  return {ticket:recovery.ticket,patch:{analysis:result.analysis,boxes:[...patch?.boxes??[],...additions]}}
+}
+
+export async function requestPositions(report:Report,connection:StudioConnection,signal:AbortSignal,
+  recovery?:ReturnType<typeof recoveryInputs>){
+  const positions={...await positionRequest(report),...recovery}
   const {channel,key}=connection
   const id=hex(crypto.getRandomValues(new Uint8Array(32)))
   const auth={Authorization:'Bearer '+getAccessToken()}
@@ -78,11 +118,15 @@ export async function requestPositions(report:Report,connection:StudioConnection
   const {url}=await media.json()
   if(typeof url!=='string'||!url.startsWith('https://'))throw Error('Mac Studio needs a secure download link.')
   const iv=crypto.getRandomValues(new Uint8Array(12))
-  const data=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:encode('request:'+id)},key,
-    encode(JSON.stringify({url,positions})))
+  let payload=encode(JSON.stringify({url,positions}))
+  const limit=24*1024*1024-28
+  // Neighbor hints are optional. Never truncate the original detection array.
+  if(payload.length>limit&&recovery)payload=encode(JSON.stringify({url,positions:{...positions,anchors:[]}}))
+  if(payload.length>limit)throw Error('This saved position request exceeds the Studio size limit. Your scan is unchanged.')
+  const data=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:encode('request:'+id)},key,payload)
   signal.throwIfAborted()
   const res=await fetch(endpoint,{method:'POST',body:new Blob([iv,data]),headers:{
-    ...auth,'x-action':'positions-start','x-scan':id,'x-channel':channel}})
+    ...auth,'x-action':'positions-start','x-scan':id,'x-channel':channel,...(recovery?{'x-face-positions-incremental':'1'}:{})}})
   if(!res.ok)throw Error(res.status===409?'Mac Studio is busy. Try again shortly.':'Could not request face positions.')
   return {id,channel,started:Date.now()}
 }

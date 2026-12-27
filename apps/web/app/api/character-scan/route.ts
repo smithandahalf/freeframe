@@ -16,6 +16,7 @@ type Scan = {
   library?: boolean
   refresh?: boolean
   positions?: boolean
+  incremental?: boolean
   carryover?: boolean
   mediaCarry?: boolean
   stage?: string
@@ -138,6 +139,7 @@ export async function POST(req: Request) {
   const mediaCarry=action==='media-carryover-start'
   const carryover=mediaCarry||action==='carryover-start'
   const positions=action==='positions-start'
+  const incremental=positions&&req.headers.get('x-face-positions-incremental')==='1'
   if (action === 'start' || library || positions || carryover) {
     const authorization = req.headers.get('authorization')
     if (!hex.test(id) || !authorization?.startsWith('Bearer ')) return empty(401)
@@ -175,16 +177,17 @@ export async function POST(req: Request) {
       if (stored.packet) rmSync(join(directory!,stored.packet),{force:true})
       return empty(conflict?409:503)
     }
-    save({id,channel,library,refresh,positions,carryover,mediaCarry,...stored,state:'waiting',expires:Date.now()+(library?20000:60000)})
+    save({id,channel,library,refresh,positions,incremental,carryover,mediaCarry,...stored,state:'waiting',expires:Date.now()+(library?20000:60000)})
     return empty(201)
   }
   if (action === 'claim') {
     const capability=req.headers.get('x-character-library')
     const jobs=[...scans.values()].filter(s=>s.channel===channel&&s.state==='waiting')
     const supportsPositions=req.headers.get('x-face-positions')==='1'
+    const incrementalWorker=req.headers.get('x-face-positions-incremental')==='1'
     const supportsCarry=req.headers.get('x-character-carryover')==='1'
     const supportsMedia=req.headers.get('x-character-media-carryover')==='1'
-    const waiting=jobs.find(s=>!s.enrollment&&!s.refresh&&(!s.carryover||(s.mediaCarry?supportsMedia:supportsCarry))&&(!s.positions||supportsPositions)&&(!s.library||capability==='2'||capability==='3'))??
+    const waiting=jobs.find(s=>!s.enrollment&&!s.refresh&&(!s.carryover||(s.mediaCarry?supportsMedia:supportsCarry))&&(!s.positions||supportsPositions&&(!s.incremental||incrementalWorker))&&(!s.library||capability==='2'||capability==='3'))??
       jobs.find(s=>s.enrollment&&capability==='3')??
       jobs.find(s=>s.refresh&&req.headers.get('x-character-refresh')==='1')
     if (!waiting) return empty(204)

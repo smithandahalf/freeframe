@@ -284,7 +284,7 @@ export async function migrateLabels(id:string){
 // Separate from ordinary scan tickets. Even an older preview reopening the
 // same cut must never process these results as a replacement analysis.
 export type PositionPatch={analysis:string;boxes:{index:number;box:import('./character-lab').FaceBox}[]}
-export type Positions={ticket:Ticket;patch?:PositionPatch}
+export type Positions={ticket:Ticket;patch?:PositionPatch;recovery?:{ticket:Ticket;missing:number[]}}
 type PositionSlot={id:string;box:Envelope}
 type Stamp={key:CryptoKey;savedAt:number}
 
@@ -299,7 +299,7 @@ export async function writePositions(id:string,archive:Stamp,expected:Positions|
   const box=next?await seal(archive.key,slot+':'+archive.savedAt,next):undefined
   // Compare and swap the ticket within the same transaction. Late responses
   // cannot resurrect a canceled pass or attach to a replacement scan.
-  const token=(state:Positions|null)=>state?state.ticket.id+(state.patch?':done':''):undefined
+  const token=(state:Positions|null)=>state?.recovery?state.recovery.ticket.id+':recover':state?state.ticket.id+(state.patch?':done':''):undefined
   await access(store=>{
     const stamp=store.get('stamp:'+id)
     const previous=store.get(slot)
