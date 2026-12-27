@@ -13,7 +13,7 @@ import { warmLabels,previousSources,saveSources } from '@/lib/character-archive'
 import { ImproveRecognition } from './improve-recognition'
 import { CastBackup } from './cast-backup'
 import { missingLinks } from '@/lib/cast-backup'
-import { library, reviewed, type Decision } from '@/lib/recognition'
+import { ignoreDecision, library, reviewed, visibleReport, type Decision, type Dismiss } from '@/lib/recognition'
 import { recognitionHistory, projectCast, type CastLink } from '@/lib/character-archive'
 import { castEvidence, type Candidate } from '@/lib/cast-evidence'
 import type { Audition } from './cast-samples'
@@ -158,6 +158,12 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
   const {data:history,mutate:setHistory,error:historyError}=useSWR(
     archiveId&&archive?['recognition-history',archiveId,archive.savedAt]:null,
     ()=>recognitionHistory(archiveId,archive!))
+  React.useLayoutEffect(()=>{
+    if(!saved?.report||!history)return
+    const exclusions=JSON.stringify(history.filter(d=>d.action==='ignore'||d.action==='omit'))
+    if(exclusions===(saved.exclusions??'[]'))return
+    replaceLab({...saved,exclusions,index:indexReport(visibleReport(saved.report,history))})
+  },[saved,history])
   const canMatch=!!archive&&!!user&&!!picture?.cut_src&&!!clock&&!archiveOnly&&mode==='Characters'
   const ranges=React.useMemo(()=>sourceRanges(canMatch?groups:[],picture,clock),[canMatch,groups,picture,clock])
   const {data:prior}=useSWR(canMatch&&ranges.size?['cast-sources',user,project,version]:null,
@@ -333,7 +339,7 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
         if(JSON.stringify(entry.labels)!==JSON.stringify(entry.cached.labels))replaceLab({...entry.cached,labels:entry.labels})
       }else if(entry){
         const {key,savedAt,report,labels}=entry
-        replaceLab({archive:{key,savedAt},job:report.job,index:indexReport(report),audio:report.voiceEnabled,labels})
+        replaceLab({archive:{key,savedAt},job:report.job,report,index:indexReport(report),audio:report.voiceEnabled,labels})
       }
     }).catch(()=>{if(active)setError('Could not open saved results on this device.')})
       .finally(()=>{if(active)setLoaded(archiveId)})
@@ -405,7 +411,7 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
         }
       })
       if(controller.signal.aborted || useAuthStore.getState().user?.id!==user)return
-      replaceLab({job,archive,index:indexReport(report),labels:{},audio:report.voiceEnabled})
+      replaceLab({job,archive,report,index:indexReport(report),labels:{},audio:report.voiceEnabled})
       setMode(previous=>previous==='Groups'?'Characters':previous)
       setMessage('Analysis complete. No speakers were changed.')
     }catch(e){
@@ -431,7 +437,7 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
       if(ticket!==pending.current || useAuthStore.getState().user?.id!==user)return
       const archive=await archiveReport(archiveId,report)
       if(ticket!==pending.current || useAuthStore.getState().user?.id!==user)return
-      replaceLab({job,archive,index:indexReport(report),labels:{},audio:report.voiceEnabled})
+      replaceLab({job,archive,report,index:indexReport(report),labels:{},audio:report.voiceEnabled})
       setGroup('');setOffset(0);setFilter('');setAdvanced(null);setMode('Characters')
     }catch(e){setError(e instanceof Error?e.message:'Unable to open report.')}
     finally{if(password.current)password.current.value='';setBusy(false)}
@@ -536,6 +542,13 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
       return add.length
     }finally{setBusy(false)}
   }
+  const dismiss:Dismiss|undefined=archive&&history?(item,reason,sample)=>{
+    if(!sample&&item.linked)return
+    const decision=ignoreDecision(item.id,reason,sample)
+    void decide([decision,...history])
+  }:undefined
+  const ignored=history?.filter(d=>d.action==='ignore'||d.action==='omit')??[]
+  const restore=(d:Decision)=>{if(history)void decide(history.filter(row=>row!==d))}
   const inGuide=!!(improving&&user&&archive&&history&&links)
   const sync=user&&process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview'&&typeof indexedDB!=='undefined'&&
     <div hidden={mode!=='Characters'} className="shrink-0"><ProjectCharacters key={archiveId} owner={user} project={project} version={version}
@@ -577,7 +590,7 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
     {restoring?<p>Checking for saved analysis…</p>:lab?<>
       <p>Saved faces and voices · Dialogue matches will return when transcription finishes.</p>
       {recognition}
-      {!inGuide&&<CharacterDirectory tc={tc} segments={segments} scenes={[]} lab={lab} active={-1} busy={busy}
+      {!inGuide&&<CharacterDirectory dismiss={dismiss} ignored={ignored} restore={restore} tc={tc} segments={segments} scenes={[]} lab={lab} active={-1} busy={busy}
         startFaces correct={()=>{}} save={save} canSave={false} audition={audition}
         candidates={candidates} projectNames={projectNames} link={link}/>}
     </>:!error&&<p>No saved analysis for this cut version here. Open the same cut and version in the app or browser where you ran the scan.</p>}
@@ -655,7 +668,7 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
       <input className={field} ref={password} type="password" autoComplete="off" aria-label="Report unlock code" placeholder="Report key" />
       <button className={control} disabled={busy} onClick={()=>void open()}>Open report</button>
       <p>The report and group names are saved on this device for this cut. Only speakers you explicitly save change the project.</p>
-    </div>:mode==='Characters'?<>{recognition}{!inGuide&&<CharacterDirectory tc={tc} segments={segments} scenes={scenes} lab={lab} active={active}
+    </div>:mode==='Characters'?<>{recognition}{!inGuide&&<CharacterDirectory dismiss={dismiss} ignored={ignored} restore={restore} tc={tc} segments={segments} scenes={scenes} lab={lab} active={active}
       busy={busy} correct={editLine} save={save} canSave={canSave} audition={audition}
       candidates={candidates} projectNames={projectNames} link={link} />}</>:mode==='Screenplay'?<>
       <div className="flex flex-wrap items-center gap-3">

@@ -89,7 +89,7 @@ it('visits every detection and links only the checked face groups in one update'
   expect(link).not.toHaveBeenCalled()
   fireEvent.click(screen.getByText('Link 2 face groups to Pilot'))
   expect(link).toHaveBeenCalledExactlyOnceWith([expect.objectContaining({id:'F0'}),expect.objectContaining({id:'F1'})],'Pilot')
-  fireEvent.click(screen.getByText('All faces'))
+  fireEvent.click(screen.getByText('All faces (3)'))
   fireEvent.click(screen.getByLabelText('Select Face 1'))
   fireEvent.click(screen.getByLabelText('Select Face 3'))
   expect(screen.getByText('Link 2 face groups')).toBeDisabled()

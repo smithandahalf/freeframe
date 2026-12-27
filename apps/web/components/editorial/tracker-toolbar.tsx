@@ -94,7 +94,7 @@ export function ToolbarMenu({
           align={align}
           sideOffset={6}
           className={cn(
-            'z-50 flex max-h-[70vh] max-w-[calc(100vw-1rem)] flex-col gap-1 overflow-y-auto rounded-xl border border-border bg-bg-elevated p-1.5 shadow-2xl',
+            'ff-tool-menu z-50 flex max-h-[70vh] max-w-[calc(100vw-1rem)] flex-col gap-1 overflow-y-auto rounded-xl border border-border bg-bg-elevated p-1.5 shadow-2xl',
             // Controls dropped in (an import button, a picker) line up as rows.
             '[&>*]:w-full [&>button]:justify-start [&>span>button]:w-full [&>span>button]:justify-start',
             width,

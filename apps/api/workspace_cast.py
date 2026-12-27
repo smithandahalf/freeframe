@@ -35,7 +35,8 @@ class Change(Link):
 
 class Decision(Strict):
     id: str = Field(pattern="^[FV][0-9]+$")
-    action: Literal["reject", "mixed", "ignore", "later", "audit"]
+    action: Literal["reject", "mixed", "ignore", "later", "audit", "omit"]
+    sample: tuple[float, float] | None = None
     name: str = Field(max_length=256)
     answer: str | None = Field(default=None, max_length=80)
     at: int = Field(ge=0)
@@ -93,6 +94,9 @@ def update(body: Request, db: Session = Depends(get_db), user: User = Depends(ge
         if asset.project_id != body.project:
             raise HTTPException(403)
         if (any(not re.fullmatch(r"[FV][0-9]+", k) for k in set(snap.labels) | set(snap.moments) | set(snap.references))
+                or any((d.action == "omit") != (d.sample is not None)
+                       or (d.sample and not (0 <= d.sample[0] <= d.sample[1] and math.isfinite(d.sample[1])))
+                       for d in snap.decisions)
                 or any(len(n) > 80 for n in snap.labels.values())
                 or any(not re.fullmatch("[0-9a-f]{32}", r) for r in snap.references.values())
                 or any(not (0 <= a <= b and math.isfinite(b)) for rows in snap.moments.values() for a,b in rows)):

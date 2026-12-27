@@ -2,11 +2,11 @@
 
 import * as React from 'react'
 import type { Candidate } from '@/lib/cast-evidence'
-import { auditStats, recognitionQueue, type Decision } from '@/lib/recognition'
+import { ignoreDecision, decisionLabel, auditStats, recognitionQueue, type Decision } from '@/lib/recognition'
 import { CastSamples, Moments, type Audition } from './cast-samples'
 
 const button='rounded border border-border px-2 py-1.5 hover:bg-bg-hover disabled:opacity-50'
-const titles={reject:'Rejected',mixed:'Multiple people',ignore:'Ignored',later:'Not sure',audit:'Blind check'}
+const titles={omit:'Ignored',reject:'Rejected',mixed:'Multiple people',ignore:'Ignored',later:'Not sure',audit:'Blind check'}
 type Props={
   items:Candidate[]; history:Decision[]; names:string[]
   audition:Audition; tc:(n:number)=>string; busy:boolean
@@ -26,6 +26,10 @@ export function ImproveRecognition({items,history,names,audition,tc,busy,link,ch
   const item=pending[0]
   const linked=items.filter(c=>c.linked).length
   const groups=new Map(items.map(c=>[c.id,c]))
+  function dismiss(c:Candidate,reason:string,row?:{start:number;end:number}){
+    const decision=ignoreDecision(c.id,reason,row)
+    change([decision,...history])
+  }
   function decide(action:Decision['action']){
     change([{id:item.id,action,name:item.suggestion,at:Date.now()},...history])
   }
@@ -40,7 +44,7 @@ export function ImproveRecognition({items,history,names,audition,tc,busy,link,ch
       <p>Faces · {auditStats(history,false)}<br/>Voices · {auditStats(history,true)}</p>
       {test?<div className="space-y-2">
         <p>Who is this? Your answer scores the hidden suggestion without linking the group.</p>
-        <Moments key={test.id} photo={test.photo} rows={test.rows} voice={test.voice} tc={tc} audition={audition} title="Blind check" stop={()=>{}}/>
+        <Moments autoShow busy={busy} exclude={row=>{dismiss(test,'',row);setTest(undefined)}} key={test.id} photo={test.photo} rows={test.rows} voice={test.voice} tc={tc} audition={audition} title="Blind check" stop={()=>{}}/>
         <input className="w-full rounded bg-bg-primary p-2" aria-label="Blind check name" list={list} value={answer}
           maxLength={80} onChange={e=>type(e.target.value)}/>
         <button className={button} disabled={busy||!answer.trim()} onClick={()=>{
@@ -63,22 +67,22 @@ export function ImproveRecognition({items,history,names,audition,tc,busy,link,ch
     {item?<div key={item.id} className="space-y-2">
       <h3 className="text-sm font-medium text-text-primary">{item.suggestion?'Is this '+item.suggestion+'?':item.voice?'Whose voice is this?':'Who is this?'}</h3>
       <p>{item.ref?'Confirm to sync this project link automatically.':'This sample can only be linked on this cut.'} The transcript stays unchanged.</p>
-      <CastSamples items={[item]} names={list} tc={tc} audition={audition} busy={busy}
+      <CastSamples guide dismiss={dismiss} items={[item]} names={list} tc={tc} audition={audition} busy={busy}
         link={(candidate,name)=>{if(!Array.isArray(candidate))link(candidate,name)}}/>
       <div className="flex flex-wrap gap-1">
         {item.suggestion&&<button className={button} disabled={busy} onClick={()=>decide('reject')}>Not {item.suggestion}</button>}
         <button className={button} disabled={busy} onClick={()=>decide('later')}>Not sure</button>
         <button className={button} disabled={busy} onClick={()=>decide('mixed')}>Multiple people</button>
-        <button className={button} disabled={busy} onClick={()=>decide('ignore')}>Ignore group</button>
+
       </div>
-      <p>Reject a name to keep looking. The other choices set this group aside for this analysis.</p>
+      <p>Ignore just one sample to keep reviewing the rest. Undo any choice below.</p>
     </div>:<p role="status">No more groups in this view. You can revisit decisions below.</p>}
     </>}
     <details className="rounded border border-border p-2">
       <summary className="cursor-pointer text-text-primary">Review decisions ({history.length})</summary>
       <p className="py-2">Saved with this analysis. Undo restores eligibility for suggestions. To edit confirmed links, open the character in Cast.</p>
       {history.map((d,i)=><div key={d.at+'-'+i} className="flex items-center justify-between gap-1 py-1">
-        <span>{d.id[0]==='V'?'Voice':'Face'} {Number(d.id.slice(1))+1} · {titles[d.action]} {d.action==='reject'?d.name:d.action==='audit'?' · Suggested '+d.name+' · Answer '+d.answer:''}
+        <span>{d.id[0]==='V'?'Voice':'Face'} {Number(d.id.slice(1))+1} · {titles[d.action]} {d.action==='ignore'||d.action==='omit'?decisionLabel(d,tc):d.action==='reject'?d.name:d.action==='audit'?' · Suggested '+d.name+' · Answer '+d.answer:''}
           {groups.get(d.id)?.linked?' · Now linked':''}</span>
         <button className={button} disabled={busy} onClick={()=>change(history.filter(row=>row!==d))}>Undo</button>
       </div>)}

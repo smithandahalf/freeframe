@@ -7,7 +7,7 @@
  * set.
  */
 import * as React from 'react'
-import { Check, Link2, Loader2 } from 'lucide-react'
+import { Check, Link2, Loader2, SlidersHorizontal } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import { autoLinkTitle, createTrackerLink, trackerLinkUrl, type TrackerLink, type TrackerLinkChange } from '@/lib/tracker-links'
 import { MenuAction, MenuLink } from '@/components/editorial/tracker-toolbar'
@@ -70,7 +70,7 @@ export function ShareAsLink({ projectId, assetId, cutName, tab, extra }: {
       >
         {state === 'copied' ? 'Link copied' : 'Share as a link'}
       </MenuAction>
-      <MenuLink href={`/projects/${projectId}/tracker-links`} icon={<Link2 className="h-4 w-4 opacity-0" />} hint="Passwords, editing, more tabs">
+      <MenuLink href={`/projects/${projectId}/tracker-links`} icon={<SlidersHorizontal className="h-4 w-4" />} hint="Passwords, editing, more tabs">
         Tracker links
       </MenuLink>
     </>

@@ -122,3 +122,28 @@ it('keeps face positions paired with the first detection in each appearance',()=
   expect(hits[1].box).toEqual([.5,.5,.2,.3])
   expect(()=>validate({...scan,faces:[{at:1,group:0,box:[.8,0,.4,.2]}]},job)).toThrow()
 })
+
+import {visibleReport,type Decision} from '../recognition'
+it('excludes a single appearance or clip from dialogue and presence while preserving the original report',()=>{
+  const scan:Report={...report,
+    voices:[{group:0,start:0,end:1},{group:0,start:2,end:3}],
+    faces:[0,2].flatMap(start=>[0,.1,.2,.3,.4].map((t,i)=>({group:0,at:start+t,mouth:i%2?.3:.1}))),
+    portraits:[{group:0,at:.2,jpeg:'/9j/AAAA'}],
+    references:[{id,kind:'voice',group:0},{id,kind:'face',group:0}]}
+  const edits:Decision[]=[{action:'omit',name:'',id:'F0',at:1,sample:[0,.4]},
+    {action:'omit',name:'',id:'V0',at:2,sample:[2,3]}]
+  const trimmed=visibleReport(scan,edits)
+  const index=indexReport(trimmed)
+  expect(index.lines[0].moving).toEqual([])
+  expect(index.lines[0].voices.has('V0')).toBe(true)
+  expect(index.lines[1].moving).toEqual(['F0'])
+  expect(index.lines[1].voices.size).toBe(0)
+  expect(trimmed.portraits).toEqual([])
+  expect(trimmed.references).toEqual([])
+  expect(trimmed.related).toEqual([])
+  expect(trimmed.matches).toEqual([])
+  expect(visibleReport(scan,[{id:'F0',name:'',action:'ignore',at:3}]).faces).toEqual([])
+  expect(visibleReport(scan,[])).toBe(scan)
+  expect(scan.faces).toHaveLength(10)
+  expect(scan.voices).toHaveLength(2)
+})

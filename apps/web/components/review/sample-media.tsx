@@ -1,10 +1,11 @@
 'use client'
 
 import * as React from 'react'
+import { canFollowFrames, cancelFrame, requestFrame } from '@/lib/video-frames'
 import type { FaceBox } from '@/lib/character-lab'
 import type { TranscriptSegment } from '@/lib/transcripts'
 
-export const SamplePlayer=React.createContext<{video:()=>HTMLVideoElement|null|undefined;fps:number}|null>(null)
+export const SamplePlayer=React.createContext<{video:()=>HTMLVideoElement|null|undefined;fps:number;show:(t:number)=>void}|null>(null)
 export const SampleTranscript=React.createContext<TranscriptSegment[]>([])
 
 export function ClipText({start,end}:{start:number;end:number}){
@@ -18,35 +19,96 @@ export function ClipText({start,end}:{start:number;end:number}){
 export function SelectedFrame({at,box}:{at:number;box?:FaceBox}){
   const player=React.useContext(SamplePlayer)
   const canvas=React.useRef<HTMLCanvasElement>(null)
-  const [ready,setReady]=React.useState(false)
-  React.useEffect(()=>{
-    const v=player?.video(),el=canvas.current
-    if(!v||!el||!player)return
-    let done=false
+  const crop=React.useRef<HTMLCanvasElement>(null)
+  const [state,setState]=React.useState<'loading'|'ready'|'away'|'missing'>('loading')
+  React.useLayoutEffect(()=>{
+    const el=canvas.current,face=crop.current
+    if(!player||!el)return
+    const {video,show,fps}=player
+    let frame:number|undefined,raf=0,timeout=0
+    let attempts=0
+    let v=video()
+    const target=at+.45/(fps||24)
+    const aligned=()=>v&&v.paused&&!v.seeking&&v.readyState>=2&&Math.abs(v.currentTime-target)<.5/(fps||24)
+    function clear(){
+      cancelAnimationFrame(raf)
+      window.clearTimeout(timeout)
+      if(v&&frame!==undefined)cancelFrame(v,frame)
+      frame=undefined
+    }
+    function away(){
+      clear()
+      setState('away')
+    }
     function capture(){
-      if(done||!v||!el||!v.paused||v.seeking||v.readyState<2||!v.videoWidth||!v.videoHeight||
-        Math.abs(v.currentTime-at-.01)>.48/(player?.fps||24))return
+      if(!v||!el||!aligned()||!v.videoWidth||!v.videoHeight)return
       const ctx=el.getContext('2d')
       if(!ctx)return
-      const [x,y,w,h]=box??[0,0,1,1]
-      const left=Math.max(0,x-.15*w),top=Math.max(0,y-.15*h)
-      const width=(Math.min(1,x+1.15*w)-left)*v.videoWidth
-      const height=(Math.min(1,y+1.15*h)-top)*v.videoHeight
-      const scale=(box?180:360)/Math.max(width,height)
-      el.width=Math.max(1,Math.round(width*scale))
-      el.height=Math.max(1,Math.round(height*scale))
-      try{ctx.drawImage(v,left*v.videoWidth,top*v.videoHeight,width,height,0,0,el.width,el.height)}
-      catch{return}
-      done=true
-      setReady(true)
+      const w=v.videoWidth,h=v.videoHeight
+      el.width=480
+      el.height=Math.round(480*h/w)
+      try{
+        ctx.drawImage(v,0,0,el.width,el.height)
+        if(box&&face){
+          const [x,y,bw,bh]=box
+          const left=Math.max(0,x-.15*bw),top=Math.max(0,y-.15*bh)
+          const width=(Math.min(1,x+1.15*bw)-left)*w
+          const height=(Math.min(1,y+1.15*bh)-top)*h
+          const scale=200/Math.max(width,height)
+          face.width=Math.max(1,Math.round(width*scale))
+          face.height=Math.max(1,Math.round(height*scale))
+          face.getContext('2d')?.drawImage(v,left*w,top*h,width,height,0,0,face.width,face.height)
+          ctx.lineWidth=4
+          ctx.strokeStyle='#43ffe0'
+          ctx.strokeRect(x*el.width,y*el.height,bw*el.width,bh*el.height)
+        }
+        setState('ready')
+      }catch{setState('missing')}
     }
-    v.addEventListener('seeked',capture)
-    v.addEventListener('loadeddata',capture)
-    capture()
-    return ()=>{v.removeEventListener('seeked',capture);v.removeEventListener('loadeddata',capture)}
+    // A seeked event may precede presentation, especially in Review. Redraw
+    // from the actual player on presentation, with a paused-frame fallback.
+    function settled(){
+      if(!aligned())return
+      cancelAnimationFrame(raf)
+      raf=requestAnimationFrame(()=>{raf=requestAnimationFrame(capture)})
+    }
+    function watch(){
+      if(!v)return
+      if(frame!==undefined)cancelFrame(v,frame)
+      if(canFollowFrames(v))frame=requestFrame(v,()=>{frame=undefined;settled()})
+    }
+    function moving(){
+      if(!v||Math.abs(v.currentTime-target)>=.5/(fps||24))return away()
+      watch()
+    }
+    function start(){
+      v=video()
+      if(!v||v.readyState<1){if(++attempts>100){setState('missing');return}timeout=window.setTimeout(start,80);return}
+      v.addEventListener('seeking',moving)
+      v.addEventListener('seeked',settled)
+      v.addEventListener('loadeddata',settled)
+      v.addEventListener('play',away)
+      watch()
+      show(Math.min(target,Number.isFinite(v.duration)?Math.max(0,v.duration-.001):target))
+      settled()
+    }
+    start()
+    return ()=>{
+      clear()
+      v?.removeEventListener('seeking',moving)
+      v?.removeEventListener('seeked',settled)
+      v?.removeEventListener('loadeddata',settled)
+      v?.removeEventListener('play',away)
+    }
   },[at,box,player])
-  return <figure>
-    <canvas ref={canvas} hidden={!ready} className="max-h-24 max-w-full rounded"/>
-    <figcaption>{ready?box?'Selected face':'Selected frame · no face position':'Check the selected frame in the player'}</figcaption>
+  return <figure className="min-w-0 flex-1 basis-48">
+    <div hidden={state!=='ready'}>
+      <div className="flex items-center gap-2">
+        <canvas ref={canvas} aria-label={box?'Frame with selected face outlined':'Selected frame'} className="min-w-0 max-w-full flex-1 rounded"/>
+        {box&&<canvas ref={crop} aria-label="Selected face" className="max-h-28 max-w-[35%] rounded"/>}
+      </div>
+    </div>
+    <figcaption>{state==='ready'?box?'Selected face':'Selected frame · no face position':
+      state==='loading'?'Loading frame…':state==='away'?'Player moved · Show in cut to return':'Check the frame in the player'}</figcaption>
   </figure>
 }

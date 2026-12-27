@@ -2,7 +2,7 @@
 
 import { adjacentRow } from '@/lib/tracker-navigation'
 import { useToolKeys } from '@/hooks/use-tool-keys'
-import { Expand } from 'lucide-react'
+import { Expand, ListPlus } from 'lucide-react'
 import { TrackerPicture } from '@/components/editorial/workspace-player'
 import type { MarkPlayerHandle } from '@/components/editorial/mark-player'
 
@@ -394,7 +394,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
                       void mutate()
                     }}
                   >
-                    Fill scenes
+                    <ListPlus className="hidden" /> Fill scenes
                   </Button>
                 )}
                 {canEdit && (

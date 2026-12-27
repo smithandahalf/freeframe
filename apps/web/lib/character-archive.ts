@@ -1,5 +1,5 @@
 import type { Anchor } from './cast-source'
-import type { Decision } from './recognition'
+import {visibleReport, type Decision} from './recognition'
 import type { Job, Labels, Report } from './character-lab'
 import { validate } from './character-lab'
 
@@ -203,17 +203,18 @@ export async function migrateLabels(id:string){
   const decisions=await recognitionHistory(id,entry)
   const analysis=receipt?.savedAt===entry.savedAt?receipt.analysis:await digest([report.job,report.references,
     report.faces.map(f=>[f.group,f.at]),report.voices.map(v=>[v.group,v.start,v.end])])
+  const visible=visibleReport(report,decisions)
   const references:CutSnapshot['references']={}
   const moments:CutSnapshot['moments']={}
-  for(const r of report.references??[]){
+  for(const r of visible.references??[]){
     const key=(r.kind==='face'?'F':'V')+r.group
     if(labels[key])references[key]=r.id
   }
-  for(const v of report.voices){
+  for(const v of visible.voices){
     const key='V'+v.group
     if(labels[key])(moments[key]??=[]).push([v.start,v.end])
   }
-  for(const f of report.faces){
+  for(const f of visible.faces){
     const key='F'+f.group
     if(!labels[key])continue
     const rows=moments[key]??=[]
