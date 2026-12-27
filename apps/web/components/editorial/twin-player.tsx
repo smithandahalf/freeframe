@@ -499,7 +499,7 @@ export const TwinPlayer = React.forwardRef<
     sides.current = { from, to, muteA, muteB }
   })
   // Where the loop starts in each cut, while it's on.
-  const looped = React.useRef<Record<Which, number | null>>({ old: null, new: null })
+  const looped = React.useRef<Record<Which, [number, number] | null>>({ old: null, new: null })
   const [transport] = React.useState(() => {
     const pane = (w: Which) => (w === 'old' ? a : b).current
     return makeTransport({
@@ -514,7 +514,8 @@ export const TwinPlayer = React.forwardRef<
       uncover: (w) => pane(w)?.uncover(),
       decks: (w) => pane(w)?.decks() ?? [],
       front: (w, i) => pane(w)?.front(i),
-      loop: (w) => looped.current[w],
+      loop: (w) => looped.current[w]?.[0] ?? null,
+      loopEnd: (w) => looped.current[w]?.[1] ?? null,
       keep: (w) => pane(w)?.keep(),
       putKept: (w) => pane(w)?.putKept(),
       changed: setMoving,
@@ -594,7 +595,7 @@ export const TwinPlayer = React.forwardRef<
   React.useEffect(() => {
     const [ra, rb] = [region(from, ranges.old), region(to, ranges.new)]
     watch.current = { loop, ab, ra, rb }
-    looped.current = loop && !ab ? { old: ra?.[0] ?? null, new: rb?.[0] ?? null } : { old: null, new: null }
+    looped.current = loop && !ab ? { old: ra, new: rb } : { old: null, new: null }
   })
   React.useEffect(() => {
     if (!playing) return
