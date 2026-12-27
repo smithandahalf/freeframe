@@ -5,6 +5,9 @@ import { useSceneIdentity } from '@/hooks/use-scene-identity'
 import { SceneEvidence } from '@/components/editorial/scene-evidence'
 import { SampleTranscript } from './sample-media'
 import * as React from 'react'
+import { FacePositionPass } from './face-position-pass'
+import { positioned, positionRequest } from '@/lib/face-positions'
+import { readPositions } from '@/lib/character-archive'
 import { ProjectCharacters } from './project-characters'
 import { StudioLibrary } from './studio-library'
 import { refKey,type LibraryStatus } from '@/lib/studio-library'
@@ -99,10 +102,33 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
   React.useEffect(()=>()=>{pending.current++},[project,asset,version,user])
   const job=React.useMemo(()=>({project,asset,version,spans:segments.map(s=>[s.start,s.end])}),[project,asset,version,segments])
   const saved=useLab(project,asset,version)
+  const archiveId=user?cutKey(user,job):''
+  const archive=saved?.archive
+  const sourceReport=saved?.report
+  const {data:positions,mutate:reloadPositions,error:positionError}=useSWR(
+    process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview'&&archiveId&&archive&&sourceReport?.faces.length
+      ?['face-positions',archiveId,archive.savedAt]:null,async()=>{
+      const state=await readPositions(archiveId,archive!)
+      if(state?.patch&&state.patch.analysis!==(await positionRequest(sourceReport!)).analysis)
+        throw Error('Face positions do not belong to this analysis.')
+      return state
+    },{revalidateOnFocus:false})
   const lab=React.useMemo(()=>{
-    if(!saved||JSON.stringify(saved.job.spans)===JSON.stringify(job.spans))return saved
-    return {...saved,index:{...saved.index,lines:saved.index.align(job.spans)}}
-  },[saved,job])
+    if(!saved)return null
+    const index=saved.index
+    const lines=JSON.stringify(saved.job.spans)===JSON.stringify(job.spans)?index.lines:index.align(job.spans)
+    const appearances=positions?.patch&&sourceReport?positioned(index.appearances,sourceReport,positions.patch):index.appearances
+    return appearances===index.appearances&&lines===index.lines?saved:{...saved,index:{...index,lines,appearances}}
+  },[saved,job,positions,sourceReport])
+  const counts=React.useMemo(()=>{
+    let available=0,added=0
+    lab?.index.appearances.forEach((a,i)=>{
+      if(a.speaking)return
+      if(!a.box)available++
+      else if(!saved?.index.appearances[i].box)added++
+    })
+    return {available,added}
+  },[saved,lab])
   const seek=useReviewStore(s=>s.seekTo)
   const fps=usePictureRate(asset,version,null)
   const tc=(t:number)=>formatTimecode(t,fps)
@@ -153,8 +179,6 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
     await updateCast(changed?await projectCast(user,project,next):current,{revalidate:false})
   }
   const allLinks=React.useMemo(()=>stored?.filter(l=>l.name),[stored])
-  const archiveId=user?cutKey(user,job):''
-  const archive=lab?.archive
   const {data:history,mutate:setHistory,error:historyError}=useSWR(
     archiveId&&archive?['recognition-history',archiveId,archive.savedAt]:null,
     ()=>recognitionHistory(archiveId,archive!))
@@ -554,6 +578,10 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
     <div hidden={mode!=='Characters'} className="shrink-0"><ProjectCharacters key={archiveId} owner={user} project={project} version={version}
       paired={paired} busy={busy||writing||restoring} seek={t=>seek(t,true)} tc={tc}/></div>
   const recognition=user&&mode==='Characters'&&<>
+    {positionError&&<p role="alert">Could not open added face positions. Your original analysis is intact.</p>}
+    {archive&&sourceReport&&positions!==undefined&&!positionError&&<FacePositionPass
+      key={archiveId+archive.savedAt} id={archiveId} archive={archive} report={sourceReport}
+      state={positions} connection={paired} refresh={()=>reloadPositions()} {...counts}/>}
     <div className="flex flex-wrap items-start gap-1">
     {archive&&<button className={control+' self-start bg-accent-muted text-text-primary'} disabled={busy||writing||!history||!links}
       onClick={()=>{setMessage('');improve(!improving)}}>{improving?'← Back to cast':'Improve recognition'}</button>}
@@ -622,7 +650,7 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
             {saved && <>
               <Menu.Separator className="my-1 border-t border-border"/>
               {paired && <Menu.Item className={menuItemClass} onSelect={()=>void disconnect()}>Disconnect Mac Studio</Menu.Item>}
-              <Menu.Item className={menuItemClass} disabled={writing} onSelect={()=>void removeReport()}>Delete saved analysis</Menu.Item>
+              <Menu.Item className={menuItemClass} disabled={writing||!!positions&&!positions.patch} onSelect={()=>void removeReport()}>Delete saved analysis</Menu.Item>
             </>}
           </Menu.Content>
         </Menu.Portal>
@@ -637,7 +665,7 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
     {message&&<p role="status">{message}</p>}
     {castError&&<p>Project matches unavailable on this device.</p>}
     {saved?.archive&&lab&&mode!=='Screenplay'&&<p className="text-text-tertiary">{writing?'Saving names…':'Local scan · '+new Date(saved.archive.savedAt).toLocaleString()}</p>}
-    {saved&&lab&&saved.index!==lab.index&&mode==='Characters'&&<p>Matched saved analysis to the current transcript.</p>}
+    {saved&&lab&&saved.index.lines!==lab.index.lines&&mode==='Characters'&&<p>Matched saved analysis to the current transcript.</p>}
     {process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview' && !saved && !advanced && (mode==='Characters'||progress||ticket) &&
       <div className="flex flex-wrap items-center gap-2 rounded border border-border p-2">
         {studio?.user!==user||restoring?<span role="status">Checking saved analysis…</span>:progress?<><ScanProgress progress={progress}/>

@@ -54,6 +54,7 @@ export async function archiveReport(id:string,report:Report){
   const key=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt'])
   const entry:Archive={key,report:await seal(key,id,report),savedAt:Date.now()}
   await access(store=>{
+    store.delete('positions:'+id)
     store.delete('migrated:'+id)
     store.delete('source:'+id)
     store.delete('feedback:'+id)
@@ -92,6 +93,7 @@ export function saveNames(id:string,key:CryptoKey,labels:Labels){
 export async function forgetReport(id:string){
   await writes
   await access(store=>{
+    store.delete('positions:'+id)
     store.delete('migrated:'+id)
     store.delete('source:'+id)
     store.delete('feedback:'+id)
@@ -225,4 +227,35 @@ export async function migrateLabels(id:string){
   return {snapshot:{asset,version,analysis,labels,decisions,references,moments,
       expected:receipt?.analysis===analysis?receipt.rev:0},
     ack:(rev:number)=>access(store=>store.put({tag,analysis,rev,savedAt:entry.savedAt},'migrated:'+id),true)}
+}
+
+// Separate from ordinary scan tickets. Even an older preview reopening the
+// same cut must never process these results as a replacement analysis.
+export type PositionPatch={analysis:string;boxes:{index:number;box:import('./character-lab').FaceBox}[]}
+export type Positions={ticket:Ticket;patch?:PositionPatch}
+type PositionSlot={id:string;box:Envelope}
+type Stamp={key:CryptoKey;savedAt:number}
+
+export async function readPositions(id:string,archive:Stamp):Promise<Positions|null>{
+  const slot='positions:'+id
+  const row:PositionSlot|undefined=await access(store=>store.get(slot))
+  return row?read(archive.key,slot+':'+archive.savedAt,row.box):null
+}
+
+export async function writePositions(id:string,archive:Stamp,expected:Positions|null,next:Positions|null){
+  const slot='positions:'+id
+  const box=next?await seal(archive.key,slot+':'+archive.savedAt,next):undefined
+  // Compare and swap the ticket within the same transaction. Late responses
+  // cannot resurrect a canceled pass or attach to a replacement scan.
+  const token=(state:Positions|null)=>state?state.ticket.id+(state.patch?':done':''):undefined
+  await access(store=>{
+    const stamp=store.get('stamp:'+id)
+    const previous=store.get(slot)
+    previous.onsuccess=()=>{
+      if(stamp.result!==archive.savedAt||previous.result?.id!==token(expected))store.transaction.abort()
+      else if(next)store.put({id:token(next),box},slot)
+      else store.delete(slot)
+    }
+    return previous
+  },true)
 }
