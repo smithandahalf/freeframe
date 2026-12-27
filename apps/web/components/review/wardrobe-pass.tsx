@@ -13,7 +13,8 @@ import {FramePreview} from './sample-media'
 
 const button='rounded border border-border px-2 py-1 text-text-primary hover:bg-bg-hover disabled:opacity-50'
 
-export function WardrobePass({id,archive,report,rows,positions,state,connection,refresh,faces,wardrobe,tc}:{
+export function WardrobePass({locating,onStarting,id,archive,report,rows,positions,state,connection,refresh,faces,wardrobe,tc}:{
+  locating?:boolean;onStarting?:(active:boolean)=>void
   id:string;archive:{key:CryptoKey;savedAt:number};report:Report;rows:Appearance[];positions?:PositionPatch
   state:LookState|null;connection?:StudioConnection;refresh:()=>Promise<unknown>
   faces?:Map<string,ReviewFace>;wardrobe:Wardrobe;tc:(t:number)=>string
@@ -56,7 +57,8 @@ export function WardrobePass({id,archive,report,rows,positions,state,connection,
     return ()=>controller.abort()
   },[pending,state,connection,report,id,archive,retry])
   async function start(){
-    if(!connection||busy||pending||!samples.length)return
+    if(locating||!connection||busy||pending||!samples.length)return
+    onStarting?.(true);update(undefined)
     setBusy(true);fail('');notify('')
     try{
       const request=await lookRequest(report,samples)
@@ -66,8 +68,12 @@ export function WardrobePass({id,archive,report,rows,positions,state,connection,
           pending:{ticket,analysis:request.analysis,indices:samples.map(s=>s[0])}})
       }catch(e){void cancelScan(ticket).catch(()=>{});throw e}
       await refresh()
-    }catch{fail('Could not start wardrobe matching. Check the Studio connection and try again when idle.')}
-    finally{setBusy(false)}
+    }catch(e){
+      fail(e instanceof Error&&e.message==='Mac Studio is busy. Try again shortly.'?
+        'Mac Studio is running another job. Try again when it finishes.':
+        e instanceof Error&&e.message.startsWith('Could not open this version')?e.message:
+          'Could not start wardrobe matching. Check the Studio connection and try again.')
+    }finally{setBusy(false);onStarting?.(false)}
   }
   async function stop(){
     if(!pending||busy)return
@@ -92,13 +98,14 @@ export function WardrobePass({id,archive,report,rows,positions,state,connection,
           </div>
           <Dialog.Description className="text-text-secondary">Mac Studio downloads this cut to check clothing at saved face positions. Your face and voice edits stay in place. Matches are suggestions only.</Dialog.Description>
           {!pending&&<div className="flex flex-wrap items-center gap-2">
-            {!!samples.length?<button disabled={busy||!connection} className={button+' bg-accent-muted'} onClick={()=>void start()}>
+            {!!samples.length?<button disabled={locating||busy||!connection} className={button+' bg-accent-muted'} onClick={()=>void start()}>
               {busy?'Starting…':state?.looks.length?'Check remaining outfits':'Check outfits on Mac Studio'}
             </button>:<span>{state?.looks.length?'All located appearances checked.':'Add face positions first.'}</span>}
+            {locating&&<span role="status">Face positions are in progress. Start wardrobe matching when they finish.</span>}
             {!connection&&!!samples.length&&<span>Pair Mac Studio in the project character library.</span>}
           </div>}
           {pending&&<p role="status">{progress?.message||'Waiting for Studio'} · You can close this window.</p>}
-          {error&&<p role="alert">{error}</p>}
+          {error&&!locating&&<p role="alert">{error}</p>}
           {note&&<p role="status">{note}</p>}
           <p className="text-xs text-text-secondary">Saved on this device · {wardrobe.current.size} samples in this cut · {wardrobe.prior.length} confirmed examples from other cuts in this project</p>
           {!!library.length?<select className="rounded bg-bg-primary p-2" aria-label="Wardrobe character" value={name} onChange={e=>choose(e.target.value)}>
@@ -129,6 +136,6 @@ export function WardrobePass({id,archive,report,rows,positions,state,connection,
       {error&&<button className={button} onClick={again}>Resume</button>}
       <button className={button} disabled={busy} onClick={()=>void stop()}>Cancel wardrobe pass</button>
     </>}
-    {error&&<span role="alert" className="text-amber-400">{error}</span>}
+    {error&&!locating&&<span role="alert" className="text-amber-400">{error}</span>}
   </div>
 }

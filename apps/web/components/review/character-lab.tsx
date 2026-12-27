@@ -6,7 +6,7 @@ import { SceneEvidence } from '@/components/editorial/scene-evidence'
 import { SampleTranscript } from './sample-media'
 import * as React from 'react'
 import { flushSync } from 'react-dom'
-import { FacePositionPass } from './face-position-pass'
+import { CharacterPasses } from './character-passes'
 import { positioned, positionRequest } from '@/lib/face-positions'
 import { castPortraits, type CastPortraits, readPositions, saveMatch } from '@/lib/character-archive'
 import { ProjectCharacters } from './project-characters'
@@ -45,7 +45,6 @@ import { segmentAt, speakerColor, type TranscriptSegment } from '@/lib/transcrip
 import {identifyVoices,voiceProposals} from '@/lib/voice-identification'
 import { confirmed, screenplayIndex, hints, indexReport, unlock, type Job, type Appearance } from '@/lib/character-lab'
 import { type MatchEdit, activeLab, replaceLab, setLabScript, useLab } from '@/lib/character-session'
-import { WardrobePass } from './wardrobe-pass'
 import { readLooks } from '@/lib/character-archive'
 import { lookIndex,previousLooks } from '@/lib/wardrobe'
 import { faceReview, type ReviewFace } from '@/lib/face-review'
@@ -743,13 +742,16 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
   </div>
   const recognition=user&&mode==='Characters'&&<>
     {(lookError||priorLookError)&&<p role="alert">Some wardrobe samples could not be opened. Your saved analysis is unchanged.</p>}
-    {wardrobeEnabled&&archive&&sourceReport&&lab&&looks!==undefined&&!lookError&&faces&&
-      <WardrobePass key={archiveId+archive.savedAt} id={archiveId} archive={archive} report={sourceReport}
-        rows={lab.index.appearances} positions={positions?.patch} connection={paired} refresh={()=>reloadLooks()} state={looks} faces={faces} wardrobe={wardrobe} tc={tc}/>}
     {positionError&&<p role="alert">Could not open added face positions. Your original analysis is intact.</p>}
-    {archive&&sourceReport&&positions!==undefined&&!positionError&&<FacePositionPass
-      key={archiveId+archive.savedAt} id={archiveId} archive={archive} report={sourceReport}
-      rows={lab?.index.appearances} state={positions} connection={paired} refresh={()=>reloadPositions()} {...counts}/>}
+    {archive&&sourceReport&&<CharacterPasses key={archiveId+archive.savedAt}
+      wardrobe={wardrobeEnabled&&lab&&looks!==undefined&&!lookError&&faces?{
+        id:archiveId,archive,report:sourceReport,rows:lab.index.appearances,positions:positions?.patch,
+        connection:paired,refresh:()=>reloadLooks(),state:looks,faces,wardrobe,tc
+      }:undefined}
+      positions={positions!==undefined&&!positionError?{
+        id:archiveId,archive,report:sourceReport,rows:lab?.index.appearances,
+        state:positions,connection:paired,refresh:()=>reloadPositions(),...counts
+      }:undefined}/>}
     <div className="flex flex-wrap items-start gap-1">
     {archive&&history&&typeof indexedDB!=='undefined'&&process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview'&&
       <CastCarry key={archiveId+archive.savedAt} owner={user} project={project} destination={archiveId} stamp={archive.savedAt}
