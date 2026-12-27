@@ -24,16 +24,60 @@ if [ "${1:-}" = remove ]; then
   exit 0
 fi
 [ -f .env.prod ] || fail "Run in the FreeFrame directory."
-[ -z "${1:-}" ] || fail "Use no arguments to start, or remove to stop."
+[[ -z "${1:-}" || "$1" == check ]] || fail "Use check to test discovery, no arguments to start, or remove to stop."
 SHA="$(git rev-parse --verify "refs/remotes/origin/$BRANCH^{commit}")"
 say "Preparing $BRANCH $SHA"
 TRAEFIK="$("${DOCKER[@]}" ps --filter label=com.docker.compose.service=traefik --format '{{.Names}}')"
 [ -n "$TRAEFIK" ] && [[ "$TRAEFIK" != *$'\n'* ]] || fail "Expected one running FreeFrame Traefik."
 NET="$("${DOCKER[@]}" inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}}{{"\n"}}{{end}}' "$TRAEFIK")"
 [ -n "$NET" ] && [[ "$NET" != *$'\n'* ]] || fail "Ambiguous network. No changes made."
-API="$("${DOCKER[@]}" ps --filter "network=$NET" --filter label=com.docker.compose.service=api --format '{{.ID}}')"
-[ -n "$API" ] && [[ "$API" != *$'\n'* ]] || fail "Expected one FreeFrame API on this network."
-API_IMAGE="$("${DOCKER[@]}" inspect -f '{{.Image}}' "$API")"
+# Inspect the exact network instead of combining docker ps filters. A NAS
+# can also have a second project, one-off jobs or multiple API replicas.
+PROJECT="$("${DOCKER[@]}" inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "$TRAEFIK")"
+[[ -n "$PROJECT" && "$PROJECT" != '<no value>' ]] || fail "Cannot identify Traefik's Compose project on $NET."
+MEMBERS="$("${DOCKER[@]}" network inspect -f '{{range $id, $c := .Containers}}{{println $id}}{{end}}' "$NET")"
+[ -n "$MEMBERS" ] || fail "Docker returned no containers for network $NET."
+# Inspect only metadata until the production service has been identified.
+ids=()
+while read -r member; do
+  if [[ -n "$member" ]]; then ids+=("$member"); fi
+done <<< "$MEMBERS"
+META="$("${DOCKER[@]}" inspect -f '{{.Id}}|{{.Name}}|{{index .Config.Labels "com.docker.compose.project"}}|{{index .Config.Labels "com.docker.compose.service"}}|{{index .Config.Labels "com.docker.compose.oneoff"}}|{{.State.Status}}|{{.Image}}|{{range $key, $net := .NetworkSettings.Networks}}{{range $net.Aliases}}{{$key}}={{.}} {{end}}{{end}}' "${ids[@]}")"
+API=
+API_IMAGE=
+API_NAME=
+ALIAS_ID=
+ALIAS_NAME=
+ALIAS_IMAGE=
+SERVICES=
+while IFS='|' read -r id name project service oneoff state image aliases; do
+  [[ "$project" == "$PROJECT" && "$state" == running && "$oneoff" != [Tt][Rr][Uu][Ee] ]] || continue
+  SERVICES+=" ${name#/}($service)"
+  if [[ "$service" != api ]]; then
+    if [[ " $aliases " == *" $NET=api "* ]]; then
+      [[ -z "$ALIAS_ID" ]] || fail "Multiple services use the api alias on $NET for $PROJECT:$SERVICES"
+      ALIAS_ID="$id"
+      ALIAS_NAME="${name#/}"
+      ALIAS_IMAGE="$image"
+    fi
+    continue
+  fi
+  if [[ -n "$API" && "$image" != "$API_IMAGE" ]]; then
+    fail "Different API images on $NET for $PROJECT ($API_NAME and ${name#/}). Wait for the production update to finish."
+  fi
+  API="$id"
+  API_NAME="${name#/}"
+  API_IMAGE="$image"
+done <<< "$META"
+if [[ -n "$ALIAS_ID" ]]; then
+  [[ -z "$API" ]] || fail "Both $API_NAME and $ALIAS_NAME claim the API on $NET. No changes made."
+  API="$ALIAS_ID"
+  API_NAME="$ALIAS_NAME"
+  API_IMAGE="$ALIAS_IMAGE"
+fi
+[[ -n "$API" && -n "$API_IMAGE" ]] || fail "No running API for project $PROJECT on $NET. Found:${SERVICES:- none}. No changes made."
+say "Using API ${API_NAME#/} on $NET (project $PROJECT)."
+if [[ "${1:-}" == check ]]; then exit 0; fi
 say "Building the workspace frontend."
 git archive "$SHA:apps/web" | "${DOCKER[@]}" build -f Dockerfile.prod \
   --build-arg NEXT_PUBLIC_API_URL=/api \
