@@ -142,19 +142,28 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
     ...(links??[]).map(l=>l.name),
     ...(map?.status==='ready'?map.scenes.flatMap(s=>s.status==='in_cut'||s.status==='partial'?s.characters??[]:[]):[])
   ],[links,map])
-  async function link(item:Candidate,name:string){
+  async function link(item:Candidate|Candidate[],name:string){
     if(!user||!lab||busy)return
-    const ref=item.ref
-    nameGroup(item.id,name)
-    setMessage(name?'Linked to '+name+' for this cut. No transcript changes.':'Unlinked from this cut.')
-    if(!ref)return
+    const items=Array.isArray(item)?item:[item]
+    if(!items.length)return
+    const refs=items.flatMap(c=>c.ref?[c.ref]:[])
+    const description=items.length===1?(items[0].voice?'voice':'face group'):items.length+' face groups'
+    nameGroups(Object.fromEntries(items.map(c=>[c.id,name])))
+    setMessage(name?'Linked '+description+' to '+name+' on this cut. Transcript unchanged.':'Unlinked from this cut.')
+    if(!refs.length)return
     setBusy(true)
     try{
       const existing=await projectCast(user,project)
-      const next=existing.filter(l=>l.id!==ref.id||l.kind!==ref.kind)
-      if(name||next.length!==existing.length)next.push({kind:ref.kind,id:ref.id,name})
+      const next=[...existing]
+      for(const ref of refs){
+        const i=next.findIndex(l=>l.id===ref.id&&l.kind===ref.kind)
+        const entry={kind:ref.kind,id:ref.id,name}
+        if(i>=0)next[i]=entry
+        else if(name)next.push(entry)
+      }
       await updateCast(await projectCast(user,project,next),{revalidate:false})
-      setMessage(name?'Linked to '+name+' for this project on this device. No transcript changes.':'Match removed from this project.')
+      if(!name)setMessage('Match removed from this project.')
+      else setMessage('Linked '+description+' to '+name+' on this cut. Remembered '+refs.length+' project '+(refs.length===1?'match':'matches')+' on this device. Transcript unchanged.')
     }catch{setError('Could not update project matches on this device.')}
     finally{setBusy(false)}
   }
@@ -253,9 +262,10 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
     return ()=>{active=false}
   },[archiveId,project,asset,version])
   const restoring=typeof indexedDB!=='undefined' && (loaded!==archiveId||!!castKey&&!links&&!castError)
-  function nameGroup(id:string,name:string){
+  function nameGroup(id:string,name:string){nameGroups({[id]:name})}
+  function nameGroups(changes:Record<string,string>){
     if(!lab)return
-    const labels={...lab.labels,[id]:name}
+    const labels={...lab.labels,...changes}
     if(saved)replaceLab({...saved,labels})
     if(lab.archive){
       const serial=++lastWrite.current

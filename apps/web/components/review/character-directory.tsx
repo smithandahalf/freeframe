@@ -7,7 +7,7 @@ import type { Lab } from '@/lib/character-session'
 import type { SheetRow } from '@/components/editorial/continuity-sheet'
 import { useReviewStore } from '@/stores/review-store'
 
-import { CastSamples, Portrait, type Audition } from './cast-samples'
+import { CastSamples, Moments, Portrait, type Audition } from './cast-samples'
 import type { Candidate } from '@/lib/cast-evidence'
 
 const tabs = {dialogue:'Dialogue',picture:'On screen',scenes:'Scenes'}
@@ -27,7 +27,7 @@ type Props = {
   correct:(index:number)=>void
   candidates:Candidate[]
   projectNames:string[]
-  link:(item:Candidate,name:string)=>void
+  link:(item:Candidate|Candidate[],name:string)=>void
   save:(i:number,name:string)=>Promise<void>
   audition:Audition
 }
@@ -37,7 +37,7 @@ export function CharacterDirectory({startFaces=false,tc,segments,scenes,lab,acti
   const profiles = React.useMemo(()=>directory(segments,scenes,lab?.index.appearances??[],lab?.labels??{},[...projectNames,...candidates.map(c=>c.name||c.suggestion)]),[segments,scenes,lab,projectNames,candidates])
   const [unknown,setUnknown]=React.useState(startFaces)
   const [includeLinked,setIncludeLinked]=React.useState(startFaces)
-  const [moreFaces,findMore]=React.useState(false)
+  const [moreGroups,findMore]=React.useState(false)
   const [kind,setKind]=React.useState<'Voices'|'Faces'|'All'>(startFaces?'Faces':'All')
   const byName=React.useMemo(()=>{
     const lookup=new Map<string,Candidate[]>()
@@ -53,6 +53,7 @@ export function CharacterDirectory({startFaces=false,tc,segments,scenes,lab,acti
   const pending=candidates.filter(c=>!c.linked)
   const unidentified=(includeLinked?candidates:pending).filter(c=>kind==='All'||c.voice===(kind==='Voices'))
   const [chosen,choose] = React.useState<string|null>(null)
+  const [matching,match]=React.useState<'voice'|'face'|null>(null)
   const [tab,setTab] = React.useState<Tab>('dialogue')
   const [filter,search] = React.useState('')
   const [page,setPage] = React.useState(0)
@@ -91,7 +92,7 @@ export function CharacterDirectory({startFaces=false,tc,segments,scenes,lab,acti
     }
     return ranges
   },[lab,selected,suggested])
-  const showContext=moreFaces||!faces.length
+  const showContext=matching==='face'&&(moreGroups||!faces.length)
   const possible=React.useMemo(()=>{
     if(!selected?.name||!showContext)return []
     // Context helps browse the remainder. Visibility alone cannot propose a speaker.
@@ -103,7 +104,7 @@ export function CharacterDirectory({startFaces=false,tc,segments,scenes,lab,acti
       }
       return n
     }
-    return candidates.filter(c=>!c.voice&&!c.linked&&!c.suggestion).map(c=>{
+    return candidates.filter(c=>!c.voice&&!c.linked&&c.suggestion!==selected.name).map(c=>{
       const during=overlaps(c.rows,selected.dialogue)
       const inScene=overlaps(c.rows,selected.scenes)
       return {c,during,inScene}
@@ -119,15 +120,22 @@ export function CharacterDirectory({startFaces=false,tc,segments,scenes,lab,acti
   function browse(){
     reset()
     setIncludeLinked(false)
-    setKind(selected?'Faces':'All')
+    setKind(selected?(matching==='voice'?'Voices':'Faces'):'All')
     setUnknown(!unknown)
   }
   function show(p:Profile) {
     reset()
     setUnknown(false)
     choose(p.name)
+    const items=byName.get(p.name)??[]
+    const voice=items.some(c=>c.voice)||(!items.length&&candidates.some(c=>c.voice))
+    match(lab&&p.name?(voice?'voice':'face'):null)
     setTab(p.dialogue.length?'dialogue':p.picture.length?'picture':'scenes')
   }
+  const linking=!!lab&&!!selected?.name&&!unknown&&matching!==null
+  const otherVoices=candidates.filter(c=>c.voice&&!c.linked&&c.suggestion!==chosen)
+  const linkedFaces=faces.filter(c=>c.linked)
+  const showingOthers=moreGroups||(matching==='voice'?!voices.length:!faces.length)
   const current = active>=0 ? segments[active]?.speaker?.trim() || '' : null
   const here = profiles.find(p=>p.name===current)
   const browseButton=lab&&<button className={button+' ml-auto text-accent'} onClick={browse}>
@@ -135,16 +143,26 @@ export function CharacterDirectory({startFaces=false,tc,segments,scenes,lab,acti
   </button>
   const common={link,audition,names,busy,tc}
   return <>
-    {lab&&!selected&&<p>{unknown?'Play a sample or check the picture, then choose Identify.':startFaces?'Choose a character to check saved samples.':'Choose a character, check their samples and confirm matches. Open Review for speaker edits.'}</p>}
+    {lab&&!selected&&<p>{unknown?'Play a sample or check the picture, then choose Identify.':startFaces?'Choose a character to check saved samples.':'Choose a character to link voices and faces. Approve speaker changes separately in Review.'}</p>}
     <div className="flex flex-wrap items-center gap-1">
       {selected&&!unknown ? <>
         <button className={button} onClick={()=>{reset();choose(null)}}>← Cast</button>
         <strong className="min-w-0 flex-1 truncate text-sm" style={{color:selected.name?speakerColor(selected.name):undefined}}>{label(selected)}</strong>
         {browseButton}
+        {lab&&selected.name&&<div className="flex w-full gap-1">
+          {(['voice','face'] as const).map(k=>{
+            const items=k==='voice'?voices:faces
+            return <button key={k} className={button+' flex-1 border border-border aria-pressed:bg-accent-muted aria-pressed:text-text-primary'}
+              aria-pressed={matching===k} onClick={()=>{reset();match(k)}}>
+              {k==='voice'?'Voices':'Faces'} · {items.filter(c=>c.linked).length} linked
+              {items.some(c=>!c.linked)&&<span className="block text-accent">{items.filter(c=>!c.linked).length} suggested</span>}
+            </button>
+          })}
+        </div>}
         <div className="flex w-full rounded bg-bg-primary p-0.5">
-          {(Object.keys(tabs) as Tab[]).map(k=><button key={k} aria-pressed={tab===k}
+          {(Object.keys(tabs) as Tab[]).map(k=><button key={k} aria-pressed={!linking&&tab===k}
             className={button+' flex-1 aria-pressed:bg-accent-muted aria-pressed:text-text-primary'}
-            onClick={()=>{reset();setTab(k)}}>{tabs[k]} {selected[k].length}{k==='picture'&&!!suggestedRanges.length&&<span className="block text-accent">+ {suggestedRanges.length} suggested</span>}</button>)}
+            onClick={()=>{reset();match(null);setTab(k)}}>{tabs[k]} {selected[k].length}{k==='picture'&&!!suggestedRanges.length&&<span className="block text-accent">+ {suggestedRanges.length} suggested</span>}</button>)}
         </div>
       </> : <>
         <strong className="text-sm text-text-primary">{unknown?(includeLinked?'Saved samples':'Unidentified'):'Cast'}</strong>
@@ -152,16 +170,20 @@ export function CharacterDirectory({startFaces=false,tc,segments,scenes,lab,acti
         {browseButton}
       </>}
     </div>
-    {lab&&!unknown&&<button className={button+' self-start text-accent'} onClick={()=>{reset();setIncludeLinked(true);setKind('Faces');setUnknown(true)}}>
+    {lab&&!unknown&&!selected&&<div className="flex gap-1"><button className={button+' self-start text-accent'} onClick={()=>{reset();setIncludeLinked(true);setKind('Faces');setUnknown(true)}}>
       All faces ({candidates.filter(c=>!c.voice).length})
-    </button>}
+    </button>
+      <button className={button+' text-accent'} onClick={()=>{reset();setIncludeLinked(true);setKind('Voices');setUnknown(true)}}>
+        All voices ({candidates.filter(c=>c.voice).length})
+      </button>
+    </div>}
     {unknown&&<div className="flex flex-wrap items-center gap-2">{(['All','Voices','Faces'] as const).map(k=>
       <button key={k} className={button+' aria-pressed:bg-accent-muted'} aria-pressed={kind===k} onClick={()=>setKind(k)}>{k}</button>)}
       <button className={button+' ml-auto text-accent'} onClick={()=>setIncludeLinked(!includeLinked)}>
         {includeLinked?'Unidentified ('+pending.filter(c=>kind==='All'||c.voice===(kind==='Voices')).length+')':'Include confirmed'}
       </button>
     </div>}
-    {!unknown&&<div className="flex items-center gap-1">
+    {!unknown&&!linking&&<div className="flex items-center gap-1">
       <input type="search" className={field} value={filter} aria-label="Filter characters or entries"
         placeholder={selected?'Filter '+tabs[tab].toLowerCase():'Find a character'}
         onChange={e=>{search(e.target.value);setPage(0);edit(null)}} />
@@ -172,38 +194,44 @@ export function CharacterDirectory({startFaces=false,tc,segments,scenes,lab,acti
       </>}
     </div>}
     <datalist id={names}>{profiles.filter(p=>p.name).map(p=><option key={p.name} value={p.name}/>)}</datalist>
-    <div key={JSON.stringify([selected?.name,tab,start,filter,unknown,kind,includeLinked])} className="min-h-0 flex-1 overflow-y-auto">
+    <div key={JSON.stringify([selected?.name,matching,tab,start,filter,unknown,kind,includeLinked])} className="min-h-0 flex-1 overflow-y-auto">
       {lab&&unknown&&<>
         <CastSamples {...common} items={unidentified} />
         {!unidentified.length&&<p className="p-2">{includeLinked?'This report has no samples in this category.':'No unidentified samples here. Select Include confirmed to see previously named samples.'}</p>}
       </>}
-      {lab&&selected?.name&&!unknown&&!query&&!start&&<>
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-1">
-          <strong className="text-text-primary">Faces · {faces.length-suggested.length} confirmed · {suggested.length} suggested</strong>
-          <button className={button+' text-accent'} aria-expanded={moreFaces} onClick={()=>findMore(!moreFaces)}>
-            {moreFaces?'Hide other faces':'Find more appearances'}
-          </button>
-        </div>
-        <CastSamples {...common} items={faces} />
-        {!moreFaces&&!faces.length&&!!possible[0]?.during&&<div className="mb-2">
-          <p className="mb-1">Seen during dialogue · check who is speaking</p>
-          <CastSamples {...common} items={possible.slice(0,1)} target={selected.name}/>
-        </div>}
-        {moreFaces&&<div className="mb-3 rounded border border-border p-2">
-          <p className="mb-2">{possible.length?'Other faces, starting with those visible during dialogue and in shared scenes. Check the picture before linking.':'No other unidentified faces. Check the suggested faces above or browse Unidentified.'}</p>
-          <CastSamples {...common} items={possible} target={selected.name}/>
-        </div>}
-        {tab!=='picture'&&<>
-          <strong className="mb-2 block text-text-primary">Voices · {voices.filter(c=>c.linked).length} confirmed · {voices.filter(c=>!c.linked).length} suggested</strong>
-          <CastSamples {...common} items={voices} dialogue={selected.dialogue}/>
-          {!voices.length&&!!selected.dialogue.length&&<p className="mb-2">These lines come from the transcript. No voice group matched clearly.</p>}
+      {linking&&selected&&<>
+        <p className="mb-2">{matching==='voice'
+          ? 'Listen first. Link each voice that belongs to '+selected.name+'. To change transcript speakers, open Review.'
+          : 'The same person can have several face groups. Select matching groups to link them together. On screen combines their appearances.'}</p>
+        {(matching==='voice'?voices:faces).length>0&&<button className={button+' text-accent'} aria-expanded={moreGroups}
+          onClick={()=>findMore(!moreGroups)}>{moreGroups?'Hide other groups':matching==='voice'?'Find other voices':'Find more appearances'}</button>}
+        {showingOthers&&!(matching==='voice'?otherVoices:possible).length&&<p>No other unlinked groups.</p>}
+        <button className={button+' text-accent'} onClick={()=>{reset();setIncludeLinked(true);setKind(matching==='voice'?'Voices':'Faces');setUnknown(true)}}>
+          {matching==='voice'?'All voices':'All faces'}
+        </button>
+        {matching==='voice'?<>
+          <CastSamples {...common} target={selected.name} items={showingOthers?[...voices,...otherVoices]:voices} dialogue={selected.dialogue}/>
+          {!voices.length&&!otherVoices.length&&<p>No voice groups available here.</p>}
+        </>:<>
+          {!!linkedFaces.length&&<>
+            <button className={button+' mb-2 block w-full bg-accent-muted text-text-primary'}
+              onClick={()=>{reset();match(null);setTab('picture')}}>View {selected.picture.length} combined appearances</button>
+            <details className="mb-2">
+              <summary className="cursor-pointer py-1">Manage linked faces ({linkedFaces.length})</summary>
+              <CastSamples {...common} items={linkedFaces}/>
+            </details>
+          </>}
+          <CastSamples {...common} target={selected.name} items={showingOthers?[...suggested,...possible]:suggested}/>
         </>}
+      </>}
+      {lab&&selected?.name&&!unknown&&!linking&&!query&&!start&&<>
         {tab==='picture'&&!!suggestedRanges.length&&<details className="rounded bg-bg-primary p-2">
           <summary className="cursor-pointer text-accent">Suggested appearances · {suggestedRanges.length}</summary>
           <div className="max-h-44 overflow-auto">{suggestedRanges.map(r=><button key={r.start} className={'block w-full text-left '+button} onClick={()=>seek(r.start,true)}>
             {tc(r.start)} – {tc(r.end)}
           </button>)}</div>
         </details>}
+        {tab==='picture'&&selected.picture.length>1&&<Moments rows={selected.picture} voice={false} title={selected.name} tc={tc} stop={()=>{}} audition={audition}/>}
         {tab==='picture'&&<strong className="block py-2">Confirmed appearances · {selected.picture.length}</strong>}
       </>}
       {!selected&&!unknown&&roster.slice(start,start+pageSize).map(p=>{
@@ -217,7 +245,7 @@ export function CharacterDirectory({startFaces=false,tc,segments,scenes,lab,acti
           {!!items.length&&<span className="block text-accent">{items.filter(c=>c.voice).length} voice · {items.filter(c=>!c.voice).length} face · {pending?pending+' to check':'Linked'}</span>}</span>
         <span aria-hidden>›</span>
       </button>})}
-      {!unknown&&selected&&rows.slice(start,start+pageSize).map((r,n)=>{
+      {!unknown&&!linking&&selected&&rows.slice(start,start+pageSize).map((r,n)=>{
         const i = r.line
         const line = i===undefined?undefined:segments[i]
         return <div key={i??n} className={'rounded px-2 py-2 '+(i===active?'bg-accent-muted':'hover:bg-bg-hover')}>
@@ -242,8 +270,8 @@ export function CharacterDirectory({startFaces=false,tc,segments,scenes,lab,acti
           </div>}
         </div>
       })}
-      {!unknown&&!count&&<div className="p-4 text-center">
-        {query?'No matches.':selected&&tab==='picture'?'Confirm a face above to list its appearances here.':
+      {!unknown&&!linking&&!count&&<div className="p-4 text-center">
+        {query?'No matches.':selected&&tab==='picture'?'Open Faces and link a group to see appearances here.':
           selected&&tab==='scenes'&&!scenes.length?'No matching Continuity scenes loaded.':'No entries for this view.'}
       </div>}
     </div>
