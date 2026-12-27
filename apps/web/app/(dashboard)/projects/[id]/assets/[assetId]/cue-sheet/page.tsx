@@ -34,6 +34,7 @@ import { useAuthStore } from '@/stores/auth-store'
 import { Button } from '@/components/ui/button'
 import { ExportMenu } from '@/components/editorial/export-menu'
 import { MenuAction, MenuLink, ToolbarMenu, TrackerToolbar } from '@/components/editorial/tracker-toolbar'
+import { MusicBrowser } from '@/components/editorial/music-browser'
 import { MusicLibraryMenu } from '@/components/editorial/music-library-menu'
 import { MusicBulkAdd, type BulkTarget } from '@/components/editorial/music-bulk-add'
 import { putFile } from '@/lib/music-match'
@@ -343,6 +344,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
   })
+  const [musicView, setMusicView] = React.useState('Cue Sheet')
   const previewCue = preview !== null ? cues[preview] : undefined
   // Many music files at once, matched to this cut's music by name (fork).
   const [bulkOpen, setBulkOpen] = React.useState(false)
@@ -375,8 +377,20 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
       a.localeCompare(b),
     )
 
+  const views = process.env.NEXT_PUBLIC_BASE_PATH === '/workspace-preview' && !cutId && (
+    <nav aria-label="Music views" className="mx-3 mt-2 flex w-fit shrink-0 rounded-lg bg-bg-secondary p-1 text-xs print:hidden">
+      {['Cue Sheet','Project Music','Browse Library'].map(view=><button key={view} aria-pressed={view===musicView}
+        className="rounded-md px-3 py-1.5 text-text-secondary hover:bg-bg-hover aria-pressed:bg-accent-muted aria-pressed:text-text-primary"
+        onClick={()=>{listen?.clock.pause();setMusicView(view);if(view==='Cue Sheet')void mutate()}}>{view}</button>)}
+    </nav>
+  )
+  if(views && musicView !== 'Cue Sheet')return <div className="absolute inset-0 flex flex-col">
+    {views}
+    <MusicBrowser key={projectId+musicView} project={projectId} asset={assetId} shared={musicView==='Project Music'} />
+  </div>
   return (
     <div className="ff-cue-sheet absolute inset-0 flex flex-col overflow-y-auto bg-bg-primary print:static print:block">
+      {views}
       <div className="ff-work-table flex h-full min-h-0 w-full flex-col px-3 py-2 sm:px-4 print:block">
         <TrackerToolbar
           title="Music cue sheet"
@@ -402,7 +416,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
                     <Music className="mr-1.5 h-3.5 w-3.5" /> Add music files
                   </Button>
                 )}
-                <MusicLibraryMenu assetId={assetId} canEdit={canEdit} onFilled={() => void mutate()} />
+                <MusicLibraryMenu projectId={projectId} assetId={assetId} canEdit={canEdit} onFilled={() => void mutate()} />
                 <MusicBulkAdd
                   open={bulkOpen}
                   onOpenChange={setBulkOpen}
