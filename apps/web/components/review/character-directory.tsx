@@ -234,7 +234,7 @@ export function CharacterDirectory({dismiss,ignored=[],restore,startFaces=false,
       {linking&&selected&&<>
         <p className="mb-2">{matching==='voice'
           ? 'Listen first. Link each voice that belongs to '+selected.name+'. To change transcript speakers, open Review.'
-          : 'The same person can have several face groups. Select matching groups to link them together. On screen combines their appearances.'}</p>
+          : 'Choose a face to edit one appearance. Use Entire group only if every appearance is the same person.'}</p>
         {(matching==='voice'?voices:faces).length>0&&<button className={button+' text-accent'} aria-expanded={moreGroups}
           onClick={()=>findMore(!moreGroups)}>{moreGroups?'Hide other groups':matching==='voice'?'Find other voices':'Find more appearances'}</button>}
         {showingOthers&&!(matching==='voice'?otherVoices:possible).length&&<p>No other unlinked groups.</p>}

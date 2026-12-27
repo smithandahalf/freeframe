@@ -16,9 +16,10 @@ import { warmLabels,previousSources,saveSources } from '@/lib/character-archive'
 import { ImproveRecognition } from './improve-recognition'
 import { CastBackup } from './cast-backup'
 import { missingLinks } from '@/lib/cast-backup'
-import { ignoreDecision, library, reviewed, visibleReport, type Decision, type Dismiss } from '@/lib/recognition'
+import { appearanceKey, localFaces, splitFaces, ignoreDecision, library, reviewed, visibleReport, type Decision, type Dismiss } from '@/lib/recognition'
 import { recognitionHistory, projectCast, type CastLink } from '@/lib/character-archive'
 import { castEvidence, type Candidate } from '@/lib/cast-evidence'
+import { EditFace, FaceAssignment, type FaceSelection } from './face-assignment'
 import type { Audition } from './cast-samples'
 import { CharacterDirectory } from './character-directory'
 import * as Menu from '@radix-ui/react-dropdown-menu'
@@ -101,6 +102,7 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
   const user=useAuthStore(s=>s.user?.id)
   React.useEffect(()=>()=>{pending.current++},[project,asset,version,user])
   const job=React.useMemo(()=>({project,asset,version,spans:segments.map(s=>[s.start,s.end])}),[project,asset,version,segments])
+  const [face,selectFace]=React.useState<FaceSelection|null>(null)
   const saved=useLab(project,asset,version)
   const archiveId=user?cutKey(user,job):''
   const archive=saved?.archive
@@ -183,11 +185,12 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
     archiveId&&archive?['recognition-history',archiveId,archive.savedAt]:null,
     ()=>recognitionHistory(archiveId,archive!))
   React.useLayoutEffect(()=>{
-    if(!saved?.report||!history)return
-    const exclusions=JSON.stringify(history.filter(d=>d.action==='ignore'||d.action==='omit'))
+    if(!saved?.report||archive&&!history)return
+    const exclusions=JSON.stringify([...(history??[]).filter(d=>d.action==='ignore'||d.action==='omit'),
+      ...localFaces(saved.report,saved.labels)])
     if(exclusions===(saved.exclusions??'[]'))return
-    replaceLab({...saved,exclusions,index:indexReport(visibleReport(saved.report,history))})
-  },[saved,history])
+    replaceLab({...saved,exclusions,index:indexReport(visibleReport(splitFaces(saved.report,saved.labels),history??[]))})
+  },[saved,history,archive])
   const canMatch=!!archive&&!!user&&!!picture?.cut_src&&!!clock&&!archiveOnly&&mode==='Characters'
   const ranges=React.useMemo(()=>sourceRanges(canMatch?groups:[],picture,clock),[canMatch,groups,picture,clock])
   const {data:prior}=useSWR(canMatch&&ranges.size?['cast-sources',user,project,version]:null,
@@ -573,6 +576,26 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
   }:undefined
   const ignored=history?.filter(d=>d.action==='ignore'||d.action==='omit')??[]
   const restore=(d:Decision)=>{if(history)void decide(history.filter(row=>row!==d))}
+  const faceItem=face&&candidates.find(c=>!c.voice&&c.id===face.id&&c.rows.some(r=>r.start===face.start))
+  function assignFace(name:string,all:boolean){
+    if(!face||!faceItem||!saved?.report||busy||writing)return
+    if(all){
+      void link(faceItem,name)
+      selectFace(null)
+      return
+    }
+    const id=appearanceKey(saved.report,face.id,face.start)
+    if(!id){setError('Could not locate this appearance. No changes made.');return}
+    nameGroups({[id]:name})
+    setMessage(tc(face.start)+(name?' assigned to '+name:' unlinked')+'. Other appearances unchanged.')
+    // Keep the same sample in the picker after Unlink, even when it leaves
+    // the current character's list and becomes its own unnamed group.
+    selectFace(name?null:{id,start:face.start})
+  }
+  const picker=face&&faceItem&&<FaceAssignment key={face.id+':'+face.start} item={faceItem}
+    start={face.start} target={face.target} tc={tc} busy={busy||writing}
+    names={[...projectNames,...segments.map(s=>s.speaker?.trim()||''),...candidates.map(c=>c.name||c.suggestion),...scenes.flatMap(s=>s.characters??[])]}
+    close={()=>selectFace(null)} save={assignFace}/>
   const inGuide=!!(improving&&user&&archive&&history&&links)
   const sync=user&&process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview'&&typeof indexedDB!=='undefined'&&
     <div hidden={mode!=='Characters'} className="shrink-0"><ProjectCharacters key={archiveId} owner={user} project={project} version={version}
@@ -610,7 +633,8 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
       names={[...projectNames,...segments.map(s=>s.speaker?.trim()||''),...candidates.map(c=>c.name||c.suggestion),...scenes.flatMap(s=>s.characters??[])]}
       audition={audition} tc={tc} link={link} busy={busy||writing} change={decide}/></SampleTranscript.Provider>}
   </>
-  if(archiveOnly)return <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden p-2 text-xs text-text-secondary">
+  const editFace=saved?.report?selectFace:null
+  if(archiveOnly)return <EditFace.Provider value={editFace}>{picker}<div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden p-2 text-xs text-text-secondary">
     <button className={control+' self-start'} onClick={close}>← Transcript</button>
     {error&&<p role="alert" className="text-red-400">{error}</p>}
     {message&&<p role="status">{message}</p>}
@@ -622,9 +646,9 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
         startFaces correct={()=>{}} save={save} canSave={false} audition={audition}
         candidates={candidates} projectNames={projectNames} link={link}/>}
     </>:!error&&<p>No saved analysis for this cut version here. Open the same cut and version in the app or browser where you ran the scan.</p>}
-  </div>
+  </div></EditFace.Provider>
   const count=mode==='Dialogue'||reviewing?results.length:group?turns.length:matches.length
-  return <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden p-2 text-xs text-text-secondary">
+  return <EditFace.Provider value={editFace}>{picker}<div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden p-2 text-xs text-text-secondary">
     <div className="flex flex-wrap items-center gap-1">
       <button className={control} onClick={close}>← Transcript</button>
       {(['Characters','Review','Dialogue','Screenplay'] as const).map(m=><button key={m} aria-pressed={!advanced&&mode===m}
@@ -788,5 +812,5 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
         {!count&&<p className="p-3">No matching entries.</p>}
       </div>
     </>}
-  </div>
+  </div></EditFace.Provider>
 }

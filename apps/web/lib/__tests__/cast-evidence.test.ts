@@ -123,7 +123,8 @@ it('keeps face positions paired with the first detection in each appearance',()=
   expect(()=>validate({...scan,faces:[{at:1,group:0,box:[.8,0,.4,.2]}]},job)).toThrow()
 })
 
-import {visibleReport,type Decision} from '../recognition'
+import { positioned } from '../face-positions'
+import {appearanceKey,splitFaces,visibleReport,type Decision} from '../recognition'
 it('excludes a single appearance or clip from dialogue and presence while preserving the original report',()=>{
   const scan:Report={...report,
     voices:[{group:0,start:0,end:1},{group:0,start:2,end:3}],
@@ -146,4 +147,28 @@ it('excludes a single appearance or clip from dialogue and presence while preser
   expect(visibleReport(scan,[])).toBe(scan)
   expect(scan.faces).toHaveLength(10)
   expect(scan.voices).toHaveLength(2)
+})
+
+it('separates just one appearance, including motion, portrait and recovered positions across reloads',()=>{
+  const scan:Report={...report,faces:[{group:0,at:6},{group:0,at:1},{group:1,at:2},
+    ...[2,2.1,2.2,2.3,2.4].map((at,i)=>({group:0,at,mouth:i%2?.2:0}))],
+    portraits:[{group:0,at:2.1,jpeg:'test'}],references:[{kind:'face',group:0,id}]}
+  const key=appearanceKey(scan,'F0',2)!
+  const separated=splitFaces(scan,{F0:'Guide',[key]:''})
+  expect(separated.faces.map(f=>'F'+f.group)).toEqual(['F0','F0','F1',key,key,key,key,key])
+  expect(separated.references).toEqual([])
+  expect(separated.matches).toEqual([])
+  expect(separated.voices).toBe(scan.voices)
+  expect('F'+separated.portraits![0].group).toBe(key)
+  const restored=splitFaces(structuredClone(scan),{F0:'Guide',[key]:'Reader'})
+  const indexed=indexReport(restored)
+  expect(indexed.lines[1].moving).toEqual([key])
+  const box:[number,number,number,number]=[.2,.2,.1,.1]
+  const rows=positioned(indexed.appearances,scan,{analysis:'test',boxes:[{index:3,box}]})
+  expect(rows.find(r=>r.id===key)).toMatchObject({start:2,end:2.4,box})
+  expect(rows.find(r=>r.id==='F1')?.box).toBeUndefined()
+  expect(rows.filter(r=>r.id==='F0').map(r=>r.start)).toEqual([1,6])
+  expect(visibleReport(restored,[{id:'F0',action:'ignore',name:'',at:3}]).faces.some(f=>'F'+f.group===key)).toBe(true)
+  expect(scan.faces[3].group).toBe(0)
+  expect(splitFaces(scan,{F0:'Guide'})).toBe(scan)
 })

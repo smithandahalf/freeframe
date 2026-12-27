@@ -48,7 +48,7 @@ export function positioned(rows:Appearance[],report:Report,patch:PositionPatch){
   const boxes=new Map(patch.boxes.map(b=>[b.index,b.box]))
   return rows.map(row=>{
     if(row.speaking||row.box)return row
-    const index=hits.get(row.id.slice(1)+':'+row.start)
+    const index=hits.get((row.sourceGroup??row.id.slice(1))+':'+row.start)
     const box=index===undefined?undefined:boxes.get(index)
     return box?{...row,box}:row
   })

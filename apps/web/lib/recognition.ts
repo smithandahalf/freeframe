@@ -1,4 +1,4 @@
-import type { Report } from './character-lab'
+import type { Report, Labels } from './character-lab'
 import type { Candidate } from './cast-evidence'
 import type { CastLink } from './character-archive'
 
@@ -98,4 +98,66 @@ export function visibleReport(report:Report,history:Decision[]):Report {
     references:report.references?.filter(r=>clean(r.kind,r.group)),
     matches:report.matches?.filter(r=>clean(r.kind,r.group)),
     related:report.related?.filter(r=>clean(r.kind,r.group)&&clean(r.kind,r.other))}
+}
+
+
+// Allocate cut-only IDs in the original scan order, above every scanner ID.
+// An empty label is an explicit unlink. Never recycle an ID after an ignore,
+// a rename, or a change to the order in which appearances are reviewed.
+const limits=new WeakMap<Report,number>()
+function firstLocal(report:Report){
+  const known=limits.get(report)
+  if(known!==undefined)return known
+  let next=0
+  for(const f of report.faces)next=Math.max(next,f.group+1)
+  const {portraits,references,matches,related}=report
+  for(const p of portraits??[])next=Math.max(next,p.group+1)
+  for(const rows of [references,matches,related]){
+    for(const r of rows??[])if(r.kind==='face')next=Math.max(next,r.group+1)
+  }
+  for(const r of related??[])if(r.kind==='face')next=Math.max(next,r.other+1)
+  limits.set(report,next)
+  return next
+}
+
+export function appearanceKey(report:Report,id:string,start:number){
+  const group=Number(id.slice(1))
+  if(!id.startsWith('F'))return
+  const base=firstLocal(report)
+  if(group>=base)return id
+  const index=report.faces.findIndex(f=>f.group===group&&f.at===start)
+  if(index>=0&&Number.isSafeInteger(base+index))return 'F'+(base+index)
+}
+
+export function localFaces(report:Report,labels:Labels){
+  const base=firstLocal(report)
+  return Object.keys(labels).filter(k=>k.startsWith('F')&&Number(k.slice(1))>=base)
+}
+
+export function splitFaces(report:Report,labels:Labels):Report {
+  if(!localFaces(report,labels).length)return report
+  const base=firstLocal(report)
+  const faces=[...report.faces]
+  const split=new Set<number>()
+  const last=new Map<number,{at:number;id:number}>()
+  const photos=new Map(report.portraits?.map(p=>[p.group,p.at]))
+  const moved=new Map<number,number>()
+  const order=faces.map((_,i)=>i).sort((i,j)=>faces[i].at-faces[j].at)
+  for(const i of order){
+    const f=faces[i], prev=last.get(f.group)
+    // Same adjacency rule as indexReport. Keep all detections in a single appearance together.
+    const id=prev&&f.at-prev.at<.55?prev.id:Object.hasOwn(labels,'F'+(base+i))?base+i:f.group
+    last.set(f.group,{at:f.at,id})
+    if(id===f.group)continue
+    faces[i]={...f,group:id,sourceGroup:f.group}
+    split.add(f.group)
+    if(photos.get(f.group)===f.at)moved.set(f.group,id)
+  }
+  // A mixed group's embedding cannot be divided. Neither half can train a
+  // project identity from that embedding. Preserve the original encrypted scan.
+  return {...report,faces,
+    portraits:report.portraits?.map(p=>moved.has(p.group)?{...p,group:moved.get(p.group)!}:p),
+    references:report.references?.filter(r=>r.kind!=='face'||!split.has(r.group)),
+    matches:report.matches?.filter(r=>r.kind!=='face'||!split.has(r.group)),
+    related:report.related?.filter(r=>r.kind!=='face'||!split.has(r.group)&&!split.has(r.other))}
 }

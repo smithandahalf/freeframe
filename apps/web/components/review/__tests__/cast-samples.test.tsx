@@ -3,7 +3,8 @@ import { expect, it, vi } from 'vitest'
 import { CharacterDirectory } from '../character-directory'
 import { castEvidence } from '@/lib/cast-evidence'
 import { indexReport, type Appearance } from '@/lib/character-lab'
-import type { Audition } from '../cast-samples'
+import { FaceAssignment, EditFace } from '../face-assignment'
+import { CastSamples, type Audition } from '../cast-samples'
 
 const seek=vi.hoisted(()=>vi.fn())
 vi.mock('@/stores/review-store',()=>({useReviewStore:()=>seek}))
@@ -120,4 +121,26 @@ it('follows the sampled clips, shows matching words and ignores a cancelled sequ
   expect(audition).toHaveBeenCalledTimes(3)
   fireEvent.click(screen.getByText('Stop'))
   expect(audition.mock.calls[2][2]?.signal.aborted).toBe(true)
+})
+
+it('targets the face at the cursor and makes applying to all an explicit choice',()=>{
+  const job={asset:'film',version:'1',project:'p',spans:[]}
+  const index=indexReport({schema:1,seconds:10,job,voiceEnabled:false,voices:[],faces:[1,3,6].map(at=>({at,group:0}))})
+  const [item]=castEvidence({job,index,audio:false,labels:{F0:'Reader'}},[['F0',index.appearances]],[],[])
+  const choose=vi.fn(),link=vi.fn(),save=vi.fn()
+  const panel=render(<EditFace.Provider value={choose}><CastSamples items={[item]} names="list" busy={false}
+    link={link} audition={vi.fn()} tc={String}/></EditFace.Provider>)
+  fireEvent.click(screen.getByLabelText('Next appearance'))
+  fireEvent.click(screen.getByText('Change character'))
+  expect(choose).toHaveBeenCalledWith(expect.objectContaining({id:'F0',start:3}))
+  expect(link).not.toHaveBeenCalled()
+  panel.rerender(<FaceAssignment item={item} start={3} names={['Pilot']} save={save} close={vi.fn()} busy={false} tc={String}/>)
+  fireEvent.click(screen.getByText('Unlink this appearance'))
+  expect(save).toHaveBeenLastCalledWith('',false)
+  fireEvent.click(screen.getByText('Pilot'))
+  fireEvent.click(screen.getByText('Assign this appearance to Pilot'))
+  expect(save).toHaveBeenLastCalledWith('Pilot',false)
+  fireEvent.click(screen.getByText('Entire group (3)'))
+  fireEvent.click(screen.getByText('Assign all 3 to Pilot'))
+  expect(save).toHaveBeenLastCalledWith('Pilot',true)
 })

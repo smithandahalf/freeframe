@@ -66,7 +66,7 @@ export function ImproveRecognition({items,history,names,audition,tc,busy,link,ch
 
     {item?<div key={item.id} className="space-y-2">
       <h3 className="text-sm font-medium text-text-primary">{item.suggestion?'Is this '+item.suggestion+'?':item.voice?'Whose voice is this?':'Who is this?'}</h3>
-      <p>{item.ref?'Confirm to sync this project link automatically.':'This sample can only be linked on this cut.'} The transcript stays unchanged.</p>
+      <p>{!item.voice&&item.rows.length>1?'Assign one appearance or choose Entire group.':item.ref?'Confirm to sync this project link automatically.':'This sample can only be linked on this cut.'} The transcript stays unchanged.</p>
       <CastSamples guide dismiss={dismiss} items={[item]} names={list} tc={tc} audition={audition} busy={busy}
         link={(candidate,name)=>{if(!Array.isArray(candidate))link(candidate,name)}}/>
       <div className="flex flex-wrap gap-1">
