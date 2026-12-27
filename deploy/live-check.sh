@@ -7,6 +7,7 @@
 #   sudo bash deploy/live-check.sh baseline 30    # sample the room for 30 minutes
 #   sudo bash deploy/live-check.sh hwenc [CLIP]   # can the iGPU encode? (outside sessions)
 #   sudo bash deploy/live-check.sh live [CLIP]    # software against hardware, as viewers get them (outside sessions)
+#   sudo bash deploy/live-check.sh quality CLIP [SECONDS_IN]   # which way looks best on real footage (outside sessions)
 #
 # Each writes its findings to live-check-<what>-<date>.* here. The
 # containers are found by their Docker Compose labels: this folder's
@@ -185,6 +186,41 @@ sh /check.sh
   [ "$rc" -eq 0 ] || { echo "Some checks FAILED (see above)." >&2; exit "$rc"; }
   ;;
 
+quality)
+  clip="${2:-}" from="${3:-0}"
+  if [ -z "$clip" ] || [ ! -r "$clip" ]; then
+    echo "Give it a clip on the NAS that it can read: live-check.sh quality CLIP [SECONDS_IN]" >&2
+    exit 1
+  fi
+  case "$from" in *[!0-9]*) echo "SECONDS_IN is a whole number of seconds." >&2; exit 1 ;; esac
+  out="live-check-quality-$stamp.txt" keep="$PWD/live-check-quality-$stamp"
+  c="$(mtx_container)"
+  img="$(docker inspect -f '{{.Image}}' "$c")"
+  echo "This makes Data saver and Cellular eleven ways each from ${HWENC_SECONDS:-20} s of your clip, on"
+  echo "the NAS's processor and graphics, for about fifteen minutes. The clip is only read. The"
+  echo "copies stay on the NAS, in $keep, to be looked at; delete them when you're done."
+  if [ -t 0 ] && [ -z "${LIVE_CHECK_YES:-}" ]; then
+    read -r -p "Nobody is in the room? Type yes to go on: " ok
+    [ "$ok" = yes ] || exit 1
+  fi
+  mkdir -p "$keep"
+  echo "== project $project" | tee "$out"
+  set +e
+  # shellcheck disable=SC2016 # for the container's shell
+  docker run --rm --entrypoint sh --device-cgroup-rule 'c 226:128 rwm' \
+    -v "$here/live-check-hwenc.sh:/check.sh:ro" -v "$here/live-check-quality.sh:/quality.sh:ro" -v "$keep:/out" \
+    -v "$(cd "$(dirname "$clip")" && pwd)/$(basename "$clip"):/clip:ro" \
+    -e HWENC_CLIP=/clip -e HWENC_START="$from" -e HWENC_SECONDS="${HWENC_SECONDS:-20}" "$img" -c '
+apk add --no-cache intel-media-driver >/dev/null 2>&1 || { echo "Could not add the VA driver: no network to Alpine?"; exit 1; }
+sh /quality.sh' 2>&1 | tee -a "$out"
+  rc=${PIPESTATUS[0]}
+  set -e
+  # (Made by root in there: whoever ran this can open and delete them.)
+  [ -z "${SUDO_UID:-}" ] || chown -R "$SUDO_UID:${SUDO_GID:-$SUDO_UID}" "$keep" "$out"
+  echo "Saved to $out; the copies are in $keep"
+  [ "$rc" -eq 0 ] || { echo "Something FAILED (see above)." >&2; exit "$rc"; }
+  ;;
+
 live)
   clip="${2:-}"
   out="live-check-live-$stamp.txt"
@@ -227,7 +263,7 @@ exec "$@"' sh "${test[@]}" 2>&1 | tee -a "$out"
   ;;
 
 *)
-  sed -n '2,14p' "$0"
+  sed -n '2,15p' "$0"
   exit 1
   ;;
 esac

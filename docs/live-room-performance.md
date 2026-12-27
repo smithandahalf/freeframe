@@ -184,6 +184,8 @@ The container isn't handed the graphics device; it's allowed to use it (`device_
 
 `hwenc` also tries a better picture at the same bitrate (High profile, the slower and finer setting, a longer rate buffer). On a synthetic picture none of it was worth having (above); a real clip can be given to check.
 
+`sudo bash deploy/live-check.sh quality CLIP [SECONDS_IN]` compares eleven ways of making each copy, at the bitrates they have, on 20 seconds of real footage: software as it was, the iGPU with its better scaler and finer settings, and x264 fed by the iGPU's decoder. The last is of interest because decoding 1080p is most of what software encoding costs; with that on the iGPU, a finer x264 encode may fit. The copies are kept beside the results, on the NAS only, to be looked at.
+
 CI runs the same `live` test in software, and with hardware broken on purpose, against a real MediaMTX. It has no iGPU.
 
 ## Testing plan
