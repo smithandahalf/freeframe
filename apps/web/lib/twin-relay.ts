@@ -176,12 +176,12 @@ export function makeRelay(env: RelayEnv) {
     return { link: l, a: linkStart(l, by), b: linkStart(l, by) + n, f: linkStart(l, it) }
   }
   /** Those the leader is in or comes to soon, in order. */
-  const coming = (fL: number): Stretch[] => {
+  const coming = (fL: number, until = Infinity): Stretch[] => {
     const far = fL + HORIZON * env.rate() * (env.leader()?.fps ?? 24)
     const out: Stretch[] = []
     for (const l of env.links()) {
       const s = stretch(l)
-      if (s.b > fL && s.a < far && s.b - s.a >= fewest(env.fps())) out.push(s)
+      if (s.b > fL && s.a < far && s.a < until && s.b - s.a >= fewest(env.fps())) out.push(s)
     }
     return out.sort((p, q) => p.a - q.a).slice(0, 8)
   }
@@ -238,13 +238,13 @@ export function makeRelay(env: RelayEnv) {
   }
 
   /** Puts a player where it will be right, going, by the time it's wanted. */
-  const give = (i: number, s: Stretch, at: number, first = false): boolean => {
+  const give = (i: number, s: Stretch, at: number, first = false, from?: number): boolean => {
     const v = videos()[i]
     const L = env.leader()
     if (!v || !L) return false
     const rate = env.rate()
     const beat = beatOf(i)
-    const now = L.video.currentTime
+    const now = from ?? L.video.currentTime
     const start = startOf(i)
     const need = isFree(i) ? picture + SPARE_S : (beat ? TRUE_MS / 1000 : STEADY_MS / 1000) + AHEAD + (rough > 0.12 ? seek + start + TRUE_MS / 1000 : 0)
     let t = Math.max(now + (seek + start + 0.02) * rate, env.leadTime(s.a) - need * rate)
@@ -261,7 +261,9 @@ export function makeRelay(env: RelayEnv) {
     v.muted = true
     const base = (rate * L.fps) / env.fps()
     if (Math.abs(v.playbackRate - base) > 1e-4) v.playbackRate = base
-    v.currentTime = Math.max(0, env.time(x))
+    // (Put there already, before the loop went round: no need to go again.)
+    const to = Math.max(0, env.time(x))
+    if (!first || Math.abs(v.currentTime - to) > 1.5e-3) v.currentTime = to
     env.told?.(`deck ${i} for ${s.a}-${s.b} to ${x.toFixed(2)}, wanted in ${((env.leadTime(s.a) - now) * 1000).toFixed(0)} ms`)
     return true
   }
@@ -440,6 +442,21 @@ export function makeRelay(env: RelayEnv) {
       const s = coming(fL)[0]
       if (s && s.a <= fL) give(1, s, at, true)
     },
+    /** Still playing, and soon to start again from `from`, the leader's time:
+     *  the one that starts with it goes there now, if it and the pane's own
+     *  are doing nothing. */
+    preset: (from: number, at: number) => {
+      const idle = (i: number) => !!videos()[i] && i !== front && decks[i]?.step === 'idle'
+      if (!on || still || !idle(0) || !idle(1) || isFree(1)) return false
+      const fL = env.leadAt(from)
+      const s = coming(fL)[0]
+      if (s && s.a <= fL) {
+        give(1, s, at, true, from)
+        // It isn't one of these turns'.
+        decks[1] = { ...fresh(), step: 'held' }
+      }
+      return true
+    },
     cued: () => {
       const L = env.leader()
       return !L || (cued !== null && Math.abs(cued - L.video.currentTime) < 1e-3)
@@ -468,7 +485,7 @@ export function makeRelay(env: RelayEnv) {
         v.currentTime = env.time(hold + 0.5)
       }
     },
-    tick: (at: number, dt: number, sooner: number) => {
+    tick: (at: number, dt: number, sooner: number, until = Infinity) => {
       const L = env.leader()
       if (!on || !L) return
       watchLead()
@@ -504,7 +521,7 @@ export function makeRelay(env: RelayEnv) {
         if (decks[front].step === 'run') drop(front)
       }
       const fL = env.leadAt(L.video.currentTime)
-      const next = coming(fL)
+      const next = coming(fL, until)
       const here = next[0] && next[0].a <= fL ? next[0] : null
       if (!here) wantedSince = 0
       else if (!wantedSince && (still || decks[front]?.step === 'held')) wantedSince = at
