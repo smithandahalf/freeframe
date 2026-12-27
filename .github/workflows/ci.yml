@@ -58,4 +58,3 @@ jobs:
           P="pnpm exec playwright test -c playwright.players.config.ts"
           $P --retries=1 gang.spec.ts || true
           $P --retries=1 workspace-playhead.spec.ts -g "Shift-drag|Ganged|ange" || true
-          for b in webkit chromium; do echo "== now $b"; TAKES=6 $P --project=$b --retries=0 five.spec.ts || true; done
