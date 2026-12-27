@@ -83,6 +83,9 @@ type PaneHandle = {
   grab: (t: number, before?: number) => boolean
   cover: () => void
   uncover: () => void
+  /** Keep a copy of what's seen, still or player; put that copy up. */
+  keep: () => void
+  putKept: () => void
 }
 
 const Pane = React.forwardRef<
@@ -169,6 +172,7 @@ const Pane = React.forwardRef<
     // seen, and so the one the timecode and the map's line name.
     const held = React.useRef<number | null>(null)
     const taken = React.useRef<number | null>(null)
+    const kept = React.useRef<{ of: HTMLCanvasElement; t: number | null } | null>(null)
     const showRef = React.useRef(() => {})
     React.useImperativeHandle(ref, () => ({
       video: () => videoRef.current,
@@ -216,6 +220,26 @@ const Pane = React.forwardRef<
         if (still.current) still.current.style.visibility = 'hidden'
         held.current = null
         showRef.current()
+      },
+      keep: () => {
+        const v = videoRef.current
+        const c = still.current
+        const up = c?.style.visibility === 'visible'
+        if (!v || !c || (!up && (v.readyState < 2 || !v.videoWidth))) return
+        const k = (kept.current ??= { of: document.createElement('canvas'), t: null })
+        const [width, height] = up ? [c.width, c.height] : [v.videoWidth, v.videoHeight]
+        if (k.of.width !== width || k.of.height !== height) Object.assign(k.of, { width, height })
+        k.of.getContext('2d')?.drawImage(up ? c : v, 0, 0, width, height)
+        k.t = up ? held.current : v.currentTime
+      },
+      putKept: () => {
+        const c = still.current
+        const k = kept.current
+        if (!c || !k) return
+        if (c.width !== k.of.width || c.height !== k.of.height) Object.assign(c, { width: k.of.width, height: k.of.height })
+        c.getContext('2d')?.drawImage(k.of, 0, 0)
+        c.style.visibility = 'visible'
+        held.current = taken.current = k.t
       },
     }))
     // The latest side and listener, for the video's own events.
@@ -493,6 +517,8 @@ export const TwinPlayer = React.forwardRef<
   React.useLayoutEffect(() => {
     sides.current = { from, to, muteA, muteB }
   })
+  // Where the loop starts in each cut, while it's on.
+  const looped = React.useRef<Record<Which, number | null>>({ old: null, new: null })
   const [transport] = React.useState(() => {
     const pane = (w: Which) => (w === 'old' ? a : b).current
     return makeTransport({
@@ -505,6 +531,9 @@ export const TwinPlayer = React.forwardRef<
       grab: (w, t, before) => pane(w)?.grab(t, before) ?? false,
       cover: (w) => pane(w)?.cover(),
       uncover: (w) => pane(w)?.uncover(),
+      loop: (w) => looped.current[w],
+      keep: (w) => pane(w)?.keep(),
+      putKept: (w) => pane(w)?.putKept(),
       changed: setMoving,
     })
   })
@@ -595,7 +624,9 @@ export const TwinPlayer = React.forwardRef<
   // latest state is read from a ref, so the loop isn't restarted each render.
   const watch = React.useRef({ loop, ab, ra: region(from, ranges.old), rb: region(to, ranges.new) })
   React.useEffect(() => {
-    watch.current = { loop, ab, ra: region(from, ranges.old), rb: region(to, ranges.new) }
+    const [ra, rb] = [region(from, ranges.old), region(to, ranges.new)]
+    watch.current = { loop, ab, ra, rb }
+    looped.current = loop && !ab ? { old: ra?.[0] ?? null, new: rb?.[0] ?? null } : { old: null, new: null }
   })
   React.useEffect(() => {
     if (!playing) return
