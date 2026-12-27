@@ -32,6 +32,8 @@ function world(links: Link[], { fps = 24, spares = 3, safari = true, uneven = 30
   let taken = 0
   let state: TwinState | null = null
   const told: string[] = []
+  const loop: { of: [number, number] | null } = { of: null }
+  const kept: { old: number | null } = { old: null }
   const frame = (v: Film) => Math.floor(v.currentTime * fps + 1e-6)
   const t = makeTransport({
     cut: (w) => ({ video: (w === 'old' ? decks[0] : lead) as unknown as HTMLVideoElement, startFrame: 0, frameOffset: 0, fps }),
@@ -47,6 +49,14 @@ function world(links: Link[], { fps = 24, spares = 3, safari = true, uneven = 30
     decks: (w) => (w === 'old' ? (decks as unknown as HTMLVideoElement[]) : []),
     front: (_w, i) => (front = i),
     told: (x) => told.push(`${Math.round(performance.now())} ${x}`),
+    loop: (w) => (w === 'new' ? loop.of?.[0] ?? null : null),
+    loopEnd: (w) => (w === 'new' ? loop.of?.[1] ?? null : null),
+    keep: (w) => {
+      if (w === 'old') kept.old = seen()
+    },
+    putKept: (w) => {
+      if (w === 'old') still = kept.old
+    },
   })
   t.setLinks(links, true)
   t.look()
@@ -84,7 +94,7 @@ function world(links: Link[], { fps = 24, spares = 3, safari = true, uneven = 30
     }
     return { wrong, moving: does / (should || 1), longest: Math.max(longest, hold), skipped: [...met].filter((l) => !shown.has(l)).length, of: met.size }
   }
-  return { t, lead, decks, seen, watch, told, frame, state: () => state!, front: () => front, still: () => still }
+  return { loop, t, lead, decks, seen, watch, told, frame, state: () => state!, front: () => front, still: () => still }
 }
 
 const same = (nIn: number, nOut: number, oIn: number): Link => [nIn, nOut, oIn, oIn + nOut - nIn, 1]
@@ -323,5 +333,44 @@ describe('players taking turns', () => {
     vi.advanceTimersByTime(7000)
     expect(w.front()).toBe(0)
     expect(w.frame(w.decks[0]) - w.frame(w.lead)).toBe(8)
+  })
+})
+
+describe('round a loop, with further players', () => {
+  const links: Link[] = [[0, 100, 0, 100, 1], [100, 1200, 108, 1208, 1]]
+  it("those behind the picture are at its start before it goes round: only the leader has to go", () => {
+    const w = world(links, { silent: true })
+    const [from, to] = [40 / 24, 220 / 24]
+    w.loop.of = [from, to]
+    w.t.put({ new: at(40, 24) }, 'new')
+    w.watch(2000)
+    w.t.play()
+    for (let turn = 0; turn < 3; turn++) {
+      while (w.lead.currentTime < to) vi.advanceTimersByTime(4)
+      const before = w.decks.slice(0, 2).map((v) => v.seeks)
+      w.t.again('new', from)
+      // (It starts a beat after the leader, and holds the first picture until then.)
+      const wrong: string[] = []
+      for (let ms = 0; ms < 700; ms += 4) {
+        vi.advanceTimersByTime(4)
+        const n = Math.floor(w.lead.picture * 24 + 1e-6)
+        if (!w.lead.seeking && (w.seen() > n + 1 || w.seen() < n - 3 || w.seen() < 40)) wrong.push(`${w.seen()}/${n} after ${ms}`)
+      }
+      expect(w.decks.slice(0, 2).map((v, i) => v.seeks - before[i])).toEqual([0, 0])
+      expect(wrong).toEqual([])
+      expect(w.lead.currentTime > from + 0.05).toBe(true)
+    }
+  })
+  it('stopped after they have gone there: both on the frame it stopped on', () => {
+    const w = world(links, { silent: true })
+    w.loop.of = [40 / 24, 220 / 24]
+    w.t.put({ new: at(40, 24) }, 'new')
+    w.watch(2000)
+    w.t.play()
+    while (w.lead.currentTime < 210 / 24) vi.advanceTimersByTime(4)
+    w.t.pause()
+    vi.advanceTimersByTime(1500)
+    const n = Math.floor(w.lead.picture * 24 + 1e-6)
+    expect(w.seen()).toBe(n + 8)
   })
 })
