@@ -356,6 +356,39 @@ for (const slow of ['old', 'new'] as const) {
   })
 }
 
+test('the old cut runs dry, with nothing left to copy: its last picture stays up, never black', async ({ page }) => {
+  await page.route(/cuts\/old24\/seg_0[4-9]/, async (route) => {
+    await new Promise((r) => setTimeout(r, 2500))
+    await route.continue()
+  })
+  await open(page, '24')
+  // The loader nudges a player that has run out: it's then on its way to a
+  // place it has nothing for, its last picture still on screen but not to be
+  // copied. Here it's so from a moment after it runs out until there's more.
+  await page.evaluate(() => {
+    const v = document.querySelector('video')!
+    const real = (name: 'readyState' | 'seeking') => Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, name)!.get!
+    const [state, seeking] = [real('readyState'), real('seeking')]
+    let since = 0
+    const dry = () => {
+      if (state.call(v) >= 3 || v.paused) since = 0
+      else since ||= performance.now()
+      return since > 0 && performance.now() - since > 50
+    }
+    Object.defineProperty(v, 'readyState', { get: () => (dry() ? 1 : state.call(v)) })
+    Object.defineProperty(v, 'seeking', { get: () => dry() || seeking.call(v) })
+  })
+  await scrub(page, 'new', 292)
+  await watch(page, true)
+  await page.keyboard.press(' ')
+  await until(page, 'new', 400, 24)
+  await page.keyboard.press(' ')
+  await watch(page, false)
+  const seen = await rows(page)
+  expect(seen.filter((r) => r.old === 0).length).toBe(0)
+  expect(judge(seen, 'new').wrong).toEqual([])
+})
+
 test('independent: only the picture last clicked moves; ganged again, the other comes to it', async ({ page }) => {
   await open(page, '24', false)
   const videos = page.locator(OWN)

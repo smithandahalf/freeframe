@@ -729,7 +729,9 @@ export function makeTransport(host: TwinHost) {
   const loading = (w: Which, v: HTMLVideoElement, at: number) => {
     const moved = v.currentTime !== seenAt[w]
     seenAt[w] = v.currentTime
-    if (moved || v.paused || v.seeking || v.readyState >= 3 || atEnd(v)) {
+    // (On its way somewhere counts too: nothing here sends it anywhere while it's
+    // asked about, so that's the loader, nudging a player that has run dry.)
+    if (moved || v.paused || (v.readyState >= 3 && !v.seeking) || atEnd(v)) {
       slow[w] = 0
       return false
     }
