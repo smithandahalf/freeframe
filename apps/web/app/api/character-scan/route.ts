@@ -12,6 +12,7 @@ type Scan = {
   channel: string
   state: 'waiting' | 'downloading' | 'analyzing' | 'complete' | 'failed'
   expires: number
+  library?: boolean
   stage?: string
   percent?: number
   packet?: string
@@ -118,7 +119,8 @@ export async function POST(req: Request) {
   prune()
   const key=channel+'-'+id
   const scan=scans.get(key)
-  if (action === 'start') {
+  const library=action==='library-start'
+  if (action === 'start' || library) {
     const authorization = req.headers.get('authorization')
     if (!hex.test(id) || !authorization?.startsWith('Bearer ')) return empty(401)
     const auth = await fetch(INTERNAL_API_URL + '/auth/me', {
@@ -134,15 +136,16 @@ export async function POST(req: Request) {
       if (stored.packet) rmSync(join(directory!,stored.packet),{force:true})
       return empty(conflict?409:503)
     }
-    save({id,channel,...stored,state:'waiting',expires:Date.now()+60000})
+    save({id,channel,library,...stored,state:'waiting',expires:Date.now()+(library?20000:60000)})
     return empty(201)
   }
   if (action === 'claim') {
-    const waiting=[...scans.values()].find(s=>s.channel===channel && s.state==='waiting')
+    const waiting=[...scans.values()].find(s=>s.channel===channel && s.state==='waiting' && (!s.library || req.headers.get('x-character-library')==='2'))
     if (!waiting) return empty(204)
     const body=await bytes(waiting)
     if (scans.get(keyOf(waiting))!==waiting) return empty(204)
-    save({id:waiting.id,channel,state:'downloading',stage:'download',expires:Date.now()+300000})
+    save({id:waiting.id,channel,library:waiting.library,state:waiting.library?'analyzing':'downloading',
+      stage:waiting.library?undefined:'download',expires:Date.now()+(waiting.library?60000:300000)})
     if (waiting.packet) rmSync(join(directory!,waiting.packet),{force:true})
     return new Response(body,{headers:{'x-scan':waiting.id,'cache-control':'no-store'}})
   }
@@ -169,10 +172,11 @@ export async function POST(req: Request) {
       if (stored.packet) rmSync(join(directory!,stored.packet),{force:true})
       return empty(409)
     }
-    save({id,channel,state:'complete',...stored,expires:Date.now()+30*86400000})
+    save({id,channel,state:'complete',...stored,expires:Date.now()+(scan.library?60000:30*86400000)})
   } else if (action==='failed') {
     save({id,channel,state:'failed',expires:Date.now()+86400000})
   } else if (action==='analyzing' || action==='downloading') {
+    if (scan.library) return empty(204)
     if (action==='downloading' && scan.state==='analyzing') return empty(204)
     const raw=req.headers.get('x-stage')||''
     const stage=action==='downloading'?'download':['picture','voice','finishing'].includes(raw)?raw:undefined

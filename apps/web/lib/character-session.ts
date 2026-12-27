@@ -28,6 +28,7 @@ export function setLabScript(index:Lab['index'],script?:Map<string,string>){
 if(typeof window!=='undefined'){
   window.addEventListener('pagehide',()=>replaceLab(null))
 }
+export function activeLab(){return current}
 export function useLab(project:string,asset:string,version:string|null) {
   const lab=React.useSyncExternalStore(subscribe,()=>current,()=>null)
   return lab?.job.project===project && lab.job.asset===asset && lab.job.version===version ? lab : null

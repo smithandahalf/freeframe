@@ -4,6 +4,10 @@ import type { Assignment } from '@/lib/workspace-speakers'
 import { useSceneIdentity } from '@/hooks/use-scene-identity'
 import { SceneEvidence } from '@/components/editorial/scene-evidence'
 import * as React from 'react'
+import { StudioLibrary } from './studio-library'
+import { refKey,type LibraryStatus } from '@/lib/studio-library'
+import { sourceRanges,sourceHints } from '@/lib/cast-source'
+import { warmLabels,previousSources,saveSources } from '@/lib/character-archive'
 import { ImproveRecognition } from './improve-recognition'
 import { CastBackup } from './cast-backup'
 import { missingLinks } from '@/lib/cast-backup'
@@ -29,7 +33,7 @@ import { usePictureRate } from '@/lib/vfx'
 import { formatTimecode } from '@/lib/utils'
 import { segmentAt, type TranscriptSegment } from '@/lib/transcripts'
 import { confirmed, screenplayIndex, hints, indexReport, suggest, unlock, type Job, type Appearance } from '@/lib/character-lab'
-import { replaceLab, setLabScript, useLab } from '@/lib/character-session'
+import { activeLab, replaceLab, setLabScript, useLab } from '@/lib/character-session'
 import { mappedScenes, type MapState } from '@/lib/script-map'
 import type { SheetRow } from '@/components/editorial/continuity-sheet'
 
@@ -99,7 +103,7 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
   const seek=useReviewStore(s=>s.seekTo)
   const fps=usePictureRate(asset,version,null)
   const tc=(t:number)=>formatTimecode(t,fps)
-  const active=useReviewStore(s=>segmentAt(segments,s.playheadTime))
+  const active=useReviewStore(s=>improving||mode==='Groups'?-1:segmentAt(segments,s.playheadTime))
   const {data:sheet,isLoading:loadingSheet}=useSWR<SceneSheet>(!archiveOnly&&(mode==='Screenplay'||mode==='Characters'||advanced==='references')?'/assets/'+asset+'/continuity/sheet':null,
     (k:string)=>api.get<SceneSheet>(k),{revalidateOnFocus:false})
   const hasSheet = sheet?.version_id === version && (sheet.rows.length > 0 || !!sheet.proposed_at)
@@ -107,7 +111,7 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
   const {data:map}=useSWR<MapState>(useMap && version ? `/assets/${asset}/versions/${version}/transcript/script-map` : null,
     (url:string)=>api.get<MapState>(url), {refreshInterval: result => result?.status === 'running' ? 3000 : 0})
   const sourceRows=React.useMemo(()=>hasSheet ? [...sheet.rows].sort((a,b)=>a.start-b.start) : mappedScenes(map),[hasSheet,sheet,map])
-  const { resolve: identify } = useSceneIdentity(project, asset, sourceRows.length ? version : null, sheet ?? null, segments)
+  const { resolve: identify,picture,clock } = useSceneIdentity(project, asset, sourceRows.length || (lab && mode==='Characters'&&!archiveOnly) ? version : null, sheet ?? null, segments)
   const evidenceByScene = React.useMemo(() => new Map(sourceRows.map(row =>
     [row.id, row.by?.number === 'you' ? null : identify(row)])), [sourceRows, identify])
   const scenes = React.useMemo(() => sourceRows.map(row => {
@@ -123,7 +127,7 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
   },[sheet,scenes])
   const evidence = lab?.index.lines
   const guesses = React.useMemo<Record<string,string>>(
-    () => evidence ? hints(segments, evidence) : {}, [segments, evidence]
+    () => mode==='Groups'&&evidence ? hints(segments, evidence) : {}, [segments, evidence,mode]
   )
   const groups=React.useMemo(()=>{
     const result=new Map<string,Appearance[]>()
@@ -136,19 +140,43 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
   },[lab?.index])
   const castKey=user&&typeof indexedDB!=='undefined'?['local-project-cast',user,project] as const:null
   const {data:stored,mutate:updateCast,error:castError}=useSWR(castKey,([,owner,p])=>projectCast(owner,p))
-  const links=React.useMemo(()=>stored?.filter(l=>l.name),[stored])
+  const links=React.useMemo(()=>stored?.filter(l=>l.name&&!l.paused),[stored])
+  async function applyStatus(status:LibraryStatus){
+    if(!user)return
+    const paused=new Set(status.references.filter(r=>r.state==='suspended').map(refKey))
+    const current=await projectCast(user,project)
+    const next=current.map(r=>!!r.paused===paused.has(refKey(r))?r:{...r,paused:paused.has(refKey(r))})
+    const changed=next.some((r,i)=>r!==current[i])
+    await updateCast(changed?await projectCast(user,project,next):current,{revalidate:false})
+  }
+  const allLinks=React.useMemo(()=>stored?.filter(l=>l.name),[stored])
   const archiveId=user?cutKey(user,job):''
   const archive=lab?.archive
   const {data:history,mutate:setHistory,error:historyError}=useSWR(
     archiveId&&archive?['recognition-history',archiveId,archive.savedAt]:null,
     ()=>recognitionHistory(archiveId,archive!))
-  const rawCandidates=React.useMemo(()=>lab?castEvidence(lab,groups,segments,links??[],scenes):[],[lab,groups,segments,links,scenes])
+  const canMatch=!!archive&&!!user&&!!picture?.cut_src&&!!clock&&!archiveOnly&&mode==='Characters'
+  const ranges=React.useMemo(()=>sourceRanges(canMatch?groups:[],picture,clock),[canMatch,groups,picture,clock])
+  const {data:prior}=useSWR(canMatch&&ranges.size?['cast-sources',user,project,version]:null,
+    ()=>previousSources(user!,project,version),{revalidateOnFocus:false})
+  const source=React.useMemo(()=>sourceHints(ranges,prior??[],links??[]),[ranges,prior,links])
+  const rawCandidates=React.useMemo(()=>lab&&mode!=='Screenplay'?castEvidence(lab,groups,segments,links??[],scenes,source):[],[lab,mode,groups,segments,links,scenes,source])
+  React.useEffect(()=>{
+    if(!canMatch||!archive||!allLinks||!lab)return
+    const known=new Map(allLinks.filter(l=>l.kind==='face').map(l=>[l.id,l.name]))
+    const anchors=(lab.index.extras?.references??[]).flatMap(r=>{
+      const id='F'+r.group
+      if(r.kind!=='face'||!known.has(r.id)||known.get(r.id)!==lab.labels[id])return []
+      return (ranges.get(id)??[]).map(span=>({...span,ref:r.id}))
+    })
+    void saveSources(archiveId,archive,anchors).catch(()=>setError('Could not save AAF matches on this device.'))
+  },[archiveId,canMatch,archive,allLinks,lab,ranges])
   const candidates=React.useMemo(()=>history?reviewed(rawCandidates,history):rawCandidates,[rawCandidates,history])
   const manualOnly=React.useMemo(()=>new Set(candidates.filter(c=>c.manual).map(c=>c.id)),[candidates])
   const protectedGroups=React.useMemo(()=>{
-    const ids=new Set(links?.map(l=>l.kind+l.id))
+    const ids=new Set(allLinks?.map(l=>l.kind+l.id))
     return new Set(candidates.filter(c=>c.ref&&ids.has(c.ref.kind+c.ref.id)).map(c=>c.id))
-  },[candidates,links])
+  },[candidates,allLinks])
   const projectNames=React.useMemo(()=>[
     ...(links??[]).map(l=>l.name),
     ...(map?.status==='ready'?map.scenes.flatMap(s=>s.status==='in_cut'||s.status==='partial'?s.characters??[]:[]):[])
@@ -168,7 +196,7 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
       const next=[...existing]
       for(const ref of refs){
         const i=next.findIndex(l=>l.id===ref.id&&l.kind===ref.kind)
-        const entry={kind:ref.kind,id:ref.id,name}
+        const entry={kind:ref.kind,id:ref.id,name,paused:next[i]?.paused}
         if(i>=0)next[i]=entry
         else if(name)next.push(entry)
       }
@@ -179,16 +207,17 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
     finally{setBusy(false)}
   }
   const query=filter.trim().toLowerCase()
-  const matches=groups.filter(([id])=>[groupTitle(id),lab?.labels[id],guesses[id]].some(s=>s?.toLowerCase().includes(query)))
+  const matches=mode!=='Groups'?[]:groups.filter(([id])=>[groupTitle(id),lab?.labels[id],guesses[id]].some(s=>s?.toLowerCase().includes(query)))
   const turns=groups.find(([id])=>id===group)?.[1]??[]
   const proposals=React.useMemo(()=>(mode==='Dialogue'||mode==='Review')?segments.map((s,i)=>({i,s,...(lab
     ? suggest(s,lab.index.lines[i],lab.labels,lab.script)
     : {name:'',why:'',confidence:'',review:false,evidence:[]})})):[],[mode,segments,lab])
   const results=proposals.filter(p=>mode!=='Review'||(!confirmed(p.s)&&(p.review||p.name&&p.name!==p.s.speaker))).filter(p=>[p.name,p.why,p.confidence,...p.evidence,p.s.text,p.s.speaker].some(s=>s?.toLowerCase().includes(query)))
   const lines=React.useMemo(()=>{
+    if(mode!=='Screenplay')return []
     const text=segments.map((s,i)=>({start:s.start,i,scene:null as SheetRow|null}))
     return [...text,...scenes.map(scene=>({start:scene.start,i:-1,scene}))].sort((a,b)=>a.start-b.start || a.i-b.i)
-  },[segments,scenes])
+  },[segments,scenes,mode])
   const sceneIndex = useReviewStore(state => {
     if (mode !== 'Screenplay') return -1
     const time = state.playheadTime
@@ -228,6 +257,22 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
   },[reading,followScene,mode,lines,actions,times])
   const [studio,setStudio]=React.useState<{user:string; connection?:StudioConnection; temporary?:boolean}>()
   const [remember,setRemember]=React.useState(true)
+  const libraryCode=React.useRef<HTMLInputElement>(null)
+  async function pairLibrary(){
+    if(!user||busy)return
+    setBusy(true)
+    try{
+      const connection=await pair(libraryCode.current?.value.trim()||'')
+      const {studioLibrary}=await import('@/lib/studio-library')
+      const status=await studioLibrary(connection,project)
+      if(useAuthStore.getState().user?.id!==user)return
+      await applyStatus(status)
+      if(remember)await studioPairing(user,connection)
+      setStudio({user,connection})
+      setError('')
+    }catch{setError('Check the pairing code and that the updated Mac Studio helper is running.')}
+    finally{setBusy(false)}
+  }
   const paired=studio?.user===user ? studio?.connection : undefined
   React.useEffect(()=>{
     if(!user || process.env.NEXT_PUBLIC_BASE_PATH!=='/workspace-preview')return
@@ -259,11 +304,21 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
     if(!archiveId || typeof indexedDB==='undefined')return
     let active=true
     const cut={project,asset,version}
-    Promise.all([pendingScan(archiveId),restoreReport(archiveId,cut)]).then(([pending,entry])=>{
+    const load=async()=>{
+      const initial=activeLab()
+      if(initial?.archive&&initial.job.project===project&&initial.job.asset===asset&&initial.job.version===version){
+        const labels=await warmLabels(archiveId,initial.archive).catch(()=>undefined)
+        if(labels)return {cached:initial,labels}
+      }
+      return restoreReport(archiveId,cut)
+    }
+    Promise.all([pendingScan(archiveId),load()]).then(([pending,entry])=>{
       if(!active)return
       setRetry(false)
       setTicket(pending)
-      if(entry){
+      if(entry&&'cached' in entry){
+        if(JSON.stringify(entry.labels)!==JSON.stringify(entry.cached.labels))replaceLab({...entry.cached,labels:entry.labels})
+      }else if(entry){
         const {key,savedAt,report,labels}=entry
         replaceLab({archive:{key,savedAt},job:report.job,index:indexReport(report),audio:report.voiceEnabled,labels})
       }
@@ -457,7 +512,7 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
     }catch{setError('Could not remove project references.')}
     finally{setBusy(false)}
   }
-  const people=React.useMemo(()=>library(links??[]),[links])
+  const people=React.useMemo(()=>library(allLinks??[]),[allLinks])
   async function restoreLinks(rows:CastLink[]){
     if(!user||busy)throw Error('Unavailable')
     setBusy(true)
@@ -469,7 +524,7 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
     }finally{setBusy(false)}
   }
   const inGuide=!!(improving&&user&&archive&&history&&links)
-  const recognition=user&&<>
+  const recognition=user&&mode==='Characters'&&<>
     <div className="flex flex-wrap items-start gap-1">
     {archive&&<button className={control+' self-start bg-accent-muted text-text-primary'} disabled={busy||writing||!history||!links}
       onClick={()=>{setMessage('');improve(!improving)}}>{improving?'← Back to cast':'Improve recognition'}</button>}
@@ -481,7 +536,13 @@ export function CharacterLab({archiveOnly=false,initialView="Characters",project
         <div className="break-words"><strong>{p.name}</strong><div>Faces {p.face} · Voices {p.voice}</div></div>
         <button className={control} disabled={busy} aria-label={'Forget project references for '+p.name} onClick={()=>void forgetPerson(p.name)}>Forget</button>
       </div>)}
-      <CastBackup owner={user} project={project} links={links} disabled={busy} restore={restoreLinks}/>
+      {paired&&stored?<StudioLibrary key={paired.channel+project} project={project} connection={paired} records={stored}
+        busy={busy||writing} setBusy={setBusy} report={applyStatus}/>:process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview'&&saved&&studio?.user===user&&<div className="space-y-2">
+          <input ref={libraryCode} type="password" autoComplete="off" placeholder="Pairing code" aria-label="Library pairing code" className={field+' w-full'}/>
+          <label className="block"><input type="checkbox" checked={remember} onChange={e=>setRemember(e.target.checked)}/> Remember on this device</label>
+          <button className={control} disabled={busy} onClick={()=>void pairLibrary()}>Pair Mac Studio</button>
+        </div>}
+      <CastBackup owner={user} project={project} links={allLinks??[]} disabled={busy} restore={restoreLinks}/>
     </details>}
     </div>
     {historyError&&<p role="alert">Could not open saved recognition decisions.</p>}

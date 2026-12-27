@@ -166,7 +166,11 @@ export function carryPicture(tab: string, assetId: string) {
       // Short moves between similar trackers should feel nearly immediate.
       const distance = Math.max(Math.abs(box.left-dest.left), Math.abs(box.top-dest.top),
         Math.abs(box.width-dest.width), Math.abs(box.height-dest.height))
-      duration = !motion || distance < 2 ? 0 : Math.min(tab === 'changes' ? 225 : 190, 95 + distance * .18)
+      // Moving the same live element needs no decoder warm-up. Keep the
+      // longer cover for transfers between distinct players.
+      duration = !motion || distance < 2 ? 0 : sameHost
+        ? Math.min(90, 42 + distance * .075)
+        : Math.min(tab === 'changes' ? 225 : 190, 95 + distance * .18)
       started = now
       layer.dataset.pictureHandoff = 'moving'
     }

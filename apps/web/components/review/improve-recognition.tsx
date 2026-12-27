@@ -2,11 +2,11 @@
 
 import * as React from 'react'
 import type { Candidate } from '@/lib/cast-evidence'
-import { recognitionQueue, type Decision } from '@/lib/recognition'
-import { CastSamples, type Audition } from './cast-samples'
+import { auditStats, recognitionQueue, type Decision } from '@/lib/recognition'
+import { CastSamples, Moments, Portrait, type Audition } from './cast-samples'
 
 const button='rounded border border-border px-2 py-1.5 hover:bg-bg-hover disabled:opacity-50'
-const titles={reject:'Rejected',mixed:'Multiple people',ignore:'Ignored',later:'Not sure'}
+const titles={reject:'Rejected',mixed:'Multiple people',ignore:'Ignored',later:'Not sure',audit:'Blind check'}
 type Props={
   items:Candidate[]; history:Decision[]; names:string[]
   audition:Audition; tc:(n:number)=>string; busy:boolean
@@ -19,6 +19,10 @@ export function ImproveRecognition({items,history,names,audition,tc,busy,link,ch
   const list=React.useId()
   const queue=React.useMemo(()=>recognitionQueue(items,history),[items,history])
   const pending=queue.filter(c=>filter==='All'||c.voice===(filter==='Voices'))
+  const [test,setTest]=React.useState<Candidate>()
+  const [answer,type]=React.useState('')
+  const checked=new Set(history.map(d=>d.id))
+  const pool=pending.filter((c,i)=>i>0&&c.suggestion&&!checked.has(c.id))
   const item=pending[0]
   const linked=items.filter(c=>c.linked).length
   const groups=new Map(items.map(c=>[c.id,c]))
@@ -31,11 +35,32 @@ export function ImproveRecognition({items,history,names,audition,tc,busy,link,ch
       <p className="my-1">This cut · {linked} of {items.length} groups linked</p>
       <progress aria-label="Groups linked" className="h-1.5 w-full accent-accent" value={linked} max={items.length||1}/>
     </div>
+    <div className="space-y-1 rounded border border-border p-2">
+      <strong>Blind checks</strong>
+      <p>Faces · {auditStats(history,false)}<br/>Voices · {auditStats(history,true)}</p>
+      {test?<div className="space-y-2">
+        <p>Who is this? Your answer scores the hidden suggestion without linking the group.</p>
+        <Portrait photo={test.photo}/>
+        <Moments rows={test.rows} voice={test.voice} tc={tc} audition={audition} title="Blind check" stop={()=>{}}/>
+        <input className="w-full rounded bg-bg-primary p-2" aria-label="Blind check name" list={list} value={answer}
+          maxLength={80} onChange={e=>type(e.target.value)}/>
+        <button className={button} disabled={busy||!answer.trim()} onClick={()=>{
+          change([{action:'audit',name:test.suggestion,answer:answer.trim(),id:test.id,at:Date.now()},...history])
+          setTest(undefined)
+        }}>Score answer</button>
+        <button className={button} onClick={()=>setTest(undefined)}>Cancel</button>
+      </div>:<button className={button} disabled={busy||!pool.length} onClick={()=>{
+        type('')
+        setTest(pool[Math.floor(Math.random()*pool.length)])
+      }}>Check a random suggestion</button>}
+    </div>
+    <datalist id={list}>{[...new Set(names.filter(Boolean))].sort().map(name=><option key={name} value={name}/>)}</datalist>
+    {!test&&<>
     <div className="flex gap-1">
       {(['All','Voices','Faces'] as const).map(k=><button key={k} className={button+' aria-pressed:bg-accent-muted'} aria-pressed={filter===k}
         onClick={()=>setFilter(k)}>{k} ({queue.filter(c=>k==='All'||c.voice===(k==='Voices')).length})</button>)}
     </div>
-    <datalist id={list}>{[...new Set(names.filter(Boolean))].sort().map(name=><option key={name} value={name}/>)}</datalist>
+
     {item?<div key={item.id} className="space-y-2">
       <h3 className="text-sm font-medium text-text-primary">{item.suggestion?'Is this '+item.suggestion+'?':item.voice?'Whose voice is this?':'Who is this?'}</h3>
       <p>{item.ref?'Confirm to save this project link on this device. Mac samples can expire.':'This sample can only be linked on this cut.'} The transcript stays unchanged.</p>
@@ -49,11 +74,12 @@ export function ImproveRecognition({items,history,names,audition,tc,busy,link,ch
       </div>
       <p>Reject a name to keep looking. The other choices set this group aside for this analysis.</p>
     </div>:<p role="status">No more groups in this view. You can revisit decisions below.</p>}
+    </>}
     <details className="rounded border border-border p-2">
       <summary className="cursor-pointer text-text-primary">Review decisions ({history.length})</summary>
       <p className="py-2">Saved with this analysis. Undo restores eligibility for suggestions. To edit confirmed links, open the character in Cast.</p>
       {history.map((d,i)=><div key={d.at+'-'+i} className="flex items-center justify-between gap-1 py-1">
-        <span>{d.id[0]==='V'?'Voice':'Face'} {Number(d.id.slice(1))+1} · {titles[d.action]} {d.action==='reject'?d.name:''}
+        <span>{d.id[0]==='V'?'Voice':'Face'} {Number(d.id.slice(1))+1} · {titles[d.action]} {d.action==='reject'?d.name:d.action==='audit'?' · Suggested '+d.name+' · Answer '+d.answer:''}
           {groups.get(d.id)?.linked?' · Now linked':''}</span>
         <button className={button} disabled={busy} onClick={()=>change(history.filter(row=>row!==d))}>Undo</button>
       </div>)}

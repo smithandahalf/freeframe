@@ -10,7 +10,7 @@ export function samples<T extends {start:number;end:number}>(rows:T[]) {
 }
 
 export function castEvidence(lab:Lab,groups:[string,Appearance[]][],segments:TranscriptSegment[],links:CastLink[],
-  scenes:{start:number;end:number;characters:string[]}[]=[]) {
+  scenes:{start:number;end:number;characters:string[]}[]=[],source?:Map<string,Set<string>>) {
   const {lines,extras={}}=lab.index
   const votes=new Map<string,Map<string,Set<string>>>()
   function vote(id:string,name:string|undefined,why:string){
@@ -81,6 +81,7 @@ export function castEvidence(lab:Lab,groups:[string,Appearance[]][],segments:Tra
   const key=(kind:string,g:number)=>(kind==='face'?'F':'V')+g
   const known=new Map(links.map(l=>[l.kind+l.id,l.name]))
   const threshold=(kind:string)=>kind==='face' ? .94 : .45
+  for(const ref of extras.references??[])vote(key(ref.kind,ref.group),known.get(ref.kind+ref.id),'Project match')
   for(const m of extras.matches??[])if(m.score>=threshold(m.kind))vote(key(m.kind,m.group),known.get(m.kind+m.reference),'Project match')
   for(const m of extras.related??[]){
     if(m.score<threshold(m.kind))continue
@@ -88,6 +89,7 @@ export function castEvidence(lab:Lab,groups:[string,Appearance[]][],segments:Tra
     vote(a,lab.labels[b],'Similar sample')
     vote(b,lab.labels[a],'Similar sample')
   }
+  source?.forEach((names,id)=>names.forEach(name=>vote(id,name,'AAF · same source frames in another cut')))
   const photos=new Map(extras.portraits?.map(p=>['F'+p.group,p]))
   const refs=new Map(extras.references?.map(r=>[key(r.kind,r.group),r]))
   return groups.map(([id,rows])=>{

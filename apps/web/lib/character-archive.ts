@@ -1,3 +1,4 @@
+import type { Anchor } from './cast-source'
 import type { Decision } from './recognition'
 import type { Job, Labels, Report } from './character-lab'
 import { validate } from './character-lab'
@@ -53,9 +54,11 @@ export async function archiveReport(id:string,report:Report){
   const key=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt'])
   const entry:Archive={key,report:await seal(key,id,report),savedAt:Date.now()}
   await access(store=>{
+    store.delete('source:'+id)
     store.delete('feedback:'+id)
     store.delete('names:'+id)
     store.delete('pending:'+id)
+    store.put(entry.savedAt,'stamp:'+id)
     return store.put(entry,id)
   },true)
   return {key,savedAt:entry.savedAt}
@@ -68,6 +71,11 @@ export async function restoreReport(id:string,cut:Cut){
   validate(report,{...cut,spans:report.job.spans})
   const names:Envelope|undefined=await access(store=>store.get('names:'+id))
   const labels:Labels=names?await read(entry.key,'names:'+id,names):{}
+  await access(store=>{
+    const req=store.get('stamp:'+id)
+    req.onsuccess=()=>{if(req.result===undefined)store.put(entry.savedAt,'stamp:'+id)}
+    return req
+  },true)
   return {key:entry.key,savedAt:entry.savedAt,report,labels}
 }
 let writes=Promise.resolve()
@@ -82,13 +90,15 @@ export function saveNames(id:string,key:CryptoKey,labels:Labels){
 export async function forgetReport(id:string){
   await writes
   await access(store=>{
+    store.delete('source:'+id)
     store.delete('feedback:'+id)
     store.delete('names:'+id)
+    store.delete('stamp:'+id)
     return store.delete(id)
   },true)
 }
 
-export type CastLink = {kind:'face'|'voice'; id:string; name:string}
+export type CastLink = {kind:'face'|'voice'; id:string; name:string; paused?:boolean}
 export async function projectCast(user:string,project:string,links?:CastLink[]):Promise<CastLink[]> {
   const id='cast:'+JSON.stringify([user,project])
   if(links){
@@ -121,4 +131,36 @@ export async function recognitionHistory(id:string,archive:{key:CryptoKey;savedA
     return request
   },true)
   return next
+}
+
+// A small generation stamp avoids reading and decrypting the entire scan
+// on every tool switch. Labels are still refreshed across windows.
+export async function warmLabels(id:string,archive:{key:CryptoKey;savedAt:number}):Promise<Labels|undefined>{
+  await writes
+  const stamp=await access(store=>store.get('stamp:'+id))
+  if(stamp!==archive.savedAt)return
+  const box=await access(store=>store.get('names:'+id))
+  return box?read(archive.key,'names:'+id,box):{}
+}
+export async function saveSources(id:string,archive:{key:CryptoKey;savedAt:number},rows:Anchor[]){
+  const slot='source:'+id
+  const report=await seal(archive.key,slot,rows)
+  await access(store=>{
+    const req=store.get('stamp:'+id)
+    req.onsuccess=()=>{
+      if(req.result===archive.savedAt)store.put({...archive,report},slot)
+    }
+    return req
+  },true)
+}
+export async function previousSources(owner:string,project:string,version:string):Promise<Anchor[]>{
+  const prefix='source:'+JSON.stringify([owner,project]).slice(0,-1)+','
+  const keys=await access(store=>store.getAllKeys(IDBKeyRange.bound(prefix,prefix+'\uffff')))
+  const rows:Anchor[]=[]
+  for(const key of keys){
+    if(typeof key!=='string'||JSON.parse(key.slice(7))[3]===version)continue
+    const entry:Archive|undefined=await access(store=>store.get(key))
+    if(entry)rows.push(...await read(entry.key,key,entry.report))
+  }
+  return rows
 }

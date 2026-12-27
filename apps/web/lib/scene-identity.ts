@@ -12,7 +12,7 @@ export type SheetEvidence = {
   duration?: number | null
 }
 export type Picture = CutSide & {
-  version_id?: string; cut_clips?: string[]; frame_offset?: number | null
+  cut_src?: ([number,number|null]|null)[]; version_id?: string; cut_clips?: string[]; frame_offset?: number | null
 }
 export type Identity = {
   number: string

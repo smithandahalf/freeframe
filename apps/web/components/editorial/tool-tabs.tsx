@@ -121,6 +121,9 @@ function focusPlayer(nav: HTMLElement, focused: HTMLElement, onRemoved: () => vo
   }
 }
 
+// Tool pages remount this strip. Reuse recent prefetches when the pointer
+// crosses the same tabs again. Navigation still fetches the current route.
+const warmedRoutes=new Map<string,number>()
 export function ToolTabs({ projectId, assetId, review, info, toggleInfo, onListFocus }: { onListFocus?: (active: boolean) => void; projectId: string; assetId: string; review?: ReviewTools; info?: boolean; toggleInfo?: () => void }) {
   const pathname = usePathname()
   const search = useSearchParams()
@@ -149,16 +152,16 @@ export function ToolTabs({ projectId, assetId, review, info, toggleInfo, onListF
   }, [here])
   const router = useRouter()
   const warmTimer = React.useRef<number | undefined>(undefined)
-  const warmed = React.useRef(new Map<string, number>())
   const cancelWarm = React.useCallback(() => window.clearTimeout(warmTimer.current), [])
   React.useEffect(() => cancelWarm, [cancelWarm, here])
   const warm = (href: string) => {
     cancelWarm()
     warmTimer.current = window.setTimeout(() => {
       const now = performance.now()
-      for (const [url, at] of warmed.current) if (now - at >= 15000) warmed.current.delete(url)
-      if (warmed.current.has(href)) return
-      warmed.current.set(href, now)
+      for (const [url, at] of warmedRoutes) if (now - at >= 15000) warmedRoutes.delete(url)
+      if (warmedRoutes.has(href)) return
+      if(warmedRoutes.size>=32)warmedRoutes.clear()
+      warmedRoutes.set(href, now)
       router.prefetch(href)
     }, 55)
   }

@@ -1,7 +1,7 @@
 import type { Candidate } from './cast-evidence'
 import type { CastLink } from './character-archive'
 
-export type Decision = {id:string; action:'reject'|'mixed'|'ignore'|'later'; name:string; at:number}
+export type Decision = {id:string; action:'reject'|'mixed'|'ignore'|'later'|'audit'; answer?:string; name:string; at:number}
 
 export function library(links:CastLink[]) {
   const people=new Map<string,{name:string;face:number;voice:number}>()
@@ -33,9 +33,15 @@ export function reviewed(items:Candidate[],history:Decision[]){
 }
 
 export function recognitionQueue(items:Candidate[],history:Decision[]){
-  const paused=new Set(history.filter(d=>d.action!=='reject').map(d=>d.id))
+  const paused=new Set(history.filter(d=>d.action!=='reject'&&d.action!=='audit').map(d=>d.id))
   // Prioritize usable suggestions, then coverage. Rank is evidence strength, not probability.
   const score=(item:Candidate)=>Math.log2(1+item.rows.length)+Math.log2(1+item.rank)
   return items.filter(c=>!c.linked&&!paused.has(c.id)).sort((a,b)=>
     Number(!!b.suggestion)-Number(!!a.suggestion)||score(b)-score(a)||a.id.localeCompare(b.id))
+}
+
+export function auditStats(history:Decision[],voice:boolean){
+  const checks=history.filter(d=>d.action==='audit'&&d.id.startsWith(voice?'V':'F')&&d.answer)
+  const correct=checks.filter(d=>d.name.trim().toLowerCase()===d.answer!.trim().toLowerCase()).length
+  return checks.length?correct+' of '+checks.length+' correct':'No checks yet'
 }
