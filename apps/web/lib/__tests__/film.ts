@@ -112,10 +112,12 @@ export class Film {
     }
     return this.t
   }
+  /** A time asked for comes back a hair less, as the browsers' does. */
+  short = 0
   set currentTime(t: number) {
     this.run()
     this.read = -1
-    this.t = t
+    this.t = t - this.short
     this.ended = false
     this.moving = true
     this.seeks++

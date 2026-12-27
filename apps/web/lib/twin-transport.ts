@@ -136,6 +136,9 @@ const LONGEST = 0.5
 const DRAWN = 3
 /** Going round a loop, a further player is waited for so long, ms. */
 const CUE_MS = 600
+/** Into a frame by this, s: right on its edge, the time an engine gives back
+ *  can read as the frame before. */
+const INSIDE = 0.003
 /** A page held up for longer than this, s, isn't allowed for in full. */
 const HELD_UP = 0.2
 
@@ -1385,8 +1388,9 @@ export function makeTransport(host: TwinHost) {
     again: (w: Which, t: number) => {
       const c = cutOf(w)
       if (!c) return
+      const start = clamp(c, clockOf(c, Math.floor(recAt(c, t) + 0.01)) + INSIDE)
       if (!ganged) {
-        c.video.currentTime = clamp(c, t)
+        c.video.currentTime = start
         return
       }
       const { rate, shuttled } = solo[lead]
@@ -1406,7 +1410,7 @@ export function makeTransport(host: TwinHost) {
         cover('new')
       }
       round = true
-      together(w, clamp(c, t))
+      together(w, start)
       begin(rate, shuttled)
       tell()
     },
