@@ -20,6 +20,7 @@ from ..database import get_db
 from ..middleware.auth import get_current_user
 from ..models.asset import Asset, AssetVersion
 from ..models.user import User
+from ..schemas.comment import usable_timecode
 from ..services.permissions import accessible_asset_clause, require_project_visible
 
 router = APIRouter(tags=["search"])
@@ -152,7 +153,8 @@ def search_project(db: Session, project_id: uuid.UUID, user: User, q: str) -> li
         .all()
     )
     for c in comments:
-        out.append(_hit("comment", _snippet(c.body or "", ql), by_id.get(c.asset_id), c.timecode_start,
+        out.append(_hit("comment", _snippet(c.body or "", ql), by_id.get(c.asset_id),
+                        usable_timecode(c.timecode_start),
                         comment_id=str(c.id), version_id=str(c.version_id)))
     return out
 
