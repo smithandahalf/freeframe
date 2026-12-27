@@ -545,7 +545,7 @@ jobs:
           printf 'services:\n  api:\n    image: x\n' > /tmp/base.yml
           export LIVE_PUBLIC_HOST=example.org
           docker compose --project-directory . -f /tmp/base.yml -f docker-compose.live.yml config | tee /tmp/plain.yml | grep -A40 'mediamtx:'
-          ! grep -q 'devices:' /tmp/plain.yml
+          if grep -q 'devices:' /tmp/plain.yml; then echo '::error::the plain Live Room asks for a device'; exit 1; fi
           docker compose --project-directory . -f /tmp/base.yml -f docker-compose.live.yml -f docker-compose.live-gpu.yml config > /tmp/gpu.yml
           grep -q '/dev/dri/renderD128' /tmp/gpu.yml && grep -q 'freeframe-mediamtx-gpu:local' /tmp/gpu.yml
 
