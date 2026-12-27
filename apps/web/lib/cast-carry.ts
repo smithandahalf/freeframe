@@ -117,36 +117,72 @@ export function exactPairs(a:Descriptor,b:Descriptor):Pair[]{
   return matches
 }
 
-export async function studioPairs(project:string,prior:Descriptor,current:Descriptor,connection:StudioConnection,signal:AbortSignal){
+// A verified edit list takes priority for each track. Never fill ambiguous
+// AAF results with media guesses or infer speech from a picture match.
+export function comparisonPlan(a:Descriptor,b:Descriptor){
+  const available=(kind:Source['kind'])=>[a,b].every(d=>d.spans.some(s=>s.kind===kind))
+  const needed:Pair['kind'][]=[]
+  if(a.faces.length&&b.faces.length)needed.push('face')
+  if(a.voices.length&&b.voices.length)needed.push('voice')
+  const aaf=needed.filter(k=>available(k==='face'?'picture':'sound'))
+  return {aaf,media:needed.filter(k=>!aaf.includes(k))}
+}
+
+export class ComparisonError extends Error{}
+const endpoint='/workspace-preview/api/character-scan'
+async function withMedia(d:Descriptor,signal:AbortSignal){
+  const response=await fetch(endpoint,{method:'POST',signal,cache:'no-store',headers:{
+    Authorization:'Bearer '+getAccessToken(),'x-action':'media','x-asset':d.asset,'x-version':d.version
+  }})
+  const url=response.ok?(await response.json()).url:null
+  if(typeof url!=='string'||!url.startsWith('https://'))throw new ComparisonError('Could not download both cuts. Check your access to the original uploads.')
+  return {...d,spans:[],url}
+}
+
+export async function studioPairs(project:string,prior:Descriptor,current:Descriptor,connection:StudioConnection,
+  signal:AbortSignal,media=false,update:(message:string)=>void=()=>{}){
+  const [a,b]=media?await Promise.all([withMedia(prior,signal),withMedia(current,signal)]):[prior,current]
   const {channel,key}=connection
   const id=hex(crypto.getRandomValues(new Uint8Array(32)).buffer)
   const iv=crypto.getRandomValues(new Uint8Array(12))
   const data=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:encode('request:'+id)},key,
-    encode(JSON.stringify({carryover:{schema:1,project,prior,current}})))
-  const post=(action:string,body?:Blob)=>fetch('/workspace-preview/api/character-scan',{
+    encode(JSON.stringify({carryover:{schema:1,project,prior:a,current:b}})))
+  const post=(action:string,body?:Blob)=>fetch(endpoint,{
     method:'POST',body,signal:action==='clear'?AbortSignal.timeout(4000):signal,cache:'no-store',
     headers:{'x-channel':channel,'x-action':action,'x-scan':id,...(body?{Authorization:'Bearer '+getAccessToken()}:{})}
   })
-  const res=await post('carryover-start',new Blob([iv,data]))
-  if(!res.ok)throw Error('Studio unavailable')
+  signal.throwIfAborted()
+  const res=await post(media?'media-carryover-start':'carryover-start',new Blob([iv,data]))
+  if(!res.ok)throw new ComparisonError(res.status===409?'Mac Studio is busy. Try again when idle.':'Could not start comparison. Check your connection to Review.')
   try{
-    const until=Date.now()+60000
+    const started=Date.now()
+    const until=started+(media?4*3600000:60000)
     while(Date.now()<until){
-      await new Promise(r=>setTimeout(r,700))
+      await new Promise(r=>setTimeout(r,media?1800:700))
+      signal.throwIfAborted()
       const reply=await post('poll')
       if(reply.status===200){
         const bytes=new Uint8Array(await reply.arrayBuffer())
         const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.slice(0,12),additionalData:encode('result:'+id)},key,bytes.slice(12))
         const result=JSON.parse(new TextDecoder().decode(plain))
-        if(result.schema!==1||result.priorAnalysis!==prior.analysis||result.currentAnalysis!==current.analysis||!Array.isArray(result.matches))break
+        if(result.schema!==1||result.priorAnalysis!==prior.analysis||result.currentAnalysis!==current.analysis||!Array.isArray(result.matches))
+          throw new ComparisonError('Comparison did not match these saved analyses. Compare again.')
         return result.matches as Pair[]
       }
       if(reply.status!==202)break
       const status=await reply.text()
-      if(status==='failed'||(status==='waiting'&&Date.now()>until-48000))break
+      if(status==='failed')throw new ComparisonError('Mac Studio could not compare these cuts. Check the uploads and available Studio disk space.')
+      if(status==='waiting'&&Date.now()-started>(media?45000:12000))
+        throw new ComparisonError('Check that the updated Character Lab helper is connected and idle.')
+      if(media){
+        const stage=reply.headers.get('x-stage'),percent=reply.headers.get('x-percent')
+        const label=status==='waiting'?'Waiting for Mac Studio':status==='downloading'?'Downloading cuts to Mac Studio':
+          stage==='picture'?'Comparing picture':stage==='voice'?'Comparing sound':stage==='finishing'?'Preparing matches':'Comparing media'
+        update(label+(percent?' · '+percent+'%':'…'))
+      }
     }
-    throw Error('No comparison available')
-  }finally{void post('clear').catch(()=>{})}
+    throw new ComparisonError('Comparison interrupted. Try again with the Mac Studio connected.')
+  }finally{await post('clear').catch(()=>{})}
 }
 
 // Rebuild the original occurrence boundaries before applying any exclusions.
