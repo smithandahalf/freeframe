@@ -570,10 +570,9 @@ for (const key of ['24', '23976', '25']) {
  * requestVideoFrameCallback), then the frame it rests on.
  */
 async function playShot(page: Page, r: Rate, a: number, b: number, opts: { clicks?: boolean; hiccupAt?: number } = {}) {
-  const before = await onScreen(page)
   const got = await page.evaluate(
     ({ a, b, num, den, clicks, hiccupAt }) =>
-      new Promise<{ frames: number[]; restTime: number; paused: boolean; events: string[] }>((resolve) => {
+      new Promise<{ frames: number[]; restTime: number; paused: boolean; events: string[]; before: number; playing: boolean }>((resolve) => {
         const v = document.querySelector<HTMLVideoElement>('[data-testid="video-0"]')!
         const events: string[] = []
         const t0 = performance.now()
@@ -594,6 +593,10 @@ async function playShot(page: Page, r: Rate, a: number, b: number, opts: { click
         }
         type VF = HTMLVideoElement & { requestVideoFrameCallback: (cb: () => void) => number }
         const frames: number[] = []
+        // What's on screen as it's clicked: read here, in the same breath. Read
+        // from outside, a player that was playing had moved on by the click.
+        const before = read()
+        const playing = !v.paused
         let done = false
         const onFrame = () => {
           if (done) return
@@ -630,7 +633,7 @@ async function playShot(page: Page, r: Rate, a: number, b: number, opts: { click
             setTimeout(() => {
               done = true
               for (const k of kinds) v.removeEventListener(k, note)
-              resolve({ frames, restTime: v.currentTime, paused: v.paused, events })
+              resolve({ frames, restTime: v.currentTime, paused: v.paused, events, before, playing })
             }, 250)
             return
           }
@@ -646,7 +649,13 @@ async function playShot(page: Page, r: Rate, a: number, b: number, opts: { click
   let i = 0
   // (A canvas can read it one frame behind the screen; never skipped where
   // that would be the frame just before the shot, the flash being tested for.)
-  const old = (f: number) => (f === before || f === before - 1) && f !== a && f !== a - 1
+  // Playing, a frame already on its way to the screen as it's clicked still
+  // comes: at most 50 ms on, never one of the new shot's or next to it, and
+  // only before anything else has been seen.
+  const { before } = got
+  const on = got.playing ? Math.max(1, Math.round((0.05 * r.num) / r.den)) : 0
+  const old = (f: number) =>
+    ((f === before || f === before - 1) && f !== a && f !== a - 1) || (f > before && f <= before + on && (f < a - 1 || f > b))
   while (i < got.frames.length && old(got.frames[i])) i++
   const frames = got.frames.slice(i)
   // A one-frame shot can have nothing newly reported: what's on screen is its frame.
