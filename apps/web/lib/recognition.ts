@@ -223,3 +223,10 @@ export function decisionCandidate(report:Report,labels:Labels,history:Decision[]
   const name=labels[d.id]||''
   return {id:d.id,voice,rows,photo,name,linked:!!name,rank:0,manual:true,suggestion:'',reason:'Saved analysis',ref:undefined}
 }
+
+// Bulk comparisons already have original array offsets. Avoid an indexOf
+// over the entire feature for every matching detection.
+export function sampleKeyAt(report:Report,voice:boolean,index:number){
+  const group=(voice?firstVoice(report):firstLocal(report))+index
+  if(Number.isSafeInteger(group))return (voice?'V':'F')+group
+}

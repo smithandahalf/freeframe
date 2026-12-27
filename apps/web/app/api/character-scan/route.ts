@@ -15,6 +15,7 @@ type Scan = {
   enrollment?: {project:string;generation:number;lease?:number}
   library?: boolean
   positions?: boolean
+  carryover?: boolean
   stage?: string
   percent?: number
   packet?: string
@@ -131,8 +132,9 @@ export async function POST(req: Request) {
   const scan=scans.get(key)
   const background=action==='library-enroll'
   const library=action==='library-start'||background
+  const carryover=action==='carryover-start'
   const positions=action==='positions-start'
-  if (action === 'start' || library || positions) {
+  if (action === 'start' || library || positions || carryover) {
     const authorization = req.headers.get('authorization')
     if (!hex.test(id) || !authorization?.startsWith('Bearer ')) return empty(401)
     const project=req.headers.get('x-project')||''
@@ -144,7 +146,7 @@ export async function POST(req: Request) {
     }).catch(() => null)
     if (!auth?.ok) return empty(403)
     if(background&&(await auth.json()).generation!==generation)return empty(409)
-    const data = await packet(req, (positions ? 24 : 2) * 1024 * 1024)
+    const data = await packet(req, (carryover ? 48 : positions ? 24 : 2) * 1024 * 1024)
     if (!data) return empty(413)
     const stored=await payload(data)
     // Check again after async I/O, before committing the claimable request.
@@ -169,14 +171,15 @@ export async function POST(req: Request) {
       if (stored.packet) rmSync(join(directory!,stored.packet),{force:true})
       return empty(conflict?409:503)
     }
-    save({id,channel,library,positions,...stored,state:'waiting',expires:Date.now()+(library?20000:60000)})
+    save({id,channel,library,positions,carryover,...stored,state:'waiting',expires:Date.now()+(library?20000:60000)})
     return empty(201)
   }
   if (action === 'claim') {
     const capability=req.headers.get('x-character-library')
     const jobs=[...scans.values()].filter(s=>s.channel===channel&&s.state==='waiting')
     const supportsPositions=req.headers.get('x-face-positions')==='1'
-    const waiting=jobs.find(s=>!s.enrollment&&(!s.positions||supportsPositions)&&(!s.library||capability==='2'||capability==='3'))??
+    const supportsCarry=req.headers.get('x-character-carryover')==='1'
+    const waiting=jobs.find(s=>!s.enrollment&&(!s.carryover||supportsCarry)&&(!s.positions||supportsPositions)&&(!s.library||capability==='2'||capability==='3'))??
       jobs.find(s=>s.enrollment&&capability==='3')
     if (!waiting) return empty(204)
     const body=await bytes(waiting)
@@ -190,6 +193,7 @@ export async function POST(req: Request) {
       stage:waiting.library?undefined:'download',expires:Date.now()+(waiting.library?60000:300000)})
     if (waiting.packet) rmSync(join(directory!,waiting.packet),{force:true})
     const headers=new Headers({'x-scan':waiting.id,'cache-control':'no-store'})
+    if(waiting.carryover)headers.set('x-action','carryover-start')
     if(waiting.positions)headers.set('x-action','positions-start')
     return new Response(body,{headers})
   }

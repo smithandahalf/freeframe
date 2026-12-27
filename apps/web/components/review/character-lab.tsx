@@ -15,6 +15,7 @@ import { refKey,type LibraryStatus } from '@/lib/studio-library'
 import { sourceRanges,sourceHints } from '@/lib/cast-source'
 import { warmLabels,previousSources,saveSources } from '@/lib/character-archive'
 import { ImproveRecognition } from './improve-recognition'
+import { CastCarry } from './cast-carry'
 import { CastBackup } from './cast-backup'
 import { missingLinks } from '@/lib/cast-backup'
 import { decisionCandidate, appearanceKey, clipKey, localSamples, splitSamples, ignoreDecision, library, reviewed, visibleReport, type Decision, type Dismiss } from '@/lib/recognition'
@@ -243,7 +244,7 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
     ...(map?.status==='ready'?map.scenes.flatMap(s=>s.status==='in_cut'||s.status==='partial'?s.characters??[]:[]):[])
   ],[links,map])
   const lastMatch=saved?.undo?.at(-1)
-  async function changeMatch(description:string,changes:Record<string,string>,refs:NonNullable<Candidate['ref']>[],undo?:MatchEdit,decision?:Decision){
+  async function changeMatch(description:string,changes:Record<string,string>,refs:NonNullable<Candidate['ref']>[],undo?:MatchEdit,decision?:Decision,imported?:Decision[]){
     if(!user||!saved||busy||writing)return false
     setBusy(true)
     setError('')
@@ -252,7 +253,7 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
       const after=[...before]
       const labels={...saved.labels}
       const edit:MatchEdit=undo??{
-        description,decision,
+        description,decision,imported,
         labels:Object.entries(changes).map(([id,name])=>({id,before:labels[id],after:name})),
         refs:refs.map(ref=>({kind:ref.kind,id:ref.id,
           before:before.find(row=>refKey(row)===refKey(ref))?.name??'',
@@ -275,8 +276,14 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
       const cast=edit.refs.length?{before,after}:undefined
       const restore=edit.decision
       if(restore&&(!history||!saved.archive||(!undo&&!history.includes(restore))))throw Error('Decisions changed.')
-      const feedback=restore&&history?{before:history,after:undo?
+      let feedback=restore&&history?{before:history,after:undo?
         [...history,restore].sort((a,b)=>b.at-a.at):history.filter(d=>d!==restore)}:undefined
+      if(edit.imported){
+        if(!history||!saved.archive)throw Error('Missing decision history.')
+        const batch=new Set(edit.imported.map(d=>JSON.stringify([d.id,d.at,d.action,d.sample])))
+        feedback={before:history,after:undo?
+          history.filter(d=>!batch.has(JSON.stringify([d.id,d.at,d.action,d.sample]))):[...edit.imported,...history]}
+      }
       if(saved.archive)await saveMatch(archiveId,saved.archive,saved.labels,labels,cast,feedback)
       else if(cast)await projectCast(user,project,after)
       const current=activeLab()
@@ -685,6 +692,17 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
       key={archiveId+archive.savedAt} id={archiveId} archive={archive} report={sourceReport}
       state={positions} connection={paired} refresh={()=>reloadPositions()} {...counts}/>}
     <div className="flex flex-wrap items-start gap-1">
+    {archive&&history&&typeof indexedDB!=='undefined'&&process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview'&&
+      <CastCarry key={archiveId+archive.savedAt} owner={user} project={project} destination={archiveId} stamp={archive.savedAt}
+        labels={saved!.labels} history={history} excluded={excluded} connection={paired} busy={busy||writing||restoring}
+        tc={tc} preview={r=>r.id.startsWith('V')?audition(r.start,r.end):seek(r.start,true)}
+        apply={rows=>{
+          const time=Date.now()
+          const omissions=rows.flatMap((r,i):Decision[]=>r.name===null?
+            [{action:'omit',id:r.id,sample:[r.start,r.end],name:'',at:time+i}]:[])
+          const changes=Object.fromEntries(rows.flatMap(r=>r.name===null?[]:[[r.key,r.name]]))
+          return changeMatch('Copied '+rows.length+' decisions from another cut',changes,[],undefined,undefined,omissions)
+        }}/>}
     {archive&&<button title={improving?'Return to the cast':'Review saved face and voice suggestions one at a time. No new scan.'} className={control+' self-start bg-accent-muted text-text-primary'} disabled={busy||writing||!history||!links}
       onClick={()=>{setMessage('');improve(!improving)}}>{improving?'← Back to cast':'Improve recognition'}</button>}
     {links&&<details className="min-w-0 max-h-64 flex-1 overflow-y-auto rounded border border-border p-1.5">
