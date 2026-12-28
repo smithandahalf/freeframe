@@ -8,6 +8,7 @@ import { bytesToGb, gbToBytes } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 import { StorageUsage } from "@/components/shared/storage-usage";
 import { SavedMark, useSavedFlash } from "@/components/settings/saved-flash";
+import { LiveEncoderSection } from "@/components/settings/live-encoder-section";
 import { ShareLinkDefaultsSection } from "@/components/settings/share-link-defaults-section";
 import { useBrandingStore, type LoginMode } from "@/stores/branding-store";
 import type { InstanceSettings } from "@/types";
@@ -704,6 +705,8 @@ export function InstanceSettingsTab() {
           )}
         </div>
       </section>
+
+      <LiveEncoderSection />
 
       <ShareLinkDefaultsSection />
 

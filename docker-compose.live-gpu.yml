@@ -1,0 +1,20 @@
+# The Live Room's lighter copies on the Intel iGPU (fork). nas-update.sh adds
+# this file only when this machine has one (/dev/dri/renderD128) and the image
+# below could be made; without it everything is as in docker-compose.live.yml,
+# and the copies are made in software. LIVE_GPU=off in .env.prod leaves it out.
+#
+# The image is the very MediaMTX that was running, plus Intel's VA-API driver
+# (live/Dockerfile): it's made by nas-update.sh on this machine, never pulled,
+# and never brings another version of MediaMTX with it.
+services:
+  mediamtx:
+    image: freeframe-mediamtx-gpu:local
+    pull_policy: never
+    # Leave to use the first graphics device (226:128 is /dev/dri/renderD128 on
+    # every Linux), and no other. Not `devices:`, which asks Docker to hand it
+    # over at the start: should an update of the NAS take it away, the whole
+    # Live Room wouldn't start. live/encode.sh opens it by itself where it's
+    # there, and encodes in software where it isn't. Shared: Synology Photos,
+    # Plex and others can use it at the same time.
+    device_cgroup_rules:
+      - "c 226:128 rwm"
