@@ -9,6 +9,7 @@
  */
 import * as React from 'react'
 import useSWR from 'swr'
+import { monitorMaster } from './monitor-master'
 
 export type QualityPref = 'auto' | 'best' | `${number}`
 
@@ -108,6 +109,8 @@ export function rungMaster(v: Variant): string {
 export function useQuickLookSource(master: string | null, pref: QualityPref): { src: string | null; variants: Variant[]; ready: boolean; opening?: string } {
   const hls = !!master && master.includes('.m3u8')
   const { data, error } = useSWR<Variant[]>(hls ? ['quick-look-master', master] : null, async () => {
+    const warm = monitorMaster(master!)
+    if (warm) return parseMaster(warm, master!)
     // A stalled quality lookup must not leave a playable video waiting forever.
     const controller = new AbortController()
     const timeout = setTimeout(() => controller.abort(), 4000)
