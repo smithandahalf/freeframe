@@ -19,6 +19,7 @@ import { playheadKey, rememberedSeconds, useRememberedSeconds } from '@/lib/play
 import { streamPath, useAssetStream, useStreamRecovery } from '@/hooks/use-asset-stream'
 import { WorkspaceVideo } from './workspace-video'
 import { playbackEngine } from '@/lib/playback-engine'
+import { offerExact, onHls } from '@/lib/exact-player'
 import { useVideoPlayer } from '@/hooks/use-video-player'
 import { detailZoom } from '@/lib/shot-info'
 import { ShotTransport, type ShotPreviewProps } from './shot-preview'
@@ -41,6 +42,16 @@ export interface MarkPlayerHandle {
   markIn: () => void
   markOut: () => void
   zoomBar: (direction: -1 | 0 | 1) => void
+}
+
+/** The tests can keep it on the player it opened with, to compare. */
+const keepsPlayer = () => {
+  if (process.env.NEXT_PUBLIC_PLAYER_HARNESS !== '1') return false
+  try {
+    return window.localStorage.getItem('ff-shot-player') === 'keep'
+  } catch {
+    return false
+  }
 }
 
 export const MarkPlayer = React.forwardRef<
@@ -112,18 +123,49 @@ export const MarkPlayer = React.forwardRef<
   // the cut's own video only, not a clip shown in its place.
   const placeKey = (remember ?? given === undefined) ? playheadKey(assetId, versionId) : null
   React.useEffect(() => { recovered.current = null }, [shotMode?.shot.key, placeKey])
-  const startAt = React.useCallback(() => shotMode
+  // Where a change of player opens (below), s.
+  const openAt = React.useRef<number | null>(null)
+  const startAt = React.useCallback(() => openAt.current ?? (shotMode
     ? Math.max(0, shotMode.shot.start + (shotMode.offset ?? 0) / (shotMode.fps || 24) - (shotMode.pad ?? 0))
-    : restore ? rememberedSeconds(placeKey) : null, [restore, placeKey, shotMode])
+    : restore ? rememberedSeconds(placeKey) : null), [restore, placeKey, shotMode])
   // Start row monitors on Quick Look's WebKit path. Keep the choice for
   // the lifetime of this decoder so switching tools never reloads a cut.
-  const [steady] = React.useState(() =>
+  const [steady, setSteady] = React.useState(() =>
     ['cue-sheet', 'adr', 'continuity'].includes(zoomKey) && playbackEngine() !== 'previous')
+  // But for the first shot played on purpose: that needs hls.js, to stop on its
+  // last frame (lib/exact-player). Once, and never for going to another tool.
+  if (steady && shotMode && !keepsPlayer()) setSteady(false)
   const player = useVideoPlayer(src, { detached: true, startAt, steady })
   const { videoRef } = player
   useStreamRecovery(own, videoRef, player.error)
   usePlayheadMemory(videoRef, placeKey, fps || 24, src, restore && !shotMode)
   const [stage, setStage] = React.useState<HTMLDivElement | null>(null)
+  const still = React.useRef<HTMLCanvasElement>(null)
+  React.useEffect(() => {
+    const v = videoRef.current
+    if (!v || !steady || keepsPlayer()) return
+    return offerExact(v, async (at) => {
+      // What's on screen stays, as a still, until the new one has its picture.
+      const c = still.current
+      if (c && v.videoWidth) {
+        c.width = v.videoWidth
+        c.height = v.videoHeight
+        c.getContext('2d')?.drawImage(v, 0, 0)
+        c.style.visibility = 'visible'
+      }
+      openAt.current = at
+      setSteady(false)
+      const ok = await onHls(v)
+      openAt.current = null
+      let n = 0
+      const off = () => {
+        if (++n < 4) return void requestAnimationFrame(off)
+        if (c) c.style.visibility = 'hidden'
+      }
+      requestAnimationFrame(off)
+      return ok
+    })
+  }, [videoRef, steady, src])
   const [at0, setNow] = React.useState(0)
   const [dur, setDur] = React.useState(0)
   // While it loads: the place it's about to open on, not the head of the film.
@@ -340,6 +382,7 @@ export const MarkPlayer = React.forwardRef<
           <WorkspaceVideo videoRef={videoRef} mediaKey={assetId + '/' + versionId} onClick={toggle}
             className="h-full w-full cursor-pointer object-contain" />
         ) : <video ref={videoRef} playsInline onClick={toggle} className="h-full w-full cursor-pointer object-contain" />}
+        <canvas ref={still} data-changeover="" className="pointer-events-none absolute inset-0 h-full w-full object-contain" style={{ visibility: 'hidden' }} />
         {(!src || player.isLoading) && (
           <Loader2 className="absolute left-1/2 top-1/2 h-6 w-6 -translate-x-1/2 -translate-y-1/2 animate-spin text-white/60" />
         )}

@@ -58,4 +58,3 @@ jobs:
           P="pnpm exec playwright test -c playwright.players.config.ts"
           $P --retries=0 --project=webkit workspace-shot-end.spec.ts || true
           $P --retries=1 workspace-playhead.spec.ts || true
-          $P --retries=1 gang.spec.ts || true

@@ -2,6 +2,7 @@ import { isWebKitOnly } from '@/lib/hls-bandwidth'
 import { RIDE, endsEarly, noteEnd, rideIn, stopAhead, watchPace } from '@/lib/quick-look-seek'
 import { canFollowFrames, cancelFrame, requestFrame, type FrameCb } from '@/lib/video-frames'
 import { frameClock, isPlaylistSrc } from '@/lib/frame-time'
+import { toExact } from '@/lib/exact-player'
 import { sealShot, type Sealed } from '@/lib/shot-fence'
 
 /**
@@ -72,6 +73,27 @@ export function playSection(
     return
   }
   const v = video
+  // On Safari's own player, and its monitor can change over: first that. Played
+  // and paused at once, in the double-click itself: Safari then lets it start
+  // with sound a moment later.
+  const change = toExact(v, first)
+  if (change) {
+    void v.play().catch(() => {})
+    v.pause()
+    let off = false
+    const cancel = () => {
+      off = true
+      if (stop === cancel) stop = null
+      sequence?.done(false)
+    }
+    stop = cancel
+    void change.then(() => {
+      if (off) return
+      stop = null
+      playSection(v, seek, a, b, fps, sequence)
+    })
+    return
+  }
   // Voice auditions follow the audio clock. A paused HLS seek can land on
   // the requested audio time while presenting the previous picture. Waiting
   // for another picture before playing would stall the entire sample queue.
