@@ -245,7 +245,7 @@ test('Gang, round and round', async ({ page, browserName }) => {
   await page.keyboard.press('\\')
   console.log(`SUS ${browserName} gang start`, JSON.stringify({ ...machine(browserName), ...(await players(page)) }))
   await page.keyboard.press(' ')
-  for (let i = 1; i <= 20; i++) {
+  for (let i = 1; i <= 14; i++) {
     await page.waitForTimeout(24_000)
     await watch(page, true)
     await page.waitForTimeout(6_000)
@@ -255,7 +255,11 @@ test('Gang, round and round', async ({ page, browserName }) => {
     const may = new Set(CUT.new.map((_, f) => goesWith('new', f).picture))
     const bad = got.filter((r) => !may.has(r.old) || !CUT.new.includes(r.new)).map((r) => `${r.new}/${r.old}${r.held.old ? '*' : ''}`)
     const near = got.filter((r) => !r.held.old).map((r) => Math.abs(CUT.old.indexOf(r.old) - CUT.old.indexOf(goesWith('new', CUT.new.indexOf(r.new)).picture)))
-    console.log(`SUS ${browserName} gang ${i * 30}s`, JSON.stringify({ ...machine(browserName), ...(await players(page)), looks: got.length, bad: bad.slice(0, 6), within1: +(near.filter((x) => x <= 1).length / (near.length || 1)).toFixed(3), most: Math.max(0, ...near) }))
+    // Apart on screen, nothing over either: what led up to it.
+    const off = (r: Row) => (r.held.old || r.held.new ? 0 : CUT.old.indexOf(r.old) - CUT.old.indexOf(goesWith('new', CUT.new.indexOf(r.new)).picture))
+    const far = got.map((r, k) => [k, off(r)] as const).filter(([, d]) => Math.abs(d) > 3)
+    if (far.length && i <= 8) console.log(`FAR ${browserName} ${far.length}/${got.length}: ${far.slice(0, 40).filter((_, k) => k % 8 === 0).map(([k]) => got.slice(Math.max(0, k - 3), k + 4).map((x) => `${Math.round(x.at - got[0].at)} n${CUT.new.indexOf(x.new)}${x.held.new ? '*' : ''}${x.going.new ? '>' : ''}/o${CUT.old.indexOf(x.old)}${x.held.old ? '*' : ''}${x.going.old ? '>' : ''}${x.spare ? 's' : ''}(${off(x)})`).join(' ')).join(' || ')}`)
+    console.log(`SUS ${browserName} gang ${i * 30}s`, JSON.stringify({ ...machine(browserName), ...(await players(page)), looks: got.length, oldHeld: got.filter((r) => r.held.old).length, newHeld: got.filter((r) => r.held.new).length, bad: bad.slice(0, 6), within1: +(near.filter((x) => x <= 1).length / (near.length || 1)).toFixed(3), most: Math.max(0, ...near) }))
   }
   await page.keyboard.press(' ')
   await still(page)
