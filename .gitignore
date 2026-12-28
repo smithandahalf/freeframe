@@ -240,3 +240,5 @@ e2e/.live-files/
 # Nightly database copies (docker-compose.backup.yml)
 backups/
 update-requests/
+# What deploy/live-check.sh leaves on the NAS, clips included.
+/live-check-*
