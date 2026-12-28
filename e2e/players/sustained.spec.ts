@@ -262,6 +262,24 @@ test('Gang, round and round', async ({ page, browserName }) => {
     const told = await page.evaluate(() => { const w = window as unknown as { __ffTold: string[] }; const x = w.__ffTold; w.__ffTold = []; return x })
     if (i <= 3) console.log(`TOLD ${browserName} ${i} from ${Math.round(got[0].at)}\n   ${told.filter((x) => Number(x.split(' ')[0]) > got[0].at - 2500).slice(0, 90).join('\n   ')}`)
     if (far.length && i <= 8) console.log(`FAR ${browserName} ${far.length}/${got.length}: ${far.slice(0, 40).filter((_, k) => k % 8 === 0).map(([k]) => got.slice(Math.max(0, k - 3), k + 4).map((x) => `${Math.round(x.at - got[0].at)} n${CUT.new.indexOf(x.new)}${x.held.new ? '*' : ''}${x.going.new ? '>' : ''}/o${CUT.old.indexOf(x.old)}${x.held.old ? '*' : ''}${x.going.old ? '>' : ''}${x.spare ? 's' : ''}(${off(x)})`).join(' ')).join(' || ')}`)
+    {
+      // The later cut moving on while the earlier one's picture isn't the one that
+      // goes with it, still or not; and both standing.
+      let ran = 0, off2 = 0, run = 0, most = 0, stood = 0, alone = 0, since = got[0].at
+      const where: string[] = []
+      for (let k = 1; k < got.length; k++) {
+        const [p, r] = [got[k - 1], got[k]]
+        const ms = r.at - p.at
+        const f = CUT.new.indexOf(r.new), pair = goesWith('new', f)
+        if (r.new !== p.new) since = r.at
+        const wrong = Math.abs(CUT.old.indexOf(r.old) - CUT.old.indexOf(pair.picture)) > 1
+        if (r.at - since > 250) { stood += ms; if (wrong) alone += ms; run = 0; continue }
+        if (pair.note) { run = 0; continue }
+        ran += ms
+        if (wrong) { off2 += ms; run += ms; if (run > most) most = run; if (run > 400 && run - ms <= 400) where.push(`${Math.round(r.at)} n${f}/o${CUT.old.indexOf(r.old)}${r.held.old ? '*' : ''}`) } else run = 0
+      }
+      console.log(`APART ${browserName} ${i}: ran ${Math.round(ran)} ms with a match, ${Math.round(off2)} beside another picture, longest ${Math.round(most)}; stood ${Math.round(stood)}, of it unpaired ${Math.round(alone)}; past 400 ms at ${where.join(', ')}; waits: ${told.filter((x) => /wait|go on|not in|plain/.test(x)).join(' | ')}`)
+    }
     console.log(`SUS ${browserName} gang ${i * 30}s`, JSON.stringify({ ...machine(browserName), ...(await players(page)), looks: got.length, oldHeld: got.filter((r) => r.held.old).length, newHeld: got.filter((r) => r.held.new).length, bad: bad.slice(0, 6), within1: +(near.filter((x) => x <= 1).length / (near.length || 1)).toFixed(3), most: Math.max(0, ...near) }))
   }
   await page.keyboard.press(' ')

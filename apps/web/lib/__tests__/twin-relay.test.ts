@@ -30,6 +30,9 @@ function world(links: Link[], { fps = 24, spares = 3, safari = true, uneven = 30
   let front = 0
   let still: number | null = null
   let taken = 0
+  /** The leader's own still, while both run up to a pair. */
+  let over: number | null = null
+  let copy = 0
   let state: TwinState | null = null
   const told: string[] = []
   const loop: { of: [number, number] | null } = { of: null }
@@ -38,12 +41,13 @@ function world(links: Link[], { fps = 24, spares = 3, safari = true, uneven = 30
   const t = makeTransport({
     cut: (w) => ({ video: (w === 'old' ? decks[0] : lead) as unknown as HTMLVideoElement, startFrame: 0, frameOffset: 0, fps }),
     muted: (w) => w === 'old',
-    grab: () => {
-      taken = Math.floor(decks[front].picture * fps + 1e-6)
+    grab: (w) => {
+      if (w === 'new') copy = drawn(lead)
+      else taken = Math.floor(decks[front].picture * fps + 1e-6)
       return true
     },
-    cover: () => (still = taken),
-    uncover: () => (still = null),
+    cover: (w) => void (w === 'old' ? (still = taken) : (over = copy)),
+    uncover: (w) => void (w === 'old' ? (still = null) : (over = null)),
     changed: (s) => (state = s),
     trims: () => !safari,
     decks: (w) => (w === 'old' ? (decks as unknown as HTMLVideoElement[]) : []),
@@ -69,13 +73,21 @@ function world(links: Link[], { fps = 24, spares = 3, safari = true, uneven = 30
     let does = 0
     let hold = 0
     let longest = 0
+    let waited = 0
+    let uneven = 0
     const met = new Set<Link>()
     const shown = new Set<Link>()
     for (let k = 0; k < ms / 4; k++) {
       vi.advanceTimersByTime(4)
-      const n = drawn(lead)
+      const n = over ?? drawn(lead)
       const m = match(links, 'new', n)
       const o = seen()
+      // Both waiting, on what goes together: that's no picture beside another.
+      if (lead.paused || lead.seeking || over !== null) {
+        waited += 4
+        if (m.runs && Math.abs(o - m.frame) > 1) uneven += 4
+        continue
+      }
       const live = still === null && !decks[front].paused
       if (m.link && m.runs) {
         // (Come to from its start: else it was half gone before the count began.)
@@ -92,9 +104,9 @@ function world(links: Link[], { fps = 24, spares = 3, safari = true, uneven = 30
       const near = [-3, -2, -1, 0, 1].some((e) => Math.abs(match(links, 'new', n + e).frame - o) <= 1)
       if (live && !near) wrong.push(`${n}: ${o}, not ${m.frame}`)
     }
-    return { wrong, moving: does / (should || 1), longest: Math.max(longest, hold), skipped: [...met].filter((l) => !shown.has(l)).length, of: met.size }
+    return { wrong, waited, uneven, moving: does / (should || 1), longest: Math.max(longest, hold), skipped: [...met].filter((l) => !shown.has(l)).length, of: met.size }
   }
-  return { loop, t, lead, decks, seen, watch, told, frame, state: () => state!, front: () => front, still: () => still }
+  return { loop, t, lead, decks, seen, watch, told, frame, state: () => state!, front: () => front, still: () => still, over: () => over }
 }
 
 const same = (nIn: number, nOut: number, oIn: number): Link => [nIn, nOut, oIn, oIn + nOut - nIn, 1]
@@ -178,7 +190,8 @@ describe('players taking turns', () => {
     vi.advanceTimersByTime(400)
     expect(w.told.some((x) => /astray/.test(x))).toBe(true)
     expect(w.told.some((x) => /plain way/.test(x))).toBe(false)
-    vi.advanceTimersByTime(900)
+    // (Both wait on the pair, and go on from it together.)
+    vi.advanceTimersByTime(3000)
     expect(w.told.some((x) => /plain way/.test(x))).toBe(false)
     expect([w.front() !== bad, w.still()]).toEqual([true, null])
     expect(Math.abs(w.seen() - w.frame(w.lead) - 8) <= 1).toBe(true)
@@ -296,10 +309,11 @@ describe('players taking turns', () => {
     const [seeks, plays] = [w.lead.seeks, w.lead.plays]
     w.t.setGang(true)
     vi.advanceTimersByTime(1500)
+    // Not touched, whatever the other has to do to join it.
+    expect([w.lead.seeks, w.lead.plays]).toEqual([seeks, plays])
     const got = w.watch(6000)
     expect(got.wrong).toEqual([])
     expect(got.moving > 0.75).toBe(true)
-    expect([w.lead.seeks, w.lead.plays]).toEqual([seeks, plays])
     w.t.setGang(false)
     vi.advanceTimersByTime(1200)
     expect([w.front(), w.still(), w.lead.paused]).toEqual([0, null, false])
@@ -324,6 +338,49 @@ describe('players taking turns', () => {
       expect(got.moving > 0.85).toBe(true)
     })
   }
+
+  for (const silent of [false, true]) {
+    for (const [what, share] of [['now and then', 0.33], ['always', 1.1]] as const) {
+      it(`seeks that take a second ${what}${silent ? ', without sound tracks' : ''}: both wait on a pair, and go on in step`, () => {
+        const w = world(QUICK, { silent })
+        for (const d of w.decks) {
+          let k = 0
+          Object.defineProperty(d, 'hop', { get: () => ((++k * 0.618) % 1 < share ? 1000 : 150) })
+        }
+        vi.advanceTimersByTime(800)
+        w.t.play()
+        const got = w.watch(22000)
+        expect(got.wrong).toEqual([])
+        expect(got.skipped <= 1).toBe(true)
+        // The leader never runs on beside the shot before for longer than this
+        // (it was up to 2.2 s).
+        expect(got.longest <= 500).toBe(true)
+        if (silent) expect(w.told.some((x) => /in step|as good as/.test(x))).toBe(true)
+        expect(w.told.some((x) => /as it is/.test(x))).toBe(false)
+        expect([w.lead.volume, ...w.decks.map((d) => d.volume)]).toEqual([1, 1, 1, 1, 1])
+      })
+    }
+  }
+
+  it('stopped on the way up to a pair: on the pair, both, with the sound as it was', () => {
+    for (const ms of [100, 500, 900, 1300, 1700]) {
+      const w = world(QUICK)
+      vi.advanceTimersByTime(800)
+      w.t.play()
+      vi.advanceTimersByTime(5200)
+      w.lead.readyState = 2
+      vi.advanceTimersByTime(120)
+      w.lead.readyState = 4
+      while (w.over() === null) vi.advanceTimersByTime(4)
+      const on = w.over()!
+      vi.advanceTimersByTime(ms)
+      if (w.over() === null) continue
+      w.t.pause()
+      vi.advanceTimersByTime(900)
+      expect([w.frame(w.lead), w.over(), w.still(), w.lead.paused, w.lead.volume]).toEqual([on, null, null, true, 1])
+      expect(w.seen()).toBe(match(QUICK, 'new', on).frame)
+    }
+  })
 
   it('a player that has no film yet: the old way, until it has', () => {
     const w = world([same(0, 100, 0), same(100, 700, 108)])
