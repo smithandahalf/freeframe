@@ -805,6 +805,12 @@ const clockShot = (page: Page, r: Rate, a: number, b: number, load: string) =>
     const busy = (ms: number) => { const to = performance.now() + ms; while (performance.now() < to) { /* held up */ } }
     const every = load === 'busy' ? setInterval(() => busy(45), 250) : 0
     const poll = setInterval(() => { if (playedAt && !v.paused) far = Math.max(far, at()) }, 3)
+    // As Safari's engine can on a stream handed from one tool to another: once
+    // it plays, every frame reported at 0.
+    type Raw = (cb: (now: number, m: object) => void) => number
+    const proto = HTMLVideoElement.prototype as unknown as { requestVideoFrameCallback: Raw }
+    const real = proto.requestVideoFrameCallback
+    if (load === 'misreported') proto.requestVideoFrameCallback = function (this: HTMLVideoElement, cb) { return real.call(this, (now, m) => cb(now, playedAt ? { ...m, mediaTime: 0 } : m)) }
     const onPlay = () => { playedAt = performance.now(); if (load === 'frozen') setTimeout(() => busy(300), Math.max(0, ((b - a) / fps) * 1000 - 120)) }
     const onPause = () => { if (playedAt) { pausedAt = performance.now(); pausedIn = at(); far = Math.max(far, pausedIn) } }
     v.addEventListener('play', onPlay); v.addEventListener('pause', onPause)
@@ -815,6 +821,7 @@ const clockShot = (page: Page, r: Rate, a: number, b: number, load: string) =>
     const done = () => {
       if ((pausedAt && performance.now() - pausedAt > 700) || performance.now() - t0 > 9000) {
         clearInterval(every); clearInterval(poll)
+        proto.requestVideoFrameCallback = real
         for (const [k, f] of [['play', onPlay], ['pause', onPause], ['seeked', onSeeked]] as const) v.removeEventListener(k, f)
         const rest = (v.currentTime * num) / den
         return resolve({ ok: v.paused && Math.floor(rest + 1e-4) === b - 1, pausedIn, hold: pausedIn < 0 ? seekedAt - pausedAt : 0, far, first: playedAt - t0 })
@@ -824,7 +831,8 @@ const clockShot = (page: Page, r: Rate, a: number, b: number, load: string) =>
     done()
   }), { a, b, num: r.num, den: r.den, load })
 
-// The page as it is, redrawing a lot, and standing still right as the shot ends.
+// The page as it is, redrawing a lot, standing still right as the shot ends,
+// and frames reported at the wrong time.
 for (const key of ['23976', '24', '25', '2997', '5994']) {
   test(`${key}: a double-clicked shot plays into its last frame: it never stops on the one before, nor runs on`, async ({ page, browserName }) => {
     test.setTimeout(120_000)
@@ -833,7 +841,7 @@ for (const key of ['23976', '24', '25', '2997', '5994']) {
     await open(page, r, { start: 10 })
     await ready(page)
     const wrong: string[] = []
-    for (const load of ['quiet', 'busy', 'frozen'])
+    for (const load of ['quiet', 'busy', 'frozen', 'misreported'])
       for (const [i, n] of [5, 10, 24, 48].entries()) {
         const a = S * (1 + (i % 3)) + 7 * i - 5
         const g = await clockShot(page, r, a, a + n, load)
