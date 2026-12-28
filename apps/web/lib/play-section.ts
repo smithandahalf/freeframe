@@ -132,6 +132,7 @@ export function playSection(
   const cancel = () => { end(); v.pause() }
   const end = () => {
     if (ended) return
+    v.removeEventListener('emptied', end)
     sequence?.signal.removeEventListener('abort', cancel)
     if (!finished) sequence?.done(false)
     pace?.stop()
@@ -148,6 +149,7 @@ export function playSection(
   }
   sequence?.signal.addEventListener("abort", cancel, {once:true})
   stop = end
+  if (audition) v.addEventListener('emptied', end)
 
   // Frame indexes from the section's start. A time (the element's, aimed at
   // a frame's middle) is in the frame it falls in; a presented frame's media
@@ -257,7 +259,8 @@ export function playSection(
     if (audition) {
       const left = b - v.currentTime
       if (!v.seeking && !v.paused && left <= 0) return finish(false)
-      timer = setTimeout(tick, left > 0 ? Math.min(half, Math.max(1, left * 1000)) : half)
+      const delay = (left * 1000) / (v.playbackRate || 1)
+      timer = setTimeout(tick, delay > 0 ? Math.min(half, Math.max(1, delay)) : half)
       return
     }
     if (frames && performance.now() - lastFrameAt < 3000 * f) {
@@ -353,6 +356,9 @@ export function playSection(
   let ownPause = false
   function onPause() {
     if (ended) return
+    // The rounded out point can fall just beyond the last playable sample.
+    // A natural pause at the end of the film completes the queue entry.
+    if (sequence && v.ended && v.currentTime >= b - f) return finish(false)
     if (seal?.over()) return
     if (ownPause) {
       ownPause = false
