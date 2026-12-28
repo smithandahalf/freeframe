@@ -12,8 +12,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mac: [macos-15, macos-14, macos-15-intel]
-    runs-on: ${{ matrix.mac }}
+        part: [gang, shots, rest]
+    runs-on: macos-15-intel
     timeout-minutes: 110
     steps:
       - uses: actions/checkout@v7
@@ -56,5 +56,8 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm exec playwright install webkit chromium
           P="pnpm exec playwright test -c playwright.players.config.ts"
-          $P --retries=1 gang.spec.ts --project=webkit
-          $P --retries=1 frame-accuracy.spec.ts --project=webkit -g "double-clicked|switching|hiccup|quick look" || true
+          case ${{ matrix.part }} in
+            gang) $P --retries=1 gang.spec.ts ;;
+            shots) $P --retries=1 frame-accuracy.spec.ts ;;
+            rest) $P --retries=1 $(cd players && ls *.spec.ts | grep -v "^gang\|^frame-accuracy") ;;
+          esac
