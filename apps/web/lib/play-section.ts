@@ -76,7 +76,7 @@ export function playSection(
   // On Safari's own player, and its monitor can change over: first that. Played
   // and paused at once, in the double-click itself: Safari then lets it start
   // with sound a moment later.
-  const change = toExact(v, first)
+  const change = sequence ? null : toExact(v, first)
   if (change) {
     void v.play().catch(() => {})
     v.pause()
