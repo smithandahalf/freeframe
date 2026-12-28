@@ -141,6 +141,9 @@ class Settings(BaseSettings):
     live_upload_max_kbps: int = 35_000
     # What OBS sends (HD), in kbps, until someone watching HD reports it.
     live_hd_kbps: int = 8_000
+    # What makes the lighter copies until an admin chooses in Settings (fork):
+    # automatic, hardware or software (live/encode.sh).
+    live_encoder: str = "automatic"
     # Cloudflare TURN (fork): a relay for viewers whose network blocks a direct
     # path to MediaMTX (some cellular carriers, strict office firewalls). Free
     # up to Cloudflare's monthly allowance. Both from Cloudflare's dashboard,

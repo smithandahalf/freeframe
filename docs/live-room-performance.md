@@ -10,6 +10,7 @@ This page records where the Live Room's performance starts from, how to measure 
 sudo bash deploy/live-check.sh version            # which MediaMTX and ffmpeg are running
 sudo bash deploy/live-check.sh baseline 30        # sample a real session for 30 minutes
 sudo bash deploy/live-check.sh hwenc [clip.mp4]   # can the iGPU encode? (outside sessions only)
+sudo bash deploy/live-check.sh live [clip.mp4]    # software against hardware, as viewers get them (outside sessions only)
 ```
 
 Each writes its results next to it (`live-check-*`).
@@ -121,15 +122,81 @@ To make that explicit, run `deploy/live-check.sh version`. It prints the exact v
   - FFmpeg's QSV path now uses Intel's oneVPL, which supports only newer chips (Tiger Lake on). On this chip, Quick Sync is reached through VA-API: `h264_vaapi`, with Intel's `iHD` driver (or the older `i965`).
   - The test above tries both drivers.
 - **Container:**
-  - The MediaMTX image needs the iGPU passed in (`devices: [/dev/dri:/dev/dri]`) and Intel's VA driver installed (Alpine: `intel-media-driver`). That means a small image built on the pinned MediaMTX image.
+  - The MediaMTX image needs leave to use the iGPU and Intel's VA driver installed (Alpine: `intel-media-driver`). That means a small image built on the pinned MediaMTX image.
   - `/dev/dri/renderD128` can be shared: Synology Photos, Video Station or Plex/Jellyfin using it at the same time is normal.
-- **The planned encoder change** comes after the test and after your go-ahead:
-  - The lighter copies would be made by a small script that MediaMTX starts on demand, as now.
-  - With hardware encoding off (the default), the script runs exactly today's ffmpeg command.
-  - With it on, the script decodes, scales and encodes on the iGPU with the same bitrates and keyframes.
-  - If the iGPU encoder can't start, the script falls back to the software command by itself.
-  - The OBS feed is never re-encoded. Stereo sound is copied as now (Data saver) or encoded as now (Cellular). Encoding stays on demand.
-- **Rollback** (once that change exists): set `LIVE_HWENC=` (empty) in `.env.prod` and run Update now. The lighter copies go back to the software encoder on their next start. To undo it completely, revert the compose and `live/` changes and update.
+- **Tested on the NAS** (`hwenc`, twice in December 2026): every check passed with the `iHD` driver. On the iGPU throughout, all three sizes at once ran at about 4 times real time.
+- **Measured as viewers get it** (`live`, one run, a synthetic picture, both copies and HD watched at once):
+
+| | Software | iGPU | iGPU, `-async_depth 1` |
+| --- | --- | --- | --- |
+| Encoders' CPU, both copies, of one core | 202% | 18% | 21% |
+| The whole NAS, the test included | 86% | 42% | 42% |
+| Data saver behind HD, typical | 216 ms | 294 ms | 261 ms |
+| Cellular behind HD, typical | 168 ms | 237 ms | 197 ms |
+| Memory, each copy | 100 to 110 MB | 77 to 78 MB | 77 MB |
+
+No frames were lost, and sound was within 14 ms of HD's, in all of them. `-async_depth 1` is what's used.
+
+- **Picture** (SSIM, 1 is identical, same synthetic picture and bitrate):
+
+| | Software | iGPU | Finest setting | High profile | Both | Both, longer rate buffer |
+| --- | --- | --- | --- | --- | --- | --- |
+| 720p | 0.9516 | 0.9496 | 0.9498 | 0.9491 | 0.9493 | 0.9490 |
+| 480p | 0.9672 | 0.9585 | not scored | not scored | not scored | not scored |
+
+A made-up picture says little about film, though, so what's used was chosen on real footage.
+
+- **Picture, real footage** (20 s, same bitrates; the worst twentieth of the frames in brackets):
+
+| | Software | iGPU | iGPU, High profile, finest setting | Best x264 fed by the iGPU |
+| --- | --- | --- | --- | --- |
+| Data saver, 720p at 1500k | 0.9868 (0.9817) | 0.9879 (0.9828) | **0.9883 (0.9833)** | 0.9864 (0.9812) |
+| Cellular, 480p at 600k | 0.9827 (0.9725) | 0.9805 (0.9736) | **0.9814 (0.9743)** | 0.9808 (0.9719) |
+| One copy's CPU, of one core | 130%, 92% | 6%, 6% | 6%, 6% | 222%, 154% |
+
+High profile with the finest setting and the better scaler is what's used, on the iGPU only. Software is as it was. x264 fed by the iGPU's decoder and scaler costs up to five cores and is no better at 720p; finer presets hardly change it. The score holds each copy against the feed as software scales it, which favours software: the same x264 settings lose 0.0025 at 480p on the iGPU's scaler alone.
+
+### How it works
+
+`live/encode.sh` makes Data saver and Cellular; MediaMTX starts it when someone picks one. HD is OBS's own stream and is never re-encoded.
+
+1. **On the iGPU throughout** (VA-API: decode, scale, encode).
+2. **Encoded on the iGPU, decoded in software**, if the feed can't be decoded on it.
+3. **In software**, with exactly the command used before hardware encoding.
+
+- The next way is tried when one fails, or gives no picture within 7 s. Software is always last, whatever is chosen.
+- In Automatic, a way that failed is left alone for 10 minutes. It only counts as failed if another way then worked on the same feed, so OBS stopping is never blamed on the iGPU.
+- **Settings > Instance settings > Live Room** has Automatic, Hardware and Software. Hardware tries the iGPU every time; Software never touches it. A change applies the next time a copy starts, so nobody's picture is interrupted.
+- The same place says what is encoding now. It's told by the encoder as it publishes, so it can't say hardware while software runs. If software took over, it says why.
+- The choice is kept in Redis, on its own volume, so updates and rebuilds keep it. No database change. Until something is chosen, `LIVE_ENCODER` in `.env.prod` decides (Automatic if that isn't set).
+
+**Sound.** Data saver sends OBS's sound as it is. ffmpeg gives a copy up when one packet of sound is over 1,188 bytes, which stereo at 320 kbps can reach, and everyone on Data saver was cut off. When that happens, the sound is now made again at a steady 256 kbps, from then until MediaMTX restarts.
+
+### What an update does
+
+`nas-update.sh` adds `docker-compose.live-gpu.yml` only when the machine has `/dev/dri/renderD128`. First, `deploy/live-gpu-image.sh` makes an image from the MediaMTX **already on the machine** (or the one `MEDIAMTX_IMAGE` pins) plus Intel's driver, and refuses it if MediaMTX's version isn't the same. If any of that fails, the update goes on without it and the copies are made in software. Machines without an Intel iGPU never see any of it.
+
+The container isn't handed the graphics device; it's allowed to use it (`device_cgroup_rules`), and only it. So it starts whether the device is there or not. Each time a copy starts, `encode.sh` asks the kernel whether there is one now. If a DSM update takes it away, Automatic and Hardware both encode in software, and Settings says no Intel encoder was found. If it comes back, it's used again. Neither needs `nas-update.sh`.
+
+### Turning it off
+
+- **At once:** choose Software in Settings.
+- **Altogether:** `LIVE_GPU=off` in `.env.prod`, then update. The container is then as it was.
+
+### Measuring software against hardware
+
+`sudo bash deploy/live-check.sh live [clip.mp4]` runs a Live Room of its own for about ten minutes, in a throwaway container with its own network. It sends a feed with numbered frames, flashes and beeps, and watches HD, Data saver and Cellular at once, two viewers of each copy. For software, hardware, hardware broken on purpose and the graphics device gone, it reports:
+
+- the time to the first picture, and how far behind HD the copy is;
+- the time between frames (usual, 95th percentile, longest) and frames lost;
+- sound against picture, compared with HD's;
+- each encoder's processor time and memory.
+
+`hwenc` also tries a better picture at the same bitrate (High profile, the slower and finer setting, a longer rate buffer). On a synthetic picture none of it was worth having; on real footage it was (above).
+
+`sudo bash deploy/live-check.sh quality CLIP [SECONDS_IN]` compares eleven ways of making each copy, at the bitrates they have, on 20 seconds of real footage: software as it was, the iGPU with its better scaler and finer settings, and x264 fed by the iGPU's decoder. The copies are kept beside the results, on the NAS only, to be looked at.
+
+CI runs the same `live` test in software, and with hardware broken on purpose, against a real MediaMTX. It has no iGPU.
 
 ## Testing plan
 
