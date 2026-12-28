@@ -12,8 +12,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        code: [now]
-    runs-on: macos-15-intel
+        mac: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.mac }}
     timeout-minutes: 110
     steps:
       - uses: actions/checkout@v7
@@ -56,6 +56,6 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm exec playwright install webkit chromium
           P="pnpm exec playwright test -c playwright.players.config.ts"
-          $P --retries=1 gang.spec.ts || true
+          $P --retries=0 --project=webkit workspace-shot-end.spec.ts || true
           $P --retries=1 workspace-playhead.spec.ts || true
-          $P --retries=1 frame-accuracy.spec.ts -g "double-clicked|switching shots|hiccup|held up" || true
+          $P --retries=1 gang.spec.ts || true
