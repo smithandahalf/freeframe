@@ -31,6 +31,8 @@ export const ME = 'u-maya'
 const iso = (d: string) => `2026-12-${d}T10:00:00Z`
 
 export interface WorldOptions {
+  /** Optional test stream for the main cut, e.g. a rendition without B-frames. */
+  clip?: string
   trackerFilters?: boolean
   /** The newest upload (v4) is still processing. */
   changeRows?: number
@@ -289,7 +291,7 @@ function answer(w: World, method: string, path: string, q: URLSearchParams): unk
     case `/assets/${A}/stream`: {
       const v = versionOf(q.get('version_id')) ?? w.asset.latest_version
       if (v && v.processing_status !== 'ready') return undefined
-      return { url: CLIP, thumbnail_url: null, version_id: v?.id }
+      return { url: w.opts.clip ?? CLIP, thumbnail_url: null, version_id: v?.id }
     }
     case `/assets/${A}/picture-sync`: return {state:'done',frames:0,agreed:20,checked:20}
     case `/assets/${A}/verdicts`: return []

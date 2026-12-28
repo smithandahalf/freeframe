@@ -2,6 +2,9 @@ import { isWebKitOnly } from '@/lib/hls-bandwidth'
 import { RIDE, endsEarly, noteEnd, rideIn, stopAhead, watchPace } from '@/lib/quick-look-seek'
 import { canFollowFrames, cancelFrame, requestFrame, type FrameCb } from '@/lib/video-frames'
 import { frameClock, isPlaylistSrc } from '@/lib/frame-time'
+import { expectShotEnd } from '@/lib/frame-guard'
+import { toExact } from '@/lib/exact-player'
+import { sealShot, type Sealed } from '@/lib/shot-fence'
 
 /**
  * Play one stretch of the cut and stop on its last frame (fork): a
@@ -34,10 +37,14 @@ import { frameClock, isPlaylistSrc } from '@/lib/frame-time'
  * the end. So there, where there's time for it, it plays into the last frame
  * and pauses on it by the clock (rideIn in lib/quick-look-seek).
  *
+ * With hls.js none of that is needed as a rule: while the shot plays
+ * there's nothing after it for the browser to show, and it stops on the last
+ * frame by itself (lib/shot-fence). What's above is for until that's in place,
+ * and where it can't be.
+ *
  * One section at a time: a new one, a seek away, or a pause by hand ends
  * the watch.
  */
-
 
 let stop: (() => void) | null = null
 
@@ -67,6 +74,27 @@ export function playSection(
     return
   }
   const v = video
+  // On Safari's own player, and its monitor can change over: first that. Played
+  // and paused at once, in the double-click itself: Safari then lets it start
+  // with sound a moment later.
+  const change = sequence ? null : toExact(v, first)
+  if (change) {
+    void v.play().catch(() => {})
+    v.pause()
+    let off = false
+    const cancel = () => {
+      off = true
+      if (stop === cancel) stop = null
+      sequence?.done(false)
+    }
+    stop = cancel
+    void change.then(() => {
+      if (off) return
+      stop = null
+      playSection(v, seek, a, b, fps, sequence)
+    })
+    return
+  }
   // Voice auditions follow the audio clock. A paused HLS seek can land on
   // the requested audio time while presenting the previous picture. Waiting
   // for another picture before playing would stall the entire sample queue.
@@ -80,6 +108,20 @@ export function playSection(
   let playing = false
   // hls.js or a file: the presented frames' times are on the element's clock.
   const exact = !isPlaylistSrc(v)
+  if (!sequence && exact && fps > 0) expectShotEnd(v, rest, lastStart)
+  // What's after the shot, kept from the browser once it plays.
+  let seal: Sealed | null = null
+  // Sought away from by hand while it is: by the element's own time.
+  const onAway = () => {
+    if (!seal?.on() || ended) return
+    const at = frameOf(v.currentTime)
+    if (at < 0 || at > lastFrame) end()
+  }
+  const unseal = () => {
+    v.removeEventListener('seeking', onAway)
+    seal?.release()
+    seal = null
+  }
   const webkit = isWebKitOnly()
   // A reused WebKit MediaSource can report mediaTime=0 throughout a
   // nonzero shot. The element clock still advances on the correct frames.
@@ -99,6 +141,7 @@ export function playSection(
     handle = null
     clearTimeout(timer)
     clearTimeout(stopTimer)
+    unseal()
     v.removeEventListener('seeked', onSeeked)
     v.removeEventListener('pause', onPause)
     if (stop === end) stop = null
@@ -168,12 +211,17 @@ export function playSection(
       handle = requestFrame(v, onFrame)
       return
     }
-    lastFrameAt = performance.now()
     // A bogus zero used to look like a seek back by hand, cancelling
     // both end watches and letting playback run past the out point.
-    const shown = webkitHls && meta.mediaTime === 0
-      ? frameOf(v.currentTime)
-      : presentedFrame(clock(meta.mediaTime))
+    const at = webkitHls && meta.mediaTime === 0 ? v.currentTime : clock(meta.mediaTime)
+    // Nothing to decide: it can't run on. Or nothing to go by: a frame reported
+    // at another time isn't somebody moving away. Then the clock alone stops it.
+    if (seal?.on() || (exact && Math.abs(at - v.currentTime) > 0.5)) {
+      handle = requestFrame(v, onFrame)
+      return
+    }
+    lastFrameAt = performance.now()
+    const shown = webkitHls && meta.mediaTime === 0 ? frameOf(at) : presentedFrame(at)
     // Seeked away by hand: leave it be.
     if (shown < 0 || shown > lastFrame + Math.ceil(0.75 / f)) return end()
     if (prev !== null && shown > prev) {
@@ -203,7 +251,7 @@ export function playSection(
   // coming (seen in WebKit on some pages: the section then never ended).
   // It only acts when no frame has been reported for a few frames' time.
   const tick = () => {
-    if (ended) return
+    if (ended || seal?.on()) return
     if (frames && performance.now() - lastFrameAt < 3000 * f) {
       timer = setTimeout(tick, half)
       return
@@ -226,7 +274,7 @@ export function playSection(
   const rides = () => !never && (v.playbackRate || 1) === 1 && recent.every((n) => n === 1) && !!pace && rideIn(f, pace.gap(), pace.seen())
   const stopByClock = () => {
     clearTimeout(stopTimer)
-    if (ended || !exact) return
+    if (ended || seal?.on() || !exact) return
     const soon = lastStart + f - ahead - v.currentTime
     const left = soon <= 0 && rides() ? lastStart + RIDE * f - v.currentTime : soon
     if (!v.seeking && !v.paused && left <= 0) {
@@ -238,6 +286,36 @@ export function playSection(
   }
 
   const go = () => {
+    if (ended || playing) return
+    if (!exact || lastFrame === 0) return start()
+    playing = true
+    v.removeEventListener('seeked', onSeeked)
+    if (handle !== null) cancelFrame(v, handle)
+    handle = null
+    clearTimeout(timer)
+    v.addEventListener('seeking', onAway)
+    const begin = () => {
+      playing = false
+      start()
+    }
+    seal = sealShot(v, {
+      from: a,
+      to: b,
+      rest,
+      start: begin,
+      // It has played the shot out, by itself, and stands on its last frame.
+      out: () => {
+        if (!ended) finish(false)
+      },
+      lost: () => {
+        if (ended) return
+        stopByClock()
+        timer = setTimeout(tick, half)
+      },
+    })
+    if (!seal) begin()
+  }
+  const start = () => {
     if (ended || playing) return
     playing = true
     v.removeEventListener('seeked', onSeeked)
@@ -261,11 +339,13 @@ export function playSection(
   // made itself as it started (its event arrives later, as events do).
   let ownPause = false
   function onPause() {
+    if (ended) return
+    if (seal?.over()) return
     if (ownPause) {
       ownPause = false
       return
     }
-    if (!ended) end()
+    end()
   }
 
   // The first frame on screen, then play. Frames are watched from the start,

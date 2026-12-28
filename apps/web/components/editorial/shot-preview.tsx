@@ -31,6 +31,7 @@ import { timecode } from '@/lib/cue-sheet'
 import { HoverFrame } from '@/components/editorial/hover-frame'
 import { firstFrame, ownPlayer } from '@/lib/first-frame'
 import { canFollowFrames, cancelFrame, requestFrame } from '@/lib/video-frames'
+import { sealShot, type Sealed } from '@/lib/shot-fence'
 import { RIDE, endsEarly, noteEnd, previewTime, rideIn, inlineShotClock, seekOncePaused, stopAhead } from '@/lib/quick-look-seek'
 import { zoomStyle, type ZoomOrigin } from '@/lib/zoom-origin'
 import { usePictureRate } from '@/lib/vfx'
@@ -251,7 +252,12 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
    * does calls this first, and so does moving on to another shot, so nothing
    * of the old plan can move the picture afterwards.
    */
+  // What's after the shot, kept from the browser while it plays: it stops on
+  // the last frame by itself, however busy the page is (lib/shot-fence).
+  const sealed = React.useRef<Sealed | null>(null)
   const interrupt = React.useCallback(() => {
+    sealed.current?.release()
+    sealed.current = null
     cancelStart.current()
     cancelSettle.current()
     if (delayed.current !== null) clearTimeout(delayed.current)
@@ -406,7 +412,7 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
         // The Mac app (fork) won't start a video with sound that wasn't
         // started by a click. Refused, it stays on the shot's first frame,
         // ready for Play.
-        void v.play().catch(() => {})
+        playOutRef.current(v)
       }
       hold = requestAnimationFrame(start)
       opening.current = true
@@ -475,6 +481,29 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
       cancelStart.current = () => {}
     }
   }, [videoRef, cover, interrupt, stage, startup])
+  const playOut = (v: HTMLVideoElement) => {
+    const f = 1 / (fpsRef.current || 24)
+    const to = shotRef.current.end + padRef.current
+    const play = () => void v.play().catch(() => {})
+    sealed.current?.release()
+    sealed.current = sealShot(v, {
+      from: v.currentTime,
+      to,
+      rest: to - f / 2,
+      start: play,
+      out: () => {
+        sealed.current?.release()
+        sealed.current = null
+        if (loopRef.current) beginRef.current()
+      },
+    })
+    // Safari's own player: as before.
+    if (!sealed.current) play()
+  }
+  const playOutRef = React.useRef(playOut)
+  React.useEffect(() => {
+    playOutRef.current = playOut
+  })
   const replay = () => {
     thenPlay.current = true
     begin()
@@ -575,7 +604,7 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
       const byClock = ownPlayer(v) || inlineClock()
       const next = byClock ? 0 : Math.max(1, ...moved.recent)
       const due = byClock && rides(f) ? last + f : last
-      if (!v.paused && t + next * f >= due - f / 4) stopOnLast()
+      if (!v.paused && !sealed.current?.on() && t + next * f >= due - f / 4) stopOnLast()
       vfc = requestFrame(v, onFrame)
     }
     if (frameAccurate) {
@@ -589,7 +618,7 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
     let stopTimer: ReturnType<typeof setTimeout> | undefined
     const stopByClock = () => {
       clearTimeout(stopTimer)
-      if (v.paused || v.seeking || starting.current) return
+      if (v.paused || v.seeking || starting.current || sealed.current?.on()) return
       const { last, f } = bounds()
       const soon = last + f - stopAhead(f) - v.currentTime
       const left = soon <= 0 && rides(f) ? last + RIDE * f - v.currentTime : soon
@@ -652,7 +681,7 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
     if (v.paused) {
       // At its end, or stopped just short of it on the way to its last frame.
       if (v.currentTime >= end - Math.max(0.05, stopAhead(f1) + 0.01) || v.currentTime < start - 0.05) replay()
-      else void v.play().catch(() => {})
+      else playOut(v)
     } else v.pause()
   }
   const toggleMuted = () => {

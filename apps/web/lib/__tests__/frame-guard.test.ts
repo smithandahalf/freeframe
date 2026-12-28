@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { attachFrameGuard, presentsWrongFrame, REPRESENT_AFTER, REPRESENT_AFTER_WEBKIT } from '@/lib/frame-guard'
+import { attachFrameGuard, expectShotEnd, presentsWrongFrame, REPRESENT_AFTER, REPRESENT_AFTER_WEBKIT } from '@/lib/frame-guard'
 
 /**
  * A paused element as hls.js leaves it: setting currentTime fires seeking,
@@ -108,6 +108,23 @@ describe('presentsWrongFrame', () => {
 })
 
 describe('attachFrameGuard', () => {
+  it.each([0, REPRESENT_AFTER])('corrects a shot four frames early, including after a %s s refresh', (offset) => {
+    const { v, g } = setup()
+    v.ranges = [[0, 10]]
+    expectShotEnd(v as unknown as HTMLVideoElement, mid(131), 131 / 24)
+    v.present = () => 127 / 24
+    v.currentTime = mid(130)
+    v.finishSeek()
+    expect(g.stats.corrected).toBe(0)
+    const target = mid(131) + offset
+    v.currentTime = target
+    v.finishSeek()
+    expect(v.seeks).toEqual([mid(130), target, target + REPRESENT_AFTER])
+    v.present = () => 131 / 24
+    v.finishSeek()
+    expect(g.stats).toMatchObject({ corrected: 1, gaveUp: 0 })
+  })
+
   it('re-presents the time asked for once its segment is in, and only then', () => {
     const { v, g, arrive } = setup()
     v.ranges = [[2, 4]]

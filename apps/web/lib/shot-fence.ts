@@ -1,0 +1,417 @@
+import type Hls from 'hls.js'
+import type { Events } from 'hls.js'
+import { isWebKitOnly } from './hls-bandwidth'
+
+/**
+ * Nothing after the shot (fork, #440).
+ *
+ * A double-clicked shot was stopped by the page, which has to be there at the
+ * moment itself: a page held up for a tenth of a second as the shot ended
+ * showed the next shot's first frame, and one that stopped sooner to be safe
+ * cut the shot short. The browser plays on by itself either way.
+ *
+ * So while a shot plays, what comes after it is taken out of the browser's
+ * buffer and the stream is said to end there. The browser then plays every
+ * frame of it and stops on the last by itself, whatever the page is doing:
+ * it has no other frame to show. Then the stream is opened again and loads on.
+ *
+ * Meanwhile the rest of the page is told the film's own duration, a time
+ * inside the last frame once the end is reached, and nothing of the "ended".
+ * A seek past the shot opens the stream first and is made as soon as it is, a
+ * few milliseconds later; it reads as made at once.
+ *
+ * With hls.js, in Chrome's engine and Safari's (the Mac app). There, on a Mac,
+ * 51 of 60 shots paused on the frame before the last until a seek had landed,
+ * and with the page held up at the end 56 of 60 ran on into the next shot; with
+ * this none did either. Not with Safari's own player, which has no such buffer.
+ *
+ * Nor for a film with B-frames (ones made before the server left them out):
+ * there the last frames of a shot can need one after it to be decoded, and go
+ * with it. That's seen the first time, before the shot gets there: what was
+ * taken out is loaded again, and that film's shots stop as they used to.
+ */
+export interface ShotFence {
+  /** Nothing from `end` on, s; `rest` is where it stands once there. False if it can't be done now. */
+  close: (end: number, rest: number, lost: () => void) => Promise<boolean>
+  /** As it was: the stream goes on. */
+  open: () => void
+  /** It has played to the end of what there is. */
+  over: () => boolean
+  /** This film's shots can't be cut out whole: not to be tried again. */
+  unfit: () => boolean
+  /** A seek of the section's own, past the shims. */
+  seek: (t: number) => void
+}
+
+type Player = Pick<Hls, 'on' | 'off' | 'trigger' | 'stopLoad' | 'startLoad'> & { readonly url?: string | null }
+
+const fences = new WeakMap<HTMLVideoElement, ShotFence>()
+/** The stream each plays, kept past a detach: a player can be handed from one
+ *  view to another as it is, attached already. */
+const sources = new WeakMap<HTMLVideoElement, MediaSource>()
+/** Films found to have B-frames, by address. */
+const reordered = new Set<string>()
+export const shotFence = (video: HTMLVideoElement): ShotFence | null => fences.get(video) ?? null
+
+/** Removing starts this much before the next shot's first frame, s: its time
+ *  is rounded, either way. Far less than a frame. */
+const HAIR = 0.002
+/** Sound comes in pieces of its own: the last can end this much after, s. */
+const TAIL = 0.1
+
+const property = (name: 'currentTime' | 'duration' | 'seeking' | 'ended') => Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, name)
+
+/** The tests and the preview can leave it out, to compare. */
+function off(): boolean {
+  if (process.env.NEXT_PUBLIC_PLAYER_HARNESS !== '1' && process.env.NEXT_PUBLIC_PLAYBACK_DIAGNOSTICS !== '1') return false
+  try {
+    return window.localStorage.getItem('ff-fence') === 'off'
+  } catch {
+    return false
+  }
+}
+
+export function attachShotFence(video: HTMLVideoElement, hls: Player, events: typeof Events): () => void {
+  const time = property('currentTime')
+  const length = property('duration')
+  const moving = property('seeking')
+  const finished = property('ended')
+  if (off() || !time?.get || !time.set || !length?.get || !moving?.get || !finished?.get) return () => {}
+  const now = () => time.get!.call(video) as number
+  const move = (t: number) => time.set!.call(video, t)
+
+  let source: MediaSource | null = sources.get(video) ?? null
+  let turn = 0
+  let closed: { end: number; rest: number; lost: () => void } | null = null
+  /** The film's own duration, while the stream says another. */
+  let film: number | null = null
+  /** The element's own way of being sought, if it had one (lib/keep-seeks). */
+  let kept: PropertyDescriptor | undefined
+  /** Asked for past the fence: made once the stream is open. */
+  let pending: number | null = null
+  let opening: Promise<void> | null = null
+  let closing = false
+  let gone = false
+
+  const buffers = () => (source ? Array.from(source.sourceBuffers) : [])
+  const busy = () => buffers().some((b) => b.updating)
+  const tail = () => Math.max(0, ...buffers().map((b) => (b.buffered.length ? b.buffered.end(b.buffered.length - 1) : 0)))
+  /** The shot is still there to its last frame, from where it is now. */
+  const whole = (rest: number) => {
+    const at = now() + 1e-3
+    return buffers().every((b) => {
+      for (let i = 0; i < b.buffered.length; i++) if (b.buffered.start(i) <= at && at < b.buffered.end(i)) return b.buffered.end(i) >= rest
+      return true
+    })
+  }
+  let unfit = false
+  const tick = () => new Promise<void>((done) => {
+    const c = new MessageChannel()
+    c.port1.onmessage = () => {
+      c.port1.close()
+      done()
+    }
+    c.port2.postMessage(0)
+  })
+  const until = async (ok: () => boolean, ms: number) => {
+    const from = performance.now()
+    // (Page time, held up or not: at least a few looks are taken.)
+    for (let n = 0; n < 20 || performance.now() - from < ms; n++) {
+      if (gone) return false
+      if (ok()) return true
+      await tick()
+    }
+    return ok()
+  }
+
+  const shield = () => {
+    if (film !== null) return
+    film = length.get!.call(video) as number
+    kept = Object.getOwnPropertyDescriptor(video, 'currentTime')
+    Object.defineProperty(video, 'duration', { configurable: true, get: () => film ?? (length.get!.call(video) as number) })
+    Object.defineProperty(video, 'seeking', { configurable: true, get: () => pending !== null || (moving.get!.call(video) as boolean) })
+    Object.defineProperty(video, 'currentTime', {
+      configurable: true,
+      get: () => pending ?? (closed ? Math.min(now(), closed.rest) : now()),
+      set: (t: number) => {
+        if (closed && !opening && t < closed.end) return kept?.set ? kept.set.call(video, t) : move(t)
+        pending = t
+        open()
+      },
+    })
+  }
+  const unshield = () => {
+    film = null
+    for (const name of ['duration', 'seeking', 'currentTime'] as const) delete (video as unknown as Record<string, unknown>)[name]
+    if (kept) Object.defineProperty(video, 'currentTime', kept)
+    kept = undefined
+  }
+
+  const close: ShotFence['close'] = async (end, rest, lost) => {
+    const mine = ++turn
+    if (opening) await opening
+    const ok = () => !gone && mine === turn
+    if (!ok() || !source || source.readyState === 'closed') return false
+    const total = length.get!.call(video) as number
+    if (!Number.isFinite(total) || end > total - TAIL) return false
+    shield()
+    closed = { end, rest, lost }
+    closing = true
+    hls.stopLoad()
+    // Something still on its way in can land just after: again, then.
+    for (let i = 0; i < 4; i++) {
+      // WebKit can discard the entire frame containing the removal point.
+      // Starting even 1 µs early then loses the last picture and incorrectly
+      // marks this whole film as reordered. At fractional rates the boundary
+      // itself can round down (e.g. frame 196 at 24000/1001).
+      const exactEdge = i < 2 && isWebKitOnly()
+      const startOffset = exactEdge ? end + (i === 0 ? 1e-6 : 0) : end - HAIR
+      hls.trigger(events.BUFFER_FLUSHING, { startOffset, endOffset: Infinity, type: null })
+      const clear = await until(() => !busy() && tail() <= end + TAIL, 500)
+      if (!ok()) {
+        if (mine === turn) closing = false
+        return false
+      }
+      if (!clear) continue
+      // A rounded timestamp can leave the next frame. In that case use
+      // the original margin before allowing the browser to play.
+      if (exactEdge && tail() > end + 1e-9) continue
+      if (!whole(rest)) {
+        unfit = true
+        if (hls.url) reordered.add(hls.url)
+        break
+      }
+      try {
+        if (source.readyState === 'open') source.endOfStream()
+        closing = false
+        return true
+      } catch {
+        // It took something in just now.
+      }
+    }
+    open()
+    return false
+  }
+
+  /** The decoders were told it ends there: from here, they're told otherwise. */
+  let again: (() => void) | null = null
+  const freshen = (end: number) => {
+    again?.()
+    const at = now()
+    const go = () => {
+      again?.()
+      if (!gone && !closed && Math.abs(now() - at) < 1) move(now() + 1e-4)
+    }
+    const look = () => {
+      if (closed || Math.abs(now() - at) > 1e-3) return again?.()
+      if (tail() > Math.min(end + 0.5, film ?? (length.get!.call(video) as number) - TAIL)) go()
+    }
+    again = () => {
+      again = null
+      hls.off(events.FRAG_BUFFERED, look)
+      video.removeEventListener('play', go)
+    }
+    hls.on(events.FRAG_BUFFERED, look)
+    video.addEventListener('play', go)
+  }
+
+  function open() {
+    if (opening) return
+    if (!closed) return
+    turn++
+    closing = false
+    const { end } = closed
+    const run = async () => {
+      try {
+        await until(() => !busy(), 500)
+        if (gone || !source) return
+        if (source.readyState === 'ended') {
+          // Reopen without removing the picture we just stopped on. In
+          // WebKit even a tiny overlap can drop it until the next append.
+          buffers()[0]?.remove(Math.max(0, source.duration - (isWebKitOnly() ? 0 : HAIR)), Infinity)
+          await until(() => !busy(), 500)
+        }
+        if (!gone && source.readyState === 'open' && film !== null && Number.isFinite(film)) source.duration = film
+      } catch {
+        // hls.js puts the duration right as it loads.
+      } finally {
+        const to = pending
+        closed = null
+        pending = null
+        opening = null
+        unshield()
+        if (!gone && source?.readyState !== 'closed') {
+          hls.startLoad(-1)
+          if (to !== null) video.currentTime = to
+          else freshen(end)
+        }
+      }
+    }
+    opening = run()
+  }
+
+  const onAttached = (_e: unknown, data: { mediaSource?: MediaSource | null }) => {
+    source?.removeEventListener('sourceopen', onOpened)
+    source = data.mediaSource ?? null
+    unfit = false
+    if (source) sources.set(video, source)
+    source?.addEventListener('sourceopen', onOpened)
+  }
+  // Opened by something else (a change of quality): the fence is down. (Told of
+  // late: by then it can be this one's own, and closed again.)
+  function onOpened() {
+    if (!closed || opening || closing || source?.readyState !== 'open') return
+    const { lost } = closed
+    open()
+    lost()
+  }
+  const onEnded = (e: Event) => {
+    if (film !== null) e.stopImmediatePropagation()
+  }
+  source?.addEventListener('sourceopen', onOpened)
+  hls.on(events.MEDIA_ATTACHED, onAttached)
+  video.addEventListener('ended', onEnded, true)
+
+  const fence: ShotFence = {
+    close,
+    open,
+    unfit: () => unfit || (!!hls.url && reordered.has(hls.url)),
+    over: () => closed !== null && !opening && (finished.get!.call(video) as boolean),
+    seek: move,
+  }
+  fences.set(video, fence)
+  return () => {
+    again?.()
+    // Handed on in the middle of a shot, the stream goes on as it was.
+    if (closed) open()
+    if (opening) void opening.then(() => (gone = true))
+    else gone = true
+    if (fences.get(video) === fence) fences.delete(video)
+    hls.off(events.MEDIA_ATTACHED, onAttached)
+    source?.removeEventListener('sourceopen', onOpened)
+    video.removeEventListener('ended', onEnded, true)
+  }
+}
+
+/** The browser has read, and perhaps decoded, less than this ahead, s. */
+const AHEAD = 1.5
+
+export interface Sealed {
+  /** In place: it can't run on, and stops by itself. Nothing else should stop it. */
+  on: () => boolean
+  /** It has played out, and is being put on its last frame's middle: the pause is that. */
+  over: () => boolean
+  /** Done with it, however it ended: the stream goes on. */
+  release: () => void
+}
+
+/**
+ * Plays a shot, [from, to), with nothing after it to show. Called with its
+ * first frame on screen, paused. `start` is told when to play: at once for a
+ * long shot, and for a short one as soon as all of it is there. `out`: it has
+ * played to its end, and is paused on its last frame, at `rest`. `lost`: it's no
+ * longer in place (a change of quality), and stops as it used to; it's put back
+ * if it can be. Null where it can't be done at all (Safari's own player, a film
+ * with B-frames).
+ */
+export function sealShot(
+  v: HTMLVideoElement,
+  { from, to, rest, start, out, lost }: { from: number; to: number; rest: number; start: () => void; out: () => void; lost?: () => void },
+): Sealed | null {
+  const fence = shotFence(v)
+  if (!fence || fence.unfit()) return null
+  let on = false
+  let over = false
+  let done = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  /** All of the rest of the shot is there. */
+  const whole = () => {
+    const b = v.buffered
+    const t = v.currentTime + 1e-3
+    for (let i = 0; i < b.length; i++) if (b.start(i) <= t && b.end(i) >= rest) return true
+    return false
+  }
+  const close = (then: (ok: boolean) => void) =>
+    void fence.close(to, rest, dropped).then((ok) => {
+      if (done) return
+      on = ok
+      then(ok)
+    })
+  const dropped = () => {
+    if (done) return
+    on = false
+    lost?.()
+    later()
+  }
+  // As soon as the shot is there, as it plays. The browser reads a little
+  // ahead: close to the end, it's asked for the same place again.
+  const later = () => {
+    clearTimeout(timer)
+    if (done) return
+    if (!whole()) {
+      timer = setTimeout(later, 30)
+      return
+    }
+    close((ok) => {
+      if (ok && to - v.currentTime < AHEAD) fence.seek(v.currentTime + 1e-4)
+    })
+  }
+  const asked = performance.now()
+  const begin = () => {
+    if (done) return
+    // (What was taken out of it for nothing is back.)
+    const short = to - from < AHEAD
+    if (!whole()) {
+      if (short && performance.now() - asked < 8000) {
+        timer = setTimeout(begin, 15)
+        return
+      }
+      // A long one can start: the rest is on its way.
+      start()
+      if (!fence.unfit()) later()
+      return
+    }
+    if (fence.unfit()) return start()
+    close((ok) => {
+      if (fence.unfit()) return begin()
+      // Nothing read ahead from before: the same frame, asked for again.
+      if (!ok || !short) return start()
+      v.addEventListener(
+        'seeked',
+        () => {
+          if (!done) start()
+        },
+        { once: true },
+      )
+      fence.seek(v.currentTime + 1e-4)
+    })
+  }
+  const onPause = () => {
+    if (done || !on || !fence.over()) return
+    over = true
+    v.addEventListener(
+      'seeked',
+      () => {
+        if (!done) out()
+      },
+      { once: true },
+    )
+    fence.seek(rest)
+  }
+  // Before anyone else's: they can ask whether the pause was this.
+  v.addEventListener('pause', onPause)
+  // (After it's returned: whoever asked has it by the time it starts.)
+  queueMicrotask(begin)
+  return {
+    on: () => on,
+    over: () => over,
+    release: () => {
+      if (done) return
+      done = true
+      on = false
+      clearTimeout(timer)
+      v.removeEventListener('pause', onPause)
+      fence.open()
+    },
+  }
+}

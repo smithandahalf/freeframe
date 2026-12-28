@@ -74,6 +74,13 @@ export function presentsWrongFrame(mediaTime: number, target: number): boolean {
 
 const same = (a: number, b: number) => Math.abs(a - b) < 1e-6
 
+// A timed shot supplies a known frame boundary. Other seeks (including
+// variable-rate sources) still use the conservative general tolerance.
+const shotEnds = new WeakMap<HTMLVideoElement, { middle: number; start: number }>()
+export function expectShotEnd(v: HTMLVideoElement, middle: number, start: number) {
+  shotEnds.set(v, { middle, start })
+}
+
 function covers(buffered: TimeRanges, t: number): boolean {
   for (let i = 0; i < buffered.length; i++) {
     if (buffered.start(i) <= t && t < buffered.end(i)) return true
@@ -128,7 +135,11 @@ export function attachFrameGuard(video: HTMLVideoElement, opts: FrameGuardOption
     const g = gen
     const t = target
     stats.checked++
-    const wrong = v.paused && presentsWrongFrame(mediaTime, t)
+    const shot = shotEnds.get(v)
+    // Reopening a shot refreshes the same picture 0.1 ms later.
+    const atEnd = shot && (same(shot.middle, t) || same(shot.middle + REPRESENT_AFTER, t))
+    const early = atEnd && mediaTime < shot.start - AFTER
+    const wrong = v.paused && (presentsWrongFrame(mediaTime, t) || !!early)
     let gaveUp = false
     pending = null
     if (wrong) {
@@ -225,6 +236,7 @@ export function attachFrameGuard(video: HTMLVideoElement, opts: FrameGuardOption
       detached = true
       v.removeEventListener('seeking', onSeeking)
       v.removeEventListener('seeked', onSeeked)
+      shotEnds.delete(v)
       unsubscribe()
       if (frameHandle !== null) cancelFrame(v, frameHandle)
       frameHandle = null

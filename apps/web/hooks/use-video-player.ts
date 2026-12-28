@@ -8,6 +8,7 @@ import { hlsStartConfig, isWebKitOnly, saveBandwidth, steadyLevel } from '@/lib/
 import { trackMedia, releaseMedia, takeMedia } from '@/lib/workspace-transfer'
 import { frameClock } from '@/lib/frame-time'
 import { attachFrameGuard, type FrameGuardStats } from '@/lib/frame-guard'
+import { attachShotFence } from '@/lib/shot-fence'
 import { type MasterVariant, lastNativeHeight, noteNativeHeight, openingMaster, parseMaster, playlistDataUrl, qualityLabel, variantForPicture } from '@/lib/hls-master'
 import { playbackEngine, usesNativeHls } from '@/lib/playback-engine'
 import { canFollowFrames, cancelFrame, requestFrame } from '@/lib/video-frames'
@@ -494,6 +495,7 @@ export function useVideoPlayer(
     switchRef.current = null
     selectedQualityRef.current = -1
     let guard: { detach: () => void; stats: FrameGuardStats } | null = null
+    let unfence: (() => void) | null = null
     let disposeNative: (() => void) | null = null
 
     // Safari's engine (fork, #386): hls.js there too, with the frame guard: a
@@ -511,6 +513,8 @@ export function useVideoPlayer(
         ...hlsStartConfig(),
         ...(startAt !== null && startAt > 0 ? { startPosition: startAt } : {}),
       })
+      // (Not on the previous path, kept as it was.)
+      if (engine !== 'previous') unfence = attachShotFence(video, hls, Hls.Events)
       hlsRef.current = hls
       if (!transferred) {
         hls.loadSource(src)
@@ -622,6 +626,7 @@ export function useVideoPlayer(
       video.removeEventListener('error', onError)
       video.removeEventListener('progress', onProgress)
 
+      unfence?.()
       guard?.detach()
       disposeNative?.()
       nativeRef.current = null
