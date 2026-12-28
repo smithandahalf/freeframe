@@ -4,7 +4,7 @@
  */
 import { cn } from '@/lib/utils'
 
-const bar = 'animate-pulse rounded bg-bg-tertiary'
+const bar = 'rounded bg-bg-tertiary'
 
 function Rows({ count, className }: { count: number; className?: string }) {
   return (
@@ -22,7 +22,7 @@ function Rows({ count, className }: { count: number; className?: string }) {
 
 export function WorkspaceLoading({ layout }: { layout: 'player' | 'table' }) {
   return (
-    <div role="status" aria-label="Loading" className={cn('print:hidden', layout === 'player' ? 'mt-3 flex min-h-0 flex-1 flex-col gap-3 lg:flex-row' : 'mt-4')}>
+    <div role="status" aria-label="Loading" className={cn('ff-tool-loading print:hidden', layout === 'player' ? 'mt-3 flex min-h-0 flex-1 flex-col gap-3 lg:flex-row' : 'mt-4')}>
       {layout === 'player' ? (
         <>
           <div className="min-w-0 lg:flex-1">

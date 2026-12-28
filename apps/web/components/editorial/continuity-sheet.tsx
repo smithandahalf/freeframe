@@ -29,6 +29,7 @@ import { VfxThumb } from '@/components/editorial/vfx-thumb'
 import { useToolKeys } from '@/hooks/use-tool-keys'
 import { adjacentRow, edgeTime } from '@/lib/tracker-navigation'
 import { StageGrip, useStageHeight } from '@/lib/stage-height'
+import { WorkspaceLoading } from './workspace-loading'
 import { TrackerRows } from '@/components/editorial/tracker-rows'
 import { BackToPlayhead } from '@/components/editorial/back-to-playhead'
 import { followingPlayhead, playheadKey } from '@/lib/playhead'
@@ -376,7 +377,7 @@ export function ContinuitySheet({
       </div>
     </div>
   }
-  if (!sheet) return <p className="mt-8 text-sm text-text-tertiary">Loading…</p>
+  if (!sheet) return <WorkspaceLoading layout="table" />
 
   const castAll = Array.from(new Set([...sheet.cast, ...rows.flatMap((r) => r.characters)]))
   // The scripts against the cut (fork): what the old Script order tab showed.

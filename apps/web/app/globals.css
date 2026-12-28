@@ -1204,3 +1204,20 @@ button.ff-cut-label:is(:hover,[data-state=open]),button.ff-version-label:is(:hov
 .ff-tool-menu > span > button > svg:first-child {
   @apply m-0 block h-4 w-4 shrink-0 text-text-tertiary;
 }
+
+/* Keep the picture and transport steady. Only the incoming list softens,
+   once per mount, so scrolling and replacing editors never replay the effect. */
+@media screen and (prefers-reduced-motion: no-preference) {
+  .ff-work-scroll, .ff-changes-list, .ff-work-split > :last-child:not(.ff-edit-player) {
+    animation: ff-list-arrive 130ms ease-out;
+  }
+  .ff-tool-loading { animation: ff-placeholder 150ms ease-out 110ms backwards; }
+  .ff-thumb-ready { animation: ff-thumb-arrive 140ms ease-out; }
+  [data-workspace-tabs] [data-tab] {
+    transition: color 110ms ease-out, border-color 110ms ease-out, background-color 110ms ease-out;
+  }
+  .ff-work-scroll tbody tr:not([aria-hidden]) { transition: background-color 100ms ease-out; }
+}
+@keyframes ff-list-arrive { from { opacity: .82; } }
+@keyframes ff-placeholder { from { opacity: 0; } }
+@keyframes ff-thumb-arrive { from { opacity: .25; } }

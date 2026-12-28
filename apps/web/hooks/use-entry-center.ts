@@ -2,6 +2,7 @@
 
 import * as React from 'react'
 import { followingPlayhead, rememberedSeconds } from '@/lib/playhead'
+import { prepareTracker } from '@/lib/tracker-entry'
 import { nearestSpan } from '@/lib/tracker-navigation'
 
 export { nearestSpan }
@@ -66,6 +67,7 @@ export function useEntryCenter(
           if (position.top && list.scrollHeight <= list.clientHeight && !list.childElementCount) return
           list.scrollTop = position.top
           list.scrollLeft = position.left
+          prepareTracker(ref)
         }
         return stop()
       }
@@ -83,10 +85,11 @@ export function useEntryCenter(
       const head = list.querySelector('thead')?.getBoundingClientRect().height ?? 0
       const dy = (rect.top + rect.bottom) / 2 - (box.top + list.clientTop + (list.clientHeight + head) / 2)
       if (Math.abs(dy) > 1) {
-        const glide = initial && rect.top >= box.top + head && rect.bottom <= box.bottom &&
+        const glide = initial && !list.classList.contains('ff-work-scroll') && rect.top >= box.top + head && rect.bottom <= box.bottom &&
           Math.abs(dy) < list.clientHeight * .7 &&
           !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
         list.scrollTo({top: Math.max(0, list.scrollTop + dy), behavior: glide ? 'smooth' : 'auto'})
+        if (!glide) prepareTracker(ref)
       }
       if (!lastRow) {
         lastRow = row

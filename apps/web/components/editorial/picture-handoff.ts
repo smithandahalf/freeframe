@@ -83,6 +83,8 @@ export function carryPicture(tab: string, assetId: string) {
   let duration = 0
   let current = box
   let previousEase = 0
+  let previousTick = 0
+  let elapsed = 0
   let enteredSlot = false
   let started = -1
   let ready = 0
@@ -163,19 +165,24 @@ export function carryPicture(tab: string, assetId: string) {
       // A wrapping list or resizing stage can keep moving for seconds.
       // Keep tracking its rect while moving rather than deferring the start.
       if (motion && stable < 1 && now - firstLayout < 40) return
-      // Short moves between similar trackers should feel nearly immediate.
+      // Give even short moves several refreshes to accelerate and settle.
       const distance = Math.max(Math.abs(box.left-dest.left), Math.abs(box.top-dest.top),
         Math.abs(box.width-dest.width), Math.abs(box.height-dest.height))
       // Moving the same live element needs no decoder warm-up. Keep the
       // longer cover for transfers between distinct players.
-      duration = !motion || distance < 2 ? 0 : sameHost
-        ? Math.min(90, 42 + distance * .075)
-        : Math.min(tab === 'changes' ? 225 : 190, 95 + distance * .18)
-      started = now
+      duration = !motion || distance <= 2 ? 0 : sameHost
+        ? Math.min(195, 125 + distance * .22)
+        : Math.min(tab === 'changes' ? 225 : 205, 135 + distance * .2)
+      previousTick = started = now
       layer.dataset.pictureHandoff = 'moving'
     }
-    const t = duration ? Math.min(1, (now-started)/duration) : 1
-    const ease = t * (2 - t)
+    // A busy first paint can consume most of a short animation. Limit the
+    // visual step, never the media clock. Settle immediately after a long
+    // interruption, including returning to a previously hidden window.
+    elapsed += Math.min(24, Math.max(0, now - previousTick))
+    previousTick = now
+    const t = duration && now - started < 450 ? Math.min(1, elapsed / duration) : 1
+    const ease = t * t * (3 - 2 * t)
     // Advance from the last drawn box so a late list reflow doesn't jump
     // the picture by the full change in destination halfway through.
     const step = ease >= 1 ? 1 : (ease - previousEase) / (1 - previousEase)

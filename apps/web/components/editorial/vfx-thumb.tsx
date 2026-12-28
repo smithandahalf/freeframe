@@ -55,7 +55,9 @@ export function VfxThumb({
         // tall sliver of it: a frame zoomed right in.
         // eslint-disable-next-line @next/next/no-img-element -- short-lived frame URL, pinned to the box
         <img
+          key={data.url}
           src={data.url}
+          onLoad={e => e.currentTarget.classList.add('ff-thumb-ready')}
           alt=""
           className="absolute inset-0 h-full w-full object-cover"
           loading="lazy"

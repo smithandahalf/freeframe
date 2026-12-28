@@ -1,3 +1,4 @@
+import { prepareTracker } from '@/lib/tracker-entry'
 import * as React from 'react'
 import { fireEvent, render, act } from '@testing-library/react'
 import { expect, it, vi, afterEach } from 'vitest'
@@ -79,4 +80,33 @@ it('keeps a selected VFX occurrence mounted independently of other uses of that 
   expect(anchors).toHaveLength(100)
   expect(anchors[90].textContent).toBe('90')
   expect(anchors[91].textContent).toBe('')
+})
+
+it('prepares a restored window in layout without waiting for a scroll or resize event', () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  function Restored() {
+    const list = React.useRef<HTMLDivElement>(null)
+    const rows = Array.from({length:200}, (_,i) => ({id:String(i)}))
+    React.useLayoutEffect(() => {
+      const el = list.current!
+      Object.defineProperty(el,'clientHeight',{value:360})
+      Object.defineProperty(el,'scrollHeight',{value:12000})
+      el.scrollTop = 6000
+      el.getBoundingClientRect = () => new DOMRect(0,0,500,360)
+      el.querySelectorAll('tr').forEach((row,i) => {
+        row.getBoundingClientRect = () => new DOMRect(0,i*60-el.scrollTop,500,60)
+      })
+      prepareTracker(list)
+    }, [])
+    return <div ref={list}><table><tbody>
+      <TrackerRows rows={rows} list={list} selector="tr" estimate={60}
+        pinned={()=>false} anchor={row => <tr key={row.id}/>}>
+        {row => <tr key={row.id}><td>{row.id}</td></tr>}
+      </TrackerRows>
+    </tbody></table></div>
+  }
+  const {container}=render(<Restored/>)
+  const rows=container.querySelectorAll('tr')
+  expect(rows[0].textContent).toBe('')
+  expect(rows[103].textContent).toBe('103')
 })
