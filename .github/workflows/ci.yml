@@ -60,4 +60,4 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm exec playwright install webkit chromium
           P="pnpm exec playwright test -c playwright.players.config.ts"
-          for i in 1 2; do CODE=${{ matrix.code }} $P --retries=0 --project=webkit workspace-paused-seek.spec.ts || true; done
+          for i in 1; do CODE=${{ matrix.code }} $P --retries=0 --project=webkit workspace-paused-seek.spec.ts || true; done

@@ -35,21 +35,26 @@ async function screen(page: Page) {
 }
 
 const CODE = process.env.CODE ?? ''
+// Frames 10 and 13 are where 450 ms of play gets to: so also played first, and
+// paused and sought at once, a refresh apart, or a tenth of a second.
 for (const [tab, engineWanted] of [['vfx', ''], ['cue-sheet', '']] as const)
-  test(`${tab}: a fresh window, one paused seek`, async ({ browser, browserName }) => {
-    test.setTimeout(900_000)
+ for (const [how, gap] of [['paused', -1], ['played, at once', 0], ['played, 16 ms', 16], ['played, 100 ms', 100], ['played, at once, slow film', 0]] as const)
+  test(`${tab}: a fresh window, ${how}, one seek`, async ({ browser, browserName }) => {
+    test.setTimeout(600_000)
     void engineWanted
     let bad = 0, late = 0, n = 0
-    for (const wait of [450, 0, 1500])
+    for (const wait of [450, 700])
       for (const f of [60, 120, 47, 144, 95, 200, 60, 143]) {
         const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } })
         const page = await ctx.newPage()
         await serveApi(page, makeWorld())
+        if (how.endsWith('slow film')) await page.route(/frames[1-4]\.m4s/, async (r) => { await new Promise((x) => setTimeout(x, 700)); await r.continue() })
         await page.goto(`${review('')}/${tab}`)
         await page.waitForFunction((s) => (document.querySelector<HTMLVideoElement>(s)?.readyState ?? 0) >= 2, VIDEO, { timeout: 40_000 })
-        await page.waitForTimeout(wait)
+        if (gap < 0) await page.waitForTimeout(wait)
+        else await page.locator(VIDEO).evaluate(async (v: HTMLVideoElement) => { v.muted = true; await v.play() }).then(() => page.waitForTimeout(wait))
         const t = (f + 0.5) / FPS
-        const events = await page.evaluate(async ([sel, t]) => {
+        const events = await page.evaluate(async ([sel, t, gap]) => {
           const v = document.querySelector<HTMLVideoElement>(sel as string)!
           const t0 = performance.now(), log: string[] = [v.dataset.engine ?? '?']
           const has = () => { const b = v.buffered, x: string[] = []; for (let i = 0; i < b.length; i++) x.push(`${b.start(i).toFixed(2)}-${b.end(i).toFixed(2)}`); return x.join(',') }
@@ -60,11 +65,12 @@ for (const [tab, engineWanted] of [['vfx', ''], ['cue-sheet', '']] as const)
           const cb = (_n: number, m: { mediaTime: number }) => { log.push(`${Math.round(performance.now() - t0)} drew ${m.mediaTime.toFixed(4)}`); w.requestVideoFrameCallback(cb) }
           w.requestVideoFrameCallback(cb)
           log.push(`at ${v.currentTime.toFixed(4)} ready ${v.readyState} [${has()}] ${v.videoWidth}x${v.videoHeight}`)
+          if ((gap as number) >= 0) { v.pause(); if (gap) await new Promise((r) => setTimeout(r, gap as number)) }
           v.currentTime = t as number
           await new Promise((r) => setTimeout(r, 500))
           log.push(`500 at ${v.currentTime.toFixed(4)} ready ${v.readyState} ${v.videoWidth}x${v.videoHeight}`)
           return log.join(' ')
-        }, [VIDEO, t] as const)
+        }, [VIDEO, t, gap] as const)
         n++
         const [e1, s1] = [await element(page), await screen(page)]
         if (e1 !== f || s1 !== f) {
@@ -80,9 +86,9 @@ for (const [tab, engineWanted] of [['vfx', ''], ['cue-sheet', '']] as const)
             tries.push(`${name} ${e}/${s}`)
             if (e === f && s === f) break
           }
-          console.log(`STALE ${CODE} ${browserName} ${tab} +${wait} want ${f}: element ${e1} screen ${s1}; later ${e2}/${s2} | ${tries.join('; ')} | ${events}`)
+          console.log(`STALE ${CODE} ${browserName} ${tab} ${how} +${wait} want ${f}: element ${e1} screen ${s1}; later ${e2}/${s2} | ${tries.join('; ')} | ${events}`)
         } else if (n < 3) console.log(`STALE ${CODE} (a right one) ${tab} +${wait} ${f} | ${events}`)
         await ctx.close()
       }
-    console.log(`SEEKS ${CODE} ${browserName} workspace ${tab}: ${late} of ${n} wrong at 0.5 s, ${bad} still wrong at 1.25 s`)
+    console.log(`SEEKS ${CODE} ${browserName} workspace ${tab}, ${how}: ${late} of ${n} wrong at 0.5 s, ${bad} still wrong at 1.25 s`)
   })
