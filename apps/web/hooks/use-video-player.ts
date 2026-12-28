@@ -13,6 +13,7 @@ import { type MasterVariant, lastNativeHeight, noteNativeHeight, openingMaster, 
 import { playbackEngine, usesNativeHls } from '@/lib/playback-engine'
 import { canFollowFrames, cancelFrame, requestFrame } from '@/lib/video-frames'
 import { keepSeeks } from '@/lib/keep-seeks'
+import { redrawSeeks } from '@/lib/redraw-seeks'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -610,11 +611,15 @@ export function useVideoPlayer(
       onTimeUpdate()
       if (!detached) setPlayheadTime(video.currentTime)
     }
+    // Safari's own player: its first jump after playing isn't drawn until it's
+    // asked again (fork).
+    const stopRedrawing = video.dataset.engine === 'native' ? redrawSeeks(video) : null
 
     return () => {
       // The element outlives this source, so a retry armed for it must not.
       cancelPlayRetry()
       stopKeeping()
+      stopRedrawing?.()
       video.removeEventListener('loadedmetadata', onLoadedMetadata)
       video.removeEventListener('timeupdate', onTimeUpdate)
       video.removeEventListener('play', onPlay)
