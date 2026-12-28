@@ -23,7 +23,7 @@ for name, (num, den) in RATES.items():
     if '--bursts' in sys.argv:
         # VFX fixture out frames. A louder final 20 ms makes a missing
         # audio ending distinguishable from a correct final picture.
-        marks = '+'.join(f'between(t,{frame*den/num-.020},{frame*den/num})' for frame in (60,110,132,176,200))
+        marks = '+'.join(f'between(t,{frame*den/num-.020},{frame*den/num})' for frame in (48,60,96,110,132,144,176,192,200,240))
         tone = f"aevalsrc='sin(2*PI*600*t)*(0.06+0.7*({marks}))':s=48000:d=12"
     p = subprocess.Popen(['ffmpeg', '-loglevel', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'gray', '-s', f'{W}x{H}', '-framerate', f'{num}/{den}', '-i', '-',
         *(['-f', 'lavfi', '-i', tone] if audio else []),

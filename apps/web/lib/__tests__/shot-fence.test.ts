@@ -29,7 +29,7 @@ function setup() {
     startLoad: vi.fn(() => { film.end = 20 }),
   }
   const video = document.createElement('video')
-  const events = { BUFFER_CREATED: 'created', MEDIA_ATTACHED: 'attached', FRAG_BUFFERED: 'buffered', BUFFER_FLUSHING: 'flushing' } as unknown as typeof Events
+  const events = { BUFFER_APPENDING: 'append', BUFFER_CREATED: 'created', MEDIA_ATTACHED: 'attached', FRAG_BUFFERED: 'buffered', BUFFER_FLUSHING: 'flushing' } as unknown as typeof Events
   const detach = attachShotFence(video, hls as unknown as Hls, events)
   heard.attached.forEach((fn) => fn('attached', { mediaSource: source }))
   return { film, hls, source, buffer, video, detach, heard, fence: shotFence(video)! }
@@ -53,6 +53,27 @@ describe('nothing after the shot', () => {
     return s
   }
   const settle = () => new Promise((r) => setTimeout(r, 30))
+
+  it('keeps reordered pictures intact even at a segment edge and forgets them on replacement', async () => {
+    const { heard, hls, fence } = make()
+    const data = new Uint8Array([
+      0,0,0,32, 109,111,111,102, // moof
+      0,0,0,24, 116,114,97,102, // traf
+      0,0,0,16, 116,114,117,110, 1,0,2,5, 0,0,0,48, // trun
+    ])
+    const append = (type: string) => heard.append.forEach(fn => fn('append', { type, data }))
+    append('video')
+    expect(fence.unfit(4)).toBe(false)
+    data[26] |= 8
+    append('audio')
+    expect(fence.unfit(4)).toBe(false)
+    append('audiovideo')
+    expect(fence.unfit(4)).toBe(true)
+    expect(await fence.close(4, 3.98, vi.fn())).toBe(false)
+    expect(hls.trigger).not.toHaveBeenCalled()
+    heard.attached.forEach(fn => fn('attached', { mediaSource: setup().source }))
+    expect(fence.unfit(4)).toBe(false)
+  })
 
   it.each([7.9787, 8.0213])('checks picture independently of the AAC packet ending at %s', async end => {
     vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('AppleWebKit/605.1.15 Safari/605.1.15')
@@ -160,7 +181,7 @@ describe('nothing after the shot', () => {
   it('a player handed on, attached already, is still known', async () => {
     const { hls, video, detach } = make()
     detach()
-    const events = { BUFFER_CREATED: 'created', MEDIA_ATTACHED: 'attached', FRAG_BUFFERED: 'buffered', BUFFER_FLUSHING: 'flushing' } as unknown as typeof Events
+    const events = { BUFFER_APPENDING: 'append', BUFFER_CREATED: 'created', MEDIA_ATTACHED: 'attached', FRAG_BUFFERED: 'buffered', BUFFER_FLUSHING: 'flushing' } as unknown as typeof Events
     attachShotFence(video, hls as unknown as Hls, events)
     expect(await shotFence(video)!.close(8, 7.98, () => {})).toBe(true)
   })

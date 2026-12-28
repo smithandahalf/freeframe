@@ -4,13 +4,19 @@
  * into its last frame and stops there; it never stops on the frame before.
  */
 import { expect, test, type Page } from '@playwright/test'
-import { APP, makeWorld, review, serveApi } from './workspace-world'
+import { APP, START, makeWorld, review, serveApi } from './workspace-world'
 
 // Optional synthetic AAC fixture. Each shot has a louder final 20 ms.
 const bursts = process.env.SHOT_BURSTS === '1'
 const FPS = 24000 / 1001
 const VIDEO = '[data-workspace-slot] [data-stage] video'
-const SHOTS: [string, number, number][] = [['NL104_010_010', 18, 60], ['NL104_010_020', 72, 110], ['NL104_020_010', 96, 132], ['NL104_020_020', 140, 200], ['NL104_020_030', 160, 176]]
+const SHOTS: [string, number, number][] = makeWorld().vfx(null, 'v3', 3, 'test.aaf').shots
+  .slice(0, 5).map(row => [row.shot_id, row.record_in - START, row.record_out - START])
+// End exactly on each streaming segment boundary. Chromium can report
+// a complete buffer but show the first picture of the following segment.
+const ranges = bursts && process.env.SHOT_EDGES === '1'
+  ? SHOTS.map(([id], i): [string, number, number] => [id, 48 * i + 18, 48 * (i + 1)])
+  : SHOTS
 const OPTICALS: [number, number, number][] = [[0, 30, 54], [1, 96, 120], [3, 160, 196]]
 
 interface Ended { high: number; stopped: number; held: number; far: number; rest: number; paused: boolean }
@@ -104,7 +110,20 @@ for (const { from, tool, how } of CASES)
     // The default workspace fixture has B-frames. Exercise the shot fence
     // against the server-style stream unless explicitly checking fallback.
     const clip = process.env.FILM === 'b-frames' ? undefined : `${APP}${PREFIX}/harness/${bursts ? 'bursts' : 'ladder'}/r23976/0/playlist.m3u8`
-    await serveApi(page, makeWorld({ clip }))
+    const world = makeWorld({ clip })
+    if (ranges !== SHOTS) {
+      const original = world.vfx
+      world.vfx = (...args) => {
+        const result = original(...args)
+        for (const [id, start, end] of ranges) {
+          const row = result.shots.find(r => r.shot_id === id)!
+          row.record_in = START + start
+          row.record_out = START + end
+        }
+        return result
+      }
+    }
+    await serveApi(page, world)
     if (from === 'review') {
       await page.goto(PREFIX + review('?version=v3'))
       await page.locator('button[data-tab="sync"]').click()
@@ -153,7 +172,7 @@ for (const { from, tool, how } of CASES)
     }, [VIDEO, bursts] as const)
     const limit = bursts ? 1 + (1024 / 48000) * FPS + 0.001 : 1.03
     const got: string[] = [], wrong: string[] = []
-    const rows: [string | number, number, number][] = tool === 'VFX' ? SHOTS : OPTICALS
+    const rows: [string | number, number, number][] = tool === 'VFX' ? ranges : OPTICALS
     for (let round = 0; round < 2; round++)
       for (const [id, a, b] of rows) {
         if (measure) await page.evaluate(() => { (window as Window & {shotPeaks?: number[]}).shotPeaks!.length = 0 })

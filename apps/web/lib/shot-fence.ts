@@ -1,5 +1,5 @@
 import type Hls from 'hls.js'
-import type { BufferCreatedData, Events } from 'hls.js'
+import type { BufferAppendingData, BufferCreatedData, Events } from 'hls.js'
 import { isWebKitOnly } from './hls-bandwidth'
 
 /**
@@ -27,8 +27,7 @@ import { isWebKitOnly } from './hls-bandwidth'
  *
  * Nor for a film with B-frames (ones made before the server left them out):
  * there the last frames of a shot can need one after it to be decoded, and go
- * with it. That's seen the first time, before the shot gets there: what was
- * taken out is loaded again, and that film's shots stop as they used to.
+ * with it. Detect composition offsets before removing any buffered pictures.
  */
 export interface ShotFence {
   /** Nothing from `end` on, s; `rest` is where it stands once there. False if it can't be done now. */
@@ -53,6 +52,28 @@ const sources = new WeakMap<HTMLVideoElement, MediaSource>()
 // relax the check for a video or multiplexed buffer.
 const audioBuffers = new WeakSet<SourceBuffer>()
 const muxedBuffers = new WeakSet<SourceBuffer>()
+// At a segment boundary Chromium can report a continuous buffer after a
+// trim but decode the next keyframe in place of the last two B-frames.
+// Read only fMP4 box headers, never scan the encoded media payload. A trun
+// with sample composition offsets is enough to prefer the clock stop.
+const reordered = new WeakSet<MediaSource>()
+function hasOffsets(data: Uint8Array): boolean {
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength)
+  function boxes(start: number, end: number, depth: number): boolean {
+    for (let i = start; i + 8 <= end;) {
+      const size = view.getUint32(i)
+      if (size < 8 || i + size > end) break
+      const type = view.getUint32(i + 4)
+      if (type === 0x7472756e && size >= 16 && (view.getUint32(i + 8) & 0x800)) return true // trun
+      if (depth < 2 && (type === 0x6d6f6f66 || type === 0x74726166) && // moof or traf
+          boxes(i + 8, i + size, depth + 1)) return true
+      i += size
+    }
+    return false
+  }
+  return boxes(0, data.byteLength, 0)
+}
+
 // A single truncated buffer may be transient. Remember only that out point
 // until two different out points fail on the same MediaSource.
 const suspectEnds = new WeakMap<MediaSource, Set<number>>()
@@ -157,7 +178,7 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
     const mine = ++turn
     if (opening) await opening
     const ok = () => !gone && mine === turn
-    if (!ok() || !source || source.readyState === 'closed') return false
+    if (!ok() || !source || reordered.has(source) || source.readyState === 'closed') return false
     const total = length.get!.call(video) as number
     if (!Number.isFinite(total) || end > total - TAIL) return false
     shield()
@@ -316,6 +337,10 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
     if (film !== null) e.stopImmediatePropagation()
   }
   source?.addEventListener('sourceopen', onOpened)
+  function onAppend(_event: Events.BUFFER_APPENDING, { type, data }: BufferAppendingData) {
+    if (source && type !== 'audio' && !reordered.has(source) && hasOffsets(data)) reordered.add(source)
+  }
+  hls.on(events.BUFFER_APPENDING, onAppend)
   hls.on(events.MEDIA_ATTACHED, onAttached)
   hls.on(events.BUFFER_CREATED, onCreated)
   video.addEventListener('ended', onEnded, true)
@@ -324,6 +349,7 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
     close,
     open,
     unfit: (end) => {
+      if (source && reordered.has(source)) return true
       const failed = source && suspectEnds.get(source)
       return !!failed && (failed.size >= 2 || (end === undefined ? failed.size > 0 : failed.has(end)))
     },
@@ -338,6 +364,7 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
     if (opening) void opening.then(() => (gone = true))
     else gone = true
     if (fences.get(video) === fence) fences.delete(video)
+    hls.off(events.BUFFER_APPENDING, onAppend)
     hls.off(events.MEDIA_ATTACHED, onAttached)
     hls.off(events.BUFFER_CREATED, onCreated)
     source?.removeEventListener('sourceopen', onOpened)
